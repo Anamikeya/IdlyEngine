@@ -1,0 +1,285 @@
+#include <engine/runtime/play_session.h>
+#include "matrix_tools.h"
+#include <algorithm>
+#include <cctype>
+#include <stdexcept>
+
+namespace engine::runtime {
+using detail::rigid;
+using detail::widen;
+namespace {
+const commands::Context play_context{"play-session", 3};
+const commands::Context physics_context{"physics", 3};
+bool names(std::string_view clip, std::string_view part) {
+    return !std::ranges::search(clip, part, [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); }).empty();
+}
+}
+
+PlaySession::PlaySession(GameContent &content, Options options) : content_(content), options_(options) {}
+PlaySession::~PlaySession() = default;
+
+Result<std::unique_ptr<PlaySession>> PlaySession::start(const SceneSnapshot &snapshot, GameContent &content, Options options) {
+    auto run = std::unique_ptr<PlaySession>(new PlaySession(content, options));
+    auto copied = run->bus_.execute(play_context, 0, commands::ReplaceScene{snapshot});
+    if (!copied) return copied.error();
+    physics::WorldConfig config;
+    config.fixed_timestep = fixed_step;
+    auto created = physics::ScenePhysics::create(config);
+    if (!created) return fail(ErrorCode::Internal, "Physics world creation failed: " + created.error().message);
+    run->physics_ = std::make_unique<physics::ScenePhysics>(std::move(created.value()));
+    run->physics_->set_simulation_enabled(true);
+    // The first sync builds the bodies, so the game's first tick can already query them.
+    if (auto synced = run->physics_->sync(run->scene_); !synced) return synced.error();
+    run->game_ = gameplay::Game::create(run->scene_, run->bus_, *run->physics_, fixed_step);
+    // Scripts, after the game whose rules they can reach. The same seed every run, so a run repeats (Milestone 6, D2).
+    scripting::ScriptWorld::Setup setup;
+    setup.loader = content.script_loader();
+    setup.names = content.script_names();
+    run->scripts_ = scripting::ScriptWorld::create(run->scene_, run->bus_, *run->physics_, run->game_.get(), fixed_step, std::move(setup));
+    return run;
+}
+
+SceneView PlaySession::view() const {
+    return SceneView(scene_, content_, animation_, options_.host_poses, [this](EntityId id) { return ragdoll_pose(id); });
+}
+renderer::Pose PlaySession::host_pose(EntityId id) const {
+    if (!options_.host_poses) return nullptr;
+    const auto found = options_.host_poses->find(id);
+    return found == options_.host_poses->end() ? nullptr : found->second;
+}
+
+void PlaySession::pause() {
+    paused_ = true;
+    if (game_) game_->pause();
+}
+void PlaySession::resume() {
+    paused_ = false;
+    if (game_) game_->resume();
+}
+void PlaySession::set_input(const gameplay::InputFrame &input) {
+    if (game_) game_->set_input(input);
+    if (scripts_) scripts_->set_input(input);
+}
+void PlaySession::stop_scripts() {
+    if (scripts_) scripts_->stop();
+}
+
+void PlaySession::update(std::chrono::nanoseconds elapsed) {
+    if (paused_ || elapsed.count() <= 0) return;
+    const auto before_effects = std::chrono::steady_clock::now();
+    particles_.update(std::chrono::duration<double>(elapsed).count());
+    const auto effects_took = std::chrono::steady_clock::now() - before_effects;
+    if (auto *timing = options_.timing) {
+        ++timing->effect_updates;
+        timing->effects += effects_took;
+        timing->effects_max = std::max<std::chrono::nanoseconds>(timing->effects_max, effects_took);
+    }
+    accumulated_ += elapsed;
+    int ticks = 0;
+    while (accumulated_ >= fixed_step && ticks < max_ticks_per_update && !paused_) { accumulated_ -= fixed_step; tick(); ++ticks; }
+    // A long stall (breakpoint, window drag) drops the backlog instead of catching up in a burst.
+    if (ticks == max_ticks_per_update) accumulated_ = std::min(accumulated_, fixed_step);
+}
+Result<void> PlaySession::step() {
+    if (!paused_) return fail(ErrorCode::InvalidState, "Step requires a paused run");
+    tick();
+    particles_.update(std::chrono::duration<double>(fixed_step).count());
+    if (!physics_error_.empty()) return fail(ErrorCode::InvalidState, physics_error_);
+    return {};
+}
+
+// One fixed tick: the game and scripts before physics, the step (which syncs, steps and publishes dynamic poses, C-3),
+// animation and ragdolls, then the game's rules and the scripts' events and what both asked for.
+void PlaySession::tick() {
+    ++ticks_;
+    const auto start = std::chrono::steady_clock::now();
+    if (game_) game_->pre_physics();
+    const auto before_scripts = std::chrono::steady_clock::now();
+    if (scripts_) scripts_->pre_physics();
+    const auto before_physics = std::chrono::steady_clock::now();
+    auto scripts_took = before_physics - before_scripts;
+    if (auto report = physics_->fixed_update(fixed_step, scene_, bus_, physics_context); !report) {
+        physics_error_ = "Physics stopped: " + report.error().message;
+        paused_ = true;
+    }
+    const auto after_physics = std::chrono::steady_clock::now();
+    // Poses advance with the tick, so a run's animation is the same however the frames fall.
+    animation_.update(std::chrono::duration<double>(fixed_step).count());
+    auto animation_took = std::chrono::steady_clock::now() - after_physics;
+    auto heard = animation_.take_events();
+    // The game and scripts hear clip events where the entity's foot is: its lowest joint. A ragdoll's animator is not its pose.
+    std::vector<gameplay::AnimationNotice> notices;
+    if (game_ || scripts_) {
+        const auto drawn = view();
+        for (const auto &event : heard)
+            if (!ragdolls_.contains(event.entity)) notices.push_back({event.entity, event.name, drawn.lowest_joint(event.entity)});
+    }
+    if (game_) game_->hear(notices);
+    for (auto &event : heard) heard_.push_back(std::move(event));
+    const auto before_ragdolls = std::chrono::steady_clock::now();
+    pose_ragdolls();
+    animation_took += std::chrono::steady_clock::now() - before_ragdolls;
+    if (game_) {
+        game_->post_physics();
+        // What the game asked of the animations and ragdolls.
+        for (const auto &request : game_->animation_requests()) play_cue(request.entity, request.cue);
+        for (const auto &request : game_->ragdoll_requests()) {
+            const auto push = request.pushed ? std::optional<std::pair<Vec3, Vec3>>(std::pair<Vec3, Vec3>{
+                                                   {request.impulse.x, request.impulse.y, request.impulse.z}, {request.point.x, request.point.y, request.point.z}})
+                                             : std::nullopt;
+            if (auto fell = start_ragdoll(request.entity, push); !fell) issues_.push_back(fell.error().message);
+        }
+        for (const auto &event : game_->effect_events()) fire_effect(event);
+    }
+    if (scripts_) {
+        const auto before_late_scripts = std::chrono::steady_clock::now();
+        scripts_->post_physics(notices);
+        // What scripts asked of the animations, ragdolls and effects, as for the game's.
+        for (const auto &request : scripts_->clip_requests()) {
+            if (ragdolls_.contains(request.entity)) continue;
+            if (auto played = animation_.play(request.entity, request.clip, request.blend_seconds, true); !played)
+                issues_.push_back("Entity " + std::to_string(request.entity) + ": " + played.error().message);
+        }
+        for (const auto id : scripts_->ragdoll_requests())
+            if (!ragdolls_.contains(id))
+                if (auto fell = start_ragdoll(id, std::nullopt); !fell) issues_.push_back(fell.error().message);
+        for (const auto &event : scripts_->effect_requests()) fire_effect(event);
+        for (auto &issue : scripts_->take_issues()) issues_.push_back(std::move(issue));
+        scripts_took += std::chrono::steady_clock::now() - before_late_scripts;
+    }
+    const auto end = std::chrono::steady_clock::now();
+    if (auto *timing = options_.timing) {
+        ++timing->ticks;
+        timing->physics += after_physics - before_physics;
+        timing->physics_max = std::max<std::chrono::nanoseconds>(timing->physics_max, after_physics - before_physics);
+        timing->gameplay += (before_physics - start) + (end - after_physics) - animation_took - scripts_took;
+        timing->scripts += scripts_took;
+        timing->scripts_max = std::max<std::chrono::nanoseconds>(timing->scripts_max, scripts_took);
+        timing->animation += animation_took;
+        timing->animation_max = std::max<std::chrono::nanoseconds>(timing->animation_max, animation_took);
+    }
+}
+
+// ---- Ragdolls (Milestone 5, D7) ----
+Result<void> PlaySession::start_ragdoll(EntityId id, std::optional<std::pair<Vec3, Vec3>> impulse_at) {
+    if (ragdolls_.contains(id)) return {};
+    const auto drawn = view();
+    std::string why;
+    auto build = drawn.ragdoll_build(id, why);
+    if (!build) return fail(ErrorCode::InvalidArgument, why);
+    const auto &skin = build->model->skin;
+    const std::size_t n = skin.joints.size();
+    // The pose it is in, and the one a tick before: their difference is how it was moving.
+    renderer::Pose now = drawn.shown_pose(id);
+    if (!now || now->size() != n) {
+        std::string unused;
+        const auto skeleton = content_.rig_for(build->model, unused);
+        if (!skeleton) return fail(ErrorCode::InvalidArgument, "Its model has no usable skeleton");
+        now = skeleton->rest_pose();
+    }
+    renderer::Pose before = host_pose(id) ? nullptr : animation_.previous_pose(id);
+    if (!before || before->size() != n) before = now;
+    const glm::dmat4 world = glm::make_mat4(build->world.data());
+    std::vector<physics::Pose> at_now(n), at_before(n);
+    RagdollRun run;
+    run.scales.resize(n);
+    for (std::size_t j = 0; j < n; ++j) {
+        const auto placed = rigid(world * widen((*now)[j]));
+        at_now[j] = placed.pose;
+        run.scales[j] = {placed.scale.x, placed.scale.y, placed.scale.z};
+        at_before[j] = rigid(world * widen((*before)[j])).pose;
+        run.parents.push_back(skin.joints[j].parent);
+    }
+    auto desc = physics::place_ragdoll(build->plan, at_now, at_before, float(std::chrono::duration<double>(fixed_step).count()));
+    if (desc.parts.empty()) return fail(ErrorCode::InvalidArgument, "Its pose is not usable");
+    // A character carried by its own body keeps that body's speed.
+    if (const auto body = physics_->body_state(id); body && body->type != physics::BodyType::Static)
+        for (auto &part : desc.parts) {
+            part.linear_velocity.x += body->linear_velocity.x;
+            part.linear_velocity.y += body->linear_velocity.y;
+            part.linear_velocity.z += body->linear_velocity.z;
+        }
+    auto made = physics_->create_ragdoll(id, desc);
+    if (!made) return made.error();
+    if (impulse_at) {
+        const auto &[impulse, point] = *impulse_at;
+        physics_->apply_ragdoll_impulse(made.value(), {float(impulse.x), float(impulse.y), float(impulse.z)},
+                                        {float(point.x), float(point.y), float(point.z)});
+    }
+    run.id = made.value();
+    run.base = *now;
+    run.pose = now;
+    ragdolls_[id] = std::move(run);
+    return {};
+}
+Result<void> PlaySession::stop_ragdoll(EntityId id) {
+    const auto run = ragdolls_.find(id);
+    if (run == ragdolls_.end()) return fail(ErrorCode::NotFound, "It is not a ragdoll");
+    physics_->destroy_ragdoll(run->second.id);
+    ragdolls_.erase(run);
+    return {};
+}
+std::vector<EntityId> PlaySession::ragdolled_entities() const {
+    std::vector<EntityId> ids;
+    for (const auto &[id, run] : ragdolls_) { (void)run; ids.push_back(id); }
+    return ids;
+}
+renderer::Pose PlaySession::ragdoll_pose(EntityId id) const {
+    const auto run = ragdolls_.find(id);
+    return run == ragdolls_.end() ? nullptr : run->second.pose;
+}
+void PlaySession::pose_ragdolls() {
+    const auto drawn = view();
+    for (auto it = ragdolls_.begin(); it != ragdolls_.end();) {
+        auto &run = it->second;
+        const auto state = physics_->ragdoll(run.id);
+        const auto world = scene_.world_transform(it->first);
+        // Its entity is gone, and physics took the bodies with it.
+        if (!state || !world) { it = ragdolls_.erase(it); continue; }
+        // Each body puts its joint in the world; the model space is the entity's.
+        const glm::dmat4 to_model = glm::inverse(glm::make_mat4(drawn.drawn_world(it->first).value_or(*world).matrix.data()));
+        std::vector<std::optional<animation::JointMatrix>> placed(run.base.size());
+        for (const auto &part : state->parts) {
+            const auto j = std::size_t(part.bone);
+            if (j >= placed.size()) continue;
+            const auto &p = part.pose;
+            const auto &s = run.scales[j];
+            const glm::dmat4 at = glm::translate(glm::dmat4(1), glm::dvec3(p.position.x, p.position.y, p.position.z)) *
+                                  glm::mat4_cast(glm::dquat(p.rotation.w, p.rotation.x, p.rotation.y, p.rotation.z)) * glm::scale(glm::dmat4(1), glm::dvec3(s[0], s[1], s[2]));
+            const glm::mat4 model(to_model * at);
+            animation::JointMatrix m{};
+            std::copy_n(glm::value_ptr(model), 16, m.begin());
+            placed[j] = m;
+        }
+        if (auto posed = animation::place_joints(run.parents, run.base, placed)) run.pose = std::move(posed);
+        ++it;
+    }
+}
+
+void PlaySession::play_cue(EntityId id, gameplay::AnimationCue cue) {
+    if (ragdolls_.contains(id)) return;
+    const auto record = scene_.inspect(id);
+    const auto clips = view().clip_set(id);
+    if (!record || !record->components.animator || !clips) return;
+    // Walk is what the Animator plays; the others are found by name.
+    std::string clip = cue == gameplay::AnimationCue::Walk ? record->components.animator->clip : std::string{};
+    const std::string_view part = cue == gameplay::AnimationCue::Idle ? "idle" : "hit";
+    // A clip whose name starts with the word first ("Idle_Loop" over "Crouch_Idle_Loop"), then any that has it.
+    for (std::size_t i = 0; i < clips->size() && clip.empty(); ++i)
+        if (names(std::string_view(clips->name(i)).substr(0, part.size()), part)) clip = clips->name(i);
+    for (std::size_t i = 0; i < clips->size() && clip.empty(); ++i)
+        if (names(clips->name(i), part)) clip = clips->name(i);
+    if (clip.empty()) return;
+    if (cue == gameplay::AnimationCue::Flinch) (void)animation_.play_layered(id, clip, 1.0, 0.08);
+    else (void)animation_.play(id, clip, 0.25, true);
+}
+void PlaySession::fire_effect(const gameplay::EffectEvent &event) {
+    const auto source = scene_.inspect(event.source);
+    if (!source || !source->components.emitter) return;
+    std::string why;
+    if (const auto effect = content_.effect_source(source->components.emitter->effect, why))
+        particles_.fire(event.source, effect->data, {event.point.x, event.point.y, event.point.z}, {event.direction.x, event.direction.y, event.direction.z},
+                        event.strength * source->components.emitter->rate_scale);
+}
+
+} // namespace engine::runtime

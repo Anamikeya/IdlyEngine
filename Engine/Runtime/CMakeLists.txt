@@ -5,10 +5,12 @@ add_library(engine_runtime STATIC
 	include/engine/runtime/game_content.h
 	include/engine/runtime/scene_view.h
 	include/engine/runtime/frame_parts.h
+	include/engine/runtime/play_session.h
 	src/matrix_tools.h
 	src/game_content.cpp
 	src/scene_view.cpp
 	src/frame_parts.cpp
+	src/play_session.cpp
 )
 add_library(engine::runtime ALIAS engine_runtime)
 target_include_directories(engine_runtime PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")

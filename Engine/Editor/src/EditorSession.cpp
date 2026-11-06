@@ -178,28 +178,6 @@ Result<EditorViewState> read_view_state(std::string_view text) {
     }
     return state;
 }
-struct EditorSession::Runtime {
-    Scene scene;
-    commands::CommandBus bus{scene, 0}; // Runtime edits are discarded on stop, so they keep no history.
-    std::unique_ptr<physics::ScenePhysics> physics; // Destroyed before the bus and scene (C-3).
-    std::unique_ptr<gameplay::Game> game; // Holds references to the three above.
-    std::unique_ptr<scripting::ScriptWorld> scripts; // Holds references to the four above (Milestone 6).
-    effects::ParticleSystem particles{1}; // The same seed each run, so a run's particles repeat.
-    animation::AnimationSystem animation; // Ticks with the game, so what gameplay plays is in step with it.
-    // Entities lying as ragdolls: their bodies are in `physics`; this turns them back into a pose each tick (D7).
-    struct RagdollRun {
-        std::uint64_t id = 0;
-        std::vector<int> parents;                // Of the model's joints.
-        std::vector<animation::JointMatrix> base; // The pose it fell from; joints without a body keep its local transforms.
-        std::vector<glm::dvec3> scales;          // Each joint's world scale when it fell, which bodies do not carry.
-        renderer::Pose pose;
-    };
-    std::map<EntityId, RagdollRun> ragdolls;
-    std::vector<std::string> game_issues; // Requests of the game that could not be carried out, newest last.
-    bool paused = false;
-    std::uint64_t ticks = 0;
-    std::chrono::nanoseconds accumulated{0};
-};
 namespace {
 std::unique_ptr<physics::ScenePhysics> make_physics(bool simulate) {
     physics::WorldConfig config;
@@ -210,7 +188,6 @@ std::unique_ptr<physics::ScenePhysics> make_physics(bool simulate) {
     result->set_simulation_enabled(simulate);
     return result;
 }
-const commands::Context physics_context{"physics", 3};
 }
 std::size_t apply_selection_tags(Scene &scene, const SelectionSet &selection) {
     auto &world = scene.ecs().native();
@@ -246,7 +223,7 @@ EditorSession::EditorSession() : edit_physics_(make_physics(false)) {
     };
 }
 EditorSession::~EditorSession() = default;
-const Scene &EditorSession::scene() const { return runtime_ ? runtime_->scene : scene_; }
+const Scene &EditorSession::scene() const { return play_ ? play_->scene() : scene_; }
 void EditorSession::reconcile() { selection_.retain([this](EntityId id) { return scene().inspect(id).has_value(); }); }
 void EditorSession::select(EntityId id) { selection_.set(scene().inspect(id) ? id : 0); }
 void EditorSession::select_all() {
@@ -276,7 +253,7 @@ void EditorSession::sync_history() {
         if (it->scene) { it = undo_steps_.erase(it); --scene_steps; } else ++it;
 }
 Result<void> EditorSession::begin_transaction(std::string name) {
-    if (transaction_depth_++ == 0 && !runtime_) {
+    if (transaction_depth_++ == 0 && !play_) {
         transaction_cancelled_ = false;
         transaction_name_ = name;
         transaction_folders_.reset();
@@ -324,14 +301,14 @@ Result<void> EditorSession::jump_history(std::size_t position) {
     return {};
 }
 Result<void> EditorSession::editing_only(const char *action) const {
-    if (runtime_) return fail(ErrorCode::InvalidState, std::string(action) + " is unavailable in Play mode; press Stop first");
+    if (play_) return fail(ErrorCode::InvalidState, std::string(action) + " is unavailable in Play mode; press Stop first");
     return {};
 }
 Result<commands::Receipt> EditorSession::execute(commands::Command cmd, std::string_view label) {
-    if (runtime_) {
+    if (play_) {
         if (std::holds_alternative<commands::ReplaceScene>(cmd))
             return fail(ErrorCode::InvalidState, "Replacing the scene is unavailable in Play mode; press Stop first");
-        auto result = runtime_->bus.execute(context_, runtime_->bus.revision(), std::move(cmd));
+        auto result = play_->bus().execute(context_, play_->bus().revision(), std::move(cmd));
         reconcile();
         return result;
     }
@@ -341,10 +318,10 @@ Result<commands::Receipt> EditorSession::execute(commands::Command cmd, std::str
     return result;
 }
 Result<commands::Receipt> EditorSession::execute(std::span<const commands::Command> batch, std::string_view label) {
-    if (runtime_) {
+    if (play_) {
         if (std::ranges::any_of(batch, [](const commands::Command &c) { return std::holds_alternative<commands::ReplaceScene>(c); }))
             return fail(ErrorCode::InvalidState, "Replacing the scene is unavailable in Play mode; press Stop first");
-        auto result = runtime_->bus.execute(context_, runtime_->bus.revision(), batch);
+        auto result = play_->bus().execute(context_, play_->bus().revision(), batch);
         reconcile();
         return result;
     }
@@ -592,7 +569,7 @@ Result<void> EditorSession::end_drag() {
 Result<void> EditorSession::cancel_drag() {
     if (!dragging()) return fail(ErrorCode::InvalidState, "No drag is in progress");
     // A runtime scene keeps no record to restore from, so it is put back by hand.
-    if (runtime_) {
+    if (play_) {
         WorldTransform unchanged;
         std::copy_n(glm::value_ptr(glm::dmat4(1)), 16, unchanged.matrix.begin());
         if (auto restored = update_drag(unchanged); !restored) return restored;
@@ -1228,7 +1205,7 @@ Result<renderer::Frame> EditorSession::frame(double aspect) {
     sync_physics();
     const auto &shown = scene();
     // The selection as Flecs tags on what is shown; the outlines below are read back from them (slice 7).
-    Scene &tagged = runtime_ ? runtime_->scene : scene_;
+    Scene &tagged = play_ ? play_->scene() : scene_;
     apply_selection_tags(tagged, selection_);
     const auto entities = shown.snapshot().entities;
     asset_problems_.clear();
@@ -1256,31 +1233,31 @@ Result<renderer::Frame> EditorSession::frame(double aspect) {
         return renderer::Outline::None;
     };
     // A sky has no meaning in a parallel view, where every pixel would look the same way.
-    const bool editor_view = !runtime_ || ejected_;
+    const bool editor_view = !play_ || ejected_;
     runtime::ScenePartsOptions options;
-    options.shown = [this](EntityId id) { return runtime_ || !hidden(id); };
+    options.shown = [this](EntityId id) { return play_ || !hidden(id); };
     options.outline = outline_of;
     options.skybox = view_flags.skybox && !(camera.orthographic && editor_view);
     options.shadows = view_flags.shadows;
     options.ambient_occlusion = view_flags.ambient_occlusion;
     options.bloom = view_flags.bloom;
-    if (runtime_) options.debris = runtime_->physics->debris();
+    if (play_) options.debris = play_->physics().debris();
     auto parts = runtime::scene_parts(view(), entities, options, problem);
     if (++frames_since_trim_ >= 240) { frames_since_trim_ = 0; release_unused_assets(); }
     // Particles: the shown scene's emitters, then what its particle system holds, ready to draw.
     auto &particles = shown_particles();
-    if (runtime_ || view_flags.effects) particles.set_emitters(emitter_inputs(entities, problem));
+    if (play_ || view_flags.effects) particles.set_emitters(emitter_inputs(entities, problem));
     else particles.set_emitters({});
     auto particle_batches = runtime::particle_parts(particles, content_, problem);
 
     // Each play session is a distinct scene identity, so the renderer never reuses editor objects for it.
     const renderer::FrameStamp stamp{scene_identity(), scene_revision(), ++frame_};
     view_camera_ = 0; view_camera_issue_.clear();
-    if (runtime_ && !ejected_) {
+    if (play_ && !ejected_) {
         if (const auto *primary = runtime::primary_camera(entities)) {
             const auto &c = *primary->components.camera;
             const renderer::PerspectiveCamera lens{primary->id, glm::radians(c.vertical_fov_degrees), aspect, c.near_plane, c.far_plane};
-            auto through_camera = renderer::extract_frame(shown, stamp, lens, parts.meshes, parts.lights, parts.environment, !runtime_ && view_flags.grid, grid_spacing, particle_batches);
+            auto through_camera = renderer::extract_frame(shown, stamp, lens, parts.meshes, parts.lights, parts.environment, !play_ && view_flags.grid, grid_spacing, particle_batches);
             if (through_camera) { view_camera_ = primary->id; return through_camera; }
             view_camera_issue_ = "Camera '" + primary->name + "' cannot be used: " + through_camera.error().message;
         }
@@ -1298,44 +1275,36 @@ Result<renderer::Frame> EditorSession::frame(double aspect) {
     return renderer::extract_frame(shown, stamp, lens, eye.world(), parts.meshes, parts.lights, parts.environment, editor_view && view_flags.grid, grid_spacing,
                                    std::move(particle_batches));
 }
-effects::ParticleSystem &EditorSession::shown_particles() { return runtime_ ? runtime_->particles : edit_particles_; }
-const effects::ParticleSystem &EditorSession::shown_particles() const { return runtime_ ? runtime_->particles : edit_particles_; }
+effects::ParticleSystem &EditorSession::shown_particles() { return play_ ? play_->particles() : edit_particles_; }
+const effects::ParticleSystem &EditorSession::shown_particles() const { return play_ ? play_->particles() : edit_particles_; }
 std::vector<effects::EmitterInput> EditorSession::emitter_inputs(const std::vector<EntityRecord> &entities,
                                                                   const std::function<void(const std::string &)> &problem) const {
-    return view().emitter_inputs(entities, [this](EntityId id) { return runtime_ || !hidden(id); }, problem);
+    return view().emitter_inputs(entities, [this](EntityId id) { return play_ || !hidden(id); }, problem);
 }
 void EditorSession::advance_effects(std::chrono::nanoseconds elapsed) {
-    if (runtime_ || !view_flags.effects || elapsed.count() <= 0) return;
+    if (play_ || !view_flags.effects || elapsed.count() <= 0) return;
     edit_particles_.update(std::chrono::duration<double>(elapsed).count());
 }
 void EditorSession::restart_effects() { shown_particles().restart(); }
 effects::Stats EditorSession::effect_stats() const { return shown_particles().stats(); }
-std::uint64_t EditorSession::scene_identity() const { return runtime_ ? 1 + play_sessions_ : 1; }
-std::uint64_t EditorSession::scene_revision() const { return runtime_ ? runtime_->bus.revision() : bus_.revision(); }
+std::uint64_t EditorSession::scene_identity() const { return play_ ? 1 + play_sessions_ : 1; }
+std::uint64_t EditorSession::scene_revision() const { return play_ ? play_->bus().revision() : bus_.revision(); }
 PlayState EditorSession::play_state() const {
-    if (!runtime_) return PlayState::Editing;
-    return runtime_->paused ? PlayState::Paused : PlayState::Playing;
+    if (!play_) return PlayState::Editing;
+    return play_->paused() ? PlayState::Paused : PlayState::Playing;
 }
 Result<void> EditorSession::play() {
     if (in_transaction()) return fail(ErrorCode::InvalidState, "Finish the drag before Play");
-    if (runtime_) {
-        runtime_->paused = false;
-        if (runtime_->game) runtime_->game->resume();
+    if (play_) {
+        play_->resume();
         return {};
     }
-    auto runtime = std::make_unique<Runtime>();
-    auto copied = runtime->bus.execute(context_, 0, commands::ReplaceScene{scene_.snapshot()});
-    if (!copied) return copied.error();
-    runtime->physics = make_physics(true);
-    // The first sync builds the bodies, so the game's first tick can already query them.
-    if (auto synced = runtime->physics->sync(runtime->scene); !synced) return synced.error();
-    runtime->game = gameplay::Game::create(runtime->scene, runtime->bus, *runtime->physics, fixed_step);
-    // Scripts, after the game whose rules they can reach. The same seed every run, so a run repeats (Milestone 6, D2).
-    scripting::ScriptWorld::Setup setup;
-    setup.loader = content_.script_loader();
-    setup.names = content_.script_names();
-    runtime->scripts = scripting::ScriptWorld::create(runtime->scene, runtime->bus, *runtime->physics, runtime->game.get(), fixed_step, std::move(setup));
-    runtime_ = std::move(runtime);
+    runtime::PlaySession::Options options;
+    options.host_poses = &poses_;
+    options.timing = &timing_;
+    auto started = runtime::PlaySession::start(scene_.snapshot(), content_, options);
+    if (!started) return started.error();
+    play_ = std::move(started.value());
     script_times_.clear();
     script_watch_ = {};
     script_errors_seen_ = 0;
@@ -1347,34 +1316,32 @@ Result<void> EditorSession::play() {
     return {};
 }
 Result<void> EditorSession::simulate() {
-    if (runtime_) return fail(ErrorCode::InvalidState, "Stop first");
+    if (play_) return fail(ErrorCode::InvalidState, "Stop first");
     if (auto started = play(); !started) return started;
     ejected_ = simulating_ = true;
     return {};
 }
 Result<void> EditorSession::set_ejected(bool ejected) {
-    if (!runtime_) return fail(ErrorCode::InvalidState, "Nothing is running");
+    if (!play_) return fail(ErrorCode::InvalidState, "Nothing is running");
     ejected_ = ejected;
     if (!ejected) simulating_ = false; // Possessing turns a simulation into a run.
     return {};
 }
 Result<void> EditorSession::pause() {
-    if (!runtime_) return fail(ErrorCode::InvalidState, "Pause requires Play mode");
-    runtime_->paused = true;
-    if (runtime_->game) runtime_->game->pause();
+    if (!play_) return fail(ErrorCode::InvalidState, "Pause requires Play mode");
+    play_->pause();
     return {};
 }
 Result<void> EditorSession::step() {
-    if (!runtime_ || !runtime_->paused) return fail(ErrorCode::InvalidState, "Step requires paused Play mode");
-    tick();
-    runtime_->particles.update(std::chrono::duration<double>(fixed_step).count());
-    if (!physics_error_.empty()) return fail(ErrorCode::InvalidState, physics_error_);
-    return {};
+    if (!play_ || !play_->paused()) return fail(ErrorCode::InvalidState, "Step requires paused Play mode");
+    auto stepped = play_->step();
+    after_ticks();
+    return stepped;
 }
 Result<void> EditorSession::stop() {
-    if (!runtime_) return fail(ErrorCode::InvalidState, "Not in Play mode");
+    if (!play_) return fail(ErrorCode::InvalidState, "Not in Play mode");
     stop_scripts();
-    runtime_.reset();
+    play_.reset();
     script_times_.clear();
     physics_error_.clear();
     transaction_depth_ = 0; drag_start_.clear(); // A runtime transaction has nothing to finish.
@@ -1383,111 +1350,39 @@ Result<void> EditorSession::stop() {
     return {};
 }
 Result<void> EditorSession::restart() {
-    if (!runtime_) return fail(ErrorCode::InvalidState, "Not in Play mode");
+    if (!play_) return fail(ErrorCode::InvalidState, "Not in Play mode");
     stop_scripts();
-    runtime_.reset();
+    play_.reset();
     physics_error_.clear();
     transaction_depth_ = 0; drag_start_.clear();
     ejected_ = simulating_ = false;
     return play();
 }
-gameplay::Game *EditorSession::game() const { return runtime_ ? runtime_->game.get() : nullptr; }
+gameplay::Game *EditorSession::game() const { return play_ ? play_->game() : nullptr; }
 void EditorSession::update(std::chrono::nanoseconds elapsed) {
     advance_effects(elapsed);
     advance_animations(elapsed);
     // Scripts changed on disk, by the Script Editor or another one, run again: paused or not (D8).
-    if (runtime_ && runtime_->scripts && elapsed.count() > 0 && (script_watch_ += elapsed) >= std::chrono::milliseconds(500)) {
+    if (play_ && play_->scripts() && elapsed.count() > 0 && (script_watch_ += elapsed) >= std::chrono::milliseconds(500)) {
         script_watch_ = {};
         reload_changed_scripts();
     }
-    if (!runtime_ || runtime_->paused || elapsed.count() <= 0) return;
-    auto &r = *runtime_;
-    const auto before_effects = std::chrono::steady_clock::now();
-    r.particles.update(std::chrono::duration<double>(elapsed).count());
-    const auto effects_took = std::chrono::steady_clock::now() - before_effects;
-    ++timing_.effect_updates;
-    timing_.effects += effects_took;
-    timing_.effects_max = std::max<std::chrono::nanoseconds>(timing_.effects_max, effects_took);
-    r.accumulated += elapsed;
-    int ticks = 0;
-    while (r.accumulated >= fixed_step && ticks < max_ticks_per_update && !r.paused) { r.accumulated -= fixed_step; tick(); ++ticks; }
-    // A long stall (breakpoint, window drag) drops the backlog instead of catching up in a burst.
-    if (ticks == max_ticks_per_update) r.accumulated = std::min(r.accumulated, fixed_step);
+    if (!play_ || play_->paused() || elapsed.count() <= 0) return;
+    const auto before = play_->ticks();
+    play_->update(elapsed);
+    if (play_->ticks() != before) after_ticks();
 }
-std::uint64_t EditorSession::runtime_ticks() const { return runtime_ ? runtime_->ticks : 0; }
-// One fixed tick of the runtime scene: physics syncs, steps and publishes dynamic poses (C-3).
-void EditorSession::tick() {
-    auto &r = *runtime_;
-    ++r.ticks;
-    const auto start = std::chrono::steady_clock::now();
-    if (r.game) r.game->pre_physics();
-    const auto before_scripts = std::chrono::steady_clock::now();
-    if (r.scripts) r.scripts->pre_physics();
-    const auto before_physics = std::chrono::steady_clock::now();
-    auto scripts_took = before_physics - before_scripts;
-    if (auto report = r.physics->fixed_update(fixed_step, r.scene, r.bus, physics_context); !report) {
-        physics_error_ = "Physics stopped: " + report.error().message;
-        r.paused = true;
-    }
-    const auto after_physics = std::chrono::steady_clock::now();
-    // Poses advance with the tick, so a run's animation is the same however the frames fall.
-    r.animation.update(std::chrono::duration<double>(fixed_step).count());
-    auto animation_took = std::chrono::steady_clock::now() - after_physics;
-    auto heard = r.animation.take_events();
-    // The game and scripts hear clip events where the entity's foot is: its lowest joint. A ragdoll's animator is not its pose.
-    std::vector<gameplay::AnimationNotice> notices;
-    if (r.game || r.scripts)
-        for (const auto &event : heard)
-            if (!r.ragdolls.contains(event.entity)) notices.push_back({event.entity, event.name, lowest_joint(event.entity)});
-    if (r.game) r.game->hear(notices);
-    keep_events(std::move(heard));
-    const auto before_ragdolls = std::chrono::steady_clock::now();
-    pose_ragdolls();
-    animation_took += std::chrono::steady_clock::now() - before_ragdolls;
-    if (r.game) {
-        r.game->post_physics();
-        // What the game asked of the animations and ragdolls.
-        for (const auto &request : r.game->animation_requests()) play_cue(request.entity, request.cue);
-        for (const auto &request : r.game->ragdoll_requests()) {
-            const auto push = request.pushed ? std::optional<std::pair<Vec3, Vec3>>(std::pair<Vec3, Vec3>{
-                                                   {request.impulse.x, request.impulse.y, request.impulse.z}, {request.point.x, request.point.y, request.point.z}})
-                                             : std::nullopt;
-            if (auto fell = start_ragdoll(request.entity, push); !fell) r.game_issues.push_back(fell.error().message);
-        }
-        for (const auto &event : r.game->effect_events()) fire_effect(event);
-    }
-    if (r.scripts) {
-        const auto before_late_scripts = std::chrono::steady_clock::now();
-        r.scripts->post_physics(notices);
-        // What scripts asked of the animations, ragdolls and effects, as for the game's.
-        for (const auto &request : r.scripts->clip_requests()) {
-            if (r.ragdolls.contains(request.entity)) continue;
-            if (auto played = r.animation.play(request.entity, request.clip, request.blend_seconds, true); !played)
-                r.game_issues.push_back("Entity " + std::to_string(request.entity) + ": " + played.error().message);
-        }
-        for (const auto id : r.scripts->ragdoll_requests())
-            if (!r.ragdolls.contains(id))
-                if (auto fell = start_ragdoll(id, std::nullopt); !fell) r.game_issues.push_back(fell.error().message);
-        for (const auto &event : r.scripts->effect_requests()) fire_effect(event);
-        for (auto &issue : r.scripts->take_issues()) r.game_issues.push_back(std::move(issue));
-        collect_script_messages();
-        scripts_took += std::chrono::steady_clock::now() - before_late_scripts;
-    }
-    const auto end = std::chrono::steady_clock::now();
-    ++timing_.ticks;
-    timing_.physics += after_physics - before_physics;
-    timing_.physics_max = std::max<std::chrono::nanoseconds>(timing_.physics_max, after_physics - before_physics);
-    timing_.gameplay += (before_physics - start) + (end - after_physics) - animation_took - scripts_took;
-    timing_.scripts += scripts_took;
-    timing_.scripts_max = std::max<std::chrono::nanoseconds>(timing_.scripts_max, scripts_took);
-    timing_.animation += animation_took;
-    timing_.animation_max = std::max<std::chrono::nanoseconds>(timing_.animation_max, animation_took);
+std::uint64_t EditorSession::runtime_ticks() const { return play_ ? play_->ticks() : 0; }
+void EditorSession::after_ticks() {
+    keep_events(play_->take_events());
+    collect_script_messages();
+    physics_error_ = play_->physics_error();
     reconcile();
 }
 void EditorSession::sync_physics() {
-    if (!runtime_) (void)edit_physics_->sync(scene_); // Only fails off the owner thread.
+    if (!play_) (void)edit_physics_->sync(scene_); // Only fails off the owner thread.
 }
-const physics::ScenePhysics &EditorSession::physics_bridge() const { return runtime_ ? *runtime_->physics : *edit_physics_; }
+const physics::ScenePhysics &EditorSession::physics_bridge() const { return play_ ? play_->physics() : *edit_physics_; }
 EntityId EditorSession::pick(const renderer::FrameSnapshot &frame, double x, double y) const {
     const auto inv = glm::inverse(glm::make_mat4(frame.camera.projection.matrix.data()) * glm::make_mat4(frame.camera.view.matrix.data()));
     auto a = inv * glm::dvec4(x, y, -1, 1), b = inv * glm::dvec4(x, y, 1, 1);
@@ -1496,7 +1391,7 @@ EntityId EditorSession::pick(const renderer::FrameSnapshot &frame, double x, dou
     const double length = glm::length(segment);
     const auto direction = segment / length;
     // A locked entity cannot be picked, and what is behind it can.
-    return cast_ray(frame, {a.x, a.y, a.z}, {direction.x, direction.y, direction.z}, length, runtime_ ? std::set<EntityId>{} : view_state_.locked).first;
+    return cast_ray(frame, {a.x, a.y, a.z}, {direction.x, direction.y, direction.z}, length, play_ ? std::set<EntityId>{} : view_state_.locked).first;
 }
 Result<ImportedAsset> EditorSession::finish_import(const assets::PreparedImport &prepared) {
     if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");
@@ -1550,7 +1445,7 @@ std::vector<FinishedImport> EditorSession::wait_for_imports() {
 std::set<assets::AssetId> EditorSession::referenced_assets() {
     std::set<assets::AssetId> used;
     content_.add_references(scene_, used);
-    if (runtime_) content_.add_references(runtime_->scene, used);
+    if (play_) content_.add_references(play_->scene(), used);
     for (const auto &[id, draft] : material_drafts_) { (void)draft; used.insert(id); }
     for (const auto &[id, draft] : effect_drafts_) { (void)draft; used.insert(id); }
     return used;
@@ -1980,12 +1875,12 @@ std::optional<ColliderComponent> EditorSession::model_collider(const AssetRef &r
     return collider;
 }
 // ---- Animation ----
-animation::AnimationSystem &EditorSession::animation() { return runtime_ ? runtime_->animation : edit_animation_; }
-const animation::AnimationSystem &EditorSession::animation() const { return runtime_ ? runtime_->animation : edit_animation_; }
+animation::AnimationSystem &EditorSession::animation() { return play_ ? play_->animation() : edit_animation_; }
+const animation::AnimationSystem &EditorSession::animation() const { return play_ ? play_->animation() : edit_animation_; }
 std::vector<animation::AnimatorInput> EditorSession::animator_inputs(const std::vector<EntityRecord> &entities,
                                                                      const std::function<void(const std::string &)> &problem) const {
     // Edit mode plays only the preview the author asked for; Play plays everything.
-    return view().animator_inputs(entities, [this](const EntityRecord &e) { return runtime_ || (view_flags.animations && e.components.animator->preview); }, problem);
+    return view().animator_inputs(entities, [this](const EntityRecord &e) { return play_ || (view_flags.animations && e.components.animator->preview); }, problem);
 }
 std::shared_ptr<const animation::ClipSet> EditorSession::clip_set(EntityId id, std::string *problem) const { return view().clip_set(id, problem); }
 std::shared_ptr<const animation::Rig> EditorSession::rig(EntityId id) const {
@@ -2008,7 +1903,7 @@ void EditorSession::keep_events(std::vector<animation::AnimationEvent> events) {
     while (recent_events_.size() > 64) recent_events_.pop_front();
 }
 void EditorSession::advance_animations(std::chrono::nanoseconds elapsed) {
-    if (runtime_ || elapsed.count() <= 0) return;
+    if (play_ || elapsed.count() <= 0) return;
     edit_animation_.update(std::chrono::duration<double>(elapsed).count());
     keep_events(edit_animation_.take_events());
 }
@@ -2024,7 +1919,7 @@ std::optional<WorldTransform> EditorSession::joint_world(EntityId id, std::strin
 std::vector<EditorSession::BoneLine> EditorSession::bone_lines(EntityId only) const {
     std::vector<BoneLine> lines;
     for (const auto &e : scene().snapshot().entities) {
-        if ((only && e.id != only) || !e.components.mesh || (!runtime_ && hidden(e.id))) continue;
+        if ((only && e.id != only) || !e.components.mesh || (!play_ && hidden(e.id))) continue;
         const auto data = model(e.components.mesh->mesh_asset);
         if (!data || data->skin.empty()) continue;
         renderer::Pose joints = shown_pose(e.id);
@@ -2079,13 +1974,8 @@ Result<commands::Receipt> EditorSession::assign_clip(EntityId id, const std::str
 }
 renderer::Pose EditorSession::shown_pose(EntityId id) const { return view().shown_pose(id); }
 runtime::SceneView EditorSession::view() const {
-    std::function<renderer::Pose(EntityId)> lying;
-    if (runtime_)
-        lying = [this](EntityId id) -> renderer::Pose {
-            const auto run = runtime_->ragdolls.find(id);
-            return run == runtime_->ragdolls.end() ? nullptr : run->second.pose;
-        };
-    return runtime::SceneView(scene(), content_, animation(), &poses_, std::move(lying));
+    if (play_) return play_->view();
+    return runtime::SceneView(scene_, content_, edit_animation_, &poses_);
 }
 // ---- Ragdolls and debris (D7, D11) ----
 namespace {
@@ -2114,101 +2004,19 @@ std::optional<physics::RagdollPlan> EditorSession::ragdoll_plan(EntityId id, std
     return std::move(build->plan);
 }
 Result<void> EditorSession::start_ragdoll(EntityId id, std::optional<std::pair<Vec3, Vec3>> impulse_at) {
-    if (!runtime_) return fail(ErrorCode::InvalidState, "Ragdolls fall only while the scene runs");
-    if (runtime_->ragdolls.contains(id)) return {};
-    std::string why;
-    auto build = ragdoll_build(id, why);
-    if (!build) return fail(ErrorCode::InvalidArgument, why);
-    const auto &skin = build->model->skin;
-    const std::size_t n = skin.joints.size();
-    // The pose it is in, and the one a tick before: their difference is how it was moving.
-    renderer::Pose now = shown_pose(id);
-    if (!now || now->size() != n) {
-        std::string unused;
-        const auto skeleton = rig_for(build->model, unused);
-        if (!skeleton) return fail(ErrorCode::InvalidArgument, "Its model has no usable skeleton");
-        now = skeleton->rest_pose();
-    }
-    renderer::Pose before = pose(id) ? nullptr : runtime_->animation.previous_pose(id);
-    if (!before || before->size() != n) before = now;
-    const glm::dmat4 world = glm::make_mat4(build->world.data());
-    std::vector<physics::Pose> at_now(n), at_before(n);
-    Runtime::RagdollRun run;
-    run.scales.resize(n);
-    for (std::size_t j = 0; j < n; ++j) {
-        const auto placed = rigid(world * widen((*now)[j]));
-        at_now[j] = placed.pose;
-        run.scales[j] = placed.scale;
-        at_before[j] = rigid(world * widen((*before)[j])).pose;
-        run.parents.push_back(skin.joints[j].parent);
-    }
-    auto desc = physics::place_ragdoll(build->plan, at_now, at_before, float(std::chrono::duration<double>(fixed_step).count()));
-    if (desc.parts.empty()) return fail(ErrorCode::InvalidArgument, "Its pose is not usable");
-    // A character carried by its own body keeps that body's speed.
-    if (const auto body = runtime_->physics->body_state(id); body && body->type != physics::BodyType::Static)
-        for (auto &part : desc.parts) {
-            part.linear_velocity.x += body->linear_velocity.x;
-            part.linear_velocity.y += body->linear_velocity.y;
-            part.linear_velocity.z += body->linear_velocity.z;
-        }
-    auto made = runtime_->physics->create_ragdoll(id, desc);
-    if (!made) return made.error();
-    if (impulse_at) {
-        const auto &[impulse, point] = *impulse_at;
-        runtime_->physics->apply_ragdoll_impulse(made.value(), {float(impulse.x), float(impulse.y), float(impulse.z)},
-                                                 {float(point.x), float(point.y), float(point.z)});
-    }
-    run.id = made.value();
-    run.base = *now;
-    run.pose = now;
-    runtime_->ragdolls[id] = std::move(run);
-    return {};
+    if (!play_) return fail(ErrorCode::InvalidState, "Ragdolls fall only while the scene runs");
+    return play_->start_ragdoll(id, impulse_at);
 }
 Result<void> EditorSession::stop_ragdoll(EntityId id) {
-    if (!runtime_) return fail(ErrorCode::InvalidState, "Ragdolls fall only while the scene runs");
-    const auto run = runtime_->ragdolls.find(id);
-    if (run == runtime_->ragdolls.end()) return fail(ErrorCode::NotFound, "It is not a ragdoll");
-    runtime_->physics->destroy_ragdoll(run->second.id);
-    runtime_->ragdolls.erase(run);
-    return {};
+    if (!play_) return fail(ErrorCode::InvalidState, "Ragdolls fall only while the scene runs");
+    return play_->stop_ragdoll(id);
 }
-bool EditorSession::ragdolled(EntityId id) const { return runtime_ && runtime_->ragdolls.contains(id); }
-std::vector<EntityId> EditorSession::ragdolled_entities() const {
-    std::vector<EntityId> ids;
-    if (runtime_)
-        for (const auto &[id, run] : runtime_->ragdolls) { (void)run; ids.push_back(id); }
-    return ids;
-}
-void EditorSession::pose_ragdolls() {
-    auto &r = *runtime_;
-    for (auto it = r.ragdolls.begin(); it != r.ragdolls.end();) {
-        auto &run = it->second;
-        const auto state = r.physics->ragdoll(run.id);
-        const auto world = r.scene.world_transform(it->first);
-        // Its entity is gone, and physics took the bodies with it.
-        if (!state || !world) { it = r.ragdolls.erase(it); continue; }
-        // Each body puts its joint in the world; the model space is the entity's.
-        const glm::dmat4 to_model = glm::inverse(glm::make_mat4(drawn_world(it->first).value_or(*world).matrix.data()));
-        std::vector<std::optional<animation::JointMatrix>> placed(run.base.size());
-        for (const auto &part : state->parts) {
-            const auto j = std::size_t(part.bone);
-            if (j >= placed.size()) continue;
-            const auto &p = part.pose;
-            const glm::dmat4 at = glm::translate(glm::dmat4(1), glm::dvec3(p.position.x, p.position.y, p.position.z)) *
-                                  glm::mat4_cast(glm::dquat(p.rotation.w, p.rotation.x, p.rotation.y, p.rotation.z)) * glm::scale(glm::dmat4(1), run.scales[j]);
-            const glm::mat4 model(to_model * at);
-            animation::JointMatrix m{};
-            std::copy_n(glm::value_ptr(model), 16, m.begin());
-            placed[j] = m;
-        }
-        if (auto posed = animation::place_joints(run.parents, run.base, placed)) run.pose = std::move(posed);
-        ++it;
-    }
-}
+bool EditorSession::ragdolled(EntityId id) const { return play_ && play_->ragdolled(id); }
+std::vector<EntityId> EditorSession::ragdolled_entities() const { return play_ ? play_->ragdolled_entities() : std::vector<EntityId>{}; }
 std::vector<physics::DebugLine> EditorSession::ragdoll_lines(EntityId only) const {
     std::vector<physics::DebugLine> lines;
     for (const auto &e : scene().snapshot().entities) {
-        if ((only && e.id != only) || !e.components.ragdoll || (!runtime_ && hidden(e.id))) continue;
+        if ((only && e.id != only) || !e.components.ragdoll || (!play_ && hidden(e.id))) continue;
         std::string why;
         const auto build = ragdoll_build(e.id, why);
         if (!build) continue;
@@ -2230,7 +2038,7 @@ std::vector<physics::DebugLine> EditorSession::ragdoll_lines(EntityId only) cons
 }
 Result<std::uint64_t> EditorSession::spawn_debris(EntityId look, const Vec3 &position, const Quaternion &rotation, const Vec3 &velocity,
                                                   const Vec3 &spin, double lifetime) {
-    if (!runtime_) return fail(ErrorCode::InvalidState, "Debris falls only while the scene runs");
+    if (!play_) return fail(ErrorCode::InvalidState, "Debris falls only while the scene runs");
     const auto record = scene().inspect(look);
     if (!record || !record->components.mesh) return fail(ErrorCode::InvalidArgument, "Debris looks like an entity with a mesh renderer");
     const auto world = scene().world_transform(look);
@@ -2250,51 +2058,19 @@ Result<std::uint64_t> EditorSession::spawn_debris(EntityId look, const Vec3 &pos
     piece.collider.density = record->components.colliders.empty() ? 1000.0f : float(record->components.colliders.front().density);
     piece.collider.restitution = 0.1f;
     piece.lifetime = lifetime;
-    return runtime_->physics->spawn_debris(piece);
+    return play_->physics().spawn_debris(piece);
 }
 std::vector<physics::DebrisState> EditorSession::debris() const {
-    return runtime_ ? runtime_->physics->debris() : std::vector<physics::DebrisState>{};
-}
-physics::Vec3 EditorSession::lowest_joint(EntityId id) const { return view().lowest_joint(id); }
-namespace {
-bool names(std::string_view clip, std::string_view part) {
-    return !std::ranges::search(clip, part, [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); }).empty();
-}
-}
-void EditorSession::play_cue(EntityId id, gameplay::AnimationCue cue) {
-    if (!runtime_ || runtime_->ragdolls.contains(id)) return;
-    const auto record = scene().inspect(id);
-    const auto clips = clip_set(id);
-    if (!record || !record->components.animator || !clips) return;
-    // Walk is what the Animator plays; the others are found by name.
-    std::string clip = cue == gameplay::AnimationCue::Walk ? record->components.animator->clip : std::string{};
-    const std::string_view part = cue == gameplay::AnimationCue::Idle ? "idle" : "hit";
-    // A clip whose name starts with the word first ("Idle_Loop" over "Crouch_Idle_Loop"), then any that has it.
-    for (std::size_t i = 0; i < clips->size() && clip.empty(); ++i)
-        if (names(std::string_view(clips->name(i)).substr(0, part.size()), part)) clip = clips->name(i);
-    for (std::size_t i = 0; i < clips->size() && clip.empty(); ++i)
-        if (names(clips->name(i), part)) clip = clips->name(i);
-    if (clip.empty()) return;
-    if (cue == gameplay::AnimationCue::Flinch) (void)runtime_->animation.play_layered(id, clip, 1.0, 0.08);
-    else (void)runtime_->animation.play(id, clip, 0.25, true);
-}
-void EditorSession::fire_effect(const gameplay::EffectEvent &event) {
-    auto &r = *runtime_;
-    const auto source = r.scene.inspect(event.source);
-    if (!source || !source->components.emitter) return;
-    std::string why;
-    if (const auto effect = effect_source(source->components.emitter->effect, why))
-        r.particles.fire(event.source, effect->data, {event.point.x, event.point.y, event.point.z}, {event.direction.x, event.direction.y, event.direction.z},
-                         event.strength * source->components.emitter->rate_scale);
+    return play_ ? play_->physics().debris() : std::vector<physics::DebrisState>{};
 }
 void EditorSession::stop_scripts() {
-    if (!runtime_ || !runtime_->scripts) return;
-    runtime_->scripts->stop();
+    if (!play_ || !play_->scripts()) return;
+    play_->stop_scripts();
     collect_script_messages();
 }
 void EditorSession::collect_script_messages() {
-    if (!runtime_ || !runtime_->scripts) return;
-    auto &scripts = runtime_->scripts->runtime();
+    if (!play_ || !play_->scripts()) return;
+    auto &scripts = play_->scripts()->runtime();
     // Kept for whoever shows them; a session nobody reads keeps only the newest.
     constexpr std::size_t keep = 512;
     for (auto &error : scripts.take_errors()) {
@@ -2306,9 +2082,7 @@ void EditorSession::collect_script_messages() {
     if (script_output_.size() > keep) script_output_.erase(script_output_.begin(), script_output_.end() - keep);
 }
 void EditorSession::set_game_input(const gameplay::InputFrame &input) {
-    if (!runtime_) return;
-    if (runtime_->game) runtime_->game->set_input(input);
-    if (runtime_->scripts) runtime_->scripts->set_input(input);
+    if (play_) play_->set_input(input);
 }
 std::vector<scripting::ScriptError> EditorSession::take_script_errors() { return std::exchange(script_errors_, {}); }
 std::filesystem::path EditorSession::script_file(assets::AssetId id) const {
@@ -2326,7 +2100,7 @@ Result<void> EditorSession::save_script(assets::AssetId id, std::string_view tex
     if (file.empty()) return fail(ErrorCode::NotFound, "The script is not in the asset folder");
     if (text.size() > scripting::max_script_bytes) return fail(ErrorCode::InvalidArgument, "A script is at most 1 MB");
     if (auto written = write_text_file(file, std::string(text)); !written) return written;
-    if (runtime_ && runtime_->scripts) reload_changed_scripts();
+    if (play_ && play_->scripts()) reload_changed_scripts();
     return {};
 }
 Result<scripting::ScriptInfo> EditorSession::check_script(assets::AssetId id, std::string_view text) const {
@@ -2345,8 +2119,8 @@ Result<scripting::ScriptInfo> EditorSession::check_script(assets::AssetId id, st
     return scripting::inspect_script(name, loader);
 }
 void EditorSession::reload_changed_scripts() {
-    if (!runtime_ || !runtime_->scripts) return;
-    auto &scripts = runtime_->scripts->runtime();
+    if (!play_ || !play_->scripts()) return;
+    auto &scripts = play_->scripts()->runtime();
     for (const auto &name : scripts.loaded()) {
         const auto found = packages().resolve(name);
         if (!found) continue;
@@ -2373,14 +2147,14 @@ std::string EditorSession::external_command(std::string_view pattern, const std:
 }
 std::vector<scripting::ScriptOutput> EditorSession::take_script_output() { return std::exchange(script_output_, {}); }
 std::vector<EntityId> EditorSession::script_instances() const {
-    return runtime_ && runtime_->scripts ? runtime_->scripts->runtime().instances() : std::vector<EntityId>{};
+    return play_ && play_->scripts() ? play_->scripts()->runtime().instances() : std::vector<EntityId>{};
 }
 std::optional<scripting::Value> EditorSession::script_field(EntityId id, std::string_view name) const {
-    if (!runtime_ || !runtime_->scripts) return std::nullopt;
-    return runtime_->scripts->runtime().field(id, name);
+    if (!play_ || !play_->scripts()) return std::nullopt;
+    return play_->scripts()->runtime().field(id, name);
 }
 const std::vector<std::string> &EditorSession::game_issues() const {
     static const std::vector<std::string> none;
-    return runtime_ ? runtime_->game_issues : none;
+    return play_ ? play_->issues() : none;
 }
 } // namespace engine::editor

@@ -11,6 +11,7 @@
 #include <engine/renderer/ResourceRegistry.hpp>
 #include <engine/runtime/frame_parts.h>
 #include <engine/runtime/game_content.h>
+#include <engine/runtime/play_session.h>
 #include <engine/runtime/scene_view.h>
 #include <engine/scripting/scene_values.h>
 #include <engine/scripting/script_loader.h>
@@ -78,15 +79,8 @@ struct ViewFlags {
 
 enum class PlayState { Editing, Playing, Paused };
 
-// Time spent in fixed ticks, since the session began. `animation` is posing animators and ragdolls in a tick, and
-// `scripts` running scripts (both of a tick's calls, applying what they changed and carrying out what they asked), each
-// apart from `gameplay`, which is the C++ game. `effects` is advancing Play's particles, once an update, over
-// `effect_updates` updates.
-struct SimulationTiming {
-    std::uint64_t ticks = 0, effect_updates = 0;
-    std::chrono::nanoseconds physics{0}, physics_max{0}, gameplay{0}, animation{0}, animation_max{0}, effects{0}, effects_max{0};
-    std::chrono::nanoseconds scripts{0}, scripts_max{0};
-};
+// Time spent in fixed ticks, since the session began (see runtime::SimulationTiming).
+using SimulationTiming = runtime::SimulationTiming;
 
 // What an import left in the asset folder.
 struct ImportedAsset {
@@ -113,12 +107,11 @@ struct FinishedImport {
 // issues). Each play session gets its own bridge that steps once per fixed tick and publishes dynamic
 // poses into the runtime copy through its history-free bus (contracts C-1, C-3).
 class EditorSession {
-    struct Runtime;
     Scene scene_;
     commands::CommandBus bus_{scene_};
     commands::Context context_{"local-editor", 3};
     std::unique_ptr<physics::ScenePhysics> edit_physics_;
-    std::unique_ptr<Runtime> runtime_;
+    std::unique_ptr<runtime::PlaySession> play_; // The run of Play or Simulate; null while editing.
     std::string physics_error_; // Last runtime physics failure; Play is paused when one occurs.
     std::uint64_t play_sessions_ = 0;
     SimulationTiming timing_;
@@ -639,7 +632,8 @@ public:
     // The sun for the outdoor preset, or the key light for the indoor one.
     Result<commands::Receipt> create_preset_lights(bool outdoor);
 private:
-    void tick();
+    // What a run's ticks leave for the editor: clip events, script messages and errors, and a selection of what is gone.
+    void after_ticks();
     // The effect a reference names, with a draft winning over the file; `problem` says why there is none.
     std::optional<runtime::GameContent::EffectSource> effect_source(const AssetRef &ref, std::string &problem) const { return content_.effect_source(ref, problem); }
     effects::ParticleSystem &shown_particles();
@@ -658,15 +652,6 @@ private:
     std::array<double, 16> attachment_correction(EntityId id, const std::function<std::optional<EntityRecord>(EntityId)> &records) const;
     void keep_events(std::vector<animation::AnimationEvent> events);
     std::optional<runtime::SceneView::RagdollBuild> ragdoll_build(EntityId, std::string &problem) const;
-    // Poses the run's ragdolls from their bodies; tick() calls it after physics.
-    void pose_ragdolls();
-    // The lowest joint of the entity as drawn, in the world: where a foot lands. Its origin when it has no pose.
-    physics::Vec3 lowest_joint(EntityId) const;
-    // Plays what the game asked for on the run's animator: Walk is the Animator's clip, Idle a clip named "idle", Flinch
-    // one named "hit", layered on top. A name that starts with the word wins over one that only has it.
-    void play_cue(EntityId, gameplay::AnimationCue);
-    // Fires the effect of the source's emitter, for the game or a script. Visual only.
-    void fire_effect(const gameplay::EffectEvent &);
     // on_stop for the run's scripts, before the run ends.
     void stop_scripts();
     void collect_script_messages();
