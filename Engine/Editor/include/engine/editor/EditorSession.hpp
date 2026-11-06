@@ -9,6 +9,7 @@
 #include <engine/physics/scene_physics.h>
 #include <engine/renderer/RenderSnapshot.hpp>
 #include <engine/renderer/ResourceRegistry.hpp>
+#include <engine/runtime/game_content.h>
 #include <engine/scripting/scene_values.h>
 #include <engine/scripting/script_loader.h>
 #include <engine/scripting/script_runtime.h>
@@ -127,23 +128,10 @@ class EditorSession {
     mutable bool dirty_ = false;
     EntityId view_camera_ = 0;
     std::string view_camera_issue_;
-    // Project assets: <project>/Assets. References resolve once and stay cached until the catalogue changes.
-    struct Resolved {
-        renderer::MeshHandle mesh;
-        renderer::TextureHandle texture;
-        renderer::MaterialHandle material;
-        renderer::EnvironmentHandle environment;
-        std::string problem;
-    };
+    // Project assets: <project>/Assets, as the runtime resolves them (Milestone 7): the catalogue, what is drawn, package
+    // names, and what models give animation and ragdolls. Drafts of materials and effects win over their files.
     std::filesystem::path project_;
-    // Loading an asset to answer a question about it changes no document, so these are mutable.
-    mutable std::optional<assets::AssetDatabase> assets_;
-    mutable renderer::ResourceRegistry resources_;
-    mutable std::map<std::tuple<std::uint64_t, std::string, assets::AssetType>, Resolved> resolved_;
-    // "/Game" and its index, rebuilt when the catalogue's scan count moves on (slice 7).
-    mutable assets::VirtualFileSystem packages_;
-    mutable std::optional<std::uint64_t> packages_scans_;
-    mutable std::vector<std::string> package_conflicts_;
+    runtime::GameContent content_;
     // The scene edits that make every asset reference `fix` changes the way `fix` leaves it.
     std::vector<commands::Command> reference_edits(const std::function<bool(AssetRef &)> &fix) const;
     std::vector<std::string> asset_problems_;
@@ -165,18 +153,6 @@ class EditorSession {
     effects::ParticleSystem edit_particles_{1};
     // Plays the editor scene's animators while editing (view_flags.animations). Play mode has its own, in Runtime.
     animation::AnimationSystem edit_animation_;
-    // Skeletons and clips built from models, by the model data they came from. A model reloaded from disk is new data, so
-    // it gets a new rig. An entry whose model data has been freed is stale: it is rebuilt if asked for, and dropped when
-    // unused assets are released.
-    struct RigEntry { std::weak_ptr<const assets::MeshData> model; std::shared_ptr<const animation::Rig> rig; std::string problem; };
-    struct ClipEntry { std::weak_ptr<const assets::MeshData> model, source; std::shared_ptr<const animation::ClipSet> clips; std::string problem; };
-    mutable std::map<const assets::MeshData *, RigEntry> rigs_;
-    // The flesh of each joint of a model, for sizing ragdolls: the box, in the joint's own space, of the vertices it
-    // moves more than any other joint does. Kept and dropped like rigs.
-    struct FleshEntry { std::weak_ptr<const assets::MeshData> model; std::vector<assets::Bounds> boxes; std::vector<char> any; };
-    mutable std::map<const assets::MeshData *, FleshEntry> flesh_;
-    const FleshEntry &flesh_for(const std::shared_ptr<const assets::MeshData> &) const;
-    mutable std::map<std::pair<const assets::MeshData *, const assets::MeshData *>, ClipEntry> clip_sets_;
     std::deque<animation::AnimationEvent> recent_events_;
     // One ordered history of named steps. A scene step's data lives in the command bus; a material edit carries its own.
     struct MaterialEdit { assets::AssetId id; assets::MaterialData before, after; };
@@ -222,8 +198,8 @@ class EditorSession {
     std::uint64_t next_import_id_ = 1;
     std::uint64_t frames_since_trim_ = 0;
     std::uint64_t assets_released_ = 0;
-    const Resolved &resolve(const AssetRef &, assets::AssetType) const;
-    void forget_materials();
+    const runtime::GameContent::Resolved &resolve(const AssetRef &ref, assets::AssetType type) const { return content_.resolve(ref, type); }
+    void forget_materials() { content_.forget_resolved(assets::AssetType::Material); }
     Result<ImportedAsset> finish_import(const assets::PreparedImport &);
     std::set<assets::AssetId> referenced_assets();
     void reconcile();
@@ -418,7 +394,7 @@ public:
 
     // ---- Package names and redirectors (Milestone 5, slice 7; assets/virtual_paths.h) ----
     // The mount point of the project's asset folder.
-    static constexpr std::string_view game_mount = "/Game";
+    static constexpr std::string_view game_mount = runtime::GameContent::game_mount;
     // Mounted on open_project and indexed again whenever the catalogue has been scanned since. Safe to resolve with from
     // any thread; the index is rebuilt here, on the session's.
     const assets::VirtualFileSystem &packages() const;
@@ -477,7 +453,7 @@ public:
     std::optional<ColliderComponent> model_collider(const AssetRef &);
     // Problems with the references in the last frame().
     const std::vector<std::string> &asset_problems() const { return asset_problems_; }
-    const renderer::ResourceRegistry &resources() const { return resources_; }
+    const renderer::ResourceRegistry &resources() const { return content_.resources(); }
     // ---- Poses of skinned models: visual only, never in the scene, its file or its history (Milestone 5, D1) ----
     // Model-space joint transforms frames draw an entity's model with, in its skeleton's order. Null: its rest pose.
     void set_pose(EntityId, renderer::Pose);
@@ -662,18 +638,17 @@ public:
     Result<commands::Receipt> create_preset_lights(bool outdoor);
 private:
     void tick();
-    struct EffectSource { assets::AssetId id; std::uint32_t revision = 0; std::shared_ptr<const assets::EffectData> data; };
     // The effect a reference names, with a draft winning over the file; `problem` says why there is none.
-    std::optional<EffectSource> effect_source(const AssetRef &, std::string &problem) const;
+    std::optional<runtime::GameContent::EffectSource> effect_source(const AssetRef &ref, std::string &problem) const { return content_.effect_source(ref, problem); }
     effects::ParticleSystem &shown_particles();
     const effects::ParticleSystem &shown_particles() const;
     // Emitters of the shown scene, for its particle system.
     std::vector<effects::EmitterInput> emitter_inputs(const std::vector<EntityRecord> &entities, const std::function<void(const std::string &)> &problem) const;
     // Animators of the shown scene, for its animation system.
     std::vector<animation::AnimatorInput> animator_inputs(const std::vector<EntityRecord> &entities, const std::function<void(const std::string &)> &problem) const;
-    std::shared_ptr<const animation::Rig> rig_for(const std::shared_ptr<const assets::MeshData> &, std::string &problem) const;
-    std::shared_ptr<const animation::ClipSet> clips_for(const EntityRecord &, std::string &problem) const;
-    std::optional<assets::AssetMetadata> asset_meta(const AssetRef &) const;
+    std::shared_ptr<const animation::Rig> rig_for(const std::shared_ptr<const assets::MeshData> &data, std::string &problem) const { return content_.rig_for(data, problem); }
+    std::shared_ptr<const animation::ClipSet> clips_for(const EntityRecord &e, std::string &problem) const { return content_.clips_for(e, problem); }
+    std::optional<assets::AssetMetadata> asset_meta(const AssetRef &ref) const { return content_.asset_meta(ref); }
     // The model-space transform of a joint of the entity's model as drawn now; empty when it has no such joint.
     std::optional<animation::JointMatrix> joint_model(EntityId, std::string_view joint) const;
     // What an attachment on the way up from `id` does to its scene transform: drawn = correction * scene. Identity when
