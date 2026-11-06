@@ -198,6 +198,7 @@ Measured in Release on a Ryzen 7 5800X (`script_benchmark`, Milestone 6 slice 6)
 | Arithmetic on numbers, `math.fmod`, reading a field of `self` | 0.05 µs |
 | Reading `v.x` of a `Vec3` | 0.1 µs |
 | `+`, `-`, `*` or `/` on a `Vec3`, or making one | 0.15 to 0.2 µs |
+| `:length()` and the other methods of a `Vec3` | 0.25 µs |
 | Reading `self.entity.position` | about 0.5 µs |
 | Setting it, and the scene taking the move at the end of the phase | about 1.7 µs |
 
