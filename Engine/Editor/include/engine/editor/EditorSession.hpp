@@ -9,6 +9,7 @@
 #include <engine/physics/scene_physics.h>
 #include <engine/renderer/RenderSnapshot.hpp>
 #include <engine/renderer/ResourceRegistry.hpp>
+#include <engine/runtime/frame_parts.h>
 #include <engine/runtime/game_content.h>
 #include <engine/runtime/scene_view.h>
 #include <engine/scripting/scene_values.h>

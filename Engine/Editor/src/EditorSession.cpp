@@ -1231,8 +1231,6 @@ Result<renderer::Frame> EditorSession::frame(double aspect) {
     Scene &tagged = runtime_ ? runtime_->scene : scene_;
     apply_selection_tags(tagged, selection_);
     const auto entities = shown.snapshot().entities;
-    std::vector<renderer::MeshBinding> meshes;
-    std::vector<renderer::LightBinding> lights;
     asset_problems_.clear();
     const auto problem = [this](const std::string &text) {
         if (std::find(asset_problems_.begin(), asset_problems_.end(), text) == asset_problems_.end()) asset_problems_.push_back(text);
@@ -1240,55 +1238,9 @@ Result<renderer::Frame> EditorSession::frame(double aspect) {
     // Animators first, so the meshes below draw this frame's poses.
     auto &animated = animation();
     animated.set_animators(animator_inputs(entities, problem));
-    // How a mesh renderer draws: its model, material and surface, under `key`.
-    const auto look_of = [&](const MeshComponent &look, EntityId key) {
-        const auto *m = &look;
-        renderer::Surface surface{linear(m->color), m->roughness, m->metallic};
-        surface.uv_scale_u = m->uv_scale_u; surface.uv_scale_v = m->uv_scale_v;
-        auto handle = mesh_handle(m->mesh);
-        // The built-in plane has always drawn from both sides; closed shapes cull their back faces.
-        surface.double_sided = m->mesh_asset.empty() && m->mesh == BuiltinMesh::Plane;
-        if (!m->mesh_asset.empty()) {
-            const auto &resolved = resolve(m->mesh_asset, assets::AssetType::Mesh);
-            handle = resolved.mesh.index ? resolved.mesh : renderer::builtin_cube;
-            if (!resolved.mesh.index) { surface.linear_color = placeholder_color; problem(resolved.problem); }
-        }
-        if (!m->texture.empty()) {
-            const auto &resolved = resolve(m->texture, assets::AssetType::Texture);
-            surface.texture = resolved.texture;
-            if (!resolved.texture.index) { surface.linear_color = placeholder_color; problem(resolved.problem); }
-        }
-        renderer::MaterialHandle material = renderer::builtin_lit;
-        if (!m->material.empty()) {
-            const auto &resolved = resolve(m->material, assets::AssetType::Material);
-            if (resolved.material.index) material = resolved.material;
-            else { surface.linear_color = placeholder_color; problem(resolved.problem); }
-            if (!resolved.problem.empty() && resolved.material.index) problem(resolved.problem);
-        }
-        std::vector<renderer::PartMaterial> parts;
-        for (const auto &slot : m->material_slots) {
-            const auto &resolved = resolve(slot.material, assets::AssetType::Material);
-            if (resolved.material.index) parts.push_back({slot.slot, resolved.material});
-            if (!resolved.problem.empty()) problem(resolved.problem);
-        }
-        return renderer::MeshBinding{key, handle, material, true, surface, std::move(parts), nullptr, std::nullopt};
-    };
-    // Where things attached to a joint are drawn. Most scenes have none, and then nothing is worked out.
-    std::map<EntityId, const EntityRecord *> by_id;
-    bool attached = false;
-    for (const auto &e : entities) { by_id.emplace(e.id, &e); attached = attached || e.components.attach.has_value(); }
-    const auto placed_on_joint = [&](EntityId id) -> std::optional<WorldTransform> {
-        if (!attached) return std::nullopt;
-        const auto correction = attachment_correction(id, [&](EntityId at) -> std::optional<EntityRecord> {
-            const auto found = by_id.find(at);
-            return found == by_id.end() ? std::nullopt : std::optional<EntityRecord>(*found->second);
-        });
-        if (correction == animation::identity) return std::nullopt;
-        const auto world = shown.world_transform(id);
-        if (!world) return std::nullopt;
-        return copy(glm::make_mat4(correction.data()) * glm::make_mat4(world->matrix.data()));
-    };
     // The nearest tagged entity at or above a model decides its outline, so a selected group outlines its members.
+    std::map<EntityId, EntityId> parents;
+    for (const auto &e : entities) parents.emplace(e.id, e.parent);
     auto &tags = tagged.ecs().native();
     const auto outline_of = [&](EntityId id) {
         if (!view_flags.outlines || selection_.empty()) return renderer::Outline::None;
@@ -1298,97 +1250,37 @@ Result<renderer::Frame> EditorSession::frame(double aspect) {
                 if (e.has<PrimarySelectedTag>()) return renderer::Outline::Primary;
                 if (e.has<SelectedTag>()) return renderer::Outline::Selected;
             }
-            const auto found = by_id.find(id);
-            id = found == by_id.end() ? 0 : found->second->parent;
+            const auto found = parents.find(id);
+            id = found == parents.end() ? 0 : found->second;
         }
         return renderer::Outline::None;
     };
-    for (const auto &e : entities) {
-        if (const auto &m = e.components.mesh) {
-            auto binding = look_of(*m, e.id);
-            binding.visible = runtime_ || !hidden(e.id);
-            binding.pose = shown_pose(e.id);
-            binding.world = placed_on_joint(e.id);
-            binding.outline = outline_of(e.id);
-            meshes.push_back(std::move(binding));
-        }
-        if (const auto &l = e.components.light; l && (runtime_ || !hidden(e.id))) {
-            const auto kind = l->type == LightType::Point ? renderer::LightKind::Point : l->type == LightType::Spot ? renderer::LightKind::Spot : renderer::LightKind::Directional;
-            lights.push_back({e.id, kind, linear(l->color), l->intensity, l->range, glm::radians(l->inner_cone_degrees), glm::radians(l->outer_cone_degrees), l->cast_shadows,
-                              placed_on_joint(e.id)});
-        }
-    }
-    // Debris looks like the entity it was made from, at that entity's scale, wherever its body is (D11).
-    if (runtime_)
-        for (const auto &piece : runtime_->physics->debris()) {
-            const auto look = by_id.find(piece.look);
-            if (look == by_id.end() || !look->second->components.mesh) continue;
-            const auto world = shown.world_transform(piece.look);
-            if (!world) continue;
-            const glm::dmat4 m = glm::make_mat4(world->matrix.data());
-            const glm::dvec3 scale(glm::length(glm::dvec3(m[0])), glm::length(glm::dvec3(m[1])), glm::length(glm::dvec3(m[2])));
-            const auto &p = piece.pose;
-            const glm::dmat4 at = glm::translate(glm::dmat4(1), glm::dvec3(p.position.x, p.position.y, p.position.z)) *
-                                  glm::mat4_cast(glm::dquat(p.rotation.w, p.rotation.x, p.rotation.y, p.rotation.z)) * glm::scale(glm::dmat4(1), scale);
-            auto binding = look_of(*look->second->components.mesh, renderer::runtime_object_base + piece.id);
-            binding.world = copy(at);
-            meshes.push_back(std::move(binding));
-        }
-    const EnvironmentComponent authored = environment();
-    renderer::RenderEnvironment environment_settings;
-    environment_settings.source = authored.source;
-    environment_settings.sky_color = linear(authored.sky_color);
-    environment_settings.horizon_color = linear(authored.horizon_color);
-    environment_settings.ground_color = linear(authored.ground_color);
-    environment_settings.intensity = authored.intensity;
-    environment_settings.rotation_radians = glm::radians(authored.rotation_degrees);
     // A sky has no meaning in a parallel view, where every pixel would look the same way.
     const bool editor_view = !runtime_ || ejected_;
-    environment_settings.show_skybox = authored.show_skybox && view_flags.skybox && !(camera.orthographic && editor_view);
-    environment_settings.ev100 = authored.ev100;
-    environment_settings.tone_mapping = authored.tone_mapping;
-    environment_settings.shadow_quality = view_flags.shadows ? authored.shadow_quality : ShadowQuality::Off;
-    environment_settings.shadow_distance = authored.shadow_distance;
-    environment_settings.ambient_occlusion = authored.ambient_occlusion && view_flags.ambient_occlusion;
-    environment_settings.bloom = authored.bloom && view_flags.bloom;
-    if (authored.source == EnvironmentSource::Image) {
-        const auto &resolved = resolve(authored.image, assets::AssetType::Environment);
-        environment_settings.image = resolved.environment;
-        // Graceful: without its image the scene is still lit, by the procedural sky.
-        if (!resolved.environment.index) { environment_settings.source = EnvironmentSource::Procedural; problem(resolved.problem); }
-    }
+    runtime::ScenePartsOptions options;
+    options.shown = [this](EntityId id) { return runtime_ || !hidden(id); };
+    options.outline = outline_of;
+    options.skybox = view_flags.skybox && !(camera.orthographic && editor_view);
+    options.shadows = view_flags.shadows;
+    options.ambient_occlusion = view_flags.ambient_occlusion;
+    options.bloom = view_flags.bloom;
+    if (runtime_) options.debris = runtime_->physics->debris();
+    auto parts = runtime::scene_parts(view(), entities, options, problem);
     if (++frames_since_trim_ >= 240) { frames_since_trim_ = 0; release_unused_assets(); }
     // Particles: the shown scene's emitters, then what its particle system holds, ready to draw.
     auto &particles = shown_particles();
     if (runtime_ || view_flags.effects) particles.set_emitters(emitter_inputs(entities, problem));
     else particles.set_emitters({});
-    std::vector<renderer::RenderParticles> particle_batches;
-    for (auto &batch : particles.batches()) {
-        renderer::RenderParticles drawn;
-        drawn.key = batch.key;
-        drawn.blend = batch.effect->blend == assets::ParticleBlend::Alpha ? renderer::ParticleBlendMode::Alpha : renderer::ParticleBlendMode::Additive;
-        drawn.strength = batch.effect->emissive_strength;
-        drawn.stretch = batch.effect->stretch;
-        if (const auto &image = batch.effect->texture; !image.empty()) {
-            const auto &resolved = resolve(AssetRef{image.id.value, image.path}, assets::AssetType::Texture);
-            drawn.texture = resolved.texture;
-            if (!resolved.texture.index) problem(resolved.problem);
-        }
-        drawn.particles.reserve(batch.particles.size());
-        for (const auto &p : batch.particles) drawn.particles.push_back({p.position, p.velocity, p.size, p.rotation, p.color});
-        particle_batches.push_back(std::move(drawn));
-    }
+    auto particle_batches = runtime::particle_parts(particles, content_, problem);
 
     // Each play session is a distinct scene identity, so the renderer never reuses editor objects for it.
     const renderer::FrameStamp stamp{scene_identity(), scene_revision(), ++frame_};
     view_camera_ = 0; view_camera_issue_.clear();
     if (runtime_ && !ejected_) {
-        const auto primary = std::find_if(entities.begin(), entities.end(),
-            [](const EntityRecord &e) { return e.components.camera && e.components.camera->primary; });
-        if (primary != entities.end()) {
+        if (const auto *primary = runtime::primary_camera(entities)) {
             const auto &c = *primary->components.camera;
             const renderer::PerspectiveCamera lens{primary->id, glm::radians(c.vertical_fov_degrees), aspect, c.near_plane, c.far_plane};
-            auto through_camera = renderer::extract_frame(shown, stamp, lens, meshes, lights, environment_settings, !runtime_ && view_flags.grid, grid_spacing, particle_batches);
+            auto through_camera = renderer::extract_frame(shown, stamp, lens, parts.meshes, parts.lights, parts.environment, !runtime_ && view_flags.grid, grid_spacing, particle_batches);
             if (through_camera) { view_camera_ = primary->id; return through_camera; }
             view_camera_issue_ = "Camera '" + primary->name + "' cannot be used: " + through_camera.error().message;
         }
@@ -1403,7 +1295,7 @@ Result<renderer::Frame> EditorSession::frame(double aspect) {
         eye.distance += stand_back;
         lens.far_plane = eye.distance + 2 * stand_back;
     }
-    return renderer::extract_frame(shown, stamp, lens, eye.world(), meshes, lights, environment_settings, editor_view && view_flags.grid, grid_spacing,
+    return renderer::extract_frame(shown, stamp, lens, eye.world(), parts.meshes, parts.lights, parts.environment, editor_view && view_flags.grid, grid_spacing,
                                    std::move(particle_batches));
 }
 effects::ParticleSystem &EditorSession::shown_particles() { return runtime_ ? runtime_->particles : edit_particles_; }
