@@ -1,8 +1,11 @@
 # Milestone 7 plan: the standalone player and packaging
 
 Branch `milestone-7`, worktree `D:\AI\GameEngine-Integration`, created from `main` at `0f378c0` (the Milestone 6 merge).
-**Status: proposed 2026-11-06, waiting for your decisions (section 6).** Do not merge into `main` without the user's
-approval.
+**Status: approved 2026-11-06.** Do not merge into `main` without the user's approval.
+
+Decisions (2026-11-06), the recommended option each time: Play's runtime moves into `Engine/Runtime`, shared by the
+editor and the player; content ships as one pack with an index and hashes, in the assets' own formats; Visual Studio's
+runtime DLLs ship beside the player; the player has a start screen, a pause menu and settings; scripts can load scenes.
 
 Goal: a game made in the editor ships as a folder that runs on its own, as Unreal's **Package Project** makes one. The
 player is a small executable with no editor in it. It opens the game's start scene from a single content pack, plays it
@@ -178,4 +181,4 @@ starts in the game).
 
 ## 8. Progress
 
-Nothing yet: the plan waits for your decisions.
+Nothing yet.
