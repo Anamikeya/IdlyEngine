@@ -1,0 +1,73 @@
+#pragma once
+// How a scene is drawn now (Milestone 7, D1): the pose each skinned model is in, where things attached to a joint are,
+// what a Ragdoll would build, and what the scene's animators and emitters give their systems. The same answers for the
+// editor's scene while editing and for a play session's, so the editor, Play and the player agree. A view holds
+// references only, and answers for as long as what it names lives.
+#include <engine/animation/animation.h>
+#include <engine/effects/particles.h>
+#include <engine/physics/ragdoll.h>
+#include <engine/renderer/RenderSnapshot.hpp>
+#include <engine/runtime/game_content.h>
+#include <engine/scene/Scene.hpp>
+#include <array>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace engine::runtime {
+
+class SceneView {
+public:
+    // `host_poses` are poses a host set (tests, previews), which win over everything; `ragdoll_pose` gives the pose of an
+    // entity lying as a ragdoll, null for any other.
+    SceneView(const Scene &scene, const GameContent &content, const animation::AnimationSystem &animation,
+              const std::map<EntityId, renderer::Pose> *host_poses = nullptr, std::function<renderer::Pose(EntityId)> ragdoll_pose = {});
+
+    const Scene &scene() const { return scene_; }
+    const GameContent &content() const { return content_; }
+    // The host's pose for the entity; null when it set none.
+    renderer::Pose host_pose(EntityId) const;
+    // The pose the entity is drawn with now: the host's, else its ragdoll's, else its animator's. Null: its rest pose.
+    renderer::Pose shown_pose(EntityId) const;
+    // The model-space transform of a joint of the entity's model as drawn now; empty when it has no such joint.
+    std::optional<animation::JointMatrix> joint_model(EntityId, std::string_view joint) const;
+    // What an attachment on the way up from `id` does to its scene transform: drawn = correction * scene. Identity when
+    // nothing is attached. `records` finds entities, so a frame can use its snapshot.
+    std::array<double, 16> attachment_correction(EntityId, const std::function<std::optional<EntityRecord>(EntityId)> &records) const;
+    // Where the entity is drawn: its scene transform, moved by the joint it or an ancestor is attached to.
+    std::optional<WorldTransform> drawn_world(EntityId) const;
+    // A joint of the entity's model as drawn now (its pose, or its rest pose), in world space.
+    std::optional<WorldTransform> joint_world(EntityId, std::string_view joint) const;
+    // The lowest joint of the entity as drawn, in the world: where a foot lands. Its origin when it has no pose.
+    physics::Vec3 lowest_joint(EntityId) const;
+    // The clips the entity's animator plays, bound to its model's skeleton; null with the reason in `problem`.
+    std::shared_ptr<const animation::ClipSet> clip_set(EntityId, std::string *problem = nullptr) const;
+
+    // An entity's ragdoll as the builder reads it: its model, skeleton and plan, and where it is drawn.
+    struct RagdollBuild {
+        std::shared_ptr<const assets::MeshData> model;
+        physics::RagdollPlan plan;
+        std::array<double, 16> world{};
+    };
+    std::optional<RagdollBuild> ragdoll_build(EntityId, std::string &problem) const;
+
+    // The scene's animators, for its animation system; `playing` says which play now (edit mode plays only previews).
+    std::vector<animation::AnimatorInput> animator_inputs(const std::vector<EntityRecord> &entities, const std::function<bool(const EntityRecord &)> &playing,
+                                                          const std::function<void(const std::string &)> &problem) const;
+    // The scene's emitters, for its particle system; `shown` leaves out those it does not want (edit mode's hidden ones).
+    std::vector<effects::EmitterInput> emitter_inputs(const std::vector<EntityRecord> &entities, const std::function<bool(EntityId)> &shown,
+                                                      const std::function<void(const std::string &)> &problem) const;
+
+private:
+    const Scene &scene_;
+    const GameContent &content_;
+    const animation::AnimationSystem &animation_;
+    const std::map<EntityId, renderer::Pose> *host_poses_;
+    std::function<renderer::Pose(EntityId)> ragdoll_pose_;
+};
+
+} // namespace engine::runtime

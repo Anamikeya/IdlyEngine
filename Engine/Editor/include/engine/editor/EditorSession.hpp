@@ -10,6 +10,7 @@
 #include <engine/renderer/RenderSnapshot.hpp>
 #include <engine/renderer/ResourceRegistry.hpp>
 #include <engine/runtime/game_content.h>
+#include <engine/runtime/scene_view.h>
 #include <engine/scripting/scene_values.h>
 #include <engine/scripting/script_loader.h>
 #include <engine/scripting/script_runtime.h>
@@ -649,19 +650,13 @@ private:
     std::shared_ptr<const animation::Rig> rig_for(const std::shared_ptr<const assets::MeshData> &data, std::string &problem) const { return content_.rig_for(data, problem); }
     std::shared_ptr<const animation::ClipSet> clips_for(const EntityRecord &e, std::string &problem) const { return content_.clips_for(e, problem); }
     std::optional<assets::AssetMetadata> asset_meta(const AssetRef &ref) const { return content_.asset_meta(ref); }
-    // The model-space transform of a joint of the entity's model as drawn now; empty when it has no such joint.
-    std::optional<animation::JointMatrix> joint_model(EntityId, std::string_view joint) const;
+    // How the shown scene is drawn now: its poses, attachments and ragdolls (Milestone 7).
+    runtime::SceneView view() const;
     // What an attachment on the way up from `id` does to its scene transform: drawn = correction * scene. Identity when
     // nothing is attached. `records` finds entities, so a frame can use its snapshot.
     std::array<double, 16> attachment_correction(EntityId id, const std::function<std::optional<EntityRecord>(EntityId)> &records) const;
     void keep_events(std::vector<animation::AnimationEvent> events);
-    // An entity's ragdoll as the builder reads it: its model, skeleton and plan, and where it is drawn.
-    struct RagdollBuild {
-        std::shared_ptr<const assets::MeshData> model;
-        physics::RagdollPlan plan;
-        std::array<double, 16> world{};
-    };
-    std::optional<RagdollBuild> ragdoll_build(EntityId, std::string &problem) const;
+    std::optional<runtime::SceneView::RagdollBuild> ragdoll_build(EntityId, std::string &problem) const;
     // Poses the run's ragdolls from their bodies; tick() calls it after physics.
     void pose_ragdolls();
     // The lowest joint of the entity as drawn, in the world: where a foot lands. Its origin when it has no pose.

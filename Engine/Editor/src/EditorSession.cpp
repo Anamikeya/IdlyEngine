@@ -478,7 +478,7 @@ Result<Transform> EditorSession::local_from_world(EntityId parent, const WorldTr
         // The frame the entity's transform is relative to, as drawn: its parent's, then the joint it is attached to.
         auto frame = glm::make_mat4(drawn_world(parent)->matrix.data());
         if (bone)
-            if (const auto joint = joint_model(parent, *bone)) frame *= glm::dmat4(glm::make_mat4(joint->data()));
+            if (const auto joint = view().joint_model(parent, *bone)) frame *= glm::dmat4(glm::make_mat4(joint->data()));
         local = glm::inverse(frame) * local;
     }
     glm::dvec3 scale, position, skew;
@@ -1410,27 +1410,7 @@ effects::ParticleSystem &EditorSession::shown_particles() { return runtime_ ? ru
 const effects::ParticleSystem &EditorSession::shown_particles() const { return runtime_ ? runtime_->particles : edit_particles_; }
 std::vector<effects::EmitterInput> EditorSession::emitter_inputs(const std::vector<EntityRecord> &entities,
                                                                   const std::function<void(const std::string &)> &problem) const {
-    std::vector<effects::EmitterInput> inputs;
-    const auto &shown = scene();
-    for (const auto &e : entities) {
-        const auto &emitter = e.components.emitter;
-        if (!emitter || emitter->effect.empty() || (!runtime_ && hidden(e.id))) continue;
-        std::string why;
-        const auto source = effect_source(emitter->effect, why);
-        if (!source) { problem(why); continue; }
-        effects::EmitterInput in;
-        in.entity = e.id;
-        in.effect = source->data;
-        in.asset = source->id.value;
-        in.revision = source->revision;
-        (void)shown;
-        if (const auto world = drawn_world(e.id)) in.world = world->matrix;
-        in.auto_play = emitter->auto_play;
-        in.loop = emitter->loop;
-        in.rate_scale = emitter->rate_scale;
-        inputs.push_back(std::move(in));
-    }
-    return inputs;
+    return view().emitter_inputs(entities, [this](EntityId id) { return runtime_ || !hidden(id); }, problem);
 }
 void EditorSession::advance_effects(std::chrono::nanoseconds elapsed) {
     if (runtime_ || !view_flags.effects || elapsed.count() <= 0) return;
@@ -2112,37 +2092,10 @@ animation::AnimationSystem &EditorSession::animation() { return runtime_ ? runti
 const animation::AnimationSystem &EditorSession::animation() const { return runtime_ ? runtime_->animation : edit_animation_; }
 std::vector<animation::AnimatorInput> EditorSession::animator_inputs(const std::vector<EntityRecord> &entities,
                                                                      const std::function<void(const std::string &)> &problem) const {
-    std::vector<animation::AnimatorInput> inputs;
-    for (const auto &e : entities) {
-        const auto &a = e.components.animator;
-        if (!a) continue;
-        std::string why;
-        auto clips = clips_for(e, why);
-        if (!why.empty()) problem(why);
-        if (!clips) continue;
-        animation::AnimatorInput in;
-        in.entity = e.id;
-        in.clips = std::move(clips);
-        in.clip = a->clip;
-        in.speed = a->speed;
-        in.loop = a->loop;
-        in.start_time = a->start_time;
-        // Edit mode plays only the preview the author asked for; Play plays everything.
-        in.playing = runtime_ || (view_flags.animations && a->preview);
-        if (const auto world = drawn_world(e.id)) in.world = world->matrix;
-        if (const auto source = asset_meta(a->clips.empty() ? e.components.mesh->mesh_asset : a->clips)) in.events = source->events;
-        inputs.push_back(std::move(in));
-    }
-    return inputs;
+    // Edit mode plays only the preview the author asked for; Play plays everything.
+    return view().animator_inputs(entities, [this](const EntityRecord &e) { return runtime_ || (view_flags.animations && e.components.animator->preview); }, problem);
 }
-std::shared_ptr<const animation::ClipSet> EditorSession::clip_set(EntityId id, std::string *problem) const {
-    const auto record = scene().inspect(id);
-    std::string why = "it has no animator";
-    std::shared_ptr<const animation::ClipSet> clips;
-    if (record && record->components.animator) clips = clips_for(*record, why);
-    if (problem) *problem = why;
-    return clips;
-}
+std::shared_ptr<const animation::ClipSet> EditorSession::clip_set(EntityId id, std::string *problem) const { return view().clip_set(id, problem); }
 std::shared_ptr<const animation::Rig> EditorSession::rig(EntityId id) const {
     const auto record = scene().inspect(id);
     if (!record || !record->components.mesh) return nullptr;
@@ -2171,52 +2124,11 @@ void EditorSession::restart_animations() {
     animation().restart();
     recent_events_.clear();
 }
-std::optional<animation::JointMatrix> EditorSession::joint_model(EntityId id, std::string_view joint) const {
-    const auto record = scene().inspect(id);
-    if (!record || !record->components.mesh) return std::nullopt;
-    const auto data = model(record->components.mesh->mesh_asset);
-    if (!data || data->skin.empty()) return std::nullopt;
-    const auto &joints = data->skin.joints;
-    const auto at = std::find_if(joints.begin(), joints.end(), [&](const assets::Joint &j) { return j.name == joint; });
-    if (at == joints.end()) return std::nullopt;
-    const auto index = static_cast<std::size_t>(at - joints.begin());
-    const renderer::Pose posed = shown_pose(id);
-    if (posed && posed->size() == joints.size()) return (*posed)[index];
-    std::string why;
-    if (const auto skeleton = rig_for(data, why)) return (*skeleton->rest_pose())[index];
-    return std::nullopt;
-}
 std::array<double, 16> EditorSession::attachment_correction(EntityId id, const std::function<std::optional<EntityRecord>(EntityId)> &records) const {
-    // Each attachment moves its subtree by W(parent) * joint * W(parent)^-1; outer ones apply first (D2).
-    std::vector<std::pair<EntityId, std::string>> attachments;
-    std::set<EntityId> seen;
-    for (auto record = records(id); record && seen.insert(record->id).second; record = record->parent ? records(record->parent) : std::nullopt)
-        if (record->components.attach && record->parent) attachments.emplace_back(record->parent, record->components.attach->bone);
-    glm::dmat4 correction(1);
-    for (auto it = attachments.rbegin(); it != attachments.rend(); ++it) {
-        const auto joint = joint_model(it->first, it->second);
-        const auto parent = scene().world_transform(it->first);
-        if (!joint || !parent) continue; // An unknown joint leaves it on its parent.
-        const auto w = glm::make_mat4(parent->matrix.data());
-        correction = correction * w * glm::dmat4(glm::make_mat4(joint->data())) * glm::inverse(w);
-    }
-    std::array<double, 16> out{};
-    std::copy_n(glm::value_ptr(correction), 16, out.begin());
-    return out;
+    return view().attachment_correction(id, records);
 }
-std::optional<WorldTransform> EditorSession::drawn_world(EntityId id) const {
-    const auto world = scene().world_transform(id);
-    if (!world) return std::nullopt;
-    const auto correction = attachment_correction(id, [this](EntityId at) { return scene().inspect(at); });
-    if (correction == animation::identity) return world;
-    return copy(glm::make_mat4(correction.data()) * glm::make_mat4(world->matrix.data()));
-}
-std::optional<WorldTransform> EditorSession::joint_world(EntityId id, std::string_view joint) const {
-    const auto model_space = joint_model(id, joint);
-    const auto world = drawn_world(id);
-    if (!model_space || !world) return std::nullopt;
-    return copy(glm::make_mat4(world->matrix.data()) * glm::dmat4(glm::make_mat4(model_space->data())));
-}
+std::optional<WorldTransform> EditorSession::drawn_world(EntityId id) const { return view().drawn_world(id); }
+std::optional<WorldTransform> EditorSession::joint_world(EntityId id, std::string_view joint) const { return view().joint_world(id, joint); }
 std::vector<EditorSession::BoneLine> EditorSession::bone_lines(EntityId only) const {
     std::vector<BoneLine> lines;
     for (const auto &e : scene().snapshot().entities) {
@@ -2273,11 +2185,15 @@ Result<commands::Receipt> EditorSession::assign_clip(EntityId id, const std::str
     animator.clip = clip;
     return execute(commands::SetAnimator{id, animator}, clip.empty() ? "Clear Clip" : "Play " + clip);
 }
-renderer::Pose EditorSession::shown_pose(EntityId id) const {
-    if (auto host = pose(id)) return host;
+renderer::Pose EditorSession::shown_pose(EntityId id) const { return view().shown_pose(id); }
+runtime::SceneView EditorSession::view() const {
+    std::function<renderer::Pose(EntityId)> lying;
     if (runtime_)
-        if (const auto run = runtime_->ragdolls.find(id); run != runtime_->ragdolls.end() && run->second.pose) return run->second.pose;
-    return animation().pose(id);
+        lying = [this](EntityId id) -> renderer::Pose {
+            const auto run = runtime_->ragdolls.find(id);
+            return run == runtime_->ragdolls.end() ? nullptr : run->second.pose;
+        };
+    return runtime::SceneView(scene(), content_, animation(), &poses_, std::move(lying));
 }
 // ---- Ragdolls and debris (D7, D11) ----
 namespace {
@@ -2296,68 +2212,8 @@ Rigid rigid(const glm::dmat4 &m) {
     return out;
 }
 glm::dmat4 widen(const animation::JointMatrix &m) { return glm::dmat4(glm::make_mat4(m.data())); }
-physics::RagdollSettings ragdoll_settings(const RagdollComponent &r) {
-    physics::RagdollSettings s;
-    s.density = float(r.density);
-    s.cone = float(glm::radians(r.swing_degrees));
-    s.twist = float(glm::radians(r.twist_degrees));
-    s.joint_friction = float(r.joint_friction);
-    for (const auto &b : r.bones)
-        s.bones.push_back({b.bone, b.body == RagdollBody::Own ? 1 : b.body == RagdollBody::None ? 0 : -1, float(b.radius), float(b.density),
-                           b.swing_degrees < 0 ? -1.0f : float(glm::radians(b.swing_degrees)),
-                           b.twist_degrees < 0 ? -1.0f : float(glm::radians(b.twist_degrees))});
-    return s;
 }
-}
-std::optional<EditorSession::RagdollBuild> EditorSession::ragdoll_build(EntityId id, std::string &problem) const {
-    problem.clear();
-    const auto record = scene().inspect(id);
-    if (!record || !record->components.ragdoll) { problem = "it has no ragdoll"; return std::nullopt; }
-    const auto say = [&](const std::string &why) -> std::optional<RagdollBuild> {
-        problem = "Ragdoll on '" + record->name + "' cannot be built: " + why;
-        return std::nullopt;
-    };
-    const auto &m = record->components.mesh;
-    if (!m || m->mesh_asset.empty()) return say("its entity draws no model");
-    const auto data = model(m->mesh_asset);
-    if (!data) return say("its model cannot be loaded");
-    if (data->skin.empty()) return say("model '" + m->mesh_asset.path + "' has no skeleton");
-    const auto drawn = drawn_world(id);
-    if (!drawn) return say("it has no place in the world");
-    const glm::dmat4 world = glm::make_mat4(drawn->matrix.data());
-    const auto split = rigid(world);
-    const double s = split.scale.x;
-    if (!(s > 1e-9) || std::abs(split.scale.y - s) > 1e-4 * s || std::abs(split.scale.z - s) > 1e-4 * s)
-        return say("its scale must be the same on every axis");
-    // The skeleton at rest as it stands in the world, in meters, with the box of the skin each joint moves.
-    const auto rest = assets::rest_pose(data->skin);
-    const auto &flesh = content_.flesh_for(data);
-    std::vector<physics::RagdollJoint> skeleton;
-    skeleton.reserve(rest.size());
-    for (std::size_t j = 0; j < rest.size(); ++j) {
-        const auto joint = rigid(glm::scale(glm::dmat4(1), glm::dvec3(s)) * widen(rest[j]));
-        physics::RagdollJoint out;
-        out.name = data->skin.joints[j].name;
-        out.parent = data->skin.joints[j].parent;
-        out.rest = joint.pose;
-        if (flesh.any[j]) {
-            out.skinned = true;
-            // The joint's own space is scaled as the joint is; the builder wants meters.
-            const auto &box = flesh.boxes[j];
-            const glm::dvec3 lo = glm::dvec3(box.min[0], box.min[1], box.min[2]) * joint.scale.x;
-            const glm::dvec3 hi = glm::dvec3(box.max[0], box.max[1], box.max[2]) * joint.scale.x;
-            out.flesh_min = {float(lo.x), float(lo.y), float(lo.z)};
-            out.flesh_max = {float(hi.x), float(hi.y), float(hi.z)};
-        }
-        skeleton.push_back(std::move(out));
-    }
-    RagdollBuild build;
-    build.model = data;
-    build.plan = physics::plan_ragdoll(skeleton, ragdoll_settings(*record->components.ragdoll));
-    if (!build.plan.ok()) return say(build.plan.problem);
-    std::copy_n(glm::value_ptr(world), 16, build.world.begin());
-    return build;
-}
+std::optional<runtime::SceneView::RagdollBuild> EditorSession::ragdoll_build(EntityId id, std::string &problem) const { return view().ragdoll_build(id, problem); }
 std::optional<physics::RagdollPlan> EditorSession::ragdoll_plan(EntityId id, std::string *problem) const {
     std::string why;
     auto build = ragdoll_build(id, why);
@@ -2507,20 +2363,7 @@ Result<std::uint64_t> EditorSession::spawn_debris(EntityId look, const Vec3 &pos
 std::vector<physics::DebrisState> EditorSession::debris() const {
     return runtime_ ? runtime_->physics->debris() : std::vector<physics::DebrisState>{};
 }
-physics::Vec3 EditorSession::lowest_joint(EntityId id) const {
-    const auto world = drawn_world(id);
-    if (!world) return {};
-    const glm::dmat4 m = glm::make_mat4(world->matrix.data());
-    glm::dvec3 lowest(m[3]);
-    if (const auto posed = shown_pose(id); posed && !posed->empty()) {
-        lowest.y = std::numeric_limits<double>::max();
-        for (const auto &joint : *posed) {
-            const glm::dvec3 p(m * glm::dvec4(joint[12], joint[13], joint[14], 1));
-            if (p.y < lowest.y) lowest = p;
-        }
-    }
-    return {float(lowest.x), float(lowest.y), float(lowest.z)};
-}
+physics::Vec3 EditorSession::lowest_joint(EntityId id) const { return view().lowest_joint(id); }
 namespace {
 bool names(std::string_view clip, std::string_view part) {
     return !std::ranges::search(clip, part, [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); }).empty();
