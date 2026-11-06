@@ -208,3 +208,28 @@ starts in the game).
 - **Tests:** `runtime_tests` (5, new): the sample played on a `PlaySession` from its folder with no editor, two runs from
   one scene and input agreeing tick for tick, and `Game.project`. `editor_package_tests` (3, new): the editor's project
   settings. Both presets pass 624 of 624; the 616 before are unchanged.
+- **The real editor on it:** `--smoke` and `--render-test` (75 of 75, Fox falling as a ragdoll in Play among them) and
+  the vault's real-input run (14 of 14) pass on the Release build. Milestone 5's shooter run waits for slice 1's checks,
+  as the desktop was in use.
+
+### Slice 1: content sources and the pack (done 2026-11-07)
+
+- **`ContentSource`** (`content_source.h`): what an asset database reads, listed and read by asset path. `folder_content`
+  is a folder, with the database's old checks (a link out of the folder is refused); writes go to its folder.
+- **`ContentPack`** (`content_pack.h`): the format of D3. `write_pack` sorts the files by path, takes bytes or a file to
+  copy from, hashes each with SHA-256 as it copies, and renames a temporary file into place, so the same files give the
+  same pack and a pack is never half written. `ContentPack::open` checks the magic, the version, that the header fits
+  the file, the index's hash, and every entry: an asset path, ascending, inside the data. A read checks the file's hash;
+  each read has a stream of its own, so reads need nothing shared. SHA-256 is the engine's own (FIPS 180-4), checked
+  against the standard digests.
+- **`AssetDatabase`** opens over any source: its scan lists the source, and every read goes through it. On a pack every
+  write (create, save, move, clip events, import, removing redirectors) fails with InvalidState naming the pack, and
+  changes nothing; `find_missing` finds nothing missing in a pack.
+- **Scripts** load through the database's source (`package_loader` with a source), so `require` works from a pack.
+  `GameContent::open` takes a source too.
+- **Found while testing:** a loop over `list().value()` of a temporary `Result` dangles in C++20 and saw no files; the
+  test holds the listing first.
+- **Tests:** `asset_tests` (6, `content_pack_tests.cpp`): SHA-256, round trips and identical bytes, refused paths, every
+  kind of damage refused with a message, the sample's whole asset folder read from a pack as from the folder, and a pack's
+  database refusing writes. `runtime_tests` (1): the sample played from a pack exactly as from its folder, tick for tick,
+  scripts included. Both presets pass 631 of 631.

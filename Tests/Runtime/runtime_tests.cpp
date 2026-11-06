@@ -3,6 +3,7 @@
 // ozz, Lua and game; no window.
 #include "engine/test/test.h"
 
+#include <engine/assets/content_pack.h>
 #include <engine/runtime/frame_parts.h>
 #include <engine/runtime/game_content.h>
 #include <engine/runtime/play_session.h>
@@ -134,6 +135,54 @@ ENGINE_TEST(the_same_scene_and_input_give_the_same_run)
 		ENGINE_REQUIRE(ha.score == hb.score && ha.ammo == hb.ammo && ha.time_remaining == hb.time_remaining && ha.targets_remaining == hb.targets_remaining);
 	}
 	ENGINE_CHECK(a.value()->game()->shots().size() + a.value()->game()->counters().muzzle_flashes > 0);
+}
+
+// Slice 1: the sample's assets in a content pack play exactly as from the folder, scripts included.
+ENGINE_TEST(the_sample_plays_the_same_from_a_content_pack_as_from_its_folder)
+{
+	const auto assets_folder = sample / "Assets";
+	const auto folder = fs::temp_directory_path() / "engine-runtime-pack";
+	fs::remove_all(folder);
+	fs::create_directories(folder);
+	const auto source = assets::folder_content(assets_folder);
+	ENGINE_REQUIRE(static_cast<bool>(source));
+	const auto listed = source.value()->list();
+	ENGINE_REQUIRE(static_cast<bool>(listed));
+	std::vector<assets::PackFile> files;
+	for (const auto& f : listed.value()) files.push_back({f.path, assets_folder / fs::path(std::u8string(f.path.begin(), f.path.end()))});
+	ENGINE_REQUIRE(static_cast<bool>(assets::write_pack(folder / "Physics Shooter.pak", files)));
+	const auto pack = assets::ContentPack::open(folder / "Physics Shooter.pak");
+	ENGINE_REQUIRE(static_cast<bool>(pack));
+	GameContent from_folder, from_pack;
+	ENGINE_REQUIRE(from_folder.open(assets_folder));
+	ENGINE_REQUIRE(from_pack.open(std::shared_ptr<const assets::ContentSource>(pack.value())));
+	ENGINE_CHECK(from_pack.folder().empty());
+	ENGINE_CHECK(from_pack.package_name_of(from_pack.database()->assets().front().id).starts_with("/Game/"));
+	const auto snapshot = read_sample("physics_shooter.scene");
+	auto a = PlaySession::start(snapshot, from_folder), b = PlaySession::start(snapshot, from_pack);
+	ENGINE_REQUIRE(static_cast<bool>(a) && static_cast<bool>(b));
+	ENGINE_REQUIRE(b.value()->scripts() != nullptr);
+	ENGINE_CHECK_EQ(b.value()->scripts()->runtime().instances().size(), std::size_t{2});
+	std::vector<std::string> folder_problems, pack_problems;
+	for (auto* run : {a.value().get(), b.value().get()}) run->game()->start();
+	for (int i = 0; i < 180; ++i) {
+		const auto left = frame(*a.value(), folder_problems), right = frame(*b.value(), pack_problems);
+		ENGINE_REQUIRE(left.meshes.size() == right.meshes.size());
+		for (auto* run : {a.value().get(), b.value().get()}) {
+			run->game()->look(i % 60 < 30 ? 2.0 : -2.0, 0.3);
+			run->set_input(firing_forward());
+			run->update(PlaySession::fixed_step);
+		}
+		const auto x = a.value()->scene().snapshot(), y = b.value()->scene().snapshot();
+		ENGINE_REQUIRE(x.entities.size() == y.entities.size());
+		for (std::size_t e = 0; e < x.entities.size(); ++e) ENGINE_REQUIRE(x.entities[e] == y.entities[e]);
+		ENGINE_REQUIRE(a.value()->game()->hud().score == b.value()->game()->hud().score);
+	}
+	ENGINE_CHECK(pack_problems.empty());
+	ENGINE_CHECK(folder_problems == pack_problems);
+	ENGINE_CHECK(b.value()->game()->counters().footsteps > 0);
+	ENGINE_CHECK(b.value()->scripts()->runtime().take_errors().empty());
+	fs::remove_all(folder);
 }
 
 // ---- Game.project (D2) ----

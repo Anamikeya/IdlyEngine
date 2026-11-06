@@ -27,6 +27,20 @@ Result<void> GameContent::open(const std::filesystem::path &folder) {
     return {};
 }
 
+Result<void> GameContent::open(std::shared_ptr<const assets::ContentSource> content) {
+    if (!content) return fail(ErrorCode::InvalidArgument, "There is no content to open");
+    folder_ = content->folder();
+    database_.reset();
+    resolved_.clear();
+    rigs_.clear(); clip_sets_.clear(); flesh_.clear();
+    if (auto mounted = packages_.mount(game_mount, folder_); !mounted) return mounted;
+    packages_scans_.reset();
+    auto database = assets::AssetDatabase::open(std::move(content));
+    if (!database) return database.error();
+    if (auto scanned = database.value().scan(); !scanned) return scanned.error();
+    database_.emplace(std::move(database.value()));
+    return {};
+}
 Result<void> GameContent::mount(const std::filesystem::path &folder) {
     folder_ = folder;
     packages_scans_.reset();
@@ -284,7 +298,11 @@ std::size_t GameContent::release_unused(const std::set<assets::AssetId> &used) {
     return freed;
 }
 
-scripting::ScriptLoader GameContent::script_loader() const { return scripting::package_loader(packages()); }
+scripting::ScriptLoader GameContent::script_loader() const {
+    // Through the catalogue's own content, a folder or a pack; with no catalogue, nothing resolves anyway.
+    if (database_) return scripting::package_loader(packages(), database_->source());
+    return scripting::package_loader(packages());
+}
 std::function<std::string(const AssetRef &)> GameContent::script_names() const {
     return [this](const AssetRef &ref) {
         const auto name = package_name_of(assets::AssetId{ref.id});

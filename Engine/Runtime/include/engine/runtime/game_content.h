@@ -46,6 +46,9 @@ public:
     Result<void> open(const std::filesystem::path &folder);
     // Mounts `folder` as /Game and catalogues nothing, for a host with no project yet.
     Result<void> mount(const std::filesystem::path &folder);
+    // The same as open() over content that is not a folder: a content pack (Milestone 7, D3), whose files cannot be
+    // changed. folder() is then empty.
+    Result<void> open(std::shared_ptr<const assets::ContentSource> content);
     const std::filesystem::path &folder() const { return folder_; }
     // The catalogue, empty when there is no asset folder. Looking something up loads it, which changes no document, so
     // these answer for a const content too.
