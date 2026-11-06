@@ -1,0 +1,181 @@
+# Milestone 7 plan: the standalone player and packaging
+
+Branch `milestone-7`, worktree `D:\AI\GameEngine-Integration`, created from `main` at `0f378c0` (the Milestone 6 merge).
+**Status: proposed 2026-11-06, waiting for your decisions (section 6).** Do not merge into `main` without the user's
+approval.
+
+Goal: a game made in the editor ships as a folder that runs on its own, as Unreal's **Package Project** makes one. The
+player is a small executable with no editor in it. It opens the game's start scene from a single content pack, plays it
+with the same code as the editor's Play, scripts included, and gives the player a start screen, a pause menu and their
+own settings. **Package Project** in the editor, or one command line, gathers what the game's scenes use, writes the
+pack and puts the player, its shaders, the C++ runtime and the licence notices beside it. The Physics Shooter is packaged
+and played from a folder outside the repository, won and lost with real input.
+
+## 1. Audit
+
+### Git
+
+| Check | Result |
+|---|---|
+| `main` | `0f378c0` *Merge Milestone 6: scripting*, pushed to `origin` with `milestone-6` (`c63d800`) |
+| This worktree | `milestone-7`, new, at `main`. Untracked files from earlier runs (`audit.txt`, `build-log.txt`, `smoke-*`, `imgui.ini`, `docs/UNREAL_UX_REFERENCE.md`) are left alone |
+| Tests | 616 CTest entries pass at `7a9aace`, whose files `main` matches |
+
+### What exists
+
+| Area | State after Milestone 6 | What the player needs |
+|---|---|---|
+| Play | `EditorSession` (`Engine/Editor`, 2,880 lines) holds Play's runtime: a copy of the scene with its own command bus, physics, `Game`, `ScriptWorld`, animation, particles and ragdolls, the fixed tick, Restart, and the frame it draws. About a third of the file is that runtime, woven with edit-mode work (previews, selection, undo) | The same runtime without the editor |
+| Projects | A project is a folder with an `Assets` folder; nothing says which scene starts the game, what it is called or how its window opens | Project settings |
+| Assets | `AssetDatabase` catalogues a folder and imports on first use. The importers are pure functions over bytes, but the database itself reads files and directories with `std::filesystem`. Scanning only reads; writing happens only on import, create, rename and saves | Reading from a pack, and nothing written |
+| Scripts | `package_loader` reads scripts through the `VirtualFileSystem`'s `/Game` mount, which maps names to files on disk | The same, from a pack |
+| Renderer | `DesktopRenderer` draws the scene into the viewport's image, and ImGui draws the UI over the window with it. Nine Filament materials are compiled by `matc` at build time into the build folder, and the editor finds them by an absolute path compiled in (`EDITOR_MATERIAL_DIR`). The sample is found the same way (`ENGINE_SAMPLES_DIR`) | Materials found beside the executable, and no build path compiled in |
+| Window and input | `Main.cpp`: GLFW, ImGui, the editor's UI. `GameInput` turns keys and mouse into actions while the game holds the mouse; `draw_game_hud` draws the HUD with ImGui | The same input and HUD in a window of its own |
+| Executable | `engine_editor.exe`, 8.8 MB, links Filament, GLFW and everything else statically, but the MSVC runtime dynamically (`/MD`): `VCRUNTIME140.dll`, `VCRUNTIME140_1.dll`, `MSVCP140.dll`, `MSVCP140_2.dll`, which a clean Windows does not have. The `api-ms-win-crt-*` files are Windows 10's own | The runtime DLLs shipped, or not needed |
+| The sample | 22.4 MB in 122 files: two GLB models (14.9 MB), twelve JPEG textures (5.9 MB), one HDR sky (1.4 MB), four scenes, 30 materials, effects and scripts. Every scene and material names its assets by ID and path | All of it, as the shooter uses all of it |
+
+### Tools
+
+Nothing new needs fetching. `matc` is built with Filament, as now; the C++ runtime DLLs come from Visual Studio's own
+redistributable folder (`VC\Redist\MSVC\14.44.35112\x64\Microsoft.VC143.CRT`), which Microsoft lets applications ship
+beside themselves. Texture compression (KTX2, Basis) would need new tools, which is why it is not in this milestone.
+
+## 2. Architecture
+
+```text
+Engine/Runtime (new)   PlaySession: a play session's scene copy, bus, physics, game, scripts, animation, particles,
+                       ragdolls, the fixed tick, Restart, scene loads and the frame; ContentServices for the assets
+Engine/Assets          ContentSource: a folder (read and write) or a pack (read only); AssetDatabase and the VFS read
+                       through it. The pack format, its writer and reader. Cooking: what a set of scenes needs
+Engine/Project (new)   ProjectSettings: Game.project, read and written
+Engine/Editor          EditorSession runs Play on a PlaySession; Project Settings; Package Project
+Player (new)           engine_player.exe: the window, the view, input, the HUD, the start screen, pause menu, settings
+Tools                  engine_editor --package <project> <folder>: the same packaging without a window
+```
+
+**D1. One runtime for Play and the player.** Play's runtime moves out of `EditorSession` into `Engine/Runtime` as
+`PlaySession`, without changing what it does: the editor's Play, Simulate, Restart, scripts, ragdolls and effects run on
+it, and so does the player. `PlaySession` gets its models, clips, effects and scripts from a `ContentServices` interface,
+which the editor implements over its asset database and the player over the pack. So a game plays the same in the editor
+and packaged, and a test can show it: the same input, tick for tick, in both.
+
+**D2. Project settings.** `Game.project` at the project's root, a versioned key/value text file like the others: the
+game's name and version, its start scene, the scenes to package, and the window's first size, mode and vsync. The editor
+creates it for a project that has none (the Physics Shooter's start scene is `physics_shooter.scene`) and edits it in
+**Edit > Project Settings**. The player reads the copy in the package.
+
+**D3. The content pack.** One file, `<Game>.pak`: a header, the files' bytes one after another, and an index of their
+paths, offsets, sizes and SHA-256. Nothing is compressed. The player mounts it as `/Game`; a file whose hash does not
+match, or a path that leaves the root, is refused. `AssetDatabase` and the script loader read through a `ContentSource`,
+so a pack and a folder look alike to them, except that a pack cannot be written. The files keep their formats (PNG, JPEG,
+GLB, HDR, Lua, scenes, materials, `.meta`), so packaged content imports exactly as it does in the editor.
+
+**D4. Cooking: what the game uses, and only that.** From the scenes the project packages, the cook follows every
+reference: models and their `.meta` (clip events), materials and their maps, environments, effects and their images,
+scripts and what they `require`, and assets that script properties name. Redirectors are followed and not shipped. A
+reference to nothing stops the cook with the scene, entity and component it came from; an unused asset is listed and
+left out. The cook is deterministic: the same project gives the same pack, byte for byte.
+
+**D5. Package Project.** **File > Package Project...** asks for a folder and runs as a task with a progress bar and
+Cancel; `engine_editor --package <project> <folder>` does the same from a command line. The folder holds `<Game>.exe`
+(the player, renamed), `<Game>.pak`, `Game.project`, `materials\` (the nine `.filamat` files), the MSVC runtime DLLs
+(decision 3), and `THIRD_PARTY_NOTICES.txt`, built from the licences of every library linked in and the assets' credits.
+The Release player ships; the folder can be zipped and runs from anywhere. The packager writes into an empty folder, or
+one it made before, and never deletes anything else.
+
+**D6. The player.** `engine_player.exe` reads `Game.project` beside it, mounts the pack, opens a window (size, fullscreen
+or windowed, vsync from the settings) and draws the view filling it, with the HUD over it, through `DesktopRenderer` as
+the editor does. Then, with decision 4:
+- **Start screen:** the game's name, **Play**, **Settings** and **Quit**.
+- **Pause menu** on Esc: **Resume**, **Restart**, **Settings**, **Quit to the start screen**, and **Quit**. Losing the
+  window pauses, as in the editor.
+- **Settings:** resolution, fullscreen, vsync, mouse sensitivity and invert Y, kept in
+  `%LOCALAPPDATA%\<Game>\settings.ini`.
+
+Errors go to `%LOCALAPPDATA%\<Game>\Logs\<date>.log`; one that stops the game, such as a damaged pack or no OpenGL 4.1,
+also shows a message box saying what to do. Script errors and the game's issues are logged and the game goes on, as in
+Play. `--game-log`, `--perf-run` and `--perf-log` work as in the editor, so tests can read and time the packaged game.
+
+**D7. Loading another scene** (decision 5): `engine.game.load_scene("/Game/Levels/Two")` from a script, and the same
+from C++, replaces the play session's scene at the end of the tick and starts it fresh. In the editor's Play, Stop still
+returns to the scene being edited. The cook packages each scene a script names in a `load_scene` call written as a
+literal, and the scenes listed in the project settings.
+
+**D8. Out of scope:** other platforms, an installer, code signing, a custom icon or version resource in the executable,
+compressed or GPU-ready textures, streaming, mods, multiplayer, and a shipping build with assertions and test switches
+removed.
+
+## 3. Slices
+
+| # | Slice | Done when |
+|---|---|---|
+| 0 | **The runtime:** `Engine/Runtime` and `PlaySession`, Play's runtime moved out of `EditorSession` with no change in behavior; `ContentServices`; `Game.project` and Project Settings | Every existing test passes unchanged. `runtime_tests`: a session plays the sample from a folder without an editor; editor tests read and write project settings |
+| 1 | **Content sources and the pack:** `ContentSource` (folder, pack), `AssetDatabase` and the script loader reading through it, the pack writer and reader | `asset_tests`: round trips, every asset type imported from a pack, damaged headers, hashes, offsets and paths refused, writes refused, the same catalogue from a folder and its pack |
+| 2 | **Cooking:** the dependency walk of D4, its report, the deterministic pack | `asset_tests` and `editor_package_tests`: the sample's scenes need exactly the files they use; a missing reference named with its scene, entity and component; the same pack twice |
+| 3 | **The player:** window, view, input, HUD, the start screen, pause menu and settings, logs, error messages, `--game-log` and the timing switches | `player_tests` without a window (settings files, menus' state); the player runs the sample from its folder with real input |
+| 4 | **Package Project:** the menu and task, `--package`, the folder of D5, the notices | `editor_package_tests`: the folder's contents, nothing outside it written, a second package over the first; real input packages the sample from the menu |
+| 5 | **Scene loads** (decision 5) and **the same run in both:** `load_scene` from scripts, its cook; a test that the editor's Play and the player give the same run | `runtime_tests` and `scripting_tests`; the sample's scripted inputs played in both, compared tick for tick |
+| 6 | **The shipped shooter, fresh builds, report:** the sample packaged and played from a folder outside the repository, won and lost with real input; start-up time, pack size, frame rate in the player | The report from runs made in this milestone |
+
+Cut order if time runs short: scene loads, then the settings screen (the file stays), then the start screen (the player
+starts in the game).
+
+## 4. Tests
+
+| Area | Where |
+|---|---|
+| `PlaySession` with no editor: the sample's run, Restart, scripts, ragdolls, effects | `runtime_tests` (new) |
+| Everything Play did before the move, unchanged | The existing editor, gameplay and scripting tests, unchanged |
+| Project settings: defaults, round trip, bad values refused | `editor_package_tests` (new) |
+| Pack format: writing, reading, damage and escapes refused, read only | `asset_tests` |
+| Cooking: what a scene needs, missing references, determinism | `asset_tests`, `editor_package_tests` |
+| The package folder and `THIRD_PARTY_NOTICES.txt` | `editor_package_tests` |
+| Player settings and menus, without a window | `player_tests` (new) |
+| The same run in the editor's Play and the player | `runtime_tests` |
+| Real input: the packaged shooter won and lost from outside the repository; Package Project from the menu | `Tests/RealInput/milestone7_player.ps1`, `milestone7_package.ps1`, with the focus and idle guards |
+
+## 5. Risks
+
+- **Moving Play's runtime** touches everything Play does. It goes first, as a move with no change in behavior, guarded
+  by the 616 tests and the real-input runs of Milestones 5 and 6.
+- **The asset database's file access.** It reads, lists and writes files in many places; all of them go through
+  `ContentSource`, and writing is refused rather than half done for a pack.
+- **Paths compiled into the build.** The editor finds its materials and the sample by absolute paths. The player must not;
+  a test runs the package from a folder far from the build, and the player's code has no such path.
+- **Other machines.** The player needs OpenGL 4.1 and a 64-bit Windows 10 or later. Only this PC is here; the report will
+  say so. An unsigned executable may be stopped by SmartScreen on another PC.
+- **Real input** needs a free desktop; the packaged runs use the same guards.
+
+## 6. Decisions for the user
+
+1. **One runtime for Play and the player.** Recommended: move Play's runtime out of the editor into `Engine/Runtime` (D1),
+   so the player carries no editor and both play the same code. Alternative: the player runs the editor's session without
+   a window. That is quicker to build, but ships the editor's undo, import and project code inside every game.
+2. **What the content looks like.** Recommended: one pack file with an index and hashes (D3), in the assets' own formats.
+   Alternatives: the files loose in a `Content` folder, which is simplest but easy to change by hand; or, in addition,
+   converting textures to compressed GPU formats and models to an engine format at cook time, which loads faster and uses
+   less video memory but needs tools not in `resources`.
+3. **The C++ runtime.** Recommended: ship Visual Studio's four runtime DLLs beside the player (Microsoft allows it), so
+   the folder runs on a clean Windows. Alternatives: require the Visual C++ Redistributable to be installed; or build the
+   player and everything it links with the static runtime (`/MT`), which means a second build of Filament and every
+   library.
+4. **The player's menus.** Recommended: a start screen, a pause menu and a settings screen (D6). Alternative: straight
+   into the game, Esc to quit, settings only in the file.
+5. **Loading scenes from scripts.** Recommended: `engine.game.load_scene` in this milestone (D7), so a game can have more
+   than one level. Alternative: one scene a game until a later milestone.
+
+## 7. Acceptance
+
+- Both MSVC presets build from fresh folders. Every existing test passes, and none is removed or weakened.
+- The editor's Play, Simulate and Restart behave as before, on the new runtime.
+- **Package Project** writes a folder from which the Physics Shooter runs, copied to a folder outside the repository and
+  the build, with no build path, resources folder or Visual Studio needed by it.
+- The packaged shooter is won and lost with real input, its scripted vault included, and its settings are kept between
+  runs.
+- The same inputs give the same run, tick for tick, in the editor's Play and in the player.
+- The pack holds what the scenes use and nothing else; a damaged pack is refused with a message, not a crash.
+- The report gives the package's size, start-up time and frame rate, lists what was verified, how, and what was not.
+
+## 8. Progress
+
+Nothing yet: the plan waits for your decisions.

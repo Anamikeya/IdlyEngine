@@ -5,7 +5,7 @@ the **Physics Shooter**, made entirely from data on top of the engine's reusable
 
 ![The Physics Shooter running inside the editor](docs/evidence/m4/02_arena_playing.jpg)
 
-**Status:** Windows x64 with MSVC is the built and tested platform. Linux GCC has a preset but is not verified. 603 CTest entries
+**Status:** Windows x64 with MSVC is the built and tested platform. Linux GCC has a preset but is not verified. 616 CTest entries
 pass, along with GPU smoke tests and scripted runs that use real mouse and keyboard input. Hosted CI is set up in
 `.github/workflows/ci.yml` and runs for the first time with this repository.
 
