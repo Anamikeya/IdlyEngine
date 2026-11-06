@@ -65,6 +65,15 @@ if(TARGET engine::script_world)
 	set_target_properties(script_benchmark PROPERTIES FOLDER "Tests")
 endif()
 
+# The game's runtime without an editor (Milestone 7): the sample played from its folder, and project settings.
+if(TARGET engine::runtime)
+	gameengine_add_test_executable(runtime_tests
+		LABELS runtime integration
+		SOURCES Runtime/runtime_tests.cpp
+		LIBRARIES engine::runtime)
+	target_compile_definitions(runtime_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+endif()
+
 if(TARGET engine::effects)
 	gameengine_add_test_executable(effects_tests
 		LABELS effects unit
@@ -134,6 +143,11 @@ if(TARGET engine_editor_session)
 		SOURCES Editor/editor_shooter_tests.cpp
 		LIBRARIES engine_editor_session)
 	target_compile_definitions(editor_shooter_tests PRIVATE "GAMEENGINE_TEST_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+	gameengine_add_test_executable(editor_package_tests
+		LABELS editor unit
+		SOURCES Editor/editor_package_tests.cpp
+		LIBRARIES engine_editor_session)
+	target_compile_definitions(editor_package_tests PRIVATE "GAMEENGINE_TEST_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
 	target_compile_definitions(editor_panels_tests PRIVATE "GAMEENGINE_TEST_ASSETS_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/Assets\"")
 endif()
 

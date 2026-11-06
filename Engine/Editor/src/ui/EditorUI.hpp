@@ -132,6 +132,12 @@ struct EditorUI {
     UiMap ui_map;
     std::string_view hovered_context, focused_context; // Of the panels drawn this frame.
     bool show_history = false, show_shortcuts = false;
+    // Edit > Project Settings (Milestone 7): what is being edited, for which project, and what saving said.
+    bool show_project_settings = false, project_message_error = false;
+    std::optional<runtime::ProjectSettings> project_draft;
+    std::vector<std::string> project_scene_list;
+    std::filesystem::path project_draft_for;
+    std::string project_message;
     std::size_t history_scrolled = ~std::size_t(0);
     std::array<char, 128> shortcut_search{};
     std::string rebind_command; // The Keyboard Shortcuts panel is waiting for keys for this command.
@@ -196,6 +202,7 @@ struct EditorUI {
     void mark(std::string_view control);
     void history_panel();
     void shortcuts_panel();
+    void project_settings_panel();
     void begin_rebind(const std::string &id, int index);
     void finish_rebind();
     void move_selection_to_root();

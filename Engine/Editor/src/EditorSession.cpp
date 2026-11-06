@@ -1756,6 +1756,21 @@ Result<void> EditorSession::open_project(const std::filesystem::path &root) {
     // Its catalogue, package names, and the skeletons and clips of the old project's models, start afresh.
     return content_.open(asset_folder());
 }
+runtime::ProjectSettings EditorSession::project_settings() const {
+    if (auto read = runtime::read_project_settings(project_)) return read.value();
+    return runtime::default_project_settings(project_, document_);
+}
+bool EditorSession::has_project_settings() const { return !project_.empty() && runtime::read_project_settings(project_); }
+std::string EditorSession::project_settings_problem() const {
+    if (project_.empty()) return "No project is open";
+    const auto read = runtime::read_project_settings(project_);
+    return read || read.error().code == ErrorCode::NotFound ? std::string{} : read.error().message;
+}
+Result<void> EditorSession::save_project_settings(const runtime::ProjectSettings &settings) {
+    if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");
+    return runtime::save_project_settings(project_, settings);
+}
+std::vector<std::string> EditorSession::project_scenes() const { return project_.empty() ? std::vector<std::string>{} : runtime::project_scene_files(project_); }
 std::filesystem::path EditorSession::project_of(const std::filesystem::path &scene_file) {
     std::error_code ec;
     auto folder = std::filesystem::absolute(scene_file, ec).lexically_normal().parent_path();

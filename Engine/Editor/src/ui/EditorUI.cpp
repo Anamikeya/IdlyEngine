@@ -265,6 +265,7 @@ void EditorUI::draw() {
     picker_window();
     history_panel();
     shortcuts_panel();
+    project_settings_panel();
     confirm();
     project_dialog();
     layout_dialog();

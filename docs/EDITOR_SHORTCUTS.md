@@ -38,6 +38,7 @@ While a text field has the keyboard, only Ctrl+P and Ctrl+Shift+P fire.
 | Snap to Floor | `End` | Global | `Edit.SnapToFloor` |
 | Hide Selected | `H` | Global | `Edit.Hide` |
 | Unhide All | `Ctrl+H` | Global | `Edit.UnhideAll` |
+| Project Settings... |  | Global | `Edit.ProjectSettings` |
 | New Folder |  | Global | `Outliner.NewFolder` |
 
 ## Assets

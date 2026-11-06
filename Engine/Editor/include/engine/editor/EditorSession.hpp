@@ -12,6 +12,7 @@
 #include <engine/runtime/frame_parts.h>
 #include <engine/runtime/game_content.h>
 #include <engine/runtime/play_session.h>
+#include <engine/runtime/project_settings.h>
 #include <engine/runtime/scene_view.h>
 #include <engine/scripting/scene_values.h>
 #include <engine/scripting/script_loader.h>
@@ -376,6 +377,16 @@ public:
     // The project a scene file belongs to: the nearest folder holding it, or above that, with an `Assets` folder. Empty when
     // there is none.
     static std::filesystem::path project_of(const std::filesystem::path &scene_file);
+    // ---- Project settings (Milestone 7, D2): <project>/Game.project ----
+    // Its file's, or the defaults for a project without one: named after its folder, starting with the open scene.
+    runtime::ProjectSettings project_settings() const;
+    // Whether the project has a Game.project that reads; when it has one that does not, project_settings_problem() says why.
+    bool has_project_settings() const;
+    std::string project_settings_problem() const;
+    // Checks the settings and writes them to the project's Game.project. Not an undo step, like a preference.
+    Result<void> save_project_settings(const runtime::ProjectSettings &);
+    // The project's scene files, as Game.project names them, in path order.
+    std::vector<std::string> project_scenes() const;
     // Copies a file into the asset folder; see assets::AssetDatabase::import_file. References are not touched.
     Result<ImportedAsset> import_asset(const std::filesystem::path &file);
     Result<void> rescan_assets();

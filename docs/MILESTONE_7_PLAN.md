@@ -181,4 +181,30 @@ starts in the game).
 
 ## 8. Progress
 
-Nothing yet.
+### Slice 0: the runtime and project settings (done 2026-11-07)
+
+- **`Engine/Runtime`** (`engine::runtime`), moved out of `EditorSession` in four steps, each built with warnings as errors
+  and passing every test before the next:
+  - `GameContent` (`game_content.h`): the asset folder's catalogue, the renderer's registry and the resolved references,
+    package names, the skeletons, clips and ragdoll flesh built from models, and resource release. Material and effect
+    drafts reach it through hooks the editor sets.
+  - `SceneView` (`scene_view.h`): how any scene is drawn now, the editor's while editing or a run's: the pose an entity is
+    drawn with (the host's, its ragdoll's, its animator's), joints and attachments, where things are drawn, the lowest
+    joint, clip sets, what a Ragdoll would build, and what animators and emitters give their systems.
+  - `scene_parts` and `particle_parts` (`frame_parts.h`): a frame's models, lights, debris, environment and particle
+    batches. The editor adds its outlines, hidden entities, grid and camera; a game's camera is `primary_camera`.
+  - `PlaySession` (`play_session.h`): the run itself, with its own scene, bus, physics, game, scripts, particles,
+    animation and ragdolls; the fixed tick with its timings, pause and step; what the game and scripts ask of clips,
+    ragdolls and effects. The editor keeps selection, script hot reload, the messages it shows and Play's identity, and
+    after a run's ticks takes their clip events, script messages and physics error.
+  - `EditorSession.cpp` went from 2,880 lines to 2,170; the runtime is about 1,600.
+- **Project settings** live in `Engine/Runtime` (`project_settings.h`), not in an `Engine/Project` of their own, as the
+  player and the packager both need them and they are small. `Game.project` is a versioned key/value file: name,
+  version, start scene, the scenes a package holds besides it, and the window's size, mode and vsync. A name must be
+  usable as a file name (no `\/:*?"<>|`, no device names, no leading space or trailing dot or space); scenes are paths
+  inside the project. **Edit > Project Settings** edits it, with the project's scene files to choose from; a project
+  without one gets defaults named after its folder, starting with the open scene. The sample's generator writes the
+  sample's: "Physics Shooter", starting with `physics_shooter.scene`.
+- **Tests:** `runtime_tests` (5, new): the sample played on a `PlaySession` from its folder with no editor, two runs from
+  one scene and input agreeing tick for tick, and `Game.project`. `editor_package_tests` (3, new): the editor's project
+  settings. Both presets pass 624 of 624; the 616 before are unchanged.

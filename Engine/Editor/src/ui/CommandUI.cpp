@@ -368,6 +368,7 @@ void EditorUI::bind_commands() {
     });
     // ---- Window ----
     bind("Window.UndoHistory", [this] { show_history = !show_history; }, {}, [this] { return show_history; });
+    bind("Edit.ProjectSettings", [this] { show_project_settings = !show_project_settings; }, {}, [this] { return show_project_settings; });
     bind("Window.KeyboardShortcuts", [this] { show_shortcuts = !show_shortcuts; }, {}, [this] { return show_shortcuts; });
     const auto panel = [&bind](const char *id, bool &flag) { bind(id, [&flag] { flag = !flag; }, {}, [&flag] { return flag; }); };
     panel("Window.Toolbar", show_toolbar);
@@ -461,6 +462,8 @@ void EditorUI::main_menu() {
         for (const auto *id : {"Edit.SelectAll", "Edit.Deselect"}) command_item(id);
         ImGui::Separator();
         for (const auto *id : {"Edit.Hide", "Edit.UnhideAll"}) command_item(id);
+        ImGui::Separator();
+        command_item("Edit.ProjectSettings");
         ImGui::EndMenu();
     }
     const bool open_create = ImGui::BeginMenu("Create");

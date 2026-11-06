@@ -1,0 +1,7 @@
+ENGINE_PROJECT 1
+name "Physics Shooter"
+version "1.0"
+start_scene "physics_shooter.scene"
+window 1600 900
+fullscreen 0
+vsync 1

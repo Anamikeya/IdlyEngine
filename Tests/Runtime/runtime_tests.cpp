@@ -1,0 +1,243 @@
+// The game's runtime without an editor (Milestone 7, slice 0): the sample played on a runtime::PlaySession from its
+// folder, what a frame of it draws, the same run twice, and Game.project. Real Scene, CommandBus, asset database, Box3D,
+// ozz, Lua and game; no window.
+#include "engine/test/test.h"
+
+#include <engine/runtime/frame_parts.h>
+#include <engine/runtime/game_content.h>
+#include <engine/runtime/play_session.h>
+#include <engine/runtime/project_settings.h>
+
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+using namespace engine;
+using namespace engine::runtime;
+namespace fs = std::filesystem;
+
+namespace {
+
+const fs::path sample = fs::path(GAMEENGINE_SAMPLES_DIR) / "PhysicsShooter";
+
+SceneSnapshot read_sample(const char* name)
+{
+	std::ifstream file(sample / name, std::ios::binary);
+	auto snapshot = read_scene(file);
+	ENGINE_REQUIRE(static_cast<bool>(snapshot));
+	return snapshot.value();
+}
+
+EntityId find(const Scene& scene, const std::string& name)
+{
+	for (const auto& e : scene.snapshot().entities)
+		if (e.name == name) return e.id;
+	return 0;
+}
+
+Vec3 position(const Scene& scene, EntityId id)
+{
+	const auto w = scene.world_transform(id);
+	ENGINE_REQUIRE(w.has_value());
+	return {w->matrix[12], w->matrix[13], w->matrix[14]};
+}
+
+// What a host does each frame before it draws: the scene's animators and emitters to their systems, then its parts.
+SceneParts frame(PlaySession& run, std::vector<std::string>& problems)
+{
+	const auto problem = [&](const std::string& text) {
+		if (std::ranges::find(problems, text) == problems.end()) problems.push_back(text);
+	};
+	const auto entities = run.scene().snapshot().entities;
+	const auto view = run.view();
+	run.animation().set_animators(view.animator_inputs(entities, [](const EntityRecord&) { return true; }, problem));
+	auto parts = scene_parts(view, entities, {}, problem);
+	run.particles().set_emitters(view.emitter_inputs(entities, [](EntityId) { return true; }, problem));
+	(void)particle_parts(run.particles(), view.content(), problem);
+	return parts;
+}
+
+gameplay::InputFrame firing_forward()
+{
+	gameplay::InputFrame input;
+	input.held[std::size_t(gameplay::Action::Fire)] = true;
+	input.held[std::size_t(gameplay::Action::MoveForward)] = true;
+	return input;
+}
+
+} // namespace
+
+ENGINE_TEST(a_play_session_plays_the_sample_from_its_folder_with_no_editor)
+{
+	GameContent content;
+	ENGINE_REQUIRE(content.open(sample / "Assets"));
+	auto started = PlaySession::start(read_sample("physics_shooter.scene"), content);
+	ENGINE_REQUIRE(static_cast<bool>(started));
+	auto& run = *started.value();
+	ENGINE_REQUIRE(run.game() != nullptr);
+	ENGINE_CHECK(run.game()->setup_issues().empty());
+	run.game()->start();
+	ENGINE_REQUIRE(run.scripts() != nullptr);
+	ENGINE_CHECK_EQ(run.scripts()->runtime().instances().size(), std::size_t{2}); // The vault's gate and button.
+	const EntityId enemy = find(run.scene(), "Enemy 2");
+	ENGINE_REQUIRE(enemy != 0);
+	const Vec3 start = position(run.scene(), enemy);
+	std::vector<std::string> problems;
+	SceneParts parts;
+	for (int i = 0; i < 120; ++i) {
+		parts = frame(run, problems);
+		run.update(PlaySession::fixed_step);
+	}
+	ENGINE_CHECK_EQ(run.ticks(), std::uint64_t{120});
+	ENGINE_CHECK(run.game()->phase() == gameplay::GamePhase::Playing);
+	const Vec3 now = position(run.scene(), enemy);
+	ENGINE_CHECK(std::hypot(now.x - start.x, now.z - start.z) > 1.0); // Two seconds of patrol at a walk.
+	ENGINE_CHECK(run.game()->counters().footsteps > 0);              // Its clip's events reach the game.
+	ENGINE_CHECK(run.issues().empty());
+	ENGINE_CHECK(run.physics_error().empty());
+	// Every model, material, texture and the sky found, from the folder alone.
+	ENGINE_CHECK(problems.empty());
+	ENGINE_CHECK(parts.meshes.size() > 50);
+	ENGINE_CHECK(!parts.lights.empty());
+	ENGINE_CHECK(parts.environment.image.index != 0);
+	ENGINE_CHECK(run.view().shown_pose(enemy) != nullptr); // Its animator poses it.
+	const auto entities = run.scene().snapshot().entities;
+	const auto* camera = primary_camera(entities);
+	ENGINE_REQUIRE(camera != nullptr);
+	ENGINE_CHECK_EQ(camera->name, std::string("Camera"));
+}
+
+// What the editor's Play and the player rely on: a run depends only on its scene and its input.
+ENGINE_TEST(the_same_scene_and_input_give_the_same_run)
+{
+	GameContent content;
+	ENGINE_REQUIRE(content.open(sample / "Assets"));
+	const auto snapshot = read_sample("physics_shooter.scene");
+	auto a = PlaySession::start(snapshot, content), b = PlaySession::start(snapshot, content);
+	ENGINE_REQUIRE(static_cast<bool>(a) && static_cast<bool>(b));
+	std::vector<std::string> problems;
+	for (auto* run : {a.value().get(), b.value().get()}) run->game()->start();
+	for (int i = 0; i < 240; ++i) {
+		for (auto* run : {a.value().get(), b.value().get()}) {
+			(void)frame(*run, problems);
+			run->game()->look(i % 40 < 20 ? 3.0 : -3.0, 0.5);
+			run->set_input(firing_forward());
+			run->update(PlaySession::fixed_step);
+		}
+		const auto left = a.value()->scene().snapshot(), right = b.value()->scene().snapshot();
+		ENGINE_REQUIRE(left.entities.size() == right.entities.size());
+		for (std::size_t e = 0; e < left.entities.size(); ++e) ENGINE_REQUIRE(left.entities[e] == right.entities[e]);
+		const auto ha = a.value()->game()->hud(), hb = b.value()->game()->hud();
+		ENGINE_REQUIRE(ha.score == hb.score && ha.ammo == hb.ammo && ha.time_remaining == hb.time_remaining && ha.targets_remaining == hb.targets_remaining);
+	}
+	ENGINE_CHECK(a.value()->game()->shots().size() + a.value()->game()->counters().muzzle_flashes > 0);
+}
+
+// ---- Game.project (D2) ----
+
+ENGINE_TEST(project_settings_round_trip_and_keep_their_defaults)
+{
+	ProjectSettings s;
+	s.name = "Physics Shooter";
+	s.start_scene = "physics_shooter.scene";
+	ENGINE_CHECK(validate_project_settings(s));
+	const auto text = write_project_settings(s);
+	ENGINE_CHECK_EQ(text, std::string("ENGINE_PROJECT 1\nname \"Physics Shooter\"\nversion \"1.0\"\nstart_scene \"physics_shooter.scene\"\nwindow 1600 900\nfullscreen 0\nvsync 1\n"));
+	const auto read = parse_project_settings(text);
+	ENGINE_REQUIRE(static_cast<bool>(read));
+	ENGINE_CHECK(read.value() == s);
+	// Only what is required, CRLF endings and blank lines: the rest keeps its defaults.
+	const auto least = parse_project_settings("ENGINE_PROJECT 1\r\nname \"Tiny\"\r\n\r\nstart_scene \"levels/one.scene\"\r\n");
+	ENGINE_REQUIRE(static_cast<bool>(least));
+	ENGINE_CHECK_EQ(least.value().version, std::string("1.0"));
+	ENGINE_CHECK(least.value().window_width == 1600 && least.value().window_height == 900 && least.value().vsync && !least.value().fullscreen);
+	ProjectSettings more = s;
+	more.version = "2.1-beta+3";
+	more.package_scenes = {"levels/a.scene", "levels/b.scene"};
+	more.window_width = 1280;
+	more.window_height = 720;
+	more.fullscreen = true;
+	more.vsync = false;
+	const auto again = parse_project_settings(write_project_settings(more));
+	ENGINE_REQUIRE(static_cast<bool>(again));
+	ENGINE_CHECK(again.value() == more);
+}
+
+ENGINE_TEST(project_settings_refuse_what_a_package_could_not_use)
+{
+	const auto refused = [](auto change) {
+		ProjectSettings s;
+		s.name = "Game";
+		s.start_scene = "main.scene";
+		change(s);
+		return !validate_project_settings(s);
+	};
+	ENGINE_CHECK(refused([](ProjectSettings& s) { s.name = ""; }));
+	ENGINE_CHECK(refused([](ProjectSettings& s) { s.name = std::string(65, 'a'); }));
+	ENGINE_CHECK(refused([](ProjectSettings& s) { s.name = "Space: The Game"; }));
+	ENGINE_CHECK(refused([](ProjectSettings& s) { s.name = "Game/2"; }));
+	ENGINE_CHECK(refused([](ProjectSettings& s) { s.name = "Trailing."; }));
+	ENGINE_CHECK(refused([](ProjectSettings& s) { s.name = " Leading"; }));
+	ENGINE_CHECK(refused([](ProjectSettings& s) { s.name = "con"; }));
+	ENGINE_CHECK(refused([](ProjectSettings& s) { s.name = "LPT1.txt"; }));
+	ENGINE_CHECK(refused([](ProjectSettings& s) { s.version = "1 0"; }));
+	ENGINE_CHECK(refused([](ProjectSettings& s) { s.start_scene = ""; }));
+	ENGINE_CHECK(refused([](ProjectSettings& s) { s.start_scene = "C:/games/main.scene"; }));
+	ENGINE_CHECK(refused([](ProjectSettings& s) { s.start_scene = "../main.scene"; }));
+	ENGINE_CHECK(refused([](ProjectSettings& s) { s.start_scene = "levels\\main.scene"; }));
+	ENGINE_CHECK(refused([](ProjectSettings& s) { s.start_scene = "main.txt"; }));
+	ENGINE_CHECK(refused([](ProjectSettings& s) { s.package_scenes = {"main.scene"}; }));
+	ENGINE_CHECK(refused([](ProjectSettings& s) { s.package_scenes = {"a.scene", "a.scene"}; }));
+	ENGINE_CHECK(refused([](ProjectSettings& s) { s.window_width = 639; }));
+	ENGINE_CHECK(refused([](ProjectSettings& s) { s.window_height = 20000; }));
+	ENGINE_CHECK(!refused([](ProjectSettings& s) { s.name = "Physics Shooter 2 - Remastered"; }));
+	// Files that are not settings.
+	for (const char* text : {"", "ENGINE_PROJECT 2\nname \"A\"\nstart_scene \"a.scene\"\n", "ENGINE_PROJECT 1\nstart_scene \"a.scene\"\n",
+		     "ENGINE_PROJECT 1\nname \"A\"\n", "ENGINE_PROJECT 1\nname \"A\"\nname \"B\"\nstart_scene \"a.scene\"\n",
+		     "ENGINE_PROJECT 1\nname \"A\"\nstart_scene \"a.scene\"\ncolour 1\n", "ENGINE_PROJECT 1\nname A\nstart_scene \"a.scene\"\n",
+		     "ENGINE_PROJECT 1\nname \"A\"\nstart_scene \"a.scene\"\nwindow 800\n", "ENGINE_PROJECT 1\nname \"A\"\nstart_scene \"a.scene\"\nvsync yes\n",
+		     "ENGINE_PROJECT 1\nname \"A\\\"\"\nstart_scene \"a.scene\"\n"})
+		ENGINE_CHECK(!parse_project_settings(text));
+}
+
+ENGINE_TEST(project_settings_files_and_defaults)
+{
+	// The sample's own.
+	const auto shooter = read_project_settings(sample);
+	ENGINE_REQUIRE(static_cast<bool>(shooter));
+	ENGINE_CHECK_EQ(shooter.value().name, std::string("Physics Shooter"));
+	ENGINE_CHECK_EQ(shooter.value().start_scene, std::string("physics_shooter.scene"));
+	ENGINE_CHECK(shooter.value().package_scenes.empty());
+	const auto scenes = project_scene_files(sample);
+	ENGINE_CHECK(scenes == (std::vector<std::string>{"lighting_test.scene", "physics_shooter.scene", "script_stress.scene", "stress_test.scene"}));
+	// A project without one: named after its folder, starting with the scene given, or the first there is.
+	const auto folder = fs::temp_directory_path() / "engine-runtime-project" / "My Game";
+	fs::remove_all(folder.parent_path());
+	fs::create_directories(folder / "levels");
+	ENGINE_CHECK(read_project_settings(folder).error().code == ErrorCode::NotFound);
+	ENGINE_CHECK_EQ(default_project_settings(folder).start_scene, std::string());
+	for (const char* name : {"levels/two.scene", "levels/one.scene"}) std::ofstream(folder / name) << "ENGINE_SCENE 8 1 0\nCOMPONENTS 0\n";
+	const auto defaults = default_project_settings(folder);
+	ENGINE_CHECK_EQ(defaults.name, std::string("My Game"));
+	ENGINE_CHECK_EQ(defaults.start_scene, std::string("levels/one.scene"));
+	ENGINE_CHECK_EQ(default_project_settings(folder, folder / "levels" / "two.scene").start_scene, std::string("levels/two.scene"));
+	ENGINE_CHECK_EQ(default_project_settings(folder, fs::temp_directory_path() / "elsewhere.scene").start_scene, std::string("levels/one.scene"));
+	// Saved and read back; refused values leave the file as it was.
+	auto settings = defaults;
+	settings.package_scenes = {"levels/two.scene"};
+	ENGINE_REQUIRE(save_project_settings(folder, settings));
+	const auto back = read_project_settings(folder);
+	ENGINE_REQUIRE(static_cast<bool>(back));
+	ENGINE_CHECK(back.value() == settings);
+	auto broken = settings;
+	broken.name = "a|b";
+	ENGINE_CHECK(!save_project_settings(folder, broken));
+	ENGINE_CHECK(read_project_settings(folder).value() == settings);
+	std::ofstream(folder / "Game.project", std::ios::trunc) << "ENGINE_PROJECT 1\nname \"A\"\n";
+	const auto unreadable = read_project_settings(folder);
+	ENGINE_CHECK(!unreadable && unreadable.error().message.starts_with("Game.project: "));
+	fs::remove_all(folder.parent_path());
+}

@@ -470,8 +470,17 @@ def lighting_test():
     s.write(ROOT / "lighting_test.scene")
 
 
+def project_settings():
+    """Game.project (Milestone 7): what a package of the sample starts with and how its window opens. The other scenes
+    are for measuring and checking, so the package leaves them out."""
+    lines = ["ENGINE_PROJECT 1", 'name "Physics Shooter"', 'version "1.0"', 'start_scene "physics_shooter.scene"', "window 1600 900",
+             "fullscreen 0", "vsync 1"]
+    (ROOT / "Game.project").write_text("\n".join(lines) + "\n", newline="\n")
+
+
 physics_shooter()
 physics_shooter(stress=True)
 physics_shooter(movers=500)
 lighting_test()
+project_settings()
 print("Wrote the sample's scenes, materials and .meta files.")
