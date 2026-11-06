@@ -233,3 +233,21 @@ starts in the game).
   kind of damage refused with a message, the sample's whole asset folder read from a pack as from the folder, and a pack's
   database refusing writes. `runtime_tests` (1): the sample played from a pack exactly as from its folder, tick for tick,
   scripts included. Both presets pass 631 of 631.
+
+### Slice 2: cooking (done 2026-11-07)
+
+- **The pack mirrors the project:** `Game.project` and the scenes at its root, the asset folder under `Assets/`. So the
+  scenes travel in the pack with everything else, and the player reads `Assets/` through `sub_content`, a read-only view
+  of a folder in another source. The plan had `Game.project` beside the pack (D5); inside it, it is checked like the rest.
+- **`Engine/Package`** (`engine::package`, new): `plan_cook` reads a project and its settings and lists what the pack
+  holds; `write_cooked_pack` writes it, and refuses a plan with problems, naming the first three. The editor and its
+  command line use it; a game never links it.
+- **The walk (D4):** each scene's references (models, textures, materials and their slots, the environment's image when
+  it is set to one, effects, clip sources, scripts and asset values of scripts), then each asset's own: a material's
+  maps, an effect's image, and in a script `require "..."` and `Asset("...")` written as text, line comments left out.
+  Each asset goes with its `.meta`. References are found as the runtime finds them: by ID, then path, then package
+  names, which follow redirectors. One only a redirector finds is written into the packaged scene or material pointing at
+  the asset, as no redirector is shipped. A reference to nothing is a problem with its file, entity and component.
+- **What the sample's pack holds:** its one scene and what it draws, with the other scenes' assets and the three scripts
+  it does not run left out.
+- **Tests:** `package_tests` (5, new). Both presets pass 636 of 636.

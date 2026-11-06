@@ -88,7 +88,40 @@ private:
 	fs::path root_;
 };
 
+class SubContent final : public ContentSource {
+public:
+	SubContent(std::shared_ptr<const ContentSource> source, std::string folder) : source_(std::move(source)), prefix_(std::move(folder) + "/") {}
+
+	Result<std::vector<File>> list() const override
+	{
+		auto all = source_->list();
+		if (!all) {
+			return all.error();
+		}
+		std::vector<File> files;
+		for (auto& f : all.value())
+			if (f.path.size() > prefix_.size() && f.path.compare(0, prefix_.size(), prefix_) == 0) files.push_back({f.path.substr(prefix_.size()), f.size});
+		return files;
+	}
+	Result<std::vector<std::uint8_t>> read(std::string_view path, std::uint64_t max_bytes) const override
+	{
+		return source_->read(prefix_ + std::string(path), max_bytes);
+	}
+	const fs::path& folder() const override { return no_folder_; }
+	std::string where() const override { return source_->where() + " (" + prefix_.substr(0, prefix_.size() - 1) + ")"; }
+
+private:
+	std::shared_ptr<const ContentSource> source_;
+	std::string prefix_;
+	fs::path no_folder_;
+};
+
 } // namespace
+
+std::shared_ptr<const ContentSource> sub_content(std::shared_ptr<const ContentSource> source, std::string folder)
+{
+	return std::make_shared<SubContent>(std::move(source), std::move(folder));
+}
 
 Result<std::shared_ptr<const ContentSource>> folder_content(const std::filesystem::path& folder)
 {

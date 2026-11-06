@@ -73,6 +73,14 @@ if(TARGET engine::runtime)
 		LIBRARIES engine::runtime)
 	target_compile_definitions(runtime_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
 endif()
+# Cooking and packaging a game (Milestone 7).
+if(TARGET engine::package)
+	gameengine_add_test_executable(package_tests
+		LABELS package integration
+		SOURCES Package/package_tests.cpp
+		LIBRARIES engine::package engine::runtime)
+	target_compile_definitions(package_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+endif()
 
 if(TARGET engine::effects)
 	gameengine_add_test_executable(effects_tests

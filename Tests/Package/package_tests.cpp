@@ -1,0 +1,268 @@
+// Cooking (Milestone 7, slice 2): what the sample's scenes use and only that, gathered into a pack that plays it; the same
+// bytes from the same project; references to nothing named with where they are; references only a redirector finds
+// pointed at the asset itself; and scripts bringing what they require. Real asset database, scene files and runtime.
+#include "engine/test/test.h"
+
+#include <engine/assets/asset_database.h>
+#include <engine/assets/content_pack.h>
+#include <engine/package/cook.h>
+#include <engine/runtime/frame_parts.h>
+#include <engine/runtime/game_content.h>
+#include <engine/runtime/play_session.h>
+#include <engine/runtime/project_settings.h>
+
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <sstream>
+#include <string>
+#include <vector>
+
+using namespace engine;
+using namespace engine::package;
+namespace fs = std::filesystem;
+
+namespace {
+
+const fs::path sample = fs::path(GAMEENGINE_SAMPLES_DIR) / "PhysicsShooter";
+
+bool has(const std::vector<std::string>& list, const std::string& item) { return std::find(list.begin(), list.end(), item) != list.end(); }
+bool contains(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
+
+runtime::ProjectSettings settings_of(const fs::path& project)
+{
+	const auto read = runtime::read_project_settings(project);
+	ENGINE_REQUIRE(static_cast<bool>(read));
+	return read.value();
+}
+
+// The sample's project, in a folder of the test's own: its assets, its scene and its settings.
+fs::path copy_sample(const std::string& name)
+{
+	const auto folder = fs::temp_directory_path() / ("engine-cook-" + name);
+	fs::remove_all(folder);
+	fs::create_directories(folder);
+	fs::copy(sample / "Assets", folder / "Assets", fs::copy_options::recursive);
+	fs::copy_file(sample / "physics_shooter.scene", folder / "physics_shooter.scene");
+	fs::copy_file(sample / "Game.project", folder / "Game.project");
+	return folder;
+}
+
+SceneSnapshot read_snapshot(const fs::path& file)
+{
+	std::ifstream in(file, std::ios::binary);
+	auto read = read_scene(in);
+	ENGINE_REQUIRE(static_cast<bool>(read));
+	return read.value();
+}
+
+void write_snapshot(const fs::path& file, const SceneSnapshot& snapshot)
+{
+	std::ofstream out(file, std::ios::binary | std::ios::trunc);
+	ENGINE_REQUIRE(static_cast<bool>(write_scene(out, snapshot)));
+}
+
+EntityRecord& entity_named(SceneSnapshot& snapshot, const std::string& name)
+{
+	const auto found = std::find_if(snapshot.entities.begin(), snapshot.entities.end(), [&](const EntityRecord& e) { return e.name == name; });
+	ENGINE_REQUIRE(found != snapshot.entities.end());
+	return *found;
+}
+
+const assets::PackFile* file_in(const CookPlan& plan, const std::string& path)
+{
+	const auto found = std::find_if(plan.files.begin(), plan.files.end(), [&](const assets::PackFile& f) { return f.path == path; });
+	return found == plan.files.end() ? nullptr : &*found;
+}
+
+std::string text_of(const assets::PackFile& f)
+{
+	if (const auto* bytes = std::get_if<std::vector<std::uint8_t>>(&f.content)) return {bytes->begin(), bytes->end()};
+	std::ifstream in(std::get<fs::path>(f.content), std::ios::binary);
+	return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+std::vector<std::uint8_t> file_bytes(const fs::path& file)
+{
+	std::ifstream in(file, std::ios::binary);
+	return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+} // namespace
+
+ENGINE_TEST(the_sample_cooks_to_what_its_scene_uses)
+{
+	const auto plan = plan_cook(sample, settings_of(sample));
+	for (const auto& p : plan.problems) std::fprintf(stderr, "%s\n", p.text().c_str());
+	ENGINE_REQUIRE(plan.ok());
+	ENGINE_CHECK(plan.scenes == (std::vector<std::string>{"physics_shooter.scene"}));
+	ENGINE_CHECK(plan.fixed.empty());
+	for (const char* used : {"models/Mannequin.glb", "models/WaterBottle.glb", "environments/sky_1k.hdr", "Scripts/Gate.lua", "Scripts/Button.lua",
+		     "effects/sparks.effect", "effects/muzzle_flash.effect", "materials/vault_gate.material", "materials/concrete_floor.material", "textures/floor_base.jpg",
+		     "textures/floor_normal.jpg", "textures/floor_arm.jpg"})
+		ENGINE_CHECK(has(plan.assets, used));
+	// The other scenes' assets, and the scripts the scene does not run, stay out.
+	for (const char* left : {"Scripts/Mover.lua", "Scripts/Pickup.lua", "Scripts/BonusZone.lua", "materials/stress_mover.material", "effects/stress_fountain_glow.effect",
+		     "materials/test_m0.material"})
+		ENGINE_CHECK(has(plan.unused, left));
+	// Every catalogued asset is one or the other, never both.
+	auto db = assets::AssetDatabase::open(sample / "Assets");
+	ENGINE_REQUIRE(static_cast<bool>(db) && static_cast<bool>(db.value().scan()));
+	ENGINE_CHECK_EQ(plan.assets.size() + plan.unused.size(), db.value().assets().size());
+	for (const auto& a : plan.assets) ENGINE_CHECK(!has(plan.unused, a));
+	// The pack's files: settings, the scene, each asset and the .meta it has.
+	ENGINE_CHECK(file_in(plan, "Game.project") && file_in(plan, "physics_shooter.scene") && !file_in(plan, "stress_test.scene"));
+	for (const auto& meta : db.value().assets()) {
+		if (!has(plan.assets, meta.path)) continue;
+		ENGINE_CHECK(file_in(plan, "Assets/" + meta.path) != nullptr);
+		ENGINE_CHECK((file_in(plan, "Assets/" + meta.path + ".meta") != nullptr) == meta.has_meta);
+	}
+	ENGINE_CHECK(std::is_sorted(plan.files.begin(), plan.files.end(), [](const auto& a, const auto& b) { return a.path < b.path; }));
+	ENGINE_CHECK(plan.bytes > 15'000'000); // Two models, twelve textures and the sky.
+	ENGINE_CHECK(runtime::parse_project_settings(text_of(*file_in(plan, "Game.project"))).value() == settings_of(sample));
+}
+
+ENGINE_TEST(the_cooked_pack_plays_the_sample_and_the_same_project_gives_the_same_bytes)
+{
+	const auto folder = fs::temp_directory_path() / "engine-cook-pack";
+	fs::remove_all(folder);
+	fs::create_directories(folder);
+	const auto plan = plan_cook(sample, settings_of(sample));
+	ENGINE_REQUIRE(static_cast<bool>(write_cooked_pack(plan, folder / "one.pak")));
+	ENGINE_REQUIRE(static_cast<bool>(write_cooked_pack(plan_cook(sample, settings_of(sample)), folder / "two.pak")));
+	ENGINE_CHECK(file_bytes(folder / "one.pak") == file_bytes(folder / "two.pak"));
+	auto pack = assets::ContentPack::open(folder / "one.pak");
+	ENGINE_REQUIRE(static_cast<bool>(pack));
+	const std::shared_ptr<const assets::ContentSource> source = pack.value();
+	const auto settings_bytes = source->read("Game.project", 1 << 16);
+	ENGINE_REQUIRE(static_cast<bool>(settings_bytes));
+	const auto settings = runtime::parse_project_settings(std::string(settings_bytes.value().begin(), settings_bytes.value().end()));
+	ENGINE_REQUIRE(static_cast<bool>(settings));
+	const auto scene_bytes = source->read(settings.value().start_scene, 64 << 20);
+	ENGINE_REQUIRE(static_cast<bool>(scene_bytes));
+	std::istringstream scene_text(std::string(scene_bytes.value().begin(), scene_bytes.value().end()));
+	const auto snapshot = read_scene(scene_text);
+	ENGINE_REQUIRE(static_cast<bool>(snapshot));
+	runtime::GameContent content;
+	ENGINE_REQUIRE(content.open(assets::sub_content(source, std::string(packed_assets_folder))));
+	auto started = runtime::PlaySession::start(snapshot.value(), content);
+	ENGINE_REQUIRE(static_cast<bool>(started));
+	auto& run = *started.value();
+	ENGINE_REQUIRE(run.game() != nullptr && run.scripts() != nullptr);
+	run.game()->start();
+	std::vector<std::string> problems;
+	const auto problem = [&](const std::string& text) { problems.push_back(text); };
+	for (int i = 0; i < 120; ++i) {
+		const auto entities = run.scene().snapshot().entities;
+		const auto view = run.view();
+		run.animation().set_animators(view.animator_inputs(entities, [](const EntityRecord&) { return true; }, problem));
+		(void)runtime::scene_parts(view, entities, {}, problem);
+		run.particles().set_emitters(view.emitter_inputs(entities, [](EntityId) { return true; }, problem));
+		(void)runtime::particle_parts(run.particles(), content, problem);
+		run.update(runtime::PlaySession::fixed_step);
+	}
+	for (const auto& p : problems) std::fprintf(stderr, "%s\n", p.c_str());
+	ENGINE_CHECK(problems.empty()); // Everything the scene draws was cooked.
+	ENGINE_CHECK_EQ(run.scripts()->runtime().instances().size(), std::size_t{2});
+	ENGINE_CHECK(run.scripts()->runtime().take_errors().empty());
+	ENGINE_CHECK(run.game()->counters().footsteps > 0);
+	ENGINE_CHECK(content.database()->assets().size() == plan.assets.size());
+	fs::remove_all(folder);
+}
+
+ENGINE_TEST(a_reference_to_nothing_is_named_with_where_it_is)
+{
+	const auto project = copy_sample("missing");
+	auto snapshot = read_snapshot(project / "physics_shooter.scene");
+	auto& crate = entity_named(snapshot, "Stack Crate 1");
+	crate.components.mesh->mesh_asset = AssetRef{0x0123456789abcdefull, "models/Missing.glb"};
+	write_snapshot(project / "physics_shooter.scene", snapshot);
+	const auto plan = plan_cook(project, settings_of(project));
+	ENGINE_REQUIRE(plan.problems.size() == 1);
+	const auto& problem = plan.problems.front();
+	ENGINE_CHECK_EQ(problem.file, std::string("physics_shooter.scene"));
+	ENGINE_CHECK_EQ(problem.entity, crate.id);
+	ENGINE_CHECK_EQ(problem.entity_name, std::string("Stack Crate 1"));
+	ENGINE_CHECK_EQ(problem.component, std::string("Mesh"));
+	ENGINE_CHECK(contains(problem.text(), "models/Missing.glb") && contains(problem.text(), "Stack Crate 1"));
+	const auto written = write_cooked_pack(plan, project / "refused.pak");
+	ENGINE_CHECK(!written && contains(written.error().message, "cannot be packaged") && contains(written.error().message, "Missing.glb"));
+	ENGINE_CHECK(!fs::exists(project / "refused.pak"));
+	// A scene that is not there, and settings that do not hold.
+	auto settings = settings_of(project);
+	settings.package_scenes = {"levels/absent.scene"};
+	const auto absent = plan_cook(project, settings);
+	ENGINE_CHECK(absent.problems.size() == 2 && absent.problems.back().file == "levels/absent.scene");
+	settings.name = "a|b";
+	ENGINE_CHECK(plan_cook(project, settings).problems.front().file == "Game.project");
+	fs::remove_all(project);
+}
+
+ENGINE_TEST(a_reference_only_a_redirector_finds_is_pointed_at_the_asset_itself)
+{
+	const auto project = copy_sample("redirected");
+	{
+		auto db = assets::AssetDatabase::open(project / "Assets");
+		ENGINE_REQUIRE(static_cast<bool>(db) && static_cast<bool>(db.value().scan()));
+		const auto rubber = db.value().find(std::string_view("materials/rubber.material"));
+		const auto floor = db.value().find(std::string_view("textures/floor_base.jpg"));
+		ENGINE_REQUIRE(rubber.has_value() && floor.has_value());
+		ENGINE_REQUIRE(static_cast<bool>(db.value().move(rubber->id, "materials/moved/rubber.material", true)));
+		ENGINE_REQUIRE(static_cast<bool>(db.value().move(floor->id, "textures/moved/floor_base.jpg", true)));
+	}
+	// References whose IDs find nothing, by the paths the assets left: only the redirectors know where they went.
+	auto snapshot = read_snapshot(project / "physics_shooter.scene");
+	std::size_t pointed = 0;
+	for (auto& e : snapshot.entities)
+		if (e.components.mesh && e.components.mesh->material.path == "materials/rubber.material") {
+			e.components.mesh->material = AssetRef{0x1111, "materials/rubber.material"};
+			++pointed;
+		}
+	ENGINE_REQUIRE(pointed > 0);
+	write_snapshot(project / "physics_shooter.scene", snapshot);
+	{
+		std::ifstream in(project / "Assets" / "materials" / "concrete_floor.material", std::ios::binary);
+		std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+		in.close();
+		const auto at = text.find("base_color_map ");
+		ENGINE_REQUIRE(at != std::string::npos);
+		text.replace(at, text.find('\n', at) - at, "base_color_map 0000000000002222 \"textures/floor_base.jpg\"");
+		std::ofstream(project / "Assets" / "materials" / "concrete_floor.material", std::ios::binary | std::ios::trunc) << text;
+	}
+	const auto plan = plan_cook(project, settings_of(project));
+	for (const auto& p : plan.problems) std::fprintf(stderr, "%s\n", p.text().c_str());
+	ENGINE_REQUIRE(plan.ok());
+	ENGINE_CHECK(has(plan.fixed, "physics_shooter.scene: materials/rubber.material -> materials/moved/rubber.material"));
+	ENGINE_CHECK(has(plan.fixed, "Assets/materials/concrete_floor.material: textures/floor_base.jpg -> textures/moved/floor_base.jpg"));
+	ENGINE_CHECK(has(plan.assets, "materials/moved/rubber.material") && has(plan.assets, "textures/moved/floor_base.jpg"));
+	// The packaged copies point at the assets; no redirector goes with them.
+	const auto scene = text_of(*file_in(plan, "physics_shooter.scene"));
+	ENGINE_CHECK(contains(scene, "materials/moved/rubber.material") && !contains(scene, "\"materials/rubber.material\""));
+	ENGINE_CHECK(contains(text_of(*file_in(plan, "Assets/materials/concrete_floor.material")), "textures/moved/floor_base.jpg"));
+	for (const auto& f : plan.files) ENGINE_CHECK(!f.path.ends_with(".redirect"));
+	fs::remove_all(project);
+}
+
+ENGINE_TEST(scripts_bring_what_they_require)
+{
+	const auto project = copy_sample("required");
+	const auto gate = project / "Assets" / "Scripts" / "Gate.lua";
+	std::string text;
+	{
+		std::ifstream in(gate, std::ios::binary);
+		text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+	}
+	std::ofstream(project / "Assets" / "Scripts" / "util.lua", std::ios::binary) << "return { twice = function(x) return 2 * x end }\n";
+	std::ofstream(gate, std::ios::binary | std::ios::trunc) << "local util = require \"/Game/Scripts/util\"\n-- local old = require \"/Game/Scripts/gone\"\n" << text;
+	auto plan = plan_cook(project, settings_of(project));
+	for (const auto& p : plan.problems) std::fprintf(stderr, "%s\n", p.text().c_str());
+	ENGINE_REQUIRE(plan.ok());
+	ENGINE_CHECK(has(plan.assets, "Scripts/util.lua")); // Found through the package name; the commented one is not followed.
+	std::ofstream(gate, std::ios::binary | std::ios::trunc) << "local more = require(\"/Game/Scripts/absent\")\n" << text;
+	plan = plan_cook(project, settings_of(project));
+	ENGINE_REQUIRE(plan.problems.size() == 1);
+	ENGINE_CHECK_EQ(plan.problems.front().file, std::string("Assets/Scripts/Gate.lua"));
+	ENGINE_CHECK(contains(plan.problems.front().message, "/Game/Scripts/absent"));
+	fs::remove_all(project);
+}

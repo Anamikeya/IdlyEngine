@@ -60,7 +60,7 @@ LIBRARIES ...)` (`cmake/GameEngineTesting.cmake`). After each build the executab
 runs in a fresh process, which isolates process-global state such as Box3D's world table.
 Case names must be unique within an executable.
 
-## Current suites (631 CTest entries)
+## Current suites (636 CTest entries)
 
 | Executable | Labels | Cases | Covers |
 |---|---|---|---|

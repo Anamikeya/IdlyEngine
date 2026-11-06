@@ -35,5 +35,7 @@ public:
 
 // The files in a folder and under it, which must exist. A read that a link leads out of the folder is refused.
 Result<std::shared_ptr<const ContentSource>> folder_content(const std::filesystem::path& folder);
+// The files under `folder` of another source, with paths relative to it: a package's "Assets" inside its pack. Read only.
+std::shared_ptr<const ContentSource> sub_content(std::shared_ptr<const ContentSource> source, std::string folder);
 
 } // namespace engine::assets
