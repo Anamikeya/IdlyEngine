@@ -3,6 +3,7 @@
 #include <engine/assets/skeleton.h>
 #include "FilamentUtilities.hpp"
 #include "ImGuiRenderer.hpp"
+#include "WglPlatform.hpp"
 #include <filament/Camera.h>
 #include <filament/Color.h>
 #include <filament/ColorGrading.h>
@@ -219,6 +220,7 @@ struct DesktopRenderer::Impl {
     struct Object { utils::Entity entity; std::vector<PartState> parts; MeshHandle mesh; bool shadows = true; bool skinned = false; Pose pose; };
     struct Light { utils::Entity entity; LightKind kind; bool shadows = false; };
     using Key = std::pair<std::uint64_t, EntityId>; // Frame scene identity, entity.
+    detail::WglPlatform wgl; // Outlives the engine, which ~Impl destroys first.
     Engine *engine = nullptr;
     Renderer *renderer = nullptr;
     SwapChain *swap = nullptr;
@@ -447,7 +449,7 @@ struct DesktopRenderer::Impl {
             if (!before || before->maps[i] != p.maps[i]) m.setParameter(slot_names[i], p.maps[i] ? p.maps[i] : fallbacks[i], sampler);
     }
     void init(void *window, const std::filesystem::path &materials) {
-        engine = Engine::create(Engine::Backend::OPENGL);
+        engine = Engine::Builder().backend(Engine::Backend::OPENGL).platform(wgl.platform()).build();
         if (!engine) throw std::runtime_error("Filament OpenGL engine creation failed");
         swap = engine->createSwapChain(window, SwapChain::CONFIG_READABLE);
         renderer = engine->createRenderer(); scene = engine->createScene(); view = engine->createView();
@@ -1119,6 +1121,7 @@ struct DesktopRenderer::Impl {
 };
 DesktopRenderer::DesktopRenderer(void *window, const std::filesystem::path &materials) : impl_(std::make_unique<Impl>()) { impl_->init(window, materials); }
 DesktopRenderer::~DesktopRenderer() = default;
+void DesktopRenderer::set_vsync(bool on) { impl_->wgl.set_swap_interval(on ? 1 : 0); }
 void DesktopRenderer::resize_viewport(unsigned width, unsigned height) {
     auto &p = *impl_; width = std::clamp(width, 1u, 4096u); height = std::clamp(height, 1u, 4096u);
     if (p.viewport_width == width && p.viewport_height == height) return;

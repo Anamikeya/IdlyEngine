@@ -30,9 +30,10 @@ powershell -ExecutionPolicy Bypass -File Tests/RealInput/milestone5_animation.ps
 powershell -ExecutionPolicy Bypass -File Tests/RealInput/milestone5_ragdoll.ps1 -Editor <engine_editor.exe> -Output <folder>
 powershell -ExecutionPolicy Bypass -File Tests/RealInput/milestone6_scripts.ps1 -Editor <engine_editor.exe> -Output <folder>
 powershell -ExecutionPolicy Bypass -File Tests/RealInput/milestone6_shooter.ps1 -Editor <engine_editor.exe> -Output <folder>
+powershell -ExecutionPolicy Bypass -File Tests/RealInput/milestone7_player.ps1 -Player <engine_player.exe> -Output <folder>
 ```
 
-They use a settings folder of their own (`--config-dir`) and find controls by name (`--ui-map`).
+They use a settings folder of their own (`--config-dir`, and the player's `--user-dir`) and find controls by name (`--ui-map`).
 
 They read the editor's `--game-log` and the files on disk, and save captures. `SendInput` goes to whatever has focus, so
 `Tests/RealInput/InputDriver.psm1` waits for an idle desktop and stops the run if the editor loses focus or the cursor moves
@@ -60,7 +61,7 @@ LIBRARIES ...)` (`cmake/GameEngineTesting.cmake`). After each build the executab
 runs in a fresh process, which isolates process-global state such as Box3D's world table.
 Case names must be unique within an executable.
 
-## Current suites (636 CTest entries)
+## Current suites (646 CTest entries)
 
 | Executable | Labels | Cases | Covers |
 |---|---|---|---|
@@ -87,6 +88,7 @@ Case names must be unique within an executable.
 | `script_world_tests` | scripting, gameplay, integration | 9 | Scripts in a running world: the real scene, command bus, Box3D and game, ticked as a play session ticks them. `start` once before the first `tick`, `late_tick` after physics; moving entities and reading the change at once, world positions under a scaled parent; spawned copies starting on the next tick and destroyed ones stopping; rays, impulses and velocities; triggers and hits reaching both entities; damage and death from the game's rules, score, time and winning; input by action name; a destroyed entity and a missing game as errors at their line; and a run with physics, random pushes and table order repeating tick for tick |
 | `runtime_tests` | runtime, integration | 6 | The game's runtime with no editor (Milestone 7, `Engine/Runtime`): the sample played on a `PlaySession` from its folder, its enemies walking with footsteps, the vault's two scripts running, and a frame's models, lights and sky all found; two runs from one scene and one input agreeing tick for tick; the sample played from a content pack exactly as from its folder, scripts included; `Game.project` written and read, its defaults, the names, paths, windows and lines it refuses, a project's scene files, and a project without one |
 | `package_tests` | package, integration | 5 | Cooking (Milestone 7, `Engine/Package`): the sample cooking to what its scene uses and nothing else (its models, sky, scripts, materials and their maps in; the other scenes' assets and the scripts it does not run out), each asset with its `.meta`; the cooked pack playing the sample with every asset found, and the same project cooking to the same bytes; a reference to nothing named with its scene, entity and component, and the pack refused; references only a redirector finds, in a scene and in a material, pointed at the asset with no redirector shipped; scripts bringing the modules they require, not one commented out, and a missing one named |
+| `player_tests` | player, integration | 10 | The standalone player without its window (Milestone 7, `Engine/Player`): its settings starting from `Game.project`, written and read back with nothing left beside them, and a damaged `settings.ini` keeping the defaults for each value it cannot use, naming each; the resolutions offered on a screen; the log, one file a day with each run added; the game opened from its folder and from its pack alike, and the pack's game played with every asset found; a missing pack, a cut-off one, one whose header is not a pack's and one with a changed byte refused with what to do; the start screen with the run waiting at its first tick; Play, Esc, Settings and Back, Resume, losing the window, Restart, the start screen and Quit, with what each does to the run and its input; a game won or lost ending on its own screen; the frame through the scene's camera, and the game log's fields |
 | `effects_tests` | effects, unit | 15 | The particle system: rate and bursts per cycle, stopping without a loop, motion and death, gravity and drag, the cone and speed range, a rotated emitter, local space, floor bounces, size and color curves in linear light, the particle cap, one-shots and their limit, waiting emitters, following the emitter list and restarting on an edited effect, seeded determinism, bad input |
 | `networking_tests` | networking, unit | 41 | Serialization, loopback transport, connection manager |
 | `online_services_tests` | online, unit | 7 | NullOnlineService |
@@ -122,6 +124,12 @@ broken, follows the error's link to its line, and saves the scene with it (see `
 `Tests/RealInput/milestone6_shooter.ps1` (slice 5) plays the shooter with its scripted vault: the shut gate stops the
 player, shooting the west wing's two targets opens it, E at the button inside pays once, then the game is won, restarted
 with the gate shut again, and lost; Stop gives back the scene (see `docs/evidence/m6-shooter/`).
+`Tests/RealInput/milestone7_player.ps1` (Milestone 7, slice 3) runs the Release player on a copy of the sample's folder:
+its start screen, Play, a target shot, Esc and Resume; from the pause menu, Settings sets the resolution, invert Y and
+the mouse's sensitivity, turns vsync and fullscreen off and on (fullscreen checked in the frame the GPU drew, F12 with
+`--capture-dir`, as a screen capture cannot see it), and the mouse then turns the view as they say; Restart,
+the start screen and Quit; and started again, the player opens with the settings it was left with (see
+`docs/evidence/m7-player/`).
 
 `Tests/Performance/milestone5_performance.ps1` measures the Release editor playing the sample and its stress scene
 (`stress_test.scene`: ten enemies in view and ten fountains of 500 particles). Each run is `engine_editor --scene <file>

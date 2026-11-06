@@ -81,6 +81,14 @@ if(TARGET engine::package)
 		LIBRARIES engine::package engine::runtime)
 	target_compile_definitions(package_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
 endif()
+# The standalone player without its window (Milestone 7): its settings, its log, packs, and the screens and run.
+if(TARGET engine_player_core)
+	gameengine_add_test_executable(player_tests
+		LABELS player integration
+		SOURCES Player/player_tests.cpp
+		LIBRARIES engine_player_core)
+	target_compile_definitions(player_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+endif()
 
 if(TARGET engine::effects)
 	gameengine_add_test_executable(effects_tests

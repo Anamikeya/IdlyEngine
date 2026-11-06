@@ -251,3 +251,36 @@ starts in the game).
 - **What the sample's pack holds:** its one scene and what it draws, with the other scenes' assets and the three scripts
   it does not run left out.
 - **Tests:** `package_tests` (5, new). Both presets pass 636 of 636.
+
+### Slice 3: the player (done 2026-11-07)
+
+- **`Engine/Player`** (new), three targets:
+  - `engine_player_core`, with no window: the game's files from its pack or a project folder (`open_game_pack`,
+    `open_game_folder`), `PlayerGame` (the screens of D6 and what each choice does to the run), the settings file, the
+    log, and the run logs.
+  - `engine_play_frontend`: the HUD, the game's input and the UI map, moved out of the editor, which now links them. The
+    HUD takes its title and can leave its overlays to a host with menus of its own; the input takes a sensitivity and
+    invert Y. The editor's `--game-log` and `--perf-log` are written by the same code as the player's, line for line.
+  - `engine_player`: the program, a window application with `wmain`, so paths in any language work.
+- **The run behind the menus:** the start screen shows the scene with a run waiting at its first tick, so Play starts it
+  exactly as a fresh one; Restart and the start screen each start a new run. Esc and losing the window pause and let go
+  of every key held. A run that fails to start leaves the one before it in place.
+- **The window:** the settings' size, not resizable by dragging. Fullscreen uses the screen's own resolution, so the
+  display never changes mode. **Vsync** needed one addition to the renderer: Filament's WGL platform never sets a swap
+  interval, so `DesktopRenderer` now runs on a subclass that sets it on the render thread (`WglPlatform.cpp`) when a host
+  asks (`set_vsync`). The editor never asks, so it keeps the driver's. Measured: 60 frames a second with it on, 572
+  without, on the sample.
+- **Settings and logs:** `settings.ini` and `Logs\<date>.log` under `%LOCALAPPDATA%\<Game>`, or `--user-dir`. A value in
+  the settings that cannot be used keeps its default and is logged. Each change is saved at once, so closing the window
+  loses nothing. An error that stops the game is logged and shown in a message box saying what to do (`--no-dialogs` for
+  tests): no pack, a damaged pack, a missing material, no OpenGL 4.1 (asked for with a hidden window before Filament
+  starts), a scene that does not read. A timed run (`--perf-run`) takes neither the mouse nor the keyboard's focus.
+- **Found while testing:** a screen capture of the fullscreen player showed its last windowed frame in a corner of a
+  black screen. A fullscreen OpenGL window bypasses the desktop's compositor, which screen captures read; the frame the
+  GPU drew was whole. `--capture-dir` makes F12 save that frame, and the real-input run checks it.
+- **No build paths:** the player finds `materials\` and `<exe name>.pak` beside itself. The build copies the nine
+  materials beside it.
+- **Tests:** `player_tests` (10, new). Both presets pass 646 of 646. On the Release build, the editor's `--smoke` and
+  `--render-test` (75 of 75) pass after the HUD moved; `Tests/RealInput/milestone7_player.ps1` (18 of 18) plays the
+  sample's folder in the player, through every menu, the settings kept between two runs (`docs/evidence/m7-player/`); and the editor's Play, on the moved HUD and input, passes the vault's run (14 of 14) and
+  Milestone 5's shooter run (26 of 26), which slice 0 had left for later. Each passed on its first attempt.

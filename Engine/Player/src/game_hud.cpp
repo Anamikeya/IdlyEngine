@@ -1,33 +1,52 @@
-#include "GameHud.hpp"
+#include <engine/player/game_hud.h>
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <string>
 
-namespace engine::editor {
-namespace {
+namespace engine::player {
 using gameplay::GamePhase;
-void text(ImDrawList *draw, ImVec2 at, float size, ImU32 color, const char *value) {
+void hud_text(ImDrawList *draw, ImVec2 at, float size, ImU32 color, const char *value) {
     // A soft shadow keeps text readable over a bright sky.
     draw->AddText(ImGui::GetFont(), size, {at.x + 1, at.y + 1}, IM_COL32(0, 0, 0, 200), value);
     draw->AddText(ImGui::GetFont(), size, at, color, value);
 }
+namespace {
 ImVec2 measure(float size, const char *value) { return ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0, value); }
+void text(ImDrawList *draw, ImVec2 at, float size, ImU32 color, const char *value) { hud_text(draw, at, size, color, value); }
+void centered(ImDrawList *draw, ImVec2 center, float size, ImU32 color, const char *value, float width = FLT_MAX) { hud_centered(draw, center, size, color, value, width); }
+constexpr ImU32 danger = IM_COL32(255, 95, 80, 255);
+}
 // Shrinks a line that would not fit, so a narrow viewport still shows all of it.
-void centered(ImDrawList *draw, ImVec2 center, float size, ImU32 color, const char *value, float width = FLT_MAX) {
+void hud_centered(ImDrawList *draw, ImVec2 center, float size, ImU32 color, const char *value, float width) {
     auto extent = measure(size, value);
     if (extent.x > width) { size *= width / extent.x; extent = measure(size, value); }
-    text(draw, {center.x - extent.x / 2, center.y - extent.y / 2}, size, color, value);
+    hud_text(draw, {center.x - extent.x / 2, center.y - extent.y / 2}, size, color, value);
 }
+HudEnding hud_ending(const gameplay::HudState &hud) {
+    HudEnding ending;
+    char buffer[128];
+    const int seconds = static_cast<int>(std::ceil(hud.time_remaining));
+    if (hud.phase == GamePhase::Won) {
+        ending.title = "YOU WIN";
+        ending.color = IM_COL32(120, 235, 140, 255);
+        std::snprintf(buffer, sizeof buffer, "Final score %d, with %d seconds left.", hud.score, seconds);
+    } else {
+        ending.title = "TIME'S UP";
+        ending.color = danger;
+        std::snprintf(buffer, sizeof buffer, "Final score %d. %d of %d targets destroyed.", hud.score, hud.targets_total - hud.targets_remaining, hud.targets_total);
+    }
+    ending.detail = buffer;
+    return ending;
 }
-HudAction draw_game_hud(const gameplay::HudState &hud, ImVec2 origin, ImVec2 size, bool captured) {
+HudAction draw_game_hud(const gameplay::HudState &hud, ImVec2 origin, ImVec2 size, bool captured, const HudOptions &options) {
     auto *draw = ImGui::GetWindowDrawList();
     const float unit = ImGui::GetFontSize() / 13, line = 20 * unit, big = 30 * unit, huge = 54 * unit;
     const ImVec2 center{origin.x + size.x / 2, origin.y + size.y / 2};
     const ImVec2 far_corner{origin.x + size.x, origin.y + size.y};
     const float margin = 18 * unit;
-    constexpr ImU32 white = IM_COL32(240, 244, 250, 255), dim = IM_COL32(190, 200, 215, 255), warm = IM_COL32(255, 205, 90, 255), danger = IM_COL32(255, 95, 80, 255);
+    constexpr ImU32 white = IM_COL32(240, 244, 250, 255), dim = IM_COL32(190, 200, 215, 255), warm = IM_COL32(255, 205, 90, 255);
     char buffer[128];
 
     // Crosshair, with a hit marker that fades.
@@ -72,11 +91,11 @@ HudAction draw_game_hud(const gameplay::HudState &hud, ImVec2 origin, ImVec2 siz
     if (hud.phase == GamePhase::Playing && !hud.last_event.empty() && hud.last_event_age < 1.6)
         centered(draw, {center.x, center.y + 60 * unit}, line * 1.1f, warm, hud.last_event.c_str());
     if (!hud.fall_notice.empty()) centered(draw, {center.x, center.y + 90 * unit}, line, danger, hud.fall_notice.c_str());
-    if (hud.phase == GamePhase::Playing) return HudAction::None;
+    if (hud.phase == GamePhase::Playing || !options.overlays) return HudAction::None;
 
     // Overlays with choices, once the mouse is free.
     draw->AddRectFilled(origin, far_corner, IM_COL32(6, 9, 14, 150));
-    const char *title = "PHYSICS SHOOTER";
+    const char *title = options.title;
     ImU32 color = white;
     std::string detail;
     if (hud.phase == GamePhase::Ready) {
@@ -85,16 +104,11 @@ HudAction draw_game_hud(const gameplay::HudState &hud, ImVec2 origin, ImVec2 siz
     } else if (hud.phase == GamePhase::Paused) {
         title = "PAUSED";
         detail = "Click the view to resume. Esc again stops.";
-    } else if (hud.phase == GamePhase::Won) {
-        title = "YOU WIN";
-        color = IM_COL32(120, 235, 140, 255);
-        std::snprintf(buffer, sizeof buffer, "Final score %d, with %d seconds left.", hud.score, seconds);
-        detail = buffer;
     } else {
-        title = "TIME'S UP";
-        color = danger;
-        std::snprintf(buffer, sizeof buffer, "Final score %d. %d of %d targets destroyed.", hud.score, hud.targets_total - hud.targets_remaining, hud.targets_total);
-        detail = buffer;
+        const auto ending = hud_ending(hud);
+        title = ending.title;
+        color = ending.color;
+        detail = ending.detail;
     }
     const float top = center.y - 90 * unit;
     centered(draw, {center.x, top}, huge, color, title);
@@ -119,4 +133,4 @@ HudAction draw_game_hud(const gameplay::HudState &hud, ImVec2 origin, ImVec2 siz
     }
     return action;
 }
-} // namespace engine::editor
+} // namespace engine::player

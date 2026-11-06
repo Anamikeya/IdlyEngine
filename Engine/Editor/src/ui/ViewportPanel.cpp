@@ -1,5 +1,5 @@
 #include "EditorUI.hpp"
-#include "../GameHud.hpp"
+#include <engine/player/game_hud.h>
 #include <ImGuizmo.h>
 #include <glm/gtc/type_ptr.hpp>
 #include <algorithm>
@@ -429,27 +429,27 @@ void EditorUI::gizmo(ImVec2 origin, ImVec2 size) {
 void EditorUI::game_overlay(gameplay::Game &game, ImVec2 origin, ImVec2 size, bool hovered) {
     const auto hud = game.hud();
     const auto clicked_view = hovered && !game_input.captured && ImGui::IsMouseReleased(0);
-    auto action = editor::draw_game_hud(hud, origin, size, game_input.captured);
+    auto action = player::draw_game_hud(hud, origin, size, game_input.captured);
     const bool on_button = ImGui::IsAnyItemHovered() && !hovered;
-    if (action == editor::HudAction::None && clicked_view && !on_button) {
-        if (hud.phase == gameplay::GamePhase::Ready) action = editor::HudAction::Start;
-        if (hud.phase == gameplay::GamePhase::Paused) action = editor::HudAction::Resume;
+    if (action == player::HudAction::None && clicked_view && !on_button) {
+        if (hud.phase == gameplay::GamePhase::Ready) action = player::HudAction::Start;
+        if (hud.phase == gameplay::GamePhase::Paused) action = player::HudAction::Resume;
         // Resumed from the toolbar, which left the mouse free: a click takes it back.
         if (hud.phase == gameplay::GamePhase::Playing) game_input.capture(window);
     }
     // The game ended: give the mouse back, so the buttons can be clicked.
     if ((hud.phase == gameplay::GamePhase::Won || hud.phase == gameplay::GamePhase::Lost) && game_input.captured) game_input.release(window);
-    if ((hud.phase == gameplay::GamePhase::Won || hud.phase == gameplay::GamePhase::Lost) && !game_input.captured && ImGui::IsKeyPressed(ImGuiKey_R, false)) action = editor::HudAction::Restart;
+    if ((hud.phase == gameplay::GamePhase::Won || hud.phase == gameplay::GamePhase::Lost) && !game_input.captured && ImGui::IsKeyPressed(ImGuiKey_R, false)) action = player::HudAction::Restart;
     switch (action) {
-    case editor::HudAction::Start:
+    case player::HudAction::Start:
         report(session.play(), "Game started"); // The toolbar's Pause may have frozen the world before the start.
         game.start(); game_input.capture(window);
         break;
-    case editor::HudAction::Resume: report(session.play(), "Resumed"); game_input.capture(window); break;
-    case editor::HudAction::Restart:
+    case player::HudAction::Resume: report(session.play(), "Resumed"); game_input.capture(window); break;
+    case player::HudAction::Restart:
         if (report(session.restart(), "Restarted")) { if (auto *fresh = session.game()) fresh->start(); game_input.capture(window); }
         break;
-    case editor::HudAction::Stop: stop_play(); break;
+    case player::HudAction::Stop: stop_play(); break;
     default: break;
     }
 }

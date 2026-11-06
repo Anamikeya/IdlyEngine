@@ -28,6 +28,8 @@ public:
     DesktopRenderer(const DesktopRenderer &) = delete;
     DesktopRenderer &operator=(const DesktopRenderer &) = delete;
     void resize_viewport(unsigned width, unsigned height);
+    // Waits for the display's refresh before showing a frame, or not. Until a host calls it, the driver decides.
+    void set_vsync(bool on);
     // The viewport's image, with the selection outline (RenderObject::outline) drawn over it.
     std::uint64_t viewport_texture() const;
     // How far the selection outline reaches beyond a silhouette, in framebuffer pixels: 1 to 8, 2 at first.

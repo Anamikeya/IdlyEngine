@@ -12,6 +12,8 @@
 #include <engine/editor/Feedback.hpp>
 #include <engine/editor/GizmoEntry.hpp>
 #include <engine/renderer/DesktopRenderer.hpp>
+#include <engine/player/game_input.h>
+#include <engine/player/ui_map.h>
 #include <TextEditor.h>
 #include <glm/glm.hpp>
 #include <algorithm>
@@ -40,62 +42,13 @@ inline std::vector<std::filesystem::path> dropped_files;
 enum class Pending { None, NewScene, Load, Quit, OpenSample, NewProject, OpenProject };
 inline const std::filesystem::path sample_project = std::filesystem::path(ENGINE_SAMPLES_DIR) / "PhysicsShooter";
 inline constexpr const char *sample_scene = "physics_shooter.scene";
-// The device side of the game's input: whether the game holds the mouse, and what the keys are doing.
-struct GameInput {
-    gameplay::InputMap map = gameplay::InputMap::shooter_defaults();
-    bool captured = false;
-    double last_x = 0, last_y = 0;
-    void capture(GLFWwindow *window) {
-        if (captured) return;
-        captured = true;
-        glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
-        if (glfwRawMouseMotionSupported()) glfwSetInputMode(window, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
-        glfwGetCursorPos(window, &last_x, &last_y);
-        auto &io = ImGui::GetIO();
-        io.ConfigFlags |= ImGuiConfigFlags_NoMouse;
-        io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;
-    }
-    void release(GLFWwindow *window) {
-        if (!captured) return;
-        captured = false;
-        glfwSetInputMode(window, GLFW_RAW_MOUSE_MOTION, GLFW_FALSE);
-        glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
-        map.release_all();
-        auto &io = ImGui::GetIO();
-        io.ConfigFlags &= ~ImGuiConfigFlags_NoMouse;
-        io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    }
-    // Once per frame while the game holds the mouse: devices to actions, mouse to aim. The actions are for the game and
-    // the scripts (EditorSession::set_game_input).
-    gameplay::InputFrame feed(GLFWwindow *window, gameplay::Game &game) {
-        using namespace gameplay::code;
-        for (const int key : {w, a, s, d, e, r, space, left_shift}) map.set(key, glfwGetKey(window, key) == GLFW_PRESS);
-        map.set(mouse_left, glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS);
-        double x = 0, y = 0;
-        glfwGetCursorPos(window, &x, &y);
-        game.look(x - last_x, y - last_y);
-        last_x = x; last_y = y;
-        return map.take();
-    }
-};
+// The game's input and the UI map are shared with the standalone player (Milestone 7).
+using player::GameInput;
+using player::UiMap;
 // A length in pixels at 100% scale, in pixels at the current scale.
 inline float px(float length) { return length * ImGui::GetFontSize() / 13; }
 // Euler angles from a quaternion carry rounding noise, which would read as -0.000.
 inline float tidy_degrees(double degrees) { return std::abs(degrees) < 0.0005 ? 0.f : float(degrees); }
-// Where named controls are on screen, written to a file for real-input runs (--ui-map), so they find a control by name
-// and not by a position that changes with the layout. Costs nothing unless a file is set.
-class UiMap {
-    std::filesystem::path file_;
-    std::map<std::string, std::array<float, 4>> items_;
-    std::string written_;
-    std::chrono::steady_clock::time_point last_write_{};
-public:
-    void set_file(std::filesystem::path file) { file_ = std::move(file); }
-    bool enabled() const { return !file_.empty(); }
-    void begin_frame() { items_.clear(); }
-    void mark(std::string_view name, ImVec2 min, ImVec2 max) { items_[std::string(name)] = {min.x, min.y, max.x, max.y}; }
-    void flush();
-};
 struct EditorUI {
     EditorSession &session;
     renderer::DesktopRenderer &renderer;
