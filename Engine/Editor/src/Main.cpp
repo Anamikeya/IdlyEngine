@@ -213,8 +213,11 @@ int main(int argc, char **argv) {
         // Test runs neither read nor change the user's settings.
         const bool automated = smoke || !render_test_output.empty() || perf_run_seconds > 0;
         if (!automated && config_folder.empty()) config_folder = default_config_folder();
-        Host host; host.start();
+        // ImGui keeps a pointer to this name and saves the layout to it when its context is destroyed, in ~Host: so it
+        // is declared first, to be destroyed after the host. The other way round, the editor read freed memory as it
+        // closed, and now and then crashed (Milestone 7, slice 6).
         std::string layout_file;
+        Host host; host.start();
         if (automated) ImGui::GetIO().IniFilename = nullptr;
         else {
             std::error_code error;

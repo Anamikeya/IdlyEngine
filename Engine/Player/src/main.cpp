@@ -328,6 +328,9 @@ int run_player(int argc, wchar_t **argv) {
     std::uint64_t rendered = 0;
     std::string last_frame_error;
     int captures = 0;
+    // F12 asked for a capture: kept until a frame is drawn, as Filament skips frames while the GPU catches up, as it
+    // does just after the window changes to fullscreen.
+    bool capture_asked = false;
     auto last = std::chrono::steady_clock::now();
     log.write("info", "Window " + std::to_string(settings.width) + "x" + std::to_string(settings.height) + (settings.fullscreen ? ", fullscreen" : ", windowed") +
                           (settings.vsync ? ", vsync on" : ", vsync off"));
@@ -379,7 +382,7 @@ int run_player(int argc, wchar_t **argv) {
         ImGui::NewFrame();
         ui_map.begin_frame();
         const bool popup_open = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
-        const bool capture = !args.capture_dir.empty() && ImGui::IsKeyPressed(ImGuiKey_F12, false);
+        if (!args.capture_dir.empty() && ImGui::IsKeyPressed(ImGuiKey_F12, false)) capture_asked = true;
         if (!popup_open && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) game.escape();
         ImGui::SetNextWindowPos({0, 0});
         ImGui::SetNextWindowSize(io.DisplaySize);
@@ -507,7 +510,8 @@ int run_player(int argc, wchar_t **argv) {
         }
         const auto render_start = std::chrono::steady_clock::now();
         const bool drawn = frame && renderer->render(*frame.value(), game.resources(), ImGui::GetDrawData(), unsigned(width), unsigned(height));
-        if (capture && drawn) {
+        if (capture_asked && drawn) {
+            capture_asked = false;
             const auto file = args.capture_dir / ("capture-" + std::to_string(++captures) + ".ppm");
             std::error_code ec;
             fs::create_directories(args.capture_dir, ec);

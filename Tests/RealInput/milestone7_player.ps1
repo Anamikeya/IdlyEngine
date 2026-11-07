@@ -260,8 +260,12 @@ try {
     $full = Wait-For { $s = Get-State; $s.fullscreen -eq '1' -and $s.window -ne '1280x720' } 5
     Start-Sleep -Milliseconds 600
     $fullState = Get-State
-    Press-Key 'F12'
+    # F12 again should the first press be lost while the window settles in fullscreen; the first capture is the one checked.
     $frameFile = Join-Path $captures 'capture-1.ppm'
+    for ($press = 0; $press -lt 3 -and -not (Test-Path $frameFile); $press++) {
+        Press-Key 'F12'
+        [void](Wait-For { Test-Path $frameFile } 3)
+    }
     $captured = Wait-For { (Test-Path $frameFile) -and ((Get-Item $frameFile).Length -gt 1000000) } 6
     Start-Sleep -Milliseconds 500
     $drawn = if ($captured) { [Ppm]::Drawn($frameFile, 1280, 720) } else { @(0, 0, 0, 0) }
