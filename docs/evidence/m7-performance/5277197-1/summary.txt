@@ -1,0 +1,8 @@
+package: 17 files, 30.2 MB; the pack 22.2 MB, the program 6.7 MB, zipped 20.9 MB
+startup_1: first frame 812 ms, exit 0, idle True
+startup_2: first frame 798 ms, exit 0, idle True
+startup_3: first frame 805 ms, exit 0, idle True
+startup_4: first frame 787 ms, exit 0, idle True
+startup_5: first frame 793 ms, exit 0, idle True
+vsync_on: 3599 frames in 60.0 s, 60.0 fps mean, frame p50 16.64 ms p99 34.03 ms max 35.19 ms; cpu a frame 3.42 ms mean 6.92 p99; gpu 14.94 ms; frames over 100 ms 0; exit 0, idle True
+vsync_off: 34858 frames in 60.0 s, 581.0 fps mean, frame p50 2.01 ms p99 4.12 ms max 6.11 ms; cpu a frame 0.74 ms mean 1.51 p99; gpu 1.23 ms; frames over 100 ms 0; exit 0, idle True

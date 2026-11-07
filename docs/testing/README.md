@@ -32,13 +32,15 @@ powershell -ExecutionPolicy Bypass -File Tests/RealInput/milestone6_scripts.ps1 
 powershell -ExecutionPolicy Bypass -File Tests/RealInput/milestone6_shooter.ps1 -Editor <engine_editor.exe> -Output <folder>
 powershell -ExecutionPolicy Bypass -File Tests/RealInput/milestone7_player.ps1 -Player <engine_player.exe> -Output <folder>
 powershell -ExecutionPolicy Bypass -File Tests/RealInput/milestone7_package.ps1 -Editor <engine_editor.exe> -Output <folder>
+powershell -ExecutionPolicy Bypass -File Tests/RealInput/milestone7_shipped.ps1 -Editor <engine_editor.exe> -Output <folder>
 ```
 
 They use a settings folder of their own (`--config-dir`, and the player's `--user-dir`) and find controls by name (`--ui-map`).
 
 They read the editor's `--game-log` and the files on disk, and save captures. `SendInput` goes to whatever has focus, so
 `Tests/RealInput/InputDriver.psm1` waits for an idle desktop and stops the run if the editor loses focus or the cursor moves
-without it. A stopped run exits with code 2 and proves nothing either way; run it again.
+without it, and, through a wait in which the run sends nothing (`Wait-Untouched`), if anyone uses the mouse or keyboard,
+as the game would take their input. A stopped run exits with code 2 and proves nothing either way; run it again.
 
 ## Framework
 
@@ -138,7 +140,13 @@ says it will be made, then Package; it checks the folder holds the game's 17 fil
 being the Release player, packages again over it from the dialog, which remembers the folder and knows the package there,
 and sees the dialog refuse a folder with someone's file in it. Then it runs the packaged game from its folder with no
 switch saying where anything is: the start screen, Play, Esc, Quit, and Visual Studio's runtime loaded from beside it (see
-`docs/evidence/m7-package/`).
+`docs/evidence/m7-package/`). `Tests/RealInput/milestone7_shipped.ps1` (slice 6) ships the sample: packaged with
+`engine_editor --package`, zipped and unzipped outside the repository and the build, every file checked against the
+manifest; a copy with one byte of its pack changed is refused with what to do. The unzipped game is played from its
+folder: what it loads (its runtime from its folder, nothing from the build, the dependency tree or Visual Studio), the
+scripted vault (the shut gate holding the player, its room's targets opening it, E at the button paying once), the rest of
+the targets and the win, Play again with R, the loss when the clock runs out with nobody at the controls, and a resolution
+set from the start screen's Settings kept when the game is started again (see `docs/evidence/m7-shipped/`).
 
 `Tests/Performance/milestone5_performance.ps1` measures the Release editor playing the sample and its stress scene
 (`stress_test.scene`: ten enemies in view and ten fountains of 500 particles). Each run is `engine_editor --scene <file>
@@ -154,6 +162,11 @@ log adds the scripts' time per tick and per drawn frame, apart from gameplay, an
 `script_benchmark` (built with the tests; a tool that prints times, not a CTest entry) times the same without a window: a
 scene snapshot, one tick's moves through the command bus, and 500 instances of five scripts that tell apart the call, the
 arithmetic, reading a position, moving and the whole Mover.
+
+`Tests/Performance/milestone7_performance.ps1` (Milestone 7, slice 6) measures the shipped game: it packages the sample
+with the Release editor and reports the folder's, the pack's, the program's and the zip's sizes, then runs the packaged
+game with `--perf-run`, unattended and unfocused: five short runs for the time to its first frame, then 60 s with its own
+settings (1600x900, vsync on) and 60 s with vsync off in its `settings.ini`.
 
 Fixtures: `Tests/Assets/editor/` (valid editor test content), `Tests/Assets/invalid/` (negative cases) and
 `Tests/Assets/images/` (a JPEG), read in place through `GAMEENGINE_TEST_ASSETS_DIR`. Binary textures are regenerated

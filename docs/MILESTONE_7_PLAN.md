@@ -1,7 +1,8 @@
 # Milestone 7 plan: the standalone player and packaging
 
 Branch `milestone-7`, worktree `D:\AI\GameEngine-Integration`, created from `main` at `0f378c0` (the Milestone 6 merge).
-**Status: approved 2026-11-06.** Do not merge into `main` without the user's approval.
+**Status: approved 2026-11-06; done 2026-11-07** ([`MILESTONE_7_REPORT.md`](MILESTONE_7_REPORT.md)). Do not merge into
+`main` without the user's approval.
 
 Decisions (2026-11-06), the recommended option each time: Play's runtime moves into `Engine/Runtime`, shared by the
 editor and the player; content ships as one pack with an index and hashes, in the assets' own formats; Visual Studio's
@@ -354,3 +355,29 @@ starts in the game).
   600 frames drawn, none over 22 ms, and ended normally.
 - **Tests:** `script_world_tests` (1 more), `runtime_tests` (2 more), `package_tests` (1 more) and
   `play_parity_tests` (3, new). Both presets pass 665 of 665.
+
+### Slice 6: the shipped shooter, fresh builds, the report (done 2026-11-07)
+
+- **`Tests/RealInput/milestone7_shipped.ps1`:** the sample packaged with `engine_editor --package`, zipped and unzipped
+  outside the repository; a copy with a changed byte refused with its message; the unzipped game played with real input:
+  the vault, the win, Play again, the loss, and a resolution kept between two starts. The running game's modules are its
+  own five and Windows'. 14 of 14 on the fresh Release build, before the fixes below and after them
+  ([`evidence/m7-shipped`](evidence/m7-shipped)).
+- **`Tests/Performance/milestone7_performance.ps1`:** the package is 30.2 MB in 17 files (the pack 22.2 MB), 20.9 MB
+  zipped. Over three runs at `5277197`, the first frame comes 777 to 817 ms after start; 60 fps with vsync on, 571 to
+  581 with it off; no frame over 36 ms. With vsync on, a frame now and then takes two of the display's intervals, more
+  often while the desktop is busy ([`evidence/m7-performance`](evidence/m7-performance)).
+- **Found while testing:** the run's first trial failed its loss check, as someone used the mouse in the game's window
+  while the run waited with nobody at the controls; `InputDriver.psm1` has `Wait-Untouched` for such waits now.
+- **Fresh builds** of both presets from empty folders at `db8fcaa`: 665 of 665 each, `--smoke`, and `--render-test` 75 of
+  75. On that Release build, the real-input runs of slices 3 and 4 and Milestones 5's and 6's in the editor found two
+  faults, both fixed at `5277197`:
+  - The editor crashed now and then as it closed. ImGui saves its layout, as its context is destroyed, to a file name
+    the editor had already freed; the fault had been there since 2026-10-30. Milestone 6's vault run passed every check
+    of the game, then this crash failed its last check.
+  - The player's F12 capture for tests was lost when Filament skipped the frame it was pressed in, as the window went
+    fullscreen (the player's run: 17 of 18).
+- **At `5277197`**, both folders rebuilt and 665 of 665 again, `--smoke` and `--render-test` again. On the Release build,
+  every real-input run passed on its first attempt: the shipped game 14 of 14, Package Project 14 of 14, the player 18 of
+  18, Milestone 6's vault 14 of 14 and Milestone 5's shooter 26 of 26. The report:
+  [`MILESTONE_7_REPORT.md`](MILESTONE_7_REPORT.md).
