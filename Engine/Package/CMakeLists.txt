@@ -1,8 +1,10 @@
-# Packaging a game (Milestone 7): cooking what its scenes use into one content pack, and the package folder around it.
-# The editor and its command line use it; a game never does.
+# Packaging a game (Milestone 7): cooking what its scenes use into one content pack (cook.h), and the package folder
+# around it (package.h). The editor and its command line use it; a game never does.
 add_library(engine_package STATIC
 	include/engine/package/cook.h
+	include/engine/package/package.h
 	src/cook.cpp
+	src/package.cpp
 )
 add_library(engine::package ALIAS engine_package)
 target_include_directories(engine_package PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")

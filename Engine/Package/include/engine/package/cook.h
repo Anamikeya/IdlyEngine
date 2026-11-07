@@ -17,7 +17,7 @@
 
 namespace engine::package {
 
-inline constexpr std::string_view packed_assets_folder = "Assets";
+inline constexpr std::string_view packed_assets_folder = runtime::project_assets_folder;
 
 // A reference to nothing: the scene or asset it is in, the entity and component when it is in a scene, and what it names.
 struct CookProblem {
@@ -41,7 +41,7 @@ struct CookPlan {
 
 // What `project` would package with `settings`. Reads the project; writes nothing.
 CookPlan plan_cook(const std::filesystem::path &project, const runtime::ProjectSettings &settings);
-// Writes the plan's pack. A plan with problems is refused, naming the first few.
-Result<std::vector<assets::PackEntry>> write_cooked_pack(const CookPlan &, const std::filesystem::path &pack);
+// Writes the plan's pack. A plan with problems is refused, naming the first few. `progress` as for assets::write_pack.
+Result<std::vector<assets::PackEntry>> write_cooked_pack(const CookPlan &, const std::filesystem::path &pack, const assets::PackProgress &progress = {});
 
 } // namespace engine::package

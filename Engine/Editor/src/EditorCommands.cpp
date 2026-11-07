@@ -235,6 +235,7 @@ std::vector<CommandInfo> default_command_table() {
         {"File.OpenSample", "Open Physics Shooter Sample", "Open the sample project and its scene.", "File", global, {}},
         {"File.NewProject", "New Empty Project...", "Create a project folder with an empty scene.", "File", global, {}},
         {"File.OpenProject", "Open Project...", "Open a project folder.", "File", global, {}},
+        {"File.PackageProject", "Package Project...", "Make a folder the game runs from on its own: the player, the game's content in one pack, and what they need.", "File", global, {}},
         {"File.Quit", "Exit", "Close the editor, asking first if there are unsaved changes.", "File", global, {}},
 
         {"Edit.Undo", "Undo", "Undo the latest edit.", "Edit", global, {chord(Key::Z, ctrl)}, true},

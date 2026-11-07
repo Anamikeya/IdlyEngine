@@ -48,10 +48,6 @@ using namespace engine;
 using namespace engine::player;
 namespace fs = std::filesystem;
 
-// The materials the renderer loads, which the package's materials folder must hold.
-constexpr std::array<const char *, 9> material_files{"ui.filamat", "grid.filamat", "selection_mask.filamat", "selection_outline.filamat", "pbr_opaque.filamat",
-                                                    "pbr_masked.filamat", "pbr_transparent.filamat", "particle_add.filamat", "particle_transparent.filamat"};
-
 std::wstring wide(std::string_view text) {
     if (text.empty()) return {};
     const int size = MultiByteToWideChar(CP_UTF8, 0, text.data(), int(text.size()), nullptr, 0);
@@ -252,10 +248,10 @@ int run_player(int argc, wchar_t **argv) {
         if (const auto saved = save_user_settings(user_folder.value(), settings); !saved) log.write("warning", saved.error().message);
     };
 
-    for (const char *name : material_files) {
+    for (const auto name : renderer::material_files) {
         std::error_code ec;
         if (!fs::is_regular_file(exe_folder / "materials" / name, ec))
-            return fatal("The game's materials folder (" + path_text(exe_folder / "materials") + ") has no " + name + ". Copy the whole folder the game came in.");
+            return fatal("The game's materials folder (" + path_text(exe_folder / "materials") + ") has no " + std::string(name) + ". Copy the whole folder the game came in.");
     }
 
     auto opened = PlayerGame::open(std::move(files.value()));

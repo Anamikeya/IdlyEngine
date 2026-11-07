@@ -97,6 +97,12 @@ void EditorUI::message_log_panel() {
     ImGui::End();
 }
 void EditorUI::cancel_task(std::uint64_t id) {
+    if (id && id == package_task) {
+        // It stops before anything in the folder changes; finish_package() says so when it has.
+        session.cancel_package();
+        tasks.set_name(id, "Cancelling the package...");
+        return;
+    }
     const auto found = import_tasks.find(id);
     if (found == import_tasks.end()) return;
     (void)session.cancel_import(found->second);

@@ -245,6 +245,7 @@ void EditorUI::draw() {
     const bool rebinding_at_frame_start = !rebind_command.empty();
     for (const auto &file : std::exchange(dropped_files, {})) import_file(file);
     finish_imports();
+    finish_package();
     report_scripts();
     main_menu();
     // Before the viewport: it extracts the frame, whose handles must be those of the latest import or reload.
@@ -257,6 +258,7 @@ void EditorUI::draw() {
     project_settings_panel();
     confirm();
     project_dialog();
+    package_dialog();
     layout_dialog();
     toast_windows();
     cheat_sheet_overlay();

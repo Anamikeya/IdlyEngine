@@ -284,3 +284,44 @@ starts in the game).
   `--render-test` (75 of 75) pass after the HUD moved; `Tests/RealInput/milestone7_player.ps1` (18 of 18) plays the
   sample's folder in the player, through every menu, the settings kept between two runs (`docs/evidence/m7-player/`); and the editor's Play, on the moved HUD and input, passes the vault's run (14 of 14) and
   Milestone 5's shooter run (26 of 26), which slice 0 had left for later. Each passed on its first attempt.
+
+### Slice 4: Package Project (done 2026-11-07)
+
+- **The folder (D5)**, written by `package::write_package` (`Engine/Package`, `package.h`): `<Game>.exe` (the player),
+  `<Game>.pak`, `materials\` (the nine `.filamat`), the four runtime DLLs, `THIRD_PARTY_NOTICES.txt` and
+  `PACKAGE_MANIFEST.txt`, each file's size and SHA-256. `Game.project` is in the pack, as slice 2 decided. The sample's,
+  from the Release build: 17 files, 30.2 MB (the player 7.1 MB, the pack 23.3 MB), written in 0.3 s. The same project
+  and player give the same folder, byte for byte.
+- **The player kit:** the build puts what a package takes beside the editor (`player_kit`): the player and its materials,
+  `msvc-runtime\` and the notices. **The runtime DLLs** come from the Redist folder that CMake's
+  `InstallRequiredSystemLibraries` matches to the compiler (14.44.35211), into a folder of their own, so the build's
+  programs keep using the system's. Package Project reads the player's import table and ships the DLLs of the runtime
+  it imports, which are the four the audit named; any other DLL it imports must be one of Windows' own, and a Debug
+  player, whose runtime may not be shipped, is refused. **The notices** (`Engine/Player/ThirdPartyNotices.cmake`): the
+  licence of each library in the player, read from the dependency tree with its pinned commit, then the project's
+  credits file, a new optional `credits` in `Game.project` (the sample's is `ASSET_LICENSES.md`), editable in Project
+  Settings. Which libraries: those the Release player's link map showed, thirteen; ImGuizmo, ImGuiColorTextEdit,
+  spdlog and getopt are in libraries it links, but none of their code is in it. The player no longer links the packager.
+- **Never anything else:** it packages into an empty folder, or one with an earlier package's manifest, and replaces or
+  removes only what that manifest lists. Someone's file where one of the package's would go, a damaged manifest, a
+  manifest naming a path out of the folder, a folder inside the asset folder, and a staging folder left by a package
+  that did not finish all refuse it. Everything is written into `.package-staging` first; Cancel, a failure or a file in
+  use (the game running from the folder) before files move leaves the folder as it was. Before they move, the manifest
+  lists the earlier package's files and the new ones, so a package that stops halfway is finished by the next.
+- **The editor:** **File > Package Project...** opens a dialog with the game's name and start scene, a folder field with
+  **Browse...** (the system's folder picker), and what is in the folder now, looked at again as it is typed: it will be
+  made, it is empty, an earlier package is there, or why it is refused. **Package**, or **Save and Package** with
+  unsaved changes, runs on a worker of the session's, from the files as saved, in the task toasts with a progress bar
+  and **Cancel**; the end goes to a toast and the Message Log with the files, size and time, what was removed and what
+  was left out. The dialog remembers the folder for the project. `engine_editor --package <project> <folder>` does the
+  same without a window and prints each file with its hash.
+- **Tests:** `package_tests` (7 more, 12), `editor_package_tests` (4 more, 7) and `engine.editor.package_command_line`
+  (new); `runtime_tests` check the credits setting. Both presets pass 658 of 658. On the Release build,
+  `Tests/RealInput/milestone7_package.ps1` (14 of 14) packages a copy of the sample from the File menu into a folder outside
+  the repository, again over it, sees someone's folder refused, and runs the packaged game from its folder: the start
+  screen, Play, Esc and Quit, on the runtime DLLs beside it (`docs/evidence/m7-package/`). It passed on its first
+  attempt, and again on the final build, with the editor's `--smoke`.
+- **Found while testing:** CMake's `file(WRITE)` writes CRLF on Windows, so the kit's notices arrive with CRLF and the
+  package writes its copy with LF, the credits too. One full Release run had a Milestone 5 test,
+  `names_resolve_from_other_threads_while_the_index_changes`, run into its 10 s cap as the last of 658, under load; it
+  passed alone five times and in the next full run. It times threads against each other, and is left as it is for now.

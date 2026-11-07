@@ -7,6 +7,7 @@
 //   version "1.0"
 //   start_scene "physics_shooter.scene"
 //   package_scene "levels/two.scene"     (any number, each once)
+//   credits "ASSET_LICENSES.md"
 //   window 1600 900
 //   fullscreen 0
 //   vsync 1
@@ -29,12 +30,17 @@ struct ProjectSettings {
     std::string start_scene;
     // More scenes a package holds besides the start scene, such as levels a script loads.
     std::vector<std::string> package_scenes;
+    // A text file in the project, relative and '/'-separated, that a package's THIRD_PARTY_NOTICES.txt carries after the
+    // engine's libraries: the credits and licences of the game's assets. Empty for none.
+    std::string credits;
     int window_width = 1600, window_height = 900; // The window's first size: 640x360 to 16384x16384.
     bool fullscreen = false, vsync = true;
     bool operator==(const ProjectSettings &) const = default;
 };
 
 inline constexpr std::string_view project_file_name = "Game.project";
+// A project's asset folder, and where a game's pack keeps it.
+inline constexpr std::string_view project_assets_folder = "Assets";
 inline constexpr std::size_t max_package_scenes = 256;
 
 Result<void> validate_project_settings(const ProjectSettings &);

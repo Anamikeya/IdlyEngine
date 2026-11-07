@@ -75,6 +75,12 @@ void EditorUI::project_settings_panel() {
     }
     if (!any) ImGui::TextDisabled("No other scene files in the project.");
     ImGui::Unindent();
+    ImGui::SetNextItemWidth(field);
+    edit_text<1025>("Credits", s.credits);
+    mark("ProjectSettings.Credits");
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("A text file in the project, such as CREDITS.txt: the credits and licences of the game's assets. The package's\n"
+                          "THIRD_PARTY_NOTICES.txt carries its text after the engine's libraries. Empty for none.");
     ImGui::Separator();
     int size[2] = {s.window_width, s.window_height};
     ImGui::SetNextItemWidth(field);

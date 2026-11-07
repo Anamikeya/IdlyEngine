@@ -1442,6 +1442,50 @@ std::vector<FinishedImport> EditorSession::wait_for_imports() {
     for (const auto &import : imports_) import.wait();
     return poll_imports();
 }
+package::PackageFolder EditorSession::inspect_package_folder(const std::filesystem::path &folder) const {
+    return package::inspect_package_folder(folder, project_);
+}
+Result<void> EditorSession::begin_package(const std::filesystem::path &folder) {
+    if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");
+    if (package_job_) return fail(ErrorCode::InvalidState, "A package is being made already");
+    if (folder.empty()) return fail(ErrorCode::InvalidArgument, "Choose a folder to package into");
+    auto &job = package_job_.emplace();
+    // The worker has its own copies of everything: it reads the project's files as saved, and nothing of the session.
+    job.result = std::async(std::launch::async, [project = project_, settings = project_settings(), kit = player_kit_, folder, progress = job.progress] {
+        FinishedPackage finished{folder, settings.name};
+        const auto plan = package::plan_package(project, settings, kit);
+        finished.problems = plan.problems;
+        if (progress->cancel) {
+            finished.cancelled = true;
+            finished.result = fail(ErrorCode::InvalidState, std::string(package::package_cancelled));
+            return finished;
+        }
+        finished.result = package::write_package(plan, folder, progress.get());
+        // Cancelled only when Cancel stopped it: another failure after it was pressed is that failure.
+        finished.cancelled = !finished.result && finished.result.error().message == package::package_cancelled;
+        return finished;
+    });
+    return {};
+}
+double EditorSession::package_progress() const {
+    if (!package_job_) return -1;
+    const auto total = package_job_->progress->total.load();
+    return total ? std::min(1.0, double(package_job_->progress->done.load()) / double(total)) : -1;
+}
+void EditorSession::cancel_package() {
+    if (package_job_) package_job_->progress->cancel = true;
+}
+std::optional<FinishedPackage> EditorSession::poll_package() {
+    if (!package_job_ || package_job_->result.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return std::nullopt;
+    auto finished = package_job_->result.get();
+    package_job_.reset();
+    return finished;
+}
+std::optional<FinishedPackage> EditorSession::wait_for_package() {
+    if (!package_job_) return std::nullopt;
+    package_job_->result.wait();
+    return poll_package();
+}
 std::set<assets::AssetId> EditorSession::referenced_assets() {
     std::set<assets::AssetId> used;
     content_.add_references(scene_, used);

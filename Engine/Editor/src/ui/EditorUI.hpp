@@ -91,6 +91,19 @@ struct EditorUI {
     std::vector<std::string> project_scene_list;
     std::filesystem::path project_draft_for;
     std::string project_message;
+    // ---- File > Package Project (Milestone 7, D5): a folder to package into, what is there, and the package running ----
+    bool package_prompt = false, package_open = false;
+    std::array<char, 1024> package_path{};
+    std::string package_checked;         // The folder that package_state describes,
+    double package_checked_at = -1;      // and when, in ImGui's time: it is looked at again every second.
+    package::PackageFolder package_state;
+    std::uint64_t package_task = 0;      // The task showing the package while it runs.
+    std::chrono::steady_clock::time_point package_started{};
+    std::string last_package = "none";   // For --game-log: none, packaging, ok, failed or cancelled.
+    void open_package_dialog();
+    void package_dialog();
+    void start_package(bool save_first);
+    void finish_package();
     std::size_t history_scrolled = ~std::size_t(0);
     std::array<char, 128> shortcut_search{};
     std::string rebind_command; // The Keyboard Shortcuts panel is waiting for keys for this command.

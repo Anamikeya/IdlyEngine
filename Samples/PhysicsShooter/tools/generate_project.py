@@ -472,9 +472,9 @@ def lighting_test():
 
 def project_settings():
     """Game.project (Milestone 7): what a package of the sample starts with and how its window opens. The other scenes
-    are for measuring and checking, so the package leaves them out."""
-    lines = ["ENGINE_PROJECT 1", 'name "Physics Shooter"', 'version "1.0"', 'start_scene "physics_shooter.scene"', "window 1600 900",
-             "fullscreen 0", "vsync 1"]
+    are for measuring and checking, so the package leaves them out. The package's notices carry ASSET_LICENSES.md."""
+    lines = ["ENGINE_PROJECT 1", 'name "Physics Shooter"', 'version "1.0"', 'start_scene "physics_shooter.scene"',
+             'credits "ASSET_LICENSES.md"', "window 1600 900", "fullscreen 0", "vsync 1"]
     (ROOT / "Game.project").write_text("\n".join(lines) + "\n", newline="\n")
 
 

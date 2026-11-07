@@ -127,3 +127,18 @@ Read and built on 2026-11-06, approved by the user for Milestone 6 (scripting).
 `TextEditor.cpp` is built: `TextDiff` (which needs the BSD-licensed `dtl.h`) and the extras (a language server bridge and
 autocomplete) stay out. It has Lua coloring built in, line markers and squiggles with tooltips, and its own undo.
 
+## What a packaged game carries (added 2026-11-07)
+
+Milestone 7 ships games, so what the player's program contains is now redistributed. Nothing new was fetched.
+
+- **Its libraries**, from the Release player's link map (2026-11-07): Filament (with its Zstandard and robin-map), cgltf
+  and stb_image from Filament's `third_party`, GLFW, Dear ImGui, Box3D, ozz-animation, Lua, sol2, Flecs and GLM. ImGuizmo,
+  ImGuiColorTextEdit, spdlog (and its fmt) and getopt are in libraries it links, but none of their code is in it.
+  `Engine/Player/ThirdPartyNotices.cmake` writes their licences, from these checkouts, into `THIRD_PARTY_NOTICES.txt`,
+  which every package carries; it stops the build if a licence file is not where it was, so the list follows the tree.
+- **Visual Studio's C++ runtime** (decision 3): `vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll` and
+  `msvcp140_2.dll`, version 14.44.35211, from `VC\Redist\MSVC\14.44.35112\x64\Microsoft.VC143.CRT`, the Redist folder
+  CMake's `InstallRequiredSystemLibraries` matches to the compiler. Visual Studio's licence lets applications ship these
+  files beside themselves. Package Project ships those the player imports, and refuses a Debug player, whose runtime
+  may not be shipped. The Universal CRT (`api-ms-win-crt-*`) is part of Windows 10.
+

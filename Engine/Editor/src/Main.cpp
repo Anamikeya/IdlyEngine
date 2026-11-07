@@ -137,12 +137,51 @@ struct StateLog {
 };
 // Frame, physics and render timings over the run, for --perf-log: the same as the player's.
 using player::PerformanceLog;
+namespace {
+std::string text_of(const std::filesystem::path &path) {
+    const auto text = path.u8string();
+    return {reinterpret_cast<const char *>(text.data()), text.size()};
+}
+// --package <project> <folder>: Package Project with no window, for scripts and builds. The project's Game.project, or
+// its defaults when it has none, says what is packaged; the player and what goes beside it come from beside this program.
+int package_from_command_line(const std::filesystem::path &project, const std::filesystem::path &folder) {
+    auto read = runtime::read_project_settings(project);
+    if (!read && read.error().code != ErrorCode::NotFound) {
+        std::cerr << "Package Project: " << read.error().message << '\n';
+        return 1;
+    }
+    const auto settings = read ? read.value() : runtime::default_project_settings(project);
+    if (!read) std::cout << "The project has no Game.project: packaging it with its defaults, as " << settings.name << ", starting with " << settings.start_scene << ".\n";
+    const auto plan = package::plan_package(project, settings, package::player_kit(package::program_folder()));
+    if (!plan.ok()) {
+        std::cerr << "Package Project: the game cannot be packaged:\n";
+        for (const auto &problem : plan.problems) std::cerr << "  " << problem << '\n';
+        return 1;
+    }
+    std::cout << "Packaging " << settings.name << ' ' << settings.version << " into " << text_of(folder) << ": " << plan.cook.scenes.size() << " scenes, "
+              << plan.cook.assets.size() << " assets (" << plan.cook.unused.size() << " left out as unused), " << plan.runtime_dlls.size() << " runtime DLLs.\n";
+    package::PackageProgress progress;
+    const auto written = package::write_package(plan, folder, &progress);
+    if (!written) {
+        std::cerr << "Package Project: " << written.error().message << '\n';
+        return 1;
+    }
+    const auto &report = written.value();
+    for (const auto &file : report.manifest.files) std::cout << "  " << file.path << "  " << file.size << " bytes  " << assets::to_hex(file.hash) << '\n';
+    for (const auto &file : report.removed) std::cout << "  removed " << file << ", which the earlier package had\n";
+    for (const auto &fixed : report.fixed) std::cout << "  packaged past a redirector: " << fixed << '\n';
+    std::cout << "Packaged " << settings.name << (report.over_earlier ? " over the earlier package" : "") << ": " << report.manifest.files.size() + 1 << " files, "
+              << report.bytes << " bytes.\n";
+    return 0;
+}
+} // namespace
 int main(int argc, char **argv) {
     try {
         const auto program_start = std::chrono::steady_clock::now();
         bool smoke = false, open_sample_at_start = false, project_given = false;
         double perf_run_seconds = 0; // --perf-run: plays the scene, untouched, for this long, then quits.
         std::filesystem::path project = std::filesystem::current_path(), render_test_output, perf_log, game_log, start_scene, config_folder, ui_map_file, shortcuts_file;
+        std::filesystem::path package_project, package_folder;
         for (int i = 1; i < argc; ++i) {
             const std::string_view arg = argv[i];
             if (arg == "--smoke") smoke = true;
@@ -159,8 +198,10 @@ int main(int argc, char **argv) {
             else if (arg == "--config-dir" && i + 1 < argc) config_folder = utf8_path(argv[++i]);
             else if (arg == "--ui-map" && i + 1 < argc) ui_map_file = utf8_path(argv[++i]);
             else if (arg == "--dump-shortcuts" && i + 1 < argc) shortcuts_file = utf8_path(argv[++i]);
-            else throw std::runtime_error("Usage: engine_editor [--project <folder>] [--scene <file>] [--sample] [--smoke] [--render-test <folder>] [--perf-log <file>] [--perf-run <seconds>] [--game-log <file>] [--config-dir <folder>] [--ui-map <file>] [--dump-shortcuts <file>]");
+            else if (arg == "--package" && i + 2 < argc) { package_project = utf8_path(argv[++i]); package_folder = utf8_path(argv[++i]); }
+            else throw std::runtime_error("Usage: engine_editor [--project <folder>] [--scene <file>] [--sample] [--smoke] [--render-test <folder>] [--perf-log <file>] [--perf-run <seconds>] [--game-log <file>] [--config-dir <folder>] [--ui-map <file>] [--dump-shortcuts <file>] [--package <project> <folder>]");
         }
+        if (!package_project.empty()) return package_from_command_line(package_project, package_folder);
         if (perf_run_seconds > 0 && (start_scene.empty() || perf_log.empty())) throw std::runtime_error("--perf-run needs --scene and --perf-log");
         if (!shortcuts_file.empty()) {
             const auto table = default_command_table();

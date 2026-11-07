@@ -16,9 +16,11 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -27,6 +29,21 @@ namespace engine::assets {
 using Sha256 = std::array<std::uint8_t, 32>;
 [[nodiscard]] Sha256 sha256(std::span<const std::uint8_t> bytes);
 [[nodiscard]] std::string to_hex(const Sha256&);
+
+// SHA-256 of bytes given a piece at a time, as a file is copied.
+class Sha256Stream {
+public:
+	void add(const std::uint8_t* data, std::size_t size);
+	void add(std::span<const std::uint8_t> bytes) { add(bytes.data(), bytes.size()); }
+	[[nodiscard]] Sha256 finish();
+
+private:
+	void compress();
+	std::uint32_t state_[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
+	std::uint8_t block_[64]{};
+	std::size_t used_ = 0;
+	std::uint64_t length_ = 0;
+};
 
 inline constexpr std::uint32_t pack_version = 1;
 inline constexpr std::size_t max_pack_files = 1'000'000;
@@ -42,9 +59,13 @@ struct PackEntry {
 	Sha256 hash{};
 };
 
+// Told the bytes of files written so far, a megabyte at a time; returning false stops the pack, and leaves nothing.
+using PackProgress = std::function<bool(std::uint64_t written)>;
+inline constexpr std::string_view pack_cancelled = "Cancelled";
+
 // Writes the files, sorted by path, through a temporary file renamed into place, so a pack is never half written. Paths
-// must be asset paths, each once.
-Result<std::vector<PackEntry>> write_pack(const std::filesystem::path& file, std::vector<PackFile> files);
+// must be asset paths, each once. Stopped by `progress`, it fails with InvalidState and the message pack_cancelled.
+Result<std::vector<PackEntry>> write_pack(const std::filesystem::path& file, std::vector<PackFile> files, const PackProgress& progress = {});
 
 class ContentPack final : public ContentSource {
 public:

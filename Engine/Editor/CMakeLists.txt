@@ -65,10 +65,11 @@ endif()
 if(NOT TARGET engine::animation)
     message(FATAL_ERROR "Engine/Editor requires engine::animation; configure with GAMEENGINE_WITH_ANIMATION=ON")
 endif()
-if(NOT TARGET engine::runtime)
-    message(FATAL_ERROR "Engine/Editor requires engine::runtime; configure with scripting and animation on")
+if(NOT TARGET engine::runtime OR NOT TARGET engine::package)
+    message(FATAL_ERROR "Engine/Editor requires engine::runtime and engine::package; configure with scripting and animation on")
 endif()
-target_link_libraries(engine_editor_session PUBLIC engine::runtime engine::renderer engine::physics_scene engine::assets engine::gameplay engine::effects engine::animation engine::scripting engine::script_world)
+# Package Project (Milestone 7) is engine::package's.
+target_link_libraries(engine_editor_session PUBLIC engine::runtime engine::package engine::renderer engine::physics_scene engine::assets engine::gameplay engine::effects engine::animation engine::scripting engine::script_world)
 target_compile_options(engine_editor_session PRIVATE /W4 /WX /permissive- /utf-8)
 add_executable(engine_editor_tests tests/EditorTests.cpp)
 target_link_libraries(engine_editor_tests PRIVATE engine_editor_session)
@@ -115,7 +116,7 @@ target_compile_options(engine_desktop_renderer PRIVATE /W4 /permissive- /utf-8)
 add_dependencies(engine_desktop_renderer editor_materials)
 add_executable(engine_editor src/Main.cpp src/RenderTest.cpp
     src/ui/EditorUI.cpp src/ui/HierarchyPanel.cpp src/ui/InspectorPanel.cpp src/ui/LightingPanel.cpp
-    src/ui/MaterialPanel.cpp src/ui/EffectPanel.cpp src/ui/ScriptPanel.cpp src/ui/AnimationPanel.cpp src/ui/ViewportPanel.cpp src/ui/AssetPanel.cpp src/ui/CommandUI.cpp src/ui/FileDialog.cpp src/ui/WorkflowPanels.cpp src/ui/FeedbackPanels.cpp src/ui/ProjectPanel.cpp)
+    src/ui/MaterialPanel.cpp src/ui/EffectPanel.cpp src/ui/ScriptPanel.cpp src/ui/AnimationPanel.cpp src/ui/ViewportPanel.cpp src/ui/AssetPanel.cpp src/ui/CommandUI.cpp src/ui/FileDialog.cpp src/ui/WorkflowPanels.cpp src/ui/FeedbackPanels.cpp src/ui/ProjectPanel.cpp src/ui/PackagePanel.cpp)
 # The HUD, the game's input and the run logs are the standalone player's too (Engine/Player, Milestone 7).
 target_link_libraries(engine_editor PRIVATE engine_editor_session engine_desktop_renderer editor_imgui engine_play_frontend comdlg32)
 target_include_directories(engine_editor SYSTEM PRIVATE "${GAMEENGINE_RESOURCES_DIR}/glm")

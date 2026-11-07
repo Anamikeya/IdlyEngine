@@ -369,6 +369,7 @@ void EditorUI::bind_commands() {
     // ---- Window ----
     bind("Window.UndoHistory", [this] { show_history = !show_history; }, {}, [this] { return show_history; });
     bind("Edit.ProjectSettings", [this] { show_project_settings = !show_project_settings; }, {}, [this] { return show_project_settings; });
+    bind("File.PackageProject", [this] { open_package_dialog(); }, [this] { return !session.project().empty() && !session.packaging(); });
     bind("Window.KeyboardShortcuts", [this] { show_shortcuts = !show_shortcuts; }, {}, [this] { return show_shortcuts; });
     const auto panel = [&bind](const char *id, bool &flag) { bind(id, [&flag] { flag = !flag; }, {}, [&flag] { return flag; }); };
     panel("Window.Toolbar", show_toolbar);
@@ -443,6 +444,8 @@ void EditorUI::main_menu() {
         for (const auto *id : {"File.NewScene", "File.OpenScene", "File.Save", "File.SaveAs", "File.SaveAll"}) command_item(id);
         ImGui::Separator();
         for (const auto *id : {"File.OpenSample", "File.NewProject", "File.OpenProject"}) command_item(id);
+        ImGui::Separator();
+        command_item("File.PackageProject");
         ImGui::Separator();
         command_item("File.Quit");
         ImGui::EndMenu();
@@ -794,6 +797,9 @@ std::string EditorUI::log_fields() const {
            " log_info=" + std::to_string(messages.count(Severity::Info)) + " log_success=" + std::to_string(messages.count(Severity::Success)) + " log_warnings=" + std::to_string(messages.count(Severity::Warning)) +
            " log_errors=" + std::to_string(messages.count(Severity::Error)) + " log_shown=" + std::to_string(messages.shown(log_filter)) + " log_panel=" + std::to_string(show_message_log ? 1 : 0) +
            " toasts=" + std::to_string(toasts.toasts().size()) + " toast_errors=" + std::to_string(toasts.count(Severity::Error)) + " tasks=" + std::to_string(tasks.tasks().size()) + " import_tasks=" + std::to_string(import_tasks.size()) +
+           " packaging=" + std::to_string(session.packaging() ? 1 : 0) + " package=" + last_package + " package_dialog=" + std::to_string(package_open ? 1 : 0) +
+           " package_folder=" + (!package_open ? "-" : package_state.kind == package::PackageFolder::Kind::Missing ? "missing" : package_state.kind == package::PackageFolder::Kind::Empty ? "empty"
+                                  : package_state.kind == package::PackageFolder::Kind::Earlier ? "earlier" : "refused") +
            " imports=" + std::to_string(session.imports_pending()) + " assets=" + std::to_string(session.assets().size()) + " cheat_sheet=" + std::to_string(cheat_sheet_open ? 1 : 0) +
            " primary_scale=" + primary_scale + " primary_rot=" + primary_rot +
            " gizmo_typed=" + (gizmo_entry.active() ? gizmo_entry.text() : std::string("-")) + " tooltip=" + tooltip_for_log(shown_tooltip) +

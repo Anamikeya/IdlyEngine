@@ -18,6 +18,7 @@ While a text field has the keyboard, only Ctrl+P and Ctrl+Shift+P fire.
 | Open Physics Shooter Sample |  | Global | `File.OpenSample` |
 | New Empty Project... |  | Global | `File.NewProject` |
 | Open Project... |  | Global | `File.OpenProject` |
+| Package Project... |  | Global | `File.PackageProject` |
 | Exit |  | Global | `File.Quit` |
 
 ## Edit

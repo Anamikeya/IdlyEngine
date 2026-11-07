@@ -73,20 +73,24 @@ if(TARGET engine::runtime)
 		LIBRARIES engine::runtime)
 	target_compile_definitions(runtime_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
 endif()
-# Cooking and packaging a game (Milestone 7).
+# Cooking and packaging a game (Milestone 7). The package folder's tests use the player kit the build puts beside them.
 if(TARGET engine::package)
 	gameengine_add_test_executable(package_tests
 		LABELS package integration
-		SOURCES Package/package_tests.cpp
+		SOURCES Package/package_tests.cpp Package/package_folder_tests.cpp
 		LIBRARIES engine::package engine::runtime)
 	target_compile_definitions(package_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+	if(TARGET player_kit)
+		add_dependencies(package_tests player_kit)
+		target_compile_definitions(package_tests PRIVATE GAMEENGINE_HAVE_PLAYER_KIT=1)
+	endif()
 endif()
 # The standalone player without its window (Milestone 7): its settings, its log, packs, and the screens and run.
 if(TARGET engine_player_core)
 	gameengine_add_test_executable(player_tests
 		LABELS player integration
 		SOURCES Player/player_tests.cpp
-		LIBRARIES engine_player_core)
+		LIBRARIES engine_player_core engine::package)
 	target_compile_definitions(player_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
 endif()
 
@@ -164,6 +168,18 @@ if(TARGET engine_editor_session)
 		SOURCES Editor/editor_package_tests.cpp
 		LIBRARIES engine_editor_session)
 	target_compile_definitions(editor_package_tests PRIVATE "GAMEENGINE_TEST_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+	if(TARGET player_kit)
+		add_dependencies(editor_package_tests player_kit)
+		target_compile_definitions(editor_package_tests PRIVATE GAMEENGINE_HAVE_PLAYER_KIT=1)
+	endif()
+	# engine_editor --package <project> <folder>: the sample packaged from a command line, twice into one folder, and
+	# refused for a folder with someone's files in it (Milestone 7, slice 4).
+	if(TARGET engine_editor AND TARGET player_kit)
+		add_test(NAME engine.editor.package_command_line
+			COMMAND "${CMAKE_COMMAND}" "-DEDITOR=$<TARGET_FILE:engine_editor>" "-DPROJECT=${CMAKE_SOURCE_DIR}/Samples/PhysicsShooter"
+				"-DFOLDER=${CMAKE_CURRENT_BINARY_DIR}/package-command-line" -P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/package_command_line_test.cmake")
+		set_tests_properties(engine.editor.package_command_line PROPERTIES TIMEOUT 120 LABELS "editor;package;integration")
+	endif()
 	target_compile_definitions(editor_panels_tests PRIVATE "GAMEENGINE_TEST_ASSETS_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/Assets\"")
 endif()
 

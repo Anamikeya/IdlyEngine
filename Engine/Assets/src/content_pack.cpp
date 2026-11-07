@@ -33,66 +33,64 @@ constexpr std::uint32_t round_constants[64] = {
 	0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
 	0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
 
-class Hasher {
-public:
-	void add(const std::uint8_t* data, std::size_t size)
-	{
-		length_ += size;
-		while (size > 0) {
-			const std::size_t take = std::min(size, std::size_t{64} - used_);
-			std::memcpy(block_ + used_, data, take);
-			used_ += take;
-			data += take;
-			size -= take;
-			if (used_ == 64) {
-				compress();
-				used_ = 0;
-			}
-		}
-	}
-	Sha256 finish()
-	{
-		const std::uint64_t bits = length_ * 8;
-		const std::uint8_t one = 0x80, zero = 0;
-		add(&one, 1);
-		while (used_ != 56) add(&zero, 1);
-		std::uint8_t tail[8];
-		for (int i = 0; i < 8; ++i) tail[i] = static_cast<std::uint8_t>(bits >> (56 - 8 * i));
-		add(tail, 8);
-		Sha256 out{};
-		for (int i = 0; i < 8; ++i)
-			for (int j = 0; j < 4; ++j) out[std::size_t(4 * i + j)] = static_cast<std::uint8_t>(state_[i] >> (24 - 8 * j));
-		return out;
-	}
+} // namespace
 
-private:
-	void compress()
-	{
-		std::uint32_t w[64];
-		for (int i = 0; i < 16; ++i)
-			w[i] = (std::uint32_t(block_[4 * i]) << 24) | (std::uint32_t(block_[4 * i + 1]) << 16) | (std::uint32_t(block_[4 * i + 2]) << 8) | block_[4 * i + 3];
-		for (int i = 16; i < 64; ++i) {
-			const std::uint32_t s0 = std::rotr(w[i - 15], 7) ^ std::rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
-			const std::uint32_t s1 = std::rotr(w[i - 2], 17) ^ std::rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
-			w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+void Sha256Stream::add(const std::uint8_t* data, std::size_t size)
+{
+	length_ += size;
+	while (size > 0) {
+		const std::size_t take = std::min(size, std::size_t{64} - used_);
+		std::memcpy(block_ + used_, data, take);
+		used_ += take;
+		data += take;
+		size -= take;
+		if (used_ == 64) {
+			compress();
+			used_ = 0;
 		}
-		std::uint32_t a = state_[0], b = state_[1], c = state_[2], d = state_[3], e = state_[4], f = state_[5], g = state_[6], h = state_[7];
-		for (int i = 0; i < 64; ++i) {
-			const std::uint32_t s1 = std::rotr(e, 6) ^ std::rotr(e, 11) ^ std::rotr(e, 25);
-			const std::uint32_t choose = (e & f) ^ (~e & g);
-			const std::uint32_t t1 = h + s1 + choose + round_constants[i] + w[i];
-			const std::uint32_t s0 = std::rotr(a, 2) ^ std::rotr(a, 13) ^ std::rotr(a, 22);
-			const std::uint32_t majority = (a & b) ^ (a & c) ^ (b & c);
-			const std::uint32_t t2 = s0 + majority;
-			h = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
-		}
-		state_[0] += a; state_[1] += b; state_[2] += c; state_[3] += d; state_[4] += e; state_[5] += f; state_[6] += g; state_[7] += h;
 	}
-	std::uint32_t state_[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
-	std::uint8_t block_[64]{};
-	std::size_t used_ = 0;
-	std::uint64_t length_ = 0;
-};
+}
+Sha256 Sha256Stream::finish()
+{
+	const std::uint64_t bits = length_ * 8;
+	const std::uint8_t one = 0x80, zero = 0;
+	add(&one, 1);
+	while (used_ != 56) add(&zero, 1);
+	std::uint8_t tail[8];
+	for (int i = 0; i < 8; ++i) tail[i] = static_cast<std::uint8_t>(bits >> (56 - 8 * i));
+	add(tail, 8);
+	Sha256 out{};
+	for (int i = 0; i < 8; ++i)
+		for (int j = 0; j < 4; ++j) out[std::size_t(4 * i + j)] = static_cast<std::uint8_t>(state_[i] >> (24 - 8 * j));
+	return out;
+}
+
+void Sha256Stream::compress()
+{
+	std::uint32_t w[64];
+	for (int i = 0; i < 16; ++i)
+		w[i] = (std::uint32_t(block_[4 * i]) << 24) | (std::uint32_t(block_[4 * i + 1]) << 16) | (std::uint32_t(block_[4 * i + 2]) << 8) | block_[4 * i + 3];
+	for (int i = 16; i < 64; ++i) {
+		const std::uint32_t s0 = std::rotr(w[i - 15], 7) ^ std::rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
+		const std::uint32_t s1 = std::rotr(w[i - 2], 17) ^ std::rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
+		w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+	}
+	std::uint32_t a = state_[0], b = state_[1], c = state_[2], d = state_[3], e = state_[4], f = state_[5], g = state_[6], h = state_[7];
+	for (int i = 0; i < 64; ++i) {
+		const std::uint32_t s1 = std::rotr(e, 6) ^ std::rotr(e, 11) ^ std::rotr(e, 25);
+		const std::uint32_t choose = (e & f) ^ (~e & g);
+		const std::uint32_t t1 = h + s1 + choose + round_constants[i] + w[i];
+		const std::uint32_t s0 = std::rotr(a, 2) ^ std::rotr(a, 13) ^ std::rotr(a, 22);
+		const std::uint32_t majority = (a & b) ^ (a & c) ^ (b & c);
+		const std::uint32_t t2 = s0 + majority;
+		h = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
+	}
+	state_[0] += a; state_[1] += b; state_[2] += c; state_[3] += d; state_[4] += e; state_[5] += f; state_[6] += g; state_[7] += h;
+}
+
+namespace {
+
+using Hasher = Sha256Stream;
 
 // ---- Little-endian numbers ----
 void put(std::vector<std::uint8_t>& out, std::uint64_t value, int bytes)
@@ -132,7 +130,7 @@ std::string to_hex(const Sha256& hash)
 	return out;
 }
 
-Result<std::vector<PackEntry>> write_pack(const std::filesystem::path& file, std::vector<PackFile> files)
+Result<std::vector<PackEntry>> write_pack(const std::filesystem::path& file, std::vector<PackFile> files, const PackProgress& progress)
 {
 	if (files.size() > max_pack_files) {
 		return fail(ErrorCode::InvalidArgument, "a content pack holds at most 1,000,000 files");
@@ -165,6 +163,8 @@ Result<std::vector<PackEntry>> write_pack(const std::filesystem::path& file, std
 			fs::remove(temporary, ignored);
 			return fail(ErrorCode::InvalidState, why);
 		};
+		std::uint64_t written = 0;
+		const auto told = [&](std::uint64_t bytes) { return !progress || progress(written += bytes); };
 		for (const auto& f : files) {
 			PackEntry entry{f.path, offset, 0, {}};
 			Hasher hasher;
@@ -172,6 +172,7 @@ Result<std::vector<PackEntry>> write_pack(const std::filesystem::path& file, std
 				out.write(reinterpret_cast<const char*>(bytes->data()), static_cast<std::streamsize>(bytes->size()));
 				hasher.add(bytes->data(), bytes->size());
 				entry.size = bytes->size();
+				if (!told(entry.size)) return give_up(std::string(pack_cancelled));
 			} else {
 				const auto& source = std::get<fs::path>(f.content);
 				std::ifstream in(source, std::ios::binary);
@@ -185,6 +186,7 @@ Result<std::vector<PackEntry>> write_pack(const std::filesystem::path& file, std
 					out.write(chunk.data(), static_cast<std::streamsize>(got));
 					hasher.add(reinterpret_cast<const std::uint8_t*>(chunk.data()), got);
 					entry.size += got;
+					if (!told(got)) return give_up(std::string(pack_cancelled));
 				}
 				if (in.bad()) {
 					return give_up("cannot read " + utf8(source) + " for " + f.path);

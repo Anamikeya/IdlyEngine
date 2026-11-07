@@ -210,6 +210,8 @@ ENGINE_TEST(project_settings_round_trip_and_keep_their_defaults)
 	more.window_height = 720;
 	more.fullscreen = true;
 	more.vsync = false;
+	more.credits = "docs/CREDITS.md";
+	ENGINE_CHECK(write_project_settings(more).find("\ncredits \"docs/CREDITS.md\"\n") != std::string::npos);
 	const auto again = parse_project_settings(write_project_settings(more));
 	ENGINE_REQUIRE(static_cast<bool>(again));
 	ENGINE_CHECK(again.value() == more);
@@ -242,13 +244,18 @@ ENGINE_TEST(project_settings_refuse_what_a_package_could_not_use)
 	ENGINE_CHECK(refused([](ProjectSettings& s) { s.package_scenes = {"a.scene", "a.scene"}; }));
 	ENGINE_CHECK(refused([](ProjectSettings& s) { s.window_width = 639; }));
 	ENGINE_CHECK(refused([](ProjectSettings& s) { s.window_height = 20000; }));
+	ENGINE_CHECK(refused([](ProjectSettings& s) { s.credits = "../CREDITS.txt"; }));
+	ENGINE_CHECK(refused([](ProjectSettings& s) { s.credits = "C:/CREDITS.txt"; }));
+	ENGINE_CHECK(refused([](ProjectSettings& s) { s.credits = "docs\\CREDITS.txt"; }));
+	ENGINE_CHECK(!refused([](ProjectSettings& s) { s.credits = "docs/CREDITS.txt"; }));
 	ENGINE_CHECK(!refused([](ProjectSettings& s) { s.name = "Physics Shooter 2 - Remastered"; }));
 	// Files that are not settings.
 	for (const char* text : {"", "ENGINE_PROJECT 2\nname \"A\"\nstart_scene \"a.scene\"\n", "ENGINE_PROJECT 1\nstart_scene \"a.scene\"\n",
 		     "ENGINE_PROJECT 1\nname \"A\"\n", "ENGINE_PROJECT 1\nname \"A\"\nname \"B\"\nstart_scene \"a.scene\"\n",
 		     "ENGINE_PROJECT 1\nname \"A\"\nstart_scene \"a.scene\"\ncolour 1\n", "ENGINE_PROJECT 1\nname A\nstart_scene \"a.scene\"\n",
 		     "ENGINE_PROJECT 1\nname \"A\"\nstart_scene \"a.scene\"\nwindow 800\n", "ENGINE_PROJECT 1\nname \"A\"\nstart_scene \"a.scene\"\nvsync yes\n",
-		     "ENGINE_PROJECT 1\nname \"A\\\"\"\nstart_scene \"a.scene\"\n"})
+		     "ENGINE_PROJECT 1\nname \"A\\\"\"\nstart_scene \"a.scene\"\n",
+		     "ENGINE_PROJECT 1\nname \"A\"\nstart_scene \"a.scene\"\ncredits \"a.txt\"\ncredits \"b.txt\"\n"})
 		ENGINE_CHECK(!parse_project_settings(text));
 }
 
@@ -260,6 +267,7 @@ ENGINE_TEST(project_settings_files_and_defaults)
 	ENGINE_CHECK_EQ(shooter.value().name, std::string("Physics Shooter"));
 	ENGINE_CHECK_EQ(shooter.value().start_scene, std::string("physics_shooter.scene"));
 	ENGINE_CHECK(shooter.value().package_scenes.empty());
+	ENGINE_CHECK_EQ(shooter.value().credits, std::string("ASSET_LICENSES.md"));
 	const auto scenes = project_scene_files(sample);
 	ENGINE_CHECK(scenes == (std::vector<std::string>{"lighting_test.scene", "physics_shooter.scene", "script_stress.scene", "stress_test.scene"}));
 	// A project without one: named after its folder, starting with the scene given, or the first there is.

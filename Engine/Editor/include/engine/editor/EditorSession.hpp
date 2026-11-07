@@ -6,6 +6,7 @@
 #include <engine/editor/Selection.hpp>
 #include <engine/effects/particles.h>
 #include <engine/gameplay/game.h>
+#include <engine/package/package.h>
 #include <engine/physics/scene_physics.h>
 #include <engine/renderer/RenderSnapshot.hpp>
 #include <engine/renderer/ResourceRegistry.hpp>
@@ -96,6 +97,14 @@ struct FinishedImport {
     Result<ImportedAsset> result;
     std::uint64_t id = 0;
     bool cancelled = false; // Its result was discarded, and nothing was added.
+};
+// The outcome of Package Project, delivered by poll_package().
+struct FinishedPackage {
+    std::filesystem::path folder;
+    std::string game;
+    Result<package::PackageReport> result = fail(ErrorCode::InvalidState, "Not packaged");
+    std::vector<std::string> problems; // Every problem of the plan, when it had any; result names the first few.
+    bool cancelled = false;            // Cancel stopped it, and the folder is as it was.
 };
 
 // Single owner thread. This owns the actual scene, never a competing authoring model.
@@ -192,6 +201,14 @@ class EditorSession {
     std::vector<std::uint64_t> import_ids_;
     std::set<std::uint64_t> cancelled_imports_;
     std::uint64_t next_import_id_ = 1;
+    package::PlayerKit player_kit_ = package::player_kit(package::program_folder());
+    // A package being made. Destroyed, it asks the worker to stop, and its future then waits for it.
+    struct PackageJob {
+        std::shared_ptr<package::PackageProgress> progress = std::make_shared<package::PackageProgress>();
+        std::future<FinishedPackage> result;
+        ~PackageJob() { progress->cancel = true; }
+    };
+    std::optional<PackageJob> package_job_;
     std::uint64_t frames_since_trim_ = 0;
     std::uint64_t assets_released_ = 0;
     const runtime::GameContent::Resolved &resolve(const AssetRef &ref, assets::AssetType type) const { return content_.resolve(ref, type); }
@@ -476,6 +493,24 @@ public:
     bool cancel_import(std::uint64_t id);
     // Waits for all of them. Tests and shutdown.
     std::vector<FinishedImport> wait_for_imports();
+
+    // ---- Package Project (Milestone 7, D5): the game in a folder of its own, made on a worker from the files as saved ----
+    // The player and what goes beside it: by default from the folder of the running program, where the build puts them.
+    void set_player_kit(package::PlayerKit kit) { player_kit_ = std::move(kit); }
+    const package::PlayerKit &player_kit() const { return player_kit_; }
+    // What packaging into `folder` would find there, without the plan: for the Package Project dialog.
+    package::PackageFolder inspect_package_folder(const std::filesystem::path &folder) const;
+    // Packages the project with its settings into `folder` on a worker. Fails when no project is open or one is running.
+    Result<void> begin_package(const std::filesystem::path &folder);
+    bool packaging() const { return package_job_.has_value(); }
+    // How far it has got, 0 to 1; negative while it does not know how much there is.
+    double package_progress() const;
+    // Asks it to stop. It stops before anything in the folder changes, and the folder is left as it was.
+    void cancel_package();
+    // The package once it is done; empty while it runs, and when none was started.
+    std::optional<FinishedPackage> poll_package();
+    // Waits for it. Tests and the command line.
+    std::optional<FinishedPackage> wait_for_package();
 
     // ---- Resource lifetime ----
     // Releases the CPU data of assets no scene references; a later reference re-imports from disk. frame() calls this

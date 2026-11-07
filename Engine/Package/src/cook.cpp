@@ -229,14 +229,14 @@ CookPlan plan_cook(const std::filesystem::path &project, const runtime::ProjectS
     return plan;
 }
 
-Result<std::vector<assets::PackEntry>> write_cooked_pack(const CookPlan &plan, const std::filesystem::path &pack) {
+Result<std::vector<assets::PackEntry>> write_cooked_pack(const CookPlan &plan, const std::filesystem::path &pack, const assets::PackProgress &progress) {
     if (!plan.ok()) {
         std::string message = "the game cannot be packaged: ";
         for (std::size_t i = 0; i < plan.problems.size() && i < 3; ++i) message += (i ? "; " : "") + plan.problems[i].text();
         if (plan.problems.size() > 3) message += "; and " + std::to_string(plan.problems.size() - 3) + " more";
         return fail(ErrorCode::InvalidArgument, message);
     }
-    return assets::write_pack(pack, plan.files);
+    return assets::write_pack(pack, plan.files, progress);
 }
 
 } // namespace engine::package

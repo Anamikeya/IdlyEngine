@@ -1,12 +1,19 @@
 #pragma once
 #include <engine/renderer/RenderSnapshot.hpp>
+#include <array>
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 struct ImDrawData;
 namespace engine::renderer {
 class ResourceRegistry;
+// The Filament materials the renderer loads from the folder it is given, all of them at start: a game's package carries
+// them in materials\ beside the player (Milestone 7).
+inline constexpr std::array<std::string_view, 9> material_files{"ui.filamat", "grid.filamat", "selection_mask.filamat", "selection_outline.filamat",
+                                                                "pbr_opaque.filamat", "pbr_masked.filamat", "pbr_transparent.filamat",
+                                                                "particle_add.filamat", "particle_transparent.filamat"};
 // What the renderer holds, for diagnostics and leak checks.
 struct RendererStats {
     std::size_t objects = 0, parts = 0, lights = 0; // `parts` is the primitives submitted before culling.

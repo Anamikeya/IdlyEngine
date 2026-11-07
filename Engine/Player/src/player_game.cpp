@@ -1,7 +1,6 @@
 #include <engine/player/player_game.h>
 #include <engine/player/user_settings.h>
 #include <engine/assets/content_pack.h>
-#include <engine/package/cook.h>
 #include <engine/runtime/frame_parts.h>
 #include <algorithm>
 #include <cmath>
@@ -51,7 +50,7 @@ Result<GameFiles> open_game_pack(const fs::path &pack) {
     auto settings = settings_in(*files.root);
     if (!settings) return settings.error();
     files.settings = std::move(settings.value());
-    files.assets = assets::sub_content(files.root, std::string(package::packed_assets_folder));
+    files.assets = assets::sub_content(files.root, std::string(runtime::project_assets_folder));
     return files;
 }
 
@@ -65,7 +64,7 @@ Result<GameFiles> open_game_folder(const fs::path &project) {
     if (!settings) return settings.error();
     files.settings = std::move(settings.value());
     std::error_code ec;
-    const auto asset_folder = project / std::string(package::packed_assets_folder);
+    const auto asset_folder = project / std::string(runtime::project_assets_folder);
     if (fs::is_directory(asset_folder, ec)) {
         auto assets = assets::folder_content(asset_folder);
         if (!assets) return fail(assets.error().code, "The project's assets cannot be opened: " + assets.error().message);
