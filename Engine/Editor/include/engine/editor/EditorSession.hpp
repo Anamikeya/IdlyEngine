@@ -122,6 +122,9 @@ class EditorSession {
     commands::Context context_{"local-editor", 3};
     std::unique_ptr<physics::ScenePhysics> edit_physics_;
     std::unique_ptr<runtime::PlaySession> play_; // The run of Play or Simulate; null while editing.
+    // The scene the run started from and its name, which Restart starts again: the editor scene, or one a script loaded.
+    SceneSnapshot play_start_;
+    std::string play_start_name_;
     std::string physics_error_; // Last runtime physics failure; Play is paused when one occurs.
     std::uint64_t play_sessions_ = 0;
     SimulationTiming timing_;
@@ -369,12 +372,20 @@ public:
     Result<void> step();
     // Discards the runtime scene and returns to the editor scene.
     Result<void> stop();
-    // Throws away the running copy and starts again from the editor scene, staying in Play mode.
+    // Throws away the running copy and starts again from the scene it started from, staying in Play mode: the editor
+    // scene, or the scene a script loaded (Milestone 7, D7).
     Result<void> restart();
     // Advances runtime time while playing: whole fixed_step ticks, at most max_ticks_per_update per call.
-    // Each tick steps the runtime physics.
+    // Each tick steps the runtime physics. A scene a script asks for is started after the tick that asked, in place of
+    // the running one: the open scene as it is in the editor, any other as saved in the project. Stop still returns to
+    // the editor scene.
     void update(std::chrono::nanoseconds elapsed);
     std::uint64_t runtime_ticks() const;
+    // The scene being played, as Game.project names scenes; empty while editing, or for an editor scene not saved in the
+    // project.
+    std::string play_scene() const;
+    // The open scene's name as Game.project names scenes; empty when it is not a file in the project.
+    std::string scene_name() const;
     const SimulationTiming &timing() const { return timing_; }
     // The game the running scene's behaviors set up; null in edit mode and for scenes without one.
     gameplay::Game *game() const;
@@ -678,8 +689,13 @@ public:
     // The sun for the outdoor preset, or the key light for the indoor one.
     Result<commands::Receipt> create_preset_lights(bool outdoor);
 private:
-    // What a run's ticks leave for the editor: clip events, script messages and errors, and a selection of what is gone.
+    // What a run's ticks leave for the editor: clip events, script messages and errors, and a selection of what is gone;
+    // then the scene a script asked for, started in place of the run.
     void after_ticks();
+    // A run of `snapshot`, named `name`, as Play and Restart start it.
+    Result<void> start_play(const SceneSnapshot &snapshot, const std::string &name);
+    // The scene a script asked for, read and started in place of the run; the run goes on where it is if it cannot be.
+    void load_play_scene(const std::string &name);
     // The effect a reference names, with a draft winning over the file; `problem` says why there is none.
     std::optional<runtime::GameContent::EffectSource> effect_source(const AssetRef &ref, std::string &problem) const { return content_.effect_source(ref, problem); }
     effects::ParticleSystem &shown_particles();

@@ -41,9 +41,18 @@ public:
         const std::map<EntityId, renderer::Pose> *host_poses = nullptr;
         // Where tick times add up; none when null. Must outlive the run.
         SimulationTiming *timing = nullptr;
+        // The scene's name as Game.project names scenes, for scene_name(); empty for a scene that has none, such as one
+        // the editor has not saved in its project.
+        std::string scene;
     };
     // Copies the scene and starts it: its bodies built, its game and scripts set up. The content must outlive the run.
     static Result<std::unique_ptr<PlaySession>> start(const SceneSnapshot &, GameContent &, Options = {});
+    // ---- Scene loads (Milestone 7, D7) ----
+    // The run going on in `next`, named `name`, in place of `previous`: started fresh with its content and options, its
+    // game started if the previous one's had been, and paused if the previous run was. `previous` is not changed, so it
+    // can go on should this fail; once it has not, the host stops the previous run's scripts, as for Stop and Restart,
+    // and throws it away.
+    static Result<std::unique_ptr<PlaySession>> load(const PlaySession &previous, const SceneSnapshot &next, std::string name);
     ~PlaySession();
     PlaySession(const PlaySession &) = delete;
     PlaySession &operator=(const PlaySession &) = delete;
@@ -69,15 +78,27 @@ public:
     void pause();
     void resume();
     // Advances the particles, then the run in whole fixed ticks, at most max_ticks_per_update a call: a long stall drops
-    // the backlog instead of catching up in a burst. Nothing while paused.
+    // the backlog instead of catching up in a burst. Nothing while paused, and no tick once a scene load is asked for.
     void update(std::chrono::nanoseconds elapsed);
-    // One fixed tick and its particles, while paused.
+    // One fixed tick and its particles, while paused; none once a scene load is asked for.
     Result<void> step();
     std::uint64_t ticks() const { return ticks_; }
     // Actions for the game and the scripts, kept until a tick has seen them.
     void set_input(const gameplay::InputFrame &);
     // on_stop for the scripts, before the run ends.
     void stop_scripts();
+
+    // Asks for the run to go on in another scene, as Game.project names scenes: scripts ask with engine.game.load_scene,
+    // which comes here at the end of the tick. Once asked, no more ticks run here: the host takes the request, reads the
+    // scene and starts it with load(), so the new scene's first tick follows this one's last whatever the frames. The last
+    // request wins. A name that is not a scene's is refused, and nothing is asked.
+    Result<void> load_scene(std::string scene);
+    std::optional<std::string> take_scene_request() { return std::exchange(scene_request_, std::nullopt); }
+    bool scene_requested() const { return scene_request_.has_value(); }
+    // The scene being played, as Game.project names it; empty when the host gave it no name.
+    const std::string &scene_name() const { return options_.scene; }
+    // What a host could not do for the run, such as load a scene a script asked for, among issues().
+    void report_issue(std::string issue) { issues_.push_back(std::move(issue)); }
 
     // ---- Ragdolls (Milestone 5, D7): the run's physics holds the bodies ----
     // Turns the entity into a ragdoll from the pose it is in, moving as that pose and its body were. An impulse at a world
@@ -131,6 +152,7 @@ private:
     std::vector<std::string> issues_;
     std::vector<animation::AnimationEvent> heard_;
     std::string physics_error_;
+    std::optional<std::string> scene_request_;
     bool paused_ = false;
     std::uint64_t ticks_ = 0;
     std::chrono::nanoseconds accumulated_{0};

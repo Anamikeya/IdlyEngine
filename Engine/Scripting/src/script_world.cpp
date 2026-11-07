@@ -1,5 +1,7 @@
 #include "engine/scripting/script_world.h"
 
+#include "engine/assets/importers.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -439,5 +441,16 @@ EntityId ScriptWorld::player() const { return game_ ? game_->player() : 0; }
 std::string ScriptWorld::phase() const { return game_ ? gameplay::to_string(game_->phase()) : "none"; }
 void ScriptWorld::win() { game().win(); }
 void ScriptWorld::lose() { game().lose(); }
+
+// ---- Scenes ----
+
+void ScriptWorld::load_scene(std::string_view scene)
+{
+	// As Game.project names scenes: a .scene file inside the project, '/'-separated. Whether it is there is the host's to find.
+	const auto normalized = assets::normalize_asset_path(scene);
+	if (!normalized || normalized.value() != scene || !scene.ends_with(".scene"))
+		throw std::runtime_error("load_scene takes a scene of the project, '/'-separated, such as \"levels/two.scene\": '" + std::string(scene) + "' is not one");
+	scene_request_ = std::string(scene);
+}
 
 } // namespace engine::scripting

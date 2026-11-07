@@ -182,6 +182,7 @@ struct StateLog {
         out << "screen=" << to_string(game.screen()) << " state=" << (run.paused() ? "paused" : "playing") << " tick=" << run.ticks() << " entities=" << run.scene().size()
             << " runs=" << game.runs() << " captured=" << (input.captured ? 1 : 0) << " window=" << width << 'x' << height << " fullscreen=" << (settings.fullscreen ? 1 : 0)
             << " vsync=" << (settings.vsync ? 1 : 0) << " sensitivity=" << settings.mouse_sensitivity << " invert_y=" << (settings.invert_y ? 1 : 0);
+        write_scene_field(out, game.scene_name());
         if (auto *g = game.game()) {
             write_game_fields(out, run.scene(), *g);
             // Where the camera looks, so a run can check the mouse's sensitivity and invert Y.

@@ -1299,12 +1299,18 @@ Result<void> EditorSession::play() {
         play_->resume();
         return {};
     }
+    return start_play(scene_.snapshot(), scene_name());
+}
+Result<void> EditorSession::start_play(const SceneSnapshot &snapshot, const std::string &name) {
     runtime::PlaySession::Options options;
     options.host_poses = &poses_;
     options.timing = &timing_;
-    auto started = runtime::PlaySession::start(scene_.snapshot(), content_, options);
+    options.scene = name;
+    auto started = runtime::PlaySession::start(snapshot, content_, options);
     if (!started) return started.error();
     play_ = std::move(started.value());
+    play_start_ = snapshot;
+    play_start_name_ = name;
     script_times_.clear();
     script_watch_ = {};
     script_errors_seen_ = 0;
@@ -1342,6 +1348,8 @@ Result<void> EditorSession::stop() {
     if (!play_) return fail(ErrorCode::InvalidState, "Not in Play mode");
     stop_scripts();
     play_.reset();
+    play_start_ = {};
+    play_start_name_.clear();
     script_times_.clear();
     physics_error_.clear();
     transaction_depth_ = 0; drag_start_.clear(); // A runtime transaction has nothing to finish.
@@ -1356,7 +1364,10 @@ Result<void> EditorSession::restart() {
     physics_error_.clear();
     transaction_depth_ = 0; drag_start_.clear();
     ejected_ = simulating_ = false;
-    return play();
+    // The scene the run started from: a level a script loaded starts again, not the first one.
+    const auto snapshot = std::move(play_start_);
+    const auto name = std::move(play_start_name_);
+    return start_play(snapshot, name);
 }
 gameplay::Game *EditorSession::game() const { return play_ ? play_->game() : nullptr; }
 void EditorSession::update(std::chrono::nanoseconds elapsed) {
@@ -1370,13 +1381,65 @@ void EditorSession::update(std::chrono::nanoseconds elapsed) {
     if (!play_ || play_->paused() || elapsed.count() <= 0) return;
     const auto before = play_->ticks();
     play_->update(elapsed);
-    if (play_->ticks() != before) after_ticks();
+    if (play_->ticks() != before || play_->scene_requested()) after_ticks();
 }
 std::uint64_t EditorSession::runtime_ticks() const { return play_ ? play_->ticks() : 0; }
+std::string EditorSession::play_scene() const { return play_ ? play_->scene_name() : std::string{}; }
+std::string EditorSession::scene_name() const {
+    if (document_.empty() || project_.empty()) return {};
+    std::error_code ec;
+    const auto inside = std::filesystem::relative(std::filesystem::absolute(document_, ec), std::filesystem::absolute(project_, ec), ec);
+    if (ec || inside.empty()) return {};
+    const auto text = inside.generic_u8string();
+    std::string name(reinterpret_cast<const char *>(text.data()), text.size());
+    const auto normalized = assets::normalize_asset_path(name);
+    return normalized && normalized.value() == name && name.ends_with(".scene") ? name : std::string{};
+}
 void EditorSession::after_ticks() {
     keep_events(play_->take_events());
     collect_script_messages();
     physics_error_ = play_->physics_error();
+    reconcile();
+    if (auto asked = play_->take_scene_request()) load_play_scene(*asked);
+}
+void EditorSession::load_play_scene(const std::string &name) {
+    // The open scene as it is in the editor, as Play would start it; any other as saved in the project.
+    Result<SceneSnapshot> snapshot = fail(ErrorCode::NotFound, "");
+    if (!name.empty() && name == scene_name()) snapshot = scene_.snapshot();
+    else {
+        std::ifstream stream(project_ / utf8_file(name), std::ios::binary);
+        if (!stream) snapshot = fail(ErrorCode::NotFound, "it is not in the project " + project_.generic_string());
+        else snapshot = read_scene(stream);
+    }
+    // A scene that cannot be had is the script's error to see, as the player logs it; the game goes on where it is.
+    const auto refuse = [&](const std::string &why) {
+        scripting::ScriptError error;
+        error.message = "load_scene(\"" + name + "\"): " + why + "; the game goes on in this one";
+        play_->report_issue(error.message);
+        script_errors_.push_back(std::move(error));
+        ++script_errors_seen_;
+    };
+    if (!snapshot) {
+        refuse("the scene cannot be read: " + snapshot.error().message);
+        return;
+    }
+    // The new run first: should it not start, the old one goes on untouched. Then on_stop for the old one's scripts.
+    auto next = runtime::PlaySession::load(*play_, snapshot.value(), name);
+    if (!next) {
+        refuse("the scene cannot start: " + next.error().message);
+        return;
+    }
+    stop_scripts();
+    play_ = std::move(next.value());
+    play_start_ = std::move(snapshot.value());
+    play_start_name_ = name;
+    // A new scene: new scripts to watch, and a new identity, so the renderer keeps nothing of the last one.
+    script_times_.clear();
+    script_watch_ = {};
+    reload_changed_scripts();
+    collect_script_messages();
+    physics_error_.clear();
+    ++play_sessions_;
     reconcile();
 }
 void EditorSession::sync_physics() {

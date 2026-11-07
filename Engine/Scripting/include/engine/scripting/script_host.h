@@ -87,6 +87,12 @@ public:
 	virtual void win() = 0;
 	virtual void lose() = 0;
 
+	// ---- Scenes (Milestone 7, D7). With or without a game ----
+	// Asks for the run to go on in another scene of the project, named as Game.project names scenes ("levels/two.scene"):
+	// once this tick ends, the host starts that scene fresh in place of this one. The last call in a tick wins. A name
+	// that is not a scene's throws; one the host cannot find is reported by it, and the run goes on where it is.
+	virtual void load_scene(std::string_view scene) = 0;
+
 	// ---- Time: fixed ticks since the run began ----
 	[[nodiscard]] virtual std::uint64_t ticks() const = 0;
 	[[nodiscard]] virtual double step_seconds() const = 0;

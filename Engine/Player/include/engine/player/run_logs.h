@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <ostream>
+#include <string_view>
 #include <vector>
 
 namespace engine::player {
@@ -20,6 +21,8 @@ void write_game_fields(std::ostream &, const Scene &, const gameplay::Game &);
 void write_script_fields(std::ostream &, const Scene &, const std::vector<EntityId> &scripted, std::uint64_t errors);
 // A "bodies name=x,y,z ..." line: where each body physics moves is.
 void write_bodies(std::ostream &, const Scene &);
+// " scene=levels/two.scene": the scene being played (Milestone 7, D7), spaces as '_', "-" for one with no name.
+void write_scene_field(std::ostream &, std::string_view scene);
 
 // Frame, physics and render timings over a run.
 struct PerformanceLog {

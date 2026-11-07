@@ -569,6 +569,7 @@ struct ScriptRuntime::Impl {
 		game.set_function("phase", [this] { return world().phase(); });
 		game.set_function("win", [this] { world().win(); });
 		game.set_function("lose", [this] { world().lose(); });
+		game.set_function("load_scene", [this](const std::string& scene) { world().load_scene(scene); });
 		engine["game"] = game;
 	}
 

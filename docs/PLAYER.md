@@ -11,6 +11,9 @@ graphics driver with OpenGL 4.1, and nothing installed.
 - **Playing:** the game holds the mouse. **Esc** pauses, and so does switching to another window.
 - **Pause menu:** **Resume** (or Esc again), **Restart** for a fresh game, **Settings**, **Start screen** and **Quit**.
 - **A game won or lost** shows its score with **Play again**, **Start screen** and **Quit**; R plays again too.
+- **Another scene:** a script's `engine.game.load_scene` goes on in another scene of the pack once the tick ends, the
+  game going as it was (`docs/SCRIPTING.md`). Restart and Play again start the scene being played again; Start screen
+  goes back to the first. A scene the pack does not have is written to the log, and the game goes on where it is.
 - **Settings:** the window's resolution, fullscreen, vsync, the mouse's sensitivity (0.1 to 5 times the game's own) and
   invert Y. Each takes effect at once and is saved at once. Fullscreen uses the screen's own resolution, so the display
   never changes mode; the resolution is the window's.
@@ -35,7 +38,7 @@ For development and tests; a person never needs them.
 | `--pack <file>` | The pack, when it is not `<exe name>.pak` beside the exe |
 | `--project <folder>` | A project folder instead of a pack, read as the editor has it: `Game.project`, the scenes, `Assets` |
 | `--user-dir <folder>` | Settings and logs there instead of `%LOCALAPPDATA%\<Game>` |
-| `--game-log <file>` | The game's state as text, 20 lines a second: the editor's Play fields, with the player's screen, window and settings in front and where the camera looks |
+| `--game-log <file>` | The game's state as text, 20 lines a second: the editor's Play fields, with the player's screen, window, settings and the scene being played (`scene=`) in front and where the camera looks |
 | `--perf-log <file>` | Timings when the program ends, as the editor writes them |
 | `--perf-run <seconds>` | With `--perf-log`: Play starts by itself two seconds in, nobody at the controls, and the program ends after that long. It neither takes the mouse nor the keyboard's focus |
 | `--ui-map <file>` | Where the menus' controls are, for real-input runs |

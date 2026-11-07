@@ -12,6 +12,8 @@
 //   Quit, from Start, Paused or Ended, ends the program.
 //
 // Behind the start screen, a run waits at its first tick, so the scene shows and Play starts it exactly as a fresh one.
+// A scene a script loads (engine.game.load_scene, Milestone 7 D7) is read from the game's files and goes on in place of
+// the run after the tick that asked; Restart starts the scene being played again, and the start screen the start scene.
 #include <engine/assets/content_source.h>
 #include <engine/core/Result.hpp>
 #include <engine/gameplay/input.h>
@@ -89,8 +91,10 @@ public:
     runtime::GameContent &content() { return content_; }
     renderer::ResourceRegistry &resources() const { return content_.resources(); }
     const runtime::SimulationTiming &timing() const { return timing_; }
-    // Runs started, the waiting one included.
+    // Runs started, the waiting one included; a scene load goes on in the same run.
     std::uint64_t runs() const { return runs_; }
+    // The scene being played, as Game.project names it.
+    const std::string &scene_name() const { return playing_name_; }
     // Script errors since the program started.
     std::uint64_t script_errors() const { return script_errors_; }
     // What went wrong since the last call, for the log: script errors and output, the game's and the content's problems,
@@ -99,17 +103,21 @@ public:
 
 private:
     explicit PlayerGame(GameFiles);
-    Result<void> new_run(bool waiting);
+    // A fresh run of the start scene, or of the scene being played.
+    Result<void> new_run(bool waiting, bool from_start);
+    // The scene a script asked for, read and started in place of the run; the run goes on where it is if it cannot be.
+    void load_scene(const std::string &name);
     void collect();
 
     GameFiles files_;
     runtime::GameContent content_;
-    SceneSnapshot start_;
+    SceneSnapshot start_, playing_;
+    std::string playing_name_;
     runtime::SimulationTiming timing_;
     std::unique_ptr<runtime::PlaySession> run_;
     Screen screen_ = Screen::Start, settings_return_ = Screen::Start;
     bool quit_ = false;
-    std::uint64_t runs_ = 0, frames_ = 0, script_errors_ = 0;
+    std::uint64_t runs_ = 0, sessions_ = 0, frames_ = 0, script_errors_ = 0;
     std::vector<std::string> messages_;
     std::set<std::string> reported_; // Problems already said, said again only after they have gone.
     std::set<std::string> current_;

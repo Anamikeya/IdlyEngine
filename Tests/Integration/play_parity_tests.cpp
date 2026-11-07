@@ -1,0 +1,350 @@
+// The same run in the editor's Play and in the player (Milestone 7, slice 5): one input, given to both hosts as a
+// person's would be each frame, plays the same game tick for tick. The sample's, and a game whose scripts load scenes
+// (D7), the player's from its cooked pack, the editor's from the project. Real EditorSession and PlayerGame, cook and
+// pack, Box3D, ozz and Lua; no window.
+#include "engine/test/test.h"
+
+#include <engine/editor/EditorSession.hpp>
+#include <engine/package/cook.h>
+#include <engine/player/player_game.h>
+#include <engine/runtime/project_settings.h>
+
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+using namespace engine;
+namespace fs = std::filesystem;
+
+namespace {
+
+const fs::path sample = fs::path(GAMEENGINE_SAMPLES_DIR) / "PhysicsShooter";
+constexpr double aspect = 16.0 / 9.0;
+
+bool contains(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
+
+// What a person does on a tick: walks and strafes, sprints, turns and looks, fires in bursts, jumps, reloads and uses.
+struct Act {
+	gameplay::InputFrame input;
+	double look_x = 0, look_y = 0;
+};
+Act act(int t)
+{
+	using gameplay::Action;
+	Act a;
+	const auto hold = [&](Action action, bool on) { a.input.held[std::size_t(action)] = on; };
+	const auto press = [&](Action action, bool on) {
+		a.input.held[std::size_t(action)] = on;
+		a.input.pressed[std::size_t(action)] = on;
+	};
+	hold(Action::MoveForward, t % 240 < 150);
+	hold(Action::MoveBack, t % 240 >= 200);
+	hold(Action::MoveLeft, t % 300 >= 120 && t % 300 < 170);
+	hold(Action::MoveRight, t % 300 >= 230 && t % 300 < 260);
+	hold(Action::Sprint, t % 400 < 120);
+	hold(Action::Fire, t % 90 < 35);
+	press(Action::Jump, t % 180 == 70);
+	press(Action::Reload, t % 500 == 400);
+	press(Action::Interact, t % 150 == 20);
+	a.look_x = t % 120 < 60 ? 2.5 : -2.0;
+	a.look_y = t % 200 < 100 ? 0.35 : -0.4;
+	return a;
+}
+
+// The editor's Play, as the editor's window drives it each frame: draw, the mouse's look, the keys, then the update.
+struct EditorHost {
+	editor::EditorSession session;
+
+	EditorHost(const fs::path& project, const fs::path& scene)
+	{
+		ENGINE_REQUIRE(static_cast<bool>(session.open_project(project)));
+		ENGINE_REQUIRE(static_cast<bool>(session.load(scene)));
+		ENGINE_REQUIRE(static_cast<bool>(session.play()));
+		ENGINE_REQUIRE(session.game() != nullptr);
+		session.game()->start(); // A click on the view.
+	}
+	void step(const Act& a)
+	{
+		ENGINE_REQUIRE(static_cast<bool>(session.frame(aspect)));
+		if (auto* game = session.game()) game->look(a.look_x, a.look_y);
+		session.set_game_input(a.input);
+		session.update(runtime::PlaySession::fixed_step);
+	}
+	SceneSnapshot snapshot() const { return session.scene().snapshot(); }
+	gameplay::Game* game() const { return session.game(); }
+	std::string scene() const { return session.play_scene(); }
+	std::size_t particles() const { return session.effect_stats().particles; }
+};
+
+// The player, as its window drives it: the same, after Play on the start screen.
+struct PlayerHost {
+	std::unique_ptr<player::PlayerGame> game_;
+
+	explicit PlayerHost(const fs::path& pack)
+	{
+		auto files = player::open_game_pack(pack);
+		ENGINE_REQUIRE(static_cast<bool>(files));
+		auto opened = player::PlayerGame::open(std::move(files.value()));
+		ENGINE_REQUIRE(static_cast<bool>(opened));
+		game_ = std::move(opened.value());
+		ENGINE_REQUIRE(static_cast<bool>(game_->choose(player::Choice::Play)));
+	}
+	void step(const Act& a)
+	{
+		ENGINE_REQUIRE(static_cast<bool>(game_->frame(aspect)));
+		if (auto* game = game_->game()) game->look(a.look_x, a.look_y);
+		game_->set_input(a.input);
+		game_->update(runtime::PlaySession::fixed_step);
+	}
+	SceneSnapshot snapshot() const { return game_->run().scene().snapshot(); }
+	gameplay::Game* game() const { return game_->game(); }
+	std::string scene() const { return game_->scene_name(); }
+	std::size_t particles() const { return game_->run().particles().stats().particles; }
+};
+
+// Both hosts after the same tick: every entity as it is, the game's state, the particles alive and the scene being
+// played. The first difference stops the test, saying where it is.
+void same(const EditorHost& e, const PlayerHost& p, int tick)
+{
+	if (e.scene() != p.scene()) std::fprintf(stderr, "tick %d: the editor plays '%s', the player '%s'\n", tick, e.scene().c_str(), p.scene().c_str());
+	ENGINE_REQUIRE(e.scene() == p.scene());
+	const auto a = e.snapshot(), b = p.snapshot();
+	ENGINE_REQUIRE(a.entities.size() == b.entities.size());
+	for (std::size_t i = 0; i < a.entities.size(); ++i) {
+		if (a.entities[i] == b.entities[i]) continue;
+		std::fprintf(stderr, "tick %d: entity %llu '%s' differs\n", tick, static_cast<unsigned long long>(a.entities[i].id), a.entities[i].name.c_str());
+		ENGINE_REQUIRE(false);
+	}
+	ENGINE_REQUIRE((e.game() == nullptr) == (p.game() == nullptr));
+	if (e.game()) {
+		const auto x = e.game()->hud(), y = p.game()->hud();
+		ENGINE_REQUIRE(x.phase == y.phase && x.score == y.score && x.targets_remaining == y.targets_remaining && x.time_remaining == y.time_remaining &&
+			x.ammo == y.ammo && x.reserve == y.reserve && x.reloading == y.reloading && x.last_event == y.last_event);
+	}
+	ENGINE_REQUIRE(e.particles() == p.particles());
+}
+
+SceneSnapshot read_file(const fs::path& file)
+{
+	std::ifstream in(file, std::ios::binary);
+	auto read = read_scene(in);
+	ENGINE_REQUIRE(static_cast<bool>(read));
+	return read.value();
+}
+void write_file(const fs::path& file, const SceneSnapshot& snapshot)
+{
+	std::ofstream out(file, std::ios::binary | std::ios::trunc);
+	ENGINE_REQUIRE(static_cast<bool>(write_scene(out, snapshot)));
+}
+
+// A scene with changes made through commands, as an author's are.
+SceneSnapshot changed(const SceneSnapshot& from, const std::function<void(const std::function<commands::Receipt(commands::Command)>&, const Scene&)>& change)
+{
+	Scene scene;
+	commands::CommandBus bus{scene, 0};
+	const commands::Context context{"test", 3};
+	const auto run = [&](commands::Command command) {
+		auto done = bus.execute(context, bus.revision(), std::move(command));
+		ENGINE_REQUIRE(static_cast<bool>(done));
+		return done.value();
+	};
+	run(commands::ReplaceScene{from});
+	change(run, scene);
+	return scene.snapshot();
+}
+EntityId named(const Scene& scene, const std::string& name)
+{
+	for (const auto& e : scene.snapshot().entities)
+		if (e.name == name) return e.id;
+	ENGINE_REQUIRE(false);
+	return 0;
+}
+
+// The sample's project in a folder of the test's own.
+fs::path copy_sample(const std::string& name)
+{
+	const auto folder = fs::temp_directory_path() / ("engine-parity-" + name);
+	fs::remove_all(folder);
+	fs::create_directories(folder);
+	fs::copy(sample / "Assets", folder / "Assets", fs::copy_options::recursive);
+	for (const char* file : {"physics_shooter.scene", "Game.project", "ASSET_LICENSES.md"}) fs::copy_file(sample / file, folder / file);
+	return folder;
+}
+fs::path cook(const fs::path& project)
+{
+	const auto settings = runtime::read_project_settings(project);
+	ENGINE_REQUIRE(static_cast<bool>(settings));
+	const auto plan = package::plan_cook(project, settings.value());
+	for (const auto& p : plan.problems) std::fprintf(stderr, "%s\n", p.text().c_str());
+	ENGINE_REQUIRE(plan.ok());
+	const auto pack = project.parent_path() / (project.filename().string() + ".pak");
+	ENGINE_REQUIRE(static_cast<bool>(package::write_cooked_pack(plan, pack)));
+	return pack;
+}
+
+// Script errors and what could not be drawn or found, in either host.
+void nothing_went_wrong(EditorHost& e, PlayerHost& p)
+{
+	ENGINE_CHECK_EQ(e.session.script_errors_since_play(), std::size_t{0});
+	ENGINE_CHECK(e.session.asset_problems().empty());
+	ENGINE_CHECK(e.session.game_issues().empty());
+	ENGINE_CHECK_EQ(p.game_->script_errors(), std::uint64_t{0});
+	for (const auto& message : p.game_->take_messages()) {
+		const bool expected = message.starts_with("Scene: ") || message.starts_with("Script: ");
+		if (!expected) std::fprintf(stderr, "player: %s\n", message.c_str());
+		ENGINE_CHECK(expected);
+	}
+}
+
+} // namespace
+
+// The plan's test of D1: the sample's game, the same input, in both.
+ENGINE_TEST(the_editors_play_and_the_player_give_the_same_run_of_the_sample)
+{
+	const auto project = copy_sample("sample");
+	const auto pack = cook(project);
+	EditorHost e(project, project / "physics_shooter.scene");
+	PlayerHost p(pack);
+	same(e, p, 0);
+	for (int t = 1; t <= 900; ++t) {
+		const auto a = act(t);
+		e.step(a);
+		p.step(a);
+		same(e, p, t);
+	}
+	ENGINE_CHECK_EQ(e.session.runtime_ticks(), std::uint64_t{900});
+	ENGINE_CHECK_EQ(p.game_->run().ticks(), std::uint64_t{900});
+	ENGINE_CHECK(e.game()->counters().muzzle_flashes > 0); // It shot, and jumped and walked: the same, in both.
+	ENGINE_CHECK_EQ(e.scene(), std::string("physics_shooter.scene"));
+	nothing_went_wrong(e, p);
+	fs::remove_all(project);
+	fs::remove(pack);
+}
+
+// D7 in both hosts: the first level's script loads the second at its tick 150, the second's loads the first back at its
+// tick 120, by names the cook follows into the pack. The editor reads the second level from the project and the first,
+// its open scene, from memory; the player reads both from its pack. The runs agree tick for tick, across every load.
+ENGINE_TEST(scene_loads_go_the_same_in_the_editors_play_and_the_player)
+{
+	const auto project = copy_sample("levels");
+	std::ofstream(project / "Assets" / "Scripts" / "Onward.lua", std::ios::binary) << R"lua(-- Goes on to the second level.
+local S = {}
+function S:tick()
+	if engine.ticks() == 150 then engine.game.load_scene("levels/two.scene") end
+end
+return S
+)lua";
+	std::ofstream(project / "Assets" / "Scripts" / "Back.lua", std::ios::binary) << R"lua(-- Back to the first level.
+local S = {}
+function S:start()
+	print("level two, " .. engine.game.phase())
+end
+function S:tick()
+	if engine.ticks() == 120 then engine.game.load_scene("physics_shooter.scene") end
+end
+return S
+)lua";
+	// IDs the asset folder does not have: the scripts are found by their paths, as references are.
+	const auto scripted = [](const char* script) {
+		Components c;
+		c.script = ScriptComponent{AssetRef{std::hash<std::string>{}(script) | 1, script}, {}};
+		return c;
+	};
+	const auto original = read_file(project / "physics_shooter.scene");
+	write_file(project / "physics_shooter.scene", changed(original, [&](const auto& run, const Scene&) {
+		run(commands::CreateEntity{"Onward", {}, 0, 0, scripted("Scripts/Onward.lua")});
+	}));
+	// The second level: the first without its glass and a target, the player further along, and the way back.
+	fs::create_directories(project / "levels");
+	write_file(project / "levels" / "two.scene", changed(original, [&](const auto& run, const Scene& scene) {
+		run(commands::DeleteEntity{named(scene, "Glass Barrier")});
+		run(commands::DeleteEntity{named(scene, "Static Target 1")});
+		const auto player = named(scene, "Player");
+		auto moved = scene.inspect(player)->transform;
+		moved.position.x += 3;
+		moved.position.z -= 4;
+		run(commands::SetTransform{player, moved});
+		run(commands::CreateEntity{"Back", {}, 0, 0, scripted("Scripts/Back.lua")});
+	}));
+	const auto pack = cook(project);
+	EditorHost e(project, project / "physics_shooter.scene");
+	PlayerHost p(pack);
+	ENGINE_CHECK_EQ(e.scene(), std::string("physics_shooter.scene"));
+	same(e, p, 0);
+	std::vector<std::pair<int, std::string>> loads;
+	for (int t = 1; t <= 500; ++t) {
+		const auto before = e.scene();
+		const auto a = act(t);
+		e.step(a);
+		p.step(a);
+		same(e, p, t);
+		if (e.scene() != before) loads.emplace_back(t, e.scene());
+	}
+	// The second level at the first's tick 150, the first again at the second's tick 120, and so on: each load ends the
+	// tick that asked, and the next update plays the new scene's first tick.
+	const std::vector<std::pair<int, std::string>> expected{{150, "levels/two.scene"}, {270, "physics_shooter.scene"}, {420, "levels/two.scene"}};
+	if (loads != expected)
+		for (const auto& [tick, scene] : loads) std::fprintf(stderr, "load at %d: %s\n", tick, scene.c_str());
+	ENGINE_CHECK(loads == expected);
+	// The game went on through the loads, in the second level's own scene: one target fewer than the first's.
+	ENGINE_REQUIRE(e.game() != nullptr);
+	ENGINE_CHECK(e.game()->phase() == gameplay::GamePhase::Playing);
+	ENGINE_CHECK_EQ(e.game()->hud().targets_total, 11);
+	nothing_went_wrong(e, p);
+	// Restart starts the scene being played again, in both: the second level, not the first.
+	ENGINE_REQUIRE(static_cast<bool>(e.session.restart()));
+	ENGINE_CHECK_EQ(e.scene(), std::string("levels/two.scene"));
+	ENGINE_CHECK_EQ(e.session.runtime_ticks(), std::uint64_t{0});
+	p.game_->escape();
+	ENGINE_REQUIRE(static_cast<bool>(p.game_->choose(player::Choice::Restart)));
+	ENGINE_CHECK_EQ(p.scene(), std::string("levels/two.scene"));
+	ENGINE_CHECK_EQ(p.game_->run().ticks(), std::uint64_t{0});
+	// And the start screen goes back to the start scene.
+	p.game_->escape();
+	ENGINE_REQUIRE(static_cast<bool>(p.game_->choose(player::Choice::StartScreen)));
+	ENGINE_CHECK_EQ(p.scene(), std::string("physics_shooter.scene"));
+	fs::remove_all(project);
+	fs::remove(pack);
+}
+
+// A scene that cannot be had: both hosts say so, and the game goes on in the scene it is in.
+ENGINE_TEST(a_scene_that_cannot_be_loaded_is_reported_and_the_game_goes_on)
+{
+	const auto project = copy_sample("missing");
+	std::ofstream(project / "Assets" / "Scripts" / "Lost.lua", std::ios::binary) << R"lua(local S = { properties = { scene = "levels/nowhere.scene" } }
+function S:tick()
+	if engine.ticks() == 10 then engine.game.load_scene(self.scene) end
+end
+return S
+)lua";
+	Components c;
+	c.script = ScriptComponent{AssetRef{std::hash<std::string>{}("Scripts/Lost.lua") | 1, "Scripts/Lost.lua"}, {}};
+	const auto original = read_file(project / "physics_shooter.scene");
+	write_file(project / "physics_shooter.scene", changed(original, [&](const auto& run, const Scene&) { run(commands::CreateEntity{"Lost", {}, 0, 0, c}); }));
+	const auto pack = cook(project); // A name in a variable: not followed, and not a problem of the cook's.
+	EditorHost e(project, project / "physics_shooter.scene");
+	PlayerHost p(pack);
+	for (int t = 1; t <= 30; ++t) {
+		const auto a = act(t);
+		e.step(a);
+		p.step(a);
+		same(e, p, t);
+	}
+	ENGINE_CHECK_EQ(e.session.runtime_ticks(), std::uint64_t{30});
+	ENGINE_CHECK_EQ(e.scene(), std::string("physics_shooter.scene"));
+	ENGINE_CHECK_EQ(p.game_->run().ticks(), std::uint64_t{30});
+	// The editor shows it as the script's error; the player logs it with what to do.
+	const auto errors = e.session.take_script_errors();
+	ENGINE_REQUIRE(errors.size() == 1);
+	ENGINE_CHECK(contains(errors[0].message, "load_scene(\"levels/nowhere.scene\")") && contains(errors[0].message, "the game goes on in this one"));
+	std::string logged;
+	for (const auto& message : p.game_->take_messages()) logged += message + "\n";
+	ENGINE_CHECK(contains(logged, "Game: load_scene(\"levels/nowhere.scene\")"));
+	ENGINE_CHECK(contains(logged, "package_scene"));
+	fs::remove_all(project);
+	fs::remove(pack);
+}

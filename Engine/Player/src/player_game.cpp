@@ -116,21 +116,28 @@ Result<std::unique_ptr<PlayerGame>> PlayerGame::open(GameFiles files) {
     auto scene = read_game_scene(*game->files_.root, game->files_.settings.start_scene);
     if (!scene) return scene.error();
     game->start_ = std::move(scene.value());
-    if (auto started = game->new_run(true); !started) return started.error();
+    if (auto started = game->new_run(true, true); !started) return started.error();
     return game;
 }
 
-Result<void> PlayerGame::new_run(bool waiting) {
+Result<void> PlayerGame::new_run(bool waiting, bool from_start) {
+    // Copies, as the run that started from them is about to go.
+    const SceneSnapshot scene = from_start ? start_ : playing_;
+    const std::string name = from_start ? files_.settings.start_scene : playing_name_;
     runtime::PlaySession::Options options;
     options.timing = &timing_;
-    auto started = runtime::PlaySession::start(start_, content_, options);
-    if (!started) return fail(started.error().code, "The scene " + files_.settings.start_scene + " cannot start: " + started.error().message);
+    options.scene = name;
+    auto started = runtime::PlaySession::start(scene, content_, options);
+    if (!started) return fail(started.error().code, "The scene " + name + " cannot start: " + started.error().message);
     if (run_) {
         run_->stop_scripts();
         collect();
     }
     run_ = std::move(started.value());
+    playing_ = scene;
+    playing_name_ = name;
     ++runs_;
+    ++sessions_;
     issues_seen_ = 0;
     physics_error_.clear();
     if (auto *g = run_->game())
@@ -139,6 +146,32 @@ Result<void> PlayerGame::new_run(bool waiting) {
     else if (auto *g = run_->game()) g->start();
     collect();
     return {};
+}
+
+void PlayerGame::load_scene(const std::string &name) {
+    auto scene = read_game_scene(*files_.root, name);
+    if (!scene) {
+        run_->report_issue("load_scene(\"" + name + "\"): " + scene.error().message +
+                           ". A scene a script names only by a variable must be in Game.project's package_scene list. The game goes on in this one");
+        return;
+    }
+    // The new run first: should it not start, the old one goes on untouched. Then on_stop for the old one's scripts.
+    auto next = runtime::PlaySession::load(*run_, scene.value(), name);
+    if (!next) {
+        run_->report_issue("load_scene(\"" + name + "\"): the scene cannot start: " + next.error().message + "; the game goes on in this one");
+        return;
+    }
+    run_->stop_scripts();
+    collect();
+    run_ = std::move(next.value());
+    playing_ = std::move(scene.value());
+    playing_name_ = name;
+    ++sessions_;
+    issues_seen_ = 0;
+    physics_error_.clear();
+    messages_.push_back("Scene: " + name + " loaded");
+    if (auto *g = run_->game())
+        for (const auto &issue : g->setup_issues()) messages_.push_back("Game: " + issue);
 }
 
 std::vector<Choice> PlayerGame::choices() const {
@@ -175,11 +208,11 @@ Result<void> PlayerGame::choose(Choice choice) {
         screen_ = Screen::Playing;
         break;
     case Choice::Restart:
-        if (auto started = new_run(false); !started) return started;
+        if (auto started = new_run(false, false); !started) return started;
         screen_ = Screen::Playing;
         break;
     case Choice::StartScreen:
-        if (auto started = new_run(true); !started) return started;
+        if (auto started = new_run(true, true); !started) return started;
         screen_ = Screen::Start;
         break;
     case Choice::Back:
@@ -208,6 +241,7 @@ void PlayerGame::set_input(const gameplay::InputFrame &input) {
 
 void PlayerGame::update(std::chrono::nanoseconds elapsed) {
     run_->update(elapsed);
+    if (auto asked = run_->take_scene_request()) load_scene(*asked);
     collect();
     if (screen_ == Screen::Playing)
         if (const auto *g = run_->game(); g && (g->phase() == gameplay::GamePhase::Won || g->phase() == gameplay::GamePhase::Lost)) {
@@ -234,7 +268,8 @@ Result<renderer::Frame> PlayerGame::frame(double aspect) {
         content_.add_references(run_->scene(), used);
         content_.release_unused(used);
     }
-    const renderer::FrameStamp stamp{runs_, run_->bus().revision(), frames_};
+    // Each run and each scene loaded is a scene of its own to the renderer, which keeps nothing of the last.
+    const renderer::FrameStamp stamp{sessions_, run_->bus().revision(), frames_};
     Result<renderer::Frame> drawn = fail(ErrorCode::NotFound, "no camera");
     if (const auto *primary = runtime::primary_camera(entities)) {
         const auto &c = *primary->components.camera;

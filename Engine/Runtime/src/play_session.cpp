@@ -1,5 +1,6 @@
 #include <engine/runtime/play_session.h>
 #include "matrix_tools.h"
+#include <engine/assets/importers.h>
 #include <algorithm>
 #include <cctype>
 #include <stdexcept>
@@ -39,6 +40,26 @@ Result<std::unique_ptr<PlaySession>> PlaySession::start(const SceneSnapshot &sna
     return run;
 }
 
+Result<std::unique_ptr<PlaySession>> PlaySession::load(const PlaySession &previous, const SceneSnapshot &next, std::string name) {
+    auto options = previous.options_;
+    options.scene = std::move(name);
+    auto run = start(next, previous.content_, std::move(options));
+    if (!run) return run;
+    // A game that was going goes on in the new scene; one waiting for its start waits there too.
+    if (const auto *before = previous.game(); before && before->phase() != gameplay::GamePhase::Ready)
+        if (auto *after = run.value()->game()) after->start();
+    if (previous.paused()) run.value()->pause();
+    return run;
+}
+
+Result<void> PlaySession::load_scene(std::string scene) {
+    const auto normalized = assets::normalize_asset_path(scene);
+    if (!normalized || normalized.value() != scene || !scene.ends_with(".scene"))
+        return fail(ErrorCode::InvalidArgument, "'" + scene + "' is not a scene of the project, '/'-separated, such as \"levels/two.scene\"");
+    scene_request_ = std::move(scene);
+    return {};
+}
+
 SceneView PlaySession::view() const {
     return SceneView(scene_, content_, animation_, options_.host_poses, [this](EntityId id) { return ragdoll_pose(id); });
 }
@@ -76,12 +97,14 @@ void PlaySession::update(std::chrono::nanoseconds elapsed) {
     }
     accumulated_ += elapsed;
     int ticks = 0;
-    while (accumulated_ >= fixed_step && ticks < max_ticks_per_update && !paused_) { accumulated_ -= fixed_step; tick(); ++ticks; }
+    // A scene load asked for ends the run here: the next tick is the new scene's, which the host starts.
+    while (accumulated_ >= fixed_step && ticks < max_ticks_per_update && !paused_ && !scene_request_) { accumulated_ -= fixed_step; tick(); ++ticks; }
     // A long stall (breakpoint, window drag) drops the backlog instead of catching up in a burst.
     if (ticks == max_ticks_per_update) accumulated_ = std::min(accumulated_, fixed_step);
 }
 Result<void> PlaySession::step() {
     if (!paused_) return fail(ErrorCode::InvalidState, "Step requires a paused run");
+    if (scene_request_) return {}; // The run ends here: the next tick is the new scene's.
     tick();
     particles_.update(std::chrono::duration<double>(fixed_step).count());
     if (!physics_error_.empty()) return fail(ErrorCode::InvalidState, physics_error_);
@@ -145,6 +168,8 @@ void PlaySession::tick() {
                 if (auto fell = start_ragdoll(id, std::nullopt); !fell) issues_.push_back(fell.error().message);
         for (const auto &event : scripts_->effect_requests()) fire_effect(event);
         for (auto &issue : scripts_->take_issues()) issues_.push_back(std::move(issue));
+        // A scene a script asked to go on in, at the end of the tick (D7).
+        if (auto asked = scripts_->take_scene_request()) scene_request_ = std::move(*asked);
         scripts_took += std::chrono::steady_clock::now() - before_late_scripts;
     }
     const auto end = std::chrono::steady_clock::now();

@@ -313,6 +313,10 @@ Clicking the view takes the mouse back. Stopping discards everything that change
 the scene. The viewport's edge shows the mode: green when playing, blue when simulating, yellow when you've left the player. Saving and
 undo are off until you stop.
 
+A script can take the game to another scene with `engine.game.load_scene` (`docs/SCRIPTING.md`). Play goes on there:
+the open scene as it is in the editor, any other as saved. **Stop** returns to the scene you were editing, and
+**Restart** starts again the scene being played. The packaged game does the same, tick for tick.
+
 ### The Physics Shooter sample
 
 Open **Project... > Open Physics Shooter Sample**, press **Play**, then click the view. Destroy all 9 targets in 90 seconds.

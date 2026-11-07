@@ -26,6 +26,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace engine::scripting {
@@ -65,6 +66,8 @@ public:
 	[[nodiscard]] const std::vector<EntityId>& ragdoll_requests() const noexcept { return ragdolls_; }
 	// Scene commands that failed, such as a destroy of what the game had removed already.
 	std::vector<std::string> take_issues();
+	// The scene a script asked to go on in, by engine.game.load_scene, since the last take; the last asked wins.
+	std::optional<std::string> take_scene_request() { return std::exchange(scene_request_, std::nullopt); }
 	ScriptRuntime& runtime() noexcept { return *runtime_; }
 
 	// ---- ScriptHost ----
@@ -105,6 +108,7 @@ public:
 	std::string phase() const override;
 	void win() override;
 	void lose() override;
+	void load_scene(std::string_view scene) override;
 	std::uint64_t ticks() const override { return ticks_; }
 	double step_seconds() const override { return dt_; }
 
@@ -138,6 +142,7 @@ private:
 	std::vector<gameplay::EffectEvent> effects_;
 	std::vector<EntityId> ragdolls_;
 	std::vector<std::string> issues_;
+	std::optional<std::string> scene_request_;
 };
 
 } // namespace engine::scripting

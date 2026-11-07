@@ -437,6 +437,51 @@ return S
 	ENGINE_CHECK_EQ(errors[1].line, 4);
 }
 
+// Milestone 7, slice 5 (D7): engine.game.load_scene asks the host to go on in another scene; the last ask of a tick
+// wins, a scene without a game may ask, and a name that is not a scene's is an error at its line.
+ENGINE_TEST(load_scene_asks_for_a_scene_and_refuses_what_is_not_one)
+{
+	World w;
+	w.script("Door", R"lua(local S = {}
+function S:tick()
+	if engine.ticks() == 2 then engine.game.load_scene("levels/two.scene") end
+	if engine.ticks() == 3 then
+		engine.game.load_scene("levels/two.scene")
+		engine.game.load_scene("levels/three.scene")
+	end
+end
+return S
+)lua");
+	w.script("Wrong", R"lua(local S = { properties = { scene = "" } }
+function S:tick()
+	if engine.ticks() == 1 then engine.game.load_scene(self.scene) end
+end
+return S
+)lua");
+	w.add("Door", {}, World::scripted("Door"));
+	// An error stops the instance that made it, so each wrong name has an entity of its own.
+	for (const char* wrong : {"../outside.scene", "levels\\two.scene", "levels/two.txt", "C:/levels/two.scene"})
+		w.add("Wrong", {}, World::scripted("Wrong", {{"scene", std::string(wrong)}}));
+	w.begin(); // No game: a scene without one may load another too.
+	ENGINE_CHECK(w.game == nullptr);
+	w.tick();
+	ENGINE_CHECK(!w.scripts->take_scene_request().has_value());
+	w.tick();
+	ENGINE_CHECK(w.scripts->take_scene_request() == std::optional<std::string>("levels/two.scene"));
+	ENGINE_CHECK(!w.scripts->take_scene_request().has_value()); // Taken once.
+	w.tick();
+	ENGINE_CHECK(w.scripts->take_scene_request() == std::optional<std::string>("levels/three.scene"));
+	w.ticks(2);
+	ENGINE_CHECK(!w.scripts->take_scene_request().has_value());
+	const auto errors = w.errors();
+	ENGINE_REQUIRE(errors.size() == 4);
+	for (const auto& error : errors) {
+		ENGINE_CHECK_EQ(error.script, std::string("/Game/Scripts/Wrong"));
+		ENGINE_CHECK_EQ(error.line, 3);
+		ENGINE_CHECK(contains(error.message, "load_scene takes a scene of the project"));
+	}
+}
+
 ENGINE_TEST(a_run_with_scripts_repeats_tick_for_tick)
 {
 	const auto run = [] {

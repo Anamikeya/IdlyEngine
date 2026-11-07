@@ -43,6 +43,7 @@ struct Cook {
     CookPlan plan;
     std::set<std::string> packaged;
     std::vector<std::string> waiting;
+    std::set<std::string> scenes_asked; // By scripts' load_scene, each once.
 
     // What a reference finds, as the runtime finds it: by ID, then by path, then through the package names, which follow
     // redirectors. Found the last way, a packaged copy points at the asset itself, since no redirector is shipped.
@@ -121,6 +122,22 @@ struct Cook {
         }
         plan.scenes.push_back(file);
     }
+    // A scene a script loads by name: packaged with what it uses, once, like those Game.project lists.
+    void loaded_scene(const std::string &script, const std::string &name) {
+        if (!scenes_asked.insert(name).second) return;
+        const auto normalized = assets::normalize_asset_path(name);
+        if (!normalized || normalized.value() != name || !name.ends_with(".scene")) {
+            problem(script, "it loads '" + name + "', which is not a scene of the project ('/'-separated, ending in .scene)");
+            return;
+        }
+        if (std::find(plan.scenes.begin(), plan.scenes.end(), name) != plan.scenes.end()) return;
+        std::error_code ec;
+        if (!fs::is_regular_file(project / from_utf8(name), ec)) {
+            problem(script, "it loads the scene '" + name + "', which is not in the project");
+            return;
+        }
+        scene(name);
+    }
 
     // A material's maps or an effect's image: followed like a scene's references, and fixed up in the packaged copy.
     // True when one was fixed, so the copy must be written anew.
@@ -159,11 +176,16 @@ struct Cook {
         } else if (meta->type == assets::AssetType::Script) {
             const auto text = read_text(file);
             if (!text) { problem(packed, "it cannot be read"); return; }
-            // What it requires, and the assets it names, when written as text: require "..." and Asset("...").
-            static const std::regex named(R"rx(\b(require|Asset)\s*\(?\s*(["'])([^"'\n]+)\2)rx");
+            // What it requires, the assets it names and the scenes it loads, when written as text: require "...",
+            // Asset("...") and load_scene("...") (D7).
+            static const std::regex named(R"rx(\b(require|Asset|load_scene)\s*\(?\s*(["'])([^"'\n]+)\2)rx");
             const auto code = without_comments(text.value());
             for (auto it = std::sregex_iterator(code.begin(), code.end(), named); it != std::sregex_iterator(); ++it) {
                 const std::string name = (*it)[3];
+                if ((*it)[1] == "load_scene") {
+                    loaded_scene(packed, name);
+                    continue;
+                }
                 const auto resolved = names.resolve(name);
                 const auto found = resolved ? db.find(resolved.value().id) : std::nullopt;
                 if (!found) {

@@ -181,6 +181,15 @@ if(TARGET engine_editor_session)
 		set_tests_properties(engine.editor.package_command_line PROPERTIES TIMEOUT 120 LABELS "editor;package;integration")
 	endif()
 	target_compile_definitions(editor_panels_tests PRIVATE "GAMEENGINE_TEST_ASSETS_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/Assets\"")
+	# The same run in the editor's Play and in the player, scene loads included (Milestone 7, slice 5): both hosts, the
+	# cook and the pack.
+	if(TARGET engine_player_core AND TARGET engine::package)
+		gameengine_add_test_executable(play_parity_tests
+			LABELS editor player integration
+			SOURCES Integration/play_parity_tests.cpp
+			LIBRARIES engine_editor_session engine_player_core engine::package)
+		target_compile_definitions(play_parity_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+	endif()
 endif()
 
 if(TARGET engine::online_services)

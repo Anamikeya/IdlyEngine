@@ -148,10 +148,32 @@ the end of the ticks before physics, and at the end of the events and late ticks
 | `engine.game.time_left()`, `add_time(seconds)`, `give_ammo(rounds)`, `targets_left()` | |
 | `engine.game.targets()` | The targets still standing, as entities in ID order: not destroyed, and not fallen into a ragdoll |
 | `engine.game.player()`, `phase()`, `win()`, `lose()` | `phase()` is `"ready"`, `"playing"`, `"paused"`, `"won"` or `"lost"` |
+| `engine.game.load_scene("levels/two.scene")` | Go on in another scene of the project, named as `Game.project` names scenes. See below |
 | `print(...)`, `log.info(...)`, `log.warn(...)` | To the Message Log, with the script and line |
 | `require "/Game/Scripts/util"` | Another script, run once; returns what it returned |
 
 The rest of Lua that a script gets: the base functions, `math`, `string`, `table`, `utf8` and `coroutine`.
+
+### Loading another scene
+
+`engine.game.load_scene("levels/two.scene")` ends the scene being played when the current tick ends, and the game goes on
+in the one named, started fresh: its own entities, scripts and game, with the game going if this one's was. Nothing
+carries over: a score to keep goes in the new scene's own rules. The name is a scene file of the project, relative to
+it and `/`-separated, as **Edit > Project Settings** names scenes; anything else is an error at the call. A scene without
+a game may load one too. The last call in a tick wins.
+
+- **In the editor's Play,** the open scene is loaded as it is in the editor, unsaved changes included, and any other as
+  saved in the project. **Stop** returns to the scene you were editing, and **Restart** starts again the scene being
+  played.
+- **In a packaged game,** the scene must be in the pack. Package Project packs every scene a script names in a
+  `load_scene("...")` written as text, with what it uses; a name built in a variable is not followed, so list such
+  scenes in Project Settings under **Scenes the package also holds**. **Restart** starts again the scene being played,
+  and **Start screen** goes back to the first.
+- A scene that is not there, or cannot be read, is reported (a script error in the editor, a line in the player's log),
+  and the game goes on in the scene it is in.
+
+The editor's Play and the player run a game the same way, tick for tick, scene loads included, so what plays in one plays
+in the other.
 
 ## The shooter's scripts
 

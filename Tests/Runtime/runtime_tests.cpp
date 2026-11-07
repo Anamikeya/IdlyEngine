@@ -298,3 +298,146 @@ ENGINE_TEST(project_settings_files_and_defaults)
 	ENGINE_CHECK(!unreadable && unreadable.error().message.starts_with("Game.project: "));
 	fs::remove_all(folder.parent_path());
 }
+
+// ---- Scene loads (Milestone 7, slice 5, D7) ----
+
+namespace {
+
+// Two small scenes with a game each, and the scripts they run in an asset folder of their own. In the first, Door asks
+// for the second at tick 30 and says when it is stopped; in the second, Hello says what the game is doing as it starts.
+struct TwoScenes {
+	fs::path project = fs::temp_directory_path() / "engine-runtime-scene-loads";
+	SceneSnapshot one, two;
+	GameContent content;
+
+	TwoScenes()
+	{
+		fs::remove_all(project);
+		fs::create_directories(project / "Assets" / "Scripts");
+		std::ofstream(project / "Assets" / "Scripts" / "Door.lua", std::ios::binary) << R"lua(local S = {}
+function S:tick()
+	if engine.ticks() == 30 then engine.game.load_scene("levels/two.scene") end
+end
+function S:on_stop()
+	print("door stopped")
+end
+return S
+)lua";
+		std::ofstream(project / "Assets" / "Scripts" / "Hello.lua", std::ios::binary) << R"lua(local S = {}
+function S:start()
+	print("hello from " .. engine.game.phase())
+end
+return S
+)lua";
+		ENGINE_REQUIRE(static_cast<bool>(content.open(project / "Assets")));
+		one = level("Door", "Scripts/Door.lua");
+		two = level("Hello", "Scripts/Hello.lua");
+	}
+	~TwoScenes() { fs::remove_all(project); }
+
+	static SceneSnapshot level(const char* name, const char* script)
+	{
+		Scene scene;
+		commands::CommandBus bus{scene, 0};
+		const commands::Context context{"test", 3};
+		const auto add = [&](const char* entity, Vec3 at, Components c) {
+			Transform t;
+			t.position = at;
+			ENGINE_REQUIRE(static_cast<bool>(bus.execute(context, bus.revision(), commands::Command(commands::CreateEntity{entity, t, 0, 0, std::move(c)}))));
+		};
+		Components rules;
+		rules.behaviors = {{"game_mode", {{"time_limit", 90}}}};
+		add("Rules", {}, rules);
+		Components floor;
+		ColliderComponent ground;
+		ground.half_extents = {20, 0.5, 20};
+		floor.colliders = {ground};
+		add("Floor", {0, -0.5, 0}, floor);
+		Components crate;
+		crate.mesh = MeshComponent{BuiltinMesh::Cube};
+		crate.body = RigidBodyComponent{};
+		crate.body->kind = BodyKind::Dynamic;
+		crate.colliders = {ColliderComponent{}};
+		add("Crate", {0, 3, 0}, crate);
+		// An ID the asset folder does not have: the script is found by its path, as references are.
+		Components scripted;
+		scripted.script = ScriptComponent{AssetRef{std::hash<std::string>{}(script) | 1, script}, {}};
+		add(name, {}, scripted);
+		return scene.snapshot();
+	}
+};
+
+} // namespace
+
+ENGINE_TEST(a_scene_load_ends_the_tick_that_asks_and_the_run_goes_on_in_the_new_scene)
+{
+	TwoScenes p;
+	PlaySession::Options options;
+	options.scene = "one.scene";
+	auto started = PlaySession::start(p.one, p.content, options);
+	ENGINE_REQUIRE(static_cast<bool>(started));
+	auto& one = *started.value();
+	ENGINE_CHECK_EQ(one.scene_name(), std::string("one.scene"));
+	ENGINE_REQUIRE(one.game() != nullptr && one.scripts() != nullptr);
+	one.game()->start();
+	// However the frames fall, the first scene's last tick is the one that asked.
+	for (int i = 0; i < 12; ++i) one.update(PlaySession::fixed_step * 4);
+	ENGINE_CHECK_EQ(one.ticks(), std::uint64_t{30});
+	ENGINE_CHECK(one.scene_requested());
+	const auto asked = one.take_scene_request();
+	ENGINE_REQUIRE(asked == std::optional<std::string>("levels/two.scene"));
+	ENGINE_CHECK(!one.scene_requested());
+	// The host stops the first scene's scripts, then the second goes on fresh: its own game, going as the first one's
+	// was, its own scripts, from tick 0.
+	one.stop_scripts();
+	const auto stopped = one.scripts()->runtime().take_output();
+	ENGINE_REQUIRE(!stopped.empty());
+	ENGINE_CHECK_EQ(stopped.back().text, std::string("door stopped"));
+	auto loaded = PlaySession::load(one, p.two, *asked);
+	ENGINE_REQUIRE(static_cast<bool>(loaded));
+	auto& two = *loaded.value();
+	ENGINE_CHECK_EQ(two.scene_name(), std::string("levels/two.scene"));
+	ENGINE_CHECK_EQ(two.ticks(), std::uint64_t{0});
+	ENGINE_CHECK(!two.paused());
+	ENGINE_REQUIRE(two.game() != nullptr && two.scripts() != nullptr);
+	ENGINE_CHECK(two.game()->phase() == gameplay::GamePhase::Playing);
+	ENGINE_CHECK(two.game()->hud().time_remaining == 90.0);
+	two.update(PlaySession::fixed_step);
+	ENGINE_CHECK_EQ(two.ticks(), std::uint64_t{1});
+	const auto hello = two.scripts()->runtime().take_output();
+	ENGINE_REQUIRE(hello.size() == 1);
+	ENGINE_CHECK_EQ(hello[0].text, std::string("hello from playing"));
+	ENGINE_CHECK(find(two.scene(), "Door") == 0 && find(two.scene(), "Hello") != 0);
+	ENGINE_CHECK(one.issues().empty() && two.issues().empty());
+}
+
+ENGINE_TEST(a_scene_load_keeps_a_waiting_game_waiting_and_a_paused_run_paused)
+{
+	TwoScenes p;
+	auto started = PlaySession::start(p.one, p.content);
+	ENGINE_REQUIRE(static_cast<bool>(started));
+	auto& one = *started.value();
+	ENGINE_CHECK(one.scene_name().empty());
+	// From C++, as a host may ask: names that are not a scene's are refused, and nothing is asked.
+	ENGINE_CHECK(!one.load_scene("../two.scene"));
+	ENGINE_CHECK(!one.load_scene("levels/two.txt"));
+	ENGINE_CHECK(!one.load_scene("levels\\two.scene"));
+	ENGINE_CHECK(!one.scene_requested());
+	// Asked while paused: neither an update nor a step ticks it any more.
+	one.pause();
+	ENGINE_REQUIRE(static_cast<bool>(one.load_scene("levels/two.scene")));
+	one.update(PlaySession::fixed_step * 3);
+	ENGINE_REQUIRE(static_cast<bool>(one.step()));
+	ENGINE_CHECK_EQ(one.ticks(), std::uint64_t{0});
+	auto loaded = PlaySession::load(one, p.two, *one.take_scene_request());
+	ENGINE_REQUIRE(static_cast<bool>(loaded));
+	auto& two = *loaded.value();
+	ENGINE_CHECK(two.paused());
+	ENGINE_REQUIRE(two.game() != nullptr);
+	ENGINE_CHECK(two.game()->phase() == gameplay::GamePhase::Ready); // The first one's had not started.
+	two.update(PlaySession::fixed_step * 2);
+	ENGINE_CHECK_EQ(two.ticks(), std::uint64_t{0});
+	two.resume();
+	two.update(PlaySession::fixed_step * 2);
+	ENGINE_CHECK_EQ(two.ticks(), std::uint64_t{2});
+}

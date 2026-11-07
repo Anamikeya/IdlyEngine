@@ -325,3 +325,32 @@ starts in the game).
   package writes its copy with LF, the credits too. One full Release run had a Milestone 5 test,
   `names_resolve_from_other_threads_while_the_index_changes`, run into its 10 s cap as the last of 658, under load; it
   passed alone five times and in the next full run. It times threads against each other, and is left as it is for now.
+
+### Slice 5: scene loads, and the same run in both (done 2026-11-07)
+
+- **`engine.game.load_scene("levels/two.scene")` (D7).** A scene is named as `Game.project` names scenes, relative to
+  the project, not with a `/Game/...` name as D7's example had it: scenes live in the project, not in its asset folder.
+  The script world takes the ask (the last of a tick wins; a name that is not a scene's is an error at its line), and
+  `PlaySession` takes it at the end of the tick and ticks no more. The host reads the scene and calls
+  `PlaySession::load`, which starts it fresh with the run's content and options, its game started if the old one's was,
+  paused if the old run was; the old run goes on untouched should that fail, and only then are its scripts stopped.
+  `PlaySession::load_scene` asks the same from C++. A load ends the tick that asked whatever the frames, and the next
+  update plays the new scene's first tick.
+- **The editor's Play** loads the open scene as it is in the editor and any other as saved in the project. Stop
+  returns to the scene being edited; Restart starts again the scene being played. A scene that cannot be had is the
+  script's error, and the game goes on where it is. **The player** loads from its pack; Restart and Play again start the
+  scene being played again, Start screen the first; a scene the pack has not is in the log with what to do. Each scene
+  loaded is a scene of its own to the renderer. Both hosts' `--game-log` say `scene=`.
+- **The cook** packages each scene a script loads by a name written as text, with all it uses; a name built in a
+  variable is not followed (Project Settings lists such scenes), and one that is not in the project is the script's
+  problem.
+- **The same run in both:** `play_parity_tests` drive the editor's `EditorSession` and the player's `PlayerGame` as
+  their windows do, frame, look, keys and update, with one input of walking, turning, firing, jumping, reloading and
+  using. The sample's 900 ticks, the player's from its cooked pack, and a two-level game loading three times in 500
+  ticks, are the same in both after every tick: every entity, the HUD, the particles alive and the scene. They were
+  the same on the first run of the test; nothing in either host had to change for it.
+- **Through the renderer:** a two-level copy of the sample, packaged with `engine_editor --package` and its game run
+  unattended for 10 s (`--perf-run`), loaded its scenes four times, 150 and 120 ticks apart as its scripts asked, with
+  600 frames drawn, none over 22 ms, and ended normally.
+- **Tests:** `script_world_tests` (1 more), `runtime_tests` (2 more), `package_tests` (1 more) and
+  `play_parity_tests` (3, new). Both presets pass 665 of 665.

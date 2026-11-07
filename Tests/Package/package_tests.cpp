@@ -266,3 +266,46 @@ ENGINE_TEST(scripts_bring_what_they_require)
 	ENGINE_CHECK(contains(plan.problems.front().message, "/Game/Scripts/absent"));
 	fs::remove_all(project);
 }
+
+// Slice 5 (D7): a scene a script loads by name, written as text, is packaged with all it uses; one named by a variable or
+// in a comment is not followed; a name that is not a scene of the project is the script's problem.
+ENGINE_TEST(scenes_scripts_load_by_name_are_packaged_with_what_they_use)
+{
+	const auto project = copy_sample("loads");
+	fs::create_directories(project / "levels");
+	fs::copy_file(sample / "lighting_test.scene", project / "levels" / "two.scene");
+	const auto gate = project / "Assets" / "Scripts" / "Gate.lua";
+	std::string text;
+	{
+		std::ifstream in(gate, std::ios::binary);
+		text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+	}
+	const auto gate_with = [&](const std::string& lines) { std::ofstream(gate, std::ios::binary | std::ios::trunc) << lines << text; };
+	gate_with("local function onward() engine.game.load_scene(\"levels/two.scene\") end\n"
+	          "-- engine.game.load_scene(\"levels/commented.scene\")\n"
+	          "local function elsewhere(name) engine.game.load_scene(name) end\n");
+	auto plan = plan_cook(project, settings_of(project));
+	for (const auto& p : plan.problems) std::fprintf(stderr, "%s\n", p.text().c_str());
+	ENGINE_REQUIRE(plan.ok());
+	ENGINE_CHECK(plan.scenes == (std::vector<std::string>{"physics_shooter.scene", "levels/two.scene"}));
+	ENGINE_CHECK(file_in(plan, "levels/two.scene") != nullptr);
+	// All that a game starting in the second scene would hold is in the pack too, some of it the sample's own pack leaves out.
+	auto second_settings = settings_of(project);
+	second_settings.start_scene = "levels/two.scene";
+	const auto second = plan_cook(project, second_settings);
+	ENGINE_REQUIRE(second.ok());
+	for (const auto& asset : second.assets) ENGINE_CHECK(has(plan.assets, asset));
+	const auto first = plan_cook(sample, settings_of(sample));
+	ENGINE_CHECK(std::any_of(second.assets.begin(), second.assets.end(), [&](const std::string& a) { return has(first.unused, a); }));
+	// A literal naming a scene the project does not have, or no scene at all.
+	gate_with("local function onward() engine.game.load_scene('levels/three.scene') end\n");
+	plan = plan_cook(project, settings_of(project));
+	ENGINE_REQUIRE(plan.problems.size() == 1);
+	ENGINE_CHECK_EQ(plan.problems.front().file, std::string("Assets/Scripts/Gate.lua"));
+	ENGINE_CHECK(contains(plan.problems.front().message, "it loads the scene 'levels/three.scene', which is not in the project"));
+	gate_with("local function onward() engine.game.load_scene \"../outside.scene\" end\n");
+	plan = plan_cook(project, settings_of(project));
+	ENGINE_REQUIRE(plan.problems.size() == 1);
+	ENGINE_CHECK(contains(plan.problems.front().message, "which is not a scene of the project"));
+	fs::remove_all(project);
+}

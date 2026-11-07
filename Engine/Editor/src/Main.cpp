@@ -124,6 +124,7 @@ struct StateLog {
             if (record->components.mesh && !record->components.mesh->material.empty()) out << " primary_material=" << record->components.mesh->material.path;
         }
         out << " tags=" << session.scene().ecs().native().count<editor::SelectedTag>() << " redirectors=" << session.redirectors().size();
+        if (session.play_state() != editor::PlayState::Editing) player::write_scene_field(out, session.play_scene());
         if (auto *game = session.game()) player::write_game_fields(out, session.scene(), *game);
         // Milestone 6: the entities running scripts, where they are, and the script errors since Play began.
         if (session.play_state() != editor::PlayState::Editing) player::write_script_fields(out, session.scene(), session.script_instances(), session.script_errors_since_play());
@@ -286,14 +287,14 @@ int main(int argc, char **argv) {
                     perf_run_start = std::chrono::steady_clock::now();
                 } else if (perf_run_start && now - *perf_run_start >= std::chrono::duration<double>(perf_run_seconds)) break;
             }
-            auto *game = session.game();
-            if (game && game_input.captured) session.set_game_input(game_input.feed(host.window, *game));
+            if (auto *game = session.game(); game && game_input.captured) session.set_game_input(game_input.feed(host.window, *game));
             const auto update_start = std::chrono::steady_clock::now();
             const auto scripts_before = session.timing().scripts;
             session.update(elapsed);
             const auto update_took = std::chrono::steady_clock::now() - update_start;
             const auto scripts_took = session.timing().scripts - scripts_before;
-            if (game) game->update_view();
+            // Asked for again: a scene a script loaded in that update brings a game of its own.
+            if (auto *game = session.game()) game->update_view();
             if (state_log.out.is_open()) state_log.write(session, ui.log_fields());
             if (const auto title = ui.title(); title != shown_title) { glfwSetWindowTitle(host.window, title.c_str()); shown_title = title; }
             host.follow_monitor();

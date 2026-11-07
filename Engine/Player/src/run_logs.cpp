@@ -128,4 +128,10 @@ void PerformanceLog::write(const std::filesystem::path &path, const runtime::Sim
         << "\ngpu_asset_meshes " << last.meshes << "\ngpu_asset_textures " << last.textures << "\nmaterial_instances " << last.material_instances << "\nibl_builds " << last.environment_builds << '\n';
 }
 
+void write_scene_field(std::ostream &out, std::string_view scene) {
+    std::string word(scene.empty() ? std::string_view("-") : scene);
+    std::ranges::replace(word, ' ', '_');
+    out << " scene=" << word;
+}
+
 } // namespace engine::player

@@ -2,9 +2,11 @@
 // Cooking (Milestone 7, D4): what a game's scenes use, and only that, gathered into one content pack. From the scenes the
 // project packages, the cook follows every reference: models and their .meta, materials and their maps, environments,
 // effects and their images, scripts and what they require, and the assets that script values and Asset("...") in a
-// script name. Redirectors are followed and not shipped: a reference that only a redirector finds is written into the
-// packaged copy pointing at the asset itself. A reference to nothing is a problem, named with where it is; the plan
-// cannot be written while it has any. The same project gives the same pack, byte for byte.
+// script name. A scene a script loads with load_scene("...") written as text is packaged too, with what it uses (D7); one
+// it names otherwise must be in Game.project's package_scene list. Redirectors are followed and not shipped: a reference
+// that only a redirector finds is written into the packaged copy pointing at the asset itself. A reference to nothing is
+// a problem, named with where it is; the plan cannot be written while it has any. The same project gives the same pack,
+// byte for byte.
 //
 // The pack mirrors the project: Game.project and the scenes at its root, the asset folder under "Assets/".
 #include <engine/assets/content_pack.h>
