@@ -16,6 +16,11 @@ function(gameengine_add_test_executable target)
 	gameengine_target_defaults(${target})
 	set_target_properties(${target} PROPERTIES FOLDER "Tests")
 
+	# A cross build's tests run on the device (cmake/scripts/run_android_tests.ps1), not here: nothing to discover.
+	if(CMAKE_CROSSCOMPILING)
+		return()
+	endif()
+
 	set(ctest_file "${CMAKE_CURRENT_BINARY_DIR}/${target}_tests.cmake")
 	string(REPLACE ";" "\\;" labels_escaped "${ARG_LABELS}")
 	add_custom_command(TARGET ${target} POST_BUILD

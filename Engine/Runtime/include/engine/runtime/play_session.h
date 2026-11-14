@@ -32,19 +32,23 @@ struct SimulationTiming {
     std::chrono::nanoseconds scripts{0}, scripts_max{0};
 };
 
+// PlaySession::Options. Outside the class because a nested struct's member initializers cannot serve a default argument
+// of the class's own functions (clang rejects it).
+struct PlaySessionOptions {
+    // Poses a host set, which win over the run's own (tests and previews); none when null. Must outlive the run.
+    const std::map<EntityId, renderer::Pose> *host_poses = nullptr;
+    // Where tick times add up; none when null. Must outlive the run.
+    SimulationTiming *timing = nullptr;
+    // The scene's name as Game.project names scenes, for scene_name(); empty for a scene that has none, such as one
+    // the editor has not saved in its project.
+    std::string scene;
+};
+
 class PlaySession {
 public:
     static constexpr std::chrono::nanoseconds fixed_step{16'666'667}; // 60 Hz.
     static constexpr int max_ticks_per_update = 5;
-    struct Options {
-        // Poses a host set, which win over the run's own (tests and previews); none when null. Must outlive the run.
-        const std::map<EntityId, renderer::Pose> *host_poses = nullptr;
-        // Where tick times add up; none when null. Must outlive the run.
-        SimulationTiming *timing = nullptr;
-        // The scene's name as Game.project names scenes, for scene_name(); empty for a scene that has none, such as one
-        // the editor has not saved in its project.
-        std::string scene;
-    };
+    using Options = PlaySessionOptions;
     // Copies the scene and starts it: its bodies built, its game and scripts set up. The content must outlive the run.
     static Result<std::unique_ptr<PlaySession>> start(const SceneSnapshot &, GameContent &, Options = {});
     // ---- Scene loads (Milestone 7, D7) ----

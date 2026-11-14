@@ -42,11 +42,6 @@ Quaternion yaw_pitch(double yaw, double pitch)
 	return {cy * sp, sy * cp, -sy * sp, cy * cp};
 }
 
-PVec3 to_float(const Vec3& v)
-{
-	return {static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z)};
-}
-
 // ---- Flecs components, on the runtime scene's entities. The scene never saves these. ----
 
 struct PlayerController {

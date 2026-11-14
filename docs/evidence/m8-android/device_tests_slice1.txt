@@ -1,0 +1,18 @@
+Device: 24116RNC1I, Android 16; build: build-m8-android-arm64
+animation_tests: 19 passed, 0 failed, 0.1 s, ok
+asset_tests: 84 passed, 0 failed, 2.7 s, ok
+effects_tests: 15 passed, 0 failed, 0.2 s, ok
+engine_core_tests: 0 passed, 0 failed, 0.3 s, ok
+engine_renderer_tests: 0 passed, 0 failed, 0.2 s, ok
+gameplay_tests: 51 passed, 0 failed, 2.4 s, ok
+networking_gns_tests: 6 passed, 0 failed, 1.1 s, ok
+networking_tests: 41 passed, 0 failed, 0.1 s, ok
+online_services_tests: 7 passed, 0 failed, 0.1 s, ok
+package_tests: 9 passed, 0 failed, 2.0 s, ok
+physics_scene_tests: 46 passed, 0 failed, 0.6 s, ok
+physics_tests: 58 passed, 0 failed, 0.2 s, ok
+runtime_tests: 8 passed, 0 failed, 4.6 s, ok
+scripting_tests: 27 passed, 0 failed, 0.5 s, ok
+script_world_tests: 10 passed, 0 failed, 0.2 s, ok
+systems_smoke_tests: 1 passed, 0 failed, 0.2 s, ok
+Total: 382 passed, 0 failed; 0 of 16 programs failed

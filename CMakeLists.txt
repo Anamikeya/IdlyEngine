@@ -22,6 +22,13 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # Dynamic CRT (/MD, /MDd) to match engine::core. Any dependency that forces the static CRT must be overridden.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
 
+# Floating point as written, everywhere: clang and GCC otherwise fuse a*b+c into one rounding on CPUs with FMA (every
+# arm64 phone), so the same code gives different bits on a phone than on a PC, and C++ differs from the same sum in Lua.
+# MSVC does not contract by default. Applies to dependencies too (physics, Lua), so a simulation matches across devices.
+if(NOT MSVC)
+	add_compile_options(-ffp-contract=off)
+endif()
+
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")

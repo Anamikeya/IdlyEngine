@@ -122,7 +122,7 @@ ENGINE_TEST(a_rig_keeps_its_joint_order_whatever_order_ozz_uses)
 	ENGINE_CHECK_EQ(rig->joint_count(), std::size_t{4});
 	ENGINE_CHECK_EQ(rig->joint_name(2), std::string("b"));
 	ENGINE_CHECK_EQ(rig->joint_parent(3), 1);
-	ENGINE_CHECK_EQ(*rig->find_joint("a_tip"), std::size_t{3});
+	ENGINE_CHECK_EQ(rig->find_joint("a_tip").value_or(99), std::size_t{3});
 	ENGINE_CHECK(!rig->find_joint("nope"));
 	const auto expected = assets::rest_pose(skin);
 	const auto& rest = rig->rest_pose();

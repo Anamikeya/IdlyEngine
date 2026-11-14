@@ -37,7 +37,7 @@ std::string lower(std::string text)
 	for (auto& c : text) c = char(std::tolower(static_cast<unsigned char>(c)));
 	return text;
 }
-bool has_named(const std::vector<std::string>& names, const std::string& name)
+[[maybe_unused]] bool has_named(const std::vector<std::string>& names, const std::string& name)
 {
 	return std::any_of(names.begin(), names.end(), [&](const std::string& n) { return lower(n) == lower(name); });
 }
@@ -49,7 +49,7 @@ fs::path scratch(const std::string& name)
 	fs::create_directories(folder);
 	return folder;
 }
-runtime::ProjectSettings sample_settings()
+[[maybe_unused]] runtime::ProjectSettings sample_settings()
 {
 	const auto read = runtime::read_project_settings(sample);
 	ENGINE_REQUIRE(static_cast<bool>(read));
@@ -60,9 +60,9 @@ std::vector<std::uint8_t> bytes_of(const fs::path& file)
 	std::ifstream in(file, std::ios::binary);
 	return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 }
-std::string text_of(const std::vector<std::uint8_t>& bytes) { return {bytes.begin(), bytes.end()}; }
+[[maybe_unused]] std::string text_of(const std::vector<std::uint8_t>& bytes) { return {bytes.begin(), bytes.end()}; }
 // Every file under a folder, by its '/'-separated path there, with the SHA-256 of its bytes.
-std::map<std::string, std::string> files_in(const fs::path& folder)
+[[maybe_unused]] std::map<std::string, std::string> files_in(const fs::path& folder)
 {
 	std::map<std::string, std::string> out;
 	for (const auto& entry : fs::recursive_directory_iterator(folder))
