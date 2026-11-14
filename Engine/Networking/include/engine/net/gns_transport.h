@@ -15,6 +15,10 @@ struct GnsConfig {
 	bool allow_unauthenticated = true;
 	int connect_timeout_ms = 10'000;
 	int connected_timeout_ms = 10'000;
+	// Simulated network faults, applied by GNS to every packet sent and received: for tests and for trying a game on
+	// a bad network. GNS keeps them per process, so the latest transport created sets them for all. Zero is clean.
+	float fake_loss_percent = 0.0f;
+	int fake_lag_ms = 0;
 };
 
 class GnsTransport final : public ITransport {

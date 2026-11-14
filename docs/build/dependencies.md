@@ -10,7 +10,9 @@ default, fatal with `GAMEENGINE_STRICT_DEPENDENCY_LOCK=ON`, which CI uses).
 | Dependency | Origin | Commit | `git describe` | License | Status in engine |
 |---|---|---|---|---|---|
 | Box3D | github.com/erincatto/box3d | `f36d061b` | v0.1.0-41 | MIT | **Linked** by `engine::physics` |
-| GameNetworkingSockets | github.com/ValveSoftware/GameNetworkingSockets | `d534c19a` | v1.6.1 | BSD-style (Valve) | Headers compile-checked; library **blocked on protobuf** |
+| GameNetworkingSockets | github.com/ValveSoftware/GameNetworkingSockets | `d534c19a` | v1.6.1 | BSD-style (Valve) | **Linked** by `engine::networking_gns` when `GAMEENGINE_WITH_GNS=ON` (2026-11-14, Milestone 8) |
+| protobuf | github.com/protocolbuffers/protobuf | `f0dc78d7` | v21.12 | BSD-3-Clause | **Built** at configure time into `_deps/protobuf-install` for GNS. Added 2026-11-14 for Milestone 8 |
+| BoringSSL | github.com/google/boringssl | `d3bf4795` | 0.20261020.0 | Apache-2.0 / ISC / OpenSSL | **Built** at configure time for GNS on Android (Windows uses BCrypt). Added 2026-11-14 for Milestone 8 |
 | ENet | github.com/lsalzman/enet | `5a9c537f` | v1.3.18-17 | MIT | Not integrated (possible future transport) |
 | Flecs | github.com/SanderMertens/flecs | `3988dee7` | v4.1.6-692 | MIT | Codex (`engine::core`) |
 | Filament | github.com/google/filament | `4e2df5e2` | rc/1.80.0-cut-6 | Apache-2.0 | Codex (renderer, not yet built) |
@@ -58,15 +60,18 @@ bug 54412: GCC does not realign the Win64 stack to 32 bytes. Fix:
 `-Wa,-muse-unaligned-vector-move` on the `box3d` target for MinGW GCC (needs binutils >= 2.38;
 verified with 2.42). MSVC is unaffected.
 
-## GameNetworkingSockets prerequisites (blocking)
+## GameNetworkingSockets prerequisites (resolved 2026-11-14)
 
-- Requires **protobuf** (`protoc` and `libprotobuf` of the same version, plus abseil for current
-  protobuf). Not installed anywhere on the reference machine.
-- Crypto: on Windows the engine selects `USE_CRYPTO=BCrypt`, so OpenSSL is **not** required there.
-  Other platforms need OpenSSL >= 1.1.1 or libsodium.
+- **protobuf v21.12**, the last release that does not pull in Abseil, so Abseil is not needed. With
+  `GAMEENGINE_WITH_GNS=ON`, `cmake/GameEngineExternalBuild.cmake` builds it from the resources directory
+  once per build folder (static, `/MD`, no tests, no zlib) and installs it under `_deps/protobuf-install`.
+  A cross build (Android) builds only `libprotobuf` and runs the host's `protoc` from a Windows build
+  (`GAMEENGINE_HOST_BUILD_DIR` or `GAMEENGINE_HOST_PROTOC`).
+- Crypto: on Windows the engine selects `USE_CRYPTO=BCrypt`. Elsewhere it builds **BoringSSL** the same way
+  and points GNS's OpenSSL search at it (GNS's libsodium AES is x86 only, so it cannot serve an ARM phone).
 - ICE/P2P (`ENABLE_ICE`) is disabled; only direct UDP is in scope.
-- Decision 2026-10-27: GNS integration is deferred until protobuf is provided. Options are listed
-  in [building.md](building.md#enabling-gamenetworkingsockets).
+- History: deferred on 2026-10-27 for want of protobuf; protobuf and BoringSSL approved for Milestone 8 on
+  2026-11-14.
 
 ## Other prerequisites observed
 

@@ -111,6 +111,14 @@ if(TARGET engine::networking)
 		LIBRARIES engine::networking)
 endif()
 
+# Real UDP on 127.0.0.1 through GameNetworkingSockets. Serial: each test opens real sockets.
+if(TARGET engine::networking_gns)
+	gameengine_add_test_executable(networking_gns_tests
+		LABELS networking gns
+		SOURCES Networking/gns_transport_tests.cpp
+		LIBRARIES engine::networking_gns)
+endif()
+
 # The editor's foundation without a window. The editor builds on Windows/MSVC only, so its session library may not exist.
 if(TARGET engine_editor_session)
 	gameengine_add_test_executable(editor_ux_tests

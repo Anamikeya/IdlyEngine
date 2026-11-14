@@ -159,10 +159,39 @@ endif()
 if(GAMEENGINE_WITH_GNS)
 	gameengine_verify_dependency(GameNetworkingSockets)
 
-	# GNS requires protobuf (protoc + libprotobuf of the same version). Supply it through
-	# CMAKE_PREFIX_PATH or a vcpkg toolchain; see docs/build/building.md.
+	# GNS requires protobuf (protoc and libprotobuf of the same version). protobuf v21.12 is the last release without
+	# Abseil; it is built from resources into this build folder. A cross build (Android) cannot run its own protoc, so
+	# it takes the host's from a Windows build: GAMEENGINE_HOST_PROTOC.
+	include("${CMAKE_CURRENT_LIST_DIR}/GameEngineExternalBuild.cmake")
+	gameengine_verify_dependency(protobuf)
+	set(_protobuf_args -Dprotobuf_BUILD_TESTS=OFF -Dprotobuf_BUILD_SHARED_LIBS=OFF -Dprotobuf_WITH_ZLIB=OFF
+		-Dprotobuf_MSVC_STATIC_RUNTIME=OFF -Dprotobuf_BUILD_LIBPROTOC=OFF)
+	if(CMAKE_CROSSCOMPILING)
+		if(NOT GAMEENGINE_HOST_PROTOC AND GAMEENGINE_HOST_BUILD_DIR)
+			set(GAMEENGINE_HOST_PROTOC "${GAMEENGINE_HOST_BUILD_DIR}/_deps/protobuf-install/bin/protoc.exe")
+		endif()
+		if(NOT EXISTS "${GAMEENGINE_HOST_PROTOC}")
+			message(FATAL_ERROR "A cross build with GNS needs GAMEENGINE_HOST_PROTOC: protoc.exe from a Windows build "
+				"(build-*/_deps/protobuf-install/bin/protoc.exe).")
+		endif()
+		list(APPEND _protobuf_args -Dprotobuf_BUILD_PROTOC_BINARIES=OFF)
+		set(GNS_HOST_PROTOC "${GAMEENGINE_HOST_PROTOC}" CACHE FILEPATH "" FORCE)
+	endif()
+	gameengine_external_build(protobuf SOURCE "${GAMEENGINE_RESOURCES_DIR}/protobuf" ARGS ${_protobuf_args})
+	set(Protobuf_USE_STATIC_LIBS ON CACHE BOOL "" FORCE)
+	unset(_protobuf_args)
+
 	if(WIN32)
 		set(USE_CRYPTO "BCrypt" CACHE STRING "" FORCE)
+	else()
+		# AES, SHA-256 and the 25519 curves from BoringSSL (GNS's libsodium option is x86 only).
+		gameengine_verify_dependency(boringssl)
+		gameengine_external_build(boringssl SOURCE "${GAMEENGINE_RESOURCES_DIR}/boringssl"
+			ARGS -DBUILD_TESTING=OFF -DBUILD_SHARED_LIBS=OFF)
+		set(OPENSSL_ROOT_DIR "${boringssl_INSTALL_DIR}" CACHE PATH "" FORCE)
+		set(OPENSSL_USE_STATIC_LIBS ON CACHE BOOL "" FORCE)
+		set(USE_CRYPTO "OpenSSL" CACHE STRING "" FORCE)
+		set(USE_CRYPTO25519 "OpenSSL" CACHE STRING "" FORCE)
 	endif()
 	set(BUILD_STATIC_LIB ON CACHE BOOL "" FORCE)
 	set(BUILD_SHARED_LIB OFF CACHE BOOL "" FORCE)
