@@ -190,3 +190,23 @@ NDK 29 cross build (arm64-v8a, API 29); every test program run on the phone: 382
   (HyperOS refuses `adb shell input` unless "USB debugging (Security settings)" is on, so they cannot be driven from
   the PC.)
 - Not yet measured on the phone: frame rate.
+
+### Slice 3: replication (done)
+
+- `engine/net/replication.h`: `ReplicationServer` and `ReplicationClient` on `ConnectionManager`. Player slots (the
+  host's own player is a local slot), a join with the game's name and version (others are turned away), a reliable
+  roster, a full game turns the fifth player away. Inputs at the tick rate, unreliable, each message repeating the
+  last four; the host takes one per tick per player and holds the last one through a gap, with a bounded queue.
+  Snapshots at 20 a second, unreliable, each with that client's input ack; `unacknowledged_inputs()` is what a client
+  replays to predict its own player (the game does that in slice 4, with its own movement). Game messages from
+  `first_game_message_type`, both ways.
+- `SnapshotBuffer`: the host's clock estimated from the earliest arrivals, the view drawn 100 ms behind it,
+  interpolated (yaw the short way round, animation time along the clip), late snapshots filling gaps.
+- `engine/net/lan_beacon.h`: the beacon's format, `BeaconSender` (broadcast) and `BeaconListener` (several on one
+  machine), plain UDP sockets on Windows and Android.
+- Tests: 14 on the loopback (formats, malformed input, interpolation, slots, full game, wrong version, inputs through
+  30% loss, the held input, game messages, snapshots, the beacon over UDP) and a four-player run over GNS with 5% loss
+  and 100 ms lag each way, one late join and one leave. 60 s: every client's view within 11 mm of the host's
+  simulation, at most 8 ticks (270 ms) behind it, 286 bytes a snapshot
+  (`docs/evidence/m8-android/replication_slice3.txt`). The same tests pass on the phone. Windows: 685/685.
+- Not yet tried: a beacon between two devices on the Wi-Fi (slice 5).

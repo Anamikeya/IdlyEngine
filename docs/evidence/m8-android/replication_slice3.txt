@@ -1,0 +1,17 @@
+Milestone 8, slice 3: replication tests, 2026-11-15
+
+Windows (build-m8-windows-msvc-release): ctest 685/685 passed.
+
+60-second soak over GNS on 127.0.0.1, 2.5% fake loss on send and on receive (about 5% a packet), 100 ms fake lag each way,
+a host with its own player plus three clients (Cat joins 2 s in, Ben leaves 2 s before the end):
+
+[info] Ana: 1382 checks, worst error 0.008 m, view at most 7.0 ticks behind the host
+[info] Ben: 1352 checks, worst error 0.011 m, view at most 8.0 ticks behind the host
+[info] Cat: 1358 checks, worst error 0.008 m, view at most 7.0 ticks behind the host
+[info] 1800 ticks, 1200 snapshots, 286 bytes per snapshot to all clients
+[PASS] replication_four_players_over_gns_with_loss_and_lag (60024.88 ms)
+7 cases, 0 failed
+
+On the phone (Redmi A4 5G, Android 16, arm64), through run_android_tests.ps1:
+  networking_tests: 54 passed, 0 failed (includes the LAN beacon over a real UDP socket)
+  networking_gns_tests: 7 passed, 0 failed (includes the 8-second four-player replication run)

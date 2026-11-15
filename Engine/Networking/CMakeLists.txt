@@ -4,11 +4,18 @@ add_library(engine_networking STATIC
 	include/engine/net/transport.h
 	include/engine/net/loopback_transport.h
 	include/engine/net/connection_manager.h
+	include/engine/net/replication.h
+	include/engine/net/lan_beacon.h
 	src/types.cpp
 	src/byte_stream.cpp
 	src/loopback_transport.cpp
 	src/connection_manager.cpp
+	src/replication.cpp
+	src/lan_beacon.cpp
 )
+if(WIN32)
+	target_link_libraries(engine_networking PRIVATE ws2_32) # The LAN beacon's UDP socket.
+endif()
 add_library(engine::networking ALIAS engine_networking)
 target_include_directories(engine_networking PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 gameengine_target_defaults(engine_networking)

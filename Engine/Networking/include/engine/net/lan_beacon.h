@@ -1,0 +1,83 @@
+#pragma once
+
+// Finding games on the local network (Milestone 8, D4). A host sends a small UDP datagram, the beacon, about once a
+// second to the network's broadcast address; players' Join screens listen on the beacon port and list what they
+// hear, with the address the beacon came from. Beacons carry no secrets and grant nothing: joining still goes
+// through the game's own connection and handshake. Networks that block broadcast need the address typed instead.
+
+#include "engine/net/types.h"
+
+#include <chrono>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace engine::net {
+
+inline constexpr std::uint16_t default_beacon_port = 27031;
+
+struct BeaconInfo {
+	std::string game;          // Which game; listeners show only their own.
+	std::uint32_t game_version = 0;
+	std::string session;       // What the Join screen shows: usually the host player's name.
+	std::uint8_t players = 0;
+	std::uint8_t max_players = 0;
+	std::uint16_t port = 0;    // The game's connection port on the host.
+	bool open = true;          // False once the game started and no longer takes players.
+
+	friend bool operator==(const BeaconInfo&, const BeaconInfo&) = default;
+};
+
+std::vector<std::byte> encode_beacon(const BeaconInfo&);
+std::optional<BeaconInfo> decode_beacon(std::span<const std::byte>);
+
+// Sends beacons. `target` is "255.255.255.255" (the default: every device on the local network) or any IPv4 address.
+class BeaconSender {
+public:
+	static NetResult<std::unique_ptr<BeaconSender>> create(std::uint16_t beacon_port = default_beacon_port,
+		std::string_view target = "255.255.255.255");
+	~BeaconSender();
+	BeaconSender(const BeaconSender&) = delete;
+	BeaconSender& operator=(const BeaconSender&) = delete;
+
+	NetError send(const BeaconInfo&);
+
+	struct Impl;
+
+private:
+	explicit BeaconSender(std::unique_ptr<Impl>) noexcept;
+	std::unique_ptr<Impl> impl_;
+};
+
+struct FoundGame {
+	BeaconInfo info;
+	std::string address; // "a.b.c.d:port": the beacon's sender and the game's port, ready for connect().
+	std::chrono::nanoseconds last_heard{0};
+};
+
+// Listens for beacons. Several listeners can share the port on one machine.
+class BeaconListener {
+public:
+	static NetResult<std::unique_ptr<BeaconListener>> create(std::uint16_t beacon_port = default_beacon_port);
+	~BeaconListener();
+	BeaconListener(const BeaconListener&) = delete;
+	BeaconListener& operator=(const BeaconListener&) = delete;
+
+	// Reads every datagram waiting; never blocks. `now` is the caller's monotonic time.
+	void poll(std::chrono::nanoseconds now);
+	// The games heard within `max_age` of `now`, newest first; only those whose game matches when `game` is given.
+	[[nodiscard]] std::vector<FoundGame> games(std::chrono::nanoseconds now,
+		std::chrono::nanoseconds max_age = std::chrono::seconds(3), std::string_view game = {}) const;
+
+	struct Impl;
+
+private:
+	explicit BeaconListener(std::unique_ptr<Impl>) noexcept;
+	std::unique_ptr<Impl> impl_;
+};
+
+} // namespace engine::net

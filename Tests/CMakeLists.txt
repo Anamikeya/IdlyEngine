@@ -108,6 +108,7 @@ if(TARGET engine::networking)
 			Networking/serialization_tests.cpp
 			Networking/loopback_transport_tests.cpp
 			Networking/connection_manager_tests.cpp
+			Networking/replication_tests.cpp
 		LIBRARIES engine::networking)
 endif()
 
@@ -115,7 +116,7 @@ endif()
 if(TARGET engine::networking_gns)
 	gameengine_add_test_executable(networking_gns_tests
 		LABELS networking gns
-		SOURCES Networking/gns_transport_tests.cpp
+		SOURCES Networking/gns_transport_tests.cpp Networking/replication_gns_tests.cpp
 		LIBRARIES engine::networking_gns)
 endif()
 
