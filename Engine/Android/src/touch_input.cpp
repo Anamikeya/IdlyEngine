@@ -43,31 +43,61 @@ void TouchInput::reset()
 {
 	fingers_.clear();
 	move_ = {};
-	aim_ = {};
+	look_finger_ = -1;
+	look_ = {};
+	taps_.clear();
 	ui_finger_ = -1;
 	ui_down_ = false;
+}
+
+Point TouchInput::take_look()
+{
+	const Point turned = look_;
+	look_ = {};
+	return turned;
+}
+
+std::vector<Point> TouchInput::buttons_held() const
+{
+	std::vector<Point> held;
+	for (const auto &f : fingers_) {
+		if (f.role == TouchRole::Button) {
+			held.push_back({f.x, f.y});
+		}
+	}
+	return held;
+}
+
+std::vector<Point> TouchInput::take_button_taps()
+{
+	std::vector<Point> taps;
+	taps.swap(taps_);
+	return taps;
 }
 
 void TouchInput::down(int id, float x, float y)
 {
 	TouchRole role = classify_ ? classify_(x, y) : TouchRole::Ui;
-	// One finger per role: a second thumb on a held stick, or on the UI, does nothing.
-	if ((role == TouchRole::MoveStick && move_.held) || (role == TouchRole::AimStick && aim_.held) ||
+	// One finger per stick, per look and on the UI: a second one there does nothing. Buttons take any number.
+	if ((role == TouchRole::MoveStick && move_.held) || (role == TouchRole::Look && look_finger_ >= 0) ||
 		(role == TouchRole::Ui && ui_finger_ >= 0)) {
 		role = TouchRole::Ignored;
 	}
-	fingers_.push_back({id, role});
+	fingers_.push_back({id, role, x, y});
 	switch (role) {
 	case TouchRole::MoveStick:
-	case TouchRole::AimStick: {
-		Stick &stick = role == TouchRole::MoveStick ? move_ : aim_;
-		stick = {};
-		stick.held = true;
-		stick.centre_x = x;
-		stick.centre_y = y;
-		update_stick(stick, x, y);
+		move_ = {};
+		move_.held = true;
+		move_.centre_x = x;
+		move_.centre_y = y;
+		update_stick(move_, x, y);
 		break;
-	}
+	case TouchRole::Look:
+		look_finger_ = id;
+		break;
+	case TouchRole::Button:
+		taps_.push_back({x, y});
+		break;
 	case TouchRole::Ui:
 		ui_finger_ = id;
 		ui_down_ = true;
@@ -85,12 +115,17 @@ void TouchInput::moved(int id, float x, float y)
 	if (it == fingers_.end()) {
 		return;
 	}
+	const float dx = x - it->x, dy = y - it->y;
+	it->x = x;
+	it->y = y;
 	switch (it->role) {
 	case TouchRole::MoveStick:
 		update_stick(move_, x, y);
 		break;
-	case TouchRole::AimStick:
-		update_stick(aim_, x, y);
+	case TouchRole::Look:
+	case TouchRole::Button:
+		look_.x += dx;
+		look_.y += dy;
 		break;
 	case TouchRole::Ui:
 		ui_x_ = x;
@@ -111,13 +146,14 @@ void TouchInput::up(int id)
 	case TouchRole::MoveStick:
 		move_ = {};
 		break;
-	case TouchRole::AimStick:
-		aim_ = {};
+	case TouchRole::Look:
+		look_finger_ = -1;
 		break;
 	case TouchRole::Ui:
 		ui_finger_ = -1;
 		ui_down_ = false;
 		break;
+	case TouchRole::Button:
 	case TouchRole::Ignored:
 		break;
 	}

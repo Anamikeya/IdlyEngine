@@ -185,5 +185,8 @@ NDK 29 cross build (arm64-v8a, API 29); every test program run on the phone: 382
   OpenGL ES 3.2, 1640x720, first frame 6.1 s after a cold start; going to the home screen pauses the game and coming
   back rebuilds the renderer in the same process (`docs/evidence/m8-android/slice2_*.png`).
 - Windows: 671/671 tests after the move.
-- Not yet checked on the phone: touch input (HyperOS refuses `adb shell input` unless "USB debugging (Security
-  settings)" is on), frame rate.
+- Touch controls: a floating move stick on the left (sprint at the rim), drag to look on the right, Fire (which also
+  aims while it slides), Jump, Reload and Use buttons, all multi-touch; tried on the phone by the user and working.
+  (HyperOS refuses `adb shell input` unless "USB debugging (Security settings)" is on, so they cannot be driven from
+  the PC.)
+- Not yet measured on the phone: frame rate.
