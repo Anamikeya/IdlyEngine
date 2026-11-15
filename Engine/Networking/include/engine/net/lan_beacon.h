@@ -80,4 +80,9 @@ private:
 	std::unique_ptr<Impl> impl_;
 };
 
+// This device's IPv4 address on the network it would reach others through ("192.168.1.20"), for a host to show so
+// others can type it; empty when there is none. Sends nothing: it asks the system which interface a UDP socket aimed at
+// a public address would use.
+std::string local_ipv4_address();
+
 } // namespace engine::net

@@ -250,4 +250,38 @@ std::vector<FoundGame> BeaconListener::games(std::chrono::nanoseconds now, std::
 	return out;
 }
 
+std::string local_ipv4_address()
+{
+	UdpSocket udp;
+	if (!udp.winsock.ok) {
+		return {};
+	}
+	udp.socket = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+	if (udp.socket == no_socket) {
+		return {};
+	}
+	// Connecting a UDP socket only picks a route; no packet leaves.
+	sockaddr_in to{};
+	to.sin_family = AF_INET;
+	to.sin_port = htons(53);
+	inet_pton(AF_INET, "8.8.8.8", &to.sin_addr);
+	if (::connect(udp.socket, reinterpret_cast<const sockaddr*>(&to), sizeof(to)) != 0) {
+		return {};
+	}
+	sockaddr_in local{};
+#ifdef _WIN32
+	int size = sizeof(local);
+#else
+	socklen_t size = sizeof(local);
+#endif
+	if (::getsockname(udp.socket, reinterpret_cast<sockaddr*>(&local), &size) != 0) {
+		return {};
+	}
+	char ip[INET_ADDRSTRLEN] = {};
+	if (!inet_ntop(AF_INET, &local.sin_addr, ip, sizeof(ip)) || std::string(ip) == "0.0.0.0") {
+		return {};
+	}
+	return ip;
+}
+
 } // namespace engine::net

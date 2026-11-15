@@ -39,6 +39,9 @@ public:
     void set_vsync(bool on);
     // The viewport's image, with the selection outline (RenderObject::outline) drawn over it.
     std::uint64_t viewport_texture() const;
+    // Edge smoothing of the scene: MSAA samples (1 for none, 2, 4) and FXAA over it. 4 and FXAA at first; a phone
+    // can rarely afford both.
+    void set_antialiasing(unsigned msaa_samples, bool fxaa);
     // How far the selection outline reaches beyond a silhouette, in framebuffer pixels: 1 to 8, 2 at first.
     void set_outline_width(float pixels);
     // Uploads the frame's assets from the registry on first use, and frees those no object uses any more.

@@ -10,14 +10,22 @@ add_library(gameengine_native_app_glue STATIC "${ANDROID_NDK}/sources/android/na
 target_include_directories(gameengine_native_app_glue SYSTEM PUBLIC "${ANDROID_NDK}/sources/android/native_app_glue")
 set_target_properties(gameengine_native_app_glue PROPERTIES FOLDER "ThirdParty")
 
-add_library(engine_android_game SHARED
-	src/android_main.cpp
+# What every game's activity shares: files out of the APK, and touches as sticks, drags and buttons.
+add_library(engine_android_host STATIC
 	src/apk_files.cpp
 	src/apk_files.h
 	src/touch_input.cpp
 	src/touch_input.h
 )
-target_link_libraries(engine_android_game PRIVATE engine_play_hud engine_desktop_renderer gameengine_native_app_glue
+target_include_directories(engine_android_host PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(engine_android_host PUBLIC gameengine_native_app_glue android log)
+gameengine_target_defaults(engine_android_host)
+set_target_properties(engine_android_host PROPERTIES FOLDER "Engine")
+
+add_library(engine_android_game SHARED
+	src/android_main.cpp
+)
+target_link_libraries(engine_android_game PRIVATE engine_android_host engine_play_hud engine_desktop_renderer gameengine_native_app_glue
 	android nativewindow log EGL GLESv3)
 gameengine_target_defaults(engine_android_game)
 # native_app_glue's entry point must survive the linker: nothing in the library calls it, Android does.
@@ -25,9 +33,23 @@ target_link_options(engine_android_game PRIVATE "-u" "ANativeActivity_onCreate" 
 set_target_properties(engine_android_game PROPERTIES OUTPUT_NAME game FOLDER "Engine")
 
 # ---- The APK ---------------------------------------------------------------------------------------------------------
-# gameengine_add_apk(<target> NAME <label> PACKAGE <java package> PROJECT <project folder>)
+# gameengine_add_apk(<target> NAME <file name> LABEL <home screen name> PACKAGE <java package> PROJECT <project folder>
+#                    [LIBRARY <the activity's shared library target, engine_android_game by default>] [VERSION <x.y>])
 function(gameengine_add_apk target)
-	cmake_parse_arguments(PARSE_ARGV 1 ARG "" "NAME;PACKAGE;PROJECT" "")
+	cmake_parse_arguments(PARSE_ARGV 1 ARG "" "NAME;LABEL;PACKAGE;PROJECT;LIBRARY;VERSION" "")
+	if(NOT ARG_LIBRARY)
+		set(ARG_LIBRARY engine_android_game)
+	endif()
+	if(NOT ARG_VERSION)
+		set(ARG_VERSION "0.1")
+	endif()
+	set(APK_LABEL "${ARG_LABEL}")
+	set(APK_PACKAGE "${ARG_PACKAGE}")
+	set(APK_VERSION "${ARG_VERSION}")
+	get_target_property(APK_LIB_NAME ${ARG_LIBRARY} OUTPUT_NAME)
+	if(NOT APK_LIB_NAME)
+		set(APK_LIB_NAME ${ARG_LIBRARY})
+	endif()
 	set(_host_editor "${GAMEENGINE_HOST_BUILD_DIR}/bin/engine_editor.exe")
 	set(_out "${CMAKE_BINARY_DIR}/apk/${target}")
 	set(_pack_dir "${_out}/package")
@@ -36,7 +58,7 @@ function(gameengine_add_apk target)
 	add_custom_command(OUTPUT "${_out}/assets/game/Game.pak"
 		COMMAND "${CMAKE_COMMAND}" -E rm -rf "${_pack_dir}"
 		COMMAND "${_host_editor}" --package "${ARG_PROJECT}" "${_pack_dir}"
-		COMMAND "${CMAKE_COMMAND}" "-DFOLDER=${_pack_dir}" "-DOUTPUT=${_out}/assets/game/Game.pak" -P "${CMAKE_CURRENT_SOURCE_DIR}/copy_pack.cmake"
+		COMMAND "${CMAKE_COMMAND}" "-DFOLDER=${_pack_dir}" "-DOUTPUT=${_out}/assets/game/Game.pak" -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/copy_pack.cmake"
 		DEPENDS ${_project_files} "${_host_editor}" VERBATIM
 		COMMENT "Packaging ${ARG_PROJECT} with the host editor")
 	set(_material_copies)
@@ -47,27 +69,27 @@ function(gameengine_add_apk target)
 			DEPENDS "${m}" editor_materials VERBATIM)
 		list(APPEND _material_copies "${_out}/assets/materials/${_name}")
 	endforeach()
-	configure_file("${CMAKE_CURRENT_SOURCE_DIR}/AndroidManifest.xml.in" "${_out}/AndroidManifest.xml" @ONLY)
+	configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/AndroidManifest.xml.in" "${_out}/AndroidManifest.xml" @ONLY)
 	set(_apk "${CMAKE_BINARY_DIR}/apk/${ARG_NAME}.apk")
+	# The SDK the NDK sits in: computed here, as the function is called from other folders too.
+	get_filename_component(_sdk "${ANDROID_NDK}/../.." ABSOLUTE)
 	add_custom_command(OUTPUT "${_apk}"
 		COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File "${GameEngine_SOURCE_DIR}/cmake/scripts/build_apk.ps1"
-			-Sdk "${ANDROID_SDK_ROOT_FOR_APK}" -Platform "${ANDROID_APK_PLATFORM}" -Manifest "${_out}/AndroidManifest.xml"
-			-Assets "${_out}/assets" -Library "$<TARGET_FILE:engine_android_game>" -Abi "${ANDROID_ABI}"
+			-Sdk "${_sdk}" -Platform "${ANDROID_APK_PLATFORM}" -Manifest "${_out}/AndroidManifest.xml"
+			-Assets "${_out}/assets" -Library "$<TARGET_FILE:${ARG_LIBRARY}>" -Abi "${ANDROID_ABI}"
 			-Keystore "${CMAKE_BINARY_DIR}/apk/debug.keystore" -Out "${_apk}"
-		DEPENDS engine_android_game "$<TARGET_FILE:engine_android_game>" "${_out}/assets/game/Game.pak" ${_material_copies}
+		DEPENDS ${ARG_LIBRARY} "$<TARGET_FILE:${ARG_LIBRARY}>" "${_out}/assets/game/Game.pak" ${_material_copies}
 			"${_out}/AndroidManifest.xml" "${GameEngine_SOURCE_DIR}/cmake/scripts/build_apk.ps1" VERBATIM
 		COMMENT "Building ${ARG_NAME}.apk")
 	add_custom_target(${target} ALL DEPENDS "${_apk}")
 endfunction()
 
-# The SDK the NDK sits in, and the newest platform's android.jar to link the manifest against.
-get_filename_component(ANDROID_SDK_ROOT_FOR_APK "${ANDROID_NDK}/../.." ABSOLUTE)
+# The platform's android.jar to link the manifest against.
 set(ANDROID_APK_PLATFORM "android-36" CACHE STRING "The Android platform whose android.jar the APK's manifest links against")
 
 if(EXISTS "${GAMEENGINE_HOST_BUILD_DIR}/bin/engine_editor.exe")
-	set(APK_LABEL "Physics Shooter")
-	set(APK_PACKAGE "com.gameengine.physicsshooter")
-	gameengine_add_apk(physics_shooter_apk NAME PhysicsShooter PACKAGE "${APK_PACKAGE}" PROJECT "${GameEngine_SOURCE_DIR}/Samples/PhysicsShooter")
+	gameengine_add_apk(physics_shooter_apk NAME PhysicsShooter LABEL "Physics Shooter" PACKAGE "com.gameengine.physicsshooter"
+		PROJECT "${GameEngine_SOURCE_DIR}/Samples/PhysicsShooter")
 else()
 	message(STATUS "Engine/Android: no APK, as GAMEENGINE_HOST_BUILD_DIR has no engine_editor.exe to package the game with")
 endif()

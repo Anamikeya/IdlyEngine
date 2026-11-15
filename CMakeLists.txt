@@ -113,6 +113,11 @@ if(TARGET engine_desktop_renderer AND TARGET engine::package)
 	add_subdirectory(Engine/Player)
 endif()
 
+# Dead Signal, the Milestone 8 game: its rules everywhere networking builds, the game itself where a renderer does.
+if(TARGET engine::networking)
+	add_subdirectory(Games/DeadSignal)
+endif()
+
 if(GAMEENGINE_BUILD_TESTS)
 	add_subdirectory(Tests)
 endif()

@@ -1,0 +1,25 @@
+Milestone 8, slice 4: Dead Signal (2026-11-15)
+
+Windows, four players over GNS UDP on one PC: the game's window hosting, `dead_signal --bots 3 --join` as the other
+three (slice4_windows_four_players.png). 90 s:
+  58.2 to 60.2 fps on the host throughout; wave 4 reached, 78 kills; 5382 frames drawn
+  the three bot clients ended with "The host ended the game." when the host closed
+
+Tests: dead_signal_tests 16/16 on Windows and on the phone (adb shell). The four-player session test plays three
+minutes and reaches wave 9; a client's predicted survivor stays within 0.09 m of the host's.
+Windows, everything: 701/701.
+
+Phone (Redmi A4 5G, Adreno 611, 1640x720), the APK installed over wireless debugging, 27.8 MB.
+First frame 3.1 to 4.0 s after a warm start. slice4_phone_solo.png: a solo wave played by the user, before the fire
+button replaced "push far to fire".
+
+Frame rate in waves, a bot playing (`-e autopilot 1`), 10 s averages; ms a frame on the game's thread:
+  full size, 4x MSAA + FXAA, the scene's medium shadows   18.5-18.8 fps   render 11.8-12.9 ms, build 8.8-10.9 ms
+  60% size                                                40.8-43.0 fps   render 6.2-6.7 ms
+  60% size, no MSAA                                       48.4-51.1 fps   render 5.5-5.8 ms
+  60% size, no MSAA, low shadows to 30 m (the default)    55.5-56.7 fps   render 4.9-5.2 ms
+The phone is bound by the pixels the GPU fills: the CPU's own work shrinks with the GPU's (Filament waits on it).
+Played by the user with the defaults and the fire button: 52.8-55.3 fps in waves.
+
+Known: Android refuses WindowInsetsController.hide() from the game's thread ("hide threw"), so the navigation bar
+stays and the fire button sits clear of it.

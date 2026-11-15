@@ -1162,6 +1162,12 @@ void DesktopRenderer::resize_viewport(unsigned width, unsigned height) {
     p.viewport_width = width; p.viewport_height = height;
 }
 void DesktopRenderer::set_outline_width(float pixels) { impl_->set_outline_width(pixels); }
+void DesktopRenderer::set_antialiasing(unsigned msaa_samples, bool fxaa) {
+    auto &view = *impl_->view;
+    const auto samples = uint8_t(msaa_samples >= 4 ? 4 : msaa_samples >= 2 ? 2 : 1);
+    view.setMultiSampleAntiAliasingOptions({.enabled = samples > 1, .sampleCount = samples});
+    view.setAntiAliasing(fxaa ? View::AntiAliasing::FXAA : View::AntiAliasing::NONE);
+}
 std::uint64_t DesktopRenderer::viewport_texture() const { return reinterpret_cast<std::uint64_t>(impl_->color); }
 void DesktopRenderer::set_material_preview(MaterialHandle handle) { impl_->preview_material = handle; }
 std::uint64_t DesktopRenderer::preview_texture() const { return reinterpret_cast<std::uint64_t>(impl_->preview_color); }

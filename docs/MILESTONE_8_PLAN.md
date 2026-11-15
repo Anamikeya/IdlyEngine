@@ -210,3 +210,35 @@ NDK 29 cross build (arm64-v8a, API 29); every test program run on the phone: 382
   simulation, at most 8 ticks (270 ms) behind it, 286 bytes a snapshot
   (`docs/evidence/m8-android/replication_slice3.txt`). The same tests pass on the phone. Windows: 685/685.
 - Not yet tried: a beacon between two devices on the Wi-Fi (slice 5).
+
+### Slice 4: Dead Signal (done)
+
+- `Games/DeadSignal`: the game, the same code on Windows and Android.
+  - `sim`: the host's simulation at 30 ticks a second. Waves that grow with the wave and the player count, walkers and
+    runners, zombies that steer round walls, downs and 3 s revives, a cleared wave revives everyone, the run lost
+    when all are down; a compact game state in each snapshot.
+  - `arena_from_scene`: walls, cover, starts and spawns read from `arena.scene` by entity name, so the arena is
+    edited in the editor like any scene.
+  - `net`: `Session` (solo, host with the beacon, join by beacon or address); clients predict their own survivor
+    with the same movement code. `Bot` for tests and filling games.
+  - `game`: `ArenaView` draws the scene and the characters as copies of the scene's "Look" models, posed from each
+    snapshot's clip and time, with tracers, flashes and blood as particles; `App` has the title, join, address,
+    lobby, HUD, pause and results screens.
+  - `tools/generate_project.py` writes the project (`Games/DeadSignal/project`) from the shooter's CC0 assets.
+- **Changed from the plan:** the rules are C++ in the simulation, not Lua. Clients run the same movement code to
+  predict their survivor, and the tests run the rules headless without a script VM.
+- **Touch controls changed from D7**, at the user's request after trying them:
+  - a floating move stick on the left;
+  - aiming without firing anywhere else on the right;
+  - a fixed FIRE button: held alone it turns to the nearest zombie in sight, and a thumb sliding on it aims.
+- **Phone graphics:** the scene drawn at 60% of the window, no MSAA (FXAA only), low shadows to 30 m; the UI stays at
+  full size. In waves this went from 18.5 to 55-57 fps. The phone is bound by the pixels its GPU fills.
+- **Results:**
+  - 16 game tests, on Windows and on the phone;
+  - a four-player run on Windows (the game's window and three bot clients over UDP) at 60 fps;
+  - played alone on the phone by the user at 53-55 fps;
+  - Windows 701/701 (`docs/evidence/m8-android/slice4_*`).
+- **Left for slice 5:**
+  - the navigation bar can't be hidden from the game's thread (Android throws), so the fire button sits clear of it;
+  - a beacon between devices;
+  - 10-minute frame rate and heat on the phone.

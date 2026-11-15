@@ -2,6 +2,7 @@
 // Touches on the phone's screen (Milestone 8, D7). Each finger gets a role where it lands, kept until it lifts:
 //   Ui         ImGui's mouse, one finger at a time (menus, the pause button)
 //   MoveStick  a floating thumb-stick whose centre is where the thumb came down
+//   AimStick   a second one, for twin-stick games
 //   Look       a drag that turns the view; its movement adds up until the host takes it
 //   Button     a finger on one of the host's on-screen buttons; any number at once, and a button finger that slides
 //              also turns the view (fire and aim with one thumb)
@@ -11,7 +12,7 @@
 
 namespace engine::android_host {
 
-enum class TouchRole { Ui, MoveStick, Look, Button, Ignored };
+enum class TouchRole { Ui, MoveStick, AimStick, Look, Button, Ignored };
 
 struct Stick {
 	bool held = false;
@@ -38,6 +39,7 @@ public:
 	void reset();
 
 	const Stick &move() const { return move_; }
+	const Stick &aim() const { return aim_; }
 	// Whether a finger is turning the view now.
 	bool looking() const { return look_finger_ >= 0; }
 	// The view's turn since the last call, in pixels; cleared by the call.
@@ -66,7 +68,7 @@ private:
 
 	std::function<TouchRole(float, float)> classify_;
 	std::vector<Finger> fingers_;
-	Stick move_;
+	Stick move_, aim_;
 	int look_finger_ = -1;
 	Point look_{};
 	std::vector<Point> taps_;

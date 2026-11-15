@@ -112,6 +112,14 @@ if(TARGET engine::networking)
 		LIBRARIES engine::networking)
 endif()
 
+# Dead Signal's rules, headless (Milestone 8, slice 4).
+if(TARGET dead_signal_net)
+	gameengine_add_test_executable(dead_signal_tests
+		LABELS dead_signal unit
+		SOURCES DeadSignal/sim_tests.cpp DeadSignal/session_tests.cpp
+		LIBRARIES dead_signal_net)
+endif()
+
 # Real UDP on 127.0.0.1 through GameNetworkingSockets. Serial: each test opens real sockets.
 if(TARGET engine::networking_gns)
 	gameengine_add_test_executable(networking_gns_tests

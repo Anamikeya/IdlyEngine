@@ -43,6 +43,7 @@ void TouchInput::reset()
 {
 	fingers_.clear();
 	move_ = {};
+	aim_ = {};
 	look_finger_ = -1;
 	look_ = {};
 	taps_.clear();
@@ -79,19 +80,23 @@ void TouchInput::down(int id, float x, float y)
 {
 	TouchRole role = classify_ ? classify_(x, y) : TouchRole::Ui;
 	// One finger per stick, per look and on the UI: a second one there does nothing. Buttons take any number.
-	if ((role == TouchRole::MoveStick && move_.held) || (role == TouchRole::Look && look_finger_ >= 0) ||
+	if ((role == TouchRole::MoveStick && move_.held) || (role == TouchRole::AimStick && aim_.held) ||
+		(role == TouchRole::Look && look_finger_ >= 0) ||
 		(role == TouchRole::Ui && ui_finger_ >= 0)) {
 		role = TouchRole::Ignored;
 	}
 	fingers_.push_back({id, role, x, y});
 	switch (role) {
 	case TouchRole::MoveStick:
-		move_ = {};
-		move_.held = true;
-		move_.centre_x = x;
-		move_.centre_y = y;
-		update_stick(move_, x, y);
+	case TouchRole::AimStick: {
+		Stick &stick = role == TouchRole::MoveStick ? move_ : aim_;
+		stick = {};
+		stick.held = true;
+		stick.centre_x = x;
+		stick.centre_y = y;
+		update_stick(stick, x, y);
 		break;
+	}
 	case TouchRole::Look:
 		look_finger_ = id;
 		break;
@@ -122,6 +127,9 @@ void TouchInput::moved(int id, float x, float y)
 	case TouchRole::MoveStick:
 		update_stick(move_, x, y);
 		break;
+	case TouchRole::AimStick:
+		update_stick(aim_, x, y);
+		break;
 	case TouchRole::Look:
 	case TouchRole::Button:
 		look_.x += dx;
@@ -145,6 +153,9 @@ void TouchInput::up(int id)
 	switch (it->role) {
 	case TouchRole::MoveStick:
 		move_ = {};
+		break;
+	case TouchRole::AimStick:
+		aim_ = {};
 		break;
 	case TouchRole::Look:
 		look_finger_ = -1;
