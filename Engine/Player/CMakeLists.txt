@@ -1,6 +1,7 @@
 # The standalone player (Milestone 7, D6), and what the editor's Play shares with it.
 #   engine_player_core    the game behind the menus, its settings and logs: no window, so player_tests drive it
-#   engine_play_frontend  the HUD, the game's input and the UI map, on ImGui and GLFW: the editor links it too
+#   engine_play_hud       the HUD and the UI map, on ImGui's core alone: every platform
+#   engine_play_frontend  the HUD with the game's input on GLFW: the editor links it too
 #   engine_player         the executable, which Package Project ships as <Game>.exe
 #   player_kit            what Package Project takes from beside the editor: the player, its materials, Visual Studio's
 #                         runtime DLLs and the notices
@@ -20,16 +21,24 @@ target_link_libraries(engine_player_core PUBLIC engine::runtime)
 gameengine_target_defaults(engine_player_core)
 set_target_properties(engine_player_core PROPERTIES FOLDER "Engine")
 
-add_library(engine_play_frontend STATIC
+# The HUD and the UI map need only ImGui's core, so the Android game draws them too (Milestone 8).
+add_library(engine_play_hud STATIC
 	include/engine/player/game_hud.h
-	include/engine/player/game_input.h
 	include/engine/player/ui_map.h
 	src/game_hud.cpp
 	src/ui_map.cpp
 )
-target_link_libraries(engine_play_frontend PUBLIC engine_player_core editor_imgui)
-gameengine_target_defaults(engine_play_frontend)
-set_target_properties(engine_play_frontend PROPERTIES FOLDER "Engine")
+target_link_libraries(engine_play_hud PUBLIC engine_player_core gameengine_imgui_core)
+gameengine_target_defaults(engine_play_hud)
+set_target_properties(engine_play_hud PROPERTIES FOLDER "Engine")
+
+# Everything below is the Windows player: GLFW's window and input, and what Package Project ships beside it.
+if(NOT WIN32)
+	return()
+endif()
+
+add_library(engine_play_frontend INTERFACE include/engine/player/game_input.h)
+target_link_libraries(engine_play_frontend INTERFACE engine_play_hud editor_imgui)
 
 # A window program: no console opens beside the game. Its entry point is wmain, for paths in any language.
 add_executable(engine_player WIN32 src/main.cpp)

@@ -104,6 +104,10 @@ endforeach()
 if(GAMEENGINE_BUILD_EDITOR AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Editor/CMakeLists.txt")
 	add_subdirectory(Engine/Editor)
 endif()
+# The Android game host (Milestone 8): the scene renderer on OpenGL ES, and the NativeActivity that plays a packaged game.
+if(ANDROID AND TARGET engine::package)
+	add_subdirectory(Engine/Android)
+endif()
 # The standalone player (Milestone 7, D6), on the runtime and the editor's ImGui and desktop renderer targets.
 if(TARGET engine_desktop_renderer AND TARGET engine::package)
 	add_subdirectory(Engine/Player)

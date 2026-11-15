@@ -7,7 +7,11 @@ namespace {
 std::tm local(std::chrono::system_clock::time_point when) {
     const std::time_t t = std::chrono::system_clock::to_time_t(when);
     std::tm parts{};
+#ifdef _WIN32
     localtime_s(&parts, &t);
+#else
+    localtime_r(&t, &parts);
+#endif
     return parts;
 }
 } // namespace

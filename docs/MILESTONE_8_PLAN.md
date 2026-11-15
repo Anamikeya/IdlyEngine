@@ -166,4 +166,24 @@ input. Text and buttons scale with the screen's density.
 
 ## 8. Progress
 
-### Slice 0: dependencies and GNS on Windows (in progress)
+### Slice 0: dependencies and GNS on Windows (done, 914f6df)
+
+protobuf v21.12 and BoringSSL locked and fetched; GNS built from source, six tests over real UDP on 127.0.0.1.
+
+### Slice 1: the engine on Android (done, 6ec9d7d)
+
+NDK 29 cross build (arm64-v8a, API 29); every test program run on the phone: 382/382
+(`docs/evidence/m8-android/device_tests_slice1.txt`).
+
+### Slice 2: the renderer and an APK (done)
+
+- The scene renderer moved into `cmake/GameEngineSceneRenderer.cmake`, shared by the editor and Android; Filament
+  cross-built with the host build's tools, materials compiled for mobile.
+- `Engine/Android`: a NativeActivity (`libgame.so`), touch sticks, the HUD and menus; APKs assembled without Gradle
+  (`cmake/scripts/build_apk.ps1`).
+- `PhysicsShooter.apk` (33.2 MB) installed over wireless debugging on the Redmi (HyperOS, Android 16, Adreno 611):
+  OpenGL ES 3.2, 1640x720, first frame 6.1 s after a cold start; going to the home screen pauses the game and coming
+  back rebuilds the renderer in the same process (`docs/evidence/m8-android/slice2_*.png`).
+- Windows: 671/671 tests after the move.
+- Not yet checked on the phone: touch input (HyperOS refuses `adb shell input` unless "USB debugging (Security
+  settings)" is on), frame rate.

@@ -120,9 +120,16 @@ Result<void> save_user_settings(const std::filesystem::path &folder, const UserS
 
 Result<std::filesystem::path> default_user_folder(std::string_view game_name) {
     if (game_name.empty()) return fail(ErrorCode::InvalidArgument, "The game has no name");
+#ifdef _WIN32
     const wchar_t *local = _wgetenv(L"LOCALAPPDATA");
     if (!local || !*local) return fail(ErrorCode::NotFound, "LOCALAPPDATA is not set, so the game has nowhere to keep its settings");
     return std::filesystem::path(local) / utf8_path(game_name);
+#else
+    // Elsewhere the host says where its files go (Android: the app's own storage); XDG's place otherwise.
+    const char *home = std::getenv("XDG_DATA_HOME");
+    if (!home || !*home) return fail(ErrorCode::NotFound, "XDG_DATA_HOME is not set, so the game has nowhere to keep its settings");
+    return std::filesystem::path(home) / utf8_path(game_name);
+#endif
 }
 
 std::vector<std::pair<int, int>> offered_resolutions(int screen_width, int screen_height, std::pair<int, int> current) {
