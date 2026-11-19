@@ -257,7 +257,9 @@ Result<renderer::Frame> PlayerGame::frame(double aspect) {
     const auto view = run_->view();
     // Animators first, so the models below draw this frame's poses.
     run_->animation().set_animators(view.animator_inputs(entities, [](const EntityRecord &) { return true; }, problem));
-    runtime::ScenePartsOptions options;
+    runtime::ScenePartsOptions options = limits_;
+    options.shown = nullptr;
+    options.outline = nullptr;
     options.debris = run_->physics().debris();
     auto parts = runtime::scene_parts(view, entities, options, problem);
     run_->particles().set_emitters(view.emitter_inputs(entities, [](EntityId) { return true; }, problem));

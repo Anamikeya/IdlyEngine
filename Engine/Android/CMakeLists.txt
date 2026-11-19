@@ -14,6 +14,8 @@ set_target_properties(gameengine_native_app_glue PROPERTIES FOLDER "ThirdParty")
 add_library(engine_android_host STATIC
 	src/apk_files.cpp
 	src/apk_files.h
+	src/phone_host.cpp
+	src/phone_host.h
 	src/touch_input.cpp
 	src/touch_input.h
 )

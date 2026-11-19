@@ -205,11 +205,9 @@ Result<renderer::Frame> ArenaView::frame(const WorldView &view, double aspect, d
 	};
 	options.ambient_occlusion = !mobile_;
 	options.bloom = !mobile_;
+	options.max_shadow_quality = max_shadows_;
+	options.max_shadow_distance = max_shadow_distance_;
 	auto parts = runtime::scene_parts(scene_view, entities_, options, problem);
-	if (shadow_override_) {
-		parts.environment.shadow_quality = *shadow_override_;
-		parts.environment.shadow_distance = shadow_distance_;
-	}
 
 	// The characters' poses: each the clip and time its snapshot says.
 	std::vector<animation::AnimatorInput> animators;

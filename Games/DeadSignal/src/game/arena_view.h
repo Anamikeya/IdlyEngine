@@ -29,11 +29,11 @@ public:
 	~ArenaView();
 
 	[[nodiscard]] const Arena &arena() const noexcept { return arena_; }
-	// Shadows over what the scene asks for, for a phone: their quality and how far from the camera they reach.
-	void set_shadows(engine::ShadowQuality quality, double distance)
+	// The most a phone affords under what the scene asks for: the best shadows, and how far from the camera they reach.
+	void set_shadow_limits(engine::ShadowQuality quality, double distance)
 	{
-		shadow_override_ = quality;
-		shadow_distance_ = distance;
+		max_shadows_ = quality;
+		max_shadow_distance_ = distance;
 	}
 	// What the scene lacks or the content could not give, for the log.
 	std::vector<std::string> take_problems();
@@ -64,8 +64,8 @@ private:
 	std::shared_ptr<const engine::animation::ClipSet> survivor_clips_, zombie_clips_;
 	engine::animation::AnimationSystem animation_;
 	bool mobile_ = false;
-	std::optional<engine::ShadowQuality> shadow_override_;
-	double shadow_distance_ = 0;
+	engine::ShadowQuality max_shadows_ = engine::ShadowQuality::High;
+	double max_shadow_distance_ = 0;
 	std::vector<std::string> problems_;
 	std::uint64_t frames_ = 0;
 	Vec2 focus_{};

@@ -6,6 +6,7 @@
 // let go when it goes (home, the screen turning off), and the game pauses then. Back pauses and resumes. What goes
 // wrong is written to logcat under the tag "GameEngine".
 #include "apk_files.h"
+#include "phone_host.h"
 #include "touch_input.h"
 
 #include <engine/gameplay/input.h>
@@ -21,6 +22,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstdio>
 #include <cstdarg>
 #include <filesystem>
 #include <memory>
@@ -67,10 +70,12 @@ struct Host {
 	bool controls_live = false;
 	std::string fatal; // Shown in place of the game when it cannot run.
 	float density = 2;  // Android's density, 1 at 160 dpi.
+	PhoneGraphics graphics;
 	bool visible = false, focused = false;
 	bool imgui = false;
 	std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now(), last = started;
-	std::uint64_t frames = 0;
+	std::uint64_t frames = 0, fps_frames = 0;
+	std::chrono::steady_clock::time_point fps_from = std::chrono::steady_clock::now();
 	bool first_frame_logged = false;
 
 	~Host()
@@ -290,7 +295,9 @@ void frame(Host &host)
 		hud_centered(draw, {center.x, center.y - 30 * unit}, 28 * unit, white, "The game could not start");
 		hud_centered(draw, {center.x, center.y + 10 * unit}, 14 * unit, dim, host.fatal.c_str(), size.x * 0.9f);
 	} else {
-		host.renderer->resize_viewport(unsigned(width), unsigned(height));
+		// The scene at a part of the window's size, stretched over it; the HUD and menus are drawn at full size.
+		host.renderer->resize_viewport(unsigned(std::lround(float(width) * host.graphics.scale)),
+			unsigned(std::lround(float(height) * host.graphics.scale)));
 		ImGui::Image(ImTextureRef(host.renderer->viewport_texture()), size, {0, 1}, {1, 0});
 		const Screen screen = game->screen();
 		if (game->game() && screen != Screen::Start && screen != Screen::Settings) {
@@ -367,9 +374,19 @@ void frame(Host &host)
 			host.first_frame_logged = true;
 			const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - host.started).count();
 			info("First frame after " + std::to_string(ms) + " ms, " + std::to_string(width) + "x" + std::to_string(height));
+			info(system_bars_hidden() ? std::string("The system bars are hidden") : "The system bars stay: " + system_bars_problem());
 		}
+		++host.fps_frames;
 	} else {
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	// Every ten seconds, how fast it is drawing, for the log.
+	if (const auto at = std::chrono::steady_clock::now(); at - host.fps_from >= std::chrono::seconds(10)) {
+		char line[64];
+		std::snprintf(line, sizeof line, "%.1f fps", double(host.fps_frames) / std::chrono::duration<double>(at - host.fps_from).count());
+		info(line);
+		host.fps_from = at;
+		host.fps_frames = 0;
 	}
 }
 
@@ -380,6 +397,7 @@ void make_renderer(Host &host)
 	}
 	try {
 		host.renderer = std::make_unique<renderer::DesktopRenderer>(host.app->window, host.storage / "materials");
+		host.renderer->set_antialiasing(host.graphics.msaa, host.graphics.fxaa);
 		info("Renderer started on a " + std::to_string(ANativeWindow_getWidth(host.app->window)) + "x" +
 			 std::to_string(ANativeWindow_getHeight(host.app->window)) + " window");
 	} catch (const std::exception &e) {
@@ -457,6 +475,9 @@ void android_main(android_app *app)
 		AConfiguration_delete(config);
 	}
 	host.touch.set_classifier([&host](float x, float y) { return classify_touch(host, x, y); });
+	keep_system_bars_hidden(app);
+	host.graphics = phone_graphics(app);
+	info(describe(host.graphics));
 	start_imgui(host);
 
 	try {
@@ -468,6 +489,12 @@ void android_main(android_app *app)
 			host.fatal = opened.error().message;
 		} else {
 			host.game = std::move(opened.value());
+			runtime::ScenePartsOptions limits;
+			limits.ambient_occlusion = false;
+			limits.bloom = false;
+			limits.max_shadow_quality = static_cast<ShadowQuality>(host.graphics.shadows);
+			limits.max_shadow_distance = host.graphics.shadow_distance;
+			host.game->set_view_limits(limits);
 			info("Opened " + host.game->settings().name + " " + host.game->settings().version);
 		}
 	} catch (const std::exception &e) {

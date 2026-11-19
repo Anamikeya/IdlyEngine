@@ -117,8 +117,8 @@ SceneParts scene_parts(const SceneView &view, const std::vector<EntityRecord> &e
     environment.show_skybox = authored.show_skybox && options.skybox;
     environment.ev100 = authored.ev100;
     environment.tone_mapping = authored.tone_mapping;
-    environment.shadow_quality = options.shadows ? authored.shadow_quality : ShadowQuality::Off;
-    environment.shadow_distance = authored.shadow_distance;
+    environment.shadow_quality = options.shadows ? std::min(authored.shadow_quality, options.max_shadow_quality) : ShadowQuality::Off;
+    environment.shadow_distance = options.max_shadow_distance > 0 ? std::min(authored.shadow_distance, options.max_shadow_distance) : authored.shadow_distance;
     environment.ambient_occlusion = authored.ambient_occlusion && options.ambient_occlusion;
     environment.bloom = authored.bloom && options.bloom;
     if (authored.source == EnvironmentSource::Image) {

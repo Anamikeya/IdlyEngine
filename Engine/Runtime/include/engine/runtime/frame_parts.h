@@ -26,6 +26,10 @@ struct ScenePartsOptions {
     std::function<renderer::Outline(EntityId)> outline;
     // The view's switches over what the scene's environment asks for.
     bool skybox = true, shadows = true, ambient_occlusion = true, bloom = true;
+    // The most this view affords, under what the scene asks for (a phone): the best shadows it draws, and how far from
+    // the camera they reach at most (0: as far as the scene says).
+    ShadowQuality max_shadow_quality = ShadowQuality::High;
+    double max_shadow_distance = 0;
     // Pieces of debris, drawn like the entity they look like (Milestone 5, D11).
     std::vector<physics::DebrisState> debris;
 };

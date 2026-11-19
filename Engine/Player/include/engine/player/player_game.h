@@ -18,6 +18,7 @@
 #include <engine/core/Result.hpp>
 #include <engine/gameplay/input.h>
 #include <engine/renderer/RenderSnapshot.hpp>
+#include <engine/runtime/frame_parts.h>
 #include <engine/runtime/game_content.h>
 #include <engine/runtime/play_session.h>
 #include <engine/runtime/project_settings.h>
@@ -84,6 +85,9 @@ public:
     void update(std::chrono::nanoseconds elapsed);
     // The frame to draw: through the scene's primary camera, or from above its origin when it has none.
     Result<renderer::Frame> frame(double aspect);
+    // What the device affords over what each scene asks for: a phone draws no ambient occlusion or bloom, and simpler
+    // shadows. Only the view's switches and limits are used; `shown`, `outline` and `debris` are the game's own.
+    void set_view_limits(const runtime::ScenePartsOptions &limits) { limits_ = limits; }
 
     runtime::PlaySession &run() { return *run_; }
     const runtime::PlaySession &run() const { return *run_; }
@@ -118,6 +122,7 @@ private:
     Screen screen_ = Screen::Start, settings_return_ = Screen::Start;
     bool quit_ = false;
     std::uint64_t runs_ = 0, sessions_ = 0, frames_ = 0, script_errors_ = 0;
+    runtime::ScenePartsOptions limits_;
     std::vector<std::string> messages_;
     std::set<std::string> reported_; // Problems already said, said again only after they have gone.
     std::set<std::string> current_;

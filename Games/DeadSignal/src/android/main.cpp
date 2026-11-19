@@ -7,6 +7,7 @@
 #include "app.h"
 
 #include "apk_files.h"
+#include "phone_host.h"
 #include "touch_input.h"
 
 #include <engine/net/gns_transport.h>
@@ -16,7 +17,6 @@
 #include <android/log.h>
 #include <android/native_window.h>
 #include <android_native_app_glue.h>
-#include <jni.h>
 #include <imgui.h>
 
 #include <algorithm>
@@ -39,114 +39,6 @@ constexpr const char *tag = "DeadSignal";
 void info(const std::string &text) { __android_log_write(ANDROID_LOG_INFO, tag, text.c_str()); }
 void error(const std::string &text) { __android_log_write(ANDROID_LOG_ERROR, tag, text.c_str()); }
 
-// A string extra of the intent that started the activity (adb shell am start ... -e key value), or empty.
-std::string intent_extra(android_app *activity, const char *key)
-{
-	JNIEnv *env = nullptr;
-	JavaVM *vm = activity->activity->vm;
-	if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK || !env) {
-		return {};
-	}
-	std::string value;
-	jobject intent = nullptr;
-	if (jclass activity_class = env->GetObjectClass(activity->activity->clazz)) {
-		if (jmethodID get_intent = env->GetMethodID(activity_class, "getIntent", "()Landroid/content/Intent;")) {
-			intent = env->CallObjectMethod(activity->activity->clazz, get_intent);
-		}
-		env->DeleteLocalRef(activity_class);
-	}
-	if (intent) {
-		jclass intent_class = env->GetObjectClass(intent);
-		jmethodID get_extra = env->GetMethodID(intent_class, "getStringExtra", "(Ljava/lang/String;)Ljava/lang/String;");
-		jstring name = env->NewStringUTF(key);
-		if (auto text = get_extra ? static_cast<jstring>(env->CallObjectMethod(intent, get_extra, name)) : nullptr) {
-			if (const char *chars = env->GetStringUTFChars(text, nullptr)) {
-				value = chars;
-				env->ReleaseStringUTFChars(text, chars);
-			}
-			env->DeleteLocalRef(text);
-		}
-		env->DeleteLocalRef(name);
-		env->DeleteLocalRef(intent_class);
-		env->DeleteLocalRef(intent);
-	}
-	if (env->ExceptionCheck()) {
-		env->ExceptionClear();
-	}
-	vm->DetachCurrentThread();
-	return value;
-}
-
-// Hides the status and navigation bars until a swipe from the edge shows them for a moment (Android 11 and later).
-// The message for the log when Android refuses, or empty.
-std::string hide_system_bars(android_app *activity)
-{
-	JNIEnv *env = nullptr;
-	JavaVM *vm = activity->activity->vm;
-	if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK || !env) {
-		return "no Java thread";
-	}
-	std::string problem;
-	const auto failed = [&](const char *what) {
-		if (env->ExceptionCheck()) {
-			env->ExceptionClear();
-			problem = std::string(what) + " threw";
-			return true;
-		}
-		return false;
-	};
-	jobject self = activity->activity->clazz;
-	jclass activity_class = env->GetObjectClass(self);
-	jobject window = env->CallObjectMethod(self, env->GetMethodID(activity_class, "getWindow", "()Landroid/view/Window;"));
-	jclass window_class = window ? env->GetObjectClass(window) : nullptr;
-	jmethodID get_controller = window_class ? env->GetMethodID(window_class, "getInsetsController", "()Landroid/view/WindowInsetsController;") : nullptr;
-	if (!failed("getInsetsController lookup") && get_controller) {
-		jobject controller = env->CallObjectMethod(window, get_controller);
-		jclass types = env->FindClass("android/view/WindowInsets$Type");
-		if (!failed("getInsetsController") && controller && types) {
-			const jint bars = env->CallStaticIntMethod(types, env->GetStaticMethodID(types, "systemBars", "()I"));
-			jclass controller_class = env->GetObjectClass(controller);
-			env->CallVoidMethod(controller, env->GetMethodID(controller_class, "setSystemBarsBehavior", "(I)V"), jint(2)); // Show by swipe.
-			if (!failed("setSystemBarsBehavior")) {
-				env->CallVoidMethod(controller, env->GetMethodID(controller_class, "hide", "(I)V"), bars);
-				failed("hide");
-			}
-			env->DeleteLocalRef(controller_class);
-		} else if (problem.empty()) {
-			problem = "no insets controller";
-		}
-		if (types) {
-			env->DeleteLocalRef(types);
-		}
-		if (controller) {
-			env->DeleteLocalRef(controller);
-		}
-	} else if (problem.empty()) {
-		problem = "no getInsetsController";
-	}
-	failed("cleanup");
-	if (window_class) {
-		env->DeleteLocalRef(window_class);
-	}
-	if (window) {
-		env->DeleteLocalRef(window);
-	}
-	env->DeleteLocalRef(activity_class);
-	vm->DetachCurrentThread();
-	return problem;
-}
-
-// How the scene is drawn on a phone. On a Redmi A4 (Adreno 611, 1640x720) the game is held back by the pixels the GPU
-// fills, not the CPU: in waves, full size with 4x MSAA ran at 18-19 fps, 60% size at 41-43, without MSAA 48-51, and
-// with low shadows as well 55-57.
-struct Graphics {
-	float scale = 0.6f;  // Of the window's pixels the scene is drawn at; the UI stays sharp.
-	unsigned msaa = 1;   // Samples.
-	bool fxaa = true;
-	int shadows = static_cast<int>(engine::ShadowQuality::Low); // Or -1 for the scene's own.
-	double shadow_distance = 30; // The camera sees about 25 m of ground.
-};
-
 struct Host {
 	android_app *activity = nullptr;
 	fs::path storage;
@@ -161,9 +53,8 @@ struct Host {
 	std::uint64_t frames = 0, fps_frames = 0;
 	double update_ms = 0, ui_ms = 0, build_ms = 0, render_ms = 0; // Summed over the fps window.
 	bool first_frame_logged = false;
-	Graphics graphics;
+	PhoneGraphics graphics;
 	bool aim_on_fire = false;  // The aim finger came down on the fire button: it fires as well as aims.
-	bool bars_hidden = false;  // Android's navigation bar is hidden, so the right edge is the game's.
 
 	~Host()
 	{
@@ -217,7 +108,7 @@ std::array<float, 3> fire_button(const Host &host)
 	const float u = host.density;
 	const float width = host.activity->window ? float(ANativeWindow_getWidth(host.activity->window)) : 0.0f;
 	const float height = host.activity->window ? float(ANativeWindow_getHeight(host.activity->window)) : 0.0f;
-	const float margin = host.bars_hidden ? 0.0f : 48 * u;
+	const float margin = system_bars_hidden() ? 0.0f : 48 * u; // The navigation bar, when it shows.
 	return {width - margin - 92 * u, height - 88 * u, 50 * u};
 }
 
@@ -327,6 +218,7 @@ void frame(Host &host)
 			info("First frame after " +
 				 std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - host.started).count()) +
 				 " ms, " + std::to_string(width) + "x" + std::to_string(height));
+			info(system_bars_hidden() ? std::string("The system bars are hidden") : "The system bars stay: " + system_bars_problem());
 		}
 	} else {
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -364,11 +256,6 @@ void on_command(android_app *activity, std::int32_t command)
 		}
 		host.visible = true;
 		host.last = std::chrono::steady_clock::now();
-		if (!host.bars_hidden) {
-			const std::string problem = hide_system_bars(activity);
-			host.bars_hidden = problem.empty();
-			info(problem.empty() ? std::string("Navigation bar hidden") : "The navigation bar stays: " + problem);
-		}
 		break;
 	case APP_CMD_TERM_WINDOW:
 		host.visible = false;
@@ -452,27 +339,10 @@ void android_main(android_app *activity)
 		return TouchRole::AimStick;
 	});
 	start_imgui(host);
-	// Extras for measuring from a PC: -e scale 0.6 -e msaa 1 -e fxaa 0 -e shadows 0..3 -e autopilot 1.
-	const auto extra = [&](const char *key) { return intent_extra(activity, key); };
-	if (const auto v = extra("scale"); !v.empty()) {
-		host.graphics.scale = std::clamp(std::strtof(v.c_str(), nullptr), 0.25f, 1.0f);
-	}
-	if (const auto v = extra("msaa"); !v.empty()) {
-		host.graphics.msaa = static_cast<unsigned>(std::clamp(std::atoi(v.c_str()), 1, 4));
-	}
-	if (const auto v = extra("fxaa"); !v.empty()) {
-		host.graphics.fxaa = v != "0";
-	}
-	if (const auto v = extra("shadows"); !v.empty()) {
-		host.graphics.shadows = std::clamp(std::atoi(v.c_str()), 0, 3);
-	}
-	const bool autopilot = extra("autopilot") == "1";
-	{
-		char line[160];
-		std::snprintf(line, sizeof line, "Graphics: scale %.2f, msaa %u, fxaa %d, shadows %d%s", static_cast<double>(host.graphics.scale),
-			host.graphics.msaa, host.graphics.fxaa ? 1 : 0, host.graphics.shadows, autopilot ? ", autopilot" : "");
-		info(line);
-	}
+	keep_system_bars_hidden(activity);
+	host.graphics = phone_graphics(activity);
+	info(describe(host.graphics));
+	const bool autopilot = host.graphics.autopilot;
 
 	try {
 		if (auto problem = unpack(host); !problem.empty()) {
@@ -493,9 +363,7 @@ void android_main(android_app *activity)
 				host.fatal = opened.error().message;
 			} else {
 				host.app = std::move(opened.value());
-				if (host.graphics.shadows >= 0) {
-					host.app->view().set_shadows(static_cast<engine::ShadowQuality>(host.graphics.shadows), host.graphics.shadow_distance);
-				}
+				host.app->view().set_shadow_limits(static_cast<engine::ShadowQuality>(host.graphics.shadows), host.graphics.shadow_distance);
 				info("Dead Signal opened");
 				if (autopilot) {
 					host.app->set_autopilot(true);
