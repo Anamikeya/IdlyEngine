@@ -116,19 +116,27 @@ void EditorUI::viewport() {
         draw->AddText({origin.x + (size.x - width) / 2, origin.y + px(44)}, IM_COL32(255,255,255,255), text.c_str());
     }
     const float below_overlay = origin.y + px(40);
-    if (!game_view) draw->AddText({origin.x+margin,below_overlay}, IM_COL32(210,220,235,255), session.camera.orthographic
-        ? "RMB or MMB pan  |  Wheel zoom  |  F focus  |  Click select  |  Alt+G perspective"
-        : "RMB + WASD fly  |  Alt+LMB orbit  |  MMB pan  |  Wheel zoom  |  F focus  |  Click select");
+    if (!game_view) {
+        // How to move about, small and out of the way at the bottom, on a shade that keeps it readable over any scene.
+        const char *hint = session.camera.orthographic
+            ? "RMB or MMB pan   Wheel zoom   F focus   Click select   Alt+G perspective"
+            : "RMB + WASD fly   Alt+LMB orbit   MMB pan   Wheel zoom   F focus   Click select";
+        const float hint_size = ImGui::GetFontSize() * 0.88f;
+        const ImVec2 extent = ImGui::GetFont()->CalcTextSizeA(hint_size, FLT_MAX, 0, hint);
+        const ImVec2 at{origin.x + margin, origin.y + size.y - extent.y - margin};
+        draw->AddRectFilled({at.x - px(6), at.y - px(3)}, {at.x + extent.x + px(6), at.y + extent.y + px(3)}, IM_COL32(10, 12, 16, 150), px(4));
+        draw->AddText(ImGui::GetFont(), hint_size, at, IM_COL32(205, 212, 224, 215), hint);
+    }
     if (playing()) {
         const char *mode = session.play_state() == editor::PlayState::Paused ? "PLAY MODE (paused) - changes are discarded on Stop"
                          : session.simulating() ? "SIMULATING - F8 possesses, Esc stops; changes are discarded"
                          : session.ejected() ? "EJECTED - the game runs on; F8 goes back, Esc stops"
                                              : "PLAY MODE - changes are discarded on Stop";
-        draw->AddText({origin.x+margin,below_overlay+line}, IM_COL32(115,215,115,255), mode);
+        draw->AddText({origin.x+margin,below_overlay}, IM_COL32(115,215,115,255), mode);
         std::string view = session.ejected() ? "Viewing through the editor camera" : "Viewing through the editor camera (no primary camera)";
         if (const auto camera = session.scene().inspect(session.view_camera())) view = "Viewing through camera '" + camera->name + "'";
         if (!session.view_camera_issue().empty()) view = session.view_camera_issue() + "; using the editor camera";
-        draw->AddText({origin.x+margin,below_overlay+2*line}, IM_COL32(115,215,115,255), view.c_str());
+        draw->AddText({origin.x+margin,below_overlay+line}, IM_COL32(115,215,115,255), view.c_str());
     }
     if (!playing() && frame->lights.empty() && !game_view)
         draw->AddText({origin.x+margin,origin.y+size.y-px(24)}, IM_COL32(150,160,175,255), "No lights in the scene: editor lighting is used");

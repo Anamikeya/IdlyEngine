@@ -46,7 +46,11 @@ inline constexpr const char *sample_scene = "physics_shooter.scene";
 using player::GameInput;
 using player::UiMap;
 // A length in pixels at 100% scale, in pixels at the current scale.
-inline float px(float length) { return length * ImGui::GetFontSize() / 13; }
+// The size of the interface's text at 100% scale. Lengths written for it grow with the text (px).
+inline constexpr float base_font_size = 15;
+inline float px(float length) { return length * ImGui::GetFontSize() / base_font_size; }
+// The fixed-width font, for code; null when only one font was loaded.
+inline ImFont *code_font() { const auto &fonts = ImGui::GetIO().Fonts->Fonts; return fonts.Size > 1 ? fonts[1] : nullptr; }
 // Euler angles from a quaternion carry rounding noise, which would read as -0.000.
 inline float tidy_degrees(double degrees) { return std::abs(degrees) < 0.0005 ? 0.f : float(degrees); }
 struct EditorUI {

@@ -70,10 +70,7 @@ struct Host {
         ImGuizmo::GetStyle().Colors[ImGuizmo::TEXT_SHADOW] = {0, 0, 0, 0};
         ImGui::StyleColorsDark();
         auto &style = ImGui::GetStyle();
-        style.WindowRounding = 3; style.FrameRounding = 3; style.FramePadding = {6,5};
-        style.Colors[ImGuiCol_WindowBg] = {0.075f,0.085f,0.105f,1};
-        style.Colors[ImGuiCol_Header] = {0.16f,0.27f,0.39f,1};
-        style.Colors[ImGuiCol_Button] = {0.13f,0.23f,0.34f,1};
+        apply_theme(style);
         // Docked tabs shrink further before the bar scrolls, so the right-hand dock's four tabs all stay in sight: with
         // ImGui's 80, the Inspector's tab was scrolled out of view.
         style.TabMinWidthShrink = 40;
@@ -81,12 +78,74 @@ struct Host {
         // The renderer uploads the font atlas once, so the font is built for the scale the editor opens at;
         // follow_monitor() scales it on another monitor.
         font_scale = std::max(scale, 1.f);
-        ImFontConfig font;
-        font.SizePixels = 13 * font_scale;
-        if (font_scale > 1) ImGui::GetIO().Fonts->AddFontDefaultVector(&font); else ImGui::GetIO().Fonts->AddFontDefaultBitmap(&font);
+        load_fonts(base_font_size * font_scale);
         follow_monitor();
         backend = ImGui_ImplGlfw_InitForOther(window, true);
         if (!backend) throw std::runtime_error("ImGui GLFW initialization failed");
+    }
+    // Charcoal panels, one blue for what is selected or active, and a little more room than ImGui's defaults.
+    static void apply_theme(ImGuiStyle &style) {
+        style.WindowRounding = 4; style.ChildRounding = 4; style.FrameRounding = 4; style.PopupRounding = 4;
+        style.GrabRounding = 3; style.TabRounding = 4; style.ScrollbarRounding = 6;
+        style.WindowPadding = {10, 8}; style.FramePadding = {7, 5}; style.ItemSpacing = {8, 6}; style.ItemInnerSpacing = {6, 4};
+        style.ScrollbarSize = 13; style.GrabMinSize = 10; style.IndentSpacing = 16;
+        style.WindowBorderSize = 1; style.PopupBorderSize = 1; style.FrameBorderSize = 0;
+        style.TabBarOverlineSize = 2; style.DockingSeparatorSize = 2; style.SeparatorTextBorderSize = 1;
+        style.WindowTitleAlign = {0, 0.5f};
+        const ImVec4 text{0.90f, 0.91f, 0.93f, 1}, muted{0.54f, 0.56f, 0.60f, 1};
+        const ImVec4 deep{0.075f, 0.078f, 0.086f, 1}, panel{0.115f, 0.120f, 0.130f, 1}, raised{0.150f, 0.156f, 0.170f, 1};
+        const ImVec4 field{0.185f, 0.192f, 0.210f, 1}, field_hot{0.235f, 0.245f, 0.270f, 1}, field_on{0.280f, 0.295f, 0.330f, 1};
+        const ImVec4 line{0.235f, 0.245f, 0.265f, 1};
+        const ImVec4 accent{0.26f, 0.53f, 0.96f, 1}, accent_soft{0.20f, 0.38f, 0.66f, 1}, accent_bright{0.47f, 0.70f, 1.0f, 1};
+        const auto with_alpha = [](ImVec4 c, float a) { c.w = a; return c; };
+        auto &c = style.Colors;
+        c[ImGuiCol_Text] = text; c[ImGuiCol_TextDisabled] = muted;
+        c[ImGuiCol_WindowBg] = panel; c[ImGuiCol_ChildBg] = {0, 0, 0, 0}; c[ImGuiCol_PopupBg] = with_alpha(raised, 0.98f);
+        c[ImGuiCol_Border] = line; c[ImGuiCol_BorderShadow] = {0, 0, 0, 0};
+        c[ImGuiCol_FrameBg] = field; c[ImGuiCol_FrameBgHovered] = field_hot; c[ImGuiCol_FrameBgActive] = field_on;
+        c[ImGuiCol_TitleBg] = deep; c[ImGuiCol_TitleBgActive] = deep; c[ImGuiCol_TitleBgCollapsed] = deep;
+        c[ImGuiCol_MenuBarBg] = deep;
+        c[ImGuiCol_ScrollbarBg] = {0, 0, 0, 0}; c[ImGuiCol_ScrollbarGrab] = field_hot; c[ImGuiCol_ScrollbarGrabHovered] = field_on; c[ImGuiCol_ScrollbarGrabActive] = accent_soft;
+        c[ImGuiCol_CheckMark] = accent_bright; c[ImGuiCol_SliderGrab] = accent; c[ImGuiCol_SliderGrabActive] = accent_bright;
+        c[ImGuiCol_Button] = field; c[ImGuiCol_ButtonHovered] = field_on; c[ImGuiCol_ButtonActive] = accent_soft;
+        c[ImGuiCol_Header] = with_alpha(accent_soft, 0.75f); c[ImGuiCol_HeaderHovered] = with_alpha(accent_soft, 0.50f); c[ImGuiCol_HeaderActive] = accent_soft;
+        c[ImGuiCol_Separator] = line; c[ImGuiCol_SeparatorHovered] = accent_soft; c[ImGuiCol_SeparatorActive] = accent;
+        c[ImGuiCol_ResizeGrip] = {0, 0, 0, 0}; c[ImGuiCol_ResizeGripHovered] = accent_soft; c[ImGuiCol_ResizeGripActive] = accent;
+        c[ImGuiCol_Tab] = deep; c[ImGuiCol_TabHovered] = field_hot; c[ImGuiCol_TabSelected] = panel; c[ImGuiCol_TabSelectedOverline] = accent;
+        c[ImGuiCol_TabDimmed] = deep; c[ImGuiCol_TabDimmedSelected] = panel; c[ImGuiCol_TabDimmedSelectedOverline] = line;
+        c[ImGuiCol_DockingPreview] = with_alpha(accent, 0.55f); c[ImGuiCol_DockingEmptyBg] = deep;
+        c[ImGuiCol_TableHeaderBg] = raised; c[ImGuiCol_TableBorderStrong] = line; c[ImGuiCol_TableBorderLight] = with_alpha(line, 0.6f);
+        c[ImGuiCol_TableRowBg] = {0, 0, 0, 0}; c[ImGuiCol_TableRowBgAlt] = {1, 1, 1, 0.025f};
+        c[ImGuiCol_TextSelectedBg] = with_alpha(accent, 0.40f); c[ImGuiCol_DragDropTarget] = accent_bright;
+        c[ImGuiCol_NavCursor] = accent_bright; c[ImGuiCol_ModalWindowDimBg] = {0, 0, 0, 0.55f};
+        c[ImGuiCol_PlotHistogram] = accent; c[ImGuiCol_PlotLines] = accent_bright;
+    }
+    // The interface's font and, second, a fixed-width one for code (code_font()). Windows' own Segoe UI and Consolas
+    // when they are there; ImGui's built-in font for both otherwise.
+    static void load_fonts(float size) {
+        auto &fonts = *ImGui::GetIO().Fonts;
+        const auto add = [&](const char *file) -> ImFont * {
+            std::error_code ignored;
+#ifdef _WIN32
+            wchar_t folder[MAX_PATH] = L"";
+            if (!GetWindowsDirectoryW(folder, MAX_PATH)) return nullptr;
+            const auto path = std::filesystem::path(folder) / "Fonts" / file;
+            if (!std::filesystem::exists(path, ignored)) return nullptr;
+            ImFontConfig config;
+            config.SizePixels = size;
+            return fonts.AddFontFromFileTTF(path.string().c_str(), size, &config);
+#else
+            (void)file; (void)ignored;
+            return nullptr;
+#endif
+        };
+        const auto built_in = [&] {
+            ImFontConfig config;
+            config.SizePixels = size;
+            return size > base_font_size ? fonts.AddFontDefaultVector(&config) : fonts.AddFontDefaultBitmap(&config);
+        };
+        if (!add("segoeui.ttf")) built_in();
+        if (!add("consola.ttf")) built_in();
     }
     // Between frames: sizes and text follow the content scale of the monitor the window is on.
     void follow_monitor() {
@@ -180,8 +239,9 @@ int main(int argc, char **argv) {
     try {
         const auto program_start = std::chrono::steady_clock::now();
         bool smoke = false, open_sample_at_start = false, project_given = false;
+        std::string select_name, front_panel; // With --screenshot: the entity selected and the panel brought to the front.
         double perf_run_seconds = 0; // --perf-run: plays the scene, untouched, for this long, then quits.
-        std::filesystem::path project = std::filesystem::current_path(), render_test_output, perf_log, game_log, start_scene, config_folder, ui_map_file, shortcuts_file;
+        std::filesystem::path project = std::filesystem::current_path(), render_test_output, perf_log, game_log, start_scene, config_folder, ui_map_file, shortcuts_file, screenshot_file;
         std::filesystem::path package_project, package_folder;
         for (int i = 1; i < argc; ++i) {
             const std::string_view arg = argv[i];
@@ -199,8 +259,11 @@ int main(int argc, char **argv) {
             else if (arg == "--config-dir" && i + 1 < argc) config_folder = utf8_path(argv[++i]);
             else if (arg == "--ui-map" && i + 1 < argc) ui_map_file = utf8_path(argv[++i]);
             else if (arg == "--dump-shortcuts" && i + 1 < argc) shortcuts_file = utf8_path(argv[++i]);
+            else if (arg == "--screenshot" && i + 1 < argc) screenshot_file = utf8_path(argv[++i]);
+            else if (arg == "--select" && i + 1 < argc) select_name = argv[++i];
+            else if (arg == "--panel" && i + 1 < argc) front_panel = argv[++i];
             else if (arg == "--package" && i + 2 < argc) { package_project = utf8_path(argv[++i]); package_folder = utf8_path(argv[++i]); }
-            else throw std::runtime_error("Usage: engine_editor [--project <folder>] [--scene <file>] [--sample] [--smoke] [--render-test <folder>] [--perf-log <file>] [--perf-run <seconds>] [--game-log <file>] [--config-dir <folder>] [--ui-map <file>] [--dump-shortcuts <file>] [--package <project> <folder>]");
+            else throw std::runtime_error("Usage: engine_editor [--project <folder>] [--scene <file>] [--sample] [--smoke] [--render-test <folder>] [--perf-log <file>] [--perf-run <seconds>] [--game-log <file>] [--config-dir <folder>] [--ui-map <file>] [--dump-shortcuts <file>] [--screenshot <file.ppm> [--select <entity name>] [--panel <panel title>]] [--package <project> <folder>]");
         }
         if (!package_project.empty()) return package_from_command_line(package_project, package_folder);
         if (perf_run_seconds > 0 && (start_scene.empty() || perf_log.empty())) throw std::runtime_error("--perf-run needs --scene and --perf-log");
@@ -211,7 +274,7 @@ int main(int argc, char **argv) {
             return 0;
         }
         // Test runs neither read nor change the user's settings.
-        const bool automated = smoke || !render_test_output.empty() || perf_run_seconds > 0;
+        const bool automated = smoke || !render_test_output.empty() || perf_run_seconds > 0 || !screenshot_file.empty();
         if (!automated && config_folder.empty()) config_folder = default_config_folder();
         // ImGui keeps a pointer to this name and saves the layout to it when its context is destroyed, in ~Host: so it
         // is declared first, to be destroyed after the host. The other way round, the editor read freed memory as it
@@ -316,6 +379,18 @@ int main(int argc, char **argv) {
             performance.rendered(drawn, std::chrono::steady_clock::now() - render_start, update_took, scripts_took, render_start - build_start, renderer.stats(),
                                  session.physics_bridge().diagnostics().world.body_count, session.animation().stats().animators);
             if (rendered == 1 && drawn && !perf_run_start) performance.startup = std::chrono::steady_clock::now() - program_start;
+            // --screenshot: the whole window as it stands once the scene's models and thumbnails have had time to load,
+            // with the default layout and settings; then the editor closes.
+            if (!screenshot_file.empty() && drawn && rendered == 60) {
+                if (!select_name.empty())
+                    for (const auto &entity : session.scene().snapshot().entities)
+                        if (entity.name == select_name) { session.select(entity.id); break; }
+                if (!front_panel.empty()) ImGui::SetWindowFocus(front_panel.c_str());
+            }
+            if (!screenshot_file.empty() && drawn && rendered == 240) {
+                renderer.capture(screenshot_file, unsigned(width), unsigned(height));
+                break;
+            }
             if (!drawn && !smoke) std::this_thread::sleep_for(std::chrono::milliseconds(1)); // The GPU is behind: wait, do not spin.
             if (smoke) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(16));

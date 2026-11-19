@@ -152,6 +152,7 @@ build\windows-msvc-release\bin\engine_editor.exe --sample
 | `--scene <file>` | Loads this scene at the start |
 | `--config-dir <folder>` | Keeps settings here instead of `%APPDATA%\GameEngine\` |
 | `--smoke` | GPU smoke test: opens a window for a few seconds and checks what was drawn |
+| `--screenshot <file.ppm>` | Saves the whole window with the default layout after about four seconds, then quits. `--select <entity name>` and `--panel <panel title>` choose what it shows |
 | `--render-test <folder>` | Pixel tests for materials, lights, shadows, skinning and particles, with captures saved to the folder |
 | `--perf-run <seconds> --perf-log <file>` | With `--scene`: plays the scene for this long with nobody at the controls, then quits and writes frame timings |
 

@@ -147,9 +147,9 @@ void EditorUI::docking() {
     if (node && !node->IsSplitNode() && node->Windows.empty()) {
         ImGuiID center = dock, left = 0, right = 0, bottom = 0, top = 0;
         ImGui::DockBuilderSetNodeSize(dock, ImGui::GetMainViewport()->Size);
-        ImGui::DockBuilderSplitNode(center, ImGuiDir_Up, 0.12f, &top, &center);
+        ImGui::DockBuilderSplitNode(center, ImGuiDir_Up, 0.08f, &top, &center);
         ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.19f, &left, &center);
-        ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.28f, &right, &center);
+        ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.30f, &right, &center);
         ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.34f, &bottom, &center);
         ImGuiID assets = 0, messages_dock = 0;
         ImGui::DockBuilderSplitNode(bottom, ImGuiDir_Left, 0.68f, &assets, &messages_dock);
@@ -169,21 +169,26 @@ void EditorUI::docking() {
 }
 void EditorUI::toolbar() {
     if (!show_toolbar) return;
-    if (!begin_panel("Toolbar", "Toolbar", context::global, &show_toolbar)) { ImGui::End(); return; }
+    // A strip, not a tabbed panel: it has no tab or title of its own while docked.
+    ImGuiWindowClass strip;
+    strip.DockNodeFlagsOverrideSet = ImGuiDockNodeFlags_NoTabBar;
+    ImGui::SetNextWindowClass(&strip);
+    if (!begin_panel("Toolbar", "Toolbar", context::global, &show_toolbar, ImGuiWindowFlags_NoScrollbar)) { ImGui::End(); return; }
     const auto state = session.play_state();
+    const auto divider = [] { ImGui::SameLine(0, px(10)); ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical); ImGui::SameLine(0, px(10)); };
     command_button("File.NewScene", "New");
     ImGui::SameLine(); command_button("Create.Cube", "+ Cube");
     ImGui::SameLine(); if (tip_button("Create...", "Choose what to add to the scene")) ImGui::OpenPopup("Create");
     mark("Toolbar.Create");
     create_menu();
-    ImGui::SameLine(); command_button("Edit.Duplicate");
+    divider(); command_button("Edit.Duplicate");
     ImGui::SameLine(); command_button("Edit.Delete");
     ImGui::SameLine(); command_button("Viewport.FocusSelected", "Focus");
-    ImGui::SameLine(); command_button("Edit.Undo");
+    divider(); command_button("Edit.Undo");
     ImGui::SameLine(); command_button("Edit.Redo");
-    ImGui::SameLine(); command_button("File.Save");
+    divider(); command_button("File.Save");
     ImGui::SameLine(); command_button("File.LoadFromPath");
-    ImGui::SameLine(); ImGui::TextDisabled("|"); ImGui::SameLine();
+    divider();
     ImGui::BeginDisabled(playing());
     if (tip_button("Project...", "Create or open a project folder")) ImGui::OpenPopup("Project menu");
     ImGui::EndDisabled();
@@ -195,21 +200,34 @@ void EditorUI::toolbar() {
         command_item("File.OpenProject");
         ImGui::EndPopup();
     }
-    ImGui::SameLine(); ImGui::TextDisabled("|"); ImGui::SameLine();
+    divider();
+    // Play is green while editing, and Stop red while a run can be stopped: the two that change what the editor is doing.
+    ImGui::PushStyleColor(ImGuiCol_Button, state == PlayState::Editing ? ImVec4{0.16f, 0.42f, 0.24f, 1} : ImGui::GetStyleColorVec4(ImGuiCol_Button));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, state == PlayState::Editing ? ImVec4{0.20f, 0.54f, 0.30f, 1} : ImGui::GetStyleColorVec4(ImGuiCol_ButtonHovered));
     command_button(state == PlayState::Playing ? "Play.Pause" : state == PlayState::Paused ? "Play.Resume" : "Play.Play");
+    ImGui::PopStyleColor(2);
     if (state == PlayState::Editing) { ImGui::SameLine(); command_button("Play.Simulate"); }
     else { ImGui::SameLine(); command_button("Play.Eject", session.ejected() ? "Possess" : "Eject"); }
     ImGui::SameLine(); command_button("Play.Step");
-    ImGui::SameLine(); command_button("Play.Stop");
     ImGui::SameLine();
+    ImGui::PushStyleColor(ImGuiCol_Button, playing() ? ImVec4{0.52f, 0.18f, 0.17f, 1} : ImGui::GetStyleColorVec4(ImGuiCol_Button));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, playing() ? ImVec4{0.66f, 0.23f, 0.21f, 1} : ImGui::GetStyleColorVec4(ImGuiCol_ButtonHovered));
+    command_button("Play.Stop");
+    ImGui::PopStyleColor(2);
+    ImGui::SameLine(0, px(14)); ImGui::AlignTextToFramePadding();
     if (playing()) {
         const char *what = state == PlayState::Paused ? "PAUSED" : session.simulating() ? "SIMULATING" : session.ejected() ? "EJECTED" : "PLAYING";
         ImGui::TextColored({0.45f, 0.85f, 0.45f, 1}, "%s  tick %llu", what, static_cast<unsigned long long>(session.runtime_ticks()));
     }
     else ImGui::TextDisabled("Revision %llu%s", static_cast<unsigned long long>(session.commands().revision()), session.dirty() ? "  (unsaved)" : "");
-    ImGui::SetNextItemWidth(px(490)); ImGui::InputText("Scene file", scene_path.data(), scene_path.size());
+    // Second row: the scene's file, with the room the window has left after the gizmo's choices.
+    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Scene"); ImGui::SameLine();
+    const float after = px(110) + px(100) + ImGui::GetFrameHeight() + ImGui::CalcTextSize("Colliders").x + ImGui::GetStyle().ItemSpacing.x * 4 + px(24);
+    ImGui::SetNextItemWidth(std::clamp(ImGui::GetContentRegionAvail().x - after, px(160), px(640)));
+    ImGui::InputText("##Scene file", scene_path.data(), scene_path.size());
+    ImGui::SetItemTooltip("The file Save writes and Load reads");
     mark("Toolbar.ScenePath");
-    ImGui::SameLine(); ImGui::SetNextItemWidth(px(110)); ImGui::Combo("##operation", &operation, "Move\0Rotate\0Scale\0");
+    divider(); ImGui::SetNextItemWidth(px(110)); ImGui::Combo("##operation", &operation, "Move\0Rotate\0Scale\0");
     ImGui::SameLine(); ImGui::SetNextItemWidth(px(100)); ImGui::Combo("##coordinates", &coordinates, "Local\0World\0");
     ImGui::SameLine(); command_checkbox("Viewport.ToggleColliders", "Colliders");
     ImGui::End();

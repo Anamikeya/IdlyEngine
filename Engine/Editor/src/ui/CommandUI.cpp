@@ -48,6 +48,10 @@ void EditorUI::mark(std::string_view control) {
 }
 bool EditorUI::begin_panel(const char *title, std::string_view control, std::string_view context, bool *open, ImGuiWindowFlags flags) {
     const bool visible = ImGui::Begin(title, open, flags);
+    // A value field is as wide as the panel allows once its label, to its right, has room: ImGui's 65% cuts labels
+    // short in a narrow panel and wastes a wide one.
+    if (visible && context == context::details)
+        ImGui::GetCurrentWindow()->DC.ItemWidth = std::max(px(70), ImGui::GetContentRegionAvail().x - px(118));
     if (visible && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) hovered_context = context;
     if (visible && ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows)) focused_context = context;
     if (ui_map.enabled()) {

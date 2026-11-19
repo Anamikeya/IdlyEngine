@@ -256,8 +256,8 @@ template<class T> bool row_wanted(const EditorUI &ui, const Section<T> &s, const
 }
 bool begin_rows(const char *id) {
     if (!ImGui::BeginTable(id, 3, ImGuiTableFlags_SizingStretchProp)) return false;
-    ImGui::TableSetupColumn("##name", ImGuiTableColumnFlags_WidthStretch, 0.36f);
-    ImGui::TableSetupColumn("##value", ImGuiTableColumnFlags_WidthStretch, 0.64f);
+    ImGui::TableSetupColumn("##name", ImGuiTableColumnFlags_WidthStretch, 0.42f);
+    ImGui::TableSetupColumn("##value", ImGuiTableColumnFlags_WidthStretch, 0.58f);
     ImGui::TableSetupColumn("##reset", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight());
     return true;
 }
@@ -281,7 +281,14 @@ bool remembered_header(EditorUI &ui, const std::string &title, const std::string
     ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_SpanAvailWidth;
     if (allow_overlap) flags |= ImGuiTreeNodeFlags_AllowOverlap;
     if (top_level) flags |= ImGuiTreeNodeFlags_Framed | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+    // A component's bar is a quiet band, not the blue of a selection.
+    if (top_level) {
+        ImGui::PushStyleColor(ImGuiCol_Header, ImVec4{0.200f, 0.212f, 0.240f, 1});
+        ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4{0.245f, 0.262f, 0.300f, 1});
+        ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4{0.280f, 0.305f, 0.360f, 1});
+    }
     const bool open = ImGui::TreeNodeEx(title.c_str(), flags);
+    if (top_level) ImGui::PopStyleColor(3);
     if (ImGui::IsItemToggledOpen()) { ui.settings.set(key, open); ui.save_settings(); }
     return open;
 }
