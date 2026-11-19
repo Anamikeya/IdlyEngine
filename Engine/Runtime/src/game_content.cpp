@@ -239,7 +239,7 @@ const GameContent::Flesh &GameContent::flesh_for(const std::shared_ptr<const ass
         const auto p = assets::transform_point(skin.bindings[b].inverse_bind, data->vertices[v].position);
         auto &box = entry.flesh.boxes[j];
         if (!entry.flesh.any[j]) { box.min = box.max = p; entry.flesh.any[j] = 1; continue; }
-        for (int k = 0; k < 3; ++k) { box.min[k] = std::min(box.min[k], p[k]); box.max[k] = std::max(box.max[k], p[k]); }
+        for (int k = 0; k < 3; ++k) { box.min[std::size_t(k)] = std::min(box.min[std::size_t(k)], p[std::size_t(k)]); box.max[std::size_t(k)] = std::max(box.max[std::size_t(k)], p[std::size_t(k)]); }
     }
     return flesh_.emplace(data.get(), std::move(entry)).first->second.flesh;
 }

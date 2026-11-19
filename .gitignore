@@ -19,3 +19,10 @@
 *.ilk
 .env
 .env.*
+# Left behind by smoke and editor runs started from the repository's root.
+/imgui.ini
+/editor-smoke.ppm
+/smoke.scene
+/smoke-project/
+/smoke-source/
+/build-log.txt

@@ -427,7 +427,7 @@ std::array<float, 4> ParticleSystem::color_at(const EffectData& effect, double l
 				const double t = (life - keys[i - 1].time) / (keys[i].time - keys[i - 1].time);
 				const auto a = linear(keys[i - 1].color), b = linear(keys[i].color);
 				for (int k = 0; k < 4; ++k) {
-					c[k] = a[k] + (b[k] - a[k]) * t;
+					c[std::size_t(k)] = a[std::size_t(k)] + (b[std::size_t(k)] - a[std::size_t(k)]) * t;
 				}
 				break;
 			}

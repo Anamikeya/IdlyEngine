@@ -128,7 +128,7 @@ ENGINE_TEST(instances_run_in_entity_order_and_print_says_where)
 {
 	const Scripts scripts{{"/Game/Scripts/Counter", "local C = {}\nfunction C:tick()\n\tprint(\"entity\", self.entity.id)\nend\nreturn C\n"}};
 	ScriptRuntime runtime(memory_loader(scripts));
-	for (EntityId id : {30, 10, 20}) ENGINE_REQUIRE(runtime.attach(id, "/Game/Scripts/Counter"));
+	for (EntityId id : {EntityId(30), EntityId(10), EntityId(20)}) ENGINE_REQUIRE(runtime.attach(id, "/Game/Scripts/Counter"));
 	runtime.call("tick");
 	const auto lines = runtime.take_output();
 	ENGINE_REQUIRE(lines.size() == 3);

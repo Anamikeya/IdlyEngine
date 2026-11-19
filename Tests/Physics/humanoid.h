@@ -60,9 +60,9 @@ inline DQ from_to(D3 a, D3 b)
 	return {c.x / n, c.y / n, c.z / n, (1 + d) / n};
 }
 inline Quat to_quat(DQ q) { return {float(q.x), float(q.y), float(q.z), float(q.w)}; }
-inline DQ to_dq(Quat q) { return {q.x, q.y, q.z, q.w}; }
+inline DQ to_dq(Quat q) { return {double(q.x), double(q.y), double(q.z), double(q.w)}; }
 inline Vec3 to_vec(D3 v) { return {float(v.x), float(v.y), float(v.z)}; }
-inline D3 to_d3(Vec3 v) { return {v.x, v.y, v.z}; }
+inline D3 to_d3(Vec3 v) { return {double(v.x), double(v.y), double(v.z)}; }
 
 struct Spec {
 	const char* name;

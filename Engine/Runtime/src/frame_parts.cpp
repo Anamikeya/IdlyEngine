@@ -101,7 +101,7 @@ SceneParts scene_parts(const SceneView &view, const std::vector<EntityRecord> &e
         const glm::dvec3 scale(glm::length(glm::dvec3(m[0])), glm::length(glm::dvec3(m[1])), glm::length(glm::dvec3(m[2])));
         const auto &p = piece.pose;
         const glm::dmat4 at = glm::translate(glm::dmat4(1), glm::dvec3(p.position.x, p.position.y, p.position.z)) *
-                              glm::mat4_cast(glm::dquat(p.rotation.w, p.rotation.x, p.rotation.y, p.rotation.z)) * glm::scale(glm::dmat4(1), scale);
+                              glm::mat4_cast(glm::dquat(double(p.rotation.w), double(p.rotation.x), double(p.rotation.y), double(p.rotation.z))) * glm::scale(glm::dmat4(1), scale);
         auto binding = look_of(*look->second->components.mesh, renderer::runtime_object_base + piece.id);
         binding.world = copy(at);
         parts.meshes.push_back(std::move(binding));

@@ -139,7 +139,7 @@ Quat slerp(Quat a, Quat b, double t)
 // Rotation keys as ozz takes them, with keys added between ones far apart so nlerp follows slerp.
 void add_rotations(const std::vector<assets::RotationKey>& keys, ozz::vector<offline::RawAnimation::RotationKey>& out)
 {
-	const auto quat = [](const assets::RotationKey& k) { return Quat{k.value[0], k.value[1], k.value[2], k.value[3]}; };
+	const auto quat = [](const assets::RotationKey& k) { return Quat{double(k.value[0]), double(k.value[1]), double(k.value[2]), double(k.value[3])}; };
 	const auto push = [&](float time, const Quat& q) {
 		out.push_back({time, ozz::math::Normalize(ozz::math::Quaternion(static_cast<float>(q[0]), static_cast<float>(q[1]),
 			static_cast<float>(q[2]), static_cast<float>(q[3])))});
@@ -150,7 +150,7 @@ void add_rotations(const std::vector<assets::RotationKey>& keys, ozz::vector<off
 			const double dot = std::abs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]) /
 				std::sqrt((a[0] * a[0] + a[1] * a[1] + a[2] * a[2] + a[3] * a[3]) * (b[0] * b[0] + b[1] * b[1] + b[2] * b[2] + b[3] * b[3]));
 			const double turn = 2 * std::acos(std::min(dot, 1.0));
-			const double t0 = keys[k - 1].time, t1 = keys[k].time;
+			const double t0 = double(keys[k - 1].time), t1 = double(keys[k].time);
 			const int parts = static_cast<int>(std::ceil(turn / max_segment_turn));
 			// A held STEP key (1 ms apart) jumps; keys closer than float time can tell apart are not split either.
 			if (parts > 1 && (t1 - t0) / parts > 1e-4 * std::max(1.0, t1)) {
@@ -385,7 +385,7 @@ Result<std::shared_ptr<const ClipSet>> ClipSet::build(std::shared_ptr<const Rig>
 		offline::RawAnimation delta;
 		Impl::Clip built;
 		built.name = clip.name;
-		built.duration = clip.duration;
+		built.duration = double(clip.duration);
 		built.animation = offline::AnimationBuilder()(raw);
 		if (!built.animation || !offline::AdditiveAnimationBuilder()(raw, &delta) ||
 			!(built.additive = offline::AnimationBuilder()(delta))) {
@@ -547,11 +547,11 @@ void index_events(Instance& inst)
 	for (const auto& event : inst.events) {
 		const auto found = set.by_name.find(event.clip);
 		// An event past its clip's end could never be reached.
-		if (found == set.by_name.end() || event.time > set.clips[found->second].duration + 1e-4) {
+		if (found == set.by_name.end() || double(event.time) > set.clips[found->second].duration + 1e-4) {
 			continue;
 		}
 		// The asset database keeps events sorted by clip, then time.
-		inst.event_times[found->second].push_back(event.time);
+		inst.event_times[found->second].push_back(double(event.time));
 		inst.event_names[found->second].push_back(event.name);
 	}
 }
@@ -1012,7 +1012,7 @@ Result<void> AnimationSystem::set_ik(std::uint64_t entity, std::vector<TwoBoneIK
 			return fail(ErrorCode::InvalidArgument, "an IK chain's joints must each be above the next");
 		}
 		const auto& a = spec.bend_axis;
-		const double length = std::hypot(a[0], a[1], a[2]);
+		const double length = double(std::hypot(a[0], a[1], a[2]));
 		const bool finite_points = std::all_of(spec.target.begin(), spec.target.end(), [](double v) { return std::isfinite(v); }) &&
 			std::all_of(spec.pole.begin(), spec.pole.end(), [](double v) { return std::isfinite(v); });
 		if (!finite_points || !std::isfinite(length) || length < 1e-6 || !(spec.weight >= 0 && spec.weight <= 1) ||
@@ -1020,7 +1020,7 @@ Result<void> AnimationSystem::set_ik(std::uint64_t entity, std::vector<TwoBoneIK
 			return fail(ErrorCode::InvalidArgument, "an IK chain needs finite points, a bend axis, a weight within [0, 1] and soften within (0, 1]");
 		}
 		for (auto& v : chain.spec.bend_axis) {
-			v = static_cast<float>(v / length);
+			v = static_cast<float>(double(v) / length);
 		}
 		resolved.push_back(std::move(chain));
 	}

@@ -91,7 +91,7 @@ AnimatorInput animator(std::uint64_t entity, std::shared_ptr<const ClipSet> clip
 std::array<double, 3> position(const Pose& pose, std::size_t joint)
 {
 	const auto& m = pose->at(joint);
-	return {m[12], m[13], m[14]};
+	return {double(m[12]), double(m[13]), double(m[14])};
 }
 
 void check_at(const Pose& pose, std::size_t joint, double x, double y, double z = 0, double tolerance = precision)

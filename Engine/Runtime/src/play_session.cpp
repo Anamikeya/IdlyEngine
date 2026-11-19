@@ -148,7 +148,7 @@ void PlaySession::tick() {
         for (const auto &request : game_->animation_requests()) play_cue(request.entity, request.cue);
         for (const auto &request : game_->ragdoll_requests()) {
             const auto push = request.pushed ? std::optional<std::pair<Vec3, Vec3>>(std::pair<Vec3, Vec3>{
-                                                   {request.impulse.x, request.impulse.y, request.impulse.z}, {request.point.x, request.point.y, request.point.z}})
+                                                   {double(request.impulse.x), double(request.impulse.y), double(request.impulse.z)}, {double(request.point.x), double(request.point.y), double(request.point.z)}})
                                              : std::nullopt;
             if (auto fell = start_ragdoll(request.entity, push); !fell) issues_.push_back(fell.error().message);
         }
@@ -270,7 +270,7 @@ void PlaySession::pose_ragdolls() {
             const auto &p = part.pose;
             const auto &s = run.scales[j];
             const glm::dmat4 at = glm::translate(glm::dmat4(1), glm::dvec3(p.position.x, p.position.y, p.position.z)) *
-                                  glm::mat4_cast(glm::dquat(p.rotation.w, p.rotation.x, p.rotation.y, p.rotation.z)) * glm::scale(glm::dmat4(1), glm::dvec3(s[0], s[1], s[2]));
+                                  glm::mat4_cast(glm::dquat(double(p.rotation.w), double(p.rotation.x), double(p.rotation.y), double(p.rotation.z))) * glm::scale(glm::dmat4(1), glm::dvec3(s[0], s[1], s[2]));
             const glm::mat4 model(to_model * at);
             animation::JointMatrix m{};
             std::copy_n(glm::value_ptr(model), 16, m.begin());
@@ -303,7 +303,7 @@ void PlaySession::fire_effect(const gameplay::EffectEvent &event) {
     if (!source || !source->components.emitter) return;
     std::string why;
     if (const auto effect = content_.effect_source(source->components.emitter->effect, why))
-        particles_.fire(event.source, effect->data, {event.point.x, event.point.y, event.point.z}, {event.direction.x, event.direction.y, event.direction.z},
+        particles_.fire(event.source, effect->data, {double(event.point.x), double(event.point.y), double(event.point.z)}, {double(event.direction.x), double(event.direction.y), double(event.direction.z)},
                         event.strength * source->components.emitter->rate_scale);
 }
 

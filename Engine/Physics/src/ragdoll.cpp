@@ -49,9 +49,9 @@ V rotate(Q q, V v) noexcept
 	return v + t * q.w + cross(u, t);
 }
 
-V to_v(Vec3 v) noexcept { return {v.x, v.y, v.z}; }
+V to_v(Vec3 v) noexcept { return {double(v.x), double(v.y), double(v.z)}; }
 Vec3 to_f(V v) noexcept { return {static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z)}; }
-Q to_q(Quat q) noexcept { return normalize({q.x, q.y, q.z, q.w}); }
+Q to_q(Quat q) noexcept { return normalize({double(q.x), double(q.y), double(q.z), double(q.w)}); }
 Quat to_f(Q q) noexcept { return {static_cast<float>(q.x), static_cast<float>(q.y), static_cast<float>(q.z), static_cast<float>(q.w)}; }
 
 // The shortest rotation taking unit vector `from` onto unit vector `to`.
@@ -94,7 +94,7 @@ std::array<V, 8> corners(Vec3 lo, Vec3 hi) noexcept
 {
 	std::array<V, 8> out;
 	for (int i = 0; i < 8; ++i) {
-		out[static_cast<std::size_t>(i)] = {(i & 1) ? hi.x : lo.x, (i & 2) ? hi.y : lo.y, (i & 4) ? hi.z : lo.z};
+		out[static_cast<std::size_t>(i)] = {(i & 1) ? double(hi.x) : double(lo.x), (i & 2) ? double(hi.y) : double(lo.y), (i & 4) ? double(hi.z) : double(lo.z)};
 	}
 	return out;
 }
@@ -132,8 +132,8 @@ RagdollPlan plan_ragdoll(std::span<const RagdollJoint> skeleton, const RagdollSe
 		return plan;
 	}
 	const auto in = [](double v, double lo, double hi) { return std::isfinite(v) && v >= lo && v <= hi; };
-	if (!in(s.density, 1.0e-3, 1.0e5) || !in(s.cone, 0.0, pi) || !in(s.twist, 0.0, max_twist) || !in(s.joint_friction, 0.0, 10.0) ||
-		!in(s.friction, 0.0, 10.0) || !in(s.min_length, 0.0, 1.0)) {
+	if (!in(double(s.density), 1.0e-3, 1.0e5) || !in(double(s.cone), 0.0, pi) || !in(double(s.twist), 0.0, max_twist) || !in(double(s.joint_friction), 0.0, 10.0) ||
+		!in(double(s.friction), 0.0, 10.0) || !in(double(s.min_length), 0.0, 1.0)) {
 		plan.problem = "the ragdoll settings are out of range";
 		return plan;
 	}
@@ -143,8 +143,8 @@ RagdollPlan plan_ragdoll(std::span<const RagdollJoint> skeleton, const RagdollSe
 			plan.problem = "bone '" + b.bone + "' has settings twice";
 			return plan;
 		}
-		if (b.body < -1 || b.body > 1 || !in(b.radius, 0.0, 1.0e4) || !in(b.density, 0.0, 1.0e5) || !std::isfinite(b.cone) ||
-			b.cone > pi || !std::isfinite(b.twist) || b.twist > max_twist) {
+		if (b.body < -1 || b.body > 1 || !in(double(b.radius), 0.0, 1.0e4) || !in(double(b.density), 0.0, 1.0e5) || !std::isfinite(b.cone) ||
+			double(b.cone) > pi || !std::isfinite(b.twist) || double(b.twist) > max_twist) {
 			plan.problem = "the settings of bone '" + b.bone + "' are out of range";
 			return plan;
 		}
@@ -437,7 +437,7 @@ RagdollDesc place_ragdoll(const RagdollPlan& plan, std::span<const Pose> now, st
 			return desc;
 		}
 	}
-	const double dt = seconds;
+	const double dt = double(seconds);
 	for (const RagdollPlan::Body& body : plan.bodies) {
 		const std::size_t j = static_cast<std::size_t>(body.joint);
 		const Q rotation = to_q(now[j].rotation);

@@ -68,7 +68,7 @@ ENGINE_TEST(asset_physics_and_render_snapshot_work_together)
 	// Box collider fitted to the mesh's bounds: assets feed physics without either knowing the other.
 	const assets::Bounds& b = cube.value().data->bounds;
 	engine::ColliderComponent crate_box;
-	crate_box.half_extents = {(b.max[0] - b.min[0]) * 0.5, (b.max[1] - b.min[1]) * 0.5, (b.max[2] - b.min[2]) * 0.5};
+	crate_box.half_extents = {(double(b.max[0] - b.min[0])) * 0.5, (double(b.max[1] - b.min[1])) * 0.5, (double(b.max[2] - b.min[2])) * 0.5};
 	engine::Components crate_components;
 	crate_components.body = engine::RigidBodyComponent{};
 	crate_components.colliders = {crate_box};

@@ -68,8 +68,8 @@ std::vector<std::uint8_t> weighted_triangle(std::size_t skin_joints, const std::
 		std::vector<std::uint16_t> j;
 		std::vector<float> w;
 		for (int v = 0; v < 3; ++v) {
-			j.insert(j.end(), joints.begin() + static_cast<std::ptrdiff_t>(s * 4 + v * sets * 4), joints.begin() + static_cast<std::ptrdiff_t>(s * 4 + v * sets * 4 + 4));
-			w.insert(w.end(), weights.begin() + static_cast<std::ptrdiff_t>(s * 4 + v * sets * 4), weights.begin() + static_cast<std::ptrdiff_t>(s * 4 + v * sets * 4 + 4));
+			j.insert(j.end(), joints.begin() + static_cast<std::ptrdiff_t>(s * 4 + std::size_t(v) * sets * 4), joints.begin() + static_cast<std::ptrdiff_t>(s * 4 + std::size_t(v) * sets * 4 + 4));
+			w.insert(w.end(), weights.begin() + static_cast<std::ptrdiff_t>(s * 4 + std::size_t(v) * sets * 4), weights.begin() + static_cast<std::ptrdiff_t>(s * 4 + std::size_t(v) * sets * 4 + 4));
 		}
 		attributes += R"(,"JOINTS_)" + std::to_string(s) + R"(":)" + std::to_string(g.u16(j, 4));
 		attributes += R"(,"WEIGHTS_)" + std::to_string(s) + R"(":)" + std::to_string(g.floats(w, 4));

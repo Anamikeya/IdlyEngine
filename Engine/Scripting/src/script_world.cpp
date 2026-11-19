@@ -14,7 +14,7 @@ namespace {
 const commands::Context script_context{"scripts", 3};
 
 physics::Vec3 to_physics(const Vector3& v) { return {static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z)}; }
-Vector3 from_physics(const physics::Vec3& v) { return {v.x, v.y, v.z}; }
+Vector3 from_physics(const physics::Vec3& v) { return {double(v.x), double(v.y), double(v.z)}; }
 Vector3 from_scene(const Vec3& v) { return {v.x, v.y, v.z}; }
 Vec3 to_scene(const Vector3& v) { return {v.x, v.y, v.z}; }
 
@@ -370,7 +370,7 @@ std::optional<RayHit> ScriptWorld::raycast(const Vector3& origin, const Vector3&
 	const auto hit = physics_.raycast(to_physics(origin), to_physics({direction.x / length, direction.y / length, direction.z / length}),
 		static_cast<float>(distance), filter);
 	if (!hit) return std::nullopt;
-	return RayHit{hit->entity, from_physics(hit->point), from_physics(hit->normal), hit->distance};
+	return RayHit{hit->entity, from_physics(hit->point), from_physics(hit->normal), double(hit->distance)};
 }
 
 bool ScriptWorld::apply_impulse(EntityId entity, const Vector3& impulse, const Vector3& point)

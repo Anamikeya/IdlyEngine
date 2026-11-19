@@ -92,16 +92,16 @@ void PerformanceLog::write(const std::filesystem::path &path, const runtime::Sim
     const auto spread = [](std::vector<float> &v) {
         std::sort(v.begin(), v.end());
         double sum = 0;
-        for (const float x : v) sum += x;
-        const auto at = [&](double p) { return v.empty() ? 0.f : v[std::min(std::size_t(p * double(v.size())), v.size() - 1)]; };
+        for (const float x : v) sum += double(x);
+        const auto at = [&](double p) { return v.empty() ? 0.0 : double(v[std::min(std::size_t(p * double(v.size())), v.size() - 1)]); };
         return std::array<double, 3>{v.empty() ? 0.0 : sum / double(v.size()), at(0.99), at(1.0)};
     };
     const auto cpu = spread(cpu_frame_ms), script = spread(script_frame_ms);
     std::sort(frame_ms.begin(), frame_ms.end());
-    const auto percentile = [&](double p) { return frame_ms.empty() ? 0.f : frame_ms[std::min(std::size_t(p * double(frame_ms.size())), frame_ms.size() - 1)]; };
+    const auto percentile = [&](double p) { return frame_ms.empty() ? 0.0 : double(frame_ms[std::min(std::size_t(p * double(frame_ms.size())), frame_ms.size() - 1)]); };
     const auto per_tick = [&](std::chrono::nanoseconds total) { return timing.ticks ? std::chrono::duration<double, std::milli>(total).count() / double(timing.ticks) : 0.0; };
     double total = 0;
-    for (const float v : frame_ms) total += v;
+    for (const float v : frame_ms) total += double(v);
     const double mean = frame_ms.empty() ? 0.0 : total / double(frame_ms.size());
     const auto ms = [](std::chrono::nanoseconds t) { return std::chrono::duration<double, std::milli>(t).count(); };
     out << "startup_ms " << ms(startup) << "\nframes_drawn " << frames << "\nloops " << loops

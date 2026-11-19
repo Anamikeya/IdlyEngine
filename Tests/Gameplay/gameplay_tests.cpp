@@ -590,7 +590,7 @@ ENGINE_TEST(a_shot_pushes_a_crate_in_its_direction_less_if_heavier)
 		ENGINE_CHECK(!a.game->shots()[0].damaged); // It has no health.
 		const auto state = a.world->body_state(id);
 		ENGINE_REQUIRE(state.has_value());
-		const double speed = -state->linear_velocity.z;
+		const double speed = double(-state->linear_velocity.z);
 		a.ticks(20);
 		ENGINE_CHECK(a.position(id).z < start.z); // Away from the shooter.
 		return speed;

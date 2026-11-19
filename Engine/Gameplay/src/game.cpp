@@ -418,7 +418,7 @@ struct Game::Impl {
 			return;
 		}
 		// Falling out of the arena is a bug in the level, not a way to lose: put the player back.
-		if (body->pose.position.y < controller->spawn_floor) {
+		if (double(body->pose.position.y) < controller->spawn_floor) {
 			batch.push_back(commands::SetTransform{player, player_start});
 			physics.set_linear_velocity(player, {});
 			fall_notice = "You fell out of the arena and were returned to the start";
@@ -452,8 +452,8 @@ struct Game::Impl {
 		const double rate = (grounded ? controller->acceleration : controller->air_acceleration) * dt;
 		const auto approach = [rate](double current, double wanted) { return current + std::clamp(wanted - current, -rate, rate); };
 		PVec3 velocity = body->linear_velocity;
-		velocity.x = float(approach(velocity.x, wanted_x));
-		velocity.z = float(approach(velocity.z, wanted_z));
+		velocity.x = float(approach(double(velocity.x), wanted_x));
+		velocity.z = float(approach(double(velocity.z), wanted_z));
 		if (playing && input.was_pressed(Action::Jump) && grounded && jump_cooldown <= 0) {
 			velocity.y = float(controller->jump_speed);
 			jump_cooldown = 0.25;
@@ -465,7 +465,7 @@ struct Game::Impl {
 	void spawn_effect(const PVec3& at, const PVec3& normal)
 	{
 		Transform t;
-		t.position = {at.x + normal.x * 0.02, at.y + normal.y * 0.02, at.z + normal.z * 0.02};
+		t.position = {double(at.x) + double(normal.x) * 0.02, double(at.y) + double(normal.y) * 0.02, double(at.z) + double(normal.z) * 0.02};
 		t.scale = {effect_scale, effect_scale, effect_scale};
 		Components components;
 		if (const auto source = effect_template ? scene.inspect(effect_template) : std::nullopt) {
@@ -598,12 +598,12 @@ struct Game::Impl {
 			return;
 		}
 		const auto& m = w->matrix;
-		const auto column = [](const std::array<double, 16>& matrix, int c) { return Vec3{matrix[c * 4], matrix[c * 4 + 1], matrix[c * 4 + 2]}; };
+		const auto column = [](const std::array<double, 16>& matrix, int c) { return Vec3{matrix[std::size_t(c * 4)], matrix[std::size_t(c * 4 + 1)], matrix[std::size_t(c * 4 + 2)]}; };
 		const Vec3 x = column(m, 0), y = column(m, 1), z = column(m, 2);
 		const auto length = [](const Vec3& v) { return std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z); };
 		const Vec3 piece{length(column(look_world->matrix, 0)), length(column(look_world->matrix, 1)), length(column(look_world->matrix, 2))};
-		const double push = length(Vec3{cause.impulse.x, cause.impulse.y, cause.impulse.z});
-		const Vec3 along = push > 0 ? Vec3{cause.impulse.x / push, cause.impulse.y / push, cause.impulse.z / push} : Vec3{};
+		const double push = length(Vec3{double(cause.impulse.x), double(cause.impulse.y), double(cause.impulse.z)});
+		const Vec3 along = push > 0 ? Vec3{double(cause.impulse.x) / push, double(cause.impulse.y) / push, double(cause.impulse.z) / push} : Vec3{};
 		for (int i = 0; i < breakable.shards; ++i) {
 			const double u = random(-0.5, 0.5), v = random(-0.5, 0.5), s = random(-0.5, 0.5);
 			physics::Debris debris;
@@ -813,12 +813,12 @@ struct Game::Impl {
 						continue;
 					}
 					const auto* impact = native(id).try_get<ImpactDamage>();
-					if (impact && event.approach_speed > impact->min_speed) {
-						damage.push_back({id, (event.approach_speed - impact->min_speed) * impact->scale, DamageCause::Impact, {}, event.point});
+					if (impact && double(event.approach_speed) > impact->min_speed) {
+						damage.push_back({id, (double(event.approach_speed) - impact->min_speed) * impact->scale, DamageCause::Impact, {}, event.point});
 					}
 				}
 				// Dust where something hit hard: once a cooldown for each moving body, never for the player.
-				if (dust_template && event.approach_speed > dust_min_speed) {
+				if (dust_template && double(event.approach_speed) > dust_min_speed) {
 					for (const EntityId id : {event.a, event.b}) {
 						if (!id || id == player || !scene.native(id) || dust_wait.contains(id)) {
 							continue;
@@ -828,7 +828,7 @@ struct Game::Impl {
 							continue;
 						}
 						dust_wait[id] = dust_cooldown;
-						effects.push_back({dust_template, event.point, event.normal, std::clamp(event.approach_speed / std::max(dust_min_speed, 0.1), 1.0, 3.0)});
+						effects.push_back({dust_template, event.point, event.normal, std::clamp(double(event.approach_speed) / std::max(dust_min_speed, 0.1), 1.0, 3.0)});
 						++counters.dust;
 						break;
 					}

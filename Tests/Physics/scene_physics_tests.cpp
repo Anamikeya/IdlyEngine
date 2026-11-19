@@ -58,7 +58,7 @@ ColliderComponent sphere(float radius, bool events = false)
 {
 	ColliderComponent c;
 	c.shape = ColliderShape::Sphere;
-	c.radius = radius;
+	c.radius = double(radius);
 	c.events = events;
 	return c;
 }
@@ -67,7 +67,7 @@ ColliderComponent box(Vec3 half_extents, bool events = false)
 {
 	ColliderComponent c;
 	c.shape = ColliderShape::Box;
-	c.half_extents = {half_extents.x, half_extents.y, half_extents.z};
+	c.half_extents = {double(half_extents.x), double(half_extents.y), double(half_extents.z)};
 	c.events = events;
 	return c;
 }
