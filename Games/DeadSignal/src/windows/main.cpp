@@ -2,12 +2,13 @@
 //
 //   dead_signal [--project <folder> | --pack <file>] [--name <name>]
 //               [--solo | --host | --join <address>] [--start-with <players>] [--seconds <s>]
-//               [--capture <file.ppm> --capture-at <s>] [--log <file>]
+//               [--capture <file.ppm> --capture-at <s>] [--log <file>] [--autopilot]
 //   dead_signal --bots <n> --join <address> [--seconds <s>] [--log <file>]
 //
 // The game is "Dead Signal.pak" beside the program, or the project folder given. WASD moves, the mouse aims, the left
 // button fires, Escape opens the menu. --solo, --host and --join press the title screen's buttons; --start-with starts
 // a hosted run once that many have joined; --seconds quits after so long; --capture saves a frame as the GPU drew it.
+// --autopilot has a bot play this window's player, and starts and restarts a solo run by itself.
 // A window started with any of those does not take the keyboard from whatever has it. --bots plays <n> bots in this
 // process, joined to a host, with no window: the 4-player test on one PC.
 #include "app.h"
@@ -45,7 +46,7 @@ namespace {
 struct Args {
 	fs::path project, pack, log, capture;
 	std::string name = "PC", join;
-	bool solo = false, host = false;
+	bool solo = false, host = false, autopilot = false;
 	int bots = 0, start_with = 0;
 	double seconds = 0, capture_at = 0;
 };
@@ -75,6 +76,7 @@ std::optional<Args> parse(int argc, wchar_t **argv, std::string &error)
 		else if (arg == L"--name" && more) a.name = narrow(argv[++i]);
 		else if (arg == L"--join" && more) a.join = narrow(argv[++i]);
 		else if (arg == L"--solo") a.solo = true;
+		else if (arg == L"--autopilot") a.autopilot = true;
 		else if (arg == L"--host") a.host = true;
 		else if (arg == L"--bots" && more) a.bots = _wtoi(argv[++i]);
 		else if (arg == L"--start-with" && more) a.start_with = _wtoi(argv[++i]);
@@ -277,6 +279,7 @@ int wmain(int argc, wchar_t **argv)
 			return 1;
 		}
 		App &app = *opened.value();
+		app.set_autopilot(args.autopilot);
 		if (args.solo) {
 			app.play_solo();
 		} else if (args.host) {

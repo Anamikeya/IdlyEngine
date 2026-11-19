@@ -104,6 +104,23 @@ private:
 	WorldView world_;
 	engine::net::InputCommand input_;
 	bool autopilot_ = false;
+
+	// What the HUD animates, from one frame's view to the next.
+	struct Feel {
+		int health = -1;          // This player's, last frame; -1 before there is one.
+		Phase phase = Phase::Lobby;
+		std::uint32_t kills = 0;
+		float hurt = 0;           // 1 at a hit taken, dying away: the red at the screen's edges.
+		float kill_pop = 0;       // 1 at a kill, dying away: the counter swells.
+		float banner = 0;         // Seconds the banner has left.
+		std::string banner_text, banner_detail;
+		ImU32 banner_color = 0;
+		double clock = 0;         // Seconds of game UI, for pulses.
+	};
+	Feel feel_;
+	void feel_update();
+	void feel_ui(ImDrawList *, ImVec2 size);
+	void edge_arrow(ImDrawList *, ImVec2 size, Vec2 at, ImU32 color, const char *label);
 	Bot bot_{7};
 	float width_ = 1, height_ = 1;
 	std::vector<std::array<float, 4>> ui_rects_; // x0, y0, x1, y1 of last frame's buttons and panels.

@@ -13,6 +13,7 @@
 #include <engine/runtime/game_content.h>
 #include <engine/runtime/play_session.h>
 
+#include <algorithm>
 #include <array>
 #include <memory>
 #include <optional>
@@ -35,6 +36,8 @@ public:
 		max_shadows_ = quality;
 		max_shadow_distance_ = distance;
 	}
+	// A jolt to the camera, 0 to 1, that dies away in a fraction of a second: a hit taken, a shot fired.
+	void shake(float amount) { shake_ = std::min(1.0f, std::max(shake_, amount)); }
 	// What the scene lacks or the content could not give, for the log.
 	std::vector<std::string> take_problems();
 
@@ -69,6 +72,8 @@ private:
 	std::vector<std::string> problems_;
 	std::uint64_t frames_ = 0;
 	Vec2 focus_{};
+	float shake_ = 0;
+	double shake_time_ = 0;
 	bool focused_ = false;
 	engine::renderer::Frame last_;
 

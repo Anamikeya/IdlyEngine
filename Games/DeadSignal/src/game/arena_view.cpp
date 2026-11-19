@@ -264,7 +264,12 @@ Result<renderer::Frame> ArenaView::frame(const WorldView &view, double aspect, d
 		const float k = static_cast<float>(std::clamp(seconds * 6.0, 0.0, 1.0));
 		focus_ = focus_ + (*view.me_at - focus_) * k;
 	}
-	const std::array<double, 3> target{static_cast<double>(focus_.x), 0, static_cast<double>(focus_.z)};
+	// A jolt moves the whole camera a few centimetres, on two rhythms so it does not read as a wobble.
+	shake_time_ += seconds;
+	const double jolt = static_cast<double>(shake_) * static_cast<double>(shake_) * 0.35;
+	const double jx = jolt * std::sin(shake_time_ * 71.0), jz = jolt * std::sin(shake_time_ * 53.0 + 1.3);
+	shake_ = std::max(0.0f, shake_ - static_cast<float>(seconds) * 3.5f);
+	const std::array<double, 3> target{static_cast<double>(focus_.x) + jx, 0, static_cast<double>(focus_.z) + jz};
 	const std::array<double, 3> eye{target[0], 12.5, target[2] + 7.5};
 	std::array<double, 3> f{target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]};
 	const double fl = std::sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);

@@ -244,6 +244,7 @@ void App::update(std::chrono::nanoseconds now, double seconds, const Controls &c
 		}
 	}
 	if (!session_) {
+		feel_ = {};
 		return;
 	}
 	session_->update(now, input_);
@@ -256,11 +257,163 @@ void App::update(std::chrono::nanoseconds now, double seconds, const Controls &c
 		log("Joined");
 	}
 	world_ = session_->view(now);
+	feel_update();
 	if (autopilot_ && session_->mode() == Mode::Solo) {
 		if (world_.state.phase == Phase::Lobby) {
 			session_->start();
 		} else if (world_.state.phase == Phase::Over) {
 			session_->restart();
+		}
+	}
+}
+
+namespace {
+ImU32 faded(ImU32 color, float alpha)
+{
+	const ImU32 a = static_cast<ImU32>(static_cast<float>((color >> IM_COL32_A_SHIFT) & 0xFF) * std::clamp(alpha, 0.0f, 1.0f));
+	return (color & ~static_cast<ImU32>(IM_COL32_A_MASK)) | (a << IM_COL32_A_SHIFT);
+}
+} // namespace
+
+// What changed since the last frame's view, as things the HUD and the camera play out over the next moments.
+void App::feel_update()
+{
+	const float dt = static_cast<float>(std::clamp(seconds_, 0.0, 0.1));
+	feel_.clock += static_cast<double>(dt);
+	feel_.hurt = std::max(0.0f, feel_.hurt - dt * 2.5f);
+	feel_.kill_pop = std::max(0.0f, feel_.kill_pop - dt * 4.0f);
+	feel_.banner = std::max(0.0f, feel_.banner - dt);
+	const auto &st = world_.state;
+	if (const auto *me = survivor_of(world_, world_.me)) {
+		if (feel_.health >= 0 && me->health < feel_.health) {
+			feel_.hurt = 1;
+			view_->shake(0.6f);
+		}
+		feel_.health = me->health;
+	} else {
+		feel_.health = -1;
+	}
+	for (const auto &shot : world_.new_shots) {
+		if (shot.slot == world_.me) {
+			view_->shake(0.18f);
+		}
+	}
+	if (st.kills > feel_.kills) {
+		feel_.kill_pop = 1;
+	}
+	feel_.kills = st.kills;
+	if (st.phase != feel_.phase) {
+		char text[64] = "", detail[64] = "";
+		if (st.phase == Phase::Wave) {
+			std::snprintf(text, sizeof text, "WAVE %u", static_cast<unsigned>(st.wave));
+			std::snprintf(detail, sizeof detail, "%u zombies", static_cast<unsigned>(st.zombies_left));
+			feel_.banner_color = white;
+		} else if (st.phase == Phase::Intermission && feel_.phase == Phase::Wave) {
+			std::snprintf(text, sizeof text, "WAVE %u CLEARED", static_cast<unsigned>(st.wave));
+			if (world_.roster.size() > 1) {
+				std::snprintf(detail, sizeof detail, "Everyone is back on their feet");
+			}
+			feel_.banner_color = amber;
+		} else if (st.phase == Phase::Intermission) {
+			std::snprintf(text, sizeof text, "GET READY");
+			feel_.banner_color = amber;
+		}
+		feel_.banner_text = text;
+		feel_.banner_detail = detail;
+		feel_.banner = text[0] ? 2.4f : 0.0f;
+		feel_.phase = st.phase;
+	}
+}
+
+// An arrow at the screen's edge towards something out of sight; nothing when it is in view.
+void App::edge_arrow(ImDrawList *draw, ImVec2 size, Vec2 at, ImU32 color, const char *label)
+{
+	const float u = platform_.ui_scale, margin = 34 * u;
+	const ImVec2 centre{size.x / 2, size.y / 2};
+	ImVec2 d{0, 0};
+	if (const auto p = view_->to_screen(at.x, 1.0f, at.z, size.x, size.y)) {
+		if ((*p)[0] > margin && (*p)[0] < size.x - margin && (*p)[1] > margin && (*p)[1] < size.y - margin) {
+			return;
+		}
+		d = {(*p)[0] - centre.x, (*p)[1] - centre.y};
+	} else if (world_.me_at) {
+		d = {at.x - world_.me_at->x, at.z - world_.me_at->z}; // The camera looks down: east is right, south is down.
+	}
+	const float l = std::hypot(d.x, d.y);
+	if (l < 1e-3f) {
+		return;
+	}
+	d = {d.x / l, d.y / l};
+	const float reach = std::min(std::abs(d.x) > 1e-4f ? (centre.x - margin) / std::abs(d.x) : 1e9f,
+		std::abs(d.y) > 1e-4f ? (centre.y - margin) / std::abs(d.y) : 1e9f);
+	const ImVec2 tip{centre.x + d.x * reach, centre.y + d.y * reach};
+	const ImVec2 side{-d.y, d.x};
+	const float len = 16 * u, half = 9 * u;
+	const ImVec2 a{tip.x - d.x * len + side.x * half, tip.y - d.y * len + side.y * half};
+	const ImVec2 b{tip.x - d.x * len - side.x * half, tip.y - d.y * len - side.y * half};
+	draw->AddTriangleFilled(tip, a, b, color);
+	draw->AddTriangle(tip, a, b, IM_COL32(0, 0, 0, 160), 1.5f * u);
+	if (label && label[0]) {
+		hud_centered(draw, {tip.x - d.x * (len + 14 * u), tip.y - d.y * (len + 14 * u)}, 10 * u, color, label);
+	}
+}
+
+// Under the HUD: the red of a hit at the screen's edges, where this player is aiming, who is out of sight, and the
+// banner of a wave beginning or cleared.
+void App::feel_ui(ImDrawList *draw, ImVec2 size)
+{
+	const float u = platform_.ui_scale;
+	const auto &st = world_.state;
+	const auto *me = survivor_of(world_, world_.me);
+	const bool up = me && !(me->flags & flag_down);
+
+	// Where the shots will go: a faint line from the survivor the way it faces.
+	if (up && controls_live() && st.phase != Phase::Lobby && world_.me_at) {
+		const Vec2 from = *world_.me_at, dir{-std::sin(me->yaw), -std::cos(me->yaw)};
+		const float reach = std::min(6.0f, ray_to_wall(view_->arena(), from, dir, 6.0f));
+		const auto a = view_->to_screen(from.x + dir.x * 0.7f, 1.15f, from.z + dir.z * 0.7f, size.x, size.y);
+		const auto b = view_->to_screen(from.x + dir.x * reach, 1.15f, from.z + dir.z * reach, size.x, size.y);
+		if (a && b && reach > 0.9f) {
+			draw->AddLine({(*a)[0], (*a)[1]}, {(*b)[0], (*b)[1]}, color_of(world_.me, 70), 1.5f * u);
+			draw->AddCircleFilled({(*b)[0], (*b)[1]}, 2.5f * u, color_of(world_.me, 130));
+		}
+	}
+
+	// Red at the edges: a hit just taken, and a slow pulse while health is low.
+	float red_alpha = feel_.hurt * 0.6f;
+	if (up && me->health <= 30 && st.phase != Phase::Over) {
+		red_alpha = std::max(red_alpha, 0.22f + 0.12f * static_cast<float>(std::sin(feel_.clock * 5.0)));
+	}
+	if (red_alpha > 0.01f) {
+		const ImU32 edge = IM_COL32(210, 20, 20, static_cast<int>(std::clamp(red_alpha, 0.0f, 1.0f) * 255)), none = IM_COL32(210, 20, 20, 0);
+		const float t = std::min(size.x, size.y) * 0.24f;
+		draw->AddRectFilledMultiColor({0, 0}, {size.x, t}, edge, edge, none, none);
+		draw->AddRectFilledMultiColor({0, size.y - t}, {size.x, size.y}, none, none, edge, edge);
+		draw->AddRectFilledMultiColor({0, 0}, {t, size.y}, edge, none, none, edge);
+		draw->AddRectFilledMultiColor({size.x - t, 0}, {size.x, size.y}, none, edge, edge, none);
+	}
+
+	// Out of sight: teammates who are down, and the last few zombies of a wave.
+	if (st.phase == Phase::Wave || st.phase == Phase::Intermission) {
+		for (const auto &e : world_.world.entities) {
+			if (e.kind == static_cast<std::uint8_t>(Kind::Survivor)) {
+				if (e.owner != world_.me && (e.flags & flag_down)) {
+					edge_arrow(draw, size, {e.x, e.z}, color_of(e.owner), "DOWN");
+				}
+			} else if (st.phase == Phase::Wave && st.zombies_left <= 3 && !(e.flags & flag_dying)) {
+				edge_arrow(draw, size, {e.x, e.z}, red, "");
+			}
+		}
+	}
+
+	// The banner: in quickly and a little large, out slowly.
+	if (feel_.banner > 0 && screen_ == Screen::Game) {
+		const float since = 2.4f - feel_.banner;
+		const float alpha = std::min({since / 0.15f, feel_.banner / 0.6f, 1.0f});
+		const float swell = 1 + 0.3f * std::max(0.0f, 1 - since / 0.25f);
+		hud_centered(draw, {size.x / 2, size.y * 0.3f}, 38 * u * swell, faded(feel_.banner_color, alpha), feel_.banner_text.c_str(), size.x * 0.9f);
+		if (!feel_.banner_detail.empty()) {
+			hud_centered(draw, {size.x / 2, size.y * 0.3f + 34 * u}, 14 * u, faded(white, alpha), feel_.banner_detail.c_str(), size.x * 0.9f);
 		}
 	}
 }
@@ -370,6 +523,10 @@ void App::title_ui(ImDrawList *draw, ImVec2 size)
 	if (platform_.quit && button("Quit", {x, y}, b)) {
 		platform_.quit();
 	}
+	hud_centered(draw, {size.x / 2, size.y - 22 * u}, 11 * u, dim,
+		platform_.touch ? "Left thumb moves. Hold FIRE to shoot; slide on it to aim. Stand by a downed teammate to get them up."
+						: "WASD moves, the mouse aims, the left button fires, Esc opens the menu. Stand by a downed teammate to get them up.",
+		size.x * 0.94f);
 }
 
 void App::join_ui(ImDrawList *draw, ImVec2 size)
@@ -454,6 +611,7 @@ void App::game_ui(ImDrawList *draw, ImVec2 size)
 {
 	const float u = platform_.ui_scale;
 	const auto &st = world_.state;
+	feel_ui(draw, size);
 	// Over every other survivor: a health bar, and when down how far a revive has come.
 	for (const auto &e : world_.world.entities) {
 		if (e.kind != static_cast<std::uint8_t>(Kind::Survivor)) {
@@ -508,7 +666,7 @@ void App::game_ui(ImDrawList *draw, ImVec2 size)
 	// Top right: kills, then the pause button.
 	char kills[48];
 	std::snprintf(kills, sizeof kills, "%u KILLS", st.kills);
-	hud_centered(draw, {size.x - 110 * u, 22 * u}, 14 * u, dim, kills);
+	hud_centered(draw, {size.x - 110 * u, 22 * u}, 14 * u * (1 + 0.35f * feel_.kill_pop), feel_.kill_pop > 0 ? white : dim, kills);
 	const float s = 40 * u;
 	if (screen_ == Screen::Game && button("II", {size.x - s - 12 * u, 12 * u}, {s, s})) {
 		back();
