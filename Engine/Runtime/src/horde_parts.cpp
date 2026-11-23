@@ -19,21 +19,36 @@ std::string lower(std::string text)
 
 std::array<std::optional<std::size_t>, std::size_t(horde::Clip::Count)> HordeDrawing::match_clips(const animation::ClipSet &clips)
 {
+	// Zombie-like first: a bite or a punch before a sword's attack.
 	static const std::array<std::vector<const char *>, std::size_t(horde::Clip::Count)> words{{
 		{"idle"},
 		{"walk"},
 		{"run", "jog", "sprint"},
-		{"attack", "punch", "bite", "swing", "slash"},
+		{"bite", "punch", "attack", "swing", "slash"},
 		{"hit", "react", "stagger", "flinch"},
 		{"death", "die", "dead"},
 	}};
 	std::array<std::optional<std::size_t>, std::size_t(horde::Clip::Count)> found;
 	for (std::size_t kind = 0; kind < words.size(); ++kind) {
 		for (const char *word : words[kind]) {
-			for (std::size_t c = 0; c < clips.size() && !found[kind]; ++c) {
-				if (lower(clips.name(c)).find(word) != std::string::npos) found[kind] = c;
+			// A name that starts with the word ("Idle_Loop") beats one that only has it ("Crouch_Idle_Loop"); then the
+			// shortest ("Walk_Loop" over "Walk_Formal_Loop").
+			std::optional<std::size_t> best;
+			bool best_starts = false;
+			for (std::size_t c = 0; c < clips.size(); ++c) {
+				const std::string name = lower(clips.name(c));
+				const auto at = name.find(word);
+				if (at == std::string::npos) continue;
+				const bool starts = at == 0;
+				if (!best || (starts && !best_starts) || (starts == best_starts && name.size() < clips.name(*best).size())) {
+					best = c;
+					best_starts = starts;
+				}
 			}
-			if (found[kind]) break;
+			if (best) {
+				found[kind] = best;
+				break;
+			}
 		}
 	}
 	// What is missing borrows: run from walk, walk from idle, idle from the first clip.

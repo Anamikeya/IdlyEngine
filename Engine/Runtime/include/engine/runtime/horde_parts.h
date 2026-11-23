@@ -32,6 +32,12 @@ public:
 	// game without a horde. Problems (a spawner with no model) go to `problem` once each.
 	void add(SceneParts &parts, const SceneView &view, const gameplay::Game &game, const std::function<void(const std::string &)> &problem);
 	const HordeDrawStats &stats() const { return stats_; }
+	// The clip a spawner's agents play for `kind`, once drawn; empty when none was found.
+	std::string clip_for(EntityId spawner, horde::Clip kind) const
+	{
+		const auto found = looks_.find(spawner);
+		return found == looks_.end() ? std::string() : found->second.names[std::size_t(kind)];
+	}
 
 	// The clip of each horde clip kind in `clips`, by the names above: indices into the clip set, or nothing.
 	static std::array<std::optional<std::size_t>, std::size_t(horde::Clip::Count)> match_clips(const animation::ClipSet &clips);

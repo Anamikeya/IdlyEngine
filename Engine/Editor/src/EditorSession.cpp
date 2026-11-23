@@ -1893,6 +1893,7 @@ std::string to_utf8(const std::filesystem::path &path) {
 }
 } // namespace
 runtime::HordeDrawStats EditorSession::horde_drawn() const { return play_ ? play_->horde_drawing().stats() : runtime::HordeDrawStats{}; }
+std::string EditorSession::horde_clip(EntityId spawner, horde::Clip kind) const { return play_ ? play_->horde_drawing().clip_for(spawner, kind) : std::string(); }
 std::filesystem::path EditorSession::project_scene_path(const std::string &scene) const { return project_ / from_utf8(scene); }
 Result<void> EditorSession::set_start_scene(const std::string &scene) {
     if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");

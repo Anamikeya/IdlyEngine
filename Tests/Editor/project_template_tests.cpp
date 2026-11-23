@@ -254,5 +254,13 @@ ENGINE_TEST(a_horde_project_starts_on_its_arena_and_its_horde_plays)
 	const auto drawn = s.horde_drawn();
 	ENGINE_CHECK_EQ(drawn.drawn, s.game()->horde()->size());
 	ENGINE_CHECK_EQ(drawn.posed, drawn.drawn); // The Mannequin's clips were found.
+	// The right ones among its 47: starting with the word wins, then the shortest.
+	const EntityId spawner = s.game()->horde_spawners().front();
+	ENGINE_CHECK_EQ(s.horde_clip(spawner, horde::Clip::Idle), std::string("Idle_Loop"));
+	ENGINE_CHECK_EQ(s.horde_clip(spawner, horde::Clip::Walk), std::string("Walk_Loop"));
+	ENGINE_CHECK_EQ(s.horde_clip(spawner, horde::Clip::Run), std::string("Jog_Fwd_Loop"));
+	ENGINE_CHECK_EQ(s.horde_clip(spawner, horde::Clip::Attack), std::string("Punch_Jab"));
+	ENGINE_CHECK_EQ(s.horde_clip(spawner, horde::Clip::Hit), std::string("Hit_Head"));
+	ENGINE_CHECK_EQ(s.horde_clip(spawner, horde::Clip::Die), std::string("Death01"));
 	ENGINE_REQUIRE(s.stop());
 }
