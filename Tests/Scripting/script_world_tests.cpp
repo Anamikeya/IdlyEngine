@@ -516,3 +516,46 @@ return S
 	const auto second = run();
 	ENGINE_CHECK(first == second);
 }
+
+ENGINE_TEST(scripts_spawn_and_strike_the_horde)
+{
+	World w;
+	w.script("Director", R"lua(local S = {}
+function S:tick()
+	local t = engine.ticks()
+	if t == 1 then
+		self.active = engine.horde.active()
+		self.spawned = engine.horde.spawn(engine.find("Spawner"), 4)
+		self.count = engine.horde.count()
+	elseif t == 2 then
+		self.killed = engine.horde.damage(Vec3(0, 0, -10), 3, 1000)
+		self.kills = engine.horde.kills()
+		self.after = engine.horde.count()
+		engine.horde.set_spawning(engine.find("Spawner"), false)
+	elseif t == 3 then
+		engine.horde.spawn(engine.find("Referee"), 1)
+	end
+end
+return S
+)lua");
+	w.rules();
+	Components spawner;
+	spawner.behaviors = {{"horde_spawner", {{"rate", 0}, {"scatter", 0.5}, {"points", 5}}}};
+	w.add("Spawner", at(0, 0, -10), spawner);
+	const auto director = w.add("Referee", {}, World::scripted("Director"));
+	w.begin();
+	ENGINE_REQUIRE(w.game != nullptr && w.game->horde() != nullptr);
+	w.ticks(3);
+	ENGINE_CHECK(w.flag(director, "active"));
+	ENGINE_CHECK_NEAR(w.number(director, "spawned"), 4.0, 0);
+	ENGINE_CHECK_NEAR(w.number(director, "count"), 4.0, 0);
+	ENGINE_CHECK_NEAR(w.number(director, "killed"), 4.0, 0);
+	ENGINE_CHECK_NEAR(w.number(director, "kills"), 4.0, 0);
+	ENGINE_CHECK_NEAR(w.number(director, "after"), 0.0, 0);
+	ENGINE_CHECK_EQ(w.game->hud().score, 20);
+	// The referee is no spawner: an error at its line.
+	const auto errors = w.errors();
+	ENGINE_REQUIRE(errors.size() == 1);
+	ENGINE_CHECK(contains(errors[0].message, "not a horde spawner"));
+	ENGINE_CHECK_EQ(errors[0].line, 14);
+}

@@ -109,6 +109,9 @@ public:
 
 	// One agent now, at `at` (moved out of walls); its id, or nothing when the horde is full.
 	std::optional<std::uint32_t> spawn(const AgentKind &, Vec2 at, std::uint32_t spawner = UINT32_MAX);
+	// Up to `count` agents from a spawner now, at its points or in its area, past its rate but within the horde's
+	// limit; how many came.
+	std::uint32_t spawn_from(std::uint32_t spawner, std::uint32_t count);
 	// Advances everything by `seconds` (a fixed step suits it best).
 	void step(float seconds);
 
@@ -120,6 +123,8 @@ public:
 	std::optional<std::uint32_t> nearest(Vec2 at, float range) const;
 	// Every living agent kills now (the end of a wave, a test).
 	void kill_all();
+	// `amount` to every living agent within `radius` of `at`, pushed outwards; how many it killed.
+	std::uint32_t damage_within(Vec2 at, float radius, float amount);
 
 	// ---- What there is, as arrays the renderer and the network read; index i is one agent ----
 	std::size_t size() const { return id_.size(); }     // Dying ones included until removed.
@@ -146,6 +151,7 @@ public:
 private:
 	void rebuild_flow();
 	void spawn_from_spawners(float seconds);
+	Vec2 spawn_point(const Spawner &);
 	Vec2 flow_direction(Vec2 at) const;
 	void remove(std::size_t index);
 	Vec2 resolve_walls(Vec2 from, Vec2 to, float radius) const;

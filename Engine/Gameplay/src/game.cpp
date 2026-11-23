@@ -130,6 +130,11 @@ const std::vector<BehaviorComponent>& behavior_templates()
 		{"dust_effect", {{"min_speed", 3}, {"cooldown", 0.25}}},
 		{"breakable", {{"shards", 10}, {"speed", 2.5}}},
 		{"shard", {{"lifetime", 6}, {"density", 2500}}},
+		// Milestone 9: the entity's model is what the horde looks like; its children, if any, are where agents appear.
+		{"horde_spawner", {{"rate", 2}, {"max_alive", 60}, {"total", 0}, {"health", 60}, {"speed_min", 1.1}, {"speed_max", 1.6},
+						   {"runner_chance", 0.15}, {"runner_speed", 3.6}, {"attack_range", 0.9}, {"attack_damage", 8}, {"attack_interval", 1.2},
+						   {"scatter", 1.5}, {"area_x", 0}, {"area_z", 0}, {"variations", 1}, {"points", 10}, {"active", 1}}},
+		{"horde_target", {{"radius", 0.45}}},
 	};
 	return templates;
 }
@@ -238,6 +243,27 @@ struct Game::Impl {
 	std::vector<std::string> issues;
 	std::vector<commands::Command> batch;
 	std::set<EntityId> removing;
+	// Hordes (Milestone 9).
+	std::unique_ptr<horde::HordeWorld> horde;
+	std::vector<EntityId> horde_spawner_entities;
+	std::vector<int> horde_points; // Score a kill gives, by spawner.
+	std::vector<EntityId> horde_targets;
+	std::vector<horde::Event> horde_events;
+	std::map<EntityId, bool> horde_spawning; // What scripts set, over the behavior's `active`.
+
+	std::optional<std::uint32_t> spawner_index(EntityId id) const
+	{
+		for (std::size_t i = 0; i < horde_spawner_entities.size(); ++i)
+			if (horde_spawner_entities[i] == id) return std::uint32_t(i);
+		return std::nullopt;
+	}
+	void score_horde_kill(std::uint32_t agent)
+	{
+		const auto index = horde->index_of(agent);
+		const std::size_t spawner = index ? horde->looks()[*index] : horde_points.size();
+		state().score += spawner < horde_points.size() ? horde_points[spawner] : 10;
+		++counters.horde_kills;
+	}
 
 	Impl(Scene& s, commands::CommandBus& b, ScenePhysics& p, double step)
 		: scene(s), bus(b), physics(p), world(s.ecs().native()), dt(step)
@@ -364,6 +390,8 @@ struct Game::Impl {
 					shard_template = record.id;
 					shard_lifetime = std::clamp(number("lifetime", 6), 0.1, 600.0);
 					shard_density = std::max(number("density", 2500), 1.0);
+				} else if (b.type == "horde_spawner" || b.type == "horde_target") {
+					// Set up below, once every entity is known.
 				} else {
 					issues.push_back("Unknown behavior '" + b.type + "' on '" + record.name + "'");
 				}
@@ -371,6 +399,7 @@ struct Game::Impl {
 		}
 		rules.targets_remaining = rules.targets_total;
 		world.set<GameState>(rules);
+		parse_horde(snapshot);
 		if (!player) {
 			return;
 		}
@@ -488,6 +517,149 @@ struct Game::Impl {
 		native(created.value().created.front()).set<Effect>({effect_lifetime});
 	}
 
+	// The ground plan of an entity's box colliders: their corners in the world, as boxes on the ground.
+	std::vector<horde::Box> footprints(const EntityRecord& record, float& low, float& high) const
+	{
+		std::vector<horde::Box> boxes;
+		const auto w = scene.world_transform(record.id);
+		if (!w) {
+			return boxes;
+		}
+		const auto& m = w->matrix;
+		for (const auto& c : record.components.colliders) {
+			if (c.shape != ColliderShape::Box) {
+				continue;
+			}
+			horde::Box box{{1e9f, 1e9f}, {-1e9f, -1e9f}};
+			low = 1e9f;
+			high = -1e9f;
+			for (int k = 0; k < 8; ++k) {
+				const double x = c.center.x + ((k & 1) ? c.half_extents.x : -c.half_extents.x);
+				const double y = c.center.y + ((k & 2) ? c.half_extents.y : -c.half_extents.y);
+				const double z = c.center.z + ((k & 4) ? c.half_extents.z : -c.half_extents.z);
+				const float wx = float(m[0] * x + m[4] * y + m[8] * z + m[12]);
+				const float wy = float(m[1] * x + m[5] * y + m[9] * z + m[13]);
+				const float wz = float(m[2] * x + m[6] * y + m[10] * z + m[14]);
+				box.min = {std::min(box.min.x, wx), std::min(box.min.z, wz)};
+				box.max = {std::max(box.max.x, wx), std::max(box.max.z, wz)};
+				low = std::min(low, wy);
+				high = std::max(high, wy);
+			}
+			boxes.push_back(box);
+		}
+		return boxes;
+	}
+
+	void parse_horde(const SceneSnapshot& snapshot)
+	{
+		std::vector<const EntityRecord*> spawners;
+		for (const EntityRecord& record : snapshot.entities) {
+			if (find_behavior(record, "horde_spawner")) spawners.push_back(&record);
+			if (find_behavior(record, "horde_target")) horde_targets.push_back(record.id);
+		}
+		if (spawners.empty()) {
+			return;
+		}
+		// The level: everything with a box collider and no dynamic body. What lies below knee height is floor; above
+		// head height, roof. The floor's extent is the level's.
+		horde::Box bounds{{1e9f, 1e9f}, {-1e9f, -1e9f}};
+		std::vector<horde::Box> walls;
+		for (const EntityRecord& record : snapshot.entities) {
+			if (record.components.colliders.empty() || (record.components.body && record.components.body->kind == BodyKind::Dynamic)) {
+				continue;
+			}
+			float low = 0, high = 0;
+			for (const auto& box : footprints(record, low, high)) {
+				bounds.min = {std::min(bounds.min.x, box.min.x), std::min(bounds.min.z, box.min.z)};
+				bounds.max = {std::max(bounds.max.x, box.max.x), std::max(bounds.max.z, box.max.z)};
+				if (high > 0.4f && low < 2.0f) walls.push_back(box);
+			}
+		}
+		if (bounds.min.x > bounds.max.x) {
+			bounds = {{-30, -30}, {30, 30}};
+		}
+		horde::Settings settings;
+		settings.seed = 0x5eed;
+		horde = std::make_unique<horde::HordeWorld>(settings);
+		horde->set_level({{bounds.min.x - 1, bounds.min.z - 1}, {bounds.max.x + 1, bounds.max.z + 1}}, std::move(walls));
+		for (const EntityRecord* record : spawners) {
+			const BehaviorComponent& b = *find_behavior(*record, "horde_spawner");
+			const auto number = [&](const char* key, double fallback) { return value_of(b, key, fallback); };
+			horde::Spawner s;
+			s.kind.look = std::uint8_t(horde_spawner_entities.size());
+			s.kind.variations = std::uint8_t(std::clamp(number("variations", 1), 1.0, 16.0));
+			s.kind.health = float(std::max(number("health", 60), 1.0));
+			s.kind.speed_min = float(std::max(number("speed_min", 1.1), 0.0));
+			s.kind.speed_max = float(std::max(number("speed_max", 1.6), double(s.kind.speed_min)));
+			s.kind.runner_chance = float(std::clamp(number("runner_chance", 0.15), 0.0, 1.0));
+			s.kind.runner_speed = float(std::max(number("runner_speed", 3.6), 0.0));
+			s.kind.attack_range = float(std::max(number("attack_range", 0.9), 0.1));
+			s.kind.attack_damage = float(std::max(number("attack_damage", 8), 0.0));
+			s.kind.attack_interval = float(std::max(number("attack_interval", 1.2), 0.1));
+			s.scatter = float(std::max(number("scatter", 1.5), 0.0));
+			s.rate = float(std::max(number("rate", 2), 0.0));
+			s.max_alive = std::uint32_t(std::clamp(number("max_alive", 60), 0.0, 4096.0));
+			s.total = std::uint32_t(std::clamp(number("total", 0), 0.0, 1e9));
+			s.active = number("active", 1) != 0;
+			// Where agents appear: the spawner's children, or its own place, or an area round it.
+			const auto at = [&](EntityId id) {
+				const auto w = scene.world_transform(id);
+				return w ? horde::Vec2{float(w->matrix[12]), float(w->matrix[14])} : horde::Vec2{};
+			};
+			for (const EntityRecord& child : snapshot.entities) {
+				if (child.parent == record->id) s.points.push_back(at(child.id));
+			}
+			const double area_x = number("area_x", 0), area_z = number("area_z", 0);
+			if (s.points.empty() && (area_x > 0 || area_z > 0)) {
+				const auto c = at(record->id);
+				s.area = {{c.x - float(area_x), c.z - float(area_z)}, {c.x + float(area_x), c.z + float(area_z)}};
+			} else if (s.points.empty()) {
+				s.points.push_back(at(record->id));
+			}
+			horde->add_spawner(std::move(s));
+			horde_spawner_entities.push_back(record->id);
+			horde_points.push_back(int(number("points", 10)));
+		}
+	}
+
+	// The horde's tick: it chases the player and the horde targets, and what it does becomes damage and score.
+	void update_horde()
+	{
+		horde_events.clear();
+		if (!horde) {
+			return;
+		}
+		std::vector<horde::Target> targets;
+		const auto add = [&](EntityId id, float radius) {
+			if (!alive(id) || native(id).has<Fallen>()) return;
+			if (const auto w = scene.world_transform(id)) targets.push_back({std::uint32_t(id), {float(w->matrix[12]), float(w->matrix[14])}, radius, true});
+		};
+		if (player) add(player, 0.45f);
+		for (const EntityId id : horde_targets) {
+			const auto record = scene.inspect(id);
+			const auto* b = record ? find_behavior(*record, "horde_target") : nullptr;
+			add(id, b ? float(value_of(*b, "radius", 0.45)) : 0.45f);
+		}
+		horde->set_targets(std::move(targets));
+		// Spawning waits for the round to start; the horde still moves in Ready so a scene can be looked at.
+		for (std::uint32_t i = 0; i < horde->spawner_count(); ++i) {
+			const auto record = scene.inspect(horde_spawner_entities[i]);
+			const auto* b = record ? find_behavior(*record, "horde_spawner") : nullptr;
+			const auto set = horde_spawning.find(horde_spawner_entities[i]);
+			const bool on = set != horde_spawning.end() ? set->second : (!b || value_of(*b, "active", 1) != 0);
+			horde->spawner(i).active = state().phase == GamePhase::Playing && on;
+		}
+		horde->step(float(dt));
+		for (const auto& e : horde->take_events()) {
+			if (e.kind == horde::EventKind::Attacked) {
+				++counters.horde_attacks;
+				const EntityId target = EntityId(e.target);
+				queued.push_back({target, double(e.amount), DamageCause::Horde, {0, 0, 0}, {e.position.x, 1.0f, e.position.z}});
+			}
+			horde_events.push_back(e);
+		}
+	}
+
 	void fire(WeaponComponent& weapon)
 	{
 		const auto ray = aim();
@@ -504,6 +676,33 @@ struct Game::Impl {
 		physics::RaycastFilter filter;
 		filter.ignore = player;
 		const auto hit = physics.raycast(origin, direction, float(weapon.range), filter);
+		// A horde agent nearer than what the ray hit takes the shot: agents are cylinders a person tall.
+		if (horde) {
+			const float flat = std::sqrt(direction.x * direction.x + direction.z * direction.z);
+			if (flat > 1e-3f) {
+				const horde::Vec2 from{origin.x, origin.z}, along{direction.x / flat, direction.z / flat};
+				const float reach = (hit ? hit->distance : float(weapon.range)) * flat;
+				if (const auto agent = horde->raycast(from, along, reach)) {
+					const float t = agent->second / flat; // Along the 3D ray.
+					const float y = origin.y + direction.y * t;
+					if (y > -0.1f && y < 2.0f) {
+						const PVec3 point{origin.x + direction.x * t, y, origin.z + direction.z * t};
+						shot.point = point;
+						shot.normal = {-direction.x, -direction.y, -direction.z};
+						shot.horde_agent = agent->first;
+						shot.horde_kill = horde->damage(agent->first, float(weapon.damage), {along.x * 0.25f, along.z * 0.25f});
+						++counters.horde_hits;
+						hit_marker = 1;
+						if (shot.horde_kill) {
+							score_horde_kill(agent->first); // A dying agent is still in the arrays: its look is its spawner's.
+						}
+						spawn_effect(point, shot.normal);
+						shots.push_back(shot);
+						return;
+					}
+				}
+			}
+		}
 		if (hit) {
 			shot.entity = hit->entity;
 			shot.point = hit->point;
@@ -970,6 +1169,7 @@ void Game::pre_physics()
 		g.update_weapon();
 	}
 	g.update_movers();
+	g.update_horde();
 	g.update_enemies();
 	g.update_effects();
 	g.submit();
@@ -1002,7 +1202,9 @@ void Game::post_physics()
 	if (rules.phase != GamePhase::Playing) {
 		return;
 	}
-	if (rules.targets_total > 0 && rules.targets_remaining <= 0) {
+	if (g.horde && g.player && (!g.alive(g.player) || g.native(g.player).has<Fallen>())) {
+		rules.phase = GamePhase::Lost;
+	} else if (rules.targets_total > 0 && rules.targets_remaining <= 0) {
 		rules.phase = GamePhase::Won;
 	} else if (rules.elapsed >= rules.time_limit) {
 		rules.phase = GamePhase::Lost;
@@ -1065,6 +1267,37 @@ std::vector<EntityId> Game::standing_targets() const
 	return ids;
 }
 const std::vector<std::string>& Game::setup_issues() const noexcept { return impl_->issues; }
+const horde::HordeWorld* Game::horde() const noexcept { return impl_->horde.get(); }
+horde::HordeWorld* Game::horde() noexcept { return impl_->horde.get(); }
+const std::vector<EntityId>& Game::horde_spawners() const noexcept { return impl_->horde_spawner_entities; }
+const std::vector<horde::Event>& Game::horde_events() const noexcept { return impl_->horde_events; }
+std::size_t Game::spawn_horde(EntityId spawner, std::size_t count)
+{
+	auto& g = *impl_;
+	const auto index = g.horde ? g.spawner_index(spawner) : std::nullopt;
+	return index ? g.horde->spawn_from(*index, std::uint32_t(std::min<std::size_t>(count, 4096))) : 0;
+}
+bool Game::set_horde_spawning(EntityId spawner, bool on)
+{
+	auto& g = *impl_;
+	if (!g.horde || !g.spawner_index(spawner)) return false;
+	g.horde_spawning[spawner] = on;
+	return true;
+}
+std::size_t Game::damage_horde(physics::Vec3 center, double radius, double amount)
+{
+	auto& g = *impl_;
+	if (!g.horde) return 0;
+	// Each killed agent is scored as its spawner says.
+	std::vector<std::uint32_t> before(g.horde->ids());
+	std::vector<horde::State> states(g.horde->states());
+	const auto killed = g.horde->damage_within({center.x, center.z}, float(radius), float(amount));
+	for (std::size_t i = 0; i < before.size(); ++i) {
+		const auto now = g.horde->index_of(before[i]);
+		if (states[i] != horde::State::Dying && now && g.horde->states()[*now] == horde::State::Dying) g.score_horde_kill(before[i]);
+	}
+	return killed;
+}
 
 void Game::add_score(int points, std::string_view message)
 {

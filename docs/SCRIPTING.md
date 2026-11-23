@@ -86,7 +86,7 @@ All are optional. They are called on the instances in the order of their entitie
 | `on_hit(other, speed, point, normal)` | A collider of this entity hit another hard enough to report (colliders with **Events** on) |
 | `on_trigger_enter(other)` | Another entity's collider entered this entity's sensor, or this one entered another's |
 | `on_trigger_exit(other)` | It left |
-| `on_damage(amount, cause, point)` | This entity's health was hurt: cause `"weapon"`, `"impact"` or `"script"` |
+| `on_damage(amount, cause, point)` | This entity's health was hurt: cause `"weapon"`, `"impact"`, `"script"` or `"horde"` |
 | `on_death()` | Its health ran out. The entity may already be gone, so this should not use `self.entity` |
 | `on_clip_event(name, point)` | Its animation crossed a clip event, such as a footstep, at `point` |
 | `on_stop()` | Play is stopping |
@@ -149,6 +149,12 @@ the end of the ticks before physics, and at the end of the events and late ticks
 | `engine.game.targets()` | The targets still standing, as entities in ID order: not destroyed, and not fallen into a ragdoll |
 | `engine.game.player()`, `phase()`, `win()`, `lose()` | `phase()` is `"ready"`, `"playing"`, `"paused"`, `"won"` or `"lost"` |
 | `engine.game.load_scene("levels/two.scene")` | Go on in another scene of the project, named as `Game.project` names scenes. See below |
+| `engine.horde.active()` | The scene has a horde: an entity has a `horde_spawner` behavior |
+| `engine.horde.count()`, `kills()` | Agents alive now; agents killed since the run began |
+| `engine.horde.spawn(spawner[, count])` | `count` agents (1 by default) from a spawner entity now, at its points; how many came |
+| `engine.horde.set_spawning(spawner, on)` | Whether a spawner spawns by itself, at its rate (it also waits for the round to start) |
+| `engine.horde.damage(point, radius, amount)` | Hurts every agent within `radius` metres of a point, scored as shots are; how many died |
+| `engine.horde.kill_all()` | Every agent dies now, the end of a wave |
 | `print(...)`, `log.info(...)`, `log.warn(...)` | To the Message Log, with the script and line |
 | `require "/Game/Scripts/util"` | Another script, run once; returns what it returned |
 

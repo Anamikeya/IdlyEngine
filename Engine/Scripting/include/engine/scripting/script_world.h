@@ -94,6 +94,13 @@ public:
 	void fire_effect(EntityId entity, const Vector3& point, const Vector3& direction, double strength) override;
 	void ragdoll(EntityId entity) override;
 	bool has_game() const override { return game_ != nullptr; }
+	bool has_horde() const override { return game_ && game_->horde(); }
+	std::size_t horde_alive() const override;
+	std::uint64_t horde_kills() const override;
+	std::size_t horde_spawn(EntityId spawner, std::size_t count) override;
+	void horde_set_spawning(EntityId spawner, bool on) override;
+	std::size_t horde_damage(const Vector3& center, double radius, double amount) override;
+	void horde_kill_all() override;
 	int score() const override;
 	void add_score(int points, std::string_view message) override;
 	void announce(std::string_view message) override;

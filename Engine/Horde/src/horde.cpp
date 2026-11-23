@@ -286,6 +286,40 @@ std::optional<std::uint32_t> HordeWorld::spawn(const AgentKind &kind, Vec2 at, s
 	return id;
 }
 
+Vec2 HordeWorld::spawn_point(const Spawner &sp)
+{
+	if (!sp.points.empty()) {
+		const auto i = std::min<std::size_t>(std::size_t(random01() * float(sp.points.size())), sp.points.size() - 1);
+		const float a = random01() * 2 * pi, r = std::sqrt(random01()) * sp.scatter;
+		return sp.points[i] + Vec2{std::cos(a) * r, std::sin(a) * r};
+	}
+	return {sp.area.min.x + (sp.area.max.x - sp.area.min.x) * random01(), sp.area.min.z + (sp.area.max.z - sp.area.min.z) * random01()};
+}
+
+std::uint32_t HordeWorld::spawn_from(std::uint32_t spawner, std::uint32_t count)
+{
+	if (spawner >= spawners_.size()) return 0;
+	std::uint32_t made = 0;
+	for (; made < count; ++made) {
+		if (!spawn(spawners_[spawner].kind, spawn_point(spawners_[spawner]), spawner)) break;
+	}
+	return made;
+}
+
+std::uint32_t HordeWorld::damage_within(Vec2 at, float radius, float amount)
+{
+	std::vector<std::pair<std::uint32_t, Vec2>> struck;
+	for (std::size_t i = 0; i < id_.size(); ++i) {
+		if (state_[i] == State::Dying) continue;
+		const Vec2 d = position_[i] - at;
+		const float l = length(d);
+		if (l <= radius) struck.push_back({id_[i], l > 1e-3f ? d * (0.4f / l) : Vec2{}});
+	}
+	std::uint32_t killed = 0;
+	for (const auto &[id, push] : struck) killed += damage(id, amount, push) ? 1u : 0u;
+	return killed;
+}
+
 void HordeWorld::spawn_from_spawners(float seconds)
 {
 	for (std::uint32_t s = 0; s < spawners_.size(); ++s) {
@@ -296,15 +330,7 @@ void HordeWorld::spawn_from_spawners(float seconds)
 		spawn_credit_[s] += sp.rate * seconds;
 		while (spawn_credit_[s] >= 1 && alive_by_[s] < sp.max_alive && (!sp.total || spawned_by_[s] < sp.total)) {
 			spawn_credit_[s] -= 1;
-			Vec2 at;
-			if (!sp.points.empty()) {
-				const auto i = std::min<std::size_t>(std::size_t(random01() * float(sp.points.size())), sp.points.size() - 1);
-				const float a = random01() * 2 * pi, r = std::sqrt(random01()) * sp.scatter;
-				at = sp.points[i] + Vec2{std::cos(a) * r, std::sin(a) * r};
-			} else {
-				at = {sp.area.min.x + (sp.area.max.x - sp.area.min.x) * random01(), sp.area.min.z + (sp.area.max.z - sp.area.min.z) * random01()};
-			}
-			if (!spawn(sp.kind, at, s)) {
+			if (!spawn(sp.kind, spawn_point(sp), s)) {
 				break;
 			}
 		}

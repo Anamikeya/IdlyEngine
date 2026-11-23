@@ -296,11 +296,20 @@ These are what the slices test against. If one is missed, the report gives the m
   Shooter template under a typed name, played, closed, found again with its picture, opened with a double-click; the
   engine's sample unchanged (123 files compared).
 
-### Slice 3: the horde simulation (in progress)
+### Slice 3: the horde simulation (done)
 
 - `Engine/Horde`: `HordeWorld`, agents as arrays; a flow field (8-way Dijkstra over a 0.5 m grid, no cutting corners,
   rebuilt 5 times a second) steering round walls; separation through a spatial hash; spawners with points or an
   area, a rate, a limit alive and a total; attacks at an interval, hits that slow, deaths that play then go;
-  per-agent clip and clip time, speed, scale and variation; ray and nearest queries; events; deterministic from a seed.
-- `horde_tests` (8). 1,000 agents: 0.33 ms a step on average on this PC (the plan's target was under 1 ms).
-- Still to do in this slice: the Lua API, and the scene's Horde Spawner component.
+  per-agent clip and clip time, speed, scale and variation; ray, nearest and area-damage queries; events;
+  deterministic from a seed.
+- **In the game:** a `horde_spawner` behavior makes an entity a spawner (its children are where agents appear, or its
+  own place, or an area round it; rate, limit, total, health, speeds, runners, attacks, points). Static box colliders
+  become the level's walls. The player and any `horde_target` entity are chased; attacks hurt their health, and a
+  horde game is lost when the player falls. A shot hits an agent nearer than what its ray met, scoring the spawner's
+  points. Spawning waits for the round to start.
+- **Scripts:** `engine.horde.active`, `count`, `kills`, `spawn`, `set_spawning`, `damage` and `kill_all`
+  (docs/SCRIPTING.md); damage from the horde reaches `on_damage` with the cause `"horde"`.
+- Tests: `horde_tests` (8; 1,000 agents step in 0.33 ms on this PC, the plan's target was under 1 ms), two in
+  `gameplay_tests` (round a wall to the player, hurting them; shots and area damage scoring kills) and one in
+  `script_world_tests`. Windows 724/724; Android builds with no warnings.

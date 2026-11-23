@@ -87,6 +87,7 @@ const char* cause_name(gameplay::DamageCause cause)
 	case gameplay::DamageCause::Weapon: return "weapon";
 	case gameplay::DamageCause::Impact: return "impact";
 	case gameplay::DamageCause::Script: return "script";
+	case gameplay::DamageCause::Horde: return "horde";
 	}
 	return "unknown";
 }
@@ -424,6 +425,37 @@ void ScriptWorld::ragdoll(EntityId entity)
 
 int ScriptWorld::score() const { return game().hud().score; }
 void ScriptWorld::add_score(int points, std::string_view message) { game().add_score(points, message); }
+namespace {
+horde::HordeWorld &the_horde(gameplay::Game &game)
+{
+	if (!game.horde()) throw std::runtime_error("This scene has no horde: add a horde_spawner behavior to an entity");
+	return *game.horde();
+}
+} // namespace
+std::size_t ScriptWorld::horde_alive() const { return the_horde(game()).alive(); }
+std::uint64_t ScriptWorld::horde_kills() const
+{
+	(void)the_horde(game());
+	return game().counters().horde_kills;
+}
+std::size_t ScriptWorld::horde_spawn(EntityId spawner, std::size_t count)
+{
+	(void)the_horde(game());
+	const auto &spawners = game().horde_spawners();
+	if (std::find(spawners.begin(), spawners.end(), spawner) == spawners.end()) throw std::runtime_error("That entity is not a horde spawner");
+	return game().spawn_horde(spawner, count);
+}
+void ScriptWorld::horde_set_spawning(EntityId spawner, bool on)
+{
+	(void)the_horde(game());
+	if (!game().set_horde_spawning(spawner, on)) throw std::runtime_error("That entity is not a horde spawner");
+}
+std::size_t ScriptWorld::horde_damage(const Vector3& center, double radius, double amount)
+{
+	(void)the_horde(game());
+	return game().damage_horde({float(center.x), float(center.y), float(center.z)}, radius, amount);
+}
+void ScriptWorld::horde_kill_all() { the_horde(game()).kill_all(); }
 void ScriptWorld::announce(std::string_view message) { game().announce(message); }
 void ScriptWorld::damage(EntityId entity, double amount, const Vector3& point) { game().damage(entity, amount, to_physics(point)); }
 std::optional<double> ScriptWorld::health(EntityId entity) const { return game_ ? game_->health(entity) : std::nullopt; }
