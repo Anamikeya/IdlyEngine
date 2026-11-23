@@ -11,6 +11,8 @@
 #include <engine/editor/EditorSession.hpp>
 #include <engine/editor/Feedback.hpp>
 #include <engine/editor/GizmoEntry.hpp>
+#include <engine/editor/RecentProjects.hpp>
+#include <engine/runtime/project_templates.h>
 #include <engine/renderer/DesktopRenderer.hpp>
 #include <engine/player/game_input.h>
 #include <engine/player/ui_map.h>
@@ -39,7 +41,7 @@ inline std::filesystem::path utf8_path(std::string_view text) { return std::u8st
 // Files dropped on the window, imported on the next frame.
 inline std::vector<std::filesystem::path> dropped_files;
 // Actions that discard the editor scene ask first when it has unsaved changes.
-enum class Pending { None, NewScene, Load, Quit, OpenSample, NewProject, OpenProject };
+enum class Pending { None, NewScene, Load, Quit, OpenSample, NewProject, OpenProject, Browser };
 inline const std::filesystem::path sample_project = std::filesystem::path(ENGINE_SAMPLES_DIR) / "PhysicsShooter";
 inline constexpr const char *sample_scene = "physics_shooter.scene";
 // The game's input and the UI map are shared with the standalone player (Milestone 7).
@@ -360,6 +362,35 @@ struct EditorUI {
     bool asset_drawer_open = false, asset_drawer_focus = false;
     float asset_drawer_amount = 0;
     bool rename_asset_prompt = false;
+    // Scenes (Milestone 9, slice 0): the one picked in the Scenes list, and what its right-click menu asked for.
+    std::string selected_scene, scene_action_target;
+    // The scene a Load is for, once any unsaved changes are dealt with; empty: the toolbar's scene field.
+    std::filesystem::path load_target;
+    // ---- The Project Browser (Milestone 9, slice 2; LauncherPanel.cpp) ----
+    bool launcher_open = false, launcher_template_picked = false;
+    std::filesystem::path templates_folder, projects_folder; // The engine's templates; where new projects go at first.
+    std::unique_ptr<RecentProjects> recent_projects;                  // In the settings folder; none in test runs without one.
+    std::vector<runtime::ProjectTemplate> templates;
+    std::vector<std::string> launcher_problems;
+    int chosen_template = 0;
+    std::array<char, 128> new_project_name{};
+    std::array<char, 1024> new_project_parent{};
+    std::string launcher_error;
+    std::set<std::uint64_t> launcher_thumbnails_loaded;
+    void open_launcher();
+    void launcher();
+    // Opens a project folder on its start scene, and lists it among the recent projects.
+    void enter_project(const std::filesystem::path &folder);
+    void remember_project();
+    // The viewport, small, in <project>/Saved/thumbnail.ppm: the picture the Project Browser shows.
+    void save_project_thumbnail();
+    std::array<char, 256> scene_rename_text{};
+    bool scene_rename_prompt = false, scene_delete_prompt = false;
+    void scenes_list();
+    std::string scene_fields() const;
+    void scene_dialogs();
+    // Opens a scene of the project, asking about unsaved changes first.
+    void open_project_scene(const std::string &scene);
     std::array<char, 1024> rename_asset_path{};
     struct AssetThumbnail {
         bool requested = false, failed = false;

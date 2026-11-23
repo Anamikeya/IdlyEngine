@@ -13,6 +13,7 @@ add_library(engine_runtime STATIC
 	src/frame_parts.cpp
 	src/play_session.cpp
 	src/project_settings.cpp
+	src/project_templates.cpp
 )
 add_library(engine::runtime ALIAS engine_runtime)
 target_include_directories(engine_runtime PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")

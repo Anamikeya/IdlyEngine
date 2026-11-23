@@ -78,6 +78,7 @@ void EditorUI::open_sample() {
     if (!report(session.open_project(sample_project), "Opened the Physics Shooter sample project")) return;
     set_scene_path(sample_project / sample_scene);
     announce(session.load(scene_path.data()), "Scene loaded. Press Play, then click the view to start.");
+    remember_project();
 }
 void EditorUI::create_project(const std::filesystem::path &folder) {
     std::error_code error;
@@ -87,17 +88,23 @@ void EditorUI::create_project(const std::filesystem::path &folder) {
     if (!report(session.new_scene(), "New scene")) return;
     set_scene_path(folder / "main.scene");
     announce(session.save(scene_path.data()), "Scene saved");
+    remember_project();
 }
 void EditorUI::open_project(const std::filesystem::path &folder) {
-    if (!report(session.open_project(folder), "Project opened")) return;
-    set_scene_path(folder / "main.scene");
-    std::error_code error;
-    if (std::filesystem::is_regular_file(scene_path.data(), error)) announce(session.load(scene_path.data()), "Scene loaded (undoable)");
+    enter_project(folder);
+    if (!launcher_error.empty()) { log_error(launcher_error); launcher_error.clear(); }
 }
 void EditorUI::perform(Pending action) {
+    if (action == Pending::Quit || action == Pending::OpenSample || action == Pending::NewProject || action == Pending::OpenProject || action == Pending::Browser)
+        save_project_thumbnail();
+    if (action == Pending::Browser) open_launcher();
     if (action == Pending::NewScene && report(session.new_scene(), "New scene"))
         std::snprintf(scene_path.data(), scene_path.size(), "%s", "Untitled.scene");
-    if (action == Pending::Load) load_scene(scene_path.data());
+    if (action == Pending::Load) {
+        const auto file = load_target.empty() ? utf8_path(scene_path.data()) : std::exchange(load_target, {});
+        set_scene_path(file);
+        load_scene(file);
+    }
     if (action == Pending::OpenSample) open_sample();
     if (action == Pending::NewProject) create_project(utf8_path(project_path.data()));
     if (action == Pending::OpenProject) open_project(utf8_path(project_path.data()));
@@ -126,12 +133,19 @@ void EditorUI::request(Pending action) {
 void EditorUI::confirm() {
     if (confirm_requested) { ImGui::OpenPopup("Unsaved changes"); confirm_requested = false; }
     if (!ImGui::BeginPopupModal("Unsaved changes", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
-    const char *verb = pending == Pending::Quit ? "closing" : pending == Pending::Load ? "loading" : pending == Pending::NewScene ? "starting a new scene" : "opening another project";
-    ImGui::Text("The scene has unsaved changes. Save them to '%s' before %s?", scene_path.data(), verb);
+    const char *verb = pending == Pending::Quit ? "closing" : pending == Pending::Load ? "loading" : pending == Pending::NewScene ? "starting a new scene"
+                     : pending == Pending::Browser ? "leaving for the Project Browser" : "opening another project";
+    // The open scene's own file; a new scene that was never saved goes to the toolbar's field, as Save does.
+    const std::filesystem::path own = session.document().empty() ? utf8_path(scene_path.data()) : session.document();
+    const auto own_text = own.u8string();
+    ImGui::Text("The scene has unsaved changes. Save them to '%s' before %s?", reinterpret_cast<const char *>(own_text.c_str()), verb);
     Pending run = Pending::None;
-    if (ImGui::Button("Save")) { if (announce(session.save(scene_path.data()), "Scene saved")) run = pending; pending = Pending::None; ImGui::CloseCurrentPopup(); }
+    if (ImGui::Button("Save")) { if (announce(session.save(own), "Scene saved")) run = pending; pending = Pending::None; ImGui::CloseCurrentPopup(); }
+    mark("Unsaved.Save");
     ImGui::SameLine(); if (ImGui::Button("Discard changes")) { run = pending; pending = Pending::None; ImGui::CloseCurrentPopup(); }
-    ImGui::SameLine(); if (ImGui::Button("Cancel")) { pending = Pending::None; ImGui::CloseCurrentPopup(); }
+    mark("Unsaved.Discard");
+    ImGui::SameLine(); if (ImGui::Button("Cancel")) { pending = Pending::None; load_target.clear(); ImGui::CloseCurrentPopup(); }
+    mark("Unsaved.Cancel");
     ImGui::EndPopup();
     if (run != Pending::None) perform(run);
 }
@@ -256,6 +270,13 @@ void EditorUI::duplicate_selection() { if (session.selection()) report(session.d
 void EditorUI::delete_selection() { if (session.selection()) report(session.delete_selection(), "Deleted entity subtree"); }
 void EditorUI::draw() {
     ui_map.begin_frame();
+    if (launcher_open) {
+        // The Project Browser has the window to itself; nothing else is drawn or takes keys.
+        launcher();
+        toast_windows();
+        ui_map.flush();
+        return;
+    }
     hovered_context = {}; focused_context = {};
     // Claimed, so that releasing Alt after Alt+drag does not move the keyboard to the menu bar.
     if (ImGui::GetIO().KeyAlt) ImGui::SetKeyOwner(ImGuiMod_Alt, ImGui::GetID("##alt-for-viewport"));
@@ -276,6 +297,7 @@ void EditorUI::draw() {
     project_settings_panel();
     confirm();
     project_dialog();
+    scene_dialogs();
     package_dialog();
     layout_dialog();
     toast_windows();

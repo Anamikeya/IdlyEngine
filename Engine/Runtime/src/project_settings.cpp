@@ -80,6 +80,9 @@ Result<void> validate_project_settings(const ProjectSettings &s) {
     }
     if (s.window_width < 640 || s.window_width > 16384 || s.window_height < 360 || s.window_height > 16384)
         return fail(ErrorCode::InvalidArgument, "A window is 640x360 to 16384x16384");
+    if (s.engine_release < 0 || s.engine_release > 100000) return fail(ErrorCode::InvalidArgument, "An engine release is 0 to 100000");
+    if (s.template_name.size() > 64 || s.template_name.find('"') != std::string::npos)
+        return fail(ErrorCode::InvalidArgument, "A template's name is at most 64 bytes, with no quotes");
     return {};
 }
 
@@ -101,14 +104,19 @@ Result<ProjectSettings> parse_project_settings(std::string_view text) {
         const std::string key = line.substr(0, space);
         const std::string_view value = space == std::string::npos ? std::string_view{} : std::string_view(line).substr(space + 1);
         if (key != "package_scene" && !keys.insert(key).second) return fail(ErrorCode::ParseError, where + "'" + key + "' is given twice");
-        if (key == "name" || key == "version" || key == "start_scene" || key == "package_scene" || key == "credits") {
+        if (key == "name" || key == "version" || key == "start_scene" || key == "package_scene" || key == "credits" || key == "template") {
             const auto text_value = quoted(value);
             if (!text_value) return fail(ErrorCode::ParseError, where + "'" + key + "' takes text in quotes");
             if (key == "name") s.name = *text_value;
             else if (key == "version") s.version = *text_value;
             else if (key == "start_scene") s.start_scene = *text_value;
             else if (key == "credits") s.credits = *text_value;
+            else if (key == "template") s.template_name = *text_value;
             else s.package_scenes.push_back(*text_value);
+        } else if (key == "engine") {
+            const auto release = integer(value);
+            if (!release) return fail(ErrorCode::ParseError, where + "'engine' takes a whole number");
+            s.engine_release = *release;
         } else if (key == "window") {
             const auto gap = value.find(' ');
             const auto width = gap == std::string_view::npos ? std::nullopt : integer(value.substr(0, gap));
@@ -139,6 +147,8 @@ std::string write_project_settings(const ProjectSettings &s) {
     out += "window " + std::to_string(s.window_width) + ' ' + std::to_string(s.window_height) + '\n';
     out += std::string("fullscreen ") + (s.fullscreen ? "1" : "0") + '\n';
     out += std::string("vsync ") + (s.vsync ? "1" : "0") + '\n';
+    if (s.engine_release > 0) out += "engine " + std::to_string(s.engine_release) + '\n';
+    if (!s.template_name.empty()) out += "template \"" + s.template_name + "\"\n";
     return out;
 }
 

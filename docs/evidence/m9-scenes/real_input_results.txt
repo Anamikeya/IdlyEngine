@@ -1,0 +1,10 @@
+PASS   The shooter opens, its scene named  [scene physics_shooter.scene, 4 scenes]
+PASS   The Scenes list shows every scene in the project  [lighting_test, stress_test and physics_shooter listed: True]
+PASS   A double-click opens the scene  [scene lighting_test.scene, dirty 0]
+PASS   With an unsaved change, it asks before opening, naming the open scene  [dirty True, asked True, scene lighting_test.scene, field lighting_test.scene]
+PASS   Discard opens the other scene  [scene stress_test.scene, dirty 0]
+PASS   Save in the prompt writes the open scene, then opens the other  [asked True, opened True, stress_test saved True, physics_shooter untouched True]
+PASS   Set as start scene writes Game.project  [start_scene lighting_test.scene, in the file True]
+PASS   Duplicate makes a copy beside it  [scenes 4 -> 5]
+PASS   Rename takes a typed name  [Arena Two.scene there: True]
+9 of 9 passed

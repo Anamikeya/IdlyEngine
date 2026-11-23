@@ -67,6 +67,7 @@ ENGINE_TEST(a_project_without_settings_gets_defaults_until_they_are_saved)
 	settings.fullscreen = true;
 	ENGINE_REQUIRE(s.save_project_settings(settings));
 	ENGINE_CHECK(s.has_project_settings());
+	settings.engine_release = runtime::current_engine_release; // Saving records the release that wrote it (Milestone 9).
 	ENGINE_CHECK(s.project_settings() == settings);
 	ENGINE_CHECK(fs::is_regular_file(folder / "Game.project"));
 	// Refused values are not written.

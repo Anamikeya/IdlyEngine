@@ -386,6 +386,8 @@ public:
     std::string play_scene() const;
     // The open scene's name as Game.project names scenes; empty when it is not a file in the project.
     std::string scene_name() const;
+    // The open scene's file: the one last saved or loaded; empty for a new scene.
+    const std::filesystem::path &document() const { return document_; }
     const SimulationTiming &timing() const { return timing_; }
     // The game the running scene's behaviors set up; null in edit mode and for scenes without one.
     gameplay::Game *game() const;
@@ -415,6 +417,19 @@ public:
     Result<void> save_project_settings(const runtime::ProjectSettings &);
     // The project's scene files, as Game.project names them, in path order.
     std::vector<std::string> project_scenes() const;
+    // ---- Scene files (Milestone 9, slice 0): `scene` is a name as project_scenes() gives it ----
+    // Where the file is.
+    std::filesystem::path project_scene_path(const std::string &scene) const;
+    // Makes it the scene the game starts with, writing Game.project (made with the defaults if there is none).
+    Result<void> set_start_scene(const std::string &scene);
+    // A copy beside it, "<name> copy.scene" or "<name> copy 2.scene" and so on; returns the copy's name.
+    Result<std::string> duplicate_scene(const std::string &scene);
+    // A new file name in the same folder (".scene" is added when missing; no folders). Game.project's start and packaged
+    // scenes follow, and so does the open scene's file if it is this one. Returns the new name.
+    Result<std::string> rename_scene(const std::string &scene, const std::string &new_name);
+    // To the Recycle Bin on Windows (or removed outright when `recycle` is false, and on other systems). The open scene
+    // and the start scene are refused; packaged scenes are taken off Game.project's list.
+    Result<void> delete_scene(const std::string &scene, bool recycle = true);
     // Copies a file into the asset folder; see assets::AssetDatabase::import_file. References are not touched.
     Result<ImportedAsset> import_asset(const std::filesystem::path &file);
     Result<void> rescan_assets();

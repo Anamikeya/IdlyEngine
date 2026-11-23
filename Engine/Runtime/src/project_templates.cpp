@@ -1,0 +1,217 @@
+#include <engine/runtime/project_templates.h>
+
+#include <engine/runtime/project_settings.h>
+
+#include <algorithm>
+#include <cctype>
+#include <fstream>
+#include <sstream>
+
+namespace engine::runtime {
+
+namespace fs = std::filesystem;
+
+namespace {
+
+std::string utf8(const fs::path &path)
+{
+	const auto text = path.u8string();
+	return std::string(reinterpret_cast<const char *>(text.data()), text.size());
+}
+
+fs::path from_utf8(const std::string &text)
+{
+	return fs::path(std::u8string(text.begin(), text.end()));
+}
+
+// "text" -> text; nothing when it is not one quoted string.
+bool unquote(const std::string &value, std::string &out)
+{
+	if (value.size() < 2 || value.front() != '"' || value.back() != '"') {
+		return false;
+	}
+	out = value.substr(1, value.size() - 2);
+	return out.find('"') == std::string::npos;
+}
+
+Result<ProjectTemplate> read_template(const fs::path &folder)
+{
+	const fs::path file = folder / "Template.txt";
+	std::ifstream in(file, std::ios::binary);
+	if (!in) {
+		return fail(ErrorCode::NotFound, utf8(file) + " cannot be read");
+	}
+	std::string line;
+	std::getline(in, line);
+	if (!line.empty() && line.back() == '\r') {
+		line.pop_back();
+	}
+	if (line != "TEMPLATE 1") {
+		return fail(ErrorCode::ParseError, utf8(file) + ": a template starts with TEMPLATE 1");
+	}
+	ProjectTemplate t;
+	t.id = utf8(folder.filename());
+	std::string project;
+	int number = 1;
+	while (std::getline(in, line)) {
+		++number;
+		if (!line.empty() && line.back() == '\r') {
+			line.pop_back();
+		}
+		if (line.empty()) {
+			continue;
+		}
+		const auto space = line.find(' ');
+		const std::string key = line.substr(0, space), value = space == std::string::npos ? std::string() : line.substr(space + 1);
+		const std::string where = utf8(file) + ":" + std::to_string(number) + ": ";
+		std::string text;
+		if (key == "order") {
+			try {
+				t.order = std::stoi(value);
+			} catch (...) {
+				return fail(ErrorCode::ParseError, where + "'order' takes a whole number");
+			}
+		} else if (key == "name" || key == "description" || key == "project" || key == "picture") {
+			if (!unquote(value, text)) {
+				return fail(ErrorCode::ParseError, where + "'" + key + "' takes text in quotes");
+			}
+			if (key == "name") t.name = text;
+			else if (key == "description") t.description = text;
+			else if (key == "project") project = text;
+			else t.picture = (folder / from_utf8(text)).lexically_normal();
+		} else {
+			return fail(ErrorCode::ParseError, where + "unknown key '" + key + "'");
+		}
+	}
+	if (t.name.empty()) {
+		return fail(ErrorCode::ParseError, utf8(file) + ": a template needs a name");
+	}
+	t.project = (folder / from_utf8(project.empty() ? std::string("Project") : project)).lexically_normal();
+	std::error_code ec;
+	if (!fs::is_directory(t.project, ec)) {
+		return fail(ErrorCode::NotFound, utf8(file) + ": its project folder " + utf8(t.project) + " is not there");
+	}
+	if (!t.picture.empty() && !fs::is_regular_file(t.picture, ec)) {
+		t.picture.clear();
+	}
+	return t;
+}
+
+// What a copy leaves out: what belongs to one person or one build.
+bool left_out(const fs::path &relative, bool directory)
+{
+	const std::string first = utf8(*relative.begin());
+	if (directory) {
+		const std::string name = utf8(relative.filename());
+		return name == "Saved" || name == ".git" || name == ".vs" || name == "out" || name.rfind("build", 0) == 0;
+	}
+	(void)first;
+	const std::string name = utf8(relative.filename());
+	return name.size() > 13 && name.substr(name.size() - 13) == ".scene.editor";
+}
+
+} // namespace
+
+std::vector<ProjectTemplate> find_project_templates(const fs::path &folder, std::vector<std::string> *problems)
+{
+	std::vector<ProjectTemplate> found;
+	std::error_code ec;
+	for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+		if (!it->is_directory(ec) || !fs::exists(it->path() / "Template.txt", ec)) {
+			continue;
+		}
+		if (auto t = read_template(it->path())) {
+			found.push_back(std::move(t.value()));
+		} else if (problems) {
+			problems->push_back(t.error().message);
+		}
+	}
+	if (ec && problems) {
+		problems->push_back("The templates folder " + utf8(folder) + " cannot be read: " + ec.message());
+	}
+	std::ranges::sort(found, [](const ProjectTemplate &a, const ProjectTemplate &b) { return a.order != b.order ? a.order < b.order : a.name < b.name; });
+	return found;
+}
+
+std::string project_name_problem(const std::string &name)
+{
+	if (name.empty()) {
+		return "A project needs a name";
+	}
+	if (name.size() > 64) {
+		return "A project's name is at most 64 bytes";
+	}
+	if (name.find_first_of("/\\:*?\"<>|") != std::string::npos) {
+		return "A project's name cannot hold / \\ : * ? \" < > or |";
+	}
+	if (std::any_of(name.begin(), name.end(), [](char c) { return static_cast<unsigned char>(c) < 32; })) {
+		return "A project's name cannot hold control characters";
+	}
+	if (name.front() == ' ' || name.back() == ' ' || name.back() == '.') {
+		return "A project's name cannot start with a space, or end with a space or a dot";
+	}
+	std::string upper;
+	for (const char c : name.substr(0, name.find('.'))) {
+		upper += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+	}
+	for (const char *reserved : {"CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "LPT1", "LPT2", "LPT3"}) {
+		if (upper == reserved) {
+			return "'" + name + "' is a name Windows keeps for itself";
+		}
+	}
+	return {};
+}
+
+Result<fs::path> create_project_from_template(const ProjectTemplate &t, const fs::path &parent, const std::string &name)
+{
+	if (const auto problem = project_name_problem(name); !problem.empty()) {
+		return fail(ErrorCode::InvalidArgument, problem);
+	}
+	const fs::path target = parent / from_utf8(name);
+	std::error_code ec;
+	if (fs::exists(target, ec) && !(fs::is_directory(target, ec) && fs::is_empty(target, ec))) {
+		return fail(ErrorCode::Conflict, utf8(target) + " is already there and holds files: choose another name or folder");
+	}
+	// A template inside the folder it would be copied into would copy itself without end.
+	const auto source = fs::weakly_canonical(t.project, ec), into = fs::weakly_canonical(target, ec);
+	if (utf8(into).rfind(utf8(source), 0) == 0) {
+		return fail(ErrorCode::InvalidArgument, "A project cannot be made inside its own template's folder");
+	}
+	fs::create_directories(target, ec);
+	if (ec) {
+		return fail(ErrorCode::Internal, "Cannot make " + utf8(target) + ": " + ec.message());
+	}
+	for (auto it = fs::recursive_directory_iterator(t.project, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+		const fs::path relative = fs::relative(it->path(), t.project, ec);
+		const bool directory = it->is_directory(ec);
+		if (left_out(relative, directory)) {
+			if (directory) {
+				it.disable_recursion_pending();
+			}
+			continue;
+		}
+		const fs::path to = target / relative;
+		if (directory) {
+			fs::create_directories(to, ec);
+		} else {
+			fs::copy_file(it->path(), to, fs::copy_options::overwrite_existing, ec);
+		}
+		if (ec) {
+			return fail(ErrorCode::Internal, "Cannot copy " + utf8(relative) + ": " + ec.message());
+		}
+	}
+	if (ec) {
+		return fail(ErrorCode::Internal, "Cannot copy the template: " + ec.message());
+	}
+	fs::create_directories(target / "Assets", ec);
+	ProjectSettings settings = read_project_settings(target) ? read_project_settings(target).value() : default_project_settings(target);
+	settings.name = name;
+	settings.engine_release = current_engine_release;
+	settings.template_name = t.id;
+	if (auto saved = save_project_settings(target, settings); !saved) {
+		return saved.error();
+	}
+	return target;
+}
+
+} // namespace engine::runtime

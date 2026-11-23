@@ -1,0 +1,8 @@
+PASS   Started with no project, the editor shows the Project Browser  [launcher 1, project -, recent 0]
+PASS   Create makes the project in a folder of its own and opens its start scene  [project Zombie|Arena, scene physics_shooter.scene, 88 entities, in C:\Users\user\AppData\Local\Temp\engine-m9-launcher\GameEngine Projects\Zombie Arena]
+PASS   The new project plays, and stops  [playing True, back to editing True]
+PASS   Closing keeps a picture of the project, and lists it as recent  [exit 0, picture True, recent file lists it True]
+PASS   Started again, the Browser lists it among the recent projects  [launcher 1, recent 1, row shown True]
+PASS   A double-click opens it again  [project Zombie|Arena, scene physics_shooter.scene]
+PASS   The engine's sample, which the template copies, is unchanged  [123 files compared]
+7 of 7 passed

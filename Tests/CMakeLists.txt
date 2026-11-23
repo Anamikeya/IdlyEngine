@@ -94,6 +94,13 @@ if(TARGET engine_player_core)
 	target_compile_definitions(player_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
 endif()
 
+if(TARGET engine::horde)
+	gameengine_add_test_executable(horde_tests
+		LABELS horde unit
+		SOURCES Horde/horde_tests.cpp
+		LIBRARIES engine::horde)
+endif()
+
 if(TARGET engine::effects)
 	gameengine_add_test_executable(effects_tests
 		LABELS effects unit
@@ -180,6 +187,15 @@ if(TARGET engine_editor_session)
 		SOURCES Editor/editor_shooter_tests.cpp
 		LIBRARIES engine_editor_session)
 	target_compile_definitions(editor_shooter_tests PRIVATE "GAMEENGINE_TEST_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+	gameengine_add_test_executable(project_template_tests
+		LABELS editor unit
+		SOURCES Editor/project_template_tests.cpp
+		LIBRARIES engine_editor_session)
+	target_compile_definitions(project_template_tests PRIVATE "GAMEENGINE_TEST_TEMPLATES_DIR=\"${CMAKE_SOURCE_DIR}/Templates\"")
+	gameengine_add_test_executable(editor_scene_file_tests
+		LABELS editor unit
+		SOURCES Editor/editor_scene_file_tests.cpp
+		LIBRARIES engine_editor_session)
 	gameengine_add_test_executable(editor_package_tests
 		LABELS editor unit
 		SOURCES Editor/editor_package_tests.cpp

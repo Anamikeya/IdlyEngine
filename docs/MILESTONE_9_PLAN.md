@@ -1,7 +1,9 @@
 # Milestone 9 plan: projects, a launcher, and hordes
 
-**Status: proposed 2026-11-19, waiting for the user's answers in section 6.** Nothing is built yet. Do not merge into
-`main` or push without the user's approval.
+**Status: under way since 2026-11-23.** The user said "continue with the engine" without answering section 6, so the
+recommended option is taken on each: Milestone 9 first (M8's slices 5 and 6 wait for the phone), the launcher inside
+the editor, vertex animation textures for far agents, Blank, Physics Shooter and Horde templates, and no new downloads
+(the sample's CC0 characters). Do not merge into `main` or push without the user's approval.
 
 **Branch:** proposed `milestone-9`, from `milestone-8` at `81817ac`. Milestone 8 is not finished: slice 5 (four
 devices) and slice 6 (the report) are still to do. Section 6 asks whether to finish it first.
@@ -253,3 +255,52 @@ These are what the slices test against. If one is missed, the report gives the m
 - Dead Signal with 300 zombies over the network with four players; the phone's frame rate and each player's bandwidth
   reported.
 - Every existing test, smoke and real-input run still passes; Android and Windows build with no warnings.
+
+## 8. Progress
+
+### Slice 0: scenes open by double-click (done)
+
+- Asset Browser > Scenes (now near the top of the sources) lists every scene in the project, in every folder, with the
+  open and start scenes marked. A double-click or Enter opens one, through the unsaved-changes prompt.
+- Right-click: Open, Set as start scene, Duplicate, Rename (typed in a dialog), Delete (to the Recycle Bin; the open
+  and start scenes are refused). File > Scenes lists them too. `EditorSession` gains `set_start_scene`,
+  `duplicate_scene`, `rename_scene` (Game.project follows) and `delete_scene`.
+- **A bug found by running it, and fixed:** opening a scene wrote its path into the toolbar's field before the
+  unsaved-changes prompt, so the prompt's Save would have written the open scene's changes over the scene being
+  opened. File > Open Scene had the same fault. The scene to open is now kept apart, and Save writes the open scene's
+  own file.
+- Tests: `editor_scene_file_tests` (5); real input `Tests/RealInput/milestone9_scenes.ps1`, 9 of 9
+  (`docs/evidence/m9-scenes`).
+
+### Slice 1: the engine and projects apart (done)
+
+- `Templates/` in the engine: `Blank` (its own small project: a floor, the sun, a sky, a camera, in `Scenes/`) and
+  `PhysicsShooter` (pointing at `Samples/PhysicsShooter`, which stays where tests and scripts find it).
+  `Template.txt` names each and says which folder is copied.
+- `runtime::create_project_from_template` copies a template into a folder of its own, leaving out `Saved/`, build
+  folders, `.git` and per-person `.scene.editor` files, keeping asset IDs, and writes the new name, the engine
+  release and the template into Game.project. It refuses a folder with someone's files and names a folder cannot have.
+- Game.project gains `engine` (the release that last wrote it, 9) and `template`. The editor stamps the release when
+  it saves the settings, and refuses a project from a newer release.
+- `RecentProjects`: `projects.txt` in the settings folder, newest first, at most 20.
+- Tests: `project_template_tests` (7): every template made, opened, loaded and played; the sample unchanged by
+  editing a copy; names; the release; the recent list.
+
+### Slice 2: the launcher (done)
+
+- Started without `--project`, `--sample` or `--scene`, the editor shows the Project Browser: recent projects with a
+  picture of each (the viewport, saved to `Saved/thumbnail.ppm` when the project is left), and New project from a
+  template with a name and a folder (`Documents\GameEngine Projects` by default). File > Project Browser opens it
+  again. `--browser` shows it anyway; `--projects-dir` says where new projects go (for tests).
+- Real input `Tests/RealInput/milestone9_launcher.ps1`, 7 of 7 (`docs/evidence/m9-launcher`): made from the Physics
+  Shooter template under a typed name, played, closed, found again with its picture, opened with a double-click; the
+  engine's sample unchanged (123 files compared).
+
+### Slice 3: the horde simulation (in progress)
+
+- `Engine/Horde`: `HordeWorld`, agents as arrays; a flow field (8-way Dijkstra over a 0.5 m grid, no cutting corners,
+  rebuilt 5 times a second) steering round walls; separation through a spatial hash; spawners with points or an
+  area, a rate, a limit alive and a total; attacks at an interval, hits that slow, deaths that play then go;
+  per-agent clip and clip time, speed, scale and variation; ray and nearest queries; events; deterministic from a seed.
+- `horde_tests` (8). 1,000 agents: 0.33 ms a step on average on this PC (the plan's target was under 1 ms).
+- Still to do in this slice: the Lua API, and the scene's Horde Spawner component.

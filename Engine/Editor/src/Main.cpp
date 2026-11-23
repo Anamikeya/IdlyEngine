@@ -238,10 +238,10 @@ int package_from_command_line(const std::filesystem::path &project, const std::f
 int main(int argc, char **argv) {
     try {
         const auto program_start = std::chrono::steady_clock::now();
-        bool smoke = false, open_sample_at_start = false, project_given = false;
+        bool smoke = false, open_sample_at_start = false, project_given = false, show_browser = false;
         std::string select_name, front_panel; // With --screenshot: the entity selected and the panel brought to the front.
         double perf_run_seconds = 0; // --perf-run: plays the scene, untouched, for this long, then quits.
-        std::filesystem::path project = std::filesystem::current_path(), render_test_output, perf_log, game_log, start_scene, config_folder, ui_map_file, shortcuts_file, screenshot_file;
+        std::filesystem::path project = std::filesystem::current_path(), render_test_output, perf_log, game_log, start_scene, config_folder, ui_map_file, shortcuts_file, screenshot_file, projects_folder;
         std::filesystem::path package_project, package_folder;
         for (int i = 1; i < argc; ++i) {
             const std::string_view arg = argv[i];
@@ -260,10 +260,12 @@ int main(int argc, char **argv) {
             else if (arg == "--ui-map" && i + 1 < argc) ui_map_file = utf8_path(argv[++i]);
             else if (arg == "--dump-shortcuts" && i + 1 < argc) shortcuts_file = utf8_path(argv[++i]);
             else if (arg == "--screenshot" && i + 1 < argc) screenshot_file = utf8_path(argv[++i]);
+            else if (arg == "--projects-dir" && i + 1 < argc) projects_folder = utf8_path(argv[++i]);
+            else if (arg == "--browser") show_browser = true;
             else if (arg == "--select" && i + 1 < argc) select_name = argv[++i];
             else if (arg == "--panel" && i + 1 < argc) front_panel = argv[++i];
             else if (arg == "--package" && i + 2 < argc) { package_project = utf8_path(argv[++i]); package_folder = utf8_path(argv[++i]); }
-            else throw std::runtime_error("Usage: engine_editor [--project <folder>] [--scene <file>] [--sample] [--smoke] [--render-test <folder>] [--perf-log <file>] [--perf-run <seconds>] [--game-log <file>] [--config-dir <folder>] [--ui-map <file>] [--dump-shortcuts <file>] [--screenshot <file.ppm> [--select <entity name>] [--panel <panel title>]] [--package <project> <folder>]");
+            else throw std::runtime_error("Usage: engine_editor [--project <folder>] [--scene <file>] [--sample] [--smoke] [--render-test <folder>] [--perf-log <file>] [--perf-run <seconds>] [--game-log <file>] [--config-dir <folder>] [--ui-map <file>] [--dump-shortcuts <file>] [--screenshot <file.ppm> [--select <entity name>] [--panel <panel title>]] [--browser] [--projects-dir <folder>] [--package <project> <folder>]");
         }
         if (!package_project.empty()) return package_from_command_line(package_project, package_folder);
         if (perf_run_seconds > 0 && (start_scene.empty() || perf_log.empty())) throw std::runtime_error("--perf-run needs --scene and --perf-log");
@@ -294,8 +296,11 @@ int main(int argc, char **argv) {
             for (int i = 0; i < count; ++i) dropped_files.push_back(utf8_path(paths[i]));
         });
         editor::EditorSession session;
+        // Started with nothing that says which project, a person gets the Project Browser (Milestone 9); test runs, and
+        // anything given a project, sample or scene, open as before. --browser shows it anyway.
+        const bool browser = show_browser || (!automated && !project_given && !open_sample_at_start && start_scene.empty());
         // Not fatal: the editor works without a project, and imports then say why they cannot run.
-        const auto project_opened = session.open_project(project);
+        const auto project_opened = browser ? Result<void>{} : session.open_project(project);
         auto created = session.create("Cube");
         if (!created) throw std::runtime_error(created.error().message);
         session.mark_clean(); // The starter cube is not a user change.
@@ -305,6 +310,10 @@ int main(int argc, char **argv) {
         GameInput game_input;
         EditorUI ui(session, renderer, game_input, host.window);
         if (!automated) { ui.config_folder = config_folder; ui.load_keymap(); ui.load_settings(); }
+        ui.templates_folder = ENGINE_TEMPLATES_DIR;
+        ui.projects_folder = projects_folder;
+        if (!config_folder.empty()) ui.recent_projects = std::make_unique<editor::RecentProjects>(config_folder / "projects.txt");
+        if (browser) ui.open_launcher();
         ui.ui_map.set_file(ui_map_file);
         if (!project_opened) ui.log_error(project_opened.error().message);
         if (open_sample_at_start) ui.open_sample();

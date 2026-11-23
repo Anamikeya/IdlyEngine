@@ -128,14 +128,15 @@ void EditorUI::bind_commands() {
     // ---- File ----
     bind("File.NewScene", [this] { request(Pending::NewScene); }, editing);
     bind("File.OpenScene", [this] {
-        if (const auto file = open_file_dialog(window, L"Open Scene", scene_filter)) { set_scene_path(*file); request(Pending::Load); }
+        if (const auto file = open_file_dialog(window, L"Open Scene", scene_filter)) { load_target = *file; request(Pending::Load); }
     }, editing);
-    bind("File.LoadFromPath", [this] { request(Pending::Load); }, editing);
+    bind("File.LoadFromPath", [this] { load_target = utf8_path(scene_path.data()); request(Pending::Load); }, editing);
     bind("File.Save", [this] { announce(session.save(scene_path.data()), "Scene saved"); }, editing);
     bind("File.SaveAs", [this] {
         if (const auto file = save_file_dialog(window, L"Save Scene As", scene_filter, L"scene")) { set_scene_path(*file); announce(session.save(scene_path.data()), "Scene saved"); }
     }, editing);
     bind("File.SaveAll", [this] { announce(session.save(scene_path.data()), "Scene saved. Materials save themselves when a control is released."); }, editing);
+    bind("File.ProjectBrowser", [this] { request(Pending::Browser); }, editing);
     bind("File.OpenSample", [this] { request(Pending::OpenSample); }, editing);
     bind("File.NewProject", [this] { project_create = true; project_prompt = true; }, editing);
     bind("File.OpenProject", [this] { project_create = false; project_prompt = true; }, editing);
@@ -445,9 +446,22 @@ void EditorUI::main_menu() {
     const bool open_file = ImGui::BeginMenu("File");
     mark("Menu.File");
     if (open_file) {
-        for (const auto *id : {"File.NewScene", "File.OpenScene", "File.Save", "File.SaveAs", "File.SaveAll"}) command_item(id);
+        command_item("File.NewScene");
+        command_item("File.OpenScene");
+        // The project's scenes, to open with one click.
+        const bool scenes_menu = ImGui::BeginMenu("Scenes", !session.project().empty() && !playing());
+        mark("Menu.File.Scenes");
+        if (scenes_menu) {
+            const auto scenes = session.project_scenes();
+            const std::string open = session.scene_name();
+            if (scenes.empty()) ImGui::TextDisabled("No scenes in this project yet");
+            for (const auto &scene : scenes)
+                if (ImGui::MenuItem(scene.c_str(), scene == open ? "open" : nullptr, scene == open, scene != open)) open_project_scene(scene);
+            ImGui::EndMenu();
+        }
+        for (const auto *id : {"File.Save", "File.SaveAs", "File.SaveAll"}) command_item(id);
         ImGui::Separator();
-        for (const auto *id : {"File.OpenSample", "File.NewProject", "File.OpenProject"}) command_item(id);
+        for (const auto *id : {"File.ProjectBrowser", "File.OpenSample", "File.NewProject", "File.OpenProject"}) command_item(id);
         ImGui::Separator();
         command_item("File.PackageProject");
         ImGui::Separator();
@@ -808,7 +822,15 @@ std::string EditorUI::log_fields() const {
            " primary_scale=" + primary_scale + " primary_rot=" + primary_rot +
            " gizmo_typed=" + (gizmo_entry.active() ? gizmo_entry.text() : std::string("-")) + " tooltip=" + tooltip_for_log(shown_tooltip) +
            " thumbnails=" + std::to_string(std::ranges::count_if(thumbnails, [this](const auto &entry) { return renderer.thumbnail(entry.first.value).texture != 0; })) +
-           " selected_asset=" + assets::to_string(selected_asset) + effect_fields() + animation_fields() + ragdoll_fields() + script_fields();
+           " selected_asset=" + assets::to_string(selected_asset) + scene_fields() + effect_fields() + animation_fields() + ragdoll_fields() + script_fields();
+}
+// The open scene and the scene dialogs, for real-input runs (Milestone 9, slice 0). Spaces in names become '|'.
+std::string EditorUI::scene_fields() const {
+    const auto bare = [](std::string text) { std::ranges::replace(text, ' ', '|'); return text.empty() ? std::string("-") : text; };
+    return " launcher=" + std::to_string(launcher_open ? 1 : 0) + " project=" + bare(session.project().empty() ? std::string() : session.project_settings().name) +
+           " recent=" + std::to_string(recent_projects ? recent_projects->list().size() : 0) +
+           " scene=" + bare(session.scene_name()) + " scene_field=" + bare(utf8_path(scene_path.data()).filename().string()) + " unsaved_prompt=" + std::to_string(pending != Pending::None ? 1 : 0) +
+           " scene_count=" + std::to_string(session.project_scenes().size()) + " start_scene=" + bare(session.project_settings().start_scene);
 }
 // The Script Editor and running scripts for real-input runs (Milestone 6).
 std::string EditorUI::script_fields() const {

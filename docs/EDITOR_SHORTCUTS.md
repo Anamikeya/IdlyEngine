@@ -15,6 +15,7 @@ While a text field has the keyboard, only Ctrl+P and Ctrl+Shift+P fire.
 | Save | `Ctrl+S` | Global | `File.Save` |
 | Save As... |  | Global | `File.SaveAs` |
 | Save All | `Ctrl+Shift+S` | Global | `File.SaveAll` |
+| Project Browser... |  | Global | `File.ProjectBrowser` |
 | Open Physics Shooter Sample |  | Global | `File.OpenSample` |
 | New Empty Project... |  | Global | `File.NewProject` |
 | Open Project... |  | Global | `File.OpenProject` |

@@ -11,6 +11,8 @@
 //   window 1600 900
 //   fullscreen 0
 //   vsync 1
+//   engine 9                              (Milestone 9: the engine release that last wrote it; none before)
+//   template "PhysicsShooter"             (the template the project was made from; none for older projects)
 //
 // name and start_scene are required; the others keep their defaults when left out. Unknown or repeated keys (but
 // package_scene) and values out of range are errors.
@@ -35,10 +37,17 @@ struct ProjectSettings {
     std::string credits;
     int window_width = 1600, window_height = 900; // The window's first size: 640x360 to 16384x16384.
     bool fullscreen = false, vsync = true;
+    // The engine release that last wrote the file: 0 for files from before Milestone 9. An editor refuses a project from
+    // a newer release than its own (current_engine_release).
+    int engine_release = 0;
+    // The template the project was made from (project_templates.h), for the record; empty for projects made otherwise.
+    std::string template_name;
     bool operator==(const ProjectSettings &) const = default;
 };
 
 inline constexpr std::string_view project_file_name = "Game.project";
+// This engine's release, written into each Game.project it saves.
+inline constexpr int current_engine_release = 9;
 // A project's asset folder, and where a game's pack keeps it.
 inline constexpr std::string_view project_assets_folder = "Assets";
 inline constexpr std::size_t max_package_scenes = 256;

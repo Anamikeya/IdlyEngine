@@ -232,6 +232,7 @@ std::vector<CommandInfo> default_command_table() {
         {"File.Save", "Save", "Save the scene to the Scene file field's path.", "File", global, {chord(Key::S, ctrl)}},
         {"File.SaveAs", "Save As...", "Choose a file and save the scene there.", "File", global, {}},
         {"File.SaveAll", "Save All", "Save the scene. Materials save themselves when a control is released.", "File", global, {chord(Key::S, ctrl | shift)}},
+        {"File.ProjectBrowser", "Project Browser...", "Recent projects, and new projects made from templates.", "File", global, {}},
         {"File.OpenSample", "Open Physics Shooter Sample", "Open the sample project and its scene.", "File", global, {}},
         {"File.NewProject", "New Empty Project...", "Create a project folder with an empty scene.", "File", global, {}},
         {"File.OpenProject", "Open Project...", "Open a project folder.", "File", global, {}},

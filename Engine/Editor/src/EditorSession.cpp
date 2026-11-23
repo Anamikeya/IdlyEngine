@@ -24,6 +24,7 @@
 #ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>
+#include <shellapi.h>
 #endif
 
 namespace engine::editor {
@@ -1850,6 +1851,9 @@ Result<commands::Receipt> EditorSession::create_preset_lights(bool outdoor) {
 Result<void> EditorSession::open_project(const std::filesystem::path &root) {
     std::error_code ec;
     if (!std::filesystem::is_directory(root, ec)) return fail(ErrorCode::NotFound, "Project folder not found: " + root.generic_string());
+    if (const auto settings = runtime::read_project_settings(root); settings && settings.value().engine_release > runtime::current_engine_release)
+        return fail(ErrorCode::InvalidState, "'" + settings.value().name + "' was saved by a newer engine (release " + std::to_string(settings.value().engine_release) +
+                                                 "); this editor is release " + std::to_string(runtime::current_engine_release) + " and would lose what it does not know");
     project_ = root;
     poses_.clear(); // Joint orders belong to the old project's models.
     // Material and effect edits belong to the old project's files.
@@ -1875,9 +1879,102 @@ std::string EditorSession::project_settings_problem() const {
 }
 Result<void> EditorSession::save_project_settings(const runtime::ProjectSettings &settings) {
     if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");
-    return runtime::save_project_settings(project_, settings);
+    auto stamped = settings;
+    stamped.engine_release = std::max(stamped.engine_release, runtime::current_engine_release);
+    return runtime::save_project_settings(project_, stamped);
 }
 std::vector<std::string> EditorSession::project_scenes() const { return project_.empty() ? std::vector<std::string>{} : runtime::project_scene_files(project_); }
+namespace {
+std::filesystem::path from_utf8(const std::string &text) { return std::filesystem::path(std::u8string(text.begin(), text.end())); }
+std::string to_utf8(const std::filesystem::path &path) {
+    const auto text = path.generic_u8string();
+    return std::string(reinterpret_cast<const char *>(text.data()), text.size());
+}
+} // namespace
+std::filesystem::path EditorSession::project_scene_path(const std::string &scene) const { return project_ / from_utf8(scene); }
+Result<void> EditorSession::set_start_scene(const std::string &scene) {
+    if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");
+    const auto scenes = project_scenes();
+    if (std::ranges::find(scenes, scene) == scenes.end()) return fail(ErrorCode::NotFound, "'" + scene + "' is not a scene in this project");
+    auto settings = project_settings();
+    settings.start_scene = scene;
+    std::erase(settings.package_scenes, scene); // The start scene is always packaged.
+    return save_project_settings(settings);
+}
+Result<std::string> EditorSession::duplicate_scene(const std::string &scene) {
+    if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");
+    const auto from = project_scene_path(scene);
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(from, ec)) return fail(ErrorCode::NotFound, "'" + scene + "' is not there");
+    const auto stem = from.stem().u8string();
+    for (int n = 1; n < 1000; ++n) {
+        std::u8string name = stem + u8" copy";
+        if (n > 1) { const auto number = std::to_string(n); name += u8" " + std::u8string(number.begin(), number.end()); }
+        const auto to = from.parent_path() / std::filesystem::path(name + u8".scene");
+        if (std::filesystem::exists(to, ec)) continue;
+        if (!std::filesystem::copy_file(from, to, ec) || ec) return fail(ErrorCode::Internal, "Cannot copy '" + scene + "': " + ec.message());
+        return to_utf8(std::filesystem::relative(to, project_, ec));
+    }
+    return fail(ErrorCode::InvalidState, "Too many copies of '" + scene + "'");
+}
+Result<std::string> EditorSession::rename_scene(const std::string &scene, const std::string &new_name) {
+    if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");
+    std::string name = new_name;
+    while (!name.empty() && std::isspace(static_cast<unsigned char>(name.back()))) name.pop_back();
+    while (!name.empty() && std::isspace(static_cast<unsigned char>(name.front()))) name.erase(name.begin());
+    if (name.empty()) return fail(ErrorCode::InvalidArgument, "A scene needs a name");
+    if (name.find_first_of("/\\:*?\"<>|") != std::string::npos) return fail(ErrorCode::InvalidArgument, "A scene's name cannot hold / \\ : * ? \" < > or |");
+    if (name.size() < 6 || name.substr(name.size() - 6) != ".scene") name += ".scene";
+    const auto from = project_scene_path(scene);
+    const auto to = from.parent_path() / from_utf8(name);
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(from, ec)) return fail(ErrorCode::NotFound, "'" + scene + "' is not there");
+    if (std::filesystem::exists(to, ec) && !std::filesystem::equivalent(from, to, ec)) return fail(ErrorCode::Conflict, "There is already a scene called '" + name + "' there");
+    std::filesystem::rename(from, to, ec);
+    if (ec) return fail(ErrorCode::Internal, "Cannot rename '" + scene + "': " + ec.message());
+    const std::string renamed = to_utf8(std::filesystem::relative(to, project_, ec));
+    if (!document_.empty() && std::filesystem::absolute(document_, ec).lexically_normal() == std::filesystem::absolute(from, ec).lexically_normal()) document_ = to;
+    if (has_project_settings()) {
+        auto settings = project_settings();
+        bool changed = false;
+        if (settings.start_scene == scene) { settings.start_scene = renamed; changed = true; }
+        for (auto &packaged : settings.package_scenes) if (packaged == scene) { packaged = renamed; changed = true; }
+        if (changed) if (auto saved = save_project_settings(settings); !saved) return saved.error();
+    }
+    return renamed;
+}
+Result<void> EditorSession::delete_scene(const std::string &scene, bool recycle) {
+    if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");
+    if (scene == scene_name()) return fail(ErrorCode::InvalidState, "'" + scene + "' is open; open another scene first");
+    if (has_project_settings() && project_settings().start_scene == scene)
+        return fail(ErrorCode::InvalidState, "'" + scene + "' is the scene the game starts with; choose another start scene first");
+    const auto path = project_scene_path(scene);
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(path, ec)) return fail(ErrorCode::NotFound, "'" + scene + "' is not there");
+#ifdef _WIN32
+    if (!recycle) {
+        if (!std::filesystem::remove(path, ec) || ec) return fail(ErrorCode::Internal, "Cannot delete '" + scene + "': " + ec.message());
+    } else {
+    // The Recycle Bin, so a mistake can be undone from Explorer. The list ends with two nulls.
+    std::wstring from = std::filesystem::absolute(path, ec).wstring();
+    from.push_back(L'\0');
+    from.push_back(L'\0');
+    SHFILEOPSTRUCTW op{};
+    op.wFunc = FO_DELETE;
+    op.pFrom = from.c_str();
+    op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT;
+    if (SHFileOperationW(&op) != 0 || op.fAnyOperationsAborted) return fail(ErrorCode::Internal, "Cannot move '" + scene + "' to the Recycle Bin");
+    }
+#else
+    (void)recycle;
+    if (!std::filesystem::remove(path, ec) || ec) return fail(ErrorCode::Internal, "Cannot delete '" + scene + "': " + ec.message());
+#endif
+    if (has_project_settings()) {
+        auto settings = project_settings();
+        if (std::erase(settings.package_scenes, scene) > 0) if (auto saved = save_project_settings(settings); !saved) return saved.error();
+    }
+    return {};
+}
 std::filesystem::path EditorSession::project_of(const std::filesystem::path &scene_file) {
     std::error_code ec;
     auto folder = std::filesystem::absolute(scene_file, ec).lexically_normal().parent_path();

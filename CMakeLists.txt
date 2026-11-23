@@ -74,6 +74,8 @@ endif()
 if(TARGET engine::core AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Assets/CMakeLists.txt")
 	add_subdirectory(Engine/Assets)
 endif()
+# Hordes (Milestone 9): plain C++ with no dependency.
+add_subdirectory(Engine/Horde)
 # Particles on top of the asset types; nothing else.
 if(TARGET engine::assets)
 	add_subdirectory(Engine/Effects)
