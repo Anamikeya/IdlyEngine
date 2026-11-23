@@ -9,6 +9,7 @@
 #include <engine/physics/scene_physics.h>
 #include <engine/renderer/RenderSnapshot.hpp>
 #include <engine/runtime/game_content.h>
+#include <engine/runtime/horde_parts.h>
 #include <engine/runtime/scene_view.h>
 #include <engine/scripting/script_world.h>
 #include <array>
@@ -69,6 +70,9 @@ public:
     const physics::ScenePhysics &physics() const { return *physics_; }
     // The game the scene's behaviors set up; null for a scene without one.
     gameplay::Game *game() const { return game_.get(); }
+    // How the horde is drawn (Milestone 9): runtime::HordeDrawing::add() puts its agents into a frame's parts.
+    HordeDrawing &horde_drawing() { return horde_drawing_; }
+    const HordeDrawing &horde_drawing() const { return horde_drawing_; }
     // The scene's scripts; null when no entity runs one.
     scripting::ScriptWorld *scripts() const { return scripts_.get(); }
     effects::ParticleSystem &particles() { return particles_; }
@@ -136,6 +140,7 @@ private:
 
     GameContent &content_;
     Options options_;
+    HordeDrawing horde_drawing_;
     // Destroyed in reverse: what holds references to the scene, bus and physics goes first (contract C-3).
     Scene scene_;
     commands::CommandBus bus_{scene_, 0}; // A run's edits are thrown away with it, so they keep no history.

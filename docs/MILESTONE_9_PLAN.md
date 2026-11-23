@@ -313,3 +313,19 @@ These are what the slices test against. If one is missed, the report gives the m
 - Tests: `horde_tests` (8; 1,000 agents step in 0.33 ms on this PC, the plan's target was under 1 ms), two in
   `gameplay_tests` (round a wall to the player, hurting them; shots and area damage scoring kills) and one in
   `script_world_tests`. Windows 724/724; Android builds with no warnings.
+
+### Slice 4: drawing the horde (in progress)
+
+- **Near agents, done:** `runtime::HordeDrawing` draws each agent as a copy of its spawner's model (the spawner needs a
+  model and an Animator; it is hidden in Play), placed, turned and scaled as the agent is, posed by an animation system
+  of the horde's own from its clip and clip time. Clips are found by name (idle, walk, run or jog, attack or punch, hit
+  or react, death), so the sample's Mannequin works as it is. The editor's Play and the standalone player both draw it.
+- **The Horde template:** `Samples/PhysicsShooter/horde_arena.scene` (written by `tools/make_horde_arena.py`): the
+  shooter's arena with four spawners, a player with health, five minutes to hold out. `Templates/Horde` makes a project
+  from the sample that starts on it (`start_scene` in Template.txt).
+- **The HUD** counts zombies and kills, shows the player's health, and ends with "YOU SURVIVED" or "OVERRUN"; against a
+  horde the time limit is a win.
+- Measured with nobody at the controls (`docs/evidence/m9-horde`): 94 agents, each skinned, at 60 fps on this PC,
+  7.5 ms of CPU a frame; the horde reached the player round the cover and the round ended OVERRUN.
+- **Still to do:** vertex animation textures for far agents (the CPU cost grows with each skinned agent), the Horde
+  Spawner shown in the editor, particles on horde events.

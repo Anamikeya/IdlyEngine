@@ -11,6 +11,7 @@ add_library(engine_runtime STATIC
 	src/game_content.cpp
 	src/scene_view.cpp
 	src/frame_parts.cpp
+	src/horde_parts.cpp
 	src/play_session.cpp
 	src/project_settings.cpp
 	src/project_templates.cpp

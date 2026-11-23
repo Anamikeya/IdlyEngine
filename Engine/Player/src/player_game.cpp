@@ -262,6 +262,7 @@ Result<renderer::Frame> PlayerGame::frame(double aspect) {
     options.outline = nullptr;
     options.debris = run_->physics().debris();
     auto parts = runtime::scene_parts(view, entities, options, problem);
+    if (const auto *g = run_->game()) run_->horde_drawing().add(parts, view, *g, problem);
     run_->particles().set_emitters(view.emitter_inputs(entities, [](EntityId) { return true; }, problem));
     auto particles = runtime::particle_parts(run_->particles(), content_, problem);
     // A model the scene no longer uses gives its memory back now and then.

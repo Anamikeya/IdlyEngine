@@ -391,6 +391,8 @@ public:
     const SimulationTiming &timing() const { return timing_; }
     // The game the running scene's behaviors set up; null in edit mode and for scenes without one.
     gameplay::Game *game() const;
+    // What the last frame drew of the horde (Milestone 9); nothing outside Play.
+    runtime::HordeDrawStats horde_drawn() const;
 
     // ---- Physics of the shown scene (edit-mode bridge, or the play session's) ----
     // Brings the edit-mode bridge in line with the editor scene; frame() calls it. Never writes the scene.

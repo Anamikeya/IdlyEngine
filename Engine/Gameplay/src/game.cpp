@@ -1207,7 +1207,8 @@ void Game::post_physics()
 	} else if (rules.targets_total > 0 && rules.targets_remaining <= 0) {
 		rules.phase = GamePhase::Won;
 	} else if (rules.elapsed >= rules.time_limit) {
-		rules.phase = GamePhase::Lost;
+		// Against a horde the time limit is how long to hold out; otherwise it is how long there was to win.
+		rules.phase = g.horde ? GamePhase::Won : GamePhase::Lost;
 	}
 }
 
@@ -1231,7 +1232,16 @@ HudState Game::hud() const
 	hud.last_event = g.last_event;
 	hud.last_event_age = g.last_event_age;
 	hud.fall_notice = g.fall_notice;
+	if (g.horde) {
+		hud.horde = true;
+		hud.horde_alive = int(g.horde->alive());
+		hud.horde_kills = int(g.counters.horde_kills);
+	}
 	if (g.player && g.scene.native(g.player)) {
+		if (const auto* health = g.native(g.player).try_get<HealthComponent>()) {
+			hud.health = std::max(health->current, 0.0);
+			hud.health_max = health->max;
+		}
 		if (const auto* weapon = g.native(g.player).try_get<WeaponComponent>()) {
 			hud.ammo = weapon->ammo;
 			hud.magazine = weapon->magazine_size;

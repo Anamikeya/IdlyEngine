@@ -239,6 +239,7 @@ int main(int argc, char **argv) {
     try {
         const auto program_start = std::chrono::steady_clock::now();
         bool smoke = false, open_sample_at_start = false, project_given = false, show_browser = false;
+        int screenshot_frame = 240; // --screenshot-frame: the frame drawn before the capture.
         std::string select_name, front_panel; // With --screenshot: the entity selected and the panel brought to the front.
         double perf_run_seconds = 0; // --perf-run: plays the scene, untouched, for this long, then quits.
         std::filesystem::path project = std::filesystem::current_path(), render_test_output, perf_log, game_log, start_scene, config_folder, ui_map_file, shortcuts_file, screenshot_file, projects_folder;
@@ -261,6 +262,7 @@ int main(int argc, char **argv) {
             else if (arg == "--dump-shortcuts" && i + 1 < argc) shortcuts_file = utf8_path(argv[++i]);
             else if (arg == "--screenshot" && i + 1 < argc) screenshot_file = utf8_path(argv[++i]);
             else if (arg == "--projects-dir" && i + 1 < argc) projects_folder = utf8_path(argv[++i]);
+            else if (arg == "--screenshot-frame" && i + 1 < argc) screenshot_frame = std::max(60, std::atoi(argv[++i]));
             else if (arg == "--browser") show_browser = true;
             else if (arg == "--select" && i + 1 < argc) select_name = argv[++i];
             else if (arg == "--panel" && i + 1 < argc) front_panel = argv[++i];
@@ -396,7 +398,7 @@ int main(int argc, char **argv) {
                         if (entity.name == select_name) { session.select(entity.id); break; }
                 if (!front_panel.empty()) ImGui::SetWindowFocus(front_panel.c_str());
             }
-            if (!screenshot_file.empty() && drawn && rendered == 240) {
+            if (!screenshot_file.empty() && drawn && rendered == screenshot_frame) {
                 renderer.capture(screenshot_file, unsigned(width), unsigned(height));
                 break;
             }

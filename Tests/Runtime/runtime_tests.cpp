@@ -269,7 +269,7 @@ ENGINE_TEST(project_settings_files_and_defaults)
 	ENGINE_CHECK(shooter.value().package_scenes.empty());
 	ENGINE_CHECK_EQ(shooter.value().credits, std::string("ASSET_LICENSES.md"));
 	const auto scenes = project_scene_files(sample);
-	ENGINE_CHECK(scenes == (std::vector<std::string>{"lighting_test.scene", "physics_shooter.scene", "script_stress.scene", "stress_test.scene"}));
+	ENGINE_CHECK(scenes == (std::vector<std::string>{"horde_arena.scene", "lighting_test.scene", "physics_shooter.scene", "script_stress.scene", "stress_test.scene"}));
 	// A project without one: named after its folder, starting with the scene given, or the first there is.
 	const auto folder = fs::temp_directory_path() / "engine-runtime-project" / "My Game";
 	fs::remove_all(folder.parent_path());

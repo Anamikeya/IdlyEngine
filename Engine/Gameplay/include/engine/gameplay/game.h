@@ -92,6 +92,10 @@ struct HudState {
 	std::string last_event;       // The latest scoring event, for a short message.
 	double last_event_age = 0.0;
 	std::string fall_notice;      // Set when the player was returned to the start after falling out of the arena.
+	// A horde game (Milestone 9): the HUD counts zombies instead of targets, and the time is how long to hold out.
+	bool horde = false;
+	int horde_alive = 0, horde_kills = 0;
+	double health = -1, health_max = 0; // The player's; -1 when they have none.
 };
 
 enum class DamageCause : std::uint8_t { Weapon, Impact, Script, Horde };

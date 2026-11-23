@@ -28,7 +28,12 @@ HudEnding hud_ending(const gameplay::HudState &hud) {
     HudEnding ending;
     char buffer[128];
     const int seconds = static_cast<int>(std::ceil(hud.time_remaining));
-    if (hud.phase == GamePhase::Won) {
+    if (hud.horde) {
+        // Against a horde, the time is how long to hold out.
+        ending.title = hud.phase == GamePhase::Won ? "YOU SURVIVED" : "OVERRUN";
+        ending.color = hud.phase == GamePhase::Won ? IM_COL32(120, 235, 140, 255) : danger;
+        std::snprintf(buffer, sizeof buffer, "Final score %d. %d zombies down.", hud.score, hud.horde_kills);
+    } else if (hud.phase == GamePhase::Won) {
         ending.title = "YOU WIN";
         ending.color = IM_COL32(120, 235, 140, 255);
         std::snprintf(buffer, sizeof buffer, "Final score %d, with %d seconds left.", hud.score, seconds);
@@ -65,8 +70,19 @@ HudAction draw_game_hud(const gameplay::HudState &hud, ImVec2 origin, ImVec2 siz
     // Score and targets, top left. Timer, top center.
     std::snprintf(buffer, sizeof buffer, "SCORE  %d", hud.score);
     text(draw, {origin.x + margin, origin.y + margin}, big, white, buffer);
-    std::snprintf(buffer, sizeof buffer, "TARGETS  %d / %d", hud.targets_total - hud.targets_remaining, hud.targets_total);
+    if (hud.horde) std::snprintf(buffer, sizeof buffer, "ZOMBIES  %d     KILLS  %d", hud.horde_alive, hud.horde_kills);
+    else std::snprintf(buffer, sizeof buffer, "TARGETS  %d / %d", hud.targets_total - hud.targets_remaining, hud.targets_total);
     text(draw, {origin.x + margin, origin.y + margin + 1.3f * big}, line, dim, buffer);
+    // The player's health, bottom left, when they have it.
+    if (hud.health >= 0 && hud.health_max > 0) {
+        const float w = 220 * unit, h = 10 * unit;
+        const ImVec2 at{origin.x + margin, origin.y + size.y - margin - h};
+        const float fraction = float(std::clamp(hud.health / hud.health_max, 0.0, 1.0));
+        draw->AddRectFilled(at, {at.x + w, at.y + h}, IM_COL32(0, 0, 0, 150), h * 0.3f);
+        draw->AddRectFilled(at, {at.x + w * fraction, at.y + h}, fraction > 0.3f ? IM_COL32(90, 210, 120, 230) : danger, h * 0.3f);
+        std::snprintf(buffer, sizeof buffer, "HEALTH  %d", static_cast<int>(std::ceil(hud.health)));
+        text(draw, {at.x, at.y - line - 2 * unit}, line, dim, buffer);
+    }
     const int seconds = static_cast<int>(std::ceil(hud.time_remaining));
     std::snprintf(buffer, sizeof buffer, "%d:%02d", seconds / 60, seconds % 60);
     centered(draw, {center.x, origin.y + margin + big / 2}, big * 1.2f, hud.time_remaining <= 10 && hud.phase == GamePhase::Playing ? danger : white, buffer);
@@ -98,7 +114,10 @@ HudAction draw_game_hud(const gameplay::HudState &hud, ImVec2 origin, ImVec2 siz
     const char *title = options.title;
     ImU32 color = white;
     std::string detail;
-    if (hud.phase == GamePhase::Ready) {
+    if (hud.phase == GamePhase::Ready && hud.horde) {
+        std::snprintf(buffer, sizeof buffer, "Hold out for %d:%02d against the horde. They come round walls; keep moving.", static_cast<int>(hud.time_limit) / 60, static_cast<int>(hud.time_limit) % 60);
+        detail = buffer;
+    } else if (hud.phase == GamePhase::Ready) {
         std::snprintf(buffer, sizeof buffer, "Destroy all %d targets in %d seconds. Shots push what they hit: try the crates.", hud.targets_total, static_cast<int>(hud.time_limit));
         detail = buffer;
     } else if (hud.phase == GamePhase::Paused) {

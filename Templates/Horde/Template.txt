@@ -1,0 +1,6 @@
+TEMPLATE 1
+name "Horde"
+description "Hold out for five minutes against zombies that pour in from four spawners. Hordes, ready to change."
+project "../../Samples/PhysicsShooter"
+start_scene "horde_arena.scene"
+order 3

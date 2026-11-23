@@ -71,13 +71,14 @@ Result<ProjectTemplate> read_template(const fs::path &folder)
 			} catch (...) {
 				return fail(ErrorCode::ParseError, where + "'order' takes a whole number");
 			}
-		} else if (key == "name" || key == "description" || key == "project" || key == "picture") {
+		} else if (key == "name" || key == "description" || key == "project" || key == "picture" || key == "start_scene") {
 			if (!unquote(value, text)) {
 				return fail(ErrorCode::ParseError, where + "'" + key + "' takes text in quotes");
 			}
 			if (key == "name") t.name = text;
 			else if (key == "description") t.description = text;
 			else if (key == "project") project = text;
+			else if (key == "start_scene") t.start_scene = text;
 			else t.picture = (folder / from_utf8(text)).lexically_normal();
 		} else {
 			return fail(ErrorCode::ParseError, where + "unknown key '" + key + "'");
@@ -206,6 +207,10 @@ Result<fs::path> create_project_from_template(const ProjectTemplate &t, const fs
 	fs::create_directories(target / "Assets", ec);
 	ProjectSettings settings = read_project_settings(target) ? read_project_settings(target).value() : default_project_settings(target);
 	settings.name = name;
+	if (!t.start_scene.empty()) {
+		std::erase(settings.package_scenes, t.start_scene);
+		settings.start_scene = t.start_scene;
+	}
 	settings.engine_release = current_engine_release;
 	settings.template_name = t.id;
 	if (auto saved = save_project_settings(target, settings); !saved) {

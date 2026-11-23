@@ -220,3 +220,39 @@ ENGINE_TEST(recent_projects_are_kept_newest_first)
 	ENGINE_CHECK_EQ(when_text(1000, 1000 + 90000), std::string("yesterday"));
 	ENGINE_CHECK(default_projects_folder().filename() == "GameEngine Projects");
 }
+
+ENGINE_TEST(a_horde_project_starts_on_its_arena_and_its_horde_plays)
+{
+	const auto list = runtime::find_project_templates(templates);
+	const auto *horde = by_id(list, "Horde");
+	ENGINE_REQUIRE(horde != nullptr);
+	ENGINE_CHECK_EQ(horde->start_scene, std::string("horde_arena.scene"));
+	const auto parent = fresh("horde");
+	const auto made = runtime::create_project_from_template(*horde, parent, "Last Stand");
+	ENGINE_REQUIRE(made);
+	const auto settings = runtime::read_project_settings(made.value());
+	ENGINE_REQUIRE(settings);
+	ENGINE_CHECK_EQ(settings.value().start_scene, std::string("horde_arena.scene"));
+	ENGINE_CHECK_EQ(settings.value().template_name, std::string("Horde"));
+
+	EditorSession s;
+	ENGINE_REQUIRE(s.open_project(made.value()));
+	ENGINE_REQUIRE(s.load(s.project_scene_path("horde_arena.scene")));
+	ENGINE_REQUIRE(s.play());
+	ENGINE_REQUIRE(s.game() != nullptr);
+	ENGINE_CHECK(s.game()->setup_issues().empty());
+	ENGINE_REQUIRE(s.game()->horde() != nullptr);
+	ENGINE_CHECK_EQ(s.game()->horde_spawners().size(), std::size_t(4));
+	s.game()->start();
+	for (int i = 0; i < 60 * 8; ++i) {
+		s.update(std::chrono::microseconds(16667));
+	}
+	ENGINE_CHECK(s.game()->horde()->alive() > 10);
+	// Drawn: each agent a posed copy of its spawner's Mannequin.
+	const auto frame = s.frame(16.0 / 9);
+	ENGINE_REQUIRE(frame);
+	const auto drawn = s.horde_drawn();
+	ENGINE_CHECK_EQ(drawn.drawn, s.game()->horde()->size());
+	ENGINE_CHECK_EQ(drawn.posed, drawn.drawn); // The Mannequin's clips were found.
+	ENGINE_REQUIRE(s.stop());
+}

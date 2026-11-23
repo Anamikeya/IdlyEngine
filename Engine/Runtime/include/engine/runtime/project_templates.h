@@ -9,6 +9,7 @@
 //     project "../../Samples/PhysicsShooter"      the project folder to copy, relative to this file's folder
 //     picture "picture.png"                       optional, shown by the launcher
 //     order 2                                     optional, where it comes in the list (lower first)
+//     start_scene "horde_arena.scene"             optional, the new project's start scene over the copied one's
 //
 // The copy keeps every asset's ID (the .meta files go with it), so the template's scenes still find their assets. It
 // leaves out what belongs to one person or one build: Saved/, build folders, .git and *.scene.editor files. Its
@@ -28,6 +29,7 @@ struct ProjectTemplate {
 	std::filesystem::path project; // The folder that is copied.
 	std::filesystem::path picture; // Empty when it has none.
 	int order = 100;
+	std::string start_scene; // Empty: the copied project's own.
 };
 
 // The templates in `folder`, in their order then by name. One that cannot be read is left out, and why goes to
