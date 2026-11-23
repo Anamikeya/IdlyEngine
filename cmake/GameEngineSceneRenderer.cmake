@@ -100,7 +100,7 @@ macro(gameengine_add_scene_renderer)
 		set(_sr_matc matc)
 	endif()
 	set(EDITOR_MATERIALS)
-	foreach(name ui grid selection_mask selection_outline)
+	foreach(name ui grid selection_mask selection_outline crowd)
 		add_custom_command(OUTPUT "${MATERIAL_DIR}/${name}.filamat"
 			COMMAND "${_sr_matc}" -p ${_sr_matc_platform} -a opengl -o "${MATERIAL_DIR}/${name}.filamat" "${_sr_renderer}/materials/${name}.mat"
 			DEPENDS ${_sr_matc} "${_sr_renderer}/materials/${name}.mat" VERBATIM)

@@ -252,6 +252,20 @@ struct DesktopRenderer::Impl {
     std::vector<std::string> issues;
     std::map<Key, Object> objects;
     std::map<Key, Light> lights;
+    // Crowds (Milestone 9): an instanced renderable each, posed from a vertex animation's textures.
+    Material *crowd_material = nullptr;
+    struct CrowdRecord {
+        utils::Entity entity;
+        std::size_t capacity = 0;
+        std::vector<MaterialInstance *> parts;
+        Texture *instances = nullptr; // Four texels per instance, 256 a row: its matrix's rows; frame a, frame b, blend, tint.
+        MeshHandle mesh;
+        std::uint64_t animation = 0;
+    };
+    std::map<Key, CrowdRecord> crowds;
+    struct VatTextures { Texture *positions = nullptr, *normals = nullptr; };
+    std::map<std::uint64_t, VatTextures> vat_textures;
+    std::size_t crowds_drawn = 0, crowd_instances_drawn = 0;
     std::unique_ptr<detail::ImGuiRenderer> ui;
     unsigned viewport_width = 0, viewport_height = 0;
     // Image-based lighting, rebuilt when its source changes.
@@ -474,6 +488,7 @@ struct DesktopRenderer::Impl {
         grid_material = detail::material(*engine, materials / "grid.filamat");
         particle_materials[size_t(ParticleBlendMode::Additive)] = detail::material(*engine, materials / "particle_add.filamat");
         particle_materials[size_t(ParticleBlendMode::Alpha)] = detail::material(*engine, materials / "particle_transparent.filamat");
+        crowd_material = detail::material(*engine, materials / "crowd.filamat");
         {
             // A soft round dot: alpha falls smoothly from the middle to nothing at the edge.
             constexpr uint32_t size = 64;
@@ -758,6 +773,10 @@ struct DesktopRenderer::Impl {
         engine->destroy(preview_target); engine->destroy(preview_color); engine->destroy(preview_depth); engine->destroy(preview_sky);
         engine->destroyCameraComponent(preview_camera_entity); utils::EntityManager::get().destroy(preview_camera_entity);
         for (const auto &[key, object] : objects) { (void)key; remove(object); }
+        // Crowds leave the scene with the objects, before the scene and the meshes they draw from go.
+        for (auto &[key, crowd] : crowds) { (void)key; remove(crowd); }
+        crowds.clear();
+        for (auto &[id, vat] : vat_textures) { (void)id; engine->destroy(vat.positions); engine->destroy(vat.normals); }
         for (const auto &[key, light] : lights) { (void)key; remove(light); }
         for (const auto &[key, gpu] : particles) { (void)key; destroy(gpu); }
         destroy_environment();
@@ -777,19 +796,114 @@ struct DesktopRenderer::Impl {
         for (auto *material : pbr) engine->destroy(material);
         destroy(particle_dot);
         for (auto *material : particle_materials) engine->destroy(material);
+        engine->destroy(crowd_material);
         engine->destroy(grid_material); engine->destroy(flat_sky);
         engine->destroy(renderer); engine->destroy(swap);
         engine->flushAndWait(); Engine::destroy(&engine);
     }
+    void remove(CrowdRecord &c) {
+        scene->remove(c.entity);
+        remove(c.entity);
+        for (auto *instance : c.parts) engine->destroy(instance);
+        engine->destroy(c.instances);
+    }
+    // A crowd: its renderable made for a capacity of instances (a power of two, so it is remade seldom), its vertex
+    // animation's textures made once, and each frame its instances' places and frames.
+    void sync_crowd(const FrameSnapshot &frame, const RenderObject &object, const GpuMesh &gpu, std::set<Key> &live, std::set<std::uint64_t> &used_animations) {
+        const auto &crowd = *object.crowd;
+        const auto &vat = *crowd.animation;
+        const Key key{frame.stamp.scene, object.entity};
+        live.insert(key);
+        used_animations.insert(vat.id);
+        auto baked = vat_textures.find(vat.id);
+        if (baked == vat_textures.end()) {
+            const uint32_t height = vat.rows_per_frame * vat.frames;
+            VatTextures made;
+            made.positions = Texture::Builder().width(vat.width).height(height).levels(1).sampler(Texture::Sampler::SAMPLER_2D)
+                .format(Texture::InternalFormat::RGBA16F).build(*engine);
+            made.positions->setImage(*engine, 0, Texture::PixelBufferDescriptor(detail::copy_bytes(vat.positions.data(), vat.positions.size() * 2),
+                vat.positions.size() * 2, Texture::Format::RGBA, Texture::Type::HALF, detail::release));
+            made.normals = Texture::Builder().width(vat.width).height(height).levels(1).sampler(Texture::Sampler::SAMPLER_2D)
+                .format(Texture::InternalFormat::RGBA8).build(*engine);
+            made.normals->setImage(*engine, 0, Texture::PixelBufferDescriptor(detail::copy_bytes(vat.normals.data(), vat.normals.size()),
+                vat.normals.size(), Texture::Format::RGBA, Texture::Type::UBYTE, detail::release));
+            baked = vat_textures.emplace(vat.id, made).first;
+        }
+        std::size_t capacity = 64;
+        while (capacity < crowd.instances.size()) capacity *= 2;
+        auto it = crowds.find(key);
+        if (it != crowds.end() && (it->second.capacity < crowd.instances.size() || it->second.mesh != object.mesh || it->second.animation != vat.id)) {
+            remove(it->second);
+            crowds.erase(it);
+            it = crowds.end();
+        }
+        const TextureSampler exact(TextureSampler::MinFilter::NEAREST, TextureSampler::MagFilter::NEAREST);
+        if (it == crowds.end()) {
+            CrowdRecord fresh;
+            fresh.entity = utils::EntityManager::get().create();
+            fresh.capacity = capacity;
+            fresh.mesh = object.mesh;
+            fresh.animation = vat.id;
+            fresh.instances = Texture::Builder().width(256).height(uint32_t(capacity * 4 / 256)).levels(1).sampler(Texture::Sampler::SAMPLER_2D)
+                .format(Texture::InternalFormat::RGBA32F).build(*engine);
+            RenderableManager::Builder builder(gpu.parts.size());
+            // The crowd spreads over the level; its box is not worth keeping exact.
+            builder.boundingBox({{-1e4f, -1e4f, -1e4f}, {1e4f, 1e4f, 1e4f}}).culling(false).castShadows(true).receiveShadows(true)
+                .instances(capacity);
+            for (std::size_t i = 0; i < gpu.parts.size(); ++i) {
+                auto *instance = crowd_material->createInstance();
+                const auto &own = gpu.parts[i].own;
+                instance->setParameter("baseColor", float4{own.base_color[0], own.base_color[1], own.base_color[2], own.base_color[3]});
+                instance->setParameter("roughness", own.roughness);
+                instance->setParameter("metallic", own.metallic);
+                instance->setParameter("uvScale", float2{1, 1});
+                instance->setParameter("width", int32_t(vat.width));
+                instance->setParameter("rowsPerFrame", int32_t(vat.rows_per_frame));
+                TextureSampler smooth(TextureSampler::MinFilter::LINEAR_MIPMAP_LINEAR, TextureSampler::MagFilter::LINEAR, TextureSampler::WrapMode::REPEAT);
+                instance->setParameter("baseColorMap", own.maps[0] ? own.maps[0] : fallbacks[0], smooth);
+                instance->setParameter("positions", baked->second.positions, exact);
+                instance->setParameter("normals", baked->second.normals, exact);
+                instance->setParameter("instances", fresh.instances, exact);
+                fresh.parts.push_back(instance);
+                builder.geometry(i, RenderableManager::PrimitiveType::TRIANGLES, gpu.vertices, gpu.indices, gpu.parts[i].first, gpu.parts[i].count).material(i, instance);
+            }
+            builder.build(*engine, fresh.entity);
+            scene->addEntity(fresh.entity);
+            it = crowds.emplace(key, std::move(fresh)).first;
+        }
+        // Each instance: its matrix's three rows, then its frames; the rest of the capacity all zero, shrunk to nothing.
+        auto &record = it->second;
+        std::vector<float> data(record.capacity * 16, 0.0f);
+        for (std::size_t i = 0; i < crowd.instances.size(); ++i) {
+            const auto &c = crowd.instances[i];
+            float *out = data.data() + i * 16;
+            for (int row = 0; row < 3; ++row)
+                for (int col = 0; col < 4; ++col) out[row * 4 + col] = c.world[std::size_t(col * 4 + row)];
+            out[12] = c.frame_a;
+            out[13] = c.frame_b;
+            out[14] = c.blend;
+            out[15] = c.tint;
+        }
+        record.instances->setImage(*engine, 0, Texture::PixelBufferDescriptor(detail::copy_bytes(data.data(), data.size() * sizeof(float)),
+            data.size() * sizeof(float), Texture::Format::RGBA, Texture::Type::FLOAT, detail::release));
+        ++crowds_drawn;
+        crowd_instances_drawn += crowd.instances.size();
+    }
     void sync_objects(const FrameSnapshot &frame, const ResourceRegistry &registry) {
-        std::set<Key> live;
+        std::set<Key> live, live_crowds;
         std::set<uint32_t> used_meshes, used_textures;
+        std::set<std::uint64_t> used_animations;
+        crowds_drawn = crowd_instances_drawn = 0;
         auto &rm = engine->getRenderableManager();
         for (const auto &object : frame.objects) {
             const GpuMesh *gpu = geometry(object.mesh, registry);
             if (!gpu && object.mesh.index < ResourceRegistry::first_index) throw std::runtime_error("Unknown built-in mesh handle");
             if (!gpu) continue;
             used_meshes.insert(object.mesh.index);
+            if (object.crowd) {
+                if (crowd_material) sync_crowd(frame, object, *gpu, live_crowds, used_animations);
+                continue;
+            }
             const Key key{frame.stamp.scene, object.entity}; live.insert(key);
             auto it = objects.find(key);
             if (it != objects.end() && it->second.mesh != object.mesh) { remove(it->second); objects.erase(it); it = objects.end(); }
@@ -834,6 +948,10 @@ struct DesktopRenderer::Impl {
         }
         for (auto it = objects.begin(); it != objects.end();)
             if (!live.contains(it->first)) { remove(it->second); it = objects.erase(it); } else ++it;
+        for (auto it = crowds.begin(); it != crowds.end();)
+            if (!live_crowds.contains(it->first)) { remove(it->second); it = crowds.erase(it); } else ++it;
+        for (auto it = vat_textures.begin(); it != vat_textures.end();)
+            if (!used_animations.contains(it->first)) { engine->destroy(it->second.positions); engine->destroy(it->second.normals); it = vat_textures.erase(it); } else ++it;
         sync_masks(frame, registry);
         // No object draws these now.
         for (const auto &gpu : retired_meshes) destroy(gpu);
@@ -1206,6 +1324,7 @@ RendererStats DesktopRenderer::stats() const {
     s.meshes = asset_mesh_count(); s.textures = p.textures.size();
     s.environment_builds = p.environment_builds;
     s.particle_batches = p.particles.size(); s.particles = p.particles_drawn;
+    s.crowds = p.crowds_drawn; s.crowd_instances = p.crowd_instances_drawn;
     for (const auto &info : p.renderer->getFrameInfoHistory(4))
         if (info.gpuFrameDuration > 0) { s.gpu_frame_ms = double(info.gpuFrameDuration) / 1e6; break; }
     return s;

@@ -1244,7 +1244,10 @@ Result<renderer::Frame> EditorSession::frame(double aspect) {
     options.bloom = view_flags.bloom;
     if (play_) options.debris = play_->physics().debris();
     auto parts = runtime::scene_parts(view(), entities, options, problem);
-    if (play_ && play_->game()) play_->horde_drawing().add(parts, view(), *play_->game(), problem);
+    if (play_ && play_->game()) {
+        play_->horde_drawing().options = horde_draw_options;
+        play_->horde_drawing().add(parts, view(), *play_->game(), problem);
+    }
     if (++frames_since_trim_ >= 240) { frames_since_trim_ = 0; release_unused_assets(); }
     // Particles: the shown scene's emitters, then what its particle system holds, ready to draw.
     auto &particles = shown_particles();

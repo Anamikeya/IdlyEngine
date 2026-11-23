@@ -327,5 +327,16 @@ These are what the slices test against. If one is missed, the report gives the m
   horde the time limit is a win.
 - Measured with nobody at the controls (`docs/evidence/m9-horde`): 94 agents, each skinned, at 60 fps on this PC,
   7.5 ms of CPU a frame; the horde reached the player round the cover and the round ended OVERRUN.
-- **Still to do:** vertex animation textures for far agents (the CPU cost grows with each skinned agent), the Horde
-  Spawner shown in the editor, particles on horde events.
+- **Far agents, done: vertex animation textures.** The 48 agents nearest the camera are skinned as above; the rest are
+  one instanced crowd per spawner (`renderer::Crowd`, material `crowd.mat`). When Play starts, each spawner's clips are
+  baked once on the CPU (`runtime::bake_vertex_animation`, 20 frames a second, at most 4 s a clip) into two textures:
+  every vertex's position (RGBA16F) and normal at every frame. Spawners with the same model and clips share one bake.
+  Each instance reads its matrix rows, its two frames and how far between them, and a tint from a data texture, so one
+  draw per material poses them all. (A Filament InstanceBuffer was tried first: it holds only 64 transforms.)
+  `--horde-skinned <n>` sets the budget; tests check the half floats, the frame layout, and that a baked frame is the
+  skeleton's pose at that time.
+- Measured with 1,000 agents (four spawners at 250, a copy of the arena; `docs/evidence/m9-horde/crowd_1000_*`), editor
+  window minimized so frames are not held to the display: 48 skinned and 952 in crowds, 2.8 ms of CPU a frame, no frame
+  over 30 ms; every agent skinned, 9.4 ms of CPU a frame. Baking when Play starts removed three 100-280 ms hitches
+  that baking at the first far agent caused.
+- **Still to do:** the Horde Spawner shown in the editor, a horde stats panel, particles on horde events.

@@ -91,14 +91,73 @@ void HordeDrawing::add(SceneParts &parts, const SceneView &view, const gameplay:
 			}
 		}
 		if (!templates[s]) problem("Horde spawner " + std::to_string(spawners[s]) + " has no model: its agents are not drawn");
+		// Its clips baked for its far agents, once, when Play starts rather than when the first one is far.
+		if (templates[s] && options.crowds && !look.bake_tried) {
+			look.bake_tried = true;
+			const auto mesh = view.content().resources().find(templates[s]->mesh);
+			if (mesh && look.clips) {
+				for (const auto &[other, seen] : looks_) {
+					if (other != spawners[s] && seen.baked && seen.baked_mesh == mesh.get() && seen.clips == look.clips && seen.names == look.names) {
+						look.baked = seen.baked;
+						look.baked_mesh = mesh.get();
+						break;
+					}
+				}
+				if (!look.baked) {
+					std::vector<ClipToBake> wanted;
+					for (std::size_t k = 0; k < look.names.size(); ++k) {
+						const auto kind = horde::Clip(k);
+						wanted.push_back({look.names[k], kind == horde::Clip::Idle || kind == horde::Clip::Walk || kind == horde::Clip::Run});
+					}
+					const std::uint64_t id = std::uint64_t(reinterpret_cast<std::uintptr_t>(mesh.get())) ^ (std::uint64_t(spawners[s]) << 40);
+					if (auto baked = bake_vertex_animation(*mesh, look.clips, wanted, id)) {
+						look.baked = std::move(baked.value());
+						look.baked_mesh = mesh.get();
+					} else {
+						problem("Horde spawner " + std::to_string(spawners[s]) + ": its clips cannot be baked (" + baked.error().message + "); its agents are all skinned");
+					}
+				}
+			}
+		}
 	}
-	// Each agent's animator: its spawner's clips, its clip, looping but for attacks, hits and deaths.
-	std::vector<animation::AnimatorInput> animators;
-	animators.reserve(h->size());
+	// Which agents are skinned: the nearest to the player's view, up to the budget.
 	const auto &ids = h->ids();
+	std::vector<bool> skinned(h->size(), true);
+	if (options.crowds && h->size() > options.skinned_budget) {
+		const EntityId eye_entity = game.camera() ? game.camera() : game.player();
+		const auto eye = eye_entity ? view.scene().world_transform(eye_entity) : std::nullopt;
+		const float ex = eye ? float(eye->matrix[12]) : 0.0f, ez = eye ? float(eye->matrix[14]) : 0.0f;
+		std::vector<std::pair<float, std::size_t>> by_distance;
+		by_distance.reserve(h->size());
+		for (std::size_t i = 0; i < h->size(); ++i) {
+			const auto d = h->positions()[i] - horde::Vec2{ex, ez};
+			by_distance.push_back({d.x * d.x + d.z * d.z, i});
+		}
+		std::nth_element(by_distance.begin(), by_distance.begin() + std::ptrdiff_t(options.skinned_budget), by_distance.end());
+		std::fill(skinned.begin(), skinned.end(), false);
+		for (std::size_t k = 0; k < options.skinned_budget; ++k) skinned[by_distance[k].second] = true;
+	}
+	// The far ones' spawners need their clips baked; a spawner whose bake fails draws all its agents skinned.
+	std::vector<std::shared_ptr<renderer::Crowd>> crowds(spawners.size());
 	for (std::size_t i = 0; i < h->size(); ++i) {
 		const std::size_t s = h->looks()[i];
-		if (s >= spawners.size() || !templates[s]) continue;
+		if (skinned[i] || s >= spawners.size() || !templates[s]) continue;
+		const Look &look = looks_[spawners[s]];
+		if (!look.baked) {
+			skinned[i] = true;
+			continue;
+		}
+		if (!crowds[s]) {
+			crowds[s] = std::make_shared<renderer::Crowd>();
+			crowds[s]->animation = look.baked->animation;
+		}
+	}
+	// Each skinned agent's animator: its spawner's clips, its clip, looping but for attacks, hits and deaths.
+	std::vector<animation::AnimatorInput> animators;
+	animators.reserve(h->size());
+	for (std::size_t i = 0; i < h->size(); ++i) {
+		const std::size_t s = h->looks()[i];
+		if (!skinned[i] || s >= spawners.size() || !templates[s]) continue;
 		const Look &look = looks_[spawners[s]];
 		if (!look.clips) continue;
 		const auto clip = h->clips()[i];
@@ -113,6 +172,22 @@ void HordeDrawing::add(SceneParts &parts, const SceneView &view, const gameplay:
 	for (std::size_t i = 0; i < h->size(); ++i) {
 		const std::size_t s = h->looks()[i];
 		if (s >= spawners.size() || !templates[s]) continue;
+		if (!skinned[i]) {
+			// Far: an instance of its spawner's crowd, between two baked frames of its clip.
+			const auto p = h->positions()[i];
+			const double yaw = double(h->yaws()[i]) + std::numbers::pi, scale = double(h->scales()[i]);
+			const float c = float(std::cos(yaw) * scale), sn = float(std::sin(yaw) * scale);
+			renderer::CrowdInstance instance;
+			instance.world = {c, 0, -sn, 0, 0, float(scale), 0, 0, sn, 0, c, 0, p.x, 0, p.z, 1};
+			const auto clip = h->clips()[i];
+			looks_[spawners[s]].baked->clips[std::size_t(clip)].frames_at(double(h->clip_times()[i]), instance.frame_a, instance.frame_b, instance.blend);
+			instance.tint = 0.82f + 0.06f * float(h->variations()[i] % 4);
+			crowds[s]->instances.push_back(instance);
+			++stats_.drawn;
+			++stats_.crowd;
+			++stats_.posed;
+			continue;
+		}
 		const std::uint64_t key = renderer::runtime_object_base + 0x100000000ull + ids[i];
 		renderer::MeshBinding b = *templates[s];
 		b.entity = key;
@@ -143,6 +218,22 @@ void HordeDrawing::add(SceneParts &parts, const SceneView &view, const gameplay:
 		}
 		parts.meshes.push_back(std::move(b));
 		++stats_.drawn;
+		++stats_.skinned;
+	}
+	// The crowds, one binding each, keyed by spawner.
+	for (std::size_t s = 0; s < spawners.size(); ++s) {
+		if (looks_[spawners[s]].baked) ++stats_.baked;
+		if (!crowds[s] || crowds[s]->instances.empty()) continue;
+		renderer::MeshBinding b = *templates[s];
+		b.entity = renderer::runtime_object_base + 0x200000000ull + spawners[s];
+		b.visible = true;
+		b.outline = renderer::Outline::None;
+		b.pose = nullptr;
+		WorldTransform identity;
+		identity.matrix = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+		b.world = identity;
+		b.crowd = std::move(crowds[s]);
+		parts.meshes.push_back(std::move(b));
 	}
 }
 

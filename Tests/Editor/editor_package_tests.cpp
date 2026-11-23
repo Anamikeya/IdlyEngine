@@ -181,7 +181,7 @@ ENGINE_TEST(package_project_writes_a_folder_the_game_runs_from)
 	std::vector<std::string> found;
 	for (const auto &[path, hash] : files) found.push_back(path);
 	ENGINE_CHECK(found == expected);
-	ENGINE_CHECK_EQ(expected.size(), std::size_t(17));
+	ENGINE_CHECK_EQ(expected.size(), std::size_t(18)); // Ten materials since crowds (Milestone 9).
 	ENGINE_CHECK(!fs::exists(root / "another"));
 	// The game's program is the player, byte for byte, and every file is as the manifest says.
 	ENGINE_CHECK(bytes_of(folder / "Physics Shooter.exe") == bytes_of(kit.player));

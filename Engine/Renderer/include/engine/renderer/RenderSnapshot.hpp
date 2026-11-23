@@ -62,6 +62,28 @@ inline constexpr std::size_t max_pose_joints = 1024;
 // Keys from here up are not scene entities but things the run owns and draws with a scene entity's look, such as
 // pieces of debris (Milestone 5, D11). Their bindings must give `world`.
 inline constexpr EntityId runtime_object_base = EntityId{1} << 62;
+// A vertex animation (Milestone 9): a model's vertices baked at every frame of its clips, for crowds. Frame f of vertex
+// v is texel (v % width, f * rows_per_frame + v / width): `positions` in model space (RGBA16F, 4 halves a texel),
+// `normals` as n * 0.5 + 0.5 (RGBA8). The renderer makes its textures once per `id`.
+struct VertexAnimation {
+    std::uint64_t id = 0;
+    std::uint32_t vertex_count = 0, width = 0, rows_per_frame = 0, frames = 0;
+    std::vector<std::uint16_t> positions;
+    std::vector<std::uint8_t> normals;
+};
+// One copy in a crowd: where it is, and the two baked frames it is between.
+struct CrowdInstance {
+    std::array<float, 16> world{}; // Column-major.
+    float frame_a = 0, frame_b = 0, blend = 0;
+    float tint = 1;                // Multiplies its colour, so a crowd is not all one shade.
+};
+// Many copies of the binding's mesh, instanced, each posed by `animation` instead of a skeleton. The binding's own
+// transform and pose are not used; its key needs only to be its own.
+struct Crowd {
+    std::shared_ptr<const VertexAnimation> animation;
+    std::vector<CrowdInstance> instances;
+};
+inline constexpr std::size_t max_crowd_instances = 4096;
 // A selection outline: the editor's highlight, drawn around the object's silhouette and never across it (slice 7).
 enum class Outline : std::uint8_t { None, Selected, Primary };
 struct MeshBinding {
@@ -75,6 +97,7 @@ struct MeshBinding {
     // Where to draw instead of the entity's scene transform: something attached to a bone (D2). Must be finite.
     std::optional<WorldTransform> world;
     Outline outline = Outline::None;
+    std::shared_ptr<const Crowd> crowd; // Set: drawn as a crowd (Milestone 9).
 };
 struct PerspectiveCamera {
     EntityId entity = 0;
@@ -103,6 +126,7 @@ struct RenderObject {
     std::vector<PartMaterial> parts;
     Pose pose;
     Outline outline = Outline::None;
+    std::shared_ptr<const Crowd> crowd;
 };
 struct RenderLight {
     EntityId entity;

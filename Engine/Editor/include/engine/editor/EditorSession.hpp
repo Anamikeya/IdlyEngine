@@ -394,6 +394,8 @@ public:
     // What the last frame drew of the horde (Milestone 9); nothing outside Play.
     runtime::HordeDrawStats horde_drawn() const;
     std::string horde_clip(EntityId spawner, horde::Clip kind) const;
+    // How Play draws hordes: how many agents are skinned, and whether the rest are crowds. Kept across runs.
+    runtime::HordeDrawOptions horde_draw_options;
 
     // ---- Physics of the shown scene (edit-mode bridge, or the play session's) ----
     // Brings the edit-mode bridge in line with the editor scene; frame() calls it. Never writes the scene.

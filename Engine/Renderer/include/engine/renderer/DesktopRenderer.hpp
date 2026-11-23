@@ -11,14 +11,15 @@ namespace engine::renderer {
 class ResourceRegistry;
 // The Filament materials the renderer loads from the folder it is given, all of them at start: a game's package carries
 // them in materials\ beside the player (Milestone 7).
-inline constexpr std::array<std::string_view, 9> material_files{"ui.filamat", "grid.filamat", "selection_mask.filamat", "selection_outline.filamat",
-                                                                "pbr_opaque.filamat", "pbr_masked.filamat", "pbr_transparent.filamat",
-                                                                "particle_add.filamat", "particle_transparent.filamat"};
+inline constexpr std::array<std::string_view, 10> material_files{"ui.filamat", "grid.filamat", "selection_mask.filamat", "selection_outline.filamat",
+                                                                 "pbr_opaque.filamat", "pbr_masked.filamat", "pbr_transparent.filamat",
+                                                                 "particle_add.filamat", "particle_transparent.filamat", "crowd.filamat"};
 // What the renderer holds, for diagnostics and leak checks.
 struct RendererStats {
     std::size_t objects = 0, parts = 0, lights = 0; // `parts` is the primitives submitted before culling.
     std::size_t skinned = 0, posed = 0;             // Objects drawn with bones, and those of them in a pose other than rest.
     std::size_t particle_batches = 0, particles = 0; // Drawn in the latest frame.
+    std::size_t crowds = 0, crowd_instances = 0;     // Drawn in the latest frame (Milestone 9).
     std::size_t meshes = 0, textures = 0;           // Asset resources on the GPU, not built-ins.
     std::size_t material_instances = 0;
     std::uint64_t environment_builds = 0;           // IBL rebuilds so far.

@@ -239,6 +239,7 @@ int main(int argc, char **argv) {
     try {
         const auto program_start = std::chrono::steady_clock::now();
         bool smoke = false, open_sample_at_start = false, project_given = false, show_browser = false;
+        int horde_skinned = -1; // --horde-skinned: agents drawn with a skeleton; the rest in crowds.
         int screenshot_frame = 240; // --screenshot-frame: the frame drawn before the capture.
         std::string select_name, front_panel; // With --screenshot: the entity selected and the panel brought to the front.
         double perf_run_seconds = 0; // --perf-run: plays the scene, untouched, for this long, then quits.
@@ -263,6 +264,7 @@ int main(int argc, char **argv) {
             else if (arg == "--screenshot" && i + 1 < argc) screenshot_file = utf8_path(argv[++i]);
             else if (arg == "--projects-dir" && i + 1 < argc) projects_folder = utf8_path(argv[++i]);
             else if (arg == "--screenshot-frame" && i + 1 < argc) screenshot_frame = std::max(60, std::atoi(argv[++i]));
+            else if (arg == "--horde-skinned" && i + 1 < argc) horde_skinned = std::max(0, std::atoi(argv[++i]));
             else if (arg == "--browser") show_browser = true;
             else if (arg == "--select" && i + 1 < argc) select_name = argv[++i];
             else if (arg == "--panel" && i + 1 < argc) front_panel = argv[++i];
@@ -303,6 +305,7 @@ int main(int argc, char **argv) {
         const bool browser = show_browser || (!automated && !project_given && !open_sample_at_start && start_scene.empty());
         // Not fatal: the editor works without a project, and imports then say why they cannot run.
         const auto project_opened = browser ? Result<void>{} : session.open_project(project);
+        if (horde_skinned >= 0) session.horde_draw_options.skinned_budget = std::size_t(horde_skinned);
         auto created = session.create("Cube");
         if (!created) throw std::runtime_error(created.error().message);
         session.mark_clean(); // The starter cube is not a user change.
