@@ -38,7 +38,7 @@ For development and tests; a person never needs them.
 | `--pack <file>` | The pack, when it is not `<exe name>.pak` beside the exe |
 | `--project <folder>` | A project folder instead of a pack, read as the editor has it: `Game.project`, the scenes, `Assets` |
 | `--user-dir <folder>` | Settings and logs there instead of `%LOCALAPPDATA%\<Game>` |
-| `--game-log <file>` | The game's state as text, 20 lines a second: the editor's Play fields, with the player's screen, window, settings and the scene being played (`scene=`) in front and where the camera looks |
+| `--game-log <file>` | The game's state as text, 20 lines a second: the editor's Play fields, with the player's screen, window, settings and the scene being played (`scene=`) in front and where the camera looks. Each script error is said once, on a line of its own after the state line: `script_error=<file>:<line>: <message>` (line breaks as spaces, at most 300 bytes after `=`); `script_errors=N` on the state line still counts them |
 | `--perf-log <file>` | Timings when the program ends, as the editor writes them |
 | `--perf-run <seconds>` | With `--perf-log`: Play starts by itself two seconds in, nobody at the controls, and the program ends after that long. It neither takes the mouse nor the keyboard's focus |
 | `--ui-map <file>` | Where the menus' controls are, for real-input runs |

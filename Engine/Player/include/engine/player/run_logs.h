@@ -5,11 +5,15 @@
 #include <engine/renderer/DesktopRenderer.hpp> // RendererStats only: no Filament here.
 #include <engine/runtime/play_session.h>
 #include <engine/scene/Scene.hpp>
+#include <engine/scripting/script_types.h>
 #include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <ostream>
+#include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -19,6 +23,15 @@ namespace engine::player {
 void write_game_fields(std::ostream &, const Scene &, const gameplay::Game &);
 // " scripts=N script_errors=N" and where each scripted entity is.
 void write_script_fields(std::ostream &, const Scene &, const std::vector<EntityId> &scripted, std::uint64_t errors);
+// A script error as a --game-log line of its own, without the newline (Milestone 10): "script_error=<file>:<line>:
+// <message>", "-" for a file not known and 0 for a line not known, the message's line breaks as spaces, and the text
+// after "script_error=" at most max_script_error_text bytes. Readers that look for "state=" or "screen=" lines skip it.
+inline constexpr std::size_t max_script_error_text = 300;
+std::string script_error_line(const scripting::ScriptError &);
+// The errors not written yet, each on its own line after the state line. `recent` holds the newest of `total` errors
+// so far (all of them, or the last few a capped list keeps); `written` is how many of the total are written already,
+// kept by the caller between calls, and becomes `total`. A total below `written` is a new run counting from 0 again.
+void write_script_errors(std::ostream &, std::span<const scripting::ScriptError> recent, std::uint64_t total, std::uint64_t &written);
 // A "bodies name=x,y,z ..." line: where each body physics moves is.
 void write_bodies(std::ostream &, const Scene &);
 // " scene=levels/two.scene": the scene being played (Milestone 7, D7), spaces as '_', "-" for one with no name.

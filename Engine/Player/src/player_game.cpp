@@ -301,6 +301,8 @@ void PlayerGame::collect() {
         for (const auto &error : scripts->runtime().take_errors()) {
             ++script_errors_;
             messages_.push_back("Script error: " + error_text(error));
+            recent_script_errors_.push_back(error);
+            if (recent_script_errors_.size() > 64) recent_script_errors_.erase(recent_script_errors_.begin());
         }
         for (const auto &line : scripts->runtime().take_output()) {
             if (output_lines_ == max_output_lines) messages_.push_back("Script output: more lines are not logged");

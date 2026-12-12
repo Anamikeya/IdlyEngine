@@ -165,6 +165,7 @@ struct Host {
 struct StateLog {
     std::ofstream out;
     std::chrono::steady_clock::time_point last_line{}, last_bodies{};
+    std::uint64_t errors_written = 0; // Script errors already given a script_error= line.
     void write(const editor::EditorSession &session, const std::string &ui_fields) {
         if (!out.is_open()) return;
         const auto now = std::chrono::steady_clock::now();
@@ -188,6 +189,9 @@ struct StateLog {
         // Milestone 6: the entities running scripts, where they are, and the script errors since Play began.
         if (session.play_state() != editor::PlayState::Editing) player::write_script_fields(out, session.scene(), session.script_instances(), session.script_errors_since_play());
         out << '\n';
+        // Each script error's text once, on a line of its own; a new Play starts the count again.
+        if (session.play_state() == editor::PlayState::Editing) errors_written = 0;
+        else player::write_script_errors(out, session.recent_script_errors(), session.script_errors_since_play(), errors_written);
         if (session.game() && now - last_bodies >= std::chrono::seconds(1)) {
             last_bodies = now;
             player::write_bodies(out, session.scene());

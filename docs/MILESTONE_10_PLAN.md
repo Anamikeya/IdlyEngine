@@ -1,7 +1,7 @@
 # Milestone 10 plan: an agent toolkit and a third-person core
 
 Branch `milestone-10`, worktree `D:\AI\GameEngine-Integration`, from `main` at `2cc7074` (Milestones 7, 8 and 9 merged
-and pushed 2026-12-12). **Status: proposed 2026-12-12, awaiting approval.** Do not merge into `main` or push without
+and pushed 2026-12-12). **Status: approved 2026-12-12** ("yes start": the recommended option on decisions 1-5; no answer on a gamepad, so gamepads are tested with synthetic state only). Do not merge into `main` or push without
 the user's approval.
 
 Goal: the first of the milestones toward **story-driven third-person games made with AI help** (the roadmap of
@@ -251,3 +251,17 @@ Cut order if time runs short:
   sprints, jumps, climbs 0.35 m steps and 45 degree slopes, and stops at higher ones. The camera orbits and never
   shows the inside of a wall.
 - `CLAUDE.md` is enough for a fresh assistant session to build, run the tests and make a project from a template.
+
+## 8. Progress
+
+### Slice 0: the agent guide, Lua stubs, script errors in the log (done)
+
+- `CLAUDE.md` at the root: layout, Windows and Android builds, tests and their pitfalls, the content formats, the
+  editor's and player's switches, and the working rules. `tools/msvc.cmd` and `tools/android.cmd` are the build
+  wrappers it names (vcvars found with vswhere; settings already made are kept). Both were used for this slice's builds.
+- `docs/lua/engine.lua`: LuaLS stubs for every global, table, function and usertype member scripts can reach, and the
+  script contract (`EngineScript`: its fields and ten callbacks). `script_stub_tests` walks the live bindings and
+  compares both ways; a stub deleted on purpose was named in the failure. Argument types are not compared.
+- Both game logs (`engine_player` and `engine_editor --game-log`) write each script error once, on its own line:
+  `script_error=<script>:<line>: <message>`, flattened and capped at 300 bytes. `script_errors=N` is unchanged.
+- Windows 734/734; Android 0 warnings.

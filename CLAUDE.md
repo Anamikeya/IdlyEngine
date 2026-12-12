@@ -1,0 +1,222 @@
+# CLAUDE.md
+
+Guide for AI coding agents working in this repository. Read it before you build, test or change anything.
+
+## What this is
+
+An agent-first C++20 game engine for Windows (MSVC) and Android (arm64): Filament renderer, Box3D physics, flecs ECS,
+ozz-animation, Lua 5.4 through sol2, an ImGui editor, a standalone player, packaging, LAN networking over
+GameNetworkingSockets (GNS). All content is plain text, so code can read and write it.
+
+Milestones run in order; the current one is in the newest `docs/MILESTONE_<N>_PLAN.md` (Milestone 10: an agent
+toolkit and a third-person core). Reports `docs/MILESTONE_<N>_REPORT.md` say what was done and what was not.
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `Engine/Core` | `engine::core` (`engine_core`): `Application`, `Result`, diagnostics; also compiles `ECS`, `Scene` and `Commands`. Tests in `Engine/Core/tests` |
+| `Engine/ECS` | `engine::ecs::World`, a thin owner-thread wrapper over flecs |
+| `Engine/Scene` | `Scene.hpp` (entities, components, `SceneSnapshot`), `Serialization.cpp` (the `.scene` reader and writer) |
+| `Engine/Commands` | `CommandBus`: typed, validated scene changes with undo and redo |
+| `Engine/Renderer` | `RenderSnapshot` (`engine::renderer`), the Filament desktop renderer (`DesktopRenderer`, WGL, ImGui backend) and `materials/` |
+| `Engine/Physics` | `engine::physics` on Box3D, `scene_physics.h` (`engine::physics_scene`, the scene bridge), ragdolls |
+| `Engine/Gameplay` | `game.h`: the built-in rules driven by `BEHAVIOR` records (player, weapon, enemy, pickup, mover, horde_spawner...); `input.h` |
+| `Engine/Assets` | `engine::assets`: asset database, `.meta` ids, importers (glTF, OBJ, images, `.material`, `.effect`), content packs, virtual paths |
+| `Engine/Effects` | CPU particles from `.effect` assets, visual only |
+| `Engine/Animation` | Skeletal animation on ozz (poses for skinning; never stored in the scene) |
+| `Engine/Horde` | Crowds simulated as one group (flow field, spatial hash), plain C++ |
+| `Engine/Scripting` | Lua runtime, sandbox and per-entity script instances (`script_world.h`); bindings in `src/script_runtime.cpp` |
+| `Engine/Runtime` | `play_session.h` (a running game, shared by the editor's Play and the player), `project_settings.h` (`Game.project`), `project_templates.h` |
+| `Engine/Package` | Cooking (`cook.h`) and Package Project (`package.h`): `<Game>.exe` + `<Game>.pak` |
+| `Engine/Player` | `engine_player.exe`, the standalone player (`docs/PLAYER.md`) |
+| `Engine/Editor` | `engine_editor.exe`; `EditorSession` (no window, testable) in `include/engine/editor`, panels in `src/ui` |
+| `Engine/Networking` | `engine::networking` (transports, connection manager, replication, LAN beacon); `engine::networking_gns` when GNS is on |
+| `Engine/OnlineServices` | `engine::online_services`: identity interface, `NullOnlineService` only |
+| `Engine/Android` | NativeActivity host, touch input, APK assembly (`gameengine_add_apk`); built only by the Android build |
+| `Templates/` | New-project templates: `<id>/Template.txt` plus a project folder (Blank has its own; Physics Shooter and Horde point at the sample) |
+| `Samples/PhysicsShooter` | The reference project: first-person arena, scripts, ragdolls, effects, hordes. `tools/*.py` generate its scenes |
+| `Games/DeadSignal` | Milestone 8's 1-4 player zombie game (Windows and Android, GNS); `project/` is its content, `tools/generate_project.py` writes it |
+| `Tests/` | One folder per area, `Tests/Framework` (the test macros), `Tests/RealInput` (real mouse/keyboard scripts) |
+| `cmake/` | Dependencies, compiler options, test discovery; `cmake/scripts` (`dev-shell.ps1`, `build_apk.ps1`, `run_android_tests.ps1`, `fetch_dependencies.py`) |
+| `tools/` | `msvc.cmd` and `android.cmd`, the build wrappers below |
+| `docs/` | `build/` (building, dependencies), `architecture/` (decision records, `006-scene-format.md`), `SCRIPTING.md`, `PLAYER.md`, `EDITOR_GUIDE.md`, `EDITOR_SHORTCUTS.md`, `testing/README.md`, milestone plans and reports, `evidence/` |
+
+## Build (Windows)
+
+- Third-party sources live in `GAMEENGINE_RESOURCES_DIR`, here `D:\AI\GameEngine\resources`. It is **read-only**: never
+  add, update or delete anything in it without asking the user. All output goes into build folders.
+- **Always run MSVC commands through `tools\msvc.cmd`.** It loads `vcvars64.bat` (found with vswhere), clears `MSYSTEM`
+  (Filament refuses Git Bash's), defaults `GAMEENGINE_RESOURCES_DIR`, changes to the repo root and runs its arguments.
+  `cmake/scripts/dev-shell.ps1` breaks when its output is redirected in PowerShell 5.1, so do not use it from an agent.
+- The working build folder is `build-m8-windows-msvc-release` (Ninja, Release, `GAMEENGINE_WITH_GNS=ON`). Reuse it;
+  configuring a new one rebuilds Filament and protobuf (a long time).
+
+```powershell
+# Build everything, or one target. Redirect into a log; builds print a lot.
+cmd /c "tools\msvc.cmd cmake --build build-m8-windows-msvc-release > build.log 2>&1"
+cmd /c "tools\msvc.cmd cmake --build build-m8-windows-msvc-release --target scripting_tests > build.log 2>&1"
+
+# A fresh folder (only if needed): a preset, a folder name of your own, GNS on.
+cmd /c "tools\msvc.cmd cmake --preset windows-msvc-release -B build-m10-windows-msvc-release -DGAMEENGINE_WITH_GNS=ON"
+```
+
+- Presets (`CMakePresets.json`): `windows-msvc-debug`, `windows-msvc-release`, `windows-msvc-ci` (RelWithDebInfo,
+  warnings as errors, strict dependency lock), `linux-gcc-debug` (unverified), `android-arm64-release`. Presets put
+  output in `build/<preset>`; this machine uses `-B build-<tag>-<preset>` folders instead (both are gitignored).
+- `GAMEENGINE_WITH_GNS` is OFF by default. Without it `networking_gns_tests` (7 tests) and the `dead_signal` game are
+  not built. Keep it ON in the working folder.
+- Other options: `GAMEENGINE_WITH_PHYSICS`, `_ANIMATION`, `_SCRIPTING`, `GAMEENGINE_BUILD_EDITOR` (all ON),
+  `GAMEENGINE_WARNINGS_AS_ERRORS`. See `docs/build/building.md`.
+- Keep the build folder on drive D: (Filament needs it on the same drive as the resources).
+- Outputs: executables and test programs in `<build>/bin`, e.g. `engine_editor.exe`, `engine_player.exe`,
+  `dead_signal.exe`, `*_tests.exe`.
+- In cmd, start programs as `.\name.exe`: a bare name fails here (exit 9009, `NoDefaultCurrentDirectoryInExePath`).
+- Milestones are finished with no compiler warnings; do not add any.
+
+## Build (Android)
+
+`tools\android.cmd` sets `ANDROID_HOME` (default `%LOCALAPPDATA%\Android\Sdk`), `GAMEENGINE_RESOURCES_DIR`,
+`GAMEENGINE_HOST_BUILD_DIR` (default `<repo>/build-m8-windows-msvc-release`) and puts the SDK's CMake and Ninja
+first on `PATH`. The cross build runs host tools from the Windows build (with GNS), so build that first.
+
+```powershell
+cmd /c "tools\android.cmd cmake --preset android-arm64-release -B build-m8-android-arm64"   # once
+cmd /c "tools\android.cmd cmake --build build-m8-android-arm64 > android.log 2>&1"
+```
+
+APKs land in `build-m8-android-arm64/apk/` (`physics_shooter_apk`, `dead_signal_apk`). Device tests:
+`powershell -File cmake/scripts/run_android_tests.ps1 -BuildDir build-m8-android-arm64`. The phone is only reachable
+when the user has paired it; installing a new app needs the user's tap on the phone.
+
+## Tests
+
+- Every case is its own CTest test, named `<program>.<case>`, discovered after each build (`cmake/GameEngineTesting.cmake`).
+- Labels: `unit`, `integration`, `smoke`, `physics`, `gameplay`, `animation`, `scripting`, `runtime`, `package`,
+  `player`, `horde`, `effects`, `networking`, `gns`, `dead_signal`, `editor`, `assets`, `online`.
+
+```powershell
+cmd /c "tools\msvc.cmd ctest --test-dir build-m8-windows-msvc-release -j 8 --output-on-failure > test.log 2>&1"
+cmd /c "tools\msvc.cmd ctest --test-dir build-m8-windows-msvc-release -j 8 -L scripting"
+cmd /c "tools\msvc.cmd ctest --test-dir build-m8-windows-msvc-release -R editor_ux_tests"
+```
+
+- One program by hand, from its `bin` folder (from the repo root some tests leave `*_tmp` folders behind):
+  `.\scripting_tests.exe --list`, `.\scripting_tests.exe --run <case>`, or no arguments for every case.
+- Add a test program with `gameengine_add_test_executable(<name> LABELS ... SOURCES ... LIBRARIES ...)` in
+  `Tests/CMakeLists.txt`. Never remove or weaken an existing test.
+
+Writing tests (`#include <engine/test/test.h>`):
+
+```cpp
+ENGINE_TEST(gate_opens_when_button_pressed) {
+	auto scene = load_fixture();          // hold Results and temporaries in locals
+	ENGINE_REQUIRE(scene);                // stops the case
+	const std::string label(session.commands().latest_name());
+	ENGINE_CHECK_EQ(label, std::string("Move"));
+	ENGINE_CHECK((ids == std::vector<int>{1, 2}));   // brace lists need the extra parentheses
+	ENGINE_CHECK_NEAR(y, 3.0, 1e-6);
+}
+```
+
+Pitfalls that have each cost a failed run:
+- `ENGINE_CHECK_EQ(a, b)` binds `const auto&` to each side: `f().x`, `status()->clip` or `vec_of_temp().back()`
+  dangle. Copy into a local first.
+- `for (auto& x : f().value())` over a temporary `Result` dangles in C++20. Hold the `Result` in a local.
+- A brace list inside `ENGINE_CHECK` splits the macro at its commas: add a second pair of parentheses.
+- `small`, `near` and `far` are Windows macros: never name anything that.
+- CMake's `file(WRITE)` writes CRLF on Windows; C++ reading such files must normalize line endings.
+- The player's `--game-log` is a text-mode stream: its lines end in CRLF. Readers keep only lines ending in `\r`
+  (which also skips a half-written last line).
+
+## Content formats
+
+All plain text, generated freely by scripts (see `Samples/PhysicsShooter/tools/generate_project.py`,
+`make_horde_arena.py`, `Games/DeadSignal/tools/generate_project.py`; run with `python -I`). Asset paths are relative to
+the project's `Assets/` folder; scene and project paths to the project folder.
+
+**`.scene`** (reader/writer `Engine/Scene/src/Serialization.cpp`, types `Engine/Scene/include/engine/scene/Scene.hpp`,
+`docs/architecture/006-scene-format.md`). Whitespace-separated tokens; names and paths quoted.
+
+```
+ENGINE_SCENE <version=8> <next_id> <entity count>
+ENTITY <id> <parent id, 0 = root> "<name>" <px py pz> <qx qy qz qw> <sx sy sz>     one per entity
+COMPONENTS <record count>
+MESH <id> <cube|sphere|plane> <r g b> <roughness> <metallic> <mesh ref> <texture ref> <material ref> <uv_u> <uv_v>
+MATSLOT <id> <slot> <material ref>
+CAMERA <id> <vfov deg> <near> <far> <primary 0|1>
+LIGHT <id> <directional|point|spot> <r g b> <intensity> <range> <inner deg> <outer deg> <shadows 0|1>
+BODY <id> <static|kinematic|dynamic> <vel xyz> <angvel xyz> <lin damp> <ang damp> <gravity> <sleep> <bullet> <lock rot>
+COLLIDER <id> <box|sphere|capsule> <center xyz> <rot xyzw> <half extents xyz> <radius> <half height> <density> <friction> <restitution> <sensor> <events> <category> <mask>
+ENVIRONMENT, EMITTER, ANIMATOR, ATTACH, RAGDOLL, RAGBONE   see the writer for their fields
+BEHAVIOR <id> <type> <n> <key value>...                 built-in game rules (Engine/Gameplay/src/game.cpp)
+SCRIPT <id> <script ref> <n> <name value>...            values: n 1.5 | b 1 | t "text" | v x y z | c r g b a | e <entity id> | a <ref>
+```
+
+An asset ref is `-` (none) or `<16 hex digit id> "<path>"`, e.g. `8167b41c20f16e69 "materials/glass.material"`.
+The reader checks counts, ids and limits and rejects trailing content; after editing a scene by hand, load it in a
+test or the editor. `*.scene.editor` files are one person's view state, never content.
+
+**`.meta`** beside every asset: `version = 1`, `id = <16 hex>` and import settings (`parse_meta` in
+`Engine/Assets/src/importers.cpp`). The id is what scenes reference; keep it when moving files. Without a `.meta` the
+id is derived from the path. The generators derive ids from the path (SHA-1, first 16 hex digits).
+
+**`.material`**: `ENGINE_MATERIAL 1`, then `key value` lines (`base_color r g b a`, `metallic`, `roughness`,
+`emissive`, `alpha_mode`, `uv_scale`, `*_map <ref or ->`...). **`.effect`**: `ENGINE_EFFECT 1`, then `duration`,
+`rate`, `burst`, `lifetime`, `speed`, `size`, `color` keys and so on. Both parsed in `Engine/Assets/src/importers.cpp`;
+copy an existing file from `Samples/PhysicsShooter/Assets` as a starting point.
+
+**`Game.project`** (`Engine/Runtime/src/project_settings.cpp`): `ENGINE_PROJECT 1`, then `name "..."` and
+`start_scene "..."` (required), `version`, `package_scene` (repeatable), `credits`, `window <w> <h>`,
+`fullscreen 0|1`, `vsync 0|1`, `engine <release>`, `template "..."`.
+
+**Templates**: `Templates/<id>/Template.txt` (`TEMPLATE 1`, `name`, `description`, `project`, optional `picture`,
+`order`, `start_scene`; see `project_templates.h`). A new project is a copy (`create_project_from_template`, or
+File > New Project in the editor) and keeps every asset id.
+
+**Line endings:** LF everywhere (`core.autocrlf=false`; `.gitattributes` only pins `docs/EDITOR_SHORTCUTS.md`).
+New files LF, UTF-8 without BOM (a few existing files have a BOM: keep it). `.cmd` files are CRLF. Check endings
+before a report; PowerShell `Set-Content`/`>` rewrite them, so use the Edit and Write tools.
+
+## The editor
+
+- **Every scene change goes through `EditorSession::execute` (the `CommandBus`)** so it is one named undo step. Never
+  write `Scene` components directly from editor or tool code. Several commands that belong together are one
+  `execute(span, label)` transaction.
+- `EditorSession` runs without a window, so editor behaviour is tested headless (`Tests/Editor/*`).
+- `engine_editor.exe` switches (`Engine/Editor/src/Main.cpp`):
+  `--project <folder>`, `--scene <file>`, `--sample`, `--browser`, `--projects-dir <folder>`, `--config-dir <folder>`,
+  `--screenshot <file.ppm>` (with `--screenshot-frame <n>`, `--select <entity name>`, `--panel <panel title>`,
+  `--run <command id>` repeatable, e.g. `Window.Horde`), `--game-log <file>`, `--perf-log <file>`,
+  `--perf-run <seconds>` (needs `--scene` and `--perf-log`), `--ui-map <file>`, `--dump-shortcuts <file>`,
+  `--package <project> <folder>` (no window), `--smoke`, `--render-test <folder>`, `--horde-skinned <n>`.
+- `engine_player.exe` switches: `--pack <file>` | `--project <folder>`, `--user-dir`, `--game-log`, `--perf-log`,
+  `--perf-run`, `--ui-map`, `--capture-dir`, `--no-dialogs` (`docs/PLAYER.md`).
+- Every mode but `--package` and `--dump-shortcuts` opens a window. Pass `--config-dir`/`--user-dir` with a scratch
+  folder so runs never read or change the user's settings.
+- Command ids (`File.*`, `Edit.*`, `Window.*`) are in `Engine/Editor/src/EditorCommands.cpp`.
+  `docs/EDITOR_SHORTCUTS.md` is generated: after changing a command or shortcut, run
+  `.\engine_editor.exe --dump-shortcuts <repo>\docs\EDITOR_SHORTCUTS.md`; `editor_ux_tests` fails when it is stale.
+
+## Lua scripting
+
+Read `docs/SCRIPTING.md` (script classes, properties, the `engine` API, the sandbox, determinism) before writing
+scripts or bindings. Examples: `Samples/PhysicsShooter/Assets/Scripts/*.lua`. `docs/lua/engine.lua` (added in
+Milestone 10) holds LuaLS type stubs for every binding; `script_stub_tests` compares them with the bindings, so
+update the stub with every binding you add or change.
+
+## Working rules
+
+- **Never merge into `main` or push** without the user's explicit approval for that merge or push.
+- Work on the milestone branch (`milestone-10` now) and commit each finished, tested slice there; nothing is
+  committed to `main` directly.
+- **Real input** (moving the user's mouse or pressing keys) only through `Tests/RealInput/InputDriver.psm1` and scripts
+  built on it: it waits for an idle desktop and stops when the target loses focus or the cursor moves. The user works
+  on this PC while agents run. Never take or force focus; if a run stops, report it and retry when the desktop is
+  idle. A locked desktop means wait, not fail.
+- Leave the `D:\AI\GameEngine-Codex` worktree untouched. `D:\AI\GameEngine` is the main checkout and holds `resources`.
+- Milestone workflow: a plan in `docs/MILESTONE_<N>_PLAN.md` with decisions for the user, then the user's approval, then
+  slices (one commit each, tests with each), then `docs/MILESTONE_<N>_REPORT.md`. Evidence (logs, captures, real-input
+  output) goes into `docs/evidence/<mN-topic>/`.
+- Ask before fetching any new dependency, and before anything that installs, downloads or deletes outside the repo.
+- Write docs as the existing ones are written: plain, concrete, no marketing.

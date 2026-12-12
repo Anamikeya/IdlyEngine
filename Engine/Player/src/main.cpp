@@ -173,6 +173,7 @@ constexpr ImU32 white = IM_COL32(240, 244, 250, 255), dim = IM_COL32(190, 200, 2
 struct StateLog {
     std::ofstream out;
     std::chrono::steady_clock::time_point last_line{}, last_bodies{};
+    std::uint64_t errors_written = 0; // Script errors already given a script_error= line.
     void write(PlayerGame &game, const GameInput &input, const UserSettings &settings, int width, int height) {
         if (!out.is_open()) return;
         const auto now = std::chrono::steady_clock::now();
@@ -191,6 +192,7 @@ struct StateLog {
         const auto scripted = run.scripts() ? run.scripts()->runtime().instances() : std::vector<EntityId>{};
         write_script_fields(out, run.scene(), scripted, game.script_errors());
         out << '\n';
+        write_script_errors(out, game.recent_script_errors(), game.script_errors(), errors_written);
         if (game.game() && now - last_bodies >= std::chrono::seconds(1)) {
             last_bodies = now;
             write_bodies(out, run.scene());

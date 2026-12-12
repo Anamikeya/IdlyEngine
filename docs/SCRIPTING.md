@@ -20,6 +20,15 @@ functions run from the next call. A module that another script `require`s can be
 require it are run again so that each uses the new one. A script saved with a mistake keeps the last good code running,
 and the error goes to the Message Log and stays marked in the Script Editor. Stop and Play again for a clean start.
 
+## Types in your editor
+
+`docs/lua/engine.lua` describes every binding below for the Lua Language Server (LuaLS, the VS Code "Lua" extension):
+the `engine` table, `Vec3`, `Color`, `Quat`, `Entity`, `Asset`, `log`, and the functions the engine calls, with their
+types. Add the `docs/lua` folder to `workspace.library` in your project's `.luarc.json` (`docs/lua/.luarc.json` is an
+example), and annotate a script's class as `---@class Gate : EngineScript` so `self.entity` and the callbacks are typed
+too. `script_stub_tests` fails when a binding and the stubs differ, so a binding added or renamed must be added to the
+file; its first lines say how.
+
 ## A script is a class
 
 A script returns a table. Its `properties` are what Details shows; its functions are what the engine calls. Each entity

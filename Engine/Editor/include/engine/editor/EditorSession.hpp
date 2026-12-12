@@ -716,6 +716,8 @@ public:
     std::vector<scripting::ScriptOutput> take_script_output();
     // Script errors since Play began, taken or not: for logs and acceptance runs.
     std::size_t script_errors_since_play() const { return script_errors_seen_; }
+    // The newest script errors since Play began (at most 64), kept after the UI takes them, for the game log.
+    const std::vector<scripting::ScriptError> &recent_script_errors() const { return recent_script_errors_; }
     // The entities whose scripts run, ascending; empty outside Play.
     std::vector<EntityId> script_instances() const;
     // A field of a running script's `self`, when it holds a plain value.
@@ -764,6 +766,8 @@ private:
     void stop_scripts();
     void collect_script_messages();
     std::vector<scripting::ScriptError> script_errors_;
+    std::vector<scripting::ScriptError> recent_script_errors_;
+    void note_recent_script_error(const scripting::ScriptError &error);
     std::vector<scripting::ScriptOutput> script_output_;
     // The files of the run's loaded scripts as they were when loaded, and the time since they were last looked at.
     std::map<std::string, std::filesystem::file_time_type> script_times_;

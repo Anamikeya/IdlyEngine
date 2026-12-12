@@ -43,6 +43,29 @@ void write_script_fields(std::ostream &out, const Scene &scene, const std::vecto
     }
 }
 
+std::string script_error_line(const scripting::ScriptError &error) {
+    std::string text = error.script.empty() ? std::string("-") : error.script;
+    text += ':' + std::to_string(error.line > 0 ? error.line : 0) + ": " + error.message;
+    for (char &c : text)
+        if (c == '\n' || c == '\r') c = ' ';
+    if (text.size() > max_script_error_text) {
+        // Cut before a UTF-8 character that would not fit whole, never inside it.
+        std::size_t end = max_script_error_text;
+        while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) --end;
+        text.resize(end);
+    }
+    return "script_error=" + text;
+}
+
+void write_script_errors(std::ostream &out, std::span<const scripting::ScriptError> recent, std::uint64_t total, std::uint64_t &written) {
+    if (total < written) written = 0;
+    // The newest `count` of recent are errors first .. total - 1 of the total.
+    const std::uint64_t count = std::min<std::uint64_t>(total, recent.size()), first = total - count;
+    const std::size_t base = recent.size() - std::size_t(count);
+    for (std::uint64_t i = std::max(first, written); i < total; ++i) out << script_error_line(recent[base + std::size_t(i - first)]) << '\n';
+    written = total;
+}
+
 void write_bodies(std::ostream &out, const Scene &scene) {
     out << "bodies";
     for (const auto &e : scene.snapshot().entities)

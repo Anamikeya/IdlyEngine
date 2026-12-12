@@ -17,6 +17,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace engine;
@@ -412,4 +413,70 @@ ENGINE_TEST(the_frame_looks_through_the_scene_camera_and_the_logs_read_the_run)
 	std::ostringstream bodies;
 	write_bodies(bodies, g.run().scene());
 	ENGINE_CHECK(bodies.str().starts_with("bodies ") && bodies.str().ends_with("\n"));
+}
+
+namespace {
+scripting::ScriptError script_error(std::string script, int line, std::string message)
+{
+	scripting::ScriptError error;
+	error.script = std::move(script);
+	error.line = line;
+	error.message = std::move(message);
+	error.callback = "tick";
+	return error;
+}
+} // namespace
+
+ENGINE_TEST(the_game_log_says_each_script_error_once_on_its_own_line)
+{
+	std::vector<scripting::ScriptError> errors{script_error("/Game/Scripts/Gate", 12, "attempt to index a nil value")};
+	std::uint64_t written = 0;
+	// The state line keeps " script_errors=N" as it was, and the error follows it on a line of its own.
+	std::ostringstream first;
+	first << "screen=Playing";
+	const Scene scene;
+	write_script_fields(first, scene, std::vector<EntityId>{}, 1);
+	first << '\n';
+	write_script_errors(first, errors, errors.size(), written);
+	const std::string first_text = first.str();
+	ENGINE_CHECK_EQ(first_text, std::string("screen=Playing scripts=0 script_errors=1\nscript_error=/Game/Scripts/Gate:12: attempt to index a nil value\n"));
+	ENGINE_CHECK_EQ(written, std::uint64_t{1});
+	// A second write with no new error adds no error line.
+	std::ostringstream second;
+	write_script_errors(second, errors, errors.size(), written);
+	const std::string second_text = second.str();
+	ENGINE_CHECK(second_text.empty());
+	// A new one is said, and only it; from a capped list too, which keeps only the newest.
+	errors.push_back(script_error("/Game/Scripts/Lift", 3, "bad argument"));
+	std::ostringstream third;
+	write_script_errors(third, errors, errors.size(), written);
+	const std::string third_text = third.str();
+	ENGINE_CHECK_EQ(third_text, std::string("script_error=/Game/Scripts/Lift:3: bad argument\n"));
+	const std::vector<scripting::ScriptError> newest{script_error("/Game/Scripts/Lift", 4, "worse argument")};
+	std::ostringstream capped;
+	write_script_errors(capped, newest, 3, written);
+	const std::string capped_text = capped.str();
+	ENGINE_CHECK_EQ(capped_text, std::string("script_error=/Game/Scripts/Lift:4: worse argument\n"));
+	ENGINE_CHECK_EQ(written, std::uint64_t{3});
+	// A new run counts from 0 again.
+	std::ostringstream again;
+	write_script_errors(again, newest, 1, written);
+	const std::string again_text = again.str();
+	ENGINE_CHECK_EQ(again_text, std::string("script_error=/Game/Scripts/Lift:4: worse argument\n"));
+}
+
+ENGINE_TEST(a_script_error_line_is_flattened_and_capped)
+{
+	const std::string flat = script_error_line(script_error("Gate", 7, "first\nsecond\r\nthird"));
+	ENGINE_CHECK_EQ(flat, std::string("script_error=Gate:7: first second  third"));
+	const std::string unknown = script_error_line(script_error("", 0, "no place"));
+	ENGINE_CHECK_EQ(unknown, std::string("script_error=-:0: no place"));
+	const std::string long_line = script_error_line(script_error("Gate", 1, std::string(1000, 'x')));
+	ENGINE_CHECK(long_line.starts_with("script_error=Gate:1: xxx"));
+	ENGINE_CHECK_EQ(long_line.size(), std::string("script_error=").size() + max_script_error_text);
+	ENGINE_CHECK(long_line.find('\n') == std::string::npos);
+	// A cut never splits a UTF-8 character: "\xc3\xa9" is two bytes, and the 300th byte would be its first.
+	const std::string prefix = "Gate:1: ";
+	const std::string accented = script_error_line(script_error("Gate", 1, std::string(max_script_error_text - prefix.size() - 1, 'x') + "\xc3\xa9"));
+	ENGINE_CHECK_EQ(accented.size(), std::string("script_error=").size() + max_script_error_text - 1);
 }

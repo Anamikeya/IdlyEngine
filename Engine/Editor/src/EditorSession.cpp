@@ -1321,6 +1321,7 @@ Result<void> EditorSession::start_play(const SceneSnapshot &snapshot, const std:
     script_times_.clear();
     script_watch_ = {};
     script_errors_seen_ = 0;
+    recent_script_errors_.clear();
     reload_changed_scripts(); // Notes the files' times, so a later change is seen.
     collect_script_messages();
     physics_error_.clear();
@@ -1423,6 +1424,7 @@ void EditorSession::load_play_scene(const std::string &name) {
         scripting::ScriptError error;
         error.message = "load_scene(\"" + name + "\"): " + why + "; the game goes on in this one";
         play_->report_issue(error.message);
+        note_recent_script_error(error);
         script_errors_.push_back(std::move(error));
         ++script_errors_seen_;
     };
@@ -2388,6 +2390,7 @@ void EditorSession::collect_script_messages() {
     // Kept for whoever shows them; a session nobody reads keeps only the newest.
     constexpr std::size_t keep = 512;
     for (auto &error : scripts.take_errors()) {
+        note_recent_script_error(error);
         script_errors_.push_back(std::move(error));
         ++script_errors_seen_;
     }
@@ -2397,6 +2400,10 @@ void EditorSession::collect_script_messages() {
 }
 void EditorSession::set_game_input(const gameplay::InputFrame &input) {
     if (play_) play_->set_input(input);
+}
+void EditorSession::note_recent_script_error(const scripting::ScriptError &error) {
+    recent_script_errors_.push_back(error);
+    if (recent_script_errors_.size() > 64) recent_script_errors_.erase(recent_script_errors_.begin());
 }
 std::vector<scripting::ScriptError> EditorSession::take_script_errors() { return std::exchange(script_errors_, {}); }
 std::filesystem::path EditorSession::script_file(assets::AssetId id) const {

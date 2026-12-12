@@ -50,6 +50,14 @@ if(TARGET engine::scripting)
 		LABELS scripting unit
 		SOURCES Scripting/lua_smoke_tests.cpp Scripting/script_runtime_tests.cpp
 		LIBRARIES gameengine::sol2 engine::scripting)
+	# docs/lua/engine.lua, the LuaLS stubs, against the live bindings (Milestone 10): reads the source tree, so not on a device.
+	if(NOT CMAKE_CROSSCOMPILING)
+		gameengine_add_test_executable(script_stub_tests
+			LABELS scripting unit
+			SOURCES Scripting/script_stub_tests.cpp
+			LIBRARIES engine::scripting)
+		target_compile_definitions(script_stub_tests PRIVATE "GAMEENGINE_TEST_LUA_STUBS=\"${CMAKE_SOURCE_DIR}/docs/lua/engine.lua\"")
+	endif()
 endif()
 # Scripts in a running world: the real scene, Box3D and game.
 if(TARGET engine::script_world)
