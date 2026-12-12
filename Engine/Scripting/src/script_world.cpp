@@ -61,20 +61,9 @@ Quaternion compose(const Quaternion& a, const Quaternion& b)
 		a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w, a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z};
 }
 
-std::optional<gameplay::Action> action_named(std::string_view name)
-{
-	static constexpr std::pair<std::string_view, gameplay::Action> actions[] = {
-		{"MoveForward", gameplay::Action::MoveForward}, {"MoveBack", gameplay::Action::MoveBack}, {"MoveLeft", gameplay::Action::MoveLeft},
-		{"MoveRight", gameplay::Action::MoveRight}, {"Jump", gameplay::Action::Jump}, {"Sprint", gameplay::Action::Sprint},
-		{"Fire", gameplay::Action::Fire}, {"Reload", gameplay::Action::Reload}, {"Interact", gameplay::Action::Interact}};
-	for (const auto& [known, action] : actions)
-		if (known == name) return action;
-	return std::nullopt;
-}
-
 gameplay::Action action_or_throw(std::string_view name)
 {
-	const auto action = action_named(name);
+	const auto action = gameplay::action_named(name);
 	if (!action)
 		throw std::runtime_error("there is no action '" + std::string(name) +
 			"': MoveForward, MoveBack, MoveLeft, MoveRight, Jump, Sprint, Fire, Reload or Interact");

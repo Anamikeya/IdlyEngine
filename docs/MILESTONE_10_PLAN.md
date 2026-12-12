@@ -265,3 +265,18 @@ Cut order if time runs short:
 - Both game logs (`engine_player` and `engine_editor --game-log`) write each script error once, on its own line:
   `script_error=<script>:<line>: <message>`, flattened and capped at 300 bytes. `script_errors=N` is unchanged.
 - Windows 734/734; Android 0 warnings.
+
+### Slice 1: the headless runner (done)
+
+- `engine_player --headless <folder or .pak>` with `--scene`, `--ticks`, `--input`, `--state` (or stdout),
+  `--state-every`, `--capture <png>` and `--capture-tick`. One fixed step per tick, the window loop's order, no wall
+  clock. Errors go to stderr with exit code 1, never a dialog.
+- The input file: `tick N` or `tick A-B` with `hold`, `press`, `release`, `look x y`; `move_x`/`move_y` map onto the
+  digital actions until slice 6. Errors name the line. A test parses the example in `docs/PLAYER.md`.
+- The state JSON: the HUD and counters, the player, every named entity, script instances with their declared
+  properties, script errors with text (newest 64), issues (newest 64), content problems and the physics error.
+- `Engine/Remote` (`engine::remote`): a JSON writer (shortest round-trip numbers, checked UTF-8) and PNG writing
+  through `stb_image_write` from Filament's third-party folder, read in place. `--capture` renders into a window that
+  is never shown and reads the offscreen target back.
+- Tests: `headless_tests` (the sample twice for 600 ticks gives identical JSON, and more), `remote_tests`, and a CTest
+  that runs the real program (stdout, `--capture` PNG, error exits). Windows 753/753.

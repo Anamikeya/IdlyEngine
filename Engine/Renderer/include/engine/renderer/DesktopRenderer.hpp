@@ -53,6 +53,10 @@ public:
     // Synchronous diagnostic readback of the whole window (RGBA8, rows top to bottom); acceptance runs only.
     std::vector<std::uint8_t> readback(unsigned width, unsigned height);
     void capture(const std::filesystem::path &ppm, unsigned width, unsigned height);
+    // The viewport's image as the last render() drew it, without the UI (RGBA8, rows top to bottom, at the viewport's
+    // size), read from its own offscreen target: so it works for a window that is never shown, whose own pixels are
+    // undefined. Empty when Filament skipped the frame (the GPU is behind); call again.
+    std::vector<std::uint8_t> readback_viewport();
     // Draws one material on a sphere for the next render(); the token shows it in the UI. Zero handle: no preview.
     void set_material_preview(MaterialHandle);
     std::uint64_t preview_texture() const;

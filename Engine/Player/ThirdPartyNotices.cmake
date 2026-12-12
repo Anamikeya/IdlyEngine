@@ -54,7 +54,7 @@ set(libraries
 	"Zstandard (in Filament)|decompression, for Filament's materials|filament|filament/third_party/zstd/LICENSE"
 	"robin-map (in Filament)|hash tables Filament uses|filament|filament/third_party/robin-map/LICENSE"
 	"cgltf (from Filament's third_party)|reading glTF models|filament|filament/third_party/cgltf/LICENSE"
-	"stb_image (from Filament's third_party)|decoding PNG, JPEG and HDR images|filament|filament/third_party/stb/LICENSE"
+	"stb_image (from Filament's third_party)|decoding PNG, JPEG and HDR images, and writing PNG captures (stb_image_write, same licence)|filament|filament/third_party/stb/LICENSE"
 	"GLFW|the window, the keyboard and the mouse|glfw|glfw/LICENSE.md"
 	"Dear ImGui|the menus and the HUD|imgui|imgui/LICENSE.txt"
 	"Box3D|physics|box3d|box3d/LICENSE"

@@ -57,6 +57,10 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Core/CMakeLists.txt")
 	set(ENGINE_DEPENDENCY_ROOT "${GAMEENGINE_RESOURCES_DIR}" CACHE PATH "Dependency root consumed by engine::core" FORCE)
 	add_subdirectory(Engine/Core)
 endif()
+# JSON and PNG for programs outside the engine (Milestone 10): the headless runner, then the MCP bridge.
+if(TARGET engine::core)
+	add_subdirectory(Engine/Remote)
+endif()
 
 # Include the render snapshot module in the combined build and CTest run.
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Engine/Renderer/CMakeLists.txt")

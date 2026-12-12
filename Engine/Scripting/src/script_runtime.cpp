@@ -1040,6 +1040,20 @@ std::optional<Value> ScriptRuntime::field(EntityId entity, std::string_view name
 	return Impl::to_value(found->second.self.raw_get<sol::object>(name));
 }
 
+std::string ScriptRuntime::script_of(EntityId entity) const
+{
+	const auto found = impl_->instances.find(entity);
+	return found == impl_->instances.end() ? std::string() : found->second.script;
+}
+
+std::vector<PropertyDecl> ScriptRuntime::properties(EntityId entity) const
+{
+	const auto found = impl_->instances.find(entity);
+	if (found == impl_->instances.end()) return {};
+	const auto script = impl_->scripts.find(found->second.script);
+	return script == impl_->scripts.end() ? std::vector<PropertyDecl>{} : script->second.info.properties;
+}
+
 std::vector<ScriptError> ScriptRuntime::take_errors() { return std::exchange(impl_->errors, {}); }
 
 std::vector<ScriptOutput> ScriptRuntime::take_output() { return std::exchange(impl_->output, {}); }

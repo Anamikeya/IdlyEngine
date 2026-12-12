@@ -6,6 +6,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
+#include <string_view>
 
 namespace engine::gameplay {
 
@@ -23,6 +25,21 @@ enum class Action : std::uint8_t {
 };
 
 inline constexpr std::size_t action_count = static_cast<std::size_t>(Action::Count);
+
+// Each action's name, as Lua's engine.input and the headless runner's --input files spell it.
+inline constexpr std::array<std::string_view, action_count> action_names{
+	"MoveForward", "MoveBack", "MoveLeft", "MoveRight", "Jump", "Sprint", "Fire", "Reload", "Interact"};
+[[nodiscard]] constexpr std::string_view to_string(Action action) noexcept
+{
+	const auto index = static_cast<std::size_t>(action);
+	return index < action_count ? action_names[index] : std::string_view("unknown");
+}
+[[nodiscard]] constexpr std::optional<Action> action_named(std::string_view name) noexcept
+{
+	for (std::size_t i = 0; i < action_count; ++i)
+		if (action_names[i] == name) return static_cast<Action>(i);
+	return std::nullopt;
+}
 
 // One fixed tick's worth of input.
 struct InputFrame {

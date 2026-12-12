@@ -107,6 +107,8 @@ public:
     // What went wrong since the last call, for the log: script errors and output, the game's and the content's problems,
     // and physics failures. Each problem of the content or the game is said once while it lasts.
     std::vector<std::string> take_messages();
+    // What the last frame() could not use from the content, sorted; take_messages says each only when it first comes.
+    const std::set<std::string> &content_problems() const { return current_; }
 
 private:
     explicit PlayerGame(GameFiles);

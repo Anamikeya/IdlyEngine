@@ -45,6 +45,88 @@ For development and tests; a person never needs them.
 | `--capture-dir <folder>` | F12 saves the frame as the GPU drew it, `capture-<n>.ppm`. A screen capture cannot see a fullscreen window, which bypasses the desktop's compositor |
 | `--no-dialogs` | An error that stops the game goes to the log and stderr only |
 
+## Headless
+
+`engine_player --headless [<project folder or .pak>]` plays a game with no window, no renderer and no wall clock, for a
+set number of fixed ticks (60 a second), with input from a text file, and writes the game's state as JSON (Milestone
+10). It is how a script or an assistant plays a game and checks what happened. The same game, input and tick count give
+the same JSON, byte for byte, on every run.
+
+| | |
+|---|---|
+| `--headless [<game>]` | Headless. The game may follow it: a folder is read as `--project`, anything else as `--pack`. Without one, `--project`, `--pack` or `<exe name>.pak` as usual |
+| `--scene <file>` | Play this scene of the game instead of its `start_scene` (a path relative to the project folder, as in `Game.project`) |
+| `--ticks <n>` | How many ticks to play, 1 to 10,000,000; 600 (ten seconds) when not given |
+| `--input <file>` | What is held and pressed on each tick (below). Without it nothing is |
+| `--state <file.json>` | The state goes there instead of stdout |
+| `--state-every <n>` | A state line every `n` ticks, and after the last; without it one line after the last tick |
+| `--capture <file.png>` | Draws one tick's frame, 1024 x 576, and saves it as a PNG. The frame is drawn into a window that is created hidden and never shown or focused, and read back from the renderer's own offscreen target. Needs `materials\` beside the exe and OpenGL 4.1; the state is the same with or without it |
+| `--capture-tick <n>` | The tick `--capture` draws; the last tick when not given |
+| `--user-dir <folder>` | A log there; without it a headless run writes nothing but its state and capture |
+
+`--game-log`, `--perf-log`, `--perf-run`, `--ui-map` and `--capture-dir` need a window and are refused with
+`--headless`; the headless switches are refused without it. A run plays one game: a second `--pack`, `--project` or
+game after `--headless` is refused, not used in place of the first.
+
+The run presses Play on the start screen, then each tick does what the window's loop does, in the same order: the
+mouse's look and the actions, one fixed step of the game, the camera's view, the frame (which poses animations and
+places effects, so it is made each tick even with nothing to draw). A won or lost game goes on to the end screen and the
+ticks go on with nothing held, so a run always writes the lines it was asked for.
+
+Errors go to stderr, never to a dialog, and the exit code is 1; a run that went to the end exits with 0, whatever
+happened in the game. The player is a Windows program, not a console one: from a console it writes to that console, and
+redirected (CTest, a pipe, `> file`) it writes where it was sent. Git Bash and CTest wait for it to end; PowerShell
+waits only when its output is piped or redirected, for example `.\engine_player.exe --headless ... | Out-Null` or
+`Start-Process -Wait`. What libraries print as they start (Filament's banner with `--capture`) goes to stderr, so stdout
+holds the state alone.
+
+### The input file
+
+One statement per line; `#` starts a comment to the end of the line, and blank lines are skipped. Ticks count from 1,
+the first tick played, and statements go in tick order (of their first tick, so a range starting on tick 1 comes before
+`tick 30`). A tick after `--ticks` is refused. A UTF-8 byte order mark (Notepad, PowerShell 5.1's `-Encoding utf8`) is
+skipped.
+
+```
+tick 1-150: hold MoveForward        # held on ticks 1 to 150, both included
+tick 1-60: look 2.5 0.35            # the mouse's movement on each of those ticks
+tick 30: hold Sprint Fire           # held from tick 30 until released
+tick 40: press Jump                 # held on tick 40 only
+tick 95: release Sprint Fire        # not held from tick 95
+tick 120: hold move_y -1.0          # an axis, until released
+```
+
+- `hold`, `press` and `release` take one or more actions: `MoveForward`, `MoveBack`, `MoveLeft`, `MoveRight`, `Jump`,
+  `Sprint`, `Fire`, `Reload`, `Interact`, as Lua's `engine.input` names them. An action is pressed on the first tick it
+  is held. `hold` takes a single tick (held until released) or a range; `press` and `release` take a single tick.
+- `move_x` and `move_y` take a value from -1 to 1. Until real axes come (slice 6) they stand for the digital actions:
+  `move_y` 0.5 or more is `MoveForward`, -0.5 or less `MoveBack`; `move_x` 0.5 or more is `MoveRight`, -0.5 or less
+  `MoveLeft`; nearer 0 is nothing. `release move_y` releases whichever of the two is held.
+- `look <x> <y>` is the mouse's movement in device units, as `Game::look` takes it, without the player's sensitivity or
+  invert Y. Two looks on the same tick add up.
+- A mistake stops the run before it starts, with the file and its line: `input.txt: line 2: there is no action 'Fly':
+  MoveForward, ...`.
+
+### The state
+
+One JSON object per line, LF-terminated, keys always in this order. Numbers are the shortest text that reads back as the
+same value; nothing in it is a time of day, a path or a timing.
+
+| Key | |
+|---|---|
+| `tick` | Ticks played by this run (a scene load does not restart it) |
+| `run_ticks` | Ticks of the scene being played |
+| `scene`, `screen`, `paused` | The scene, the screen (`playing` or `ended` in a headless run), and whether the run is paused (a physics error pauses it) |
+| `game` | `null` for a scene without the built-in game; otherwise the HUD (`phase`, `score`, `targets_remaining`, `time_remaining`, `ammo`, `reserve`, `health`...), `grounded`, `game_ticks`, `counters`, `player` (`entity`, `position`, `velocity`, `eye`, `look`) and `standing_targets` |
+| `entities` | Every named entity in scene order: `id`, `name`, `parent`, its own `position`, `rotation` (x y z w) and `scale`, and its `world` position |
+| `scripts` | Each script instance: `entity`, `name`, `script`, `enabled`, and `properties`, each declared property with what `self` holds now (numbers, booleans, text, `[x,y,z]`, `[r,g,b,a]`, `{"entity":id}`, `{"asset":name}`) |
+| `script_error_count`, `script_errors` | How many script errors since the start, and the newest 64 with `script`, `line`, `message`, `callback`, `entity` and `text` (as the log's `script_error=` line) |
+| `issue_count`, `issues` | What the scene being played could not do (a ragdoll or clip that failed, a script's change that could not be made, a `load_scene` that could not load): how many since the scene started, and the newest 64 |
+| `content_problems` | What the last tick's frame could not use from the content, sorted: a missing mesh, texture or material, an animator or emitter that cannot be used, no primary camera. The same text as stderr's `Content:` lines, but there each problem is said once while it lasts, and here every line has all that last for that tick |
+| `physics_error` | The physics error that paused the run (empty when none) |
+
+Strings are UTF-8; a byte that is not part of valid UTF-8 (from a script's text, for example) is written as U+FFFD.
+
 ## The package
 
 **File > Package Project...** in the editor, or `engine_editor --package <project> <folder>`, writes:
@@ -72,7 +154,8 @@ player give the same folder, byte for byte.
 
 `Engine/Player` holds three targets. `engine_player_core` is the game behind the menus without a window: the files from
 a pack or a folder, the screens and what each choice does to the run, the settings file and the log; `player_tests`
-drive it. `engine_play_frontend` is the HUD, the game's input and the UI map, on ImGui and GLFW, which the editor's Play
+drive it. It holds the headless runner too (`headless.h`: the input file, the tick loop and the state JSON), which
+`headless_tests` run in-process; `engine.player.headless_command_line` runs the program itself, `--capture` included. `engine_play_frontend` is the HUD, the game's input and the UI map, on ImGui and GLFW, which the editor's Play
 uses too, so both show the same HUD and read the mouse the same way. `engine_player` is the program. Both run the game
 on `runtime::PlaySession`. The player finds its materials and its pack beside itself; no path from the build is
 compiled into it, and it does not link the packager.

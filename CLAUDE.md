@@ -32,6 +32,7 @@ toolkit and a third-person core). Reports `docs/MILESTONE_<N>_REPORT.md` say wha
 | `Engine/Player` | `engine_player.exe`, the standalone player (`docs/PLAYER.md`) |
 | `Engine/Editor` | `engine_editor.exe`; `EditorSession` (no window, testable) in `include/engine/editor`, panels in `src/ui` |
 | `Engine/Networking` | `engine::networking` (transports, connection manager, replication, LAN beacon); `engine::networking_gns` when GNS is on |
+| `Engine/Remote` | `engine::remote`: what programs outside the engine read (Milestone 10): the JSON writer, PNG encoding; tests in `Tests/Remote` |
 | `Engine/OnlineServices` | `engine::online_services`: identity interface, `NullOnlineService` only |
 | `Engine/Android` | NativeActivity host, touch input, APK assembly (`gameengine_add_apk`); built only by the Android build |
 | `Templates/` | New-project templates: `<id>/Template.txt` plus a project folder (Blank has its own; Physics Shooter and Horde point at the sample) |
@@ -192,7 +193,14 @@ before a report; PowerShell `Set-Content`/`>` rewrite them, so use the Edit and 
   `--package <project> <folder>` (no window), `--smoke`, `--render-test <folder>`, `--horde-skinned <n>`.
 - `engine_player.exe` switches: `--pack <file>` | `--project <folder>`, `--user-dir`, `--game-log`, `--perf-log`,
   `--perf-run`, `--ui-map`, `--capture-dir`, `--no-dialogs` (`docs/PLAYER.md`).
-- Every mode but `--package` and `--dump-shortcuts` opens a window. Pass `--config-dir`/`--user-dir` with a scratch
+- Headless player, no window (`docs/PLAYER.md`, "Headless"): `engine_player.exe --headless [<project folder or .pak>]`
+  with `--scene <file>`, `--ticks <n>` (default 600), `--input <file>` (`tick 30-90: hold MoveForward Fire`,
+  `tick 40: press Jump`, `tick 1-60: look 2.5 0`), `--state <file.json>` (else stdout), `--state-every <n>`,
+  `--capture <file.png>` with `--capture-tick <n>` (drawn in a window created hidden, never shown or focused).
+  Deterministic: the same game, input and ticks give the same JSON. Errors on stderr, exit code 1, no dialogs. From
+  PowerShell pipe its output (`| Out-Null`) or it is not waited for.
+- Every editor mode but `--package` and `--dump-shortcuts`, and every player mode but `--headless` without
+  `--capture`, opens a window. Pass `--config-dir`/`--user-dir` with a scratch
   folder so runs never read or change the user's settings.
 - Command ids (`File.*`, `Edit.*`, `Window.*`) are in `Engine/Editor/src/EditorCommands.cpp`.
   `docs/EDITOR_SHORTCUTS.md` is generated: after changing a command or shortcut, run

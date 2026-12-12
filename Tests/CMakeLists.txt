@@ -100,6 +100,29 @@ if(TARGET engine_player_core)
 		SOURCES Player/player_tests.cpp
 		LIBRARIES engine_player_core engine::package)
 	target_compile_definitions(player_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+	# The headless runner in-process (Milestone 10, slice 1): the sample twice with recorded input, the input format.
+	gameengine_add_test_executable(headless_tests
+		LABELS player integration
+		SOURCES Player/headless_tests.cpp
+		LIBRARIES engine_player_core)
+	target_compile_definitions(headless_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"" "GAMEENGINE_TESTS_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\""
+		"GAMEENGINE_DOCS_DIR=\"${CMAKE_SOURCE_DIR}/docs\"")
+	# engine_player --headless from a command line: the same JSON twice, from a file and from stdout, with and without
+	# --capture (a window that is never shown), the PNG's header, and errors on stderr with a non-zero exit code.
+	if(TARGET engine_player)
+		add_test(NAME engine.player.headless_command_line
+			COMMAND "${CMAKE_COMMAND}" "-DPLAYER=$<TARGET_FILE:engine_player>" "-DPROJECT=${CMAKE_SOURCE_DIR}/Samples/PhysicsShooter"
+				"-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Player/headless_input.txt" "-DFOLDER=${CMAKE_CURRENT_BINARY_DIR}/headless-command-line"
+				-P "${CMAKE_CURRENT_SOURCE_DIR}/Player/headless_command_line_test.cmake")
+		set_tests_properties(engine.player.headless_command_line PROPERTIES TIMEOUT 180 LABELS "player;integration")
+	endif()
+endif()
+# JSON and PNG for programs outside the engine (Milestone 10); PNGs are decoded again with the asset importer.
+if(TARGET engine::remote AND TARGET engine::assets)
+	gameengine_add_test_executable(remote_tests
+		LABELS unit
+		SOURCES Remote/remote_tests.cpp
+		LIBRARIES engine::remote engine::assets)
 endif()
 
 if(TARGET engine::horde)

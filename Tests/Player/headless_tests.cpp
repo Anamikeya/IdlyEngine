@@ -1,0 +1,336 @@
+// The headless runner in-process (Milestone 10, slice 1): the sample played twice with a recorded input file gives the
+// same JSON byte for byte, state lines when asked, the input file's format and its errors with their lines, and a
+// script's properties and errors in the state. The real sample, scene, physics, game and scripts; no window or GPU.
+// engine_player --headless itself, with --capture, is run by headless_command_line_test.cmake.
+#include "engine/test/test.h"
+
+#include <engine/player/headless.h>
+#include <engine/player/player_game.h>
+#include <engine/scene/Scene.hpp>
+
+#include <algorithm>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <vector>
+
+using namespace engine;
+using namespace engine::player;
+namespace fs = std::filesystem;
+using gameplay::Action;
+
+namespace {
+
+const fs::path sample = fs::path(GAMEENGINE_SAMPLES_DIR) / "PhysicsShooter";
+const fs::path recorded_input = fs::path(GAMEENGINE_TESTS_DIR) / "Player" / "headless_input.txt";
+
+bool contains(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
+
+std::string file_text(const fs::path& file)
+{
+	std::ifstream in(file, std::ios::binary);
+	std::ostringstream text;
+	text << in.rdbuf();
+	return text.str();
+}
+
+std::unique_ptr<PlayerGame> open_folder(const fs::path& project)
+{
+	auto files = open_game_folder(project);
+	ENGINE_REQUIRE(static_cast<bool>(files));
+	auto game = PlayerGame::open(std::move(files.value()));
+	ENGINE_REQUIRE(static_cast<bool>(game));
+	return std::move(game.value());
+}
+
+InputScript parse_ok(const std::string& text, std::uint64_t last = InputScript::no_limit)
+{
+	auto parsed = InputScript::parse(text, last);
+	if (!parsed) std::fprintf(stderr, "%s\n", parsed.error().message.c_str());
+	ENGINE_REQUIRE(static_cast<bool>(parsed));
+	return std::move(parsed.value());
+}
+
+std::string parse_error(const std::string& text, std::uint64_t last = InputScript::no_limit)
+{
+	const auto parsed = InputScript::parse(text, last);
+	ENGINE_REQUIRE(!parsed);
+	ENGINE_CHECK(parsed.error().code == ErrorCode::ParseError);
+	return parsed.error().message;
+}
+
+// The sample played for 600 ticks with the recorded input, a state line every `every` ticks.
+std::string run_sample(std::uint64_t every)
+{
+	const auto text = file_text(recorded_input);
+	ENGINE_REQUIRE(!text.empty());
+	auto game = open_folder(sample);
+	HeadlessOptions options;
+	options.ticks = 600;
+	options.state_every = every;
+	options.input = parse_ok(text, options.ticks);
+	std::ostringstream lines;
+	const auto ran = run_headless(*game, options, lines);
+	ENGINE_REQUIRE(static_cast<bool>(ran));
+	return lines.str();
+}
+
+std::vector<std::string> lines_of(const std::string& text)
+{
+	std::vector<std::string> lines;
+	std::istringstream in(text);
+	for (std::string line; std::getline(in, line);) lines.push_back(line);
+	return lines;
+}
+
+} // namespace
+
+ENGINE_TEST(the_sample_played_twice_with_the_same_input_gives_the_same_json)
+{
+	const auto first = run_sample(0), second = run_sample(0);
+	ENGINE_CHECK(first == second);
+	const auto lines = lines_of(first);
+	ENGINE_REQUIRE(lines.size() == 1);
+	const auto& state = lines[0];
+	ENGINE_CHECK(state.starts_with("{\"tick\":600,\"run_ticks\":600,\"scene\":\"physics_shooter.scene\",\"screen\":\"playing\",\"paused\":false,\"game\":{\"phase\":\"playing\""));
+	ENGINE_CHECK(state.ends_with("}"));
+	for (const char* part : {"\"player\":{\"entity\":", "\"velocity\":[", "\"eye\":[", "\"counters\":{\"flinches\":", "\"entities\":[{\"id\":", "\"scripts\":[{\"entity\":",
+		     "\"properties\":{", "\"script_error_count\":0", "\"script_errors\":[]", "\"issues\":[", "\"physics_error\":\"\""})
+		ENGINE_CHECK(contains(state, part));
+	// The input did something: shots were fired and the muzzle flashed.
+	ENGINE_CHECK(!contains(state, "\"muzzle_flashes\":0,"));
+	// No wall clock or path in it.
+	ENGINE_CHECK(!contains(state, ":\\\\") && !contains(state, "Samples"));
+}
+
+ENGINE_TEST(state_lines_come_every_n_ticks_and_match_a_single_run)
+{
+	const auto every = run_sample(60);
+	const auto lines = lines_of(every);
+	ENGINE_REQUIRE(lines.size() == 10);
+	for (std::size_t i = 0; i < lines.size(); ++i) ENGINE_CHECK(lines[i].starts_with("{\"tick\":" + std::to_string((i + 1) * 60) + ","));
+	// Writing states along the way changes nothing in the game.
+	ENGINE_CHECK(lines.back() + "\n" == run_sample(0));
+}
+
+ENGINE_TEST(without_input_the_game_starts_and_stands)
+{
+	auto game = open_folder(sample);
+	HeadlessOptions options;
+	options.ticks = 30;
+	std::ostringstream lines;
+	ENGINE_REQUIRE(static_cast<bool>(run_headless(*game, options, lines)));
+	ENGINE_CHECK(game->screen() == Screen::Playing);
+	ENGINE_CHECK_EQ(game->run().ticks(), std::uint64_t{30});
+	ENGINE_CHECK(contains(lines.str(), "\"shots\":0,"));
+	HeadlessOptions bad;
+	bad.ticks = 0;
+	ENGINE_CHECK(!run_headless(*game, bad, lines));
+}
+
+ENGINE_TEST(an_input_file_holds_presses_releases_and_looks)
+{
+	const auto script = parse_ok("# a comment\r\n\n  tick 2: hold MoveForward Sprint   # walk\ntick 3-4: hold Fire\ntick 4: press Jump\ntick 5: release MoveForward\n"
+								 "tick 5-6: look 1.5 -0.25\ntick 6: look 1 0\ntick 7: hold move_y -0.9 move_x 0.2\ntick 8: release move_y\n");
+	const auto at = [&](std::uint64_t t) { return script.at(t); };
+	ENGINE_CHECK(!at(1).input.is_held(Action::MoveForward));
+	ENGINE_CHECK(at(2).input.is_held(Action::MoveForward) && at(2).input.was_pressed(Action::MoveForward));
+	ENGINE_CHECK(at(3).input.is_held(Action::MoveForward) && !at(3).input.was_pressed(Action::MoveForward));
+	ENGINE_CHECK(at(4).input.is_held(Action::Sprint) && at(9).input.is_held(Action::Sprint));
+	ENGINE_CHECK(at(3).input.is_held(Action::Fire) && at(3).input.was_pressed(Action::Fire) && at(4).input.is_held(Action::Fire) && !at(5).input.is_held(Action::Fire));
+	ENGINE_CHECK(at(4).input.was_pressed(Action::Jump) && at(4).input.is_held(Action::Jump) && !at(5).input.is_held(Action::Jump));
+	ENGINE_CHECK(at(4).input.is_held(Action::MoveForward) && !at(5).input.is_held(Action::MoveForward));
+	ENGINE_CHECK(at(5).look_x == 1.5 && at(5).look_y == -0.25);
+	ENGINE_CHECK(at(6).look_x == 2.5 && at(6).look_y == -0.25);
+	ENGINE_CHECK(at(7).look_x == 0 && at(7).look_y == 0);
+	// An axis: -0.9 is MoveBack; 0.2 is inside the dead zone, so nothing across.
+	ENGINE_CHECK(at(7).input.is_held(Action::MoveBack) && at(7).input.was_pressed(Action::MoveBack));
+	ENGINE_CHECK(!at(7).input.is_held(Action::MoveLeft) && !at(7).input.is_held(Action::MoveRight));
+	ENGINE_CHECK(!at(8).input.is_held(Action::MoveBack));
+	ENGINE_CHECK(parse_ok("# nothing\n\n").empty());
+}
+
+ENGINE_TEST(input_file_mistakes_are_named_with_their_line)
+{
+	const auto check = [](const std::string& text, const std::string& start, const std::string& part, std::uint64_t last = InputScript::no_limit) {
+		const auto message = parse_error(text, last);
+		if (!message.starts_with(start) || !contains(message, part)) std::fprintf(stderr, "unexpected: %s\n", message.c_str());
+		ENGINE_CHECK(message.starts_with(start));
+		ENGINE_CHECK(contains(message, part));
+	};
+	check("tick 1: hold Fire\nhold Jump\n", "line 2: ", "expected 'tick <n>:");
+	check("tick 1 hold Fire\n", "line 1: ", "expected 'tick <n>:");
+	check("\n# c\ntick x: hold Fire\n", "line 3: ", "is not a tick");
+	check("tick 0: hold Fire\n", "line 1: ", "count from 1");
+	check("tick 9-3: hold Fire\n", "line 1: ", "ends before it starts");
+	check("tick 5: hold Fire\ntick 4: hold Jump\n", "line 2: ", "tick order");
+	check("tick 5: hold Fire\ntick 700: hold Jump\n", "line 2: ", "after the last tick, 600", 600);
+	check("tick 5-601: hold Fire\n", "line 1: ", "after the last tick", 600);
+	check("tick 5: hold Fly\n", "line 1: ", "there is no action 'Fly'");
+	check("tick 5: hold movefoward\n", "line 1: ", "MoveForward, MoveBack");
+	check("tick 5: jump Fire\n", "line 1: ", "is not hold, press, release or look");
+	check("tick 5:\n", "line 1: ", "nothing after");
+	check("tick 5: hold\n", "line 1: ", "needs an action");
+	check("tick 5-9: press Jump\n", "line 1: ", "press takes one tick");
+	check("tick 5: release Fire\n", "line 1: ", "Fire is not held on tick 5");
+	check("tick 5: hold move_y 1\ntick 6: release move_x\n", "line 2: ", "move_x is not held on tick 6");
+	check("tick 5: look 1\n", "line 1: ", "look takes two numbers");
+	check("tick 5: look 1 nan\n", "line 1: ", "look takes two numbers");
+	check("tick 5: hold move_y\n", "line 1: ", "move_y needs a value from -1 to 1");
+	check("tick 5: hold move_x 2\n", "line 1: ", "move_x needs a value");
+}
+
+namespace {
+
+// A small project with no camera: a floor, and an entity whose script declares properties and fails on its fifth tick,
+// or runs the script given.
+struct ScriptedProject {
+	fs::path folder;
+
+	explicit ScriptedProject(const std::string& name = "engine-headless-scripted", const std::string& lua = default_script())
+		: folder(fs::temp_directory_path() / name)
+	{
+		fs::remove_all(folder);
+		fs::create_directories(folder / "Assets" / "Scripts");
+		std::ofstream(folder / "Game.project", std::ios::binary) << "ENGINE_PROJECT 1\nname \"Scripted\"\nstart_scene \"main.scene\"\n";
+		std::ofstream(folder / "Assets" / "Scripts" / "Spinner.lua", std::ios::binary) << lua;
+		SceneSnapshot scene;
+		scene.next_id = 3;
+		EntityRecord floor;
+		floor.id = 1;
+		floor.name = "Floor";
+		floor.components.colliders = {ColliderComponent{}};
+		EntityRecord spinner;
+		spinner.id = 2;
+		spinner.name = "Spinner";
+		spinner.transform.position = {0, 1.5, -2};
+		spinner.components.script = ScriptComponent{AssetRef{0x5c41e9a2u, "Scripts/Spinner.lua"}, {}};
+		scene.entities = {floor, spinner};
+		std::ofstream out(folder / "main.scene", std::ios::binary);
+		ENGINE_REQUIRE(static_cast<bool>(write_scene(out, scene)));
+	}
+	~ScriptedProject() { fs::remove_all(folder); }
+
+	static std::string default_script()
+	{
+		return R"lua(local Spinner = {
+	properties = {
+		speed = 2.5,
+		label = "a \"quoted\"\nlabel",
+		offset = Vec3(1, 2, 3),
+		on = true,
+	},
+}
+function Spinner:tick(dt)
+	self.speed = self.speed + 1
+	if engine.ticks() == 5 then error("boom on tick 5") end
+end
+return Spinner
+)lua";
+	}
+};
+
+} // namespace
+
+ENGINE_TEST(the_state_has_script_properties_and_errors_with_their_text)
+{
+	ScriptedProject project;
+	auto game = open_folder(project.folder);
+	HeadlessOptions options;
+	options.ticks = 10;
+	std::vector<std::string> said;
+	options.message = [&](const std::string& m) { said.push_back(m); };
+	std::ostringstream lines;
+	const auto ran = run_headless(*game, options, lines);
+	ENGINE_REQUIRE(static_cast<bool>(ran));
+	const auto state = lines.str();
+	ENGINE_CHECK(contains(state, "\"game\":null"));
+	ENGINE_CHECK(contains(state, "{\"id\":2,\"name\":\"Spinner\",\"parent\":0,\"position\":[0,1.5,-2],\"rotation\":[0,0,0,1],\"scale\":[1,1,1],\"world\":[0,1.5,-2]}"));
+	// The script failed on tick 5, after adding 1 to its speed five times; the instance is stopped there.
+	ENGINE_CHECK(contains(state, "\"properties\":{\"speed\":7.5,\"label\":\"a \\\"quoted\\\"\\nlabel\",\"offset\":[1,2,3],\"on\":true}"));
+	ENGINE_CHECK(contains(state, "\"enabled\":false"));
+	ENGINE_CHECK(contains(state, "\"script_error_count\":1"));
+	ENGINE_CHECK(contains(state, "\"line\":11,\"message\":\"boom on tick 5\",\"callback\":\"tick\",\"entity\":2"));
+	ENGINE_CHECK(contains(state, "Spinner:11: boom on tick 5\""));
+	ENGINE_CHECK(std::ranges::any_of(said, [](const std::string& m) { return contains(m, "boom on tick 5"); }));
+	// The project has no camera: the frame's content problem is in the state, not only on stderr.
+	ENGINE_CHECK(contains(state, "\"issue_count\":0,\"issues\":[],\"content_problems\":[\"The scene has no primary camera; looking from above the origin instead\"],\"physics_error\":\"\"}"));
+}
+
+namespace {
+
+std::size_t occurrences(const std::string& text, const std::string& part)
+{
+	std::size_t count = 0;
+	for (auto at = text.find(part); at != std::string::npos; at = text.find(part, at + part.size())) ++count;
+	return count;
+}
+
+} // namespace
+
+ENGINE_TEST(issues_that_come_every_tick_list_only_the_newest_64)
+{
+	// A script that asks each tick for a scene the game does not have: one issue a tick, all the run long.
+	ScriptedProject project("engine-headless-issues", "local Asker = {}\nfunction Asker:tick(dt)\n\tengine.game.load_scene(\"missing.scene\")\nend\nreturn Asker\n");
+	auto game = open_folder(project.folder);
+	HeadlessOptions options;
+	options.ticks = 100;
+	options.state_every = 1;
+	std::ostringstream out;
+	ENGINE_REQUIRE(static_cast<bool>(run_headless(*game, options, out)));
+	const auto issues = game->run().issues().size();
+	ENGINE_CHECK(issues >= 90);
+	const auto lines = lines_of(out.str());
+	ENGINE_REQUIRE(lines.size() == 100);
+	const auto& last = lines.back();
+	ENGINE_CHECK(contains(last, "\"issue_count\":" + std::to_string(issues) + ",\"issues\":[\"load_scene(\\\"missing.scene\\\")"));
+	ENGINE_CHECK_EQ(occurrences(last, "load_scene(\\\"missing.scene\\\")"), std::size_t{64});
+	// Lines stop growing once 64 are listed.
+	ENGINE_CHECK_EQ(lines[90].size(), lines[95].size());
+}
+
+ENGINE_TEST(text_that_is_not_utf8_is_written_as_valid_utf8)
+{
+	// A script's property and its error message holding bytes that are not UTF-8.
+	ScriptedProject project("engine-headless-utf8", "local Bytes = { properties = { label = \"ok\" } }\nfunction Bytes:tick(dt)\n\tself.label = \"caf\\195\\169 \" .. "
+													"string.char(200)\n\tif engine.ticks() == 3 then error(\"bad \" .. string.char(255)) end\nend\nreturn Bytes\n");
+	auto game = open_folder(project.folder);
+	HeadlessOptions options;
+	options.ticks = 5;
+	std::ostringstream out;
+	ENGINE_REQUIRE(static_cast<bool>(run_headless(*game, options, out)));
+	const auto state = out.str();
+	ENGINE_CHECK(contains(state, "\"label\":\"caf\xC3\xA9 \xEF\xBF\xBD\""));
+	ENGINE_CHECK(contains(state, "\"message\":\"bad \xEF\xBF\xBD\""));
+	ENGINE_CHECK(state.find('\xFF') == std::string::npos && state.find('\xC8') == std::string::npos);
+}
+
+ENGINE_TEST(an_input_file_may_start_with_a_byte_order_mark)
+{
+	const auto script = parse_ok("\xEF\xBB\xBFtick 1-10: hold MoveForward\r\ntick 4: press Jump\r\n");
+	ENGINE_CHECK(script.at(1).input.is_held(Action::MoveForward) && script.at(10).input.is_held(Action::MoveForward));
+	ENGINE_CHECK(script.at(4).input.was_pressed(Action::Jump));
+	// Only at the start: elsewhere it is a mistake on its line.
+	const auto message = parse_error("tick 1: hold Fire\n\xEF\xBB\xBFtick 2: hold Jump\n");
+	ENGINE_CHECK(message.starts_with("line 2: "));
+}
+
+ENGINE_TEST(the_input_file_example_in_player_md_is_accepted)
+{
+	const auto doc = file_text(fs::path(GAMEENGINE_DOCS_DIR) / "PLAYER.md");
+	const auto section = doc.find("### The input file");
+	ENGINE_REQUIRE(section != std::string::npos);
+	const auto open = doc.find("```\n", section);
+	ENGINE_REQUIRE(open != std::string::npos);
+	const auto close = doc.find("```", open + 4);
+	ENGINE_REQUIRE(close != std::string::npos);
+	const auto example = doc.substr(open + 4, close - open - 4);
+	ENGINE_CHECK(contains(example, "tick 1-150: hold MoveForward"));
+	const auto script = parse_ok(example, 200);
+	ENGINE_CHECK(script.at(30).input.is_held(Action::Sprint) && !script.at(95).input.is_held(Action::Sprint));
+	ENGINE_CHECK(script.at(60).look_x == 2.5 && script.at(61).look_x == 0);
+	ENGINE_CHECK(script.at(120).input.is_held(Action::MoveBack));
+}

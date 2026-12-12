@@ -1,0 +1,19 @@
+# A recorded run of the Physics Shooter sample for headless_tests (Milestone 10, slice 1): walk, turn, strafe,
+# sprint, fire in bursts, jump, reload and use. Ticks count from 1.
+tick 1-150: hold MoveForward
+tick 1-60: look 2.5 0.35
+tick 20: press Interact
+tick 61-120: look -2.0 -0.4
+tick 70: press Jump
+tick 90-125: hold Fire
+tick 121-170: hold move_x -1        # MoveLeft
+tick 160: hold Sprint
+tick 200: hold move_y -0.8          # MoveBack, until released
+tick 230: release move_y Sprint
+tick 250-285: hold Fire
+tick 300-420: hold MoveForward MoveRight
+tick 310-340: look 1.5 0
+tick 400: press Reload
+tick 450: press Jump
+tick 480-515: hold Fire
+tick 520-600: look -1 0.2

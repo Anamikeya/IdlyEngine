@@ -14,13 +14,20 @@
 //   --capture-dir <dir>  F12 saves the frame as the GPU drew it, capture-<n>.ppm: a screen capture cannot see a
 //                        fullscreen window that bypasses the desktop's compositor
 //   --no-dialogs         an error that stops the game goes to the log and stderr only
+//
+// Headless (Milestone 10, docs/PLAYER.md): --headless [<project folder or .pak>] plays the game with no window for
+// --ticks fixed ticks, with --input's actions, and writes its state as JSON lines to --state (or stdout); --capture
+// draws one tick into a window that is never shown and saves it as a PNG. Errors go to stderr, never a dialog, and
+// the exit code is not 0.
 #include <engine/player/game_hud.h>
 #include <engine/player/game_input.h>
+#include <engine/player/headless.h>
 #include <engine/player/log_file.h>
 #include <engine/player/player_game.h>
 #include <engine/player/run_logs.h>
 #include <engine/player/ui_map.h>
 #include <engine/player/user_settings.h>
+#include <engine/remote/png.h>
 #include <engine/renderer/DesktopRenderer.hpp>
 #define GLFW_EXPOSE_NATIVE_WIN32
 #define GLFW_INCLUDE_NONE
@@ -28,6 +35,8 @@
 #include <GLFW/glfw3native.h>
 #include <imgui.h>
 #include <imgui_impl_glfw.h>
+#include <fcntl.h>
+#include <io.h>
 #include <shellapi.h>
 #include <algorithm>
 #include <array>
@@ -35,8 +44,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cwchar>
+#include <cwctype>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
@@ -76,15 +88,69 @@ struct Arguments {
     fs::path pack, project, user_dir, game_log, perf_log, ui_map, capture_dir;
     double perf_run_seconds = 0;
     bool no_dialogs = false;
+    // Headless (Milestone 10).
+    bool headless = false;
+    std::string scene;
+    fs::path input, state, capture;
+    std::uint64_t ticks = 600, state_every = 0, capture_tick = 0;
 };
 constexpr const char *usage =
-    "Usage: <game> [--pack <file> | --project <folder>] [--user-dir <folder>] [--game-log <file>] [--perf-log <file>] [--perf-run <seconds>] [--ui-map <file>] [--capture-dir <folder>] [--no-dialogs]";
+    "Usage: <game> [--pack <file> | --project <folder>] [--user-dir <folder>] [--game-log <file>] [--perf-log <file>] [--perf-run <seconds>] [--ui-map <file>] [--capture-dir <folder>] [--no-dialogs]\n"
+    "       <game> --headless [<project folder or .pak>] [--scene <file>] [--ticks <n>] [--input <file>] [--state <file.json>] [--state-every <n>] [--capture <file.png> [--capture-tick <n>]] [--user-dir <folder>]";
+// A whole number from 1 to `most`, or nothing.
+std::optional<std::uint64_t> count_argument(const wchar_t *text, std::uint64_t most) {
+    if (!text || !std::iswdigit(text[0])) return std::nullopt;
+    wchar_t *end = nullptr;
+    const auto value = std::wcstoull(text, &end, 10);
+    if (*end != L'\0' || value == 0 || value > most) return std::nullopt;
+    return value;
+}
 Result<Arguments> parse_arguments(int argc, wchar_t **argv) {
     Arguments a;
+    constexpr std::uint64_t most_ticks = 10'000'000; // Nearly two days of play: a typo, not a test.
+    bool ticks_given = false, headless_only = false;
+    // One game per run: a second --pack, --project or --headless <game> would otherwise replace the first unseen.
+    const auto second_game = [&]() -> Result<Arguments> {
+        return fail(ErrorCode::InvalidArgument, "A run plays one game: --pack, --project and the game after --headless are given once, and only one of them");
+    };
     for (int i = 1; i < argc; ++i) {
         const std::wstring_view arg = argv[i];
         const bool more = i + 1 < argc;
-        if (arg == L"--pack" && more) a.pack = argv[++i];
+        if ((arg == L"--pack" || arg == L"--project") && more && (!a.pack.empty() || !a.project.empty())) return second_game();
+        const auto count = [&](const char *name, std::uint64_t most) -> Result<std::uint64_t> {
+            headless_only = true;
+            if (const auto n = more ? count_argument(argv[++i], most) : std::nullopt) return *n;
+            return fail(ErrorCode::InvalidArgument, std::string(name) + " takes a whole number from 1 to " + std::to_string(most));
+        };
+        if (arg == L"--headless") {
+            a.headless = true;
+            // The game may follow: a project folder, or a pack.
+            if (more && !std::wstring_view(argv[i + 1]).starts_with(L"--")) {
+                if (!a.pack.empty() || !a.project.empty()) return second_game();
+                const fs::path game = argv[++i];
+                std::error_code ec;
+                if (fs::is_directory(game, ec)) a.project = game;
+                else a.pack = game;
+            }
+        } else if (arg == L"--scene" && more) { a.scene = narrow(argv[++i]); headless_only = true; }
+        else if (arg == L"--input" && more) { a.input = argv[++i]; headless_only = true; }
+        else if (arg == L"--state" && more) { a.state = argv[++i]; headless_only = true; }
+        else if (arg == L"--capture" && more) { a.capture = argv[++i]; headless_only = true; }
+        else if (arg == L"--ticks") {
+            auto n = count("--ticks", most_ticks);
+            if (!n) return n.error();
+            a.ticks = n.value();
+            ticks_given = true;
+        } else if (arg == L"--state-every") {
+            auto n = count("--state-every", most_ticks);
+            if (!n) return n.error();
+            a.state_every = n.value();
+        } else if (arg == L"--capture-tick") {
+            auto n = count("--capture-tick", most_ticks);
+            if (!n) return n.error();
+            a.capture_tick = n.value();
+        }
+        else if (arg == L"--pack" && more) a.pack = argv[++i];
         else if (arg == L"--project" && more) a.project = argv[++i];
         else if (arg == L"--user-dir" && more) a.user_dir = argv[++i];
         else if (arg == L"--game-log" && more) a.game_log = argv[++i];
@@ -97,8 +163,17 @@ Result<Arguments> parse_arguments(int argc, wchar_t **argv) {
         } else if (arg == L"--no-dialogs") a.no_dialogs = true;
         else return fail(ErrorCode::InvalidArgument, std::string("Unknown argument '") + narrow(arg) + "'. " + usage);
     }
-    if (!a.pack.empty() && !a.project.empty()) return fail(ErrorCode::InvalidArgument, "--pack and --project cannot both be given");
     if (a.perf_run_seconds > 0 && a.perf_log.empty()) return fail(ErrorCode::InvalidArgument, "--perf-run needs --perf-log");
+    if (headless_only && !a.headless) return fail(ErrorCode::InvalidArgument, "--scene, --ticks, --input, --state, --state-every, --capture and --capture-tick need --headless");
+    if (a.headless) {
+        if (!a.game_log.empty() || !a.perf_log.empty() || !a.ui_map.empty() || !a.capture_dir.empty())
+            return fail(ErrorCode::InvalidArgument, "--headless writes its state with --state; --game-log, --perf-log, --perf-run, --ui-map and --capture-dir need a window");
+        if (a.capture_tick && a.capture.empty()) return fail(ErrorCode::InvalidArgument, "--capture-tick needs --capture <file.png>");
+        if (!a.capture.empty() && !a.capture_tick) a.capture_tick = a.ticks; // The last tick.
+        if (a.capture_tick > a.ticks)
+            return fail(ErrorCode::InvalidArgument, "--capture-tick " + std::to_string(a.capture_tick) + " is after the last tick, " + std::to_string(a.ticks) + (ticks_given ? "" : " (--ticks' default)"));
+        if (a.state_every > a.ticks) return fail(ErrorCode::InvalidArgument, "--state-every is more than --ticks");
+    }
     return a;
 }
 
@@ -201,6 +276,162 @@ struct StateLog {
     }
 };
 
+// The player is a window program with no console of its own. Headless runs are command-line runs: one started from a
+// console writes to that console, and one whose stdout and stderr are redirected (CTest, a pipe) keeps them.
+void attach_console() {
+    const auto usable = [](DWORD which) {
+        const HANDLE h = GetStdHandle(which);
+        return h != nullptr && h != INVALID_HANDLE_VALUE;
+    };
+    const bool out = usable(STD_OUTPUT_HANDLE), err = usable(STD_ERROR_HANDLE);
+    if ((!out || !err) && AttachConsole(ATTACH_PARENT_PROCESS)) {
+        FILE *reopened = nullptr;
+        if (!out) (void)freopen_s(&reopened, "CONOUT$", "w", stdout);
+        if (!err) (void)freopen_s(&reopened, "CONOUT$", "w", stderr);
+    }
+    // State lines end in LF on stdout as in a --state file, so both give the same bytes.
+    if (const int fd = _fileno(stdout); fd >= 0) (void)_setmode(fd, _O_BINARY);
+}
+
+std::optional<std::string> read_text_file(const fs::path &file) {
+    std::ifstream in(file, std::ios::binary);
+    if (!in) return std::nullopt;
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (in.bad()) return std::nullopt;
+    return text;
+}
+
+// --capture: the tick's frame drawn into a window that is never shown and never takes the focus, read back from the
+// renderer's own offscreen target, and saved as a PNG. 1024 x 576, the headless frames' 16:9.
+constexpr unsigned capture_width = 1024, capture_height = 576;
+struct HeadlessCapture {
+    Host host;
+    std::unique_ptr<renderer::DesktopRenderer> renderer;
+    fs::path file;
+
+    Result<void> start(const fs::path &exe_folder) {
+        for (const auto name : renderer::material_files) {
+            std::error_code ec;
+            if (!fs::is_regular_file(exe_folder / "materials" / name, ec))
+                return fail(ErrorCode::NotFound, "--capture needs the renderer's materials, and " + path_text(exe_folder / "materials") + " has no " + std::string(name));
+        }
+        glfwSetErrorCallback([](int code, const char *message) { std::fprintf(stderr, "GLFW %d: %s\n", code, message); });
+        if (!glfwInit()) return fail(ErrorCode::Internal, "--capture: the window system could not start");
+        host.glfw = true;
+        glfwDefaultWindowHints();
+        glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+        glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+        glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
+        glfwWindowHint(GLFW_FOCUS_ON_SHOW, GLFW_FALSE);
+        glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
+        glfwWindowHint(GLFW_DECORATED, GLFW_FALSE);
+        host.window = glfwCreateWindow(int(capture_width), int(capture_height), "capture", nullptr, nullptr);
+        if (!host.window) return fail(ErrorCode::Internal, "--capture: the hidden window could not be made");
+        // The renderer's UI pass reads ImGui's fonts, so a context exists; nothing is drawn with it.
+        ImGui::CreateContext();
+        host.imgui = true;
+        ImGui::GetIO().IniFilename = nullptr;
+        try {
+            renderer = std::make_unique<renderer::DesktopRenderer>(glfwGetWin32Window(host.window), exe_folder / "materials");
+        } catch (const std::exception &e) {
+            return fail(ErrorCode::Internal, std::string("--capture: the renderer could not start: ") + e.what() + ". It needs a driver with OpenGL 4.1");
+        }
+        renderer->set_vsync(false);
+        renderer->resize_viewport(capture_width, capture_height);
+        return {};
+    }
+
+    Result<void> capture(PlayerGame &game, const renderer::Frame &frame) {
+        // Filament skips a frame while the GPU is behind, and lights the scene (IBL) over the first ones drawn: draw
+        // until two more than the first are drawn, then read.
+        int drawn = 0;
+        for (int attempt = 0; attempt < 600 && drawn < 3; ++attempt) {
+            glfwPollEvents();
+            if (renderer->render(*frame, game.resources(), nullptr, capture_width, capture_height)) ++drawn;
+            else std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        if (drawn < 3) return fail(ErrorCode::Internal, "--capture: the renderer drew no frame");
+        for (const auto &issue : renderer->take_issues()) std::fprintf(stderr, "Capture: %s\n", issue.c_str());
+        std::vector<std::uint8_t> pixels;
+        for (int attempt = 0; attempt < 600 && pixels.empty(); ++attempt) {
+            pixels = renderer->readback_viewport();
+            if (pixels.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        if (pixels.empty()) return fail(ErrorCode::Internal, "--capture: the frame could not be read back");
+        // The renderer's target is opaque; its alpha is what the passes left, so the PNG says opaque.
+        for (std::size_t i = 3; i < pixels.size(); i += 4) pixels[i] = 255;
+        auto png = remote::encode_png(pixels, capture_width, capture_height);
+        if (!png) return png.error();
+        std::ofstream out(file, std::ios::binary);
+        out.write(reinterpret_cast<const char *>(png.value().data()), std::streamsize(png.value().size()));
+        if (!out.flush()) return fail(ErrorCode::Internal, "--capture: " + path_text(file) + " could not be written");
+        return {};
+    }
+};
+
+// --headless: the game played for a number of ticks with no window, as headless.h says.
+int run_headless_player(const Arguments &args, const fs::path &exe, LogFile &log) {
+    const auto failed = [&](const std::string &message) {
+        log.write("error", message);
+        std::fprintf(stderr, "%s\n", message.c_str());
+        std::fflush(stderr);
+        return 1;
+    };
+    auto files = !args.project.empty() ? open_game_folder(args.project) : open_game_pack(args.pack.empty() ? exe.parent_path() / (exe.stem().wstring() + L".pak") : args.pack);
+    if (!files) return failed(files.error().message);
+    // Only a --user-dir gets a log: a headless run leaves nothing in the person's own folders.
+    if (!args.user_dir.empty()) log.open(args.user_dir, files.value().settings.name + " headless, from " + files.value().where);
+    if (!args.scene.empty()) files.value().settings.start_scene = args.scene;
+
+    HeadlessOptions options;
+    options.ticks = args.ticks;
+    options.state_every = args.state_every;
+    if (!args.input.empty()) {
+        const auto text = read_text_file(args.input);
+        if (!text) return failed("The input file " + path_text(args.input) + " cannot be read");
+        auto parsed = InputScript::parse(*text, args.ticks);
+        if (!parsed) return failed(path_text(args.input) + ": " + parsed.error().message);
+        options.input = std::move(parsed.value());
+    }
+
+    std::ofstream state_file;
+    if (!args.state.empty()) {
+        state_file.open(args.state, std::ios::binary | std::ios::trunc);
+        if (!state_file) return failed("The state file " + path_text(args.state) + " cannot be written");
+    } else if (const int out = _fileno(stdout); out >= 0) {
+        // The state goes to stdout, and nothing else may: what libraries print there (Filament's banner) goes to
+        // stderr from here, and the state to stdout's own handle, kept aside.
+        std::fflush(stdout);
+        const int kept = _dup(out);
+        FILE *state_out = kept >= 0 ? _fdopen(kept, "wb") : nullptr;
+        if (!state_out) return failed("stdout cannot be written");
+        if (const int err = _fileno(stderr); err >= 0) (void)_dup2(err, out);
+        state_file = std::ofstream(state_out); // MSVC's own constructor; the FILE stays open until the program ends.
+    }
+    std::ostream &state = state_file.is_open() ? static_cast<std::ostream &>(state_file) : std::cout;
+
+    auto opened = PlayerGame::open(std::move(files.value()));
+    if (!opened) return failed(opened.error().message);
+    auto &game = *opened.value();
+
+    HeadlessCapture capture;
+    if (!args.capture.empty()) {
+        if (auto started = capture.start(exe.parent_path()); !started) return failed(started.error().message);
+        capture.file = args.capture;
+        options.capture_tick = args.capture_tick;
+        options.capture = [&](PlayerGame &g, const renderer::Frame &frame) { return capture.capture(g, frame); };
+    }
+    options.message = [&](const std::string &m) {
+        log.write("game", m);
+        std::fprintf(stderr, "%s\n", m.c_str());
+    };
+
+    if (auto ran = run_headless(game, options, state); !ran) return failed(ran.error().message);
+    log.write("stop", "The headless run ended after " + std::to_string(args.ticks) + " ticks");
+    std::fflush(stderr);
+    return 0;
+}
+
 int run_player(int argc, wchar_t **argv) {
     const auto program_start = std::chrono::steady_clock::now();
     const fs::path exe = executable_path();
@@ -223,10 +454,16 @@ int run_player(int argc, wchar_t **argv) {
     const auto open_log = [&](const fs::path &folder, const std::string &line) {
         if (!folder.empty() && !log.is_open()) log.open(folder, line);
     };
+    // A headless run never shows a dialog, even for arguments it cannot read.
+    if (std::any_of(argv + 1, argv + argc, [](const wchar_t *arg) { return std::wstring_view(arg) == L"--headless"; })) {
+        attach_console();
+        dialogs = false;
+    }
 
     auto parsed = parse_arguments(argc, argv);
     if (!parsed) return fatal(parsed.error().message);
     const Arguments args = parsed.value();
+    if (args.headless) return run_headless_player(args, exe, log);
     dialogs = !args.no_dialogs;
 
     // The game's files: its pack, or a project folder.
@@ -556,7 +793,7 @@ int wmain(int argc, wchar_t **argv) {
     } catch (const std::exception &e) {
         const std::string message = std::string("The game stopped because of an error: ") + e.what();
         std::fprintf(stderr, "%s\n", message.c_str());
-        if (std::none_of(argv + 1, argv + argc, [](const wchar_t *arg) { return std::wstring_view(arg) == L"--no-dialogs"; }))
+        if (std::none_of(argv + 1, argv + argc, [](const wchar_t *arg) { return std::wstring_view(arg) == L"--no-dialogs" || std::wstring_view(arg) == L"--headless"; }))
             MessageBoxW(nullptr, wide(message).c_str(), L"Error", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
         return 1;
     }

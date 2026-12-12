@@ -124,6 +124,26 @@ ENGINE_TEST(instances_get_defaults_overrides_and_their_entity)
 	ENGINE_CHECK(runtime.take_errors().empty());
 }
 
+// For the headless runner's state (Milestone 10): what each instance runs and declares, the declarations' defaults
+// with field() giving what each holds now.
+ENGINE_TEST(an_instance_says_its_script_and_declared_properties)
+{
+	const Scripts scripts{{"/Game/Scripts/Gate", gate_script}};
+	ScriptRuntime runtime(memory_loader(scripts));
+	const std::vector<PropertyOverride> overrides{{"speed", 4.0}};
+	ENGINE_REQUIRE(runtime.attach(7, "/Game/Scripts/Gate", overrides));
+	ENGINE_CHECK_EQ(runtime.script_of(7), std::string("/Game/Scripts/Gate"));
+	ENGINE_CHECK(runtime.script_of(8).empty());
+	ENGINE_CHECK(runtime.properties(8).empty());
+	const auto declared = runtime.properties(7);
+	std::vector<std::string> names;
+	for (const auto& p : declared) names.push_back(p.name);
+	ENGINE_CHECK((names == std::vector<std::string>{"open_height", "speed", "trigger", "message", "locked", "offset", "tint", "sound"}));
+	ENGINE_REQUIRE(declared.size() == 8);
+	ENGINE_CHECK_NEAR(std::get<double>(declared[1].default_value), 1.5, 0);
+	ENGINE_CHECK_NEAR(number_field(runtime, 7, "speed"), 4.0, 0);
+}
+
 ENGINE_TEST(instances_run_in_entity_order_and_print_says_where)
 {
 	const Scripts scripts{{"/Game/Scripts/Counter", "local C = {}\nfunction C:tick()\n\tprint(\"entity\", self.entity.id)\nend\nreturn C\n"}};
