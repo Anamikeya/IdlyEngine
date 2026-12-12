@@ -4,6 +4,8 @@
 #include <box3d/collision.h>
 #include <box3d/constants.h>
 
+#include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <unordered_map>
 #include <vector>
@@ -167,6 +169,25 @@ struct ShapeValidator {
 		return is_finite_positive(c.radius) && is_finite(c.point_a) && is_finite(c.point_b);
 	}
 };
+
+// Marks a shape made with ColliderDesc::ignore_dynamic; only its address matters.
+const char ignore_dynamic_mark = 0;
+
+bool ignores_dynamic(b3ShapeId shape) noexcept
+{
+	return b3Shape_GetUserData(shape) == &ignore_dynamic_mark;
+}
+
+// Box3D asks this only for pairs where a shape has custom filtering, which only ignore_dynamic shapes have.
+bool custom_filter(b3ShapeId a, b3ShapeId b, void*)
+{
+	if (b3Shape_IsSensor(a) || b3Shape_IsSensor(b)) {
+		return true;
+	}
+	const bool a_dynamic = b3Body_GetType(b3Shape_GetBody(a)) == b3_dynamicBody;
+	const bool b_dynamic = b3Body_GetType(b3Shape_GetBody(b)) == b3_dynamicBody;
+	return !((ignores_dynamic(a) && b_dynamic) || (ignores_dynamic(b) && a_dynamic));
+}
 
 } // namespace
 
@@ -345,6 +366,7 @@ PhysicsResult<PhysicsWorld> PhysicsWorld::create(const WorldConfig& config)
 	if (!b3World_IsValid(impl->world)) {
 		return PhysicsError::WorldLimitReached;
 	}
+	b3World_SetCustomFilterCallback(impl->world, &custom_filter, nullptr);
 	impl->config = config;
 	impl->fixed_dt = static_cast<float>(std::chrono::duration<double>(config.fixed_timestep).count());
 	return PhysicsWorld(std::move(impl));
@@ -634,6 +656,10 @@ PhysicsResult<ColliderHandle> PhysicsWorld::add_collider(BodyHandle body, const 
 	def.filter.categoryBits = desc.filter.category_bits;
 	def.filter.maskBits = desc.filter.mask_bits;
 	def.filter.groupIndex = desc.filter.group;
+	if (desc.ignore_dynamic) {
+		def.enableCustomFiltering = true;
+		def.userData = const_cast<char*>(&ignore_dynamic_mark);
+	}
 
 	b3ShapeId shape = b3_nullShapeId;
 	if (const auto* sphere = std::get_if<SphereShape>(&desc.shape)) {
@@ -883,6 +909,143 @@ RayHit PhysicsWorld::cast_ray(Vec3 origin, Vec3 translation, const RayFilter& fi
 	out.normal = from_b3(closest.normal);
 	out.fraction = closest.fraction;
 	return out;
+}
+
+namespace {
+
+// Which shapes a mover query sees. Box3D's mover queries filter on category bits only, so sensors are skipped here.
+struct MoverQuery {
+	const std::vector<std::uint64_t>* body_keys = nullptr; // Impl::body_keys, for the planes' user keys.
+	b3BodyId ignore = b3_nullBodyId;
+	bool has_ignore = false;
+	Vec3 origin;
+	std::span<MoverPlane> out;
+	std::size_t count = 0;
+
+	bool accepts(b3ShapeId shape) const
+	{
+		if (b3Shape_IsSensor(shape)) {
+			return false;
+		}
+		if (has_ignore) {
+			const b3BodyId body = b3Shape_GetBody(shape);
+			return !(body.index1 == ignore.index1 && body.world0 == ignore.world0 && body.generation == ignore.generation);
+		}
+		return true;
+	}
+
+	static bool filter(b3ShapeId shape, void* context) { return static_cast<MoverQuery*>(context)->accepts(shape); }
+
+	static bool report(b3ShapeId shape, const b3PlaneResult* planes, int count, void* context)
+	{
+		auto& query = *static_cast<MoverQuery*>(context);
+		if (!query.accepts(shape)) {
+			return true;
+		}
+		const b3BodyId body = b3Shape_GetBody(shape);
+		const auto index = static_cast<std::size_t>(body.index1);
+		for (int i = 0; i < count && query.count < query.out.size(); ++i) {
+			MoverPlane& plane = query.out[query.count++];
+			plane.normal = from_b3(planes[i].plane.normal);
+			plane.offset = planes[i].plane.offset;
+			// Box3D gives the point relative to the query's origin.
+			const Vec3 relative = from_b3(planes[i].point);
+			plane.point = {query.origin.x + relative.x, query.origin.y + relative.y, query.origin.z + relative.z};
+			plane.push = 0.0f;
+			plane.body = encode(body);
+			plane.user_key = index < query.body_keys->size() ? (*query.body_keys)[index] : 0;
+			plane.dynamic = b3Body_GetType(body) == b3_dynamicBody;
+		}
+		return query.count < query.out.size();
+	}
+};
+
+b3Capsule to_b3(const MoverCapsule& capsule) noexcept
+{
+	return b3Capsule{to_b3(capsule.a), to_b3(capsule.b), capsule.radius};
+}
+
+bool valid_capsule(const MoverCapsule& capsule) noexcept
+{
+	return is_finite(capsule.a) && is_finite(capsule.b) && is_finite_positive(capsule.radius);
+}
+
+} // namespace
+
+std::size_t PhysicsWorld::collide_mover(Vec3 origin, const MoverCapsule& capsule, const RayFilter& filter, std::span<MoverPlane> out) const
+{
+	if (!valid() || out.empty() || !is_finite(origin) || !valid_capsule(capsule)) {
+		return 0;
+	}
+	b3QueryFilter query = b3DefaultQueryFilter();
+	query.categoryBits = filter.category_bits;
+	query.maskBits = filter.mask_bits;
+	MoverQuery sink;
+	sink.body_keys = &impl_->body_keys;
+	sink.origin = origin;
+	sink.out = out;
+	if (!filter.ignore_body.is_null()) {
+		sink.ignore = decode(filter.ignore_body);
+		sink.has_ignore = true;
+	}
+	const b3Capsule mover = to_b3(capsule);
+	b3World_CollideMover(impl_->world, b3ToPos(to_b3(origin)), &mover, query, &MoverQuery::report, &sink);
+	return sink.count;
+}
+
+float PhysicsWorld::cast_mover(Vec3 origin, const MoverCapsule& capsule, Vec3 translation, const RayFilter& filter) const
+{
+	if (!valid() || !is_finite(origin) || !is_finite(translation) || !valid_capsule(capsule)) {
+		return 1.0f;
+	}
+	b3QueryFilter query = b3DefaultQueryFilter();
+	query.categoryBits = filter.category_bits;
+	query.maskBits = filter.mask_bits;
+	MoverQuery sink;
+	sink.body_keys = &impl_->body_keys;
+	if (!filter.ignore_body.is_null()) {
+		sink.ignore = decode(filter.ignore_body);
+		sink.has_ignore = true;
+	}
+	const b3Capsule mover = to_b3(capsule);
+	return b3World_CastMover(impl_->world, b3ToPos(to_b3(origin)), &mover, to_b3(translation), query, &MoverQuery::filter, &sink);
+}
+
+namespace {
+
+// Box3D's planes, rigid (no push limit) and clipping velocity, as the mover sample makes them. At most 64 at a time.
+constexpr std::size_t max_solver_planes = 64;
+
+std::size_t to_solver(std::span<const MoverPlane> planes, b3CollisionPlane* out) noexcept
+{
+	const std::size_t count = std::min(planes.size(), max_solver_planes);
+	for (std::size_t i = 0; i < count; ++i) {
+		out[i].plane = b3Plane{to_b3(planes[i].normal), planes[i].offset};
+		out[i].pushLimit = FLT_MAX;
+		out[i].push = planes[i].push;
+		out[i].clipVelocity = true;
+	}
+	return count;
+}
+
+} // namespace
+
+Vec3 solve_planes(Vec3 target_delta, std::span<MoverPlane> planes) noexcept
+{
+	b3CollisionPlane solver[max_solver_planes];
+	const std::size_t count = to_solver(planes, solver);
+	const b3PlaneSolverResult result = b3SolvePlanes(to_b3(target_delta), solver, static_cast<int>(count));
+	for (std::size_t i = 0; i < count; ++i) {
+		planes[i].push = solver[i].push;
+	}
+	return from_b3(result.delta);
+}
+
+Vec3 clip_vector(Vec3 vector, std::span<const MoverPlane> planes) noexcept
+{
+	b3CollisionPlane solver[max_solver_planes];
+	const std::size_t count = to_solver(planes, solver);
+	return from_b3(b3ClipVector(to_b3(vector), solver, static_cast<int>(count)));
 }
 
 PhysicsResult<float> PhysicsWorld::mass(BodyHandle body) const

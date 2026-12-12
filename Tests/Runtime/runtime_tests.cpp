@@ -306,11 +306,14 @@ namespace {
 // Two small scenes with a game each, and the scripts they run in an asset folder of their own. In the first, Door asks
 // for the second at tick 30 and says when it is stopped; in the second, Hello says what the game is doing as it starts.
 struct TwoScenes {
-	fs::path project = fs::temp_directory_path() / "engine-runtime-scene-loads";
+	// A folder for each test: CTest runs the cases as separate processes at once, and a shared folder was rewritten by
+	// one while the other read its scripts.
+	fs::path project;
 	SceneSnapshot one, two;
 	GameContent content;
 
-	TwoScenes()
+	explicit TwoScenes(const std::string& test)
+		: project(fs::temp_directory_path() / ("engine-runtime-scene-loads-" + test))
 	{
 		fs::remove_all(project);
 		fs::create_directories(project / "Assets" / "Scripts");
@@ -371,7 +374,7 @@ return S
 
 ENGINE_TEST(a_scene_load_ends_the_tick_that_asks_and_the_run_goes_on_in_the_new_scene)
 {
-	TwoScenes p;
+	TwoScenes p("ends-the-tick");
 	PlaySession::Options options;
 	options.scene = "one.scene";
 	auto started = PlaySession::start(p.one, p.content, options);
@@ -413,7 +416,7 @@ ENGINE_TEST(a_scene_load_ends_the_tick_that_asks_and_the_run_goes_on_in_the_new_
 
 ENGINE_TEST(a_scene_load_keeps_a_waiting_game_waiting_and_a_paused_run_paused)
 {
-	TwoScenes p;
+	TwoScenes p("keeps-waiting");
 	auto started = PlaySession::start(p.one, p.content);
 	ENGINE_REQUIRE(static_cast<bool>(started));
 	auto& one = *started.value();

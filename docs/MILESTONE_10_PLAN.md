@@ -280,3 +280,18 @@ Cut order if time runs short:
   is never shown and reads the offscreen target back.
 - Tests: `headless_tests` (the sample twice for 600 ticks gives identical JSON, and more), `remote_tests`, and a CTest
   that runs the real program (stdout, `--capture` PNG, error exits). Windows 753/753.
+
+### Slice 4: the character mover (done)
+
+- `CharacterMover` (`Engine/Gameplay`), the `character_mover` behavior: a kinematic capsule moved each tick with
+  Box3D's mover queries (wrapped in `PhysicsWorld`: `collide_mover`, `cast_mover`, `solve_planes`, `clip_vector`).
+  Steps, slope limit and sliding, ground snap, jump with coyote time and a buffer, air control, turning, pushing with
+  a capped force (its own body ignores dynamic bodies), riding platforms, lifts included.
+- It moves after the scripts' pre-physics step, so a Lua `engine.character.move/jump` acts in the same tick; the
+  game's input moves it relative to the primary camera. A game of characters alone has no time limit, targets or
+  weapon on its HUD.
+- `character_mover_tests` (15 cases: the plan's steps, slopes, snap, tunnelling, jump height, coyote and buffer,
+  pushing, riding, determinism) and Lua tests. Built in its own worktree and merged.
+- Found while merging: two `runtime_tests` cases shared one temporary folder and failed when CTest ran them at once
+  (now one folder each); and `engine_player --no-dialogs` still showed a dialog for a bad argument (now no dialog
+  when `--no-dialogs`, `--headless` or a headless switch is given). Windows 772/772.

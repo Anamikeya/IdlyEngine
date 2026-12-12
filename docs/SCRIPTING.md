@@ -152,9 +152,9 @@ the end of the ticks before physics, and at the end of the events and late ticks
 | `engine.raycast(origin, direction[, distance[, ignore]])` | The first collider along the ray, as `{entity, point, normal, distance}`, or `nil` |
 | `engine.ticks()`, `engine.time()` | Steps, and seconds, since Play began |
 | `engine.input.held(action)`, `engine.input.pressed(action)` | `MoveForward`, `MoveBack`, `MoveLeft`, `MoveRight`, `Jump`, `Sprint`, `Fire`, `Reload`, `Interact` (E). Only while the game has the mouse |
-| `engine.game.active()` | The scene runs a game: an entity has a `game_mode` or `player` behavior |
+| `engine.game.active()` | The scene runs a game: an entity has a `game_mode`, `player` or `character_mover` behavior |
 | `engine.game.score()`, `add_score(points[, message])`, `announce(message)` | |
-| `engine.game.time_left()`, `add_time(seconds)`, `give_ammo(rounds)`, `targets_left()` | |
+| `engine.game.time_left()`, `add_time(seconds)`, `give_ammo(rounds)`, `targets_left()` | A game of characters alone (no `game_mode` or `player`) has no time limit: `time_left()` is `math.huge` |
 | `engine.game.targets()` | The targets still standing, as entities in ID order: not destroyed, and not fallen into a ragdoll |
 | `engine.game.player()`, `phase()`, `win()`, `lose()` | `phase()` is `"ready"`, `"playing"`, `"paused"`, `"won"` or `"lost"` |
 | `engine.game.load_scene("levels/two.scene")` | Go on in another scene of the project, named as `Game.project` names scenes. See below |
@@ -164,6 +164,9 @@ the end of the ticks before physics, and at the end of the events and late ticks
 | `engine.horde.set_spawning(spawner, on)` | Whether a spawner spawns by itself, at its rate (it also waits for the round to start) |
 | `engine.horde.damage(point, radius, amount)` | Hurts every agent within `radius` metres of a point, scored as shots are; how many died |
 | `engine.horde.kill_all()` | Every agent dies now, the end of a wave |
+| `engine.character.move(character, x, z)` | A character (an entity with a `character_mover` behavior) heads for this horizontal velocity, m/s along world X and Z, this tick, in place of the input. Call it every tick |
+| `engine.character.jump(character)` | A jump press: it jumps on the ground, within its coyote time of leaving it, or on landing within its jump buffer |
+| `engine.character.grounded(character)`, `velocity(character)` | Whether it stood on walkable ground after the last tick; its velocity then, a `Vec3` |
 | `print(...)`, `log.info(...)`, `log.warn(...)` | To the Message Log, with the script and line |
 | `require "/Game/Scripts/util"` | Another script, run once; returns what it returned |
 

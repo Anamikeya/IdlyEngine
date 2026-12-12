@@ -33,6 +33,11 @@ if(TARGET engine::gameplay)
 		target_sources(gameplay_tests PRIVATE Gameplay/scripted_behavior_tests.cpp)
 		target_link_libraries(gameplay_tests PRIVATE engine::script_world)
 	endif()
+	# Milestone 10: the character mover on Box3D's mover queries, in levels built from scene commands.
+	gameengine_add_test_executable(character_mover_tests
+		LABELS gameplay physics integration
+		SOURCES Gameplay/character_mover_tests.cpp
+		LIBRARIES engine::gameplay)
 endif()
 
 # ozz-animation as the engine builds it, and Engine/Animation on it.
@@ -98,7 +103,7 @@ if(TARGET engine_player_core)
 	gameengine_add_test_executable(player_tests
 		LABELS player integration
 		SOURCES Player/player_tests.cpp
-		LIBRARIES engine_player_core engine::package)
+		LIBRARIES engine_player_core engine_play_hud engine::package)
 	target_compile_definitions(player_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
 	# The headless runner in-process (Milestone 10, slice 1): the sample twice with recorded input, the input format.
 	gameengine_add_test_executable(headless_tests

@@ -585,6 +585,13 @@ struct ScriptRuntime::Impl {
 		});
 		horde.set_function("kill_all", [this] { world().horde_kill_all(); });
 		engine["horde"] = horde;
+		// Characters (Milestone 10): engine.character, on entities with a character_mover behavior.
+		sol::table character = lua.create_table();
+		character.set_function("move", [this](const EntityRef& e, double x, double z) { world_of(e).character_move(e.id, x, z); });
+		character.set_function("jump", [this](const EntityRef& e) { world_of(e).character_jump(e.id); });
+		character.set_function("grounded", [this](const EntityRef& e) { return world_of(e).character_grounded(e.id); });
+		character.set_function("velocity", [this](const EntityRef& e) { return world_of(e).character_velocity(e.id); });
+		engine["character"] = character;
 	}
 
 	// Whole numbers go in as Lua integers, so a property of 3 prints as 3, not 3.0.

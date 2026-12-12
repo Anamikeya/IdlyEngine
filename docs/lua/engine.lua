@@ -251,6 +251,7 @@ function engine.game.add_score(points, message) end
 ---@param message string
 function engine.game.announce(message) end
 
+--- Seconds left; `math.huge` in a game of characters alone, which has no time limit.
 ---@return number
 function engine.game.time_left() end
 
@@ -316,6 +317,32 @@ function engine.horde.damage(point, radius, amount) end
 
 --- Every agent dies now.
 function engine.horde.kill_all() end
+
+--- Characters (Milestone 10): entities with a character_mover behavior. Any other entity is an error.
+---@class engine.character
+engine.character = {}
+
+--- The horizontal velocity it should go at in the next tick, in m/s along world X and Z, in place of the input. Call
+--- it every tick it should keep going; it accelerates there at its `acceleration`.
+---@param character Entity
+---@param x number
+---@param z number
+function engine.character.move(character, x, z) end
+
+--- A jump press for the next tick: it jumps when on the ground, or within its coyote time of leaving it, or on landing
+--- within its jump buffer.
+---@param character Entity
+function engine.character.jump(character) end
+
+--- Whether it stood on walkable ground at the end of the last tick.
+---@param character Entity
+---@return boolean
+function engine.character.grounded(character) end
+
+--- Its velocity after the last tick, m/s.
+---@param character Entity
+---@return Vec3
+function engine.character.velocity(character) end
 
 -- ---- Scripts ---------------------------------------------------------------------------------------------------
 

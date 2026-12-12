@@ -454,17 +454,20 @@ int run_player(int argc, wchar_t **argv) {
     const auto open_log = [&](const fs::path &folder, const std::string &line) {
         if (!folder.empty() && !log.is_open()) log.open(folder, line);
     };
-    // A headless run never shows a dialog, even for arguments it cannot read.
-    if (std::any_of(argv + 1, argv + argc, [](const wchar_t *arg) { return std::wstring_view(arg) == L"--headless"; })) {
-        attach_console();
-        dialogs = false;
-    }
+    // A headless run never shows a dialog, even for arguments it cannot read. Nor does a run asked for none, or one
+    // given a headless switch by mistake: both come from scripts and tests, where a dialog would sit on someone's
+    // screen and hold the run until it is clicked.
+    const auto given = [&](std::initializer_list<std::wstring_view> names) {
+        return std::any_of(argv + 1, argv + argc, [&](const wchar_t *arg) { return std::ranges::find(names, std::wstring_view(arg)) != names.end(); });
+    };
+    if (given({L"--headless"})) attach_console();
+    if (given({L"--headless", L"--no-dialogs", L"--scene", L"--ticks", L"--input", L"--state", L"--state-every", L"--capture", L"--capture-tick"})) dialogs = false;
 
     auto parsed = parse_arguments(argc, argv);
     if (!parsed) return fatal(parsed.error().message);
     const Arguments args = parsed.value();
     if (args.headless) return run_headless_player(args, exe, log);
-    dialogs = !args.no_dialogs;
+    dialogs = dialogs && !args.no_dialogs;
 
     // The game's files: its pack, or a project folder.
     auto files = !args.project.empty() ? open_game_folder(args.project) : open_game_pack(args.pack.empty() ? exe_folder / (exe.stem().wstring() + L".pak") : args.pack);

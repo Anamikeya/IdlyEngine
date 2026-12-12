@@ -5,6 +5,7 @@
 #include <limits>
 #include <map>
 #include <numbers>
+#include <set>
 #include <utility>
 
 namespace engine::physics {
@@ -282,6 +283,8 @@ struct ScenePhysics::Impl {
 	// By body handle: (ragdoll, part) or debris id.
 	std::map<std::uint64_t, std::pair<std::uint64_t, std::size_t>> part_bodies;
 	std::map<std::uint64_t, std::uint64_t> piece_bodies;
+	// Entities whose bodies a character mover moves (set_character).
+	std::set<EntityId> characters;
 	std::uint64_t next_runtime_id = 1;
 	std::uint64_t debris_spawned = 0, debris_expired = 0, debris_replaced = 0;
 
@@ -411,6 +414,7 @@ struct ScenePhysics::Impl {
 				fail(e, "collider " + std::to_string(i) + ": " + *error);
 				return;
 			}
+			scaled[i].ignore_dynamic = characters.contains(id);
 		}
 
 		BodyDesc desc;
@@ -864,6 +868,51 @@ std::optional<RaycastHit> ScenePhysics::raycast(Vec3 origin, Vec3 direction, flo
 		out.entity = 0;
 	}
 	return out;
+}
+
+void ScenePhysics::set_character(EntityId entity, bool character)
+{
+	if (character ? !impl_->characters.insert(entity).second : impl_->characters.erase(entity) == 0) {
+		return;
+	}
+	if (auto* e = impl_->find(entity)) {
+		e->dirty = true;
+	}
+}
+
+std::optional<MoverCapsule> ScenePhysics::character_capsule(EntityId entity) const
+{
+	const auto* e = impl_->find(entity);
+	if (!e || !impl_->world.is_valid(e->handle)) {
+		return std::nullopt;
+	}
+	for (const Collider& collider : e->built) {
+		// A sensor capsule (a trigger around the character) is not what it walks with.
+		const auto* capsule = std::get_if<CapsuleShape>(&collider.shape);
+		if (capsule && !collider.is_sensor) {
+			const Quat rotation = impl_->world.body_pose(e->handle).value().rotation;
+			return MoverCapsule{rotate(rotation, capsule->point_a), rotate(rotation, capsule->point_b), capsule->radius};
+		}
+	}
+	return std::nullopt;
+}
+
+std::size_t ScenePhysics::collide_mover(Vec3 origin, const MoverCapsule& capsule, const RaycastFilter& filter, std::span<MoverPlane> out) const
+{
+	RayFilter query{filter.category, filter.mask, {}};
+	if (const auto* ignored = impl_->find(filter.ignore)) {
+		query.ignore_body = ignored->handle;
+	}
+	return impl_->world.collide_mover(origin, capsule, query, out);
+}
+
+float ScenePhysics::cast_mover(Vec3 origin, const MoverCapsule& capsule, Vec3 translation, const RaycastFilter& filter) const
+{
+	RayFilter query{filter.category, filter.mask, {}};
+	if (const auto* ignored = impl_->find(filter.ignore)) {
+		query.ignore_body = ignored->handle;
+	}
+	return impl_->world.cast_mover(origin, capsule, translation, query);
 }
 
 bool ScenePhysics::apply_impulse(EntityId entity, Vec3 impulse, Vec3 world_point)

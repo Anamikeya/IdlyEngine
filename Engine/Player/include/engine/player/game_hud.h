@@ -24,6 +24,10 @@ struct HudEnding {
     std::string detail;
 };
 HudEnding hud_ending(const gameplay::HudState &);
+// The Ready screen's line about the game, and its line of controls; a game of characters alone has no time, targets
+// or weapon to mention.
+std::string hud_briefing(const gameplay::HudState &);
+const char *hud_controls(const gameplay::HudState &);
 
 // HUD text, with a soft shadow that keeps it readable over a bright sky; `centered` shrinks a line wider than `width`.
 void hud_text(ImDrawList *, ImVec2 at, float size, ImU32 color, const char *value);

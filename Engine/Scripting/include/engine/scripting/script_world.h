@@ -101,6 +101,10 @@ public:
 	void horde_set_spawning(EntityId spawner, bool on) override;
 	std::size_t horde_damage(const Vector3& center, double radius, double amount) override;
 	void horde_kill_all() override;
+	void character_move(EntityId entity, double x, double z) override;
+	void character_jump(EntityId entity) override;
+	bool character_grounded(EntityId entity) const override;
+	Vector3 character_velocity(EntityId entity) const override;
 	int score() const override;
 	void add_score(int points, std::string_view message) override;
 	void announce(std::string_view message) override;

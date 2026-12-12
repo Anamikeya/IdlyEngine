@@ -111,16 +111,19 @@ Result<void> PlaySession::step() {
     return {};
 }
 
-// One fixed tick: the game and scripts before physics, the step (which syncs, steps and publishes dynamic poses, C-3),
-// animation and ragdolls, then the game's rules and the scripts' events and what both asked for.
+// One fixed tick: the game and scripts before physics, then the characters, the step (which syncs, steps and publishes
+// dynamic poses, C-3), animation and ragdolls, then the game's rules and the scripts' events and what both asked for.
 void PlaySession::tick() {
     ++ticks_;
     const auto start = std::chrono::steady_clock::now();
     if (game_) game_->pre_physics();
     const auto before_scripts = std::chrono::steady_clock::now();
     if (scripts_) scripts_->pre_physics();
+    const auto after_scripts = std::chrono::steady_clock::now();
+    // Characters move once scripts have asked (Milestone 10), so a script's move acts in this tick.
+    if (game_) game_->move_characters();
     const auto before_physics = std::chrono::steady_clock::now();
-    auto scripts_took = before_physics - before_scripts;
+    auto scripts_took = after_scripts - before_scripts;
     if (auto report = physics_->fixed_update(fixed_step, scene_, bus_, physics_context); !report) {
         physics_error_ = "Physics stopped: " + report.error().message;
         paused_ = true;

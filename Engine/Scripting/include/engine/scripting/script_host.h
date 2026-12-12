@@ -98,6 +98,14 @@ public:
 	virtual std::size_t horde_damage(const Vector3& center, double radius, double amount) = 0;
 	virtual void horde_kill_all() = 0;
 
+	// ---- Characters (Milestone 10): entities with a character_mover behavior. Any other entity throws ----
+	// The horizontal velocity it should go at in the next tick, in m/s along world X and Z, in place of the input.
+	virtual void character_move(EntityId entity, double x, double z) = 0;
+	// A jump press for the next tick; it waits the jump buffer for the ground.
+	virtual void character_jump(EntityId entity) = 0;
+	[[nodiscard]] virtual bool character_grounded(EntityId entity) const = 0;
+	[[nodiscard]] virtual Vector3 character_velocity(EntityId entity) const = 0;
+
 	// ---- Scenes (Milestone 7, D7). With or without a game ----
 	// Asks for the run to go on in another scene of the project, named as Game.project names scenes ("levels/two.scene"):
 	// once this tick ends, the host starts that scene fresh in place of this one. The last call in a tick wins. A name
