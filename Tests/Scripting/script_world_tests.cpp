@@ -118,6 +118,8 @@ struct World {
 		}
 		scripts->set_input(input);
 		scripts->pre_physics();
+		// Characters move after the scripts, as PlaySession::tick runs them (Milestone 10).
+		if (game) game->move_characters();
 		ENGINE_REQUIRE(static_cast<bool>(physics->fixed_update(fixed_step, scene, bus, context)));
 		if (game) game->post_physics();
 		scripts->post_physics({});
@@ -558,4 +560,55 @@ return S
 	ENGINE_REQUIRE(errors.size() == 1);
 	ENGINE_CHECK(contains(errors[0].message, "not a horde spawner"));
 	ENGINE_CHECK_EQ(errors[0].line, 14);
+}
+
+ENGINE_TEST(scripts_walk_and_jump_a_character)
+{
+	World w;
+	w.script("Pilot", R"lua(local S = {}
+function S:tick()
+	local hero = engine.find("Hero")
+	local t = engine.ticks()
+	if t <= 60 then
+		engine.character.move(hero, 2, 0)
+	elseif t == 61 then
+		self.grounded = engine.character.grounded(hero)
+		self.speed = engine.character.velocity(hero).x
+		engine.character.jump(hero)
+	elseif t == 63 then
+		self.rising = engine.character.velocity(hero).y > 0
+		self.airborne = not engine.character.grounded(hero)
+	elseif t == 64 then
+		engine.character.move(engine.find("Pilot"), 1, 0)
+	end
+end
+return S
+)lua");
+	w.floor();
+	Components hero;
+	hero.body = body(BodyKind::Kinematic);
+	ColliderComponent capsule;
+	capsule.shape = ColliderShape::Capsule;
+	capsule.radius = 0.3;
+	capsule.half_height = 0.6;
+	capsule.center = {0, 0.9, 0};
+	hero.colliders = {capsule};
+	hero.behaviors = {{"character_mover", {{"input", 0}}}};
+	const auto id = w.add("Hero", at(0, 0, 0), hero);
+	const auto pilot = w.add("Pilot", {}, World::scripted("Pilot"));
+	w.begin();
+	ENGINE_REQUIRE(w.game != nullptr && w.game->is_character(id));
+	w.ticks(64);
+	ENGINE_CHECK(w.flag(pilot, "grounded"));
+	ENGINE_CHECK_NEAR(w.number(pilot, "speed"), 2.0, 1e-3);
+	ENGINE_CHECK(w.flag(pilot, "rising"));
+	ENGINE_CHECK(w.flag(pilot, "airborne"));
+	// A move in a tick acts in that tick: 60 ticks at up to 2 m/s, less the start.
+	const double x = w.position(id).x;
+	ENGINE_CHECK(x > 1.8 && x < 2.05);
+	// The pilot is no character: an error at its line.
+	const auto errors = w.errors();
+	ENGINE_REQUIRE(errors.size() == 1);
+	ENGINE_CHECK(contains(errors[0].message, "is no character"));
+	ENGINE_CHECK_EQ(errors[0].line, 15);
 }

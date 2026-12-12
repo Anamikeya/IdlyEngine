@@ -456,6 +456,27 @@ std::size_t ScriptWorld::horde_damage(const Vector3& center, double radius, doub
 	return game().damage_horde({float(center.x), float(center.y), float(center.z)}, radius, amount);
 }
 void ScriptWorld::horde_kill_all() { the_horde(game()).kill_all(); }
+namespace {
+const gameplay::CharacterState& the_character(const gameplay::Game* game, const ScriptWorld& world, EntityId entity)
+{
+	const auto* state = game ? game->character(entity) : nullptr;
+	if (!state) throw std::runtime_error(world.name(entity) + " is no character: give it a character_mover behavior");
+	return *state;
+}
+} // namespace
+void ScriptWorld::character_move(EntityId entity, double x, double z)
+{
+	(void)the_character(game_, *this, entity);
+	if (!std::isfinite(x) || !std::isfinite(z)) throw std::runtime_error("a character's velocity is two finite numbers");
+	game_->character_move(entity, x, z);
+}
+void ScriptWorld::character_jump(EntityId entity)
+{
+	(void)the_character(game_, *this, entity);
+	game_->character_jump(entity);
+}
+bool ScriptWorld::character_grounded(EntityId entity) const { return the_character(game_, *this, entity).grounded; }
+Vector3 ScriptWorld::character_velocity(EntityId entity) const { return from_physics(the_character(game_, *this, entity).velocity); }
 void ScriptWorld::announce(std::string_view message) { game().announce(message); }
 void ScriptWorld::damage(EntityId entity, double amount, const Vector3& point) { game().damage(entity, amount, to_physics(point)); }
 std::optional<double> ScriptWorld::health(EntityId entity) const { return game_ ? game_->health(entity) : std::nullopt; }

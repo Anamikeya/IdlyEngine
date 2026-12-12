@@ -3,6 +3,7 @@
 #include "engine/physics/types.h"
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -101,6 +102,13 @@ public:
 	// Closest collider along origin..origin + translation. Reads the world as of the last step; safe at any time
 	// between steps, never during one.
 	[[nodiscard]] RayHit cast_ray(Vec3 origin, Vec3 translation, const RayFilter& filter = {}) const;
+	// Character movers (b3World_CollideMover, b3World_CastMover). Sensors and the filter's ignore_body are skipped; like
+	// cast_ray, they read the world as of the last step.
+	// The surfaces a capsule at `origin` touches or is inside, up to out.size(); returns how many were written.
+	std::size_t collide_mover(Vec3 origin, const MoverCapsule& capsule, const RayFilter& filter, std::span<MoverPlane> out) const;
+	// How far along `translation` the capsule can sweep, as a fraction in [0, 1]. Surfaces it already overlaps do not
+	// stop it: collide_mover and solve_planes push it out of those.
+	[[nodiscard]] float cast_mover(Vec3 origin, const MoverCapsule& capsule, Vec3 translation, const RayFilter& filter = {}) const;
 	[[nodiscard]] PhysicsResult<float> mass(BodyHandle body) const;
 	[[nodiscard]] PhysicsResult<bool> is_awake(BodyHandle body) const;
 	[[nodiscard]] PhysicsResult<std::uint64_t> user_key(BodyHandle body) const;
@@ -127,6 +135,12 @@ private:
 [[nodiscard]] bool is_valid(const ColliderDesc& desc) noexcept;
 // True when create_joint would accept the description's frames, limits and torques (the bodies are not checked).
 [[nodiscard]] bool is_valid(const JointDesc& desc) noexcept;
+
+// The move nearest `target_delta` that keeps a mover out of the planes collide_mover found at its position (b3SolvePlanes).
+// Writes each plane's push.
+[[nodiscard]] Vec3 solve_planes(Vec3 target_delta, std::span<MoverPlane> planes) noexcept;
+// A velocity with the part going into each plane solve_planes pushed along taken away (b3ClipVector).
+[[nodiscard]] Vec3 clip_vector(Vec3 vector, std::span<const MoverPlane> planes) noexcept;
 
 // Number of live Box3D worlds in the process, for leak checks.
 int live_world_count() noexcept;

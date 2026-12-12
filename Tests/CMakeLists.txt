@@ -33,6 +33,11 @@ if(TARGET engine::gameplay)
 		target_sources(gameplay_tests PRIVATE Gameplay/scripted_behavior_tests.cpp)
 		target_link_libraries(gameplay_tests PRIVATE engine::script_world)
 	endif()
+	# Milestone 10: the character mover on Box3D's mover queries, in levels built from scene commands.
+	gameengine_add_test_executable(character_mover_tests
+		LABELS gameplay physics integration
+		SOURCES Gameplay/character_mover_tests.cpp
+		LIBRARIES engine::gameplay)
 endif()
 
 # ozz-animation as the engine builds it, and Engine/Animation on it.

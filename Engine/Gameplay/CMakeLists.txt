@@ -3,7 +3,9 @@
 add_library(engine_gameplay STATIC
 	include/engine/gameplay/input.h
 	include/engine/gameplay/game.h
+	include/engine/gameplay/character_mover.h
 	src/game.cpp
+	src/character_mover.cpp
 )
 add_library(engine::gameplay ALIAS engine_gameplay)
 target_include_directories(engine_gameplay PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")

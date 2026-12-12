@@ -261,6 +261,18 @@ public:
 	// a direction that is not unit length.
 	[[nodiscard]] std::optional<RaycastHit> raycast(Vec3 origin, Vec3 direction, float max_distance, const RaycastFilter& filter = {}) const;
 
+	// ---- Character movers (Milestone 10). The planes' user_key is the entity, as for every body of an entity ----
+
+	// Marks an entity's body as a character's: its colliders stop touching dynamic bodies (ColliderDesc::ignore_dynamic),
+	// so only its mover pushes them. The body is rebuilt at the next sync; the mark stays until it is cleared.
+	void set_character(EntityId entity, bool character);
+	// The entity's first capsule collider as a mover, with world scale and the body's rotation, relative to its body's
+	// origin. Empty without a built body or a capsule.
+	[[nodiscard]] std::optional<MoverCapsule> character_capsule(EntityId entity) const;
+	// PhysicsWorld::collide_mover and cast_mover, skipping filter.ignore's body.
+	std::size_t collide_mover(Vec3 origin, const MoverCapsule& capsule, const RaycastFilter& filter, std::span<MoverPlane> out) const;
+	[[nodiscard]] float cast_mover(Vec3 origin, const MoverCapsule& capsule, Vec3 translation, const RaycastFilter& filter = {}) const;
+
 	// ---- Runtime forces. These act on the live body and keep no scene state, so they fill no undo history. ----
 
 	// N*s at a world point. On an entity with a ragdoll, its part nearest the point takes it. False when the entity has

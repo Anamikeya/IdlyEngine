@@ -4,6 +4,7 @@
 #include <cmath>
 #include <map>
 #include <numbers>
+#include <optional>
 #include <set>
 #include <utility>
 
@@ -139,6 +140,10 @@ const std::vector<BehaviorComponent>& behavior_templates()
 		{"horde_spawn_effect", {}},
 		{"horde_hit_effect", {{"height", 1.2}}},
 		{"horde_death_effect", {{"height", 0.4}}},
+		// Milestone 10: a character walked by Box3D's mover queries (character_mover.h); input 1 takes the move actions.
+		{"character_mover", {{"speed", 4.5}, {"sprint_speed", 7}, {"acceleration", 30}, {"air_control", 0.3}, {"jump_height", 1.2},
+								{"gravity_scale", 1}, {"terminal_speed", 50}, {"step_height", 0.35}, {"max_slope", 45}, {"snap_distance", 0.3},
+								{"coyote_time", 0.1}, {"jump_buffer", 0.1}, {"turn_rate", 12}, {"push_force", 400}, {"input", 1}}},
 	};
 	return templates;
 }
@@ -256,6 +261,17 @@ struct Game::Impl {
 	std::vector<EntityId> horde_targets;
 	std::vector<horde::Event> horde_events;
 	std::map<EntityId, bool> horde_spawning; // What scripts set, over the behavior's `active`.
+	// Characters (Milestone 10), by entity, so they move in ID order.
+	struct Character {
+		CharacterMover mover;
+		bool input = true;         // The move actions drive it.
+		std::optional<PVec3> wish; // From a script, for the next tick only.
+		bool jump = false;         // From a script, for the next tick only.
+	};
+	std::map<EntityId, Character> characters;
+	EntityId view_camera = 0;   // The primary camera: input moves characters relative to its facing.
+	InputFrame character_input; // The tick's input, kept from pre_physics for move_characters.
+	bool timed = true;          // False for a game of characters alone: no time limit.
 
 	std::optional<std::uint32_t> spawner_index(EntityId id) const
 	{
@@ -404,6 +420,33 @@ struct Game::Impl {
 				} else if (b.type == "horde_death_effect") {
 					horde_death_template = record.id;
 					horde_death_height = std::max(number("height", 0.4), 0.0);
+				} else if (b.type == "character_mover") {
+					const bool capsule = std::any_of(record.components.colliders.begin(), record.components.colliders.end(),
+						[](const ColliderComponent& c) { return c.shape == ColliderShape::Capsule && !c.sensor; });
+					if (!record.components.body || record.components.body->kind != BodyKind::Kinematic || record.parent != 0 || !capsule) {
+						issues.push_back("Character '" + record.name + "' needs a kinematic body, a capsule collider and no parent");
+						continue;
+					}
+					CharacterSettings c;
+					c.speed = std::max(number("speed", c.speed), 0.0);
+					c.sprint_speed = std::max(number("sprint_speed", c.sprint_speed), 0.0);
+					c.acceleration = std::max(number("acceleration", c.acceleration), 0.0);
+					c.air_control = std::clamp(number("air_control", c.air_control), 0.0, 1.0);
+					c.jump_height = std::max(number("jump_height", c.jump_height), 0.0);
+					c.gravity_scale = number("gravity_scale", c.gravity_scale);
+					c.terminal_speed = std::max(number("terminal_speed", c.terminal_speed), 0.0);
+					c.step_height = std::max(number("step_height", c.step_height), 0.0);
+					c.max_slope = std::clamp(number("max_slope", c.max_slope), 0.0, 89.0);
+					c.snap_distance = std::max(number("snap_distance", c.snap_distance), 0.0);
+					c.coyote_time = std::max(number("coyote_time", c.coyote_time), 0.0);
+					c.jump_buffer = std::max(number("jump_buffer", c.jump_buffer), 0.0);
+					c.turn_rate = std::max(number("turn_rate", c.turn_rate), 0.0);
+					c.push_force = std::max(number("push_force", c.push_force), 0.0);
+					const auto& q = record.transform.rotation;
+					const double facing = std::atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.x * q.x + q.y * q.y));
+					characters.insert_or_assign(record.id, Character{CharacterMover(c, facing), number("input", 1) != 0, std::nullopt, false});
+					// Its body stops touching dynamic bodies; the mover pushes them with push_force instead.
+					physics.set_character(record.id, true);
 				} else if (b.type == "horde_spawner" || b.type == "horde_target") {
 					// Set up below, once every entity is known.
 				} else {
@@ -414,6 +457,12 @@ struct Game::Impl {
 		rules.targets_remaining = rules.targets_total;
 		world.set<GameState>(rules);
 		parse_horde(snapshot);
+		// Characters move relative to the view: the first primary camera, by entity ID, as Play renders through.
+		for (const EntityRecord& record : snapshot.entities) {
+			if (record.components.camera && record.components.camera->primary && (!view_camera || record.id < view_camera)) {
+				view_camera = record.id;
+			}
+		}
 		if (!player) {
 			return;
 		}
@@ -503,6 +552,57 @@ struct Game::Impl {
 			grounded = false;
 		}
 		physics.set_linear_velocity(player, velocity);
+	}
+
+	void move_characters()
+	{
+		// The move actions as the player's are, relative to where the view looks, flattened onto the ground.
+		const bool playing = state().phase == GamePhase::Playing;
+		double fx = 0, fz = -1;
+		if (const auto w = view_camera ? scene.world_transform(view_camera) : std::nullopt) {
+			const double x = -w->matrix[8], z = -w->matrix[10], length = std::hypot(x, z);
+			if (length > 1e-6) {
+				fx = x / length;
+				fz = z / length;
+			}
+		}
+		const InputFrame& in = character_input;
+		double forward = (in.is_held(Action::MoveForward) ? 1.0 : 0.0) - (in.is_held(Action::MoveBack) ? 1.0 : 0.0);
+		double right = (in.is_held(Action::MoveRight) ? 1.0 : 0.0) - (in.is_held(Action::MoveLeft) ? 1.0 : 0.0);
+		if (const double length = std::hypot(forward, right); length > 1) {
+			forward /= length;
+			right /= length;
+		}
+		for (auto& [id, c] : characters) {
+			const auto record = alive(id) ? scene.inspect(id) : std::nullopt;
+			if (!record || record->parent != 0) {
+				continue;
+			}
+			PVec3 wish;
+			const bool from_input = c.input && playing;
+			if (c.wish) {
+				wish = *c.wish;
+			} else if (from_input) {
+				const auto& s = c.mover.settings();
+				const double speed = in.is_held(Action::Sprint) ? s.sprint_speed : s.speed;
+				wish = {float((fx * forward - fz * right) * speed), 0, float((fz * forward + fx * right) * speed)};
+			}
+			const bool jump = c.jump || (from_input && in.was_pressed(Action::Jump));
+			c.wish.reset();
+			c.jump = false;
+			const auto& t = record->transform;
+			c.mover.tick(physics, id, {float(t.position.x), float(t.position.y), float(t.position.z)}, wish, jump, dt);
+			const auto& now = c.mover.state();
+			Transform moved = t;
+			moved.position = {double(now.position.x), double(now.position.y), double(now.position.z)};
+			moved.rotation = {0, std::sin(now.yaw / 2), 0, std::cos(now.yaw / 2)};
+			// Standing still, nothing changes: no command, so the scene is not copied for it.
+			if (moved.position != t.position || moved.rotation != t.rotation) {
+				batch.push_back(commands::SetTransform{id, moved});
+			}
+		}
+		character_input.pressed = {};
+		submit();
 	}
 
 	void spawn_effect(const PVec3& at, const PVec3& normal)
@@ -1096,10 +1196,11 @@ std::unique_ptr<Game> Game::create(Scene& scene, commands::CommandBus& bus, phys
 	const auto has = [&](const char* type) {
 		return std::any_of(snapshot.entities.begin(), snapshot.entities.end(), [&](const EntityRecord& e) { return find_behavior(e, type) != nullptr; });
 	};
-	if (!has("game_mode") && !has("player")) {
+	if (!has("game_mode") && !has("player") && !has("character_mover")) {
 		return nullptr;
 	}
 	auto impl = std::make_unique<Impl>(scene, bus, physics, std::chrono::duration<double>(fixed_step).count());
+	impl->timed = has("game_mode") || has("player");
 	impl->parse(snapshot);
 	// Center to the bottom of the capsule, for ground checks.
 	if (const auto record = impl->player ? scene.inspect(impl->player) : std::nullopt) {
@@ -1203,6 +1304,8 @@ void Game::pre_physics()
 	g.update_enemies();
 	g.update_effects();
 	g.submit();
+	// Characters move after scripts have had their say (move_characters); they keep this tick's input till then.
+	g.character_input = g.input;
 	g.input.pressed = {};
 }
 
@@ -1236,7 +1339,7 @@ void Game::post_physics()
 		rules.phase = GamePhase::Lost;
 	} else if (rules.targets_total > 0 && rules.targets_remaining <= 0) {
 		rules.phase = GamePhase::Won;
-	} else if (rules.elapsed >= rules.time_limit) {
+	} else if (g.timed && rules.elapsed >= rules.time_limit) {
 		// Against a horde the time limit is how long to hold out; otherwise it is how long there was to win.
 		rules.phase = g.horde ? GamePhase::Won : GamePhase::Lost;
 	}
@@ -1381,6 +1484,31 @@ void Game::win()
 void Game::lose()
 {
 	if (impl_->state().phase == GamePhase::Playing) impl_->state().phase = GamePhase::Lost;
+}
+
+void Game::move_characters() { impl_->move_characters(); }
+bool Game::is_character(EntityId entity) const noexcept { return impl_->characters.contains(entity); }
+
+bool Game::character_move(EntityId entity, double x, double z)
+{
+	const auto found = impl_->characters.find(entity);
+	if (found == impl_->characters.end()) return false;
+	found->second.wish = PVec3{std::isfinite(x) ? float(x) : 0.0f, 0, std::isfinite(z) ? float(z) : 0.0f};
+	return true;
+}
+
+bool Game::character_jump(EntityId entity)
+{
+	const auto found = impl_->characters.find(entity);
+	if (found == impl_->characters.end()) return false;
+	found->second.jump = true;
+	return true;
+}
+
+const CharacterState* Game::character(EntityId entity) const noexcept
+{
+	const auto found = impl_->characters.find(entity);
+	return found == impl_->characters.end() ? nullptr : &found->second.mover.state();
 }
 
 const std::vector<DamageEvent>& Game::damage_taken() const noexcept { return impl_->hurt; }
