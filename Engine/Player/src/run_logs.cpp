@@ -1,0 +1,137 @@
+#include <engine/player/run_logs.h>
+#include <algorithm>
+#include <fstream>
+#include <string>
+
+namespace engine::player {
+
+void write_game_fields(std::ostream &out, const Scene &scene, const gameplay::Game &game) {
+    const auto hud = game.hud();
+    out << " phase=" << gameplay::to_string(hud.phase) << " score=" << hud.score << " targets=" << hud.targets_remaining << " time=" << hud.time_remaining
+        << " ammo=" << hud.ammo << " reserve=" << hud.reserve << " reloading=" << (hud.reloading ? 1 : 0) << " grounded=" << (game.grounded() ? 1 : 0) << " shots=" << game.shots().size();
+    if (const auto w = scene.world_transform(game.camera())) out << " eye=" << w->matrix[12] << ',' << w->matrix[13] << ',' << w->matrix[14];
+    const auto counters = game.counters();
+    out << " flinches=" << counters.flinches << " fallen=" << counters.ragdolls << " footsteps=" << counters.footsteps << " shards=" << counters.shards
+        << " dust=" << counters.dust << " flashes=" << counters.muzzle_flashes;
+    // Targets still standing, at the middle of their first collider: an enemy's chest, not its feet.
+    for (const auto id : game.standing_targets()) {
+        const auto record = scene.inspect(id);
+        const auto w = scene.world_transform(id);
+        if (!record || !w) continue;
+        std::string name = record->name;
+        std::ranges::replace(name, ' ', '_');
+        const auto c = record->components.colliders.empty() ? Vec3{} : record->components.colliders.front().center;
+        const auto &m = w->matrix;
+        out << " t:" << name << '=' << m[0] * c.x + m[4] * c.y + m[8] * c.z + m[12] << ',' << m[1] * c.x + m[5] * c.y + m[9] * c.z + m[13] << ','
+            << m[2] * c.x + m[6] * c.y + m[10] * c.z + m[14];
+    }
+    // The HUD's latest message, with underscores for spaces.
+    std::string event = hud.last_event;
+    std::ranges::replace(event, ' ', '_');
+    out << " event=" << (event.empty() ? "-" : event) << " event_age=" << hud.last_event_age;
+}
+
+void write_script_fields(std::ostream &out, const Scene &scene, const std::vector<EntityId> &scripted, std::uint64_t errors) {
+    out << " scripts=" << scripted.size() << " script_errors=" << errors;
+    for (const auto id : scripted) {
+        const auto record = scene.inspect(id);
+        const auto w = scene.world_transform(id);
+        if (!record || !w) continue;
+        std::string name = record->name;
+        std::ranges::replace(name, ' ', '_');
+        out << " s:" << name << '=' << w->matrix[12] << ',' << w->matrix[13] << ',' << w->matrix[14];
+    }
+}
+
+void write_bodies(std::ostream &out, const Scene &scene) {
+    out << "bodies";
+    for (const auto &e : scene.snapshot().entities)
+        if (e.components.body && e.components.body->kind == BodyKind::Dynamic) {
+            std::string name = e.name;
+            std::ranges::replace(name, ' ', '_');
+            const auto &p = e.transform.position;
+            out << ' ' << name << '=' << p.x << ',' << p.y << ',' << p.z;
+        }
+    out << '\n';
+}
+
+void PerformanceLog::rendered(bool drawn, std::chrono::nanoseconds took, std::chrono::nanoseconds update, std::chrono::nanoseconds scripts,
+                              std::chrono::nanoseconds build, const renderer::RendererStats &stats, int body_count, std::size_t animators) {
+    ++loops;
+    update_ms_total += std::chrono::duration<double, std::milli>(update).count();
+    build_ms_total += std::chrono::duration<double, std::milli>(build).count();
+    pending_update += update; pending_build += build; pending_render += took; pending_scripts += scripts;
+    if (!drawn) return;
+    const auto now = std::chrono::steady_clock::now();
+    if (frames++ > 10) { // Skips start-up frames.
+        const float frame = std::chrono::duration<float, std::milli>(now - last_drawn).count();
+        frame_ms.push_back(frame);
+        cpu_frame_ms.push_back(std::chrono::duration<float, std::milli>(pending_update + pending_build + pending_render).count());
+        script_frame_ms.push_back(std::chrono::duration<float, std::milli>(pending_scripts).count());
+        if (frame > 100 && ++slow_frames <= 16) slow_at_s.push_back(std::chrono::duration<double>(now - began).count());
+        if (frame > slowest) {
+            const auto ms = [](std::chrono::nanoseconds t) { return std::chrono::duration<double, std::milli>(t).count(); };
+            slowest = frame; slowest_update_ms = ms(pending_update); slowest_build_ms = ms(pending_build); slowest_render_ms = ms(pending_render);
+        }
+    }
+    pending_update = pending_build = pending_render = pending_scripts = std::chrono::nanoseconds{0};
+    last_drawn = now;
+    render_ms_total += std::chrono::duration<double, std::milli>(took).count();
+    if (stats.gpu_frame_ms > 0) { gpu_ms_total += stats.gpu_frame_ms; ++gpu_samples; }
+    particles_total += double(stats.particles);
+    particles_peak = std::max(particles_peak, stats.particles);
+    skinned_peak = std::max(skinned_peak, stats.skinned);
+    posed_peak = std::max(posed_peak, stats.posed);
+    animators_peak = std::max(animators_peak, animators);
+    last = stats; bodies = body_count;
+}
+
+void PerformanceLog::write(const std::filesystem::path &path, const runtime::SimulationTiming &timing, std::size_t script_instances) {
+    std::ofstream out(path);
+    // Mean, p99 and max of a per-frame series, sorting it.
+    const auto spread = [](std::vector<float> &v) {
+        std::sort(v.begin(), v.end());
+        double sum = 0;
+        for (const float x : v) sum += double(x);
+        const auto at = [&](double p) { return v.empty() ? 0.0 : double(v[std::min(std::size_t(p * double(v.size())), v.size() - 1)]); };
+        return std::array<double, 3>{v.empty() ? 0.0 : sum / double(v.size()), at(0.99), at(1.0)};
+    };
+    const auto cpu = spread(cpu_frame_ms), script = spread(script_frame_ms);
+    std::sort(frame_ms.begin(), frame_ms.end());
+    const auto percentile = [&](double p) { return frame_ms.empty() ? 0.0 : double(frame_ms[std::min(std::size_t(p * double(frame_ms.size())), frame_ms.size() - 1)]); };
+    const auto per_tick = [&](std::chrono::nanoseconds total) { return timing.ticks ? std::chrono::duration<double, std::milli>(total).count() / double(timing.ticks) : 0.0; };
+    double total = 0;
+    for (const float v : frame_ms) total += double(v);
+    const double mean = frame_ms.empty() ? 0.0 : total / double(frame_ms.size());
+    const auto ms = [](std::chrono::nanoseconds t) { return std::chrono::duration<double, std::milli>(t).count(); };
+    out << "startup_ms " << ms(startup) << "\nframes_drawn " << frames << "\nloops " << loops
+        << "\nframe_ms_mean " << mean << "\nframe_ms_p50 " << percentile(0.5) << "\nframe_ms_p99 " << percentile(0.99) << "\nframe_ms_max " << percentile(1.0)
+        << "\nfps_mean " << (mean > 0 ? 1000.0 / mean : 0.0) << "\nfps_p99 " << (percentile(0.99) > 0 ? 1000.0 / percentile(0.99) : 0.0)
+        << "\nframes_over_100ms " << slow_frames << "\nframes_over_100ms_at_s ";
+    for (std::size_t i = 0; i < slow_at_s.size(); ++i) out << (i ? "," : "") << slow_at_s[i];
+    if (slow_at_s.empty()) out << "none";
+    out << "\nslowest_frame_update_ms " << slowest_update_ms << "\nslowest_frame_ui_and_snapshot_ms " << slowest_build_ms
+        << "\nslowest_frame_render_ms " << slowest_render_ms
+        << "\nupdate_ms_mean " << (loops ? update_ms_total / double(loops) : 0.0) << "\nui_and_snapshot_ms_mean " << (loops ? build_ms_total / double(loops) : 0.0)
+        << "\nrender_submit_ms_mean " << (frames ? render_ms_total / double(frames) : 0.0)
+        << "\ncpu_frame_ms_mean " << cpu[0] << "\ncpu_frame_ms_p99 " << cpu[1] << "\ncpu_frame_ms_max " << cpu[2]
+        << "\ngpu_frame_ms_mean " << (gpu_samples ? gpu_ms_total / double(gpu_samples) : 0.0)
+        << "\nticks " << timing.ticks << "\nphysics_step_ms_mean " << per_tick(timing.physics) << "\nphysics_step_ms_max " << ms(timing.physics_max)
+        << "\ngameplay_tick_ms_mean " << per_tick(timing.gameplay)
+        << "\nscript_instances " << script_instances << "\nscript_tick_ms_mean " << per_tick(timing.scripts) << "\nscript_tick_ms_max " << ms(timing.scripts_max)
+        << "\nscript_frame_ms_mean " << script[0] << "\nscript_frame_ms_p99 " << script[1] << "\nscript_frame_ms_max " << script[2]
+        << "\nanimation_tick_ms_mean " << per_tick(timing.animation) << "\nanimation_tick_ms_max " << ms(timing.animation_max)
+        << "\nparticle_update_ms_mean " << (timing.effect_updates ? ms(timing.effects) / double(timing.effect_updates) : 0.0) << "\nparticle_update_ms_max " << ms(timing.effects_max)
+        << "\nparticles_drawn_mean " << (frames ? particles_total / double(frames) : 0.0) << "\nparticles_drawn_peak " << particles_peak
+        << "\nskinned_objects_peak " << skinned_peak << "\nposed_objects_peak " << posed_peak << "\nanimators_peak " << animators_peak
+        << "\nbodies " << bodies << "\nobjects " << last.objects << "\nprimitives " << last.parts << "\nlights " << last.lights
+        << "\ngpu_asset_meshes " << last.meshes << "\ngpu_asset_textures " << last.textures << "\nmaterial_instances " << last.material_instances << "\nibl_builds " << last.environment_builds << '\n';
+}
+
+void write_scene_field(std::ostream &out, std::string_view scene) {
+    std::string word(scene.empty() ? std::string_view("-") : scene);
+    std::ranges::replace(word, ' ', '_');
+    out << " scene=" << word;
+}
+
+} // namespace engine::player

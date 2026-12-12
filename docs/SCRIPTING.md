@@ -86,7 +86,7 @@ All are optional. They are called on the instances in the order of their entitie
 | `on_hit(other, speed, point, normal)` | A collider of this entity hit another hard enough to report (colliders with **Events** on) |
 | `on_trigger_enter(other)` | Another entity's collider entered this entity's sensor, or this one entered another's |
 | `on_trigger_exit(other)` | It left |
-| `on_damage(amount, cause, point)` | This entity's health was hurt: cause `"weapon"`, `"impact"` or `"script"` |
+| `on_damage(amount, cause, point)` | This entity's health was hurt: cause `"weapon"`, `"impact"`, `"script"` or `"horde"` |
 | `on_death()` | Its health ran out. The entity may already be gone, so this should not use `self.entity` |
 | `on_clip_event(name, point)` | Its animation crossed a clip event, such as a footstep, at `point` |
 | `on_stop()` | Play is stopping |
@@ -148,10 +148,38 @@ the end of the ticks before physics, and at the end of the events and late ticks
 | `engine.game.time_left()`, `add_time(seconds)`, `give_ammo(rounds)`, `targets_left()` | |
 | `engine.game.targets()` | The targets still standing, as entities in ID order: not destroyed, and not fallen into a ragdoll |
 | `engine.game.player()`, `phase()`, `win()`, `lose()` | `phase()` is `"ready"`, `"playing"`, `"paused"`, `"won"` or `"lost"` |
+| `engine.game.load_scene("levels/two.scene")` | Go on in another scene of the project, named as `Game.project` names scenes. See below |
+| `engine.horde.active()` | The scene has a horde: an entity has a `horde_spawner` behavior |
+| `engine.horde.count()`, `kills()` | Agents alive now; agents killed since the run began |
+| `engine.horde.spawn(spawner[, count])` | `count` agents (1 by default) from a spawner entity now, at its points; how many came |
+| `engine.horde.set_spawning(spawner, on)` | Whether a spawner spawns by itself, at its rate (it also waits for the round to start) |
+| `engine.horde.damage(point, radius, amount)` | Hurts every agent within `radius` metres of a point, scored as shots are; how many died |
+| `engine.horde.kill_all()` | Every agent dies now, the end of a wave |
 | `print(...)`, `log.info(...)`, `log.warn(...)` | To the Message Log, with the script and line |
 | `require "/Game/Scripts/util"` | Another script, run once; returns what it returned |
 
 The rest of Lua that a script gets: the base functions, `math`, `string`, `table`, `utf8` and `coroutine`.
+
+### Loading another scene
+
+`engine.game.load_scene("levels/two.scene")` ends the scene being played when the current tick ends, and the game goes on
+in the one named, started fresh: its own entities, scripts and game, with the game going if this one's was. Nothing
+carries over: a score to keep goes in the new scene's own rules. The name is a scene file of the project, relative to
+it and `/`-separated, as **Edit > Project Settings** names scenes; anything else is an error at the call. A scene without
+a game may load one too. The last call in a tick wins.
+
+- **In the editor's Play,** the open scene is loaded as it is in the editor, unsaved changes included, and any other as
+  saved in the project. **Stop** returns to the scene you were editing, and **Restart** starts again the scene being
+  played.
+- **In a packaged game,** the scene must be in the pack. Package Project packs every scene a script names in a
+  `load_scene("...")` written as text, with what it uses; a name built in a variable is not followed, so list such
+  scenes in Project Settings under **Scenes the package also holds**. **Restart** starts again the scene being played,
+  and **Start screen** goes back to the first.
+- A scene that is not there, or cannot be read, is reported (a script error in the editor, a line in the player's log),
+  and the game goes on in the scene it is in.
+
+The editor's Play and the player run a game the same way, tick for tick, scene loads included, so what plays in one plays
+in the other.
 
 ## The shooter's scripts
 
@@ -198,6 +226,7 @@ Measured in Release on a Ryzen 7 5800X (`script_benchmark`, Milestone 6 slice 6)
 | Arithmetic on numbers, `math.fmod`, reading a field of `self` | 0.05 µs |
 | Reading `v.x` of a `Vec3` | 0.1 µs |
 | `+`, `-`, `*` or `/` on a `Vec3`, or making one | 0.15 to 0.2 µs |
+| `:length()` and the other methods of a `Vec3` | 0.25 µs |
 | Reading `self.entity.position` | about 0.5 µs |
 | Setting it, and the scene taking the move at the end of the phase | about 1.7 µs |
 

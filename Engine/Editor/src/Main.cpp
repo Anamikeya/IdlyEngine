@@ -9,6 +9,7 @@
 #include "ui/EditorUI.hpp"
 #include <engine/editor/EditorPrefs.hpp>
 #include "RenderTest.hpp"
+#include <engine/player/run_logs.h>
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <algorithm>
@@ -69,10 +70,7 @@ struct Host {
         ImGuizmo::GetStyle().Colors[ImGuizmo::TEXT_SHADOW] = {0, 0, 0, 0};
         ImGui::StyleColorsDark();
         auto &style = ImGui::GetStyle();
-        style.WindowRounding = 3; style.FrameRounding = 3; style.FramePadding = {6,5};
-        style.Colors[ImGuiCol_WindowBg] = {0.075f,0.085f,0.105f,1};
-        style.Colors[ImGuiCol_Header] = {0.16f,0.27f,0.39f,1};
-        style.Colors[ImGuiCol_Button] = {0.13f,0.23f,0.34f,1};
+        apply_theme(style);
         // Docked tabs shrink further before the bar scrolls, so the right-hand dock's four tabs all stay in sight: with
         // ImGui's 80, the Inspector's tab was scrolled out of view.
         style.TabMinWidthShrink = 40;
@@ -80,12 +78,74 @@ struct Host {
         // The renderer uploads the font atlas once, so the font is built for the scale the editor opens at;
         // follow_monitor() scales it on another monitor.
         font_scale = std::max(scale, 1.f);
-        ImFontConfig font;
-        font.SizePixels = 13 * font_scale;
-        if (font_scale > 1) ImGui::GetIO().Fonts->AddFontDefaultVector(&font); else ImGui::GetIO().Fonts->AddFontDefaultBitmap(&font);
+        load_fonts(base_font_size * font_scale);
         follow_monitor();
         backend = ImGui_ImplGlfw_InitForOther(window, true);
         if (!backend) throw std::runtime_error("ImGui GLFW initialization failed");
+    }
+    // Charcoal panels, one blue for what is selected or active, and a little more room than ImGui's defaults.
+    static void apply_theme(ImGuiStyle &style) {
+        style.WindowRounding = 4; style.ChildRounding = 4; style.FrameRounding = 4; style.PopupRounding = 4;
+        style.GrabRounding = 3; style.TabRounding = 4; style.ScrollbarRounding = 6;
+        style.WindowPadding = {10, 8}; style.FramePadding = {7, 5}; style.ItemSpacing = {8, 6}; style.ItemInnerSpacing = {6, 4};
+        style.ScrollbarSize = 13; style.GrabMinSize = 10; style.IndentSpacing = 16;
+        style.WindowBorderSize = 1; style.PopupBorderSize = 1; style.FrameBorderSize = 0;
+        style.TabBarOverlineSize = 2; style.DockingSeparatorSize = 2; style.SeparatorTextBorderSize = 1;
+        style.WindowTitleAlign = {0, 0.5f};
+        const ImVec4 text{0.90f, 0.91f, 0.93f, 1}, muted{0.54f, 0.56f, 0.60f, 1};
+        const ImVec4 deep{0.075f, 0.078f, 0.086f, 1}, panel{0.115f, 0.120f, 0.130f, 1}, raised{0.150f, 0.156f, 0.170f, 1};
+        const ImVec4 field{0.185f, 0.192f, 0.210f, 1}, field_hot{0.235f, 0.245f, 0.270f, 1}, field_on{0.280f, 0.295f, 0.330f, 1};
+        const ImVec4 line{0.235f, 0.245f, 0.265f, 1};
+        const ImVec4 accent{0.26f, 0.53f, 0.96f, 1}, accent_soft{0.20f, 0.38f, 0.66f, 1}, accent_bright{0.47f, 0.70f, 1.0f, 1};
+        const auto with_alpha = [](ImVec4 c, float a) { c.w = a; return c; };
+        auto &c = style.Colors;
+        c[ImGuiCol_Text] = text; c[ImGuiCol_TextDisabled] = muted;
+        c[ImGuiCol_WindowBg] = panel; c[ImGuiCol_ChildBg] = {0, 0, 0, 0}; c[ImGuiCol_PopupBg] = with_alpha(raised, 0.98f);
+        c[ImGuiCol_Border] = line; c[ImGuiCol_BorderShadow] = {0, 0, 0, 0};
+        c[ImGuiCol_FrameBg] = field; c[ImGuiCol_FrameBgHovered] = field_hot; c[ImGuiCol_FrameBgActive] = field_on;
+        c[ImGuiCol_TitleBg] = deep; c[ImGuiCol_TitleBgActive] = deep; c[ImGuiCol_TitleBgCollapsed] = deep;
+        c[ImGuiCol_MenuBarBg] = deep;
+        c[ImGuiCol_ScrollbarBg] = {0, 0, 0, 0}; c[ImGuiCol_ScrollbarGrab] = field_hot; c[ImGuiCol_ScrollbarGrabHovered] = field_on; c[ImGuiCol_ScrollbarGrabActive] = accent_soft;
+        c[ImGuiCol_CheckMark] = accent_bright; c[ImGuiCol_SliderGrab] = accent; c[ImGuiCol_SliderGrabActive] = accent_bright;
+        c[ImGuiCol_Button] = field; c[ImGuiCol_ButtonHovered] = field_on; c[ImGuiCol_ButtonActive] = accent_soft;
+        c[ImGuiCol_Header] = with_alpha(accent_soft, 0.75f); c[ImGuiCol_HeaderHovered] = with_alpha(accent_soft, 0.50f); c[ImGuiCol_HeaderActive] = accent_soft;
+        c[ImGuiCol_Separator] = line; c[ImGuiCol_SeparatorHovered] = accent_soft; c[ImGuiCol_SeparatorActive] = accent;
+        c[ImGuiCol_ResizeGrip] = {0, 0, 0, 0}; c[ImGuiCol_ResizeGripHovered] = accent_soft; c[ImGuiCol_ResizeGripActive] = accent;
+        c[ImGuiCol_Tab] = deep; c[ImGuiCol_TabHovered] = field_hot; c[ImGuiCol_TabSelected] = panel; c[ImGuiCol_TabSelectedOverline] = accent;
+        c[ImGuiCol_TabDimmed] = deep; c[ImGuiCol_TabDimmedSelected] = panel; c[ImGuiCol_TabDimmedSelectedOverline] = line;
+        c[ImGuiCol_DockingPreview] = with_alpha(accent, 0.55f); c[ImGuiCol_DockingEmptyBg] = deep;
+        c[ImGuiCol_TableHeaderBg] = raised; c[ImGuiCol_TableBorderStrong] = line; c[ImGuiCol_TableBorderLight] = with_alpha(line, 0.6f);
+        c[ImGuiCol_TableRowBg] = {0, 0, 0, 0}; c[ImGuiCol_TableRowBgAlt] = {1, 1, 1, 0.025f};
+        c[ImGuiCol_TextSelectedBg] = with_alpha(accent, 0.40f); c[ImGuiCol_DragDropTarget] = accent_bright;
+        c[ImGuiCol_NavCursor] = accent_bright; c[ImGuiCol_ModalWindowDimBg] = {0, 0, 0, 0.55f};
+        c[ImGuiCol_PlotHistogram] = accent; c[ImGuiCol_PlotLines] = accent_bright;
+    }
+    // The interface's font and, second, a fixed-width one for code (code_font()). Windows' own Segoe UI and Consolas
+    // when they are there; ImGui's built-in font for both otherwise.
+    static void load_fonts(float size) {
+        auto &fonts = *ImGui::GetIO().Fonts;
+        const auto add = [&](const char *file) -> ImFont * {
+            std::error_code ignored;
+#ifdef _WIN32
+            wchar_t folder[MAX_PATH] = L"";
+            if (!GetWindowsDirectoryW(folder, MAX_PATH)) return nullptr;
+            const auto path = std::filesystem::path(folder) / "Fonts" / file;
+            if (!std::filesystem::exists(path, ignored)) return nullptr;
+            ImFontConfig config;
+            config.SizePixels = size;
+            return fonts.AddFontFromFileTTF(path.string().c_str(), size, &config);
+#else
+            (void)file; (void)ignored;
+            return nullptr;
+#endif
+        };
+        const auto built_in = [&] {
+            ImFontConfig config;
+            config.SizePixels = size;
+            return size > base_font_size ? fonts.AddFontDefaultVector(&config) : fonts.AddFontDefaultBitmap(&config);
+        };
+        if (!add("segoeui.ttf")) built_in();
+        if (!add("consola.ttf")) built_in();
     }
     // Between frames: sizes and text follow the content scale of the monitor the window is on.
     void follow_monitor() {
@@ -123,164 +183,69 @@ struct StateLog {
             if (record->components.mesh && !record->components.mesh->material.empty()) out << " primary_material=" << record->components.mesh->material.path;
         }
         out << " tags=" << session.scene().ecs().native().count<editor::SelectedTag>() << " redirectors=" << session.redirectors().size();
-        if (auto *game = session.game()) {
-            const auto hud = game->hud();
-            out << " phase=" << gameplay::to_string(hud.phase) << " score=" << hud.score << " targets=" << hud.targets_remaining << " time=" << hud.time_remaining
-                << " ammo=" << hud.ammo << " reserve=" << hud.reserve << " reloading=" << (hud.reloading ? 1 : 0) << " grounded=" << (game->grounded() ? 1 : 0) << " shots=" << game->shots().size();
-            if (const auto w = session.scene().world_transform(game->camera())) out << " eye=" << w->matrix[12] << ',' << w->matrix[13] << ',' << w->matrix[14];
-            const auto counters = game->counters();
-            out << " flinches=" << counters.flinches << " fallen=" << counters.ragdolls << " footsteps=" << counters.footsteps << " shards=" << counters.shards
-                << " dust=" << counters.dust << " flashes=" << counters.muzzle_flashes;
-            // Targets still standing, at the middle of their first collider: an enemy's chest, not its feet.
-            for (const auto id : game->standing_targets()) {
-                const auto record = session.scene().inspect(id);
-                const auto w = session.scene().world_transform(id);
-                if (!record || !w) continue;
-                std::string name = record->name;
-                std::ranges::replace(name, ' ', '_');
-                const auto c = record->components.colliders.empty() ? Vec3{} : record->components.colliders.front().center;
-                const auto &m = w->matrix;
-                out << " t:" << name << '=' << m[0] * c.x + m[4] * c.y + m[8] * c.z + m[12] << ',' << m[1] * c.x + m[5] * c.y + m[9] * c.z + m[13] << ','
-                    << m[2] * c.x + m[6] * c.y + m[10] * c.z + m[14];
-            }
-            // The HUD's latest message, with underscores for spaces.
-            std::string event = hud.last_event;
-            std::ranges::replace(event, ' ', '_');
-            out << " event=" << (event.empty() ? "-" : event) << " event_age=" << hud.last_event_age;
-        }
+        if (session.play_state() != editor::PlayState::Editing) player::write_scene_field(out, session.play_scene());
+        if (auto *game = session.game()) player::write_game_fields(out, session.scene(), *game);
         // Milestone 6: the entities running scripts, where they are, and the script errors since Play began.
-        if (session.play_state() != editor::PlayState::Editing) {
-            const auto scripted = session.script_instances();
-            out << " scripts=" << scripted.size() << " script_errors=" << session.script_errors_since_play();
-            for (const auto id : scripted) {
-                const auto record = session.scene().inspect(id);
-                const auto w = session.scene().world_transform(id);
-                if (!record || !w) continue;
-                std::string name = record->name;
-                std::ranges::replace(name, ' ', '_');
-                out << " s:" << name << '=' << w->matrix[12] << ',' << w->matrix[13] << ',' << w->matrix[14];
-            }
-        }
+        if (session.play_state() != editor::PlayState::Editing) player::write_script_fields(out, session.scene(), session.script_instances(), session.script_errors_since_play());
         out << '\n';
         if (session.game() && now - last_bodies >= std::chrono::seconds(1)) {
             last_bodies = now;
-            out << "bodies";
-            for (const auto &e : session.scene().snapshot().entities)
-                if (e.components.body && e.components.body->kind == BodyKind::Dynamic) {
-                    std::string name = e.name;
-                    std::ranges::replace(name, ' ', '_');
-                    const auto &p = e.transform.position;
-                    out << ' ' << name << '=' << p.x << ',' << p.y << ',' << p.z;
-                }
-            out << '\n';
+            player::write_bodies(out, session.scene());
         }
         out.flush();
     }
 };
-// Frame, physics and render timings over the run, for --perf-log. Measured here, in the release loop, not estimated.
-struct PerformanceLog {
-    std::chrono::nanoseconds startup{0};
-    std::vector<float> frame_ms;
-    double render_ms_total = 0, gpu_ms_total = 0, update_ms_total = 0, build_ms_total = 0;
-    std::uint64_t frames = 0, loops = 0, gpu_samples = 0;
-    std::chrono::steady_clock::time_point last_drawn{};
-    renderer::RendererStats last;
-    int bodies = 0;
-    // What the drawn frames held: particles drawn, skinned objects and animators running.
-    double particles_total = 0;
-    std::size_t particles_peak = 0, skinned_peak = 0, posed_peak = 0, animators_peak = 0;
-    // Frames over 100 ms, a hitch anyone would see, and when the first 16 of them ended, in seconds since the log began.
-    std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
-    std::size_t slow_frames = 0;
-    std::vector<double> slow_at_s;
-    // Where the slowest frame's time went: the loops since the frame before it, which may be several when Filament skips.
-    std::chrono::nanoseconds pending_update{0}, pending_build{0}, pending_render{0}, pending_scripts{0};
-    float slowest = 0;
-    double slowest_update_ms = 0, slowest_build_ms = 0, slowest_render_ms = 0;
-    // Each drawn frame's CPU time, every loop since the frame before it (update, UI and snapshot, render call), and the
-    // part of it scripts took.
-    std::vector<float> cpu_frame_ms, script_frame_ms;
-    // Filament may skip a frame when the GPU is behind, so only frames it drew count. `update` is the session's update
-    // this loop (ticks, particles, animation), `scripts` the part of it running scripts, `build` the UI and the frame
-    // snapshot, `took` the render call.
-    void rendered(bool drawn, std::chrono::nanoseconds took, std::chrono::nanoseconds update, std::chrono::nanoseconds scripts,
-                  std::chrono::nanoseconds build, const renderer::RendererStats &stats, int body_count, std::size_t animators) {
-        ++loops;
-        update_ms_total += std::chrono::duration<double, std::milli>(update).count();
-        build_ms_total += std::chrono::duration<double, std::milli>(build).count();
-        pending_update += update; pending_build += build; pending_render += took; pending_scripts += scripts;
-        if (!drawn) return;
-        const auto now = std::chrono::steady_clock::now();
-        if (frames++ > 10) { // Skips start-up frames.
-            const float frame = std::chrono::duration<float, std::milli>(now - last_drawn).count();
-            frame_ms.push_back(frame);
-            cpu_frame_ms.push_back(std::chrono::duration<float, std::milli>(pending_update + pending_build + pending_render).count());
-            script_frame_ms.push_back(std::chrono::duration<float, std::milli>(pending_scripts).count());
-            if (frame > 100 && ++slow_frames <= 16) slow_at_s.push_back(std::chrono::duration<double>(now - began).count());
-            if (frame > slowest) {
-                const auto ms = [](std::chrono::nanoseconds t) { return std::chrono::duration<double, std::milli>(t).count(); };
-                slowest = frame; slowest_update_ms = ms(pending_update); slowest_build_ms = ms(pending_build); slowest_render_ms = ms(pending_render);
-            }
-        }
-        pending_update = pending_build = pending_render = pending_scripts = std::chrono::nanoseconds{0};
-        last_drawn = now;
-        render_ms_total += std::chrono::duration<double, std::milli>(took).count();
-        if (stats.gpu_frame_ms > 0) { gpu_ms_total += stats.gpu_frame_ms; ++gpu_samples; }
-        particles_total += double(stats.particles);
-        particles_peak = std::max(particles_peak, stats.particles);
-        skinned_peak = std::max(skinned_peak, stats.skinned);
-        posed_peak = std::max(posed_peak, stats.posed);
-        animators_peak = std::max(animators_peak, animators);
-        last = stats; bodies = body_count;
+// Frame, physics and render timings over the run, for --perf-log: the same as the player's.
+using player::PerformanceLog;
+namespace {
+std::string text_of(const std::filesystem::path &path) {
+    const auto text = path.u8string();
+    return {reinterpret_cast<const char *>(text.data()), text.size()};
+}
+// --package <project> <folder>: Package Project with no window, for scripts and builds. The project's Game.project, or
+// its defaults when it has none, says what is packaged; the player and what goes beside it come from beside this program.
+int package_from_command_line(const std::filesystem::path &project, const std::filesystem::path &folder) {
+    auto read = runtime::read_project_settings(project);
+    if (!read && read.error().code != ErrorCode::NotFound) {
+        std::cerr << "Package Project: " << read.error().message << '\n';
+        return 1;
     }
-    void write(const std::filesystem::path &path, const editor::SimulationTiming &timing, std::size_t script_instances) {
-        std::ofstream out(path);
-        // Mean, p99 and max of a per-frame series, sorting it.
-        const auto spread = [](std::vector<float> &v) {
-            std::sort(v.begin(), v.end());
-            double sum = 0;
-            for (const float x : v) sum += x;
-            const auto at = [&](double p) { return v.empty() ? 0.f : v[std::min(std::size_t(p * double(v.size())), v.size() - 1)]; };
-            return std::array<double, 3>{v.empty() ? 0.0 : sum / double(v.size()), at(0.99), at(1.0)};
-        };
-        const auto cpu = spread(cpu_frame_ms), script = spread(script_frame_ms);
-        std::sort(frame_ms.begin(), frame_ms.end());
-        const auto percentile = [&](double p) { return frame_ms.empty() ? 0.f : frame_ms[std::min(std::size_t(p * double(frame_ms.size())), frame_ms.size() - 1)]; };
-        const auto per_tick = [&](std::chrono::nanoseconds total) { return timing.ticks ? std::chrono::duration<double, std::milli>(total).count() / double(timing.ticks) : 0.0; };
-        double total = 0;
-        for (const float v : frame_ms) total += v;
-        const double mean = frame_ms.empty() ? 0.0 : total / double(frame_ms.size());
-        const auto ms = [](std::chrono::nanoseconds t) { return std::chrono::duration<double, std::milli>(t).count(); };
-        out << "startup_ms " << ms(startup) << "\nframes_drawn " << frames << "\nloops " << loops
-            << "\nframe_ms_mean " << mean << "\nframe_ms_p50 " << percentile(0.5) << "\nframe_ms_p99 " << percentile(0.99) << "\nframe_ms_max " << percentile(1.0)
-            << "\nfps_mean " << (mean > 0 ? 1000.0 / mean : 0.0) << "\nfps_p99 " << (percentile(0.99) > 0 ? 1000.0 / percentile(0.99) : 0.0)
-            << "\nframes_over_100ms " << slow_frames << "\nframes_over_100ms_at_s ";
-        for (std::size_t i = 0; i < slow_at_s.size(); ++i) out << (i ? "," : "") << slow_at_s[i];
-        if (slow_at_s.empty()) out << "none";
-        out << "\nslowest_frame_update_ms " << slowest_update_ms << "\nslowest_frame_ui_and_snapshot_ms " << slowest_build_ms
-            << "\nslowest_frame_render_ms " << slowest_render_ms
-            << "\nupdate_ms_mean " << (loops ? update_ms_total / double(loops) : 0.0) << "\nui_and_snapshot_ms_mean " << (loops ? build_ms_total / double(loops) : 0.0)
-            << "\nrender_submit_ms_mean " << (frames ? render_ms_total / double(frames) : 0.0)
-            << "\ncpu_frame_ms_mean " << cpu[0] << "\ncpu_frame_ms_p99 " << cpu[1] << "\ncpu_frame_ms_max " << cpu[2]
-            << "\ngpu_frame_ms_mean " << (gpu_samples ? gpu_ms_total / double(gpu_samples) : 0.0)
-            << "\nticks " << timing.ticks << "\nphysics_step_ms_mean " << per_tick(timing.physics) << "\nphysics_step_ms_max " << ms(timing.physics_max)
-            << "\ngameplay_tick_ms_mean " << per_tick(timing.gameplay)
-            << "\nscript_instances " << script_instances << "\nscript_tick_ms_mean " << per_tick(timing.scripts) << "\nscript_tick_ms_max " << ms(timing.scripts_max)
-            << "\nscript_frame_ms_mean " << script[0] << "\nscript_frame_ms_p99 " << script[1] << "\nscript_frame_ms_max " << script[2]
-            << "\nanimation_tick_ms_mean " << per_tick(timing.animation) << "\nanimation_tick_ms_max " << ms(timing.animation_max)
-            << "\nparticle_update_ms_mean " << (timing.effect_updates ? ms(timing.effects) / double(timing.effect_updates) : 0.0) << "\nparticle_update_ms_max " << ms(timing.effects_max)
-            << "\nparticles_drawn_mean " << (frames ? particles_total / double(frames) : 0.0) << "\nparticles_drawn_peak " << particles_peak
-            << "\nskinned_objects_peak " << skinned_peak << "\nposed_objects_peak " << posed_peak << "\nanimators_peak " << animators_peak
-            << "\nbodies " << bodies << "\nobjects " << last.objects << "\nprimitives " << last.parts << "\nlights " << last.lights
-            << "\ngpu_asset_meshes " << last.meshes << "\ngpu_asset_textures " << last.textures << "\nmaterial_instances " << last.material_instances << "\nibl_builds " << last.environment_builds << '\n';
+    const auto settings = read ? read.value() : runtime::default_project_settings(project);
+    if (!read) std::cout << "The project has no Game.project: packaging it with its defaults, as " << settings.name << ", starting with " << settings.start_scene << ".\n";
+    const auto plan = package::plan_package(project, settings, package::player_kit(package::program_folder()));
+    if (!plan.ok()) {
+        std::cerr << "Package Project: the game cannot be packaged:\n";
+        for (const auto &problem : plan.problems) std::cerr << "  " << problem << '\n';
+        return 1;
     }
-};
+    std::cout << "Packaging " << settings.name << ' ' << settings.version << " into " << text_of(folder) << ": " << plan.cook.scenes.size() << " scenes, "
+              << plan.cook.assets.size() << " assets (" << plan.cook.unused.size() << " left out as unused), " << plan.runtime_dlls.size() << " runtime DLLs.\n";
+    package::PackageProgress progress;
+    const auto written = package::write_package(plan, folder, &progress);
+    if (!written) {
+        std::cerr << "Package Project: " << written.error().message << '\n';
+        return 1;
+    }
+    const auto &report = written.value();
+    for (const auto &file : report.manifest.files) std::cout << "  " << file.path << "  " << file.size << " bytes  " << assets::to_hex(file.hash) << '\n';
+    for (const auto &file : report.removed) std::cout << "  removed " << file << ", which the earlier package had\n";
+    for (const auto &fixed : report.fixed) std::cout << "  packaged past a redirector: " << fixed << '\n';
+    std::cout << "Packaged " << settings.name << (report.over_earlier ? " over the earlier package" : "") << ": " << report.manifest.files.size() + 1 << " files, "
+              << report.bytes << " bytes.\n";
+    return 0;
+}
+} // namespace
 int main(int argc, char **argv) {
     try {
         const auto program_start = std::chrono::steady_clock::now();
-        bool smoke = false, open_sample_at_start = false, project_given = false;
+        bool smoke = false, open_sample_at_start = false, project_given = false, show_browser = false;
+        int horde_skinned = -1; // --horde-skinned: agents drawn with a skeleton; the rest in crowds.
+        int screenshot_frame = 240; // --screenshot-frame: the frame drawn before the capture.
+        std::string select_name, front_panel; // With --screenshot: the entity selected and the panel brought to the front.
+        std::vector<std::string> run_commands; // With --screenshot: editor commands run first, such as Window.Horde.
         double perf_run_seconds = 0; // --perf-run: plays the scene, untouched, for this long, then quits.
-        std::filesystem::path project = std::filesystem::current_path(), render_test_output, perf_log, game_log, start_scene, config_folder, ui_map_file, shortcuts_file;
+        std::filesystem::path project = std::filesystem::current_path(), render_test_output, perf_log, game_log, start_scene, config_folder, ui_map_file, shortcuts_file, screenshot_file, projects_folder;
+        std::filesystem::path package_project, package_folder;
         for (int i = 1; i < argc; ++i) {
             const std::string_view arg = argv[i];
             if (arg == "--smoke") smoke = true;
@@ -297,8 +262,18 @@ int main(int argc, char **argv) {
             else if (arg == "--config-dir" && i + 1 < argc) config_folder = utf8_path(argv[++i]);
             else if (arg == "--ui-map" && i + 1 < argc) ui_map_file = utf8_path(argv[++i]);
             else if (arg == "--dump-shortcuts" && i + 1 < argc) shortcuts_file = utf8_path(argv[++i]);
-            else throw std::runtime_error("Usage: engine_editor [--project <folder>] [--scene <file>] [--sample] [--smoke] [--render-test <folder>] [--perf-log <file>] [--perf-run <seconds>] [--game-log <file>] [--config-dir <folder>] [--ui-map <file>] [--dump-shortcuts <file>]");
+            else if (arg == "--screenshot" && i + 1 < argc) screenshot_file = utf8_path(argv[++i]);
+            else if (arg == "--projects-dir" && i + 1 < argc) projects_folder = utf8_path(argv[++i]);
+            else if (arg == "--screenshot-frame" && i + 1 < argc) screenshot_frame = std::max(60, std::atoi(argv[++i]));
+            else if (arg == "--horde-skinned" && i + 1 < argc) horde_skinned = std::max(0, std::atoi(argv[++i]));
+            else if (arg == "--browser") show_browser = true;
+            else if (arg == "--select" && i + 1 < argc) select_name = argv[++i];
+            else if (arg == "--panel" && i + 1 < argc) front_panel = argv[++i];
+            else if (arg == "--run" && i + 1 < argc) run_commands.emplace_back(argv[++i]);
+            else if (arg == "--package" && i + 2 < argc) { package_project = utf8_path(argv[++i]); package_folder = utf8_path(argv[++i]); }
+            else throw std::runtime_error("Usage: engine_editor [--project <folder>] [--scene <file>] [--sample] [--smoke] [--render-test <folder>] [--perf-log <file>] [--perf-run <seconds>] [--game-log <file>] [--config-dir <folder>] [--ui-map <file>] [--dump-shortcuts <file>] [--screenshot <file.ppm> [--select <entity name>] [--panel <panel title>] [--run <command id>]...] [--browser] [--projects-dir <folder>] [--package <project> <folder>]");
         }
+        if (!package_project.empty()) return package_from_command_line(package_project, package_folder);
         if (perf_run_seconds > 0 && (start_scene.empty() || perf_log.empty())) throw std::runtime_error("--perf-run needs --scene and --perf-log");
         if (!shortcuts_file.empty()) {
             const auto table = default_command_table();
@@ -307,10 +282,13 @@ int main(int argc, char **argv) {
             return 0;
         }
         // Test runs neither read nor change the user's settings.
-        const bool automated = smoke || !render_test_output.empty() || perf_run_seconds > 0;
+        const bool automated = smoke || !render_test_output.empty() || perf_run_seconds > 0 || !screenshot_file.empty();
         if (!automated && config_folder.empty()) config_folder = default_config_folder();
-        Host host; host.start();
+        // ImGui keeps a pointer to this name and saves the layout to it when its context is destroyed, in ~Host: so it
+        // is declared first, to be destroyed after the host. The other way round, the editor read freed memory as it
+        // closed, and now and then crashed (Milestone 7, slice 6).
         std::string layout_file;
+        Host host; host.start();
         if (automated) ImGui::GetIO().IniFilename = nullptr;
         else {
             std::error_code error;
@@ -324,8 +302,12 @@ int main(int argc, char **argv) {
             for (int i = 0; i < count; ++i) dropped_files.push_back(utf8_path(paths[i]));
         });
         editor::EditorSession session;
+        // Started with nothing that says which project, a person gets the Project Browser (Milestone 9); test runs, and
+        // anything given a project, sample or scene, open as before. --browser shows it anyway.
+        const bool browser = show_browser || (!automated && !project_given && !open_sample_at_start && start_scene.empty());
         // Not fatal: the editor works without a project, and imports then say why they cannot run.
-        const auto project_opened = session.open_project(project);
+        const auto project_opened = browser ? Result<void>{} : session.open_project(project);
+        if (horde_skinned >= 0) session.horde_draw_options.skinned_budget = std::size_t(horde_skinned);
         auto created = session.create("Cube");
         if (!created) throw std::runtime_error(created.error().message);
         session.mark_clean(); // The starter cube is not a user change.
@@ -335,6 +317,10 @@ int main(int argc, char **argv) {
         GameInput game_input;
         EditorUI ui(session, renderer, game_input, host.window);
         if (!automated) { ui.config_folder = config_folder; ui.load_keymap(); ui.load_settings(); }
+        ui.templates_folder = ENGINE_TEMPLATES_DIR;
+        ui.projects_folder = projects_folder;
+        if (!config_folder.empty()) ui.recent_projects = std::make_unique<editor::RecentProjects>(config_folder / "projects.txt");
+        if (browser) ui.open_launcher();
         ui.ui_map.set_file(ui_map_file);
         if (!project_opened) ui.log_error(project_opened.error().message);
         if (open_sample_at_start) ui.open_sample();
@@ -383,14 +369,14 @@ int main(int argc, char **argv) {
                     perf_run_start = std::chrono::steady_clock::now();
                 } else if (perf_run_start && now - *perf_run_start >= std::chrono::duration<double>(perf_run_seconds)) break;
             }
-            auto *game = session.game();
-            if (game && game_input.captured) session.set_game_input(game_input.feed(host.window, *game));
+            if (auto *game = session.game(); game && game_input.captured) session.set_game_input(game_input.feed(host.window, *game));
             const auto update_start = std::chrono::steady_clock::now();
             const auto scripts_before = session.timing().scripts;
             session.update(elapsed);
             const auto update_took = std::chrono::steady_clock::now() - update_start;
             const auto scripts_took = session.timing().scripts - scripts_before;
-            if (game) game->update_view();
+            // Asked for again: a scene a script loaded in that update brings a game of its own.
+            if (auto *game = session.game()) game->update_view();
             if (state_log.out.is_open()) state_log.write(session, ui.log_fields());
             if (const auto title = ui.title(); title != shown_title) { glfwSetWindowTitle(host.window, title.c_str()); shown_title = title; }
             host.follow_monitor();
@@ -409,6 +395,20 @@ int main(int argc, char **argv) {
             performance.rendered(drawn, std::chrono::steady_clock::now() - render_start, update_took, scripts_took, render_start - build_start, renderer.stats(),
                                  session.physics_bridge().diagnostics().world.body_count, session.animation().stats().animators);
             if (rendered == 1 && drawn && !perf_run_start) performance.startup = std::chrono::steady_clock::now() - program_start;
+            // --screenshot: the whole window as it stands once the scene's models and thumbnails have had time to load,
+            // with the default layout and settings; then the editor closes.
+            if (!screenshot_file.empty() && drawn && rendered == 60) {
+                if (!select_name.empty())
+                    for (const auto &entity : session.scene().snapshot().entities)
+                        if (entity.name == select_name) { session.select(entity.id); break; }
+                for (const auto &id : run_commands)
+                    if (!ui.registry.run(id)) std::fprintf(stderr, "--run: no command '%s' can run now\n", id.c_str());
+                if (!front_panel.empty()) ImGui::SetWindowFocus(front_panel.c_str());
+            }
+            if (!screenshot_file.empty() && drawn && rendered == screenshot_frame) {
+                renderer.capture(screenshot_file, unsigned(width), unsigned(height));
+                break;
+            }
             if (!drawn && !smoke) std::this_thread::sleep_for(std::chrono::milliseconds(1)); // The GPU is behind: wait, do not spin.
             if (smoke) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(16));

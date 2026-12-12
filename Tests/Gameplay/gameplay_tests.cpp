@@ -590,7 +590,7 @@ ENGINE_TEST(a_shot_pushes_a_crate_in_its_direction_less_if_heavier)
 		ENGINE_CHECK(!a.game->shots()[0].damaged); // It has no health.
 		const auto state = a.world->body_state(id);
 		ENGINE_REQUIRE(state.has_value());
-		const double speed = -state->linear_velocity.z;
+		const double speed = double(-state->linear_velocity.z);
 		a.ticks(20);
 		ENGINE_CHECK(a.position(id).z < start.z); // Away from the shooter.
 		return speed;
@@ -1328,4 +1328,142 @@ ENGINE_TEST(sample_crate_pushed_off_the_shelf_scores_in_the_bonus_zone)
 		score = play.game->hud().score;
 	}
 	ENGINE_CHECK_EQ(score, 50);
+}
+
+// ---- Hordes (Milestone 9, slice 3) ----
+
+namespace {
+
+// A spawner of the horde at (x, z), with these values over the behavior's defaults.
+EntityId horde_spawner(Arena& a, double x, double z, std::vector<std::pair<std::string, double>> values)
+{
+	Components c;
+	c.behaviors = {behavior("horde_spawner", std::move(values))};
+	return a.add("Horde Spawner", at(x, 0, z), c);
+}
+
+// A player with health, so the horde can hurt them.
+EntityId hurtable_player(Arena& a)
+{
+	const auto id = a.player();
+	auto record = a.scene.inspect(id);
+	auto c = record->components;
+	c.behaviors.push_back(behavior("health", {{"max", 100}}));
+	ENGINE_REQUIRE(static_cast<bool>(a.bus.execute(a.context, a.bus.revision(), commands::Command(commands::SetBehaviors{id, c.behaviors}))));
+	return id;
+}
+
+} // namespace
+
+ENGINE_TEST(a_horde_spawns_once_the_round_starts_goes_round_a_wall_and_hurts_the_player)
+{
+	Arena a;
+	a.floor();
+	a.rules(600);
+	const auto player = hurtable_player(a);
+	// A wall between the spawner and the player, open at its east end.
+	Components wall;
+	wall.colliders = {box({6, 1, 0.25})};
+	a.add("Wall", at(-2, 1, -6), wall);
+	horde_spawner(a, 0, -12, {{"rate", 4}, {"max_alive", 5}, {"total", 5}, {"attack_damage", 5}, {"speed_min", 2}, {"speed_max", 2}, {"runner_chance", 0}});
+	ENGINE_REQUIRE(static_cast<bool>(a.world->sync(a.scene)));
+	a.game = Game::create(a.scene, a.bus, *a.world, fixed_step);
+	ENGINE_REQUIRE(a.game != nullptr);
+	ENGINE_CHECK(a.game->setup_issues().empty());
+	const auto* horde = a.game->horde();
+	ENGINE_REQUIRE(horde != nullptr);
+	ENGINE_CHECK(a.game->horde_spawners().size() == 1);
+	ENGINE_CHECK(horde->blocked({-2, -6}) && !horde->blocked({6, -6})); // The wall, and its open end.
+	a.ticks(60);
+	ENGINE_CHECK_EQ(horde->size(), std::size_t(0)); // Nothing spawns before the round starts.
+	a.game->start();
+	a.ticks(120);
+	ENGINE_CHECK_EQ(horde->size(), std::size_t(5));
+	const double before = *a.game->health(player);
+	a.ticks(60 * 15);
+	ENGINE_CHECK(a.game->counters().horde_attacks > 0);
+	ENGINE_CHECK(*a.game->health(player) < before);
+}
+
+ENGINE_TEST(the_horde_fires_its_effects_where_agents_rise_are_hit_and_fall)
+{
+	Arena a;
+	a.floor();
+	a.rules(600);
+	a.player({{"damage", 25}, {"fire_interval", 0.1}});
+	const auto spawner = horde_spawner(a, 0, -10, {{"rate", 0}, {"health", 60}, {"scatter", 0}, {"speed_min", 0.3}, {"speed_max", 0.3}});
+	// The three templates, each with an emitter for the effect it fires.
+	const auto effect = [&](const char* type, std::vector<std::pair<std::string, double>> values, std::uint64_t asset) {
+		Components c;
+		c.behaviors = {behavior(type, std::move(values))};
+		c.emitter = ParticleEmitterComponent{{asset, "effects/horde.effect"}, false, false, 1};
+		return a.add(type, at(0, -40, 0), c);
+	};
+	const auto rise = effect("horde_spawn_effect", {}, 11);
+	const auto hit = effect("horde_hit_effect", {{"height", 1.5}}, 12);
+	const auto fall = effect("horde_death_effect", {}, 13);
+	const auto sparks = effect("impact_effect", {}, 14);
+	const auto flash = effect("muzzle_effect", {}, 15);
+	a.begin();
+	ENGINE_CHECK(a.game->setup_issues().empty());
+	const auto fired = [&](EntityId source) {
+		std::vector<EffectEvent> found;
+		for (const auto& e : a.game->effect_events())
+			if (e.source == source) found.push_back(e);
+		return found;
+	};
+	ENGINE_CHECK_EQ(a.game->spawn_horde(spawner, 1), std::size_t(1));
+	a.tick();
+	const auto risen = fired(rise);
+	ENGINE_REQUIRE(risen.size() == 1);
+	ENGINE_CHECK_NEAR(risen[0].point.z, -10, 0.01);
+	ENGINE_CHECK_NEAR(risen[0].direction.y, 1, 1e-6);
+	// Shot until it falls: each hit sprays at the hit height, away from the player (who is south of it, so north).
+	std::size_t hits = 0, falls = 0, shots = 0, flashes = 0;
+	for (int i = 0; i < 120 && a.game->counters().horde_kills == 0; ++i) {
+		a.tick(held({Action::Fire}));
+		shots += a.game->shots().size();
+		flashes += fired(flash).size();
+		ENGINE_CHECK(fired(sparks).empty()); // The horde's hit effect replaces the impact on an agent.
+		for (const auto& e : fired(hit)) {
+			++hits;
+			ENGINE_CHECK_NEAR(e.point.y, 1.5, 1e-6);
+			ENGINE_CHECK(e.direction.z < 0);
+		}
+		falls += fired(fall).size();
+	}
+	a.tick();
+	falls += fired(fall).size();
+	ENGINE_CHECK_EQ(a.game->counters().horde_kills, std::uint64_t(1));
+	ENGINE_CHECK(hits >= 2); // 60 health, 25 a shot: two hits, then the third kills.
+	ENGINE_CHECK_EQ(falls, std::size_t(1));
+	ENGINE_CHECK(fired(rise).empty());
+	ENGINE_CHECK_EQ(flashes, shots); // A shot that hits an agent still flashes at the barrel.
+	ENGINE_CHECK_EQ(a.game->counters().muzzle_flashes, std::uint64_t(shots));
+}
+
+ENGINE_TEST(shots_kill_horde_agents_for_the_spawner_s_points)
+{
+	Arena a;
+	a.floor();
+	a.rules(600);
+	a.player({{"damage", 25}, {"fire_interval", 0.1}});
+	const auto spawner = horde_spawner(a, 0, -10, {{"rate", 0}, {"health", 60}, {"points", 15}, {"scatter", 0}, {"speed_min", 0.3}, {"speed_max", 0.3}});
+	a.begin();
+	ENGINE_CHECK_EQ(a.game->spawn_horde(spawner, 1), std::size_t(1));
+	ENGINE_CHECK(!a.game->set_horde_spawning(a.game->player(), true)); // Not a spawner.
+	const int score = a.game->hud().score;
+	bool hit = false;
+	for (int i = 0; i < 120 && a.game->counters().horde_kills == 0; ++i) {
+		a.tick(held({Action::Fire}));
+		for (const auto& shot : a.game->shots()) hit |= shot.horde_agent != 0;
+	}
+	ENGINE_CHECK(hit);
+	ENGINE_CHECK_EQ(a.game->counters().horde_kills, std::uint64_t(1));
+	ENGINE_CHECK_EQ(a.game->hud().score, score + 15);
+	ENGINE_CHECK_EQ(a.game->horde()->alive(), std::size_t(0));
+	// Damage over an area kills what is in it, and only that.
+	ENGINE_CHECK_EQ(a.game->spawn_horde(spawner, 3), std::size_t(3));
+	ENGINE_CHECK_EQ(a.game->damage_horde({0, 0, -10}, 2.5, 1000), std::size_t(3));
+	ENGINE_CHECK_EQ(a.game->hud().score, score + 60);
 }

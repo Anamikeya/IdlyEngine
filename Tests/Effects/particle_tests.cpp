@@ -153,9 +153,9 @@ ENGINE_TEST(spread_stays_inside_the_cone_and_speed_range)
 	bool inside = true;
 	double sideways = 0;
 	for (const auto& p : particles) {
-		const double speed = std::sqrt(p.velocity[0] * p.velocity[0] + p.velocity[1] * p.velocity[1] + p.velocity[2] * p.velocity[2]);
-		inside = inside && speed >= 2 - 1e-4 && speed <= 4 + 1e-4 && p.velocity[1] / speed >= cos_cone - 1e-5;
-		sideways += p.velocity[0];
+		const double speed = double(std::sqrt(p.velocity[0] * p.velocity[0] + p.velocity[1] * p.velocity[1] + p.velocity[2] * p.velocity[2]));
+		inside = inside && speed >= 2 - 1e-4 && speed <= 4 + 1e-4 && double(p.velocity[1]) / speed >= cos_cone - 1e-5;
+		sideways += double(p.velocity[0]);
 	}
 	ENGINE_CHECK(inside);
 	ENGINE_CHECK(std::abs(sideways / 2000) < 0.1); // No side is favoured.
@@ -222,7 +222,7 @@ ENGINE_TEST(particles_bounce_on_the_floor)
 		system.update(0.005);
 		const auto p = system.batches()[0].particles[0];
 		lowest = std::min(lowest, static_cast<double>(p.position[1]));
-		rose = rose || (p.position[1] > -1.0 && p.velocity[1] > 0 && lowest <= -1.0 + 1e-6);
+		rose = rose || (double(p.position[1]) > -1.0 && p.velocity[1] > 0 && lowest <= -1.0 + 1e-6);
 	}
 	ENGINE_CHECK(lowest >= -1.0 - 1e-6); // Never below the floor.
 	ENGINE_CHECK(rose);                   // It came back up.

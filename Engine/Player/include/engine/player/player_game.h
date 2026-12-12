@@ -1,0 +1,133 @@
+#pragma once
+// The standalone player's game (Milestone 7, D6) without its window: the packaged files, the screens a person moves
+// between, and the run behind them. The player draws what this says and passes on what the person does; player_tests
+// drive it the same way, with no window.
+//
+//   Start ── Play ──> Playing ── Esc, or the window lost ──> Paused ── Resume, Esc ──> Playing
+//     │                  │                                     ├── Restart ──> Playing, a fresh run
+//     │                  └── won or lost ──> Ended             ├── Start screen ──> Start
+//     │                                        ├── Play again ─┘   (a fresh run waits behind it)
+//     │                                        └── Start screen
+//     └── Settings ──> Settings ── Back, Esc ──> where it came from
+//   Quit, from Start, Paused or Ended, ends the program.
+//
+// Behind the start screen, a run waits at its first tick, so the scene shows and Play starts it exactly as a fresh one.
+// A scene a script loads (engine.game.load_scene, Milestone 7 D7) is read from the game's files and goes on in place of
+// the run after the tick that asked; Restart starts the scene being played again, and the start screen the start scene.
+#include <engine/assets/content_source.h>
+#include <engine/core/Result.hpp>
+#include <engine/gameplay/input.h>
+#include <engine/renderer/RenderSnapshot.hpp>
+#include <engine/runtime/frame_parts.h>
+#include <engine/runtime/game_content.h>
+#include <engine/runtime/play_session.h>
+#include <engine/runtime/project_settings.h>
+#include <engine/scene/Scene.hpp>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace engine::player {
+
+// A packaged game's files: Game.project, its scenes and Assets/..., from its pack, or from a project folder while
+// developing.
+struct GameFiles {
+    std::shared_ptr<const assets::ContentSource> root;   // Game.project and the scenes.
+    std::shared_ptr<const assets::ContentSource> assets; // What the game's content opens: the root's Assets folder.
+    runtime::ProjectSettings settings;
+    std::string where; // The pack's file or the folder, for messages.
+};
+// The pack, with its Game.project. A missing or damaged pack is refused with what to do about it.
+Result<GameFiles> open_game_pack(const std::filesystem::path &pack);
+// A project folder, as the editor has it: <project>/Game.project, the scenes, and <project>/Assets.
+Result<GameFiles> open_game_folder(const std::filesystem::path &project);
+// A scene among the game's files, as Game.project names it.
+Result<SceneSnapshot> read_game_scene(const assets::ContentSource &root, std::string_view path);
+
+enum class Screen { Start, Playing, Paused, Ended, Settings };
+std::string_view to_string(Screen);
+enum class Choice { Play, Settings, Quit, Resume, Restart, StartScreen, Back };
+std::string_view to_string(Choice);
+
+class PlayerGame {
+public:
+    // Opens the game's content and its start scene, and shows the start screen with a run waiting behind it.
+    static Result<std::unique_ptr<PlayerGame>> open(GameFiles);
+    ~PlayerGame();
+    PlayerGame(const PlayerGame &) = delete;
+    PlayerGame &operator=(const PlayerGame &) = delete;
+
+    const GameFiles &files() const { return files_; }
+    const runtime::ProjectSettings &settings() const { return files_.settings; }
+    Screen screen() const { return screen_; }
+    // Where Back goes from Settings.
+    Screen settings_return() const { return settings_return_; }
+    // The choices the current screen offers, in the order it shows them.
+    std::vector<Choice> choices() const;
+    // A choice on the current screen. InvalidState for one it does not offer; nothing changes then.
+    Result<void> choose(Choice);
+    // Esc: pauses a game being played, resumes a paused one, and goes back from Settings.
+    void escape();
+    // The window lost its focus: a game being played pauses.
+    void focus_lost();
+    // The game holds the mouse while it is being played.
+    bool wants_mouse() const { return screen_ == Screen::Playing; }
+    bool quit() const { return quit_; }
+
+    // Each frame: the actions to pass on while playing, then the run advances. Moves to Ended when the game is won or
+    // lost.
+    void set_input(const gameplay::InputFrame &);
+    void update(std::chrono::nanoseconds elapsed);
+    // The frame to draw: through the scene's primary camera, or from above its origin when it has none.
+    Result<renderer::Frame> frame(double aspect);
+    // What the device affords over what each scene asks for: a phone draws no ambient occlusion or bloom, and simpler
+    // shadows. Only the view's switches and limits are used; `shown`, `outline` and `debris` are the game's own.
+    void set_view_limits(const runtime::ScenePartsOptions &limits) { limits_ = limits; }
+
+    runtime::PlaySession &run() { return *run_; }
+    const runtime::PlaySession &run() const { return *run_; }
+    gameplay::Game *game() const { return run_->game(); }
+    runtime::GameContent &content() { return content_; }
+    renderer::ResourceRegistry &resources() const { return content_.resources(); }
+    const runtime::SimulationTiming &timing() const { return timing_; }
+    // Runs started, the waiting one included; a scene load goes on in the same run.
+    std::uint64_t runs() const { return runs_; }
+    // The scene being played, as Game.project names it.
+    const std::string &scene_name() const { return playing_name_; }
+    // Script errors since the program started.
+    std::uint64_t script_errors() const { return script_errors_; }
+    // What went wrong since the last call, for the log: script errors and output, the game's and the content's problems,
+    // and physics failures. Each problem of the content or the game is said once while it lasts.
+    std::vector<std::string> take_messages();
+
+private:
+    explicit PlayerGame(GameFiles);
+    // A fresh run of the start scene, or of the scene being played.
+    Result<void> new_run(bool waiting, bool from_start);
+    // The scene a script asked for, read and started in place of the run; the run goes on where it is if it cannot be.
+    void load_scene(const std::string &name);
+    void collect();
+
+    GameFiles files_;
+    runtime::GameContent content_;
+    SceneSnapshot start_, playing_;
+    std::string playing_name_;
+    runtime::SimulationTiming timing_;
+    std::unique_ptr<runtime::PlaySession> run_;
+    Screen screen_ = Screen::Start, settings_return_ = Screen::Start;
+    bool quit_ = false;
+    std::uint64_t runs_ = 0, sessions_ = 0, frames_ = 0, script_errors_ = 0;
+    runtime::ScenePartsOptions limits_;
+    std::vector<std::string> messages_;
+    std::set<std::string> reported_; // Problems already said, said again only after they have gone.
+    std::set<std::string> current_;
+    std::string physics_error_;
+    std::size_t issues_seen_ = 0, output_lines_ = 0;
+};
+
+} // namespace engine::player

@@ -1,0 +1,102 @@
+ENGINE_SCENE 8 96 33
+ENTITY 1 0 "Game Rules" 0 0 0 0 0 0 1 1 1 1
+ENTITY 2 0 "Environment" 0 0 0 0 0 0 1 1 1 1
+ENTITY 3 0 "Sun" 0 20 0 -0.4144880622958475 0.29261871889070007 0.14271968522738726 0.8498264664139349 1 1 1
+ENTITY 4 0 "Impact Effect Template" 0 -40 0 0 0 0 1 1 1 1
+ENTITY 5 0 "Crate Dust Template" 2 -40 0 0 0 0 1 1 1 1
+ENTITY 6 0 "Footstep Dust Template" 4 -40 0 0 0 0 1 1 1 1
+ENTITY 8 0 "Floor" 0 -0.5 0 0 0 0 1 32 1 32
+ENTITY 9 0 "Wall North" 0 2.5 -16.5 0 0 0 1 34 5 1
+ENTITY 10 0 "Wall South" 0 2.5 16.5 0 0 0 1 34 5 1
+ENTITY 11 0 "Wall West" -16.5 2.5 -2.75 0 0 0 1 1 5 26.5
+ENTITY 12 0 "Wall East" 16.5 2.5 0 0 0 0 1 1 5 32
+ENTITY 13 0 "Player" 0 1 12 0 0 0 1 1 1 1
+ENTITY 14 13 "Camera" 0 0.68 0 0 0 0 1 1 1 1
+ENTITY 15 14 "Gun" 0.2 -0.17 -0.42 0 0 0 1 0.05 0.07 0.26
+ENTITY 16 15 "Gun Barrel" 0 0.2 -0.75 0 0 0 1 0.5 0.45 0.7
+ENTITY 17 15 "Gun Grip" 0 -0.75 0.28 0 0 0 1 0.8 0.9 0.3
+ENTITY 18 16 "Muzzle" 0 0 -0.56 0 0 0 1 1 1 1
+ENTITY 19 0 "Low Wall Left" -5.5 0.6 7 0 0 0 1 5 1.2 0.7
+ENTITY 20 0 "Low Wall Right" 5.5 0.6 7 0 0 0 1 5 1.2 0.7
+ENTITY 21 0 "Pillar 1" -9.5 2 0.5 0 0 0 1 1.6 4 1.6
+ENTITY 22 0 "Pillar 2" 9.5 2 0.5 0 0 0 1 1.6 4 1.6
+ENTITY 23 0 "Pillar 3" -4 2 -4.5 0 0 0 1 1.6 4 1.6
+ENTITY 24 0 "Pillar 4" 4 2 -4.5 0 0 0 1 1.6 4 1.6
+ENTITY 26 0 "Platform" 11 0.6 -9 0 0 0 1 7 1.2 7
+ENTITY 27 0 "Step" 6.8 0.25 -11 0 0 0 1 1.4 0.5 3
+ENTITY 81 0 "Wall West End" -16.5 2.5 14.75 0 0 0 1 1 5 2.5
+ENTITY 89 0 "Horde Spawner North West" -12.5 0 -13.5 0 0 0 1 1 1 1
+ENTITY 90 0 "Horde Spawner North East" 12.5 0 -13.5 0 0 0 1 1 1 1
+ENTITY 91 0 "Horde Spawner North" 0.0 0 -14.5 0 0 0 1 1 1 1
+ENTITY 92 0 "Horde Spawner West" -14.0 0 2.0 0 0 0 1 1 1 1
+ENTITY 93 0 "Horde Spawn Dust Template" 6 -40 0 0 0 0 1 1 1 1
+ENTITY 94 0 "Horde Hit Template" 8 -40 0 0 0 0 1 1 1 1
+ENTITY 95 0 "Horde Fall Template" 10 -40 0 0 0 0 1 1 1 1
+COMPONENTS 67
+BEHAVIOR 1 game_mode 1 time_limit 300
+ENVIRONMENT 2 image 26d86673787c1453 "environments/sky_1k.hdr" 0.32 0.5 0.82 0.78 0.84 0.92 0.3 0.27 0.24 22000 0 1 14.6 aces medium 50 1 1
+LIGHT 3 directional 1 0.95 0.86 85000 10 25 35 1
+BEHAVIOR 4 impact_effect 2 lifetime 0.22 scale 0.14
+EMITTER 4 69d6af3d39b7dd8c "effects/sparks.effect" 0 0 1
+BEHAVIOR 5 dust_effect 2 min_speed 3.5 cooldown 0.3
+EMITTER 5 c81ea709e1f8cd4c "effects/crate_dust.effect" 0 0 1
+BEHAVIOR 6 footstep_effect 0
+EMITTER 6 fc2e128c3180bf4c "effects/footstep_dust.effect" 0 0 1
+MESH 8 cube 1 1 1 0.65 0 - - 2bfd8d78f387bc8d "materials/concrete_floor.material" 10 10
+COLLIDER 8 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 9 cube 1 1 1 0.65 0 - - 3dd476cd8eddbb89 "materials/plaster_wall.material" 9 1.4
+COLLIDER 9 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 10 cube 1 1 1 0.65 0 - - 3dd476cd8eddbb89 "materials/plaster_wall.material" 9 1.4
+COLLIDER 10 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 11 cube 1 1 1 0.65 0 - - 3dd476cd8eddbb89 "materials/plaster_wall.material" 7.5 1.4
+COLLIDER 11 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 12 cube 1 1 1 0.65 0 - - 3dd476cd8eddbb89 "materials/plaster_wall.material" 9 1.4
+COLLIDER 12 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+BODY 13 dynamic 0 0 0 0 0 0 0 0 1 0 1 1
+COLLIDER 13 capsule 0 0 0 0 0 0 1 0.5 0.5 0.5 0.35 0.55 130 0 0 0 1 18446744073709551615 18446744073709551615
+BEHAVIOR 13 player 7 walk_speed 5 sprint_speed 8.5 jump_speed 5.2 acceleration 60 air_acceleration 12 look_sensitivity 0.0022 spawn_floor -15
+BEHAVIOR 13 health 1 max 100
+BEHAVIOR 13 weapon 7 damage 25 fire_interval 0.12 magazine 15 reserve 150 reload_time 1.3 range 120 impulse 95
+CAMERA 14 68 0.05 300 1
+MESH 15 cube 1 1 1 0.65 0 - - 7195af1013baff9b "materials/gun_metal.material" 1 1
+BEHAVIOR 15 weapon_view 2 recoil 0.05 recoil_recovery 14
+MESH 16 cube 1 1 1 0.65 0 - - 7195af1013baff9b "materials/gun_metal.material" 1 1
+MESH 17 cube 1 1 1 0.65 0 - - e270fb06ae38c2b2 "materials/gun_accent.material" 1 1
+BEHAVIOR 18 muzzle_effect 0
+EMITTER 18 997d867a08cdba71 "effects/muzzle_flash.effect" 0 0 1
+MESH 19 cube 1 1 1 0.65 0 - - ba69f0b1c0390008 "materials/metal_plate.material" 3 1
+COLLIDER 19 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 20 cube 1 1 1 0.65 0 - - ba69f0b1c0390008 "materials/metal_plate.material" 3 1
+COLLIDER 20 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 21 cube 1 1 1 0.65 0 - - ba69f0b1c0390008 "materials/metal_plate.material" 1 2.5
+COLLIDER 21 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 22 cube 1 1 1 0.65 0 - - ba69f0b1c0390008 "materials/metal_plate.material" 1 2.5
+COLLIDER 22 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 23 cube 1 1 1 0.65 0 - - ba69f0b1c0390008 "materials/metal_plate.material" 1 2.5
+COLLIDER 23 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 24 cube 1 1 1 0.65 0 - - ba69f0b1c0390008 "materials/metal_plate.material" 1 2.5
+COLLIDER 24 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 26 cube 1 1 1 0.65 0 - - ba69f0b1c0390008 "materials/metal_plate.material" 4 4
+COLLIDER 26 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 27 cube 1 1 1 0.65 0 - - ba69f0b1c0390008 "materials/metal_plate.material" 1 1
+COLLIDER 27 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 81 cube 1 1 1 0.65 0 - - 3dd476cd8eddbb89 "materials/plaster_wall.material" 0.7 1.4
+COLLIDER 81 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 89 cube 1 1 1 0.65 0 3587bebaf186dc15 "models/Mannequin.glb" - - 1 1
+ANIMATOR 89 - "Walk_Loop" 1 1 0 1
+BEHAVIOR 89 horde_spawner 12 rate 1.6 max_alive 30 total 0 health 50 speed_min 1 speed_max 1.5 runner_chance 0.1 runner_speed 3.4 attack_damage 6 attack_interval 1.1 scatter 1.5 points 10
+MESH 90 cube 1 1 1 0.65 0 3587bebaf186dc15 "models/Mannequin.glb" - - 1 1
+ANIMATOR 90 - "Walk_Loop" 1 1 0 1
+BEHAVIOR 90 horde_spawner 12 rate 1.6 max_alive 30 total 0 health 50 speed_min 1 speed_max 1.5 runner_chance 0.1 runner_speed 3.4 attack_damage 6 attack_interval 1.1 scatter 1.5 points 10
+MESH 91 cube 1 1 1 0.65 0 3587bebaf186dc15 "models/Mannequin.glb" - - 1 1
+ANIMATOR 91 - "Walk_Loop" 1 1 0 1
+BEHAVIOR 91 horde_spawner 12 rate 1.2 max_alive 30 total 0 health 50 speed_min 1 speed_max 1.5 runner_chance 0.25 runner_speed 3.4 attack_damage 6 attack_interval 1.1 scatter 1.5 points 10
+MESH 92 cube 1 1 1 0.65 0 3587bebaf186dc15 "models/Mannequin.glb" - - 1 1
+ANIMATOR 92 - "Walk_Loop" 1 1 0 1
+BEHAVIOR 92 horde_spawner 12 rate 0.8 max_alive 30 total 0 health 50 speed_min 1 speed_max 1.5 runner_chance 0.15 runner_speed 3.4 attack_damage 6 attack_interval 1.1 scatter 1.5 points 10
+BEHAVIOR 93 horde_spawn_effect 0
+EMITTER 93 c81ea709e1f8cd4c "effects/crate_dust.effect" 0 0 1
+BEHAVIOR 94 horde_hit_effect 1 height 1.2
+EMITTER 94 75fc747bb399ab0e "effects/blood_spray.effect" 0 0 1
+BEHAVIOR 95 horde_death_effect 1 height 0.4
+EMITTER 95 1ae6f59d9f423797 "effects/horde_fall.effect" 0 0 1

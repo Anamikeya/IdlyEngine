@@ -313,6 +313,10 @@ Clicking the view takes the mouse back. Stopping discards everything that change
 the scene. The viewport's edge shows the mode: green when playing, blue when simulating, yellow when you've left the player. Saving and
 undo are off until you stop.
 
+A script can take the game to another scene with `engine.game.load_scene` (`docs/SCRIPTING.md`). Play goes on there:
+the open scene as it is in the editor, any other as saved. **Stop** returns to the scene you were editing, and
+**Restart** starts again the scene being played. The packaged game does the same, tick for tick.
+
 ### The Physics Shooter sample
 
 Open **Project... > Open Physics Shooter Sample**, press **Play**, then click the view. Destroy all 9 targets in 90 seconds.
@@ -333,6 +337,29 @@ The sample opens from its folder in the source tree, so saving changes those tra
 ```powershell
 engine_editor.exe --project <copy> --scene <copy>\physics_shooter.scene
 ```
+
+## Ship the game
+
+**Edit > Project Settings** names the game and says how it starts: its start scene, other scenes a script loads, the
+window, and a **Credits** file with the credits and licences of your assets. **File > Package Project...** then makes a
+folder the game runs from on its own, with nothing to install, on 64-bit Windows 10 or later:
+
+| File | What it is |
+|---|---|
+| `<Game>.exe` | The player, named after the game |
+| `<Game>.pak` | What the game's scenes use, and nothing else, in one file |
+| `materials\` | The renderer's shaders |
+| `vcruntime140.dll` and three more | Visual Studio's C++ runtime |
+| `THIRD_PARTY_NOTICES.txt` | The licences of the libraries in the player, then your credits file |
+| `PACKAGE_MANIFEST.txt` | What Package Project wrote, with each file's size and SHA-256 |
+
+Type or browse to a folder: an empty one, or one you packaged into before. The dialog says what is there. Package Project
+leaves anything else in the folder alone, and will not write over a file it did not make. The package uses the files as
+they are saved; with unsaved changes, **Save and Package** saves the scene first. The progress shows in the corner, with
+**Cancel**, which leaves the folder as it was. Close the game before packaging over it: a running game's files cannot be
+replaced. Zip the folder to send it, or copy it anywhere. `docs/PLAYER.md` describes the game it makes.
+
+From a command line, `engine_editor.exe --package <project> <folder>` does the same and prints what it wrote.
 
 ## Check messages
 

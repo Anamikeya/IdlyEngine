@@ -7,6 +7,6 @@ add_library(engine_gameplay STATIC
 )
 add_library(engine::gameplay ALIAS engine_gameplay)
 target_include_directories(engine_gameplay PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(engine_gameplay PUBLIC engine::physics_scene)
+target_link_libraries(engine_gameplay PUBLIC engine::physics_scene engine::horde)
 gameengine_target_defaults(engine_gameplay)
 set_target_properties(engine_gameplay PROPERTIES FOLDER "Engine")

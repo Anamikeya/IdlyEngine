@@ -51,7 +51,7 @@ struct Glb {
 			const auto list = [](const std::vector<float>& l) {
 				std::string out = "[";
 				for (std::size_t i = 0; i < l.size(); ++i) {
-					out += (i ? "," : "") + number(l[i]);
+					out += (i ? "," : "") + number(double(l[i]));
 				}
 				return out + "]";
 			};

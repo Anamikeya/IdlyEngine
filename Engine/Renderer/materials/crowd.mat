@@ -1,0 +1,61 @@
+// Crowds (Milestone 9): many copies of one model, drawn instanced, each posed from a vertex animation texture instead
+// of a skeleton. `positions` holds every vertex's model-space position at every baked frame (RGBA16F), `normals` its
+// normal (RGBA8, n * 0.5 + 0.5); a frame takes `rowsPerFrame` rows of `width` texels, vertex v at (v % width,
+// frame * rowsPerFrame + v / width). `instances` has four texels per instance, 256 texels a row: the three rows of its
+// model matrix, then the two frames it is between, how far, and a tint. (Not an InstanceBuffer: that holds 64.)
+material {
+    name: EngineCrowd,
+    instanced: true,
+    shadingModel: lit,
+    doubleSided: false,
+    flipUV: false,
+    specularAntiAliasing: true,
+    requires: [uv0],
+    parameters: [
+        {type: float4, name: baseColor},
+        {type: float, name: roughness},
+        {type: float, name: metallic},
+        {type: float2, name: uvScale},
+        {type: int, name: width},
+        {type: int, name: rowsPerFrame},
+        {type: sampler2d, name: baseColorMap},
+        {type: sampler2d, name: positions, precision: high},
+        {type: sampler2d, name: normals},
+        {type: sampler2d, name: instances, precision: high}
+    ],
+    variables: [
+        tint
+    ]
+}
+vertex {
+    void materialVertex(inout MaterialVertexInputs material) {
+        highp int vertex = getVertexIndex();
+        highp int instance = getInstanceIndex();
+        highp int at = instance * 4;
+        highp vec4 r0 = texelFetch(materialParams_instances, ivec2(at % 256, at / 256), 0);
+        highp vec4 r1 = texelFetch(materialParams_instances, ivec2((at + 1) % 256, (at + 1) / 256), 0);
+        highp vec4 r2 = texelFetch(materialParams_instances, ivec2((at + 2) % 256, (at + 2) / 256), 0);
+        highp vec4 data = texelFetch(materialParams_instances, ivec2((at + 3) % 256, (at + 3) / 256), 0);
+        highp int width = materialParams.width, rows = materialParams.rowsPerFrame;
+        highp ivec2 offset = ivec2(vertex % width, vertex / width);
+        highp ivec2 a = offset + ivec2(0, int(data.x) * rows), b = offset + ivec2(0, int(data.y) * rows);
+        highp vec3 position = mix(texelFetch(materialParams_positions, a, 0).xyz, texelFetch(materialParams_positions, b, 0).xyz, data.z);
+        vec3 normal = mix(texelFetch(materialParams_normals, a, 0).xyz, texelFetch(materialParams_normals, b, 0).xyz, data.z) * 2.0 - 1.0;
+        highp vec4 local = vec4(position, 1.0);
+        highp vec3 placed = vec3(dot(r0, local), dot(r1, local), dot(r2, local));
+        vec3 turned = vec3(dot(r0.xyz, normal), dot(r1.xyz, normal), dot(r2.xyz, normal));
+        material.worldPosition = mulMat4x4Float3(getWorldFromModelMatrix(), placed);
+        material.worldNormal = normalize(getWorldFromModelNormalMatrix() * turned);
+        material.tint = vec4(data.www, 1.0);
+    }
+}
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        highp vec2 uv = getUV0() * materialParams.uvScale;
+        vec4 base = materialParams.baseColor * texture(materialParams_baseColorMap, uv);
+        material.baseColor = vec4(base.rgb * variable_tint.rgb, base.a);
+        material.roughness = materialParams.roughness;
+        material.metallic = materialParams.metallic;
+    }
+}

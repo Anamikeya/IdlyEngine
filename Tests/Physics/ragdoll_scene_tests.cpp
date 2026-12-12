@@ -120,7 +120,7 @@ std::vector<Fall> falls()
 	const auto add = [&](std::string name, const std::map<std::string, DQ>& turns, humanoid::D3 at, DQ facing = {},
 						 humanoid::D3 moving = {}, const std::map<std::string, DQ>& turns_before = {}) {
 		const auto now = humanoid::posed(turns, at, facing);
-		const auto before = humanoid::posed(turns_before.empty() ? turns : turns_before, at - moving * tick_seconds, facing);
+		const auto before = humanoid::posed(turns_before.empty() ? turns : turns_before, at - moving * double(tick_seconds), facing);
 		list.push_back({std::move(name), now, before});
 	};
 	add("standing", {}, up(0.05));
@@ -161,8 +161,8 @@ Mass mass_of(const RagdollPart& part)
 	std::vector<std::pair<double, humanoid::D3>> pieces;
 	for (const auto& c : shapes) {
 		const humanoid::D3 a = humanoid::to_d3(c.point_a), b = humanoid::to_d3(c.point_b);
-		const double r = c.radius, h = std::sqrt(humanoid::dot(b - a, b - a));
-		const double mass = part.density * (std::numbers::pi * r * r * h + 4.0 / 3.0 * std::numbers::pi * r * r * r);
+		const double r = double(c.radius), h = std::sqrt(humanoid::dot(b - a, b - a));
+		const double mass = double(part.density) * (std::numbers::pi * r * r * h + 4.0 / 3.0 * std::numbers::pi * r * r * r);
 		pieces.emplace_back(mass, (a + b) * 0.5);
 		m.mass += mass;
 	}
@@ -170,7 +170,7 @@ Mass mass_of(const RagdollPart& part)
 	for (const auto& c : shapes)
 		for (const auto& p : {c.point_a, c.point_b}) {
 			const humanoid::D3 d = humanoid::to_d3(p) - m.center;
-			m.reach = std::max(m.reach, std::sqrt(humanoid::dot(d, d)) + c.radius);
+			m.reach = std::max(m.reach, std::sqrt(humanoid::dot(d, d)) + double(c.radius));
 		}
 	return m;
 }
@@ -183,7 +183,7 @@ double energy(const std::vector<Mass>& masses, const RagdollState& state)
 	for (std::size_t i = 0; i < masses.size(); ++i) {
 		const auto& p = state.parts[i];
 		const humanoid::D3 center = humanoid::rotate(humanoid::to_dq(p.pose.rotation), masses[i].center) + humanoid::to_d3(p.pose.position);
-		const double v = length(p.linear_velocity);
+		const double v = double(length(p.linear_velocity));
 		e += 0.5 * masses[i].mass * v * v + masses[i].mass * 9.81 * center.y;
 	}
 	return e;
@@ -200,7 +200,7 @@ Record drop(const Fall& fall, int ticks)
 	const auto start = *world.physics.ragdoll(id);
 	r.start_energy = energy(masses, start);
 	for (std::size_t i = 0; i < masses.size(); ++i) {
-		const double w = length(start.parts[i].angular_velocity);
+		const double w = double(length(start.parts[i].angular_velocity));
 		r.start_energy += 0.5 * masses[i].mass * masses[i].reach * masses[i].reach * w * w;
 	}
 	r.peak_energy = energy(masses, start);
@@ -237,7 +237,7 @@ ENGINE_TEST(ragdoll_settles_from_many_poses_without_exploding)
 	for (const Fall& fall : falls()) {
 		const Record r = drop(fall, 600);
 		std::printf("%-10s energy %.0f J at most of %.0f J, speed %.2f m/s, spin %.1f rad/s, gap %.3f m (%.4f m at rest), end y %.3f..%.3f, %s\n",
-			fall.name.c_str(), r.peak_energy, r.start_energy, r.speed, r.spin, r.gap, r.end_gap, r.lowest, r.highest, r.asleep ? "asleep" : "awake");
+			fall.name.c_str(), r.peak_energy, r.start_energy, double(r.speed), double(r.spin), double(r.gap), double(r.end_gap), double(r.lowest), double(r.highest), r.asleep ? "asleep" : "awake");
 		// No energy from nowhere: what an explosion is.
 		ENGINE_CHECK(r.peak_energy <= r.start_energy * 1.01 + 0.5);
 		ENGINE_CHECK(r.speed < 15.0f);
@@ -294,7 +294,7 @@ ENGINE_TEST(ragdoll_starts_with_the_velocity_of_the_pose)
 {
 	World world(false);
 	const auto now = humanoid::posed({}, {0, 1.0, 0});
-	const auto before = humanoid::posed({}, {0, 1.0, -3.0 * tick_seconds});
+	const auto before = humanoid::posed({}, {0, 1.0, -3.0 * double(tick_seconds)});
 	const std::uint64_t id = world.fall(now, before);
 	const auto start = world.physics.ragdoll(id);
 	for (const auto& p : start->parts) ENGINE_CHECK(std::abs(p.linear_velocity.z - 3.0f) < 1e-3f);
@@ -357,7 +357,7 @@ ENGINE_TEST(the_owners_own_body_sits_out_while_it_is_a_ragdoll)
 		return hit && hit->entity == world.person && hit->ragdoll == 0;
 	};
 	ENGINE_CHECK(through_capsule());
-	const auto pose = humanoid::posed({}, {0, 0.05f, 0});
+	const auto pose = humanoid::posed({}, {0, 0.05, 0});
 	const std::uint64_t id = world.fall(pose, pose);
 	for (int t = 0; t < 120; ++t) world.tick();
 	ENGINE_CHECK(!through_capsule());
@@ -377,7 +377,7 @@ ENGINE_TEST(the_owners_own_body_sits_out_while_it_is_a_ragdoll)
 ENGINE_TEST(a_ragdoll_goes_with_its_entity_and_with_a_reset)
 {
 	World world;
-	const auto pose = humanoid::posed({}, {0, 0.05f, 0});
+	const auto pose = humanoid::posed({}, {0, 0.05, 0});
 	world.fall(pose, pose);
 	ENGINE_REQUIRE(static_cast<bool>(world.bus.execute(world.ctx, world.bus.revision(), commands::DeleteEntity{world.person})));
 	world.tick();
@@ -500,7 +500,7 @@ ENGINE_TEST(debris_goes_once_asleep_for_two_seconds_or_past_its_lifetime)
 	}
 	// It landed, fell asleep, and went after two seconds asleep: well before its lifetime.
 	ENGINE_CHECK(gone_at > 120 && gone_at < 360);
-	ENGINE_CHECK(longest_sleep >= debris_sleep_seconds - 2 * tick_seconds);
+	ENGINE_CHECK(longest_sleep >= debris_sleep_seconds - 2 * double(tick_seconds));
 	ENGINE_CHECK_EQ(world.physics.diagnostics().debris_expired, std::uint64_t(2));
 	ENGINE_CHECK_EQ(world.physics.diagnostics().world.body_count, 1);
 }

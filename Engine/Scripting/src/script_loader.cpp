@@ -28,6 +28,27 @@ ScriptLoader package_loader(const assets::VirtualFileSystem& files)
 	};
 }
 
+ScriptLoader package_loader(const assets::VirtualFileSystem& files, std::shared_ptr<const assets::ContentSource> content)
+{
+	return [&files, content](std::string_view name) -> Result<ScriptSource> {
+		auto found = files.resolve(name);
+		if (!found) return found.error();
+		const auto& resolution = found.value();
+		if (resolution.type != assets::AssetType::Script)
+			return fail(ErrorCode::InvalidArgument, std::string(name) + " is a " + assets::to_string(resolution.type) + ", not a script");
+		auto bytes = content->read(resolution.asset_path, max_script_bytes);
+		if (!bytes) {
+			if (bytes.error().code == ErrorCode::InvalidArgument)
+				return fail(ErrorCode::InvalidArgument, std::string(name) + " is larger than " + std::to_string(max_script_bytes >> 20) + " MB");
+			return fail(bytes.error().code, std::string(name) + " cannot be read: " + bytes.error().message);
+		}
+		ScriptSource source;
+		source.name = assets::package_name(resolution.mount_point, resolution.asset_path);
+		source.text.assign(bytes.value().begin(), bytes.value().end());
+		return source;
+	};
+}
+
 ScriptLoader memory_loader(const std::map<std::string, std::string, std::less<>>& scripts)
 {
 	return [&scripts](std::string_view name) -> Result<ScriptSource> {

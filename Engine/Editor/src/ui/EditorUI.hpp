@@ -11,7 +11,11 @@
 #include <engine/editor/EditorSession.hpp>
 #include <engine/editor/Feedback.hpp>
 #include <engine/editor/GizmoEntry.hpp>
+#include <engine/editor/RecentProjects.hpp>
+#include <engine/runtime/project_templates.h>
 #include <engine/renderer/DesktopRenderer.hpp>
+#include <engine/player/game_input.h>
+#include <engine/player/ui_map.h>
 #include <TextEditor.h>
 #include <glm/glm.hpp>
 #include <algorithm>
@@ -37,65 +41,20 @@ inline std::filesystem::path utf8_path(std::string_view text) { return std::u8st
 // Files dropped on the window, imported on the next frame.
 inline std::vector<std::filesystem::path> dropped_files;
 // Actions that discard the editor scene ask first when it has unsaved changes.
-enum class Pending { None, NewScene, Load, Quit, OpenSample, NewProject, OpenProject };
+enum class Pending { None, NewScene, Load, Quit, OpenSample, NewProject, OpenProject, Browser };
 inline const std::filesystem::path sample_project = std::filesystem::path(ENGINE_SAMPLES_DIR) / "PhysicsShooter";
 inline constexpr const char *sample_scene = "physics_shooter.scene";
-// The device side of the game's input: whether the game holds the mouse, and what the keys are doing.
-struct GameInput {
-    gameplay::InputMap map = gameplay::InputMap::shooter_defaults();
-    bool captured = false;
-    double last_x = 0, last_y = 0;
-    void capture(GLFWwindow *window) {
-        if (captured) return;
-        captured = true;
-        glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
-        if (glfwRawMouseMotionSupported()) glfwSetInputMode(window, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
-        glfwGetCursorPos(window, &last_x, &last_y);
-        auto &io = ImGui::GetIO();
-        io.ConfigFlags |= ImGuiConfigFlags_NoMouse;
-        io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;
-    }
-    void release(GLFWwindow *window) {
-        if (!captured) return;
-        captured = false;
-        glfwSetInputMode(window, GLFW_RAW_MOUSE_MOTION, GLFW_FALSE);
-        glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
-        map.release_all();
-        auto &io = ImGui::GetIO();
-        io.ConfigFlags &= ~ImGuiConfigFlags_NoMouse;
-        io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    }
-    // Once per frame while the game holds the mouse: devices to actions, mouse to aim. The actions are for the game and
-    // the scripts (EditorSession::set_game_input).
-    gameplay::InputFrame feed(GLFWwindow *window, gameplay::Game &game) {
-        using namespace gameplay::code;
-        for (const int key : {w, a, s, d, e, r, space, left_shift}) map.set(key, glfwGetKey(window, key) == GLFW_PRESS);
-        map.set(mouse_left, glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS);
-        double x = 0, y = 0;
-        glfwGetCursorPos(window, &x, &y);
-        game.look(x - last_x, y - last_y);
-        last_x = x; last_y = y;
-        return map.take();
-    }
-};
+// The game's input and the UI map are shared with the standalone player (Milestone 7).
+using player::GameInput;
+using player::UiMap;
 // A length in pixels at 100% scale, in pixels at the current scale.
-inline float px(float length) { return length * ImGui::GetFontSize() / 13; }
+// The size of the interface's text at 100% scale. Lengths written for it grow with the text (px).
+inline constexpr float base_font_size = 15;
+inline float px(float length) { return length * ImGui::GetFontSize() / base_font_size; }
+// The fixed-width font, for code; null when only one font was loaded.
+inline ImFont *code_font() { const auto &fonts = ImGui::GetIO().Fonts->Fonts; return fonts.Size > 1 ? fonts[1] : nullptr; }
 // Euler angles from a quaternion carry rounding noise, which would read as -0.000.
 inline float tidy_degrees(double degrees) { return std::abs(degrees) < 0.0005 ? 0.f : float(degrees); }
-// Where named controls are on screen, written to a file for real-input runs (--ui-map), so they find a control by name
-// and not by a position that changes with the layout. Costs nothing unless a file is set.
-class UiMap {
-    std::filesystem::path file_;
-    std::map<std::string, std::array<float, 4>> items_;
-    std::string written_;
-    std::chrono::steady_clock::time_point last_write_{};
-public:
-    void set_file(std::filesystem::path file) { file_ = std::move(file); }
-    bool enabled() const { return !file_.empty(); }
-    void begin_frame() { items_.clear(); }
-    void mark(std::string_view name, ImVec2 min, ImVec2 max) { items_[std::string(name)] = {min.x, min.y, max.x, max.y}; }
-    void flush();
-};
 struct EditorUI {
     EditorSession &session;
     renderer::DesktopRenderer &renderer;
@@ -132,6 +91,25 @@ struct EditorUI {
     UiMap ui_map;
     std::string_view hovered_context, focused_context; // Of the panels drawn this frame.
     bool show_history = false, show_shortcuts = false;
+    // Edit > Project Settings (Milestone 7): what is being edited, for which project, and what saving said.
+    bool show_project_settings = false, project_message_error = false;
+    std::optional<runtime::ProjectSettings> project_draft;
+    std::vector<std::string> project_scene_list;
+    std::filesystem::path project_draft_for;
+    std::string project_message;
+    // ---- File > Package Project (Milestone 7, D5): a folder to package into, what is there, and the package running ----
+    bool package_prompt = false, package_open = false;
+    std::array<char, 1024> package_path{};
+    std::string package_checked;         // The folder that package_state describes,
+    double package_checked_at = -1;      // and when, in ImGui's time: it is looked at again every second.
+    package::PackageFolder package_state;
+    std::uint64_t package_task = 0;      // The task showing the package while it runs.
+    std::chrono::steady_clock::time_point package_started{};
+    std::string last_package = "none";   // For --game-log: none, packaging, ok, failed or cancelled.
+    void open_package_dialog();
+    void package_dialog();
+    void start_package(bool save_first);
+    void finish_package();
     std::size_t history_scrolled = ~std::size_t(0);
     std::array<char, 128> shortcut_search{};
     std::string rebind_command; // The Keyboard Shortcuts panel is waiting for keys for this command.
@@ -196,6 +174,7 @@ struct EditorUI {
     void mark(std::string_view control);
     void history_panel();
     void shortcuts_panel();
+    void project_settings_panel();
     void begin_rebind(const std::string &id, int index);
     void finish_rebind();
     void move_selection_to_root();
@@ -332,6 +311,11 @@ struct EditorUI {
     // The Animation panel (Milestone 5): the selected animator's clips, a timeline to scrub, crossfades and layered
     // clips to try, and the clip events kept in its model's .meta.
     void animation_panel();
+    // The Horde panel (Milestone 9): the scene's spawners; in Play, what each has alive, and how the horde is drawn.
+    void horde_panel();
+    // Where each Horde Spawner's agents appear, drawn on the ground while editing.
+    void horde_guides_overlay(ImVec2 origin, ImVec2 size);
+    std::string horde_fields() const;
     std::optional<std::pair<std::size_t, float>> event_drag; // An event's time being dragged: its index and value.
     std::array<char, 33> event_name{'s', 't', 'e', 'p'};
     float animation_blend = 0.2f;
@@ -383,6 +367,35 @@ struct EditorUI {
     bool asset_drawer_open = false, asset_drawer_focus = false;
     float asset_drawer_amount = 0;
     bool rename_asset_prompt = false;
+    // Scenes (Milestone 9, slice 0): the one picked in the Scenes list, and what its right-click menu asked for.
+    std::string selected_scene, scene_action_target;
+    // The scene a Load is for, once any unsaved changes are dealt with; empty: the toolbar's scene field.
+    std::filesystem::path load_target;
+    // ---- The Project Browser (Milestone 9, slice 2; LauncherPanel.cpp) ----
+    bool launcher_open = false, launcher_template_picked = false;
+    std::filesystem::path templates_folder, projects_folder; // The engine's templates; where new projects go at first.
+    std::unique_ptr<RecentProjects> recent_projects;                  // In the settings folder; none in test runs without one.
+    std::vector<runtime::ProjectTemplate> templates;
+    std::vector<std::string> launcher_problems;
+    int chosen_template = 0;
+    std::array<char, 128> new_project_name{};
+    std::array<char, 1024> new_project_parent{};
+    std::string launcher_error;
+    std::set<std::uint64_t> launcher_thumbnails_loaded;
+    void open_launcher();
+    void launcher();
+    // Opens a project folder on its start scene, and lists it among the recent projects.
+    void enter_project(const std::filesystem::path &folder);
+    void remember_project();
+    // The viewport, small, in <project>/Saved/thumbnail.ppm: the picture the Project Browser shows.
+    void save_project_thumbnail();
+    std::array<char, 256> scene_rename_text{};
+    bool scene_rename_prompt = false, scene_delete_prompt = false;
+    void scenes_list();
+    std::string scene_fields() const;
+    void scene_dialogs();
+    // Opens a scene of the project, asking about unsaved changes first.
+    void open_project_scene(const std::string &scene);
     std::array<char, 1024> rename_asset_path{};
     struct AssetThumbnail {
         bool requested = false, failed = false;
@@ -437,7 +450,7 @@ struct EditorUI {
     // ---- Panels and layouts ----
     bool show_toolbar = true, show_hierarchy = true, show_inspector = true, show_lighting = true, show_material = true, show_assets = true, show_console = true;
     // The Animation panel floats, closed until asked for: the right-hand dock's tabs would no longer fit.
-    bool show_effect = true, show_animation = false, focus_animation = false;
+    bool show_effect = true, show_animation = false, focus_animation = false, show_horde = false, focus_horde = false;
     bool show_script = false, focus_script = false;
     // ---- The Script Editor (Milestone 6, D9): one script at a time, its text as typed, checked as it is ----
     struct ScriptEdit {
@@ -462,7 +475,7 @@ struct EditorUI {
     std::array<char, 128> layout_name{};
     std::string pending_layout; // ImGui settings to load before the next frame.
     std::string saved_panels;   // Which panels were open when settings were last saved.
-    std::array<bool *, 11> panel_flags();
+    std::array<bool *, 12> panel_flags();
     void layout_dialog();
     std::vector<std::string> saved_layouts() const;
     void apply_pending_layout();

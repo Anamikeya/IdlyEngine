@@ -75,18 +75,11 @@ Warnings (`cmake/GameEngineCompilerOptions.cmake`) apply only to engine targets 
 
 ## Enabling GameNetworkingSockets
 
-GNS needs protobuf on `CMAKE_PREFIX_PATH` (and OpenSSL off Windows). Until that is provided the
-transport layer is fully usable through `LoopbackTransport`, and the GNS backend is compile-checked.
-Ways to provide protobuf, none done yet:
-
-1. **Isolated vcpkg**: use the standalone vcpkg tool with the shared `vcpkg` ports read-only and
-   `--x-install-root`, `--x-buildtrees-root`, `--x-packages-root` and `--downloads-root` all inside
-   `build/`. Leaves the shared directory untouched.
-2. **Bootstrap the shared vcpkg** (`bootstrap-vcpkg.bat` in the resources dir). Writes into the shared
-   directory, which needs approval.
-3. Any prebuilt protobuf matching one `protoc` version, via `CMAKE_PREFIX_PATH`.
-
-Then: `cmake --preset windows-msvc-debug -DGAMEENGINE_WITH_GNS=ON -DCMAKE_PREFIX_PATH=<protobuf>`.
+Configure with `-DGAMEENGINE_WITH_GNS=ON`. The first configure builds protobuf v21.12 from the resources
+directory into the build folder (a few minutes; later configures reuse it), and BoringSSL too on platforms
+other than Windows. See [dependencies.md](dependencies.md#gamenetworkingsockets-prerequisites-resolved-2026-11-14).
+Without GNS the transport layer is still usable through `LoopbackTransport`, and the GNS backend is
+compile-checked against GNS's headers.
 
 ## Continuous integration
 

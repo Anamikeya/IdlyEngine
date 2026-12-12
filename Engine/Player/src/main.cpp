@@ -1,0 +1,561 @@
+// The standalone player (Milestone 7, D6): <Game>.exe, beside <Game>.pak and materials\. It opens the pack, a window as
+// the settings say, and the game's start screen, with the game's scene waiting behind it. Esc pauses. The Settings
+// screen's choices are kept in %LOCALAPPDATA%\<Game>\settings.ini, and what goes wrong in %LOCALAPPDATA%\<Game>\Logs.
+// An error that stops the game is logged and shown in a message box that says what to do.
+//
+// For development and tests:
+//   --pack <file>        the pack, when it is not <exe name>.pak beside the exe
+//   --project <folder>   a project folder instead of a pack, as the editor has it
+//   --user-dir <folder>  where the settings and logs go, instead of %LOCALAPPDATA%\<Game>
+//   --game-log <file>    the game's state as text, 20 lines a second, as the editor writes it
+//   --perf-log <file>    timings when the program ends; with --perf-run <seconds>, Play starts by itself, untouched, and
+//                        the program ends after that long
+//   --ui-map <file>      where the menus' buttons are, for real-input runs
+//   --capture-dir <dir>  F12 saves the frame as the GPU drew it, capture-<n>.ppm: a screen capture cannot see a
+//                        fullscreen window that bypasses the desktop's compositor
+//   --no-dialogs         an error that stops the game goes to the log and stderr only
+#include <engine/player/game_hud.h>
+#include <engine/player/game_input.h>
+#include <engine/player/log_file.h>
+#include <engine/player/player_game.h>
+#include <engine/player/run_logs.h>
+#include <engine/player/ui_map.h>
+#include <engine/player/user_settings.h>
+#include <engine/renderer/DesktopRenderer.hpp>
+#define GLFW_EXPOSE_NATIVE_WIN32
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
+#include <GLFW/glfw3native.h>
+#include <imgui.h>
+#include <imgui_impl_glfw.h>
+#include <shellapi.h>
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cwchar>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <optional>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+using namespace engine;
+using namespace engine::player;
+namespace fs = std::filesystem;
+
+std::wstring wide(std::string_view text) {
+    if (text.empty()) return {};
+    const int size = MultiByteToWideChar(CP_UTF8, 0, text.data(), int(text.size()), nullptr, 0);
+    std::wstring out(std::size_t(std::max(size, 0)), L'\0');
+    if (size > 0) MultiByteToWideChar(CP_UTF8, 0, text.data(), int(text.size()), out.data(), size);
+    return out;
+}
+std::string narrow(std::wstring_view text) {
+    if (text.empty()) return {};
+    const int size = WideCharToMultiByte(CP_UTF8, 0, text.data(), int(text.size()), nullptr, 0, nullptr, nullptr);
+    std::string out(std::size_t(std::max(size, 0)), '\0');
+    if (size > 0) WideCharToMultiByte(CP_UTF8, 0, text.data(), int(text.size()), out.data(), size, nullptr, nullptr);
+    return out;
+}
+fs::path executable_path() {
+    std::wstring buffer(MAX_PATH, L'\0');
+    for (;;) {
+        const DWORD length = GetModuleFileNameW(nullptr, buffer.data(), DWORD(buffer.size()));
+        if (length == 0) return {};
+        if (length < buffer.size()) { buffer.resize(length); return fs::path(buffer); }
+        buffer.resize(buffer.size() * 2);
+    }
+}
+
+struct Arguments {
+    fs::path pack, project, user_dir, game_log, perf_log, ui_map, capture_dir;
+    double perf_run_seconds = 0;
+    bool no_dialogs = false;
+};
+constexpr const char *usage =
+    "Usage: <game> [--pack <file> | --project <folder>] [--user-dir <folder>] [--game-log <file>] [--perf-log <file>] [--perf-run <seconds>] [--ui-map <file>] [--capture-dir <folder>] [--no-dialogs]";
+Result<Arguments> parse_arguments(int argc, wchar_t **argv) {
+    Arguments a;
+    for (int i = 1; i < argc; ++i) {
+        const std::wstring_view arg = argv[i];
+        const bool more = i + 1 < argc;
+        if (arg == L"--pack" && more) a.pack = argv[++i];
+        else if (arg == L"--project" && more) a.project = argv[++i];
+        else if (arg == L"--user-dir" && more) a.user_dir = argv[++i];
+        else if (arg == L"--game-log" && more) a.game_log = argv[++i];
+        else if (arg == L"--perf-log" && more) a.perf_log = argv[++i];
+        else if (arg == L"--ui-map" && more) a.ui_map = argv[++i];
+        else if (arg == L"--capture-dir" && more) a.capture_dir = argv[++i];
+        else if (arg == L"--perf-run" && more) {
+            a.perf_run_seconds = std::wcstod(argv[++i], nullptr);
+            if (!(a.perf_run_seconds > 0 && a.perf_run_seconds <= 3600)) return fail(ErrorCode::InvalidArgument, "--perf-run takes seconds, above 0 and at most 3600");
+        } else if (arg == L"--no-dialogs") a.no_dialogs = true;
+        else return fail(ErrorCode::InvalidArgument, std::string("Unknown argument '") + narrow(arg) + "'. " + usage);
+    }
+    if (!a.pack.empty() && !a.project.empty()) return fail(ErrorCode::InvalidArgument, "--pack and --project cannot both be given");
+    if (a.perf_run_seconds > 0 && a.perf_log.empty()) return fail(ErrorCode::InvalidArgument, "--perf-run needs --perf-log");
+    return a;
+}
+
+// The window and ImGui, torn down in reverse.
+struct Host {
+    GLFWwindow *window = nullptr;
+    bool glfw = false, imgui = false, backend = false;
+    ImGuiStyle base_style;
+    float font_scale = 1, ui_scale = 0;
+    ~Host() {
+        if (backend) ImGui_ImplGlfw_Shutdown();
+        if (imgui) ImGui::DestroyContext();
+        if (window) glfwDestroyWindow(window);
+        if (glfw) glfwTerminate();
+    }
+};
+GLFWmonitor *monitor_of(GLFWwindow *window) {
+    if (GLFWmonitor *full = glfwGetWindowMonitor(window)) return full;
+    int x = 0, y = 0, width = 0, height = 0;
+    glfwGetWindowPos(window, &x, &y);
+    glfwGetWindowSize(window, &width, &height);
+    int count = 0;
+    GLFWmonitor **monitors = glfwGetMonitors(&count);
+    for (int i = 0; i < count; ++i) {
+        int mx = 0, my = 0;
+        glfwGetMonitorPos(monitors[i], &mx, &my);
+        const GLFWvidmode *mode = glfwGetVideoMode(monitors[i]);
+        if (mode && x + width / 2 >= mx && x + width / 2 < mx + mode->width && y + height / 2 >= my && y + height / 2 < my + mode->height) return monitors[i];
+    }
+    return glfwGetPrimaryMonitor();
+}
+// Fullscreen at the screen's own resolution, so the display never changes mode; windowed, centered in its work area.
+void apply_window_mode(GLFWwindow *window, const UserSettings &s) {
+    GLFWmonitor *monitor = monitor_of(window);
+    const GLFWvidmode *mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
+    if (s.fullscreen && monitor && mode) {
+        glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
+        return;
+    }
+    int area_x = 0, area_y = 0, area_width = s.width, area_height = s.height;
+    if (monitor) glfwGetMonitorWorkarea(monitor, &area_x, &area_y, &area_width, &area_height);
+    glfwSetWindowMonitor(window, nullptr, area_x + std::max(area_width - s.width, 0) / 2, area_y + std::max(area_height - s.height, 0) / 2, s.width, s.height, GLFW_DONT_CARE);
+}
+
+const char *choice_id(Choice c) {
+    switch (c) {
+    case Choice::Play: return "Play";
+    case Choice::Settings: return "Settings";
+    case Choice::Quit: return "Quit";
+    case Choice::Resume: return "Resume";
+    case Choice::Restart: return "Restart";
+    case Choice::StartScreen: return "StartScreen";
+    case Choice::Back: return "Back";
+    }
+    return "";
+}
+const char *screen_id(Screen s) {
+    switch (s) {
+    case Screen::Start: return "Start";
+    case Screen::Playing: return "Playing";
+    case Screen::Paused: return "Paused";
+    case Screen::Ended: return "Ended";
+    case Screen::Settings: return "Settings";
+    }
+    return "";
+}
+
+constexpr ImU32 white = IM_COL32(240, 244, 250, 255), dim = IM_COL32(190, 200, 215, 255);
+
+// The game's state as text for acceptance runs (--game-log): what the editor writes in Play, with the player's screen
+// and settings in front of it.
+struct StateLog {
+    std::ofstream out;
+    std::chrono::steady_clock::time_point last_line{}, last_bodies{};
+    void write(PlayerGame &game, const GameInput &input, const UserSettings &settings, int width, int height) {
+        if (!out.is_open()) return;
+        const auto now = std::chrono::steady_clock::now();
+        if (now - last_line < std::chrono::milliseconds(50)) return;
+        last_line = now;
+        auto &run = game.run();
+        out << "screen=" << to_string(game.screen()) << " state=" << (run.paused() ? "paused" : "playing") << " tick=" << run.ticks() << " entities=" << run.scene().size()
+            << " runs=" << game.runs() << " captured=" << (input.captured ? 1 : 0) << " window=" << width << 'x' << height << " fullscreen=" << (settings.fullscreen ? 1 : 0)
+            << " vsync=" << (settings.vsync ? 1 : 0) << " sensitivity=" << settings.mouse_sensitivity << " invert_y=" << (settings.invert_y ? 1 : 0);
+        write_scene_field(out, game.scene_name());
+        if (auto *g = game.game()) {
+            write_game_fields(out, run.scene(), *g);
+            // Where the camera looks, so a run can check the mouse's sensitivity and invert Y.
+            if (const auto w = run.scene().world_transform(g->camera())) out << " look=" << -w->matrix[8] << ',' << -w->matrix[9] << ',' << -w->matrix[10];
+        }
+        const auto scripted = run.scripts() ? run.scripts()->runtime().instances() : std::vector<EntityId>{};
+        write_script_fields(out, run.scene(), scripted, game.script_errors());
+        out << '\n';
+        if (game.game() && now - last_bodies >= std::chrono::seconds(1)) {
+            last_bodies = now;
+            write_bodies(out, run.scene());
+        }
+        out.flush();
+    }
+};
+
+int run_player(int argc, wchar_t **argv) {
+    const auto program_start = std::chrono::steady_clock::now();
+    const fs::path exe = executable_path();
+    const fs::path exe_folder = exe.parent_path();
+    const std::string exe_name = path_text(exe.stem());
+    LogFile log;
+    bool dialogs = true;
+    std::string title = exe_name;
+    // An error that stops the game: logged, written to stderr, and shown.
+    const auto fatal = [&](const std::string &message) {
+        log.write("error", message);
+        std::fprintf(stderr, "%s\n", message.c_str());
+        if (dialogs) {
+            std::string text = message;
+            if (log.is_open()) text += "\n\nThe log is " + path_text(log.file());
+            MessageBoxW(nullptr, wide(text).c_str(), wide(title).c_str(), MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+        }
+        return 1;
+    };
+    const auto open_log = [&](const fs::path &folder, const std::string &line) {
+        if (!folder.empty() && !log.is_open()) log.open(folder, line);
+    };
+
+    auto parsed = parse_arguments(argc, argv);
+    if (!parsed) return fatal(parsed.error().message);
+    const Arguments args = parsed.value();
+    dialogs = !args.no_dialogs;
+
+    // The game's files: its pack, or a project folder.
+    auto files = !args.project.empty() ? open_game_folder(args.project) : open_game_pack(args.pack.empty() ? exe_folder / (exe.stem().wstring() + L".pak") : args.pack);
+    if (!files) {
+        auto early = !args.user_dir.empty() ? Result<fs::path>(args.user_dir) : default_user_folder(exe_name);
+        if (early) open_log(early.value(), exe_name + " could not start");
+        return fatal(files.error().message);
+    }
+    const auto &project = files.value().settings;
+    title = project.name;
+    auto user_folder = !args.user_dir.empty() ? Result<fs::path>(args.user_dir) : default_user_folder(project.name);
+    open_log(user_folder ? user_folder.value() : fs::path{}, project.name + " " + project.version + ", from " + files.value().where);
+    if (!user_folder) log.write("warning", user_folder.error().message + "; settings will not be kept");
+
+    // The person's settings over the game's own.
+    std::vector<std::string> problems;
+    UserSettings settings = user_folder ? load_user_settings(user_folder.value(), default_user_settings(project), &problems) : default_user_settings(project);
+    for (const auto &p : problems) log.write("warning", "settings.ini: " + p);
+    const auto save_settings = [&] {
+        if (!user_folder) return;
+        if (const auto saved = save_user_settings(user_folder.value(), settings); !saved) log.write("warning", saved.error().message);
+    };
+
+    for (const auto name : renderer::material_files) {
+        std::error_code ec;
+        if (!fs::is_regular_file(exe_folder / "materials" / name, ec))
+            return fatal("The game's materials folder (" + path_text(exe_folder / "materials") + ") has no " + std::string(name) + ". Copy the whole folder the game came in.");
+    }
+
+    auto opened = PlayerGame::open(std::move(files.value()));
+    if (!opened) return fatal(opened.error().message);
+    auto &game = *opened.value();
+    for (const auto &m : game.take_messages()) log.write("game", m);
+
+    Host host;
+    glfwSetErrorCallback([](int code, const char *message) { std::fprintf(stderr, "GLFW %d: %s\n", code, message); });
+    if (!glfwInit()) return fatal("The game's window system could not start. Restart Windows and try again.");
+    host.glfw = true;
+    // Filament draws with OpenGL 4.1: ask for such a context first, so a machine without one is told so plainly.
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 1);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    if (GLFWwindow *probe = glfwCreateWindow(16, 16, "OpenGL", nullptr, nullptr)) glfwDestroyWindow(probe);
+    else return fatal("This game needs a graphics card and driver with OpenGL 4.1 or later, and none was found. Update the graphics driver, then start the game again.");
+    glfwDefaultWindowHints();
+    glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+    glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE); // The size is the Settings screen's choice.
+    // A timed run has nobody at the controls, so it leaves the keyboard with whatever has it.
+    const bool automated = args.perf_run_seconds > 0;
+    if (automated) glfwWindowHint(GLFW_FOCUS_ON_SHOW, GLFW_FALSE);
+    host.window = glfwCreateWindow(settings.width, settings.height, project.name.c_str(), nullptr, nullptr);
+    if (!host.window) return fatal("The game's window could not be made.");
+    apply_window_mode(host.window, settings);
+    glfwShowWindow(host.window);
+    if (!automated) glfwFocusWindow(host.window);
+
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    host.imgui = true;
+    auto &io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    ImGui::StyleColorsDark();
+    auto &style = ImGui::GetStyle();
+    style.WindowRounding = 0; style.FrameRounding = 4; style.FramePadding = {8, 6}; style.ItemSpacing = {10, 10};
+    style.Colors[ImGuiCol_Button] = {0.13f, 0.23f, 0.34f, 0.92f};
+    style.Colors[ImGuiCol_ButtonHovered] = {0.20f, 0.36f, 0.52f, 1};
+    style.Colors[ImGuiCol_ButtonActive] = {0.26f, 0.45f, 0.64f, 1};
+    style.Colors[ImGuiCol_FrameBg] = {0.10f, 0.13f, 0.18f, 0.95f};
+    host.base_style = style;
+    // The font is built once, for the largest screen the game opens on; the UI follows the window's height from there.
+    {
+        const GLFWvidmode *mode = glfwGetVideoMode(monitor_of(host.window));
+        host.font_scale = std::max(1.f, mode ? float(mode->height) / 900 : 1.f);
+        ImFontConfig font;
+        font.SizePixels = 13 * host.font_scale;
+        if (host.font_scale > 1) io.Fonts->AddFontDefaultVector(&font); else io.Fonts->AddFontDefaultBitmap(&font);
+    }
+    host.backend = ImGui_ImplGlfw_InitForOther(host.window, true);
+    if (!host.backend) return fatal("The game's input could not start.");
+
+    std::unique_ptr<renderer::DesktopRenderer> renderer;
+    try {
+        renderer = std::make_unique<renderer::DesktopRenderer>(glfwGetWin32Window(host.window), exe_folder / "materials");
+    } catch (const std::exception &e) {
+        return fatal(std::string("The game's graphics could not start: ") + e.what() + ". Update the graphics driver, then start the game again.");
+    }
+    renderer->set_vsync(settings.vsync);
+    GameInput input;
+    input.sensitivity = settings.mouse_sensitivity;
+    input.invert_y = settings.invert_y;
+    UiMap ui_map;
+    ui_map.set_file(args.ui_map);
+    StateLog state_log;
+    if (!args.game_log.empty()) state_log.out.open(args.game_log);
+    PerformanceLog performance;
+    std::optional<std::chrono::steady_clock::time_point> perf_run_start;
+    std::uint64_t rendered = 0;
+    std::string last_frame_error;
+    int captures = 0;
+    // F12 asked for a capture: kept until a frame is drawn, as Filament skips frames while the GPU catches up, as it
+    // does just after the window changes to fullscreen.
+    bool capture_asked = false;
+    auto last = std::chrono::steady_clock::now();
+    log.write("info", "Window " + std::to_string(settings.width) + "x" + std::to_string(settings.height) + (settings.fullscreen ? ", fullscreen" : ", windowed") +
+                          (settings.vsync ? ", vsync on" : ", vsync off"));
+
+    while (!game.quit()) {
+        glfwPollEvents();
+        if (glfwWindowShouldClose(host.window)) break; // The settings are saved as they change, so closing loses nothing.
+        const auto now = std::chrono::steady_clock::now();
+        const auto elapsed = now - last;
+        last = now;
+        const bool focused = glfwGetWindowAttrib(host.window, GLFW_FOCUSED) != 0;
+        // Nobody is at the controls in a timed run, so it neither pauses nor takes the mouse.
+        if (!automated) {
+            if (!focused) game.focus_lost();
+            if (game.wants_mouse() && !input.captured && focused) input.capture(host.window);
+            if (!game.wants_mouse() && input.captured) input.release(host.window);
+        }
+        if (automated) {
+            if (!perf_run_start && rendered >= 120) { // Two seconds in: the scene's models and textures are on the GPU.
+                if (const auto played = game.choose(Choice::Play); !played) return fatal("--perf-run could not start the game: " + played.error().message);
+                const auto startup = performance.startup;
+                performance = PerformanceLog{};
+                performance.startup = startup;
+                perf_run_start = now;
+            } else if (perf_run_start && now - *perf_run_start >= std::chrono::duration<double>(args.perf_run_seconds)) break;
+        }
+        if (input.captured) game.set_input(input.feed(host.window, game.game()));
+        const auto update_start = std::chrono::steady_clock::now();
+        const auto scripts_before = game.timing().scripts;
+        game.update(elapsed);
+        const auto update_took = std::chrono::steady_clock::now() - update_start;
+        const auto scripts_took = game.timing().scripts - scripts_before;
+        if (auto *g = game.game()) g->update_view();
+        for (const auto &m : game.take_messages()) log.write("game", m);
+
+        int width = 0, height = 0;
+        glfwGetFramebufferSize(host.window, &width, &height);
+        if (width <= 0 || height <= 0) { glfwWaitEventsTimeout(0.05); continue; } // Minimized.
+        if (const float scale = std::clamp(float(height) / 900, 0.5f, 4.f); scale != host.ui_scale) {
+            host.ui_scale = scale;
+            style = host.base_style;
+            style.ScaleAllSizes(scale);
+            style.FontScaleDpi = scale / host.font_scale;
+        }
+        state_log.write(game, input, settings, width, height);
+
+        const auto build_start = std::chrono::steady_clock::now();
+        ImGui_ImplGlfw_NewFrame();
+        ImGui::NewFrame();
+        ui_map.begin_frame();
+        const bool popup_open = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+        if (!args.capture_dir.empty() && ImGui::IsKeyPressed(ImGuiKey_F12, false)) capture_asked = true;
+        if (!popup_open && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) game.escape();
+        ImGui::SetNextWindowPos({0, 0});
+        ImGui::SetNextWindowSize(io.DisplaySize);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0, 0});
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0);
+        ImGui::Begin("##game", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus |
+                                            ImGuiWindowFlags_NoBackground);
+        ImGui::PopStyleVar(2);
+        const ImVec2 origin = ImGui::GetCursorScreenPos(), size = io.DisplaySize;
+        renderer->resize_viewport(unsigned(width), unsigned(height));
+        ImGui::Image(ImTextureRef(renderer->viewport_texture()), size, {0, 1}, {1, 0});
+        auto *draw = ImGui::GetWindowDrawList();
+        const float unit = ImGui::GetFontSize() / 13;
+        const ImVec2 center{origin.x + size.x / 2, origin.y + size.y / 2};
+        const Screen screen = game.screen();
+        if (game.game() && screen != Screen::Start && screen != Screen::Settings) {
+            HudOptions hud;
+            hud.title = game.settings().name.c_str();
+            hud.overlays = false;
+            (void)draw_game_hud(game.game()->hud(), origin, size, input.captured, hud);
+        }
+        // The menus: a dimmed scene, a title, and a column of buttons.
+        std::optional<Choice> chosen;
+        float y = center.y;
+        const auto buttons = [&](float top) {
+            y = top;
+            const float width_px = 260 * unit, height_px = 42 * unit;
+            ImGui::PushFont(nullptr, style.FontSizeBase * 1.45f);
+            for (const auto c : game.choices()) {
+                const std::string text = c == Choice::Restart && screen == Screen::Ended ? std::string("Play again") : std::string(to_string(c));
+                ImGui::SetCursorScreenPos({center.x - width_px / 2, y});
+                if (ImGui::Button(text.c_str(), {width_px, height_px})) chosen = c;
+                ui_map.mark(std::string(screen_id(screen)) + "." + choice_id(c), ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+                y += height_px + 12 * unit;
+            }
+            ImGui::PopFont();
+        };
+        if (screen == Screen::Start) {
+            draw->AddRectFilled(origin, {origin.x + size.x, origin.y + size.y}, IM_COL32(6, 9, 14, 130));
+            hud_centered(draw, {center.x, center.y - 150 * unit}, 64 * unit, white, game.settings().name.c_str(), size.x * 0.9f);
+            buttons(center.y - 70 * unit);
+            hud_centered(draw, {center.x, origin.y + size.y - 40 * unit}, 17 * unit, dim,
+                         "W A S D move   |   Mouse look   |   Left mouse fire   |   Space jump   |   Shift sprint   |   R reload   |   E use   |   Esc pause", size.x * 0.94f);
+            const std::string version = "Version " + game.settings().version;
+            hud_text(draw, {origin.x + 16 * unit, origin.y + size.y - 28 * unit}, 14 * unit, dim, version.c_str());
+        } else if (screen == Screen::Paused) {
+            draw->AddRectFilled(origin, {origin.x + size.x, origin.y + size.y}, IM_COL32(6, 9, 14, 160));
+            hud_centered(draw, {center.x, center.y - 170 * unit}, 54 * unit, white, "PAUSED");
+            buttons(center.y - 110 * unit);
+        } else if (screen == Screen::Ended && game.game()) {
+            draw->AddRectFilled(origin, {origin.x + size.x, origin.y + size.y}, IM_COL32(6, 9, 14, 150));
+            const auto ending = hud_ending(game.game()->hud());
+            hud_centered(draw, {center.x, center.y - 140 * unit}, 54 * unit, ending.color, ending.title);
+            hud_centered(draw, {center.x, center.y - 90 * unit}, 20 * unit, white, ending.detail.c_str(), size.x * 0.94f);
+            buttons(center.y - 50 * unit);
+            if (!popup_open && ImGui::IsKeyPressed(ImGuiKey_R, false)) chosen = Choice::Restart;
+        } else if (screen == Screen::Settings) {
+            draw->AddRectFilled(origin, {origin.x + size.x, origin.y + size.y}, IM_COL32(6, 9, 14, 205));
+            hud_centered(draw, {center.x, center.y - 200 * unit}, 44 * unit, white, "SETTINGS");
+            const float panel = 620 * unit, label_width = 240 * unit;
+            float row = center.y - 140 * unit;
+            const UserSettings before = settings;
+            ImGui::PushFont(nullptr, style.FontSizeBase * 1.3f); // Read from a sofa, not a desk.
+            const auto label = [&](const char *text) {
+                ImGui::SetCursorScreenPos({center.x - panel / 2, row + style.FramePadding.y});
+                ImGui::TextUnformatted(text);
+                ImGui::SetCursorScreenPos({center.x - panel / 2 + label_width, row});
+                ImGui::SetNextItemWidth(panel - label_width);
+            };
+            const auto mark = [&](const char *name) { ui_map.mark(name, ImGui::GetItemRectMin(), ImGui::GetItemRectMax()); row += ImGui::GetFrameHeight() + 14 * unit; };
+            const GLFWvidmode *mode = glfwGetVideoMode(monitor_of(host.window));
+            const auto resolutions = offered_resolutions(mode ? mode->width : settings.width, mode ? mode->height : settings.height, {settings.width, settings.height});
+            label("Resolution");
+            const std::string current = std::to_string(settings.width) + " x " + std::to_string(settings.height) + (settings.fullscreen ? "  (windowed)" : "");
+            if (ImGui::BeginCombo("##resolution", current.c_str())) {
+                for (const auto &[w, h] : resolutions) {
+                    const std::string item = std::to_string(w) + " x " + std::to_string(h);
+                    if (ImGui::Selectable(item.c_str(), w == settings.width && h == settings.height)) { settings.width = w; settings.height = h; }
+                    ui_map.mark("Settings.Resolution." + std::to_string(w) + "x" + std::to_string(h), ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+                }
+                ImGui::EndCombo();
+            }
+            mark("Settings.Resolution");
+            label("Fullscreen");
+            ImGui::Checkbox("##fullscreen", &settings.fullscreen);
+            mark("Settings.Fullscreen");
+            label("Vsync");
+            ImGui::Checkbox("##vsync", &settings.vsync);
+            mark("Settings.VSync");
+            label("Mouse sensitivity");
+            float sensitivity = float(settings.mouse_sensitivity);
+            if (ImGui::SliderFloat("##sensitivity", &sensitivity, float(min_sensitivity), float(max_sensitivity), "%.2f", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic))
+                settings.mouse_sensitivity = std::clamp(double(sensitivity), min_sensitivity, max_sensitivity);
+            mark("Settings.Sensitivity");
+            label("Invert mouse Y");
+            ImGui::Checkbox("##invert", &settings.invert_y);
+            mark("Settings.InvertY");
+            ImGui::PopFont();
+            if (settings.fullscreen) hud_centered(draw, {center.x, row + 4 * unit}, 15 * unit, dim, "Fullscreen uses the screen's own resolution; Resolution sizes the window.", size.x * 0.94f);
+            buttons(row + 40 * unit);
+            if (!(settings == before)) {
+                const bool window_changed = settings.fullscreen != before.fullscreen || (!settings.fullscreen && (settings.width != before.width || settings.height != before.height));
+                if (window_changed) apply_window_mode(host.window, settings);
+                if (settings.vsync != before.vsync) renderer->set_vsync(settings.vsync);
+                input.sensitivity = settings.mouse_sensitivity;
+                input.invert_y = settings.invert_y;
+                save_settings();
+                log.write("info", "Settings changed: " + std::to_string(settings.width) + "x" + std::to_string(settings.height) + (settings.fullscreen ? ", fullscreen" : ", windowed") +
+                                      (settings.vsync ? ", vsync on" : ", vsync off") + ", sensitivity " + std::to_string(settings.mouse_sensitivity) +
+                                      (settings.invert_y ? ", Y inverted" : ""));
+            }
+        }
+        ImGui::End();
+        if (chosen) {
+            if (const auto done = game.choose(*chosen); !done) log.write("error", done.error().message);
+            else if (*chosen == Choice::StartScreen || *chosen == Choice::Restart) log.write("info", std::string(to_string(*chosen)) + ": run " + std::to_string(game.runs()));
+        }
+        ImGui::Render();
+        ui_map.flush();
+
+        auto frame = game.frame(double(width) / double(height));
+        if (!frame && frame.error().message != last_frame_error) {
+            last_frame_error = frame.error().message;
+            log.write("error", "The frame could not be drawn: " + last_frame_error);
+        }
+        const auto render_start = std::chrono::steady_clock::now();
+        const bool drawn = frame && renderer->render(*frame.value(), game.resources(), ImGui::GetDrawData(), unsigned(width), unsigned(height));
+        if (capture_asked && drawn) {
+            capture_asked = false;
+            const auto file = args.capture_dir / ("capture-" + std::to_string(++captures) + ".ppm");
+            std::error_code ec;
+            fs::create_directories(args.capture_dir, ec);
+            try {
+                renderer->capture(file, unsigned(width), unsigned(height));
+                log.write("info", "Captured " + std::to_string(width) + "x" + std::to_string(height) + " to " + path_text(file));
+            } catch (const std::exception &e) { log.write("warning", std::string("The capture failed: ") + e.what()); }
+        }
+        for (const auto &issue : renderer->take_issues()) log.write("warning", issue);
+        if (drawn) ++rendered;
+        performance.rendered(drawn, std::chrono::steady_clock::now() - render_start, update_took, scripts_took, render_start - build_start, renderer->stats(),
+                             game.run().physics().diagnostics().world.body_count, game.run().animation().stats().animators);
+        if (rendered == 1 && drawn && !perf_run_start) {
+            performance.startup = std::chrono::steady_clock::now() - program_start;
+            log.write("info", "First frame after " + std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(performance.startup).count()) + " ms");
+        }
+        if (!drawn) std::this_thread::sleep_for(std::chrono::milliseconds(1)); // The GPU is behind: wait, do not spin.
+    }
+    input.release(host.window);
+    if (!game.quit()) (void)game.choose(Choice::Quit); // Closed from the window: the scripts still hear on_stop.
+    for (const auto &m : game.take_messages()) log.write("game", m);
+    if (!args.perf_log.empty()) {
+        performance.write(args.perf_log, game.timing(), game.run().scripts() ? game.run().scripts()->runtime().instances().size() : 0);
+        std::ofstream more(args.perf_log, std::ios::app);
+        int width = 0, height = 0;
+        glfwGetFramebufferSize(host.window, &width, &height);
+        more << "window " << width << 'x' << height << "\nvsync " << (settings.vsync ? 1 : 0) << '\n';
+        if (perf_run_start)
+            more << "perf_run_s " << std::chrono::duration<double>(std::chrono::steady_clock::now() - *perf_run_start).count() << "\nphase "
+                 << (game.game() ? gameplay::to_string(game.game()->phase()) : "none") << '\n';
+    }
+    log.write("stop", "The game ended normally");
+    return 0;
+}
+} // namespace
+
+int wmain(int argc, wchar_t **argv) {
+    try {
+        return run_player(argc, argv);
+    } catch (const std::exception &e) {
+        const std::string message = std::string("The game stopped because of an error: ") + e.what();
+        std::fprintf(stderr, "%s\n", message.c_str());
+        if (std::none_of(argv + 1, argv + argc, [](const wchar_t *arg) { return std::wstring_view(arg) == L"--no-dialogs"; }))
+            MessageBoxW(nullptr, wide(message).c_str(), L"Error", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+        return 1;
+    }
+}

@@ -143,8 +143,19 @@ Result<Frame> extract_frame(const Scene &scene, FrameStamp stamp, const Perspect
             transform = binding.world;
         if (!finite(*transform))
             return fail(ErrorCode::InvalidArgument, "Non-finite mesh world transform");
+        if (binding.crowd) {
+            const auto &c = *binding.crowd;
+            if (!c.animation || c.instances.size() > max_crowd_instances || c.animation->width == 0 || c.animation->rows_per_frame == 0 ||
+                c.animation->positions.size() != std::size_t(c.animation->width) * c.animation->rows_per_frame * c.animation->frames * 4 ||
+                c.animation->normals.size() != c.animation->positions.size())
+                return fail(ErrorCode::InvalidArgument, "A crowd needs a whole vertex animation and at most 4096 instances");
+            for (const auto &i : c.instances)
+                if (!std::all_of(i.world.begin(), i.world.end(), [](float v) { return std::isfinite(v); }) || !(i.frame_a >= 0) || !(i.frame_b >= 0) ||
+                    i.frame_a >= float(c.animation->frames) || i.frame_b >= float(c.animation->frames))
+                    return fail(ErrorCode::InvalidArgument, "A crowd instance is not finite or names a frame the animation lacks");
+        }
         if (binding.visible)
-            frame.objects.push_back({binding.entity, binding.mesh, binding.material, *transform, binding.surface, binding.parts, binding.pose, binding.outline});
+            frame.objects.push_back({binding.entity, binding.mesh, binding.material, *transform, binding.surface, binding.parts, binding.pose, binding.outline, binding.crowd});
     }
     seen.clear();
     for (const auto &binding : lights) {

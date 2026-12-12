@@ -232,9 +232,11 @@ std::vector<CommandInfo> default_command_table() {
         {"File.Save", "Save", "Save the scene to the Scene file field's path.", "File", global, {chord(Key::S, ctrl)}},
         {"File.SaveAs", "Save As...", "Choose a file and save the scene there.", "File", global, {}},
         {"File.SaveAll", "Save All", "Save the scene. Materials save themselves when a control is released.", "File", global, {chord(Key::S, ctrl | shift)}},
+        {"File.ProjectBrowser", "Project Browser...", "Recent projects, and new projects made from templates.", "File", global, {}},
         {"File.OpenSample", "Open Physics Shooter Sample", "Open the sample project and its scene.", "File", global, {}},
         {"File.NewProject", "New Empty Project...", "Create a project folder with an empty scene.", "File", global, {}},
         {"File.OpenProject", "Open Project...", "Open a project folder.", "File", global, {}},
+        {"File.PackageProject", "Package Project...", "Make a folder the game runs from on its own: the player, the game's content in one pack, and what they need.", "File", global, {}},
         {"File.Quit", "Exit", "Close the editor, asking first if there are unsaved changes.", "File", global, {}},
 
         {"Edit.Undo", "Undo", "Undo the latest edit.", "Edit", global, {chord(Key::Z, ctrl)}, true},
@@ -251,6 +253,7 @@ std::vector<CommandInfo> default_command_table() {
         {"Edit.SnapToFloor", "Snap to Floor", "Drop the selection onto the surface below it.", "Edit", global, {chord(Key::End)}},
         {"Edit.Hide", "Hide Selected", "Hide the selection in the editor. Play mode and saved content are not affected.", "Edit", global, {chord(Key::H)}},
         {"Edit.UnhideAll", "Unhide All", "Show everything hidden in the editor.", "Edit", global, {chord(Key::H, ctrl)}},
+        {"Edit.ProjectSettings", "Project Settings...", "Name the game, choose its start scene and the scenes it packages, and how its window opens.", "Edit", global, {}},
 
         {"Outliner.NewFolder", "New Folder", "Add a folder to the hierarchy. Folders only organize the editor's view.", "Edit", global, {}},
 
@@ -360,6 +363,7 @@ std::vector<CommandInfo> default_command_table() {
         {"Window.AssetBrowser", "Asset Browser", "Show or hide this panel.", "Window", global, {}},
         {"Window.Console", "Console", "Show or hide this panel.", "Window", global, {}},
         {"Window.MessageLog", "Message Log", "Show or hide this panel.", "Window", global, {}},
+        {"Window.Horde", "Horde", "Show or hide this panel: the scene's Horde Spawners, and in Play what each has alive.", "Window", global, {}},
         {"Window.SaveLayout", "Save Layout...", "Keep the arrangement of panels under a name.", "Window", global, {}},
         {"Window.ResetLayout", "Reset Layout", "Put every panel back where it starts.", "Window", global, {}},
     };

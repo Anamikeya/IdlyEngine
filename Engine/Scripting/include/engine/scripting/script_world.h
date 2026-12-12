@@ -26,6 +26,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace engine::scripting {
@@ -65,6 +66,8 @@ public:
 	[[nodiscard]] const std::vector<EntityId>& ragdoll_requests() const noexcept { return ragdolls_; }
 	// Scene commands that failed, such as a destroy of what the game had removed already.
 	std::vector<std::string> take_issues();
+	// The scene a script asked to go on in, by engine.game.load_scene, since the last take; the last asked wins.
+	std::optional<std::string> take_scene_request() { return std::exchange(scene_request_, std::nullopt); }
 	ScriptRuntime& runtime() noexcept { return *runtime_; }
 
 	// ---- ScriptHost ----
@@ -91,6 +94,13 @@ public:
 	void fire_effect(EntityId entity, const Vector3& point, const Vector3& direction, double strength) override;
 	void ragdoll(EntityId entity) override;
 	bool has_game() const override { return game_ != nullptr; }
+	bool has_horde() const override { return game_ && game_->horde(); }
+	std::size_t horde_alive() const override;
+	std::uint64_t horde_kills() const override;
+	std::size_t horde_spawn(EntityId spawner, std::size_t count) override;
+	void horde_set_spawning(EntityId spawner, bool on) override;
+	std::size_t horde_damage(const Vector3& center, double radius, double amount) override;
+	void horde_kill_all() override;
 	int score() const override;
 	void add_score(int points, std::string_view message) override;
 	void announce(std::string_view message) override;
@@ -105,6 +115,7 @@ public:
 	std::string phase() const override;
 	void win() override;
 	void lose() override;
+	void load_scene(std::string_view scene) override;
 	std::uint64_t ticks() const override { return ticks_; }
 	double step_seconds() const override { return dt_; }
 
@@ -138,6 +149,7 @@ private:
 	std::vector<gameplay::EffectEvent> effects_;
 	std::vector<EntityId> ragdolls_;
 	std::vector<std::string> issues_;
+	std::optional<std::string> scene_request_;
 };
 
 } // namespace engine::scripting

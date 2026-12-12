@@ -40,6 +40,8 @@ function(gameengine_target_defaults target)
 			-Woverloaded-virtual
 			-Wnull-dereference
 			-Wdouble-promotion
+			# Structs here give every member a default, and are often built from their first few members.
+			-Wno-missing-field-initializers
 		)
 		if(GAMEENGINE_WARNINGS_AS_ERRORS)
 			target_compile_options(${target} PRIVATE -Werror)

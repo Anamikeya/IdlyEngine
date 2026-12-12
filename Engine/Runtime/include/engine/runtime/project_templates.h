@@ -1,0 +1,47 @@
+#pragma once
+// What new projects are made from (Milestone 9, slice 1). The engine's folder holds templates; a new project is a copy of
+// one, in a folder of its own anywhere, so editing the project never changes the engine.
+//
+//   <engine>/Templates/<id>/Template.txt
+//     TEMPLATE 1
+//     name "Physics Shooter"
+//     description "A first-person arena with physics, ragdolls, scripts and effects."
+//     project "../../Samples/PhysicsShooter"      the project folder to copy, relative to this file's folder
+//     picture "picture.png"                       optional, shown by the launcher
+//     order 2                                     optional, where it comes in the list (lower first)
+//     start_scene "horde_arena.scene"             optional, the new project's start scene over the copied one's
+//
+// The copy keeps every asset's ID (the .meta files go with it), so the template's scenes still find their assets. It
+// leaves out what belongs to one person or one build: Saved/, build folders, .git and *.scene.editor files. Its
+// Game.project is given the new name, this engine's release and the template's ID.
+#include <engine/core/Result.hpp>
+
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace engine::runtime {
+
+struct ProjectTemplate {
+	std::string id;          // Its folder's name.
+	std::string name;        // What the launcher calls it.
+	std::string description;
+	std::filesystem::path project; // The folder that is copied.
+	std::filesystem::path picture; // Empty when it has none.
+	int order = 100;
+	std::string start_scene; // Empty: the copied project's own.
+};
+
+// The templates in `folder`, in their order then by name. One that cannot be read is left out, and why goes to
+// `problems`.
+std::vector<ProjectTemplate> find_project_templates(const std::filesystem::path &folder, std::vector<std::string> *problems = nullptr);
+
+// Whether `name` can name a project: 1 to 64 bytes, and a folder name on every system (no / \ : * ? " < > |, no
+// leading or trailing space or dot). Empty when it can, else why not.
+std::string project_name_problem(const std::string &name);
+
+// Copies the template into <parent>/<name> and makes it that project. The folder must not exist yet, or be empty.
+// Returns the new project's folder.
+Result<std::filesystem::path> create_project_from_template(const ProjectTemplate &, const std::filesystem::path &parent, const std::string &name);
+
+} // namespace engine::runtime

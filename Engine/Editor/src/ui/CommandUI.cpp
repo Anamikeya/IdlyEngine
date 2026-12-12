@@ -48,6 +48,10 @@ void EditorUI::mark(std::string_view control) {
 }
 bool EditorUI::begin_panel(const char *title, std::string_view control, std::string_view context, bool *open, ImGuiWindowFlags flags) {
     const bool visible = ImGui::Begin(title, open, flags);
+    // A value field is as wide as the panel allows once its label, to its right, has room: ImGui's 65% cuts labels
+    // short in a narrow panel and wastes a wide one.
+    if (visible && context == context::details)
+        ImGui::GetCurrentWindow()->DC.ItemWidth = std::max(px(70), ImGui::GetContentRegionAvail().x - px(118));
     if (visible && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) hovered_context = context;
     if (visible && ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows)) focused_context = context;
     if (ui_map.enabled()) {
@@ -124,14 +128,15 @@ void EditorUI::bind_commands() {
     // ---- File ----
     bind("File.NewScene", [this] { request(Pending::NewScene); }, editing);
     bind("File.OpenScene", [this] {
-        if (const auto file = open_file_dialog(window, L"Open Scene", scene_filter)) { set_scene_path(*file); request(Pending::Load); }
+        if (const auto file = open_file_dialog(window, L"Open Scene", scene_filter)) { load_target = *file; request(Pending::Load); }
     }, editing);
-    bind("File.LoadFromPath", [this] { request(Pending::Load); }, editing);
+    bind("File.LoadFromPath", [this] { load_target = utf8_path(scene_path.data()); request(Pending::Load); }, editing);
     bind("File.Save", [this] { announce(session.save(scene_path.data()), "Scene saved"); }, editing);
     bind("File.SaveAs", [this] {
         if (const auto file = save_file_dialog(window, L"Save Scene As", scene_filter, L"scene")) { set_scene_path(*file); announce(session.save(scene_path.data()), "Scene saved"); }
     }, editing);
     bind("File.SaveAll", [this] { announce(session.save(scene_path.data()), "Scene saved. Materials save themselves when a control is released."); }, editing);
+    bind("File.ProjectBrowser", [this] { request(Pending::Browser); }, editing);
     bind("File.OpenSample", [this] { request(Pending::OpenSample); }, editing);
     bind("File.NewProject", [this] { project_create = true; project_prompt = true; }, editing);
     bind("File.OpenProject", [this] { project_create = false; project_prompt = true; }, editing);
@@ -368,6 +373,8 @@ void EditorUI::bind_commands() {
     });
     // ---- Window ----
     bind("Window.UndoHistory", [this] { show_history = !show_history; }, {}, [this] { return show_history; });
+    bind("Edit.ProjectSettings", [this] { show_project_settings = !show_project_settings; }, {}, [this] { return show_project_settings; });
+    bind("File.PackageProject", [this] { open_package_dialog(); }, [this] { return !session.project().empty() && !session.packaging(); });
     bind("Window.KeyboardShortcuts", [this] { show_shortcuts = !show_shortcuts; }, {}, [this] { return show_shortcuts; });
     const auto panel = [&bind](const char *id, bool &flag) { bind(id, [&flag] { flag = !flag; }, {}, [&flag] { return flag; }); };
     panel("Window.Toolbar", show_toolbar);
@@ -378,13 +385,14 @@ void EditorUI::bind_commands() {
     panel("Window.EffectEditor", show_effect);
     panel("Window.ScriptEditor", show_script);
     bind("Window.Animation", [this] { show_animation = !show_animation; focus_animation = show_animation; }, {}, [this] { return show_animation; });
+    bind("Window.Horde", [this] { show_horde = !show_horde; focus_horde = show_horde; }, {}, [this] { return show_horde; });
     panel("Window.AssetBrowser", show_assets);
     panel("Window.Console", show_console);
     panel("Window.MessageLog", show_message_log);
     bind("Window.SaveLayout", [this] { layout_prompt = true; }, [this] { return !config_folder.empty(); });
     bind("Window.ResetLayout", [this] {
         show_toolbar = show_hierarchy = show_inspector = show_lighting = show_material = show_assets = show_console = show_message_log = show_effect = true;
-        show_animation = show_script = false;
+        show_animation = show_script = show_horde = false;
         layout_reset_requested = true;
     });
 }
@@ -439,9 +447,24 @@ void EditorUI::main_menu() {
     const bool open_file = ImGui::BeginMenu("File");
     mark("Menu.File");
     if (open_file) {
-        for (const auto *id : {"File.NewScene", "File.OpenScene", "File.Save", "File.SaveAs", "File.SaveAll"}) command_item(id);
+        command_item("File.NewScene");
+        command_item("File.OpenScene");
+        // The project's scenes, to open with one click.
+        const bool scenes_menu = ImGui::BeginMenu("Scenes", !session.project().empty() && !playing());
+        mark("Menu.File.Scenes");
+        if (scenes_menu) {
+            const auto scenes = session.project_scenes();
+            const std::string open = session.scene_name();
+            if (scenes.empty()) ImGui::TextDisabled("No scenes in this project yet");
+            for (const auto &scene : scenes)
+                if (ImGui::MenuItem(scene.c_str(), scene == open ? "open" : nullptr, scene == open, scene != open)) open_project_scene(scene);
+            ImGui::EndMenu();
+        }
+        for (const auto *id : {"File.Save", "File.SaveAs", "File.SaveAll"}) command_item(id);
         ImGui::Separator();
-        for (const auto *id : {"File.OpenSample", "File.NewProject", "File.OpenProject"}) command_item(id);
+        for (const auto *id : {"File.ProjectBrowser", "File.OpenSample", "File.NewProject", "File.OpenProject"}) command_item(id);
+        ImGui::Separator();
+        command_item("File.PackageProject");
         ImGui::Separator();
         command_item("File.Quit");
         ImGui::EndMenu();
@@ -461,6 +484,8 @@ void EditorUI::main_menu() {
         for (const auto *id : {"Edit.SelectAll", "Edit.Deselect"}) command_item(id);
         ImGui::Separator();
         for (const auto *id : {"Edit.Hide", "Edit.UnhideAll"}) command_item(id);
+        ImGui::Separator();
+        command_item("Edit.ProjectSettings");
         ImGui::EndMenu();
     }
     const bool open_create = ImGui::BeginMenu("Create");
@@ -506,7 +531,7 @@ void EditorUI::main_menu() {
     const bool open_window = ImGui::BeginMenu("Window");
     mark("Menu.Window");
     if (open_window) {
-        for (const auto *id : {"Window.Toolbar", "Window.Hierarchy", "Window.Inspector", "Window.Lighting", "Window.MaterialEditor", "Window.AssetBrowser", "Window.Console", "Window.MessageLog", "Window.UndoHistory", "Window.KeyboardShortcuts"}) command_item(id);
+        for (const auto *id : {"Window.Toolbar", "Window.Hierarchy", "Window.Inspector", "Window.Lighting", "Window.MaterialEditor", "Window.AssetBrowser", "Window.Console", "Window.MessageLog", "Window.Horde", "Window.UndoHistory", "Window.KeyboardShortcuts"}) command_item(id);
         ImGui::Separator();
         for (const auto *id : {"Assets.ToggleDrawer", "Palette.Commands", "Palette.QuickOpen", "Console.Toggle"}) command_item(id);
         ImGui::Separator();
@@ -717,7 +742,7 @@ void EditorUI::load_settings() {
     session.view_flags.animations = settings.flag("view.animations", session.view_flags.animations);
     session.view_flags.bones = settings.flag("view.bones", session.view_flags.bones);
     session.view_flags.ragdolls = settings.flag("view.ragdolls", session.view_flags.ragdolls);
-    constexpr const char *panel_keys[] = {"toolbar", "hierarchy", "inspector", "lighting", "material", "assets", "console", "message_log", "effect", "animation", "script"};
+    constexpr const char *panel_keys[] = {"toolbar", "hierarchy", "inspector", "lighting", "material", "assets", "console", "message_log", "effect", "animation", "script", "horde"};
     const auto flags = panel_flags();
     for (std::size_t i = 0; i < flags.size(); ++i) *flags[i] = settings.flag(std::string("panel.") + panel_keys[i], *flags[i]);
     saved_panels.clear();
@@ -759,7 +784,7 @@ void EditorUI::save_settings() {
     settings.set("view.animations", session.view_flags.animations);
     settings.set("view.bones", session.view_flags.bones);
     settings.set("view.ragdolls", session.view_flags.ragdolls);
-    constexpr const char *panel_keys[] = {"toolbar", "hierarchy", "inspector", "lighting", "material", "assets", "console", "message_log", "effect", "animation", "script"};
+    constexpr const char *panel_keys[] = {"toolbar", "hierarchy", "inspector", "lighting", "material", "assets", "console", "message_log", "effect", "animation", "script", "horde"};
     const auto flags = panel_flags();
     saved_panels.clear();
     for (std::size_t i = 0; i < flags.size(); ++i) {
@@ -791,11 +816,28 @@ std::string EditorUI::log_fields() const {
            " log_info=" + std::to_string(messages.count(Severity::Info)) + " log_success=" + std::to_string(messages.count(Severity::Success)) + " log_warnings=" + std::to_string(messages.count(Severity::Warning)) +
            " log_errors=" + std::to_string(messages.count(Severity::Error)) + " log_shown=" + std::to_string(messages.shown(log_filter)) + " log_panel=" + std::to_string(show_message_log ? 1 : 0) +
            " toasts=" + std::to_string(toasts.toasts().size()) + " toast_errors=" + std::to_string(toasts.count(Severity::Error)) + " tasks=" + std::to_string(tasks.tasks().size()) + " import_tasks=" + std::to_string(import_tasks.size()) +
+           " packaging=" + std::to_string(session.packaging() ? 1 : 0) + " package=" + last_package + " package_dialog=" + std::to_string(package_open ? 1 : 0) +
+           " package_folder=" + (!package_open ? "-" : package_state.kind == package::PackageFolder::Kind::Missing ? "missing" : package_state.kind == package::PackageFolder::Kind::Empty ? "empty"
+                                  : package_state.kind == package::PackageFolder::Kind::Earlier ? "earlier" : "refused") +
            " imports=" + std::to_string(session.imports_pending()) + " assets=" + std::to_string(session.assets().size()) + " cheat_sheet=" + std::to_string(cheat_sheet_open ? 1 : 0) +
            " primary_scale=" + primary_scale + " primary_rot=" + primary_rot +
            " gizmo_typed=" + (gizmo_entry.active() ? gizmo_entry.text() : std::string("-")) + " tooltip=" + tooltip_for_log(shown_tooltip) +
            " thumbnails=" + std::to_string(std::ranges::count_if(thumbnails, [this](const auto &entry) { return renderer.thumbnail(entry.first.value).texture != 0; })) +
-           " selected_asset=" + assets::to_string(selected_asset) + effect_fields() + animation_fields() + ragdoll_fields() + script_fields();
+           " selected_asset=" + assets::to_string(selected_asset) + scene_fields() + effect_fields() + animation_fields() + ragdoll_fields() + script_fields() + horde_fields();
+}
+// The open scene and the scene dialogs, for real-input runs (Milestone 9, slice 0). Spaces in names become '|'.
+std::string EditorUI::horde_fields() const {
+    const auto stats = session.horde_stats();
+    return " horde_panel=" + std::to_string(show_horde ? 1 : 0) + " horde_guides=" + std::to_string(stats.playing ? 0 : session.horde_guides().size()) +
+           " horde_alive=" + std::to_string(stats.alive) + " horde_kills=" + std::to_string(stats.kills) +
+           " horde_skinned=" + std::to_string(stats.drawn.skinned) + " horde_crowd=" + std::to_string(stats.drawn.crowd);
+}
+std::string EditorUI::scene_fields() const {
+    const auto bare = [](std::string text) { std::ranges::replace(text, ' ', '|'); return text.empty() ? std::string("-") : text; };
+    return " launcher=" + std::to_string(launcher_open ? 1 : 0) + " project=" + bare(session.project().empty() ? std::string() : session.project_settings().name) +
+           " recent=" + std::to_string(recent_projects ? recent_projects->list().size() : 0) +
+           " scene=" + bare(session.scene_name()) + " scene_field=" + bare(utf8_path(scene_path.data()).filename().string()) + " unsaved_prompt=" + std::to_string(pending != Pending::None ? 1 : 0) +
+           " scene_count=" + std::to_string(session.project_scenes().size()) + " start_scene=" + bare(session.project_settings().start_scene);
 }
 // The Script Editor and running scripts for real-input runs (Milestone 6).
 std::string EditorUI::script_fields() const {
@@ -973,7 +1015,7 @@ void EditorUI::cheat_sheet_overlay() {
     }
     ImGui::End();
 }
-std::array<bool *, 11> EditorUI::panel_flags() { return {&show_toolbar, &show_hierarchy, &show_inspector, &show_lighting, &show_material, &show_assets, &show_console, &show_message_log, &show_effect, &show_animation, &show_script}; }
+std::array<bool *, 12> EditorUI::panel_flags() { return {&show_toolbar, &show_hierarchy, &show_inspector, &show_lighting, &show_material, &show_assets, &show_console, &show_message_log, &show_effect, &show_animation, &show_script, &show_horde}; }
 void EditorUI::layout_dialog() {
     if (std::exchange(layout_prompt, false)) ImGui::OpenPopup("Save layout");
     if (!ImGui::BeginPopupModal("Save layout", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;

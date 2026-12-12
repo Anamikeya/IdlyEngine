@@ -1,0 +1,322 @@
+#include <engine/player/player_game.h>
+#include <engine/player/user_settings.h>
+#include <engine/assets/content_pack.h>
+#include <engine/runtime/frame_parts.h>
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+#include <sstream>
+
+namespace engine::player {
+namespace fs = std::filesystem;
+namespace {
+constexpr std::uint64_t max_settings_bytes = 1 << 20, max_scene_bytes = 256ull << 20;
+// Script output a run logs before it stops logging more: a script printing every tick would fill the disk.
+constexpr std::size_t max_output_lines = 2000;
+
+Result<runtime::ProjectSettings> settings_in(const assets::ContentSource &root) {
+    const auto bytes = root.read(runtime::project_file_name, max_settings_bytes);
+    if (!bytes) {
+        if (bytes.error().code == ErrorCode::NotFound)
+            return fail(ErrorCode::NotFound, root.where() + " has no " + std::string(runtime::project_file_name) + ", so the game does not know how to start. Package the game again.");
+        return fail(bytes.error().code, std::string(runtime::project_file_name) + " in " + root.where() + " cannot be read: " + bytes.error().message);
+    }
+    auto settings = runtime::parse_project_settings(std::string(bytes.value().begin(), bytes.value().end()));
+    if (!settings) return fail(settings.error().code, std::string(runtime::project_file_name) + " in " + root.where() + " is not valid: " + settings.error().message);
+    return settings.value();
+}
+std::string error_text(const scripting::ScriptError &e) {
+    std::string text = e.script.empty() ? std::string("a script") : e.script;
+    if (e.line > 0) text += ":" + std::to_string(e.line);
+    text += ": " + e.message;
+    if (!e.callback.empty()) text += " (in " + e.callback + (e.entity ? ", entity " + std::to_string(e.entity) : std::string()) + ")";
+    return text;
+}
+} // namespace
+
+Result<GameFiles> open_game_pack(const fs::path &pack) {
+    const auto name = path_text(pack.filename());
+    std::error_code ec;
+    if (!fs::is_regular_file(pack, ec))
+        return fail(ErrorCode::NotFound, "The game's content, " + name + ", is not in the game's folder (" + path_text(pack.parent_path()) +
+                                             "). Keep it beside the game's .exe: copy the whole folder the game came in.");
+    auto opened = assets::ContentPack::open(pack);
+    if (!opened)
+        return fail(ErrorCode::InvalidState, "The game's content, " + name + ", is damaged and cannot be used (" + opened.error().message +
+                                                 "). Copy the game's folder again, or package the game again.");
+    GameFiles files;
+    files.root = opened.value();
+    files.where = path_text(pack);
+    auto settings = settings_in(*files.root);
+    if (!settings) return settings.error();
+    files.settings = std::move(settings.value());
+    files.assets = assets::sub_content(files.root, std::string(runtime::project_assets_folder));
+    return files;
+}
+
+Result<GameFiles> open_game_folder(const fs::path &project) {
+    auto root = assets::folder_content(project);
+    if (!root) return fail(root.error().code, "The project " + path_text(project) + " cannot be opened: " + root.error().message);
+    GameFiles files;
+    files.root = root.value();
+    files.where = path_text(project);
+    auto settings = settings_in(*files.root);
+    if (!settings) return settings.error();
+    files.settings = std::move(settings.value());
+    std::error_code ec;
+    const auto asset_folder = project / std::string(runtime::project_assets_folder);
+    if (fs::is_directory(asset_folder, ec)) {
+        auto assets = assets::folder_content(asset_folder);
+        if (!assets) return fail(assets.error().code, "The project's assets cannot be opened: " + assets.error().message);
+        files.assets = assets.value();
+    }
+    return files;
+}
+
+Result<SceneSnapshot> read_game_scene(const assets::ContentSource &root, std::string_view path) {
+    const auto bytes = root.read(path, max_scene_bytes);
+    if (!bytes) return fail(bytes.error().code, "The scene " + std::string(path) + " cannot be read from " + root.where() + ": " + bytes.error().message);
+    std::istringstream text(std::string(bytes.value().begin(), bytes.value().end()));
+    auto scene = read_scene(text);
+    if (!scene) return fail(scene.error().code, "The scene " + std::string(path) + " is not valid: " + scene.error().message);
+    return scene.value();
+}
+
+std::string_view to_string(Screen screen) {
+    switch (screen) {
+    case Screen::Start: return "start";
+    case Screen::Playing: return "playing";
+    case Screen::Paused: return "paused";
+    case Screen::Ended: return "ended";
+    case Screen::Settings: return "settings";
+    }
+    return "unknown";
+}
+std::string_view to_string(Choice choice) {
+    switch (choice) {
+    case Choice::Play: return "Play";
+    case Choice::Settings: return "Settings";
+    case Choice::Quit: return "Quit";
+    case Choice::Resume: return "Resume";
+    case Choice::Restart: return "Restart";
+    case Choice::StartScreen: return "Start screen";
+    case Choice::Back: return "Back";
+    }
+    return "unknown";
+}
+
+PlayerGame::PlayerGame(GameFiles files) : files_(std::move(files)) {}
+PlayerGame::~PlayerGame() = default;
+
+Result<std::unique_ptr<PlayerGame>> PlayerGame::open(GameFiles files) {
+    std::unique_ptr<PlayerGame> game(new PlayerGame(std::move(files)));
+    if (game->files_.assets)
+        if (auto opened = game->content_.open(game->files_.assets); !opened)
+            return fail(opened.error().code, "The game's assets in " + game->files_.where + " cannot be opened: " + opened.error().message);
+    auto scene = read_game_scene(*game->files_.root, game->files_.settings.start_scene);
+    if (!scene) return scene.error();
+    game->start_ = std::move(scene.value());
+    if (auto started = game->new_run(true, true); !started) return started.error();
+    return game;
+}
+
+Result<void> PlayerGame::new_run(bool waiting, bool from_start) {
+    // Copies, as the run that started from them is about to go.
+    const SceneSnapshot scene = from_start ? start_ : playing_;
+    const std::string name = from_start ? files_.settings.start_scene : playing_name_;
+    runtime::PlaySession::Options options;
+    options.timing = &timing_;
+    options.scene = name;
+    auto started = runtime::PlaySession::start(scene, content_, options);
+    if (!started) return fail(started.error().code, "The scene " + name + " cannot start: " + started.error().message);
+    if (run_) {
+        run_->stop_scripts();
+        collect();
+    }
+    run_ = std::move(started.value());
+    playing_ = scene;
+    playing_name_ = name;
+    ++runs_;
+    ++sessions_;
+    issues_seen_ = 0;
+    physics_error_.clear();
+    if (auto *g = run_->game())
+        for (const auto &issue : g->setup_issues()) messages_.push_back("Game: " + issue);
+    if (waiting) run_->pause();
+    else if (auto *g = run_->game()) g->start();
+    collect();
+    return {};
+}
+
+void PlayerGame::load_scene(const std::string &name) {
+    auto scene = read_game_scene(*files_.root, name);
+    if (!scene) {
+        run_->report_issue("load_scene(\"" + name + "\"): " + scene.error().message +
+                           ". A scene a script names only by a variable must be in Game.project's package_scene list. The game goes on in this one");
+        return;
+    }
+    // The new run first: should it not start, the old one goes on untouched. Then on_stop for the old one's scripts.
+    auto next = runtime::PlaySession::load(*run_, scene.value(), name);
+    if (!next) {
+        run_->report_issue("load_scene(\"" + name + "\"): the scene cannot start: " + next.error().message + "; the game goes on in this one");
+        return;
+    }
+    run_->stop_scripts();
+    collect();
+    run_ = std::move(next.value());
+    playing_ = std::move(scene.value());
+    playing_name_ = name;
+    ++sessions_;
+    issues_seen_ = 0;
+    physics_error_.clear();
+    messages_.push_back("Scene: " + name + " loaded");
+    if (auto *g = run_->game())
+        for (const auto &issue : g->setup_issues()) messages_.push_back("Game: " + issue);
+}
+
+std::vector<Choice> PlayerGame::choices() const {
+    switch (screen_) {
+    case Screen::Start: return {Choice::Play, Choice::Settings, Choice::Quit};
+    case Screen::Playing: return {};
+    case Screen::Paused: return {Choice::Resume, Choice::Restart, Choice::Settings, Choice::StartScreen, Choice::Quit};
+    case Screen::Ended: return {Choice::Restart, Choice::StartScreen, Choice::Quit};
+    case Screen::Settings: return {Choice::Back};
+    }
+    return {};
+}
+
+Result<void> PlayerGame::choose(Choice choice) {
+    if (const auto offered = choices(); std::ranges::find(offered, choice) == offered.end())
+        return fail(ErrorCode::InvalidState, std::string(to_string(choice)) + " is not on the " + std::string(to_string(screen_)) + " screen");
+    switch (choice) {
+    case Choice::Play:
+        run_->resume();
+        if (auto *g = run_->game()) g->start();
+        screen_ = Screen::Playing;
+        break;
+    case Choice::Settings:
+        settings_return_ = screen_;
+        screen_ = Screen::Settings;
+        break;
+    case Choice::Quit:
+        run_->stop_scripts();
+        collect();
+        quit_ = true;
+        break;
+    case Choice::Resume:
+        run_->resume();
+        screen_ = Screen::Playing;
+        break;
+    case Choice::Restart:
+        if (auto started = new_run(false, false); !started) return started;
+        screen_ = Screen::Playing;
+        break;
+    case Choice::StartScreen:
+        if (auto started = new_run(true, true); !started) return started;
+        screen_ = Screen::Start;
+        break;
+    case Choice::Back:
+        screen_ = settings_return_;
+        break;
+    }
+    return {};
+}
+
+void PlayerGame::escape() {
+    if (screen_ == Screen::Playing) focus_lost();
+    else if (screen_ == Screen::Paused) (void)choose(Choice::Resume);
+    else if (screen_ == Screen::Settings) (void)choose(Choice::Back);
+}
+
+void PlayerGame::focus_lost() {
+    if (screen_ != Screen::Playing) return;
+    run_->set_input({}); // What was held would stay held, and the player walk on by itself.
+    run_->pause();
+    screen_ = Screen::Paused;
+}
+
+void PlayerGame::set_input(const gameplay::InputFrame &input) {
+    if (screen_ == Screen::Playing) run_->set_input(input);
+}
+
+void PlayerGame::update(std::chrono::nanoseconds elapsed) {
+    run_->update(elapsed);
+    if (auto asked = run_->take_scene_request()) load_scene(*asked);
+    collect();
+    if (screen_ == Screen::Playing)
+        if (const auto *g = run_->game(); g && (g->phase() == gameplay::GamePhase::Won || g->phase() == gameplay::GamePhase::Lost)) {
+            run_->set_input({});
+            screen_ = Screen::Ended;
+        }
+}
+
+Result<renderer::Frame> PlayerGame::frame(double aspect) {
+    const auto entities = run_->scene().snapshot().entities;
+    current_.clear();
+    const auto problem = [this](const std::string &text) { current_.insert(text); };
+    const auto view = run_->view();
+    // Animators first, so the models below draw this frame's poses.
+    run_->animation().set_animators(view.animator_inputs(entities, [](const EntityRecord &) { return true; }, problem));
+    runtime::ScenePartsOptions options = limits_;
+    options.shown = nullptr;
+    options.outline = nullptr;
+    options.debris = run_->physics().debris();
+    auto parts = runtime::scene_parts(view, entities, options, problem);
+    if (const auto *g = run_->game()) run_->horde_drawing().add(parts, view, *g, problem);
+    run_->particles().set_emitters(view.emitter_inputs(entities, [](EntityId) { return true; }, problem));
+    auto particles = runtime::particle_parts(run_->particles(), content_, problem);
+    // A model the scene no longer uses gives its memory back now and then.
+    if (++frames_ % 240 == 0 && content_.database()) {
+        std::set<assets::AssetId> used;
+        content_.add_references(run_->scene(), used);
+        content_.release_unused(used);
+    }
+    // Each run and each scene loaded is a scene of its own to the renderer, which keeps nothing of the last.
+    const renderer::FrameStamp stamp{sessions_, run_->bus().revision(), frames_};
+    Result<renderer::Frame> drawn = fail(ErrorCode::NotFound, "no camera");
+    if (const auto *primary = runtime::primary_camera(entities)) {
+        const auto &c = *primary->components.camera;
+        const renderer::PerspectiveCamera lens{primary->id, c.vertical_fov_degrees * std::numbers::pi / 180, aspect, c.near_plane, c.far_plane};
+        drawn = renderer::extract_frame(run_->scene(), stamp, lens, parts.meshes, parts.lights, parts.environment, false, 1, particles);
+        if (!drawn) problem("Camera '" + primary->name + "' cannot be used: " + drawn.error().message + "; looking from above the origin instead");
+    } else problem("The scene has no primary camera; looking from above the origin instead");
+    if (!drawn) {
+        // Ten metres back and four up, looking down at the origin.
+        renderer::PerspectiveCamera lens;
+        lens.aspect_ratio = aspect;
+        const double angle = -std::atan2(4.0, 10.0), c = std::cos(angle), s = std::sin(angle);
+        WorldTransform eye;
+        eye.matrix = {1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 4, 10, 1};
+        drawn = renderer::extract_frame(run_->scene(), stamp, lens, eye, parts.meshes, parts.lights, parts.environment, false, 1, std::move(particles));
+    }
+    for (const auto &text : current_)
+        if (reported_.insert(text).second) messages_.push_back("Content: " + text);
+    std::erase_if(reported_, [this](const std::string &text) { return !current_.contains(text); });
+    return drawn;
+}
+
+void PlayerGame::collect() {
+    if (!run_) return;
+    if (auto *scripts = run_->scripts()) {
+        for (const auto &error : scripts->runtime().take_errors()) {
+            ++script_errors_;
+            messages_.push_back("Script error: " + error_text(error));
+        }
+        for (const auto &line : scripts->runtime().take_output()) {
+            if (output_lines_ == max_output_lines) messages_.push_back("Script output: more lines are not logged");
+            if (output_lines_++ >= max_output_lines) continue;
+            messages_.push_back(std::string(line.warning ? "Script warning: " : "Script: ") + line.script + (line.line > 0 ? ":" + std::to_string(line.line) : std::string()) +
+                                ": " + line.text);
+        }
+    }
+    const auto &issues = run_->issues();
+    for (; issues_seen_ < issues.size(); ++issues_seen_) messages_.push_back("Game: " + issues[issues_seen_]);
+    if (run_->physics_error() != physics_error_) {
+        physics_error_ = run_->physics_error();
+        if (!physics_error_.empty()) messages_.push_back("Physics: " + physics_error_);
+    }
+}
+
+std::vector<std::string> PlayerGame::take_messages() { return std::exchange(messages_, {}); }
+
+} // namespace engine::player

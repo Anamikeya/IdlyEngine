@@ -1,0 +1,8 @@
+ENGINE_PROJECT 1
+name "Blank"
+version "0.1"
+start_scene "Scenes/main.scene"
+window 1600 900
+fullscreen 0
+vsync 1
+engine 9

@@ -1,0 +1,17 @@
+      557728  msvcp140.dll
+      280200  msvcp140_2.dll
+        1724  PACKAGE_MANIFEST.txt
+     7072768  Physics Shooter.exe
+    23277366  Physics Shooter.pak
+       32877  THIRD_PARTY_NOTICES.txt
+      124544  vcruntime140.dll
+       49792  vcruntime140_1.dll
+       17408  materials\grid.filamat
+       18219  materials\particle_add.filamat
+       18257  materials\particle_transparent.filamat
+       73969  materials\pbr_masked.filamat
+       69454  materials\pbr_opaque.filamat
+       66084  materials\pbr_transparent.filamat
+       16703  materials\selection_mask.filamat
+       19325  materials\selection_outline.filamat
+       18339  materials\ui.filamat

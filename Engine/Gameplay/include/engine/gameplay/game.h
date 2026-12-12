@@ -47,6 +47,7 @@
 #include "engine/gameplay/input.h"
 
 #include <engine/commands/CommandBus.hpp>
+#include <engine/horde/horde.h>
 #include <engine/physics/scene_physics.h>
 #include <engine/scene/Scene.hpp>
 
@@ -91,9 +92,13 @@ struct HudState {
 	std::string last_event;       // The latest scoring event, for a short message.
 	double last_event_age = 0.0;
 	std::string fall_notice;      // Set when the player was returned to the start after falling out of the arena.
+	// A horde game (Milestone 9): the HUD counts zombies instead of targets, and the time is how long to hold out.
+	bool horde = false;
+	int horde_alive = 0, horde_kills = 0;
+	double health = -1, health_max = 0; // The player's; -1 when they have none.
 };
 
-enum class DamageCause : std::uint8_t { Weapon, Impact, Script };
+enum class DamageCause : std::uint8_t { Weapon, Impact, Script, Horde };
 
 struct DamageEvent {
 	EntityId target = 0;
@@ -134,6 +139,7 @@ struct AnimationNotice {
 // Running totals since the game began, for tests and logs.
 struct GameCounters {
 	std::uint64_t flinches = 0, ragdolls = 0, footsteps = 0, shards = 0, dust = 0, muzzle_flashes = 0;
+	std::uint64_t horde_hits = 0, horde_kills = 0, horde_attacks = 0;
 };
 
 // A one-shot particle effect gameplay asks for: the effect of the emitter on `source`, fired at `point` along
@@ -152,6 +158,8 @@ struct ShotResult {
 	physics::Vec3 normal;
 	bool damaged = false; // The entity has health.
 	bool pushed = false;  // The entity has a dynamic body, which took the impulse.
+	std::uint32_t horde_agent = 0; // A horde agent hit (Milestone 9); `entity` is 0 then.
+	bool horde_kill = false;
 };
 
 class Game {
@@ -198,6 +206,20 @@ public:
 	[[nodiscard]] GameCounters counters() const noexcept;
 	// Behaviors that could not be used, and failed runtime commands.
 	[[nodiscard]] const std::vector<std::string>& setup_issues() const noexcept;
+
+	// ---- Hordes (Milestone 9): entities with a horde_spawner behavior ----
+	// The horde, or null in a scene without spawners. Agents live here, not in the scene.
+	[[nodiscard]] const horde::HordeWorld* horde() const noexcept;
+	horde::HordeWorld* horde() noexcept;
+	// For each of the horde's spawners, by index, the entity it came from: its model is what its agents look like.
+	[[nodiscard]] const std::vector<EntityId>& horde_spawners() const noexcept;
+	// The horde's events this tick (spawns, attacks, hits, deaths), for effects and scripts.
+	[[nodiscard]] const std::vector<horde::Event>& horde_events() const noexcept;
+	// For scripts: agents from a spawner entity now; whether it spawns by itself (it also waits for the round to start);
+	// damage over an area, scored like shots. Each returns what it did; nothing without a horde.
+	std::size_t spawn_horde(EntityId spawner, std::size_t count);
+	bool set_horde_spawning(EntityId spawner, bool on);
+	std::size_t damage_horde(physics::Vec3 center, double radius, double amount);
 
 	// ---- For scripts (Milestone 6) ----
 	// Points, and the short message the HUD shows for them when there is one.

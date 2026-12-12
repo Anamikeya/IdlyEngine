@@ -245,7 +245,9 @@ void EditorUI::script_editor() {
         e.text->SetFocus();
         e.go_to = 0;
     }
+    ImGui::PushFont(code_font(), 0); // Null keeps the interface's font.
     e.text->Render("##script-text", ImGui::GetContentRegionAvail());
+    ImGui::PopFont();
     mark("Script.Text");
     // The text area is a child window: focused while it is and the panel itself is not.
     e.focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) && !ImGui::IsWindowFocused();

@@ -1,0 +1,90 @@
+ENGINE_SCENE 8 40 39
+ENTITY 1 0 "Environment" 0 0 0 0 0 0 1 1 1 1
+ENTITY 2 0 "Sun" 0 20 0 -0.17492764188002857 -0.797442278517648 -0.27458139649825425 0.5080267603541597 1 1 1
+ENTITY 3 0 "Lamp North West" -15 4 -15 0 0 0 1 1 1 1
+ENTITY 4 0 "Lamp South East" 15 4 15 0 0 0 1 1 1 1
+ENTITY 5 0 "Camera" 0 24 15 -0.48480962024633706 0.0 0.0 0.8746197071393957 1 1 1
+ENTITY 6 0 "Floor" 0 -0.5 0 0 0 0 1 40 1 40
+ENTITY 7 0 "Wall North" 0 1.5 -20.5 0 0 0 1 42 3 1
+ENTITY 8 0 "Wall South" 0 1.5 20.5 0 0 0 1 42 3 1
+ENTITY 9 0 "Wall West" -20.5 1.5 0 0 0 0 1 1 3 40
+ENTITY 10 0 "Wall East" 20.5 1.5 0 0 0 0 1 1 3 40
+ENTITY 11 0 "Cover Container West" -9 1.2 6 0 0 0 1 2.4 2.4 6
+ENTITY 12 0 "Cover Container East" 9 1.2 -6 0 0 0 1 6 2.4 2.4
+ENTITY 13 0 "Cover Barrier North" 0 0.5 -9 0 0 0 1 6 1 0.8
+ENTITY 14 0 "Cover Barrier South" 0 0.5 9 0 0 0 1 6 1 0.8
+ENTITY 15 0 "Cover Barrier West" -12 0.5 -5 0 0 0 1 0.8 1 5
+ENTITY 16 0 "Cover Barrier East" 12 0.5 5 0 0 0 1 0.8 1 5
+ENTITY 17 0 "Cover Crates North East" 8 0.75 9 0 0 0 1 1.5 1.5 1.5
+ENTITY 18 0 "Cover Crates South West" -8 0.75 -9 0 0 0 1 1.5 1.5 1.5
+ENTITY 19 0 "Cover Pillar North West" -14 2 -14 0 0 0 1 1.4 4 1.4
+ENTITY 20 0 "Cover Pillar South East" 14 2 14 0 0 0 1 1.4 4 1.4
+ENTITY 21 0 "Survivor Start 1" -1.5 0 1.5 0 0 0 1 1 1 1
+ENTITY 22 0 "Survivor Start 2" 1.5 0 1.5 0 0 0 1 1 1 1
+ENTITY 23 0 "Survivor Start 3" -1.5 0 -1.5 0 0 0 1 1 1 1
+ENTITY 24 0 "Survivor Start 4" 1.5 0 -1.5 0 0 0 1 1 1 1
+ENTITY 25 0 "Zombie Spawn 1" 0 0 -18 0 0 0 1 1 1 1
+ENTITY 26 0 "Zombie Spawn 2" 0 0 18 0 0 0 1 1 1 1
+ENTITY 27 0 "Zombie Spawn 3" -18 0 0 0 0 0 1 1 1 1
+ENTITY 28 0 "Zombie Spawn 4" 18 0 0 0 0 0 1 1 1 1
+ENTITY 29 0 "Zombie Spawn 5" -17 0 -17 0 0 0 1 1 1 1
+ENTITY 30 0 "Zombie Spawn 6" 17 0 -17 0 0 0 1 1 1 1
+ENTITY 31 0 "Zombie Spawn 7" -17 0 17 0 0 0 1 1 1 1
+ENTITY 32 0 "Zombie Spawn 8" 17 0 17 0 0 0 1 1 1 1
+ENTITY 33 0 "Survivor Look 1" 0 -50 0 0 0 0 1 1 1 1
+ENTITY 34 0 "Survivor Look 2" 2 -50 0 0 0 0 1 1 1 1
+ENTITY 35 0 "Survivor Look 3" 4 -50 0 0 0 0 1 1 1 1
+ENTITY 36 0 "Survivor Look 4" 6 -50 0 0 0 0 1 1 1 1
+ENTITY 37 0 "Zombie Look" 8 -50 0 0 0 0 1 1 1 1
+ENTITY 38 0 "Zombie Runner Look" 10 -50 0 0 0 0 1 1 1 1
+ENTITY 39 0 "Hurt Look" 12 -50 0 0 0 0 1 1 1 1
+COMPONENTS 49
+ENVIRONMENT 1 image 26d86673787c1453 "environments/sky_1k.hdr" 0.22 0.3 0.5 0.6 0.5 0.45 0.12 0.1 0.08 14000 0 1 13.6 aces medium 40 0 0
+LIGHT 2 directional 1 0.82 0.62 60000 10 25 35 1
+LIGHT 3 point 1 0.6 0.3 90000 18 25 35 0
+LIGHT 4 point 1 0.6 0.3 90000 18 25 35 0
+CAMERA 5 50 0.3 200 1
+MESH 6 cube 1 1 1 0.65 0 - - 2bfd8d78f387bc8d "materials/concrete_floor.material" 10 10
+COLLIDER 6 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 7 cube 1 1 1 0.65 0 - - 3dd476cd8eddbb89 "materials/plaster_wall.material" 10.75 0.75
+COLLIDER 7 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 8 cube 1 1 1 0.65 0 - - 3dd476cd8eddbb89 "materials/plaster_wall.material" 10.75 0.75
+COLLIDER 8 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 9 cube 1 1 1 0.65 0 - - 3dd476cd8eddbb89 "materials/plaster_wall.material" 10.25 0.75
+COLLIDER 9 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 10 cube 1 1 1 0.65 0 - - 3dd476cd8eddbb89 "materials/plaster_wall.material" 10.25 0.75
+COLLIDER 10 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 11 cube 1 1 1 0.65 0 - - ba69f0b1c0390008 "materials/metal_plate.material" 3 1.2
+COLLIDER 11 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 12 cube 1 1 1 0.65 0 - - ba69f0b1c0390008 "materials/metal_plate.material" 3 1.2
+COLLIDER 12 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 13 cube 1 1 1 0.65 0 - - 3dd476cd8eddbb89 "materials/plaster_wall.material" 3 0.5
+COLLIDER 13 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 14 cube 1 1 1 0.65 0 - - 3dd476cd8eddbb89 "materials/plaster_wall.material" 3 0.5
+COLLIDER 14 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 15 cube 1 1 1 0.65 0 - - 3dd476cd8eddbb89 "materials/plaster_wall.material" 2.5 0.5
+COLLIDER 15 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 16 cube 1 1 1 0.65 0 - - 3dd476cd8eddbb89 "materials/plaster_wall.material" 2.5 0.5
+COLLIDER 16 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 17 cube 1 1 1 0.65 0 - - e720d6c5b2bef5f9 "materials/wood_crate.material" 0.75 0.75
+COLLIDER 17 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 18 cube 1 1 1 0.65 0 - - e720d6c5b2bef5f9 "materials/wood_crate.material" 0.75 0.75
+COLLIDER 18 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 19 cube 1 1 1 0.65 0 - - 4c8753505300395e "materials/hazard_paint.material" 0.7 2
+COLLIDER 19 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 20 cube 1 1 1 0.65 0 - - 4c8753505300395e "materials/hazard_paint.material" 0.7 2
+COLLIDER 20 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 33 cube 1 1 1 0.65 0 3587bebaf186dc15 "models/Mannequin.glb" - 3e92f6bb86598d03 "materials/survivor_1_skin.material" 1 1
+ANIMATOR 33 - "Pistol_Idle_Loop" 1 1 0 1
+MESH 34 cube 1 1 1 0.65 0 3587bebaf186dc15 "models/Mannequin.glb" - 6d338756d110ceca "materials/survivor_2_skin.material" 1 1
+ANIMATOR 34 - "Pistol_Idle_Loop" 1 1 0 1
+MESH 35 cube 1 1 1 0.65 0 3587bebaf186dc15 "models/Mannequin.glb" - 0a76a35378914fa3 "materials/survivor_3_skin.material" 1 1
+ANIMATOR 35 - "Pistol_Idle_Loop" 1 1 0 1
+MESH 36 cube 1 1 1 0.65 0 3587bebaf186dc15 "models/Mannequin.glb" - a0bd32be1b434b09 "materials/survivor_4_skin.material" 1 1
+ANIMATOR 36 - "Pistol_Idle_Loop" 1 1 0 1
+MESH 37 cube 1 1 1 0.65 0 3587bebaf186dc15 "models/Mannequin.glb" - aaddd0d077c1662a "materials/zombie_skin.material" 1 1
+ANIMATOR 37 - "Walk_Loop" 1 1 0 1
+MESH 38 cube 1 1 1 0.65 0 3587bebaf186dc15 "models/Mannequin.glb" - 422057c6608d8945 "materials/zombie_runner_skin.material" 1 1
+ANIMATOR 38 - "Jog_Fwd_Loop" 1 1 0 1
+MESH 39 cube 1 1 1 0.65 0 3587bebaf186dc15 "models/Mannequin.glb" - 9fda173e93581905 "materials/hurt_skin.material" 1 1
+ANIMATOR 39 - "Walk_Loop" 1 1 0 1

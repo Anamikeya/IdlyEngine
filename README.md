@@ -5,7 +5,7 @@ the **Physics Shooter**, made entirely from data on top of the engine's reusable
 
 ![The Physics Shooter running inside the editor](docs/evidence/m4/02_arena_playing.jpg)
 
-**Status:** Windows x64 with MSVC is the built and tested platform. Linux GCC has a preset but is not verified. 603 CTest entries
+**Status:** Windows x64 with MSVC is the built and tested platform. Linux GCC has a preset but is not verified. 616 CTest entries
 pass, along with GPU smoke tests and scripted runs that use real mouse and keyboard input. Hosted CI is set up in
 `.github/workflows/ci.yml` and runs for the first time with this repository.
 
@@ -152,6 +152,7 @@ build\windows-msvc-release\bin\engine_editor.exe --sample
 | `--scene <file>` | Loads this scene at the start |
 | `--config-dir <folder>` | Keeps settings here instead of `%APPDATA%\GameEngine\` |
 | `--smoke` | GPU smoke test: opens a window for a few seconds and checks what was drawn |
+| `--screenshot <file.ppm>` | Saves the whole window with the default layout after about four seconds, then quits. `--select <entity name>` and `--panel <panel title>` choose what it shows |
 | `--render-test <folder>` | Pixel tests for materials, lights, shadows, skinning and particles, with captures saved to the folder |
 | `--perf-run <seconds> --perf-log <file>` | With `--scene`: plays the scene for this long with nobody at the controls, then quits and writes frame timings |
 

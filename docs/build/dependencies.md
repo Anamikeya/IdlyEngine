@@ -10,7 +10,9 @@ default, fatal with `GAMEENGINE_STRICT_DEPENDENCY_LOCK=ON`, which CI uses).
 | Dependency | Origin | Commit | `git describe` | License | Status in engine |
 |---|---|---|---|---|---|
 | Box3D | github.com/erincatto/box3d | `f36d061b` | v0.1.0-41 | MIT | **Linked** by `engine::physics` |
-| GameNetworkingSockets | github.com/ValveSoftware/GameNetworkingSockets | `d534c19a` | v1.6.1 | BSD-style (Valve) | Headers compile-checked; library **blocked on protobuf** |
+| GameNetworkingSockets | github.com/ValveSoftware/GameNetworkingSockets | `d534c19a` | v1.6.1 | BSD-style (Valve) | **Linked** by `engine::networking_gns` when `GAMEENGINE_WITH_GNS=ON` (2026-11-14, Milestone 8) |
+| protobuf | github.com/protocolbuffers/protobuf | `f0dc78d7` | v21.12 | BSD-3-Clause | **Built** at configure time into `_deps/protobuf-install` for GNS. Added 2026-11-14 for Milestone 8 |
+| BoringSSL | github.com/google/boringssl | `d3bf4795` | 0.20261020.0 | Apache-2.0 / ISC / OpenSSL | **Built** at configure time for GNS on Android (Windows uses BCrypt). Added 2026-11-14 for Milestone 8 |
 | ENet | github.com/lsalzman/enet | `5a9c537f` | v1.3.18-17 | MIT | Not integrated (possible future transport) |
 | Flecs | github.com/SanderMertens/flecs | `3988dee7` | v4.1.6-692 | MIT | Codex (`engine::core`) |
 | Filament | github.com/google/filament | `4e2df5e2` | rc/1.80.0-cut-6 | Apache-2.0 | Codex (renderer, not yet built) |
@@ -58,15 +60,18 @@ bug 54412: GCC does not realign the Win64 stack to 32 bytes. Fix:
 `-Wa,-muse-unaligned-vector-move` on the `box3d` target for MinGW GCC (needs binutils >= 2.38;
 verified with 2.42). MSVC is unaffected.
 
-## GameNetworkingSockets prerequisites (blocking)
+## GameNetworkingSockets prerequisites (resolved 2026-11-14)
 
-- Requires **protobuf** (`protoc` and `libprotobuf` of the same version, plus abseil for current
-  protobuf). Not installed anywhere on the reference machine.
-- Crypto: on Windows the engine selects `USE_CRYPTO=BCrypt`, so OpenSSL is **not** required there.
-  Other platforms need OpenSSL >= 1.1.1 or libsodium.
+- **protobuf v21.12**, the last release that does not pull in Abseil, so Abseil is not needed. With
+  `GAMEENGINE_WITH_GNS=ON`, `cmake/GameEngineExternalBuild.cmake` builds it from the resources directory
+  once per build folder (static, `/MD`, no tests, no zlib) and installs it under `_deps/protobuf-install`.
+  A cross build (Android) builds only `libprotobuf` and runs the host's `protoc` from a Windows build
+  (`GAMEENGINE_HOST_BUILD_DIR` or `GAMEENGINE_HOST_PROTOC`).
+- Crypto: on Windows the engine selects `USE_CRYPTO=BCrypt`. Elsewhere it builds **BoringSSL** the same way
+  and points GNS's OpenSSL search at it (GNS's libsodium AES is x86 only, so it cannot serve an ARM phone).
 - ICE/P2P (`ENABLE_ICE`) is disabled; only direct UDP is in scope.
-- Decision 2026-10-27: GNS integration is deferred until protobuf is provided. Options are listed
-  in [building.md](building.md#enabling-gamenetworkingsockets).
+- History: deferred on 2026-10-27 for want of protobuf; protobuf and BoringSSL approved for Milestone 8 on
+  2026-11-14.
 
 ## Other prerequisites observed
 
@@ -126,4 +131,19 @@ Read and built on 2026-11-06, approved by the user for Milestone 6 (scripting).
 1.92.9 and 1.93.0; it builds against the engine's 1.93.1 WIP docking commit. It needs only ImGui and C++17. Only
 `TextEditor.cpp` is built: `TextDiff` (which needs the BSD-licensed `dtl.h`) and the extras (a language server bridge and
 autocomplete) stay out. It has Lua coloring built in, line markers and squiggles with tooltips, and its own undo.
+
+## What a packaged game carries (added 2026-11-07)
+
+Milestone 7 ships games, so what the player's program contains is now redistributed. Nothing new was fetched.
+
+- **Its libraries**, from the Release player's link map (2026-11-07): Filament (with its Zstandard and robin-map), cgltf
+  and stb_image from Filament's `third_party`, GLFW, Dear ImGui, Box3D, ozz-animation, Lua, sol2, Flecs and GLM. ImGuizmo,
+  ImGuiColorTextEdit, spdlog (and its fmt) and getopt are in libraries it links, but none of their code is in it.
+  `Engine/Player/ThirdPartyNotices.cmake` writes their licences, from these checkouts, into `THIRD_PARTY_NOTICES.txt`,
+  which every package carries; it stops the build if a licence file is not where it was, so the list follows the tree.
+- **Visual Studio's C++ runtime** (decision 3): `vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll` and
+  `msvcp140_2.dll`, version 14.44.35211, from `VC\Redist\MSVC\14.44.35112\x64\Microsoft.VC143.CRT`, the Redist folder
+  CMake's `InstallRequiredSystemLibraries` matches to the compiler. Visual Studio's licence lets applications ship these
+  files beside themselves. Package Project ships those the player imports, and refuses a Debug player, whose runtime
+  may not be shipped. The Universal CRT (`api-ms-win-crt-*`) is part of Windows 10.
 

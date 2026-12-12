@@ -91,7 +91,7 @@ AnimatorInput animator(std::uint64_t entity, std::shared_ptr<const ClipSet> clip
 std::array<double, 3> position(const Pose& pose, std::size_t joint)
 {
 	const auto& m = pose->at(joint);
-	return {m[12], m[13], m[14]};
+	return {double(m[12]), double(m[13]), double(m[14])};
 }
 
 void check_at(const Pose& pose, std::size_t joint, double x, double y, double z = 0, double tolerance = precision)
@@ -122,7 +122,7 @@ ENGINE_TEST(a_rig_keeps_its_joint_order_whatever_order_ozz_uses)
 	ENGINE_CHECK_EQ(rig->joint_count(), std::size_t{4});
 	ENGINE_CHECK_EQ(rig->joint_name(2), std::string("b"));
 	ENGINE_CHECK_EQ(rig->joint_parent(3), 1);
-	ENGINE_CHECK_EQ(*rig->find_joint("a_tip"), std::size_t{3});
+	ENGINE_CHECK_EQ(rig->find_joint("a_tip").value_or(99), std::size_t{3});
 	ENGINE_CHECK(!rig->find_joint("nope"));
 	const auto expected = assets::rest_pose(skin);
 	const auto& rest = rig->rest_pose();

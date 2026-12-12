@@ -84,6 +84,20 @@ function Wait-ForIdleDesktop { param([int]$IdleSeconds = 45, [int]$TimeoutSecond
     }
 }
 
+# A wait in which the run sends nothing, such as for a game's clock to run out. The game keeps the focus, so input a
+# person gives meanwhile goes to it and changes what the run then checks: should anyone touch the mouse or keyboard,
+# the run stops.
+function Wait-Untouched { param([double]$Seconds)
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $idleAtStart = [Win32Input]::IdleMilliseconds()
+    while ($clock.Elapsed.TotalSeconds -lt $Seconds) {
+        Start-Sleep -Milliseconds 250
+        if ([Win32Input]::IdleMilliseconds() + 300 -lt $idleAtStart + $clock.ElapsedMilliseconds) {
+            throw 'Someone used the mouse or keyboard while the run was waiting, and the game took it: stopping.'
+        }
+    }
+}
+
 # Before any input: it would go to the focused window, which must be ours.
 function Assert-EditorFocused {
     if ([Win32Input]::GetForegroundWindow() -ne $script:window) {
@@ -298,7 +312,7 @@ function Hold-Key { param([string[]]$Keys, [int]$Milliseconds)
 function Get-VirtualKey { param([string]$Key)
     switch ($Key) {
         'Space' { return [uint16]0x20 } 'Shift' { return [uint16]0xA0 } 'Esc' { return [uint16]0x1B } 'Enter' { return [uint16]0x0D }
-        'Ctrl' { return [uint16]0xA2 } 'Delete' { return [uint16]0x2E } 'Alt' { return [uint16]0xA4 } 'End' { return [uint16]0x23 } 'F1' { return [uint16]0x70 } 'F2' { return [uint16]0x71 } 'F8' { return [uint16]0x77 } 'F11' { return [uint16]0x7A }
+        'Ctrl' { return [uint16]0xA2 } 'Delete' { return [uint16]0x2E } 'Alt' { return [uint16]0xA4 } 'End' { return [uint16]0x23 } 'F1' { return [uint16]0x70 } 'F2' { return [uint16]0x71 } 'F8' { return [uint16]0x77 } 'F11' { return [uint16]0x7A } 'F12' { return [uint16]0x7B }
         'Up' { return [uint16]0x26 } 'Down' { return [uint16]0x28 } 'Tab' { return [uint16]0x09 } 'Slash' { return [uint16]0xBF } 'Backspace' { return [uint16]0x08 }
         'Grave' { return [uint16]0xC0 } 'LeftBracket' { return [uint16]0xDB } 'RightBracket' { return [uint16]0xDD }
         default { return [uint16][char]$Key.ToUpper() }

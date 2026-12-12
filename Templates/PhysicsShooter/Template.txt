@@ -1,0 +1,5 @@
+TEMPLATE 1
+name "Physics Shooter"
+description "A first-person arena with physics, ragdolls, scripts, animation and effects, ready to play."
+project "../../Samples/PhysicsShooter"
+order 2

@@ -58,7 +58,7 @@ ColliderComponent sphere(float radius, bool events = false)
 {
 	ColliderComponent c;
 	c.shape = ColliderShape::Sphere;
-	c.radius = radius;
+	c.radius = double(radius);
 	c.events = events;
 	return c;
 }
@@ -67,7 +67,7 @@ ColliderComponent box(Vec3 half_extents, bool events = false)
 {
 	ColliderComponent c;
 	c.shape = ColliderShape::Box;
-	c.half_extents = {half_extents.x, half_extents.y, half_extents.z};
+	c.half_extents = {double(half_extents.x), double(half_extents.y), double(half_extents.z)};
 	c.events = events;
 	return c;
 }
@@ -649,7 +649,8 @@ ENGINE_TEST(scene_components_convert_to_physics_descriptions)
 
 	ColliderComponent offset_box = box({1, 2, 3});
 	offset_box.center = {0, 1, 0};
-	const auto& b = std::get<BoxShape>(to_collider(offset_box).shape);
+	const auto offset_collider = to_collider(offset_box);
+	const auto& b = std::get<BoxShape>(offset_collider.shape);
 	ENGINE_CHECK(b.half_extents == (Vec3{1, 2, 3}) && b.local_pose.position == (Vec3{0, 1, 0}));
 	ENGINE_CHECK(std::get<SphereShape>(to_collider(sphere(0.75f)).shape).radius == 0.75f);
 
@@ -746,7 +747,8 @@ ENGINE_TEST(debug_geometry_outlines_each_shape)
 	options.include_sensors = false;
 	const DebugGeometry filtered = f.physics.debug_geometry(options);
 	ENGINE_CHECK_EQ(filtered.lines.size(), static_cast<std::size_t>(12 + 2 * 16 + 4 + 4 * 8));
-	ENGINE_CHECK_EQ(default_color(DebugCategory::Sensor)[3], 0.5f);
+	const float sensor_alpha = default_color(DebugCategory::Sensor)[3];
+	ENGINE_CHECK_EQ(sensor_alpha, 0.5f);
 }
 
 // ---- Play/stop workflow with the editor's undo history (C-1) -----------------------------------

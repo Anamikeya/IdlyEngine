@@ -1,5 +1,6 @@
 #include "engine/assets/asset_database.h"
 
+#include "engine/assets/content_source.h"
 #include "engine/assets/importers.h"
 #include "engine/assets/virtual_paths.h"
 
@@ -97,7 +98,8 @@ struct AssetDatabase::Impl {
 		}
 	};
 
-	fs::path root;
+	fs::path root; // Where writes go; empty for a content pack, which cannot be changed.
+	std::shared_ptr<const ContentSource> source;
 	ImportLimits limits;
 	std::map<AssetId, Entry> by_id;
 	std::map<std::string, AssetId> by_path;
@@ -108,38 +110,17 @@ struct AssetDatabase::Impl {
 	fs::path source_of(const AssetMetadata& meta) const { return root / from_utf8(meta.path); }
 	fs::path redirector_file(const std::string& path) const { return root / from_utf8(path + std::string(redirector_extension)); }
 
-	// All reads go through here: the canonical target must stay under the canonical root (no symlink escapes).
-	Result<std::vector<std::uint8_t>> read(const fs::path& path, std::uint64_t max_bytes) const
+	// All reads go through the content source, which keeps them inside the asset root.
+	Result<std::vector<std::uint8_t>> read(const std::string& path, std::uint64_t max_bytes) const { return source->read(path, max_bytes); }
+	bool writable() const { return !root.empty(); }
+	Error read_only() const
 	{
-		std::error_code ec;
-		if (!fs::is_regular_file(path, ec)) {
-			return fail(ErrorCode::NotFound, "source file is missing: " + utf8(path));
-		}
-		const fs::path canonical = fs::weakly_canonical(path, ec);
-		if (ec) {
-			return fail(ErrorCode::NotFound, "source file cannot be resolved: " + utf8(path));
-		}
-		if (!inside(root, canonical)) {
-			return fail(ErrorCode::PermissionDenied, "source file resolves outside the asset root");
-		}
-		const std::uintmax_t size = fs::file_size(canonical, ec);
-		if (ec) {
-			return fail(ErrorCode::NotFound, "source file cannot be read: " + utf8(path));
-		}
-		if (size > max_bytes) {
-			return fail(ErrorCode::InvalidArgument, "source file exceeds the size limit");
-		}
-		std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
-		std::ifstream in(canonical, std::ios::binary);
-		if (!in || !in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()))) {
-			return fail(ErrorCode::NotFound, "source file cannot be read: " + utf8(path));
-		}
-		return bytes;
+		return fail(ErrorCode::InvalidState, "the assets are in a content pack, which cannot be changed: " + source->where());
 	}
 
 	Result<std::shared_ptr<const MeshData>> import_mesh(const AssetMetadata& meta) const
 	{
-		auto bytes = read(source_of(meta), limits.max_source_bytes);
+		auto bytes = read(meta.path, limits.max_source_bytes);
 		if (!bytes) {
 			return bytes.error();
 		}
@@ -155,7 +136,7 @@ struct AssetDatabase::Impl {
 
 	Result<std::shared_ptr<const TextureData>> import_texture(const AssetMetadata& meta) const
 	{
-		auto bytes = read(source_of(meta), limits.max_source_bytes);
+		auto bytes = read(meta.path, limits.max_source_bytes);
 		if (!bytes) {
 			return bytes.error();
 		}
@@ -170,7 +151,7 @@ struct AssetDatabase::Impl {
 
 	Result<std::shared_ptr<const MaterialData>> import_material(const AssetMetadata& meta) const
 	{
-		auto bytes = read(source_of(meta), 1024 * 1024);
+		auto bytes = read(meta.path, 1024 * 1024);
 		if (!bytes) {
 			return bytes.error();
 		}
@@ -184,7 +165,7 @@ struct AssetDatabase::Impl {
 
 	Result<std::shared_ptr<const EffectData>> import_effect(const AssetMetadata& meta) const
 	{
-		auto bytes = read(source_of(meta), 1024 * 1024);
+		auto bytes = read(meta.path, 1024 * 1024);
 		if (!bytes) {
 			return bytes.error();
 		}
@@ -200,6 +181,9 @@ struct AssetDatabase::Impl {
 	Result<AssetId> create_text(AssetDatabase& db, std::string_view path, AssetType type, const char* noun,
 		const char* extension, const std::string& content)
 	{
+		if (!writable()) {
+			return read_only();
+		}
 		auto normalized = normalize_asset_path(path);
 		if (!normalized) {
 			return fail(ErrorCode::InvalidArgument, std::string("the ") + noun + " name cannot be used: " + normalized.error().message);
@@ -242,7 +226,7 @@ struct AssetDatabase::Impl {
 
 	Result<std::shared_ptr<const EnvironmentData>> import_environment(const AssetMetadata& meta) const
 	{
-		auto bytes = read(source_of(meta), limits.max_source_bytes);
+		auto bytes = read(meta.path, limits.max_source_bytes);
 		if (!bytes) {
 			return bytes.error();
 		}
@@ -332,15 +316,21 @@ AssetDatabase& AssetDatabase::operator=(AssetDatabase&& other) noexcept = defaul
 
 Result<AssetDatabase> AssetDatabase::open(const fs::path& root, const ImportLimits& limits)
 {
-	std::error_code ec;
-	if (!fs::is_directory(root, ec)) {
-		return fail(ErrorCode::NotFound, "asset root is not a directory: " + utf8(root));
+	auto source = folder_content(root);
+	if (!source) {
+		return source.error();
+	}
+	return open(std::move(source.value()), limits);
+}
+
+Result<AssetDatabase> AssetDatabase::open(std::shared_ptr<const ContentSource> source, const ImportLimits& limits)
+{
+	if (!source) {
+		return fail(ErrorCode::InvalidArgument, "an asset database needs a content source");
 	}
 	auto impl = std::make_unique<Impl>();
-	impl->root = fs::canonical(root, ec);
-	if (ec) {
-		return fail(ErrorCode::NotFound, "asset root cannot be resolved: " + utf8(root));
-	}
+	impl->root = source->folder();
+	impl->source = std::move(source);
 	impl->limits = limits;
 	return AssetDatabase(std::move(impl));
 }
@@ -353,25 +343,18 @@ Result<std::size_t> AssetDatabase::scan()
 	std::vector<AssetMetadata> found; // Supported assets with a valid path.
 	std::vector<Redirector> redirectors;
 
-	std::error_code ec;
-	fs::recursive_directory_iterator it(db.root, fs::directory_options::skip_permission_denied, ec);
-	if (ec) {
-		return fail(ErrorCode::NotFound, "asset root cannot be listed: " + ec.message());
+	auto listed = db.source->list();
+	if (!listed) {
+		return listed.error();
 	}
-	for (const fs::recursive_directory_iterator end; it != end; it.increment(ec)) {
-		if (ec) {
-			return fail(ErrorCode::Internal, "asset scan failed: " + ec.message());
-		}
-		if (!it->is_regular_file(ec)) {
-			continue;
-		}
-		const std::string relative = utf8(it->path().lexically_relative(db.root));
+	for (const ContentSource::File& file : listed.value()) {
+		const std::string& relative = file.path;
 		if (ends_with_meta(relative)) {
 			metas.insert(relative.substr(0, relative.size() - 5));
 			continue;
 		}
 		if (ends_with_redirect(relative)) {
-			auto text = db.read(it->path(), 64 * 1024);
+			auto text = db.read(relative, 64 * 1024);
 			if (!text) {
 				issues.push_back({relative, text.error().message});
 				continue;
@@ -398,7 +381,7 @@ Result<std::size_t> AssetDatabase::scan()
 			issues.push_back({meta.path, "unsupported format (supported: .glb, .obj, .png, .jpg, .jpeg, .tga, .ppm, .material, .effect, .lua, .hdr)"});
 			continue;
 		}
-		meta.source_bytes = it->file_size(ec);
+		meta.source_bytes = file.size;
 		found.push_back(std::move(meta));
 	}
 
@@ -408,7 +391,7 @@ Result<std::size_t> AssetDatabase::scan()
 		asset_paths.insert(meta.path);
 		meta.id = asset_id_from_path(meta.path);
 		if (metas.contains(meta.path)) {
-			auto text = db.read(db.root / from_utf8(meta.path + ".meta"), 64 * 1024);
+			auto text = db.read(meta.path + ".meta", 64 * 1024);
 			if (!text) {
 				issues.push_back({meta.path + ".meta", text.error().message});
 				continue;
@@ -547,6 +530,9 @@ std::uint32_t AssetDatabase::revision(AssetId id) const
 
 Result<void> AssetDatabase::move(AssetId id, std::string_view new_path, bool leave_redirector)
 {
+	if (!impl_->writable()) {
+		return impl_->read_only();
+	}
 	const auto it = impl_->by_id.find(id);
 	if (it == impl_->by_id.end()) {
 		return fail(ErrorCode::NotFound, "unknown asset id " + to_string(id));
@@ -615,6 +601,9 @@ std::uint64_t AssetDatabase::scans() const noexcept
 
 Result<std::size_t> AssetDatabase::remove_redirectors(std::span<const std::string> paths)
 {
+	if (!impl_->writable()) {
+		return impl_->read_only();
+	}
 	std::size_t removed = 0;
 	std::string failed;
 	for (const std::string& path : paths) {
@@ -648,6 +637,9 @@ Result<AssetId> AssetDatabase::create_material(std::string_view path, const Mate
 
 Result<void> AssetDatabase::save_material(AssetId id, const MaterialData& material)
 {
+	if (!impl_->writable()) {
+		return impl_->read_only();
+	}
 	const auto it = impl_->by_id.find(id);
 	if (it == impl_->by_id.end()) {
 		return fail(ErrorCode::NotFound, "unknown asset id " + to_string(id));
@@ -682,6 +674,9 @@ Result<AssetId> AssetDatabase::create_script(std::string_view path, std::string_
 
 Result<void> AssetDatabase::save_effect(AssetId id, const EffectData& effect)
 {
+	if (!impl_->writable()) {
+		return impl_->read_only();
+	}
 	const auto it = impl_->by_id.find(id);
 	if (it == impl_->by_id.end()) {
 		return fail(ErrorCode::NotFound, "unknown asset id " + to_string(id));
@@ -703,6 +698,9 @@ Result<void> AssetDatabase::save_effect(AssetId id, const EffectData& effect)
 
 Result<void> AssetDatabase::set_clip_events(AssetId id, std::vector<ClipEvent> events)
 {
+	if (!impl_->writable()) {
+		return impl_->read_only();
+	}
 	const auto it = impl_->by_id.find(id);
 	if (it == impl_->by_id.end()) {
 		return fail(ErrorCode::NotFound, "unknown asset id " + to_string(id));
@@ -738,6 +736,9 @@ Result<AssetId> AssetDatabase::commit_import(const PreparedImport& prepared)
 
 Result<AssetId> AssetDatabase::import_source(const fs::path& source, const PreparedImport* prepared)
 {
+	if (!impl_->writable()) {
+		return impl_->read_only();
+	}
 	std::error_code ec;
 	if (!fs::is_regular_file(source, ec)) {
 		return fail(ErrorCode::NotFound, "file not found: " + utf8(source));
@@ -898,7 +899,8 @@ std::vector<AssetId> AssetDatabase::find_missing()
 	std::vector<AssetId> missing;
 	for (auto& [id, e] : impl_->by_id) {
 		std::error_code ec;
-		if (!fs::is_regular_file(impl_->source_of(e.meta), ec)) {
+		// A pack's files are there for as long as the pack is.
+		if (impl_->writable() && !fs::is_regular_file(impl_->source_of(e.meta), ec)) {
 			e.state = AssetState::Missing;
 			missing.push_back(id);
 		} else if (e.state == AssetState::Missing) {
@@ -950,6 +952,11 @@ std::size_t AssetDatabase::cached_count() const noexcept
 const fs::path& AssetDatabase::root() const noexcept
 {
 	return impl_->root;
+}
+
+const std::shared_ptr<const ContentSource>& AssetDatabase::source() const noexcept
+{
+	return impl_->source;
 }
 
 Result<PreparedImport> prepare_import(const fs::path& source, const ImportLimits& limits)

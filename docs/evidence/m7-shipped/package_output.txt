@@ -1,0 +1,18 @@
+Packaging Physics Shooter 1.0 into C:\Users\user\AppData\Local\Temp\engine-m7-shipped\built\Physics Shooter: 1 scenes, 38 assets (19 left out as unused), 4 runtime DLLs.
+  Physics Shooter.exe  7072768 bytes  f1ef94621e1e6b3a40c77ba08ba0acc89f2cb223c05a4855343bdd06ac99eb0c
+  Physics Shooter.pak  23277366 bytes  bcc843bec8fef5439f2cb91187e56af0317dddba66f9c0735c589d3507a1ce1d
+  THIRD_PARTY_NOTICES.txt  32877 bytes  e6cb2f1c4cba58874436b058c41789830af90d582e6316edfe3cf3a1ad115823
+  materials/grid.filamat  17408 bytes  698cc8a4d6ceee40370df7aa13cc1f4671e2fa6b181c76669d0a2bf6e574501d
+  materials/particle_add.filamat  18219 bytes  7ec198f03befb539ccc8032cf43898c6b9ae46775777e2ccbd253fadb691f843
+  materials/particle_transparent.filamat  18257 bytes  8412f385621bba15dbeb3b85e3af4687bea7dda876349002664a4ab6e3da215b
+  materials/pbr_masked.filamat  73969 bytes  e230e533313371602bdc38956846fbc6207bf28bbce6b934bd7b25b1ebb568d7
+  materials/pbr_opaque.filamat  69454 bytes  a840e39d244ea0ab6f4513065d0e274d18fb8afadf1ee57904fd9f850df127be
+  materials/pbr_transparent.filamat  66084 bytes  b286f8cc595b904b202caf8959ec9fead383b0a07996f47e33b643dc8a259113
+  materials/selection_mask.filamat  16703 bytes  2df6fe7b4b80db485ca3ea265b561ad6351b1bdd47bb42953b44f460aa979b73
+  materials/selection_outline.filamat  19325 bytes  92d12c2ff8c9ad1dad4f79ee2b99b56380d9364b83ed7183a21a83ef65195dc9
+  materials/ui.filamat  18339 bytes  2d6f7302d1234b720222db29e08098590bf8cbf0da4ac94deea417e6d1fb09a8
+  msvcp140.dll  557728 bytes  0f885b509a685d2bbfa652fed26b5fb31d88fbdab0a978c641d1c7b8aa460aa9
+  msvcp140_2.dll  280200 bytes  3ea06f0ee098b4823cb79599df3780e7f23cce52c19aac31d2a0d47efe33a5e9
+  vcruntime140.dll  124544 bytes  d5e4d9a3e835fa679450145d6a7d94e36573a509317111904d9b3712c30d9066
+  vcruntime140_1.dll  49792 bytes  1f2d41c4aa5db0bc33ebf7b66d72943a817d7ce6cbe880502a9403823633093f
+Packaged Physics Shooter: 17 files, 31714757 bytes.

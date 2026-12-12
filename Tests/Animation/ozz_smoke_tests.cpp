@@ -67,8 +67,8 @@ struct Pose {
 Pose sample(const ozz::animation::Skeleton& skeleton, const ozz::animation::Animation& clip, float ratio)
 {
 	Pose pose;
-	pose.locals.resize(skeleton.num_soa_joints());
-	pose.models.resize(skeleton.num_joints());
+	pose.locals.resize(std::size_t(skeleton.num_soa_joints()));
+	pose.models.resize(std::size_t(skeleton.num_joints()));
 	ozz::animation::SamplingJob::Context context(skeleton.num_joints());
 	ozz::animation::SamplingJob sampling;
 	sampling.animation = &clip;
@@ -132,14 +132,14 @@ ENGINE_TEST(blends_two_poses_by_weight)
 	layers[0].weight = 0.5f;
 	layers[1].transform = ozz::make_span(raised.locals);
 	layers[1].weight = 0.5f;
-	ozz::vector<ozz::math::SoaTransform> blended(skeleton->num_soa_joints());
+	ozz::vector<ozz::math::SoaTransform> blended(std::size_t(skeleton->num_soa_joints()));
 	ozz::animation::BlendingJob blending;
 	blending.layers = layers;
 	blending.rest_pose = skeleton->joint_rest_poses();
 	blending.output = ozz::make_span(blended);
 	ENGINE_REQUIRE(blending.Run());
 
-	ozz::vector<ozz::math::Float4x4> models(skeleton->num_joints());
+	ozz::vector<ozz::math::Float4x4> models(std::size_t(skeleton->num_joints()));
 	ozz::animation::LocalToModelJob to_model;
 	to_model.skeleton = skeleton.get();
 	to_model.input = ozz::make_span(blended);

@@ -60,7 +60,7 @@ DVec3 rotate(DQuat q, DVec3 v) noexcept
 
 Vec3 rotate(Quat q, Vec3 v) noexcept
 {
-	const DVec3 r = rotate(DQuat{q.x, q.y, q.z, q.w}, DVec3{v.x, v.y, v.z});
+	const DVec3 r = rotate(DQuat{double(q.x), double(q.y), double(q.z), double(q.w)}, DVec3{double(v.x), double(v.y), double(v.z)});
 	return {static_cast<float>(r.x), static_cast<float>(r.y), static_cast<float>(r.z)};
 }
 
@@ -152,7 +152,7 @@ bool is_identity(Quat q) noexcept
 
 Vec3 mul(Vec3 v, DVec3 s) noexcept
 {
-	return {static_cast<float>(v.x * s.x), static_cast<float>(v.y * s.y), static_cast<float>(v.z * s.z)};
+	return {static_cast<float>(double(v.x) * s.x), static_cast<float>(double(v.y) * s.y), static_cast<float>(double(v.z) * s.z)};
 }
 
 // Bakes world scale into a collider. Returns an error message when the shape cannot represent it exactly.
@@ -169,8 +169,8 @@ std::optional<std::string> scale_collider(const Collider& in, const Decomposed& 
 		sphere->center = scale(sphere->center, s);
 	} else if (auto* box = std::get_if<BoxShape>(&out.shape)) {
 		// is_valid() rejected degenerate quaternions, so this normalization is safe.
-		const DQuat q = normalize(DQuat{box->local_pose.rotation.x, box->local_pose.rotation.y, box->local_pose.rotation.z,
-			box->local_pose.rotation.w});
+		const DQuat q = normalize(DQuat{double(box->local_pose.rotation.x), double(box->local_pose.rotation.y), double(box->local_pose.rotation.z),
+			double(box->local_pose.rotation.w)});
 		box->local_pose.rotation = {static_cast<float>(q.x), static_cast<float>(q.y), static_cast<float>(q.z), static_cast<float>(q.w)};
 		if (!uniform && !is_identity(box->local_pose.rotation)) {
 			return "rotated box colliders require uniform world scale";
@@ -748,8 +748,8 @@ std::vector<commands::SetTransform> ScenePhysics::pending_transforms(const Scene
 		if (!record) {
 			continue;
 		}
-		DVec3 position{pose.position.x, pose.position.y, pose.position.z};
-		DQuat rotation = normalize(DQuat{pose.rotation.x, pose.rotation.y, pose.rotation.z, pose.rotation.w});
+		DVec3 position{double(pose.position.x), double(pose.position.y), double(pose.position.z)};
+		DQuat rotation = normalize(DQuat{double(pose.rotation.x), double(pose.rotation.y), double(pose.rotation.z), double(pose.rotation.w)});
 		if (record->parent != 0) {
 			// sync() guaranteed a rigid, uniformly scaled parent when the body was built.
 			const auto parent_world = scene.world_transform(record->parent);
@@ -893,7 +893,7 @@ bool finite_non_negative(float value) noexcept
 float capsule_distance(const Pose& pose, const CapsuleShape& capsule, Vec3 point) noexcept
 {
 	const Vec3 a = transform_point(pose, capsule.point_a), b = transform_point(pose, capsule.point_b);
-	const DVec3 ab{b.x - a.x, b.y - a.y, b.z - a.z}, ap{point.x - a.x, point.y - a.y, point.z - a.z};
+	const DVec3 ab{double(b.x - a.x), double(b.y - a.y), double(b.z - a.z)}, ap{double(point.x - a.x), double(point.y - a.y), double(point.z - a.z)};
 	const double squared = dot(ab, ab);
 	const double t = squared > 1.0e-12 ? std::clamp(dot(ap, ab) / squared, 0.0, 1.0) : 0.0;
 	return static_cast<float>(length(ap - ab * t)) - capsule.radius;
@@ -1285,10 +1285,10 @@ void emit(const LineSink& sink, const CapsuleShape& capsule, int segments)
 	const Vec3 n = scale(axis, 1.0f / len);
 	// Any unit vector not parallel to n, then an orthonormal (u, v) basis around the axis.
 	const Vec3 helper = std::abs(n.y) < 0.9f ? Vec3{0, 1, 0} : Vec3{1, 0, 0};
-	const DVec3 du = cross(DVec3{helper.x, helper.y, helper.z}, DVec3{n.x, n.y, n.z});
+	const DVec3 du = cross(DVec3{double(helper.x), double(helper.y), double(helper.z)}, DVec3{double(n.x), double(n.y), double(n.z)});
 	const DVec3 dun = du * (1.0 / length(du));
 	const Vec3 u{static_cast<float>(dun.x), static_cast<float>(dun.y), static_cast<float>(dun.z)};
-	const DVec3 dv = cross(DVec3{n.x, n.y, n.z}, dun);
+	const DVec3 dv = cross(DVec3{double(n.x), double(n.y), double(n.z)}, dun);
 	const Vec3 v{static_cast<float>(dv.x), static_cast<float>(dv.y), static_cast<float>(dv.z)};
 	const float r = capsule.radius;
 	const int half = (segments + 1) / 2;

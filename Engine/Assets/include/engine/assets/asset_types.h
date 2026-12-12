@@ -102,6 +102,8 @@ struct MeshVertex {
 struct Bounds {
 	std::array<float, 3> min{};
 	std::array<float, 3> max{};
+
+	friend bool operator==(const Bounds&, const Bounds&) = default;
 };
 
 enum class AlphaMode : std::uint8_t {

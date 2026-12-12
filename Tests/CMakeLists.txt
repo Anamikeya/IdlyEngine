@@ -65,6 +65,42 @@ if(TARGET engine::script_world)
 	set_target_properties(script_benchmark PROPERTIES FOLDER "Tests")
 endif()
 
+# The game's runtime without an editor (Milestone 7): the sample played from its folder, and project settings.
+if(TARGET engine::runtime)
+	gameengine_add_test_executable(runtime_tests
+		LABELS runtime integration
+		SOURCES Runtime/runtime_tests.cpp Runtime/vertex_animation_tests.cpp
+		LIBRARIES engine::runtime)
+	target_compile_definitions(runtime_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+endif()
+# Cooking and packaging a game (Milestone 7). The package folder's tests use the player kit the build puts beside them.
+if(TARGET engine::package)
+	gameengine_add_test_executable(package_tests
+		LABELS package integration
+		SOURCES Package/package_tests.cpp Package/package_folder_tests.cpp
+		LIBRARIES engine::package engine::runtime)
+	target_compile_definitions(package_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+	if(TARGET player_kit)
+		add_dependencies(package_tests player_kit)
+		target_compile_definitions(package_tests PRIVATE GAMEENGINE_HAVE_PLAYER_KIT=1)
+	endif()
+endif()
+# The standalone player without its window (Milestone 7): its settings, its log, packs, and the screens and run.
+if(TARGET engine_player_core)
+	gameengine_add_test_executable(player_tests
+		LABELS player integration
+		SOURCES Player/player_tests.cpp
+		LIBRARIES engine_player_core engine::package)
+	target_compile_definitions(player_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+endif()
+
+if(TARGET engine::horde)
+	gameengine_add_test_executable(horde_tests
+		LABELS horde unit
+		SOURCES Horde/horde_tests.cpp
+		LIBRARIES engine::horde)
+endif()
+
 if(TARGET engine::effects)
 	gameengine_add_test_executable(effects_tests
 		LABELS effects unit
@@ -79,7 +115,24 @@ if(TARGET engine::networking)
 			Networking/serialization_tests.cpp
 			Networking/loopback_transport_tests.cpp
 			Networking/connection_manager_tests.cpp
+			Networking/replication_tests.cpp
 		LIBRARIES engine::networking)
+endif()
+
+# Dead Signal's rules, headless (Milestone 8, slice 4).
+if(TARGET dead_signal_net)
+	gameengine_add_test_executable(dead_signal_tests
+		LABELS dead_signal unit
+		SOURCES DeadSignal/sim_tests.cpp DeadSignal/session_tests.cpp
+		LIBRARIES dead_signal_net)
+endif()
+
+# Real UDP on 127.0.0.1 through GameNetworkingSockets. Serial: each test opens real sockets.
+if(TARGET engine::networking_gns)
+	gameengine_add_test_executable(networking_gns_tests
+		LABELS networking gns
+		SOURCES Networking/gns_transport_tests.cpp Networking/replication_gns_tests.cpp
+		LIBRARIES engine::networking_gns)
 endif()
 
 # The editor's foundation without a window. The editor builds on Windows/MSVC only, so its session library may not exist.
@@ -134,7 +187,46 @@ if(TARGET engine_editor_session)
 		SOURCES Editor/editor_shooter_tests.cpp
 		LIBRARIES engine_editor_session)
 	target_compile_definitions(editor_shooter_tests PRIVATE "GAMEENGINE_TEST_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+	gameengine_add_test_executable(project_template_tests
+		LABELS editor unit
+		SOURCES Editor/project_template_tests.cpp
+		LIBRARIES engine_editor_session)
+	target_compile_definitions(project_template_tests PRIVATE "GAMEENGINE_TEST_TEMPLATES_DIR=\"${CMAKE_SOURCE_DIR}/Templates\"")
+	if(TARGET player_kit)
+		add_dependencies(project_template_tests player_kit)
+		target_compile_definitions(project_template_tests PRIVATE GAMEENGINE_HAVE_PLAYER_KIT=1)
+	endif()
+	gameengine_add_test_executable(editor_scene_file_tests
+		LABELS editor unit
+		SOURCES Editor/editor_scene_file_tests.cpp
+		LIBRARIES engine_editor_session)
+	gameengine_add_test_executable(editor_package_tests
+		LABELS editor unit
+		SOURCES Editor/editor_package_tests.cpp
+		LIBRARIES engine_editor_session)
+	target_compile_definitions(editor_package_tests PRIVATE "GAMEENGINE_TEST_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+	if(TARGET player_kit)
+		add_dependencies(editor_package_tests player_kit)
+		target_compile_definitions(editor_package_tests PRIVATE GAMEENGINE_HAVE_PLAYER_KIT=1)
+	endif()
+	# engine_editor --package <project> <folder>: the sample packaged from a command line, twice into one folder, and
+	# refused for a folder with someone's files in it (Milestone 7, slice 4).
+	if(TARGET engine_editor AND TARGET player_kit)
+		add_test(NAME engine.editor.package_command_line
+			COMMAND "${CMAKE_COMMAND}" "-DEDITOR=$<TARGET_FILE:engine_editor>" "-DPROJECT=${CMAKE_SOURCE_DIR}/Samples/PhysicsShooter"
+				"-DFOLDER=${CMAKE_CURRENT_BINARY_DIR}/package-command-line" -P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/package_command_line_test.cmake")
+		set_tests_properties(engine.editor.package_command_line PROPERTIES TIMEOUT 120 LABELS "editor;package;integration")
+	endif()
 	target_compile_definitions(editor_panels_tests PRIVATE "GAMEENGINE_TEST_ASSETS_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/Assets\"")
+	# The same run in the editor's Play and in the player, scene loads included (Milestone 7, slice 5): both hosts, the
+	# cook and the pack.
+	if(TARGET engine_player_core AND TARGET engine::package)
+		gameengine_add_test_executable(play_parity_tests
+			LABELS editor player integration
+			SOURCES Integration/play_parity_tests.cpp
+			LIBRARIES engine_editor_session engine_player_core engine::package)
+		target_compile_definitions(play_parity_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+	endif()
 endif()
 
 if(TARGET engine::online_services)
@@ -147,7 +239,7 @@ endif()
 if(TARGET engine::assets)
 	gameengine_add_test_executable(asset_tests
 		LABELS assets unit
-		SOURCES Assets/asset_tests.cpp Assets/skin_tests.cpp Assets/virtual_path_tests.cpp
+		SOURCES Assets/asset_tests.cpp Assets/skin_tests.cpp Assets/virtual_path_tests.cpp Assets/content_pack_tests.cpp
 		LIBRARIES engine::assets)
 	# Fixtures are read in place from the source tree; mutating cases copy them to the working directory.
 	target_compile_definitions(asset_tests PRIVATE "GAMEENGINE_TEST_ASSETS_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/Assets\""

@@ -6,9 +6,15 @@
 #include <engine/editor/Selection.hpp>
 #include <engine/effects/particles.h>
 #include <engine/gameplay/game.h>
+#include <engine/package/package.h>
 #include <engine/physics/scene_physics.h>
 #include <engine/renderer/RenderSnapshot.hpp>
 #include <engine/renderer/ResourceRegistry.hpp>
+#include <engine/runtime/frame_parts.h>
+#include <engine/runtime/game_content.h>
+#include <engine/runtime/play_session.h>
+#include <engine/runtime/project_settings.h>
+#include <engine/runtime/scene_view.h>
 #include <engine/scripting/scene_values.h>
 #include <engine/scripting/script_loader.h>
 #include <engine/scripting/script_runtime.h>
@@ -75,15 +81,8 @@ struct ViewFlags {
 
 enum class PlayState { Editing, Playing, Paused };
 
-// Time spent in fixed ticks, since the session began. `animation` is posing animators and ragdolls in a tick, and
-// `scripts` running scripts (both of a tick's calls, applying what they changed and carrying out what they asked), each
-// apart from `gameplay`, which is the C++ game. `effects` is advancing Play's particles, once an update, over
-// `effect_updates` updates.
-struct SimulationTiming {
-    std::uint64_t ticks = 0, effect_updates = 0;
-    std::chrono::nanoseconds physics{0}, physics_max{0}, gameplay{0}, animation{0}, animation_max{0}, effects{0}, effects_max{0};
-    std::chrono::nanoseconds scripts{0}, scripts_max{0};
-};
+// Time spent in fixed ticks, since the session began (see runtime::SimulationTiming).
+using SimulationTiming = runtime::SimulationTiming;
 
 // What an import left in the asset folder.
 struct ImportedAsset {
@@ -99,6 +98,14 @@ struct FinishedImport {
     std::uint64_t id = 0;
     bool cancelled = false; // Its result was discarded, and nothing was added.
 };
+// The outcome of Package Project, delivered by poll_package().
+struct FinishedPackage {
+    std::filesystem::path folder;
+    std::string game;
+    Result<package::PackageReport> result = fail(ErrorCode::InvalidState, "Not packaged");
+    std::vector<std::string> problems; // Every problem of the plan, when it had any; result names the first few.
+    bool cancelled = false;            // Cancel stopped it, and the folder is as it was.
+};
 
 // Single owner thread. This owns the actual scene, never a competing authoring model.
 //
@@ -110,12 +117,14 @@ struct FinishedImport {
 // issues). Each play session gets its own bridge that steps once per fixed tick and publishes dynamic
 // poses into the runtime copy through its history-free bus (contracts C-1, C-3).
 class EditorSession {
-    struct Runtime;
     Scene scene_;
     commands::CommandBus bus_{scene_};
     commands::Context context_{"local-editor", 3};
     std::unique_ptr<physics::ScenePhysics> edit_physics_;
-    std::unique_ptr<Runtime> runtime_;
+    std::unique_ptr<runtime::PlaySession> play_; // The run of Play or Simulate; null while editing.
+    // The scene the run started from and its name, which Restart starts again: the editor scene, or one a script loaded.
+    SceneSnapshot play_start_;
+    std::string play_start_name_;
     std::string physics_error_; // Last runtime physics failure; Play is paused when one occurs.
     std::uint64_t play_sessions_ = 0;
     SimulationTiming timing_;
@@ -127,23 +136,10 @@ class EditorSession {
     mutable bool dirty_ = false;
     EntityId view_camera_ = 0;
     std::string view_camera_issue_;
-    // Project assets: <project>/Assets. References resolve once and stay cached until the catalogue changes.
-    struct Resolved {
-        renderer::MeshHandle mesh;
-        renderer::TextureHandle texture;
-        renderer::MaterialHandle material;
-        renderer::EnvironmentHandle environment;
-        std::string problem;
-    };
+    // Project assets: <project>/Assets, as the runtime resolves them (Milestone 7): the catalogue, what is drawn, package
+    // names, and what models give animation and ragdolls. Drafts of materials and effects win over their files.
     std::filesystem::path project_;
-    // Loading an asset to answer a question about it changes no document, so these are mutable.
-    mutable std::optional<assets::AssetDatabase> assets_;
-    mutable renderer::ResourceRegistry resources_;
-    mutable std::map<std::tuple<std::uint64_t, std::string, assets::AssetType>, Resolved> resolved_;
-    // "/Game" and its index, rebuilt when the catalogue's scan count moves on (slice 7).
-    mutable assets::VirtualFileSystem packages_;
-    mutable std::optional<std::uint64_t> packages_scans_;
-    mutable std::vector<std::string> package_conflicts_;
+    runtime::GameContent content_;
     // The scene edits that make every asset reference `fix` changes the way `fix` leaves it.
     std::vector<commands::Command> reference_edits(const std::function<bool(AssetRef &)> &fix) const;
     std::vector<std::string> asset_problems_;
@@ -165,18 +161,6 @@ class EditorSession {
     effects::ParticleSystem edit_particles_{1};
     // Plays the editor scene's animators while editing (view_flags.animations). Play mode has its own, in Runtime.
     animation::AnimationSystem edit_animation_;
-    // Skeletons and clips built from models, by the model data they came from. A model reloaded from disk is new data, so
-    // it gets a new rig. An entry whose model data has been freed is stale: it is rebuilt if asked for, and dropped when
-    // unused assets are released.
-    struct RigEntry { std::weak_ptr<const assets::MeshData> model; std::shared_ptr<const animation::Rig> rig; std::string problem; };
-    struct ClipEntry { std::weak_ptr<const assets::MeshData> model, source; std::shared_ptr<const animation::ClipSet> clips; std::string problem; };
-    mutable std::map<const assets::MeshData *, RigEntry> rigs_;
-    // The flesh of each joint of a model, for sizing ragdolls: the box, in the joint's own space, of the vertices it
-    // moves more than any other joint does. Kept and dropped like rigs.
-    struct FleshEntry { std::weak_ptr<const assets::MeshData> model; std::vector<assets::Bounds> boxes; std::vector<char> any; };
-    mutable std::map<const assets::MeshData *, FleshEntry> flesh_;
-    const FleshEntry &flesh_for(const std::shared_ptr<const assets::MeshData> &) const;
-    mutable std::map<std::pair<const assets::MeshData *, const assets::MeshData *>, ClipEntry> clip_sets_;
     std::deque<animation::AnimationEvent> recent_events_;
     // One ordered history of named steps. A scene step's data lives in the command bus; a material edit carries its own.
     struct MaterialEdit { assets::AssetId id; assets::MaterialData before, after; };
@@ -220,10 +204,18 @@ class EditorSession {
     std::vector<std::uint64_t> import_ids_;
     std::set<std::uint64_t> cancelled_imports_;
     std::uint64_t next_import_id_ = 1;
+    package::PlayerKit player_kit_ = package::player_kit(package::program_folder());
+    // A package being made. Destroyed, it asks the worker to stop, and its future then waits for it.
+    struct PackageJob {
+        std::shared_ptr<package::PackageProgress> progress = std::make_shared<package::PackageProgress>();
+        std::future<FinishedPackage> result;
+        ~PackageJob() { progress->cancel = true; }
+    };
+    std::optional<PackageJob> package_job_;
     std::uint64_t frames_since_trim_ = 0;
     std::uint64_t assets_released_ = 0;
-    const Resolved &resolve(const AssetRef &, assets::AssetType) const;
-    void forget_materials();
+    const runtime::GameContent::Resolved &resolve(const AssetRef &ref, assets::AssetType type) const { return content_.resolve(ref, type); }
+    void forget_materials() { content_.forget_resolved(assets::AssetType::Material); }
     Result<ImportedAsset> finish_import(const assets::PreparedImport &);
     std::set<assets::AssetId> referenced_assets();
     void reconcile();
@@ -380,15 +372,56 @@ public:
     Result<void> step();
     // Discards the runtime scene and returns to the editor scene.
     Result<void> stop();
-    // Throws away the running copy and starts again from the editor scene, staying in Play mode.
+    // Throws away the running copy and starts again from the scene it started from, staying in Play mode: the editor
+    // scene, or the scene a script loaded (Milestone 7, D7).
     Result<void> restart();
     // Advances runtime time while playing: whole fixed_step ticks, at most max_ticks_per_update per call.
-    // Each tick steps the runtime physics.
+    // Each tick steps the runtime physics. A scene a script asks for is started after the tick that asked, in place of
+    // the running one: the open scene as it is in the editor, any other as saved in the project. Stop still returns to
+    // the editor scene.
     void update(std::chrono::nanoseconds elapsed);
     std::uint64_t runtime_ticks() const;
+    // The scene being played, as Game.project names scenes; empty while editing, or for an editor scene not saved in the
+    // project.
+    std::string play_scene() const;
+    // The open scene's name as Game.project names scenes; empty when it is not a file in the project.
+    std::string scene_name() const;
+    // The open scene's file: the one last saved or loaded; empty for a new scene.
+    const std::filesystem::path &document() const { return document_; }
     const SimulationTiming &timing() const { return timing_; }
     // The game the running scene's behaviors set up; null in edit mode and for scenes without one.
     gameplay::Game *game() const;
+    // What the last frame drew of the horde (Milestone 9); nothing outside Play.
+    runtime::HordeDrawStats horde_drawn() const;
+    std::string horde_clip(EntityId spawner, horde::Clip kind) const;
+    // How Play draws hordes: how many agents are skinned, and whether the rest are crowds. Kept across runs.
+    runtime::HordeDrawOptions horde_draw_options;
+    // A Horde Spawner as the view draws it while editing: where its agents appear, on the ground, and what it says.
+    struct HordeGuide {
+        EntityId spawner = 0;
+        std::vector<std::pair<physics::Vec3, physics::Vec3>> lines; // World space.
+        physics::Vec3 label_at;
+        std::string label;
+    };
+    // One per entity with a horde_spawner behavior: its area as a box, or a circle of its scatter round each of its
+    // points (its children, joined to it) or round itself.
+    std::vector<HordeGuide> horde_guides() const;
+    // The horde now, for the Horde panel: nothing playing outside Play or in a scene without spawners.
+    struct HordeSpawnerStats {
+        EntityId spawner = 0;
+        std::string name;
+        bool active = false;
+        std::uint32_t alive = 0, spawned = 0, max_alive = 0, total = 0;
+    };
+    struct HordeStats {
+        bool playing = false;
+        std::size_t alive = 0, agents = 0; // Agents counts the dying too.
+        std::uint64_t hits = 0, kills = 0, attacks = 0;
+        double step_ms = 0, flow_ms = 0;
+        std::vector<HordeSpawnerStats> spawners;
+        runtime::HordeDrawStats drawn;
+    };
+    HordeStats horde_stats() const;
 
     // ---- Physics of the shown scene (edit-mode bridge, or the play session's) ----
     // Brings the edit-mode bridge in line with the editor scene; frame() calls it. Never writes the scene.
@@ -405,6 +438,29 @@ public:
     // The project a scene file belongs to: the nearest folder holding it, or above that, with an `Assets` folder. Empty when
     // there is none.
     static std::filesystem::path project_of(const std::filesystem::path &scene_file);
+    // ---- Project settings (Milestone 7, D2): <project>/Game.project ----
+    // Its file's, or the defaults for a project without one: named after its folder, starting with the open scene.
+    runtime::ProjectSettings project_settings() const;
+    // Whether the project has a Game.project that reads; when it has one that does not, project_settings_problem() says why.
+    bool has_project_settings() const;
+    std::string project_settings_problem() const;
+    // Checks the settings and writes them to the project's Game.project. Not an undo step, like a preference.
+    Result<void> save_project_settings(const runtime::ProjectSettings &);
+    // The project's scene files, as Game.project names them, in path order.
+    std::vector<std::string> project_scenes() const;
+    // ---- Scene files (Milestone 9, slice 0): `scene` is a name as project_scenes() gives it ----
+    // Where the file is.
+    std::filesystem::path project_scene_path(const std::string &scene) const;
+    // Makes it the scene the game starts with, writing Game.project (made with the defaults if there is none).
+    Result<void> set_start_scene(const std::string &scene);
+    // A copy beside it, "<name> copy.scene" or "<name> copy 2.scene" and so on; returns the copy's name.
+    Result<std::string> duplicate_scene(const std::string &scene);
+    // A new file name in the same folder (".scene" is added when missing; no folders). Game.project's start and packaged
+    // scenes follow, and so does the open scene's file if it is this one. Returns the new name.
+    Result<std::string> rename_scene(const std::string &scene, const std::string &new_name);
+    // To the Recycle Bin on Windows (or removed outright when `recycle` is false, and on other systems). The open scene
+    // and the start scene are refused; packaged scenes are taken off Game.project's list.
+    Result<void> delete_scene(const std::string &scene, bool recycle = true);
     // Copies a file into the asset folder; see assets::AssetDatabase::import_file. References are not touched.
     Result<ImportedAsset> import_asset(const std::filesystem::path &file);
     Result<void> rescan_assets();
@@ -418,7 +474,7 @@ public:
 
     // ---- Package names and redirectors (Milestone 5, slice 7; assets/virtual_paths.h) ----
     // The mount point of the project's asset folder.
-    static constexpr std::string_view game_mount = "/Game";
+    static constexpr std::string_view game_mount = runtime::GameContent::game_mount;
     // Mounted on open_project and indexed again whenever the catalogue has been scanned since. Safe to resolve with from
     // any thread; the index is rebuilt here, on the session's.
     const assets::VirtualFileSystem &packages() const;
@@ -477,7 +533,7 @@ public:
     std::optional<ColliderComponent> model_collider(const AssetRef &);
     // Problems with the references in the last frame().
     const std::vector<std::string> &asset_problems() const { return asset_problems_; }
-    const renderer::ResourceRegistry &resources() const { return resources_; }
+    const renderer::ResourceRegistry &resources() const { return content_.resources(); }
     // ---- Poses of skinned models: visual only, never in the scene, its file or its history (Milestone 5, D1) ----
     // Model-space joint transforms frames draw an entity's model with, in its skeleton's order. Null: its rest pose.
     void set_pose(EntityId, renderer::Pose);
@@ -494,6 +550,24 @@ public:
     bool cancel_import(std::uint64_t id);
     // Waits for all of them. Tests and shutdown.
     std::vector<FinishedImport> wait_for_imports();
+
+    // ---- Package Project (Milestone 7, D5): the game in a folder of its own, made on a worker from the files as saved ----
+    // The player and what goes beside it: by default from the folder of the running program, where the build puts them.
+    void set_player_kit(package::PlayerKit kit) { player_kit_ = std::move(kit); }
+    const package::PlayerKit &player_kit() const { return player_kit_; }
+    // What packaging into `folder` would find there, without the plan: for the Package Project dialog.
+    package::PackageFolder inspect_package_folder(const std::filesystem::path &folder) const;
+    // Packages the project with its settings into `folder` on a worker. Fails when no project is open or one is running.
+    Result<void> begin_package(const std::filesystem::path &folder);
+    bool packaging() const { return package_job_.has_value(); }
+    // How far it has got, 0 to 1; negative while it does not know how much there is.
+    double package_progress() const;
+    // Asks it to stop. It stops before anything in the folder changes, and the folder is left as it was.
+    void cancel_package();
+    // The package once it is done; empty while it runs, and when none was started.
+    std::optional<FinishedPackage> poll_package();
+    // Waits for it. Tests and the command line.
+    std::optional<FinishedPackage> wait_for_package();
 
     // ---- Resource lifetime ----
     // Releases the CPU data of assets no scene references; a later reference re-imports from disk. frame() calls this
@@ -661,41 +735,31 @@ public:
     // The sun for the outdoor preset, or the key light for the indoor one.
     Result<commands::Receipt> create_preset_lights(bool outdoor);
 private:
-    void tick();
-    struct EffectSource { assets::AssetId id; std::uint32_t revision = 0; std::shared_ptr<const assets::EffectData> data; };
+    // What a run's ticks leave for the editor: clip events, script messages and errors, and a selection of what is gone;
+    // then the scene a script asked for, started in place of the run.
+    void after_ticks();
+    // A run of `snapshot`, named `name`, as Play and Restart start it.
+    Result<void> start_play(const SceneSnapshot &snapshot, const std::string &name);
+    // The scene a script asked for, read and started in place of the run; the run goes on where it is if it cannot be.
+    void load_play_scene(const std::string &name);
     // The effect a reference names, with a draft winning over the file; `problem` says why there is none.
-    std::optional<EffectSource> effect_source(const AssetRef &, std::string &problem) const;
+    std::optional<runtime::GameContent::EffectSource> effect_source(const AssetRef &ref, std::string &problem) const { return content_.effect_source(ref, problem); }
     effects::ParticleSystem &shown_particles();
     const effects::ParticleSystem &shown_particles() const;
     // Emitters of the shown scene, for its particle system.
     std::vector<effects::EmitterInput> emitter_inputs(const std::vector<EntityRecord> &entities, const std::function<void(const std::string &)> &problem) const;
     // Animators of the shown scene, for its animation system.
     std::vector<animation::AnimatorInput> animator_inputs(const std::vector<EntityRecord> &entities, const std::function<void(const std::string &)> &problem) const;
-    std::shared_ptr<const animation::Rig> rig_for(const std::shared_ptr<const assets::MeshData> &, std::string &problem) const;
-    std::shared_ptr<const animation::ClipSet> clips_for(const EntityRecord &, std::string &problem) const;
-    std::optional<assets::AssetMetadata> asset_meta(const AssetRef &) const;
-    // The model-space transform of a joint of the entity's model as drawn now; empty when it has no such joint.
-    std::optional<animation::JointMatrix> joint_model(EntityId, std::string_view joint) const;
+    std::shared_ptr<const animation::Rig> rig_for(const std::shared_ptr<const assets::MeshData> &data, std::string &problem) const { return content_.rig_for(data, problem); }
+    std::shared_ptr<const animation::ClipSet> clips_for(const EntityRecord &e, std::string &problem) const { return content_.clips_for(e, problem); }
+    std::optional<assets::AssetMetadata> asset_meta(const AssetRef &ref) const { return content_.asset_meta(ref); }
+    // How the shown scene is drawn now: its poses, attachments and ragdolls (Milestone 7).
+    runtime::SceneView view() const;
     // What an attachment on the way up from `id` does to its scene transform: drawn = correction * scene. Identity when
     // nothing is attached. `records` finds entities, so a frame can use its snapshot.
     std::array<double, 16> attachment_correction(EntityId id, const std::function<std::optional<EntityRecord>(EntityId)> &records) const;
     void keep_events(std::vector<animation::AnimationEvent> events);
-    // An entity's ragdoll as the builder reads it: its model, skeleton and plan, and where it is drawn.
-    struct RagdollBuild {
-        std::shared_ptr<const assets::MeshData> model;
-        physics::RagdollPlan plan;
-        std::array<double, 16> world{};
-    };
-    std::optional<RagdollBuild> ragdoll_build(EntityId, std::string &problem) const;
-    // Poses the run's ragdolls from their bodies; tick() calls it after physics.
-    void pose_ragdolls();
-    // The lowest joint of the entity as drawn, in the world: where a foot lands. Its origin when it has no pose.
-    physics::Vec3 lowest_joint(EntityId) const;
-    // Plays what the game asked for on the run's animator: Walk is the Animator's clip, Idle a clip named "idle", Flinch
-    // one named "hit", layered on top. A name that starts with the word wins over one that only has it.
-    void play_cue(EntityId, gameplay::AnimationCue);
-    // Fires the effect of the source's emitter, for the game or a script. Visual only.
-    void fire_effect(const gameplay::EffectEvent &);
+    std::optional<runtime::SceneView::RagdollBuild> ragdoll_build(EntityId, std::string &problem) const;
     // on_stop for the run's scripts, before the run ends.
     void stop_scripts();
     void collect_script_messages();

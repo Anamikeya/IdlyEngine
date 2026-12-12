@@ -5,11 +5,15 @@ add_library(engine_assets STATIC
 	include/engine/assets/asset_database.h
 	include/engine/assets/skeleton.h
 	include/engine/assets/virtual_paths.h
+	include/engine/assets/content_source.h
+	include/engine/assets/content_pack.h
 	src/importers.cpp
 	src/virtual_paths.cpp
 	src/skeleton.cpp
 	src/gltf_importer.cpp
 	src/asset_database.cpp
+	src/content_source.cpp
+	src/content_pack.cpp
 )
 add_library(engine::assets ALIAS engine_assets)
 target_include_directories(engine_assets PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")

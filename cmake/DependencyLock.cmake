@@ -5,6 +5,8 @@
 set(GAMEENGINE_DEPENDENCY_LOCK
 	"box3d|https://github.com/erincatto/box3d|f36d061ba26998c87cb7dc593a4065aaa03fb7eb"
 	"GameNetworkingSockets|https://github.com/ValveSoftware/GameNetworkingSockets|d534c19aa760df3fb75fd20db13ba1932b8a5463"
+	"protobuf|https://github.com/protocolbuffers/protobuf|f0dc78d7e6e331b8c6bb2d5283e06aa26883ca7c"
+	"boringssl|https://github.com/google/boringssl|d3bf4795ad5b79d646cddf2fec687da5b9b502db"
 	"enet|https://github.com/lsalzman/enet|5a9c537fd464b3c6d3c55e1d3bd47588faf71b42"
 	"flecs|https://github.com/SanderMertens/flecs|3988dee756aa047db1ca94e0fd61c9ad737926d8"
 	"filament|https://github.com/google/filament|4e2df5e24d745a332faacccd5dd10660f232e514"

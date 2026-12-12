@@ -15,6 +15,15 @@ bool row_icon(const char *id, float right_offset, bool active, bool eye, const c
     const float size = ImGui::GetFrameHeight() * 0.8f;
     ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - right_offset);
     const auto at = ImGui::GetCursorScreenPos();
+    if (eye) {
+        // The leftmost of the two: what the name or its tag wrote this far right is covered, fading in over a few pixels.
+        auto *under = ImGui::GetWindowDrawList();
+        const ImU32 solid = ImGui::GetColorU32(ImGuiCol_WindowBg), clear = solid & ~IM_COL32_A_MASK;
+        const float top = at.y - ImGui::GetStyle().FramePadding.y * 0.5f, bottom = at.y + ImGui::GetTextLineHeight() + ImGui::GetStyle().FramePadding.y * 0.5f;
+        const float right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+        under->AddRectFilledMultiColor({at.x - px(18), top}, {at.x - px(4), bottom}, clear, solid, solid, clear);
+        under->AddRectFilled({at.x - px(4), top}, {right, bottom}, solid);
+    }
     const bool clicked = ImGui::InvisibleButton(id, {size, ImGui::GetTextLineHeight()});
     ImGui::SetItemTooltip("%s", tooltip);
     const ImU32 color = ImGui::IsItemHovered() ? IM_COL32(255, 255, 255, 255) : active ? IM_COL32(170, 180, 195, 255) : IM_COL32(90, 95, 105, 255);

@@ -5,6 +5,7 @@
 // Not thread safe; use from one thread.
 
 #include "engine/assets/asset_types.h"
+#include "engine/assets/content_source.h"
 #include "engine/assets/virtual_paths.h"
 
 #include <engine/core/Result.hpp>
@@ -69,6 +70,9 @@ class AssetDatabase {
 public:
 	// root must be an existing directory. Nothing is read until scan().
 	static Result<AssetDatabase> open(const std::filesystem::path& root, const ImportLimits& limits = {});
+	// The same over any content: a folder, or a content pack (Milestone 7), which can be read but not changed. Every write
+	// to a pack's database fails with InvalidState and changes nothing.
+	static Result<AssetDatabase> open(std::shared_ptr<const ContentSource> source, const ImportLimits& limits = {});
 
 	~AssetDatabase();
 	AssetDatabase(AssetDatabase&& other) noexcept;
@@ -141,7 +145,10 @@ public:
 	// Drops cached data nobody outside the database references. Returns how many entries were freed.
 	std::size_t unload_unused();
 	[[nodiscard]] std::size_t cached_count() const noexcept;
+	// The folder the database writes to; empty for a content pack.
 	[[nodiscard]] const std::filesystem::path& root() const noexcept;
+	// Where its files come from.
+	[[nodiscard]] const std::shared_ptr<const ContentSource>& source() const noexcept;
 
 private:
 	struct Impl;

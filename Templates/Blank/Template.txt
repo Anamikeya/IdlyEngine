@@ -1,0 +1,5 @@
+TEMPLATE 1
+name "Blank"
+description "An empty level: a floor, the sun, a sky and a camera. Start from nothing."
+project "Project"
+order 1

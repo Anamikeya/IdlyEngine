@@ -569,7 +569,22 @@ struct ScriptRuntime::Impl {
 		game.set_function("phase", [this] { return world().phase(); });
 		game.set_function("win", [this] { world().win(); });
 		game.set_function("lose", [this] { world().lose(); });
+		game.set_function("load_scene", [this](const std::string& scene) { world().load_scene(scene); });
 		engine["game"] = game;
+		// Hordes (Milestone 9): engine.horde.
+		sol::table horde = lua.create_table();
+		horde.set_function("active", [this] { return host && host->has_horde(); });
+		horde.set_function("count", [this] { return static_cast<lua_Integer>(world().horde_alive()); });
+		horde.set_function("kills", [this] { return static_cast<lua_Integer>(world().horde_kills()); });
+		horde.set_function("spawn", [this](const EntityRef& spawner, sol::optional<lua_Integer> count) {
+			return static_cast<lua_Integer>(world().horde_spawn(spawner.id, static_cast<std::size_t>(std::max<lua_Integer>(count.value_or(1), 0))));
+		});
+		horde.set_function("set_spawning", [this](const EntityRef& spawner, bool on) { world().horde_set_spawning(spawner.id, on); });
+		horde.set_function("damage", [this](const Vector3& center, double radius, double amount) {
+			return static_cast<lua_Integer>(world().horde_damage(center, radius, amount));
+		});
+		horde.set_function("kill_all", [this] { world().horde_kill_all(); });
+		engine["horde"] = horde;
 	}
 
 	// Whole numbers go in as Lua integers, so a property of 3 prints as 3, not 3.0.

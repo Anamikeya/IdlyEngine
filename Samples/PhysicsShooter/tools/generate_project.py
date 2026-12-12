@@ -116,6 +116,13 @@ STEP_DUST = effect("footstep_dust", duration=0.6, rate=0, burst=7, lifetime=(0.3
 SLIVERS = effect("glass_slivers", duration=1, rate=0, burst=45, lifetime=(0.4, 1.1), speed=(1.5, 4.5), cone=55, drag=0.4, spin=(-400, 400),
                  size=(0, 0.035, 1, 0.015), color=(0, 0.85, 0.95, 1, 0.9, 1, 0.85, 0.95, 1, 0), emissive_strength=1.5, blend="additive",
                  collide_floor=1, bounce=0.2, max_particles=600)
+# The horde's (Milestone 9): a dark spray where a zombie is hit, and a heavier burst of it with dust where one falls.
+BLOOD = effect("blood_spray", duration=0.6, rate=0, burst=16, lifetime=(0.25, 0.6), speed=(1.5, 3.5), cone=35, acceleration=(0, -9, 0), drag=0.8,
+               size=(0, 0.05, 1, 0.02), color=(0, 0.42, 0.02, 0.02, 1, 1, 0.22, 0.01, 0.01, 0), blend="alpha", collide_floor=1, bounce=0.05,
+               max_particles=500)
+FALL = effect("horde_fall", duration=1.2, rate=0, burst=26, lifetime=(0.5, 1.1), speed=(0.6, 2.2), cone=70, acceleration=(0, -5, 0), drag=1.5,
+              size=(0, 0.09, 1, 0.3), color=(0, 0.3, 0.05, 0.04, 0.8, 1, 0.35, 0.3, 0.27, 0), blend="alpha", collide_floor=1, bounce=0.1,
+              max_particles=600)
 # For the performance scene: looping fountains that each keep 500 particles alive, one kind added, one blended.
 FOUNTAIN_GLOW = effect("stress_fountain_glow", duration=1, rate=300, lifetime=(1.8, 2), speed=(3.5, 5), cone=12, size=(0, 0.06, 1, 0.03),
                        color=(0, 0.4, 0.8, 1, 1, 1, 0.2, 0.5, 1, 0), emissive_strength=2.5, blend="additive", collide_floor=1, bounce=0.35,
@@ -470,8 +477,17 @@ def lighting_test():
     s.write(ROOT / "lighting_test.scene")
 
 
+def project_settings():
+    """Game.project (Milestone 7): what a package of the sample starts with and how its window opens. The other scenes
+    are for measuring and checking, so the package leaves them out. The package's notices carry ASSET_LICENSES.md."""
+    lines = ["ENGINE_PROJECT 1", 'name "Physics Shooter"', 'version "1.0"', 'start_scene "physics_shooter.scene"',
+             'credits "ASSET_LICENSES.md"', "window 1600 900", "fullscreen 0", "vsync 1"]
+    (ROOT / "Game.project").write_text("\n".join(lines) + "\n", newline="\n")
+
+
 physics_shooter()
 physics_shooter(stress=True)
 physics_shooter(movers=500)
 lighting_test()
+project_settings()
 print("Wrote the sample's scenes, materials and .meta files.")

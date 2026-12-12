@@ -1,0 +1,31 @@
+#pragma once
+// The game's HUD, drawn with ImGui from plain data: the editor's Play and the standalone player draw the same one
+// (Milestone 7, D6). Gameplay knows nothing of this; another host can draw the same HudState its own way.
+#include <engine/gameplay/game.h>
+#include <imgui.h>
+#include <cfloat>
+#include <string>
+
+namespace engine::player {
+enum class HudAction { None, Start, Resume, Restart, Stop };
+struct HudOptions {
+    // The Ready screen's title.
+    const char *title = "PHYSICS SHOOTER";
+    // The overlays for Ready, Paused, Won and Lost, with their buttons. A host with menus of its own leaves them out.
+    bool overlays = true;
+};
+// Draws the game's state over the view. `captured`: the mouse is held by the game, so nothing here can be clicked.
+HudAction draw_game_hud(const gameplay::HudState &, ImVec2 origin, ImVec2 size, bool captured, const HudOptions & = {});
+
+// How a game that ended says so: "YOU WIN" or "TIME'S UP", its color, and the score line.
+struct HudEnding {
+    const char *title = "";
+    ImU32 color = 0;
+    std::string detail;
+};
+HudEnding hud_ending(const gameplay::HudState &);
+
+// HUD text, with a soft shadow that keeps it readable over a bright sky; `centered` shrinks a line wider than `width`.
+void hud_text(ImDrawList *, ImVec2 at, float size, ImU32 color, const char *value);
+void hud_centered(ImDrawList *, ImVec2 center, float size, ImU32 color, const char *value, float width = FLT_MAX);
+} // namespace engine::player

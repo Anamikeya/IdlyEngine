@@ -1,0 +1,415 @@
+// The standalone player without its window (Milestone 7, slice 3): the settings it keeps, its log, the game's files
+// from a folder and from a pack, damaged and missing packs, and the screens a person moves between with the run behind
+// them. The real sample, scene, physics, game and scripts; no window, GPU or ImGui.
+#include "engine/test/test.h"
+
+#include <engine/assets/content_pack.h>
+#include <engine/package/cook.h>
+#include <engine/player/log_file.h>
+#include <engine/player/player_game.h>
+#include <engine/player/run_logs.h>
+#include <engine/player/user_settings.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+using namespace engine;
+using namespace engine::player;
+namespace fs = std::filesystem;
+
+namespace {
+
+const fs::path sample = fs::path(GAMEENGINE_SAMPLES_DIR) / "PhysicsShooter";
+
+bool contains(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
+bool any_contains(const std::vector<std::string>& lines, const std::string& part)
+{
+	return std::ranges::any_of(lines, [&](const std::string& line) { return contains(line, part); });
+}
+
+fs::path fresh_folder(const std::string& name)
+{
+	const auto folder = fs::temp_directory_path() / ("engine-player-" + name);
+	fs::remove_all(folder);
+	fs::create_directories(folder);
+	return folder;
+}
+
+std::string file_text(const fs::path& file)
+{
+	std::ifstream in(file, std::ios::binary);
+	std::ostringstream text;
+	text << in.rdbuf();
+	return text.str();
+}
+
+runtime::ProjectSettings sample_settings()
+{
+	const auto read = runtime::read_project_settings(sample);
+	ENGINE_REQUIRE(static_cast<bool>(read));
+	return read.value();
+}
+
+// The sample cooked into a pack, as Package Project ships it.
+fs::path cooked_sample(const fs::path& folder)
+{
+	const auto plan = package::plan_cook(sample, sample_settings());
+	ENGINE_REQUIRE(plan.ok());
+	const auto pack = folder / "Physics Shooter.pak";
+	ENGINE_REQUIRE(static_cast<bool>(package::write_cooked_pack(plan, pack)));
+	return pack;
+}
+
+std::unique_ptr<PlayerGame> open_sample()
+{
+	auto files = open_game_folder(sample);
+	ENGINE_REQUIRE(static_cast<bool>(files));
+	auto game = PlayerGame::open(std::move(files.value()));
+	ENGINE_REQUIRE(static_cast<bool>(game));
+	return std::move(game.value());
+}
+
+void play(PlayerGame& game, int ticks)
+{
+	for (int i = 0; i < ticks; ++i) game.update(runtime::PlaySession::fixed_step);
+}
+
+} // namespace
+
+ENGINE_TEST(user_settings_start_from_the_project_and_survive_a_round_trip)
+{
+	auto project = sample_settings();
+	project.window_width = 1280;
+	project.window_height = 720;
+	project.fullscreen = true;
+	project.vsync = false;
+	const auto defaults = default_user_settings(project);
+	ENGINE_CHECK_EQ(defaults.width, 1280);
+	ENGINE_CHECK_EQ(defaults.height, 720);
+	ENGINE_CHECK(defaults.fullscreen && !defaults.vsync && defaults.mouse_sensitivity == 1 && !defaults.invert_y);
+
+	UserSettings chosen;
+	chosen.width = 1920;
+	chosen.height = 1080;
+	chosen.fullscreen = false;
+	chosen.vsync = true;
+	chosen.mouse_sensitivity = 0.35;
+	chosen.invert_y = true;
+	const auto text = write_user_settings(chosen);
+	ENGINE_CHECK(contains(text, "[display]\nwidth = 1920\nheight = 1080\nfullscreen = 0\nvsync = 1\n"));
+	ENGINE_CHECK(contains(text, "[controls]\nmouse_sensitivity = 0.35\ninvert_y = 1\n"));
+	std::vector<std::string> problems;
+	ENGINE_CHECK(parse_user_settings(text, defaults, &problems) == chosen);
+	ENGINE_CHECK(problems.empty());
+
+	// Written to a folder and read back; nothing is left beside it.
+	const auto folder = fresh_folder("settings") / "Physics Shooter";
+	ENGINE_CHECK(load_user_settings(folder, defaults) == defaults); // No file yet.
+	ENGINE_REQUIRE(static_cast<bool>(save_user_settings(folder, chosen)));
+	ENGINE_CHECK(load_user_settings(folder, defaults) == chosen);
+	chosen.mouse_sensitivity = 2;
+	ENGINE_REQUIRE(static_cast<bool>(save_user_settings(folder, chosen)));
+	ENGINE_CHECK(load_user_settings(folder, defaults) == chosen);
+	std::vector<std::string> names;
+	for (const auto& entry : fs::directory_iterator(folder)) names.push_back(path_text(entry.path().filename()));
+	ENGINE_CHECK(names == std::vector<std::string>{"settings.ini"});
+	fs::remove_all(folder.parent_path());
+}
+
+ENGINE_TEST(a_damaged_settings_file_keeps_the_defaults_for_what_it_cannot_use)
+{
+	UserSettings defaults;
+	const char* text =
+		"# a person's edits\r\n"
+		"[display]\r\n"
+		"width = 1280\r\n"
+		"height = 100\r\n"      // Too small.
+		"fullscreen = maybe\r\n"
+		"vsync = 0\r\n"
+		"width = 1600\r\n"      // Twice: the first is kept.
+		"colour = blue\r\n"
+		"[controls]\r\n"
+		"mouse_sensitivity = 9\r\n" // Above 5.
+		"invert_y = true\r\n"
+		"no equals sign\r\n"
+		"[audio]\r\n"
+		"volume = 3\r\n";
+	std::vector<std::string> problems;
+	const auto s = parse_user_settings(text, defaults, &problems);
+	ENGINE_CHECK_EQ(s.width, 1280);
+	ENGINE_CHECK_EQ(s.height, defaults.height);
+	ENGINE_CHECK_EQ(s.fullscreen, defaults.fullscreen);
+	ENGINE_CHECK(!s.vsync);
+	ENGINE_CHECK_EQ(s.mouse_sensitivity, defaults.mouse_sensitivity);
+	ENGINE_CHECK(s.invert_y);
+	for (const auto* part : {"'height' cannot be '100'", "'fullscreen' cannot be 'maybe'", "'width' is set twice", "Unknown setting 'colour'",
+	                         "'mouse_sensitivity' cannot be '9'", "Line 12 has no '='", "Unknown section [audio]", "Unknown setting 'volume' in [audio]"})
+		ENGINE_CHECK(any_contains(problems, part));
+	ENGINE_CHECK_EQ(problems.size(), std::size_t{8});
+	// Nothing at all, or rubbish: the defaults, and the game still starts.
+	ENGINE_CHECK(parse_user_settings("", defaults) == defaults);
+	ENGINE_CHECK(parse_user_settings(std::string(1000, '\xff'), defaults) == defaults);
+}
+
+ENGINE_TEST(the_settings_screen_offers_sizes_that_fit_the_screen_and_the_current_one)
+{
+	const auto sizes = offered_resolutions(1920, 1080, {1600, 900});
+	ENGINE_CHECK(sizes.front() == std::make_pair(1280, 720));
+	ENGINE_CHECK(sizes.back() == std::make_pair(1920, 1080));
+	ENGINE_CHECK(std::ranges::find(sizes, std::make_pair(1600, 900)) != sizes.end());
+	ENGINE_CHECK(std::ranges::none_of(sizes, [](const auto& s) { return s.first > 1920 || s.second > 1080; }));
+	ENGINE_CHECK(std::ranges::is_sorted(sizes, [](const auto& a, const auto& b) { return std::int64_t(a.first) * a.second < std::int64_t(b.first) * b.second; }));
+	// A size the person chose that is not a common one stays on the list.
+	const auto odd = offered_resolutions(1366, 768, {1000, 700});
+	ENGINE_CHECK(std::ranges::find(odd, std::make_pair(1000, 700)) != odd.end());
+	ENGINE_CHECK(odd.back() == std::make_pair(1366, 768));
+}
+
+ENGINE_TEST(the_log_is_one_file_a_day_with_each_run_added_to_it)
+{
+	const auto folder = fresh_folder("log");
+	const auto name = log_file_name(std::chrono::system_clock::now());
+	ENGINE_CHECK_EQ(name.size(), std::string("2026-11-07.log").size());
+	ENGINE_CHECK(name.ends_with(".log") && name[4] == '-' && name[7] == '-');
+	{
+		LogFile log;
+		ENGINE_REQUIRE(log.open(folder, "Physics Shooter 1.0, from the test"));
+		ENGINE_CHECK(log.file() == folder / "Logs" / name);
+		log.write("error", "The scene a.scene cannot be read\nsecond line");
+	}
+	{
+		LogFile log;
+		ENGINE_REQUIRE(log.open(folder, "the second run"));
+		log.write("info", "again");
+	}
+	const auto text = file_text(folder / "Logs" / name);
+	ENGINE_CHECK(contains(text, "start  Physics Shooter 1.0, from the test\n"));
+	ENGINE_CHECK(contains(text, "error  The scene a.scene cannot be read\n                    second line\n"));
+	ENGINE_CHECK(contains(text, "start  the second run\n"));
+	ENGINE_CHECK(contains(text, "info   again\n"));
+	ENGINE_CHECK(text.find("the second run") > text.find("second line")); // Added, not replaced.
+	fs::remove_all(folder);
+}
+
+ENGINE_TEST(the_game_opens_from_its_folder_and_from_its_pack_alike)
+{
+	const auto folder = fresh_folder("pack");
+	const auto pack = cooked_sample(folder);
+	auto from_folder = open_game_folder(sample);
+	auto from_pack = open_game_pack(pack);
+	ENGINE_REQUIRE(static_cast<bool>(from_folder) && static_cast<bool>(from_pack));
+	ENGINE_CHECK(from_folder.value().settings == from_pack.value().settings);
+	ENGINE_CHECK_EQ(from_pack.value().settings.name, std::string("Physics Shooter"));
+	ENGINE_CHECK_EQ(from_pack.value().where, path_text(pack));
+	const auto a = read_game_scene(*from_folder.value().root, "physics_shooter.scene");
+	const auto b = read_game_scene(*from_pack.value().root, "physics_shooter.scene");
+	ENGINE_REQUIRE(static_cast<bool>(a) && static_cast<bool>(b));
+	ENGINE_CHECK(a.value() == b.value());
+	// The pack's game plays: its start screen, then Play.
+	auto game = PlayerGame::open(std::move(from_pack.value()));
+	ENGINE_REQUIRE(static_cast<bool>(game));
+	auto& g = *game.value();
+	ENGINE_REQUIRE(g.game() != nullptr);
+	ENGINE_REQUIRE(static_cast<bool>(g.choose(Choice::Play)));
+	play(g, 60);
+	ENGINE_CHECK_EQ(g.run().ticks(), std::uint64_t{60});
+	const auto frame = g.frame(16.0 / 9);
+	ENGINE_REQUIRE(static_cast<bool>(frame));
+	ENGINE_CHECK(!frame.value()->objects.empty());
+	const auto messages = g.take_messages();
+	for (const auto& m : messages) std::fprintf(stderr, "%s\n", m.c_str());
+	ENGINE_CHECK(messages.empty()); // Every asset found, and no script error.
+	game.value().reset();
+	fs::remove_all(folder);
+}
+
+ENGINE_TEST(a_missing_or_damaged_pack_is_refused_with_what_to_do)
+{
+	const auto folder = fresh_folder("damaged");
+	const auto missing = open_game_pack(folder / "Physics Shooter.pak");
+	ENGINE_CHECK(!missing && missing.error().code == ErrorCode::NotFound);
+	ENGINE_CHECK(contains(missing.error().message, "Physics Shooter.pak") && contains(missing.error().message, "copy the whole folder"));
+
+	const auto pack = cooked_sample(folder);
+	auto bytes = [&] {
+		std::ifstream in(pack, std::ios::binary);
+		return std::vector<char>(std::istreambuf_iterator<char>(in), {});
+	}();
+	const auto write = [&](const std::vector<char>& data) {
+		std::ofstream out(pack, std::ios::binary | std::ios::trunc);
+		out.write(data.data(), std::streamsize(data.size()));
+	};
+	// A changed byte in the middle, in some asset's bytes: the pack's hashes find it.
+	auto changed = bytes;
+	changed[changed.size() / 2] = char(changed[changed.size() / 2] ^ 0x5a);
+	write(changed);
+	auto damaged = open_game_pack(pack);
+	ENGINE_REQUIRE(static_cast<bool>(damaged)); // The index is whole: the file whose bytes changed is refused when it is read.
+	auto opened = PlayerGame::open(std::move(damaged.value()));
+	std::string said = opened ? std::string() : opened.error().message;
+	if (opened) {
+		for (int i = 0; i < 3; ++i) (void)opened.value()->frame(16.0 / 9);
+		for (const auto& m : opened.value()->take_messages()) said += m + '\n';
+		opened.value().reset();
+	}
+	ENGINE_CHECK(contains(said, "does not match its hash"));
+	// A cut-off pack, and a header that is not a pack's.
+	write(std::vector<char>(bytes.begin(), bytes.begin() + std::ptrdiff_t(bytes.size() / 3)));
+	const auto cut = open_game_pack(pack);
+	ENGINE_CHECK(!cut && contains(cut.error().message, "is damaged") && contains(cut.error().message, "Copy the game's folder again"));
+	auto header = bytes;
+	header[0] = 'X';
+	write(header);
+	const auto not_a_pack = open_game_pack(pack);
+	ENGINE_CHECK(!not_a_pack && contains(not_a_pack.error().message, "is damaged"));
+	fs::remove_all(folder);
+}
+
+ENGINE_TEST(the_start_screen_waits_with_the_run_at_its_first_tick)
+{
+	auto game = open_sample();
+	auto& g = *game;
+	ENGINE_CHECK(g.screen() == Screen::Start);
+	ENGINE_CHECK((g.choices() == std::vector<Choice>{Choice::Play, Choice::Settings, Choice::Quit}));
+	ENGINE_CHECK(!g.wants_mouse());
+	ENGINE_CHECK(g.run().paused());
+	ENGINE_REQUIRE(g.game() != nullptr);
+	ENGINE_CHECK(g.game()->phase() == gameplay::GamePhase::Ready);
+	play(g, 30);
+	ENGINE_CHECK_EQ(g.run().ticks(), std::uint64_t{0});
+	ENGINE_CHECK(static_cast<bool>(g.frame(16.0 / 9))); // The scene shows behind the menu.
+	// What the screen does not offer changes nothing.
+	ENGINE_CHECK(!g.choose(Choice::Resume));
+	ENGINE_CHECK(!g.choose(Choice::Back));
+	g.escape();
+	ENGINE_CHECK(g.screen() == Screen::Start);
+	// Settings, and back where it came from.
+	ENGINE_REQUIRE(static_cast<bool>(g.choose(Choice::Settings)));
+	ENGINE_CHECK(g.screen() == Screen::Settings && g.settings_return() == Screen::Start);
+	ENGINE_CHECK((g.choices() == std::vector<Choice>{Choice::Back}));
+	g.escape();
+	ENGINE_CHECK(g.screen() == Screen::Start);
+	ENGINE_CHECK_EQ(g.runs(), std::uint64_t{1});
+}
+
+ENGINE_TEST(play_pause_settings_restart_and_the_start_screen)
+{
+	auto game = open_sample();
+	auto& g = *game;
+	ENGINE_REQUIRE(static_cast<bool>(g.choose(Choice::Play)));
+	ENGINE_CHECK(g.screen() == Screen::Playing && g.wants_mouse());
+	ENGINE_CHECK(g.game()->phase() == gameplay::GamePhase::Playing);
+	ENGINE_CHECK(g.choices().empty());
+	// The input reaches the run while playing: forward for a second moves the player.
+	const auto player = g.game()->player();
+	const auto start = g.run().scene().world_transform(player)->matrix;
+	gameplay::InputFrame forward;
+	forward.held[std::size_t(gameplay::Action::MoveForward)] = true;
+	for (int i = 0; i < 60; ++i) {
+		g.set_input(forward);
+		g.update(runtime::PlaySession::fixed_step);
+	}
+	ENGINE_CHECK_EQ(g.run().ticks(), std::uint64_t{60});
+	const auto moved = g.run().scene().world_transform(player)->matrix;
+	ENGINE_CHECK(std::abs(moved[12] - start[12]) + std::abs(moved[14] - start[14]) > 1.0);
+
+	// Esc pauses: the run stops, and what was held is let go.
+	g.escape();
+	ENGINE_CHECK(g.screen() == Screen::Paused && !g.wants_mouse() && g.run().paused());
+	ENGINE_CHECK(g.game()->phase() == gameplay::GamePhase::Paused);
+	ENGINE_CHECK((g.choices() == std::vector<Choice>{Choice::Resume, Choice::Restart, Choice::Settings, Choice::StartScreen, Choice::Quit}));
+	play(g, 30);
+	ENGINE_CHECK_EQ(g.run().ticks(), std::uint64_t{60});
+	ENGINE_REQUIRE(static_cast<bool>(g.choose(Choice::Settings)));
+	ENGINE_CHECK(g.screen() == Screen::Settings && g.settings_return() == Screen::Paused);
+	play(g, 30);
+	ENGINE_CHECK_EQ(g.run().ticks(), std::uint64_t{60}); // Still paused behind the settings.
+	ENGINE_REQUIRE(static_cast<bool>(g.choose(Choice::Back)));
+	ENGINE_CHECK(g.screen() == Screen::Paused);
+	g.escape(); // Esc again resumes.
+	ENGINE_CHECK(g.screen() == Screen::Playing && g.game()->phase() == gameplay::GamePhase::Playing);
+	const auto before_still = g.run().scene().world_transform(player)->matrix;
+	play(g, 30); // Forward was let go on pause, so the player stands still.
+	const auto still = g.run().scene().world_transform(player)->matrix;
+	ENGINE_CHECK(std::abs(still[12] - before_still[12]) + std::abs(still[14] - before_still[14]) < 0.5);
+	ENGINE_CHECK_EQ(g.run().ticks(), std::uint64_t{90});
+
+	// Losing the window pauses; input sent then is not passed on.
+	g.focus_lost();
+	ENGINE_CHECK(g.screen() == Screen::Paused);
+	g.set_input(forward);
+	ENGINE_REQUIRE(static_cast<bool>(g.choose(Choice::Resume)));
+	ENGINE_CHECK(g.screen() == Screen::Playing);
+
+	// Restart: a fresh run, playing at once.
+	ENGINE_CHECK(!g.choose(Choice::Settings)); // Not while playing.
+	g.escape();
+	ENGINE_REQUIRE(static_cast<bool>(g.choose(Choice::Restart)));
+	ENGINE_CHECK(g.screen() == Screen::Playing && g.runs() == 2 && g.run().ticks() == 0 && !g.run().paused());
+	ENGINE_CHECK(g.game()->phase() == gameplay::GamePhase::Playing);
+	const auto restarted = g.run().scene().world_transform(g.game()->player())->matrix;
+	ENGINE_CHECK(restarted == start);
+	play(g, 10);
+
+	// The start screen: a fresh run waits again.
+	g.escape();
+	ENGINE_REQUIRE(static_cast<bool>(g.choose(Choice::StartScreen)));
+	ENGINE_CHECK(g.screen() == Screen::Start && g.runs() == 3 && g.run().ticks() == 0 && g.run().paused());
+	ENGINE_CHECK(g.game()->phase() == gameplay::GamePhase::Ready);
+	ENGINE_REQUIRE(static_cast<bool>(g.choose(Choice::Quit)));
+	ENGINE_CHECK(g.quit());
+}
+
+ENGINE_TEST(a_game_won_or_lost_ends_on_its_own_screen)
+{
+	auto game = open_sample();
+	auto& g = *game;
+	ENGINE_REQUIRE(static_cast<bool>(g.choose(Choice::Play)));
+	play(g, 5);
+	g.game()->win();
+	play(g, 1);
+	ENGINE_CHECK(g.screen() == Screen::Ended && !g.wants_mouse());
+	ENGINE_CHECK(g.game()->phase() == gameplay::GamePhase::Won);
+	ENGINE_CHECK((g.choices() == std::vector<Choice>{Choice::Restart, Choice::StartScreen, Choice::Quit}));
+	g.escape(); // Nothing to pause.
+	ENGINE_CHECK(g.screen() == Screen::Ended);
+	const auto ticks = g.run().ticks();
+	play(g, 10); // The world goes on behind the scores.
+	ENGINE_CHECK(g.run().ticks() == ticks + 10);
+	ENGINE_REQUIRE(static_cast<bool>(g.choose(Choice::Restart)));
+	ENGINE_CHECK(g.screen() == Screen::Playing && g.game()->phase() == gameplay::GamePhase::Playing && g.runs() == 2);
+	g.game()->lose();
+	play(g, 1);
+	ENGINE_CHECK(g.screen() == Screen::Ended && g.game()->phase() == gameplay::GamePhase::Lost);
+	ENGINE_REQUIRE(static_cast<bool>(g.choose(Choice::StartScreen)));
+	ENGINE_CHECK(g.screen() == Screen::Start && g.game()->phase() == gameplay::GamePhase::Ready);
+}
+
+ENGINE_TEST(the_frame_looks_through_the_scene_camera_and_the_logs_read_the_run)
+{
+	auto game = open_sample();
+	auto& g = *game;
+	ENGINE_REQUIRE(static_cast<bool>(g.choose(Choice::Play)));
+	play(g, 30);
+	const auto frame = g.frame(16.0 / 9);
+	ENGINE_REQUIRE(static_cast<bool>(frame));
+	ENGINE_CHECK(frame.value()->camera.lens.entity == g.game()->camera());
+	ENGINE_CHECK(frame.value()->objects.size() > 20);
+	ENGINE_CHECK(g.take_messages().empty());
+	// The game log's fields, as the editor writes them.
+	std::ostringstream line;
+	write_game_fields(line, g.run().scene(), *g.game());
+	write_script_fields(line, g.run().scene(), g.run().scripts()->runtime().instances(), g.script_errors());
+	const auto text = line.str();
+	for (const auto* part : {" phase=playing ", " score=0 ", " targets=", " ammo=", " eye=", " event=", " scripts=2 script_errors=0", " s:"})
+		ENGINE_CHECK(contains(text, part));
+	std::ostringstream bodies;
+	write_bodies(bodies, g.run().scene());
+	ENGINE_CHECK(bodies.str().starts_with("bodies ") && bodies.str().ends_with("\n"));
+}

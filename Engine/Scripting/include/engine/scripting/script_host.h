@@ -87,6 +87,23 @@ public:
 	virtual void win() = 0;
 	virtual void lose() = 0;
 
+	// ---- Hordes (Milestone 9): when the game has horde_spawner entities. Without a horde they throw ----
+	[[nodiscard]] virtual bool has_horde() const = 0;
+	[[nodiscard]] virtual std::size_t horde_alive() const = 0;
+	[[nodiscard]] virtual std::uint64_t horde_kills() const = 0;
+	// Agents from a spawner entity now; how many came. A spawner that is not one throws.
+	virtual std::size_t horde_spawn(EntityId spawner, std::size_t count) = 0;
+	virtual void horde_set_spawning(EntityId spawner, bool on) = 0;
+	// Damage to every agent within `radius` of a point, scored like shots; how many it killed.
+	virtual std::size_t horde_damage(const Vector3& center, double radius, double amount) = 0;
+	virtual void horde_kill_all() = 0;
+
+	// ---- Scenes (Milestone 7, D7). With or without a game ----
+	// Asks for the run to go on in another scene of the project, named as Game.project names scenes ("levels/two.scene"):
+	// once this tick ends, the host starts that scene fresh in place of this one. The last call in a tick wins. A name
+	// that is not a scene's throws; one the host cannot find is reported by it, and the run goes on where it is.
+	virtual void load_scene(std::string_view scene) = 0;
+
 	// ---- Time: fixed ticks since the run began ----
 	[[nodiscard]] virtual std::uint64_t ticks() const = 0;
 	[[nodiscard]] virtual double step_seconds() const = 0;

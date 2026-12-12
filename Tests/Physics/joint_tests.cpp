@@ -323,7 +323,7 @@ ENGINE_TEST(ragdoll_plan_gives_long_skinned_bones_capsules_along_them)
 	const humanoid::D3 toe = humanoid::rotate(humanoid::to_dq(calf_rest.rotation), humanoid::to_d3(calf->more[0].point_b)) + humanoid::to_d3(calf_rest.position);
 	const float foot_radius = calf->more[0].radius;
 	ENGINE_CHECK(std::abs(foot_radius - 0.8f * 0.05f) < 1e-4f);
-	ENGINE_CHECK(std::abs(toe.z - (0.2 + 0.3 * 0.05 - foot_radius)) < 1e-4 && std::abs(toe.y - 0.08) < 1e-4 && std::abs(toe.x - 0.1) < 1e-4);
+	ENGINE_CHECK(std::abs(toe.z - (0.2 + 0.3 * 0.05 - double(foot_radius))) < 1e-4 && std::abs(toe.y - 0.08) < 1e-4 && std::abs(toe.x - 0.1) < 1e-4);
 	ENGINE_CHECK_EQ(plan.body_of_joint[std::size_t(humanoid::index_of("foot_l"))], int(calf - plan.bodies.data()));
 	ENGINE_CHECK_EQ(body_for(plan, "forearm_l")->more.size(), std::size_t(1));
 	ENGINE_CHECK(body_for(plan, "head") != nullptr); // Longer than the neck: a body of its own.
@@ -450,7 +450,7 @@ ENGINE_TEST(placing_a_ragdoll_takes_the_velocity_of_the_pose)
 	const float dt = 1.0f / 60.0f;
 	const auto turn = [](double radians) { return std::map<std::string, humanoid::DQ>{{"neck", humanoid::axis_angle({0, 1, 0}, radians)}}; };
 	const auto before = humanoid::posed(turn(0.0), {0, 0, 0});
-	const auto now = humanoid::posed(turn(2.0 * dt), {0, 0, 3.0 * dt});
+	const auto now = humanoid::posed(turn(2.0 * double(dt)), {0, 0, 3.0 * double(dt)});
 	const RagdollDesc desc = place_ragdoll(plan, now, before, dt);
 	ENGINE_REQUIRE(desc.parts.size() == plan.bodies.size());
 	for (const auto& part : desc.parts) {

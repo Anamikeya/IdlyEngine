@@ -1,0 +1,58 @@
+#pragma once
+// What acceptance runs read from a game as it plays, the same from the editor's Play and from the player (Milestone 7,
+// D6): the game's state as text (--game-log) and its timings (--perf-log). Measured where it runs, never estimated.
+#include <engine/gameplay/game.h>
+#include <engine/renderer/DesktopRenderer.hpp> // RendererStats only: no Filament here.
+#include <engine/runtime/play_session.h>
+#include <engine/scene/Scene.hpp>
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <ostream>
+#include <string_view>
+#include <vector>
+
+namespace engine::player {
+
+// The game's part of a --game-log line: " phase=... score=..." to " event=... event_age=...", with the targets standing.
+void write_game_fields(std::ostream &, const Scene &, const gameplay::Game &);
+// " scripts=N script_errors=N" and where each scripted entity is.
+void write_script_fields(std::ostream &, const Scene &, const std::vector<EntityId> &scripted, std::uint64_t errors);
+// A "bodies name=x,y,z ..." line: where each body physics moves is.
+void write_bodies(std::ostream &, const Scene &);
+// " scene=levels/two.scene": the scene being played (Milestone 7, D7), spaces as '_', "-" for one with no name.
+void write_scene_field(std::ostream &, std::string_view scene);
+
+// Frame, physics and render timings over a run.
+struct PerformanceLog {
+    std::chrono::nanoseconds startup{0};
+    std::vector<float> frame_ms;
+    double render_ms_total = 0, gpu_ms_total = 0, update_ms_total = 0, build_ms_total = 0;
+    std::uint64_t frames = 0, loops = 0, gpu_samples = 0;
+    std::chrono::steady_clock::time_point last_drawn{};
+    renderer::RendererStats last;
+    int bodies = 0;
+    // What the drawn frames held: particles drawn, skinned objects and animators running.
+    double particles_total = 0;
+    std::size_t particles_peak = 0, skinned_peak = 0, posed_peak = 0, animators_peak = 0;
+    // Frames over 100 ms, a hitch anyone would see, and when the first 16 of them ended, in seconds since the log began.
+    std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
+    std::size_t slow_frames = 0;
+    std::vector<double> slow_at_s;
+    // Where the slowest frame's time went: the loops since the frame before it, which may be several when Filament skips.
+    std::chrono::nanoseconds pending_update{0}, pending_build{0}, pending_render{0}, pending_scripts{0};
+    float slowest = 0;
+    double slowest_update_ms = 0, slowest_build_ms = 0, slowest_render_ms = 0;
+    // Each drawn frame's CPU time, every loop since the frame before it (update, UI and snapshot, render call), and the
+    // part of it scripts took.
+    std::vector<float> cpu_frame_ms, script_frame_ms;
+    // Filament may skip a frame when the GPU is behind, so only frames it drew count. `update` is the update this loop
+    // (ticks, particles, animation), `scripts` the part of it running scripts, `build` the UI and the frame snapshot,
+    // `took` the render call.
+    void rendered(bool drawn, std::chrono::nanoseconds took, std::chrono::nanoseconds update, std::chrono::nanoseconds scripts,
+                  std::chrono::nanoseconds build, const renderer::RendererStats &stats, int body_count, std::size_t animators);
+    void write(const std::filesystem::path &path, const runtime::SimulationTiming &timing, std::size_t script_instances);
+};
+
+} // namespace engine::player

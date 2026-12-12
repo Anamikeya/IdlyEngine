@@ -7,17 +7,6 @@
 #include <utility>
 
 namespace engine::editor {
-void UiMap::flush() {
-    if (!enabled()) return;
-    const auto now = std::chrono::steady_clock::now();
-    if (now - last_write_ < std::chrono::milliseconds(50)) return;
-    std::string text;
-    for (const auto &[name, r] : items_)
-        text += name + '\t' + std::to_string(r[0]) + '\t' + std::to_string(r[1]) + '\t' + std::to_string(r[2]) + '\t' + std::to_string(r[3]) + '\n';
-    if (text == written_) return;
-    last_write_ = now;
-    if (write_text_file(file_, text)) written_ = std::move(text);
-}
 EditorUI::EditorUI(EditorSession &s, renderer::DesktopRenderer &r, GameInput &g, GLFWwindow *w) : session(s), renderer(r), game_input(g), window(w) {
     std::snprintf(scene_path.data(), scene_path.size(), "%s", "Untitled.scene");
     std::snprintf(new_material_name.data(), new_material_name.size(), "%s", "New Material");
@@ -89,6 +78,7 @@ void EditorUI::open_sample() {
     if (!report(session.open_project(sample_project), "Opened the Physics Shooter sample project")) return;
     set_scene_path(sample_project / sample_scene);
     announce(session.load(scene_path.data()), "Scene loaded. Press Play, then click the view to start.");
+    remember_project();
 }
 void EditorUI::create_project(const std::filesystem::path &folder) {
     std::error_code error;
@@ -98,17 +88,23 @@ void EditorUI::create_project(const std::filesystem::path &folder) {
     if (!report(session.new_scene(), "New scene")) return;
     set_scene_path(folder / "main.scene");
     announce(session.save(scene_path.data()), "Scene saved");
+    remember_project();
 }
 void EditorUI::open_project(const std::filesystem::path &folder) {
-    if (!report(session.open_project(folder), "Project opened")) return;
-    set_scene_path(folder / "main.scene");
-    std::error_code error;
-    if (std::filesystem::is_regular_file(scene_path.data(), error)) announce(session.load(scene_path.data()), "Scene loaded (undoable)");
+    enter_project(folder);
+    if (!launcher_error.empty()) { log_error(launcher_error); launcher_error.clear(); }
 }
 void EditorUI::perform(Pending action) {
+    if (action == Pending::Quit || action == Pending::OpenSample || action == Pending::NewProject || action == Pending::OpenProject || action == Pending::Browser)
+        save_project_thumbnail();
+    if (action == Pending::Browser) open_launcher();
     if (action == Pending::NewScene && report(session.new_scene(), "New scene"))
         std::snprintf(scene_path.data(), scene_path.size(), "%s", "Untitled.scene");
-    if (action == Pending::Load) load_scene(scene_path.data());
+    if (action == Pending::Load) {
+        const auto file = load_target.empty() ? utf8_path(scene_path.data()) : std::exchange(load_target, {});
+        set_scene_path(file);
+        load_scene(file);
+    }
     if (action == Pending::OpenSample) open_sample();
     if (action == Pending::NewProject) create_project(utf8_path(project_path.data()));
     if (action == Pending::OpenProject) open_project(utf8_path(project_path.data()));
@@ -137,12 +133,19 @@ void EditorUI::request(Pending action) {
 void EditorUI::confirm() {
     if (confirm_requested) { ImGui::OpenPopup("Unsaved changes"); confirm_requested = false; }
     if (!ImGui::BeginPopupModal("Unsaved changes", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
-    const char *verb = pending == Pending::Quit ? "closing" : pending == Pending::Load ? "loading" : pending == Pending::NewScene ? "starting a new scene" : "opening another project";
-    ImGui::Text("The scene has unsaved changes. Save them to '%s' before %s?", scene_path.data(), verb);
+    const char *verb = pending == Pending::Quit ? "closing" : pending == Pending::Load ? "loading" : pending == Pending::NewScene ? "starting a new scene"
+                     : pending == Pending::Browser ? "leaving for the Project Browser" : "opening another project";
+    // The open scene's own file; a new scene that was never saved goes to the toolbar's field, as Save does.
+    const std::filesystem::path own = session.document().empty() ? utf8_path(scene_path.data()) : session.document();
+    const auto own_text = own.u8string();
+    ImGui::Text("The scene has unsaved changes. Save them to '%s' before %s?", reinterpret_cast<const char *>(own_text.c_str()), verb);
     Pending run = Pending::None;
-    if (ImGui::Button("Save")) { if (announce(session.save(scene_path.data()), "Scene saved")) run = pending; pending = Pending::None; ImGui::CloseCurrentPopup(); }
+    if (ImGui::Button("Save")) { if (announce(session.save(own), "Scene saved")) run = pending; pending = Pending::None; ImGui::CloseCurrentPopup(); }
+    mark("Unsaved.Save");
     ImGui::SameLine(); if (ImGui::Button("Discard changes")) { run = pending; pending = Pending::None; ImGui::CloseCurrentPopup(); }
-    ImGui::SameLine(); if (ImGui::Button("Cancel")) { pending = Pending::None; ImGui::CloseCurrentPopup(); }
+    mark("Unsaved.Discard");
+    ImGui::SameLine(); if (ImGui::Button("Cancel")) { pending = Pending::None; load_target.clear(); ImGui::CloseCurrentPopup(); }
+    mark("Unsaved.Cancel");
     ImGui::EndPopup();
     if (run != Pending::None) perform(run);
 }
@@ -158,9 +161,9 @@ void EditorUI::docking() {
     if (node && !node->IsSplitNode() && node->Windows.empty()) {
         ImGuiID center = dock, left = 0, right = 0, bottom = 0, top = 0;
         ImGui::DockBuilderSetNodeSize(dock, ImGui::GetMainViewport()->Size);
-        ImGui::DockBuilderSplitNode(center, ImGuiDir_Up, 0.12f, &top, &center);
+        ImGui::DockBuilderSplitNode(center, ImGuiDir_Up, 0.08f, &top, &center);
         ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.19f, &left, &center);
-        ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.28f, &right, &center);
+        ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.30f, &right, &center);
         ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.34f, &bottom, &center);
         ImGuiID assets = 0, messages_dock = 0;
         ImGui::DockBuilderSplitNode(bottom, ImGuiDir_Left, 0.68f, &assets, &messages_dock);
@@ -180,21 +183,26 @@ void EditorUI::docking() {
 }
 void EditorUI::toolbar() {
     if (!show_toolbar) return;
-    if (!begin_panel("Toolbar", "Toolbar", context::global, &show_toolbar)) { ImGui::End(); return; }
+    // A strip, not a tabbed panel: it has no tab or title of its own while docked.
+    ImGuiWindowClass strip;
+    strip.DockNodeFlagsOverrideSet = ImGuiDockNodeFlags_NoTabBar;
+    ImGui::SetNextWindowClass(&strip);
+    if (!begin_panel("Toolbar", "Toolbar", context::global, &show_toolbar, ImGuiWindowFlags_NoScrollbar)) { ImGui::End(); return; }
     const auto state = session.play_state();
+    const auto divider = [] { ImGui::SameLine(0, px(10)); ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical); ImGui::SameLine(0, px(10)); };
     command_button("File.NewScene", "New");
     ImGui::SameLine(); command_button("Create.Cube", "+ Cube");
     ImGui::SameLine(); if (tip_button("Create...", "Choose what to add to the scene")) ImGui::OpenPopup("Create");
     mark("Toolbar.Create");
     create_menu();
-    ImGui::SameLine(); command_button("Edit.Duplicate");
+    divider(); command_button("Edit.Duplicate");
     ImGui::SameLine(); command_button("Edit.Delete");
     ImGui::SameLine(); command_button("Viewport.FocusSelected", "Focus");
-    ImGui::SameLine(); command_button("Edit.Undo");
+    divider(); command_button("Edit.Undo");
     ImGui::SameLine(); command_button("Edit.Redo");
-    ImGui::SameLine(); command_button("File.Save");
+    divider(); command_button("File.Save");
     ImGui::SameLine(); command_button("File.LoadFromPath");
-    ImGui::SameLine(); ImGui::TextDisabled("|"); ImGui::SameLine();
+    divider();
     ImGui::BeginDisabled(playing());
     if (tip_button("Project...", "Create or open a project folder")) ImGui::OpenPopup("Project menu");
     ImGui::EndDisabled();
@@ -206,21 +214,34 @@ void EditorUI::toolbar() {
         command_item("File.OpenProject");
         ImGui::EndPopup();
     }
-    ImGui::SameLine(); ImGui::TextDisabled("|"); ImGui::SameLine();
+    divider();
+    // Play is green while editing, and Stop red while a run can be stopped: the two that change what the editor is doing.
+    ImGui::PushStyleColor(ImGuiCol_Button, state == PlayState::Editing ? ImVec4{0.16f, 0.42f, 0.24f, 1} : ImGui::GetStyleColorVec4(ImGuiCol_Button));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, state == PlayState::Editing ? ImVec4{0.20f, 0.54f, 0.30f, 1} : ImGui::GetStyleColorVec4(ImGuiCol_ButtonHovered));
     command_button(state == PlayState::Playing ? "Play.Pause" : state == PlayState::Paused ? "Play.Resume" : "Play.Play");
+    ImGui::PopStyleColor(2);
     if (state == PlayState::Editing) { ImGui::SameLine(); command_button("Play.Simulate"); }
     else { ImGui::SameLine(); command_button("Play.Eject", session.ejected() ? "Possess" : "Eject"); }
     ImGui::SameLine(); command_button("Play.Step");
-    ImGui::SameLine(); command_button("Play.Stop");
     ImGui::SameLine();
+    ImGui::PushStyleColor(ImGuiCol_Button, playing() ? ImVec4{0.52f, 0.18f, 0.17f, 1} : ImGui::GetStyleColorVec4(ImGuiCol_Button));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, playing() ? ImVec4{0.66f, 0.23f, 0.21f, 1} : ImGui::GetStyleColorVec4(ImGuiCol_ButtonHovered));
+    command_button("Play.Stop");
+    ImGui::PopStyleColor(2);
+    ImGui::SameLine(0, px(14)); ImGui::AlignTextToFramePadding();
     if (playing()) {
         const char *what = state == PlayState::Paused ? "PAUSED" : session.simulating() ? "SIMULATING" : session.ejected() ? "EJECTED" : "PLAYING";
         ImGui::TextColored({0.45f, 0.85f, 0.45f, 1}, "%s  tick %llu", what, static_cast<unsigned long long>(session.runtime_ticks()));
     }
     else ImGui::TextDisabled("Revision %llu%s", static_cast<unsigned long long>(session.commands().revision()), session.dirty() ? "  (unsaved)" : "");
-    ImGui::SetNextItemWidth(px(490)); ImGui::InputText("Scene file", scene_path.data(), scene_path.size());
+    // Second row: the scene's file, with the room the window has left after the gizmo's choices.
+    ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Scene"); ImGui::SameLine();
+    const float after = px(110) + px(100) + ImGui::GetFrameHeight() + ImGui::CalcTextSize("Colliders").x + ImGui::GetStyle().ItemSpacing.x * 4 + px(24);
+    ImGui::SetNextItemWidth(std::clamp(ImGui::GetContentRegionAvail().x - after, px(160), px(640)));
+    ImGui::InputText("##Scene file", scene_path.data(), scene_path.size());
+    ImGui::SetItemTooltip("The file Save writes and Load reads");
     mark("Toolbar.ScenePath");
-    ImGui::SameLine(); ImGui::SetNextItemWidth(px(110)); ImGui::Combo("##operation", &operation, "Move\0Rotate\0Scale\0");
+    divider(); ImGui::SetNextItemWidth(px(110)); ImGui::Combo("##operation", &operation, "Move\0Rotate\0Scale\0");
     ImGui::SameLine(); ImGui::SetNextItemWidth(px(100)); ImGui::Combo("##coordinates", &coordinates, "Local\0World\0");
     ImGui::SameLine(); command_checkbox("Viewport.ToggleColliders", "Colliders");
     ImGui::End();
@@ -249,6 +270,13 @@ void EditorUI::duplicate_selection() { if (session.selection()) report(session.d
 void EditorUI::delete_selection() { if (session.selection()) report(session.delete_selection(), "Deleted entity subtree"); }
 void EditorUI::draw() {
     ui_map.begin_frame();
+    if (launcher_open) {
+        // The Project Browser has the window to itself; nothing else is drawn or takes keys.
+        launcher();
+        toast_windows();
+        ui_map.flush();
+        return;
+    }
     hovered_context = {}; focused_context = {};
     // Claimed, so that releasing Alt after Alt+drag does not move the keyboard to the menu bar.
     if (ImGui::GetIO().KeyAlt) ImGui::SetKeyOwner(ImGuiMod_Alt, ImGui::GetID("##alt-for-viewport"));
@@ -256,17 +284,21 @@ void EditorUI::draw() {
     const bool rebinding_at_frame_start = !rebind_command.empty();
     for (const auto &file : std::exchange(dropped_files, {})) import_file(file);
     finish_imports();
+    finish_package();
     report_scripts();
     main_menu();
     // Before the viewport: it extracts the frame, whose handles must be those of the latest import or reload.
-    docking(); toolbar(); hierarchy(); lighting(); material_editor(); effect_editor(); animation_panel(); inspector(); assets(); script_editor(); viewport();
+    docking(); toolbar(); hierarchy(); lighting(); material_editor(); effect_editor(); animation_panel(); horde_panel(); inspector(); assets(); script_editor(); viewport();
     console_panel();
     message_log_panel();
     picker_window();
     history_panel();
     shortcuts_panel();
+    project_settings_panel();
     confirm();
     project_dialog();
+    scene_dialogs();
+    package_dialog();
     layout_dialog();
     toast_windows();
     cheat_sheet_overlay();

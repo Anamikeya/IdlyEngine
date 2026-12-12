@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
+#include <numbers>
 #include <fstream>
 #include <limits>
 #include <set>
@@ -24,6 +26,7 @@
 #ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>
+#include <shellapi.h>
 #endif
 
 namespace engine::editor {
@@ -178,28 +181,6 @@ Result<EditorViewState> read_view_state(std::string_view text) {
     }
     return state;
 }
-struct EditorSession::Runtime {
-    Scene scene;
-    commands::CommandBus bus{scene, 0}; // Runtime edits are discarded on stop, so they keep no history.
-    std::unique_ptr<physics::ScenePhysics> physics; // Destroyed before the bus and scene (C-3).
-    std::unique_ptr<gameplay::Game> game; // Holds references to the three above.
-    std::unique_ptr<scripting::ScriptWorld> scripts; // Holds references to the four above (Milestone 6).
-    effects::ParticleSystem particles{1}; // The same seed each run, so a run's particles repeat.
-    animation::AnimationSystem animation; // Ticks with the game, so what gameplay plays is in step with it.
-    // Entities lying as ragdolls: their bodies are in `physics`; this turns them back into a pose each tick (D7).
-    struct RagdollRun {
-        std::uint64_t id = 0;
-        std::vector<int> parents;                // Of the model's joints.
-        std::vector<animation::JointMatrix> base; // The pose it fell from; joints without a body keep its local transforms.
-        std::vector<glm::dvec3> scales;          // Each joint's world scale when it fell, which bodies do not carry.
-        renderer::Pose pose;
-    };
-    std::map<EntityId, RagdollRun> ragdolls;
-    std::vector<std::string> game_issues; // Requests of the game that could not be carried out, newest last.
-    bool paused = false;
-    std::uint64_t ticks = 0;
-    std::chrono::nanoseconds accumulated{0};
-};
 namespace {
 std::unique_ptr<physics::ScenePhysics> make_physics(bool simulate) {
     physics::WorldConfig config;
@@ -210,7 +191,6 @@ std::unique_ptr<physics::ScenePhysics> make_physics(bool simulate) {
     result->set_simulation_enabled(simulate);
     return result;
 }
-const commands::Context physics_context{"physics", 3};
 }
 std::size_t apply_selection_tags(Scene &scene, const SelectionSet &selection) {
     auto &world = scene.ecs().native();
@@ -234,9 +214,19 @@ std::size_t apply_selection_tags(Scene &scene, const SelectionSet &selection) {
     }
     return changed;
 }
-EditorSession::EditorSession() : edit_physics_(make_physics(false)) { (void)packages_.mount(game_mount, asset_folder()); }
+EditorSession::EditorSession() : edit_physics_(make_physics(false)) {
+    (void)content_.mount(asset_folder());
+    content_.material_draft = [this](assets::AssetId id) -> const assets::MaterialData * {
+        const auto found = material_drafts_.find(id);
+        return found == material_drafts_.end() ? nullptr : &found->second;
+    };
+    content_.effect_draft = [this](assets::AssetId id) -> const assets::EffectData * {
+        const auto found = effect_drafts_.find(id);
+        return found == effect_drafts_.end() ? nullptr : &found->second;
+    };
+}
 EditorSession::~EditorSession() = default;
-const Scene &EditorSession::scene() const { return runtime_ ? runtime_->scene : scene_; }
+const Scene &EditorSession::scene() const { return play_ ? play_->scene() : scene_; }
 void EditorSession::reconcile() { selection_.retain([this](EntityId id) { return scene().inspect(id).has_value(); }); }
 void EditorSession::select(EntityId id) { selection_.set(scene().inspect(id) ? id : 0); }
 void EditorSession::select_all() {
@@ -266,7 +256,7 @@ void EditorSession::sync_history() {
         if (it->scene) { it = undo_steps_.erase(it); --scene_steps; } else ++it;
 }
 Result<void> EditorSession::begin_transaction(std::string name) {
-    if (transaction_depth_++ == 0 && !runtime_) {
+    if (transaction_depth_++ == 0 && !play_) {
         transaction_cancelled_ = false;
         transaction_name_ = name;
         transaction_folders_.reset();
@@ -314,14 +304,14 @@ Result<void> EditorSession::jump_history(std::size_t position) {
     return {};
 }
 Result<void> EditorSession::editing_only(const char *action) const {
-    if (runtime_) return fail(ErrorCode::InvalidState, std::string(action) + " is unavailable in Play mode; press Stop first");
+    if (play_) return fail(ErrorCode::InvalidState, std::string(action) + " is unavailable in Play mode; press Stop first");
     return {};
 }
 Result<commands::Receipt> EditorSession::execute(commands::Command cmd, std::string_view label) {
-    if (runtime_) {
+    if (play_) {
         if (std::holds_alternative<commands::ReplaceScene>(cmd))
             return fail(ErrorCode::InvalidState, "Replacing the scene is unavailable in Play mode; press Stop first");
-        auto result = runtime_->bus.execute(context_, runtime_->bus.revision(), std::move(cmd));
+        auto result = play_->bus().execute(context_, play_->bus().revision(), std::move(cmd));
         reconcile();
         return result;
     }
@@ -331,10 +321,10 @@ Result<commands::Receipt> EditorSession::execute(commands::Command cmd, std::str
     return result;
 }
 Result<commands::Receipt> EditorSession::execute(std::span<const commands::Command> batch, std::string_view label) {
-    if (runtime_) {
+    if (play_) {
         if (std::ranges::any_of(batch, [](const commands::Command &c) { return std::holds_alternative<commands::ReplaceScene>(c); }))
             return fail(ErrorCode::InvalidState, "Replacing the scene is unavailable in Play mode; press Stop first");
-        auto result = runtime_->bus.execute(context_, runtime_->bus.revision(), batch);
+        auto result = play_->bus().execute(context_, play_->bus().revision(), batch);
         reconcile();
         return result;
     }
@@ -363,15 +353,15 @@ Result<commands::Receipt> EditorSession::undo() {
         receipt = r.value();
     }
     if (step.material) {
-        if (auto saved = assets_->save_material(step.material->id, step.material->before); !saved) return saved.error();
+        if (auto saved = content_.database()->save_material(step.material->id, step.material->before); !saved) return saved.error();
         forget_materials();
     }
     if (step.effect) {
-        if (auto saved = assets_->save_effect(step.effect->id, step.effect->before); !saved) return saved.error();
+        if (auto saved = content_.database()->save_effect(step.effect->id, step.effect->before); !saved) return saved.error();
         effect_drafts_.erase(step.effect->id);
     }
     if (step.events)
-        if (auto saved = assets_->set_clip_events(step.events->id, step.events->before); !saved) return saved.error();
+        if (auto saved = content_.database()->set_clip_events(step.events->id, step.events->before); !saved) return saved.error();
     if (step.folders) { view_state_.folders = step.folders->before; store_view_state(); }
     redo_steps_.push_back(std::move(step));
     undo_steps_.pop_back();
@@ -390,15 +380,15 @@ Result<commands::Receipt> EditorSession::redo() {
         receipt = r.value();
     }
     if (step.material) {
-        if (auto saved = assets_->save_material(step.material->id, step.material->after); !saved) return saved.error();
+        if (auto saved = content_.database()->save_material(step.material->id, step.material->after); !saved) return saved.error();
         forget_materials();
     }
     if (step.effect) {
-        if (auto saved = assets_->save_effect(step.effect->id, step.effect->after); !saved) return saved.error();
+        if (auto saved = content_.database()->save_effect(step.effect->id, step.effect->after); !saved) return saved.error();
         effect_drafts_.erase(step.effect->id);
     }
     if (step.events)
-        if (auto saved = assets_->set_clip_events(step.events->id, step.events->after); !saved) return saved.error();
+        if (auto saved = content_.database()->set_clip_events(step.events->id, step.events->after); !saved) return saved.error();
     if (step.folders) { view_state_.folders = step.folders->after; store_view_state(); }
     undo_steps_.push_back(std::move(step));
     redo_steps_.pop_back();
@@ -468,7 +458,7 @@ Result<Transform> EditorSession::local_from_world(EntityId parent, const WorldTr
         // The frame the entity's transform is relative to, as drawn: its parent's, then the joint it is attached to.
         auto frame = glm::make_mat4(drawn_world(parent)->matrix.data());
         if (bone)
-            if (const auto joint = joint_model(parent, *bone)) frame *= glm::dmat4(glm::make_mat4(joint->data()));
+            if (const auto joint = view().joint_model(parent, *bone)) frame *= glm::dmat4(glm::make_mat4(joint->data()));
         local = glm::inverse(frame) * local;
     }
     glm::dvec3 scale, position, skew;
@@ -582,7 +572,7 @@ Result<void> EditorSession::end_drag() {
 Result<void> EditorSession::cancel_drag() {
     if (!dragging()) return fail(ErrorCode::InvalidState, "No drag is in progress");
     // A runtime scene keeps no record to restore from, so it is put back by hand.
-    if (runtime_) {
+    if (play_) {
         WorldTransform unchanged;
         std::copy_n(glm::value_ptr(glm::dmat4(1)), 16, unchanged.matrix.begin());
         if (auto restored = update_drag(unchanged); !restored) return restored;
@@ -647,7 +637,7 @@ std::pair<EntityId, std::optional<double>> EditorSession::cast_ray(const rendere
         // The local ray is not normalized, so t stays a world-space distance along the ray.
         const glm::dvec3 origin(inverse * a), ray(inverse * d);
         // Models are tested by their bounding box.
-        const auto data = resources_.find(object.mesh);
+        const auto data = content_.resources().find(object.mesh);
         const auto box = data ? model_box(object, *data) : assets::Bounds{};
         const double t = data ? box_hit(vector(box.min), vector(box.max), origin, ray, nearest) : hit(object.mesh, origin, ray, nearest);
         if (t >= 0 && t < nearest) { nearest = t; entity = object.entity; }
@@ -712,7 +702,7 @@ std::optional<Vec3> EditorSession::nearest_vertex(const renderer::FrameSnapshot 
     for (const auto &object : frame.objects) {
         if (exclude.contains(object.entity) || object.entity >= renderer::runtime_object_base) continue;
         const auto world = glm::make_mat4(object.world.matrix.data());
-        if (const auto data = resources_.find(object.mesh)) {
+        if (const auto data = content_.resources().find(object.mesh)) {
             // A model far from the cursor is passed over by its box, so one with many vertices costs nothing unless near.
             // A skinned model's box and vertices are where its pose, or its rest pose, puts them.
             auto palette = posed_palette(object, *data);
@@ -939,8 +929,8 @@ std::vector<commands::Command> EditorSession::reference_edits(const std::functio
 }
 Result<void> EditorSession::rename_asset(assets::AssetId id, const std::string &new_path) {
     if (auto allowed = editing_only("Renaming an asset"); !allowed) return allowed;
-    if (!assets_) return fail(ErrorCode::NotFound, "No asset folder");
-    const auto before = assets_->find(id);
+    if (!content_.database()) return fail(ErrorCode::NotFound, "No asset folder");
+    const auto before = content_.database()->find(id);
     if (!before) return fail(ErrorCode::NotFound, "unknown asset id " + assets::to_string(id));
     // A package name: "/Game/Textures/Walls/Brick", in any case, keeping the file's extension when it gives none.
     std::string target = new_path;
@@ -953,10 +943,10 @@ Result<void> EditorSession::rename_asset(assets::AssetId id, const std::string &
     } else if (!target.empty() && (target.front() == '/' || target.front() == '\\')) {
         return fail(ErrorCode::InvalidArgument, "Package names start with " + std::string(game_mount) + "/: " + new_path);
     }
-    if (auto moved = assets_->move(id, target, true); !moved) return moved;
-    const auto meta = assets_->find(id);
+    if (auto moved = content_.database()->move(id, target, true); !moved) return moved;
+    const auto meta = content_.database()->find(id);
     if (!meta) return fail(ErrorCode::NotFound, "The asset could not be found after moving it");
-    resolved_.clear();
+    content_.forget_resolved();
     const auto fix = [&](AssetRef &ref) {
         if (ref.id != id.value || ref.path == meta->path) return false;
         ref.path = meta->path;
@@ -969,48 +959,38 @@ Result<void> EditorSession::rename_asset(assets::AssetId id, const std::string &
         if (auto done = execute(std::span<const commands::Command>(edits).subspan(at, count), {}); !done) return done.error();
     }
     // Materials name their maps too. These are not scene edits, so they are saved straight away.
-    for (const auto &other : assets_->assets()) {
+    for (const auto &other : content_.database()->assets()) {
         if (other.type != assets::AssetType::Material) continue;
         auto data = material(other.id);
         if (!data) continue;
         bool changed = false;
         for (auto *map : {&data->base_color_map, &data->metallic_roughness_map, &data->normal_map, &data->occlusion_map, &data->emissive_map})
             if (map->id == id && map->path != meta->path) { map->path = meta->path; changed = true; }
-        if (changed) if (auto saved = assets_->save_material(other.id, *data); !saved) return saved;
+        if (changed) if (auto saved = content_.database()->save_material(other.id, *data); !saved) return saved;
     }
-    for (const auto &other : assets_->assets()) {
+    for (const auto &other : content_.database()->assets()) {
         if (other.type != assets::AssetType::Effect) continue;
         auto data = effect(other.id);
         if (!data || data->texture.id != id || data->texture.path == meta->path) continue;
         data->texture.path = meta->path;
-        if (auto saved = assets_->save_effect(other.id, *data); !saved) return saved;
+        if (auto saved = content_.database()->save_effect(other.id, *data); !saved) return saved;
         effect_drafts_.erase(other.id);
     }
     forget_materials();
     return {};
 }
-const assets::VirtualFileSystem &EditorSession::packages() const {
-    const std::uint64_t scans = assets_ ? assets_->scans() : 0;
-    if (packages_scans_ != scans) {
-        const auto catalogue = assets_ ? assets_->assets() : std::vector<assets::AssetMetadata>{};
-        const std::vector<assets::Redirector> none;
-        const auto indexed = packages_.index(game_mount, catalogue, assets_ ? assets_->redirectors() : std::span<const assets::Redirector>(none));
-        package_conflicts_ = indexed ? indexed.value() : std::vector<std::string>{indexed.error().message};
-        packages_scans_ = scans;
-    }
-    return packages_;
-}
-Result<assets::PackageResolution> EditorSession::resolve_package(std::string_view name) const { return packages().resolve(name); }
-std::string EditorSession::package_name_of(assets::AssetId id) const { return packages().name_of(id).value_or(std::string{}); }
+const assets::VirtualFileSystem &EditorSession::packages() const { return content_.packages(); }
+Result<assets::PackageResolution> EditorSession::resolve_package(std::string_view name) const { return content_.resolve_package(name); }
+std::string EditorSession::package_name_of(assets::AssetId id) const { return content_.package_name_of(id); }
 std::vector<assets::Redirector> EditorSession::redirectors() const {
-    if (!assets_) return {};
-    const auto found = assets_->redirectors();
+    if (!content_.database()) return {};
+    const auto found = content_.database()->redirectors();
     return {found.begin(), found.end()};
 }
-std::vector<std::string> EditorSession::package_conflicts() const { packages(); return package_conflicts_; }
+std::vector<std::string> EditorSession::package_conflicts() const { return content_.package_conflicts(); }
 Result<EditorSession::FixUpReport> EditorSession::fix_up_redirectors() {
     if (auto allowed = editing_only("Fixing up redirectors"); !allowed) return allowed.error();
-    if (!assets_) return fail(ErrorCode::NotFound, "No asset folder");
+    if (!content_.database()) return fail(ErrorCode::NotFound, "No asset folder");
     FixUpReport report;
     // Where each redirector leads now. Its own name may be taken by another asset since, so it is followed from its target.
     struct Move { std::string old_path; assets::AssetId id; assets::AssetMetadata now; };
@@ -1019,7 +999,7 @@ Result<EditorSession::FixUpReport> EditorSession::fix_up_redirectors() {
     for (const auto &r : redirectors()) {
         const auto found = resolve_package(std::string(game_mount) + "/" + r.target);
         if (!found) { report.kept.push_back(r.path + ": " + found.error().message); continue; }
-        const auto now = assets_->find(found.value().id);
+        const auto now = content_.database()->find(found.value().id);
         if (!now) { report.kept.push_back(r.path + ": its asset is not catalogued"); continue; }
         moves.push_back({r.path, r.id, *now});
         resolved_paths.push_back(r.path);
@@ -1034,7 +1014,7 @@ Result<EditorSession::FixUpReport> EditorSession::fix_up_redirectors() {
             if (!by_path && !by_id) continue;
             if (ref.path == m.now.path && ref.id == m.now.id.value) return false;
             // An ID with no asset behind it any more (a deleted .meta) takes the asset's ID too.
-            if (!assets_->find(assets::AssetId{ref.id})) ref.id = m.now.id.value;
+            if (!content_.database()->find(assets::AssetId{ref.id})) ref.id = m.now.id.value;
             if (ref.id != m.now.id.value) continue; // Another asset, which only shares the old name.
             ref.path = m.now.path;
             return true;
@@ -1104,32 +1084,32 @@ Result<EditorSession::FixUpReport> EditorSession::fix_up_redirectors() {
         map.id = assets::AssetId{ref.id}; map.path = ref.path;
         return true;
     };
-    for (const auto &other : assets_->assets()) {
+    for (const auto &other : content_.database()->assets()) {
         if (other.type == assets::AssetType::Material) {
             auto data = material(other.id);
             if (!data) continue;
             bool changed = false;
             for (auto *map : {&data->base_color_map, &data->metallic_roughness_map, &data->normal_map, &data->occlusion_map, &data->emissive_map}) changed |= fix_map(*map);
             if (!changed) continue;
-            if (auto saved = assets_->save_material(other.id, *data); !saved) return saved.error();
+            if (auto saved = content_.database()->save_material(other.id, *data); !saved) return saved.error();
             ++report.assets;
         } else if (other.type == assets::AssetType::Effect) {
             auto data = effect(other.id);
             if (!data || !fix_map(data->texture)) continue;
-            if (auto saved = assets_->save_effect(other.id, *data); !saved) return saved.error();
+            if (auto saved = content_.database()->save_effect(other.id, *data); !saved) return saved.error();
             effect_drafts_.erase(other.id);
             ++report.assets;
         }
     }
     forget_materials();
-    auto removed = assets_->remove_redirectors(resolved_paths);
-    resolved_.clear();
+    auto removed = content_.database()->remove_redirectors(resolved_paths);
+    content_.forget_resolved();
     if (!removed) return removed.error();
     report.redirectors = removed.value();
     return report;
 }
 void EditorSession::request_thumbnail_data(assets::AssetId id) {
-    const auto meta = assets_ ? assets_->find(id) : std::nullopt;
+    const auto meta = content_.database() ? content_.database()->find(id) : std::nullopt;
     if (!meta || (meta->type != assets::AssetType::Mesh && meta->type != assets::AssetType::Texture)) return;
     auto source = asset_folder() / std::filesystem::path(std::u8string(reinterpret_cast<const char8_t *>(meta->path.data()), meta->path.size()));
     // The worker touches only its own copy of the path, like an import.
@@ -1147,8 +1127,8 @@ std::vector<EditorSession::ThumbnailData> EditorSession::poll_thumbnail_data() {
         data.id = job.id; data.type = job.type;
         const auto prepared = job.result.get();
         thumbnail_jobs_.erase(thumbnail_jobs_.begin() + std::ptrdiff_t(i));
-        if (prepared && prepared->mesh && assets_ && assets_->find(data.id)) {
-            data.mesh = resources_.mesh(data.id, assets_->revision(data.id), prepared->mesh);
+        if (prepared && prepared->mesh && content_.database() && content_.database()->find(data.id)) {
+            data.mesh = content_.resources().mesh(data.id, content_.database()->revision(data.id), prepared->mesh);
             data.vertices = prepared->mesh->vertices.size();
             data.triangles = prepared->mesh->indices.size() / 3;
             data.joints = prepared->mesh->skin.joints.size();
@@ -1228,11 +1208,9 @@ Result<renderer::Frame> EditorSession::frame(double aspect) {
     sync_physics();
     const auto &shown = scene();
     // The selection as Flecs tags on what is shown; the outlines below are read back from them (slice 7).
-    Scene &tagged = runtime_ ? runtime_->scene : scene_;
+    Scene &tagged = play_ ? play_->scene() : scene_;
     apply_selection_tags(tagged, selection_);
     const auto entities = shown.snapshot().entities;
-    std::vector<renderer::MeshBinding> meshes;
-    std::vector<renderer::LightBinding> lights;
     asset_problems_.clear();
     const auto problem = [this](const std::string &text) {
         if (std::find(asset_problems_.begin(), asset_problems_.end(), text) == asset_problems_.end()) asset_problems_.push_back(text);
@@ -1240,55 +1218,9 @@ Result<renderer::Frame> EditorSession::frame(double aspect) {
     // Animators first, so the meshes below draw this frame's poses.
     auto &animated = animation();
     animated.set_animators(animator_inputs(entities, problem));
-    // How a mesh renderer draws: its model, material and surface, under `key`.
-    const auto look_of = [&](const MeshComponent &look, EntityId key) {
-        const auto *m = &look;
-        renderer::Surface surface{linear(m->color), m->roughness, m->metallic};
-        surface.uv_scale_u = m->uv_scale_u; surface.uv_scale_v = m->uv_scale_v;
-        auto handle = mesh_handle(m->mesh);
-        // The built-in plane has always drawn from both sides; closed shapes cull their back faces.
-        surface.double_sided = m->mesh_asset.empty() && m->mesh == BuiltinMesh::Plane;
-        if (!m->mesh_asset.empty()) {
-            const auto &resolved = resolve(m->mesh_asset, assets::AssetType::Mesh);
-            handle = resolved.mesh.index ? resolved.mesh : renderer::builtin_cube;
-            if (!resolved.mesh.index) { surface.linear_color = placeholder_color; problem(resolved.problem); }
-        }
-        if (!m->texture.empty()) {
-            const auto &resolved = resolve(m->texture, assets::AssetType::Texture);
-            surface.texture = resolved.texture;
-            if (!resolved.texture.index) { surface.linear_color = placeholder_color; problem(resolved.problem); }
-        }
-        renderer::MaterialHandle material = renderer::builtin_lit;
-        if (!m->material.empty()) {
-            const auto &resolved = resolve(m->material, assets::AssetType::Material);
-            if (resolved.material.index) material = resolved.material;
-            else { surface.linear_color = placeholder_color; problem(resolved.problem); }
-            if (!resolved.problem.empty() && resolved.material.index) problem(resolved.problem);
-        }
-        std::vector<renderer::PartMaterial> parts;
-        for (const auto &slot : m->material_slots) {
-            const auto &resolved = resolve(slot.material, assets::AssetType::Material);
-            if (resolved.material.index) parts.push_back({slot.slot, resolved.material});
-            if (!resolved.problem.empty()) problem(resolved.problem);
-        }
-        return renderer::MeshBinding{key, handle, material, true, surface, std::move(parts), nullptr, std::nullopt};
-    };
-    // Where things attached to a joint are drawn. Most scenes have none, and then nothing is worked out.
-    std::map<EntityId, const EntityRecord *> by_id;
-    bool attached = false;
-    for (const auto &e : entities) { by_id.emplace(e.id, &e); attached = attached || e.components.attach.has_value(); }
-    const auto placed_on_joint = [&](EntityId id) -> std::optional<WorldTransform> {
-        if (!attached) return std::nullopt;
-        const auto correction = attachment_correction(id, [&](EntityId at) -> std::optional<EntityRecord> {
-            const auto found = by_id.find(at);
-            return found == by_id.end() ? std::nullopt : std::optional<EntityRecord>(*found->second);
-        });
-        if (correction == animation::identity) return std::nullopt;
-        const auto world = shown.world_transform(id);
-        if (!world) return std::nullopt;
-        return copy(glm::make_mat4(correction.data()) * glm::make_mat4(world->matrix.data()));
-    };
     // The nearest tagged entity at or above a model decides its outline, so a selected group outlines its members.
+    std::map<EntityId, EntityId> parents;
+    for (const auto &e : entities) parents.emplace(e.id, e.parent);
     auto &tags = tagged.ecs().native();
     const auto outline_of = [&](EntityId id) {
         if (!view_flags.outlines || selection_.empty()) return renderer::Outline::None;
@@ -1298,97 +1230,41 @@ Result<renderer::Frame> EditorSession::frame(double aspect) {
                 if (e.has<PrimarySelectedTag>()) return renderer::Outline::Primary;
                 if (e.has<SelectedTag>()) return renderer::Outline::Selected;
             }
-            const auto found = by_id.find(id);
-            id = found == by_id.end() ? 0 : found->second->parent;
+            const auto found = parents.find(id);
+            id = found == parents.end() ? 0 : found->second;
         }
         return renderer::Outline::None;
     };
-    for (const auto &e : entities) {
-        if (const auto &m = e.components.mesh) {
-            auto binding = look_of(*m, e.id);
-            binding.visible = runtime_ || !hidden(e.id);
-            binding.pose = shown_pose(e.id);
-            binding.world = placed_on_joint(e.id);
-            binding.outline = outline_of(e.id);
-            meshes.push_back(std::move(binding));
-        }
-        if (const auto &l = e.components.light; l && (runtime_ || !hidden(e.id))) {
-            const auto kind = l->type == LightType::Point ? renderer::LightKind::Point : l->type == LightType::Spot ? renderer::LightKind::Spot : renderer::LightKind::Directional;
-            lights.push_back({e.id, kind, linear(l->color), l->intensity, l->range, glm::radians(l->inner_cone_degrees), glm::radians(l->outer_cone_degrees), l->cast_shadows,
-                              placed_on_joint(e.id)});
-        }
-    }
-    // Debris looks like the entity it was made from, at that entity's scale, wherever its body is (D11).
-    if (runtime_)
-        for (const auto &piece : runtime_->physics->debris()) {
-            const auto look = by_id.find(piece.look);
-            if (look == by_id.end() || !look->second->components.mesh) continue;
-            const auto world = shown.world_transform(piece.look);
-            if (!world) continue;
-            const glm::dmat4 m = glm::make_mat4(world->matrix.data());
-            const glm::dvec3 scale(glm::length(glm::dvec3(m[0])), glm::length(glm::dvec3(m[1])), glm::length(glm::dvec3(m[2])));
-            const auto &p = piece.pose;
-            const glm::dmat4 at = glm::translate(glm::dmat4(1), glm::dvec3(p.position.x, p.position.y, p.position.z)) *
-                                  glm::mat4_cast(glm::dquat(p.rotation.w, p.rotation.x, p.rotation.y, p.rotation.z)) * glm::scale(glm::dmat4(1), scale);
-            auto binding = look_of(*look->second->components.mesh, renderer::runtime_object_base + piece.id);
-            binding.world = copy(at);
-            meshes.push_back(std::move(binding));
-        }
-    const EnvironmentComponent authored = environment();
-    renderer::RenderEnvironment environment_settings;
-    environment_settings.source = authored.source;
-    environment_settings.sky_color = linear(authored.sky_color);
-    environment_settings.horizon_color = linear(authored.horizon_color);
-    environment_settings.ground_color = linear(authored.ground_color);
-    environment_settings.intensity = authored.intensity;
-    environment_settings.rotation_radians = glm::radians(authored.rotation_degrees);
     // A sky has no meaning in a parallel view, where every pixel would look the same way.
-    const bool editor_view = !runtime_ || ejected_;
-    environment_settings.show_skybox = authored.show_skybox && view_flags.skybox && !(camera.orthographic && editor_view);
-    environment_settings.ev100 = authored.ev100;
-    environment_settings.tone_mapping = authored.tone_mapping;
-    environment_settings.shadow_quality = view_flags.shadows ? authored.shadow_quality : ShadowQuality::Off;
-    environment_settings.shadow_distance = authored.shadow_distance;
-    environment_settings.ambient_occlusion = authored.ambient_occlusion && view_flags.ambient_occlusion;
-    environment_settings.bloom = authored.bloom && view_flags.bloom;
-    if (authored.source == EnvironmentSource::Image) {
-        const auto &resolved = resolve(authored.image, assets::AssetType::Environment);
-        environment_settings.image = resolved.environment;
-        // Graceful: without its image the scene is still lit, by the procedural sky.
-        if (!resolved.environment.index) { environment_settings.source = EnvironmentSource::Procedural; problem(resolved.problem); }
+    const bool editor_view = !play_ || ejected_;
+    runtime::ScenePartsOptions options;
+    options.shown = [this](EntityId id) { return play_ || !hidden(id); };
+    options.outline = outline_of;
+    options.skybox = view_flags.skybox && !(camera.orthographic && editor_view);
+    options.shadows = view_flags.shadows;
+    options.ambient_occlusion = view_flags.ambient_occlusion;
+    options.bloom = view_flags.bloom;
+    if (play_) options.debris = play_->physics().debris();
+    auto parts = runtime::scene_parts(view(), entities, options, problem);
+    if (play_ && play_->game()) {
+        play_->horde_drawing().options = horde_draw_options;
+        play_->horde_drawing().add(parts, view(), *play_->game(), problem);
     }
     if (++frames_since_trim_ >= 240) { frames_since_trim_ = 0; release_unused_assets(); }
     // Particles: the shown scene's emitters, then what its particle system holds, ready to draw.
     auto &particles = shown_particles();
-    if (runtime_ || view_flags.effects) particles.set_emitters(emitter_inputs(entities, problem));
+    if (play_ || view_flags.effects) particles.set_emitters(emitter_inputs(entities, problem));
     else particles.set_emitters({});
-    std::vector<renderer::RenderParticles> particle_batches;
-    for (auto &batch : particles.batches()) {
-        renderer::RenderParticles drawn;
-        drawn.key = batch.key;
-        drawn.blend = batch.effect->blend == assets::ParticleBlend::Alpha ? renderer::ParticleBlendMode::Alpha : renderer::ParticleBlendMode::Additive;
-        drawn.strength = batch.effect->emissive_strength;
-        drawn.stretch = batch.effect->stretch;
-        if (const auto &image = batch.effect->texture; !image.empty()) {
-            const auto &resolved = resolve(AssetRef{image.id.value, image.path}, assets::AssetType::Texture);
-            drawn.texture = resolved.texture;
-            if (!resolved.texture.index) problem(resolved.problem);
-        }
-        drawn.particles.reserve(batch.particles.size());
-        for (const auto &p : batch.particles) drawn.particles.push_back({p.position, p.velocity, p.size, p.rotation, p.color});
-        particle_batches.push_back(std::move(drawn));
-    }
+    auto particle_batches = runtime::particle_parts(particles, content_, problem);
 
     // Each play session is a distinct scene identity, so the renderer never reuses editor objects for it.
     const renderer::FrameStamp stamp{scene_identity(), scene_revision(), ++frame_};
     view_camera_ = 0; view_camera_issue_.clear();
-    if (runtime_ && !ejected_) {
-        const auto primary = std::find_if(entities.begin(), entities.end(),
-            [](const EntityRecord &e) { return e.components.camera && e.components.camera->primary; });
-        if (primary != entities.end()) {
+    if (play_ && !ejected_) {
+        if (const auto *primary = runtime::primary_camera(entities)) {
             const auto &c = *primary->components.camera;
             const renderer::PerspectiveCamera lens{primary->id, glm::radians(c.vertical_fov_degrees), aspect, c.near_plane, c.far_plane};
-            auto through_camera = renderer::extract_frame(shown, stamp, lens, meshes, lights, environment_settings, !runtime_ && view_flags.grid, grid_spacing, particle_batches);
+            auto through_camera = renderer::extract_frame(shown, stamp, lens, parts.meshes, parts.lights, parts.environment, !play_ && view_flags.grid, grid_spacing, particle_batches);
             if (through_camera) { view_camera_ = primary->id; return through_camera; }
             view_camera_issue_ = "Camera '" + primary->name + "' cannot be used: " + through_camera.error().message;
         }
@@ -1403,88 +1279,45 @@ Result<renderer::Frame> EditorSession::frame(double aspect) {
         eye.distance += stand_back;
         lens.far_plane = eye.distance + 2 * stand_back;
     }
-    return renderer::extract_frame(shown, stamp, lens, eye.world(), meshes, lights, environment_settings, editor_view && view_flags.grid, grid_spacing,
+    return renderer::extract_frame(shown, stamp, lens, eye.world(), parts.meshes, parts.lights, parts.environment, editor_view && view_flags.grid, grid_spacing,
                                    std::move(particle_batches));
 }
-effects::ParticleSystem &EditorSession::shown_particles() { return runtime_ ? runtime_->particles : edit_particles_; }
-const effects::ParticleSystem &EditorSession::shown_particles() const { return runtime_ ? runtime_->particles : edit_particles_; }
-std::optional<EditorSession::EffectSource> EditorSession::effect_source(const AssetRef &ref, std::string &problem) const {
-    const auto reason = [&](const std::string &why) {
-        problem = "Effect '" + ref.path + "' cannot be used: " + why;
-        return std::nullopt;
-    };
-    if (!assets_) return reason("there is no asset folder at " + asset_folder().generic_string());
-    auto meta = assets_->find(assets::AssetId{ref.id});
-    if (!meta) meta = assets_->find(std::string_view(ref.path));
-    if (!meta) return reason("it is not in the asset folder");
-    if (meta->type != assets::AssetType::Effect) return reason("it is not a particle effect");
-    auto loaded = assets_->load_effect(meta->id);
-    if (!loaded) return reason(loaded.error().message);
-    EffectSource source{meta->id, loaded.value().revision, loaded.value().data};
-    // A draft keeps the saved revision, so emitters take its values without starting again.
-    if (const auto draft = effect_drafts_.find(meta->id); draft != effect_drafts_.end())
-        source.data = std::make_shared<const assets::EffectData>(draft->second);
-    return source;
-}
+effects::ParticleSystem &EditorSession::shown_particles() { return play_ ? play_->particles() : edit_particles_; }
+const effects::ParticleSystem &EditorSession::shown_particles() const { return play_ ? play_->particles() : edit_particles_; }
 std::vector<effects::EmitterInput> EditorSession::emitter_inputs(const std::vector<EntityRecord> &entities,
                                                                   const std::function<void(const std::string &)> &problem) const {
-    std::vector<effects::EmitterInput> inputs;
-    const auto &shown = scene();
-    for (const auto &e : entities) {
-        const auto &emitter = e.components.emitter;
-        if (!emitter || emitter->effect.empty() || (!runtime_ && hidden(e.id))) continue;
-        std::string why;
-        const auto source = effect_source(emitter->effect, why);
-        if (!source) { problem(why); continue; }
-        effects::EmitterInput in;
-        in.entity = e.id;
-        in.effect = source->data;
-        in.asset = source->id.value;
-        in.revision = source->revision;
-        (void)shown;
-        if (const auto world = drawn_world(e.id)) in.world = world->matrix;
-        in.auto_play = emitter->auto_play;
-        in.loop = emitter->loop;
-        in.rate_scale = emitter->rate_scale;
-        inputs.push_back(std::move(in));
-    }
-    return inputs;
+    return view().emitter_inputs(entities, [this](EntityId id) { return play_ || !hidden(id); }, problem);
 }
 void EditorSession::advance_effects(std::chrono::nanoseconds elapsed) {
-    if (runtime_ || !view_flags.effects || elapsed.count() <= 0) return;
+    if (play_ || !view_flags.effects || elapsed.count() <= 0) return;
     edit_particles_.update(std::chrono::duration<double>(elapsed).count());
 }
 void EditorSession::restart_effects() { shown_particles().restart(); }
 effects::Stats EditorSession::effect_stats() const { return shown_particles().stats(); }
-std::uint64_t EditorSession::scene_identity() const { return runtime_ ? 1 + play_sessions_ : 1; }
-std::uint64_t EditorSession::scene_revision() const { return runtime_ ? runtime_->bus.revision() : bus_.revision(); }
+std::uint64_t EditorSession::scene_identity() const { return play_ ? 1 + play_sessions_ : 1; }
+std::uint64_t EditorSession::scene_revision() const { return play_ ? play_->bus().revision() : bus_.revision(); }
 PlayState EditorSession::play_state() const {
-    if (!runtime_) return PlayState::Editing;
-    return runtime_->paused ? PlayState::Paused : PlayState::Playing;
+    if (!play_) return PlayState::Editing;
+    return play_->paused() ? PlayState::Paused : PlayState::Playing;
 }
 Result<void> EditorSession::play() {
     if (in_transaction()) return fail(ErrorCode::InvalidState, "Finish the drag before Play");
-    if (runtime_) {
-        runtime_->paused = false;
-        if (runtime_->game) runtime_->game->resume();
+    if (play_) {
+        play_->resume();
         return {};
     }
-    auto runtime = std::make_unique<Runtime>();
-    auto copied = runtime->bus.execute(context_, 0, commands::ReplaceScene{scene_.snapshot()});
-    if (!copied) return copied.error();
-    runtime->physics = make_physics(true);
-    // The first sync builds the bodies, so the game's first tick can already query them.
-    if (auto synced = runtime->physics->sync(runtime->scene); !synced) return synced.error();
-    runtime->game = gameplay::Game::create(runtime->scene, runtime->bus, *runtime->physics, fixed_step);
-    // Scripts, after the game whose rules they can reach. The same seed every run, so a run repeats (Milestone 6, D2).
-    scripting::ScriptWorld::Setup setup;
-    setup.loader = scripting::package_loader(packages());
-    setup.names = [this](const AssetRef &ref) {
-        const auto name = package_name_of(assets::AssetId{ref.id});
-        return name.empty() ? std::string(game_mount) + "/" + ref.path : name;
-    };
-    runtime->scripts = scripting::ScriptWorld::create(runtime->scene, runtime->bus, *runtime->physics, runtime->game.get(), fixed_step, std::move(setup));
-    runtime_ = std::move(runtime);
+    return start_play(scene_.snapshot(), scene_name());
+}
+Result<void> EditorSession::start_play(const SceneSnapshot &snapshot, const std::string &name) {
+    runtime::PlaySession::Options options;
+    options.host_poses = &poses_;
+    options.timing = &timing_;
+    options.scene = name;
+    auto started = runtime::PlaySession::start(snapshot, content_, options);
+    if (!started) return started.error();
+    play_ = std::move(started.value());
+    play_start_ = snapshot;
+    play_start_name_ = name;
     script_times_.clear();
     script_watch_ = {};
     script_errors_seen_ = 0;
@@ -1496,34 +1329,34 @@ Result<void> EditorSession::play() {
     return {};
 }
 Result<void> EditorSession::simulate() {
-    if (runtime_) return fail(ErrorCode::InvalidState, "Stop first");
+    if (play_) return fail(ErrorCode::InvalidState, "Stop first");
     if (auto started = play(); !started) return started;
     ejected_ = simulating_ = true;
     return {};
 }
 Result<void> EditorSession::set_ejected(bool ejected) {
-    if (!runtime_) return fail(ErrorCode::InvalidState, "Nothing is running");
+    if (!play_) return fail(ErrorCode::InvalidState, "Nothing is running");
     ejected_ = ejected;
     if (!ejected) simulating_ = false; // Possessing turns a simulation into a run.
     return {};
 }
 Result<void> EditorSession::pause() {
-    if (!runtime_) return fail(ErrorCode::InvalidState, "Pause requires Play mode");
-    runtime_->paused = true;
-    if (runtime_->game) runtime_->game->pause();
+    if (!play_) return fail(ErrorCode::InvalidState, "Pause requires Play mode");
+    play_->pause();
     return {};
 }
 Result<void> EditorSession::step() {
-    if (!runtime_ || !runtime_->paused) return fail(ErrorCode::InvalidState, "Step requires paused Play mode");
-    tick();
-    runtime_->particles.update(std::chrono::duration<double>(fixed_step).count());
-    if (!physics_error_.empty()) return fail(ErrorCode::InvalidState, physics_error_);
-    return {};
+    if (!play_ || !play_->paused()) return fail(ErrorCode::InvalidState, "Step requires paused Play mode");
+    auto stepped = play_->step();
+    after_ticks();
+    return stepped;
 }
 Result<void> EditorSession::stop() {
-    if (!runtime_) return fail(ErrorCode::InvalidState, "Not in Play mode");
+    if (!play_) return fail(ErrorCode::InvalidState, "Not in Play mode");
     stop_scripts();
-    runtime_.reset();
+    play_.reset();
+    play_start_ = {};
+    play_start_name_.clear();
     script_times_.clear();
     physics_error_.clear();
     transaction_depth_ = 0; drag_start_.clear(); // A runtime transaction has nothing to finish.
@@ -1532,111 +1365,94 @@ Result<void> EditorSession::stop() {
     return {};
 }
 Result<void> EditorSession::restart() {
-    if (!runtime_) return fail(ErrorCode::InvalidState, "Not in Play mode");
+    if (!play_) return fail(ErrorCode::InvalidState, "Not in Play mode");
     stop_scripts();
-    runtime_.reset();
+    play_.reset();
     physics_error_.clear();
     transaction_depth_ = 0; drag_start_.clear();
     ejected_ = simulating_ = false;
-    return play();
+    // The scene the run started from: a level a script loaded starts again, not the first one.
+    const auto snapshot = std::move(play_start_);
+    const auto name = std::move(play_start_name_);
+    return start_play(snapshot, name);
 }
-gameplay::Game *EditorSession::game() const { return runtime_ ? runtime_->game.get() : nullptr; }
+gameplay::Game *EditorSession::game() const { return play_ ? play_->game() : nullptr; }
 void EditorSession::update(std::chrono::nanoseconds elapsed) {
     advance_effects(elapsed);
     advance_animations(elapsed);
     // Scripts changed on disk, by the Script Editor or another one, run again: paused or not (D8).
-    if (runtime_ && runtime_->scripts && elapsed.count() > 0 && (script_watch_ += elapsed) >= std::chrono::milliseconds(500)) {
+    if (play_ && play_->scripts() && elapsed.count() > 0 && (script_watch_ += elapsed) >= std::chrono::milliseconds(500)) {
         script_watch_ = {};
         reload_changed_scripts();
     }
-    if (!runtime_ || runtime_->paused || elapsed.count() <= 0) return;
-    auto &r = *runtime_;
-    const auto before_effects = std::chrono::steady_clock::now();
-    r.particles.update(std::chrono::duration<double>(elapsed).count());
-    const auto effects_took = std::chrono::steady_clock::now() - before_effects;
-    ++timing_.effect_updates;
-    timing_.effects += effects_took;
-    timing_.effects_max = std::max<std::chrono::nanoseconds>(timing_.effects_max, effects_took);
-    r.accumulated += elapsed;
-    int ticks = 0;
-    while (r.accumulated >= fixed_step && ticks < max_ticks_per_update && !r.paused) { r.accumulated -= fixed_step; tick(); ++ticks; }
-    // A long stall (breakpoint, window drag) drops the backlog instead of catching up in a burst.
-    if (ticks == max_ticks_per_update) r.accumulated = std::min(r.accumulated, fixed_step);
+    if (!play_ || play_->paused() || elapsed.count() <= 0) return;
+    const auto before = play_->ticks();
+    play_->update(elapsed);
+    if (play_->ticks() != before || play_->scene_requested()) after_ticks();
 }
-std::uint64_t EditorSession::runtime_ticks() const { return runtime_ ? runtime_->ticks : 0; }
-// One fixed tick of the runtime scene: physics syncs, steps and publishes dynamic poses (C-3).
-void EditorSession::tick() {
-    auto &r = *runtime_;
-    ++r.ticks;
-    const auto start = std::chrono::steady_clock::now();
-    if (r.game) r.game->pre_physics();
-    const auto before_scripts = std::chrono::steady_clock::now();
-    if (r.scripts) r.scripts->pre_physics();
-    const auto before_physics = std::chrono::steady_clock::now();
-    auto scripts_took = before_physics - before_scripts;
-    if (auto report = r.physics->fixed_update(fixed_step, r.scene, r.bus, physics_context); !report) {
-        physics_error_ = "Physics stopped: " + report.error().message;
-        r.paused = true;
+std::uint64_t EditorSession::runtime_ticks() const { return play_ ? play_->ticks() : 0; }
+std::string EditorSession::play_scene() const { return play_ ? play_->scene_name() : std::string{}; }
+std::string EditorSession::scene_name() const {
+    if (document_.empty() || project_.empty()) return {};
+    std::error_code ec;
+    const auto inside = std::filesystem::relative(std::filesystem::absolute(document_, ec), std::filesystem::absolute(project_, ec), ec);
+    if (ec || inside.empty()) return {};
+    const auto text = inside.generic_u8string();
+    std::string name(reinterpret_cast<const char *>(text.data()), text.size());
+    const auto normalized = assets::normalize_asset_path(name);
+    return normalized && normalized.value() == name && name.ends_with(".scene") ? name : std::string{};
+}
+void EditorSession::after_ticks() {
+    keep_events(play_->take_events());
+    collect_script_messages();
+    physics_error_ = play_->physics_error();
+    reconcile();
+    if (auto asked = play_->take_scene_request()) load_play_scene(*asked);
+}
+void EditorSession::load_play_scene(const std::string &name) {
+    // The open scene as it is in the editor, as Play would start it; any other as saved in the project.
+    Result<SceneSnapshot> snapshot = fail(ErrorCode::NotFound, "");
+    if (!name.empty() && name == scene_name()) snapshot = scene_.snapshot();
+    else {
+        std::ifstream stream(project_ / utf8_file(name), std::ios::binary);
+        if (!stream) snapshot = fail(ErrorCode::NotFound, "it is not in the project " + project_.generic_string());
+        else snapshot = read_scene(stream);
     }
-    const auto after_physics = std::chrono::steady_clock::now();
-    // Poses advance with the tick, so a run's animation is the same however the frames fall.
-    r.animation.update(std::chrono::duration<double>(fixed_step).count());
-    auto animation_took = std::chrono::steady_clock::now() - after_physics;
-    auto heard = r.animation.take_events();
-    // The game and scripts hear clip events where the entity's foot is: its lowest joint. A ragdoll's animator is not its pose.
-    std::vector<gameplay::AnimationNotice> notices;
-    if (r.game || r.scripts)
-        for (const auto &event : heard)
-            if (!r.ragdolls.contains(event.entity)) notices.push_back({event.entity, event.name, lowest_joint(event.entity)});
-    if (r.game) r.game->hear(notices);
-    keep_events(std::move(heard));
-    const auto before_ragdolls = std::chrono::steady_clock::now();
-    pose_ragdolls();
-    animation_took += std::chrono::steady_clock::now() - before_ragdolls;
-    if (r.game) {
-        r.game->post_physics();
-        // What the game asked of the animations and ragdolls.
-        for (const auto &request : r.game->animation_requests()) play_cue(request.entity, request.cue);
-        for (const auto &request : r.game->ragdoll_requests()) {
-            const auto push = request.pushed ? std::optional<std::pair<Vec3, Vec3>>(std::pair<Vec3, Vec3>{
-                                                   {request.impulse.x, request.impulse.y, request.impulse.z}, {request.point.x, request.point.y, request.point.z}})
-                                             : std::nullopt;
-            if (auto fell = start_ragdoll(request.entity, push); !fell) r.game_issues.push_back(fell.error().message);
-        }
-        for (const auto &event : r.game->effect_events()) fire_effect(event);
+    // A scene that cannot be had is the script's error to see, as the player logs it; the game goes on where it is.
+    const auto refuse = [&](const std::string &why) {
+        scripting::ScriptError error;
+        error.message = "load_scene(\"" + name + "\"): " + why + "; the game goes on in this one";
+        play_->report_issue(error.message);
+        script_errors_.push_back(std::move(error));
+        ++script_errors_seen_;
+    };
+    if (!snapshot) {
+        refuse("the scene cannot be read: " + snapshot.error().message);
+        return;
     }
-    if (r.scripts) {
-        const auto before_late_scripts = std::chrono::steady_clock::now();
-        r.scripts->post_physics(notices);
-        // What scripts asked of the animations, ragdolls and effects, as for the game's.
-        for (const auto &request : r.scripts->clip_requests()) {
-            if (r.ragdolls.contains(request.entity)) continue;
-            if (auto played = r.animation.play(request.entity, request.clip, request.blend_seconds, true); !played)
-                r.game_issues.push_back("Entity " + std::to_string(request.entity) + ": " + played.error().message);
-        }
-        for (const auto id : r.scripts->ragdoll_requests())
-            if (!r.ragdolls.contains(id))
-                if (auto fell = start_ragdoll(id, std::nullopt); !fell) r.game_issues.push_back(fell.error().message);
-        for (const auto &event : r.scripts->effect_requests()) fire_effect(event);
-        for (auto &issue : r.scripts->take_issues()) r.game_issues.push_back(std::move(issue));
-        collect_script_messages();
-        scripts_took += std::chrono::steady_clock::now() - before_late_scripts;
+    // The new run first: should it not start, the old one goes on untouched. Then on_stop for the old one's scripts.
+    auto next = runtime::PlaySession::load(*play_, snapshot.value(), name);
+    if (!next) {
+        refuse("the scene cannot start: " + next.error().message);
+        return;
     }
-    const auto end = std::chrono::steady_clock::now();
-    ++timing_.ticks;
-    timing_.physics += after_physics - before_physics;
-    timing_.physics_max = std::max<std::chrono::nanoseconds>(timing_.physics_max, after_physics - before_physics);
-    timing_.gameplay += (before_physics - start) + (end - after_physics) - animation_took - scripts_took;
-    timing_.scripts += scripts_took;
-    timing_.scripts_max = std::max<std::chrono::nanoseconds>(timing_.scripts_max, scripts_took);
-    timing_.animation += animation_took;
-    timing_.animation_max = std::max<std::chrono::nanoseconds>(timing_.animation_max, animation_took);
+    stop_scripts();
+    play_ = std::move(next.value());
+    play_start_ = std::move(snapshot.value());
+    play_start_name_ = name;
+    // A new scene: new scripts to watch, and a new identity, so the renderer keeps nothing of the last one.
+    script_times_.clear();
+    script_watch_ = {};
+    reload_changed_scripts();
+    collect_script_messages();
+    physics_error_.clear();
+    ++play_sessions_;
     reconcile();
 }
 void EditorSession::sync_physics() {
-    if (!runtime_) (void)edit_physics_->sync(scene_); // Only fails off the owner thread.
+    if (!play_) (void)edit_physics_->sync(scene_); // Only fails off the owner thread.
 }
-const physics::ScenePhysics &EditorSession::physics_bridge() const { return runtime_ ? *runtime_->physics : *edit_physics_; }
+const physics::ScenePhysics &EditorSession::physics_bridge() const { return play_ ? play_->physics() : *edit_physics_; }
 EntityId EditorSession::pick(const renderer::FrameSnapshot &frame, double x, double y) const {
     const auto inv = glm::inverse(glm::make_mat4(frame.camera.projection.matrix.data()) * glm::make_mat4(frame.camera.view.matrix.data()));
     auto a = inv * glm::dvec4(x, y, -1, 1), b = inv * glm::dvec4(x, y, 1, 1);
@@ -1645,90 +1461,22 @@ EntityId EditorSession::pick(const renderer::FrameSnapshot &frame, double x, dou
     const double length = glm::length(segment);
     const auto direction = segment / length;
     // A locked entity cannot be picked, and what is behind it can.
-    return cast_ray(frame, {a.x, a.y, a.z}, {direction.x, direction.y, direction.z}, length, runtime_ ? std::set<EntityId>{} : view_state_.locked).first;
-}
-const EditorSession::Resolved &EditorSession::resolve(const AssetRef &ref, assets::AssetType type) const {
-    const auto key = std::make_tuple(ref.id, ref.path, type);
-    if (const auto found = resolved_.find(key); found != resolved_.end()) return found->second;
-    Resolved result;
-    const auto reason = [&]() -> std::string {
-        if (!assets_) return "there is no asset folder at " + asset_folder().generic_string();
-        auto meta = assets_->find(assets::AssetId{ref.id});
-        if (!meta) meta = assets_->find(std::string_view(ref.path));
-        // An ID with nothing behind it and a path that has moved: the redirector left there knows where it went. A path
-        // written as a package name ("/Game/...") is resolved the same way.
-        if (!meta) {
-            const std::string name = ref.path.starts_with('/') ? ref.path : std::string(game_mount) + "/" + ref.path;
-            if (const auto found = resolve_package(name)) meta = assets_->find(found.value().id);
-        }
-        if (!meta) return "it is not in the asset folder";
-        if (type == assets::AssetType::Mesh) {
-            auto loaded = assets_->load_mesh(meta->id);
-            if (!loaded) return loaded.error().message;
-            result.mesh = resources_.mesh(meta->id, loaded.value().revision, loaded.value().data);
-        } else if (type == assets::AssetType::Environment) {
-            auto loaded = assets_->load_environment(meta->id);
-            if (!loaded) return loaded.error().message;
-            result.environment = resources_.environment(meta->id, loaded.value().revision, loaded.value().data);
-        } else if (type == assets::AssetType::Material) {
-            const auto data = material(meta->id);
-            if (!data) {
-                auto loaded = assets_->load_material(meta->id);
-                return loaded ? std::string("it could not be read") : loaded.error().message;
-            }
-            renderer::MaterialDesc desc;
-            desc.base_color = linear(Vec3{data->base_color[0], data->base_color[1], data->base_color[2]});
-            desc.alpha = data->base_color[3]; desc.roughness = data->roughness; desc.metallic = data->metallic;
-            const Vec3 emissive = linear(Vec3{data->emissive[0], data->emissive[1], data->emissive[2]});
-            desc.emissive = {emissive.x * data->emissive_strength, emissive.y * data->emissive_strength, emissive.z * data->emissive_strength};
-            desc.normal_scale = data->normal_scale; desc.occlusion_strength = data->occlusion_strength;
-            desc.alpha_cutoff = data->alpha_cutoff; desc.double_sided = data->double_sided;
-            desc.alpha_mode = data->alpha_mode == assets::AlphaMode::Mask ? renderer::AlphaMode::Mask : data->alpha_mode == assets::AlphaMode::Blend ? renderer::AlphaMode::Blend : renderer::AlphaMode::Opaque;
-            desc.uv_scale_u = data->uv_scale[0]; desc.uv_scale_v = data->uv_scale[1];
-            // A missing map is reported and the material still draws, with that slot's factor alone.
-            std::string missing;
-            const auto map = [&](const assets::MaterialTexture &texture, renderer::TextureHandle &out) {
-                if (texture.empty()) return;
-                const auto &found = resolve(AssetRef{texture.id.value, texture.path}, assets::AssetType::Texture);
-                out = found.texture;
-                if (!found.texture.index) missing += (missing.empty() ? "" : "; ") + found.problem;
-            };
-            map(data->base_color_map, desc.base_color_map);
-            map(data->metallic_roughness_map, desc.metallic_roughness_map);
-            map(data->normal_map, desc.normal_map);
-            map(data->occlusion_map, desc.occlusion_map);
-            map(data->emissive_map, desc.emissive_map);
-            result.material = resources_.material(meta->id, desc);
-            return missing;
-        } else {
-            auto loaded = assets_->load_texture(meta->id);
-            if (!loaded) return loaded.error().message;
-            result.texture = resources_.texture(meta->id, loaded.value().revision, loaded.value().data);
-        }
-        return {};
-    }();
-    const char *kind = type == assets::AssetType::Mesh ? "Model '" : type == assets::AssetType::Material ? "Material '" : type == assets::AssetType::Environment ? "Environment '" : "Texture '";
-    if (!reason.empty()) result.problem = kind + ref.path + "' cannot be used: " + reason;
-    return resolved_.emplace(key, std::move(result)).first->second;
-}
-void EditorSession::forget_materials() {
-    for (auto it = resolved_.begin(); it != resolved_.end();)
-        if (std::get<2>(it->first) == assets::AssetType::Material) it = resolved_.erase(it); else ++it;
+    return cast_ray(frame, {a.x, a.y, a.z}, {direction.x, direction.y, direction.z}, length, play_ ? std::set<EntityId>{} : view_state_.locked).first;
 }
 Result<ImportedAsset> EditorSession::finish_import(const assets::PreparedImport &prepared) {
     if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");
-    if (!assets_) {
+    if (!content_.database()) {
         std::error_code ec;
         std::filesystem::create_directories(asset_folder(), ec);
         if (ec) return fail(ErrorCode::InvalidState, "Cannot create the asset folder: " + ec.message());
         auto database = assets::AssetDatabase::open(asset_folder());
         if (!database) return database.error();
-        assets_.emplace(std::move(database.value()));
+        content_.database().emplace(std::move(database.value()));
     }
-    auto id = assets_->commit_import(prepared);
+    auto id = content_.database()->commit_import(prepared);
     if (!id) return id.error();
-    resolved_.clear(); // A reference that was missing may exist now.
-    const auto meta = assets_->find(id.value());
+    content_.forget_resolved(); // A reference that was missing may exist now.
+    const auto meta = content_.database()->find(id.value());
     ImportedAsset imported{id.value(), meta->path, meta->type, {}};
     if (prepared.mesh) imported.warnings = prepared.mesh->warnings;
     return imported;
@@ -1764,114 +1512,103 @@ std::vector<FinishedImport> EditorSession::wait_for_imports() {
     for (const auto &import : imports_) import.wait();
     return poll_imports();
 }
+package::PackageFolder EditorSession::inspect_package_folder(const std::filesystem::path &folder) const {
+    return package::inspect_package_folder(folder, project_);
+}
+Result<void> EditorSession::begin_package(const std::filesystem::path &folder) {
+    if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");
+    if (package_job_) return fail(ErrorCode::InvalidState, "A package is being made already");
+    if (folder.empty()) return fail(ErrorCode::InvalidArgument, "Choose a folder to package into");
+    auto &job = package_job_.emplace();
+    // The worker has its own copies of everything: it reads the project's files as saved, and nothing of the session.
+    job.result = std::async(std::launch::async, [project = project_, settings = project_settings(), kit = player_kit_, folder, progress = job.progress] {
+        FinishedPackage finished{folder, settings.name};
+        const auto plan = package::plan_package(project, settings, kit);
+        finished.problems = plan.problems;
+        if (progress->cancel) {
+            finished.cancelled = true;
+            finished.result = fail(ErrorCode::InvalidState, std::string(package::package_cancelled));
+            return finished;
+        }
+        finished.result = package::write_package(plan, folder, progress.get());
+        // Cancelled only when Cancel stopped it: another failure after it was pressed is that failure.
+        finished.cancelled = !finished.result && finished.result.error().message == package::package_cancelled;
+        return finished;
+    });
+    return {};
+}
+double EditorSession::package_progress() const {
+    if (!package_job_) return -1;
+    const auto total = package_job_->progress->total.load();
+    return total ? std::min(1.0, double(package_job_->progress->done.load()) / double(total)) : -1;
+}
+void EditorSession::cancel_package() {
+    if (package_job_) package_job_->progress->cancel = true;
+}
+std::optional<FinishedPackage> EditorSession::poll_package() {
+    if (!package_job_ || package_job_->result.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return std::nullopt;
+    auto finished = package_job_->result.get();
+    package_job_.reset();
+    return finished;
+}
+std::optional<FinishedPackage> EditorSession::wait_for_package() {
+    if (!package_job_) return std::nullopt;
+    package_job_->result.wait();
+    return poll_package();
+}
 std::set<assets::AssetId> EditorSession::referenced_assets() {
     std::set<assets::AssetId> used;
-    const auto add = [&](const AssetRef &ref) {
-        if (ref.empty()) return;
-        if (!assets_) return;
-        auto meta = assets_->find(assets::AssetId{ref.id});
-        if (!meta) meta = assets_->find(std::string_view(ref.path));
-        if (!meta) return;
-        used.insert(meta->id);
-        if (meta->type == assets::AssetType::Effect) {
-            if (const auto data = effect(meta->id); data && !data->texture.empty()) {
-                auto image = assets_->find(data->texture.id);
-                if (!image) image = assets_->find(std::string_view(data->texture.path));
-                if (image) used.insert(image->id);
-            }
-            return;
-        }
-        if (meta->type != assets::AssetType::Material) return;
-        if (const auto data = material(meta->id))
-            for (const auto *texture : {&data->base_color_map, &data->metallic_roughness_map, &data->normal_map, &data->occlusion_map, &data->emissive_map})
-                if (!texture->empty()) {
-                    auto map = assets_->find(texture->id);
-                    if (!map) map = assets_->find(std::string_view(texture->path));
-                    if (map) used.insert(map->id);
-                }
-    };
-    const auto scan = [&](const Scene &scene) {
-        for (const auto &e : scene.snapshot().entities) {
-            if (const auto &m = e.components.mesh) {
-                add(m->mesh_asset); add(m->texture); add(m->material);
-                for (const auto &slot : m->material_slots) add(slot.material);
-            }
-            if (const auto &v = e.components.environment) add(v->image);
-            if (const auto &p = e.components.emitter) add(p->effect);
-            if (const auto &a = e.components.animator) add(a->clips);
-        }
-    };
-    scan(scene_);
-    if (runtime_) scan(runtime_->scene);
+    content_.add_references(scene_, used);
+    if (play_) content_.add_references(play_->scene(), used);
     for (const auto &[id, draft] : material_drafts_) { (void)draft; used.insert(id); }
     for (const auto &[id, draft] : effect_drafts_) { (void)draft; used.insert(id); }
     return used;
 }
 std::size_t EditorSession::release_unused_assets() {
-    if (!assets_) return 0;
-    const auto used = referenced_assets();
-    resources_.release_except(used);
-    // Cached references to released assets would otherwise keep answering with handles that find nothing.
-    for (auto it = resolved_.begin(); it != resolved_.end();) {
-        const auto type = std::get<2>(it->first);
-        auto meta = assets_->find(assets::AssetId{std::get<0>(it->first)});
-        if (!meta) meta = assets_->find(std::string_view(std::get<1>(it->first)));
-        const bool keep = type == assets::AssetType::Material || (meta && used.contains(meta->id));
-        it = keep ? std::next(it) : resolved_.erase(it);
-    }
-    const auto freed = assets_->unload_unused();
-    // Skeletons and clips of models whose data is now gone.
-    std::erase_if(clip_sets_, [](const auto &entry) { return entry.second.model.expired() || entry.second.source.expired(); });
-    std::erase_if(rigs_, [](const auto &entry) { return entry.second.model.expired(); });
-    std::erase_if(flesh_, [](const auto &entry) { return entry.second.model.expired(); });
+    if (!content_.database()) return 0;
+    const auto freed = content_.release_unused(referenced_assets());
     assets_released_ += freed;
     return freed;
 }
 Result<assets::AssetId> EditorSession::create_material(const std::string &name, const assets::MaterialData &data) {
     if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");
-    if (!assets_) {
+    if (!content_.database()) {
         std::error_code ec;
         std::filesystem::create_directories(asset_folder(), ec);
         if (ec) return fail(ErrorCode::InvalidState, "Cannot create the asset folder: " + ec.message());
         auto database = assets::AssetDatabase::open(asset_folder());
         if (!database) return database.error();
-        assets_.emplace(std::move(database.value()));
+        content_.database().emplace(std::move(database.value()));
     }
-    auto id = assets_->create_material("materials/" + name + ".material", data);
-    if (id) resolved_.clear();
+    auto id = content_.database()->create_material("materials/" + name + ".material", data);
+    if (id) content_.forget_resolved();
     return id;
 }
 Result<assets::AssetId> EditorSession::duplicate_material(assets::AssetId id) {
     const auto data = material(id);
-    const auto meta = assets_ ? assets_->find(id) : std::nullopt;
+    const auto meta = content_.database() ? content_.database()->find(id) : std::nullopt;
     if (!data || !meta) return fail(ErrorCode::NotFound, "Material is not in the asset folder");
     const auto stem = std::filesystem::path(std::u8string(reinterpret_cast<const char8_t *>(meta->path.data()), meta->path.size())).stem().u8string();
     return create_material(std::string(reinterpret_cast<const char *>(stem.data()), stem.size()) + " copy", *data);
 }
-std::optional<assets::MaterialData> EditorSession::material(assets::AssetId id) const {
-    if (const auto draft = material_drafts_.find(id); draft != material_drafts_.end()) return draft->second;
-    if (!assets_) return std::nullopt;
-    auto loaded = assets_->load_material(id);
-    if (!loaded) return std::nullopt;
-    return *loaded.value().data;
-}
+std::optional<assets::MaterialData> EditorSession::material(assets::AssetId id) const { return content_.material(id); }
 Result<void> EditorSession::preview_material(assets::AssetId id, const assets::MaterialData &data) {
     if (auto valid = assets::validate_material(data); !valid) return valid;
-    if (!assets_ || !assets_->find(id)) return fail(ErrorCode::NotFound, "Material is not in the asset folder");
+    if (!content_.database() || !content_.database()->find(id)) return fail(ErrorCode::NotFound, "Material is not in the asset folder");
     material_drafts_[id] = data;
     forget_materials();
     return {};
 }
 Result<void> EditorSession::save_material(assets::AssetId id, const assets::MaterialData &data) {
-    if (!assets_) return fail(ErrorCode::NotFound, "Material is not in the asset folder");
-    auto saved_value = assets_->load_material(id);
+    if (!content_.database()) return fail(ErrorCode::NotFound, "Material is not in the asset folder");
+    auto saved_value = content_.database()->load_material(id);
     if (!saved_value) return saved_value.error();
     const assets::MaterialData before = *saved_value.value().data;
-    if (auto saved = assets_->save_material(id, data); !saved) return saved;
+    if (auto saved = content_.database()->save_material(id, data); !saved) return saved;
     material_drafts_.erase(id);
     forget_materials();
     if (before != data) {
-        const auto meta = assets_->find(id);
+        const auto meta = content_.database()->find(id);
         const auto stem = std::filesystem::path(std::u8string(reinterpret_cast<const char8_t *>(meta->path.data()), meta->path.size())).stem().u8string();
         undo_steps_.push_back({"Edit Material " + std::string(reinterpret_cast<const char *>(stem.data()), stem.size()), MaterialEdit{id, before, data}, std::nullopt, false});
         redo_steps_.clear();
@@ -1883,41 +1620,35 @@ Result<void> EditorSession::save_material(assets::AssetId id, const assets::Mate
 }
 Result<assets::AssetId> EditorSession::create_effect(const std::string &name, const assets::EffectData &data) {
     if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");
-    if (!assets_) {
+    if (!content_.database()) {
         std::error_code ec;
         std::filesystem::create_directories(asset_folder(), ec);
         if (ec) return fail(ErrorCode::InvalidState, "Cannot create the asset folder: " + ec.message());
         auto database = assets::AssetDatabase::open(asset_folder());
         if (!database) return database.error();
-        assets_.emplace(std::move(database.value()));
+        content_.database().emplace(std::move(database.value()));
     }
-    auto id = assets_->create_effect("effects/" + name + ".effect", data);
-    if (id) resolved_.clear();
+    auto id = content_.database()->create_effect("effects/" + name + ".effect", data);
+    if (id) content_.forget_resolved();
     return id;
 }
-std::optional<assets::EffectData> EditorSession::effect(assets::AssetId id) const {
-    if (const auto draft = effect_drafts_.find(id); draft != effect_drafts_.end()) return draft->second;
-    if (!assets_) return std::nullopt;
-    auto loaded = assets_->load_effect(id);
-    if (!loaded) return std::nullopt;
-    return *loaded.value().data;
-}
+std::optional<assets::EffectData> EditorSession::effect(assets::AssetId id) const { return content_.effect(id); }
 Result<void> EditorSession::preview_effect(assets::AssetId id, const assets::EffectData &data) {
     if (auto valid = assets::validate_effect(data); !valid) return valid;
-    const auto meta = assets_ ? assets_->find(id) : std::nullopt;
+    const auto meta = content_.database() ? content_.database()->find(id) : std::nullopt;
     if (!meta || meta->type != assets::AssetType::Effect) return fail(ErrorCode::NotFound, "Effect is not in the asset folder");
     effect_drafts_[id] = data;
     return {};
 }
 Result<void> EditorSession::save_effect(assets::AssetId id, const assets::EffectData &data) {
-    if (!assets_) return fail(ErrorCode::NotFound, "Effect is not in the asset folder");
-    auto saved_value = assets_->load_effect(id);
+    if (!content_.database()) return fail(ErrorCode::NotFound, "Effect is not in the asset folder");
+    auto saved_value = content_.database()->load_effect(id);
     if (!saved_value) return saved_value.error();
     const assets::EffectData before = *saved_value.value().data;
-    if (auto saved = assets_->save_effect(id, data); !saved) return saved;
+    if (auto saved = content_.database()->save_effect(id, data); !saved) return saved;
     effect_drafts_.erase(id);
     if (before != data) {
-        const auto meta = assets_->find(id);
+        const auto meta = content_.database()->find(id);
         const auto stem = std::filesystem::path(std::u8string(reinterpret_cast<const char8_t *>(meta->path.data()), meta->path.size())).stem().u8string();
         HistoryStep step{"Edit Effect " + std::string(reinterpret_cast<const char *>(stem.data()), stem.size()), std::nullopt, std::nullopt, false, EffectEdit{id, before, data}};
         undo_steps_.push_back(std::move(step));
@@ -1932,7 +1663,7 @@ void EditorSession::discard_effect_draft(assets::AssetId id) { effect_drafts_.er
 Result<commands::Receipt> EditorSession::assign_effect(EntityId id, assets::AssetId asset) {
     const auto record = scene().inspect(id);
     if (!record) return fail(ErrorCode::NotFound, "Entity no longer exists");
-    const auto meta = assets_ ? assets_->find(asset) : std::nullopt;
+    const auto meta = content_.database() ? content_.database()->find(asset) : std::nullopt;
     if (!meta) return fail(ErrorCode::NotFound, "Effect is not in the asset folder");
     if (meta->type != assets::AssetType::Effect) return fail(ErrorCode::InvalidArgument, meta->path + " is not a particle effect");
     auto emitter = record->components.emitter.value_or(ParticleEmitterComponent{});
@@ -1941,20 +1672,20 @@ Result<commands::Receipt> EditorSession::assign_effect(EntityId id, assets::Asse
 }
 Result<assets::AssetId> EditorSession::create_script(const std::string &name) {
     if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");
-    if (!assets_) {
+    if (!content_.database()) {
         std::error_code ec;
         std::filesystem::create_directories(asset_folder(), ec);
         if (ec) return fail(ErrorCode::InvalidState, "Cannot create the asset folder: " + ec.message());
         auto database = assets::AssetDatabase::open(asset_folder());
         if (!database) return database.error();
-        assets_.emplace(std::move(database.value()));
+        content_.database().emplace(std::move(database.value()));
     }
-    auto id = assets_->create_script("Scripts/" + name + ".lua", script_template);
-    if (id) resolved_.clear();
+    auto id = content_.database()->create_script("Scripts/" + name + ".lua", script_template);
+    if (id) content_.forget_resolved();
     return id;
 }
 Result<scripting::ScriptInfo> EditorSession::script_info(assets::AssetId id) const {
-    const auto meta = assets_ ? assets_->find(id) : std::nullopt;
+    const auto meta = content_.database() ? content_.database()->find(id) : std::nullopt;
     if (!meta) return fail(ErrorCode::NotFound, "The script is not in the asset folder");
     if (meta->type != assets::AssetType::Script) return fail(ErrorCode::InvalidArgument, meta->path + " is not a script");
     std::error_code ec;
@@ -1975,12 +1706,12 @@ Result<scripting::ScriptInfo> EditorSession::script_info(assets::AssetId id) con
 }
 ScriptValue EditorSession::scene_value(const scripting::Value &value) const {
     return scripting::to_scene_value(value, [this](const scripting::AssetRef &asset) -> AssetRef {
-        if (!assets_) return {};
+        if (!content_.database()) return {};
         if (asset.id)
-            if (const auto meta = assets_->find(assets::AssetId{asset.id})) return reference(*meta);
+            if (const auto meta = content_.database()->find(assets::AssetId{asset.id})) return reference(*meta);
         if (!asset.name.empty())
             if (const auto found = resolve_package(asset.name))
-                if (const auto meta = assets_->find(found.value().id)) return reference(*meta);
+                if (const auto meta = content_.database()->find(found.value().id)) return reference(*meta);
         return {};
     });
 }
@@ -1997,7 +1728,7 @@ Result<commands::Receipt> EditorSession::assign_script(EntityId id, assets::Asse
     if (asset.is_null()) {
         script.script = {};
     } else {
-        const auto meta = assets_ ? assets_->find(asset) : std::nullopt;
+        const auto meta = content_.database() ? content_.database()->find(asset) : std::nullopt;
         if (!meta) return fail(ErrorCode::NotFound, "The script is not in the asset folder");
         if (meta->type != assets::AssetType::Script) return fail(ErrorCode::InvalidArgument, meta->path + " is not a script");
         script.script = reference(*meta);
@@ -2044,7 +1775,7 @@ Result<commands::Receipt> EditorSession::assign_material(EntityId id, assets::As
     if (!record) return fail(ErrorCode::NotFound, "Entity no longer exists");
     AssetRef ref;
     if (!asset.is_null()) {
-        const auto meta = assets_ ? assets_->find(asset) : std::nullopt;
+        const auto meta = content_.database() ? content_.database()->find(asset) : std::nullopt;
         if (!meta) return fail(ErrorCode::NotFound, "Material is not in the asset folder");
         if (meta->type != assets::AssetType::Material) return fail(ErrorCode::InvalidArgument, meta->path + " is not a material");
         ref = reference(*meta);
@@ -2064,7 +1795,7 @@ Result<commands::Receipt> EditorSession::assign_material(EntityId id, assets::As
     return execute(commands::SetMesh{id, mesh}, "Assign Material");
 }
 renderer::MaterialHandle EditorSession::material_handle(assets::AssetId id) {
-    const auto meta = assets_ ? assets_->find(id) : std::nullopt;
+    const auto meta = content_.database() ? content_.database()->find(id) : std::nullopt;
     if (!meta || meta->type != assets::AssetType::Material) return {};
     return resolve(reference(*meta), assets::AssetType::Material).material;
 }
@@ -2126,11 +1857,10 @@ Result<commands::Receipt> EditorSession::create_preset_lights(bool outdoor) {
 Result<void> EditorSession::open_project(const std::filesystem::path &root) {
     std::error_code ec;
     if (!std::filesystem::is_directory(root, ec)) return fail(ErrorCode::NotFound, "Project folder not found: " + root.generic_string());
+    if (const auto settings = runtime::read_project_settings(root); settings && settings.value().engine_release > runtime::current_engine_release)
+        return fail(ErrorCode::InvalidState, "'" + settings.value().name + "' was saved by a newer engine (release " + std::to_string(settings.value().engine_release) +
+                                                 "); this editor is release " + std::to_string(runtime::current_engine_release) + " and would lose what it does not know");
     project_ = root;
-    assets_.reset(); resolved_.clear();
-    // Mounting replaces the old project's index; the next packages() indexes this one's catalogue.
-    if (auto mounted = packages_.mount(game_mount, asset_folder()); !mounted) return mounted;
-    packages_scans_.reset();
     poses_.clear(); // Joint orders belong to the old project's models.
     // Material and effect edits belong to the old project's files.
     material_drafts_.clear();
@@ -2139,12 +1869,205 @@ Result<void> EditorSession::open_project(const std::filesystem::path &root) {
     std::erase_if(redo_steps_, [](const HistoryStep &step) { return step.material.has_value() || step.effect.has_value() || step.events.has_value(); });
     edit_particles_ = effects::ParticleSystem(1);
     edit_animation_ = animation::AnimationSystem();
-    rigs_.clear(); clip_sets_.clear(); flesh_.clear(); recent_events_.clear();
-    if (!std::filesystem::is_directory(asset_folder(), ec)) return {};
-    auto database = assets::AssetDatabase::open(asset_folder());
-    if (!database) return database.error();
-    if (auto scanned = database.value().scan(); !scanned) return scanned.error();
-    assets_.emplace(std::move(database.value()));
+    recent_events_.clear();
+    // Its catalogue, package names, and the skeletons and clips of the old project's models, start afresh.
+    return content_.open(asset_folder());
+}
+runtime::ProjectSettings EditorSession::project_settings() const {
+    if (auto read = runtime::read_project_settings(project_)) return read.value();
+    return runtime::default_project_settings(project_, document_);
+}
+bool EditorSession::has_project_settings() const { return !project_.empty() && runtime::read_project_settings(project_); }
+std::string EditorSession::project_settings_problem() const {
+    if (project_.empty()) return "No project is open";
+    const auto read = runtime::read_project_settings(project_);
+    return read || read.error().code == ErrorCode::NotFound ? std::string{} : read.error().message;
+}
+Result<void> EditorSession::save_project_settings(const runtime::ProjectSettings &settings) {
+    if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");
+    auto stamped = settings;
+    stamped.engine_release = std::max(stamped.engine_release, runtime::current_engine_release);
+    return runtime::save_project_settings(project_, stamped);
+}
+std::vector<std::string> EditorSession::project_scenes() const { return project_.empty() ? std::vector<std::string>{} : runtime::project_scene_files(project_); }
+namespace {
+std::filesystem::path from_utf8(const std::string &text) { return std::filesystem::path(std::u8string(text.begin(), text.end())); }
+std::string to_utf8(const std::filesystem::path &path) {
+    const auto text = path.generic_u8string();
+    return std::string(reinterpret_cast<const char *>(text.data()), text.size());
+}
+} // namespace
+runtime::HordeDrawStats EditorSession::horde_drawn() const { return play_ ? play_->horde_drawing().stats() : runtime::HordeDrawStats{}; }
+std::vector<EditorSession::HordeGuide> EditorSession::horde_guides() const {
+    std::vector<HordeGuide> guides;
+    const auto snapshot = scene().snapshot();
+    for (const auto &record : snapshot.entities) {
+        const auto behavior = std::ranges::find_if(record.components.behaviors, [](const BehaviorComponent &b) { return b.type == "horde_spawner"; });
+        if (behavior == record.components.behaviors.end()) continue;
+        const auto value = [&](std::string_view key, double fallback) {
+            for (const auto &[k, v] : behavior->values)
+                if (k == key) return v;
+            return fallback;
+        };
+        const auto world = drawn_world(record.id);
+        if (!world) continue;
+        const auto at = [](const WorldTransform &w) { return physics::Vec3{float(w.matrix[12]), float(w.matrix[13]) + 0.05f, float(w.matrix[14])}; };
+        HordeGuide guide;
+        guide.spawner = record.id;
+        const auto centre = at(*world);
+        const auto circle = [&](physics::Vec3 c, float radius) {
+            constexpr int segments = 24;
+            for (int i = 0; i < segments; ++i) {
+                const double a0 = 2 * std::numbers::pi * i / segments, a1 = 2 * std::numbers::pi * (i + 1) / segments;
+                guide.lines.push_back({{c.x + radius * float(std::cos(a0)), c.y, c.z + radius * float(std::sin(a0))},
+                                       {c.x + radius * float(std::cos(a1)), c.y, c.z + radius * float(std::sin(a1))}});
+            }
+        };
+        const float scatter = std::max(float(value("scatter", 1.5)), 0.25f); // Drawn at least this big, to be seen.
+        std::vector<physics::Vec3> points;
+        for (const auto &child : snapshot.entities)
+            if (child.parent == record.id)
+                if (const auto w = drawn_world(child.id)) points.push_back(at(*w));
+        const float ax = float(std::max(value("area_x", 0), 0.0)), az = float(std::max(value("area_z", 0), 0.0));
+        std::string where;
+        if (!points.empty()) {
+            for (const auto &p : points) {
+                guide.lines.push_back({centre, p});
+                circle(p, scatter);
+            }
+            where = std::to_string(points.size()) + (points.size() == 1 ? " point" : " points");
+        } else if (ax > 0 || az > 0) {
+            const physics::Vec3 c[4]{{centre.x - ax, centre.y, centre.z - az}, {centre.x + ax, centre.y, centre.z - az},
+                                     {centre.x + ax, centre.y, centre.z + az}, {centre.x - ax, centre.y, centre.z + az}};
+            for (int i = 0; i < 4; ++i) guide.lines.push_back({c[i], c[(i + 1) % 4]});
+            where = "an area";
+        } else {
+            circle(centre, scatter);
+            where = "itself";
+        }
+        guide.label_at = {centre.x, centre.y + 2.1f, centre.z};
+        char rate[32];
+        // As the game reads them (game.cpp, parse_horde): a rate of at least 0, at most 4096 alive.
+        std::snprintf(rate, sizeof rate, "%g", std::max(value("rate", 2), 0.0));
+        guide.label = std::string(rate) + "/s, " + std::to_string(int(std::clamp(value("max_alive", 60), 0.0, 4096.0))) + " at most, at " + where +
+                      (value("active", 1) != 0 ? "" : " (off)");
+        guides.push_back(std::move(guide));
+    }
+    return guides;
+}
+EditorSession::HordeStats EditorSession::horde_stats() const {
+    HordeStats stats;
+    const auto *g = game();
+    const auto *h = g ? g->horde() : nullptr;
+    if (!h) return stats;
+    stats.playing = true;
+    stats.alive = h->alive();
+    stats.agents = h->size();
+    const auto counters = g->counters();
+    stats.hits = counters.horde_hits;
+    stats.kills = counters.horde_kills;
+    stats.attacks = counters.horde_attacks;
+    stats.step_ms = h->stats().step_ms;
+    stats.flow_ms = h->stats().flow_ms;
+    const auto &entities = g->horde_spawners();
+    for (std::uint32_t i = 0; i < h->spawner_count() && i < entities.size(); ++i) {
+        HordeSpawnerStats s;
+        s.spawner = entities[i];
+        const auto record = scene().inspect(entities[i]);
+        s.name = record ? record->name : std::to_string(entities[i]);
+        s.active = h->spawner(i).active;
+        s.alive = h->alive_from(i);
+        s.spawned = h->spawned_from(i);
+        s.max_alive = h->spawner(i).max_alive;
+        s.total = h->spawner(i).total;
+        stats.spawners.push_back(std::move(s));
+    }
+    stats.drawn = horde_drawn();
+    return stats;
+}
+std::string EditorSession::horde_clip(EntityId spawner, horde::Clip kind) const { return play_ ? play_->horde_drawing().clip_for(spawner, kind) : std::string(); }
+std::filesystem::path EditorSession::project_scene_path(const std::string &scene) const { return project_ / from_utf8(scene); }
+Result<void> EditorSession::set_start_scene(const std::string &scene) {
+    if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");
+    const auto scenes = project_scenes();
+    if (std::ranges::find(scenes, scene) == scenes.end()) return fail(ErrorCode::NotFound, "'" + scene + "' is not a scene in this project");
+    auto settings = project_settings();
+    settings.start_scene = scene;
+    std::erase(settings.package_scenes, scene); // The start scene is always packaged.
+    return save_project_settings(settings);
+}
+Result<std::string> EditorSession::duplicate_scene(const std::string &scene) {
+    if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");
+    const auto from = project_scene_path(scene);
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(from, ec)) return fail(ErrorCode::NotFound, "'" + scene + "' is not there");
+    const auto stem = from.stem().u8string();
+    for (int n = 1; n < 1000; ++n) {
+        std::u8string name = stem + u8" copy";
+        if (n > 1) { const auto number = std::to_string(n); name += u8" " + std::u8string(number.begin(), number.end()); }
+        const auto to = from.parent_path() / std::filesystem::path(name + u8".scene");
+        if (std::filesystem::exists(to, ec)) continue;
+        if (!std::filesystem::copy_file(from, to, ec) || ec) return fail(ErrorCode::Internal, "Cannot copy '" + scene + "': " + ec.message());
+        return to_utf8(std::filesystem::relative(to, project_, ec));
+    }
+    return fail(ErrorCode::InvalidState, "Too many copies of '" + scene + "'");
+}
+Result<std::string> EditorSession::rename_scene(const std::string &scene, const std::string &new_name) {
+    if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");
+    std::string name = new_name;
+    while (!name.empty() && std::isspace(static_cast<unsigned char>(name.back()))) name.pop_back();
+    while (!name.empty() && std::isspace(static_cast<unsigned char>(name.front()))) name.erase(name.begin());
+    if (name.empty()) return fail(ErrorCode::InvalidArgument, "A scene needs a name");
+    if (name.find_first_of("/\\:*?\"<>|") != std::string::npos) return fail(ErrorCode::InvalidArgument, "A scene's name cannot hold / \\ : * ? \" < > or |");
+    if (name.size() < 6 || name.substr(name.size() - 6) != ".scene") name += ".scene";
+    const auto from = project_scene_path(scene);
+    const auto to = from.parent_path() / from_utf8(name);
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(from, ec)) return fail(ErrorCode::NotFound, "'" + scene + "' is not there");
+    if (std::filesystem::exists(to, ec) && !std::filesystem::equivalent(from, to, ec)) return fail(ErrorCode::Conflict, "There is already a scene called '" + name + "' there");
+    std::filesystem::rename(from, to, ec);
+    if (ec) return fail(ErrorCode::Internal, "Cannot rename '" + scene + "': " + ec.message());
+    const std::string renamed = to_utf8(std::filesystem::relative(to, project_, ec));
+    if (!document_.empty() && std::filesystem::absolute(document_, ec).lexically_normal() == std::filesystem::absolute(from, ec).lexically_normal()) document_ = to;
+    if (has_project_settings()) {
+        auto settings = project_settings();
+        bool changed = false;
+        if (settings.start_scene == scene) { settings.start_scene = renamed; changed = true; }
+        for (auto &packaged : settings.package_scenes) if (packaged == scene) { packaged = renamed; changed = true; }
+        if (changed) if (auto saved = save_project_settings(settings); !saved) return saved.error();
+    }
+    return renamed;
+}
+Result<void> EditorSession::delete_scene(const std::string &scene, bool recycle) {
+    if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");
+    if (scene == scene_name()) return fail(ErrorCode::InvalidState, "'" + scene + "' is open; open another scene first");
+    if (has_project_settings() && project_settings().start_scene == scene)
+        return fail(ErrorCode::InvalidState, "'" + scene + "' is the scene the game starts with; choose another start scene first");
+    const auto path = project_scene_path(scene);
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(path, ec)) return fail(ErrorCode::NotFound, "'" + scene + "' is not there");
+#ifdef _WIN32
+    if (!recycle) {
+        if (!std::filesystem::remove(path, ec) || ec) return fail(ErrorCode::Internal, "Cannot delete '" + scene + "': " + ec.message());
+    } else {
+    // The Recycle Bin, so a mistake can be undone from Explorer. The list ends with two nulls.
+    std::wstring from = std::filesystem::absolute(path, ec).wstring();
+    from.push_back(L'\0');
+    from.push_back(L'\0');
+    SHFILEOPSTRUCTW op{};
+    op.wFunc = FO_DELETE;
+    op.pFrom = from.c_str();
+    op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT;
+    if (SHFileOperationW(&op) != 0 || op.fAnyOperationsAborted) return fail(ErrorCode::Internal, "Cannot move '" + scene + "' to the Recycle Bin");
+    }
+#else
+    (void)recycle;
+    if (!std::filesystem::remove(path, ec) || ec) return fail(ErrorCode::Internal, "Cannot delete '" + scene + "': " + ec.message());
+#endif
+    if (has_project_settings()) {
+        auto settings = project_settings();
+        if (std::erase(settings.package_scenes, scene) > 0) if (auto saved = save_project_settings(settings); !saved) return saved.error();
+    }
     return {};
 }
 std::filesystem::path EditorSession::project_of(const std::filesystem::path &scene_file) {
@@ -2161,48 +2084,48 @@ std::filesystem::path EditorSession::project_of(const std::filesystem::path &sce
 }
 Result<ImportedAsset> EditorSession::import_asset(const std::filesystem::path &file) {
     if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");
-    if (!assets_) {
+    if (!content_.database()) {
         std::error_code ec;
         std::filesystem::create_directories(asset_folder(), ec);
         if (ec) return fail(ErrorCode::InvalidState, "Cannot create the asset folder: " + ec.message());
         auto database = assets::AssetDatabase::open(asset_folder());
         if (!database) return database.error();
-        assets_.emplace(std::move(database.value()));
+        content_.database().emplace(std::move(database.value()));
     }
-    auto id = assets_->import_file(file);
+    auto id = content_.database()->import_file(file);
     if (!id) return id.error();
-    resolved_.clear(); // A reference that was missing may exist now.
-    const auto meta = assets_->find(id.value());
+    content_.forget_resolved(); // A reference that was missing may exist now.
+    const auto meta = content_.database()->find(id.value());
     ImportedAsset imported{id.value(), meta->path, meta->type, {}};
     if (meta->type == assets::AssetType::Mesh) {
-        if (auto mesh = assets_->load_mesh(id.value())) imported.warnings = mesh.value().data->warnings;
+        if (auto mesh = content_.database()->load_mesh(id.value())) imported.warnings = mesh.value().data->warnings;
     }
     return imported;
 }
 Result<void> EditorSession::rescan_assets() {
     if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");
-    if (!assets_) return open_project(project_);
-    if (auto scanned = assets_->scan(); !scanned) return scanned.error();
-    resolved_.clear();
+    if (!content_.database()) return open_project(project_);
+    if (auto scanned = content_.database()->scan(); !scanned) return scanned.error();
+    content_.forget_resolved();
     return {};
 }
 Result<void> EditorSession::reload_asset(assets::AssetId id) {
-    if (!assets_) return fail(ErrorCode::NotFound, "No asset folder");
-    auto reloaded = assets_->reload(id);
-    resolved_.clear();
+    if (!content_.database()) return fail(ErrorCode::NotFound, "No asset folder");
+    auto reloaded = content_.database()->reload(id);
+    content_.forget_resolved();
     return reloaded;
 }
-std::vector<assets::AssetMetadata> EditorSession::assets() const { return assets_ ? assets_->assets() : std::vector<assets::AssetMetadata>{}; }
+std::vector<assets::AssetMetadata> EditorSession::assets() const { return content_.database() ? content_.database()->assets() : std::vector<assets::AssetMetadata>{}; }
 std::vector<assets::AssetIssue> EditorSession::asset_issues() const {
-    if (!assets_) return {};
-    const auto issues = assets_->issues();
+    if (!content_.database()) return {};
+    const auto issues = content_.database()->issues();
     return {issues.begin(), issues.end()};
 }
-assets::AssetState EditorSession::asset_state(assets::AssetId id) const { return assets_ ? assets_->state(id) : assets::AssetState::Unknown; }
+assets::AssetState EditorSession::asset_state(assets::AssetId id) const { return content_.database() ? content_.database()->state(id) : assets::AssetState::Unknown; }
 Result<commands::Receipt> EditorSession::assign_asset(EntityId id, assets::AssetId asset) {
     const auto record = scene().inspect(id);
     if (!record) return fail(ErrorCode::NotFound, "Entity no longer exists");
-    const auto meta = assets_ ? assets_->find(asset) : std::nullopt;
+    const auto meta = content_.database() ? content_.database()->find(asset) : std::nullopt;
     if (!meta) return fail(ErrorCode::NotFound, "Asset is not in the asset folder");
     auto mesh = record->components.mesh.value_or(MeshComponent{});
     mesh.color = {1, 1, 1};
@@ -2211,7 +2134,7 @@ Result<commands::Receipt> EditorSession::assign_asset(EntityId id, assets::Asset
 }
 Result<commands::Receipt> EditorSession::place_asset(assets::AssetId asset) { return place_asset_at(asset, {}); }
 Result<commands::Receipt> EditorSession::place_asset_at(assets::AssetId asset, const Vec3 &point) {
-    const auto meta = assets_ ? assets_->find(asset) : std::nullopt;
+    const auto meta = content_.database() ? content_.database()->find(asset) : std::nullopt;
     if (!meta) return fail(ErrorCode::NotFound, "Asset is not in the asset folder");
     const auto stem_of = [&] {
         const auto stem = std::filesystem::path(std::u8string(reinterpret_cast<const char8_t *>(meta->path.data()), meta->path.size())).stem().u8string();
@@ -2254,9 +2177,7 @@ renderer::Pose EditorSession::pose(EntityId id) const {
     const auto found = poses_.find(id);
     return found == poses_.end() ? nullptr : found->second;
 }
-std::shared_ptr<const assets::MeshData> EditorSession::model(const AssetRef &ref) const {
-    return ref.empty() ? nullptr : resources_.find(resolve(ref, assets::AssetType::Mesh).mesh);
-}
+std::shared_ptr<const assets::MeshData> EditorSession::model(const AssetRef &ref) const { return content_.model(ref); }
 std::optional<ColliderComponent> EditorSession::model_collider(const AssetRef &ref) {
     const auto data = model(ref);
     if (!data) return std::nullopt;
@@ -2268,96 +2189,14 @@ std::optional<ColliderComponent> EditorSession::model_collider(const AssetRef &r
     return collider;
 }
 // ---- Animation ----
-animation::AnimationSystem &EditorSession::animation() { return runtime_ ? runtime_->animation : edit_animation_; }
-const animation::AnimationSystem &EditorSession::animation() const { return runtime_ ? runtime_->animation : edit_animation_; }
-std::optional<assets::AssetMetadata> EditorSession::asset_meta(const AssetRef &ref) const {
-    if (!assets_ || ref.empty()) return std::nullopt;
-    auto meta = assets_->find(assets::AssetId{ref.id});
-    if (!meta) meta = assets_->find(std::string_view(ref.path));
-    return meta;
-}
-std::shared_ptr<const animation::Rig> EditorSession::rig_for(const std::shared_ptr<const assets::MeshData> &data, std::string &problem) const {
-    problem.clear();
-    if (!data || data->skin.empty()) { problem = "has no skeleton"; return nullptr; }
-    auto found = rigs_.find(data.get());
-    // Freed data's address can come back for other data.
-    if (found != rigs_.end() && found->second.model.lock() != data) { rigs_.erase(found); found = rigs_.end(); }
-    if (found == rigs_.end()) {
-        RigEntry entry{data, nullptr, {}};
-        if (auto built = animation::Rig::build(data->skin)) entry.rig = built.value();
-        else entry.problem = built.error().message;
-        found = rigs_.emplace(data.get(), std::move(entry)).first;
-    }
-    problem = found->second.problem;
-    return found->second.rig;
-}
-std::shared_ptr<const animation::ClipSet> EditorSession::clips_for(const EntityRecord &e, std::string &problem) const {
-    problem.clear();
-    const auto &a = e.components.animator;
-    const auto &m = e.components.mesh;
-    if (!a) return nullptr;
-    const auto say = [&](const std::string &why) -> std::shared_ptr<const animation::ClipSet> {
-        problem = "Animator on '" + e.name + "' cannot play: " + why;
-        return nullptr;
-    };
-    if (!m || m->mesh_asset.empty()) return say("its entity draws no model");
-    const auto data = model(m->mesh_asset);
-    if (!data) return nullptr; // The mesh reports its own problem.
-    std::string why;
-    const auto skeleton = rig_for(data, why);
-    if (!skeleton) return say("model '" + m->mesh_asset.path + "' " + why);
-    auto source = data;
-    if (!a->clips.empty()) {
-        source = model(a->clips);
-        if (!source) return say("its clips come from '" + a->clips.path + "', which cannot be loaded");
-    }
-    const auto key = std::make_pair(data.get(), source.get());
-    auto found = clip_sets_.find(key);
-    if (found != clip_sets_.end() && (found->second.model.lock() != data || found->second.source.lock() != source)) { clip_sets_.erase(found); found = clip_sets_.end(); }
-    if (found == clip_sets_.end()) {
-        ClipEntry entry{data, source, nullptr, {}};
-        if (auto built = animation::ClipSet::build(skeleton, source->skin, source->clips)) entry.clips = built.value();
-        else entry.problem = built.error().message;
-        found = clip_sets_.emplace(key, std::move(entry)).first;
-    }
-    if (!found->second.clips) return say(found->second.problem);
-    // An unknown clip rests, and gameplay can still play the others.
-    if (!a->clip.empty() && !found->second.clips->find(a->clip)) (void)say("there is no clip '" + a->clip + "'");
-    return found->second.clips;
-}
+animation::AnimationSystem &EditorSession::animation() { return play_ ? play_->animation() : edit_animation_; }
+const animation::AnimationSystem &EditorSession::animation() const { return play_ ? play_->animation() : edit_animation_; }
 std::vector<animation::AnimatorInput> EditorSession::animator_inputs(const std::vector<EntityRecord> &entities,
                                                                      const std::function<void(const std::string &)> &problem) const {
-    std::vector<animation::AnimatorInput> inputs;
-    for (const auto &e : entities) {
-        const auto &a = e.components.animator;
-        if (!a) continue;
-        std::string why;
-        auto clips = clips_for(e, why);
-        if (!why.empty()) problem(why);
-        if (!clips) continue;
-        animation::AnimatorInput in;
-        in.entity = e.id;
-        in.clips = std::move(clips);
-        in.clip = a->clip;
-        in.speed = a->speed;
-        in.loop = a->loop;
-        in.start_time = a->start_time;
-        // Edit mode plays only the preview the author asked for; Play plays everything.
-        in.playing = runtime_ || (view_flags.animations && a->preview);
-        if (const auto world = drawn_world(e.id)) in.world = world->matrix;
-        if (const auto source = asset_meta(a->clips.empty() ? e.components.mesh->mesh_asset : a->clips)) in.events = source->events;
-        inputs.push_back(std::move(in));
-    }
-    return inputs;
+    // Edit mode plays only the preview the author asked for; Play plays everything.
+    return view().animator_inputs(entities, [this](const EntityRecord &e) { return play_ || (view_flags.animations && e.components.animator->preview); }, problem);
 }
-std::shared_ptr<const animation::ClipSet> EditorSession::clip_set(EntityId id, std::string *problem) const {
-    const auto record = scene().inspect(id);
-    std::string why = "it has no animator";
-    std::shared_ptr<const animation::ClipSet> clips;
-    if (record && record->components.animator) clips = clips_for(*record, why);
-    if (problem) *problem = why;
-    return clips;
-}
+std::shared_ptr<const animation::ClipSet> EditorSession::clip_set(EntityId id, std::string *problem) const { return view().clip_set(id, problem); }
 std::shared_ptr<const animation::Rig> EditorSession::rig(EntityId id) const {
     const auto record = scene().inspect(id);
     if (!record || !record->components.mesh) return nullptr;
@@ -2378,7 +2217,7 @@ void EditorSession::keep_events(std::vector<animation::AnimationEvent> events) {
     while (recent_events_.size() > 64) recent_events_.pop_front();
 }
 void EditorSession::advance_animations(std::chrono::nanoseconds elapsed) {
-    if (runtime_ || elapsed.count() <= 0) return;
+    if (play_ || elapsed.count() <= 0) return;
     edit_animation_.update(std::chrono::duration<double>(elapsed).count());
     keep_events(edit_animation_.take_events());
 }
@@ -2386,56 +2225,15 @@ void EditorSession::restart_animations() {
     animation().restart();
     recent_events_.clear();
 }
-std::optional<animation::JointMatrix> EditorSession::joint_model(EntityId id, std::string_view joint) const {
-    const auto record = scene().inspect(id);
-    if (!record || !record->components.mesh) return std::nullopt;
-    const auto data = model(record->components.mesh->mesh_asset);
-    if (!data || data->skin.empty()) return std::nullopt;
-    const auto &joints = data->skin.joints;
-    const auto at = std::find_if(joints.begin(), joints.end(), [&](const assets::Joint &j) { return j.name == joint; });
-    if (at == joints.end()) return std::nullopt;
-    const auto index = static_cast<std::size_t>(at - joints.begin());
-    const renderer::Pose posed = shown_pose(id);
-    if (posed && posed->size() == joints.size()) return (*posed)[index];
-    std::string why;
-    if (const auto skeleton = rig_for(data, why)) return (*skeleton->rest_pose())[index];
-    return std::nullopt;
-}
 std::array<double, 16> EditorSession::attachment_correction(EntityId id, const std::function<std::optional<EntityRecord>(EntityId)> &records) const {
-    // Each attachment moves its subtree by W(parent) * joint * W(parent)^-1; outer ones apply first (D2).
-    std::vector<std::pair<EntityId, std::string>> attachments;
-    std::set<EntityId> seen;
-    for (auto record = records(id); record && seen.insert(record->id).second; record = record->parent ? records(record->parent) : std::nullopt)
-        if (record->components.attach && record->parent) attachments.emplace_back(record->parent, record->components.attach->bone);
-    glm::dmat4 correction(1);
-    for (auto it = attachments.rbegin(); it != attachments.rend(); ++it) {
-        const auto joint = joint_model(it->first, it->second);
-        const auto parent = scene().world_transform(it->first);
-        if (!joint || !parent) continue; // An unknown joint leaves it on its parent.
-        const auto w = glm::make_mat4(parent->matrix.data());
-        correction = correction * w * glm::dmat4(glm::make_mat4(joint->data())) * glm::inverse(w);
-    }
-    std::array<double, 16> out{};
-    std::copy_n(glm::value_ptr(correction), 16, out.begin());
-    return out;
+    return view().attachment_correction(id, records);
 }
-std::optional<WorldTransform> EditorSession::drawn_world(EntityId id) const {
-    const auto world = scene().world_transform(id);
-    if (!world) return std::nullopt;
-    const auto correction = attachment_correction(id, [this](EntityId at) { return scene().inspect(at); });
-    if (correction == animation::identity) return world;
-    return copy(glm::make_mat4(correction.data()) * glm::make_mat4(world->matrix.data()));
-}
-std::optional<WorldTransform> EditorSession::joint_world(EntityId id, std::string_view joint) const {
-    const auto model_space = joint_model(id, joint);
-    const auto world = drawn_world(id);
-    if (!model_space || !world) return std::nullopt;
-    return copy(glm::make_mat4(world->matrix.data()) * glm::dmat4(glm::make_mat4(model_space->data())));
-}
+std::optional<WorldTransform> EditorSession::drawn_world(EntityId id) const { return view().drawn_world(id); }
+std::optional<WorldTransform> EditorSession::joint_world(EntityId id, std::string_view joint) const { return view().joint_world(id, joint); }
 std::vector<EditorSession::BoneLine> EditorSession::bone_lines(EntityId only) const {
     std::vector<BoneLine> lines;
     for (const auto &e : scene().snapshot().entities) {
-        if ((only && e.id != only) || !e.components.mesh || (!runtime_ && hidden(e.id))) continue;
+        if ((only && e.id != only) || !e.components.mesh || (!play_ && hidden(e.id))) continue;
         const auto data = model(e.components.mesh->mesh_asset);
         if (!data || data->skin.empty()) continue;
         renderer::Pose joints = shown_pose(e.id);
@@ -2459,18 +2257,18 @@ std::vector<EditorSession::BoneLine> EditorSession::bone_lines(EntityId only) co
     return lines;
 }
 std::vector<assets::ClipEvent> EditorSession::clip_events(assets::AssetId id) const {
-    const auto meta = assets_ ? assets_->find(id) : std::nullopt;
+    const auto meta = content_.database() ? content_.database()->find(id) : std::nullopt;
     return meta ? meta->events : std::vector<assets::ClipEvent>{};
 }
 Result<void> EditorSession::set_clip_events(assets::AssetId id, std::vector<assets::ClipEvent> events) {
     if (auto allowed = editing_only("Editing clip events"); !allowed) return allowed;
-    const auto meta = assets_ ? assets_->find(id) : std::nullopt;
+    const auto meta = content_.database() ? content_.database()->find(id) : std::nullopt;
     if (!meta) return fail(ErrorCode::NotFound, "Model is not in the asset folder");
     if (meta->type != assets::AssetType::Mesh) return fail(ErrorCode::InvalidArgument, meta->path + " is not a model");
     auto normalized = assets::normalize_clip_events(std::move(events));
     if (!normalized) return normalized.error();
     if (normalized.value() == meta->events) return {};
-    if (auto saved = assets_->set_clip_events(id, normalized.value()); !saved) return saved;
+    if (auto saved = content_.database()->set_clip_events(id, normalized.value()); !saved) return saved;
     const auto stem = std::filesystem::path(std::u8string(reinterpret_cast<const char8_t *>(meta->path.data()), meta->path.size())).stem().u8string();
     HistoryStep step{"Edit Clip Events of " + std::string(reinterpret_cast<const char *>(stem.data()), stem.size()), std::nullopt, std::nullopt, false,
                      std::nullopt, EventsEdit{id, meta->events, normalized.value()}};
@@ -2488,11 +2286,10 @@ Result<commands::Receipt> EditorSession::assign_clip(EntityId id, const std::str
     animator.clip = clip;
     return execute(commands::SetAnimator{id, animator}, clip.empty() ? "Clear Clip" : "Play " + clip);
 }
-renderer::Pose EditorSession::shown_pose(EntityId id) const {
-    if (auto host = pose(id)) return host;
-    if (runtime_)
-        if (const auto run = runtime_->ragdolls.find(id); run != runtime_->ragdolls.end() && run->second.pose) return run->second.pose;
-    return animation().pose(id);
+renderer::Pose EditorSession::shown_pose(EntityId id) const { return view().shown_pose(id); }
+runtime::SceneView EditorSession::view() const {
+    if (play_) return play_->view();
+    return runtime::SceneView(scene_, content_, edit_animation_, &poses_);
 }
 // ---- Ragdolls and debris (D7, D11) ----
 namespace {
@@ -2511,88 +2308,8 @@ Rigid rigid(const glm::dmat4 &m) {
     return out;
 }
 glm::dmat4 widen(const animation::JointMatrix &m) { return glm::dmat4(glm::make_mat4(m.data())); }
-physics::RagdollSettings ragdoll_settings(const RagdollComponent &r) {
-    physics::RagdollSettings s;
-    s.density = float(r.density);
-    s.cone = float(glm::radians(r.swing_degrees));
-    s.twist = float(glm::radians(r.twist_degrees));
-    s.joint_friction = float(r.joint_friction);
-    for (const auto &b : r.bones)
-        s.bones.push_back({b.bone, b.body == RagdollBody::Own ? 1 : b.body == RagdollBody::None ? 0 : -1, float(b.radius), float(b.density),
-                           b.swing_degrees < 0 ? -1.0f : float(glm::radians(b.swing_degrees)),
-                           b.twist_degrees < 0 ? -1.0f : float(glm::radians(b.twist_degrees))});
-    return s;
 }
-}
-std::optional<EditorSession::RagdollBuild> EditorSession::ragdoll_build(EntityId id, std::string &problem) const {
-    problem.clear();
-    const auto record = scene().inspect(id);
-    if (!record || !record->components.ragdoll) { problem = "it has no ragdoll"; return std::nullopt; }
-    const auto say = [&](const std::string &why) -> std::optional<RagdollBuild> {
-        problem = "Ragdoll on '" + record->name + "' cannot be built: " + why;
-        return std::nullopt;
-    };
-    const auto &m = record->components.mesh;
-    if (!m || m->mesh_asset.empty()) return say("its entity draws no model");
-    const auto data = model(m->mesh_asset);
-    if (!data) return say("its model cannot be loaded");
-    if (data->skin.empty()) return say("model '" + m->mesh_asset.path + "' has no skeleton");
-    const auto drawn = drawn_world(id);
-    if (!drawn) return say("it has no place in the world");
-    const glm::dmat4 world = glm::make_mat4(drawn->matrix.data());
-    const auto split = rigid(world);
-    const double s = split.scale.x;
-    if (!(s > 1e-9) || std::abs(split.scale.y - s) > 1e-4 * s || std::abs(split.scale.z - s) > 1e-4 * s)
-        return say("its scale must be the same on every axis");
-    // The skeleton at rest as it stands in the world, in meters, with the box of the skin each joint moves.
-    const auto rest = assets::rest_pose(data->skin);
-    const auto &flesh = flesh_for(data);
-    std::vector<physics::RagdollJoint> skeleton;
-    skeleton.reserve(rest.size());
-    for (std::size_t j = 0; j < rest.size(); ++j) {
-        const auto joint = rigid(glm::scale(glm::dmat4(1), glm::dvec3(s)) * widen(rest[j]));
-        physics::RagdollJoint out;
-        out.name = data->skin.joints[j].name;
-        out.parent = data->skin.joints[j].parent;
-        out.rest = joint.pose;
-        if (flesh.any[j]) {
-            out.skinned = true;
-            // The joint's own space is scaled as the joint is; the builder wants meters.
-            const auto &box = flesh.boxes[j];
-            const glm::dvec3 lo = glm::dvec3(box.min[0], box.min[1], box.min[2]) * joint.scale.x;
-            const glm::dvec3 hi = glm::dvec3(box.max[0], box.max[1], box.max[2]) * joint.scale.x;
-            out.flesh_min = {float(lo.x), float(lo.y), float(lo.z)};
-            out.flesh_max = {float(hi.x), float(hi.y), float(hi.z)};
-        }
-        skeleton.push_back(std::move(out));
-    }
-    RagdollBuild build;
-    build.model = data;
-    build.plan = physics::plan_ragdoll(skeleton, ragdoll_settings(*record->components.ragdoll));
-    if (!build.plan.ok()) return say(build.plan.problem);
-    std::copy_n(glm::value_ptr(world), 16, build.world.begin());
-    return build;
-}
-const EditorSession::FleshEntry &EditorSession::flesh_for(const std::shared_ptr<const assets::MeshData> &data) const {
-    auto found = flesh_.find(data.get());
-    // Freed data's address can come back for other data.
-    if (found != flesh_.end() && found->second.model.lock() != data) { flesh_.erase(found); found = flesh_.end(); }
-    if (found != flesh_.end()) return found->second;
-    FleshEntry entry{data, std::vector<assets::Bounds>(data->skin.joints.size()), std::vector<char>(data->skin.joints.size(), 0)};
-    const auto &skin = data->skin;
-    for (std::size_t v = 0; v < data->vertices.size() && v < skin.influences.size(); ++v) {
-        // The strongest influence comes first.
-        const auto b = skin.influences[v].binding[0];
-        if (b >= skin.bindings.size() || skin.bindings[b].joint < 0) continue;
-        const auto j = std::size_t(skin.bindings[b].joint);
-        if (j >= entry.boxes.size()) continue;
-        const auto p = assets::transform_point(skin.bindings[b].inverse_bind, data->vertices[v].position);
-        auto &box = entry.boxes[j];
-        if (!entry.any[j]) { box.min = box.max = p; entry.any[j] = 1; continue; }
-        for (int k = 0; k < 3; ++k) { box.min[k] = std::min(box.min[k], p[k]); box.max[k] = std::max(box.max[k], p[k]); }
-    }
-    return flesh_.emplace(data.get(), std::move(entry)).first->second;
-}
+std::optional<runtime::SceneView::RagdollBuild> EditorSession::ragdoll_build(EntityId id, std::string &problem) const { return view().ragdoll_build(id, problem); }
 std::optional<physics::RagdollPlan> EditorSession::ragdoll_plan(EntityId id, std::string *problem) const {
     std::string why;
     auto build = ragdoll_build(id, why);
@@ -2601,101 +2318,19 @@ std::optional<physics::RagdollPlan> EditorSession::ragdoll_plan(EntityId id, std
     return std::move(build->plan);
 }
 Result<void> EditorSession::start_ragdoll(EntityId id, std::optional<std::pair<Vec3, Vec3>> impulse_at) {
-    if (!runtime_) return fail(ErrorCode::InvalidState, "Ragdolls fall only while the scene runs");
-    if (runtime_->ragdolls.contains(id)) return {};
-    std::string why;
-    auto build = ragdoll_build(id, why);
-    if (!build) return fail(ErrorCode::InvalidArgument, why);
-    const auto &skin = build->model->skin;
-    const std::size_t n = skin.joints.size();
-    // The pose it is in, and the one a tick before: their difference is how it was moving.
-    renderer::Pose now = shown_pose(id);
-    if (!now || now->size() != n) {
-        std::string unused;
-        const auto skeleton = rig_for(build->model, unused);
-        if (!skeleton) return fail(ErrorCode::InvalidArgument, "Its model has no usable skeleton");
-        now = skeleton->rest_pose();
-    }
-    renderer::Pose before = pose(id) ? nullptr : runtime_->animation.previous_pose(id);
-    if (!before || before->size() != n) before = now;
-    const glm::dmat4 world = glm::make_mat4(build->world.data());
-    std::vector<physics::Pose> at_now(n), at_before(n);
-    Runtime::RagdollRun run;
-    run.scales.resize(n);
-    for (std::size_t j = 0; j < n; ++j) {
-        const auto placed = rigid(world * widen((*now)[j]));
-        at_now[j] = placed.pose;
-        run.scales[j] = placed.scale;
-        at_before[j] = rigid(world * widen((*before)[j])).pose;
-        run.parents.push_back(skin.joints[j].parent);
-    }
-    auto desc = physics::place_ragdoll(build->plan, at_now, at_before, float(std::chrono::duration<double>(fixed_step).count()));
-    if (desc.parts.empty()) return fail(ErrorCode::InvalidArgument, "Its pose is not usable");
-    // A character carried by its own body keeps that body's speed.
-    if (const auto body = runtime_->physics->body_state(id); body && body->type != physics::BodyType::Static)
-        for (auto &part : desc.parts) {
-            part.linear_velocity.x += body->linear_velocity.x;
-            part.linear_velocity.y += body->linear_velocity.y;
-            part.linear_velocity.z += body->linear_velocity.z;
-        }
-    auto made = runtime_->physics->create_ragdoll(id, desc);
-    if (!made) return made.error();
-    if (impulse_at) {
-        const auto &[impulse, point] = *impulse_at;
-        runtime_->physics->apply_ragdoll_impulse(made.value(), {float(impulse.x), float(impulse.y), float(impulse.z)},
-                                                 {float(point.x), float(point.y), float(point.z)});
-    }
-    run.id = made.value();
-    run.base = *now;
-    run.pose = now;
-    runtime_->ragdolls[id] = std::move(run);
-    return {};
+    if (!play_) return fail(ErrorCode::InvalidState, "Ragdolls fall only while the scene runs");
+    return play_->start_ragdoll(id, impulse_at);
 }
 Result<void> EditorSession::stop_ragdoll(EntityId id) {
-    if (!runtime_) return fail(ErrorCode::InvalidState, "Ragdolls fall only while the scene runs");
-    const auto run = runtime_->ragdolls.find(id);
-    if (run == runtime_->ragdolls.end()) return fail(ErrorCode::NotFound, "It is not a ragdoll");
-    runtime_->physics->destroy_ragdoll(run->second.id);
-    runtime_->ragdolls.erase(run);
-    return {};
+    if (!play_) return fail(ErrorCode::InvalidState, "Ragdolls fall only while the scene runs");
+    return play_->stop_ragdoll(id);
 }
-bool EditorSession::ragdolled(EntityId id) const { return runtime_ && runtime_->ragdolls.contains(id); }
-std::vector<EntityId> EditorSession::ragdolled_entities() const {
-    std::vector<EntityId> ids;
-    if (runtime_)
-        for (const auto &[id, run] : runtime_->ragdolls) { (void)run; ids.push_back(id); }
-    return ids;
-}
-void EditorSession::pose_ragdolls() {
-    auto &r = *runtime_;
-    for (auto it = r.ragdolls.begin(); it != r.ragdolls.end();) {
-        auto &run = it->second;
-        const auto state = r.physics->ragdoll(run.id);
-        const auto world = r.scene.world_transform(it->first);
-        // Its entity is gone, and physics took the bodies with it.
-        if (!state || !world) { it = r.ragdolls.erase(it); continue; }
-        // Each body puts its joint in the world; the model space is the entity's.
-        const glm::dmat4 to_model = glm::inverse(glm::make_mat4(drawn_world(it->first).value_or(*world).matrix.data()));
-        std::vector<std::optional<animation::JointMatrix>> placed(run.base.size());
-        for (const auto &part : state->parts) {
-            const auto j = std::size_t(part.bone);
-            if (j >= placed.size()) continue;
-            const auto &p = part.pose;
-            const glm::dmat4 at = glm::translate(glm::dmat4(1), glm::dvec3(p.position.x, p.position.y, p.position.z)) *
-                                  glm::mat4_cast(glm::dquat(p.rotation.w, p.rotation.x, p.rotation.y, p.rotation.z)) * glm::scale(glm::dmat4(1), run.scales[j]);
-            const glm::mat4 model(to_model * at);
-            animation::JointMatrix m{};
-            std::copy_n(glm::value_ptr(model), 16, m.begin());
-            placed[j] = m;
-        }
-        if (auto posed = animation::place_joints(run.parents, run.base, placed)) run.pose = std::move(posed);
-        ++it;
-    }
-}
+bool EditorSession::ragdolled(EntityId id) const { return play_ && play_->ragdolled(id); }
+std::vector<EntityId> EditorSession::ragdolled_entities() const { return play_ ? play_->ragdolled_entities() : std::vector<EntityId>{}; }
 std::vector<physics::DebugLine> EditorSession::ragdoll_lines(EntityId only) const {
     std::vector<physics::DebugLine> lines;
     for (const auto &e : scene().snapshot().entities) {
-        if ((only && e.id != only) || !e.components.ragdoll || (!runtime_ && hidden(e.id))) continue;
+        if ((only && e.id != only) || !e.components.ragdoll || (!play_ && hidden(e.id))) continue;
         std::string why;
         const auto build = ragdoll_build(e.id, why);
         if (!build) continue;
@@ -2717,7 +2352,7 @@ std::vector<physics::DebugLine> EditorSession::ragdoll_lines(EntityId only) cons
 }
 Result<std::uint64_t> EditorSession::spawn_debris(EntityId look, const Vec3 &position, const Quaternion &rotation, const Vec3 &velocity,
                                                   const Vec3 &spin, double lifetime) {
-    if (!runtime_) return fail(ErrorCode::InvalidState, "Debris falls only while the scene runs");
+    if (!play_) return fail(ErrorCode::InvalidState, "Debris falls only while the scene runs");
     const auto record = scene().inspect(look);
     if (!record || !record->components.mesh) return fail(ErrorCode::InvalidArgument, "Debris looks like an entity with a mesh renderer");
     const auto world = scene().world_transform(look);
@@ -2737,64 +2372,19 @@ Result<std::uint64_t> EditorSession::spawn_debris(EntityId look, const Vec3 &pos
     piece.collider.density = record->components.colliders.empty() ? 1000.0f : float(record->components.colliders.front().density);
     piece.collider.restitution = 0.1f;
     piece.lifetime = lifetime;
-    return runtime_->physics->spawn_debris(piece);
+    return play_->physics().spawn_debris(piece);
 }
 std::vector<physics::DebrisState> EditorSession::debris() const {
-    return runtime_ ? runtime_->physics->debris() : std::vector<physics::DebrisState>{};
-}
-physics::Vec3 EditorSession::lowest_joint(EntityId id) const {
-    const auto world = drawn_world(id);
-    if (!world) return {};
-    const glm::dmat4 m = glm::make_mat4(world->matrix.data());
-    glm::dvec3 lowest(m[3]);
-    if (const auto posed = shown_pose(id); posed && !posed->empty()) {
-        lowest.y = std::numeric_limits<double>::max();
-        for (const auto &joint : *posed) {
-            const glm::dvec3 p(m * glm::dvec4(joint[12], joint[13], joint[14], 1));
-            if (p.y < lowest.y) lowest = p;
-        }
-    }
-    return {float(lowest.x), float(lowest.y), float(lowest.z)};
-}
-namespace {
-bool names(std::string_view clip, std::string_view part) {
-    return !std::ranges::search(clip, part, [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); }).empty();
-}
-}
-void EditorSession::play_cue(EntityId id, gameplay::AnimationCue cue) {
-    if (!runtime_ || runtime_->ragdolls.contains(id)) return;
-    const auto record = scene().inspect(id);
-    const auto clips = clip_set(id);
-    if (!record || !record->components.animator || !clips) return;
-    // Walk is what the Animator plays; the others are found by name.
-    std::string clip = cue == gameplay::AnimationCue::Walk ? record->components.animator->clip : std::string{};
-    const std::string_view part = cue == gameplay::AnimationCue::Idle ? "idle" : "hit";
-    // A clip whose name starts with the word first ("Idle_Loop" over "Crouch_Idle_Loop"), then any that has it.
-    for (std::size_t i = 0; i < clips->size() && clip.empty(); ++i)
-        if (names(std::string_view(clips->name(i)).substr(0, part.size()), part)) clip = clips->name(i);
-    for (std::size_t i = 0; i < clips->size() && clip.empty(); ++i)
-        if (names(clips->name(i), part)) clip = clips->name(i);
-    if (clip.empty()) return;
-    if (cue == gameplay::AnimationCue::Flinch) (void)runtime_->animation.play_layered(id, clip, 1.0, 0.08);
-    else (void)runtime_->animation.play(id, clip, 0.25, true);
-}
-void EditorSession::fire_effect(const gameplay::EffectEvent &event) {
-    auto &r = *runtime_;
-    const auto source = r.scene.inspect(event.source);
-    if (!source || !source->components.emitter) return;
-    std::string why;
-    if (const auto effect = effect_source(source->components.emitter->effect, why))
-        r.particles.fire(event.source, effect->data, {event.point.x, event.point.y, event.point.z}, {event.direction.x, event.direction.y, event.direction.z},
-                         event.strength * source->components.emitter->rate_scale);
+    return play_ ? play_->physics().debris() : std::vector<physics::DebrisState>{};
 }
 void EditorSession::stop_scripts() {
-    if (!runtime_ || !runtime_->scripts) return;
-    runtime_->scripts->stop();
+    if (!play_ || !play_->scripts()) return;
+    play_->stop_scripts();
     collect_script_messages();
 }
 void EditorSession::collect_script_messages() {
-    if (!runtime_ || !runtime_->scripts) return;
-    auto &scripts = runtime_->scripts->runtime();
+    if (!play_ || !play_->scripts()) return;
+    auto &scripts = play_->scripts()->runtime();
     // Kept for whoever shows them; a session nobody reads keeps only the newest.
     constexpr std::size_t keep = 512;
     for (auto &error : scripts.take_errors()) {
@@ -2806,13 +2396,11 @@ void EditorSession::collect_script_messages() {
     if (script_output_.size() > keep) script_output_.erase(script_output_.begin(), script_output_.end() - keep);
 }
 void EditorSession::set_game_input(const gameplay::InputFrame &input) {
-    if (!runtime_) return;
-    if (runtime_->game) runtime_->game->set_input(input);
-    if (runtime_->scripts) runtime_->scripts->set_input(input);
+    if (play_) play_->set_input(input);
 }
 std::vector<scripting::ScriptError> EditorSession::take_script_errors() { return std::exchange(script_errors_, {}); }
 std::filesystem::path EditorSession::script_file(assets::AssetId id) const {
-    const auto meta = assets_ ? assets_->find(id) : std::nullopt;
+    const auto meta = content_.database() ? content_.database()->find(id) : std::nullopt;
     if (!meta || meta->type != assets::AssetType::Script) return {};
     return asset_folder() / utf8_file(meta->path);
 }
@@ -2826,11 +2414,11 @@ Result<void> EditorSession::save_script(assets::AssetId id, std::string_view tex
     if (file.empty()) return fail(ErrorCode::NotFound, "The script is not in the asset folder");
     if (text.size() > scripting::max_script_bytes) return fail(ErrorCode::InvalidArgument, "A script is at most 1 MB");
     if (auto written = write_text_file(file, std::string(text)); !written) return written;
-    if (runtime_ && runtime_->scripts) reload_changed_scripts();
+    if (play_ && play_->scripts()) reload_changed_scripts();
     return {};
 }
 Result<scripting::ScriptInfo> EditorSession::check_script(assets::AssetId id, std::string_view text) const {
-    const auto meta = assets_ ? assets_->find(id) : std::nullopt;
+    const auto meta = content_.database() ? content_.database()->find(id) : std::nullopt;
     if (!meta || meta->type != assets::AssetType::Script) return fail(ErrorCode::NotFound, "The script is not in the asset folder");
     std::string name = package_name_of(id);
     if (name.empty()) name = std::string(game_mount) + "/" + meta->path;
@@ -2845,8 +2433,8 @@ Result<scripting::ScriptInfo> EditorSession::check_script(assets::AssetId id, st
     return scripting::inspect_script(name, loader);
 }
 void EditorSession::reload_changed_scripts() {
-    if (!runtime_ || !runtime_->scripts) return;
-    auto &scripts = runtime_->scripts->runtime();
+    if (!play_ || !play_->scripts()) return;
+    auto &scripts = play_->scripts()->runtime();
     for (const auto &name : scripts.loaded()) {
         const auto found = packages().resolve(name);
         if (!found) continue;
@@ -2873,14 +2461,14 @@ std::string EditorSession::external_command(std::string_view pattern, const std:
 }
 std::vector<scripting::ScriptOutput> EditorSession::take_script_output() { return std::exchange(script_output_, {}); }
 std::vector<EntityId> EditorSession::script_instances() const {
-    return runtime_ && runtime_->scripts ? runtime_->scripts->runtime().instances() : std::vector<EntityId>{};
+    return play_ && play_->scripts() ? play_->scripts()->runtime().instances() : std::vector<EntityId>{};
 }
 std::optional<scripting::Value> EditorSession::script_field(EntityId id, std::string_view name) const {
-    if (!runtime_ || !runtime_->scripts) return std::nullopt;
-    return runtime_->scripts->runtime().field(id, name);
+    if (!play_ || !play_->scripts()) return std::nullopt;
+    return play_->scripts()->runtime().field(id, name);
 }
 const std::vector<std::string> &EditorSession::game_issues() const {
     static const std::vector<std::string> none;
-    return runtime_ ? runtime_->game_issues : none;
+    return play_ ? play_->issues() : none;
 }
 } // namespace engine::editor

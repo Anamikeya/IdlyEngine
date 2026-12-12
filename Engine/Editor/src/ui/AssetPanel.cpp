@@ -154,6 +154,108 @@ void EditorUI::asset_tooltip(const assets::AssetMetadata &meta) {
     }
     ImGui::EndTooltip();
 }
+void EditorUI::open_project_scene(const std::string &scene) {
+    load_target = session.project_scene_path(scene);
+    request(Pending::Load);
+}
+// Every scene in the project, in every folder: a double-click or Enter opens one, a right-click offers the rest.
+void EditorUI::scenes_list() {
+    if (session.project().empty()) {
+        ImGui::TextDisabled("Open a project to see its scenes.");
+        return;
+    }
+    const auto scenes = session.project_scenes();
+    const std::string open = session.scene_name();
+    const std::string start = session.project_settings().start_scene;
+    if (scenes.empty()) ImGui::TextDisabled("This project has no scenes yet. File > Save As makes one.");
+    else ImGui::TextDisabled("Double-click a scene to open it. Right-click for more.");
+    for (const auto &scene : scenes) {
+        ImGui::PushID(scene.c_str());
+        const bool is_open = scene == open;
+        if (is_open) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{0.47f, 0.70f, 1.0f, 1});
+        const bool clicked = ImGui::Selectable(scene.c_str(), selected_scene == scene, ImGuiSelectableFlags_AllowDoubleClick | ImGuiSelectableFlags_AllowOverlap);
+        if (is_open) ImGui::PopStyleColor();
+        mark("Scene." + scene);
+        // The menu belongs to the row, not to the tag drawn after it.
+        ImGui::OpenPopupOnItemClick("##scene-menu", ImGuiPopupFlags_MouseButtonRight);
+        if (clicked) {
+            selected_scene = scene;
+            if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !is_open) open_project_scene(scene);
+        }
+        if (ImGui::IsItemFocused() && ImGui::IsKeyPressed(ImGuiKey_Enter, false) && !is_open) open_project_scene(scene);
+        const char *tags = is_open && scene == start ? "open, start" : is_open ? "open" : scene == start ? "start" : "";
+        if (tags[0]) { ImGui::SameLine(); ImGui::TextDisabled("%s", tags); }
+        if (ImGui::BeginPopup("##scene-menu")) {
+            selected_scene = scene;
+            if (ImGui::MenuItem("Open", "Double-click", false, !is_open)) open_project_scene(scene);
+            mark("SceneMenu.Open");
+            if (ImGui::MenuItem("Set as start scene", nullptr, false, scene != start))
+                report(session.set_start_scene(scene), ("The game now starts with " + scene).c_str());
+            mark("SceneMenu.Start");
+            ImGui::Separator();
+            if (ImGui::MenuItem("Duplicate")) {
+                if (auto copy = session.duplicate_scene(scene)) { selected_scene = copy.value(); announce(Result<void>{}, ("Made " + copy.value()).c_str()); }
+                else log_error(copy.error().message);
+            }
+            mark("SceneMenu.Duplicate");
+            const bool rename = ImGui::MenuItem("Rename...");
+            mark("SceneMenu.Rename");
+            if (rename) {
+                scene_action_target = scene;
+                const auto file = std::filesystem::path(std::u8string(scene.begin(), scene.end())).stem().u8string();
+                std::snprintf(scene_rename_text.data(), scene_rename_text.size(), "%s", reinterpret_cast<const char *>(file.c_str()));
+                scene_rename_prompt = true;
+            }
+            const bool remove = ImGui::MenuItem("Delete...", nullptr, false, !is_open && scene != start);
+            mark("SceneMenu.Delete");
+            if (remove) {
+                scene_action_target = scene;
+                scene_delete_prompt = true;
+            }
+            if (is_open || scene == start) ImGui::TextDisabled(is_open ? "The open scene cannot be deleted." : "The start scene cannot be deleted.");
+            ImGui::EndPopup();
+        }
+        ImGui::PopID();
+    }
+}
+void EditorUI::scene_dialogs() {
+    if (std::exchange(scene_rename_prompt, false)) ImGui::OpenPopup("Rename scene");
+    if (ImGui::BeginPopupModal("Rename scene", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::Text("A new name for %s:", scene_action_target.c_str());
+        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        ImGui::SetNextItemWidth(px(320));
+        const bool entered = ImGui::InputText("##scene-name", scene_rename_text.data(), scene_rename_text.size(), ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+        mark("SceneRename.Field");
+        const bool rename = ImGui::Button("Rename");
+        mark("SceneRename.Rename");
+        if (rename || entered) {
+            if (auto renamed = session.rename_scene(scene_action_target, scene_rename_text.data())) {
+                if (session.scene_name() == renamed.value()) set_scene_path(session.project_scene_path(renamed.value()));
+                selected_scene = renamed.value();
+                announce(Result<void>{}, ("Renamed to " + renamed.value()).c_str());
+            } else log_error(renamed.error().message);
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    if (std::exchange(scene_delete_prompt, false)) ImGui::OpenPopup("Delete scene");
+    if (ImGui::BeginPopupModal("Delete scene", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::Text("Move %s to the Recycle Bin?", scene_action_target.c_str());
+        ImGui::TextDisabled("It can be restored from there.");
+        const bool remove = ImGui::Button("Delete");
+        mark("SceneDelete.Delete");
+        if (remove) {
+            report(session.delete_scene(scene_action_target), ("Moved " + scene_action_target + " to the Recycle Bin").c_str());
+            if (selected_scene == scene_action_target) selected_scene.clear();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+}
 bool EditorUI::asset_is_favorite(assets::AssetId id) const { return settings.flag("asset.favorite." + assets::to_string(id), false); }
 void EditorUI::asset_menu(const assets::AssetMetadata &meta) {
     if (!ImGui::BeginPopupContextItem()) return;
@@ -379,6 +481,7 @@ void EditorUI::asset_browser_contents() {
     };
     source("All", AssetSource::All);
     source("Favorites", AssetSource::Favorites);
+    source("Scenes", AssetSource::Scenes); // Near the top: a long folder tree would hide it.
     std::map<std::string, std::vector<std::string>> tree;
     for (const auto &meta : catalogue) {
         std::string parent;
@@ -394,7 +497,6 @@ void EditorUI::asset_browser_contents() {
     asset_folder_tree(tree, "");
     ImGui::Separator();
     source("Built-in", AssetSource::Builtin);
-    source("Scenes", AssetSource::Scenes);
     ImGui::EndChild();
     ImGui::SameLine();
     // ---- What is in it ----
@@ -404,16 +506,7 @@ void EditorUI::asset_browser_contents() {
         for (const auto *id : {"Create.Cube", "Create.Sphere", "Create.Plane"}) { command_button(id); ImGui::SameLine(); }
         ImGui::NewLine();
     } else if (asset_source == AssetSource::Scenes) {
-        ImGui::TextDisabled("Scene files beside the current scene. Click one to choose it, then Load.");
-        auto directory = std::filesystem::path(scene_path.data()).parent_path();
-        if (directory.empty()) directory = ".";
-        std::error_code error;
-        for (std::filesystem::directory_iterator it(directory, error), end; !error && it != end; it.increment(error)) {
-            if (it->path().extension() != ".scene") continue;
-            const auto path = it->path().string();
-            if (ImGui::Selectable(it->path().filename().string().c_str())) std::snprintf(scene_path.data(), scene_path.size(), "%s", path.c_str());
-        }
-        if (error) ImGui::TextWrapped("Cannot browse folder: %s", error.message().c_str());
+        scenes_list();
     } else {
         const std::string_view wanted(asset_search.data());
         const bool any_chip = std::ranges::any_of(asset_chips, [](bool on) { return on; });

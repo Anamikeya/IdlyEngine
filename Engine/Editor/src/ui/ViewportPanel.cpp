@@ -1,5 +1,5 @@
 #include "EditorUI.hpp"
-#include "../GameHud.hpp"
+#include <engine/player/game_hud.h>
 #include <ImGuizmo.h>
 #include <glm/gtc/type_ptr.hpp>
 #include <algorithm>
@@ -87,6 +87,7 @@ void EditorUI::viewport() {
     if (show_colliders && !game && !game_view) collider_outlines(origin, size);
     if (session.view_flags.bones && !game && !game_view) bone_overlay(origin, size);
     if (session.view_flags.ragdolls && !game && !game_view) ragdoll_overlay(origin, size);
+    if (show_markers && !playing() && !game_view) horde_guides_overlay(origin, size);
     report_physics();
     report_assets();
     if (const auto problem = session.take_view_state_problem(); !problem.empty()) log_error(problem);
@@ -116,19 +117,27 @@ void EditorUI::viewport() {
         draw->AddText({origin.x + (size.x - width) / 2, origin.y + px(44)}, IM_COL32(255,255,255,255), text.c_str());
     }
     const float below_overlay = origin.y + px(40);
-    if (!game_view) draw->AddText({origin.x+margin,below_overlay}, IM_COL32(210,220,235,255), session.camera.orthographic
-        ? "RMB or MMB pan  |  Wheel zoom  |  F focus  |  Click select  |  Alt+G perspective"
-        : "RMB + WASD fly  |  Alt+LMB orbit  |  MMB pan  |  Wheel zoom  |  F focus  |  Click select");
+    if (!game_view) {
+        // How to move about, small and out of the way at the bottom, on a shade that keeps it readable over any scene.
+        const char *hint = session.camera.orthographic
+            ? "RMB or MMB pan   Wheel zoom   F focus   Click select   Alt+G perspective"
+            : "RMB + WASD fly   Alt+LMB orbit   MMB pan   Wheel zoom   F focus   Click select";
+        const float hint_size = ImGui::GetFontSize() * 0.88f;
+        const ImVec2 extent = ImGui::GetFont()->CalcTextSizeA(hint_size, FLT_MAX, 0, hint);
+        const ImVec2 at{origin.x + margin, origin.y + size.y - extent.y - margin};
+        draw->AddRectFilled({at.x - px(6), at.y - px(3)}, {at.x + extent.x + px(6), at.y + extent.y + px(3)}, IM_COL32(10, 12, 16, 150), px(4));
+        draw->AddText(ImGui::GetFont(), hint_size, at, IM_COL32(205, 212, 224, 215), hint);
+    }
     if (playing()) {
         const char *mode = session.play_state() == editor::PlayState::Paused ? "PLAY MODE (paused) - changes are discarded on Stop"
                          : session.simulating() ? "SIMULATING - F8 possesses, Esc stops; changes are discarded"
                          : session.ejected() ? "EJECTED - the game runs on; F8 goes back, Esc stops"
                                              : "PLAY MODE - changes are discarded on Stop";
-        draw->AddText({origin.x+margin,below_overlay+line}, IM_COL32(115,215,115,255), mode);
+        draw->AddText({origin.x+margin,below_overlay}, IM_COL32(115,215,115,255), mode);
         std::string view = session.ejected() ? "Viewing through the editor camera" : "Viewing through the editor camera (no primary camera)";
         if (const auto camera = session.scene().inspect(session.view_camera())) view = "Viewing through camera '" + camera->name + "'";
         if (!session.view_camera_issue().empty()) view = session.view_camera_issue() + "; using the editor camera";
-        draw->AddText({origin.x+margin,below_overlay+2*line}, IM_COL32(115,215,115,255), view.c_str());
+        draw->AddText({origin.x+margin,below_overlay+line}, IM_COL32(115,215,115,255), view.c_str());
     }
     if (!playing() && frame->lights.empty() && !game_view)
         draw->AddText({origin.x+margin,origin.y+size.y-px(24)}, IM_COL32(150,160,175,255), "No lights in the scene: editor lighting is used");
@@ -429,27 +438,27 @@ void EditorUI::gizmo(ImVec2 origin, ImVec2 size) {
 void EditorUI::game_overlay(gameplay::Game &game, ImVec2 origin, ImVec2 size, bool hovered) {
     const auto hud = game.hud();
     const auto clicked_view = hovered && !game_input.captured && ImGui::IsMouseReleased(0);
-    auto action = editor::draw_game_hud(hud, origin, size, game_input.captured);
+    auto action = player::draw_game_hud(hud, origin, size, game_input.captured);
     const bool on_button = ImGui::IsAnyItemHovered() && !hovered;
-    if (action == editor::HudAction::None && clicked_view && !on_button) {
-        if (hud.phase == gameplay::GamePhase::Ready) action = editor::HudAction::Start;
-        if (hud.phase == gameplay::GamePhase::Paused) action = editor::HudAction::Resume;
+    if (action == player::HudAction::None && clicked_view && !on_button) {
+        if (hud.phase == gameplay::GamePhase::Ready) action = player::HudAction::Start;
+        if (hud.phase == gameplay::GamePhase::Paused) action = player::HudAction::Resume;
         // Resumed from the toolbar, which left the mouse free: a click takes it back.
         if (hud.phase == gameplay::GamePhase::Playing) game_input.capture(window);
     }
     // The game ended: give the mouse back, so the buttons can be clicked.
     if ((hud.phase == gameplay::GamePhase::Won || hud.phase == gameplay::GamePhase::Lost) && game_input.captured) game_input.release(window);
-    if ((hud.phase == gameplay::GamePhase::Won || hud.phase == gameplay::GamePhase::Lost) && !game_input.captured && ImGui::IsKeyPressed(ImGuiKey_R, false)) action = editor::HudAction::Restart;
+    if ((hud.phase == gameplay::GamePhase::Won || hud.phase == gameplay::GamePhase::Lost) && !game_input.captured && ImGui::IsKeyPressed(ImGuiKey_R, false)) action = player::HudAction::Restart;
     switch (action) {
-    case editor::HudAction::Start:
+    case player::HudAction::Start:
         report(session.play(), "Game started"); // The toolbar's Pause may have frozen the world before the start.
         game.start(); game_input.capture(window);
         break;
-    case editor::HudAction::Resume: report(session.play(), "Resumed"); game_input.capture(window); break;
-    case editor::HudAction::Restart:
+    case player::HudAction::Resume: report(session.play(), "Resumed"); game_input.capture(window); break;
+    case player::HudAction::Restart:
         if (report(session.restart(), "Restarted")) { if (auto *fresh = session.game()) fresh->start(); game_input.capture(window); }
         break;
-    case editor::HudAction::Stop: stop_play(); break;
+    case player::HudAction::Stop: stop_play(); break;
     default: break;
     }
 }

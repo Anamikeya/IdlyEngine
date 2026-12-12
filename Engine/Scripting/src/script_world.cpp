@@ -1,5 +1,7 @@
 #include "engine/scripting/script_world.h"
 
+#include "engine/assets/importers.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -12,7 +14,7 @@ namespace {
 const commands::Context script_context{"scripts", 3};
 
 physics::Vec3 to_physics(const Vector3& v) { return {static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z)}; }
-Vector3 from_physics(const physics::Vec3& v) { return {v.x, v.y, v.z}; }
+Vector3 from_physics(const physics::Vec3& v) { return {double(v.x), double(v.y), double(v.z)}; }
 Vector3 from_scene(const Vec3& v) { return {v.x, v.y, v.z}; }
 Vec3 to_scene(const Vector3& v) { return {v.x, v.y, v.z}; }
 
@@ -85,6 +87,7 @@ const char* cause_name(gameplay::DamageCause cause)
 	case gameplay::DamageCause::Weapon: return "weapon";
 	case gameplay::DamageCause::Impact: return "impact";
 	case gameplay::DamageCause::Script: return "script";
+	case gameplay::DamageCause::Horde: return "horde";
 	}
 	return "unknown";
 }
@@ -368,7 +371,7 @@ std::optional<RayHit> ScriptWorld::raycast(const Vector3& origin, const Vector3&
 	const auto hit = physics_.raycast(to_physics(origin), to_physics({direction.x / length, direction.y / length, direction.z / length}),
 		static_cast<float>(distance), filter);
 	if (!hit) return std::nullopt;
-	return RayHit{hit->entity, from_physics(hit->point), from_physics(hit->normal), hit->distance};
+	return RayHit{hit->entity, from_physics(hit->point), from_physics(hit->normal), double(hit->distance)};
 }
 
 bool ScriptWorld::apply_impulse(EntityId entity, const Vector3& impulse, const Vector3& point)
@@ -422,6 +425,37 @@ void ScriptWorld::ragdoll(EntityId entity)
 
 int ScriptWorld::score() const { return game().hud().score; }
 void ScriptWorld::add_score(int points, std::string_view message) { game().add_score(points, message); }
+namespace {
+horde::HordeWorld &the_horde(gameplay::Game &game)
+{
+	if (!game.horde()) throw std::runtime_error("This scene has no horde: add a horde_spawner behavior to an entity");
+	return *game.horde();
+}
+} // namespace
+std::size_t ScriptWorld::horde_alive() const { return the_horde(game()).alive(); }
+std::uint64_t ScriptWorld::horde_kills() const
+{
+	(void)the_horde(game());
+	return game().counters().horde_kills;
+}
+std::size_t ScriptWorld::horde_spawn(EntityId spawner, std::size_t count)
+{
+	(void)the_horde(game());
+	const auto &spawners = game().horde_spawners();
+	if (std::find(spawners.begin(), spawners.end(), spawner) == spawners.end()) throw std::runtime_error("That entity is not a horde spawner");
+	return game().spawn_horde(spawner, count);
+}
+void ScriptWorld::horde_set_spawning(EntityId spawner, bool on)
+{
+	(void)the_horde(game());
+	if (!game().set_horde_spawning(spawner, on)) throw std::runtime_error("That entity is not a horde spawner");
+}
+std::size_t ScriptWorld::horde_damage(const Vector3& center, double radius, double amount)
+{
+	(void)the_horde(game());
+	return game().damage_horde({float(center.x), float(center.y), float(center.z)}, radius, amount);
+}
+void ScriptWorld::horde_kill_all() { the_horde(game()).kill_all(); }
 void ScriptWorld::announce(std::string_view message) { game().announce(message); }
 void ScriptWorld::damage(EntityId entity, double amount, const Vector3& point) { game().damage(entity, amount, to_physics(point)); }
 std::optional<double> ScriptWorld::health(EntityId entity) const { return game_ ? game_->health(entity) : std::nullopt; }
@@ -439,5 +473,16 @@ EntityId ScriptWorld::player() const { return game_ ? game_->player() : 0; }
 std::string ScriptWorld::phase() const { return game_ ? gameplay::to_string(game_->phase()) : "none"; }
 void ScriptWorld::win() { game().win(); }
 void ScriptWorld::lose() { game().lose(); }
+
+// ---- Scenes ----
+
+void ScriptWorld::load_scene(std::string_view scene)
+{
+	// As Game.project names scenes: a .scene file inside the project, '/'-separated. Whether it is there is the host's to find.
+	const auto normalized = assets::normalize_asset_path(scene);
+	if (!normalized || normalized.value() != scene || !scene.ends_with(".scene"))
+		throw std::runtime_error("load_scene takes a scene of the project, '/'-separated, such as \"levels/two.scene\": '" + std::string(scene) + "' is not one");
+	scene_request_ = std::string(scene);
+}
 
 } // namespace engine::scripting

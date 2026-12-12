@@ -1,6 +1,7 @@
 #include "engine/net/gns_transport.h"
 
 #include <steam/isteamnetworkingsockets.h>
+#include <steam/isteamnetworkingutils.h>
 #include <steam/steamnetworkingsockets.h>
 #include <steam/steamnetworkingtypes.h>
 
@@ -34,14 +35,17 @@ struct GnsTransport::Impl {
 
 	~Impl() { shutdown(); }
 
-	int options(SteamNetworkingConfigValue_t (&out)[4]) const
+	static constexpr int max_options = 4;
+
+	int options(SteamNetworkingConfigValue_t (&out)[max_options]) const
 	{
-		out[0].SetPtr(k_ESteamNetworkingConfig_Callback_ConnectionStatusChanged,
+		int n = 0;
+		out[n++].SetPtr(k_ESteamNetworkingConfig_Callback_ConnectionStatusChanged,
 			reinterpret_cast<void*>(&on_status_changed));
-		out[1].SetInt32(k_ESteamNetworkingConfig_IP_AllowWithoutAuth, config.allow_unauthenticated ? 1 : 0);
-		out[2].SetInt32(k_ESteamNetworkingConfig_TimeoutInitial, config.connect_timeout_ms);
-		out[3].SetInt32(k_ESteamNetworkingConfig_TimeoutConnected, config.connected_timeout_ms);
-		return 4;
+		out[n++].SetInt32(k_ESteamNetworkingConfig_IP_AllowWithoutAuth, config.allow_unauthenticated ? 1 : 0);
+		out[n++].SetInt32(k_ESteamNetworkingConfig_TimeoutInitial, config.connect_timeout_ms);
+		out[n++].SetInt32(k_ESteamNetworkingConfig_TimeoutConnected, config.connected_timeout_ms);
+		return n;
 	}
 
 	void track(HSteamNetConnection conn)
@@ -163,6 +167,13 @@ NetResult<std::unique_ptr<GnsTransport>> GnsTransport::create(const GnsConfig& c
 		}
 	}
 	++g_library_refs;
+	// GNS keeps its simulated faults per process, not per connection: the latest transport created sets them.
+	ISteamNetworkingUtils* utils = SteamNetworkingUtils();
+	utils->SetGlobalConfigValueFloat(k_ESteamNetworkingConfig_FakePacketLoss_Send, config.fake_loss_percent);
+	utils->SetGlobalConfigValueFloat(k_ESteamNetworkingConfig_FakePacketLoss_Recv, config.fake_loss_percent);
+	// Half each way, so a round trip gains the whole amount.
+	utils->SetGlobalConfigValueInt32(k_ESteamNetworkingConfig_FakePacketLag_Send, config.fake_lag_ms / 2);
+	utils->SetGlobalConfigValueInt32(k_ESteamNetworkingConfig_FakePacketLag_Recv, config.fake_lag_ms - config.fake_lag_ms / 2);
 
 	auto impl = std::make_unique<Impl>();
 	impl->config = config;
@@ -185,7 +196,7 @@ NetError GnsTransport::listen(std::uint16_t port)
 	SteamNetworkingIPAddr address;
 	address.Clear();
 	address.m_port = port;
-	SteamNetworkingConfigValue_t opts[4];
+	SteamNetworkingConfigValue_t opts[Impl::max_options];
 	const int count = impl_->options(opts);
 	const HSteamListenSocket socket = impl_->sockets->CreateListenSocketIP(address, count, opts);
 	if (socket == k_HSteamListenSocket_Invalid) {
@@ -206,7 +217,7 @@ NetResult<ConnectionId> GnsTransport::connect(std::string_view address)
 	if (!remote.ParseString(text.c_str()) || remote.m_port == 0) {
 		return NetError::InvalidArgument;
 	}
-	SteamNetworkingConfigValue_t opts[4];
+	SteamNetworkingConfigValue_t opts[Impl::max_options];
 	const int count = impl_->options(opts);
 	const HSteamNetConnection conn = impl_->sockets->ConnectByIPAddress(remote, count, opts);
 	if (conn == k_HSteamNetConnection_Invalid) {
