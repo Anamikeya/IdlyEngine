@@ -65,7 +65,7 @@ add_test(NAME engine.editor.acceptance COMMAND engine_editor_tests)
 set_tests_properties(engine.editor.acceptance PROPERTIES TIMEOUT 60)
 add_executable(engine_editor src/Main.cpp src/RenderTest.cpp
     src/ui/EditorUI.cpp src/ui/HierarchyPanel.cpp src/ui/InspectorPanel.cpp src/ui/LightingPanel.cpp
-    src/ui/MaterialPanel.cpp src/ui/EffectPanel.cpp src/ui/ScriptPanel.cpp src/ui/AnimationPanel.cpp src/ui/ViewportPanel.cpp src/ui/AssetPanel.cpp src/ui/CommandUI.cpp src/ui/FileDialog.cpp src/ui/WorkflowPanels.cpp src/ui/FeedbackPanels.cpp src/ui/ProjectPanel.cpp src/ui/PackagePanel.cpp src/ui/LauncherPanel.cpp)
+    src/ui/MaterialPanel.cpp src/ui/EffectPanel.cpp src/ui/ScriptPanel.cpp src/ui/AnimationPanel.cpp src/ui/HordePanel.cpp src/ui/ViewportPanel.cpp src/ui/AssetPanel.cpp src/ui/CommandUI.cpp src/ui/FileDialog.cpp src/ui/WorkflowPanels.cpp src/ui/FeedbackPanels.cpp src/ui/ProjectPanel.cpp src/ui/PackagePanel.cpp src/ui/LauncherPanel.cpp)
 # The HUD, the game's input and the run logs are the standalone player's too (Engine/Player, Milestone 7).
 target_link_libraries(engine_editor PRIVATE engine_editor_session engine_desktop_renderer editor_imgui engine_play_frontend comdlg32)
 target_include_directories(engine_editor SYSTEM PRIVATE "${GAMEENGINE_RESOURCES_DIR}/glm")

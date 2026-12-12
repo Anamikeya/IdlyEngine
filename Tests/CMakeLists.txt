@@ -192,6 +192,10 @@ if(TARGET engine_editor_session)
 		SOURCES Editor/project_template_tests.cpp
 		LIBRARIES engine_editor_session)
 	target_compile_definitions(project_template_tests PRIVATE "GAMEENGINE_TEST_TEMPLATES_DIR=\"${CMAKE_SOURCE_DIR}/Templates\"")
+	if(TARGET player_kit)
+		add_dependencies(project_template_tests player_kit)
+		target_compile_definitions(project_template_tests PRIVATE GAMEENGINE_HAVE_PLAYER_KIT=1)
+	endif()
 	gameengine_add_test_executable(editor_scene_file_tests
 		LABELS editor unit
 		SOURCES Editor/editor_scene_file_tests.cpp

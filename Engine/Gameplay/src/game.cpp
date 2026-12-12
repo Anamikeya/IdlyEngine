@@ -135,6 +135,10 @@ const std::vector<BehaviorComponent>& behavior_templates()
 						   {"runner_chance", 0.15}, {"runner_speed", 3.6}, {"attack_range", 0.9}, {"attack_damage", 8}, {"attack_interval", 1.2},
 						   {"scatter", 1.5}, {"area_x", 0}, {"area_z", 0}, {"variations", 1}, {"points", 10}, {"active", 1}}},
 		{"horde_target", {{"radius", 0.45}}},
+		// Effects the horde fires: where an agent appears, where one is hit (at `height`), and where one falls.
+		{"horde_spawn_effect", {}},
+		{"horde_hit_effect", {{"height", 1.2}}},
+		{"horde_death_effect", {{"height", 0.4}}},
 	};
 	return templates;
 }
@@ -215,6 +219,8 @@ struct Game::Impl {
 	double dt;
 	EntityId player = 0, camera = 0, weapon_view = 0, effect_template = 0;
 	EntityId muzzle_template = 0, footstep_template = 0, dust_template = 0, shard_template = 0;
+	EntityId horde_spawn_template = 0, horde_hit_template = 0, horde_death_template = 0;
+	double horde_hit_height = 1.2, horde_death_height = 0.4;
 	double dust_min_speed = 3, dust_cooldown = 0.25, shard_lifetime = 6, shard_density = 2500;
 	std::map<EntityId, double> dust_wait; // Seconds until a body may raise dust again.
 	std::vector<AnimationRequest> animations;
@@ -390,6 +396,14 @@ struct Game::Impl {
 					shard_template = record.id;
 					shard_lifetime = std::clamp(number("lifetime", 6), 0.1, 600.0);
 					shard_density = std::max(number("density", 2500), 1.0);
+				} else if (b.type == "horde_spawn_effect") {
+					horde_spawn_template = record.id;
+				} else if (b.type == "horde_hit_effect") {
+					horde_hit_template = record.id;
+					horde_hit_height = std::max(number("height", 1.2), 0.0);
+				} else if (b.type == "horde_death_effect") {
+					horde_death_template = record.id;
+					horde_death_height = std::max(number("height", 0.4), 0.0);
 				} else if (b.type == "horde_spawner" || b.type == "horde_target") {
 					// Set up below, once every entity is known.
 				} else {
@@ -657,6 +671,21 @@ struct Game::Impl {
 				queued.push_back({target, double(e.amount), DamageCause::Horde, {0, 0, 0}, {e.position.x, 1.0f, e.position.z}});
 			}
 			horde_events.push_back(e);
+			// Its effect: dust where one rises, a spray away from the player where one is hit, a burst where one falls.
+			const PVec3 at{e.position.x, 0.05f, e.position.z};
+			if (e.kind == horde::EventKind::Spawned && horde_spawn_template) {
+				effects.push_back({horde_spawn_template, at, {0, 1, 0}, 1.0});
+			} else if (e.kind == horde::EventKind::Hit && horde_hit_template) {
+				PVec3 away{0, 0.4f, 0};
+				if (const auto w = player ? scene.world_transform(player) : std::nullopt) {
+					const float dx = e.position.x - float(w->matrix[12]), dz = e.position.z - float(w->matrix[14]);
+					const float length = std::hypot(dx, dz);
+					if (length > 1e-3f) away = {dx / length, 0.4f, dz / length};
+				}
+				effects.push_back({horde_hit_template, {at.x, float(horde_hit_height), at.z}, away, std::clamp(double(e.amount) / 25.0, 0.5, 2.0)});
+			} else if (e.kind == horde::EventKind::Died && horde_death_template) {
+				effects.push_back({horde_death_template, {at.x, float(horde_death_height), at.z}, {0, 1, 0}, 1.0});
+			}
 		}
 	}
 
@@ -676,6 +705,7 @@ struct Game::Impl {
 		physics::RaycastFilter filter;
 		filter.ignore = player;
 		const auto hit = physics.raycast(origin, direction, float(weapon.range), filter);
+		bool took = false; // By a horde agent.
 		// A horde agent nearer than what the ray hit takes the shot: agents are cylinders a person tall.
 		if (horde) {
 			const float flat = std::sqrt(direction.x * direction.x + direction.z * direction.z);
@@ -696,14 +726,14 @@ struct Game::Impl {
 						if (shot.horde_kill) {
 							score_horde_kill(agent->first); // A dying agent is still in the arrays: its look is its spawner's.
 						}
-						spawn_effect(point, shot.normal);
-						shots.push_back(shot);
-						return;
+						// The horde's own hit effect, if the scene names one, replaces the impact (update_horde fires it).
+						if (!horde_hit_template) spawn_effect(point, shot.normal);
+						took = true;
 					}
 				}
 			}
 		}
-		if (hit) {
+		if (hit && !took) {
 			shot.entity = hit->entity;
 			shot.point = hit->point;
 			shot.normal = hit->normal;

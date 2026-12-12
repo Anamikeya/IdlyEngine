@@ -87,6 +87,7 @@ void EditorUI::viewport() {
     if (show_colliders && !game && !game_view) collider_outlines(origin, size);
     if (session.view_flags.bones && !game && !game_view) bone_overlay(origin, size);
     if (session.view_flags.ragdolls && !game && !game_view) ragdoll_overlay(origin, size);
+    if (show_markers && !playing() && !game_view) horde_guides_overlay(origin, size);
     report_physics();
     report_assets();
     if (const auto problem = session.take_view_state_problem(); !problem.empty()) log_error(problem);

@@ -1,4 +1,4 @@
-ENGINE_SCENE 8 93 30
+ENGINE_SCENE 8 96 33
 ENTITY 1 0 "Game Rules" 0 0 0 0 0 0 1 1 1 1
 ENTITY 2 0 "Environment" 0 0 0 0 0 0 1 1 1 1
 ENTITY 3 0 "Sun" 0 20 0 -0.4144880622958475 0.29261871889070007 0.14271968522738726 0.8498264664139349 1 1 1
@@ -29,7 +29,10 @@ ENTITY 89 0 "Horde Spawner North West" -12.5 0 -13.5 0 0 0 1 1 1 1
 ENTITY 90 0 "Horde Spawner North East" 12.5 0 -13.5 0 0 0 1 1 1 1
 ENTITY 91 0 "Horde Spawner North" 0.0 0 -14.5 0 0 0 1 1 1 1
 ENTITY 92 0 "Horde Spawner West" -14.0 0 2.0 0 0 0 1 1 1 1
-COMPONENTS 61
+ENTITY 93 0 "Horde Spawn Dust Template" 6 -40 0 0 0 0 1 1 1 1
+ENTITY 94 0 "Horde Hit Template" 8 -40 0 0 0 0 1 1 1 1
+ENTITY 95 0 "Horde Fall Template" 10 -40 0 0 0 0 1 1 1 1
+COMPONENTS 67
 BEHAVIOR 1 game_mode 1 time_limit 300
 ENVIRONMENT 2 image 26d86673787c1453 "environments/sky_1k.hdr" 0.32 0.5 0.82 0.78 0.84 0.92 0.3 0.27 0.24 22000 0 1 14.6 aces medium 50 1 1
 LIGHT 3 directional 1 0.95 0.86 85000 10 25 35 1
@@ -91,3 +94,9 @@ BEHAVIOR 91 horde_spawner 12 rate 1.2 max_alive 30 total 0 health 50 speed_min 1
 MESH 92 cube 1 1 1 0.65 0 3587bebaf186dc15 "models/Mannequin.glb" - - 1 1
 ANIMATOR 92 - "Walk_Loop" 1 1 0 1
 BEHAVIOR 92 horde_spawner 12 rate 0.8 max_alive 30 total 0 health 50 speed_min 1 speed_max 1.5 runner_chance 0.15 runner_speed 3.4 attack_damage 6 attack_interval 1.1 scatter 1.5 points 10
+BEHAVIOR 93 horde_spawn_effect 0
+EMITTER 93 c81ea709e1f8cd4c "effects/crate_dust.effect" 0 0 1
+BEHAVIOR 94 horde_hit_effect 1 height 1.2
+EMITTER 94 75fc747bb399ab0e "effects/blood_spray.effect" 0 0 1
+BEHAVIOR 95 horde_death_effect 1 height 0.4
+EMITTER 95 1ae6f59d9f423797 "effects/horde_fall.effect" 0 0 1

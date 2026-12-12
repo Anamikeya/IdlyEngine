@@ -190,6 +190,7 @@ While a text field has the keyboard, only Ctrl+P and Ctrl+Shift+P fire.
 | Asset Browser |  | Global | `Window.AssetBrowser` |
 | Console |  | Global | `Window.Console` |
 | Message Log |  | Global | `Window.MessageLog` |
+| Horde |  | Global | `Window.Horde` |
 | Save Layout... |  | Global | `Window.SaveLayout` |
 | Reset Layout |  | Global | `Window.ResetLayout` |
 

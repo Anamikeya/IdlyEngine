@@ -396,6 +396,32 @@ public:
     std::string horde_clip(EntityId spawner, horde::Clip kind) const;
     // How Play draws hordes: how many agents are skinned, and whether the rest are crowds. Kept across runs.
     runtime::HordeDrawOptions horde_draw_options;
+    // A Horde Spawner as the view draws it while editing: where its agents appear, on the ground, and what it says.
+    struct HordeGuide {
+        EntityId spawner = 0;
+        std::vector<std::pair<physics::Vec3, physics::Vec3>> lines; // World space.
+        physics::Vec3 label_at;
+        std::string label;
+    };
+    // One per entity with a horde_spawner behavior: its area as a box, or a circle of its scatter round each of its
+    // points (its children, joined to it) or round itself.
+    std::vector<HordeGuide> horde_guides() const;
+    // The horde now, for the Horde panel: nothing playing outside Play or in a scene without spawners.
+    struct HordeSpawnerStats {
+        EntityId spawner = 0;
+        std::string name;
+        bool active = false;
+        std::uint32_t alive = 0, spawned = 0, max_alive = 0, total = 0;
+    };
+    struct HordeStats {
+        bool playing = false;
+        std::size_t alive = 0, agents = 0; // Agents counts the dying too.
+        std::uint64_t hits = 0, kills = 0, attacks = 0;
+        double step_ms = 0, flow_ms = 0;
+        std::vector<HordeSpawnerStats> spawners;
+        runtime::HordeDrawStats drawn;
+    };
+    HordeStats horde_stats() const;
 
     // ---- Physics of the shown scene (edit-mode bridge, or the play session's) ----
     // Brings the edit-mode bridge in line with the editor scene; frame() calls it. Never writes the scene.

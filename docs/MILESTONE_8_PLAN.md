@@ -1,8 +1,9 @@
 # Milestone 8 plan: a 4-player zombie game on Android phones
 
 Branch `milestone-8`, worktree `D:\AI\GameEngine-Integration`, created from `milestone-7` at `66d53c6` (Milestone 7 is
-done but not yet merged or pushed; this branch carries it). **Status: approved 2026-11-14** (the recommended option on every question in section 6). Do not
-merge into `main` or push without the user's approval.
+done but not yet merged or pushed; this branch carries it). **Status: approved 2026-11-14** (the recommended option on every question in section 6).
+**Closed 2026-12-12 with slices 0-4 done and slices 5-6 deferred** (the phone was not reachable); see
+`docs/MILESTONE_8_REPORT.md`. Do not merge into `main` or push without the user's approval.
 
 Decisions so far (2026-11-14): four phones on the same Wi-Fi, one hosting; real networking through Valve's
 GameNetworkingSockets; protobuf (and abseil, if needed) and BoringSSL may be fetched into `resources`.

@@ -311,6 +311,11 @@ struct EditorUI {
     // The Animation panel (Milestone 5): the selected animator's clips, a timeline to scrub, crossfades and layered
     // clips to try, and the clip events kept in its model's .meta.
     void animation_panel();
+    // The Horde panel (Milestone 9): the scene's spawners; in Play, what each has alive, and how the horde is drawn.
+    void horde_panel();
+    // Where each Horde Spawner's agents appear, drawn on the ground while editing.
+    void horde_guides_overlay(ImVec2 origin, ImVec2 size);
+    std::string horde_fields() const;
     std::optional<std::pair<std::size_t, float>> event_drag; // An event's time being dragged: its index and value.
     std::array<char, 33> event_name{'s', 't', 'e', 'p'};
     float animation_blend = 0.2f;
@@ -445,7 +450,7 @@ struct EditorUI {
     // ---- Panels and layouts ----
     bool show_toolbar = true, show_hierarchy = true, show_inspector = true, show_lighting = true, show_material = true, show_assets = true, show_console = true;
     // The Animation panel floats, closed until asked for: the right-hand dock's tabs would no longer fit.
-    bool show_effect = true, show_animation = false, focus_animation = false;
+    bool show_effect = true, show_animation = false, focus_animation = false, show_horde = false, focus_horde = false;
     bool show_script = false, focus_script = false;
     // ---- The Script Editor (Milestone 6, D9): one script at a time, its text as typed, checked as it is ----
     struct ScriptEdit {
@@ -470,7 +475,7 @@ struct EditorUI {
     std::array<char, 128> layout_name{};
     std::string pending_layout; // ImGui settings to load before the next frame.
     std::string saved_panels;   // Which panels were open when settings were last saved.
-    std::array<bool *, 11> panel_flags();
+    std::array<bool *, 12> panel_flags();
     void layout_dialog();
     std::vector<std::string> saved_layouts() const;
     void apply_pending_layout();

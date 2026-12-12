@@ -1385,6 +1385,63 @@ ENGINE_TEST(a_horde_spawns_once_the_round_starts_goes_round_a_wall_and_hurts_the
 	ENGINE_CHECK(*a.game->health(player) < before);
 }
 
+ENGINE_TEST(the_horde_fires_its_effects_where_agents_rise_are_hit_and_fall)
+{
+	Arena a;
+	a.floor();
+	a.rules(600);
+	a.player({{"damage", 25}, {"fire_interval", 0.1}});
+	const auto spawner = horde_spawner(a, 0, -10, {{"rate", 0}, {"health", 60}, {"scatter", 0}, {"speed_min", 0.3}, {"speed_max", 0.3}});
+	// The three templates, each with an emitter for the effect it fires.
+	const auto effect = [&](const char* type, std::vector<std::pair<std::string, double>> values, std::uint64_t asset) {
+		Components c;
+		c.behaviors = {behavior(type, std::move(values))};
+		c.emitter = ParticleEmitterComponent{{asset, "effects/horde.effect"}, false, false, 1};
+		return a.add(type, at(0, -40, 0), c);
+	};
+	const auto rise = effect("horde_spawn_effect", {}, 11);
+	const auto hit = effect("horde_hit_effect", {{"height", 1.5}}, 12);
+	const auto fall = effect("horde_death_effect", {}, 13);
+	const auto sparks = effect("impact_effect", {}, 14);
+	const auto flash = effect("muzzle_effect", {}, 15);
+	a.begin();
+	ENGINE_CHECK(a.game->setup_issues().empty());
+	const auto fired = [&](EntityId source) {
+		std::vector<EffectEvent> found;
+		for (const auto& e : a.game->effect_events())
+			if (e.source == source) found.push_back(e);
+		return found;
+	};
+	ENGINE_CHECK_EQ(a.game->spawn_horde(spawner, 1), std::size_t(1));
+	a.tick();
+	const auto risen = fired(rise);
+	ENGINE_REQUIRE(risen.size() == 1);
+	ENGINE_CHECK_NEAR(risen[0].point.z, -10, 0.01);
+	ENGINE_CHECK_NEAR(risen[0].direction.y, 1, 1e-6);
+	// Shot until it falls: each hit sprays at the hit height, away from the player (who is south of it, so north).
+	std::size_t hits = 0, falls = 0, shots = 0, flashes = 0;
+	for (int i = 0; i < 120 && a.game->counters().horde_kills == 0; ++i) {
+		a.tick(held({Action::Fire}));
+		shots += a.game->shots().size();
+		flashes += fired(flash).size();
+		ENGINE_CHECK(fired(sparks).empty()); // The horde's hit effect replaces the impact on an agent.
+		for (const auto& e : fired(hit)) {
+			++hits;
+			ENGINE_CHECK_NEAR(e.point.y, 1.5, 1e-6);
+			ENGINE_CHECK(e.direction.z < 0);
+		}
+		falls += fired(fall).size();
+	}
+	a.tick();
+	falls += fired(fall).size();
+	ENGINE_CHECK_EQ(a.game->counters().horde_kills, std::uint64_t(1));
+	ENGINE_CHECK(hits >= 2); // 60 health, 25 a shot: two hits, then the third kills.
+	ENGINE_CHECK_EQ(falls, std::size_t(1));
+	ENGINE_CHECK(fired(rise).empty());
+	ENGINE_CHECK_EQ(flashes, shots); // A shot that hits an agent still flashes at the barrel.
+	ENGINE_CHECK_EQ(a.game->counters().muzzle_flashes, std::uint64_t(shots));
+}
+
 ENGINE_TEST(shots_kill_horde_agents_for_the_spawner_s_points)
 {
 	Arena a;

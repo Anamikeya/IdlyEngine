@@ -242,6 +242,7 @@ int main(int argc, char **argv) {
         int horde_skinned = -1; // --horde-skinned: agents drawn with a skeleton; the rest in crowds.
         int screenshot_frame = 240; // --screenshot-frame: the frame drawn before the capture.
         std::string select_name, front_panel; // With --screenshot: the entity selected and the panel brought to the front.
+        std::vector<std::string> run_commands; // With --screenshot: editor commands run first, such as Window.Horde.
         double perf_run_seconds = 0; // --perf-run: plays the scene, untouched, for this long, then quits.
         std::filesystem::path project = std::filesystem::current_path(), render_test_output, perf_log, game_log, start_scene, config_folder, ui_map_file, shortcuts_file, screenshot_file, projects_folder;
         std::filesystem::path package_project, package_folder;
@@ -268,8 +269,9 @@ int main(int argc, char **argv) {
             else if (arg == "--browser") show_browser = true;
             else if (arg == "--select" && i + 1 < argc) select_name = argv[++i];
             else if (arg == "--panel" && i + 1 < argc) front_panel = argv[++i];
+            else if (arg == "--run" && i + 1 < argc) run_commands.emplace_back(argv[++i]);
             else if (arg == "--package" && i + 2 < argc) { package_project = utf8_path(argv[++i]); package_folder = utf8_path(argv[++i]); }
-            else throw std::runtime_error("Usage: engine_editor [--project <folder>] [--scene <file>] [--sample] [--smoke] [--render-test <folder>] [--perf-log <file>] [--perf-run <seconds>] [--game-log <file>] [--config-dir <folder>] [--ui-map <file>] [--dump-shortcuts <file>] [--screenshot <file.ppm> [--select <entity name>] [--panel <panel title>]] [--browser] [--projects-dir <folder>] [--package <project> <folder>]");
+            else throw std::runtime_error("Usage: engine_editor [--project <folder>] [--scene <file>] [--sample] [--smoke] [--render-test <folder>] [--perf-log <file>] [--perf-run <seconds>] [--game-log <file>] [--config-dir <folder>] [--ui-map <file>] [--dump-shortcuts <file>] [--screenshot <file.ppm> [--select <entity name>] [--panel <panel title>] [--run <command id>]...] [--browser] [--projects-dir <folder>] [--package <project> <folder>]");
         }
         if (!package_project.empty()) return package_from_command_line(package_project, package_folder);
         if (perf_run_seconds > 0 && (start_scene.empty() || perf_log.empty())) throw std::runtime_error("--perf-run needs --scene and --perf-log");
@@ -399,6 +401,8 @@ int main(int argc, char **argv) {
                 if (!select_name.empty())
                     for (const auto &entity : session.scene().snapshot().entities)
                         if (entity.name == select_name) { session.select(entity.id); break; }
+                for (const auto &id : run_commands)
+                    if (!ui.registry.run(id)) std::fprintf(stderr, "--run: no command '%s' can run now\n", id.c_str());
                 if (!front_panel.empty()) ImGui::SetWindowFocus(front_panel.c_str());
             }
             if (!screenshot_file.empty() && drawn && rendered == screenshot_frame) {

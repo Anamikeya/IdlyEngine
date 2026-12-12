@@ -110,6 +110,17 @@ ENGINE_TEST(a_blank_project_opens_on_its_start_scene_and_plays)
 	}
 	ENGINE_CHECK(s.runtime_ticks() > 0);
 	ENGINE_REQUIRE(s.stop());
+#ifdef GAMEENGINE_HAVE_PLAYER_KIT
+	// And it packages, as a game of its own name.
+	const auto out = parent / "Packaged";
+	ENGINE_REQUIRE(s.begin_package(out));
+	auto finished = s.wait_for_package();
+	ENGINE_REQUIRE(finished.has_value());
+	ENGINE_REQUIRE(static_cast<bool>(finished->result));
+	ENGINE_CHECK(finished->problems.empty());
+	ENGINE_CHECK_EQ(finished->game, std::string("My Level"));
+	ENGINE_CHECK(fs::exists(out / "My Level.exe") && fs::exists(out / "My Level.pak"));
+#endif
 }
 
 ENGINE_TEST(a_physics_shooter_project_is_a_copy_the_template_never_sees_changed)
@@ -144,6 +155,17 @@ ENGINE_TEST(a_physics_shooter_project_is_a_copy_the_template_never_sees_changed)
 	auto renamed = s.project_settings();
 	renamed.version = "2.0";
 	ENGINE_REQUIRE(s.save_project_settings(renamed));
+#ifdef GAMEENGINE_HAVE_PLAYER_KIT
+	// The copy packages as a game of its own, edits and all.
+	const auto out = made.value().parent_path() / "Packaged";
+	ENGINE_REQUIRE(s.begin_package(out));
+	auto finished = s.wait_for_package();
+	ENGINE_REQUIRE(finished.has_value());
+	ENGINE_REQUIRE(static_cast<bool>(finished->result));
+	ENGINE_CHECK(finished->problems.empty());
+	ENGINE_CHECK_EQ(finished->result.value().manifest.version, std::string("2.0"));
+	ENGINE_CHECK(fs::exists(out / (finished->game + ".exe")) && fs::exists(out / (finished->game + ".pak")));
+#endif
 
 	// The engine's own copy is as it was.
 	ENGINE_CHECK(stamps(shooter->project) == before);
@@ -238,6 +260,12 @@ ENGINE_TEST(a_horde_project_starts_on_its_arena_and_its_horde_plays)
 	EditorSession s;
 	ENGINE_REQUIRE(s.open_project(made.value()));
 	ENGINE_REQUIRE(s.load(s.project_scene_path("horde_arena.scene")));
+	// While editing, the view draws where each spawner's agents appear: a circle of its scatter round it.
+	const auto guides = s.horde_guides();
+	ENGINE_REQUIRE(guides.size() == 4);
+	ENGINE_CHECK_EQ(guides.front().lines.size(), std::size_t(24));
+	ENGINE_CHECK_EQ(guides.front().label, std::string("1.6/s, 30 at most, at itself"));
+	ENGINE_CHECK(!s.horde_stats().playing);
 	ENGINE_REQUIRE(s.play());
 	ENGINE_REQUIRE(s.game() != nullptr);
 	ENGINE_CHECK(s.game()->setup_issues().empty());
@@ -254,6 +282,18 @@ ENGINE_TEST(a_horde_project_starts_on_its_arena_and_its_horde_plays)
 	const auto drawn = s.horde_drawn();
 	ENGINE_CHECK_EQ(drawn.drawn, s.game()->horde()->size());
 	ENGINE_CHECK_EQ(drawn.posed, drawn.drawn); // The Mannequin's clips were found.
+	// The Horde panel's numbers: every spawner, their alive adding up to the horde's.
+	const auto stats = s.horde_stats();
+	ENGINE_CHECK(stats.playing);
+	ENGINE_REQUIRE(stats.spawners.size() == 4);
+	std::size_t alive = 0;
+	for (const auto &spawner_stats : stats.spawners) {
+		alive += spawner_stats.alive;
+		ENGINE_CHECK(spawner_stats.active);
+		ENGINE_CHECK_EQ(spawner_stats.max_alive, 30u);
+	}
+	ENGINE_CHECK_EQ(alive, stats.alive);
+	ENGINE_CHECK_EQ(stats.drawn.skinned + stats.drawn.crowd, stats.agents);
 	// The right ones among its 47: starting with the word wins, then the shortest.
 	const EntityId spawner = s.game()->horde_spawners().front();
 	ENGINE_CHECK_EQ(s.horde_clip(spawner, horde::Clip::Idle), std::string("Idle_Loop"));

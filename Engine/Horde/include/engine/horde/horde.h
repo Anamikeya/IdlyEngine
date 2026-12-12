@@ -104,7 +104,11 @@ public:
 	const Box &bounds() const { return bounds_; }
 	std::uint32_t add_spawner(Spawner);
 	Spawner &spawner(std::uint32_t index) { return spawners_[index]; }
+	const Spawner &spawner(std::uint32_t index) const { return spawners_[index]; }
 	std::size_t spawner_count() const { return spawners_.size(); }
+	// Of a spawner's agents: how many it has made, and how many of them are alive and not dying.
+	std::uint32_t spawned_from(std::uint32_t spawner) const { return spawner < spawned_by_.size() ? spawned_by_[spawner] : 0; }
+	std::uint32_t alive_from(std::uint32_t spawner) const { return spawner < alive_by_.size() ? alive_by_[spawner] : 0; }
 	void set_targets(std::vector<Target>);
 
 	// One agent now, at `at` (moved out of walls); its id, or nothing when the horde is full.

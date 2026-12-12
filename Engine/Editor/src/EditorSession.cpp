@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
+#include <numbers>
 #include <fstream>
 #include <limits>
 #include <set>
@@ -1896,6 +1898,93 @@ std::string to_utf8(const std::filesystem::path &path) {
 }
 } // namespace
 runtime::HordeDrawStats EditorSession::horde_drawn() const { return play_ ? play_->horde_drawing().stats() : runtime::HordeDrawStats{}; }
+std::vector<EditorSession::HordeGuide> EditorSession::horde_guides() const {
+    std::vector<HordeGuide> guides;
+    const auto snapshot = scene().snapshot();
+    for (const auto &record : snapshot.entities) {
+        const auto behavior = std::ranges::find_if(record.components.behaviors, [](const BehaviorComponent &b) { return b.type == "horde_spawner"; });
+        if (behavior == record.components.behaviors.end()) continue;
+        const auto value = [&](std::string_view key, double fallback) {
+            for (const auto &[k, v] : behavior->values)
+                if (k == key) return v;
+            return fallback;
+        };
+        const auto world = drawn_world(record.id);
+        if (!world) continue;
+        const auto at = [](const WorldTransform &w) { return physics::Vec3{float(w.matrix[12]), float(w.matrix[13]) + 0.05f, float(w.matrix[14])}; };
+        HordeGuide guide;
+        guide.spawner = record.id;
+        const auto centre = at(*world);
+        const auto circle = [&](physics::Vec3 c, float radius) {
+            constexpr int segments = 24;
+            for (int i = 0; i < segments; ++i) {
+                const double a0 = 2 * std::numbers::pi * i / segments, a1 = 2 * std::numbers::pi * (i + 1) / segments;
+                guide.lines.push_back({{c.x + radius * float(std::cos(a0)), c.y, c.z + radius * float(std::sin(a0))},
+                                       {c.x + radius * float(std::cos(a1)), c.y, c.z + radius * float(std::sin(a1))}});
+            }
+        };
+        const float scatter = std::max(float(value("scatter", 1.5)), 0.25f); // Drawn at least this big, to be seen.
+        std::vector<physics::Vec3> points;
+        for (const auto &child : snapshot.entities)
+            if (child.parent == record.id)
+                if (const auto w = drawn_world(child.id)) points.push_back(at(*w));
+        const float ax = float(std::max(value("area_x", 0), 0.0)), az = float(std::max(value("area_z", 0), 0.0));
+        std::string where;
+        if (!points.empty()) {
+            for (const auto &p : points) {
+                guide.lines.push_back({centre, p});
+                circle(p, scatter);
+            }
+            where = std::to_string(points.size()) + (points.size() == 1 ? " point" : " points");
+        } else if (ax > 0 || az > 0) {
+            const physics::Vec3 c[4]{{centre.x - ax, centre.y, centre.z - az}, {centre.x + ax, centre.y, centre.z - az},
+                                     {centre.x + ax, centre.y, centre.z + az}, {centre.x - ax, centre.y, centre.z + az}};
+            for (int i = 0; i < 4; ++i) guide.lines.push_back({c[i], c[(i + 1) % 4]});
+            where = "an area";
+        } else {
+            circle(centre, scatter);
+            where = "itself";
+        }
+        guide.label_at = {centre.x, centre.y + 2.1f, centre.z};
+        char rate[32];
+        // As the game reads them (game.cpp, parse_horde): a rate of at least 0, at most 4096 alive.
+        std::snprintf(rate, sizeof rate, "%g", std::max(value("rate", 2), 0.0));
+        guide.label = std::string(rate) + "/s, " + std::to_string(int(std::clamp(value("max_alive", 60), 0.0, 4096.0))) + " at most, at " + where +
+                      (value("active", 1) != 0 ? "" : " (off)");
+        guides.push_back(std::move(guide));
+    }
+    return guides;
+}
+EditorSession::HordeStats EditorSession::horde_stats() const {
+    HordeStats stats;
+    const auto *g = game();
+    const auto *h = g ? g->horde() : nullptr;
+    if (!h) return stats;
+    stats.playing = true;
+    stats.alive = h->alive();
+    stats.agents = h->size();
+    const auto counters = g->counters();
+    stats.hits = counters.horde_hits;
+    stats.kills = counters.horde_kills;
+    stats.attacks = counters.horde_attacks;
+    stats.step_ms = h->stats().step_ms;
+    stats.flow_ms = h->stats().flow_ms;
+    const auto &entities = g->horde_spawners();
+    for (std::uint32_t i = 0; i < h->spawner_count() && i < entities.size(); ++i) {
+        HordeSpawnerStats s;
+        s.spawner = entities[i];
+        const auto record = scene().inspect(entities[i]);
+        s.name = record ? record->name : std::to_string(entities[i]);
+        s.active = h->spawner(i).active;
+        s.alive = h->alive_from(i);
+        s.spawned = h->spawned_from(i);
+        s.max_alive = h->spawner(i).max_alive;
+        s.total = h->spawner(i).total;
+        stats.spawners.push_back(std::move(s));
+    }
+    stats.drawn = horde_drawn();
+    return stats;
+}
 std::string EditorSession::horde_clip(EntityId spawner, horde::Clip kind) const { return play_ ? play_->horde_drawing().clip_for(spawner, kind) : std::string(); }
 std::filesystem::path EditorSession::project_scene_path(const std::string &scene) const { return project_ / from_utf8(scene); }
 Result<void> EditorSession::set_start_scene(const std::string &scene) {

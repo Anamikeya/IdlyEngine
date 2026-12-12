@@ -363,6 +363,7 @@ std::vector<CommandInfo> default_command_table() {
         {"Window.AssetBrowser", "Asset Browser", "Show or hide this panel.", "Window", global, {}},
         {"Window.Console", "Console", "Show or hide this panel.", "Window", global, {}},
         {"Window.MessageLog", "Message Log", "Show or hide this panel.", "Window", global, {}},
+        {"Window.Horde", "Horde", "Show or hide this panel: the scene's Horde Spawners, and in Play what each has alive.", "Window", global, {}},
         {"Window.SaveLayout", "Save Layout...", "Keep the arrangement of panels under a name.", "Window", global, {}},
         {"Window.ResetLayout", "Reset Layout", "Put every panel back where it starts.", "Window", global, {}},
     };

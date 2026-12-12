@@ -1,6 +1,7 @@
 # Milestone 9 plan: projects, a launcher, and hordes
 
-**Status: under way since 2026-11-23.** The user said "continue with the engine" without answering section 6, so the
+**Status: closed 2026-12-12** with slices 0-4 and 6 done and slice 5 deferred; see `docs/MILESTONE_9_REPORT.md`.
+Under way from 2026-11-23. The user said "continue with the engine" without answering section 6, so the
 recommended option is taken on each: Milestone 9 first (M8's slices 5 and 6 wait for the phone), the launcher inside
 the editor, vertex animation textures for far agents, Blank, Physics Shooter and Horde templates, and no new downloads
 (the sample's CC0 characters). Do not merge into `main` or push without the user's approval.
@@ -314,7 +315,7 @@ These are what the slices test against. If one is missed, the report gives the m
   `gameplay_tests` (round a wall to the player, hurting them; shots and area damage scoring kills) and one in
   `script_world_tests`. Windows 724/724; Android builds with no warnings.
 
-### Slice 4: drawing the horde (in progress)
+### Slice 4: drawing the horde (done)
 
 - **Near agents, done:** `runtime::HordeDrawing` draws each agent as a copy of its spawner's model (the spawner needs a
   model and an Animator; it is hidden in Play), placed, turned and scaled as the agent is, posed by an animation system
@@ -339,4 +340,22 @@ These are what the slices test against. If one is missed, the report gives the m
   window minimized so frames are not held to the display: 48 skinned and 952 in crowds, 2.8 ms of CPU a frame, no frame
   over 30 ms; every agent skinned, 9.4 ms of CPU a frame. Baking when Play starts removed three 100-280 ms hitches
   that baking at the first far agent caused.
-- **Still to do:** the Horde Spawner shown in the editor, a horde stats panel, particles on horde events.
+- **Particles on horde events:** three behaviors name an effect template each: `horde_spawn_effect` (where an agent
+  appears), `horde_hit_effect` (at `height`, sprayed away from the player) and `horde_death_effect`. The arena uses
+  the crate dust and two new effects, `blood_spray` and `horde_fall`.
+- **The editor:** while editing, the view draws each Horde Spawner's scatter circle round itself or its points (joined
+  to it), or its area as a box; the selected one brighter, with its rate and limit. Window > Horde lists the scene's
+  spawners and, in Play, each one's alive and made counts, kills, hits, attacks, the step's cost, and how many are
+  skinned or in crowds, with the skinned budget and crowds to change (`docs/evidence/m9-horde/horde_*ing.png`).
+  `--run <command>` runs editor commands before a `--screenshot`.
+- Tests: one in `gameplay_tests` (each effect fired once per spawn, hit and death, where and which way it should be),
+  and the Horde template's test checks the guides and the panel's numbers.
+
+### Slice 5: hordes over the network and on the phone (deferred)
+
+Deferred 2026-12-12 by the user's choice: the phone is not reachable, and the next work is third-person games. Dead
+Signal keeps its own zombies (40 at most, each skinned).
+
+### Slice 6: builds and the report (done)
+
+`docs/MILESTONE_9_REPORT.md`.
