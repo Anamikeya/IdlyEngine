@@ -87,6 +87,8 @@ struct HudState {
 	int score = 0;
 	int targets_remaining = 0;
 	int targets_total = 0;
+	// False for a game of characters alone: no time limit, no targets to brief, no crosshair; both times are then 0.
+	bool timed = true;
 	double time_remaining = 0.0;
 	double time_limit = 0.0;
 	int ammo = 0;

@@ -5,6 +5,7 @@
 
 #include <engine/assets/content_pack.h>
 #include <engine/package/cook.h>
+#include <engine/player/game_hud.h>
 #include <engine/player/log_file.h>
 #include <engine/player/player_game.h>
 #include <engine/player/run_logs.h>
@@ -390,6 +391,29 @@ ENGINE_TEST(a_game_won_or_lost_ends_on_its_own_screen)
 	ENGINE_CHECK(g.screen() == Screen::Ended && g.game()->phase() == gameplay::GamePhase::Lost);
 	ENGINE_REQUIRE(static_cast<bool>(g.choose(Choice::StartScreen)));
 	ENGINE_CHECK(g.screen() == Screen::Start && g.game()->phase() == gameplay::GamePhase::Ready);
+}
+
+ENGINE_TEST(the_hud_of_a_game_without_a_time_limit_mentions_no_time_targets_or_weapon)
+{
+	gameplay::HudState hud;
+	hud.timed = false;
+	const std::string briefing = engine::player::hud_briefing(hud);
+	ENGINE_CHECK(briefing.find("targets in") == std::string::npos);
+	ENGINE_CHECK(briefing.find("seconds") == std::string::npos);
+	const std::string controls = engine::player::hud_controls(hud);
+	ENGINE_CHECK(controls.find("fire") == std::string::npos);
+	ENGINE_CHECK(controls.find("reload") == std::string::npos);
+	hud.phase = gameplay::GamePhase::Lost;
+	const auto ending = engine::player::hud_ending(hud);
+	ENGINE_CHECK_EQ(std::string(ending.title), std::string("GAME OVER"));
+	ENGINE_CHECK(ending.detail.find("targets") == std::string::npos);
+	// The timed game says what it did.
+	hud.timed = true;
+	hud.targets_total = 3;
+	hud.time_limit = 90;
+	const std::string timed = engine::player::hud_briefing(hud);
+	ENGINE_CHECK(timed.find("Destroy all 3 targets in 90 seconds") != std::string::npos);
+	ENGINE_CHECK_EQ(std::string(engine::player::hud_ending(hud).title), std::string("TIME'S UP"));
 }
 
 ENGINE_TEST(the_frame_looks_through_the_scene_camera_and_the_logs_read_the_run)

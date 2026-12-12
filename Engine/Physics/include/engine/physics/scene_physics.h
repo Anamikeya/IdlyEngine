@@ -266,8 +266,8 @@ public:
 	// Marks an entity's body as a character's: its colliders stop touching dynamic bodies (ColliderDesc::ignore_dynamic),
 	// so only its mover pushes them. The body is rebuilt at the next sync; the mark stays until it is cleared.
 	void set_character(EntityId entity, bool character);
-	// The entity's first capsule collider as a mover, with world scale and the body's rotation, relative to its body's
-	// origin. Empty without a built body or a capsule.
+	// The entity's first solid (not sensor) capsule collider as a mover, with world scale and the body's rotation,
+	// relative to its body's origin. Empty without a built body or such a capsule.
 	[[nodiscard]] std::optional<MoverCapsule> character_capsule(EntityId entity) const;
 	// PhysicsWorld::collide_mover and cast_mover, skipping filter.ignore's body.
 	std::size_t collide_mover(Vec3 origin, const MoverCapsule& capsule, const RaycastFilter& filter, std::span<MoverPlane> out) const;

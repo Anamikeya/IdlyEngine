@@ -199,7 +199,10 @@ void CharacterMover::tick(ScenePhysics& physics, EntityId self, V position, V wi
 	}
 
 	const V start = position;
-	const V delta{v.x * h + carry.x, rise + carry.y, v.z * h + carry.z};
+	// The ground's vertical carry waits until the footing is found (below): the queries see the ground where it is
+	// before its step, so carried up first the character would be off it and snap back down, and the step would then
+	// move the ground into it.
+	const V delta{v.x * h + carry.x, rise, v.z * h + carry.z};
 	V p = start;
 	Planes planes;
 	std::size_t count = q.slide(p, delta, walking, planes);
@@ -233,6 +236,17 @@ void CharacterMover::tick(ScenePhysics& physics, EntityId self, V position, V wi
 				p = snapped;
 				footing = below;
 			}
+		}
+	}
+
+	// Still on what carries it: up as far as nothing above stops it; down with it, which is under the character and goes
+	// as far (a cast down would stop on it at once).
+	if (footing.grounded && footing.entity == s.ground && carry.y != 0) {
+		if (carry.y > 0) {
+			const V up{0, carry.y, 0};
+			p = p + up * physics.cast_mover(p, *capsule, up, q.filter);
+		} else {
+			p.y += carry.y;
 		}
 	}
 

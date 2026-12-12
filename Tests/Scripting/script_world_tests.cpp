@@ -574,7 +574,7 @@ function S:tick()
 	elseif t == 61 then
 		self.grounded = engine.character.grounded(hero)
 		self.speed = engine.character.velocity(hero).x
-		engine.character.jump(hero)
+		engine.character.jump(hero); self.endless = engine.game.time_left() == math.huge
 	elseif t == 63 then
 		self.rising = engine.character.velocity(hero).y > 0
 		self.airborne = not engine.character.grounded(hero)
@@ -603,6 +603,8 @@ return S
 	ENGINE_CHECK_NEAR(w.number(pilot, "speed"), 2.0, 1e-3);
 	ENGINE_CHECK(w.flag(pilot, "rising"));
 	ENGINE_CHECK(w.flag(pilot, "airborne"));
+	// A game of characters alone has no time limit.
+	ENGINE_CHECK(w.flag(pilot, "endless"));
 	// A move in a tick acts in that tick: 60 ticks at up to 2 m/s, less the start.
 	const double x = w.position(id).x;
 	ENGINE_CHECK(x > 1.8 && x < 2.05);

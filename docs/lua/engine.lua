@@ -251,6 +251,7 @@ function engine.game.add_score(points, message) end
 ---@param message string
 function engine.game.announce(message) end
 
+--- Seconds left; `math.huge` in a game of characters alone, which has no time limit.
 ---@return number
 function engine.game.time_left() end
 

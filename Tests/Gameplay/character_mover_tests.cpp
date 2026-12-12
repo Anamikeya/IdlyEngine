@@ -419,6 +419,101 @@ ENGINE_TEST(a_character_rides_a_moving_kinematic_box)
 	ENGINE_CHECK(l.state().grounded);
 }
 
+ENGINE_TEST(a_character_rides_a_lift_up_and_down_on_its_top)
+{
+	// A lift from y 0.25 to 3.25 and back at 2 m/s: 90 ticks each way.
+	Level l;
+	l.floor();
+	Components platform;
+	platform.body = body(BodyKind::Kinematic);
+	platform.colliders = {box({1.5, 0.25, 1.5})};
+	platform.behaviors = {{"mover", {{"ax", 0}, {"ay", 0.25}, {"az", 0}, {"bx", 0}, {"by", 3.25}, {"bz", 0}, {"speed", 2}}}};
+	const auto lift = l.add("Lift", at(0, 0.25, 0), platform);
+	l.character({0, 0.55, 0});
+	l.begin();
+	// Settle at the bottom first: the lift runs from the first tick, so the character lands on it rising.
+	l.ticks(10);
+	ENGINE_REQUIRE(l.state().grounded);
+	double worst = 0;
+	int off = 0;
+	for (int i = 0; i < 200; ++i) {
+		l.tick();
+		const double top = l.position(lift).y + 0.25;
+		const double gap = l.position(l.hero).y - top;
+		// The tick after the lift turns, the character still follows the velocity of the step before (a known
+		// one-tick error); everywhere else its feet stay on the lift's top, neither sunk into it nor left behind.
+		const bool turning = std::abs(top - 3.5) < 0.1 || std::abs(top - 0.5) < 0.1;
+		if (!turning) {
+			worst = std::max(worst, std::abs(gap));
+		}
+		off += l.state().grounded && l.state().ground == lift ? 0 : 1;
+	}
+	ENGINE_CHECK(worst < 0.012);
+	ENGINE_CHECK_EQ(off, 0);
+	// It went up and came down with the lift.
+	ENGINE_CHECK(l.position(lift).y < 3.0);
+}
+
+ENGINE_TEST(a_sensor_capsule_is_not_what_a_character_walks_with)
+{
+	// A trigger capsule of radius 1.5 listed before the solid one of 0.3: the character still stops 0.3 m from a wall.
+	Level l;
+	l.floor();
+	l.block(2, -2, -6);
+	Components c;
+	c.body = body(BodyKind::Kinematic);
+	ColliderComponent trigger;
+	trigger.shape = ColliderShape::Capsule;
+	trigger.radius = 1.5;
+	trigger.half_height = 0.2;
+	trigger.center = {0, 1.7, 0};
+	trigger.sensor = true;
+	ColliderComponent solid;
+	solid.shape = ColliderShape::Capsule;
+	solid.radius = 0.3;
+	solid.half_height = 0.6;
+	solid.center = {0, 0.9, 0};
+	c.colliders = {trigger, solid};
+	c.behaviors = {{"character_mover", {}}};
+	l.hero = l.add("Hero", at(0, 0, 0), c);
+	l.begin();
+	const auto capsule = l.world->character_capsule(l.hero);
+	ENGINE_REQUIRE(capsule.has_value());
+	ENGINE_CHECK_NEAR(capsule->radius, 0.3, 1e-6);
+	l.ticks(10);
+	l.ticks(90, 0, -3);
+	const Vec3 p = l.position(l.hero);
+	ENGINE_CHECK_NEAR(p.z, -2.0 + 0.3, 0.03);
+	ENGINE_CHECK_NEAR(p.y, 0.0, 0.02);
+}
+
+ENGINE_TEST(a_game_of_characters_alone_has_no_time_limit)
+{
+	Level l;
+	l.floor();
+	l.character({0, 0, 0});
+	l.begin();
+	l.ticks(60);
+	const HudState hud = l.game->hud();
+	ENGINE_CHECK(!hud.timed);
+	ENGINE_CHECK_EQ(hud.time_limit, 0.0);
+	ENGINE_CHECK_EQ(hud.time_remaining, 0.0);
+	ENGINE_CHECK(l.game->phase() == GamePhase::Playing);
+	// A game_mode makes it the timed game it was.
+	Level timed;
+	timed.floor();
+	Components rules;
+	rules.behaviors = {{"game_mode", {{"time_limit", 30}}}};
+	timed.add("Rules", at(0, 0, 0), rules);
+	timed.character({0, 0, 0});
+	timed.begin();
+	timed.ticks(60);
+	const HudState clock = timed.game->hud();
+	ENGINE_CHECK(clock.timed);
+	ENGINE_CHECK_NEAR(clock.time_limit, 30.0, 1e-9);
+	ENGINE_CHECK_NEAR(clock.time_remaining, 29.0, 0.02);
+}
+
 ENGINE_TEST(the_same_inputs_give_the_same_positions_bit_for_bit)
 {
 	const auto run = [] {

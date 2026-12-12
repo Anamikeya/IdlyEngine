@@ -1359,8 +1359,11 @@ HudState Game::hud() const
 	hud.score = rules.score;
 	hud.targets_remaining = rules.targets_remaining;
 	hud.targets_total = rules.targets_total;
-	hud.time_limit = rules.time_limit;
-	hud.time_remaining = std::max(rules.time_limit - rules.elapsed, 0.0);
+	hud.timed = g.timed;
+	if (g.timed) {
+		hud.time_limit = rules.time_limit;
+		hud.time_remaining = std::max(rules.time_limit - rules.elapsed, 0.0);
+	}
 	hud.hit_marker = g.hit_marker;
 	hud.last_event = g.last_event;
 	hud.last_event_age = g.last_event_age;

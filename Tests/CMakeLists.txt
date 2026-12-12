@@ -103,7 +103,7 @@ if(TARGET engine_player_core)
 	gameengine_add_test_executable(player_tests
 		LABELS player integration
 		SOURCES Player/player_tests.cpp
-		LIBRARIES engine_player_core engine::package)
+		LIBRARIES engine_player_core engine_play_hud engine::package)
 	target_compile_definitions(player_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
 endif()
 

@@ -887,7 +887,9 @@ std::optional<MoverCapsule> ScenePhysics::character_capsule(EntityId entity) con
 		return std::nullopt;
 	}
 	for (const Collider& collider : e->built) {
-		if (const auto* capsule = std::get_if<CapsuleShape>(&collider.shape)) {
+		// A sensor capsule (a trigger around the character) is not what it walks with.
+		const auto* capsule = std::get_if<CapsuleShape>(&collider.shape);
+		if (capsule && !collider.is_sensor) {
 			const Quat rotation = impl_->world.body_pose(e->handle).value().rotation;
 			return MoverCapsule{rotate(rotation, capsule->point_a), rotate(rotation, capsule->point_b), capsule->radius};
 		}
