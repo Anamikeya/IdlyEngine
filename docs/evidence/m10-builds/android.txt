@@ -1,0 +1,21 @@
+Milestone 10 slice 8: the Android build
+Date: 2026-12-13, branch milestone-10 at a93b94c plus the warning fixes below (uncommitted at the time of the run).
+
+Build: tools\android.cmd cmake --build build-m8-android-arm64 (preset android-arm64-release, arm64-v8a, GNS on),
+host tools from build-m8-windows-msvc-release. Exit code 0.
+
+Warnings
+- First build: 29 warning lines, 22 distinct, all in M10 code: 21 -Wdouble-promotion (implicit float to double) in
+  Engine/Gameplay/src/character_mover.cpp (1), Engine/Gameplay/src/input.cpp (4), Engine/Runtime/src/play_session.cpp (14),
+  Engine/Scripting/src/script_world.cpp (1), Tests/Player/headless_tests.cpp (1), and 1 -Wreorder-ctor in
+  Engine/Remote/include/engine/remote/json.h (Json(std::int64_t) initialized number_ before integral_).
+- Fixed by writing the same conversions explicitly (double(...)) and putting the Json initializers in declaration order.
+  No value or behaviour changes.
+- Rebuild after the fixes: 0 warnings (Android). Windows build-m8-windows-msvc-release rebuilt: 0 warnings;
+  ctest: 100% tests passed, 0 tests failed out of 871.
+
+APKs (build-m8-android-arm64/apk/)
+- PhysicsShooter.apk  35,304,730 bytes (33.7 MB)
+- DeadSignal.apk      29,742,369 bytes (28.4 MB)
+
+Device tests: no phone reachable (adb devices listed no device). run_android_tests.ps1 not run.

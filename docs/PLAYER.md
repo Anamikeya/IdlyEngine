@@ -10,7 +10,8 @@ graphics driver with OpenGL 4.1, and nothing installed.
   bottom. The game waits behind it at its first moment, so Play starts it exactly as a fresh one.
 - **Playing:** the game holds the mouse. **Esc** pauses, and so does switching to another window.
 - **Pause menu:** **Resume** (or Esc again), **Restart** for a fresh game, **Settings**, **Start screen** and **Quit**.
-- **A game won or lost** shows its score with **Play again**, **Start screen** and **Quit**; R plays again too.
+- **A game won or lost** shows its score with **Play again**, **Start screen** and **Quit**; R plays again too. A game
+  without a time limit (characters alone, such as the Third Person template) shows a score only once a script scored.
 - **Another scene:** a script's `engine.game.load_scene` goes on in another scene of the pack once the tick ends, the
   game going as it was (`docs/SCRIPTING.md`). Restart and Play again start the scene being played again; Start screen
   goes back to the first. A scene the pack does not have is written to the log, and the game goes on where it is.

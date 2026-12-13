@@ -1,0 +1,3 @@
+engine_mcp: relay 0.10.0 started; editors are found in C:\Users\user\AppData\Local\Temp\engine-m10-realinput\mcp
+engine_mcp: connected to the editor, pid 20824, project C:\Users\user\AppData\Local\Temp\engine-m10-realinput\Third Person
+

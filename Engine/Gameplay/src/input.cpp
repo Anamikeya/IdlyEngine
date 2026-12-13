@@ -609,15 +609,15 @@ InputFrame InputMap::take(double seconds)
 		for (const auto& b : def.bindings) {
 			if (!kind_of(b, device_)) continue;
 			switch (b.source) {
-			case InputSource::MouseAxis: motion += (b.code == 0 ? mouse_dx_ : b.code == 1 ? mouse_dy_ : 0.0) * b.sign; break;
+			case InputSource::MouseAxis: motion += (b.code == 0 ? mouse_dx_ : b.code == 1 ? mouse_dy_ : 0.0) * double(b.sign); break;
 			case InputSource::PadAxis: {
 				const double v = b.code >= 0 && std::size_t(b.code) < PadState::axis_count ? double(pad_.axes[std::size_t(b.code)]) : 0.0;
-				const double dz = def.dead_zone, past = std::abs(v) - dz;
-				if (past > 0) position += (v < 0 ? -1.0 : 1.0) * std::min(past / (1.0 - dz), 1.0) * b.sign;
+				const double dz = double(def.dead_zone), past = std::abs(v) - dz;
+				if (past > 0) position += (v < 0 ? -1.0 : 1.0) * std::min(past / (1.0 - dz), 1.0) * double(b.sign);
 				break;
 			}
 			default:
-				if (binding_down(b)) position += b.sign;
+				if (binding_down(b)) position += double(b.sign);
 				break;
 			}
 		}

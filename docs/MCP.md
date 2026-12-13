@@ -21,7 +21,8 @@ Every tool runs: slice 2 of Milestone 10 added the read tools, slice 3 the chang
 
 MCP control is off by default: with it off the editor opens no pipe and writes no file. Turn it on for one session:
 
-- start the editor with `engine_editor --mcp --project <folder>`, or
+- start the editor with `engine_editor --mcp --project <folder> --scene <folder>/Scenes/<file>` (with `--project`
+  alone it opens a starter scene, not the project's start scene), or
 - choose **Edit > Allow MCP Control** in a running editor (choose it again to turn it off).
 
 It is never remembered. While a client is attached, **MCP connected** shows at the right of the main menu bar, and the
@@ -130,7 +131,7 @@ sentence saying why; an unknown tool or a broken message is a JSON-RPC error.
 | | `material_create` | A new `materials/<name>.material` (never over an existing one), with `text` values over the defaults |
 | | `material_set` | Changes a material's values: `text` lines `key value` as the file holds them; only those named change. Saved, and one step `MCP: Edit Material <name>`: Undo writes the old values back. Refused in Play: a file would outlive Stop |
 | Scripts | `script_read` | A script's text as its file holds it |
-| | `script_check` | Compiles `text` as the script would be, without saving: `{"ok":false,"error":...,"line":n}` or its declared properties and callbacks |
+| | `script_check` | Compiles `text` as the script would be, without saving: `{"ok":false,"error":...,"line":n}` or its declared properties and callbacks. A script not made yet is named by the path `script_write` will give it (`"Scripts/Door.lua"`), so a new script can be checked first; the result then says `"new": true` |
 | | `script_write` | Checks `text`, then saves it; in Play the running scripts reload it. A new `Scripts/<name>.lua` is created; overwriting an existing script needs `confirm: true`, and the result holds its `previous_text`. Text that does not compile is not saved. Not an undo step |
 | Play | `game_state` | In Play, the running game's state as the headless runner writes it (`docs/PLAYER.md`, "Headless"); while editing, `{"play_state":"editing"}` |
 | | `play` | Starts Play and the game, as the Play button does but without taking the mouse; resumes when paused |

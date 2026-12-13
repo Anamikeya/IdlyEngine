@@ -59,13 +59,23 @@ cmd /c "tools\msvc.cmd cmake --build build-m8-windows-msvc-release > build.log 2
 cmd /c "tools\msvc.cmd cmake --build build-m8-windows-msvc-release --target scripting_tests > build.log 2>&1"
 
 # A fresh folder (only if needed): a preset, a folder name of your own, GNS on.
-cmd /c "tools\msvc.cmd cmake --preset windows-msvc-release -B build-m10-windows-msvc-release -DGAMEENGINE_WITH_GNS=ON"
+# (build-m10-windows-msvc-release already exists: Milestone 10's fresh-build check. Pick another name.)
+cmd /c "tools\msvc.cmd cmake --preset windows-msvc-release -B build-m11-windows-msvc-release -DGAMEENGINE_WITH_GNS=ON"
 ```
+
+- Windows Defender Firewall asks the user (a "Windows Security Alert" dialog) the first time a program with no rule
+  binds a UDP socket to a non-loopback address; a rule is per program path, so every new build folder asks again.
+  Tests that open sockets bind 127.0.0.1: GNS listen sockets through `GnsConfig::listen_address = "127.0.0.1"`, the
+  LAN beacon test through `BeaconListener::create(port, "127.0.0.1")`. GNS's *client* sockets
+  (`ConnectByIPAddress`) still bind 0.0.0.0 on an ephemeral port and GNS has no option to change that, so the six
+  `networking_gns_tests` cases that connect may still raise the prompt from a new folder: run `-L gns` only in the
+  working folder (its programs are already allowed), and never from a new one; use `-LE gns` there. A prompt is the
+  user's to answer; never click it, and say so in the report.
 
 - Presets (`CMakePresets.json`): `windows-msvc-debug`, `windows-msvc-release`, `windows-msvc-ci` (RelWithDebInfo,
   warnings as errors, strict dependency lock), `linux-gcc-debug` (unverified), `android-arm64-release`. Presets put
   output in `build/<preset>`; this machine uses `-B build-<tag>-<preset>` folders instead (both are gitignored).
-- `GAMEENGINE_WITH_GNS` is OFF by default. Without it `networking_gns_tests` (7 tests) and the `dead_signal` game are
+- `GAMEENGINE_WITH_GNS` is OFF by default. Without it `networking_gns_tests` (8 tests) and the `dead_signal` game are
   not built. Keep it ON in the working folder.
 - Other options: `GAMEENGINE_WITH_PHYSICS`, `_ANIMATION`, `_SCRIPTING`, `GAMEENGINE_BUILD_EDITOR` (all ON),
   `GAMEENGINE_WARNINGS_AS_ERRORS`. See `docs/build/building.md`.
@@ -198,7 +208,8 @@ before a report; PowerShell `Set-Content`/`>` rewrite them, so use the Edit and 
   `--package <project> <folder>` (no window), `--smoke`, `--render-test <folder>`, `--horde-skinned <n>`,
   `--mcp` (MCP control on for the session: the pipe and discovery file of `docs/MCP.md`; off by default),
   `--mcp-dir <folder>` (where that discovery file goes; tests use a scratch folder), `--hidden` (tests: the window is
-  made but never shown or focused, no settings are read, crashes and aborts show no dialog).
+  made but never shown or focused, no settings are read, crashes and aborts show no dialog). `--project` alone opens a
+  starter scene, not the project's `start_scene`: add `--scene <project>/Scenes/<file>` to open one.
 - `engine_mcp.exe` (console, the MCP relay a client starts): `--project <folder>`, `--discovery-dir <folder>`,
   `--call-timeout <seconds>`, `--version`. stdout carries only JSON-RPC; tests run it with `--discovery-dir` in a
   scratch folder and serve the editor's end in-process (`McpServer`), or start the real editor with
@@ -231,7 +242,8 @@ update the stub with every binding you add or change.
 - Work on the milestone branch (`milestone-10` now) and commit each finished, tested slice there; nothing is
   committed to `main` directly.
 - **Real input** (moving the user's mouse or pressing keys) only through `Tests/RealInput/InputDriver.psm1` and scripts
-  built on it: it waits for an idle desktop and stops when the target loses focus or the cursor moves. The user works
+  built on it: it waits for an idle desktop and stops when the target loses focus, the cursor moves or another window
+  (a dialog that took no focus) covers the point it would press. The user works
   on this PC while agents run. Never take or force focus; if a run stops, report it and retry when the desktop is
   idle. A locked desktop means wait, not fail.
 - Leave the `D:\AI\GameEngine-Codex` worktree untouched. `D:\AI\GameEngine` is the main checkout and holds `resources`.

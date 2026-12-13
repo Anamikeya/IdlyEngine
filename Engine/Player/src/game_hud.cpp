@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <string_view>
 
 namespace engine::player {
 using gameplay::GamePhase;
@@ -24,6 +25,13 @@ void hud_centered(ImDrawList *draw, ImVec2 center, float size, ImU32 color, cons
     if (extent.x > width) { size *= width / extent.x; extent = measure(size, value); }
     hud_text(draw, {center.x - extent.x / 2, center.y - extent.y / 2}, size, color, value);
 }
+std::string hud_title(std::string_view game_name) {
+    std::string title;
+    for (const char c : game_name) title += c >= 'a' && c <= 'z' ? char(c - 'a' + 'A') : c; // ASCII only: UTF-8 stays whole.
+    if (title.find_first_not_of(' ') == std::string::npos) return "GAME";
+    return title;
+}
+bool hud_shows_score(const gameplay::HudState &hud) { return hud.timed || hud.score != 0; }
 HudEnding hud_ending(const gameplay::HudState &hud) {
     HudEnding ending;
     char buffer[128];
@@ -37,7 +45,9 @@ HudEnding hud_ending(const gameplay::HudState &hud) {
         // A game of characters alone ends only when a script says so: no time, no targets to count.
         ending.title = hud.phase == GamePhase::Won ? "YOU WIN" : "GAME OVER";
         ending.color = hud.phase == GamePhase::Won ? IM_COL32(120, 235, 140, 255) : danger;
-        std::snprintf(buffer, sizeof buffer, "Final score %d.", hud.score);
+        // A score only when the game kept one: a walk to a goal has none to report.
+        if (hud_shows_score(hud)) std::snprintf(buffer, sizeof buffer, "Final score %d.", hud.score);
+        else std::snprintf(buffer, sizeof buffer, "%s", hud.phase == GamePhase::Won ? "Well done." : "Try again.");
     } else if (hud.phase == GamePhase::Won) {
         ending.title = "YOU WIN";
         ending.color = IM_COL32(120, 235, 140, 255);
@@ -62,7 +72,7 @@ std::string hud_briefing(const gameplay::HudState &hud) {
 }
 const char *hud_controls(const gameplay::HudState &hud) {
     return hud.timed ? "W A S D move   |   Mouse look   |   Left mouse fire   |   Space jump   |   Shift sprint   |   R reload   |   Esc pause   |   F8 look around"
-                     : "W A S D move   |   Space jump   |   Shift sprint   |   Esc pause   |   F8 look around";
+                     : "W A S D move   |   Mouse look   |   Space jump   |   Shift sprint   |   Esc pause   |   F8 look around";
 }
 HudAction draw_game_hud(const gameplay::HudState &hud, ImVec2 origin, ImVec2 size, bool captured, const HudOptions &options) {
     auto *draw = ImGui::GetWindowDrawList();
@@ -86,9 +96,12 @@ HudAction draw_game_hud(const gameplay::HudState &hud, ImVec2 origin, ImVec2 siz
                 draw->AddLine({center.x + d.x * a, center.y + d.y * a}, {center.x + d.x * b, center.y + d.y * b}, IM_COL32(255, 80, 60, alpha), 2.4f * unit);
         }
     }
-    // Score and targets, top left. Timer, top center. Without a time limit there are neither targets nor a timer.
-    std::snprintf(buffer, sizeof buffer, "SCORE  %d", hud.score);
-    text(draw, {origin.x + margin, origin.y + margin}, big, white, buffer);
+    // Score and targets, top left. Timer, top center. Without a time limit there are neither targets nor a timer, and
+    // the score shows once something scored.
+    if (hud_shows_score(hud)) {
+        std::snprintf(buffer, sizeof buffer, "SCORE  %d", hud.score);
+        text(draw, {origin.x + margin, origin.y + margin}, big, white, buffer);
+    }
     if (hud.timed) {
         if (hud.horde) std::snprintf(buffer, sizeof buffer, "ZOMBIES  %d     KILLS  %d", hud.horde_alive, hud.horde_kills);
         else std::snprintf(buffer, sizeof buffer, "TARGETS  %d / %d", hud.targets_total - hud.targets_remaining, hud.targets_total);

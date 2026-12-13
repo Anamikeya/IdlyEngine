@@ -1143,10 +1143,27 @@ struct Tools {
         return Json::object({{"ok", true}, {"properties", std::move(properties)}, {"callbacks", std::move(callbacks)}});
     }
 
+    // The path under Assets/ that script_write gives a new script named `asset` ("Scripts/<name>.lua"), or empty.
+    static std::string new_script_path(std::string wanted) {
+        std::ranges::replace(wanted, '\\', '/');
+        if (wanted.starts_with("Assets/")) wanted.erase(0, 7);
+        const auto name = wanted.starts_with("Scripts/") && wanted.ends_with(".lua") ? wanted.substr(8, wanted.size() - 12) : std::string();
+        if (name.empty() || name.find_first_of("/\\:*?\"<>|.") != std::string::npos || name.size() > 64) return {};
+        return "Scripts/" + name + ".lua";
+    }
+
     ToolResult script_check(const Json &arguments) const {
         const auto text = string_argument(arguments, "asset");
         const auto meta = find_asset(text);
-        if (!meta) return ToolResult::error("No asset " + text + " in the project; assets_list names them");
+        if (!meta) {
+            // A script script_write would make: checked under the name it will have, so it can be checked first.
+            const auto path = new_script_path(text);
+            if (path.empty()) return ToolResult::error("No asset " + text + " in the project; assets_list names them. A new script is \"Scripts/<name>.lua\"");
+            Json result = check_json(s.check_new_script(path, string_argument(arguments, "text")));
+            result.set("new", true);
+            result.set("note", path + " is not made yet: script_write creates it");
+            return ToolResult::json(result);
+        }
         if (meta->type != assets::AssetType::Script) return ToolResult::error(meta->path + " is not a script");
         return ToolResult::json(check_json(s.check_script(meta->id, string_argument(arguments, "text"))));
     }
@@ -1159,12 +1176,10 @@ struct Tools {
         bool created = false;
         if (!meta) {
             // A new script: Scripts/<name>.lua, made from the template first, then written over.
-            auto wanted = asset;
-            std::ranges::replace(wanted, '\\', '/');
-            if (wanted.starts_with("Assets/")) wanted.erase(0, 7);
-            const auto name = wanted.starts_with("Scripts/") && wanted.ends_with(".lua") ? wanted.substr(8, wanted.size() - 12) : std::string();
-            if (name.empty() || name.find_first_of("/\\:*?\"<>|.") != std::string::npos || name.size() > 64)
+            const auto path = new_script_path(asset);
+            if (path.empty())
                 return ToolResult::error("No script " + asset + " in the project. A new one is \"Scripts/<name>.lua\", the name without folders or dots");
+            const auto name = path.substr(8, path.size() - 12);
             if (auto inside = project_path(utf8(s.asset_folder() / "Scripts" / (name + ".lua"))); !inside) return ToolResult::error(inside.error().message);
             auto made = s.create_script(name);
             if (!made) return ToolResult::error(made.error().message);

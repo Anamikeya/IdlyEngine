@@ -70,7 +70,7 @@ public:
     Json(bool value) : type_(Type::Bool), bool_(value) {}
     Json(double value) : type_(Type::Number), number_(value) {}
     Json(int value) : Json(static_cast<std::int64_t>(value)) {}
-    Json(std::int64_t value) : type_(Type::Number), number_(static_cast<double>(value)), integral_(true), integer_(value) {}
+    Json(std::int64_t value) : type_(Type::Number), integral_(true), number_(static_cast<double>(value)), integer_(value) {}
     Json(std::uint64_t value);
     Json(const char *text) : type_(Type::String), string_(text) {}
     Json(std::string text) : type_(Type::String), string_(std::move(text)) {}

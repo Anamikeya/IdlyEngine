@@ -1,8 +1,9 @@
 # Milestone 10 plan: an agent toolkit and a third-person core
 
 Branch `milestone-10`, worktree `D:\AI\GameEngine-Integration`, from `main` at `2cc7074` (Milestones 7, 8 and 9 merged
-and pushed 2026-12-12). **Status: approved 2026-12-12** ("yes start": the recommended option on decisions 1-5; no answer on a gamepad, so gamepads are tested with synthetic state only). Do not merge into `main` or push without
-the user's approval.
+and pushed 2026-12-12). **Status: closed 2026-12-13, one acceptance item half checked** (Claude Code's own run);
+report in `docs/MILESTONE_10_REPORT.md`. Approved 2026-12-12 ("yes start": the recommended option on decisions 1-5; no
+answer on a gamepad, so gamepads are tested with synthetic state only). Do not merge into `main` or push without the user's approval.
 
 Goal: the first of the milestones toward **story-driven third-person games made with AI help** (the roadmap of
 2026-12: M10 agent toolkit and third-person core, M11 animation graph, M12 story runtime, M13 cinematics and NPCs, M14
@@ -606,3 +607,33 @@ Cut order if time runs short:
   `play(clip, nil, false)` plays once and keeps the 0.2 s blend); `Tests/walk_to_goal.txt`'s header and `docs/MCP.md`
   say that `--input` is a path from the current folder, so the walk is run from the project folder or by full path;
   plan 2.6 says the Third Person template names its own input. Windows 870/870 (GNS on).
+
+### Slice 8: Claude Code end to end, builds, the report (done but for Claude Code's own run)
+
+- Claude Code end to end (`docs/evidence/m10-mcp`): a project made from the Third Person template in a scratch folder,
+  the editor started with `--hidden --mcp --mcp-dir <scratch> --project <project> --scene <project>/Scenes/level.scene`
+  (with `--project` alone it opens a starter scene, not the start scene). Claude Code CLI 2.1.318 started the relay
+  from an MCP config and listed the 31 tools, but both runs stopped before the first model turn: the CLI on this PC is
+  signed out. The same steps were driven through the real relay by a scripted JSON-RPC client (`scripts/`): a platform,
+  a 27 degree ramp and a door with `Scripts/Door.lua`, each a named `MCP:` step; the level won through `game_input` at
+  tick 800; captures in Play and after `camera_focus`; saved, and the saved project still won by
+  `Tests/walk_to_goal.txt` headless; four undos back to the start, every entity as before.
+- Found and fixed there: `script_check` refused a script that did not exist yet, so a new script could not be checked
+  before `script_write` made it. A path `script_write` would create is now checked under that name and the result
+  says `"new": true` (`EditorSession::check_new_script`; `docs/MCP.md`). Test
+  `editor_remote_tests.script_check_checks_a_new_script_before_script_write_makes_it`.
+- Fresh Windows build `build-m10-windows-msvc-release` (GNS on): 0 warnings in our code, 871/871; the working
+  folder 871/871 (`docs/evidence/m10-builds/windows.txt`). The Milestone 5 timing test
+  `names_resolve_from_other_threads_while_the_index_changes` was made robust under load with its checks unchanged.
+- Android (`build-m8-android-arm64`): 22 distinct warnings in M10 code (`-Wdouble-promotion`, one `-Wreorder-ctor` in
+  `json.h`) fixed by writing the conversions out; 0 warnings, both APKs built. No phone reachable, so no device tests
+  (`docs/evidence/m10-builds/android.txt`).
+- Real input (`Tests/RealInput/milestone10.ps1`, `docs/evidence/m10-realinput`): Edit > Allow MCP Control, the relay's
+  `initialize` and `editor_status`, **MCP connected** shown and gone, Play, the mouse orbiting the camera round the
+  character, Stop, a clean close: 12/12 on the third run. Run 1 stopped when a Windows Firewall prompt (from another
+  run's `networking_gns_tests.exe`) lay over the editor; `InputDriver.psm1` now refuses to press on a point another
+  window covers. Run 2 failed two checks on the script's own bugs (a byte-order mark before the first message; a
+  whole-window picture comparison), fixed.
+- Not done: Claude Code's own model run (needs `claude auth login`, then step 3 of the evidence README again); the
+  template walked with real keys; a real gamepad; anything on the phone. Known issue seen: the template's Play opens on
+  the built-in start screen titled "PHYSICS SHOOTER". All in `docs/MILESTONE_10_REPORT.md`.

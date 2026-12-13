@@ -643,7 +643,8 @@ int run_player(int argc, wchar_t **argv) {
         const Screen screen = game.screen();
         if (game.game() && screen != Screen::Start && screen != Screen::Settings) {
             HudOptions hud;
-            hud.title = game.settings().name.c_str();
+            const std::string ready_title = hud_title(game.settings().name);
+            hud.title = ready_title.c_str();
             hud.overlays = false;
             (void)draw_game_hud(game.game()->hud(), origin, size, input.captured, hud);
         }

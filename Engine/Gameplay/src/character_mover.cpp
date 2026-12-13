@@ -173,7 +173,7 @@ void CharacterMover::tick(ScenePhysics& physics, EntityId self, V position, V wi
 	const bool steering = was_grounded || wish.x != 0 || wish.z != 0;
 	const double rate = settings_.acceleration * (was_grounded ? 1.0 : settings_.air_control) * dt;
 	const float dx = wish.x - v.x, dz = wish.z - v.z, gap = std::sqrt(dx * dx + dz * dz);
-	const float share = !steering ? 0.0f : gap > rate ? float(rate) / gap : 1.0f;
+	const float share = !steering ? 0.0f : double(gap) > rate ? float(rate) / gap : 1.0f;
 	v.x += dx * share;
 	v.z += dz * share;
 

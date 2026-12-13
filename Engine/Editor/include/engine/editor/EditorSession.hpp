@@ -125,6 +125,7 @@ class EditorSession {
     // The scene the run started from and its name, which Restart starts again: the editor scene, or one a script loaded.
     SceneSnapshot play_start_;
     std::string play_start_name_;
+    std::string play_game_name_; // game_name(), read when Play starts.
     std::shared_ptr<const gameplay::InputBindings> play_input_;
     std::string physics_error_; // Last runtime physics failure; Play is paused when one occurs.
     std::uint64_t play_sessions_ = 0;
@@ -402,6 +403,9 @@ public:
     std::string play_scene() const;
     // The open scene's name as Game.project names scenes; empty when it is not a file in the project.
     std::string scene_name() const;
+    // The name of the game Play runs, for its start screen: the project's (Game.project's `name`, or its folder's without
+    // one); with no project open, the scene file's name, else "Game". Read when Play starts; empty while editing.
+    const std::string &play_game_name() const { return play_game_name_; }
     // The open scene's file: the one last saved or loaded; empty for a new scene.
     const std::filesystem::path &document() const { return document_; }
     const SimulationTiming &timing() const { return timing_; }
@@ -653,6 +657,8 @@ public:
     // What a script's text would declare if it were saved, for marking errors as it is typed. Like script_info, its top
     // level runs in a throwaway sandbox; scripts it requires come from their files.
     Result<scripting::ScriptInfo> check_script(assets::AssetId, std::string_view text) const;
+    // The same for a script not made yet, by the path it will have under the asset folder ("Scripts/Door.lua").
+    Result<scripting::ScriptInfo> check_new_script(std::string_view path, std::string_view text) const;
     // In Play: loads again every script and module whose file changed since it was loaded, whoever changed it.
     // update() calls it twice a second; each reload is reported as a printed line or a script error.
     void reload_changed_scripts();
@@ -756,6 +762,7 @@ public:
     // The sun for the outdoor preset, or the key light for the indoor one.
     Result<commands::Receipt> create_preset_lights(bool outdoor);
 private:
+    Result<scripting::ScriptInfo> check_script_named(const std::string &package_name, std::string_view text) const;
     // What a run's ticks leave for the editor: clip events, script messages and errors, and a selection of what is gone;
     // then the scene a script asked for, started in place of the run.
     void after_ticks();

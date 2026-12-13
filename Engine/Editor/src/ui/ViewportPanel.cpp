@@ -443,7 +443,11 @@ void EditorUI::gizmo(ImVec2 origin, ImVec2 size) {
 void EditorUI::game_overlay(gameplay::Game &game, ImVec2 origin, ImVec2 size, bool hovered) {
     const auto hud = game.hud();
     const auto clicked_view = hovered && !game_input.captured && ImGui::IsMouseReleased(0);
-    auto action = player::draw_game_hud(hud, origin, size, game_input.captured);
+    // The start screen is titled with the game's name, as the player's is: the open project's.
+    const std::string title = player::hud_title(session.play_game_name());
+    player::HudOptions options;
+    options.title = title.c_str();
+    auto action = player::draw_game_hud(hud, origin, size, game_input.captured, options);
     const bool on_button = ImGui::IsAnyItemHovered() && !hovered;
     if (action == player::HudAction::None && clicked_view && !on_button) {
         if (hud.phase == gameplay::GamePhase::Ready) action = player::HudAction::Start;

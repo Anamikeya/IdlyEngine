@@ -1,0 +1,5 @@
+tokens 1561 1561
+differs 31 34
+token count equal: True non-numeric or >1e-9 differences: 1 largest numeric difference: 3.0
+byte-identical: False
+after the header: tokens differing only in number spelling: 136 largest difference: 0.0

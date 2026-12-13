@@ -33,8 +33,11 @@ std::uint16_t port_for(std::string_view test)
 	return static_cast<std::uint16_t>(29610 + h % 2000);
 }
 
-std::unique_ptr<GnsTransport> transport(const GnsConfig& config)
+// The host listens on 127.0.0.1 only: a socket on every interface makes Windows Firewall ask the user about the
+// test program, and tests must never put a dialog on the screen.
+std::unique_ptr<GnsTransport> transport(GnsConfig config)
 {
+	config.listen_address = "127.0.0.1";
 	auto created = GnsTransport::create(config);
 	ENGINE_REQUIRE(created.ok());
 	return std::move(created).value();

@@ -1,0 +1,9 @@
+﻿PASS   The Third Person project opens on its level, with MCP control off  [30 entities, dirty 0, discovery files 0]
+PASS   Edit > Allow MCP Control opens the pipe and writes the discovery file  [{"version":1,"pid":12844,"pipe":"\\\\.\\pipe\\GameEngine.Editor.12844","project":"C:\\Users\\user\\AppData\\Local\\Temp\\engine-m10-realinput\\Third Person","scene":"Scenes/level.scene"}]
+FAIL   engine_mcp answers initialize  [server  , protocol ]
+PASS   editor_status, through the pipe, names the open project and scene  [play_state editing, {"editor":"engine_editor","project":"C:\\Users\\user\\AppData\\Local\\Temp\\engine-m10-realinput\\Third Person","scene":"Scenes/level.scene","scene_file":"C:\\U...]
+PASS   "MCP connected" shows at the right of the menu bar  [at x 2,015-2,136, y 7-30 of a 2160 x 1350 window]
+FAIL   Play starts the game, and the game takes the mouse  [state playing, captured 0, tick 186, view_camera 9]
+STOPPED: The editor lost focus (someone is using the desktop): stopping so no input reaches another application.
+PASS   The template is unchanged, and the user's own MCP discovery folder got no file  [30 template files compared; default folder 0 files before, 0 after]
+5 of 7 passed; the run stopped early

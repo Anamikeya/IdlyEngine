@@ -1,0 +1,38 @@
+Milestone 10, slice 8: Windows builds and tests, 2026-12-13
+Branch milestone-10 at a93b94c plus the working tree of that day (other slice-8 edits not yet committed).
+
+Fresh build folder build-m10-windows-msvc-release
+  configure: cmake --preset windows-msvc-release -B build-m10-windows-msvc-release -DGAMEENGINE_WITH_GNS=ON  -> ok
+  build all (1265 steps, Filament and protobuf from scratch)                                      -> exit 0
+  compiler warnings in engine code (Engine, Tests, Games, Samples, Templates): 0
+    (379 C-warning lines, all in Filament under resources/filament or instantiated from its filaflat
+     sources through MSVC headers; plus D9025 command-line overrides from third-party targets)
+  ctest -j 6:  100% tests passed, 0 tests failed out of 871   Total Test time (real) = 20.18 sec
+
+Working build folder build-m8-windows-msvc-release
+  build all -> exit 0, 0 warnings
+  ctest -j 8:  100% tests passed, 0 tests failed out of 871   Total Test time (real) = 12.78 sec
+
+Tests by label (the same in both folders)
+  animation;unit 19                editor;unit 228                  networking;gns 7
+  assets;unit 84                   effects;unit 15                  networking;unit 54
+  dead_signal;unit 16              gameplay;integration 54          online;unit 7
+  editor 1                         gameplay;physics;integration 32  package 1
+  editor;animation;unit 7          gameplay;unit 9                  package;integration 13
+  editor;assets;unit 8             horde;unit 8                     physics;integration 51
+  editor;effects;unit 11           integration 2                    physics;unit 58
+  editor;gameplay;unit 7           integration;smoke 1              player 1
+  editor;integration 35            runtime;integration 18           player;integration 24
+  editor;physics;unit 8            scripting;gameplay;integration 15
+  editor;player;integration 4      scripting;unit 30
+  editor;scripting;unit 13         unit 27
+  editor;smoke 3
+
+Load-dependent test made robust
+  asset_tests.names_resolve_from_other_threads_while_the_index_changes (Tests/Assets/virtual_path_tests.cpp)
+  failed twice in parallel full runs (swaps >= 400 not reached within its 10 s cap: four readers spinning
+  on the shared lock starved the re-indexing thread). Now the readers yield between resolves and the loop
+  runs until both counts are reached (400 swaps, 2000 resolves, 0 wrong); the wall-time cap is 45 s and
+  only turns a hang into a failure before CTest's 60 s timeout. The checks are unchanged.
+  20 runs in a loop (build-m8, while the fresh build loaded the machine): 20 passed, 72-1478 ms each.
+  In the full -j 8 run above: passed, 0.02 sec.

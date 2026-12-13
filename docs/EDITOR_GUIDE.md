@@ -352,7 +352,10 @@ engine_editor.exe --project <copy> --scene <copy>\physics_shooter.scene
 **File > Project Browser...** makes new projects from the engine's templates: Blank, Physics Shooter, Horde and Third
 Person. A new project is a copy in a folder of its own, so the template never changes. Third Person (Milestone 10) is
 the Mannequin on a character mover with a camera behind it, in a test level of steps, slopes, a corridor with a low
-ceiling, crates and a rock, to a goal the HUD announces:
+ceiling, crates and a rock, to a goal the HUD announces. **Play** opens on a start screen titled with the project's
+name (its `Game.project` `name`, as for every project; "PHYSICS SHOOTER" is the sample's own); click the view or
+**Start** to begin, which also gives the game the mouse. A game without a time limit shows no score until a script
+scores (`engine.game.add_score`). Its controls:
 
 | Input | Action |
 |---|---|

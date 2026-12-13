@@ -416,6 +416,43 @@ ENGINE_TEST(the_hud_of_a_game_without_a_time_limit_mentions_no_time_targets_or_w
 	ENGINE_CHECK_EQ(std::string(engine::player::hud_ending(hud).title), std::string("TIME'S UP"));
 }
 
+ENGINE_TEST(the_start_screen_is_titled_with_the_game_s_name)
+{
+	// The sample is the Physics Shooter by its own Game.project; the Third Person template is its name too.
+	const auto shooter = hud_title(sample_settings().name);
+	ENGINE_CHECK_EQ(shooter, std::string("PHYSICS SHOOTER"));
+	const auto template_settings = runtime::read_project_settings(fs::path(GAMEENGINE_SAMPLES_DIR) / ".." / "Templates" / "ThirdPerson" / "Project");
+	ENGINE_REQUIRE(static_cast<bool>(template_settings));
+	const auto walker = hud_title(template_settings.value().name);
+	ENGINE_CHECK_EQ(walker, std::string("THIRD PERSON"));
+	const auto own = hud_title("My Walk 2");
+	ENGINE_CHECK_EQ(own, std::string("MY WALK 2"));
+	const auto unnamed = hud_title("");
+	ENGINE_CHECK_EQ(unnamed, std::string("GAME"));
+	// Letters beyond ASCII stay as they are, whole.
+	const auto accented = hud_title("Caf\xC3\xA9");
+	ENGINE_CHECK_EQ(accented, std::string("CAF\xC3\xA9"));
+	// No built-in title is left for a host that knows the game.
+	const HudOptions defaults;
+	ENGINE_CHECK(std::string(defaults.title) != "PHYSICS SHOOTER");
+}
+
+ENGINE_TEST(a_game_without_a_time_limit_shows_a_score_only_once_it_scored)
+{
+	gameplay::HudState hud;
+	ENGINE_CHECK(hud_shows_score(hud)); // The timed game always does, from 0.
+	hud.timed = false;
+	ENGINE_CHECK(!hud_shows_score(hud));
+	hud.phase = gameplay::GamePhase::Won;
+	const auto won = hud_ending(hud);
+	ENGINE_CHECK_EQ(std::string(won.title), std::string("YOU WIN"));
+	ENGINE_CHECK(!contains(won.detail, "score"));
+	ENGINE_CHECK(!won.detail.empty());
+	hud.score = 40; // A script that scores puts the score back.
+	ENGINE_CHECK(hud_shows_score(hud));
+	ENGINE_CHECK(contains(hud_ending(hud).detail, "Final score 40."));
+}
+
 ENGINE_TEST(the_frame_looks_through_the_scene_camera_and_the_logs_read_the_run)
 {
 	auto game = open_sample();

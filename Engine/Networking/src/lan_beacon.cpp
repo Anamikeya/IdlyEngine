@@ -160,6 +160,15 @@ NetResult<std::unique_ptr<BeaconSender>> BeaconSender::create(std::uint16_t beac
 	if (!set_flag(impl->udp.socket, SOL_SOCKET, SO_BROADCAST) || !set_nonblocking(impl->udp.socket)) {
 		return NetError::InitializationFailed;
 	}
+	// sendto() on an unbound socket binds it to every interface; a loopback target never needs that.
+	if ((ntohl(impl->target.sin_addr.s_addr) >> 24) == 127) {
+		sockaddr_in local{};
+		local.sin_family = AF_INET;
+		local.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+		if (::bind(impl->udp.socket, reinterpret_cast<const sockaddr*>(&local), sizeof(local)) != 0) {
+			return NetError::InitializationFailed;
+		}
+	}
 	return std::unique_ptr<BeaconSender>(new BeaconSender(std::move(impl)));
 }
 
@@ -181,11 +190,21 @@ struct BeaconListener::Impl {
 BeaconListener::BeaconListener(std::unique_ptr<Impl> impl) noexcept : impl_(std::move(impl)) {}
 BeaconListener::~BeaconListener() = default;
 
-NetResult<std::unique_ptr<BeaconListener>> BeaconListener::create(std::uint16_t beacon_port)
+NetResult<std::unique_ptr<BeaconListener>> BeaconListener::create(std::uint16_t beacon_port, std::string_view bind_address)
 {
 	auto impl = std::make_unique<Impl>();
 	if (!impl->udp.winsock.ok) {
 		return NetError::InitializationFailed;
+	}
+	sockaddr_in local{};
+	local.sin_family = AF_INET;
+	local.sin_port = htons(beacon_port);
+	local.sin_addr.s_addr = htonl(INADDR_ANY);
+	if (!bind_address.empty()) {
+		const std::string address(bind_address);
+		if (inet_pton(AF_INET, address.c_str(), &local.sin_addr) != 1) {
+			return NetError::InvalidArgument;
+		}
 	}
 	impl->udp.socket = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
 	if (impl->udp.socket == no_socket) {
@@ -197,11 +216,7 @@ NetResult<std::unique_ptr<BeaconListener>> BeaconListener::create(std::uint16_t 
 	(void)set_flag(impl->udp.socket, SOL_SOCKET, SO_REUSEPORT);
 #endif
 	(void)set_flag(impl->udp.socket, SOL_SOCKET, SO_BROADCAST);
-	sockaddr_in any{};
-	any.sin_family = AF_INET;
-	any.sin_port = htons(beacon_port);
-	any.sin_addr.s_addr = htonl(INADDR_ANY);
-	if (::bind(impl->udp.socket, reinterpret_cast<const sockaddr*>(&any), sizeof(any)) != 0) {
+	if (::bind(impl->udp.socket, reinterpret_cast<const sockaddr*>(&local), sizeof(local)) != 0) {
 		return NetError::AddressInUse;
 	}
 	if (!set_nonblocking(impl->udp.socket)) {

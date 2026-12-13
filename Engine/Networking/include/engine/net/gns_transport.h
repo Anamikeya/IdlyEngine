@@ -6,6 +6,7 @@
 #include "engine/net/transport.h"
 
 #include <memory>
+#include <string>
 
 namespace engine::net {
 
@@ -19,6 +20,10 @@ struct GnsConfig {
 	// a bad network. GNS keeps them per process, so the latest transport created sets them for all. Zero is clean.
 	float fake_loss_percent = 0.0f;
 	int fake_lag_ms = 0;
+	// The local address listen() binds. Empty (the default) binds every interface, IPv4 and IPv6: a LAN host such as
+	// Dead Signal needs that. An address such as "127.0.0.1" binds only that one; tests use it, because a listen socket
+	// on a non-loopback address makes Windows Firewall ask the user about a program it has no rule for.
+	std::string listen_address;
 };
 
 class GnsTransport final : public ITransport {
@@ -29,8 +34,13 @@ public:
 	GnsTransport(const GnsTransport&) = delete;
 	GnsTransport& operator=(const GnsTransport&) = delete;
 
-	// Binds all interfaces (IPv4 and IPv6) on the port.
+	// Binds config.listen_address on the port: all interfaces (IPv4 and IPv6) when it is empty. A listen_address
+	// that is not an IP address gives InvalidArgument.
 	NetError listen(std::uint16_t port) override;
+	// The local address and port a listen socket is bound to, as GNS reports it: "127.0.0.1:27020", or
+	// "[::]:27020" for every interface. After listen() on several ports, any one of them. InvalidState before
+	// listen().
+	[[nodiscard]] NetResult<std::string> listen_address() const;
 	// "a.b.c.d:port" or "[ipv6]:port".
 	NetResult<ConnectionId> connect(std::string_view address) override;
 	NetError accept(ConnectionId connection) override;

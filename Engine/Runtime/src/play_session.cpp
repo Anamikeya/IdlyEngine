@@ -83,10 +83,10 @@ std::vector<physics::DebrisState> PlaySession::drawn_debris() const {
         const auto &a = was->second;
         const auto &b = piece.pose;
         Transform from, to;
-        from.position = {a.position.x, a.position.y, a.position.z};
-        from.rotation = {a.rotation.x, a.rotation.y, a.rotation.z, a.rotation.w};
-        to.position = {b.position.x, b.position.y, b.position.z};
-        to.rotation = {b.rotation.x, b.rotation.y, b.rotation.z, b.rotation.w};
+        from.position = {double(a.position.x), double(a.position.y), double(a.position.z)};
+        from.rotation = {double(a.rotation.x), double(a.rotation.y), double(a.rotation.z), double(a.rotation.w)};
+        to.position = {double(b.position.x), double(b.position.y), double(b.position.z)};
+        to.rotation = {double(b.rotation.x), double(b.rotation.y), double(b.rotation.z), double(b.rotation.w)};
         const auto drawn = TransformHistory::blend(from, to, alpha);
         piece.pose.position = {float(drawn.position.x), float(drawn.position.y), float(drawn.position.z)};
         piece.pose.rotation = {float(drawn.rotation.x), float(drawn.rotation.y), float(drawn.rotation.z), float(drawn.rotation.w)};

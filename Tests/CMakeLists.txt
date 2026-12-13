@@ -264,7 +264,7 @@ if(TARGET engine_editor_session)
 	gameengine_add_test_executable(project_template_tests
 		LABELS editor unit
 		SOURCES Editor/project_template_tests.cpp
-		LIBRARIES engine_editor_session)
+		LIBRARIES engine_editor_session engine_play_hud)
 	target_compile_definitions(project_template_tests PRIVATE "GAMEENGINE_TEST_TEMPLATES_DIR=\"${CMAKE_SOURCE_DIR}/Templates\"")
 	if(TARGET player_kit)
 		add_dependencies(project_template_tests player_kit)

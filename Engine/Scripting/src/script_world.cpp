@@ -410,7 +410,7 @@ bool ScriptWorld::pressed(std::string_view action) const
 }
 double ScriptWorld::axis(std::string_view name) const
 {
-	if (const auto value = input_.axis(name)) return *value;
+	if (const auto value = input_.axis(name)) return double(*value);
 	if (input_names_->axis_index(name)) return 0;
 	throw std::runtime_error("there is no axis '" + std::string(name) + "': " + known_inputs(*input_names_));
 }

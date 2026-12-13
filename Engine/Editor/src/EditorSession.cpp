@@ -1339,13 +1339,21 @@ Result<void> EditorSession::start_play(const SceneSnapshot &snapshot, const std:
     options.host_poses = &poses_;
     options.timing = &timing_;
     options.scene = name;
-    play_input_ = gameplay::effective_bindings(project_settings().input);
+    const auto settings = project_settings();
+    play_input_ = gameplay::effective_bindings(settings.input);
     options.input = play_input_;
+    std::string game_name = "Game";
+    if (!project_.empty()) game_name = settings.name;
+    else if (!document_.empty()) {
+        const auto stem = document_.stem().u8string();
+        game_name.assign(reinterpret_cast<const char *>(stem.data()), stem.size());
+    }
     auto started = runtime::PlaySession::start(snapshot, content_, options);
     if (!started) return started.error();
     play_ = std::move(started.value());
     play_start_ = snapshot;
     play_start_name_ = name;
+    play_game_name_ = std::move(game_name);
     script_times_.clear();
     script_watch_ = {};
     script_errors_seen_ = 0;
@@ -1386,6 +1394,7 @@ Result<void> EditorSession::stop() {
     play_.reset();
     play_start_ = {};
     play_start_name_.clear();
+    play_game_name_.clear();
     script_times_.clear();
     physics_error_.clear();
     transaction_depth_ = 0; drag_start_.clear(); // A runtime transaction has nothing to finish.
@@ -2461,6 +2470,14 @@ Result<scripting::ScriptInfo> EditorSession::check_script(assets::AssetId id, st
     if (!meta || meta->type != assets::AssetType::Script) return fail(ErrorCode::NotFound, "The script is not in the asset folder");
     std::string name = package_name_of(id);
     if (name.empty()) name = std::string(game_mount) + "/" + meta->path;
+    return check_script_named(name, text);
+}
+Result<scripting::ScriptInfo> EditorSession::check_new_script(std::string_view path, std::string_view text) const {
+    if (path.empty() || path.find("..") != std::string_view::npos || path.front() == '/' || path.find('\\') != std::string_view::npos)
+        return fail(ErrorCode::InvalidArgument, "A script's path is under the asset folder, with forward slashes");
+    return check_script_named(std::string(game_mount) + "/" + std::string(path), text);
+}
+Result<scripting::ScriptInfo> EditorSession::check_script_named(const std::string &name, std::string_view text) const {
     const auto files = scripting::package_loader(packages());
     const std::string typed(text);
     // This script as typed, under its own name; what it requires as saved.

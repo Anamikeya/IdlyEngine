@@ -1,0 +1,6 @@
+Create Cube
+Load Scene
+MCP: Create Platform 1 m
+MCP: Create Ramp 27
+MCP: Create Door
+MCP: Assign Door.lua to Door

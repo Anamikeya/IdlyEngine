@@ -1441,6 +1441,39 @@ ENGINE_TEST(undoing_a_scene_open_points_save_back_at_the_old_file)
 	std::filesystem::remove_all(folder);
 }
 
+ENGINE_TEST(script_check_checks_a_new_script_before_script_write_makes_it)
+{
+	// Found by the Milestone 10 end-to-end run: script_check refused a script that did not exist yet, so a client could
+	// not check a new script before writing it.
+	const auto folder = scratch("script_new_check");
+	{
+		Editor e(folder, nullptr);
+		const auto script = folder / "Assets" / "Scripts" / "Door.lua";
+		const std::string good = "local Door = {\n  properties = {\n    radius = 3,\n  },\n}\n\nfunction Door:tick(dt)\nend\n\nreturn Door\n";
+		const auto fine = e.call("script_check", args(Json::object({{"asset", "Scripts/Door.lua"}, {"text", good}})));
+		ENGINE_CHECK(*fine.find("ok") == Json(true));
+		ENGINE_CHECK(*fine.find("new") == Json(true));
+		ENGINE_CHECK_EQ((*fine.find("properties"))[0].find("name")->as_string(), std::string("radius"));
+		const auto broken = e.call("script_check", args(Json::object({{"asset", "Scripts/Door.lua"}, {"text", "local Door = {}\n\nDoor = = 1\nreturn Door\n"}})));
+		ENGINE_CHECK(*broken.find("ok") == Json(false));
+		ENGINE_REQUIRE(broken.find("line") != nullptr);
+		ENGINE_CHECK_EQ(count(*broken.find("line")), std::uint64_t(3));
+		// Checking makes nothing: no file, no asset.
+		ENGINE_CHECK(!std::filesystem::exists(script));
+		ENGINE_CHECK(e.tools.call("asset_info", Json::object({{"asset", "Scripts/Door.lua"}})).is_error);
+		// What script_write would not make is refused, as before.
+		ENGINE_CHECK(mentions(e.refused("script_check", args(Json::object({{"asset", "Scripts/sub/Door.lua"}, {"text", good}}))), "Scripts/<name>.lua"));
+		ENGINE_CHECK(mentions(e.refused("script_check", args(Json::object({{"asset", "../Door.lua"}, {"text", good}}))), "Scripts/<name>.lua"));
+		// Then it is written, and checked as the asset it now is.
+		const auto written = e.call("script_write", args(Json::object({{"asset", "Scripts/Door.lua"}, {"text", good}})));
+		ENGINE_CHECK(*written.find("created") == Json(true));
+		const auto again = e.call("script_check", args(Json::object({{"asset", "Scripts/Door.lua"}, {"text", good}})));
+		ENGINE_CHECK(*again.find("ok") == Json(true));
+		ENGINE_CHECK(again.find("new") == nullptr);
+	}
+	std::filesystem::remove_all(folder);
+}
+
 ENGINE_TEST(script_check_reads_the_line_from_where_lua_says_not_from_the_text)
 {
 	const auto folder = scratch("script_line");

@@ -175,7 +175,7 @@ ENGINE_TEST(an_input_file_names_the_games_actions_and_axes)
 	ENGINE_CHECK(script.at(2).input.axis("throttle") == 0.25f && script.at(3).input.axis("throttle") == 0.25f);
 	ENGINE_CHECK(script.at(4).input.axis("throttle") == -1.0f && script.at(5).input.axis("throttle") == 0.0f);
 	// axis move_y is analog: 0.4 walks at 0.4; hold move_y 0.4 stays the old digital form (under half: nothing).
-	ENGINE_CHECK(script.at(6).input.forward() == 0.4f && !script.at(6).input.is_held(Action::MoveForward));
+	ENGINE_CHECK(script.at(6).input.forward() == double(0.4f) && !script.at(6).input.is_held(Action::MoveForward));
 	ENGINE_CHECK(script.at(8).input.forward() == 0.0);
 	// A look axis turns as a stick held there would for one tick.
 	ENGINE_CHECK_NEAR(script.at(9).look_x, 0.5 * engine::gameplay::InputMap::stick_look_speed / 60, 1e-9);

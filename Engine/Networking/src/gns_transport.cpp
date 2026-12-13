@@ -193,8 +193,15 @@ NetError GnsTransport::listen(std::uint16_t port)
 	if (impl_->sockets == nullptr) {
 		return NetError::NotInitialized;
 	}
+	// GNS binds exactly this address (OpenRawUDPSocket): "::" (Clear) is a dual-stack socket on every interface,
+	// "127.0.0.1" an IPv4 socket on loopback only.
 	SteamNetworkingIPAddr address;
 	address.Clear();
+	if (!impl_->config.listen_address.empty()) {
+		if (!address.ParseString(impl_->config.listen_address.c_str()) || address.m_port != 0) {
+			return NetError::InvalidArgument;
+		}
+	}
 	address.m_port = port;
 	SteamNetworkingConfigValue_t opts[Impl::max_options];
 	const int count = impl_->options(opts);
@@ -205,6 +212,23 @@ NetError GnsTransport::listen(std::uint16_t port)
 	impl_->listen_sockets.insert(socket);
 	g_listen_sockets[socket] = impl_.get();
 	return NetError::None;
+}
+
+NetResult<std::string> GnsTransport::listen_address() const
+{
+	if (impl_->sockets == nullptr) {
+		return NetError::NotInitialized;
+	}
+	if (impl_->listen_sockets.empty()) {
+		return NetError::InvalidState;
+	}
+	SteamNetworkingIPAddr bound;
+	if (!impl_->sockets->GetListenSocketAddress(*impl_->listen_sockets.begin(), &bound)) {
+		return NetError::InvalidState;
+	}
+	char text[SteamNetworkingIPAddr::k_cchMaxString];
+	bound.ToString(text, sizeof(text), true);
+	return std::string(text);
 }
 
 NetResult<ConnectionId> GnsTransport::connect(std::string_view address)

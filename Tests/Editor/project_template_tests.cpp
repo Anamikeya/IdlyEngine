@@ -5,6 +5,7 @@
 
 #include <engine/editor/EditorSession.hpp>
 #include <engine/editor/RecentProjects.hpp>
+#include <engine/player/game_hud.h>
 #include <engine/player/headless.h>
 #include <engine/player/player_game.h>
 #include <engine/runtime/project_settings.h>
@@ -230,6 +231,54 @@ ENGINE_TEST(a_physics_shooter_project_is_a_copy_the_template_never_sees_changed)
 	ENGINE_CHECK(stamps(shooter->project) == before);
 }
 
+ENGINE_TEST(play_s_start_screen_is_titled_with_the_open_project_s_name)
+{
+	const auto list = runtime::find_project_templates(templates);
+	// The shooter, opened where the engine keeps it: its Game.project names it Physics Shooter.
+	const auto *shooter = by_id(list, "PhysicsShooter");
+	ENGINE_REQUIRE(shooter != nullptr);
+	{
+		EditorSession s;
+		ENGINE_REQUIRE(s.open_project(shooter->project));
+		ENGINE_REQUIRE(s.load(s.project_scene_path("physics_shooter.scene")));
+		ENGINE_CHECK(s.play_game_name().empty()); // Nothing plays yet.
+		ENGINE_REQUIRE(s.play());
+		ENGINE_REQUIRE(s.game() != nullptr);
+		const auto title = player::hud_title(s.play_game_name());
+		ENGINE_CHECK_EQ(title, std::string("PHYSICS SHOOTER"));
+		const auto hud = s.game()->hud();
+		ENGINE_CHECK(hud.timed && player::hud_shows_score(hud)); // The shooter keeps its score and clock.
+		ENGINE_REQUIRE(s.stop());
+		ENGINE_CHECK(s.play_game_name().empty());
+	}
+	// A Third Person project, in a folder of its own, named as the template's Game.project names it.
+	const auto *third = by_id(list, "ThirdPerson");
+	ENGINE_REQUIRE(third != nullptr);
+	{
+		const auto own = runtime::read_project_settings(third->project);
+		ENGINE_REQUIRE(own);
+		ENGINE_CHECK_EQ(own.value().name, std::string("Third Person"));
+		EditorSession s;
+		ENGINE_REQUIRE(s.open_project(third_person_project("title", own.value().name)));
+		ENGINE_REQUIRE(s.load(s.project_scene_path("Scenes/level.scene")));
+		ENGINE_REQUIRE(s.play());
+		const auto title = player::hud_title(s.play_game_name());
+		ENGINE_CHECK_EQ(title, std::string("THIRD PERSON"));
+		// Restart keeps the name.
+		ENGINE_REQUIRE(s.restart());
+		const auto again = player::hud_title(s.play_game_name());
+		ENGINE_CHECK_EQ(again, std::string("THIRD PERSON"));
+	}
+	// No project: the scene file's name.
+	{
+		const auto folder = fresh("loose-scene");
+		EditorSession s;
+		ENGINE_REQUIRE(s.save(folder / "arena_test.scene"));
+		ENGINE_REQUIRE(s.play());
+		ENGINE_CHECK_EQ(s.play_game_name(), std::string("arena_test"));
+	}
+}
+
 ENGINE_TEST(a_project_is_not_made_over_someone_s_files)
 {
 	const auto list = runtime::find_project_templates(templates);
@@ -429,6 +478,14 @@ ENGINE_TEST(a_third_person_project_loads_plays_and_packages_and_its_template_is_
 	ENGINE_CHECK(rock->components.colliders[0].shape == ColliderShape::Mesh);
 	ENGINE_REQUIRE(s.play());
 	ENGINE_REQUIRE(s.game() != nullptr);
+	// Its start screen is titled with the project's name, and a walk with nothing scored shows no score.
+	const std::string game_name = s.play_game_name();
+	ENGINE_CHECK_EQ(game_name, std::string("Climber"));
+	const auto title = player::hud_title(game_name);
+	ENGINE_CHECK_EQ(title, std::string("CLIMBER"));
+	const auto ready = s.game()->hud();
+	ENGINE_CHECK(ready.phase == gameplay::GamePhase::Ready && !ready.timed);
+	ENGINE_CHECK(!player::hud_shows_score(ready));
 	for (const auto &issue : s.game()->setup_issues()) std::fprintf(stderr, "issue: %s\n", issue.c_str());
 	ENGINE_CHECK(s.game()->setup_issues().empty());
 	const EntityId player = named(s.play_session()->scene(), "Player");

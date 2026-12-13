@@ -168,9 +168,10 @@ constexpr std::array tools{
              R"(},"required":["asset"],"additionalProperties":false})",
              false, true},
     ToolSpec{"script_check", "Scripts",
-             "Compiles Lua text as the script would be, without saving: its errors with lines, or the properties it declares.",
+             "Compiles Lua text as the script would be, without saving: its errors with lines, or the properties it declares. "
+             "A new Scripts/<name>.lua can be checked before script_write makes it.",
              R"({"type":"object","properties":{)"
-             R"("asset":{"type":"string","description":"The script's path or hex id."},)"
+             R"("asset":{"type":"string","description":"The script's path or hex id, or the path a new script will have (\"Scripts/Door.lua\")."},)"
              R"("text":{"type":"string","description":"The text to check."})"
              R"(},"required":["asset","text"],"additionalProperties":false})",
              false, true},

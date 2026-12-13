@@ -418,8 +418,10 @@ ENGINE_TEST(beacon_round_trip_and_rejections)
 ENGINE_TEST(beacon_heard_over_udp_on_this_machine)
 {
 	constexpr std::uint16_t beacon_port = 27931;
-	auto listener = BeaconListener::create(beacon_port);
+	// Both sockets on 127.0.0.1: one on every interface makes Windows Firewall ask the user about the test program.
+	auto listener = BeaconListener::create(beacon_port, "127.0.0.1");
 	ENGINE_REQUIRE(listener.ok());
+	ENGINE_CHECK(BeaconListener::create(beacon_port, "not an address").error() == NetError::InvalidArgument);
 	auto sender = BeaconSender::create(beacon_port, "127.0.0.1");
 	ENGINE_REQUIRE(sender.ok());
 	const BeaconInfo info{"Dead Signal", 1, "Host", 1, 4, 27020, true};

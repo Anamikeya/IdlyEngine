@@ -1,0 +1,13 @@
+PASS   The Third Person project opens on its level, with MCP control off  [30 entities, dirty 0, discovery files 0]
+PASS   Edit > Allow MCP Control opens the pipe and writes the discovery file  [{"version":1,"pid":20824,"pipe":"\\\\.\\pipe\\GameEngine.Editor.20824","project":"C:\\Users\\user\\AppData\\Local\\Temp\\engine-m10-realinput\\Third Person","scene":"Scenes/level.scene"}]
+PASS   engine_mcp answers initialize  [server engine_mcp 0.10.0, protocol 2025-06-18]
+PASS   editor_status, through the pipe, names the open project and scene  [play_state editing, {"editor":"engine_editor","project":"C:\\Users\\user\\AppData\\Local\\Temp\\engine-m10-realinput\\Third Person","scene":"Scenes/level.scene","scene_file":"C:\\U...]
+PASS   "MCP connected" shows at the right of the menu bar  [at x 2,015-2,136, y 7-30 of a 2160 x 1350 window]
+PASS   Play starts the game, and the game takes the mouse  [state playing, captured 1, tick 184, view_camera 9]
+PASS   The mouse orbits the camera around the character, which stays put  [turned -64.5 deg around it (from 7.3 to -57.2); horizontal distance 3.94 then 3.94 m; character moved 0.000 m]
+PASS   The viewport on screen changed with the orbit, far more than it does by itself  [mean pixel difference 2.57 of 255 inside the 3D Viewport panel; 0.24 between two pictures with no input]
+PASS   Stop goes back to the unchanged scene, the client still attached  [back to editing True, dirty 0]
+PASS   When engine_mcp ends, "MCP connected" goes  [relay exited True (code 0), badge gone True]
+PASS   The editor closes with no prompt, removes its discovery file, and the scene file is as it was  [exit 0, discovery files left 0, scene unchanged True]
+PASS   The template is unchanged, and the user's own MCP discovery folder got no file  [30 template files compared; default folder 0 files before, 0 after]
+12 of 12 passed
