@@ -295,3 +295,149 @@ Cut order if time runs short:
 - Found while merging: two `runtime_tests` cases shared one temporary folder and failed when CTest ran them at once
   (now one folder each); and `engine_player --no-dialogs` still showed a dialog for a bad argument (now no dialog
   when `--no-dialogs`, `--headless` or a headless switch is given). Windows 772/772.
+
+### Slice 2: the MCP bridge, first half (done)
+
+- `Engine/Remote` grows a JSON value type and a strict reader (RFC 8259: no comments, trailing commas, leading zeros,
+  bad UTF-8, lone surrogates or duplicate keys; 16 MiB and 64 levels at most; errors say what and where), JSON-RPC 2.0
+  one message a line with a line reader that drops over-long lines as they come, and the tool table: all 31 tools of
+  section 2.3 with descriptions and JSON input schemas, shared by the relay and the editor, and an argument check
+  against them. The read tools are marked ready; the rest answer "not available yet" until slice 3.
+- `engine_mcp.exe`, a console relay: `initialize` (the client's protocol version when it is one of 2025-06-18,
+  2025-03-26 and 2024-11-05, otherwise 2025-06-18), `ping` and `tools/list` itself; `tools/call` forwarded over the pipe.
+  Binary stdout with protocol only, logs on stderr. With no editor a call is an `isError` result naming
+  `engine_editor --mcp` and Edit > Allow MCP Control; another client attached, an editor gone mid-call and a timeout
+  are results too. Switches `--project`, `--discovery-dir`, `--call-timeout`, `--version`.
+- The channel: `\\.\pipe\GameEngine.Editor.<pid>`, one instance, a DACL for the current user only,
+  `PIPE_REJECT_REMOTE_CLIENTS`; overlapped I/O on its own thread, which only queues lines. The discovery file
+  `%LOCALAPPDATA%\GameEngine\mcp\<pid>.json` (pid, pipe, project, scene) follows the open scene and is removed on exit;
+  stale ones are skipped and cleaned up. The relay picks the editor for `--project` or the only one, believes a file
+  only for its own pid's pipe, and checks the pipe's server pid.
+- In the editor: `--mcp` and **Edit > Allow MCP Control** (a registered command; `docs/EDITOR_SHORTCUTS.md`
+  regenerated), off by default with no pipe opened; calls run in the main loop before the update, also while
+  minimized, woken by `glfwPostEmptyEvent`; **MCP connected** at the right of the main menu bar; connect and leave in
+  the Message Log. `RemoteTools` and `McpServer` (`engine_editor_session`) need no window. `MessageLog` keeps a
+  sequence count that survives `clear()` for `log_read`'s cursor; the input block of the last frame is kept for
+  busy detection (reported by `editor_status` now, used by slice 3's waits).
+- Read tools working: `editor_status`, `scene_entities` (pages of 200, name and component filters), `entity_get`
+  (components as the Inspector's text; behaviors and scripts in the scene file's syntax), `assets_list`, `asset_info`
+  (users in the scene, a material's text, a script's declarations), `commands_list`, `log_read`, `game_state` (the
+  headless runner's state JSON, now `player::write_state(StateSource)` for any `PlaySession`; the player's output is
+  unchanged), and `script_read`, which reads only and was cheap to add now.
+- Tests: `remote_tests` (+19 cases: reader round trips and refusals, deep and 16 MiB input, JSON-RPC codes, line
+  framing, every schema JSON-Schema-shaped, argument checks, base64, discovery files, the pipe both ways, a second
+  client refused, the relay as a child with `CREATE_NO_WINDOW`: handshake, list, no editor, faults, an editor gone
+  mid-call). `editor_remote_tests` (new, 14 cases): each read tool on the sample's scenes with no window, JSON-RPC
+  handling, no pipe or file with MCP off, the server's file written and removed and a second client refused, and the
+  relay talking to an in-process `McpServer` end to end. No test starts the editor's window. Windows 805/805, no
+  warnings.
+- Not done here: the change, script, play and view tools (slice 3); `.mcp.json` in templates (with the Third Person
+  template, slice 7); the real-input check of the menu item and **MCP connected** (slice 8's real-input script). An
+  elevated editor cannot be reached by a relay that is not elevated (integrity levels); `docs/MCP.md` says so.
+
+### Slice 2 review fixes (done)
+
+- The discovery file and `editor_status` (`project`, `scene_file`) and `assets_list` give absolute paths
+  (`remote::absolute_utf8`), so an editor started with a relative `--project` is still found by a relay started in the
+  project folder.
+- A client's calls are tied to it: the pipe numbers its clients, empties what it received and queued whenever one comes
+  or goes, and `McpServer::pump` stops running a batch once its client has gone and sends each answer only to the client
+  that asked (`PipeServer::take_batch`, `attached`, `send_to`). A killed or timed-out relay's call no longer runs later or
+  answers the next relay's request of the same id.
+- `McpServer::describe` keeps a new project or scene only once the file is written, so a rewrite that failed (the file
+  held open by a reader or a virus scanner) is tried again next frame.
+- `McpControl` (`engine_editor_session`, no window) now holds what Edit > Allow MCP Control and `--mcp` drive: on/off,
+  the server, the tools and the Message Log lines. Turning it off while a client is attached logs that the client was
+  disconnected; turning it on again no longer logs a disconnect that did not happen. `EditorUI` only wraps it.
+- Tests: `remote_tests` +1 (a gone client's lines and answers never reach the next client), `editor_remote_tests` +5
+  (relative project absolute in the file and status, failed rewrite retried, a gone client's calls dropped,
+  `McpControl` off until turned on with nothing opened or written, its connect/leave/cut-off log lines).
+- Not covered: the one line in `Main.cpp` that turns MCP on for `--mcp` is still only reached by running the editor,
+  which these tests do not do (no windows); everything it calls is tested.
+
+### Slice 3: the MCP bridge, second half (done)
+
+- Every tool of section 2.3 now runs; `tools.cpp` marks all 31 ready, and `destructiveHint` is set only on the two
+  that overwrite files (`scene_save`, `script_write`).
+- Changes: `entity_create`, `entity_set`, `entity_delete`, `entity_reparent`, `asset_assign`, `material_set`,
+  `scene_open` and `command_run` each run inside one `EditorSession` transaction named `MCP: <what>` (`Create Crate`,
+  `Edit Crate`, `Delete 3 Entities`, `Move Lamp under Room`, `Assign glass.material to Crate`, `Edit Material glass`,
+  `Open Scenes/level.scene`, a command's label); `rename_latest_step` names the step `save_material` pushes. A failure
+  cancels the transaction, a call that changed nothing adds no step and says so, and every change, save, Play control
+  and undo is a Message Log line. In Play the changes go to the running game and the result says Stop puts them back.
+  `select`, `undo`, `redo` use the editor's own selection and history.
+- Component text: `entity_set` and `entity_create` take the text `entity_get` writes (`COMPONENT <table>` blocks of
+  `<property> <kind> <value>`, `BEHAVIOR`, `SCRIPT`), strictly: unknown tables or properties, wrong kinds, values out
+  of the Inspector's range and read-only properties are refused with the names it knows, before anything changes.
+  `remove` drops a component (`index` for colliders and behaviors).
+- Files: paths are resolved inside the project (`weakly_canonical`, then refused if they lead out); `scene_open` over
+  unsaved changes, `scene_save` over a file that is not the open scene's, and `script_write` over an existing script
+  need `confirm: true`. `script_check` compiles without saving; `script_write` checks first and returns the old text.
+  `material_create` never overwrites. Nothing deletes a file. Saves are file writes, not undo steps.
+- `command_run` runs a registry command as its menu item would, and refuses `File.*`, `Play.*`, labels ending in
+  "...", the keymap and layout, the clipboard and typing, undo/redo, `Edit.AllowMcp`, `Script.Save`/`OpenExternal`,
+  `Assets.FixUpRedirectors`, the palette, console and help; `commands_list` says which and why.
+- The user wins: while the editor is busy (an input block from the last frame, a popup, a gizmo drag, a field being
+  edited, an open transaction, the Project Browser) a change waits in `McpServer`'s queue, keeping the client's order,
+  for up to 2 s (`RemoteTools::handle_when_free`, with a clock tests can set), then answers that the editor is busy.
+  Reads answer at once.
+- Play: `play` (starts the game too), `stop`, `pause`; `step` and `game_input` run their ticks at once between two
+  frames, each one fixed update of the session and the follow camera, the game resumed for them if paused and left as
+  it was. `game_input` holds and presses the input actions, applies `look` on the first tick, and lets go after.
+- View: `viewport_capture` reads the viewport's own render target back (`DesktopRenderer::readback_viewport`, new
+  `viewport_extent`), so a covered or hidden window works; shrunk to at most 1024 (or `width`) wide with a box filter
+  and sent as an MCP base64 PNG image block plus its size. Without a window it says there is no viewport.
+  `camera_focus` frames entities and leaves the selection as it was.
+- Editor switches `--hidden` (window created with `GLFW_VISIBLE`, `GLFW_FOCUSED` and `GLFW_FOCUS_ON_SHOW` false and
+  never shown; no crash or abort dialogs; counts as automated, so no settings are read) and `--mcp-dir <folder>` (the
+  discovery folder), both for tests.
+- Tests: `editor_remote_tests` +10 (29 cases; the slice 2 case that expected "not available yet" became
+  `every_tool_runs_and_bad_arguments_are_errors`): each change is one named undo step that undoes and redoes, and
+  undoing them all restores the scene; component text reads back unchanged and bad text is refused; files only inside
+  the project, with confirm to overwrite; paths outside refused; `command_run` refusals; the 2 s busy wait during a
+  gizmo drag; Play, step and `game_input` move the player and Stop restores the scene; the Physics Shooter sample won
+  through `play`, `game_state` and `game_input` alone; `viewport_capture` without a viewport and `camera_focus`; and
+  `relay_drives_a_hidden_editor_end_to_end`, which starts `engine_editor.exe --hidden --mcp --mcp-dir <scratch>`
+  (no window shown, no focus taken) and drives it through `engine_mcp.exe`: create, status, a 320-wide capture
+  decoded and checked for varied pixels, undo, play, input, state, stop, and `File.Quit` refused. `remote_tests`: the
+  tool-table case now checks every tool ready and `changes` exactly for the tools that are not reads. Windows
+  821/821, no warnings.
+- Not done here: analog `game_input` axes (with the third-person input of slice 6); `.mcp.json` in templates (slice 7);
+  the real-input check of the menu item and of the busy wait against a real drag (slice 8).
+
+### Slice 3 review fixes (done)
+
+- `script_check` and `script_write` read an error's line only from the location before the first `": "`
+  (`<script>:<line>: `), with at most 9 digits and `std::from_chars`. Before, the first `:<digits>:` anywhere in the
+  message was passed to `std::stoll`, so a property name such as `":99999999999999999999:"` in the checked text threw
+  `std::out_of_range` through the editor's loop and closed it. `RemoteTools::call` now also answers any exception from a
+  tool as an error result instead of letting it reach the editor.
+- A change refused halfway changes nothing, in Play too. `entity_create` and `entity_set` apply all their texts to a
+  copy of the entity first and change the scene with one `CreateEntity` or one batch; a SCRIPT block becomes part of
+  that batch (`SetScript`) instead of `assign_script` and `set_script_property` calls made after the rest. In Play the
+  running game's bus keeps no history, so the old cancel-the-transaction path could not put anything back.
+- Undoing a scene open (or New Scene) puts the scene's file back: `EditorSession`'s history step carries the document
+  before and after, filed with the step when it is recorded (inside a transaction, when it ends). The toolbar's scene
+  field follows `document()` when it changes, so Ctrl+S after an undo writes the old file, not the one opened.
+- Component text is strict for behaviors and scripts too: a behavior type or key the game's rules do not read
+  (`gameplay::behavior_templates`) and a script property the script does not declare, or of another kind, are refused.
+  A key or property the entity already holds passes, so `entity_get`'s text still reads back unchanged. A script value
+  equal to the default is not kept, as `set_script_property` does.
+- In Play, `material_set` is refused (a material is a file that Stop would not put back), and `command_run` says that
+  what it changed in files stays; a step it adds to the editor's history is named `MCP: <label>` in Play too.
+- `command_run` also refuses `Outliner.NewFolder` (it puts the keyboard in the folder's name field), `Assets.ToggleDrawer`,
+  `Assets.EditAsset`, `Asset.Edit` (they move the keyboard to a panel) and `Asset.ToggleFavorite` (the user's settings).
+- `entity_create` adds a collider for each Collider text, so all of `entity_get`'s texts make the same entity again;
+  in `entity_set` a further Collider block in one text goes to the next collider. A BEHAVIOR text goes to the behavior of
+  its type; the `index` description and `docs/MCP.md` say so. `camera_focus` lost an error branch it could not reach.
+- Tests: `editor_remote_tests` +5 (34 cases): `a_change_refused_halfway_changes_nothing_while_editing_or_in_play`,
+  `in_play_files_are_not_changed_as_if_they_were_the_running_games`, `entity_create_rebuilds_every_collider_entity_get_lists`,
+  `undoing_a_scene_open_points_save_back_at_the_old_file` (through the tools and the session's own Undo), and
+  `script_check_reads_the_line_from_where_lua_says_not_from_the_text`. The component-text case now sets a behavior key
+  the rules read (it set an unknown `mcp_test` key, which is now refused) and checks unknown types, keys and script
+  properties are refused and a declared script property is set; the `command_run` case checks the five new refusals;
+  the `camera_focus` case checks the camera ends at Focus Selected's goal from far away and that a two-entity selection
+  keeps its order and primary. Windows 826/826, no warnings.
+- Not done here: the toolbar field does not follow a redone New Scene (the document is then empty, and the field keeps
+  the last file, as before this slice); viewport toggles in `command_run` still save the user's view settings, as the
+  menu items do.

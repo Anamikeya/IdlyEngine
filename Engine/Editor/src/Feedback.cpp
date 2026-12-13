@@ -24,6 +24,7 @@ bool LogFilter::allows(Severity severity) const noexcept {
 void MessageLog::add(LogEntry entry) {
     if (entries_.size() == limit) entries_.erase(entries_.begin());
     entries_.push_back(std::move(entry));
+    ++added_;
 }
 std::size_t MessageLog::count(Severity severity) const noexcept {
     return std::size_t(std::ranges::count_if(entries_, [&](const LogEntry &entry) { return !entry.from_console && entry.severity == severity; }));

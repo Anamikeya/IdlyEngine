@@ -249,6 +249,7 @@ void EditorSession::sync_history() {
     if (bus_.recorded() == bus_recorded_) return;
     bus_recorded_ = bus_.recorded();
     undo_steps_.push_back({std::string(bus_.latest_name()), std::nullopt, std::nullopt, true});
+    undo_steps_.back().document = std::exchange(pending_document_, std::nullopt);
     redo_steps_.clear();
     // The bus forgets its oldest step past its limit, so its name has to go too.
     auto scene_steps = std::size_t(std::ranges::count_if(undo_steps_, [](const HistoryStep &step) { return step.scene; }));
@@ -270,6 +271,7 @@ Result<void> EditorSession::end_transaction() {
     const auto folders_before = std::exchange(transaction_folders_, std::nullopt);
     if (std::exchange(transaction_cancelled_, false)) {
         auto restored = bus_.abort_transaction(context_);
+        if (const auto document = std::exchange(pending_document_, std::nullopt)) document_ = document->before;
         if (folders_before) { view_state_.folders = *folders_before; store_view_state(); }
         reconcile();
         if (!restored) return restored.error();
@@ -278,6 +280,7 @@ Result<void> EditorSession::end_transaction() {
     const auto recorded = bus_.recorded();
     auto ended = bus_.end_transaction();
     sync_history();
+    pending_document_.reset(); // Filed with the step just recorded, or there was none.
     reconcile();
     if (folders_before && *folders_before != view_state_.folders) {
         // Filed with the scene's step when there is one, so one undo restores both.
@@ -363,6 +366,7 @@ Result<commands::Receipt> EditorSession::undo() {
     if (step.events)
         if (auto saved = content_.database()->set_clip_events(step.events->id, step.events->before); !saved) return saved.error();
     if (step.folders) { view_state_.folders = step.folders->before; store_view_state(); }
+    if (step.document) document_ = step.document->before;
     redo_steps_.push_back(std::move(step));
     undo_steps_.pop_back();
     return receipt;
@@ -390,6 +394,7 @@ Result<commands::Receipt> EditorSession::redo() {
     if (step.events)
         if (auto saved = content_.database()->set_clip_events(step.events->id, step.events->after); !saved) return saved.error();
     if (step.folders) { view_state_.folders = step.folders->after; store_view_state(); }
+    if (step.document) document_ = step.document->after;
     undo_steps_.push_back(std::move(step));
     redo_steps_.pop_back();
     return receipt;
@@ -397,8 +402,10 @@ Result<commands::Receipt> EditorSession::redo() {
 Result<void> EditorSession::new_scene() {
     if (auto allowed = editing_only("New Scene"); !allowed) return allowed;
     // next_id is kept by ReplaceScene, so stable IDs are never recycled within a session.
+    pending_document_ = DocumentEdit{document_, {}};
     auto r = execute(commands::ReplaceScene{SceneSnapshot{}}, "New Scene");
-    if (!r) return r.error();
+    if (!in_transaction()) pending_document_.reset(); // Filed with the step, or nothing was recorded.
+    if (!r) { pending_document_.reset(); return r.error(); }
     selection_.clear();
     poses_.clear();
     clean_.clear(); dirty_revision_ = ~std::uint64_t(0);
@@ -443,8 +450,10 @@ Result<void> EditorSession::load(const std::filesystem::path &path) {
     if (!stream) return fail(ErrorCode::NotFound, "Cannot open scene file");
     auto snapshot = read_scene(stream);
     if (!snapshot) return snapshot.error();
+    pending_document_ = DocumentEdit{document_, path};
     auto r = execute(commands::ReplaceScene{std::move(snapshot.value())}, "Load Scene");
-    if (!r) return r.error();
+    if (!in_transaction()) pending_document_.reset(); // Filed with the step, or nothing was recorded.
+    if (!r) { pending_document_.reset(); return r.error(); }
     selection_.clear();
     poses_.clear();
     mark_clean();

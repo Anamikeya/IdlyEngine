@@ -93,15 +93,27 @@ void write_game(JsonWriter &w, const runtime::PlaySession &run, const gameplay::
 } // namespace
 
 void write_state(JsonWriter &w, std::uint64_t tick, const PlayerGame &game) {
-    const auto &run = game.run();
+    StateSource source;
+    source.tick = tick;
+    source.scene = game.scene_name();
+    source.screen = to_string(game.screen());
+    source.run = &game.run();
+    source.script_error_count = game.script_errors();
+    source.recent_script_errors = &game.recent_script_errors();
+    source.content_problems = &game.content_problems();
+    write_state(w, source);
+}
+
+void write_state(JsonWriter &w, const StateSource &source) {
+    const auto &run = *source.run;
     w.begin_object();
-    w.key("tick").unsigned_integer(tick);
+    w.key("tick").unsigned_integer(source.tick);
     w.key("run_ticks").unsigned_integer(run.ticks());
-    w.key("scene").string(game.scene_name());
-    w.key("screen").string(to_string(game.screen()));
+    w.key("scene").string(source.scene);
+    w.key("screen").string(source.screen);
     w.key("paused").boolean(run.paused());
     w.key("game");
-    if (const auto *g = game.game()) write_game(w, run, *g);
+    if (const auto *g = run.game()) write_game(w, run, *g);
     else w.null();
 
     // Every named entity, in the scene's order: its own transform (relative to its parent) and where it is in the world.
@@ -149,9 +161,10 @@ void write_state(JsonWriter &w, std::uint64_t tick, const PlayerGame &game) {
     w.end_array();
 
     // Script errors: how many since the program started, and the newest (at most the 64 the game keeps) with their text.
-    w.key("script_error_count").unsigned_integer(game.script_errors());
+    w.key("script_error_count").unsigned_integer(source.script_error_count);
     w.key("script_errors").begin_array();
-    for (const auto &e : game.recent_script_errors()) {
+    static const std::vector<scripting::ScriptError> no_errors;
+    for (const auto &e : source.recent_script_errors ? *source.recent_script_errors : no_errors) {
         w.begin_object();
         w.key("script").string(e.script);
         w.key("line").integer(e.line);
@@ -170,7 +183,8 @@ void write_state(JsonWriter &w, std::uint64_t tick, const PlayerGame &game) {
     for (std::size_t i = issues.size() > max_listed ? issues.size() - max_listed : 0; i < issues.size(); ++i) w.string(issues[i]);
     w.end_array();
     w.key("content_problems").begin_array();
-    for (const auto &problem : game.content_problems()) w.string(problem);
+    if (source.content_problems)
+        for (const auto &problem : *source.content_problems) w.string(problem);
     w.end_array();
     w.key("physics_error").string(run.physics_error());
     w.end_object();

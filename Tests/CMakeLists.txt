@@ -122,12 +122,21 @@ if(TARGET engine_player_core)
 		set_tests_properties(engine.player.headless_command_line PROPERTIES TIMEOUT 180 LABELS "player;integration")
 	endif()
 endif()
-# JSON and PNG for programs outside the engine (Milestone 10); PNGs are decoded again with the asset importer.
+# JSON and PNG for programs outside the engine (Milestone 10); PNGs are decoded again with the asset importer. From slice
+# 2 the MCP bridge's JSON reader, JSON-RPC, tool table and pipe, and engine_mcp.exe run as a child with no window.
 if(TARGET engine::remote AND TARGET engine::assets)
+	set(remote_test_sources Remote/remote_tests.cpp)
+	if(TARGET engine_mcp)
+		list(APPEND remote_test_sources Remote/remote_mcp_tests.cpp)
+	endif()
 	gameengine_add_test_executable(remote_tests
 		LABELS unit
-		SOURCES Remote/remote_tests.cpp
+		SOURCES ${remote_test_sources}
 		LIBRARIES engine::remote engine::assets)
+	if(TARGET engine_mcp)
+		target_compile_definitions(remote_tests PRIVATE "ENGINE_MCP_EXE=\"$<TARGET_FILE:engine_mcp>\"")
+		add_dependencies(remote_tests engine_mcp)
+	endif()
 endif()
 
 if(TARGET engine::horde)
@@ -218,6 +227,22 @@ if(TARGET engine_editor_session)
 		LABELS editor scripting unit
 		SOURCES Editor/editor_script_tests.cpp
 		LIBRARIES engine_editor_session)
+	# The MCP bridge's editor end (Milestone 10, slices 2 and 3): every tool on the sample's scenes with no window, the
+	# pipe and discovery file, engine_mcp.exe talking to it end to end, and to the real editor started with --hidden.
+	if(TARGET engine_mcp)
+		gameengine_add_test_executable(editor_remote_tests
+			LABELS editor integration
+			SOURCES Editor/editor_remote_tests.cpp
+			LIBRARIES engine_editor_session)
+		target_include_directories(editor_remote_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Remote")
+		target_compile_definitions(editor_remote_tests PRIVATE "GAMEENGINE_TEST_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\""
+			"ENGINE_MCP_EXE=\"$<TARGET_FILE:engine_mcp>\"")
+		add_dependencies(editor_remote_tests engine_mcp)
+		if(TARGET engine_editor)
+			target_compile_definitions(editor_remote_tests PRIVATE "ENGINE_EDITOR_EXE=\"$<TARGET_FILE:engine_editor>\"")
+			add_dependencies(editor_remote_tests engine_editor)
+		endif()
+	endif()
 	gameengine_add_test_executable(editor_shooter_tests
 		LABELS editor gameplay unit
 		SOURCES Editor/editor_shooter_tests.cpp

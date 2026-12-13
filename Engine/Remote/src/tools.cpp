@@ -1,0 +1,367 @@
+// The MCP bridge's tool table, argument checks and results (Milestone 10, slices 2 and 3).
+#include <engine/remote/tools.h>
+#include <array>
+#include <cmath>
+#include <map>
+#include <mutex>
+
+namespace engine::remote {
+
+namespace {
+
+// Every tool of plan section 2.3. Slice 2 ran the read tools, slice 3 the rest; all run now.
+constexpr std::array tools{
+    // ---- Editor ----
+    ToolSpec{"editor_status", "Editor",
+             "What the editor has open and is doing: the project, the scene and its file, unsaved changes, the play state "
+             "and tick, the number of entities, the selection, the undo history, and whether the user is busy in the editor.",
+             R"({"type":"object","properties":{},"additionalProperties":false})",
+             false, true},
+    ToolSpec{"log_read", "Editor",
+             "The editor's Message Log from a cursor: what the editor reported (errors, warnings, script output and errors, "
+             "every MCP change). Pass the returned cursor next time to get only newer lines. Also lists the script errors "
+             "since Play began, with their text.",
+             R"({"type":"object","properties":{)"
+             R"("cursor":{"type":"integer","minimum":0,"description":"The cursor a previous call returned; 0 or none for the oldest kept line."},)"
+             R"("limit":{"type":"integer","minimum":1,"maximum":500,"description":"At most this many lines (default 100)."})"
+             R"(},"additionalProperties":false})",
+             false, true},
+    ToolSpec{"commands_list", "Editor",
+             "The editor's commands (File, Edit, Window, Viewport...): id, label, shortcut, whether it can run now, and "
+             "whether command_run may run it.",
+             R"({"type":"object","properties":{)"
+             R"("filter":{"type":"string","description":"Only commands whose id, label or category contains this text (any case)."})"
+             R"(},"additionalProperties":false})",
+             false, true},
+    ToolSpec{"command_run", "Editor",
+             "Runs one editor command by id, as its menu item would. Refuses quitting, file dialogs, the keymap, the layout and "
+             "commands that need typing.",
+             R"({"type":"object","properties":{)"
+             R"("id":{"type":"string","description":"The command's id from commands_list, such as \"Viewport.FocusSelected\"."})"
+             R"(},"required":["id"],"additionalProperties":false})",
+             true, true},
+    // ---- Scene ----
+    ToolSpec{"scene_entities", "Scene",
+             "The entities of the scene shown (the running copy in Play), in scene order, a page at a time: id, name, parent "
+             "and which components each has. Filter by name and by component.",
+             R"({"type":"object","properties":{)"
+             R"("filter":{"type":"string","description":"Only entities whose name contains this text (any case)."},)"
+             R"("component":{"type":"string","enum":["mesh","camera","light","body","collider","environment","behavior","emitter","animator","attach","ragdoll","script"],"description":"Only entities with this component."},)"
+             R"("cursor":{"type":"integer","minimum":0,"description":"Where the page starts: the cursor a previous call returned (default 0)."},)"
+             R"("limit":{"type":"integer","minimum":1,"maximum":200,"description":"At most this many entities (default and most 200)."})"
+             R"(},"additionalProperties":false})",
+             false, true},
+    ToolSpec{"entity_get", "Scene",
+             "One entity in full: name, parent, children, where it is in the world, and each component as the Inspector's "
+             "text (\"COMPONENT Mesh\" then one \"property value\" a line), which entity_set accepts back.",
+             R"({"type":"object","properties":{)"
+             R"("id":{"type":"integer","minimum":1,"description":"The entity's id."},)"
+             R"("name":{"type":"string","description":"Its name, when it is the only one with that name; give id or name."})"
+             R"(},"additionalProperties":false})",
+             false, true},
+    ToolSpec{"entity_create", "Scene",
+             "Creates an entity, one undo step named \"MCP: Create <name>\". Optionally under a parent, at a position, with a "
+             "built-in mesh and components given as the Inspector's text.",
+             R"({"type":"object","properties":{)"
+             R"("name":{"type":"string","description":"The new entity's name."},)"
+             R"("parent":{"type":"integer","minimum":0,"description":"The parent's id; 0 or none for the root."},)"
+             R"("position":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"Local position x, y, z in metres."},)"
+             R"("mesh":{"type":"string","enum":["none","cube","sphere","plane"],"description":"A built-in mesh (default cube)."},)"
+             R"("components":{"type":"array","items":{"type":"string"},"description":"Components as entity_get gives them, one text each; each Collider adds a collider, in order. All are checked before the entity is made."})"
+             R"(},"required":["name"],"additionalProperties":false})",
+             true, true},
+    ToolSpec{"entity_set", "Scene",
+             "Changes an entity in one undo step: its name, its transform, a component given as the Inspector's text "
+             "(only the properties named change; a component it lacks is added), or removes a component.",
+             R"({"type":"object","properties":{)"
+             R"("id":{"type":"integer","minimum":1,"description":"The entity's id."},)"
+             R"("name":{"type":"string","description":"A new name."},)"
+             R"("position":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"Local position x, y, z."},)"
+             R"("rotation":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"Local rotation as Euler angles in degrees, x, y, z."},)"
+             R"("scale":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"Local scale x, y, z."},)"
+             R"("component":{"type":"string","description":"One component as entity_get gives it: \"COMPONENT <name>\" then \"<property> <value>\" lines, \"BEHAVIOR <type>\" then \"<key> <number>\" lines, or \"SCRIPT <ref>\" then \"<property> <value>\" lines."},)"
+             R"("remove":{"type":"string","enum":["mesh","camera","light","body","collider","environment","behavior","emitter","animator","attach","ragdoll","script"],"description":"Removes this component."},)"
+             R"("index":{"type":"integer","minimum":0,"description":"Which collider a Collider in \"component\" changes (a further Collider block the next one; the count adds one), or which collider or behavior \"remove\" removes, counting from 0 (default 0). A BEHAVIOR text goes to the behavior of its type."})"
+             R"(},"required":["id"],"additionalProperties":false})",
+             true, true},
+    ToolSpec{"entity_delete", "Scene",
+             "Deletes entities and their children, one undo step.",
+             R"({"type":"object","properties":{)"
+             R"("ids":{"type":"array","items":{"type":"integer"},"minItems":1,"description":"The entities' ids."})"
+             R"(},"required":["ids"],"additionalProperties":false})",
+             true, true},
+    ToolSpec{"entity_reparent", "Scene",
+             "Moves an entity under another (or to the root), keeping where it is in the world. One undo step.",
+             R"({"type":"object","properties":{)"
+             R"("id":{"type":"integer","minimum":1,"description":"The entity's id."},)"
+             R"("parent":{"type":"integer","minimum":0,"description":"The new parent's id; 0 for the root."})"
+             R"(},"required":["id","parent"],"additionalProperties":false})",
+             true, true},
+    ToolSpec{"select", "Scene",
+             "Selects entities in the editor (an empty list clears the selection). Not an undo step.",
+             R"({"type":"object","properties":{)"
+             R"("ids":{"type":"array","items":{"type":"integer"},"description":"The entities' ids; the first is the primary selection."})"
+             R"(},"required":["ids"],"additionalProperties":false})",
+             true, true},
+    ToolSpec{"undo", "Scene", "Undoes the latest step in the editor's Undo History, whoever made it.",
+             R"({"type":"object","properties":{},"additionalProperties":false})", true, true},
+    ToolSpec{"redo", "Scene", "Redoes the step undone last.", R"({"type":"object","properties":{},"additionalProperties":false})", true, true},
+    ToolSpec{"scene_open", "Scene",
+             "Opens a scene of the project in the editor. Over unsaved changes it needs confirm: true.",
+             R"({"type":"object","properties":{)"
+             R"("scene":{"type":"string","description":"The scene as the project names it, such as \"Scenes/level.scene\"."},)"
+             R"("confirm":{"type":"boolean","description":"Discard unsaved changes."})"
+             R"(},"required":["scene"],"additionalProperties":false})",
+             true, true},
+    ToolSpec{"scene_save", "Scene",
+             "Saves the open scene to its file, or to another scene file of the project. Overwriting a file other than the "
+             "open scene's needs confirm: true.",
+             R"({"type":"object","properties":{)"
+             R"("scene":{"type":"string","description":"Save as this scene of the project instead."},)"
+             R"("confirm":{"type":"boolean","description":"Overwrite an existing file."})"
+             R"(},"additionalProperties":false})",
+             true, true},
+    // ---- Assets ----
+    ToolSpec{"assets_list", "Assets",
+             "The project's assets, a page at a time: id, path (relative to Assets/) and type.",
+             R"({"type":"object","properties":{)"
+             R"("type":{"type":"string","enum":["mesh","texture","material","environment","effect","script","unknown"],"description":"Only assets of this type."},)"
+             R"("filter":{"type":"string","description":"Only assets whose path contains this text (any case)."},)"
+             R"("cursor":{"type":"integer","minimum":0,"description":"Where the page starts (default 0)."},)"
+             R"("limit":{"type":"integer","minimum":1,"maximum":500,"description":"At most this many (default 200)."})"
+             R"(},"additionalProperties":false})",
+             false, true},
+    ToolSpec{"asset_info", "Assets",
+             "One asset: id, path, type, size, import state and which entities of the scene use it; a material's values and "
+             "a script's declared properties.",
+             R"({"type":"object","properties":{)"
+             R"("asset":{"type":"string","description":"Its path relative to Assets/, or its 16-digit hex id."})"
+             R"(},"required":["asset"],"additionalProperties":false})",
+             false, true},
+    ToolSpec{"asset_assign", "Assets",
+             "Gives an entity an asset: a model or texture to its mesh, a material, an effect to an emitter or a script. One "
+             "undo step.",
+             R"({"type":"object","properties":{)"
+             R"("entity":{"type":"integer","minimum":1,"description":"The entity's id."},)"
+             R"("asset":{"type":"string","description":"The asset's path or hex id."},)"
+             R"("slot":{"type":"integer","minimum":0,"description":"For a material: the model part it is for."})"
+             R"(},"required":["entity","asset"],"additionalProperties":false})",
+             true, true},
+    ToolSpec{"material_create", "Assets",
+             "Creates a material file under materials/ and returns its path and id.",
+             R"({"type":"object","properties":{)"
+             R"("name":{"type":"string","description":"The file's name, without .material."},)"
+             R"("text":{"type":"string","description":"Values as the .material file holds them, one \"key value\" a line."})"
+             R"(},"required":["name"],"additionalProperties":false})",
+             true, true},
+    ToolSpec{"material_set", "Assets",
+             "Changes a material's values and saves it, one undo step.",
+             R"({"type":"object","properties":{)"
+             R"("asset":{"type":"string","description":"The material's path or hex id."},)"
+             R"("text":{"type":"string","description":"Values as the .material file holds them, one \"key value\" a line; those named change."})"
+             R"(},"required":["asset","text"],"additionalProperties":false})",
+             true, true},
+    // ---- Scripts ----
+    ToolSpec{"script_read", "Scripts", "A Lua script's text, as its file holds it.",
+             R"({"type":"object","properties":{)"
+             R"("asset":{"type":"string","description":"The script's path (such as \"Scripts/door.lua\") or hex id."})"
+             R"(},"required":["asset"],"additionalProperties":false})",
+             false, true},
+    ToolSpec{"script_check", "Scripts",
+             "Compiles Lua text as the script would be, without saving: its errors with lines, or the properties it declares.",
+             R"({"type":"object","properties":{)"
+             R"("asset":{"type":"string","description":"The script's path or hex id."},)"
+             R"("text":{"type":"string","description":"The text to check."})"
+             R"(},"required":["asset","text"],"additionalProperties":false})",
+             false, true},
+    ToolSpec{"script_write", "Scripts",
+             "Checks Lua text, then saves it as the script's file; in Play the running scripts reload it. Overwriting an existing "
+             "script needs confirm: true (its old text comes back in the result); a new Scripts/<name>.lua is created.",
+             R"({"type":"object","properties":{)"
+             R"("asset":{"type":"string","description":"The script's path or hex id."},)"
+             R"("text":{"type":"string","description":"The script's new text."},)"
+             R"("confirm":{"type":"boolean","description":"Overwrite the file."})"
+             R"(},"required":["asset","text"],"additionalProperties":false})",
+             true, true},
+    // ---- Play ----
+    ToolSpec{"play", "Play", "Starts Play (or resumes it when paused) and starts the game.",
+             R"({"type":"object","properties":{},"additionalProperties":false})", true, true},
+    ToolSpec{"stop", "Play", "Stops Play; the editor scene is as it was before.",
+             R"({"type":"object","properties":{},"additionalProperties":false})", true, true},
+    ToolSpec{"pause", "Play", "Pauses Play.", R"({"type":"object","properties":{},"additionalProperties":false})", true, true},
+    ToolSpec{"step", "Play", "Runs this many fixed ticks (1/60 s each) and stays paused; a game that is playing is paused first.",
+             R"({"type":"object","properties":{)"
+             R"("ticks":{"type":"integer","minimum":1,"maximum":300,"description":"How many ticks (default 1)."})"
+             R"(},"additionalProperties":false})",
+             true, true},
+    ToolSpec{"game_input", "Play",
+             "Plays the game's input for a number of ticks, then lets go: actions held, actions pressed on the first tick, and "
+             "the mouse's look. The ticks run at once; a game that was playing carries on after them.",
+             R"({"type":"object","properties":{)"
+             R"("hold":{"type":"array","items":{"type":"string"},"description":"Actions held, such as MoveForward, Fire, Jump."},)"
+             R"("press":{"type":"array","items":{"type":"string"},"description":"Actions pressed on the first tick."},)"
+             R"("look":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2,"description":"How far the mouse moves on the first tick, x and y in device units (the player's look_sensitivity radians each)."},)"
+             R"("ticks":{"type":"integer","minimum":1,"maximum":600,"description":"How many ticks (default 1)."})"
+             R"(},"additionalProperties":false})",
+             true, true},
+    ToolSpec{"game_state", "Play",
+             "The running game's state as the headless runner writes it (docs/PLAYER.md): the HUD, the player, every named "
+             "entity, script instances and their properties, script errors and issues.",
+             R"({"type":"object","properties":{},"additionalProperties":false})",
+             false, true},
+    // ---- View ----
+    ToolSpec{"viewport_capture", "View", "The viewport as a PNG image, at most 1024 pixels wide.",
+             R"({"type":"object","properties":{)"
+             R"("width":{"type":"integer","minimum":64,"maximum":1024,"description":"The image's width (default the viewport's, at most 1024)."})"
+             R"(},"additionalProperties":false})",
+             false, true},
+    ToolSpec{"camera_focus", "View", "Frames entities in the editor's view.",
+             R"({"type":"object","properties":{)"
+             R"("ids":{"type":"array","items":{"type":"integer"},"minItems":1,"description":"The entities to frame."})"
+             R"(},"required":["ids"],"additionalProperties":false})",
+             true, true},
+};
+
+// Each schema read once, on first use.
+const Json &schema_of(const ToolSpec &spec) {
+    static std::mutex mutex;
+    static std::map<std::string_view, Json> schemas;
+    const std::scoped_lock lock(mutex);
+    auto found = schemas.find(spec.name);
+    if (found == schemas.end()) {
+        auto parsed = parse_json(spec.input_schema);
+        found = schemas.emplace(spec.name, parsed ? std::move(parsed.value()) : Json::object()).first;
+    }
+    return found->second;
+}
+
+bool of_type(const Json &value, std::string_view type) {
+    if (type == "string") return value.is_string();
+    if (type == "boolean") return value.is_bool();
+    if (type == "number") return value.is_number();
+    if (type == "integer") return value.as_integer().has_value();
+    if (type == "array") return value.is_array();
+    if (type == "object") return value.is_object();
+    if (type == "null") return value.is_null();
+    return false;
+}
+
+// One value against a property schema: type, enum, minimum and maximum, items, minItems and maxItems.
+Result<void> check_value(const std::string &where, const Json &value, const Json &schema) {
+    const Json *type = schema.find("type");
+    if (type && type->is_string() && !of_type(value, type->as_string()))
+        return fail(ErrorCode::InvalidArgument, where + " must be " + (type->as_string() == "integer" || type->as_string() == "array" || type->as_string() == "object" ? "an " : "a ") + type->as_string());
+    if (const Json *options = schema.find("enum")) {
+        bool listed = false;
+        std::string names;
+        for (const auto &option : options->items()) {
+            listed = listed || option == value;
+            names += (names.empty() ? "" : ", ") + to_json(option);
+        }
+        if (!listed) return fail(ErrorCode::InvalidArgument, where + " must be one of " + names);
+    }
+    if (value.is_number()) {
+        if (const Json *least = schema.find("minimum"); least && value.as_number() < least->as_number())
+            return fail(ErrorCode::InvalidArgument, where + " must be at least " + to_json(*least));
+        if (const Json *most = schema.find("maximum"); most && value.as_number() > most->as_number())
+            return fail(ErrorCode::InvalidArgument, where + " must be at most " + to_json(*most));
+        if (!std::isfinite(value.as_number())) return fail(ErrorCode::InvalidArgument, where + " must be a finite number");
+    }
+    if (value.is_array()) {
+        if (const Json *least = schema.find("minItems"); least && double(value.size()) < least->as_number())
+            return fail(ErrorCode::InvalidArgument, where + " needs at least " + to_json(*least) + " items");
+        if (const Json *most = schema.find("maxItems"); most && double(value.size()) > most->as_number())
+            return fail(ErrorCode::InvalidArgument, where + " takes at most " + to_json(*most) + " items");
+        if (const Json *items = schema.find("items"))
+            for (std::size_t i = 0; i < value.size(); ++i)
+                if (auto checked = check_value(where + "[" + std::to_string(i) + "]", value[i], *items); !checked) return checked;
+    }
+    return {};
+}
+
+} // namespace
+
+std::span<const ToolSpec> tool_table() { return tools; }
+
+const ToolSpec *find_tool(std::string_view name) {
+    for (const auto &tool : tools)
+        if (tool.name == name) return &tool;
+    return nullptr;
+}
+
+Json tool_list() {
+    Json list = Json::array();
+    for (const auto &tool : tools) {
+        Json annotations = Json::object({{"readOnlyHint", !tool.changes}, {"openWorldHint", false}});
+        // Every scene change is one undo step; saving a scene or a script writes over a file, and needs confirm: true.
+        if (tool.changes) annotations.set("destructiveHint", tool.name == "scene_save" || tool.name == "script_write");
+        list.push(Json::object({{"name", tool.name},
+                                {"description", tool.ready ? std::string(tool.description) : std::string(tool.description) + " (Not available yet in this build.)"},
+                                {"inputSchema", schema_of(tool)},
+                                {"annotations", std::move(annotations)}}));
+    }
+    return Json::object({{"tools", std::move(list)}});
+}
+
+Result<void> check_arguments(const ToolSpec &spec, const Json &arguments) {
+    if (!arguments.is_null() && !arguments.is_object()) return fail(ErrorCode::InvalidArgument, "The arguments must be a JSON object");
+    const Json &schema = schema_of(spec);
+    const Json *properties = schema.find("properties");
+    for (std::size_t i = 0; i < arguments.size(); ++i) {
+        const auto &name = arguments.key(i);
+        const Json *property = properties ? properties->find(name) : nullptr;
+        if (!property) return fail(ErrorCode::InvalidArgument, std::string(spec.name) + " has no argument \"" + name + "\"");
+        if (auto checked = check_value("\"" + name + "\"", arguments[i], *property); !checked) return checked;
+    }
+    if (const Json *required = schema.find("required"))
+        for (const auto &name : required->items())
+            if (!arguments.find(name.as_string())) return fail(ErrorCode::InvalidArgument, std::string(spec.name) + " needs the argument \"" + name.as_string() + "\"");
+    return {};
+}
+
+ToolResult ToolResult::text(std::string text) {
+    ToolResult result;
+    result.content.push_back({ToolContent::Kind::Text, std::move(text), {}, {}});
+    return result;
+}
+
+ToolResult ToolResult::error(std::string text) {
+    auto result = ToolResult::text(std::move(text));
+    result.is_error = true;
+    return result;
+}
+
+ToolResult ToolResult::json(const Json &value) { return ToolResult::text(remote::to_json(value)); }
+
+Json ToolResult::to_json() const {
+    Json items = Json::array();
+    for (const auto &c : content) {
+        if (c.kind == ToolContent::Kind::Text) items.push(Json::object({{"type", "text"}, {"text", c.text}}));
+        else items.push(Json::object({{"type", "image"}, {"data", c.data}, {"mimeType", c.mime_type}}));
+    }
+    return Json::object({{"content", std::move(items)}, {"isError", is_error}});
+}
+
+std::string base64(std::span<const std::uint8_t> bytes) {
+    static constexpr char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve((bytes.size() + 2) / 3 * 4);
+    std::size_t i = 0;
+    for (; i + 3 <= bytes.size(); i += 3) {
+        const unsigned v = unsigned(bytes[i]) << 16 | unsigned(bytes[i + 1]) << 8 | unsigned(bytes[i + 2]);
+        out += alphabet[v >> 18];
+        out += alphabet[(v >> 12) & 63];
+        out += alphabet[(v >> 6) & 63];
+        out += alphabet[v & 63];
+    }
+    if (const auto left = bytes.size() - i; left > 0) {
+        const unsigned v = unsigned(bytes[i]) << 16 | (left == 2 ? unsigned(bytes[i + 1]) << 8 : 0u);
+        out += alphabet[v >> 18];
+        out += alphabet[(v >> 12) & 63];
+        out += left == 2 ? alphabet[(v >> 6) & 63] : '=';
+        out += '=';
+    }
+    return out;
+}
+
+} // namespace engine::remote

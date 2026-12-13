@@ -386,6 +386,19 @@ Press the backtick key to open the Console. Suggestions appear as you type, `Tab
 Open **Window > Keyboard Shortcuts**. Search for a command, click its key and press the new one. The panel warns you about a conflict, and
 right-clicking removes a key. Mouse gestures can't be changed yet.
 
+## Let Claude Code work in the editor
+
+**Edit > Allow MCP Control** (or starting the editor with `--mcp`) lets an MCP client such as Claude Code read and change
+the open scene through `engine_mcp.exe`, for this session only. While one is attached, **MCP connected** shows at the
+right of the menu bar. Choose the menu item again to close the connection. `docs/MCP.md` says how to add it to Claude
+Code and lists the tools.
+
+Each change the client makes is one step in **Undo History**, named `MCP: <what>`, and a line in the Message Log, so
+Ctrl+Z takes it back like your own. While you drag a gizmo, type in a field, answer a dialog or play with the mouse
+held, the client's changes wait up to two seconds and are then refused: you always win. Undoing a scene being opened,
+by you or the client, also puts the scene file back: the toolbar's file field shows the old scene again, and Save
+writes there.
+
 ## Where your work is kept
 
 | What | Where |

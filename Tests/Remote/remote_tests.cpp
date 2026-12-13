@@ -1,5 +1,5 @@
 // Engine/Remote (Milestone 10): the JSON writer's escapes, numbers and structure, and PNG encoding checked by its
-// header, its CRC and decoding it again. Slice 2 adds the reader and JSON-RPC here.
+// header, its CRC and decoding it again. The MCP bridge's reader, JSON-RPC, tools and pipe are in remote_mcp_tests.cpp.
 #include "engine/test/test.h"
 
 #include <engine/assets/importers.h>

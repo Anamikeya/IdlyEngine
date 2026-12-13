@@ -1373,6 +1373,7 @@ std::vector<std::uint8_t> DesktopRenderer::readback(unsigned width, unsigned hei
     if (!done) throw std::runtime_error("Readback callback did not complete");
     return pixels;
 }
+std::pair<unsigned, unsigned> DesktopRenderer::viewport_extent() const { return {impl_->viewport_width, impl_->viewport_height}; }
 std::vector<std::uint8_t> DesktopRenderer::readback_viewport() {
     auto &p = *impl_;
     if (!p.target) return {};

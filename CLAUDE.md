@@ -32,7 +32,7 @@ toolkit and a third-person core). Reports `docs/MILESTONE_<N>_REPORT.md` say wha
 | `Engine/Player` | `engine_player.exe`, the standalone player (`docs/PLAYER.md`) |
 | `Engine/Editor` | `engine_editor.exe`; `EditorSession` (no window, testable) in `include/engine/editor`, panels in `src/ui` |
 | `Engine/Networking` | `engine::networking` (transports, connection manager, replication, LAN beacon); `engine::networking_gns` when GNS is on |
-| `Engine/Remote` | `engine::remote`: what programs outside the engine read (Milestone 10): the JSON writer, PNG encoding; tests in `Tests/Remote` |
+| `Engine/Remote` | `engine::remote`: what programs outside the engine read (Milestone 10): JSON (writer, strict reader), PNG encoding, JSON-RPC, the MCP tool table, the named pipe and discovery files; `engine_mcp.exe`, the MCP relay (`docs/MCP.md`). Tests in `Tests/Remote`; the editor's end (`RemoteTools.hpp`) in `Tests/Editor/editor_remote_tests.cpp` |
 | `Engine/OnlineServices` | `engine::online_services`: identity interface, `NullOnlineService` only |
 | `Engine/Android` | NativeActivity host, touch input, APK assembly (`gameengine_add_apk`); built only by the Android build |
 | `Templates/` | New-project templates: `<id>/Template.txt` plus a project folder (Blank has its own; Physics Shooter and Horde point at the sample) |
@@ -41,7 +41,7 @@ toolkit and a third-person core). Reports `docs/MILESTONE_<N>_REPORT.md` say wha
 | `Tests/` | One folder per area, `Tests/Framework` (the test macros), `Tests/RealInput` (real mouse/keyboard scripts) |
 | `cmake/` | Dependencies, compiler options, test discovery; `cmake/scripts` (`dev-shell.ps1`, `build_apk.ps1`, `run_android_tests.ps1`, `fetch_dependencies.py`) |
 | `tools/` | `msvc.cmd` and `android.cmd`, the build wrappers below |
-| `docs/` | `build/` (building, dependencies), `architecture/` (decision records, `006-scene-format.md`), `SCRIPTING.md`, `PLAYER.md`, `EDITOR_GUIDE.md`, `EDITOR_SHORTCUTS.md`, `testing/README.md`, milestone plans and reports, `evidence/` |
+| `docs/` | `build/` (building, dependencies), `architecture/` (decision records, `006-scene-format.md`), `SCRIPTING.md`, `PLAYER.md`, `MCP.md`, `EDITOR_GUIDE.md`, `EDITOR_SHORTCUTS.md`, `testing/README.md`, milestone plans and reports, `evidence/` |
 
 ## Build (Windows)
 
@@ -190,7 +190,14 @@ before a report; PowerShell `Set-Content`/`>` rewrite them, so use the Edit and 
   `--screenshot <file.ppm>` (with `--screenshot-frame <n>`, `--select <entity name>`, `--panel <panel title>`,
   `--run <command id>` repeatable, e.g. `Window.Horde`), `--game-log <file>`, `--perf-log <file>`,
   `--perf-run <seconds>` (needs `--scene` and `--perf-log`), `--ui-map <file>`, `--dump-shortcuts <file>`,
-  `--package <project> <folder>` (no window), `--smoke`, `--render-test <folder>`, `--horde-skinned <n>`.
+  `--package <project> <folder>` (no window), `--smoke`, `--render-test <folder>`, `--horde-skinned <n>`,
+  `--mcp` (MCP control on for the session: the pipe and discovery file of `docs/MCP.md`; off by default),
+  `--mcp-dir <folder>` (where that discovery file goes; tests use a scratch folder), `--hidden` (tests: the window is
+  made but never shown or focused, no settings are read, crashes and aborts show no dialog).
+- `engine_mcp.exe` (console, the MCP relay a client starts): `--project <folder>`, `--discovery-dir <folder>`,
+  `--call-timeout <seconds>`, `--version`. stdout carries only JSON-RPC; tests run it with `--discovery-dir` in a
+  scratch folder and serve the editor's end in-process (`McpServer`), or start the real editor with
+  `--hidden --mcp --mcp-dir <scratch>` (`editor_remote_tests`, `relay_drives_a_hidden_editor_end_to_end`).
 - `engine_player.exe` switches: `--pack <file>` | `--project <folder>`, `--user-dir`, `--game-log`, `--perf-log`,
   `--perf-run`, `--ui-map`, `--capture-dir`, `--no-dialogs` (`docs/PLAYER.md`).
 - Headless player, no window (`docs/PLAYER.md`, "Headless"): `engine_player.exe --headless [<project folder or .pak>]`
@@ -200,7 +207,7 @@ before a report; PowerShell `Set-Content`/`>` rewrite them, so use the Edit and 
   Deterministic: the same game, input and ticks give the same JSON. Errors on stderr, exit code 1, no dialogs. From
   PowerShell pipe its output (`| Out-Null`) or it is not waited for.
 - Every editor mode but `--package` and `--dump-shortcuts`, and every player mode but `--headless` without
-  `--capture`, opens a window. Pass `--config-dir`/`--user-dir` with a scratch
+  `--capture`, opens a window (the editor's stays hidden with `--hidden`). Pass `--config-dir`/`--user-dir` with a scratch
   folder so runs never read or change the user's settings.
 - Command ids (`File.*`, `Edit.*`, `Window.*`) are in `Engine/Editor/src/EditorCommands.cpp`.
   `docs/EDITOR_SHORTCUTS.md` is generated: after changing a command or shortcut, run

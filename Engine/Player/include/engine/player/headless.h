@@ -12,6 +12,7 @@
 #include <functional>
 #include <limits>
 #include <optional>
+#include <set>
 #include <ostream>
 #include <string>
 #include <string_view>
@@ -84,5 +85,18 @@ Result<void> run_headless(PlayerGame &, const HeadlessOptions &, std::ostream &s
 // timing, so it repeats byte for byte.
 void write_state(remote::JsonWriter &, std::uint64_t tick, const PlayerGame &);
 std::string state_json(std::uint64_t tick, const PlayerGame &);
+
+// The same state for a run that a PlayerGame does not own: the editor's Play, for the MCP bridge's game_state
+// (Milestone 10, slice 2). The host says what the player's menus would: the scene's name, the screen, the script errors.
+struct StateSource {
+    std::uint64_t tick = 0;
+    std::string_view scene;
+    std::string_view screen;
+    const runtime::PlaySession *run = nullptr; // Required.
+    std::uint64_t script_error_count = 0;
+    const std::vector<scripting::ScriptError> *recent_script_errors = nullptr; // Null: none.
+    const std::set<std::string> *content_problems = nullptr;                  // Null: none.
+};
+void write_state(remote::JsonWriter &, const StateSource &);
 
 } // namespace engine::player

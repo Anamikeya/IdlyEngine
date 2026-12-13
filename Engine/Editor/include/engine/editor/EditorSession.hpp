@@ -167,6 +167,9 @@ class EditorSession {
     struct EffectEdit { assets::AssetId id; assets::EffectData before, after; };
     struct EventsEdit { assets::AssetId id; std::vector<assets::ClipEvent> before, after; };
     struct FolderEdit { EditorFolders before, after; };
+    // Loading a scene or starting a new one changes which file the scene is: undoing it must point back at the old one,
+    // or a save after the undo would write the old scene over the file that was opened.
+    struct DocumentEdit { std::filesystem::path before, after; };
     // `scene`: the command bus holds a matching step. A transaction can change the scene and folders together.
     struct HistoryStep {
         std::string name;
@@ -175,8 +178,12 @@ class EditorSession {
         bool scene = true;
         std::optional<EffectEdit> effect;
         std::optional<EventsEdit> events;
+        std::optional<DocumentEdit> document;
     };
     std::vector<HistoryStep> undo_steps_, redo_steps_;
+    // The document change of the scene step being made (load, new_scene), filed with that step when it is recorded:
+    // at once, or when the transaction it is in ends.
+    std::optional<DocumentEdit> pending_document_;
     std::uint64_t bus_recorded_ = 0;
     int transaction_depth_ = 0;
     bool transaction_cancelled_ = false;
@@ -271,6 +278,9 @@ public:
     // A new empty entity at the middle of the selection, with the selection under it. Selected afterwards.
     Result<EntityId> group_selection();
     std::size_t history_position() const { return undo_steps_.size(); }
+    // Names the latest applied step again, as the MCP bridge names its own ("MCP: <what>"): material and effect edits
+    // name their steps themselves, whatever transaction they happen in.
+    void rename_latest_step(std::string name) { if (!undo_steps_.empty()) undo_steps_.back().name = std::move(name); }
     // Undoes or redoes until exactly `position` entries are applied.
     Result<void> jump_history(std::size_t position);
     // Creates an entity 0.5 m above the parent's origin and selects it. The default is a built-in cube.
@@ -381,6 +391,8 @@ public:
     // the editor scene.
     void update(std::chrono::nanoseconds elapsed);
     std::uint64_t runtime_ticks() const;
+    // The run of Play or Simulate; null while editing. For reading only (the MCP bridge's game_state).
+    const runtime::PlaySession *play_session() const { return play_.get(); }
     // The scene being played, as Game.project names scenes; empty while editing, or for an editor scene not saved in the
     // project.
     std::string play_scene() const;

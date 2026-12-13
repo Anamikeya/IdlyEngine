@@ -5,6 +5,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 struct ImDrawData;
 namespace engine::renderer {
@@ -57,6 +58,8 @@ public:
     // size), read from its own offscreen target: so it works for a window that is never shown, whose own pixels are
     // undefined. Empty when Filament skipped the frame (the GPU is behind); call again.
     std::vector<std::uint8_t> readback_viewport();
+    // The size readback_viewport() reads, in pixels: what resize_viewport() asked for last.
+    std::pair<unsigned, unsigned> viewport_extent() const;
     // Draws one material on a sphere for the next render(); the token shows it in the UI. Zero handle: no preview.
     void set_material_preview(MaterialHandle);
     std::uint64_t preview_texture() const;

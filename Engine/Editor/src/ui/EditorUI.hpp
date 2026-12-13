@@ -12,6 +12,7 @@
 #include <engine/editor/Feedback.hpp>
 #include <engine/editor/GizmoEntry.hpp>
 #include <engine/editor/RecentProjects.hpp>
+#include <engine/editor/RemoteTools.hpp>
 #include <engine/runtime/project_templates.h>
 #include <engine/renderer/DesktopRenderer.hpp>
 #include <engine/player/game_input.h>
@@ -59,6 +60,8 @@ struct EditorUI {
     EditorSession &session;
     renderer::DesktopRenderer &renderer;
     std::array<char, 1024> scene_path{};
+    // The session's scene file as last seen: when Undo or Redo (or an MCP client) changes it, the field follows.
+    std::filesystem::path shown_document;
     MessageLog messages;
     Pending pending = Pending::None;
     bool confirm_requested = false, quit = false;
@@ -87,6 +90,18 @@ struct EditorUI {
     std::uint64_t preview_token = 0;
     // ---- Commands: every action has one definition, and menus, buttons and shortcuts are built from it ----
     CommandRegistry registry;
+    // ---- The MCP bridge (Milestone 10, docs/MCP.md): off until --mcp or Edit > Allow MCP Control ----
+    std::unique_ptr<RemoteHost> mcp_host;
+    std::unique_ptr<McpControl> mcp; // Made by the first set_mcp(true); its notes go to the Message Log.
+    std::filesystem::path mcp_folder; // --mcp-dir: where the discovery file goes; empty: %LOCALAPPDATA%\GameEngine\mcp.
+    InputBlock last_block; // What route_shortcuts found last frame: one frame old when MCP asks whether the user is busy.
+    // Opens or closes the pipe for this session only; never remembered.
+    void set_mcp(bool on);
+    bool mcp_on() const { return mcp && mcp->on(); }
+    // The user is in the middle of something: typing, a drag, a dialog, the running game holding the mouse.
+    bool busy_for_mcp() const;
+    // Between frames, on this thread: runs the calls that came over the pipe and keeps the discovery file current.
+    void pump_mcp();
     std::filesystem::path config_folder; // Empty: nothing is read or saved, as in test runs.
     UiMap ui_map;
     std::string_view hovered_context, focused_context; // Of the panels drawn this frame.
