@@ -347,6 +347,26 @@ The sample opens from its folder in the source tree, so saving changes those tra
 engine_editor.exe --project <copy> --scene <copy>\physics_shooter.scene
 ```
 
+### The Third Person template
+
+**File > Project Browser...** makes new projects from the engine's templates: Blank, Physics Shooter, Horde and Third
+Person. A new project is a copy in a folder of its own, so the template never changes. Third Person (Milestone 10) is
+the Mannequin on a character mover with a camera behind it, in a test level of steps, slopes, a corridor with a low
+ceiling, crates and a rock, to a goal the HUD announces:
+
+| Input | Action |
+|---|---|
+| `W` `A` `S` `D`, left stick | Move (half a stick walks) |
+| Mouse, right stick | Turn the camera |
+| `Space`, A | Jump |
+| `Shift`, left stick click | Sprint |
+| `C`, RMB, B | Roll |
+| `Q`, right bumper | Shoulder |
+
+The bindings are in the project's `Game.project` (`docs/PLAYER.md`, "Input"); the clips are picked by
+`Scripts/CharacterAnimation.lua`. The project's `README.md` says how to have Claude Code extend the level, and its
+`.mcp.json` already names the `engine_mcp.exe` beside the editor that made it (see the next section and `docs/MCP.md`).
+
 ## Ship the game
 
 **Edit > Project Settings** names the game and says how it starts: its start scene, other scenes a script loads, the

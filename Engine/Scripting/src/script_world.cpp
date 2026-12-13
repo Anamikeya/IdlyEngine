@@ -417,10 +417,10 @@ double ScriptWorld::axis(std::string_view name) const
 
 // ---- Animation, effects, ragdolls ----
 
-void ScriptWorld::play_clip(EntityId entity, std::string_view clip, double blend_seconds)
+void ScriptWorld::play_clip(EntityId entity, std::string_view clip, double blend_seconds, bool loop)
 {
 	if (!std::isfinite(blend_seconds) || blend_seconds < 0) throw std::runtime_error("a blend time is 0 or more seconds");
-	clips_.push_back({entity, std::string(clip), blend_seconds});
+	clips_.push_back({entity, std::string(clip), blend_seconds, loop});
 }
 
 void ScriptWorld::fire_effect(EntityId entity, const Vector3& point, const Vector3& direction, double strength)

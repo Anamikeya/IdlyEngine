@@ -160,10 +160,12 @@ function Entity:destroy() end
 ---@return boolean
 function Entity:apply_impulse(impulse, point) end
 
---- Crossfades its animator to a clip over `blend` seconds (0.2 by default).
+--- Crossfades its animator to a clip over `blend` seconds (0.2 by default). With `loop` false (Milestone 10) it plays
+--- once and holds its last pose; it loops by default.
 ---@param clip string
 ---@param blend? number
-function Entity:play(clip, blend) end
+---@param loop? boolean
+function Entity:play(clip, blend, loop) end
 
 --- Fires its particle emitter's effect once: at its position, upward, strength 1 by default.
 ---@param point? Vec3

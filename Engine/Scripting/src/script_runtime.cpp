@@ -503,8 +503,8 @@ struct ScriptRuntime::Impl {
 			auto& w = world_of(e);
 			return w.apply_impulse(e.id, impulse, point ? *point : w.world_position(e.id));
 		};
-		entity["play"] = [this](const EntityRef& e, const std::string& clip, sol::optional<double> blend) {
-			world_of(e).play_clip(e.id, clip, blend.value_or(0.2));
+		entity["play"] = [this](const EntityRef& e, const std::string& clip, sol::optional<double> blend, sol::optional<bool> loop) {
+			world_of(e).play_clip(e.id, clip, blend.value_or(0.2), loop.value_or(true));
 		};
 		entity["fire_effect"] = [this](const EntityRef& e, sol::optional<Vector3> point, sol::optional<Vector3> direction, sol::optional<double> strength) {
 			auto& w = world_of(e);

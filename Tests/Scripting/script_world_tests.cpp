@@ -716,3 +716,38 @@ return S
 	ENGINE_CHECK(contains(errors[0].message, "is no character"));
 	ENGINE_CHECK_EQ(errors[0].line, 15);
 }
+
+ENGINE_TEST(play_loops_by_default_and_plays_once_when_asked)
+{
+	World w;
+	w.script("Dancer", R"lua(local S = {}
+function S:tick()
+	self.entity:play("Idle")
+	self.entity:play("Walk", 0.5)
+	self.entity:play("Jump", nil, false)
+	self.entity:play("Roll", 0.1, false)
+	self.entity:play("Run", nil, true)
+end
+return S
+)lua");
+	const auto dancer = w.add("Dancer", {}, World::scripted("Dancer"));
+	w.begin();
+	w.ticks(1);
+	ENGINE_CHECK(w.errors().empty());
+	const std::vector<ClipRequest> clips = w.scripts->clip_requests();
+	ENGINE_REQUIRE(clips.size() == 5);
+	const std::vector<std::string> names{clips[0].clip, clips[1].clip, clips[2].clip, clips[3].clip, clips[4].clip};
+	ENGINE_CHECK((names == std::vector<std::string>{"Idle", "Walk", "Jump", "Roll", "Run"}));
+	for (const auto& clip : clips) ENGINE_CHECK_EQ(clip.entity, dancer);
+	// No loop argument: the clip loops, with the 0.2 s blend.
+	ENGINE_CHECK(clips[0].loop);
+	ENGINE_CHECK_NEAR(clips[0].blend_seconds, 0.2, 0);
+	ENGINE_CHECK(clips[1].loop);
+	ENGINE_CHECK_NEAR(clips[1].blend_seconds, 0.5, 0);
+	// loop false with a nil blend: played once, still with the default blend.
+	ENGINE_CHECK(!clips[2].loop);
+	ENGINE_CHECK_NEAR(clips[2].blend_seconds, 0.2, 0);
+	ENGINE_CHECK(!clips[3].loop);
+	ENGINE_CHECK_NEAR(clips[3].blend_seconds, 0.1, 0);
+	ENGINE_CHECK(clips[4].loop);
+}

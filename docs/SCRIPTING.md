@@ -134,7 +134,7 @@ error at that line; `entity.valid` says whether it is still there.
 | `velocity` | Its body's speed and direction, `nil` without one; can be set on one that moves |
 | `dynamic` | It has a body that physics moves |
 | `apply_impulse(impulse[, point])` | A push in N·s, at its position or a world point |
-| `play(clip[, blend])` | Crossfades its animator to a clip, over `blend` seconds (0.2) |
+| `play(clip[, blend[, loop]])` | Crossfades its animator to a clip, over `blend` seconds (0.2); `loop` false plays it once and holds its last pose |
 | `fire_effect([point[, direction[, strength]]])` | Fires its particle emitter's effect once |
 | `ragdoll()` | Falls as its Ragdoll from the pose it is in |
 | `damage(amount)`, `health` | Through the game's rules: needs a health behavior |

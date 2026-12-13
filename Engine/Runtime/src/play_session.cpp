@@ -201,7 +201,7 @@ void PlaySession::tick() {
         // What scripts asked of the animations, ragdolls and effects, as for the game's.
         for (const auto &request : scripts_->clip_requests()) {
             if (ragdolls_.contains(request.entity)) continue;
-            if (auto played = animation_.play(request.entity, request.clip, request.blend_seconds, true); !played)
+            if (auto played = animation_.play(request.entity, request.clip, request.blend_seconds, request.loop); !played)
                 issues_.push_back("Entity " + std::to_string(request.entity) + ": " + played.error().message);
         }
         for (const auto id : scripts_->ragdoll_requests())

@@ -6,6 +6,7 @@
 #include <cctype>
 #include <fstream>
 #include <sstream>
+#include <string_view>
 
 namespace engine::runtime {
 
@@ -163,7 +164,26 @@ std::string project_name_problem(const std::string &name)
 	return {};
 }
 
-Result<fs::path> create_project_from_template(const ProjectTemplate &t, const fs::path &parent, const std::string &name)
+std::string point_mcp_config_at(std::string config, const fs::path &relay)
+{
+	static constexpr std::string_view placeholder = "\"command\": \"engine_mcp.exe\"";
+	const auto at = config.find(placeholder);
+	if (relay.empty() || at == std::string::npos) {
+		return config;
+	}
+	std::string json = "\"command\": \"";
+	const auto generic = relay.generic_u8string();
+	for (const char c : std::string(reinterpret_cast<const char *>(generic.data()), generic.size())) {
+		if (c == '"' || c == '\\') {
+			json += '\\';
+		}
+		json += c;
+	}
+	json += '"';
+	return config.replace(at, placeholder.size(), json);
+}
+
+Result<fs::path> create_project_from_template(const ProjectTemplate &t, const fs::path &parent, const std::string &name, const fs::path &mcp_relay)
 {
 	if (const auto problem = project_name_problem(name); !problem.empty()) {
 		return fail(ErrorCode::InvalidArgument, problem);
@@ -215,6 +235,24 @@ Result<fs::path> create_project_from_template(const ProjectTemplate &t, const fs
 	settings.template_name = t.id;
 	if (auto saved = save_project_settings(target, settings); !saved) {
 		return saved.error();
+	}
+	// Claude Code's .mcp.json, pointed at this engine's MCP relay.
+	if (const fs::path config = target / ".mcp.json"; !mcp_relay.empty() && fs::is_regular_file(config, ec)) {
+		std::string text;
+		{
+			std::ifstream in(config, std::ios::binary);
+			std::ostringstream read;
+			read << in.rdbuf();
+			text = read.str();
+		}
+		const std::string pointed = point_mcp_config_at(text, mcp_relay);
+		if (pointed != text) {
+			std::ofstream out(config, std::ios::binary | std::ios::trunc);
+			out << pointed;
+			if (!out) {
+				return fail(ErrorCode::Internal, "Cannot write " + utf8(config));
+			}
+		}
 	}
 	return target;
 }

@@ -154,7 +154,10 @@ Decision 4 asks whether it should move over.
   section, and the reader refuses one as an unknown key), each bound to keys, mouse buttons and movement, and gamepad
   buttons and sticks. `docs/PLAYER.md` ("Input") has the binding words. A project with no input lines plays with
   `InputBindings::shooter_defaults()`: the fixed actions on the keys they always had, plus a gamepad, so the shooter,
-  Dead Signal and the templates carry no bindings and nothing changes for them. The fixed enum stays: a named action
+  Dead Signal and the Blank, Physics Shooter and Horde templates carry no bindings and nothing changes for them. The
+  Third Person template (slice 7) names its own: its `Game.project` has `input_action` and `input_axis` lines
+  (`Roll` among them), and since a game that names its input names it all, the fixed defaults (`R`, `E`, `Fire`...)
+  are not bound there; its controls are changed in its `Game.project`. The fixed enum stays: a named action
   with one of its names drives it too.
 - **Gamepads** through GLFW's gamepad API (`glfwGetGamepadState`, which maps XInput and most pads). The first pad
   plays; the player switches between keyboard and pad by whichever was touched last.
@@ -551,3 +554,55 @@ Cut order if time runs short:
   `input_tests` (2 more cases), `script_world_tests` (`mouse_movement_on_an_axis_is_read_once_whatever_the_frame_rate`),
   `physics_scene_tests` (`a_mesh_no_shape_uses_is_freed_with_its_model`), and `editor_script_tests` checks
   `scripts_take_input` in Play, paused, ejected and Simulate.
+
+### Slice 7: the Third Person template (done)
+
+- `Templates/ThirdPerson/`: `Template.txt` (order 4, after Blank, Physics Shooter and Horde) and a project of its own in
+  `Project/`, so a new project copies only what it needs: `Game.project` with its input lines (`MoveForward`...
+  `MoveRight`, `Jump`, `Sprint`, `Roll`, `Shoulder` on keys, mouse buttons and pad buttons; `move_x`, `move_y`,
+  `look_x`, `look_y` on keys, the mouse and the sticks), the Mannequin (the same file and ID, `3587bebaf186dc15`, as
+  the shooter's; `ASSET_LICENSES.md` says so), plain materials, a rock model, two scripts, `Scenes/level.scene`, a
+  `.mcp.json`, a `README.md` and `Tests/walk_to_goal.txt`. `tools/generate_project.py` (beside `Project/`, so not
+  copied; `python -I`) writes the level, the materials, the `.meta` files and `models/rock.obj` (a lumpy icosphere),
+  IDs from the paths' SHA-1 as the shooter's generator does. `.gitignore` lets `Templates/**/*.obj` in.
+- The character: the Mannequin on a kinematic capsule (0.3 m round, 1.8 m tall) with `character_mover`
+  (`step_height 0.4`, `max_slope 50`, so the level's 0.35 m and 45 degrees are well within it and 0.5 m and 55 degrees
+  well beyond), and a primary camera with `third_person_camera`. `CharacterAnimation.lua` picks clips by speed and state
+  as plan 2.7 asks: `Idle_Loop`, `Walk_Loop`, `Jog_Fwd_Loop`, `Sprint_Loop`, `Jump_Start`, `Jump_Loop`, `Jump_Land`
+  and `Roll` (all in the glb, none missing), crossfading 0.2 s through the animator's blender; a roll on `Roll` carries
+  the character 5 m/s along its facing for 1.1 s through `engine.character.move`. For the one-shot clips,
+  `Entity:play(clip, blend, loop)` gained its third argument (false: once, holding the last pose); the stub and
+  `docs/SCRIPTING.md` say so.
+- The level, along -Z: steps of 0.2 and 0.35 m, a 30 degree slope to a 1 m ledge, 45 degrees to a 2 m ledge, 30 degrees
+  down, a corridor 1.8 m wide with a ceiling 2.2 m up over its far half, a yard of five dynamic crates (one alone, three
+  stacked) and the rock on a Mesh collider, and the goal; beside the way, red, a 0.5 m step and a 55 degree slope; a low
+  wall round it all. `Goal.lua` announces "Goal reached" on the HUD (the untimed HUD's `last_event`) when the Player is
+  within 1.2 m, and wins 1.5 s later, so the message shows before YOU WIN.
+- `.mcp.json` runs `"command": "engine_mcp.exe"` with `--project .`. `create_project_from_template` takes the relay's
+  path (`mcp_relay`), and the Project Browser passes the `engine_mcp.exe` beside the editor: the copy's command becomes
+  that full path with forward slashes (`point_mcp_config_at`), so Claude Code started in a new project finds the relay
+  wherever the project is. A copy made by hand keeps `engine_mcp.exe` (PATH); the README and `docs/MCP.md` say how.
+- Tests in `project_template_tests` (4 new cases, 12 in all): the template listed fourth with its files; a project made
+  from it (its `.mcp.json` pointed at a relay path with a non-ASCII folder, the escaping of `point_mcp_config_at`, the
+  input bindings with keyboard, mouse and pad), loaded in an `EditorSession`, played with no setup issues, script errors
+  or run issues on `Idle_Loop`, edited, saved and packaged, with the template's every file hashed before and after
+  (unchanged); the recorded walk played in-process as `run_headless` plays it, checked after every tick: the camera
+  never inside anything but the character (a sphere of 95% of its radius), its arm pulled in somewhere, the character up
+  on the 2 m ledge, every one of the eight clips played with a crossfade and `Roll` once, "Goal reached" on the HUD and
+  then won, `"phase":"won"` and `"last_event":"Goal reached"` in the state JSON, and `run_headless` giving the same last
+  line; and from the editor's Play, the 0.5 m step stopping the character at its face, the 55 degree slope at its foot
+  (never above the ground), the 0.35 m step climbed, and a crate pushed half a metre.
+  Windows 869/869 (GNS on).
+- Docs: `CLAUDE.md` (layout, Templates), `docs/EDITOR_GUIDE.md` ("The Third Person template"), `docs/MCP.md` ("Try it
+  with the Third Person template"), `docs/SCRIPTING.md` and `docs/lua/engine.lua` (`play`'s `loop`).
+- Not done: the template was not opened or played in a visible editor window, and its look (lighting, the materials,
+  the Mannequin's crossfades on screen) and the gamepad bindings on a real pad were not seen (no visible windows in this
+  run); no picture for the Project Browser (`picture` is optional). Claude Code driving the template end to end is
+  slice 8.
+- Review fixes: the 55 degree slope case now checks the character grounded on every tick, never above 1 cm, and
+  stopped within half a metre short of the slope's foot (it ends at z = -15.85; it allowed 0.45 m of climb before), and
+  the 0.5 m step case checks it grounded too; `script_world_tests` gains
+  `play_loops_by_default_and_plays_once_when_asked` (`Entity:play` with no `loop` loops with the 0.2 s blend,
+  `play(clip, nil, false)` plays once and keeps the 0.2 s blend); `Tests/walk_to_goal.txt`'s header and `docs/MCP.md`
+  say that `--input` is a path from the current folder, so the walk is run from the project folder or by full path;
+  plan 2.6 says the Third Person template names its own input. Windows 870/870 (GNS on).

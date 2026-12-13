@@ -5,15 +5,22 @@
 
 #include <engine/editor/EditorSession.hpp>
 #include <engine/editor/RecentProjects.hpp>
+#include <engine/player/headless.h>
+#include <engine/player/player_game.h>
 #include <engine/runtime/project_settings.h>
 #include <engine/runtime/project_templates.h>
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <set>
+#include <sstream>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using namespace engine;
@@ -52,6 +59,58 @@ std::map<std::string, std::pair<std::uintmax_t, fs::file_time_type>> stamps(cons
 		}
 	}
 	return out;
+}
+
+std::string file_text(const fs::path &file)
+{
+	std::ifstream in(file, std::ios::binary);
+	std::ostringstream text;
+	text << in.rdbuf();
+	return text.str();
+}
+
+// Every file under a folder, by its path there, with a hash of its bytes (FNV-1a): unchanged means the same bytes.
+std::map<std::string, std::uint64_t> contents(const fs::path &folder)
+{
+	std::map<std::string, std::uint64_t> out;
+	for (const auto &entry : fs::recursive_directory_iterator(folder)) {
+		if (entry.is_regular_file()) {
+			std::uint64_t hash = 14695981039346656037ull;
+			for (const char c : file_text(entry.path())) {
+				hash = (hash ^ static_cast<unsigned char>(c)) * 1099511628211ull;
+			}
+			out[fs::relative(entry.path(), folder).generic_string()] = hash;
+		}
+	}
+	return out;
+}
+
+EntityId named(const Scene &scene, const std::string &name)
+{
+	for (const auto &e : scene.snapshot().entities) {
+		if (e.name == name) {
+			return e.id;
+		}
+	}
+	return 0;
+}
+
+Vec3 where(const Scene &scene, EntityId id)
+{
+	const auto w = scene.world_transform(id);
+	ENGINE_REQUIRE(w.has_value());
+	return {w->matrix[12], w->matrix[13], w->matrix[14]};
+}
+
+// A Third Person project made from the template in a folder of the test's own.
+fs::path third_person_project(const std::string &folder, const std::string &name = "My Third Person")
+{
+	const auto list = runtime::find_project_templates(templates);
+	const auto *third = by_id(list, "ThirdPerson");
+	ENGINE_REQUIRE(third != nullptr);
+	const auto made = runtime::create_project_from_template(*third, fresh(folder), name);
+	ENGINE_REQUIRE(made);
+	return made.value();
 }
 
 } // namespace
@@ -303,4 +362,262 @@ ENGINE_TEST(a_horde_project_starts_on_its_arena_and_its_horde_plays)
 	ENGINE_CHECK_EQ(s.horde_clip(spawner, horde::Clip::Hit), std::string("Hit_Head"));
 	ENGINE_CHECK_EQ(s.horde_clip(spawner, horde::Clip::Die), std::string("Death01"));
 	ENGINE_REQUIRE(s.stop());
+}
+
+// ---- The Third Person template (Milestone 10, slice 7) ----
+
+ENGINE_TEST(the_third_person_template_comes_after_the_others)
+{
+	std::vector<std::string> problems;
+	const auto list = runtime::find_project_templates(templates, &problems);
+	ENGINE_CHECK(problems.empty());
+	ENGINE_REQUIRE(list.size() >= 4);
+	ENGINE_CHECK_EQ(list[3].id, std::string("ThirdPerson"));
+	ENGINE_CHECK_EQ(list[3].name, std::string("Third Person"));
+	ENGINE_CHECK(!list[3].description.empty());
+	ENGINE_CHECK(list[3].project == (templates / "ThirdPerson" / "Project").lexically_normal());
+	for (const char *file : {"Game.project", "Scenes/level.scene", ".mcp.json", "README.md", "ASSET_LICENSES.md", "Tests/walk_to_goal.txt",
+		     "Assets/models/Mannequin.glb", "Assets/models/rock.obj", "Assets/Scripts/CharacterAnimation.lua", "Assets/Scripts/Goal.lua"})
+		ENGINE_CHECK(fs::exists(list[3].project / file));
+}
+
+ENGINE_TEST(a_third_person_project_loads_plays_and_packages_and_its_template_is_unchanged)
+{
+	const auto list = runtime::find_project_templates(templates);
+	const auto *third = by_id(list, "ThirdPerson");
+	ENGINE_REQUIRE(third != nullptr);
+	const auto before = contents(templates / "ThirdPerson");
+	const auto parent = fresh("third-person");
+	// As the launcher makes it: its .mcp.json names this engine's relay.
+	const auto relay = fs::path(u8"C:/Engine \u00e9/bin/engine_mcp.exe");
+	const auto made = runtime::create_project_from_template(*third, parent, "Climber", relay);
+	ENGINE_REQUIRE(made);
+	const auto config = file_text(made.value() / ".mcp.json");
+	ENGINE_CHECK(config.find("\"command\": \"C:/Engine \xc3\xa9/bin/engine_mcp.exe\"") != std::string::npos);
+	ENGINE_CHECK(config.find("\"args\": [\"--project\", \".\"]") != std::string::npos);
+	ENGINE_CHECK(file_text(third->project / ".mcp.json").find("\"command\": \"engine_mcp.exe\"") != std::string::npos);
+	ENGINE_CHECK_EQ(runtime::point_mcp_config_at("{\"command\": \"engine_mcp.exe\"}", "D:\\a\"b\\engine_mcp.exe"),
+		std::string("{\"command\": \"D:/a\\\"b/engine_mcp.exe\"}"));
+	ENGINE_CHECK_EQ(runtime::point_mcp_config_at("{\"command\": \"engine_mcp.exe\"}", {}), std::string("{\"command\": \"engine_mcp.exe\"}"));
+
+	const auto settings = runtime::read_project_settings(made.value());
+	ENGINE_REQUIRE(settings);
+	ENGINE_CHECK_EQ(settings.value().name, std::string("Climber"));
+	ENGINE_CHECK_EQ(settings.value().start_scene, std::string("Scenes/level.scene"));
+	ENGINE_CHECK_EQ(settings.value().template_name, std::string("ThirdPerson"));
+	// Its own input: keyboard, mouse and gamepad bindings, with a Roll the fixed actions do not have.
+	const auto &input = settings.value().input;
+	ENGINE_REQUIRE(input.action_index("Roll").has_value());
+	ENGINE_CHECK(input.action_index("Jump").has_value() && input.action_index("Sprint").has_value() && input.action_index("Shoulder").has_value());
+	ENGINE_CHECK(input.axis_index("move_x").has_value() && input.axis_index("move_y").has_value() && input.axis_index("look_x").has_value() &&
+		input.axis_index("look_y").has_value());
+	const auto &roll = input.actions[*input.action_index("Roll")].bindings;
+	const auto has = [&](gameplay::InputSource source) {
+		return std::any_of(roll.begin(), roll.end(), [&](const gameplay::InputBinding &b) { return b.source == source; });
+	};
+	ENGINE_CHECK(has(gameplay::InputSource::Key) && has(gameplay::InputSource::MouseButton) && has(gameplay::InputSource::PadButton));
+
+	EditorSession s;
+	ENGINE_REQUIRE(s.open_project(made.value()));
+	ENGINE_REQUIRE(s.load(s.project_scene_path("Scenes/level.scene")));
+	ENGINE_CHECK(s.scene().size() >= 25);
+	for (const char *name : {"Player", "Camera", "Step 0.2 m", "Step 0.35 m", "Step 0.5 m (too high)", "Slope 30", "Slope 45", "Slope 55 (too steep)",
+		     "Corridor Left", "Low Ceiling", "Crate 1", "Rock", "Goal"})
+		ENGINE_CHECK(named(s.scene(), name) != 0);
+	const auto rock = s.scene().inspect(named(s.scene(), "Rock"));
+	ENGINE_REQUIRE(rock.has_value() && rock->components.colliders.size() == 1);
+	ENGINE_CHECK(rock->components.colliders[0].shape == ColliderShape::Mesh);
+	ENGINE_REQUIRE(s.play());
+	ENGINE_REQUIRE(s.game() != nullptr);
+	for (const auto &issue : s.game()->setup_issues()) std::fprintf(stderr, "issue: %s\n", issue.c_str());
+	ENGINE_CHECK(s.game()->setup_issues().empty());
+	const EntityId player = named(s.play_session()->scene(), "Player");
+	ENGINE_CHECK(s.game()->is_character(player));
+	ENGINE_CHECK_EQ(s.game()->third_person_target(), player);
+	ENGINE_CHECK_EQ(s.game()->third_person_camera_entity(), named(s.play_session()->scene(), "Camera"));
+	s.game()->start();
+	for (int i = 0; i < 30; ++i) {
+		s.update(runtime::PlaySession::fixed_step);
+	}
+	ENGINE_CHECK(s.runtime_ticks() >= 30);
+	ENGINE_CHECK(s.play_session()->issues().empty());
+	ENGINE_CHECK_EQ(s.script_errors_since_play(), std::size_t(0));
+	ENGINE_REQUIRE(s.frame(16.0 / 9)); // A frame gives the animators to the animation system.
+	s.update(runtime::PlaySession::fixed_step);
+	const auto status = s.play_session()->animation().status(player);
+	ENGINE_REQUIRE(status.has_value());
+	ENGINE_CHECK_EQ(status->clip, std::string("Idle_Loop"));
+	ENGINE_REQUIRE(s.stop());
+
+	// Edited and saved in the copy.
+	ENGINE_REQUIRE(s.create("Edited in the copy"));
+	ENGINE_REQUIRE(s.save(s.project_scene_path("Scenes/level.scene")));
+#ifdef GAMEENGINE_HAVE_PLAYER_KIT
+	// It packages as a game of its own, the rock's model and the scripts in it.
+	const auto out = parent / "Packaged";
+	ENGINE_REQUIRE(s.begin_package(out));
+	auto finished = s.wait_for_package();
+	ENGINE_REQUIRE(finished.has_value());
+	ENGINE_REQUIRE(static_cast<bool>(finished->result));
+	for (const auto &problem : finished->problems) std::fprintf(stderr, "package: %s\n", problem.c_str());
+	ENGINE_CHECK(finished->problems.empty());
+	ENGINE_CHECK_EQ(finished->game, std::string("Climber"));
+	ENGINE_CHECK(fs::exists(out / "Climber.exe") && fs::exists(out / "Climber.pak"));
+#endif
+	// The engine's template is as it was, byte for byte.
+	ENGINE_CHECK(contents(templates / "ThirdPerson") == before);
+}
+
+ENGINE_TEST(a_third_person_project_walks_its_level_to_the_goal_with_its_recorded_input)
+{
+	const auto project = third_person_project("third-person-walk");
+	const auto text = file_text(project / "Tests" / "walk_to_goal.txt");
+	ENGINE_REQUIRE(!text.empty());
+	constexpr std::uint64_t ticks = 900;
+	const auto open = [&] {
+		auto files = player::open_game_folder(project);
+		ENGINE_REQUIRE(static_cast<bool>(files));
+		auto game = player::PlayerGame::open(std::move(files.value()));
+		ENGINE_REQUIRE(static_cast<bool>(game));
+		return std::move(game.value());
+	};
+	auto game = open();
+	auto input = player::InputScript::parse(text, ticks, game->input_bindings());
+	if (!input) std::fprintf(stderr, "%s\n", input.error().message.c_str());
+	ENGINE_REQUIRE(static_cast<bool>(input));
+
+	// The run as run_headless plays it, looked at after every tick.
+	game->set_interpolation(false);
+	ENGINE_REQUIRE(game->choose(player::Choice::Play));
+	auto *g = game->game();
+	ENGINE_REQUIRE(g != nullptr);
+	ENGINE_CHECK(g->setup_issues().empty());
+	const auto &scene = game->run().scene();
+	const EntityId hero = named(scene, "Player"), camera = g->third_person_camera_entity();
+	ENGINE_REQUIRE(hero != 0 && camera != 0 && g->third_person_target() == hero);
+	ENGINE_REQUIRE(g->third_person_camera() != nullptr);
+	const float clearance = float(g->third_person_camera()->settings().radius * 0.95);
+	physics::RaycastFilter filter;
+	filter.ignore = hero;
+	std::set<std::string> clips;
+	bool blended = false, once = false, pulled_in = false, won = false;
+	double highest = 0;
+	std::uint64_t inside = 0, reached = 0;
+	for (std::uint64_t tick = 1; tick <= ticks; ++tick) {
+		const auto given = input.value().at(tick);
+		if (game->screen() == player::Screen::Playing && (given.look_x != 0 || given.look_y != 0)) g->look(given.look_x, given.look_y);
+		game->set_input(given.input);
+		game->update(runtime::PlaySession::fixed_step);
+		g->update_view();
+		ENGINE_REQUIRE(game->frame(16.0 / 9.0));
+		if (won) {
+			continue;
+		}
+		// The camera is never inside anything but the character, whatever is round it.
+		const Vec3 c = where(scene, camera);
+		if (game->run().physics().cast_sphere({float(c.x), float(c.y), float(c.z)}, clearance, {0, 0.001f, 0}, filter)) {
+			if (inside++ < 5) std::fprintf(stderr, "tick %llu: the camera at %.3f %.3f %.3f is inside geometry\n", static_cast<unsigned long long>(tick), c.x, c.y, c.z);
+		}
+		pulled_in = pulled_in || g->third_person_camera()->state().blocked;
+		highest = std::max(highest, where(scene, hero).y);
+		if (const auto status = game->run().animation().status(hero)) {
+			clips.insert(status->clip);
+			blended = blended || !status->fading_from.empty();
+			once = once || (status->clip == "Roll" && !status->loop);
+		}
+		const auto hud = g->hud();
+		if (!reached && hud.last_event == "Goal reached") reached = tick;
+		won = hud.phase == gameplay::GamePhase::Won;
+	}
+	ENGINE_CHECK_EQ(inside, std::uint64_t(0));
+	ENGINE_CHECK(pulled_in);                // The corridor and the low ceiling pulled the arm in.
+	ENGINE_CHECK(highest > 1.95);           // Up the 30 and 45 degree slopes to the 2 m ledge.
+	ENGINE_CHECK(reached > 0 && won);       // Announced on the HUD, then won.
+	ENGINE_CHECK(game->screen() == player::Screen::Ended);
+	for (const char *clip : {"Idle_Loop", "Walk_Loop", "Jog_Fwd_Loop", "Sprint_Loop", "Jump_Start", "Jump_Loop", "Jump_Land", "Roll"}) {
+		if (!clips.contains(clip)) std::fprintf(stderr, "never played: %s\n", clip);
+		ENGINE_CHECK(clips.contains(clip));
+	}
+	ENGINE_CHECK(blended && once);
+	ENGINE_CHECK_EQ(game->script_errors(), std::uint64_t(0));
+	ENGINE_CHECK(game->run().issues().empty());
+
+	// The state JSON says so, and run_headless plays the same game: the same last line as this loop's.
+	const auto state = player::state_json(ticks, *game);
+	ENGINE_CHECK(state.find("\"screen\":\"ended\"") != std::string::npos);
+	ENGINE_CHECK(state.find("\"phase\":\"won\"") != std::string::npos);
+	ENGINE_CHECK(state.find("\"last_event\":\"Goal reached\"") != std::string::npos);
+	auto again = open();
+	player::HeadlessOptions options;
+	options.ticks = ticks;
+	options.input = std::move(input.value());
+	std::ostringstream lines;
+	ENGINE_REQUIRE(player::run_headless(*again, options, lines));
+	ENGINE_CHECK(lines.str() == state + "\n");
+}
+
+ENGINE_TEST(the_third_person_level_s_high_step_and_steep_slope_stop_the_character_and_its_crates_are_pushed)
+{
+	const auto project = third_person_project("third-person-stops");
+	EditorSession s;
+	ENGINE_REQUIRE(s.open_project(project));
+	ENGINE_REQUIRE(s.load(s.project_scene_path("Scenes/level.scene")));
+	const EntityId player = named(s.scene(), "Player");
+	ENGINE_REQUIRE(player != 0);
+	gameplay::InputFrame forward;
+	forward.held[std::size_t(gameplay::Action::MoveForward)] = true;
+	// Stands the character at a place facing -Z, as the camera looks, and walks it forward for `ticks`.
+	const auto walk = [&](Vec3 from, int ticks, const char *watched) {
+		auto t = s.scene().inspect(player)->transform;
+		t.position = from;
+		ENGINE_REQUIRE(s.execute(commands::SetTransform{player, t}));
+		ENGINE_REQUIRE(s.play());
+		ENGINE_REQUIRE(s.game() != nullptr);
+		s.game()->start();
+		const auto &run = s.play_session()->scene();
+		const Vec3 thing_before = watched ? where(run, named(run, watched)) : Vec3{};
+		double highest = 0;
+		bool always_grounded = true;
+		for (int i = 0; i < ticks; ++i) {
+			s.set_game_input(forward);
+			s.update(runtime::PlaySession::fixed_step);
+			highest = std::max(highest, where(run, player).y);
+			const auto *state = s.game()->character(player);
+			if (state == nullptr || !state->grounded) always_grounded = false;
+		}
+		const Vec3 end = where(run, player);
+		const Vec3 thing = watched ? where(run, named(run, watched)) : Vec3{};
+		std::fprintf(stderr, "from %.2f %.2f %.2f: at %.3f %.3f %.3f, at most %.3f high, %s; %s moved %.3f\n", from.x, from.y, from.z, end.x, end.y, end.z,
+			highest, always_grounded ? "always grounded" : "left the ground", watched ? watched : "nothing",
+			std::hypot(thing.x - thing_before.x, thing.z - thing_before.z));
+		ENGINE_REQUIRE(s.stop());
+		return std::tuple{end, highest, std::hypot(thing.x - thing_before.x, thing.z - thing_before.z), always_grounded};
+	};
+	// The 0.5 m step's face is at z = -5: the capsule (radius 0.3) stops against it, on the ground.
+	{
+		const auto [end, highest, moved, grounded] = walk({-4.5, 0, -2}, 150, nullptr);
+		ENGINE_CHECK(end.z > -5.0 && end.z < -4.5);
+		ENGINE_CHECK(highest < 0.05);
+		ENGINE_CHECK(grounded);
+	}
+	// The 55 degree slope starts at z = -16 and climbs 1.5 m: never walked up, the character ends at its foot, on the
+	// floor and grounded every tick. The capsule's round bottom (radius 0.3) touches the slope while its centre is still
+	// short of z = -16, so it stops a little before it; it never rises even a centimetre, far below step_height 0.4.
+	{
+		const auto [end, highest, moved, grounded] = walk({4.5, 0, -13}, 180, nullptr);
+		ENGINE_CHECK(highest < 0.01);
+		ENGINE_CHECK(end.y < 0.01);
+		ENGINE_CHECK(end.z > -16.0 && end.z < -15.5);
+		ENGINE_CHECK(grounded);
+	}
+	// The 0.35 m step on the way is climbed, as a check that the walk works from a standing start.
+	{
+		const auto [end, highest, moved, grounded] = walk({0, 0, -8.5}, 60, nullptr);
+		ENGINE_CHECK_NEAR(highest, 0.35, 0.03);
+	}
+	// A crate in the yard is pushed along.
+	{
+		const auto [end, highest, moved, grounded] = walk({3, 0, -42.5}, 150, "Crate 1");
+		ENGINE_CHECK(moved > 0.3);
+	}
 }

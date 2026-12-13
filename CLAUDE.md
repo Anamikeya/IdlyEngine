@@ -35,7 +35,7 @@ toolkit and a third-person core). Reports `docs/MILESTONE_<N>_REPORT.md` say wha
 | `Engine/Remote` | `engine::remote`: what programs outside the engine read (Milestone 10): JSON (writer, strict reader), PNG encoding, JSON-RPC, the MCP tool table, the named pipe and discovery files; `engine_mcp.exe`, the MCP relay (`docs/MCP.md`). Tests in `Tests/Remote`; the editor's end (`RemoteTools.hpp`) in `Tests/Editor/editor_remote_tests.cpp` |
 | `Engine/OnlineServices` | `engine::online_services`: identity interface, `NullOnlineService` only |
 | `Engine/Android` | NativeActivity host, touch input, APK assembly (`gameengine_add_apk`); built only by the Android build |
-| `Templates/` | New-project templates: `<id>/Template.txt` plus a project folder (Blank has its own; Physics Shooter and Horde point at the sample) |
+| `Templates/` | New-project templates: `<id>/Template.txt` plus a project folder (Blank and Third Person have their own; Physics Shooter and Horde point at the sample). `ThirdPerson/tools/generate_project.py` writes Third Person's level, materials and rock |
 | `Samples/PhysicsShooter` | The reference project: first-person arena, scripts, ragdolls, effects, hordes. `tools/*.py` generate its scenes |
 | `Games/DeadSignal` | Milestone 8's 1-4 player zombie game (Windows and Android, GNS); `project/` is its content, `tools/generate_project.py` writes it |
 | `Tests/` | One folder per area, `Tests/Framework` (the test macros), `Tests/RealInput` (real mouse/keyboard scripts) |
@@ -175,7 +175,10 @@ copy an existing file from `Samples/PhysicsShooter/Assets` as a starting point.
 
 **Templates**: `Templates/<id>/Template.txt` (`TEMPLATE 1`, `name`, `description`, `project`, optional `picture`,
 `order`, `start_scene`; see `project_templates.h`). A new project is a copy (`create_project_from_template`, or
-File > New Project in the editor) and keeps every asset id.
+File > Project Browser in the editor) and keeps every asset id. A template's `.mcp.json` whose command is
+`"engine_mcp.exe"` gets the full path of the relay beside the editor in the copy. Third Person
+(`Templates/ThirdPerson/Project`) has its own input lines, scripts, a `README.md` and a recorded walk to its goal
+(`Tests/walk_to_goal.txt`, played by `project_template_tests`).
 
 **Line endings:** LF everywhere (`core.autocrlf=false`; `.gitattributes` only pins `docs/EDITOR_SHORTCUTS.md`).
 New files LF, UTF-8 without BOM (a few existing files have a BOM: keep it). `.cmd` files are CRLF. Check endings

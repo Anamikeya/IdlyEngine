@@ -1,0 +1,21 @@
+ENGINE_PROJECT 1
+name "Third Person"
+version "0.1"
+start_scene "Scenes/level.scene"
+credits "ASSET_LICENSES.md"
+window 1600 900
+fullscreen 0
+vsync 1
+engine 10
+input_action "MoveForward" key:W pad:DpadUp
+input_action "MoveBack" key:S pad:DpadDown
+input_action "MoveLeft" key:A pad:DpadLeft
+input_action "MoveRight" key:D pad:DpadRight
+input_action "Jump" key:Space pad:A
+input_action "Sprint" key:LeftShift pad:LeftThumb
+input_action "Roll" key:C mouse:Right pad:B
+input_action "Shoulder" key:Q pad:RightBumper
+input_axis "move_x" keys:A,D pad:LeftX
+input_axis "move_y" keys:S,W pad:LeftY-
+input_axis "look_x" mouse:X pad:RightX
+input_axis "look_y" mouse:Y pad:RightY

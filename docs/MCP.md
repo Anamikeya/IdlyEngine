@@ -68,6 +68,26 @@ with MCP control on, and ask Claude to call `editor_status`.
 The relay finds the editor when the first tool is called, not at start, so it can be started before the editor. If the
 editor quits, the next call finds whichever editor is running then.
 
+## Try it with the Third Person template
+
+The Third Person template (Milestone 10) carries a `.mcp.json` like the one above, with `"command": "engine_mcp.exe"`.
+A project made from it in the editor (**File > Project Browser...**, or `create_project_from_template` given the relay's
+path) gets the full path of the `engine_mcp.exe` beside that editor in its copy, with forward slashes, so Claude Code
+started in the new project's folder finds the relay wherever the project was made. A copy made by hand keeps
+`engine_mcp.exe`: put the editor's `bin` folder on `PATH`, or write the full path into `command`.
+
+1. Make a project from Third Person and open it in the editor; choose **Edit > Allow MCP Control**.
+2. Start Claude Code in the project's folder, approve the `gameengine` server, and ask it to call `editor_status`.
+3. Ask it to extend the level, for example "add a platform 1.5 m high after the slope down with a ramp up to it, then
+   play to the goal with `game_input` and show me a capture". The project's `README.md` has more, and what is where in
+   the level.
+
+Each change is an undo step named `MCP: ...`. The project's `Tests/walk_to_goal.txt` is a recorded walk to the goal for
+`engine_player --headless` (`docs/PLAYER.md`): rerun it after a change to see that the goal is still reached
+(`"phase":"won"` in the last state line). `--input` is a path from the current folder, not from the project, so run it
+from the project folder (`engine_player.exe --headless . --input Tests/walk_to_goal.txt --ticks 900`, the project's
+`README.md`) or give the file's full path.
+
 ## How it finds the editor
 
 Each editor that allows MCP control has:

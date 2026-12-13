@@ -1,0 +1,14 @@
+# A recorded walk through the level to the goal, for the headless player (docs/PLAYER.md, "Headless"):
+#   engine_player.exe --headless <this project> --input <this project>/Tests/walk_to_goal.txt --ticks 900
+# --input is read from the current folder, not the project: from the project folder, `--headless . --input
+# Tests/walk_to_goal.txt` does it (README.md).
+# The last state's game.phase is "won" and game.last_event "Goal reached". project_template_tests plays it.
+tick 1-800: hold MoveForward
+tick 30: press Jump                # over the floor, landing on the 0.2 m step
+tick 380-430: hold Sprint          # on the flat after the slopes
+tick 470-489: look 4 0             # the camera turned right in the corridor
+tick 490-509: look -4 0            # and back
+tick 515-534: look 0 8             # down, from above, under the low ceiling
+tick 535-554: look 0 -8            # and back
+tick 600: press Roll               # out of the corridor, into the yard
+tick 630-660: axis move_y 0.4      # walking, as with the stick part way forward

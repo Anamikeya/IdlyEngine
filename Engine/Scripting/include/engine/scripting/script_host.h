@@ -65,7 +65,8 @@ public:
 	[[nodiscard]] virtual double axis(std::string_view name) const = 0;
 
 	// ---- Animation, effects and ragdolls: visual, carried out by the host after the call ----
-	virtual void play_clip(EntityId entity, std::string_view clip, double blend_seconds) = 0;
+	// `loop` false plays the clip once and holds its last pose.
+	virtual void play_clip(EntityId entity, std::string_view clip, double blend_seconds, bool loop) = 0;
 	// Fires the effect of the entity's particle emitter at a point along a direction.
 	virtual void fire_effect(EntityId entity, const Vector3& point, const Vector3& direction, double strength) = 0;
 	virtual void ragdoll(EntityId entity) = 0;
