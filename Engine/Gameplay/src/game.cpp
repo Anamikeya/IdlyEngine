@@ -181,6 +181,7 @@ InputMap InputMap::shooter_defaults()
 	map.bind(code::mouse_left, Action::Fire);
 	map.bind(code::r, Action::Reload);
 	map.bind(code::e, Action::Interact);
+	map.bind(code::q, Action::Shoulder);
 	return map;
 }
 
@@ -281,6 +282,12 @@ struct Game::Impl {
 	EntityId orbit_camera = 0, orbit_target = 0;
 	double orbit_wanted_target = 0;
 	std::optional<PVec3> orbit_last;
+	// Whether the orbit takes the look and steers the characters: it is the view camera, or there is none.
+	bool orbit_drives = false;
+	// The yaw input moves characters relative to: the orbit's, kept while the same move keys stay held and the player
+	// does not turn the camera, so the camera drifting behind a character does not turn the way it goes (a loop).
+	double steer_yaw = 0;
+	std::pair<double, double> steer_keys{0, 0};
 
 	std::optional<std::uint32_t> spawner_index(EntityId id) const
 	{
@@ -518,6 +525,15 @@ struct Game::Impl {
 				orbit_camera = 0;
 			}
 		}
+		if (orbit) {
+			orbit_drives = view_camera == 0 || view_camera == orbit_camera;
+			steer_yaw = orbit->state().yaw;
+			if (!orbit_drives) {
+				const auto record = scene.inspect(orbit_camera);
+				issues.push_back("Third-person camera '" + (record ? record->name : std::string()) +
+					"' is not the primary camera: it follows its target, but the look and movement go by the primary camera");
+			}
+		}
 		if (!player) {
 			return;
 		}
@@ -644,11 +660,21 @@ struct Game::Impl {
 	{
 		// The move actions as the player's are, relative to where the view looks, flattened onto the ground.
 		const bool playing = state().phase == GamePhase::Playing;
+		const InputFrame& in = character_input;
+		double forward = (in.is_held(Action::MoveForward) ? 1.0 : 0.0) - (in.is_held(Action::MoveBack) ? 1.0 : 0.0);
+		double right = (in.is_held(Action::MoveRight) ? 1.0 : 0.0) - (in.is_held(Action::MoveLeft) ? 1.0 : 0.0);
 		double fx = 0, fz = -1;
-		if (orbit) {
-			// The orbit's own yaw: the mouse turns it between ticks, before the camera entity follows.
-			fx = -std::sin(orbit->state().yaw);
-			fz = -std::cos(orbit->state().yaw);
+		if (orbit && orbit_drives) {
+			// The orbit's own yaw: the mouse turns it between ticks, before the camera entity follows. Its drift behind
+			// the character does not count while the same keys stay held: the way a held key goes is kept until the
+			// player turns the camera (its idle time is then 0, since its last tick) or changes keys.
+			const std::pair<double, double> keys{forward, right};
+			if (keys != steer_keys || orbit->state().idle == 0) {
+				steer_yaw = orbit->state().yaw;
+			}
+			steer_keys = keys;
+			fx = -std::sin(steer_yaw);
+			fz = -std::cos(steer_yaw);
 		} else if (const auto w = view_camera ? scene.world_transform(view_camera) : std::nullopt) {
 			const double x = -w->matrix[8], z = -w->matrix[10], length = std::hypot(x, z);
 			if (length > 1e-6) {
@@ -656,9 +682,6 @@ struct Game::Impl {
 				fz = z / length;
 			}
 		}
-		const InputFrame& in = character_input;
-		double forward = (in.is_held(Action::MoveForward) ? 1.0 : 0.0) - (in.is_held(Action::MoveBack) ? 1.0 : 0.0);
-		double right = (in.is_held(Action::MoveRight) ? 1.0 : 0.0) - (in.is_held(Action::MoveLeft) ? 1.0 : 0.0);
 		if (const double length = std::hypot(forward, right); length > 1) {
 			forward /= length;
 			right /= length;
@@ -1318,8 +1341,8 @@ void Game::look(double dx, double dy)
 	if (g.state().phase != GamePhase::Playing || (dx == 0 && dy == 0)) {
 		return;
 	}
-	// A third-person camera takes the look, at its own sensitivity (Milestone 10).
-	if (g.orbit) {
+	// A third-person camera that is the view takes the look, at its own sensitivity (Milestone 10).
+	if (g.orbit && g.orbit_drives) {
 		g.orbit->look(dx, dy);
 		return;
 	}

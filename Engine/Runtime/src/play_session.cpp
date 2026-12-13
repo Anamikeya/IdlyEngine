@@ -102,6 +102,10 @@ void PlaySession::pause() {
 }
 void PlaySession::resume() {
     paused_ = false;
+    // Paused frames showed where the last tick left things; drawing between that tick's two states now would step back.
+    // Everything is drawn where it is until the next tick ends, which then blends on from there.
+    history_.clear();
+    debris_before_.clear();
     if (game_) game_->resume();
 }
 void PlaySession::set_input(const gameplay::InputFrame &input) {

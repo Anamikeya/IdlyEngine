@@ -325,3 +325,21 @@ Cut order if time runs short:
   posed per tick on other paths); gamepad orbit waits for slice 6's input; no `engine.camera` Lua table (the game's
   `switch_shoulder()` and the Shoulder action cover it for now). The camera moves in ticks; the mouse turns its yaw at
   once for movement, and the drawn view catches up through interpolation.
+
+### Slice 5 review fixes (done)
+
+- Q was never bound: `InputMap::shooter_defaults()` had no Shoulder binding, so the key did nothing in the player, the
+  editor's Play or on Android (the earlier test wrote the action straight into the input frame). Now bound.
+- Walking back or sideways with the keys spun the camera without end: the drift behind the character turned the
+  camera, which turned the way the keys move it, which turned the character. The way a held move key goes is now kept
+  while the same keys stay held and the mouse is still; changing keys or turning the camera takes the camera's yaw
+  again. The camera now comes round behind and stops.
+- A `third_person_camera` that is not the primary camera took all the look and steering. It now does so only as the
+  primary camera (or when there is none); otherwise it follows its target, the look and movement go by the primary
+  camera as before, and setup reports it.
+- Resuming a paused or stepped run drew the first frames between the last tick's two states, behind the paused frame.
+  `PlaySession::resume()` now forgets the last tick's history, so frames start from where the paused ones were.
+- Tests: in `third_person_camera_tests` Q through the default input map, keys back/right/left that settle (with the
+  old code the camera ended 2 rad off and still turning, the character off its line), and a non-primary orbit; in
+  `runtime_tests` resuming at 144 Hz, after a pause and after a step, never drawing behind. Each new test was checked
+  to fail with its fix taken out. Windows 785/785 (GNS off in this build, as above).

@@ -96,6 +96,7 @@ public:
 
     bool paused() const { return paused_; }
     void pause();
+    // Also forgets the last tick's history, so the frames after it never draw behind what the paused frames showed.
     void resume();
     // Advances the particles, then the run in whole fixed ticks, at most max_ticks_per_update a call: a long stall drops
     // the backlog instead of catching up in a burst. Nothing while paused, and no tick once a scene load is asked for.

@@ -317,6 +317,114 @@ ENGINE_TEST(the_shoulder_action_moves_the_camera_to_the_other_side)
 	ENGINE_CHECK(l.position(l.camera).x < -0.45);
 }
 
+ENGINE_TEST(q_is_the_shoulder_key_and_swaps_shoulders_through_the_default_input_map)
+{
+	Level l;
+	l.floor();
+	l.character({0, 0, 0});
+	l.orbit();
+	l.begin();
+	InputMap map = InputMap::shooter_defaults();
+	for (int i = 0; i < 30; ++i) l.tick(map.take());
+	ENGINE_CHECK_NEAR(l.view().side, 1.0, 1e-12);
+	// Q down, as GameInput::feed reports it: one press, then held.
+	map.set(code::q, true);
+	InputFrame pressed = map.take();
+	ENGINE_CHECK(pressed.was_pressed(Action::Shoulder));
+	l.tick(pressed);
+	ENGINE_CHECK_NEAR(l.view().side, -1.0, 1e-12);
+	// Held, it does not swap back; released and pressed again, it does.
+	for (int i = 0; i < 10; ++i) l.tick(map.take());
+	ENGINE_CHECK_NEAR(l.view().side, -1.0, 1e-12);
+	map.set(code::q, false);
+	l.tick(map.take());
+	map.set(code::q, true);
+	l.tick(map.take());
+	ENGINE_CHECK_NEAR(l.view().side, 1.0, 1e-12);
+}
+
+ENGINE_TEST(walking_back_or_sideways_with_the_keys_does_not_spin_the_camera)
+{
+	// Moving relative to the camera while it drifts behind the character must settle, not chase itself round: the way
+	// a held key goes is kept while it stays held and the mouse is still.
+	struct Case {
+		Action key;
+		double settled_yaw; // Behind the character once it has turned to where it goes.
+		double dx, dz;      // The way it goes, from yaw 0.
+	};
+	const Case cases[] = {{Action::MoveBack, std::numbers::pi, 0, 1}, {Action::MoveRight, -std::numbers::pi / 2, 1, 0},
+		{Action::MoveLeft, std::numbers::pi / 2, -1, 0}};
+	for (const auto& c : cases) {
+		Level l;
+		l.floor();
+		l.character({0, 0, 0});
+		l.orbit({{"shoulder", 0}});
+		l.begin();
+		l.tick();
+		ENGINE_CHECK_NEAR(l.view().yaw, 0.0, 1e-9);
+		std::vector<double> yaws;
+		for (int i = 0; i < 400; ++i) {
+			l.tick(holding(c.key));
+			yaws.push_back(l.view().yaw);
+		}
+		// It went one way, straight: nearly seven seconds at 4.5 m/s, none of it across.
+		const Vec3 hero = l.position(l.hero);
+		const double along = hero.x * c.dx + hero.z * c.dz, across = hero.x * c.dz - hero.z * c.dx;
+		ENGINE_CHECK(along > 20);
+		ENGINE_CHECK(std::abs(across) < 0.1);
+		// The camera came round behind it and stopped there.
+		ENGINE_CHECK_NEAR(std::abs(std::remainder(yaws.back() - c.settled_yaw, 2 * std::numbers::pi)), 0.0, 0.02);
+		double turned = 0;
+		for (std::size_t i = yaws.size() - 60; i < yaws.size(); ++i) turned += std::abs(std::remainder(yaws[i] - yaws[i - 1], 2 * std::numbers::pi));
+		ENGINE_CHECK(turned < 0.02); // Without the kept way: about 4.6 rad in a second walking back.
+		// Changing keys goes by the camera as it is now: forward is where it looks.
+		const Vec3 before = l.position(l.hero);
+		for (int i = 0; i < 30; ++i) l.tick(holding(Action::MoveForward));
+		const Vec3 after = l.position(l.hero);
+		const double yaw = l.view().yaw;
+		const double moved_x = after.x - before.x, moved_z = after.z - before.z, moved = std::hypot(moved_x, moved_z);
+		ENGINE_REQUIRE(moved > 0.5);
+		ENGINE_CHECK_NEAR(moved_x / moved, -std::sin(yaw), 0.05);
+		ENGINE_CHECK_NEAR(moved_z / moved, -std::cos(yaw), 0.05);
+	}
+}
+
+ENGINE_TEST(a_third_person_camera_that_is_not_the_primary_one_leaves_the_look_and_movement_alone)
+{
+	Level l;
+	l.floor();
+	l.character({0, 0, 0});
+	// The primary camera looks down +X; the orbit is a second, non-primary camera.
+	Components view;
+	view.camera = CameraComponent{};
+	view.camera->primary = true;
+	Transform facing_x = at(0, 5, 0);
+	facing_x.rotation = {0, -std::sin(std::numbers::pi / 4), 0, std::cos(std::numbers::pi / 4)};
+	l.add("View", facing_x, view);
+	Components spectator;
+	spectator.camera = CameraComponent{};
+	spectator.behaviors = {{"third_person_camera", {{"shoulder", 0}}}};
+	l.camera = l.add("Spectator", at(0, 3, 5), spectator);
+	l.begin(false);
+	bool said = false;
+	for (const auto& issue : l.game->setup_issues()) said = said || issue.find("not the primary camera") != std::string::npos;
+	ENGINE_CHECK(said);
+	ENGINE_REQUIRE(l.game->third_person_camera() != nullptr);
+	l.tick();
+	// The mouse does not turn it.
+	l.game->look(500, 200);
+	ENGINE_CHECK_NEAR(l.view().yaw, 0.0, 1e-12);
+	ENGINE_CHECK_NEAR(l.view().pitch, 0.0, 1e-12);
+	// Forward is the primary camera's +X, not the orbit's -Z.
+	for (int i = 0; i < 60; ++i) l.tick(holding(Action::MoveForward));
+	const Vec3 hero = l.position(l.hero);
+	ENGINE_CHECK(hero.x > 2);
+	ENGINE_CHECK_NEAR(hero.z, 0.0, 1e-3);
+	// It still follows its target.
+	for (int i = 0; i < 60; ++i) l.tick();
+	ENGINE_CHECK_NEAR(l.view().pivot.x, l.position(l.hero).x, 1e-2);
+}
+
 ENGINE_TEST(left_alone_the_camera_drifts_round_behind_a_moving_character)
 {
 	Level l;

@@ -253,6 +253,41 @@ ENGINE_TEST(a_third_person_camera_drawn_at_144_hz_never_repeats_or_goes_back)
 	ENGINE_CHECK_EQ(repeated, 0);
 }
 
+ENGINE_TEST(resuming_a_paused_or_stepped_run_never_draws_behind_the_paused_frame)
+{
+	const Arena arena;
+	GameContent content;
+	auto run = start(arena, content);
+	for (int stepped = 0; stepped < 2; ++stepped) {
+		// Walking forward (-Z), paused part way into a tick, perhaps stepped once, then resumed.
+		for (int f = 0; f < 100; ++f) {
+			run->set_input(forward());
+			run->update(frame_144);
+		}
+		run->pause();
+		if (stepped) {
+			run->set_input(forward());
+			ENGINE_REQUIRE(static_cast<bool>(run->step()));
+		}
+		double camera_z = drawn(*run, arena.camera).z, hero_z = drawn(*run, arena.hero).z;
+		run->resume();
+		int no_tick_frames = 0;
+		for (int f = 0; f < 60; ++f) {
+			const auto ticks = run->ticks();
+			run->set_input(forward());
+			run->update(frame_144);
+			if (run->ticks() == ticks) ++no_tick_frames;
+			const double c = drawn(*run, arena.camera).z, h = drawn(*run, arena.hero).z;
+			if (c > camera_z || h > hero_z) std::fprintf(stderr, "frame %d after resuming: camera z %.9f after %.9f, hero z %.9f after %.9f\n", f, c, camera_z, h, hero_z);
+			ENGINE_CHECK(c <= camera_z);
+			ENGINE_CHECK(h <= hero_z);
+			camera_z = c;
+			hero_z = h;
+		}
+		ENGINE_CHECK(no_tick_frames > 0); // Frames that ran no tick were drawn, the case that went back.
+	}
+}
+
 ENGINE_TEST(drawing_interpolated_frames_changes_nothing_the_run_does)
 {
 	const Arena arena;

@@ -50,7 +50,10 @@
 //                  follow_rate 10, return_rate 4, recenter_delay 1.5, recenter_rate 1.5, sensitivity 0.0025, target 0
 //                  (Milestone 10). On a root camera: orbits `target` (an entity ID; 0: the first character) with the look
 //                  input, over a shoulder the Shoulder action swaps, its spring arm kept out of walls
-//                  (third_person_camera.h). Characters then move relative to its yaw. With nothing to follow it stays put.
+//                  (third_person_camera.h). Characters then move relative to its yaw, the way a held move key goes kept
+//                  while the keys and the mouse stay the same (so its drift behind them never turns them round). It takes
+//                  the look and steers only as the primary camera (or with none); otherwise it just follows, and setup
+//                  says so. With nothing to follow it stays put.
 //
 // Physics collision layers used by convention: a ray from the player's weapon skips the player's own body.
 
