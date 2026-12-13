@@ -58,12 +58,15 @@ public:
 	// Its body is moved by physics (not static, not kinematic).
 	[[nodiscard]] virtual bool is_dynamic(EntityId entity) const = 0;
 
-	// ---- Input: actions by name ("Fire", "Interact"), never devices. Unknown names throw ----
+	// ---- Input: actions and axes by name ("Fire", "Interact", "move_x"), never devices. Unknown names throw ----
+	// The game's own (Game.project's input_action and input_axis, Milestone 10) and the fixed actions.
 	[[nodiscard]] virtual bool held(std::string_view action) const = 0;
 	[[nodiscard]] virtual bool pressed(std::string_view action) const = 0;
+	[[nodiscard]] virtual double axis(std::string_view name) const = 0;
 
 	// ---- Animation, effects and ragdolls: visual, carried out by the host after the call ----
-	virtual void play_clip(EntityId entity, std::string_view clip, double blend_seconds) = 0;
+	// `loop` false plays the clip once and holds its last pose.
+	virtual void play_clip(EntityId entity, std::string_view clip, double blend_seconds, bool loop) = 0;
 	// Fires the effect of the entity's particle emitter at a point along a direction.
 	virtual void fire_effect(EntityId entity, const Vector3& point, const Vector3& direction, double strength) = 0;
 	virtual void ragdoll(EntityId entity) = 0;
@@ -97,6 +100,14 @@ public:
 	// Damage to every agent within `radius` of a point, scored like shots; how many it killed.
 	virtual std::size_t horde_damage(const Vector3& center, double radius, double amount) = 0;
 	virtual void horde_kill_all() = 0;
+
+	// ---- Characters (Milestone 10): entities with a character_mover behavior. Any other entity throws ----
+	// The horizontal velocity it should go at in the next tick, in m/s along world X and Z, in place of the input.
+	virtual void character_move(EntityId entity, double x, double z) = 0;
+	// A jump press for the next tick; it waits the jump buffer for the ground.
+	virtual void character_jump(EntityId entity) = 0;
+	[[nodiscard]] virtual bool character_grounded(EntityId entity) const = 0;
+	[[nodiscard]] virtual Vector3 character_velocity(EntityId entity) const = 0;
 
 	// ---- Scenes (Milestone 7, D7). With or without a game ----
 	// Asks for the run to go on in another scene of the project, named as Game.project names scenes ("levels/two.scene"):

@@ -36,6 +36,7 @@ struct ClipRequest {
 	EntityId entity = 0;
 	std::string clip;
 	double blend_seconds = 0.2;
+	bool loop = true; // False: played once, holding its last pose (Milestone 10).
 };
 
 class ScriptWorld final : public ScriptHost {
@@ -45,6 +46,8 @@ public:
 		AssetNamer names;          // A scene's script reference as the package name to load it by.
 		RuntimeLimits limits;
 		std::uint64_t random_seed = 1;
+		// The game's input names (Milestone 10): what engine.input knows besides the fixed actions. Null: the defaults.
+		std::shared_ptr<const gameplay::InputBindings> input;
 	};
 	// Null when no entity of the scene has a script to run. `game` may be null: a scene without one runs scripts too.
 	static std::unique_ptr<ScriptWorld> create(Scene& scene, commands::CommandBus& bus, physics::ScenePhysics& physics,
@@ -90,7 +93,8 @@ public:
 	bool is_dynamic(EntityId entity) const override;
 	bool held(std::string_view action) const override;
 	bool pressed(std::string_view action) const override;
-	void play_clip(EntityId entity, std::string_view clip, double blend_seconds) override;
+	double axis(std::string_view name) const override;
+	void play_clip(EntityId entity, std::string_view clip, double blend_seconds, bool loop) override;
 	void fire_effect(EntityId entity, const Vector3& point, const Vector3& direction, double strength) override;
 	void ragdoll(EntityId entity) override;
 	bool has_game() const override { return game_ != nullptr; }
@@ -101,6 +105,10 @@ public:
 	void horde_set_spawning(EntityId spawner, bool on) override;
 	std::size_t horde_damage(const Vector3& center, double radius, double amount) override;
 	void horde_kill_all() override;
+	void character_move(EntityId entity, double x, double z) override;
+	void character_jump(EntityId entity) override;
+	bool character_grounded(EntityId entity) const override;
+	Vector3 character_velocity(EntityId entity) const override;
 	int score() const override;
 	void add_score(int points, std::string_view message) override;
 	void announce(std::string_view message) override;
@@ -142,6 +150,7 @@ private:
 	std::unique_ptr<ScriptRuntime> runtime_;
 	std::uint64_t ticks_ = 0;
 	gameplay::InputFrame input_;
+	std::shared_ptr<const gameplay::InputBindings> input_names_;
 	std::map<EntityId, Transform> moved_;  // Local transforms scripts set, not applied yet.
 	std::set<EntityId> destroyed_;         // Not applied yet.
 	std::set<EntityId> waiting_;           // Attached, not started.

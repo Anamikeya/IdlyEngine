@@ -10,13 +10,64 @@ graphics driver with OpenGL 4.1, and nothing installed.
   bottom. The game waits behind it at its first moment, so Play starts it exactly as a fresh one.
 - **Playing:** the game holds the mouse. **Esc** pauses, and so does switching to another window.
 - **Pause menu:** **Resume** (or Esc again), **Restart** for a fresh game, **Settings**, **Start screen** and **Quit**.
-- **A game won or lost** shows its score with **Play again**, **Start screen** and **Quit**; R plays again too.
+- **A game won or lost** shows its score with **Play again**, **Start screen** and **Quit**; R plays again too. A game
+  without a time limit (characters alone, such as the Third Person template) shows a score only once a script scored.
 - **Another scene:** a script's `engine.game.load_scene` goes on in another scene of the pack once the tick ends, the
   game going as it was (`docs/SCRIPTING.md`). Restart and Play again start the scene being played again; Start screen
   goes back to the first. A scene the pack does not have is written to the log, and the game goes on where it is.
 - **Settings:** the window's resolution, fullscreen, vsync, the mouse's sensitivity (0.1 to 5 times the game's own) and
   invert Y. Each takes effect at once and is saved at once. Fullscreen uses the screen's own resolution, so the display
   never changes mode; the resolution is the window's.
+
+## Input
+
+A game names its own actions and axes in `Game.project` (Milestone 10), one line each, any number of them:
+
+```
+input_action "Jump" key:Space pad:A
+input_action "Fire" mouse:Left pad:RightTrigger
+input_axis "move_y" keys:S,W pad:LeftY- dead_zone 0.2
+input_axis "look_x" mouse:X pad:RightX scale 1.5 invert 0
+```
+
+- A name is 1 to 32 letters, digits or `_`, starting with a letter; actions and axes share names, so each is named
+  once. At most 64 actions, 64 axes and 16 bindings each.
+- Bindings: `key:<key>`, `mouse:<button>`, `pad:<button>` and `pad:<axis>`; an axis also takes `keys:<negative>,<positive>`
+  (two keys against each other) and `mouse:X` / `mouse:Y` (the mouse's movement). A trailing `-` counts a binding the
+  other way (`pad:LeftY-`: the stick pushed forward, which GLFW reads as negative, is +1). Names are read in any case.
+- An action is down while any of its bindings is: a key or button held, or a stick or trigger past half way (in its
+  direction).
+- An axis adds its bindings, a key giving 1 (times its sign), a stick or trigger its position past `dead_zone`
+  (default 0.15) rescaled to reach 1; the sum is kept within -1 to 1, then times `scale` (default 1), then turned
+  over by `invert 1`. The mouse's movement is added after that clamp, in device units, as the look takes it; a stick
+  bound to a look axis turns it as `1000` device units a second at full tilt.
+- Keys: `A`-`Z`, `0`-`9`, `Space`, `Enter`, `Tab`, `Backspace`, `Insert`, `Delete`, `Left`, `Right`, `Up`, `Down`,
+  `PageUp`, `PageDown`, `Home`, `End`, `CapsLock`, `F1`-`F7`, `F9`-`F12`, `Keypad0`-`Keypad9`, `LeftShift`, `LeftControl`,
+  `LeftAlt`, `RightShift`, `RightControl`, `RightAlt`, `Apostrophe`, `Comma`, `Minus`, `Period`, `Slash`, `Semicolon`,
+  `Equal`, `LeftBracket`, `Backslash`, `RightBracket`, `Grave`. Esc (pause) and F8 (the editor's eject) are the
+  engine's own.
+- Mouse: `Left`, `Right`, `Middle`, `Button4`-`Button8`; `X` and `Y` for axes.
+- Gamepad buttons: `A`, `B`, `X`, `Y`, `LeftBumper`, `RightBumper`, `Back`, `Start`, `Guide`, `LeftThumb`, `RightThumb`,
+  `DpadUp`, `DpadDown`, `DpadLeft`, `DpadRight`; axes: `LeftX`, `LeftY`, `RightX`, `RightY` (-1 to 1, down and right
+  positive), `LeftTrigger`, `RightTrigger` (0 to 1). Names are the Xbox layout's, as GLFW's gamepad mappings give them.
+- A mistake stops the game from opening, with its line: `line 7: 'Spcae' is not a key name (in 'key:Spcae'; ...)`.
+
+A project with no `input_action` or `input_axis` line plays with the engine's fixed actions on their old keys, exactly
+as before: `MoveForward` W, `MoveBack` S, `MoveLeft` A, `MoveRight` D, `Jump` Space, `Sprint` LeftShift, `Fire` the left
+button, `Reload` R, `Interact` E, `Shoulder` Q, the mouse to look; and on a gamepad the D-pad and left stick to move,
+A to jump, the left stick's click to sprint, the right trigger to fire, X to reload, Y to interact, the right bumper for
+the shoulder and the right stick to look. A game that names its input names them all: the defaults are not added to it.
+
+The built-in rules read the fixed names when the game has them: `MoveForward`... `Shoulder` as actions, and the axes
+`move_x`, `move_y` (walking at the stick's speed, so half a stick is half the speed), `look_x` and `look_y`. Scripts read
+any name through `engine.input` (`docs/SCRIPTING.md`).
+
+The first gamepad GLFW knows a mapping for plays, while the game holds the mouse. Whichever device was touched last
+drives: a key or button, or the mouse moved, gives the keyboard and mouse; a pad button, or a stick or trigger pushed past
+half way, gives the pad. Only the driving device's holds and axes count, so a stick resting a little off centre does
+not walk someone who is using the keyboard; a press counts from either. While the pad drives, the mouse's movement is
+kept and added up: once it comes to 2 device units the mouse drives again, with all of that movement, so slow aiming
+is never lost. Android's touch controls give the fixed actions.
 
 ## Where it keeps things
 
@@ -38,12 +89,108 @@ For development and tests; a person never needs them.
 | `--pack <file>` | The pack, when it is not `<exe name>.pak` beside the exe |
 | `--project <folder>` | A project folder instead of a pack, read as the editor has it: `Game.project`, the scenes, `Assets` |
 | `--user-dir <folder>` | Settings and logs there instead of `%LOCALAPPDATA%\<Game>` |
-| `--game-log <file>` | The game's state as text, 20 lines a second: the editor's Play fields, with the player's screen, window, settings and the scene being played (`scene=`) in front and where the camera looks |
+| `--game-log <file>` | The game's state as text, 20 lines a second: the editor's Play fields, with the player's screen, window, settings and the scene being played (`scene=`) in front and where the camera looks. Each script error is said once, on a line of its own after the state line: `script_error=<file>:<line>: <message>` (line breaks as spaces, at most 300 bytes after `=`); `script_errors=N` on the state line still counts them |
 | `--perf-log <file>` | Timings when the program ends, as the editor writes them |
 | `--perf-run <seconds>` | With `--perf-log`: Play starts by itself two seconds in, nobody at the controls, and the program ends after that long. It neither takes the mouse nor the keyboard's focus |
 | `--ui-map <file>` | Where the menus' controls are, for real-input runs |
 | `--capture-dir <folder>` | F12 saves the frame as the GPU drew it, `capture-<n>.ppm`. A screen capture cannot see a fullscreen window, which bypasses the desktop's compositor |
 | `--no-dialogs` | An error that stops the game goes to the log and stderr only |
+
+## Headless
+
+`engine_player --headless [<project folder or .pak>]` plays a game with no window, no renderer and no wall clock, for a
+set number of fixed ticks (60 a second), with input from a text file, and writes the game's state as JSON (Milestone
+10). It is how a script or an assistant plays a game and checks what happened. The same game, input and tick count give
+the same JSON, byte for byte, on every run.
+
+| | |
+|---|---|
+| `--headless [<game>]` | Headless. The game may follow it: a folder is read as `--project`, anything else as `--pack`. Without one, `--project`, `--pack` or `<exe name>.pak` as usual |
+| `--scene <file>` | Play this scene of the game instead of its `start_scene` (a path relative to the project folder, as in `Game.project`) |
+| `--ticks <n>` | How many ticks to play, 1 to 10,000,000; 600 (ten seconds) when not given |
+| `--input <file>` | What is held and pressed on each tick (below). Without it nothing is |
+| `--state <file.json>` | The state goes there instead of stdout |
+| `--state-every <n>` | A state line every `n` ticks, and after the last; without it one line after the last tick |
+| `--capture <file.png>` | Draws one tick's frame, 1024 x 576, and saves it as a PNG. The frame is drawn into a window that is created hidden and never shown or focused, and read back from the renderer's own offscreen target. Needs `materials\` beside the exe and OpenGL 4.1; the state is the same with or without it |
+| `--capture-tick <n>` | The tick `--capture` draws; the last tick when not given |
+| `--user-dir <folder>` | A log there; without it a headless run writes nothing but its state and capture |
+
+`--game-log`, `--perf-log`, `--perf-run`, `--ui-map` and `--capture-dir` need a window and are refused with
+`--headless`; the headless switches are refused without it. A run plays one game: a second `--pack`, `--project` or
+game after `--headless` is refused, not used in place of the first.
+
+The run presses Play on the start screen, then each tick does what the window's loop does, in the same order: the
+mouse's look and the actions, one fixed step of the game, the camera's view, the frame (which poses animations and
+places effects, so it is made each tick even with nothing to draw). A won or lost game goes on to the end screen and the
+ticks go on with nothing held, so a run always writes the lines it was asked for.
+
+A window's frames are drawn between the last two ticks (render interpolation, Milestone 10: each moving entity, debris
+and the camera at how far the clock is into the next tick), so motion is smooth at any refresh rate. A headless frame
+follows a whole tick and is drawn as that tick left it. Interpolation is only drawn: ticks, the state JSON and replays
+are the same with it or without it.
+
+Errors go to stderr, never to a dialog, and the exit code is 1; a run that went to the end exits with 0, whatever
+happened in the game. The player is a Windows program, not a console one: from a console it writes to that console, and
+redirected (CTest, a pipe, `> file`) it writes where it was sent. Git Bash and CTest wait for it to end; PowerShell
+waits only when its output is piped or redirected, for example `.\engine_player.exe --headless ... | Out-Null` or
+`Start-Process -Wait`. What libraries print as they start (Filament's banner with `--capture`) goes to stderr, so stdout
+holds the state alone.
+
+### The input file
+
+One statement per line; `#` starts a comment to the end of the line, and blank lines are skipped. Ticks count from 1,
+the first tick played, and statements go in tick order (of their first tick, so a range starting on tick 1 comes before
+`tick 30`). A tick after `--ticks` is refused. A UTF-8 byte order mark (Notepad, PowerShell 5.1's `-Encoding utf8`) is
+skipped.
+
+```
+tick 1-150: hold MoveForward        # held on ticks 1 to 150, both included
+tick 1-60: look 2.5 0.35            # the mouse's movement on each of those ticks
+tick 30: hold Sprint Fire           # held from tick 30 until released
+tick 40: press Jump                 # held on tick 40 only
+tick 95: release Sprint Fire        # not held from tick 95
+tick 120: hold move_y -1.0          # the old form for the move axes, until released
+tick 160: axis move_y 0.5 move_x 0  # the game's axes: half a stick forward, until their next statement
+tick 170-180: axis look_x 0.25      # a range: 0.25 on those ticks, 0 after
+```
+
+- `hold`, `press` and `release` take one or more of the game's actions (its `input_action` names, or without any the
+  fixed `MoveForward`, `MoveBack`, `MoveLeft`, `MoveRight`, `Jump`, `Sprint`, `Fire`, `Reload`, `Interact`,
+  `Shoulder`), as Lua's `engine.input` names them; the fixed names are always accepted. An action is pressed on the
+  first tick it is held. `hold` takes a single tick (held until released) or a range; `press` and `release` take a
+  single tick.
+- `axis <name> <value>` (Milestone 10, slice 6) sets one or more of the game's axes (`move_x`, `move_y` and its
+  `input_axis` names) to a value from -1000 to 1000 (a stick gives -1 to 1), as the game reads it after the dead zone,
+  scale and inversion. A single tick lasts until the axis's next statement; a range ends after it. `move_x` and `move_y`
+  move at that speed; `look_x` and `look_y` turn as a stick held there would, `1000` device units a second times the
+  value.
+- `hold move_x <v>` and `hold move_y <v>` are the form from before axes, and still mean what they did: `move_y` 0.5 or
+  more is `MoveForward`, -0.5 or less `MoveBack`; `move_x` 0.5 or more is `MoveRight`, -0.5 or less `MoveLeft`; nearer
+  0 is nothing. `release move_y` releases whichever of the two is held.
+- `look <x> <y>` is the mouse's movement in device units, as `Game::look` takes it, without the player's sensitivity or
+  invert Y. Two looks on the same tick add up.
+- A mistake stops the run before it starts, with the file and its line: `input.txt: line 2: there is no action 'Fly':
+  MoveForward, ...` (the game's names are listed).
+
+### The state
+
+One JSON object per line, LF-terminated, keys always in this order. Numbers are the shortest text that reads back as the
+same value; nothing in it is a time of day, a path or a timing.
+
+| Key | |
+|---|---|
+| `tick` | Ticks played by this run (a scene load does not restart it) |
+| `run_ticks` | Ticks of the scene being played |
+| `scene`, `screen`, `paused` | The scene, the screen (`playing` or `ended` in a headless run), and whether the run is paused (a physics error pauses it) |
+| `game` | `null` for a scene without the built-in game; otherwise the HUD (`phase`, `score`, `targets_remaining`, `time_remaining`, `ammo`, `reserve`, `health`...), `grounded`, `game_ticks`, `counters`, `player` (`entity`, `position`, `velocity`, `eye`, `look`) and `standing_targets` |
+| `entities` | Every named entity in scene order: `id`, `name`, `parent`, its own `position`, `rotation` (x y z w) and `scale`, and its `world` position |
+| `scripts` | Each script instance: `entity`, `name`, `script`, `enabled`, and `properties`, each declared property with what `self` holds now (numbers, booleans, text, `[x,y,z]`, `[r,g,b,a]`, `{"entity":id}`, `{"asset":name}`) |
+| `script_error_count`, `script_errors` | How many script errors since the start, and the newest 64 with `script`, `line`, `message`, `callback`, `entity` and `text` (as the log's `script_error=` line) |
+| `issue_count`, `issues` | What the scene being played could not do (a ragdoll or clip that failed, a script's change that could not be made, a `load_scene` that could not load): how many since the scene started, and the newest 64 |
+| `content_problems` | What the last tick's frame could not use from the content, sorted: a missing mesh, texture or material, an animator or emitter that cannot be used, no primary camera. The same text as stderr's `Content:` lines, but there each problem is said once while it lasts, and here every line has all that last for that tick |
+| `physics_error` | The physics error that paused the run (empty when none) |
+
+Strings are UTF-8; a byte that is not part of valid UTF-8 (from a script's text, for example) is written as U+FFFD.
 
 ## The package
 
@@ -72,7 +219,8 @@ player give the same folder, byte for byte.
 
 `Engine/Player` holds three targets. `engine_player_core` is the game behind the menus without a window: the files from
 a pack or a folder, the screens and what each choice does to the run, the settings file and the log; `player_tests`
-drive it. `engine_play_frontend` is the HUD, the game's input and the UI map, on ImGui and GLFW, which the editor's Play
+drive it. It holds the headless runner too (`headless.h`: the input file, the tick loop and the state JSON), which
+`headless_tests` run in-process; `engine.player.headless_command_line` runs the program itself, `--capture` included. `engine_play_frontend` is the HUD, the game's input and the UI map, on ImGui and GLFW, which the editor's Play
 uses too, so both show the same HUD and read the mouse the same way. `engine_player` is the program. Both run the game
 on `runtime::PlaySession`. The player finds its materials and its pack beside itself; no path from the build is
 compiled into it, and it does not link the packager.

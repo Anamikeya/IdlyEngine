@@ -4,6 +4,8 @@
 #include "EditorUI.hpp"
 #include "FileDialog.hpp"
 
+#include <engine/package/package.h>
+
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -385,7 +387,10 @@ void EditorUI::launcher()
 		const auto &t = templates[std::size_t(chosen_template)];
 		std::error_code ec;
 		fs::create_directories(utf8_path(new_project_parent.data()), ec);
-		if (auto made = runtime::create_project_from_template(t, utf8_path(new_project_parent.data()), project_name)) {
+		// A template's .mcp.json is pointed at the MCP relay beside this editor (Milestone 10).
+		const fs::path relay = package::program_folder() / "engine_mcp.exe";
+		if (auto made = runtime::create_project_from_template(t, utf8_path(new_project_parent.data()), project_name,
+		                                                      fs::is_regular_file(relay, ec) ? relay : fs::path())) {
 			enter_project(made.value());
 			if (!launcher_open) {
 				log(Severity::Success, "Made " + project_name + " from the " + t.name + " template, in " + utf8(made.value()));

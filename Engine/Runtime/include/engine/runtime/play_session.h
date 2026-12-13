@@ -11,6 +11,7 @@
 #include <engine/runtime/game_content.h>
 #include <engine/runtime/horde_parts.h>
 #include <engine/runtime/scene_view.h>
+#include <engine/runtime/transform_history.h>
 #include <engine/scripting/script_world.h>
 #include <array>
 #include <chrono>
@@ -43,6 +44,9 @@ struct PlaySessionOptions {
     // The scene's name as Game.project names scenes, for scene_name(); empty for a scene that has none, such as one
     // the editor has not saved in its project.
     std::string scene;
+    // The game's input names (Milestone 10, Game.project's input lines), for the scripts' engine.input; null for the
+    // default ones. Hosts make their InputMap from the same bindings.
+    std::shared_ptr<const gameplay::InputBindings> input;
 };
 
 class PlaySession {
@@ -82,8 +86,20 @@ public:
     // How the run's scene is drawn now.
     SceneView view() const;
 
+    // ---- Render interpolation (Milestone 10): what a frame draws between the last two ticks. Ticks never read it ----
+    // How far the clock is into the next tick, 0 to 1: what update() has not yet spent on ticks over the fixed step. 1
+    // while paused, so a paused or stepped run is drawn as its last tick left it.
+    double interpolation_alpha() const;
+    // Where the entity is drawn at interpolation_alpha(); empty when it is drawn at its scene transform (nothing on its
+    // way up moved in the last tick, or a teleport).
+    std::optional<WorldTransform> drawn_world(EntityId) const;
+    // The debris as drawn at interpolation_alpha(): each piece between its pose before the last tick and now.
+    std::vector<physics::DebrisState> drawn_debris() const;
+    const TransformHistory &transform_history() const { return history_; }
+
     bool paused() const { return paused_; }
     void pause();
+    // Also forgets the last tick's history, so the frames after it never draw behind what the paused frames showed.
     void resume();
     // Advances the particles, then the run in whole fixed ticks, at most max_ticks_per_update a call: a long stall drops
     // the backlog instead of catching up in a burst. Nothing while paused, and no tick once a scene load is asked for.
@@ -165,6 +181,9 @@ private:
     bool paused_ = false;
     std::uint64_t ticks_ = 0;
     std::chrono::nanoseconds accumulated_{0};
+    // Render interpolation: entities' locals around the last tick, and the debris' poses before it.
+    TransformHistory history_;
+    std::map<std::uint64_t, physics::Pose> debris_before_;
 };
 
 } // namespace engine::runtime

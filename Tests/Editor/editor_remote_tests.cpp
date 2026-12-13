@@ -1,0 +1,1592 @@
+// The MCP bridge's editor end (Milestone 10, slices 2 and 3), without a window: every tool on an EditorSession with the
+// Physics Shooter sample's scenes (and scratch projects for the tools that write files), the JSON-RPC handling, the busy
+// wait, the pipe and its discovery file, and engine_mcp.exe connected to it end to end as a child process. Real
+// EditorSession, scenes, assets and Lua; a stand-in RemoteHost. The last test starts the real editor with --hidden: its
+// window is never shown or focused.
+#include "engine/test/test.h"
+
+#include "child_process.h"
+
+#include <engine/assets/importers.h>
+#include <engine/editor/EditorCommands.hpp>
+#include <engine/editor/EditorSession.hpp>
+#include <engine/editor/PropertyMeta.hpp>
+#include <engine/editor/RemoteTools.hpp>
+#include <engine/gameplay/game.h>
+#include <engine/remote/jsonrpc.h>
+#include <engine/remote/pipe.h>
+#include <engine/remote/png.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cctype>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <sstream>
+#include <map>
+#include <string>
+#include <thread>
+#include <variant>
+#include <vector>
+
+using namespace engine;
+using namespace engine::editor;
+using remote::Json;
+
+namespace {
+
+const std::filesystem::path sample = std::filesystem::path(GAMEENGINE_TEST_SAMPLES_DIR) / "PhysicsShooter";
+const std::filesystem::path relay = std::filesystem::path(ENGINE_MCP_EXE);
+
+struct FakeHost final : RemoteHost {
+	MessageLog lines;
+	CommandRegistry *commands = nullptr;
+	bool is_busy = false;
+	std::function<bool()> busy_when; // Also busy while this says so (a drag in the session, say).
+	std::vector<std::filesystem::path> documents;
+	const MessageLog *messages() const override { return &lines; }
+	const CommandRegistry *registry() const override { return commands; }
+	bool busy() const override { return is_busy || (busy_when && busy_when()); }
+	void log(Severity severity, std::string text, LogLink link) override { lines.add({severity, std::move(text), std::move(link)}); }
+	void document_changed(const std::filesystem::path &file) override { documents.push_back(file); }
+};
+
+// The sample open in the editor, with its main scene loaded.
+struct Editor {
+	EditorSession s;
+	FakeHost host;
+	RemoteTools tools{s, host};
+	explicit Editor(const char *scene = "physics_shooter.scene")
+	{
+		ENGINE_REQUIRE(s.open_project(sample));
+		ENGINE_REQUIRE(s.load(sample / scene));
+	}
+	// An empty project of its own in `folder`, for the tools that write files (never the sample's).
+	Editor(const std::filesystem::path &folder, std::nullptr_t)
+	{
+		std::filesystem::create_directories(folder / "Assets");
+		ENGINE_REQUIRE(s.open_project(folder));
+	}
+	// A tool's result, which must not be an error, read as JSON.
+	Json call(std::string_view tool, std::string_view arguments = "{}")
+	{
+		auto args = remote::parse_json(arguments);
+		ENGINE_REQUIRE(args);
+		const auto result = tools.call(tool, args.value());
+		ENGINE_REQUIRE(result.content.size() == 1);
+		if (result.is_error) engine::test::report_failure(__FILE__, __LINE__, std::string(tool) + ": " + result.content[0].text);
+		ENGINE_REQUIRE(!result.is_error);
+		auto value = remote::parse_json(result.content[0].text);
+		ENGINE_REQUIRE(value);
+		return value.value();
+	}
+	// A tool's error text, which it must be.
+	std::string refused(std::string_view tool, std::string_view arguments = "{}")
+	{
+		auto args = remote::parse_json(arguments);
+		ENGINE_REQUIRE(args);
+		const auto result = tools.call(tool, args.value());
+		ENGINE_REQUIRE(result.is_error);
+		ENGINE_REQUIRE(result.content.size() == 1);
+		return result.content[0].text;
+	}
+	EntityId find(const std::string &name) const
+	{
+		for (const auto &e : s.scene().snapshot().entities)
+			if (e.name == name) return e.id;
+		return 0;
+	}
+};
+
+bool mentions(const std::string &text, std::string_view part) { return text.find(part) != std::string::npos; }
+
+std::filesystem::path scratch(const std::string &name)
+{
+	const auto folder = std::filesystem::temp_directory_path() / ("editor_remote_tests_" + name + "_" + std::to_string(remote::current_process_id()));
+	std::filesystem::remove_all(folder);
+	std::filesystem::create_directories(folder);
+	return folder;
+}
+
+std::uint64_t count(const Json &value) { return std::uint64_t(value.as_integer().value_or(-1)); }
+
+} // namespace
+
+// ---- The read tools ----
+
+ENGINE_TEST(editor_status_says_what_is_open)
+{
+	Editor e;
+	e.s.select(e.s.scene().snapshot().entities.front().id);
+	e.host.is_busy = true;
+	const auto status = e.call("editor_status");
+	ENGINE_CHECK(mentions(status.find("project")->as_string(), "PhysicsShooter"));
+	ENGINE_CHECK_EQ(status.find("scene")->as_string(), std::string("physics_shooter.scene"));
+	ENGINE_CHECK(mentions(status.find("scene_file")->as_string(), "physics_shooter.scene"));
+	ENGINE_CHECK_EQ(status.find("play_state")->as_string(), std::string("editing"));
+	ENGINE_CHECK_EQ(count(*status.find("entities")), std::uint64_t(e.s.scene().size()));
+	ENGINE_CHECK(*status.find("dirty") == Json(false));
+	ENGINE_CHECK(*status.find("busy") == Json(true));
+	ENGINE_CHECK_EQ(status.find("selection")->size(), std::size_t(1));
+	ENGINE_CHECK(status.find("history")->find("latest")->size() >= 1); // "Load Scene".
+	ENGINE_CHECK(status.find("tools_ready")->size() >= 8);
+}
+
+ENGINE_TEST(scene_entities_pages_and_filters)
+{
+	Editor e;
+	const auto all = e.s.scene().snapshot().entities;
+	const auto first = e.call("scene_entities");
+	ENGINE_CHECK_EQ(count(*first.find("total")), std::uint64_t(all.size()));
+	ENGINE_CHECK_EQ(first.find("entities")->size(), std::min<std::size_t>(all.size(), 200));
+	// Pages of 5 from a cursor cover every entity once, in scene order.
+	std::vector<std::uint64_t> seen;
+	Json cursor(0);
+	while (!cursor.is_null()) {
+		const auto page = e.call("scene_entities", "{\"limit\":5,\"cursor\":" + remote::to_json(cursor) + "}");
+		ENGINE_CHECK(page.find("entities")->size() <= 5);
+		for (const auto &entity : page.find("entities")->items()) seen.push_back(count(*entity.find("id")));
+		cursor = *page.find("cursor");
+	}
+	ENGINE_REQUIRE(seen.size() == all.size());
+	for (std::size_t i = 0; i < all.size(); ++i) ENGINE_CHECK_EQ(seen[i], std::uint64_t(all[i].id));
+	// By component: exactly the entities with a camera; each says it has one.
+	std::size_t cameras = 0;
+	for (const auto &entity : all) cameras += entity.components.camera ? 1 : 0;
+	ENGINE_REQUIRE(cameras > 0);
+	const auto with_camera = e.call("scene_entities", "{\"component\":\"camera\"}");
+	ENGINE_CHECK_EQ(count(*with_camera.find("total")), std::uint64_t(cameras));
+	for (const auto &entity : with_camera.find("entities")->items()) {
+		bool has = false;
+		for (const auto &c : entity.find("components")->items()) has = has || c.as_string() == "camera";
+		ENGINE_CHECK(has);
+	}
+	// By name, in any case.
+	const auto &named = all.front().name;
+	std::string upper = named;
+	for (auto &c : upper) c = char(std::toupper(static_cast<unsigned char>(c)));
+	const auto by_name = e.call("scene_entities", "{\"filter\":" + remote::json_quote(upper) + "}");
+	ENGINE_CHECK(count(*by_name.find("total")) >= 1);
+	ENGINE_CHECK(e.call("scene_entities", "{\"filter\":\"no entity is called this\"}").find("entities")->size() == 0);
+	ENGINE_CHECK(mentions(e.refused("scene_entities", "{\"component\":\"wheel\"}"), "must be one of"));
+}
+
+ENGINE_TEST(entity_get_gives_components_as_the_inspectors_text)
+{
+	Editor e;
+	EntityRecord with_mesh;
+	for (const auto &entity : e.s.scene().snapshot().entities)
+		if (entity.components.mesh && entity.parent == 0 && !entity.name.empty()) {
+			with_mesh = entity;
+			break;
+		}
+	ENGINE_REQUIRE(with_mesh.id != 0);
+	const auto got = e.call("entity_get", "{\"id\":" + std::to_string(with_mesh.id) + "}");
+	ENGINE_CHECK_EQ(got.find("name")->as_string(), with_mesh.name);
+	ENGINE_CHECK(got.find("world")->find("position")->size() == 3);
+	const Json &components = *got.find("components");
+	ENGINE_REQUIRE(components.size() >= 2);
+	ENGINE_CHECK_EQ(components[0].find("component")->as_string(), std::string("transform"));
+	// The transform's text reads back into the same transform, as the Inspector's Paste Component would.
+	Transform read;
+	ENGINE_REQUIRE(component_from_text(transform_properties(), components[0].find("text")->as_string(), read));
+	ENGINE_CHECK_NEAR(read.position.x, with_mesh.transform.position.x, 1e-9);
+	ENGINE_CHECK_NEAR(read.position.y, with_mesh.transform.position.y, 1e-9);
+	ENGINE_CHECK_NEAR(read.scale.z, with_mesh.transform.scale.z, 1e-9);
+	const auto mesh_text = components[1].find("text")->as_string();
+	ENGINE_CHECK(mesh_text.starts_with("COMPONENT Mesh Renderer\n"));
+	MeshComponent mesh;
+	ENGINE_REQUIRE(component_from_text(mesh_properties(), mesh_text, mesh));
+	ENGINE_CHECK((mesh.color == with_mesh.components.mesh->color));
+
+	// By name, when the name is the only one.
+	std::map<std::string, int> names;
+	for (const auto &entity : e.s.scene().snapshot().entities) ++names[entity.name];
+	std::string unique;
+	for (const auto &[name, n] : names)
+		if (n == 1 && !name.empty()) { unique = name; break; }
+	ENGINE_REQUIRE(!unique.empty());
+	ENGINE_CHECK_EQ(count(*e.call("entity_get", "{\"name\":" + remote::json_quote(unique) + "}").find("id")), std::uint64_t(e.find(unique)));
+	ENGINE_CHECK(mentions(e.refused("entity_get", "{\"id\":999999}"), "No entity has the id 999999"));
+	ENGINE_CHECK(mentions(e.refused("entity_get", "{\"name\":\"nobody\"}"), "No entity is called"));
+	ENGINE_CHECK(mentions(e.refused("entity_get"), "needs an id or a name"));
+}
+
+ENGINE_TEST(entity_get_shows_scripts_and_behaviors)
+{
+	Editor e;
+	bool script = false, behavior = false;
+	for (const auto &entity : e.s.scene().snapshot().entities) {
+		if (!(entity.components.script && !script) && !(!entity.components.behaviors.empty() && !behavior)) continue;
+		const auto got = e.call("entity_get", "{\"id\":" + std::to_string(entity.id) + "}");
+		for (const auto &c : got.find("components")->items()) {
+			const auto &text = c.find("text")->as_string();
+			if (c.find("component")->as_string() == "script") {
+				ENGINE_CHECK(text.starts_with("SCRIPT " + assets::to_string(assets::AssetId{entity.components.script->script.id})));
+				script = true;
+			}
+			if (c.find("component")->as_string() == "behavior") {
+				ENGINE_CHECK(text.starts_with("BEHAVIOR "));
+				behavior = true;
+			}
+		}
+	}
+	ENGINE_CHECK(script);
+	ENGINE_CHECK(behavior);
+}
+
+ENGINE_TEST(assets_list_and_asset_info_describe_the_project)
+{
+	Editor e;
+	const auto all = e.call("assets_list");
+	ENGINE_CHECK_EQ(count(*all.find("total")), std::uint64_t(e.s.assets().size()));
+	const auto scripts = e.call("assets_list", "{\"type\":\"script\"}");
+	ENGINE_REQUIRE(count(*scripts.find("total")) >= 5);
+	for (const auto &a : scripts.find("assets")->items()) ENGINE_CHECK_EQ(a.find("type")->as_string(), std::string("script"));
+	const auto page = e.call("assets_list", "{\"limit\":2}");
+	ENGINE_CHECK_EQ(page.find("assets")->size(), std::size_t(2));
+	ENGINE_CHECK(count(*page.find("cursor")) == 2);
+
+	// A script: by path (with or without Assets/) and by id, with what it declares.
+	const auto gate = e.call("asset_info", "{\"asset\":\"Scripts/Gate.lua\"}");
+	ENGINE_CHECK_EQ(gate.find("type")->as_string(), std::string("script"));
+	ENGINE_REQUIRE(gate.find("script") != nullptr);
+	ENGINE_CHECK(gate.find("script")->find("callbacks")->size() >= 1);
+	const auto id = gate.find("id")->as_string();
+	ENGINE_CHECK_EQ(std::string(e.call("asset_info", "{\"asset\":\"" + id + "\"}").find("path")->as_string()), std::string("Scripts/Gate.lua"));
+	ENGINE_CHECK_EQ(std::string(e.call("asset_info", "{\"asset\":\"Assets/Scripts/Gate.lua\"}").find("id")->as_string()), id);
+	// The scene's entities that use it.
+	std::size_t users = 0;
+	for (const auto &entity : e.s.scene().snapshot().entities) users += entity.components.script && entity.components.script->script.path == "Scripts/Gate.lua" ? 1 : 0;
+	ENGINE_CHECK_EQ(gate.find("used_by")->size(), users);
+	// A material, with its values as the file writes them.
+	const auto glass = e.call("asset_info", "{\"asset\":\"materials/glass.material\"}");
+	ENGINE_CHECK_EQ(glass.find("type")->as_string(), std::string("material"));
+	ENGINE_CHECK(mentions(glass.find("material")->as_string(), "ENGINE_MATERIAL"));
+	ENGINE_CHECK(mentions(e.refused("asset_info", "{\"asset\":\"nothing/here.png\"}"), "No asset nothing/here.png"));
+	ENGINE_CHECK(mentions(e.refused("asset_info", "{\"asset\":\"../Game.project\"}"), "No asset"));
+}
+
+ENGINE_TEST(script_read_gives_the_files_text)
+{
+	Editor e;
+	const auto read = e.call("script_read", "{\"asset\":\"Scripts/Gate.lua\"}");
+	const auto text = e.s.script_text(*assets::parse_asset_id(read.find("id")->as_string()));
+	ENGINE_REQUIRE(text);
+	ENGINE_CHECK_EQ(read.find("text")->as_string(), text.value());
+	ENGINE_CHECK(mentions(e.refused("script_read", "{\"asset\":\"materials/glass.material\"}"), "is not a script"));
+}
+
+ENGINE_TEST(commands_list_lists_the_editors_commands)
+{
+	Editor e;
+	// With no registry: the default table, none runnable.
+	const auto table = e.call("commands_list");
+	ENGINE_CHECK(table.find("commands")->size() > 50);
+	const auto mcp = e.call("commands_list", "{\"filter\":\"allow mcp\"}");
+	ENGINE_REQUIRE(mcp.find("commands")->size() == 1);
+	ENGINE_CHECK_EQ((*mcp.find("commands"))[0].find("id")->as_string(), std::string("Edit.AllowMcp"));
+	// With the editor's registry: whether each can run now, and toggles that are on.
+	CommandRegistry registry;
+	for (auto info : default_command_table()) ENGINE_REQUIRE(registry.add(std::move(info)));
+	ENGINE_REQUIRE(registry.bind("Edit.AllowMcp", [] {}, [] { return true; }, [] { return true; }));
+	e.host.commands = &registry;
+	const auto bound = e.call("commands_list", "{\"filter\":\"Edit.AllowMcp\"}");
+	ENGINE_REQUIRE(bound.find("commands")->size() == 1);
+	const Json &row = (*bound.find("commands"))[0];
+	ENGINE_CHECK(*row.find("enabled") == Json(true));
+	ENGINE_CHECK(*row.find("checked") == Json(true));
+	const auto save = e.call("commands_list", "{\"filter\":\"File.Save\"}");
+	ENGINE_REQUIRE(save.find("commands")->size() >= 1);
+	ENGINE_CHECK_EQ((*save.find("commands"))[0].find("shortcut")->as_string(), std::string("Ctrl+S"));
+}
+
+ENGINE_TEST(log_read_follows_the_message_log_from_a_cursor)
+{
+	Editor e;
+	auto &log = e.host.lines;
+	log.add({Severity::Info, "first"});
+	log.add({Severity::Warning, "second", LogLink::entity(7, "Seven")});
+	log.add({Severity::Info, "typed in the console", {}, true});
+	const auto read = e.call("log_read");
+	ENGINE_REQUIRE(read.find("entries")->size() == 2); // The Console's own lines are left out.
+	ENGINE_CHECK_EQ((*read.find("entries"))[0].find("text")->as_string(), std::string("first"));
+	ENGINE_CHECK_EQ((*read.find("entries"))[1].find("severity")->as_string(), std::string("warning"));
+	ENGINE_CHECK_EQ(count(*(*read.find("entries"))[1].find("link")->find("id")), std::uint64_t(7));
+	const auto cursor = count(*read.find("cursor"));
+	ENGINE_CHECK_EQ(cursor, std::uint64_t(3));
+	// Only what came since; clearing the log does not start the count again.
+	ENGINE_CHECK(e.call("log_read", "{\"cursor\":3}").find("entries")->size() == 0);
+	log.clear();
+	log.add({Severity::Error, "third"});
+	const auto after = e.call("log_read", "{\"cursor\":3}");
+	ENGINE_REQUIRE(after.find("entries")->size() == 1);
+	ENGINE_CHECK_EQ((*after.find("entries"))[0].find("text")->as_string(), std::string("third"));
+	ENGINE_CHECK_EQ(count(*(*after.find("entries"))[0].find("seq")), std::uint64_t(3));
+	// A limit, then the rest from the cursor it gives.
+	for (int i = 0; i < 10; ++i) log.add({Severity::Info, "line " + std::to_string(i)});
+	const auto some = e.call("log_read", "{\"cursor\":4,\"limit\":4}");
+	ENGINE_CHECK_EQ(some.find("entries")->size(), std::size_t(4));
+	const auto rest = e.call("log_read", "{\"cursor\":" + std::to_string(count(*some.find("cursor"))) + "}");
+	ENGINE_CHECK_EQ(rest.find("entries")->size(), std::size_t(6));
+	ENGINE_CHECK_EQ((*rest.find("entries"))[0].find("text")->as_string(), std::string("line 4"));
+	// Lines that fell out of the log are counted as dropped.
+	for (std::size_t i = 0; i < MessageLog::limit; ++i) log.add({Severity::Info, "flood"});
+	const auto late = e.call("log_read", "{\"cursor\":0,\"limit\":1}");
+	ENGINE_CHECK(count(*late.find("dropped")) > 0);
+}
+
+ENGINE_TEST(game_state_is_the_headless_runners_json_in_play)
+{
+	Editor e;
+	const auto editing = e.call("game_state");
+	ENGINE_CHECK_EQ(editing.find("play_state")->as_string(), std::string("editing"));
+	ENGINE_REQUIRE(e.s.play());
+	(void)e.s.frame(1.5);
+	ENGINE_REQUIRE(e.s.game() != nullptr);
+	e.s.game()->start();
+	for (int i = 0; i < 30; ++i) {
+		(void)e.s.frame(1.5);
+		e.s.update(EditorSession::fixed_step);
+	}
+	const auto state = e.call("game_state");
+	ENGINE_CHECK_EQ(count(*state.find("tick")), std::uint64_t(e.s.runtime_ticks()));
+	ENGINE_CHECK_EQ(state.find("screen")->as_string(), std::string("playing"));
+	ENGINE_REQUIRE(state.find("game")->is_object());
+	ENGINE_CHECK_EQ(state.find("game")->find("phase")->as_string(), std::string("playing"));
+	ENGINE_CHECK(state.find("entities")->size() > 0);
+	ENGINE_CHECK(state.find("scripts")->size() > 0);
+	ENGINE_CHECK(state.find("script_errors")->is_array());
+	// The same tick gives the same bytes.
+	const auto again = e.tools.call("game_state", Json::object());
+	auto reread = remote::parse_json(again.content[0].text);
+	ENGINE_REQUIRE(reread);
+	ENGINE_CHECK((reread.value() == state));
+	ENGINE_REQUIRE(e.s.stop());
+}
+
+ENGINE_TEST(every_tool_runs_and_bad_arguments_are_errors)
+{
+	// Slice 2 answered "not available yet" for the tools slice 3 adds; now every tool of the table runs.
+	Editor e;
+	for (const auto &tool : remote::tool_table()) ENGINE_CHECK(tool.ready);
+	const auto before = e.s.editor_scene().snapshot();
+	const auto history = e.s.history_names();
+	// A change that cannot be made changes nothing and adds no step.
+	ENGINE_CHECK(mentions(e.refused("entity_delete", "{\"ids\":[999999]}"), "No entity has the id 999999"));
+	ENGINE_CHECK((e.s.editor_scene().snapshot() == before));
+	ENGINE_CHECK((e.s.history_names() == history));
+	ENGINE_CHECK(mentions(e.refused("no_such_tool"), "No tool no_such_tool"));
+	ENGINE_CHECK(mentions(e.refused("scene_entities", "{\"limit\":0}"), "at least 1"));
+	ENGINE_CHECK(mentions(e.refused("editor_status", "{\"x\":1}"), "no argument \"x\""));
+	ENGINE_CHECK(mentions(e.refused("entity_create", "{}"), "needs the argument \"name\""));
+}
+
+ENGINE_TEST(jsonrpc_calls_are_answered_by_id)
+{
+	Editor e;
+	namespace rpc = remote::rpc;
+	const auto answer = [&](std::string_view line) {
+		auto read = rpc::read_message(e.tools.handle(line));
+		ENGINE_REQUIRE(std::holds_alternative<rpc::Message>(read));
+		return std::get<rpc::Message>(read);
+	};
+	const auto status = answer("{\"jsonrpc\":\"2.0\",\"id\":41,\"method\":\"tools/call\",\"params\":{\"name\":\"editor_status\",\"arguments\":{}}}");
+	ENGINE_CHECK(status.id == Json(41));
+	ENGINE_CHECK(*status.result.find("isError") == Json(false));
+	ENGINE_CHECK(answer("{\"jsonrpc\":\"2.0\",\"id\":\"x\",\"method\":\"ping\"}").id == Json("x"));
+	ENGINE_CHECK(answer("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}").result == remote::tool_list());
+	ENGINE_CHECK(answer("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"other\"}").error.has_value());
+	ENGINE_CHECK(answer("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"x\"}}").error.has_value());
+	ENGINE_CHECK(answer("broken").error.has_value());
+	ENGINE_CHECK(e.tools.handle("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\"}").empty());
+}
+
+// ---- The pipe and the discovery file ----
+
+ENGINE_TEST(mcp_off_opens_no_pipe_and_writes_no_file)
+{
+	const auto folder = scratch("off");
+	{
+		McpServer server;
+		ENGINE_CHECK(!server.running());
+		ENGINE_CHECK(!server.connected());
+		ENGINE_CHECK(std::filesystem::is_empty(folder));
+		remote::PipeClient client;
+		const auto none = client.connect(remote::editor_pipe_name(remote::current_process_id()), 0, 100);
+		ENGINE_REQUIRE(!none);
+		ENGINE_CHECK(none.error().code == ErrorCode::NotFound);
+	}
+	std::filesystem::remove_all(folder);
+}
+
+ENGINE_TEST(mcp_server_serves_one_client_and_removes_its_file)
+{
+	Editor e;
+	const auto folder = scratch("server");
+	McpServer server;
+	ENGINE_REQUIRE(server.start(folder));
+	server.describe(e.s.project(), e.s.scene_name());
+	const auto file = server.discovery_file();
+	ENGINE_REQUIRE(std::filesystem::exists(file));
+	const auto endpoints = remote::find_endpoints(folder);
+	ENGINE_REQUIRE(endpoints.size() == 1);
+	ENGINE_CHECK_EQ(endpoints[0].pid, remote::current_process_id());
+	ENGINE_CHECK_EQ(endpoints[0].scene, std::string("physics_shooter.scene"));
+	ENGINE_CHECK(mentions(endpoints[0].project, "PhysicsShooter"));
+	ENGINE_CHECK_EQ(endpoints[0].pipe, server.pipe_name());
+
+	remote::PipeClient client, second;
+	ENGINE_REQUIRE(client.connect(server.pipe_name(), remote::current_process_id()));
+	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+	while (!server.connected() && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+	ENGINE_CHECK(server.connected());
+	// A second client is refused while the first is attached.
+	const auto refused = second.connect(server.pipe_name(), remote::current_process_id(), 200);
+	ENGINE_REQUIRE(!refused);
+	ENGINE_CHECK(refused.error().code == ErrorCode::Conflict);
+	// A call goes in, runs when the server is pumped, and its answer comes back.
+	ENGINE_REQUIRE(client.send(remote::rpc::request(Json(5), "tools/call", Json::object({{"name", "scene_entities"}, {"arguments", Json::object({{"limit", 3}})}}))));
+	std::size_t handled = 0;
+	while (handled == 0 && std::chrono::steady_clock::now() < until + std::chrono::seconds(2)) {
+		handled = server.pump(e.tools);
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	ENGINE_CHECK_EQ(handled, std::size_t(1));
+	auto line = client.receive(2000);
+	ENGINE_REQUIRE(line);
+	auto read = remote::rpc::read_message(line.value().text);
+	ENGINE_REQUIRE(std::holds_alternative<remote::rpc::Message>(read));
+	const auto &message = std::get<remote::rpc::Message>(read);
+	ENGINE_CHECK(message.id == Json(5));
+	auto page = remote::parse_json((*message.result.find("content"))[0].find("text")->as_string());
+	ENGINE_REQUIRE(page);
+	ENGINE_CHECK_EQ(page.value().find("entities")->size(), std::size_t(3));
+	// Another scene: the discovery file follows.
+	server.describe(e.s.project(), "horde_arena.scene");
+	ENGINE_CHECK_EQ(std::string(remote::find_endpoints(folder)[0].scene), std::string("horde_arena.scene"));
+	server.stop();
+	ENGINE_CHECK(!std::filesystem::exists(file));
+	ENGINE_CHECK(!server.running());
+	std::filesystem::remove_all(folder);
+}
+
+namespace {
+
+bool wait_for(const std::function<bool()> &done)
+{
+	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+	while (!done()) {
+		if (std::chrono::steady_clock::now() > until) return false;
+		std::this_thread::sleep_for(std::chrono::milliseconds(2));
+	}
+	return true;
+}
+
+std::string file_text(const std::filesystem::path &file)
+{
+	std::ifstream in(file, std::ios::binary);
+	std::stringstream text;
+	text << in.rdbuf();
+	return text.str();
+}
+
+} // namespace
+
+ENGINE_TEST(project_opened_by_a_relative_path_is_absolute_in_the_discovery_file_and_status)
+{
+	// `engine_editor --mcp --project ..\..\Games\Arena`: the relay, in another working directory, must still match it.
+	auto relative = std::filesystem::relative(sample, std::filesystem::current_path());
+	ENGINE_REQUIRE(!relative.empty());
+	ENGINE_REQUIRE(relative.is_relative());
+	EditorSession s;
+	ENGINE_REQUIRE(s.open_project(relative));
+	ENGINE_REQUIRE(s.load(relative / "physics_shooter.scene"));
+	const auto expected = std::filesystem::weakly_canonical(sample);
+	const auto same = [&](const std::string &utf8) {
+		const std::filesystem::path path(std::u8string(utf8.begin(), utf8.end()));
+		std::error_code ignored;
+		return path.is_absolute() && std::filesystem::equivalent(path, expected, ignored);
+	};
+	FakeHost host;
+	RemoteTools tools(s, host);
+	auto read = remote::parse_json(tools.call("editor_status", Json::object({})).content[0].text);
+	ENGINE_REQUIRE(read);
+	const auto status = read.value();
+	ENGINE_CHECK(same(status.find("project")->as_string()));
+	const std::string scene_file = status.find("scene_file")->as_string();
+	ENGINE_CHECK(std::filesystem::path(std::u8string(scene_file.begin(), scene_file.end())).is_absolute());
+
+	const auto folder = scratch("relative");
+	{
+		McpServer server;
+		ENGINE_REQUIRE(server.start(folder));
+		server.describe(s.project(), s.scene_name());
+		const auto endpoints = remote::find_endpoints(folder);
+		ENGINE_REQUIRE(endpoints.size() == 1);
+		ENGINE_CHECK(same(endpoints[0].project));
+		// What the relay does with --project: the editor is found by the folder however it was spelled.
+		ENGINE_CHECK(remote::choose_endpoint(endpoints, sample));
+	}
+	std::filesystem::remove_all(folder);
+}
+
+ENGINE_TEST(discovery_file_rewrite_that_failed_is_tried_again)
+{
+	Editor e;
+	const auto folder = scratch("retry");
+	{
+		McpServer server;
+		ENGINE_REQUIRE(server.start(folder));
+		server.describe(e.s.project(), "physics_shooter.scene");
+		const auto file = server.discovery_file();
+		ENGINE_CHECK(mentions(file_text(file), "physics_shooter.scene"));
+		// A reader (or a virus scanner) holds the file without FILE_SHARE_DELETE: the rename over it fails.
+		HANDLE held = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+		ENGINE_REQUIRE(held != INVALID_HANDLE_VALUE);
+		server.describe(e.s.project(), "horde_arena.scene");
+		ENGINE_CHECK(mentions(file_text(file), "physics_shooter.scene"));
+		CloseHandle(held);
+		// The same description again, as the next frame gives it: written now.
+		server.describe(e.s.project(), "horde_arena.scene");
+		ENGINE_CHECK(mentions(file_text(file), "horde_arena.scene"));
+		const auto endpoints = remote::find_endpoints(folder);
+		ENGINE_REQUIRE(endpoints.size() == 1);
+		ENGINE_CHECK_EQ(endpoints[0].scene, std::string("horde_arena.scene"));
+	}
+	std::filesystem::remove_all(folder);
+}
+
+ENGINE_TEST(mcp_server_drops_the_calls_of_a_client_that_left)
+{
+	// A relay sends a call while the editor's loop is stalled, and is killed; the next relay, whose ids also start at 1,
+	// must get only answers to its own calls, and the first relay's call must not run.
+	Editor e;
+	const auto folder = scratch("left");
+	std::atomic<int> woken{0};
+	{
+		McpServer server;
+		ENGINE_REQUIRE(server.start(folder));
+		server.set_wake([&] { ++woken; });
+		remote::PipeClient first, second;
+		ENGINE_REQUIRE(first.connect(server.pipe_name(), remote::current_process_id()));
+		ENGINE_CHECK(wait_for([&] { return server.connected(); }));
+		ENGINE_REQUIRE(first.send(remote::rpc::request(Json(1), "tools/call", Json::object({{"name", "scene_entities"}, {"arguments", Json::object({})}}))));
+		ENGINE_CHECK(wait_for([&] { return woken.load() >= 2; })); // One wake for the client, one for its call.
+		first.close();
+		ENGINE_CHECK(wait_for([&] { return !server.connected(); }));
+		ENGINE_REQUIRE(second.connect(server.pipe_name(), remote::current_process_id(), 2000));
+		ENGINE_CHECK(wait_for([&] { return server.connected(); }));
+		ENGINE_REQUIRE(second.send(remote::rpc::request(Json(1), "tools/call", Json::object({{"name", "editor_status"}, {"arguments", Json::object({})}}))));
+		std::size_t handled = 0;
+		ENGINE_CHECK(wait_for([&] {
+			handled += server.pump(e.tools);
+			return handled > 0;
+		}));
+		ENGINE_CHECK_EQ(handled, std::size_t(1));
+		auto line = second.receive(2000);
+		ENGINE_REQUIRE(line);
+		auto read = remote::rpc::read_message(line.value().text);
+		ENGINE_REQUIRE(std::holds_alternative<remote::rpc::Message>(read));
+		const auto &message = std::get<remote::rpc::Message>(read);
+		ENGINE_CHECK(message.id == Json(1));
+		auto status = remote::parse_json((*message.result.find("content"))[0].find("text")->as_string());
+		ENGINE_REQUIRE(status);
+		ENGINE_CHECK(status.value().find("play_state") != nullptr); // editor_status's answer, not scene_entities'.
+		ENGINE_CHECK(status.value().find("entities") == nullptr || !status.value().find("entities")->is_array());
+		const auto nothing = second.receive(100);
+		ENGINE_REQUIRE(!nothing);
+		ENGINE_CHECK(nothing.error().code == ErrorCode::Conflict);
+		server.stop();
+	}
+	std::filesystem::remove_all(folder);
+}
+
+ENGINE_TEST(mcp_control_is_off_until_turned_on)
+{
+	// What Edit > Allow MCP Control and --mcp drive: made, pumped and given scene changes, it opens nothing.
+	Editor e;
+	const auto folder = scratch("control_off");
+	std::vector<std::string> notes;
+	{
+		McpControl control(e.s, e.host, [&](Severity, std::string text) { notes.push_back(std::move(text)); });
+		control.discovery_folder = folder;
+		ENGINE_CHECK(!control.on());
+		for (int frame = 0; frame < 3; ++frame) control.pump();
+		ENGINE_REQUIRE(e.s.load(sample / "horde_arena.scene"));
+		control.pump();
+		control.set(false);
+		ENGINE_CHECK(!control.on());
+		ENGINE_CHECK(control.server() == nullptr);
+		ENGINE_CHECK(std::filesystem::is_empty(folder));
+		ENGINE_CHECK(notes.empty());
+		remote::PipeClient client;
+		const auto none = client.connect(remote::editor_pipe_name(remote::current_process_id()), 0, 100);
+		ENGINE_REQUIRE(!none);
+		ENGINE_CHECK(none.error().code == ErrorCode::NotFound);
+		// Turned on, the pipe and the file appear; off again, both go.
+		control.set(true);
+		ENGINE_REQUIRE(control.on());
+		ENGINE_CHECK(std::filesystem::exists(control.server()->discovery_file()));
+		ENGINE_REQUIRE(client.connect(remote::editor_pipe_name(remote::current_process_id()), remote::current_process_id(), 1000));
+		client.close();
+		control.set(false);
+		ENGINE_CHECK(!control.on());
+		ENGINE_CHECK(std::filesystem::is_empty(folder));
+		const auto gone = client.connect(remote::editor_pipe_name(remote::current_process_id()), 0, 100);
+		ENGINE_REQUIRE(!gone);
+		ENGINE_CHECK(gone.error().code == ErrorCode::NotFound);
+	}
+	// The command is there to turn it on, and no shortcut turns it on by accident.
+	const auto table = default_command_table();
+	const auto allow = std::ranges::find_if(table, [](const auto &command) { return command.id == std::string_view("Edit.AllowMcp"); });
+	ENGINE_REQUIRE(allow != table.end());
+	ENGINE_CHECK(allow->default_chords.empty());
+	std::filesystem::remove_all(folder);
+}
+
+ENGINE_TEST(mcp_control_logs_a_client_coming_going_and_cut_off)
+{
+	Editor e;
+	const auto folder = scratch("control_notes");
+	std::vector<std::string> notes;
+	const auto count_of = [&](std::string_view part) {
+		return std::ranges::count_if(notes, [&](const std::string &note) { return mentions(note, part); });
+	};
+	{
+		McpControl control(e.s, e.host, [&](Severity, std::string text) { notes.push_back(std::move(text)); });
+		control.discovery_folder = folder;
+		control.set(true);
+		ENGINE_REQUIRE(control.on());
+		ENGINE_CHECK_EQ(count_of("MCP control is on"), std::ptrdiff_t(1));
+		remote::PipeClient client;
+		ENGINE_REQUIRE(client.connect(control.server()->pipe_name(), remote::current_process_id()));
+		ENGINE_CHECK(wait_for([&] {
+			control.pump();
+			return control.connected();
+		}));
+		control.pump();
+		ENGINE_CHECK_EQ(count_of("An MCP client connected"), std::ptrdiff_t(1));
+		// Turned off while the client is attached: the log says it was cut off.
+		control.set(false);
+		ENGINE_CHECK_EQ(count_of("was disconnected: MCP control is off"), std::ptrdiff_t(1));
+		ENGINE_CHECK_EQ(count_of("MCP control is off: the pipe is closed"), std::ptrdiff_t(1));
+		const auto closed = client.receive(2000);
+		ENGINE_REQUIRE(!closed);
+		ENGINE_CHECK(closed.error().code == ErrorCode::InvalidState);
+		// On again with no client: no disconnect is made up.
+		control.set(true);
+		for (int frame = 0; frame < 5; ++frame) control.pump();
+		ENGINE_CHECK_EQ(count_of("The MCP client disconnected"), std::ptrdiff_t(0));
+		ENGINE_CHECK_EQ(count_of("An MCP client connected"), std::ptrdiff_t(1));
+		// A client that comes and goes on its own is logged both ways.
+		remote::PipeClient again;
+		ENGINE_REQUIRE(again.connect(control.server()->pipe_name(), remote::current_process_id()));
+		ENGINE_CHECK(wait_for([&] {
+			control.pump();
+			return count_of("An MCP client connected") == 2;
+		}));
+		again.close();
+		ENGINE_CHECK(wait_for([&] {
+			control.pump();
+			return count_of("The MCP client disconnected") == 1;
+		}));
+	}
+	std::filesystem::remove_all(folder);
+}
+
+ENGINE_TEST(relay_reaches_the_editor_end_to_end)
+{
+	// engine_mcp.exe as Claude Code starts it, finding this "editor" through the discovery folder; the editor's end is
+	// pumped on this thread as the editor's loop would between frames.
+	Editor e;
+	const auto folder = scratch("end_to_end");
+	McpServer server;
+	ENGINE_REQUIRE(server.start(folder));
+	server.describe(e.s.project(), e.s.scene_name());
+	std::string input;
+	for (const auto *line : {"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}",
+			 "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}",
+			 "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"editor_status\",\"arguments\":{}}}",
+			 "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"entity_get\",\"arguments\":{\"id\":999999}}}",
+			 "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"redo\",\"arguments\":{}}}"})
+		input += std::string(line) + "\n";
+	const auto project = e.s.project().wstring();
+	const auto run = engine::test::run_child(relay.wstring(), {L"--discovery-dir", folder.wstring(), L"--project", project}, input, [&] { server.pump(e.tools); });
+	ENGINE_REQUIRE(run.started);
+	ENGINE_CHECK(!run.timed_out);
+	ENGINE_CHECK_EQ(run.exit_code, DWORD(0));
+	std::vector<remote::rpc::Message> answers;
+	for (const auto &line : engine::test::lines_of(run.out)) {
+		auto read = remote::rpc::read_message(line);
+		ENGINE_REQUIRE(std::holds_alternative<remote::rpc::Message>(read));
+		answers.push_back(std::get<remote::rpc::Message>(read));
+	}
+	ENGINE_REQUIRE(answers.size() == 4);
+	ENGINE_CHECK(answers[1].id == Json(2));
+	ENGINE_CHECK(*answers[1].result.find("isError") == Json(false));
+	auto status = remote::parse_json((*answers[1].result.find("content"))[0].find("text")->as_string());
+	ENGINE_REQUIRE(status);
+	ENGINE_CHECK_EQ(status.value().find("scene")->as_string(), std::string("physics_shooter.scene"));
+	ENGINE_CHECK(*answers[2].result.find("isError") == Json(true));
+	ENGINE_CHECK(*answers[3].result.find("isError") == Json(true));
+	ENGINE_CHECK(mentions(run.err, "connected to the editor"));
+	// The client went away when the relay ended: the editor sees it leave.
+	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+	while (server.connected() && std::chrono::steady_clock::now() < until) {
+		server.pump(e.tools);
+		std::this_thread::sleep_for(std::chrono::milliseconds(2));
+	}
+	ENGINE_CHECK(!server.connected());
+	server.stop();
+	std::filesystem::remove_all(folder);
+}
+
+// ---- Slice 3: the tools that change things ----
+
+namespace {
+
+std::string args(const Json &value) { return remote::to_json(value); }
+
+std::string latest_step(const EditorSession &s)
+{
+	const auto names = s.history_names();
+	return s.history_position() ? names[s.history_position() - 1] : std::string();
+}
+
+std::string text_of(const remote::ToolResult &result)
+{
+	for (const auto &c : result.content)
+		if (c.kind == remote::ToolContent::Kind::Text) return c.text;
+	return {};
+}
+
+bool logged(const FakeHost &host, std::string_view part)
+{
+	return std::ranges::any_of(host.lines.entries(), [&](const LogEntry &entry) { return mentions(entry.text, part); });
+}
+
+// A call that must add exactly one undo step, named `label`, which undoes to the scene before and redoes to the scene
+// after; it is left applied.
+Json one_step(Editor &e, std::string_view tool, const Json &arguments, const std::string &label)
+{
+	// Entities only: ids are never used again, so the scene's next id stays where a create took it.
+	const auto before = e.s.editor_scene().snapshot().entities;
+	const auto position = e.s.history_position();
+	auto result = e.call(tool, args(arguments));
+	ENGINE_CHECK_EQ(e.s.history_position(), position + 1);
+	const auto name = latest_step(e.s);
+	ENGINE_CHECK_EQ(name, label);
+	const Json *step = result.find("undo_step");
+	ENGINE_REQUIRE(step != nullptr);
+	ENGINE_CHECK_EQ(step->as_string(), label);
+	ENGINE_CHECK(logged(e.host, label));
+	const auto after = e.s.editor_scene().snapshot().entities;
+	ENGINE_CHECK(!(after == before));
+	ENGINE_REQUIRE(e.s.undo());
+	ENGINE_CHECK((e.s.editor_scene().snapshot().entities == before));
+	ENGINE_REQUIRE(e.s.redo());
+	ENGINE_CHECK((e.s.editor_scene().snapshot().entities == after));
+	return result;
+}
+
+std::string read_file(const std::filesystem::path &file)
+{
+	std::ifstream in(file, std::ios::binary);
+	std::ostringstream text;
+	text << in.rdbuf();
+	return text.str();
+}
+
+} // namespace
+
+ENGINE_TEST(each_change_is_one_named_undo_step_and_undoing_them_all_restores_the_scene)
+{
+	Editor e;
+	const auto start = e.s.editor_scene().snapshot().entities;
+	const auto start_position = e.s.history_position();
+
+	// Created with a light given as the Inspector's text, at a position, as a sphere.
+	const auto created = one_step(e, "entity_create",
+		Json::object({{"name", "MCP Lamp"}, {"position", Json::array({1.0, 2.0, 3.0})}, {"mesh", "sphere"},
+			{"components", Json::array({"COMPONENT Light\ntype choice 1\nintensity number 1234\n"})}}),
+		"MCP: Create MCP Lamp");
+	const auto lamp = EntityId(count(*created.find("id")));
+	{
+		const auto record = e.s.scene().inspect(lamp);
+		ENGINE_REQUIRE(record.has_value());
+		ENGINE_CHECK(record->components.mesh && record->components.mesh->mesh == BuiltinMesh::Sphere);
+		ENGINE_REQUIRE(record->components.light.has_value());
+		ENGINE_CHECK_NEAR(record->components.light->intensity, 1234.0, 1e-9);
+		ENGINE_CHECK_NEAR(record->transform.position.z, 3.0, 1e-9);
+	}
+	// Renamed, moved, turned and a component changed: one step.
+	one_step(e, "entity_set",
+		Json::object({{"id", std::uint64_t(lamp)}, {"name", "MCP Lamp 2"}, {"position", Json::array({4.0, 5.0, 6.0})}, {"rotation", Json::array({0.0, 90.0, 0.0})},
+			{"component", "COMPONENT Light\nrange number 7.5\n"}}),
+		"MCP: Edit MCP Lamp");
+	{
+		const auto record = e.s.scene().inspect(lamp);
+		ENGINE_CHECK_EQ(record->name, std::string("MCP Lamp 2"));
+		ENGINE_CHECK_NEAR(record->components.light->range, 7.5, 1e-9);
+		ENGINE_CHECK_NEAR(record->components.light->intensity, 1234.0, 1e-9); // Only the properties named change.
+		ENGINE_CHECK_NEAR(record->transform.rotation.y, std::sqrt(0.5), 1e-9);
+	}
+	// A component removed.
+	one_step(e, "entity_set", Json::object({{"id", std::uint64_t(lamp)}, {"remove", "light"}}), "MCP: Edit MCP Lamp 2");
+	ENGINE_CHECK(!e.s.scene().inspect(lamp)->components.light.has_value());
+	// Under another entity, keeping its place in the world; then to the root again.
+	EntityId other = 0;
+	for (const auto &entity : e.s.scene().snapshot().entities)
+		if (entity.parent == 0 && entity.id != lamp && entity.components.mesh) { other = entity.id; break; }
+	ENGINE_REQUIRE(other != 0);
+	const std::string other_name = e.s.scene().inspect(other)->name;
+	one_step(e, "entity_reparent", Json::object({{"id", std::uint64_t(lamp)}, {"parent", std::uint64_t(other)}}), "MCP: Move MCP Lamp 2 under " + other_name);
+	const auto parent = e.s.scene().inspect(lamp)->parent;
+	ENGINE_CHECK_EQ(parent, other);
+	// A material given to it.
+	const auto materials = e.call("assets_list", "{\"type\":\"material\"}");
+	ENGINE_REQUIRE(materials.find("assets")->size() >= 1);
+	const auto material = (*materials.find("assets"))[0].find("path")->as_string();
+	one_step(e, "asset_assign", Json::object({{"entity", std::uint64_t(lamp)}, {"asset", material}}),
+		"MCP: Assign " + std::filesystem::path(material).filename().string() + " to MCP Lamp 2");
+	ENGINE_CHECK(e.s.scene().inspect(lamp)->components.mesh->material.id != 0);
+	// Two deleted at once, one step; one of them with its children.
+	EntityId third = 0;
+	for (const auto &entity : e.s.scene().snapshot().entities)
+		if (entity.parent == 0 && entity.id != other && entity.id != lamp) { third = entity.id; break; }
+	ENGINE_REQUIRE(third != 0);
+	one_step(e, "entity_delete", Json::object({{"ids", Json::array({std::uint64_t(other), std::uint64_t(third), std::uint64_t(lamp)})}}), "MCP: Delete 2 Entities");
+	ENGINE_CHECK(!e.s.scene().inspect(lamp).has_value());
+
+	// Undo through the undo tool until every MCP step is undone: the scene is as it started.
+	while (e.s.history_position() > start_position) {
+		const auto undone = e.call("undo");
+		ENGINE_CHECK(undone.find("undone")->as_string().starts_with("MCP: "));
+	}
+	ENGINE_CHECK((e.s.editor_scene().snapshot().entities == start));
+	ENGINE_CHECK(logged(e.host, "MCP: Undo MCP: Create MCP Lamp"));
+	// And redone through redo, to where it ended.
+	const auto redone = e.call("redo");
+	ENGINE_CHECK_EQ(redone.find("redone")->as_string(), std::string("MCP: Create MCP Lamp"));
+	ENGINE_CHECK(e.s.scene().inspect(lamp).has_value());
+	ENGINE_REQUIRE(e.s.undo());
+	ENGINE_CHECK((e.s.editor_scene().snapshot().entities == start));
+}
+
+ENGINE_TEST(component_text_from_entity_get_reads_back_unchanged_and_bad_text_is_refused)
+{
+	Editor e;
+	const auto start = e.s.editor_scene().snapshot();
+	const auto position = e.s.history_position();
+	// Every component of every entity with a script or behaviors, given back as entity_get wrote it, changes nothing.
+	int given = 0;
+	for (const auto &entity : start.entities) {
+		if (!entity.components.script && entity.components.behaviors.empty() && entity.components.colliders.empty()) continue;
+		const auto got = e.call("entity_get", "{\"id\":" + std::to_string(entity.id) + "}");
+		std::size_t collider = 0, behavior = 0;
+		for (const auto &c : got.find("components")->items()) {
+			const auto kind = c.find("component")->as_string();
+			const std::size_t index = kind == "collider" ? collider++ : kind == "behavior" ? behavior++ : 0;
+			const auto result = e.call("entity_set", args(Json::object({{"id", std::uint64_t(entity.id)}, {"component", c.find("text")->as_string()}, {"index", std::uint64_t(index)}})));
+			ENGINE_CHECK(result.find("note") != nullptr);
+			++given;
+		}
+		if (given > 60) break;
+	}
+	ENGINE_CHECK(given > 10);
+	ENGINE_CHECK((e.s.editor_scene().snapshot() == start));
+	ENGINE_CHECK_EQ(e.s.history_position(), position);
+	// A behavior's value changed through the same text: a key the game's rules read for that type.
+	for (const auto &entity : start.entities) {
+		if (entity.components.behaviors.empty()) continue;
+		const auto &behavior = entity.components.behaviors.front();
+		const auto known = std::ranges::find(gameplay::behavior_templates(), behavior.type, &BehaviorComponent::type);
+		if (known == gameplay::behavior_templates().end() || known->values.empty()) continue;
+		const std::string key = known->values.front().first;
+		e.call("entity_set", args(Json::object({{"id", std::uint64_t(entity.id)}, {"component", "BEHAVIOR " + behavior.type + "\n" + key + " 2.5\n"}})));
+		const auto record = e.s.scene().inspect(entity.id);
+		ENGINE_REQUIRE(record.has_value());
+		const auto values = record->components.behaviors.front().values;
+		ENGINE_CHECK(std::ranges::any_of(values, [&](const auto &v) { return v.first == key && v.second == 2.5; }));
+		// A key it does not read is refused, not stored: an agent's typo must not pass for a change.
+		ENGINE_CHECK(mentions(e.refused("entity_set", args(Json::object({{"id", std::uint64_t(entity.id)}, {"component", "BEHAVIOR " + behavior.type + "\n" + key + "x 9\n"}}))),
+			"has no key \"" + key + "x\""));
+		break;
+	}
+	ENGINE_CHECK_EQ(e.s.history_position(), position + 1);
+	// A script property the script declares is set; one it does not declare is refused.
+	for (const auto &entity : start.entities) {
+		if (!entity.components.script || entity.components.script->script.empty()) continue;
+		const auto info = e.s.script_info(assets::AssetId{entity.components.script->script.id});
+		if (!info) continue;
+		const auto number = std::ranges::find_if(info.value().properties, [](const auto &p) { return std::holds_alternative<double>(p.default_value); });
+		if (number == info.value().properties.end()) continue;
+		const auto got = e.call("entity_get", "{\"id\":" + std::to_string(entity.id) + "}");
+		std::string header;
+		for (const auto &c : got.find("components")->items())
+			if (c.find("component")->as_string() == "script") header = c.find("text")->as_string().substr(0, c.find("text")->as_string().find('\n') + 1);
+		ENGINE_REQUIRE(!header.empty());
+		const double wanted = std::get<double>(number->default_value) + 1.25;
+		e.call("entity_set", args(Json::object({{"id", std::uint64_t(entity.id)}, {"component", header + number->name + " n " + remote::json_number(wanted) + "\n"}})));
+		const auto record = e.s.scene().inspect(entity.id);
+		const auto *stored = record->components.script->find(number->name);
+		ENGINE_REQUIRE(stored != nullptr);
+		ENGINE_CHECK((stored->value == ScriptValue(wanted)));
+		ENGINE_CHECK(mentions(e.refused("entity_set", args(Json::object({{"id", std::uint64_t(entity.id)}, {"component", header + number->name + "x n 9\n"}}))), "declares no property"));
+		ENGINE_CHECK(mentions(e.refused("entity_set", args(Json::object({{"id", std::uint64_t(entity.id)}, {"component", header + number->name + " b 1\n"}}))), "is a number"));
+		ENGINE_CHECK(record->components.script->find(number->name + "x") == nullptr);
+		break;
+	}
+	ENGINE_CHECK_EQ(e.s.history_position(), position + 2);
+	// Each refused with what is wrong, and nothing changes.
+	const auto id = std::to_string(start.entities.front().id);
+	const auto before = e.s.editor_scene().snapshot();
+	ENGINE_CHECK(mentions(e.refused("entity_set", "{\"id\":" + id + ",\"component\":\"COMPONENT Light\\nbrightness number 3\\n\"}"), "Light has no property \"brightness\""));
+	ENGINE_CHECK(mentions(e.refused("entity_set", "{\"id\":" + id + ",\"component\":\"COMPONENT Light\\nintensity vector 1 2 3\\n\"}"), "takes a value like \"number"));
+	ENGINE_CHECK(mentions(e.refused("entity_set", "{\"id\":" + id + ",\"component\":\"COMPONENT Wheel\\nsize number 3\\n\"}"), "No component is called \"Wheel\""));
+	ENGINE_CHECK(mentions(e.refused("entity_set", "{\"id\":" + id + ",\"component\":\"intensity number 3\\n\"}"), "comes before any"));
+	ENGINE_CHECK(mentions(e.refused("entity_set", "{\"id\":" + id + ",\"component\":\"COMPONENT Collider\\nradius number 1\\n\",\"index\":40}"), "past the end"));
+	ENGINE_CHECK(mentions(e.refused("entity_set", "{\"id\":" + id + ",\"component\":\"BEHAVIOR playr\\nhealth 5\\n\"}"), "No behavior is called \"playr\""));
+	ENGINE_CHECK(mentions(e.refused("entity_set", "{\"id\":" + id + ",\"component\":\"BEHAVIOR pickup\\nvalue 25\\n\"}"), "has no key \"value\"; it takes ammo, time"));
+	ENGINE_CHECK((e.s.editor_scene().snapshot() == before));
+	ENGINE_CHECK_EQ(e.s.history_position(), position + 2);
+}
+
+ENGINE_TEST(files_are_written_inside_the_project_with_confirm_to_overwrite)
+{
+	const auto folder = scratch("files");
+	{
+		Editor e(folder, nullptr);
+		const auto position = e.s.history_position();
+		// A new scene saved, then saved again without confirm (its own file).
+		e.call("entity_create", "{\"name\":\"Floor\",\"mesh\":\"plane\"}");
+		const auto saved = e.call("scene_save", "{\"scene\":\"Scenes/level.scene\"}");
+		ENGINE_CHECK_EQ(saved.find("scene")->as_string(), std::string("Scenes/level.scene"));
+		ENGINE_CHECK(std::filesystem::is_regular_file(folder / "Scenes" / "level.scene"));
+		ENGINE_CHECK(!e.s.dirty());
+		ENGINE_REQUIRE(!e.host.documents.empty());
+		ENGINE_CHECK(logged(e.host, "MCP: Saved Scenes/level.scene"));
+		e.call("scene_save");
+		// Another file is not overwritten without confirm.
+		{ std::ofstream other(folder / "other.scene", std::ios::binary); other << "not a scene"; }
+		ENGINE_CHECK(mentions(e.refused("scene_save", "{\"scene\":\"other.scene\"}"), "confirm: true"));
+		ENGINE_CHECK_EQ(read_file(folder / "other.scene"), std::string("not a scene"));
+		// Opening over unsaved changes needs confirm; with it, opening is one undo step.
+		e.call("scene_save", "{\"scene\":\"empty.scene\"}");
+		e.call("entity_create", "{\"name\":\"Unsaved\"}");
+		ENGINE_CHECK(e.s.dirty());
+		ENGINE_CHECK(mentions(e.refused("scene_open", "{\"scene\":\"Scenes/level.scene\"}"), "unsaved changes"));
+		one_step(e, "scene_open", Json::object({{"scene", "Scenes/level.scene"}, {"confirm", true}}), "MCP: Open Scenes/level.scene");
+		ENGINE_CHECK(e.s.scene_name().ends_with("level.scene"));
+		ENGINE_CHECK(e.s.history_position() > position);
+
+		// A material made, then changed: the change is one undo step that puts the file back.
+		const auto made = e.call("material_create", "{\"name\":\"Glass\",\"text\":\"roughness 0.1\\nmetallic 0.5\\n\"}");
+		const auto path = made.find("path")->as_string();
+		ENGINE_CHECK_EQ(path, std::string("materials/Glass.material"));
+		const auto file = folder / "Assets" / "materials" / "Glass.material";
+		ENGINE_CHECK(mentions(read_file(file), "roughness 0.1"));
+		const auto before = read_file(file);
+		const auto steps = e.s.history_position();
+		e.call("material_set", "{\"asset\":\"materials/Glass.material\",\"text\":\"roughness 0.75\"}");
+		ENGINE_CHECK_EQ(e.s.history_position(), steps + 1);
+		const auto name = latest_step(e.s);
+		ENGINE_CHECK_EQ(name, std::string("MCP: Edit Material Glass"));
+		ENGINE_CHECK(mentions(read_file(file), "roughness 0.75"));
+		ENGINE_CHECK(mentions(read_file(file), "metallic 0.5")); // Only what was named changes.
+		ENGINE_REQUIRE(e.call("undo").find("undone"));
+		ENGINE_CHECK_EQ(read_file(file), before);
+		ENGINE_CHECK(mentions(e.refused("material_set", "{\"asset\":\"materials/Glass.material\",\"text\":\"shininess 3\"}"), "shininess"));
+
+		// A script: checked without saving, created new, and overwritten only with confirm.
+		const std::string good = "local Lamp = {\n  properties = {\n    brightness = 3,\n  },\n}\n\nfunction Lamp:tick(dt)\nend\n\nreturn Lamp\n";
+		const std::string broken = "local Lamp = {\n  properties = {\n    brightness = = 3,\n  },\n}\nreturn Lamp\n";
+		const auto written = e.call("script_write", args(Json::object({{"asset", "Scripts/Lamp.lua"}, {"text", good}})));
+		ENGINE_CHECK(*written.find("created") == Json(true));
+		const auto script = folder / "Assets" / "Scripts" / "Lamp.lua";
+		ENGINE_CHECK_EQ(read_file(script), good);
+		const auto checked = e.call("script_check", args(Json::object({{"asset", "Scripts/Lamp.lua"}, {"text", broken}})));
+		ENGINE_CHECK(*checked.find("ok") == Json(false));
+		ENGINE_CHECK(count(*checked.find("line")) == 3);
+		ENGINE_CHECK_EQ(read_file(script), good); // Checking saves nothing.
+		const auto fine = e.call("script_check", args(Json::object({{"asset", "Scripts/Lamp.lua"}, {"text", good}})));
+		ENGINE_CHECK(*fine.find("ok") == Json(true));
+		ENGINE_CHECK_EQ((*fine.find("properties"))[0].find("name")->as_string(), std::string("brightness"));
+		const std::string better = good + "-- brighter\n";
+		ENGINE_CHECK(mentions(e.refused("script_write", args(Json::object({{"asset", "Scripts/Lamp.lua"}, {"text", better}}))), "confirm: true"));
+		// A script that does not compile is not saved, even with confirm.
+		const auto refused = e.tools.call("script_write", Json::object({{"asset", "Scripts/Lamp.lua"}, {"text", broken}, {"confirm", true}}));
+		ENGINE_CHECK(refused.is_error);
+		ENGINE_CHECK_EQ(read_file(script), good);
+		const auto overwritten = e.call("script_write", args(Json::object({{"asset", "Scripts/Lamp.lua"}, {"text", better}, {"confirm", true}})));
+		ENGINE_CHECK_EQ(overwritten.find("previous_text")->as_string(), good);
+		ENGINE_CHECK_EQ(read_file(script), better);
+		ENGINE_CHECK(logged(e.host, "MCP: Saved the script Scripts/Lamp.lua"));
+	}
+	std::filesystem::remove_all(folder);
+}
+
+ENGINE_TEST(paths_outside_the_project_are_refused)
+{
+	const auto root = scratch("outside");
+	const auto folder = root / "Game";
+	{
+		Editor e(folder, nullptr);
+		e.call("entity_create", "{\"name\":\"Thing\"}");
+		e.call("scene_save", "{\"scene\":\"main.scene\"}");
+		{ std::ofstream other(root / "secret.scene", std::ios::binary); other << "ENGINE_SCENE 8 1 0\nCOMPONENTS 0\n"; }
+		const auto outside = (root / "secret.scene").generic_string();
+		const auto elsewhere = (root / "elsewhere.scene").generic_string();
+		for (const auto &tool_args : {std::pair<std::string, std::string>{"scene_open", "{\"scene\":\"../secret.scene\",\"confirm\":true}"},
+				 {"scene_open", args(Json::object({{"scene", outside}, {"confirm", true}}))},
+				 {"scene_save", "{\"scene\":\"../elsewhere.scene\",\"confirm\":true}"},
+				 {"scene_save", args(Json::object({{"scene", elsewhere}, {"confirm", true}}))},
+				 {"scene_save", "{\"scene\":\"Scenes/../../elsewhere.scene\",\"confirm\":true}"}})
+			ENGINE_CHECK(mentions(e.refused(tool_args.first, tool_args.second), "outside the project"));
+		ENGINE_CHECK(!std::filesystem::exists(root / "elsewhere.scene"));
+		ENGINE_CHECK(mentions(e.refused("material_create", "{\"name\":\"../evil\"}"), "without folders"));
+		ENGINE_CHECK(mentions(e.refused("material_create", "{\"name\":\"a/b\"}"), "without folders"));
+		ENGINE_CHECK(mentions(e.refused("script_write", "{\"asset\":\"../../evil.lua\",\"text\":\"return {}\"}"), "Scripts/<name>.lua"));
+		ENGINE_CHECK(mentions(e.refused("script_write", "{\"asset\":\"Scripts/../../evil.lua\",\"text\":\"return {}\"}"), "Scripts/<name>.lua"));
+		ENGINE_CHECK(mentions(e.refused("script_read", "{\"asset\":\"../../Game.project\"}"), "No asset"));
+		ENGINE_CHECK(!std::filesystem::exists(root / "evil.lua"));
+		ENGINE_CHECK(!std::filesystem::exists(root / "evil.material"));
+		ENGINE_CHECK(!std::filesystem::exists(folder / "evil.lua"));
+	}
+	std::filesystem::remove_all(root);
+}
+
+ENGINE_TEST(command_run_refuses_quitting_files_layout_keymap_and_typing)
+{
+	Editor e;
+	CommandRegistry registry;
+	for (const auto &info : default_command_table()) ENGINE_REQUIRE(registry.add(info));
+	bool quit = false;
+	for (const auto &command : registry.commands()) ENGINE_REQUIRE(registry.bind(command.info.id, [&] { quit = quit || command.info.id == "File.Quit"; }));
+	ENGINE_REQUIRE(registry.bind("Create.Cube", [&] { (void)e.s.create("Cube"); }));
+	e.host.commands = &registry;
+	const auto history = e.s.history_names();
+	for (const char *id : {"File.Quit", "File.OpenScene", "File.SaveAs", "File.NewScene", "File.OpenSample", "File.PackageProject", "Window.SaveLayout",
+			 "Window.ResetLayout", "Window.KeyboardShortcuts", "Edit.AllowMcp", "Edit.Rename", "Edit.Copy", "Edit.Paste", "Edit.ProjectSettings",
+			 "Play.Play", "Camera.FlyForward", "Palette.Commands", "Console.Toggle", "Script.OpenExternal", "Assets.FixUpRedirectors",
+			 // These take the keyboard into a field or panel, or change the user's own settings.
+			 "Outliner.NewFolder", "Assets.ToggleDrawer", "Assets.EditAsset", "Asset.Edit", "Asset.ToggleFavorite"})
+		ENGINE_CHECK(mentions(e.refused("command_run", args(Json::object({{"id", id}}))), "does not run"));
+	ENGINE_CHECK(!quit);
+	ENGINE_CHECK((e.s.history_names() == history));
+	ENGINE_CHECK(mentions(e.refused("command_run", "{\"id\":\"No.Such\"}"), "No command No.Such"));
+	// commands_list says which command_run takes.
+	const auto list = e.call("commands_list", "{\"filter\":\"File.Quit\"}");
+	ENGINE_REQUIRE(list.find("commands")->size() >= 1);
+	ENGINE_CHECK((*list.find("commands"))[0].find("command_run")->as_string().starts_with("refused"));
+	// One that is allowed runs as one step named after it.
+	one_step(e, "command_run", Json::object({{"id", "Create.Cube"}}), "MCP: Cube");
+}
+
+ENGINE_TEST(a_change_waits_while_the_user_drags_then_reports_busy)
+{
+	Editor e;
+	e.host.busy_when = [&] { return e.s.dragging(); };
+	auto now = RemoteTools::Clock::time_point{} + std::chrono::hours(1);
+	e.tools.clock = [&] { return now; };
+	const auto cube = e.find("Floor") ? e.find("Floor") : e.s.scene().snapshot().entities.front().id;
+	e.s.select(cube);
+	// The user starts dragging the gizmo.
+	ENGINE_REQUIRE(e.s.begin_drag("Move"));
+	ENGINE_REQUIRE(e.s.dragging());
+	const auto history = e.s.history_names();
+	const std::string create = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"entity_create\",\"arguments\":{\"name\":\"Late\"}}}";
+	const std::string status = "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\"editor_status\",\"arguments\":{}}}";
+	const auto arrived = now;
+	// A read is answered at once, saying the user is busy.
+	const auto read = e.tools.handle_when_free(status, arrived);
+	ENGINE_REQUIRE(read.has_value());
+	ENGINE_CHECK(mentions(*read, "\\\"busy\\\":true"));
+	// The change waits...
+	ENGINE_CHECK(!e.tools.handle_when_free(create, arrived).has_value());
+	now += std::chrono::milliseconds(1900);
+	ENGINE_CHECK(!e.tools.handle_when_free(create, arrived).has_value());
+	// ...and after two seconds is answered busy, having changed nothing.
+	now += std::chrono::milliseconds(200);
+	const auto busy = e.tools.handle_when_free(create, arrived);
+	ENGINE_REQUIRE(busy.has_value());
+	ENGINE_CHECK(mentions(*busy, "busy"));
+	ENGINE_CHECK(mentions(*busy, "\"isError\":true"));
+	ENGINE_CHECK(e.find("Late") == 0);
+	// Called directly while busy, a change is refused at once.
+	ENGINE_CHECK(mentions(e.refused("entity_create", "{\"name\":\"Late\"}"), "busy"));
+	// A change that arrives during the drag runs once the drag ends, inside the wait.
+	const auto second = now;
+	ENGINE_CHECK(!e.tools.handle_when_free(create, second).has_value());
+	ENGINE_REQUIRE(e.s.end_drag());
+	now += std::chrono::milliseconds(500);
+	const auto ran = e.tools.handle_when_free(create, second);
+	ENGINE_REQUIRE(ran.has_value());
+	ENGINE_CHECK(mentions(*ran, "\"isError\":false"));
+	ENGINE_CHECK(e.find("Late") != 0);
+	ENGINE_CHECK_EQ(latest_step(e.s), std::string("MCP: Create Late"));
+}
+
+ENGINE_TEST(play_step_and_game_input_run_the_game_and_stop_puts_it_back)
+{
+	Editor e;
+	const auto authored = e.s.editor_scene().snapshot();
+	ENGINE_CHECK(mentions(e.refused("game_input", "{\"hold\":[\"Fire\"]}"), "call play first"));
+	ENGINE_CHECK(mentions(e.refused("step"), "call play first"));
+	auto played = e.call("play");
+	ENGINE_CHECK_EQ(played.find("play_state")->as_string(), std::string("playing"));
+	ENGINE_CHECK_EQ(played.find("game_phase")->as_string(), std::string(gameplay::to_string(gameplay::GamePhase::Playing)));
+	// step pauses and runs exactly that many ticks.
+	const auto ticks = e.s.runtime_ticks();
+	const auto stepped = e.call("step", "{\"ticks\":30}");
+	ENGINE_CHECK_EQ(stepped.find("play_state")->as_string(), std::string("paused"));
+	ENGINE_CHECK_EQ(e.s.runtime_ticks(), ticks + 30);
+	// Walking forward for a second moves the player; then the input is let go.
+	const auto state = [&] {
+		const auto result = e.tools.call("game_state", Json::object());
+		auto value = remote::parse_json(result.content.front().text);
+		ENGINE_REQUIRE(value);
+		return value.value();
+	};
+	const auto before = state();
+	const double z0 = (*before.find("game")->find("player")->find("position"))[2].as_number();
+	const auto walked = e.call("game_input", "{\"hold\":[\"MoveForward\"],\"ticks\":60}");
+	ENGINE_CHECK_EQ(count(*walked.find("ticks")), std::uint64_t(60));
+	ENGINE_CHECK_EQ(e.s.runtime_ticks(), ticks + 90);
+	const auto after = state();
+	const double z1 = (*after.find("game")->find("player")->find("position"))[2].as_number();
+	ENGINE_CHECK(std::abs(z1 - z0) > 1.0);
+	ENGINE_CHECK(mentions(e.refused("game_input", "{\"hold\":[\"Fly\"]}"), "No action \"Fly\""));
+	// The game's axes (Milestone 10, slice 6): move_y back at full tilt walks the other way, as a stick would.
+	const auto backed = e.call("game_input", "{\"axes\":{\"move_y\":-1},\"ticks\":60}");
+	ENGINE_CHECK_EQ(count(*backed.find("ticks")), std::uint64_t(60));
+	const auto back = state();
+	const double z2 = (*back.find("game")->find("player")->find("position"))[2].as_number();
+	ENGINE_CHECK(std::abs(z2 - z1) > 1.0 && (z2 - z1) * (z1 - z0) < 0);
+	ENGINE_CHECK(mentions(e.refused("game_input", "{\"axes\":{\"yaw\":1}}"), "No axis \"yaw\""));
+	ENGINE_CHECK(mentions(e.refused("game_input", "{\"axes\":{\"move_y\":\"fast\"}}"), "move_y"));
+	ENGINE_CHECK(mentions(e.refused("game_input", "{\"axes\":{\"move_y\":5000}}"), "move_y"));
+	// While paused, changes go to the running game and say so; stop puts the editor scene back.
+	const auto changed = e.call("entity_create", "{\"name\":\"Runtime Only\"}");
+	ENGINE_CHECK(mentions(changed.find("note")->as_string(), "running game only"));
+	ENGINE_CHECK(mentions(e.refused("undo"), "Play"));
+	ENGINE_CHECK(mentions(e.refused("scene_save"), "call stop first"));
+	e.call("stop");
+	ENGINE_CHECK((e.s.editor_scene().snapshot() == authored));
+	ENGINE_CHECK(e.find("Runtime Only") == 0);
+	ENGINE_CHECK(logged(e.host, "MCP: Play"));
+	ENGINE_CHECK(logged(e.host, "MCP: Stop"));
+}
+
+ENGINE_TEST(the_shooter_sample_is_won_through_game_input_alone)
+{
+	// Only MCP calls: play, game_state to see, game_input to look, walk, fire and reload. Nothing else touches the game.
+	Editor e;
+	e.call("play");
+	const auto state = [&] {
+		const auto result = e.tools.call("game_state", Json::object());
+		auto value = remote::parse_json(result.content.front().text);
+		ENGINE_REQUIRE(value);
+		return value.value();
+	};
+	const auto vec = [](const Json &v) { return Vec3{v[0].as_number(), v[1].as_number(), v[2].as_number()}; };
+	const double sensitivity = 0.0022; // The sample player's look_sensitivity.
+	int calls = 0, shots_at_target = 0, stuck = 0;
+	std::uint64_t aimed_at = 0;
+	double last_distance = 1e9;
+	for (int round = 0; round < 1500; ++round) {
+		const auto now = state();
+		const Json &game = *now.find("game");
+		if (game.find("phase")->as_string() != "playing") break;
+		const Json &player = *game.find("player");
+		const auto eye = vec(*player.find("eye")), look = vec(*player.find("look"));
+		// The nearest target still standing.
+		std::map<std::uint64_t, Vec3> where;
+		for (const auto &entity : now.find("entities")->items()) where[std::uint64_t(entity.find("id")->as_integer().value_or(0))] = vec(*entity.find("world"));
+		std::uint64_t target = 0;
+		double distance = 1e9;
+		for (const auto &item : game.find("standing_targets")->items()) {
+			const auto id = std::uint64_t(item.as_integer().value_or(0));
+			const auto at = where[id];
+			if (const double d = std::hypot(at.x - eye.x, at.z - eye.z); d < distance) { distance = d; target = id; }
+		}
+		if (!target) break;
+		if (target != aimed_at) { aimed_at = target; shots_at_target = 0; stuck = 0; last_distance = 1e9; }
+		const auto at = where[target];
+		const double dx = at.x - eye.x, dy = at.y - eye.y, dz = at.z - eye.z;
+		const bool walk = distance > 3.5 && stuck < 3;
+		// Where the view looks now, and where it should; the mouse turns it by sensitivity radians a unit.
+		const double yaw = std::atan2(-look.x, -look.z), pitch = std::asin(std::clamp(look.y, -1.0, 1.0));
+		const double want_yaw = std::atan2(-dx, -dz), want_pitch = walk ? 0.0 : std::atan2(dy, distance);
+		const double turn = std::remainder(yaw - want_yaw, 2 * 3.14159265358979323846);
+		Json input = Json::object({{"look", Json::array({turn / sensitivity, (pitch - want_pitch) / sensitivity})}});
+		if (count(*game.find("ammo")) == 0) {
+			input.set("press", Json::array({"Reload"}));
+			input.set("ticks", 80);
+		} else if (walk || shots_at_target > 12) {
+			// Too far, or something is in the way: walk to it, sideways when walking straight gets nowhere.
+			const bool blocked = distance > last_distance - 0.2;
+			stuck = blocked ? stuck + 1 : 0;
+			last_distance = distance;
+			input.set("hold", Json::array({shots_at_target > 12 || stuck > 0 ? (round % 2 ? "MoveLeft" : "MoveRight") : "MoveForward"}));
+			input.set("ticks", 20);
+			if (shots_at_target > 12) shots_at_target = 0;
+		} else {
+			input.set("hold", Json::array({"Fire"}));
+			input.set("ticks", 6);
+			++shots_at_target;
+		}
+		e.call("game_input", args(input));
+		++calls;
+	}
+	const auto end = state();
+	const Json &game = *end.find("game");
+	ENGINE_CHECK_EQ(game.find("phase")->as_string(), std::string("won"));
+	ENGINE_CHECK_EQ(count(*game.find("targets_remaining")), std::uint64_t(0));
+	ENGINE_CHECK(count(*game.find("score")) >= 1850);
+	ENGINE_CHECK(calls > 0);
+	e.call("stop");
+}
+
+ENGINE_TEST(viewport_capture_needs_a_viewport_and_camera_focus_frames)
+{
+	Editor e;
+	// No window here: the editor says it draws no viewport. A real one is captured by the hidden editor below.
+	ENGINE_CHECK(mentions(e.refused("viewport_capture"), "no viewport"));
+	const auto id = e.s.scene().snapshot().entities.front().id;
+	const auto selection = e.s.selected().items();
+	const auto framed = e.call("camera_focus", args(Json::object({{"ids", Json::array({std::uint64_t(id)})}})));
+	ENGINE_CHECK(framed.find("target")->size() == 3);
+	ENGINE_CHECK((e.s.selected().items() == selection)); // Framing leaves the selection as it was.
+	{
+		// From a camera far away, with two other entities selected: the view ends where Focus Selected on that entity
+		// puts it, and the selection, its order and its primary are as they were.
+		const auto &entities = e.s.scene().snapshot().entities;
+		ENGINE_REQUIRE(entities.size() >= 3);
+		EntityId target = 0;
+		for (const auto &entity : entities)
+			if (entity.components.mesh && entity.id != entities[0].id && entity.id != entities[1].id) { target = entity.id; break; }
+		ENGINE_REQUIRE(target != 0);
+		e.call("select", args(Json::object({{"ids", Json::array({std::uint64_t(entities[1].id), std::uint64_t(entities[0].id)})}})));
+		const auto kept = e.s.selected().items();
+		const auto primary = e.s.selection();
+		ENGINE_CHECK_EQ(primary, entities[1].id);
+		e.s.select(target);
+		const auto goal = e.s.focus_goal();
+		ENGINE_REQUIRE(goal.has_value());
+		e.call("select", args(Json::object({{"ids", Json::array({std::uint64_t(entities[1].id), std::uint64_t(entities[0].id)})}})));
+		e.s.camera.target = {500.0, 500.0, 500.0};
+		e.s.camera.distance = 900.0;
+		const auto focused = e.call("camera_focus", args(Json::object({{"ids", Json::array({std::uint64_t(target)})}})));
+		ENGINE_CHECK_NEAR(e.s.camera.target.x, goal->target.x, 1e-9);
+		ENGINE_CHECK_NEAR(e.s.camera.target.y, goal->target.y, 1e-9);
+		ENGINE_CHECK_NEAR(e.s.camera.target.z, goal->target.z, 1e-9);
+		ENGINE_CHECK_NEAR(e.s.camera.distance, goal->distance, 1e-9);
+		ENGINE_CHECK_NEAR((*focused.find("target"))[0].as_number(), goal->target.x, 1e-9);
+		ENGINE_CHECK((e.s.selected().items() == kept));
+		ENGINE_CHECK_EQ(e.s.selection(), primary);
+		ENGINE_CHECK(logged(e.host, "MCP: Framed 1 entity"));
+	}
+	const auto chosen = e.call("select", args(Json::object({{"ids", Json::array({std::uint64_t(id)})}})));
+	ENGINE_CHECK_EQ(e.s.selection(), id);
+	ENGINE_CHECK_EQ(count(*chosen.find("primary")), std::uint64_t(id));
+	e.call("select", "{\"ids\":[]}");
+	ENGINE_CHECK(e.s.selected().empty());
+	// The shrinking keeps the shape: 2048 x 1000 becomes 1024 x 500.
+	std::vector<std::uint8_t> pixels(std::size_t(2048) * 1000 * 4, 200);
+	std::uint32_t w = 0, h = 0;
+	const auto small_image = shrink_rgba(pixels, 2048, 1000, 1024, w, h);
+	ENGINE_CHECK_EQ(w, std::uint32_t(1024));
+	ENGINE_CHECK_EQ(h, std::uint32_t(500));
+	ENGINE_CHECK_EQ(small_image.size(), std::size_t(1024) * 500 * 4);
+	ENGINE_CHECK_EQ(int(small_image[4000]), 200);
+}
+
+ENGINE_TEST(a_change_refused_halfway_changes_nothing_while_editing_or_in_play)
+{
+	Editor e;
+	const auto lamp = e.find("Floor") ? e.find("Floor") : e.s.scene().snapshot().entities.front().id;
+	const std::string lamp_name = e.s.scene().inspect(lamp)->name;
+	const auto check = [&](const char *when) {
+		const auto before = e.s.scene().snapshot();
+		const auto position = e.s.history_position();
+		// A new entity whose second text is wrong: not made.
+		ENGINE_CHECK(mentions(e.refused("entity_create", "{\"name\":\"Half Made\",\"components\":[\"COMPONENT Light\\nintensity number 5\\n\",\"COMPONENT Wheel\\n\"]}"), "No component is called \"Wheel\""));
+		// A rename and a move with a wrong component: neither happens.
+		ENGINE_CHECK(mentions(e.refused("entity_set", args(Json::object({{"id", std::uint64_t(lamp)}, {"name", "Renamed"}, {"position", Json::array({9.0, 9.0, 9.0})},
+			{"component", "COMPONENT Light\nbrightness number 3\n"}}))), "no property \"brightness\""));
+		ENGINE_CHECK(mentions(e.refused("entity_set", args(Json::object({{"id", std::uint64_t(lamp)}, {"name", "Renamed"}, {"component", "BEHAVIOR playr\n"}}))), "No behavior"));
+		const auto after = e.s.scene().snapshot();
+		if (!(after == before)) engine::test::report_failure(__FILE__, __LINE__, std::string("the scene changed ") + when);
+		ENGINE_CHECK(e.find("Half Made") == 0);
+		const std::string name_now = e.s.scene().inspect(lamp)->name;
+		ENGINE_CHECK_EQ(name_now, lamp_name);
+		ENGINE_CHECK_EQ(e.s.history_position(), position);
+	};
+	check("while editing");
+	e.call("play");
+	e.call("pause");
+	check("in Play");
+	// What works in Play still works: one call, one change, in the running game.
+	const auto made = e.call("entity_create", "{\"name\":\"Whole\",\"components\":[\"COMPONENT Light\\nintensity number 5\\n\"]}");
+	ENGINE_CHECK(mentions(made.find("note")->as_string(), "running game only"));
+	const auto whole = e.find("Whole");
+	ENGINE_REQUIRE(whole != 0);
+	ENGINE_CHECK(e.s.scene().inspect(whole)->components.light.has_value());
+	e.call("stop");
+	ENGINE_CHECK(e.find("Whole") == 0);
+}
+
+ENGINE_TEST(in_play_files_are_not_changed_as_if_they_were_the_running_games)
+{
+	const auto folder = scratch("play_files");
+	{
+		Editor e(folder, nullptr);
+		e.call("entity_create", "{\"name\":\"Floor\",\"mesh\":\"plane\"}");
+		e.call("scene_save", "{\"scene\":\"main.scene\"}");
+		e.call("material_create", "{\"name\":\"Glass\",\"text\":\"roughness 0.1\\n\"}");
+		const auto file = folder / "Assets" / "materials" / "Glass.material";
+		const auto text = read_file(file);
+		CommandRegistry registry;
+		for (const auto &info : default_command_table()) ENGINE_REQUIRE(registry.add(info));
+		ENGINE_REQUIRE(registry.bind("Create.Cube", [&] { (void)e.s.create("Cube"); }));
+		e.host.commands = &registry;
+		e.call("play");
+		const auto history = e.s.history_names();
+		// A material is a file, which Stop would not put back: refused in Play.
+		ENGINE_CHECK(mentions(e.refused("material_set", "{\"asset\":\"materials/Glass.material\",\"text\":\"roughness 0.9\"}"), "call stop first"));
+		ENGINE_CHECK_EQ(read_file(file), text);
+		ENGINE_CHECK((e.s.history_names() == history));
+		// A command says that what it changed in files would stay.
+		const auto ran = e.call("command_run", "{\"id\":\"Create.Cube\"}");
+		ENGINE_CHECK(mentions(ran.find("note")->as_string(), "Ran in Play"));
+		ENGINE_CHECK(e.find("Cube") != 0);
+		e.call("stop");
+		ENGINE_CHECK(e.find("Cube") == 0);
+	}
+	std::filesystem::remove_all(folder);
+}
+
+ENGINE_TEST(entity_create_rebuilds_every_collider_entity_get_lists)
+{
+	Editor e;
+	const auto made = e.call("entity_create", args(Json::object({{"name", "Two Colliders"},
+		{"components", Json::array({"COMPONENT Collider\nradius number 0.25\n", "COMPONENT Collider\nradius number 0.75\n"})}})));
+	const auto id = EntityId(count(*made.find("id")));
+	const auto record = e.s.scene().inspect(id);
+	ENGINE_REQUIRE(record.has_value());
+	ENGINE_REQUIRE(record->components.colliders.size() == 2);
+	ENGINE_CHECK_NEAR(record->components.colliders[0].radius, 0.25, 1e-9);
+	ENGINE_CHECK_NEAR(record->components.colliders[1].radius, 0.75, 1e-9);
+	// entity_set's index picks the second; a second block in the same text goes to the one after.
+	const auto radii = [&] {
+		const auto now = e.s.scene().inspect(id);
+		return std::vector<double>{now->components.colliders.at(0).radius, now->components.colliders.at(1).radius};
+	};
+	e.call("entity_set", args(Json::object({{"id", std::uint64_t(id)}, {"component", "COMPONENT Collider\nradius number 0.5\n"}, {"index", 1}})));
+	ENGINE_CHECK((radii() == std::vector<double>{0.25, 0.5}));
+	e.call("entity_set", args(Json::object({{"id", std::uint64_t(id)}, {"component", "COMPONENT Collider\nradius number 0.3\nCOMPONENT Collider\nradius number 0.6\n"}})));
+	ENGINE_CHECK((radii() == std::vector<double>{0.3, 0.6}));
+	// Every component of it, as entity_get gives them, makes the same entity again.
+	const auto got = e.call("entity_get", "{\"id\":" + std::to_string(id) + "}");
+	Json texts = Json::array();
+	for (const auto &c : got.find("components")->items()) texts.push(c.find("text")->as_string());
+	const auto copy = e.call("entity_create", args(Json::object({{"name", "Copy"}, {"mesh", "none"}, {"components", texts}})));
+	const auto original = e.s.scene().inspect(id);
+	const auto rebuilt = e.s.scene().inspect(EntityId(count(*copy.find("id"))));
+	ENGINE_REQUIRE(rebuilt.has_value());
+	ENGINE_CHECK((rebuilt->components == original->components));
+	ENGINE_CHECK((rebuilt->transform == original->transform));
+}
+
+ENGINE_TEST(undoing_a_scene_open_points_save_back_at_the_old_file)
+{
+	const auto folder = scratch("undo_open");
+	{
+		Editor e(folder, nullptr);
+		e.call("entity_create", "{\"name\":\"A\"}");
+		e.call("scene_save", "{\"scene\":\"a.scene\"}");
+		e.call("entity_create", "{\"name\":\"B\"}");
+		e.call("scene_save", "{\"scene\":\"b.scene\"}");
+		const auto b_text = read_file(folder / "b.scene");
+		e.call("scene_open", "{\"scene\":\"a.scene\"}");
+		e.call("entity_create", "{\"name\":\"Unsaved\"}");
+		e.call("scene_open", "{\"scene\":\"b.scene\",\"confirm\":true}");
+		ENGINE_CHECK(std::filesystem::equivalent(e.s.document(), folder / "b.scene"));
+		// Undo brings a.scene back, with its unsaved entity, and the editor's file with it.
+		const auto undone = e.call("undo");
+		const std::string step = undone.find("undone")->as_string();
+		ENGINE_CHECK_EQ(step, std::string("MCP: Open b.scene"));
+		ENGINE_CHECK(e.find("Unsaved") != 0);
+		ENGINE_CHECK(std::filesystem::equivalent(e.s.document(), folder / "a.scene"));
+		ENGINE_CHECK(e.s.dirty());
+		// So a save with no file named writes a.scene, and b.scene is untouched.
+		const auto saved = e.call("scene_save");
+		ENGINE_CHECK_EQ(saved.find("scene")->as_string(), std::string("a.scene"));
+		ENGINE_CHECK_EQ(read_file(folder / "b.scene"), b_text);
+		ENGINE_CHECK(mentions(read_file(folder / "a.scene"), "Unsaved"));
+		// Redo opens b.scene again, and the file is b.scene's again.
+		e.call("redo");
+		ENGINE_CHECK(std::filesystem::equivalent(e.s.document(), folder / "b.scene"));
+		ENGINE_CHECK(e.find("Unsaved") == 0);
+		// The same through the session's own Undo, as Ctrl+Z does.
+		ENGINE_REQUIRE(e.s.undo());
+		ENGINE_CHECK(std::filesystem::equivalent(e.s.document(), folder / "a.scene"));
+		ENGINE_REQUIRE(e.s.redo());
+		ENGINE_CHECK(std::filesystem::equivalent(e.s.document(), folder / "b.scene"));
+	}
+	std::filesystem::remove_all(folder);
+}
+
+ENGINE_TEST(script_check_checks_a_new_script_before_script_write_makes_it)
+{
+	// Found by the Milestone 10 end-to-end run: script_check refused a script that did not exist yet, so a client could
+	// not check a new script before writing it.
+	const auto folder = scratch("script_new_check");
+	{
+		Editor e(folder, nullptr);
+		const auto script = folder / "Assets" / "Scripts" / "Door.lua";
+		const std::string good = "local Door = {\n  properties = {\n    radius = 3,\n  },\n}\n\nfunction Door:tick(dt)\nend\n\nreturn Door\n";
+		const auto fine = e.call("script_check", args(Json::object({{"asset", "Scripts/Door.lua"}, {"text", good}})));
+		ENGINE_CHECK(*fine.find("ok") == Json(true));
+		ENGINE_CHECK(*fine.find("new") == Json(true));
+		ENGINE_CHECK_EQ((*fine.find("properties"))[0].find("name")->as_string(), std::string("radius"));
+		const auto broken = e.call("script_check", args(Json::object({{"asset", "Scripts/Door.lua"}, {"text", "local Door = {}\n\nDoor = = 1\nreturn Door\n"}})));
+		ENGINE_CHECK(*broken.find("ok") == Json(false));
+		ENGINE_REQUIRE(broken.find("line") != nullptr);
+		ENGINE_CHECK_EQ(count(*broken.find("line")), std::uint64_t(3));
+		// Checking makes nothing: no file, no asset.
+		ENGINE_CHECK(!std::filesystem::exists(script));
+		ENGINE_CHECK(e.tools.call("asset_info", Json::object({{"asset", "Scripts/Door.lua"}})).is_error);
+		// What script_write would not make is refused, as before.
+		ENGINE_CHECK(mentions(e.refused("script_check", args(Json::object({{"asset", "Scripts/sub/Door.lua"}, {"text", good}}))), "Scripts/<name>.lua"));
+		ENGINE_CHECK(mentions(e.refused("script_check", args(Json::object({{"asset", "../Door.lua"}, {"text", good}}))), "Scripts/<name>.lua"));
+		// Then it is written, and checked as the asset it now is.
+		const auto written = e.call("script_write", args(Json::object({{"asset", "Scripts/Door.lua"}, {"text", good}})));
+		ENGINE_CHECK(*written.find("created") == Json(true));
+		const auto again = e.call("script_check", args(Json::object({{"asset", "Scripts/Door.lua"}, {"text", good}})));
+		ENGINE_CHECK(*again.find("ok") == Json(true));
+		ENGINE_CHECK(again.find("new") == nullptr);
+	}
+	std::filesystem::remove_all(folder);
+}
+
+ENGINE_TEST(script_check_reads_the_line_from_where_lua_says_not_from_the_text)
+{
+	const auto folder = scratch("script_line");
+	{
+		Editor e(folder, nullptr);
+		e.call("script_write", args(Json::object({{"asset", "Scripts/Probe.lua"}, {"text", "local Probe = {\n  properties = {\n    brightness = 3,\n  },\n}\n\nfunction Probe:tick(dt)\nend\n\nreturn Probe\n"}})));
+		// A property name that looks like a location, with more digits than any integer holds: once this ended the
+		// editor through an uncaught std::out_of_range. It is an error with no line.
+		for (const std::string digits : {"99999999999999999999", "12"}) {
+			const auto checked = e.call("script_check", args(Json::object({{"asset", "Scripts/Probe.lua"},
+				{"text", "return { properties = { [\":" + digits + ":\"] = 1 } }\n"}})));
+			ENGINE_CHECK(*checked.find("ok") == Json(false));
+			ENGINE_CHECK(checked.find("line") == nullptr);
+		}
+		// A real error still has its line.
+		const auto broken = e.call("script_check", args(Json::object({{"asset", "Scripts/Probe.lua"}, {"text", "local Probe = {}\n\nProbe = = 1\nreturn Probe\n"}})));
+		ENGINE_CHECK(*broken.find("ok") == Json(false));
+		ENGINE_REQUIRE(broken.find("line") != nullptr);
+		ENGINE_CHECK_EQ(count(*broken.find("line")), std::uint64_t(3));
+	}
+	std::filesystem::remove_all(folder);
+}
+
+#if defined(ENGINE_EDITOR_EXE)
+ENGINE_TEST(relay_drives_a_hidden_editor_end_to_end)
+{
+	// engine_editor.exe started as a person would with --mcp, but --hidden: its window is never shown or focused, it reads
+	// no settings and shows no dialogs. engine_mcp.exe finds it through a discovery folder of this test's own, and
+	// changes, plays and captures its viewport.
+	const auto folder = scratch("hidden_editor");
+	const auto discovery = folder / "mcp";
+	std::filesystem::create_directories(discovery);
+	engine::test::BackgroundChild editor(std::filesystem::path(ENGINE_EDITOR_EXE).wstring(),
+		{L"--hidden", L"--mcp", L"--mcp-dir", discovery.wstring(), L"--project", sample.wstring(), L"--scene", (sample / "physics_shooter.scene").wstring()},
+		(folder / "editor.log").wstring());
+	ENGINE_REQUIRE(editor.started);
+	const auto file = discovery / (std::to_string(editor.pid()) + ".json");
+	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(90);
+	while (!std::filesystem::exists(file) && editor.running() && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+	if (!std::filesystem::exists(file)) engine::test::report_failure(__FILE__, __LINE__, "The hidden editor never allowed MCP control: " + read_file(folder / "editor.log"));
+	ENGINE_REQUIRE(std::filesystem::exists(file));
+	const auto call = [](int id, std::string_view tool, std::string_view arguments) {
+		return "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(id) + ",\"method\":\"tools/call\",\"params\":{\"name\":\"" + std::string(tool) + "\",\"arguments\":" +
+		       std::string(arguments) + "}}\n";
+	};
+	std::string input = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}\n";
+	input += call(2, "entity_create", "{\"name\":\"From MCP\",\"position\":[0,1,0]}");
+	input += call(3, "editor_status", "{}");
+	input += call(4, "viewport_capture", "{\"width\":320}");
+	input += call(5, "undo", "{}");
+	input += call(6, "play", "{}");
+	input += call(7, "game_input", "{\"hold\":[\"MoveForward\"],\"ticks\":30}");
+	input += call(8, "game_state", "{}");
+	input += call(9, "stop", "{}");
+	input += call(10, "command_run", "{\"id\":\"File.Quit\"}");
+	const auto run = engine::test::run_child(relay.wstring(), {L"--discovery-dir", discovery.wstring(), L"--project", sample.wstring()}, input, {}, 120000);
+	ENGINE_REQUIRE(run.started);
+	ENGINE_CHECK(!run.timed_out);
+	std::map<std::int64_t, Json> results;
+	for (const auto &line : engine::test::lines_of(run.out)) {
+		auto read = remote::rpc::read_message(line);
+		ENGINE_REQUIRE(std::holds_alternative<remote::rpc::Message>(read));
+		const auto &message = std::get<remote::rpc::Message>(read);
+		results[message.id.as_integer().value_or(-1)] = message.result;
+	}
+	ENGINE_REQUIRE(results.size() == 10);
+	const auto text = [&](std::int64_t id) { return (*results[id].find("content"))[0].find("text") ? (*results[id].find("content"))[0].find("text")->as_string() : std::string(); };
+	const auto ok = [&](std::int64_t id) { return *results[id].find("isError") == Json(false); };
+	ENGINE_CHECK(ok(2));
+	ENGINE_CHECK(mentions(text(2), "MCP: Create From MCP"));
+	ENGINE_CHECK(mentions(text(3), "MCP: Create From MCP")); // The step is in the history the status shows.
+	ENGINE_CHECK(mentions(text(3), "\"busy\":false"));
+	// The viewport, as an MCP image: a PNG 320 wide that decodes.
+	ENGINE_CHECK(ok(4));
+	const Json &image = (*results[4].find("content"))[0];
+	ENGINE_CHECK_EQ(image.find("type")->as_string(), std::string("image"));
+	ENGINE_CHECK_EQ(image.find("mimeType")->as_string(), std::string("image/png"));
+	const auto &data = image.find("data")->as_string();
+	static constexpr std::string_view alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	std::vector<std::uint8_t> png;
+	std::uint32_t bits = 0;
+	int held = 0;
+	for (const char c : data) {
+		if (c == '=') break;
+		bits = bits << 6 | std::uint32_t(alphabet.find(c));
+		if ((held += 6) >= 8) png.push_back(std::uint8_t(bits >> (held -= 8)));
+	}
+	const auto header = remote::read_png_header(png);
+	ENGINE_REQUIRE(header.has_value());
+	ENGINE_CHECK_EQ(header->width, std::uint32_t(320));
+	ENGINE_CHECK(header->height > 0);
+	// Decoded whole by the asset importer's PNG reader: a picture of the scene, not one flat colour.
+	const auto decoded = assets::import_image(png);
+	ENGINE_REQUIRE(decoded);
+	ENGINE_CHECK_EQ(decoded.value().width, std::uint32_t(320));
+	ENGINE_CHECK_EQ(decoded.value().height, header->height);
+	const auto &pixels = decoded.value().pixels;
+	ENGINE_REQUIRE(pixels.size() >= std::size_t(320) * header->height * 4);
+	bool varied = false;
+	for (std::size_t i = 4; i < std::size_t(320) * header->height * 4 && !varied; i += 4) varied = pixels[i] != pixels[0] || pixels[i + 1] != pixels[1] || pixels[i + 2] != pixels[2];
+	ENGINE_CHECK(varied);
+	ENGINE_CHECK(ok(5));
+	ENGINE_CHECK(mentions(text(5), "MCP: Create From MCP"));
+	ENGINE_CHECK(ok(6));
+	ENGINE_CHECK(mentions(text(6), "playing"));
+	ENGINE_CHECK(ok(7));
+	ENGINE_CHECK(mentions(text(7), "\"ticks\":30"));
+	ENGINE_CHECK(mentions(text(8), "\"standing_targets\""));
+	ENGINE_CHECK(ok(9));
+	ENGINE_CHECK(!ok(10));
+	ENGINE_CHECK(mentions(text(10), "does not run File.Quit"));
+	ENGINE_CHECK(editor.running()); // Still there: File.Quit was refused.
+	editor.stop();
+	std::filesystem::remove_all(folder);
+}
+#endif

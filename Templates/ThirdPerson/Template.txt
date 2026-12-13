@@ -1,0 +1,5 @@
+TEMPLATE 1
+name "Third Person"
+description "The Mannequin on a character mover with a camera behind it: walk, jog, sprint, jump and roll through a test level of steps, slopes, a corridor and crates to the goal. Ready for an assistant to extend over MCP."
+project "Project"
+order 4

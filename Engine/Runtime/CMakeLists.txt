@@ -7,6 +7,7 @@ add_library(engine_runtime STATIC
 	include/engine/runtime/frame_parts.h
 	include/engine/runtime/play_session.h
 	include/engine/runtime/project_settings.h
+	include/engine/runtime/transform_history.h
 	src/matrix_tools.h
 	src/game_content.cpp
 	src/scene_view.cpp
@@ -16,6 +17,7 @@ add_library(engine_runtime STATIC
 	src/play_session.cpp
 	src/project_settings.cpp
 	src/project_templates.cpp
+	src/transform_history.cpp
 )
 add_library(engine::runtime ALIAS engine_runtime)
 target_include_directories(engine_runtime PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")

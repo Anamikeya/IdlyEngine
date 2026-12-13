@@ -1,0 +1,3 @@
+100% tests passed, 0 tests failed out of 56
+Total Test time (real) =   0.35 sec
+Run: ctest -L networking -E 'networking_gns_tests\.(gns_four|gns_handshake|gns_reliable|gns_server|gns_unreliable|replication_four)' in build-m8-windows-msvc-release (the six connecting GNS cases left out: their client sockets bind 0.0.0.0).

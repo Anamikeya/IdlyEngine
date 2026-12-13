@@ -123,14 +123,16 @@ PropertyTable<RigidBodyComponent> make_body() {
 PropertyTable<ColliderComponent> make_collider() {
     using T = ColliderComponent;
     const std::function<bool(const T &)> box = [](const T &k) { return k.shape == ColliderShape::Box; };
-    const std::function<bool(const T &)> round = [](const T &k) { return k.shape != ColliderShape::Box; };
+    const std::function<bool(const T &)> round = [](const T &k) { return k.shape == ColliderShape::Sphere || k.shape == ColliderShape::Capsule; };
+    const std::function<bool(const T &)> meshy = [](const T &k) { return k.shape == ColliderShape::Mesh || k.shape == ColliderShape::Hull; };
     const std::function<bool(const T &)> capsule = [](const T &k) { return k.shape == ColliderShape::Capsule; };
     const std::function<bool(const T &)> turnable = [](const T &k) { return k.shape != ColliderShape::Sphere; };
     auto category = field<T>("category", "Category bits", "Filter", "Which groups this collider belongs to.", PropertyType::Bits, &T::category);
     auto mask = field<T>("mask", "Mask bits", "Filter", "Which groups this collider touches.", PropertyType::Bits, &T::mask);
     category.hidden = mask.hidden = true; // No panel shows them yet; scenes and the shooter sample set them.
     return {"Collider", {
-        choice<T>("shape", "Shape", "Shape", "The collision shape.", &T::shape, 1, {"Sphere", "Box", "Capsule"}),
+        choice<T>("shape", "Shape", "Shape", "The collision shape. Mesh: a model's triangles, on a static body only. Hull: the convex hull of a model's points, on any body.", &T::shape, 1, {"Sphere", "Box", "Capsule", "Mesh", "Hull"}),
+        when(asset<T>("model", "Model", "Shape", "The model whose triangles (Mesh) or points (Hull) make the shape; not a skinned one.", &T::model, "mesh"), meshy),
         field<T>("center", "Center", "Shape", "Offset in the entity's unscaled local frame.", PropertyType::Vector, &T::center, {0, 0, 0.01}),
         when(field<T>("rotation", "Local rotation", "Shape", "Rotation in the entity's local frame.", PropertyType::Rotation, &T::rotation, {0, 0, 0.5}), turnable),
         when(field<T>("half_extents", "Half extents", "Shape", "Half the box's size on each axis.", PropertyType::Vector, &T::half_extents, {0.001, 10000, 0.01}), box),

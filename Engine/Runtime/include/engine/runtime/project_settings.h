@@ -13,10 +13,14 @@
 //   vsync 1
 //   engine 9                              (Milestone 9: the engine release that last wrote it; none before)
 //   template "PhysicsShooter"             (the template the project was made from; none for older projects)
+//   input_action "Jump" key:Space pad:A   (Milestone 10: the game's own input, any number; see gameplay/input.h)
+//   input_axis "move_y" keys:S,W pad:LeftY- dead_zone 0.2
 //
 // name and start_scene are required; the others keep their defaults when left out. Unknown or repeated keys (but
-// package_scene) and values out of range are errors.
+// package_scene, input_action and input_axis) and values out of range are errors. A project with no input lines plays
+// with gameplay::InputBindings::shooter_defaults(), the fixed actions on the keys they always had.
 #include <engine/core/Result.hpp>
+#include <engine/gameplay/input.h>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -42,12 +46,14 @@ struct ProjectSettings {
     int engine_release = 0;
     // The template the project was made from (project_templates.h), for the record; empty for projects made otherwise.
     std::string template_name;
+    // The game's named actions and axes; empty for the default ones (gameplay::effective_bindings).
+    gameplay::InputBindings input;
     bool operator==(const ProjectSettings &) const = default;
 };
 
 inline constexpr std::string_view project_file_name = "Game.project";
 // This engine's release, written into each Game.project it saves.
-inline constexpr int current_engine_release = 9;
+inline constexpr int current_engine_release = 10;
 // A project's asset folder, and where a game's pack keeps it.
 inline constexpr std::string_view project_assets_folder = "Assets";
 inline constexpr std::size_t max_package_scenes = 256;

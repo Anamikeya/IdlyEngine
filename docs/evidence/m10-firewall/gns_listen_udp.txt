@@ -1,0 +1,7 @@
+program: D:\AI\GameEngine-Integration\build-m8-windows-msvc-release\bin\networking_gns_tests.exe --run gns_listen_binds_only_the_configured_address
+exit code: 0
+samples: 37
+UDP endpoints owned by the process:
+  127.0.0.1:29479
+output:
+[PASS] gns_listen_binds_only_the_configured_address (2.12 ms)

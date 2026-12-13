@@ -197,7 +197,8 @@ Result<Frame> extract_frame(const Scene &, FrameStamp, const PerspectiveCamera &
                             const RenderEnvironment & = {}, bool show_grid = true, double grid_spacing = 1,
                             std::vector<RenderParticles> particles = {});
 // Editor navigation is host state, not a managed scene entity or undo operation.
-// The same rigid-camera validation applies. lens.entity is zero for this overload.
+// The same rigid-camera validation applies. lens.entity is zero for the editor's own camera; a run's camera entity
+// drawn where render interpolation puts it (Milestone 10) keeps its ID, which the frame only carries.
 Result<Frame> extract_frame(const Scene &, FrameStamp, const PerspectiveCamera &,
                             const WorldTransform &camera_world,
                             std::span<const MeshBinding>, std::span<const LightBinding>,

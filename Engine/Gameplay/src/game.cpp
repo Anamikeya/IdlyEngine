@@ -4,6 +4,7 @@
 #include <cmath>
 #include <map>
 #include <numbers>
+#include <optional>
 #include <set>
 #include <utility>
 
@@ -139,6 +140,14 @@ const std::vector<BehaviorComponent>& behavior_templates()
 		{"horde_spawn_effect", {}},
 		{"horde_hit_effect", {{"height", 1.2}}},
 		{"horde_death_effect", {{"height", 0.4}}},
+		// Milestone 10: a character walked by Box3D's mover queries (character_mover.h); input 1 takes the move actions.
+		{"character_mover", {{"speed", 4.5}, {"sprint_speed", 7}, {"acceleration", 30}, {"air_control", 0.3}, {"jump_height", 1.2},
+								{"gravity_scale", 1}, {"terminal_speed", 50}, {"step_height", 0.35}, {"max_slope", 45}, {"snap_distance", 0.3},
+								{"coyote_time", 0.1}, {"jump_buffer", 0.1}, {"turn_rate", 12}, {"push_force", 400}, {"input", 1}}},
+		// Milestone 10: on a root camera, following `target` (an entity ID; 0: the first character) from behind.
+		{"third_person_camera", {{"distance", 4}, {"height", 1.6}, {"shoulder", 0.5}, {"pitch_min", -60}, {"pitch_max", 70}, {"radius", 0.2},
+									{"follow_rate", 10}, {"return_rate", 4}, {"recenter_delay", 1.5}, {"recenter_rate", 1.5}, {"sensitivity", 0.0025},
+									{"target", 0}}},
 	};
 	return templates;
 }
@@ -158,57 +167,6 @@ const char* to_string(GamePhase phase) noexcept
 		return "lost";
 	}
 	return "unknown";
-}
-
-InputMap InputMap::shooter_defaults()
-{
-	InputMap map;
-	map.bind(code::w, Action::MoveForward);
-	map.bind(code::s, Action::MoveBack);
-	map.bind(code::a, Action::MoveLeft);
-	map.bind(code::d, Action::MoveRight);
-	map.bind(code::space, Action::Jump);
-	map.bind(code::left_shift, Action::Sprint);
-	map.bind(code::mouse_left, Action::Fire);
-	map.bind(code::r, Action::Reload);
-	map.bind(code::e, Action::Interact);
-	return map;
-}
-
-void InputMap::bind(int device_code, Action action)
-{
-	bindings_[device_code] = action;
-}
-
-void InputMap::set(int device_code, bool down)
-{
-	const auto binding = bindings_.find(device_code);
-	if (binding == bindings_.end()) {
-		return;
-	}
-	bool& state = down_[device_code];
-	if (down && !state) {
-		pressed_[static_cast<std::size_t>(binding->second)] = true;
-	}
-	state = down;
-}
-
-void InputMap::release_all()
-{
-	down_.clear();
-	pressed_ = {};
-}
-
-InputFrame InputMap::take()
-{
-	InputFrame frame;
-	frame.pressed = std::exchange(pressed_, {});
-	for (const auto& [device_code, down] : down_) {
-		if (down) {
-			frame.held[static_cast<std::size_t>(bindings_.at(device_code))] = true;
-		}
-	}
-	return frame;
 }
 
 struct Game::Impl {
@@ -256,6 +214,28 @@ struct Game::Impl {
 	std::vector<EntityId> horde_targets;
 	std::vector<horde::Event> horde_events;
 	std::map<EntityId, bool> horde_spawning; // What scripts set, over the behavior's `active`.
+	// Characters (Milestone 10), by entity, so they move in ID order.
+	struct Character {
+		CharacterMover mover;
+		bool input = true;         // The move actions drive it.
+		std::optional<PVec3> wish; // From a script, for the next tick only.
+		bool jump = false;         // From a script, for the next tick only.
+	};
+	std::map<EntityId, Character> characters;
+	EntityId view_camera = 0;   // The primary camera: input moves characters relative to its facing.
+	InputFrame character_input; // The tick's input, kept from pre_physics for move_characters.
+	bool timed = true;          // False for a game of characters alone: no time limit.
+	// The third-person camera (Milestone 10): the entity it moves, what it follows, and where that was last tick.
+	std::optional<ThirdPersonCamera> orbit;
+	EntityId orbit_camera = 0, orbit_target = 0;
+	double orbit_wanted_target = 0;
+	std::optional<PVec3> orbit_last;
+	// Whether the orbit takes the look and steers the characters: it is the view camera, or there is none.
+	bool orbit_drives = false;
+	// The yaw input moves characters relative to: the orbit's, kept while the same move keys stay held and the player
+	// does not turn the camera, so the camera drifting behind a character does not turn the way it goes (a loop).
+	double steer_yaw = 0;
+	std::pair<double, double> steer_keys{0, 0};
 
 	std::optional<std::uint32_t> spawner_index(EntityId id) const
 	{
@@ -404,6 +384,61 @@ struct Game::Impl {
 				} else if (b.type == "horde_death_effect") {
 					horde_death_template = record.id;
 					horde_death_height = std::max(number("height", 0.4), 0.0);
+				} else if (b.type == "character_mover") {
+					const bool capsule = std::any_of(record.components.colliders.begin(), record.components.colliders.end(),
+						[](const ColliderComponent& c) { return c.shape == ColliderShape::Capsule && !c.sensor; });
+					if (!record.components.body || record.components.body->kind != BodyKind::Kinematic || record.parent != 0 || !capsule) {
+						issues.push_back("Character '" + record.name + "' needs a kinematic body, a capsule collider and no parent");
+						continue;
+					}
+					CharacterSettings c;
+					c.speed = std::max(number("speed", c.speed), 0.0);
+					c.sprint_speed = std::max(number("sprint_speed", c.sprint_speed), 0.0);
+					c.acceleration = std::max(number("acceleration", c.acceleration), 0.0);
+					c.air_control = std::clamp(number("air_control", c.air_control), 0.0, 1.0);
+					c.jump_height = std::max(number("jump_height", c.jump_height), 0.0);
+					c.gravity_scale = number("gravity_scale", c.gravity_scale);
+					c.terminal_speed = std::max(number("terminal_speed", c.terminal_speed), 0.0);
+					c.step_height = std::max(number("step_height", c.step_height), 0.0);
+					c.max_slope = std::clamp(number("max_slope", c.max_slope), 0.0, 89.0);
+					c.snap_distance = std::max(number("snap_distance", c.snap_distance), 0.0);
+					c.coyote_time = std::max(number("coyote_time", c.coyote_time), 0.0);
+					c.jump_buffer = std::max(number("jump_buffer", c.jump_buffer), 0.0);
+					c.turn_rate = std::max(number("turn_rate", c.turn_rate), 0.0);
+					c.push_force = std::max(number("push_force", c.push_force), 0.0);
+					const auto& q = record.transform.rotation;
+					const double facing = std::atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.x * q.x + q.y * q.y));
+					characters.insert_or_assign(record.id, Character{CharacterMover(c, facing), number("input", 1) != 0, std::nullopt, false});
+					// Its body stops touching dynamic bodies; the mover pushes them with push_force instead.
+					physics.set_character(record.id, true);
+				} else if (b.type == "third_person_camera") {
+					if (orbit_camera) {
+						issues.push_back("More than one entity has a third_person_camera behavior; '" + record.name + "' is ignored");
+						continue;
+					}
+					if (!record.components.camera || record.parent != 0) {
+						issues.push_back("Third-person camera '" + record.name + "' needs a camera and no parent");
+						continue;
+					}
+					ThirdPersonSettings c;
+					c.distance = std::max(number("distance", c.distance), 0.0);
+					c.height = number("height", c.height);
+					c.shoulder = number("shoulder", c.shoulder);
+					c.pitch_min = number("pitch_min", c.pitch_min);
+					c.pitch_max = number("pitch_max", c.pitch_max);
+					c.radius = std::max(number("radius", c.radius), 0.01);
+					c.follow_rate = std::max(number("follow_rate", c.follow_rate), 0.0);
+					c.return_rate = std::max(number("return_rate", c.return_rate), 0.0);
+					c.recenter_delay = std::max(number("recenter_delay", c.recenter_delay), 0.0);
+					c.recenter_rate = std::max(number("recenter_rate", c.recenter_rate), 0.0);
+					c.sensitivity = number("sensitivity", c.sensitivity);
+					// Start looking the way the authored camera does.
+					const auto& q = record.transform.rotation;
+					const double y = std::atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.x * q.x + q.y * q.y));
+					const double p = std::asin(std::clamp(2 * (q.w * q.x - q.y * q.z), -1.0, 1.0));
+					orbit.emplace(c, y, p);
+					orbit_camera = record.id;
+					orbit_wanted_target = number("target", 0);
 				} else if (b.type == "horde_spawner" || b.type == "horde_target") {
 					// Set up below, once every entity is known.
 				} else {
@@ -414,6 +449,39 @@ struct Game::Impl {
 		rules.targets_remaining = rules.targets_total;
 		world.set<GameState>(rules);
 		parse_horde(snapshot);
+		// Characters move relative to the view: the first primary camera, by entity ID, as Play renders through.
+		for (const EntityRecord& record : snapshot.entities) {
+			if (record.components.camera && record.components.camera->primary && (!view_camera || record.id < view_camera)) {
+				view_camera = record.id;
+			}
+		}
+		// The third-person camera follows the entity its `target` names, else the first character; with neither it stays
+		// as authored.
+		if (orbit) {
+			const auto wanted = orbit_wanted_target >= 1 && orbit_wanted_target < 1.8e19 ? EntityId(orbit_wanted_target) : EntityId{0};
+			if (wanted && wanted != orbit_camera && scene.native(wanted)) {
+				orbit_target = wanted;
+			} else if (!characters.empty()) {
+				orbit_target = characters.begin()->first;
+			}
+			if (wanted && orbit_target != wanted) {
+				issues.push_back("Third-person camera target " + std::to_string(wanted) + " is not an entity of the scene");
+			}
+			if (!orbit_target) {
+				issues.push_back("Third-person camera has nothing to follow: give it a target, or add a character_mover");
+				orbit.reset();
+				orbit_camera = 0;
+			}
+		}
+		if (orbit) {
+			orbit_drives = view_camera == 0 || view_camera == orbit_camera;
+			steer_yaw = orbit->state().yaw;
+			if (!orbit_drives) {
+				const auto record = scene.inspect(orbit_camera);
+				issues.push_back("Third-person camera '" + (record ? record->name : std::string()) +
+					"' is not the primary camera: it follows its target, but the look and movement go by the primary camera");
+			}
+		}
 		if (!player) {
 			return;
 		}
@@ -482,8 +550,9 @@ struct Game::Impl {
 		const bool playing = state().phase == GamePhase::Playing;
 		double forward = 0, right = 0;
 		if (playing) {
-			forward = (input.is_held(Action::MoveForward) ? 1.0 : 0.0) - (input.is_held(Action::MoveBack) ? 1.0 : 0.0);
-			right = (input.is_held(Action::MoveRight) ? 1.0 : 0.0) - (input.is_held(Action::MoveLeft) ? 1.0 : 0.0);
+			// The move axes when the game's bindings have them (a stick walks slower), else the move actions.
+			forward = input.forward();
+			right = input.right();
 		}
 		if (const double length = std::hypot(forward, right); length > 1) {
 			forward /= length;
@@ -503,6 +572,99 @@ struct Game::Impl {
 			grounded = false;
 		}
 		physics.set_linear_velocity(player, velocity);
+	}
+
+	// The third-person camera's tick: after physics, so it follows where the target went this tick.
+	void update_orbit()
+	{
+		if (!orbit || !alive(orbit_camera) || !alive(orbit_target)) {
+			return;
+		}
+		const auto target = scene.world_transform(orbit_target);
+		const auto record = scene.inspect(orbit_camera);
+		if (!target || !record) {
+			return;
+		}
+		const auto& m = target->matrix;
+		const PVec3 at{float(m[12]), float(m[13]), float(m[14])};
+		// Its facing is where its +Z points; its speed, how far it went since the last tick.
+		const double facing = std::atan2(m[8], m[10]);
+		double speed = 0;
+		if (orbit_last) {
+			speed = std::hypot(double(at.x - orbit_last->x), double(at.z - orbit_last->z)) / dt;
+		}
+		orbit_last = at;
+		orbit->tick(physics, orbit_target, {m[12], m[13], m[14]}, facing, speed, dt);
+		const auto& now = orbit->state();
+		Transform placed = record->transform;
+		placed.position = now.position;
+		placed.rotation = now.rotation;
+		if (placed != record->transform) {
+			batch.push_back(commands::SetTransform{orbit_camera, placed});
+		}
+		submit();
+	}
+
+	void move_characters()
+	{
+		// The move actions as the player's are, relative to where the view looks, flattened onto the ground.
+		const bool playing = state().phase == GamePhase::Playing;
+		const InputFrame& in = character_input;
+		double forward = in.forward();
+		double right = in.right();
+		double fx = 0, fz = -1;
+		if (orbit && orbit_drives) {
+			// The orbit's own yaw: the mouse turns it between ticks, before the camera entity follows. Its drift behind
+			// the character does not count while the same keys stay held: the way a held key goes is kept until the
+			// player turns the camera (its idle time is then 0, since its last tick) or changes keys.
+			const std::pair<double, double> keys{forward, right};
+			if (keys != steer_keys || orbit->state().idle == 0) {
+				steer_yaw = orbit->state().yaw;
+			}
+			steer_keys = keys;
+			fx = -std::sin(steer_yaw);
+			fz = -std::cos(steer_yaw);
+		} else if (const auto w = view_camera ? scene.world_transform(view_camera) : std::nullopt) {
+			const double x = -w->matrix[8], z = -w->matrix[10], length = std::hypot(x, z);
+			if (length > 1e-6) {
+				fx = x / length;
+				fz = z / length;
+			}
+		}
+		if (const double length = std::hypot(forward, right); length > 1) {
+			forward /= length;
+			right /= length;
+		}
+		for (auto& [id, c] : characters) {
+			const auto record = alive(id) ? scene.inspect(id) : std::nullopt;
+			if (!record || record->parent != 0) {
+				continue;
+			}
+			PVec3 wish;
+			const bool from_input = c.input && playing;
+			if (c.wish) {
+				wish = *c.wish;
+			} else if (from_input) {
+				const auto& s = c.mover.settings();
+				const double speed = in.is_held(Action::Sprint) ? s.sprint_speed : s.speed;
+				wish = {float((fx * forward - fz * right) * speed), 0, float((fz * forward + fx * right) * speed)};
+			}
+			const bool jump = c.jump || (from_input && in.was_pressed(Action::Jump));
+			c.wish.reset();
+			c.jump = false;
+			const auto& t = record->transform;
+			c.mover.tick(physics, id, {float(t.position.x), float(t.position.y), float(t.position.z)}, wish, jump, dt);
+			const auto& now = c.mover.state();
+			Transform moved = t;
+			moved.position = {double(now.position.x), double(now.position.y), double(now.position.z)};
+			moved.rotation = {0, std::sin(now.yaw / 2), 0, std::cos(now.yaw / 2)};
+			// Standing still, nothing changes: no command, so the scene is not copied for it.
+			if (moved.position != t.position || moved.rotation != t.rotation) {
+				batch.push_back(commands::SetTransform{id, moved});
+			}
+		}
+		character_input.pressed = {};
+		submit();
 	}
 
 	void spawn_effect(const PVec3& at, const PVec3& normal)
@@ -1096,10 +1258,11 @@ std::unique_ptr<Game> Game::create(Scene& scene, commands::CommandBus& bus, phys
 	const auto has = [&](const char* type) {
 		return std::any_of(snapshot.entities.begin(), snapshot.entities.end(), [&](const EntityRecord& e) { return find_behavior(e, type) != nullptr; });
 	};
-	if (!has("game_mode") && !has("player")) {
+	if (!has("game_mode") && !has("player") && !has("character_mover") && !has("third_person_camera")) {
 		return nullptr;
 	}
 	auto impl = std::make_unique<Impl>(scene, bus, physics, std::chrono::duration<double>(fixed_step).count());
+	impl->timed = has("game_mode") || has("player");
 	impl->parse(snapshot);
 	// Center to the bottom of the capsule, for ground checks.
 	if (const auto record = impl->player ? scene.inspect(impl->player) : std::nullopt) {
@@ -1119,12 +1282,23 @@ void Game::set_input(const InputFrame& input)
 		impl_->input.pressed[i] = impl_->input.pressed[i] || input.pressed[i];
 	}
 	impl_->input.held = input.held;
+	// The move axes (Milestone 10): what the move actions are when a stick drives them.
+	impl_->input.move_x = input.move_x;
+	impl_->input.move_y = input.move_y;
 }
 
 void Game::look(double dx, double dy)
 {
 	auto& g = *impl_;
-	if (g.state().phase != GamePhase::Playing || !g.player || (dx == 0 && dy == 0)) {
+	if (g.state().phase != GamePhase::Playing || (dx == 0 && dy == 0)) {
+		return;
+	}
+	// A third-person camera that is the view takes the look, at its own sensitivity (Milestone 10).
+	if (g.orbit && g.orbit_drives) {
+		g.orbit->look(dx, dy);
+		return;
+	}
+	if (!g.player) {
 		return;
 	}
 	const auto* controller = g.native(g.player).try_get<PlayerController>();
@@ -1203,6 +1377,11 @@ void Game::pre_physics()
 	g.update_enemies();
 	g.update_effects();
 	g.submit();
+	if (g.orbit && rules.phase == GamePhase::Playing && g.input.was_pressed(Action::Shoulder)) {
+		g.orbit->switch_shoulder();
+	}
+	// Characters move after scripts have had their say (move_characters); they keep this tick's input till then.
+	g.character_input = g.input;
 	g.input.pressed = {};
 }
 
@@ -1228,6 +1407,7 @@ void Game::post_physics()
 	g.queued.clear();
 	g.apply_damage();
 	g.submit();
+	g.update_orbit();
 	auto& rules = g.state();
 	if (rules.phase != GamePhase::Playing) {
 		return;
@@ -1236,7 +1416,7 @@ void Game::post_physics()
 		rules.phase = GamePhase::Lost;
 	} else if (rules.targets_total > 0 && rules.targets_remaining <= 0) {
 		rules.phase = GamePhase::Won;
-	} else if (rules.elapsed >= rules.time_limit) {
+	} else if (g.timed && rules.elapsed >= rules.time_limit) {
 		// Against a horde the time limit is how long to hold out; otherwise it is how long there was to win.
 		rules.phase = g.horde ? GamePhase::Won : GamePhase::Lost;
 	}
@@ -1256,8 +1436,11 @@ HudState Game::hud() const
 	hud.score = rules.score;
 	hud.targets_remaining = rules.targets_remaining;
 	hud.targets_total = rules.targets_total;
-	hud.time_limit = rules.time_limit;
-	hud.time_remaining = std::max(rules.time_limit - rules.elapsed, 0.0);
+	hud.timed = g.timed;
+	if (g.timed) {
+		hud.time_limit = rules.time_limit;
+		hud.time_remaining = std::max(rules.time_limit - rules.elapsed, 0.0);
+	}
 	hud.hit_marker = g.hit_marker;
 	hud.last_event = g.last_event;
 	hud.last_event_age = g.last_event_age;
@@ -1381,6 +1564,41 @@ void Game::win()
 void Game::lose()
 {
 	if (impl_->state().phase == GamePhase::Playing) impl_->state().phase = GamePhase::Lost;
+}
+
+void Game::move_characters() { impl_->move_characters(); }
+bool Game::is_character(EntityId entity) const noexcept { return impl_->characters.contains(entity); }
+
+bool Game::character_move(EntityId entity, double x, double z)
+{
+	const auto found = impl_->characters.find(entity);
+	if (found == impl_->characters.end()) return false;
+	found->second.wish = PVec3{std::isfinite(x) ? float(x) : 0.0f, 0, std::isfinite(z) ? float(z) : 0.0f};
+	return true;
+}
+
+bool Game::character_jump(EntityId entity)
+{
+	const auto found = impl_->characters.find(entity);
+	if (found == impl_->characters.end()) return false;
+	found->second.jump = true;
+	return true;
+}
+
+const ThirdPersonCamera* Game::third_person_camera() const noexcept { return impl_->orbit ? &*impl_->orbit : nullptr; }
+EntityId Game::third_person_camera_entity() const noexcept { return impl_->orbit_camera; }
+EntityId Game::third_person_target() const noexcept { return impl_->orbit_target; }
+bool Game::switch_shoulder()
+{
+	if (!impl_->orbit) return false;
+	impl_->orbit->switch_shoulder();
+	return true;
+}
+
+const CharacterState* Game::character(EntityId entity) const noexcept
+{
+	const auto found = impl_->characters.find(entity);
+	return found == impl_->characters.end() ? nullptr : &found->second.mover.state();
 }
 
 const std::vector<DamageEvent>& Game::damage_taken() const noexcept { return impl_->hurt; }

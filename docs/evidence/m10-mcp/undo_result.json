@@ -1,0 +1,7 @@
+{
+ "mcp_steps": ["MCP: Create Platform 1 m", "MCP: Create Ramp 27", "MCP: Create Door", "MCP: Assign Door.lua to Door"],
+ "undone_in_order": ["MCP: Assign Door.lua to Door", "MCP: Create Door", "MCP: Create Ramp 27", "MCP: Create Platform 1 m"],
+ "history_after": {"applied": 2, "steps": 6},
+ "entities_equal_start": true,
+ "count": 30
+}

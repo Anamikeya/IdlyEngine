@@ -12,6 +12,8 @@
 *.obj
 # Wavefront OBJ test fixtures share the object-file extension.
 !/Tests/Assets/**/*.obj
+# A template's models (the Third Person template's rock, written by its generator).
+!/Templates/**/*.obj
 *.exe
 *.dll
 *.lib

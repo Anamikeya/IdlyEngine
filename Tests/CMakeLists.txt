@@ -17,7 +17,7 @@ endif()
 if(TARGET engine::physics_scene)
 	gameengine_add_test_executable(physics_scene_tests
 		LABELS physics integration
-		SOURCES Physics/scene_physics_tests.cpp Physics/ragdoll_scene_tests.cpp
+		SOURCES Physics/scene_physics_tests.cpp Physics/ragdoll_scene_tests.cpp Physics/model_collider_tests.cpp
 		LIBRARIES engine::physics_scene)
 endif()
 
@@ -33,6 +33,24 @@ if(TARGET engine::gameplay)
 		target_sources(gameplay_tests PRIVATE Gameplay/scripted_behavior_tests.cpp)
 		target_link_libraries(gameplay_tests PRIVATE engine::script_world)
 	endif()
+	# Milestone 10: the character mover on Box3D's mover queries, in levels built from scene commands.
+	gameengine_add_test_executable(character_mover_tests
+		LABELS gameplay physics integration
+		SOURCES Gameplay/character_mover_tests.cpp
+		LIBRARIES engine::gameplay)
+	# Milestone 10, slice 6: game-defined input (Game.project bindings, devices to actions and axes, a synthetic gamepad).
+	if(TARGET engine::runtime)
+		gameengine_add_test_executable(input_tests
+			LABELS gameplay unit
+			SOURCES Gameplay/input_tests.cpp
+			LIBRARIES engine::gameplay engine::runtime)
+		target_compile_definitions(input_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+	endif()
+	# Milestone 10: the third-person camera's orbit and spring arm in a level of walls and a low ceiling.
+	gameengine_add_test_executable(third_person_camera_tests
+		LABELS gameplay physics integration
+		SOURCES Gameplay/third_person_camera_tests.cpp
+		LIBRARIES engine::gameplay)
 endif()
 
 # ozz-animation as the engine builds it, and Engine/Animation on it.
@@ -50,6 +68,14 @@ if(TARGET engine::scripting)
 		LABELS scripting unit
 		SOURCES Scripting/lua_smoke_tests.cpp Scripting/script_runtime_tests.cpp
 		LIBRARIES gameengine::sol2 engine::scripting)
+	# docs/lua/engine.lua, the LuaLS stubs, against the live bindings (Milestone 10): reads the source tree, so not on a device.
+	if(NOT CMAKE_CROSSCOMPILING)
+		gameengine_add_test_executable(script_stub_tests
+			LABELS scripting unit
+			SOURCES Scripting/script_stub_tests.cpp
+			LIBRARIES engine::scripting)
+		target_compile_definitions(script_stub_tests PRIVATE "GAMEENGINE_TEST_LUA_STUBS=\"${CMAKE_SOURCE_DIR}/docs/lua/engine.lua\"")
+	endif()
 endif()
 # Scripts in a running world: the real scene, Box3D and game.
 if(TARGET engine::script_world)
@@ -69,7 +95,7 @@ endif()
 if(TARGET engine::runtime)
 	gameengine_add_test_executable(runtime_tests
 		LABELS runtime integration
-		SOURCES Runtime/runtime_tests.cpp Runtime/vertex_animation_tests.cpp
+		SOURCES Runtime/runtime_tests.cpp Runtime/vertex_animation_tests.cpp Runtime/interpolation_tests.cpp
 		LIBRARIES engine::runtime)
 	target_compile_definitions(runtime_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
 endif()
@@ -90,8 +116,40 @@ if(TARGET engine_player_core)
 	gameengine_add_test_executable(player_tests
 		LABELS player integration
 		SOURCES Player/player_tests.cpp
-		LIBRARIES engine_player_core engine::package)
+		LIBRARIES engine_player_core engine_play_hud engine::package)
 	target_compile_definitions(player_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+	# The headless runner in-process (Milestone 10, slice 1): the sample twice with recorded input, the input format.
+	gameengine_add_test_executable(headless_tests
+		LABELS player integration
+		SOURCES Player/headless_tests.cpp
+		LIBRARIES engine_player_core)
+	target_compile_definitions(headless_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"" "GAMEENGINE_TESTS_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\""
+		"GAMEENGINE_DOCS_DIR=\"${CMAKE_SOURCE_DIR}/docs\"")
+	# engine_player --headless from a command line: the same JSON twice, from a file and from stdout, with and without
+	# --capture (a window that is never shown), the PNG's header, and errors on stderr with a non-zero exit code.
+	if(TARGET engine_player)
+		add_test(NAME engine.player.headless_command_line
+			COMMAND "${CMAKE_COMMAND}" "-DPLAYER=$<TARGET_FILE:engine_player>" "-DPROJECT=${CMAKE_SOURCE_DIR}/Samples/PhysicsShooter"
+				"-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Player/headless_input.txt" "-DFOLDER=${CMAKE_CURRENT_BINARY_DIR}/headless-command-line"
+				-P "${CMAKE_CURRENT_SOURCE_DIR}/Player/headless_command_line_test.cmake")
+		set_tests_properties(engine.player.headless_command_line PROPERTIES TIMEOUT 180 LABELS "player;integration")
+	endif()
+endif()
+# JSON and PNG for programs outside the engine (Milestone 10); PNGs are decoded again with the asset importer. From slice
+# 2 the MCP bridge's JSON reader, JSON-RPC, tool table and pipe, and engine_mcp.exe run as a child with no window.
+if(TARGET engine::remote AND TARGET engine::assets)
+	set(remote_test_sources Remote/remote_tests.cpp)
+	if(TARGET engine_mcp)
+		list(APPEND remote_test_sources Remote/remote_mcp_tests.cpp)
+	endif()
+	gameengine_add_test_executable(remote_tests
+		LABELS unit
+		SOURCES ${remote_test_sources}
+		LIBRARIES engine::remote engine::assets)
+	if(TARGET engine_mcp)
+		target_compile_definitions(remote_tests PRIVATE "ENGINE_MCP_EXE=\"$<TARGET_FILE:engine_mcp>\"")
+		add_dependencies(remote_tests engine_mcp)
+	endif()
 endif()
 
 if(TARGET engine::horde)
@@ -182,6 +240,22 @@ if(TARGET engine_editor_session)
 		LABELS editor scripting unit
 		SOURCES Editor/editor_script_tests.cpp
 		LIBRARIES engine_editor_session)
+	# The MCP bridge's editor end (Milestone 10, slices 2 and 3): every tool on the sample's scenes with no window, the
+	# pipe and discovery file, engine_mcp.exe talking to it end to end, and to the real editor started with --hidden.
+	if(TARGET engine_mcp)
+		gameengine_add_test_executable(editor_remote_tests
+			LABELS editor integration
+			SOURCES Editor/editor_remote_tests.cpp
+			LIBRARIES engine_editor_session)
+		target_include_directories(editor_remote_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Remote")
+		target_compile_definitions(editor_remote_tests PRIVATE "GAMEENGINE_TEST_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\""
+			"ENGINE_MCP_EXE=\"$<TARGET_FILE:engine_mcp>\"")
+		add_dependencies(editor_remote_tests engine_mcp)
+		if(TARGET engine_editor)
+			target_compile_definitions(editor_remote_tests PRIVATE "ENGINE_EDITOR_EXE=\"$<TARGET_FILE:engine_editor>\"")
+			add_dependencies(editor_remote_tests engine_editor)
+		endif()
+	endif()
 	gameengine_add_test_executable(editor_shooter_tests
 		LABELS editor gameplay unit
 		SOURCES Editor/editor_shooter_tests.cpp
@@ -190,7 +264,7 @@ if(TARGET engine_editor_session)
 	gameengine_add_test_executable(project_template_tests
 		LABELS editor unit
 		SOURCES Editor/project_template_tests.cpp
-		LIBRARIES engine_editor_session)
+		LIBRARIES engine_editor_session engine_play_hud)
 	target_compile_definitions(project_template_tests PRIVATE "GAMEENGINE_TEST_TEMPLATES_DIR=\"${CMAKE_SOURCE_DIR}/Templates\"")
 	if(TARGET player_kit)
 		add_dependencies(project_template_tests player_kit)

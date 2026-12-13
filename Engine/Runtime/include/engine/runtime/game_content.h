@@ -5,6 +5,7 @@
 #include <engine/animation/animation.h>
 #include <engine/assets/asset_database.h>
 #include <engine/assets/virtual_paths.h>
+#include <engine/physics/scene_physics.h>
 #include <engine/renderer/ResourceRegistry.hpp>
 #include <engine/scene/Scene.hpp>
 #include <engine/scripting/script_types.h>
@@ -83,6 +84,11 @@ public:
     // The clips an entity's animator plays, bound to its model's skeleton; null with the reason in `problem`.
     std::shared_ptr<const animation::ClipSet> clips_for(const EntityRecord &, std::string &problem) const;
     const Flesh &flesh_for(const std::shared_ptr<const assets::MeshData> &) const;
+    // A model's triangles for a Mesh or Hull collider (Milestone 10), made once per model data; null with the reason in
+    // `problem` for a model that cannot be found or is skinned (its triangles follow a skeleton).
+    std::shared_ptr<const physics::TriangleSoup> collision_geometry(const AssetRef &, std::string &problem) const;
+    // collision_geometry as ScenePhysics takes it.
+    physics::GeometrySource geometry_source() const;
 
     // ---- Resource lifetime ----
     // The assets a scene's references name, with materials' maps and effects' images, added to `used`.
@@ -112,6 +118,8 @@ private:
     mutable std::map<const assets::MeshData *, RigEntry> rigs_;
     mutable std::map<std::pair<const assets::MeshData *, const assets::MeshData *>, ClipEntry> clip_sets_;
     mutable std::map<const assets::MeshData *, FleshEntry> flesh_;
+    struct SoupEntry { std::weak_ptr<const assets::MeshData> model; std::shared_ptr<const physics::TriangleSoup> soup; };
+    mutable std::map<const assets::MeshData *, SoupEntry> soups_;
 };
 
 } // namespace engine::runtime

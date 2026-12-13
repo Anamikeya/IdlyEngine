@@ -120,9 +120,13 @@ struct RigidBodyComponent {
 };
 // Collision shape placed in the entity's unscaled local frame; the physics bridge applies world scale.
 // Box uses half_extents; sphere uses radius; capsule uses radius and half_height (segment along local Y).
-enum class ColliderShape : std::uint8_t { Sphere = 1, Box = 2, Capsule = 3 };
+// Milestone 10: Mesh and Hull take their shape from `model`'s triangles when Play builds the body: Mesh as they are
+// (static only: no body, or a static one), Hull as their convex hull (static, kinematic or dynamic). Both are placed
+// by center and rotation, as the other shapes are. A skinned model cannot be either.
+enum class ColliderShape : std::uint8_t { Sphere = 1, Box = 2, Capsule = 3, Mesh = 4, Hull = 5 };
 struct ColliderComponent {
     ColliderShape shape = ColliderShape::Box;
+    AssetRef model; // Mesh and Hull: the model whose triangles they are made of. Empty for the other shapes.
     Vec3 center;
     Quaternion rotation;
     Vec3 half_extents{0.5, 0.5, 0.5};

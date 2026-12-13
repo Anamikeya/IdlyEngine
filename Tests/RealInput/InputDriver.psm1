@@ -24,6 +24,8 @@ public static class Win32Input {
     [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref POINT p);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT p);
+    [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint flags);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
@@ -164,6 +166,11 @@ function Assert-Cursor { param([int]$ScreenX, [int]$ScreenY)
     if ([Math]::Abs($p.X - $ScreenX) -gt 2 -or [Math]::Abs($p.Y - $ScreenY) -gt 2) {
         $script:drift++
         throw 'The cursor moved without this driver (someone is using the desktop): stopping.'
+    }
+    # A window of another program can lie over the editor without taking focus (a topmost system dialog, such as a
+    # firewall prompt): a press there would answer it. The point must be the editor's own.
+    if ([Win32Input]::GetAncestor([Win32Input]::WindowFromPoint($p), 2) -ne $script:window) {
+        throw 'Another window covers the point this run would press (a dialog over the editor): stopping.'
     }
 }
 

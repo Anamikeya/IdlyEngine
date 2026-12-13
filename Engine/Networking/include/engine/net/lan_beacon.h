@@ -36,6 +36,7 @@ std::vector<std::byte> encode_beacon(const BeaconInfo&);
 std::optional<BeaconInfo> decode_beacon(std::span<const std::byte>);
 
 // Sends beacons. `target` is "255.255.255.255" (the default: every device on the local network) or any IPv4 address.
+// A loopback target (127.x.x.x) also binds the sending socket to 127.0.0.1, so nothing opens on a network interface.
 class BeaconSender {
 public:
 	static NetResult<std::unique_ptr<BeaconSender>> create(std::uint16_t beacon_port = default_beacon_port,
@@ -59,10 +60,13 @@ struct FoundGame {
 	std::chrono::nanoseconds last_heard{0};
 };
 
-// Listens for beacons. Several listeners can share the port on one machine.
+// Listens for beacons. Several listeners can share the port on one machine. `bind_address` empty (the default) binds
+// every IPv4 interface, which broadcasts need; "127.0.0.1" hears only this machine and keeps Windows Firewall from
+// asking the user about the program (tests). Another string that is not an IPv4 address gives InvalidArgument.
 class BeaconListener {
 public:
-	static NetResult<std::unique_ptr<BeaconListener>> create(std::uint16_t beacon_port = default_beacon_port);
+	static NetResult<std::unique_ptr<BeaconListener>> create(std::uint16_t beacon_port = default_beacon_port,
+		std::string_view bind_address = {});
 	~BeaconListener();
 	BeaconListener(const BeaconListener&) = delete;
 	BeaconListener& operator=(const BeaconListener&) = delete;

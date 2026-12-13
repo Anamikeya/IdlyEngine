@@ -254,6 +254,7 @@ std::vector<CommandInfo> default_command_table() {
         {"Edit.Hide", "Hide Selected", "Hide the selection in the editor. Play mode and saved content are not affected.", "Edit", global, {chord(Key::H)}},
         {"Edit.UnhideAll", "Unhide All", "Show everything hidden in the editor.", "Edit", global, {chord(Key::H, ctrl)}},
         {"Edit.ProjectSettings", "Project Settings...", "Name the game, choose its start scene and the scenes it packages, and how its window opens.", "Edit", global, {}},
+        {"Edit.AllowMcp", "Allow MCP Control", "Let an MCP client such as Claude Code read and change this editor's scene through engine_mcp, for this session only.", "Edit", global, {}},
 
         {"Outliner.NewFolder", "New Folder", "Add a folder to the hierarchy. Folders only organize the editor's view.", "Edit", global, {}},
 

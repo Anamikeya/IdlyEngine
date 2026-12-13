@@ -386,6 +386,55 @@ void physics_components() {
     std::istringstream v3("ENGINE_SCENE 3 2 1 ENTITY 1 0 \"A\" 0 0 0 0 0 0 1 1 1 1 COMPONENTS 1 " + ok_body);
     check(!read_scene(v3), "BODY accepted in a version 3 file");
 }
+// Milestone 10: mesh and hull colliders name a model, written after the other fields; older files and shapes are as
+// they were, and a Mesh is refused on a body that moves.
+void mesh_and_hull_colliders() {
+    Scene s;
+    CommandBus b(s);
+    ColliderComponent rock;
+    rock.shape = ColliderShape::Mesh;
+    rock.model = AssetRef{0x1234, "models/rock.obj"};
+    rock.center = {0, 0.5, 0};
+    ColliderComponent crate;
+    crate.shape = ColliderShape::Hull;
+    crate.model = AssetRef{0xabcdef, "models/crate model.glb"};
+    crate.density = 250;
+    const auto ground = create(b, "Rock");
+    ok(b.execute(owner, b.revision(), SetColliders{ground, {rock}}));
+    RigidBodyComponent dynamic;
+    dynamic.kind = BodyKind::Dynamic;
+    const auto box = create(b, "Crate");
+    ok(b.execute(owner, b.revision(), SetRigidBody{box, dynamic}));
+    ok(b.execute(owner, b.revision(), SetColliders{box, {crate}}));
+    // A Mesh on a dynamic or kinematic body is refused, with what to do instead.
+    auto refused = b.execute(owner, b.revision(), SetColliders{box, {rock}});
+    check(!refused && refused.error().message.find("only works on a static body") != std::string::npos, "Mesh collider accepted on a dynamic body");
+    auto moved = b.execute(owner, b.revision(), SetRigidBody{ground, dynamic});
+    check(!moved, "A Mesh collider's body made dynamic");
+    RigidBodyComponent still;
+    still.kind = BodyKind::Static;
+    ok(b.execute(owner, b.revision(), SetRigidBody{ground, still}));
+    std::ostringstream out;
+    ok(write_scene(out, s.snapshot()));
+    check(out.str().rfind("ENGINE_SCENE " + std::to_string(scene_format_version) + " ", 0) == 0, "Header");
+    check(out.str().find("COLLIDER 1 mesh 0 0.5 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.59999999999999998 0 0 0 18446744073709551615 18446744073709551615 0000000000001234 \"models/rock.obj\"\n") != std::string::npos &&
+              out.str().find("COLLIDER 2 hull 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 250 0.59999999999999998 0 0 0 18446744073709551615 18446744073709551615 0000000000abcdef \"models/crate model.glb\"\n") != std::string::npos,
+          "Mesh and hull colliders not written as documented");
+    std::istringstream in(out.str());
+    auto loaded = read_scene(in);
+    ok(loaded);
+    check(loaded.value() == s.snapshot(), "Lossy mesh and hull serialization");
+    // A box keeps no model in the file; a mesh without its reference is malformed; a v8 file still loads.
+    const std::string head = "ENGINE_SCENE 8 2 1 ENTITY 1 0 \"A\" 0 0 0 0 0 0 1 1 1 1 COMPONENTS 1 ";
+    std::istringstream missing(head + "COLLIDER 1 mesh 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.6 0 0 0 1 1");
+    check(!read_scene(missing), "Mesh collider without its model reference accepted");
+    std::istringstream empty_model(head + "COLLIDER 1 hull 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.6 0 0 0 1 1 -");
+    auto no_model = read_scene(empty_model);
+    ok(no_model);
+    check(no_model.value().entities[0].components.colliders[0].model.empty(), "A hull with no model yet");
+    std::istringstream v8(head + "COLLIDER 1 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.6 0 0 0 1 1");
+    ok(read_scene(v8));
+}
 void duplication() {
     Scene s;
     CommandBus b(s);
@@ -1238,6 +1287,7 @@ int main() {
         {"components", components},
         {"duplication", duplication},
         {"physics_components", physics_components},
+        {"mesh_and_hull_colliders", mesh_and_hull_colliders},
         {"asset_references", asset_references},
         {"malformed_serialization", malformed_serialization},
         {"history_bound_and_noop", history_bound_and_noop},

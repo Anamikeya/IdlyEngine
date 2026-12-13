@@ -1,0 +1,6 @@
+program: D:\AI\GameEngine-Integration\build-m8-windows-msvc-release\bin\networking_gns_tests.exe --run gns_rejects_a_malformed_address
+exit code: 0
+samples: 52
+UDP endpoints owned by the process:
+output:
+[PASS] gns_rejects_a_malformed_address (1.60 ms)

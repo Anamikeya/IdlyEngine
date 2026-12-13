@@ -42,6 +42,15 @@ std::string project_name_problem(const std::string &name);
 
 // Copies the template into <parent>/<name> and makes it that project. The folder must not exist yet, or be empty.
 // Returns the new project's folder.
-Result<std::filesystem::path> create_project_from_template(const ProjectTemplate &, const std::filesystem::path &parent, const std::string &name);
+//
+// A template may carry a .mcp.json for Claude Code (Milestone 10) whose server starts `"command": "engine_mcp.exe"`,
+// found on PATH. Given `mcp_relay`, the full path of this engine's engine_mcp.exe (the editor passes the one beside
+// itself), the copy's .mcp.json names that file instead, so the new project's MCP server starts wherever it is made.
+Result<std::filesystem::path> create_project_from_template(const ProjectTemplate &, const std::filesystem::path &parent, const std::string &name,
+                                                           const std::filesystem::path &mcp_relay = {});
+
+// The text a .mcp.json's `"command": "engine_mcp.exe"` becomes for `relay`: the path with forward slashes, as JSON.
+// Unchanged when it has no such command or `relay` is empty.
+std::string point_mcp_config_at(std::string config, const std::filesystem::path &relay);
 
 } // namespace engine::runtime

@@ -1,0 +1,8 @@
+program: D:\AI\GameEngine-Integration\build-m8-windows-msvc-release\bin\networking_tests.exe --run beacon_heard_over_udp_on_this_machine
+exit code: 0
+samples: 120
+UDP endpoints owned by the process:
+  127.0.0.1:27931
+  127.0.0.1:53747
+output:
+[PASS] beacon_heard_over_udp_on_this_machine (31.31 ms)

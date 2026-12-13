@@ -18,6 +18,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -46,7 +47,13 @@ using Collider = ColliderDesc;
 
 // Conversions from the scene's authoring components. No component means a static body.
 [[nodiscard]] RigidBody to_rigid_body(const std::optional<RigidBodyComponent>& body) noexcept;
+// A Mesh or Hull collider comes out with no triangles (MeshShape/HullShape::data null): ScenePhysics fills them in from
+// its GeometrySource.
 [[nodiscard]] Collider to_collider(const ColliderComponent& collider) noexcept;
+
+// The triangles of a model a Mesh or Hull collider names (Milestone 10), for ScenePhysics to build them from; null with
+// the reason in `problem` when there are none (the model is missing, skinned, or not loaded by this host).
+using GeometrySource = std::function<std::shared_ptr<const TriangleSoup>(const AssetRef& model, std::string& problem)>;
 
 struct CollisionEvent {
 	enum class Kind : std::uint8_t {
@@ -193,6 +200,14 @@ struct DebugGeometryOptions {
 	int circle_segments = 16;
 	bool include_static = true;
 	bool include_sensors = true;
+	// Mesh and hull colliders of these entities are drawn edge by edge, up to max_detailed_lines lines all together;
+	// the others as the box around them (Milestone 10). The editor passes its selection.
+	std::span<const EntityId> detailed;
+	std::size_t max_detailed_lines = 60'000;
+	// When not empty, only these entities' colliders (no ragdolls or debris).
+	std::span<const EntityId> only;
+	// Only mesh and hull colliders.
+	bool model_shapes_only = false;
 };
 
 // World-space line list. Renderer-agnostic CPU data; drawing it is the renderer's job (C-4).
@@ -217,6 +232,10 @@ public:
 	ScenePhysics& operator=(ScenePhysics&& other) noexcept;
 	ScenePhysics(const ScenePhysics&) = delete;
 	ScenePhysics& operator=(const ScenePhysics&) = delete;
+
+	// Where Mesh and Hull colliders get their triangles (Milestone 10). Without one they are reported as issues and
+	// build no body. Setting it rebuilds what the next sync finds.
+	void set_geometry_source(GeometrySource source);
 
 	// ---- Authoring as last synced from the scene (edit it through scene commands) ----
 
@@ -260,6 +279,22 @@ public:
 	// Closest collider along a unit direction. Sees the world as of the last sync and step. Empty on a miss, or for
 	// a direction that is not unit length.
 	[[nodiscard]] std::optional<RaycastHit> raycast(Vec3 origin, Vec3 direction, float max_distance, const RaycastFilter& filter = {}) const;
+	// The closest collider a sphere of `radius` meets swept from origin to origin + translation (Milestone 10, for the
+	// third-person camera's spring arm). `distance` is how far the sphere's center got before touching it: 0 when it
+	// starts inside something. A zero translation finds nothing. Empty on a miss; entities as raycast gives them.
+	[[nodiscard]] std::optional<RaycastHit> cast_sphere(Vec3 origin, float radius, Vec3 translation, const RaycastFilter& filter = {}) const;
+
+	// ---- Character movers (Milestone 10). The planes' user_key is the entity, as for every body of an entity ----
+
+	// Marks an entity's body as a character's: its colliders stop touching dynamic bodies (ColliderDesc::ignore_dynamic),
+	// so only its mover pushes them. The body is rebuilt at the next sync; the mark stays until it is cleared.
+	void set_character(EntityId entity, bool character);
+	// The entity's first solid (not sensor) capsule collider as a mover, with world scale and the body's rotation,
+	// relative to its body's origin. Empty without a built body or such a capsule.
+	[[nodiscard]] std::optional<MoverCapsule> character_capsule(EntityId entity) const;
+	// PhysicsWorld::collide_mover and cast_mover, skipping filter.ignore's body.
+	std::size_t collide_mover(Vec3 origin, const MoverCapsule& capsule, const RaycastFilter& filter, std::span<MoverPlane> out) const;
+	[[nodiscard]] float cast_mover(Vec3 origin, const MoverCapsule& capsule, Vec3 translation, const RaycastFilter& filter = {}) const;
 
 	// ---- Runtime forces. These act on the live body and keep no scene state, so they fill no undo history. ----
 

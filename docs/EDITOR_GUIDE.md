@@ -59,6 +59,12 @@ work where the mouse is. You can also press `Ctrl+Shift+P` and type part of a co
 A plain **Cube** has no collider, so the sphere would fall straight through it. To make something solid, use **Falling Cube** or **Floor**,
 or add a collider with **Add Component** in the Inspector.
 
+A collider's **Shape** can also be **Mesh** or **Hull**, with a **Model** to build it from. **Mesh** follows the model's
+triangles exactly, for floors, terrain and buildings; it only works on something that does not move (no Rigid Body, or a
+static one), and the Inspector refuses it on a body that moves. **Hull** wraps the model's points like shrink-wrap, with
+no hollows, and works on anything, so a crate or a rock can fall and roll. When one is selected the viewport draws its
+edges; with colliders shown, the others are drawn as boxes around them.
+
 ## Move around the viewport
 
 The mouse must be over the viewport.
@@ -236,6 +242,8 @@ the reference: what a script declares, what the engine calls, and what a script 
    script's default. A value the script no longer declares, after a rename in it, is shown dimmed with **Remove**.
 4. Press Play. What scripts print, and their errors, go to the Message Log, with a link to the line that made them;
    an error also shows as a toast and stays marked in the Script Editor until the script is saved again.
+   In a scene with scripts but no game (no player or game mode), a click still selects; double-click the view to give
+   the scripts the mouse and keys (`engine.input`), and press Esc to take them back.
 
 **Changing a script while playing.** Save it, from the Script Editor or from any other editor, and the running scripts
 take it within half a second, without a restart: each entity keeps the values its script has built up, gains the
@@ -330,6 +338,7 @@ Open **Project... > Open Physics Shooter Sample**, press **Play**, then click th
 | `Shift` | Sprint |
 | `R` | Reload, or restart once the game has ended |
 | `E` | Interact: what a script makes of it, such as pressing a button |
+| `Q` | Shoulder: a third-person camera changes sides |
 
 The sample opens from its folder in the source tree, so saving changes those tracked files. To experiment freely, copy
 `Samples\PhysicsShooter` somewhere else and open the copy:
@@ -337,6 +346,29 @@ The sample opens from its folder in the source tree, so saving changes those tra
 ```powershell
 engine_editor.exe --project <copy> --scene <copy>\physics_shooter.scene
 ```
+
+### The Third Person template
+
+**File > Project Browser...** makes new projects from the engine's templates: Blank, Physics Shooter, Horde and Third
+Person. A new project is a copy in a folder of its own, so the template never changes. Third Person (Milestone 10) is
+the Mannequin on a character mover with a camera behind it, in a test level of steps, slopes, a corridor with a low
+ceiling, crates and a rock, to a goal the HUD announces. **Play** opens on a start screen titled with the project's
+name (its `Game.project` `name`, as for every project; "PHYSICS SHOOTER" is the sample's own); click the view or
+**Start** to begin, which also gives the game the mouse. A game without a time limit shows no score until a script
+scores (`engine.game.add_score`). Its controls:
+
+| Input | Action |
+|---|---|
+| `W` `A` `S` `D`, left stick | Move (half a stick walks) |
+| Mouse, right stick | Turn the camera |
+| `Space`, A | Jump |
+| `Shift`, left stick click | Sprint |
+| `C`, RMB, B | Roll |
+| `Q`, right bumper | Shoulder |
+
+The bindings are in the project's `Game.project` (`docs/PLAYER.md`, "Input"); the clips are picked by
+`Scripts/CharacterAnimation.lua`. The project's `README.md` says how to have Claude Code extend the level, and its
+`.mcp.json` already names the `engine_mcp.exe` beside the editor that made it (see the next section and `docs/MCP.md`).
 
 ## Ship the game
 
@@ -385,6 +417,19 @@ Press the backtick key to open the Console. Suggestions appear as you type, `Tab
 
 Open **Window > Keyboard Shortcuts**. Search for a command, click its key and press the new one. The panel warns you about a conflict, and
 right-clicking removes a key. Mouse gestures can't be changed yet.
+
+## Let Claude Code work in the editor
+
+**Edit > Allow MCP Control** (or starting the editor with `--mcp`) lets an MCP client such as Claude Code read and change
+the open scene through `engine_mcp.exe`, for this session only. While one is attached, **MCP connected** shows at the
+right of the menu bar. Choose the menu item again to close the connection. `docs/MCP.md` says how to add it to Claude
+Code and lists the tools.
+
+Each change the client makes is one step in **Undo History**, named `MCP: <what>`, and a line in the Message Log, so
+Ctrl+Z takes it back like your own. While you drag a gizmo, type in a field, answer a dialog or play with the mouse
+held, the client's changes wait up to two seconds and are then refused: you always win. Undoing a scene being opened,
+by you or the client, also puts the scene file back: the toolbar's file field shows the old scene again, and Save
+writes there.
 
 ## Where your work is kept
 

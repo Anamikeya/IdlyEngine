@@ -1,5 +1,6 @@
 #include "EditorUI.hpp"
 #include <engine/editor/EditorPrefs.hpp>
+#include <engine/remote/png.h>
 #include <glm/gtc/quaternion.hpp>
 #include <stdexcept>
 #include <filesystem>
@@ -286,6 +287,11 @@ void EditorUI::draw() {
     finish_imports();
     finish_package();
     report_scripts();
+    // An undone or redone scene open points the session back at the other file; Save must write there too.
+    if (session.document() != shown_document) {
+        shown_document = session.document();
+        if (!shown_document.empty()) set_scene_path(shown_document);
+    }
     main_menu();
     // Before the viewport: it extracts the frame, whose handles must be those of the latest import or reload.
     docking(); toolbar(); hierarchy(); lighting(); material_editor(); effect_editor(); animation_panel(); horde_panel(); inspector(); assets(); script_editor(); viewport();
@@ -305,5 +311,49 @@ void EditorUI::draw() {
     if (const auto link = std::exchange(link_clicked, std::nullopt)) open_link(*link);
     route_shortcuts(rebinding_at_frame_start);
     ui_map.flush();
+}
+namespace {
+// What the MCP tools read from the window: the Message Log, the commands, whether the user is busy.
+struct UiRemoteHost final : RemoteHost {
+    EditorUI &ui;
+    explicit UiRemoteHost(EditorUI &u) : ui(u) {}
+    const MessageLog *messages() const override { return &ui.messages; }
+    const CommandRegistry *registry() const override { return &ui.registry; }
+    bool busy() const override { return ui.busy_for_mcp(); }
+    void log(Severity severity, std::string text, LogLink link) override { ui.log(severity, std::move(text), std::move(link)); }
+    void document_changed(const std::filesystem::path &file) override { ui.set_scene_path(file); }
+    // The viewport's own offscreen target, drawn again and read: no window pixels, so it works for a hidden window too.
+    Result<std::vector<std::uint8_t>> capture_viewport(std::uint32_t max_width) override {
+        const auto [width, height] = ui.renderer.viewport_extent();
+        if (width == 0 || height == 0) return fail(ErrorCode::InvalidState, "The viewport has not been drawn yet");
+        std::vector<std::uint8_t> pixels;
+        for (int attempt = 0; attempt < 100 && pixels.empty(); ++attempt) pixels = ui.renderer.readback_viewport(); // Empty while the GPU is behind.
+        if (pixels.size() != std::size_t(width) * height * 4) return fail(ErrorCode::InvalidState, "The viewport could not be read back; try again");
+        for (std::size_t i = 3; i < pixels.size(); i += 4) pixels[i] = 255; // The target's alpha is what the passes left.
+        std::uint32_t w = 0, h = 0;
+        const auto shrunk = shrink_rgba(pixels, width, height, max_width, w, h);
+        return remote::encode_png(shrunk, w, h);
+    }
+};
+} // namespace
+void EditorUI::set_mcp(bool on) {
+    if (!mcp) {
+        if (!on) return;
+        mcp_host = std::make_unique<UiRemoteHost>(*this);
+        mcp = std::make_unique<McpControl>(session, *mcp_host, [this](Severity severity, std::string text) {
+            if (severity == Severity::Error) log_error(std::move(text));
+            else log(severity, std::move(text));
+        });
+        // The pipe's thread wakes the loop, which may be waiting for events, so a call runs at once.
+        mcp->set_wake([] { glfwPostEmptyEvent(); });
+        mcp->discovery_folder = mcp_folder;
+    }
+    mcp->set(on);
+}
+bool EditorUI::busy_for_mcp() const {
+    return last_block.any() || popup_before_frame || session.in_transaction() || session.dragging() || details_transaction || launcher_open || pending != Pending::None;
+}
+void EditorUI::pump_mcp() {
+    if (mcp) mcp->pump();
 }
 } // namespace engine::editor

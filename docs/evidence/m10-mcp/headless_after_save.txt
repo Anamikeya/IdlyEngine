@@ -1,0 +1,3 @@
+engine_player --headless . --ticks 60 --user-dir <scratch>: exit 0
+engine_player --headless . --input Tests/walk_to_goal.txt --ticks 900 --user-dir <scratch>: exit 0
+last state: tick 900, phase won, last_event Goal reached, Door at [0, 4.3, -29.75]

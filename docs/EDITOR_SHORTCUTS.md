@@ -41,6 +41,7 @@ While a text field has the keyboard, only Ctrl+P and Ctrl+Shift+P fire.
 | Hide Selected | `H` | Global | `Edit.Hide` |
 | Unhide All | `Ctrl+H` | Global | `Edit.UnhideAll` |
 | Project Settings... |  | Global | `Edit.ProjectSettings` |
+| Allow MCP Control |  | Global | `Edit.AllowMcp` |
 | New Folder |  | Global | `Outliner.NewFolder` |
 
 ## Assets

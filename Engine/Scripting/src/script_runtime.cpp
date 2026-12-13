@@ -503,8 +503,8 @@ struct ScriptRuntime::Impl {
 			auto& w = world_of(e);
 			return w.apply_impulse(e.id, impulse, point ? *point : w.world_position(e.id));
 		};
-		entity["play"] = [this](const EntityRef& e, const std::string& clip, sol::optional<double> blend) {
-			world_of(e).play_clip(e.id, clip, blend.value_or(0.2));
+		entity["play"] = [this](const EntityRef& e, const std::string& clip, sol::optional<double> blend, sol::optional<bool> loop) {
+			world_of(e).play_clip(e.id, clip, blend.value_or(0.2), loop.value_or(true));
 		};
 		entity["fire_effect"] = [this](const EntityRef& e, sol::optional<Vector3> point, sol::optional<Vector3> direction, sol::optional<double> strength) {
 			auto& w = world_of(e);
@@ -550,6 +550,9 @@ struct ScriptRuntime::Impl {
 		sol::table input = lua.create_table();
 		input.set_function("held", [this](const std::string& action) { return world().held(action); });
 		input.set_function("pressed", [this](const std::string& action) { return world().pressed(action); });
+		// Milestone 10: down is held by another name, as the plan names it; axis reads the game's named axes.
+		input.set_function("down", [this](const std::string& action) { return world().held(action); });
+		input.set_function("axis", [this](const std::string& name) { return world().axis(name); });
 		engine["input"] = input;
 		sol::table game = lua.create_table();
 		game.set_function("active", [this] { return host && host->has_game(); });
@@ -585,6 +588,13 @@ struct ScriptRuntime::Impl {
 		});
 		horde.set_function("kill_all", [this] { world().horde_kill_all(); });
 		engine["horde"] = horde;
+		// Characters (Milestone 10): engine.character, on entities with a character_mover behavior.
+		sol::table character = lua.create_table();
+		character.set_function("move", [this](const EntityRef& e, double x, double z) { world_of(e).character_move(e.id, x, z); });
+		character.set_function("jump", [this](const EntityRef& e) { world_of(e).character_jump(e.id); });
+		character.set_function("grounded", [this](const EntityRef& e) { return world_of(e).character_grounded(e.id); });
+		character.set_function("velocity", [this](const EntityRef& e) { return world_of(e).character_velocity(e.id); });
+		engine["character"] = character;
 	}
 
 	// Whole numbers go in as Lua integers, so a property of 3 prints as 3, not 3.0.
@@ -1038,6 +1048,20 @@ std::optional<Value> ScriptRuntime::field(EntityId entity, std::string_view name
 	const auto found = impl_->instances.find(entity);
 	if (found == impl_->instances.end()) return std::nullopt;
 	return Impl::to_value(found->second.self.raw_get<sol::object>(name));
+}
+
+std::string ScriptRuntime::script_of(EntityId entity) const
+{
+	const auto found = impl_->instances.find(entity);
+	return found == impl_->instances.end() ? std::string() : found->second.script;
+}
+
+std::vector<PropertyDecl> ScriptRuntime::properties(EntityId entity) const
+{
+	const auto found = impl_->instances.find(entity);
+	if (found == impl_->instances.end()) return {};
+	const auto script = impl_->scripts.find(found->second.script);
+	return script == impl_->scripts.end() ? std::vector<PropertyDecl>{} : script->second.info.properties;
 }
 
 std::vector<ScriptError> ScriptRuntime::take_errors() { return std::exchange(impl_->errors, {}); }

@@ -79,6 +79,11 @@ public:
 
 	// A field of an instance's `self`, when it holds a value of one of the plain types.
 	[[nodiscard]] std::optional<Value> field(EntityId entity, std::string_view name) const;
+	// The script an instance runs, by its canonical name; empty for an entity with no instance.
+	[[nodiscard]] std::string script_of(EntityId entity) const;
+	// The properties the instance's script declares, in its text's order, with their defaults; empty for an entity with
+	// no instance. field() gives what each holds now.
+	[[nodiscard]] std::vector<PropertyDecl> properties(EntityId entity) const;
 
 	// Errors and printed lines since the last take, oldest first.
 	std::vector<ScriptError> take_errors();

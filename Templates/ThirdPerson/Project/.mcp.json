@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "gameengine": {
+      "type": "stdio",
+      "command": "engine_mcp.exe",
+      "args": ["--project", "."]
+    }
+  }
+}

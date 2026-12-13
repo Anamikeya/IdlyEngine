@@ -94,6 +94,8 @@ struct World {
 		add("Rules", {}, c);
 	}
 
+	std::shared_ptr<const gameplay::InputBindings> input_names; // The game's input names (Milestone 10); null: the defaults.
+
 	void begin()
 	{
 		ENGINE_REQUIRE(static_cast<bool>(physics->sync(scene)));
@@ -106,18 +108,25 @@ struct World {
 			if (path.ends_with(".lua")) path.resize(path.size() - 4);
 			return "/Game/" + path;
 		};
+		setup.input = input_names;
 		scripts = ScriptWorld::create(scene, bus, *physics, game.get(), fixed_step, std::move(setup));
 		ENGINE_REQUIRE(scripts != nullptr);
 	}
 
 	void tick(const gameplay::InputFrame& input = {})
 	{
-		if (game) {
-			game->set_input(input);
-			game->pre_physics();
-		}
+		if (game) game->set_input(input);
 		scripts->set_input(input);
+		tick_without_input();
+	}
+
+	// A tick with no new frame of input, as when a frame runs two ticks.
+	void tick_without_input()
+	{
+		if (game) game->pre_physics();
 		scripts->pre_physics();
+		// Characters move after the scripts, as PlaySession::tick runs them (Milestone 10).
+		if (game) game->move_characters();
 		ENGINE_REQUIRE(static_cast<bool>(physics->fixed_update(fixed_step, scene, bus, context)));
 		if (game) game->post_physics();
 		scripts->post_physics({});
@@ -405,6 +414,101 @@ return S
 	ENGINE_CHECK_EQ(errors[0].line, 5);
 }
 
+// Milestone 10, slice 6: the game's own action and axis names, down() as held(), and axis().
+ENGINE_TEST(input_is_read_by_the_games_names_and_axes)
+{
+	World w;
+	auto names = std::make_shared<gameplay::InputBindings>(gameplay::InputBindings::shooter_defaults());
+	names->actions.push_back({"Roll", {{gameplay::InputSource::Key, 'C', 1}}});
+	names->axes.push_back({"throttle", {{gameplay::InputSource::Key, 'T', 1}}});
+	w.input_names = names;
+	w.script("Pilot", R"lua(local S = {}
+function S:tick()
+	if engine.input.pressed("Roll") then self.rolls = (self.rolls or 0) + 1 end
+	if engine.input.down("Roll") then self.down = (self.down or 0) + 1 end
+	if engine.input.held("Jump") then self.jumped = true end
+	self.throttle = engine.input.axis("throttle")
+	self.forward = engine.input.axis("move_y")
+end
+return S
+)lua");
+	w.script("Yaw", R"lua(local S = {}
+function S:tick()
+	if engine.ticks() == 4 then engine.input.axis("yaw") end
+end
+return S
+)lua");
+	w.script("Dance", R"lua(local S = {}
+function S:tick()
+	if engine.ticks() == 4 then engine.input.down("Dance") end
+end
+return S
+)lua");
+	const auto pilot = w.add("Pilot", {}, World::scripted("Pilot"));
+	w.add("Yaw", {}, World::scripted("Yaw"));
+	w.add("Dance", {}, World::scripted("Dance"));
+	w.begin();
+	gameplay::InputFrame frame;
+	frame.names = names;
+	frame.named_held.assign(names->actions.size(), false);
+	frame.named_pressed.assign(names->actions.size(), false);
+	frame.axes.assign(names->axes.size(), 0.0f);
+	const auto roll = *names->action_index("Roll");
+	frame.named_held[roll] = frame.named_pressed[roll] = true;
+	frame.axes[*names->axis_index("throttle")] = 0.75f;
+	frame.axes[*names->axis_index("move_y")] = -0.5f;
+	frame.move_y = -0.5f; // As InputMap fills it: move_x and move_y are what the move axes said.
+	w.tick(frame);
+	ENGINE_CHECK_NEAR(w.number(pilot, "throttle"), 0.75, 1e-6);
+	ENGINE_CHECK_NEAR(w.number(pilot, "forward"), -0.5, 1e-6);
+	frame.named_pressed[roll] = false;
+	w.tick(frame);
+	// A frame without names (as from a host that has none): known names read as up and 0.
+	w.tick();
+	ENGINE_CHECK_NEAR(w.number(pilot, "rolls"), 1.0, 0);
+	ENGINE_CHECK_NEAR(w.number(pilot, "down"), 2.0, 0);
+	ENGINE_CHECK_NEAR(w.number(pilot, "throttle"), 0.0, 0);
+	ENGINE_CHECK(!w.flag(pilot, "jumped"));
+	w.tick();
+	const auto errors = w.errors();
+	ENGINE_REQUIRE(errors.size() == 2);
+	const bool yaw_first = contains(errors[0].message, "yaw");
+	const auto& yaw = errors[yaw_first ? 0 : 1];
+	const auto& dance = errors[yaw_first ? 1 : 0];
+	ENGINE_CHECK(contains(yaw.message, "there is no axis 'yaw'") && contains(yaw.message, "'throttle'"));
+	ENGINE_CHECK_EQ(yaw.line, 3);
+	ENGINE_CHECK(contains(dance.message, "there is no action 'Dance'") && contains(dance.message, "'Roll'"));
+}
+
+// Review fix: a mouse axis is movement, read by one tick only. Frames that ran no tick add theirs up; a tick that had
+// no new frame sees none. So the same mouse movement turns a script's camera by the same amount at any frame rate.
+ENGINE_TEST(mouse_movement_on_an_axis_is_read_once_whatever_the_frame_rate)
+{
+	World w;
+	auto names = std::make_shared<gameplay::InputBindings>(gameplay::InputBindings::shooter_defaults());
+	w.input_names = names;
+	w.script("Camera", R"lua(local S = {}
+function S:tick() self.turned = (self.turned or 0) + engine.input.axis("look_x") end
+return S
+)lua");
+	const auto camera = w.add("Camera", {}, World::scripted("Camera"));
+	w.begin();
+	gameplay::InputMap map(*names);
+	// A fast machine: three frames of 10 units before one tick.
+	for (int i = 0; i < 3; ++i) {
+		map.move_mouse(10, 0);
+		w.scripts->set_input(map.take(1.0 / 180));
+	}
+	w.tick_without_input();
+	ENGINE_CHECK_NEAR(w.number(camera, "turned"), 30.0, 1e-6);
+	// A slow one: a frame of 30 units, then two ticks. The second sees no movement.
+	map.move_mouse(30, 0);
+	w.scripts->set_input(map.take(1.0 / 30));
+	w.tick_without_input();
+	w.tick_without_input();
+	ENGINE_CHECK_NEAR(w.number(camera, "turned"), 60.0, 1e-6);
+}
+
 ENGINE_TEST(a_gone_entity_and_a_missing_game_are_errors_at_their_line)
 {
 	World w;
@@ -558,4 +662,92 @@ return S
 	ENGINE_REQUIRE(errors.size() == 1);
 	ENGINE_CHECK(contains(errors[0].message, "not a horde spawner"));
 	ENGINE_CHECK_EQ(errors[0].line, 14);
+}
+
+ENGINE_TEST(scripts_walk_and_jump_a_character)
+{
+	World w;
+	w.script("Pilot", R"lua(local S = {}
+function S:tick()
+	local hero = engine.find("Hero")
+	local t = engine.ticks()
+	if t <= 60 then
+		engine.character.move(hero, 2, 0)
+	elseif t == 61 then
+		self.grounded = engine.character.grounded(hero)
+		self.speed = engine.character.velocity(hero).x
+		engine.character.jump(hero); self.endless = engine.game.time_left() == math.huge
+	elseif t == 63 then
+		self.rising = engine.character.velocity(hero).y > 0
+		self.airborne = not engine.character.grounded(hero)
+	elseif t == 64 then
+		engine.character.move(engine.find("Pilot"), 1, 0)
+	end
+end
+return S
+)lua");
+	w.floor();
+	Components hero;
+	hero.body = body(BodyKind::Kinematic);
+	ColliderComponent capsule;
+	capsule.shape = ColliderShape::Capsule;
+	capsule.radius = 0.3;
+	capsule.half_height = 0.6;
+	capsule.center = {0, 0.9, 0};
+	hero.colliders = {capsule};
+	hero.behaviors = {{"character_mover", {{"input", 0}}}};
+	const auto id = w.add("Hero", at(0, 0, 0), hero);
+	const auto pilot = w.add("Pilot", {}, World::scripted("Pilot"));
+	w.begin();
+	ENGINE_REQUIRE(w.game != nullptr && w.game->is_character(id));
+	w.ticks(64);
+	ENGINE_CHECK(w.flag(pilot, "grounded"));
+	ENGINE_CHECK_NEAR(w.number(pilot, "speed"), 2.0, 1e-3);
+	ENGINE_CHECK(w.flag(pilot, "rising"));
+	ENGINE_CHECK(w.flag(pilot, "airborne"));
+	// A game of characters alone has no time limit.
+	ENGINE_CHECK(w.flag(pilot, "endless"));
+	// A move in a tick acts in that tick: 60 ticks at up to 2 m/s, less the start.
+	const double x = w.position(id).x;
+	ENGINE_CHECK(x > 1.8 && x < 2.05);
+	// The pilot is no character: an error at its line.
+	const auto errors = w.errors();
+	ENGINE_REQUIRE(errors.size() == 1);
+	ENGINE_CHECK(contains(errors[0].message, "is no character"));
+	ENGINE_CHECK_EQ(errors[0].line, 15);
+}
+
+ENGINE_TEST(play_loops_by_default_and_plays_once_when_asked)
+{
+	World w;
+	w.script("Dancer", R"lua(local S = {}
+function S:tick()
+	self.entity:play("Idle")
+	self.entity:play("Walk", 0.5)
+	self.entity:play("Jump", nil, false)
+	self.entity:play("Roll", 0.1, false)
+	self.entity:play("Run", nil, true)
+end
+return S
+)lua");
+	const auto dancer = w.add("Dancer", {}, World::scripted("Dancer"));
+	w.begin();
+	w.ticks(1);
+	ENGINE_CHECK(w.errors().empty());
+	const std::vector<ClipRequest> clips = w.scripts->clip_requests();
+	ENGINE_REQUIRE(clips.size() == 5);
+	const std::vector<std::string> names{clips[0].clip, clips[1].clip, clips[2].clip, clips[3].clip, clips[4].clip};
+	ENGINE_CHECK((names == std::vector<std::string>{"Idle", "Walk", "Jump", "Roll", "Run"}));
+	for (const auto& clip : clips) ENGINE_CHECK_EQ(clip.entity, dancer);
+	// No loop argument: the clip loops, with the 0.2 s blend.
+	ENGINE_CHECK(clips[0].loop);
+	ENGINE_CHECK_NEAR(clips[0].blend_seconds, 0.2, 0);
+	ENGINE_CHECK(clips[1].loop);
+	ENGINE_CHECK_NEAR(clips[1].blend_seconds, 0.5, 0);
+	// loop false with a nil blend: played once, still with the default blend.
+	ENGINE_CHECK(!clips[2].loop);
+	ENGINE_CHECK_NEAR(clips[2].blend_seconds, 0.2, 0);
+	ENGINE_CHECK(!clips[3].loop);
+	ENGINE_CHECK_NEAR(clips[3].blend_seconds, 0.1, 0);
+	ENGINE_CHECK(clips[4].loop);
 }

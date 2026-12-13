@@ -3,9 +3,12 @@
 // Engine-facing physics value types. Box3D types never appear in public headers.
 // Conventions match engine::core: right-handed, meters, +Y up, quaternion (x, y, z, w).
 
+#include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <utility>
 #include <variant>
+#include <vector>
 
 namespace engine::physics {
 
@@ -171,7 +174,33 @@ struct CapsuleShape {
 	float radius = 0.25f;
 };
 
-using ShapeDesc = std::variant<SphereShape, BoxShape, CapsuleShape>;
+// Triangles a model gives for a mesh or hull collider (Milestone 10): counter-clockwise front faces, three indices a
+// triangle. Shared and never changed once made, so many colliders and worlds can hold one; make_triangle_soup fills
+// the bounds.
+struct TriangleSoup {
+	std::vector<Vec3> points;
+	std::vector<std::uint32_t> indices;
+	Vec3 bounds_min, bounds_max;
+};
+std::shared_ptr<const TriangleSoup> make_triangle_soup(std::vector<Vec3> points, std::vector<std::uint32_t> indices);
+// Box3D's limit on a triangle mesh's size, and on the points a hull is made from.
+inline constexpr std::size_t max_soup_triangles = 2'000'000, max_soup_points = 4'000'000;
+
+// The triangles as they are, placed by `local_pose` then scaled (no mirroring). Touches only from a static body.
+struct MeshShape {
+	std::shared_ptr<const TriangleSoup> data;
+	Pose local_pose;
+	Vec3 scale{1.0f, 1.0f, 1.0f};
+};
+
+// The convex hull of the points, placed by `local_pose` then scaled (mirroring allowed); at most 64 corners.
+struct HullShape {
+	std::shared_ptr<const TriangleSoup> data;
+	Pose local_pose;
+	Vec3 scale{1.0f, 1.0f, 1.0f};
+};
+
+using ShapeDesc = std::variant<SphereShape, BoxShape, CapsuleShape, MeshShape, HullShape>;
 
 struct CollisionFilter {
 	std::uint64_t category_bits = ~std::uint64_t{0};
@@ -192,6 +221,9 @@ struct ColliderDesc {
 	bool enable_contact_events = false;
 	bool enable_hit_events = false;
 	CollisionFilter filter;
+	// No contacts with dynamic bodies: a character's capsule, whose mover pushes them with a set force instead of the
+	// unlimited push of a kinematic body. Sensors, rays and mover queries still see it.
+	bool ignore_dynamic = false;
 };
 
 // Which colliders a ray can hit. Sensors never block a ray.
@@ -212,6 +244,26 @@ struct RayHit {
 	Vec3 normal;
 	// Along the ray: point = origin + fraction * translation.
 	float fraction = 1.0f;
+};
+
+// ---- Character movers (Milestone 10): a capsule moved by queries, not by the solver ----
+
+// Its segment's ends, relative to the position it is queried at, and its radius.
+struct MoverCapsule {
+	Vec3 a;
+	Vec3 b;
+	float radius = 0.0f;
+};
+
+// A surface the mover touches or is inside, as Box3D's mover queries give it.
+struct MoverPlane {
+	Vec3 normal;        // Out of the surface, towards the mover.
+	float offset = 0.0f; // How deep the mover is in it, along the normal.
+	Vec3 point;         // The closest point of the surface, in the world.
+	float push = 0.0f;  // How far solve_planes pushed the mover out along the normal.
+	BodyHandle body;
+	std::uint64_t user_key = 0;
+	bool dynamic = false; // The body is dynamic, so the mover can push it.
 };
 
 // Events below are produced by PhysicsWorld::step()/advance() and are valid until the next call.

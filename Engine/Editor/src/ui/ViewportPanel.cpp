@@ -84,7 +84,7 @@ void EditorUI::viewport() {
     ImGuizmo::SetDrawlist(ImGui::GetWindowDrawList()); ImGuizmo::SetRect(origin.x, origin.y, size.x, size.y);
     ImGuizmo::SetOrthographic(frame->camera.lens.orthographic_half_height > 0);
     gizmo(origin, size);
-    if (show_colliders && !game && !game_view) collider_outlines(origin, size);
+    if (!game && !game_view) collider_outlines(origin, size); // All with Colliders on; else the selection's mesh and hull colliders.
     if (session.view_flags.bones && !game && !game_view) bone_overlay(origin, size);
     if (session.view_flags.ragdolls && !game && !game_view) ragdoll_overlay(origin, size);
     if (show_markers && !playing() && !game_view) horde_guides_overlay(origin, size);
@@ -92,7 +92,12 @@ void EditorUI::viewport() {
     report_assets();
     if (const auto problem = session.take_view_state_problem(); !problem.empty()) log_error(problem);
     const EntityId marker = game || game_view || !show_markers ? 0 : markers(origin, size);
-    if (camera_control.clicked() && !game) {
+    // Play of a scene with scripts but no game (Milestone 10): a double-click on the view hands the mouse and keys to the
+    // scripts, as a game's view does; Esc gives them back. A single click still selects, so the running scene can be
+    // inspected as before.
+    if (!game && !game_input.captured && hovered && session.scripts_take_input() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+        game_input.capture(window);
+    } else if (camera_control.clicked() && !game) {
         const auto hit = marker ? marker : session.pick(*frame, (io.MousePos.x-origin.x) / size.x * 2-1, 1-(io.MousePos.y-origin.y) / size.y * 2);
         if (!io.KeyCtrl) session.select(hit);
         else session.selection_set().toggle(hit);
@@ -162,10 +167,10 @@ void EditorUI::hold_cursor(bool hold) {
 }
 void EditorUI::update_camera(bool hovered, float height) {
     const auto &io = ImGui::GetIO();
-    if (possessed() || (camera_holding && !glfwGetWindowAttrib(window, GLFW_FOCUSED))) {
+    if (possessed() || game_input.captured || (camera_holding && !glfwGetWindowAttrib(window, GLFW_FOCUSED))) {
         camera_control.reset();
         if (camera_holding) hold_cursor(false);
-        if (possessed()) return;
+        if (possessed() || game_input.captured) return;
     }
     double x = 0, y = 0;
     glfwGetCursorPos(window, &x, &y);
@@ -438,7 +443,11 @@ void EditorUI::gizmo(ImVec2 origin, ImVec2 size) {
 void EditorUI::game_overlay(gameplay::Game &game, ImVec2 origin, ImVec2 size, bool hovered) {
     const auto hud = game.hud();
     const auto clicked_view = hovered && !game_input.captured && ImGui::IsMouseReleased(0);
-    auto action = player::draw_game_hud(hud, origin, size, game_input.captured);
+    // The start screen is titled with the game's name, as the player's is: the open project's.
+    const std::string title = player::hud_title(session.play_game_name());
+    player::HudOptions options;
+    options.title = title.c_str();
+    auto action = player::draw_game_hud(hud, origin, size, game_input.captured, options);
     const bool on_button = ImGui::IsAnyItemHovered() && !hovered;
     if (action == player::HudAction::None && clicked_view && !on_button) {
         if (hud.phase == gameplay::GamePhase::Ready) action = player::HudAction::Start;
@@ -465,7 +474,7 @@ void EditorUI::game_overlay(gameplay::Game &game, ImVec2 origin, ImVec2 size, bo
 void EditorUI::free_mouse() {
     game_input.release(window);
     // Whatever was held stays held in the game otherwise, and the player would walk on by itself.
-    if (session.game()) session.set_game_input({});
+    if (playing()) session.set_game_input({});
 }
 void EditorUI::stop_play() {
     game_input.release(window);
@@ -500,7 +509,16 @@ void EditorUI::ragdoll_overlay(ImVec2 origin, ImVec2 size) {
 }
 void EditorUI::collider_outlines(ImVec2 origin, ImVec2 size) {
     auto *draw = ImGui::GetWindowDrawList();
-    for (const auto &line : session.physics_bridge().debug_geometry().lines) {
+    // Mesh and hull colliders of what is selected are drawn edge by edge (Milestone 10); with Colliders off, only those.
+    const auto &selected = session.selected().items();
+    if (!show_colliders && selected.empty()) return;
+    physics::DebugGeometryOptions options;
+    options.detailed = selected;
+    if (!show_colliders) {
+        options.only = selected;
+        options.model_shapes_only = true;
+    }
+    for (const auto &line : session.physics_bridge().debug_geometry(options).lines) {
         const auto a = project({line.a.x, line.a.y, line.a.z}, origin, size), b = project({line.b.x, line.b.y, line.b.z}, origin, size);
         if (!a || !b) continue;
         const auto c = physics::default_color(line.category);

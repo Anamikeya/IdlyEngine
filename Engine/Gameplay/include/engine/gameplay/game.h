@@ -41,10 +41,25 @@
 //   breakable      shards 10, speed 2.5. Destroyed, the entity breaks into that many pieces of debris like the shard
 //                  template, spread through its box and thrown along the killing shot, and fires the template's emitter.
 //   shard          lifetime 6, density 2500. Template for the pieces breakables break into: its mesh at its scale, as a box.
+//   character_mover speed 4.5, sprint_speed 7, acceleration 30, air_control 0.3, jump_height 1.2, gravity_scale 1,
+//                  terminal_speed 50, step_height 0.35, max_slope 45 (degrees), snap_distance 0.3, coyote_time 0.1,
+//                  jump_buffer 0.1, turn_rate 12, push_force 400, input 1 (Milestone 10). On a root entity with a kinematic
+//                  body and a capsule collider: walked by Box3D's mover queries (character_mover.h), by the move actions
+//                  relative to the primary camera's facing when input is 1, or by scripts (character_move()).
+//   third_person_camera distance 4, height 1.6, shoulder 0.5, pitch_min -60, pitch_max 70 (degrees), radius 0.2,
+//                  follow_rate 10, return_rate 4, recenter_delay 1.5, recenter_rate 1.5, sensitivity 0.0025, target 0
+//                  (Milestone 10). On a root camera: orbits `target` (an entity ID; 0: the first character) with the look
+//                  input, over a shoulder the Shoulder action swaps, its spring arm kept out of walls
+//                  (third_person_camera.h). Characters then move relative to its yaw, the way a held move key goes kept
+//                  while the keys and the mouse stay the same (so its drift behind them never turns them round). It takes
+//                  the look and steers only as the primary camera (or with none); otherwise it just follows, and setup
+//                  says so. With nothing to follow it stays put.
 //
 // Physics collision layers used by convention: a ray from the player's weapon skips the player's own body.
 
+#include "engine/gameplay/character_mover.h"
 #include "engine/gameplay/input.h"
+#include "engine/gameplay/third_person_camera.h"
 
 #include <engine/commands/CommandBus.hpp>
 #include <engine/horde/horde.h>
@@ -81,6 +96,8 @@ struct HudState {
 	int score = 0;
 	int targets_remaining = 0;
 	int targets_total = 0;
+	// False for a game of characters alone: no time limit, no targets to brief, no crosshair; both times are then 0.
+	bool timed = true;
 	double time_remaining = 0.0;
 	double time_limit = 0.0;
 	int ammo = 0;
@@ -164,7 +181,8 @@ struct ShotResult {
 
 class Game {
 public:
-	// Parses the scene's behaviors. Empty when it has none of `game_mode`, `player`: that scene runs no game.
+	// Parses the scene's behaviors. Empty when it has none of `game_mode`, `player`, `character_mover`: that scene runs no
+	// game. A game of characters alone has no time limit.
 	// Reports what it could not use in setup_issues().
 	static std::unique_ptr<Game> create(Scene& scene, commands::CommandBus& bus, physics::ScenePhysics& physics, std::chrono::nanoseconds fixed_step);
 	~Game();
@@ -220,6 +238,26 @@ public:
 	std::size_t spawn_horde(EntityId spawner, std::size_t count);
 	bool set_horde_spawning(EntityId spawner, bool on);
 	std::size_t damage_horde(physics::Vec3 center, double radius, double amount);
+
+	// ---- Characters (Milestone 10): entities with a character_mover behavior ----
+	// Moves every character one tick, by what a script asked or by the input. The host calls it after the scripts'
+	// pre_physics and before the physics step, so a script's character_move() acts in the same tick.
+	void move_characters();
+	[[nodiscard]] bool is_character(EntityId entity) const noexcept;
+	// For the next move_characters(), in place of the input: the horizontal velocity wanted in m/s, and a jump press.
+	// False for an entity that is no character.
+	bool character_move(EntityId entity, double x, double z);
+	bool character_jump(EntityId entity);
+	// Where the last tick left it; null for an entity that is no character.
+	[[nodiscard]] const CharacterState* character(EntityId entity) const noexcept;
+
+	// ---- The third-person camera (Milestone 10): an entity with a third_person_camera behavior ----
+	// Null without one, or when it has nothing to follow; then the camera stays as authored.
+	[[nodiscard]] const ThirdPersonCamera* third_person_camera() const noexcept;
+	[[nodiscard]] EntityId third_person_camera_entity() const noexcept;
+	[[nodiscard]] EntityId third_person_target() const noexcept;
+	// Over the other shoulder, as the Shoulder action does; false without a third-person camera.
+	bool switch_shoulder();
 
 	// ---- For scripts (Milestone 6) ----
 	// Points, and the short message the HUD shows for them when there is one.

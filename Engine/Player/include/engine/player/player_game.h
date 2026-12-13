@@ -23,6 +23,7 @@
 #include <engine/runtime/play_session.h>
 #include <engine/runtime/project_settings.h>
 #include <engine/scene/Scene.hpp>
+#include <engine/scripting/script_types.h>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -64,6 +65,9 @@ public:
 
     const GameFiles &files() const { return files_; }
     const runtime::ProjectSettings &settings() const { return files_.settings; }
+    // The game's input (Milestone 10): Game.project's actions and axes, or the default ones when it names none. The
+    // host's InputMap and the scripts' engine.input both use these.
+    const std::shared_ptr<const gameplay::InputBindings> &input_bindings() const { return input_; }
     Screen screen() const { return screen_; }
     // Where Back goes from Settings.
     Screen settings_return() const { return settings_return_; }
@@ -88,6 +92,10 @@ public:
     // What the device affords over what each scene asks for: a phone draws no ambient occlusion or bloom, and simpler
     // shadows. Only the view's switches and limits are used; `shown`, `outline` and `debris` are the game's own.
     void set_view_limits(const runtime::ScenePartsOptions &limits) { limits_ = limits; }
+    // Render interpolation (Milestone 10): frames draw between the last two ticks (on by default). The headless runner
+    // turns it off, so a frame shows the tick it follows.
+    void set_interpolation(bool on) { interpolate_ = on; }
+    bool interpolation() const { return interpolate_; }
 
     runtime::PlaySession &run() { return *run_; }
     const runtime::PlaySession &run() const { return *run_; }
@@ -101,9 +109,13 @@ public:
     const std::string &scene_name() const { return playing_name_; }
     // Script errors since the program started.
     std::uint64_t script_errors() const { return script_errors_; }
+    // The newest script errors (at most 64), for the game log's script_error= lines.
+    const std::vector<scripting::ScriptError> &recent_script_errors() const { return recent_script_errors_; }
     // What went wrong since the last call, for the log: script errors and output, the game's and the content's problems,
     // and physics failures. Each problem of the content or the game is said once while it lasts.
     std::vector<std::string> take_messages();
+    // What the last frame() could not use from the content, sorted; take_messages says each only when it first comes.
+    const std::set<std::string> &content_problems() const { return current_; }
 
 private:
     explicit PlayerGame(GameFiles);
@@ -114,6 +126,7 @@ private:
     void collect();
 
     GameFiles files_;
+    std::shared_ptr<const gameplay::InputBindings> input_;
     runtime::GameContent content_;
     SceneSnapshot start_, playing_;
     std::string playing_name_;
@@ -121,9 +134,11 @@ private:
     std::unique_ptr<runtime::PlaySession> run_;
     Screen screen_ = Screen::Start, settings_return_ = Screen::Start;
     bool quit_ = false;
+    bool interpolate_ = true;
     std::uint64_t runs_ = 0, sessions_ = 0, frames_ = 0, script_errors_ = 0;
     runtime::ScenePartsOptions limits_;
     std::vector<std::string> messages_;
+    std::vector<scripting::ScriptError> recent_script_errors_;
     std::set<std::string> reported_; // Problems already said, said again only after they have gone.
     std::set<std::string> current_;
     std::string physics_error_;

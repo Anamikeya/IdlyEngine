@@ -1373,6 +1373,23 @@ std::vector<std::uint8_t> DesktopRenderer::readback(unsigned width, unsigned hei
     if (!done) throw std::runtime_error("Readback callback did not complete");
     return pixels;
 }
+std::pair<unsigned, unsigned> DesktopRenderer::viewport_extent() const { return {impl_->viewport_width, impl_->viewport_height}; }
+std::vector<std::uint8_t> DesktopRenderer::readback_viewport() {
+    auto &p = *impl_;
+    if (!p.target) return {};
+    const unsigned width = p.viewport_width, height = p.viewport_height;
+    std::vector<uint8_t> pixels(static_cast<std::size_t>(width) * height * 4);
+    std::atomic<bool> done = false;
+    p.engine->flushAndWait();
+    if (!p.renderer->beginFrame(p.swap)) return {};
+    // readPixels must come between beginFrame and endFrame; the viewport is drawn again into its target, then read.
+    p.draw_viewport();
+    p.renderer->readPixels(p.target, 0, 0, width, height, Texture::PixelBufferDescriptor(pixels.data(), pixels.size(),
+        Texture::Format::RGBA, Texture::Type::UBYTE, [](void *, std::size_t, void *user) { static_cast<std::atomic<bool> *>(user)->store(true); }, &done));
+    p.renderer->endFrame(); p.engine->flushAndWait();
+    if (!done) return {};
+    return pixels;
+}
 void DesktopRenderer::capture(const std::filesystem::path &path, unsigned width, unsigned height) {
     const auto pixels = readback(width, height);
     std::ofstream file(path, std::ios::binary);

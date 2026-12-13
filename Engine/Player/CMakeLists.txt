@@ -1,5 +1,6 @@
 # The standalone player (Milestone 7, D6), and what the editor's Play shares with it.
-#   engine_player_core    the game behind the menus, its settings and logs: no window, so player_tests drive it
+#   engine_player_core    the game behind the menus, its settings and logs, and the headless runner (Milestone 10): no
+#                         window, so player_tests and headless_tests drive it
 #   engine_play_hud       the HUD and the UI map, on ImGui's core alone: every platform
 #   engine_play_frontend  the HUD with the game's input on GLFW: the editor links it too
 #   engine_player         the executable, which Package Project ships as <Game>.exe
@@ -7,17 +8,20 @@
 #                         runtime DLLs and the notices
 # The player finds its materials in materials\ beside it and its game in <exe name>.pak: no build path is compiled in.
 add_library(engine_player_core STATIC
+	include/engine/player/headless.h
 	include/engine/player/log_file.h
 	include/engine/player/player_game.h
 	include/engine/player/run_logs.h
 	include/engine/player/user_settings.h
+	src/headless.cpp
+	src/input_script.cpp
 	src/log_file.cpp
 	src/player_game.cpp
 	src/run_logs.cpp
 	src/user_settings.cpp
 )
 target_include_directories(engine_player_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(engine_player_core PUBLIC engine::runtime)
+target_link_libraries(engine_player_core PUBLIC engine::runtime engine::remote)
 gameengine_target_defaults(engine_player_core)
 set_target_properties(engine_player_core PROPERTIES FOLDER "Engine")
 

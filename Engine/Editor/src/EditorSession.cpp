@@ -216,6 +216,8 @@ std::size_t apply_selection_tags(Scene &scene, const SelectionSet &selection) {
 }
 EditorSession::EditorSession() : edit_physics_(make_physics(false)) {
     (void)content_.mount(asset_folder());
+    // The edit view's mesh and hull colliders, from the project's models (Milestone 10).
+    edit_physics_->set_geometry_source(content_.geometry_source());
     content_.material_draft = [this](assets::AssetId id) -> const assets::MaterialData * {
         const auto found = material_drafts_.find(id);
         return found == material_drafts_.end() ? nullptr : &found->second;
@@ -249,6 +251,7 @@ void EditorSession::sync_history() {
     if (bus_.recorded() == bus_recorded_) return;
     bus_recorded_ = bus_.recorded();
     undo_steps_.push_back({std::string(bus_.latest_name()), std::nullopt, std::nullopt, true});
+    undo_steps_.back().document = std::exchange(pending_document_, std::nullopt);
     redo_steps_.clear();
     // The bus forgets its oldest step past its limit, so its name has to go too.
     auto scene_steps = std::size_t(std::ranges::count_if(undo_steps_, [](const HistoryStep &step) { return step.scene; }));
@@ -270,6 +273,7 @@ Result<void> EditorSession::end_transaction() {
     const auto folders_before = std::exchange(transaction_folders_, std::nullopt);
     if (std::exchange(transaction_cancelled_, false)) {
         auto restored = bus_.abort_transaction(context_);
+        if (const auto document = std::exchange(pending_document_, std::nullopt)) document_ = document->before;
         if (folders_before) { view_state_.folders = *folders_before; store_view_state(); }
         reconcile();
         if (!restored) return restored.error();
@@ -278,6 +282,7 @@ Result<void> EditorSession::end_transaction() {
     const auto recorded = bus_.recorded();
     auto ended = bus_.end_transaction();
     sync_history();
+    pending_document_.reset(); // Filed with the step just recorded, or there was none.
     reconcile();
     if (folders_before && *folders_before != view_state_.folders) {
         // Filed with the scene's step when there is one, so one undo restores both.
@@ -363,6 +368,7 @@ Result<commands::Receipt> EditorSession::undo() {
     if (step.events)
         if (auto saved = content_.database()->set_clip_events(step.events->id, step.events->before); !saved) return saved.error();
     if (step.folders) { view_state_.folders = step.folders->before; store_view_state(); }
+    if (step.document) document_ = step.document->before;
     redo_steps_.push_back(std::move(step));
     undo_steps_.pop_back();
     return receipt;
@@ -390,6 +396,7 @@ Result<commands::Receipt> EditorSession::redo() {
     if (step.events)
         if (auto saved = content_.database()->set_clip_events(step.events->id, step.events->after); !saved) return saved.error();
     if (step.folders) { view_state_.folders = step.folders->after; store_view_state(); }
+    if (step.document) document_ = step.document->after;
     undo_steps_.push_back(std::move(step));
     redo_steps_.pop_back();
     return receipt;
@@ -397,8 +404,10 @@ Result<commands::Receipt> EditorSession::redo() {
 Result<void> EditorSession::new_scene() {
     if (auto allowed = editing_only("New Scene"); !allowed) return allowed;
     // next_id is kept by ReplaceScene, so stable IDs are never recycled within a session.
+    pending_document_ = DocumentEdit{document_, {}};
     auto r = execute(commands::ReplaceScene{SceneSnapshot{}}, "New Scene");
-    if (!r) return r.error();
+    if (!in_transaction()) pending_document_.reset(); // Filed with the step, or nothing was recorded.
+    if (!r) { pending_document_.reset(); return r.error(); }
     selection_.clear();
     poses_.clear();
     clean_.clear(); dirty_revision_ = ~std::uint64_t(0);
@@ -443,8 +452,10 @@ Result<void> EditorSession::load(const std::filesystem::path &path) {
     if (!stream) return fail(ErrorCode::NotFound, "Cannot open scene file");
     auto snapshot = read_scene(stream);
     if (!snapshot) return snapshot.error();
+    pending_document_ = DocumentEdit{document_, path};
     auto r = execute(commands::ReplaceScene{std::move(snapshot.value())}, "Load Scene");
-    if (!r) return r.error();
+    if (!in_transaction()) pending_document_.reset(); // Filed with the step, or nothing was recorded.
+    if (!r) { pending_document_.reset(); return r.error(); }
     selection_.clear();
     poses_.clear();
     mark_clean();
@@ -924,6 +935,11 @@ std::vector<commands::Command> EditorSession::reference_edits(const std::functio
         if (auto emitter = e.components.emitter; emitter && fix(emitter->effect)) edits.emplace_back(commands::SetParticleEmitter{e.id, std::move(emitter)});
         if (auto animator = e.components.animator; animator && fix(animator->clips)) edits.emplace_back(commands::SetAnimator{e.id, std::move(animator)});
         if (auto script = e.components.script; script && fix_script_references(*script, fix)) edits.emplace_back(commands::SetScript{e.id, std::move(script)});
+        // Mesh and hull colliders name their model (Milestone 10).
+        auto colliders = e.components.colliders;
+        bool collider_changed = false;
+        for (auto &k : colliders) collider_changed |= fix(k.model);
+        if (collider_changed) edits.emplace_back(commands::SetColliders{e.id, std::move(colliders)});
     }
     return edits;
 }
@@ -1048,6 +1064,7 @@ Result<EditorSession::FixUpReport> EditorSession::fix_up_redirectors() {
             if (c.emitter) changed += fix(c.emitter->effect);
             if (c.animator) changed += fix(c.animator->clips);
             if (c.script) changed += fix_script_references(*c.script, fix);
+            for (auto &k : c.colliders) changed += fix(k.model);
         }
         if (!changed) continue;
         auto temporary = file; temporary += ".tmp";
@@ -1244,7 +1261,11 @@ Result<renderer::Frame> EditorSession::frame(double aspect) {
     options.shadows = view_flags.shadows;
     options.ambient_occlusion = view_flags.ambient_occlusion;
     options.bloom = view_flags.bloom;
-    if (play_) options.debris = play_->physics().debris();
+    // A run is drawn between its last two ticks (Milestone 10).
+    if (play_) {
+        options.debris = play_->drawn_debris();
+        options.world = [this](EntityId id) { return play_->drawn_world(id); };
+    }
     auto parts = runtime::scene_parts(view(), entities, options, problem);
     if (play_ && play_->game()) {
         play_->horde_drawing().options = horde_draw_options;
@@ -1264,7 +1285,9 @@ Result<renderer::Frame> EditorSession::frame(double aspect) {
         if (const auto *primary = runtime::primary_camera(entities)) {
             const auto &c = *primary->components.camera;
             const renderer::PerspectiveCamera lens{primary->id, glm::radians(c.vertical_fov_degrees), aspect, c.near_plane, c.far_plane};
-            auto through_camera = renderer::extract_frame(shown, stamp, lens, parts.meshes, parts.lights, parts.environment, !play_ && view_flags.grid, grid_spacing, particle_batches);
+            const auto eye = play_->drawn_world(primary->id);
+            auto through_camera = eye ? renderer::extract_frame(shown, stamp, lens, *eye, parts.meshes, parts.lights, parts.environment, false, grid_spacing, particle_batches)
+                                      : renderer::extract_frame(shown, stamp, lens, parts.meshes, parts.lights, parts.environment, false, grid_spacing, particle_batches);
             if (through_camera) { view_camera_ = primary->id; return through_camera; }
             view_camera_issue_ = "Camera '" + primary->name + "' cannot be used: " + through_camera.error().message;
         }
@@ -1300,6 +1323,9 @@ PlayState EditorSession::play_state() const {
     if (!play_) return PlayState::Editing;
     return play_->paused() ? PlayState::Paused : PlayState::Playing;
 }
+bool EditorSession::scripts_take_input() const {
+    return play_ && !play_->paused() && play_->scripts() && !play_->game() && !simulating_ && !ejected_;
+}
 Result<void> EditorSession::play() {
     if (in_transaction()) return fail(ErrorCode::InvalidState, "Finish the drag before Play");
     if (play_) {
@@ -1313,14 +1339,25 @@ Result<void> EditorSession::start_play(const SceneSnapshot &snapshot, const std:
     options.host_poses = &poses_;
     options.timing = &timing_;
     options.scene = name;
+    const auto settings = project_settings();
+    play_input_ = gameplay::effective_bindings(settings.input);
+    options.input = play_input_;
+    std::string game_name = "Game";
+    if (!project_.empty()) game_name = settings.name;
+    else if (!document_.empty()) {
+        const auto stem = document_.stem().u8string();
+        game_name.assign(reinterpret_cast<const char *>(stem.data()), stem.size());
+    }
     auto started = runtime::PlaySession::start(snapshot, content_, options);
     if (!started) return started.error();
     play_ = std::move(started.value());
     play_start_ = snapshot;
     play_start_name_ = name;
+    play_game_name_ = std::move(game_name);
     script_times_.clear();
     script_watch_ = {};
     script_errors_seen_ = 0;
+    recent_script_errors_.clear();
     reload_changed_scripts(); // Notes the files' times, so a later change is seen.
     collect_script_messages();
     physics_error_.clear();
@@ -1357,6 +1394,7 @@ Result<void> EditorSession::stop() {
     play_.reset();
     play_start_ = {};
     play_start_name_.clear();
+    play_game_name_.clear();
     script_times_.clear();
     physics_error_.clear();
     transaction_depth_ = 0; drag_start_.clear(); // A runtime transaction has nothing to finish.
@@ -1423,6 +1461,7 @@ void EditorSession::load_play_scene(const std::string &name) {
         scripting::ScriptError error;
         error.message = "load_scene(\"" + name + "\"): " + why + "; the game goes on in this one";
         play_->report_issue(error.message);
+        note_recent_script_error(error);
         script_errors_.push_back(std::move(error));
         ++script_errors_seen_;
     };
@@ -2388,6 +2427,7 @@ void EditorSession::collect_script_messages() {
     // Kept for whoever shows them; a session nobody reads keeps only the newest.
     constexpr std::size_t keep = 512;
     for (auto &error : scripts.take_errors()) {
+        note_recent_script_error(error);
         script_errors_.push_back(std::move(error));
         ++script_errors_seen_;
     }
@@ -2397,6 +2437,14 @@ void EditorSession::collect_script_messages() {
 }
 void EditorSession::set_game_input(const gameplay::InputFrame &input) {
     if (play_) play_->set_input(input);
+}
+std::shared_ptr<const gameplay::InputBindings> EditorSession::game_input_bindings() const {
+    if (play_ && play_input_) return play_input_;
+    return gameplay::effective_bindings(project_settings().input);
+}
+void EditorSession::note_recent_script_error(const scripting::ScriptError &error) {
+    recent_script_errors_.push_back(error);
+    if (recent_script_errors_.size() > 64) recent_script_errors_.erase(recent_script_errors_.begin());
 }
 std::vector<scripting::ScriptError> EditorSession::take_script_errors() { return std::exchange(script_errors_, {}); }
 std::filesystem::path EditorSession::script_file(assets::AssetId id) const {
@@ -2422,6 +2470,14 @@ Result<scripting::ScriptInfo> EditorSession::check_script(assets::AssetId id, st
     if (!meta || meta->type != assets::AssetType::Script) return fail(ErrorCode::NotFound, "The script is not in the asset folder");
     std::string name = package_name_of(id);
     if (name.empty()) name = std::string(game_mount) + "/" + meta->path;
+    return check_script_named(name, text);
+}
+Result<scripting::ScriptInfo> EditorSession::check_new_script(std::string_view path, std::string_view text) const {
+    if (path.empty() || path.find("..") != std::string_view::npos || path.front() == '/' || path.find('\\') != std::string_view::npos)
+        return fail(ErrorCode::InvalidArgument, "A script's path is under the asset folder, with forward slashes");
+    return check_script_named(std::string(game_mount) + "/" + std::string(path), text);
+}
+Result<scripting::ScriptInfo> EditorSession::check_script_named(const std::string &name, std::string_view text) const {
     const auto files = scripting::package_loader(packages());
     const std::string typed(text);
     // This script as typed, under its own name; what it requires as saved.

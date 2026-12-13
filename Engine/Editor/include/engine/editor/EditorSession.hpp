@@ -125,6 +125,8 @@ class EditorSession {
     // The scene the run started from and its name, which Restart starts again: the editor scene, or one a script loaded.
     SceneSnapshot play_start_;
     std::string play_start_name_;
+    std::string play_game_name_; // game_name(), read when Play starts.
+    std::shared_ptr<const gameplay::InputBindings> play_input_;
     std::string physics_error_; // Last runtime physics failure; Play is paused when one occurs.
     std::uint64_t play_sessions_ = 0;
     SimulationTiming timing_;
@@ -167,6 +169,9 @@ class EditorSession {
     struct EffectEdit { assets::AssetId id; assets::EffectData before, after; };
     struct EventsEdit { assets::AssetId id; std::vector<assets::ClipEvent> before, after; };
     struct FolderEdit { EditorFolders before, after; };
+    // Loading a scene or starting a new one changes which file the scene is: undoing it must point back at the old one,
+    // or a save after the undo would write the old scene over the file that was opened.
+    struct DocumentEdit { std::filesystem::path before, after; };
     // `scene`: the command bus holds a matching step. A transaction can change the scene and folders together.
     struct HistoryStep {
         std::string name;
@@ -175,8 +180,12 @@ class EditorSession {
         bool scene = true;
         std::optional<EffectEdit> effect;
         std::optional<EventsEdit> events;
+        std::optional<DocumentEdit> document;
     };
     std::vector<HistoryStep> undo_steps_, redo_steps_;
+    // The document change of the scene step being made (load, new_scene), filed with that step when it is recorded:
+    // at once, or when the transaction it is in ends.
+    std::optional<DocumentEdit> pending_document_;
     std::uint64_t bus_recorded_ = 0;
     int transaction_depth_ = 0;
     bool transaction_cancelled_ = false;
@@ -271,6 +280,9 @@ public:
     // A new empty entity at the middle of the selection, with the selection under it. Selected afterwards.
     Result<EntityId> group_selection();
     std::size_t history_position() const { return undo_steps_.size(); }
+    // Names the latest applied step again, as the MCP bridge names its own ("MCP: <what>"): material and effect edits
+    // name their steps themselves, whatever transaction they happen in.
+    void rename_latest_step(std::string name) { if (!undo_steps_.empty()) undo_steps_.back().name = std::move(name); }
     // Undoes or redoes until exactly `position` entries are applied.
     Result<void> jump_history(std::size_t position);
     // Creates an entity 0.5 m above the parent's origin and selects it. The default is a built-in cube.
@@ -367,6 +379,9 @@ public:
     // Detached from the running game's view: the editor camera is used, and the game carries on. Only while running.
     Result<void> set_ejected(bool);
     bool ejected() const { return ejected_; }
+    // Play (running, not simulating or ejected) of a scene with scripts but no built-in game (Milestone 10): the view
+    // hands the scripts the mouse and keys on a double-click, so a single click still selects.
+    bool scripts_take_input() const;
     Result<void> pause();
     // One fixed tick while paused.
     Result<void> step();
@@ -381,11 +396,16 @@ public:
     // the editor scene.
     void update(std::chrono::nanoseconds elapsed);
     std::uint64_t runtime_ticks() const;
+    // The run of Play or Simulate; null while editing. For reading only (the MCP bridge's game_state).
+    const runtime::PlaySession *play_session() const { return play_.get(); }
     // The scene being played, as Game.project names scenes; empty while editing, or for an editor scene not saved in the
     // project.
     std::string play_scene() const;
     // The open scene's name as Game.project names scenes; empty when it is not a file in the project.
     std::string scene_name() const;
+    // The name of the game Play runs, for its start screen: the project's (Game.project's `name`, or its folder's without
+    // one); with no project open, the scene file's name, else "Game". Read when Play starts; empty while editing.
+    const std::string &play_game_name() const { return play_game_name_; }
     // The open scene's file: the one last saved or loaded; empty for a new scene.
     const std::filesystem::path &document() const { return document_; }
     const SimulationTiming &timing() const { return timing_; }
@@ -637,6 +657,8 @@ public:
     // What a script's text would declare if it were saved, for marking errors as it is typed. Like script_info, its top
     // level runs in a throwaway sandbox; scripts it requires come from their files.
     Result<scripting::ScriptInfo> check_script(assets::AssetId, std::string_view text) const;
+    // The same for a script not made yet, by the path it will have under the asset folder ("Scripts/Door.lua").
+    Result<scripting::ScriptInfo> check_new_script(std::string_view path, std::string_view text) const;
     // In Play: loads again every script and module whose file changed since it was loaded, whoever changed it.
     // update() calls it twice a second; each reload is reported as a printed line or a script error.
     void reload_changed_scripts();
@@ -711,11 +733,16 @@ public:
     // ---- Scripts in Play and Simulate (Milestone 6, scripting/script_world.h) ----
     // Actions for the game and the scripts, while the game holds the mouse.
     void set_game_input(const gameplay::InputFrame &);
+    // The run's input names and bindings (Milestone 10): the project's Game.project actions and axes as Play started,
+    // or the default ones. The window's InputMap, MCP's game_input and the scripts all go by these.
+    std::shared_ptr<const gameplay::InputBindings> game_input_bindings() const;
     // What scripts got wrong and printed since the last take, oldest first; each kept at most 512 deep.
     std::vector<scripting::ScriptError> take_script_errors();
     std::vector<scripting::ScriptOutput> take_script_output();
     // Script errors since Play began, taken or not: for logs and acceptance runs.
     std::size_t script_errors_since_play() const { return script_errors_seen_; }
+    // The newest script errors since Play began (at most 64), kept after the UI takes them, for the game log.
+    const std::vector<scripting::ScriptError> &recent_script_errors() const { return recent_script_errors_; }
     // The entities whose scripts run, ascending; empty outside Play.
     std::vector<EntityId> script_instances() const;
     // A field of a running script's `self`, when it holds a plain value.
@@ -735,6 +762,7 @@ public:
     // The sun for the outdoor preset, or the key light for the indoor one.
     Result<commands::Receipt> create_preset_lights(bool outdoor);
 private:
+    Result<scripting::ScriptInfo> check_script_named(const std::string &package_name, std::string_view text) const;
     // What a run's ticks leave for the editor: clip events, script messages and errors, and a selection of what is gone;
     // then the scene a script asked for, started in place of the run.
     void after_ticks();
@@ -764,6 +792,8 @@ private:
     void stop_scripts();
     void collect_script_messages();
     std::vector<scripting::ScriptError> script_errors_;
+    std::vector<scripting::ScriptError> recent_script_errors_;
+    void note_recent_script_error(const scripting::ScriptError &error);
     std::vector<scripting::ScriptOutput> script_output_;
     // The files of the run's loaded scripts as they were when loaded, and the time since they were last looked at.
     std::map<std::string, std::filesystem::file_time_type> script_times_;

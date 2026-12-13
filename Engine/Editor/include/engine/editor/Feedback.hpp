@@ -37,10 +37,15 @@ struct LogFilter {
 };
 class MessageLog {
     std::vector<LogEntry> entries_;
+    std::uint64_t added_ = 0; // Ever, clear() included: the sequence number of the next entry.
 public:
     static constexpr std::size_t limit = 512; // The oldest go first.
     void add(LogEntry entry);
     void clear() noexcept { entries_.clear(); }
+    // Each entry's sequence number counts every entry added before it, so a reader that remembers one (the MCP bridge's
+    // log_read) gets only newer entries next time, past clear() and the oldest dropping out.
+    std::uint64_t added() const noexcept { return added_; }
+    std::uint64_t sequence_of(std::size_t index) const noexcept { return added_ - entries_.size() + index; }
     const std::vector<LogEntry> &entries() const noexcept { return entries_; }
     std::size_t count(Severity severity) const noexcept; // Not counting the Console's own lines.
     std::size_t shown(const LogFilter &filter) const noexcept;

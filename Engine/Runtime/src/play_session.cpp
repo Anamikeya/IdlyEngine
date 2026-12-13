@@ -29,6 +29,8 @@ Result<std::unique_ptr<PlaySession>> PlaySession::start(const SceneSnapshot &sna
     if (!created) return fail(ErrorCode::Internal, "Physics world creation failed: " + created.error().message);
     run->physics_ = std::make_unique<physics::ScenePhysics>(std::move(created.value()));
     run->physics_->set_simulation_enabled(true);
+    // Mesh and hull colliders take their triangles from the game's models (Milestone 10).
+    run->physics_->set_geometry_source(content.geometry_source());
     // The first sync builds the bodies, so the game's first tick can already query them.
     if (auto synced = run->physics_->sync(run->scene_); !synced) return synced.error();
     run->game_ = gameplay::Game::create(run->scene_, run->bus_, *run->physics_, fixed_step);
@@ -36,6 +38,7 @@ Result<std::unique_ptr<PlaySession>> PlaySession::start(const SceneSnapshot &sna
     scripting::ScriptWorld::Setup setup;
     setup.loader = content.script_loader();
     setup.names = content.script_names();
+    setup.input = run->options_.input;
     run->scripts_ = scripting::ScriptWorld::create(run->scene_, run->bus_, *run->physics_, run->game_.get(), fixed_step, std::move(setup));
     return run;
 }
@@ -63,6 +66,33 @@ Result<void> PlaySession::load_scene(std::string scene) {
 SceneView PlaySession::view() const {
     return SceneView(scene_, content_, animation_, options_.host_poses, [this](EntityId id) { return ragdoll_pose(id); });
 }
+double PlaySession::interpolation_alpha() const {
+    if (paused_) return 1;
+    return std::clamp(double(accumulated_.count()) / double(fixed_step.count()), 0.0, 1.0);
+}
+std::optional<WorldTransform> PlaySession::drawn_world(EntityId id) const {
+    return history_.drawn_world(scene_, id, interpolation_alpha());
+}
+std::vector<physics::DebrisState> PlaySession::drawn_debris() const {
+    auto pieces = physics_->debris();
+    const double alpha = interpolation_alpha();
+    if (alpha >= 1 || debris_before_.empty()) return pieces;
+    for (auto &piece : pieces) {
+        const auto was = debris_before_.find(piece.id);
+        if (was == debris_before_.end()) continue; // New this tick: drawn where it is.
+        const auto &a = was->second;
+        const auto &b = piece.pose;
+        Transform from, to;
+        from.position = {double(a.position.x), double(a.position.y), double(a.position.z)};
+        from.rotation = {double(a.rotation.x), double(a.rotation.y), double(a.rotation.z), double(a.rotation.w)};
+        to.position = {double(b.position.x), double(b.position.y), double(b.position.z)};
+        to.rotation = {double(b.rotation.x), double(b.rotation.y), double(b.rotation.z), double(b.rotation.w)};
+        const auto drawn = TransformHistory::blend(from, to, alpha);
+        piece.pose.position = {float(drawn.position.x), float(drawn.position.y), float(drawn.position.z)};
+        piece.pose.rotation = {float(drawn.rotation.x), float(drawn.rotation.y), float(drawn.rotation.z), float(drawn.rotation.w)};
+    }
+    return pieces;
+}
 renderer::Pose PlaySession::host_pose(EntityId id) const {
     if (!options_.host_poses) return nullptr;
     const auto found = options_.host_poses->find(id);
@@ -75,6 +105,10 @@ void PlaySession::pause() {
 }
 void PlaySession::resume() {
     paused_ = false;
+    // Paused frames showed where the last tick left things; drawing between that tick's two states now would step back.
+    // Everything is drawn where it is until the next tick ends, which then blends on from there.
+    history_.clear();
+    debris_before_.clear();
     if (game_) game_->resume();
 }
 void PlaySession::set_input(const gameplay::InputFrame &input) {
@@ -111,16 +145,23 @@ Result<void> PlaySession::step() {
     return {};
 }
 
-// One fixed tick: the game and scripts before physics, the step (which syncs, steps and publishes dynamic poses, C-3),
-// animation and ragdolls, then the game's rules and the scripts' events and what both asked for.
+// One fixed tick: the game and scripts before physics, then the characters, the step (which syncs, steps and publishes
+// dynamic poses, C-3), animation and ragdolls, then the game's rules and the scripts' events and what both asked for.
 void PlaySession::tick() {
     ++ticks_;
     const auto start = std::chrono::steady_clock::now();
+    // Where everything was before the tick, for drawing between it and the next (Milestone 10). Only frames read it.
+    history_.begin_tick(scene_);
+    debris_before_.clear();
+    for (const auto &piece : physics_->debris()) debris_before_.emplace(piece.id, piece.pose);
     if (game_) game_->pre_physics();
     const auto before_scripts = std::chrono::steady_clock::now();
     if (scripts_) scripts_->pre_physics();
+    const auto after_scripts = std::chrono::steady_clock::now();
+    // Characters move once scripts have asked (Milestone 10), so a script's move acts in this tick.
+    if (game_) game_->move_characters();
     const auto before_physics = std::chrono::steady_clock::now();
-    auto scripts_took = before_physics - before_scripts;
+    auto scripts_took = after_scripts - before_scripts;
     if (auto report = physics_->fixed_update(fixed_step, scene_, bus_, physics_context); !report) {
         physics_error_ = "Physics stopped: " + report.error().message;
         paused_ = true;
@@ -160,7 +201,7 @@ void PlaySession::tick() {
         // What scripts asked of the animations, ragdolls and effects, as for the game's.
         for (const auto &request : scripts_->clip_requests()) {
             if (ragdolls_.contains(request.entity)) continue;
-            if (auto played = animation_.play(request.entity, request.clip, request.blend_seconds, true); !played)
+            if (auto played = animation_.play(request.entity, request.clip, request.blend_seconds, request.loop); !played)
                 issues_.push_back("Entity " + std::to_string(request.entity) + ": " + played.error().message);
         }
         for (const auto id : scripts_->ragdoll_requests())
@@ -172,6 +213,7 @@ void PlaySession::tick() {
         if (auto asked = scripts_->take_scene_request()) scene_request_ = std::move(*asked);
         scripts_took += std::chrono::steady_clock::now() - before_late_scripts;
     }
+    history_.end_tick(scene_);
     const auto end = std::chrono::steady_clock::now();
     if (auto *timing = options_.timing) {
         ++timing->ticks;

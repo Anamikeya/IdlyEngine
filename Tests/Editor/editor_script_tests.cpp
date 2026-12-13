@@ -295,8 +295,18 @@ return Gate
 	ENGINE_REQUIRE(p.s.assign_script(gate, p.gate));
 	ENGINE_REQUIRE(p.s.set_script_property(gate, "speed", 6.0));
 	const auto before = p.s.scene().snapshot();
+	ENGINE_CHECK(!p.s.scripts_take_input());
 	ENGINE_REQUIRE(p.s.play());
 	ENGINE_CHECK(p.s.script_instances() == std::vector<EntityId>{gate});
+	// Scripts and no game (Milestone 10): a double-click on the view hands them the input; ejected or paused, it does not.
+	ENGINE_CHECK(p.s.scripts_take_input());
+	ENGINE_REQUIRE(p.s.set_ejected(true));
+	ENGINE_CHECK(!p.s.scripts_take_input());
+	ENGINE_REQUIRE(p.s.set_ejected(false));
+	ENGINE_REQUIRE(p.s.pause());
+	ENGINE_CHECK(!p.s.scripts_take_input());
+	ENGINE_REQUIRE(p.s.play());
+	ENGINE_CHECK(p.s.scripts_take_input());
 	for (int i = 0; i < 60; ++i) p.s.update(EditorSession::fixed_step);
 	const auto playing = p.s.scene().inspect(gate);
 	ENGINE_REQUIRE(playing.has_value());
@@ -329,6 +339,7 @@ return Gate
 	const auto revision = p.s.commands().revision();
 	ENGINE_REQUIRE(p.s.simulate());
 	ENGINE_CHECK(p.s.simulating());
+	ENGINE_CHECK(!p.s.scripts_take_input()); // Simulating, the view stays the editor's.
 	ENGINE_CHECK(p.s.script_instances() == std::vector<EntityId>{gate});
 	for (int i = 0; i < 30; ++i) p.s.update(EditorSession::fixed_step);
 	const auto moved = p.s.scene().inspect(gate);

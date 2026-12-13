@@ -5,6 +5,7 @@
 #include <limits>
 #include <map>
 #include <numbers>
+#include <set>
 #include <utility>
 
 namespace engine::physics {
@@ -184,6 +185,14 @@ std::optional<std::string> scale_collider(const Collider& in, const Decomposed& 
 		capsule->point_a = scale(capsule->point_a, s);
 		capsule->point_b = scale(capsule->point_b, s);
 		capsule->radius *= s;
+	} else if (auto* mesh = std::get_if<MeshShape>(&out.shape)) {
+		// Any scale, placed then scaled as a box's center is; but never mirrored, which turns a mesh's faces inside out.
+		if (d.scale.x <= 0 || d.scale.y <= 0 || d.scale.z <= 0) {
+			return "mesh colliders cannot be mirrored (a negative world scale): use a hull";
+		}
+		mesh->scale = mul(mesh->scale, d.scale);
+	} else if (auto* hull = std::get_if<HullShape>(&out.shape)) {
+		hull->scale = mul(hull->scale, d.scale);
 	}
 	return std::nullopt;
 }
@@ -282,6 +291,10 @@ struct ScenePhysics::Impl {
 	// By body handle: (ragdoll, part) or debris id.
 	std::map<std::uint64_t, std::pair<std::uint64_t, std::size_t>> part_bodies;
 	std::map<std::uint64_t, std::uint64_t> piece_bodies;
+	// Entities whose bodies a character mover moves (set_character).
+	std::set<EntityId> characters;
+	// Where Mesh and Hull colliders' triangles come from (Milestone 10).
+	GeometrySource geometry;
 	std::uint64_t next_runtime_id = 1;
 	std::uint64_t debris_spawned = 0, debris_expired = 0, debris_replaced = 0;
 
@@ -409,6 +422,11 @@ struct ScenePhysics::Impl {
 		for (std::size_t i = 0; i < e.colliders.size(); ++i) {
 			if (auto error = scale_collider(e.colliders[i], d, scaled[i])) {
 				fail(e, "collider " + std::to_string(i) + ": " + *error);
+				return;
+			}
+			scaled[i].ignore_dynamic = characters.contains(id);
+			if (std::holds_alternative<MeshShape>(scaled[i].shape) && e.body.type != BodyType::Static) {
+				fail(e, "collider " + std::to_string(i) + ": a mesh collider only works on a static body; a body that moves takes a hull");
 				return;
 			}
 		}
@@ -598,6 +616,12 @@ Collider to_collider(const ColliderComponent& collider) noexcept
 		out.shape = CapsuleShape{sub(center, axis), add(center, axis), radius};
 		break;
 	}
+	case ColliderShape::Mesh:
+		out.shape = MeshShape{nullptr, Pose{center, rotation}, {1.0f, 1.0f, 1.0f}};
+		break;
+	case ColliderShape::Hull:
+		out.shape = HullShape{nullptr, Pose{center, rotation}, {1.0f, 1.0f, 1.0f}};
+		break;
 	default:
 		out.shape = BoxShape{to_float(collider.half_extents), Pose{center, rotation}};
 		break;
@@ -696,11 +720,26 @@ Result<void> ScenePhysics::sync(const Scene& scene)
 				e.collider_source = c.colliders;
 				e.body = to_rigid_body(c.body);
 				e.colliders.clear();
-				for (const ColliderComponent& collider : c.colliders) {
-					e.colliders.push_back(to_collider(collider));
-				}
 				e.authoring_issue.clear();
-				if (!valid_body(e.body) || !std::all_of(e.colliders.begin(), e.colliders.end(), [](const Collider& k) { return is_valid(k); })) {
+				for (const ColliderComponent& collider : c.colliders) {
+					Collider k = to_collider(collider);
+					// Mesh and hull colliders: the model's triangles, or why there are none.
+					auto* mesh = std::get_if<MeshShape>(&k.shape);
+					auto* hull = std::get_if<HullShape>(&k.shape);
+					if ((mesh || hull) && e.authoring_issue.empty()) {
+						const std::string what = std::string(mesh ? "mesh" : "hull") + " collider " + std::to_string(e.colliders.size());
+						std::string problem;
+						std::shared_ptr<const TriangleSoup> soup;
+						if (collider.model.empty()) problem = "names no model";
+						else if (!impl_->geometry) problem = "cannot be built here (no models are loaded)";
+						else if (!(soup = impl_->geometry(collider.model, problem)) && problem.empty()) problem = "has no triangles";
+						if (soup) (mesh ? mesh->data : hull->data) = soup;
+						else e.authoring_issue = what + (collider.model.empty() ? std::string() : " of '" + collider.model.path + "'") + ": " + problem;
+					}
+					e.colliders.push_back(std::move(k));
+				}
+				if (e.authoring_issue.empty() &&
+					(!valid_body(e.body) || !std::all_of(e.colliders.begin(), e.colliders.end(), [](const Collider& k) { return is_valid(k); }))) {
 					e.authoring_issue = "rigid body or collider values are not accepted by the physics world";
 				}
 				e.dirty = true;
@@ -720,6 +759,18 @@ Result<void> ScenePhysics::sync(const Scene& scene)
 		impl_->sync_entry(scene, id, e);
 	}
 	return {};
+}
+
+void ScenePhysics::set_geometry_source(GeometrySource source)
+{
+	impl_->geometry = std::move(source);
+	impl_->mirrored_structure = 0; // The next sync converts every collider again...
+	for (auto& [id, e] : impl_->entries) {
+		(void)id;
+		// ...as changed, so mesh and hull colliders are built anew.
+		e.collider_source.clear();
+		e.body_source.reset();
+	}
 }
 
 Result<void> ScenePhysics::step()
@@ -864,6 +915,76 @@ std::optional<RaycastHit> ScenePhysics::raycast(Vec3 origin, Vec3 direction, flo
 		out.entity = 0;
 	}
 	return out;
+}
+
+std::optional<RaycastHit> ScenePhysics::cast_sphere(Vec3 origin, float radius, Vec3 translation, const RaycastFilter& filter) const
+{
+	const float length = std::sqrt(translation.x * translation.x + translation.y * translation.y + translation.z * translation.z);
+	if (!(length > 0.0f) || !std::isfinite(length) || !(radius > 0.0f) || !std::isfinite(radius)) {
+		return std::nullopt;
+	}
+	RayFilter ray{filter.category, filter.mask, {}};
+	if (const auto* ignored = impl_->find(filter.ignore)) {
+		ray.ignore_body = ignored->handle;
+	}
+	const RayHit hit = impl_->world.cast_sphere(origin, radius, translation, ray);
+	if (!hit.hit) {
+		return std::nullopt;
+	}
+	RaycastHit out{hit.user_key, hit.point, hit.normal, hit.fraction * length};
+	if (const auto part = impl_->part_bodies.find(hit.body.value); part != impl_->part_bodies.end()) {
+		out.ragdoll = part->second.first;
+		out.bone = impl_->ragdolls.at(part->second.first).parts[part->second.second].bone;
+	} else if (const auto piece = impl_->piece_bodies.find(hit.body.value); piece != impl_->piece_bodies.end()) {
+		out.debris = piece->second;
+		out.entity = 0;
+	}
+	return out;
+}
+
+void ScenePhysics::set_character(EntityId entity, bool character)
+{
+	if (character ? !impl_->characters.insert(entity).second : impl_->characters.erase(entity) == 0) {
+		return;
+	}
+	if (auto* e = impl_->find(entity)) {
+		e->dirty = true;
+	}
+}
+
+std::optional<MoverCapsule> ScenePhysics::character_capsule(EntityId entity) const
+{
+	const auto* e = impl_->find(entity);
+	if (!e || !impl_->world.is_valid(e->handle)) {
+		return std::nullopt;
+	}
+	for (const Collider& collider : e->built) {
+		// A sensor capsule (a trigger around the character) is not what it walks with.
+		const auto* capsule = std::get_if<CapsuleShape>(&collider.shape);
+		if (capsule && !collider.is_sensor) {
+			const Quat rotation = impl_->world.body_pose(e->handle).value().rotation;
+			return MoverCapsule{rotate(rotation, capsule->point_a), rotate(rotation, capsule->point_b), capsule->radius};
+		}
+	}
+	return std::nullopt;
+}
+
+std::size_t ScenePhysics::collide_mover(Vec3 origin, const MoverCapsule& capsule, const RaycastFilter& filter, std::span<MoverPlane> out) const
+{
+	RayFilter query{filter.category, filter.mask, {}};
+	if (const auto* ignored = impl_->find(filter.ignore)) {
+		query.ignore_body = ignored->handle;
+	}
+	return impl_->world.collide_mover(origin, capsule, query, out);
+}
+
+float ScenePhysics::cast_mover(Vec3 origin, const MoverCapsule& capsule, Vec3 translation, const RaycastFilter& filter) const
+{
+	RayFilter query{filter.category, filter.mask, {}};
+	if (const auto* ignored = impl_->find(filter.ignore)) {
+		query.ignore_body = ignored->handle;
+	}
+	return impl_->world.cast_mover(origin, capsule, translation, query);
 }
 
 bool ScenePhysics::apply_impulse(EntityId entity, Vec3 impulse, Vec3 world_point)
@@ -1305,14 +1426,78 @@ void emit(const LineSink& sink, const CapsuleShape& capsule, int segments)
 	sink.arc(capsule.point_a, v, scale(n, -1.0f), r, half, 0.0, std::numbers::pi);
 }
 
+// A point of a mesh or hull as its collider places it: by the local pose, then scaled.
+Vec3 model_point(Vec3 p, const Pose& pose, Vec3 scale_by)
+{
+	const Vec3 placed = transform_point(pose, p);
+	return {placed.x * scale_by.x, placed.y * scale_by.y, placed.z * scale_by.z};
+}
+
+// The box around a mesh or hull's points, as placed.
+void emit_bounds(const LineSink& sink, const TriangleSoup* soup, const Pose& pose, Vec3 scale_by)
+{
+	if (!soup || soup->points.empty()) {
+		return;
+	}
+	std::array<Vec3, 8> corners;
+	for (int i = 0; i < 8; ++i) {
+		const Vec3 local{(i & 1) ? soup->bounds_max.x : soup->bounds_min.x, (i & 2) ? soup->bounds_max.y : soup->bounds_min.y,
+			(i & 4) ? soup->bounds_max.z : soup->bounds_min.z};
+		corners[static_cast<std::size_t>(i)] = model_point(local, pose, scale_by);
+	}
+	for (int i = 0; i < 8; ++i) {
+		for (int bit = 1; bit < 8; bit <<= 1) {
+			if ((i & bit) == 0) {
+				sink.line(corners[static_cast<std::size_t>(i)], corners[static_cast<std::size_t>(i | bit)]);
+			}
+		}
+	}
+}
+
+void emit(const LineSink& sink, const MeshShape& mesh, int)
+{
+	emit_bounds(sink, mesh.data.get(), mesh.local_pose, mesh.scale);
+}
+
+void emit(const LineSink& sink, const HullShape& hull, int)
+{
+	emit_bounds(sink, hull.data.get(), hull.local_pose, hull.scale);
+}
+
+// Every triangle's edges, while `budget` lasts; false when it ran out (the rest is left undrawn).
+bool emit_triangles(const LineSink& sink, const TriangleSoup* soup, const Pose& pose, Vec3 scale_by, std::size_t& budget)
+{
+	if (!soup) {
+		return true;
+	}
+	for (std::size_t t = 0; t + 2 < soup->indices.size(); t += 3) {
+		if (budget < 3) {
+			return false;
+		}
+		budget -= 3;
+		const Vec3 a = model_point(soup->points[soup->indices[t]], pose, scale_by);
+		const Vec3 b = model_point(soup->points[soup->indices[t + 1]], pose, scale_by);
+		const Vec3 c = model_point(soup->points[soup->indices[t + 2]], pose, scale_by);
+		sink.line(a, b);
+		sink.line(b, c);
+		sink.line(c, a);
+	}
+	return true;
+}
+
 } // namespace
 
 DebugGeometry ScenePhysics::debug_geometry(const DebugGeometryOptions& options) const
 {
 	DebugGeometry geometry;
 	const int segments = std::clamp(options.circle_segments, 4, 256);
+	std::size_t budget = options.max_detailed_lines;
+	const auto listed = [](std::span<const EntityId> ids, EntityId id) { return std::find(ids.begin(), ids.end(), id) != ids.end(); };
 	for (const auto& [id, e] : impl_->entries) {
 		if (!impl_->world.is_valid(e.handle)) {
+			continue;
+		}
+		if (!options.only.empty() && !listed(options.only, id)) {
 			continue;
 		}
 		if (e.body.type == BodyType::Static && !options.include_static) {
@@ -1329,9 +1514,27 @@ DebugGeometry ScenePhysics::debug_geometry(const DebugGeometryOptions& options) 
 			if (collider.is_sensor && !options.include_sensors) {
 				continue;
 			}
+			const auto* mesh = std::get_if<MeshShape>(&collider.shape);
+			const auto* hull = std::get_if<HullShape>(&collider.shape);
+			if (options.model_shapes_only && !mesh && !hull) {
+				continue;
+			}
 			const LineSink sink{geometry.lines, pose, id, collider.is_sensor ? DebugCategory::Sensor : body_category};
+			// A selected mesh or hull edge by edge (a hull by its model's triangles, which its hull wraps).
+			if ((mesh || hull) && listed(options.detailed, id)) {
+				const std::size_t before = geometry.lines.size();
+				const bool whole = mesh ? emit_triangles(sink, mesh->data.get(), mesh->local_pose, mesh->scale, budget)
+										: emit_triangles(sink, hull->data.get(), hull->local_pose, hull->scale, budget);
+				if (whole) {
+					continue;
+				}
+				geometry.lines.resize(before); // Too many to draw: its box instead.
+			}
 			std::visit([&](const auto& shape) { emit(sink, shape, segments); }, collider.shape);
 		}
+	}
+	if (!options.only.empty()) {
+		return geometry;
 	}
 	for (const auto& [ragdoll_id, ragdoll] : impl_->ragdolls) {
 		(void)ragdoll_id;

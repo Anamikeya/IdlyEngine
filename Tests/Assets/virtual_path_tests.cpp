@@ -247,13 +247,17 @@ ENGINE_TEST(names_resolve_from_other_threads_while_the_index_changes)
 					++wrong;
 				}
 				++resolved;
+				// Lets the re-indexing thread in between resolves: on a loaded machine four readers spinning on the
+				// shared lock starved it, so it fell short of its swaps within the old 10 s cap.
+				std::this_thread::yield();
 			}
 		});
 	}
-	// Re-index until the readers have done plenty while it happened, so the two really overlap; capped at 10 s.
+	// Re-index until both sides have done their counts while the other ran, so the two really overlap. The bound is
+	// the counts, not wall time; the 45 s cap only turns a hang into a failure before CTest's 60 s timeout.
 	const auto start = std::chrono::steady_clock::now();
 	int swaps = 0;
-	while ((swaps < 400 || resolved.load() < 2000) && std::chrono::steady_clock::now() - start < std::chrono::seconds(10)) {
+	while ((swaps < 400 || resolved.load() < 2000) && std::chrono::steady_clock::now() - start < std::chrono::seconds(45)) {
 		const bool odd = swaps++ % 2 == 1;
 		const auto indexed = vfs.index("/Game", odd ? after : before, odd ? moved : std::vector<Redirector>{});
 		ENGINE_CHECK(static_cast<bool>(indexed));

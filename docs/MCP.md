@@ -1,0 +1,214 @@
+# The MCP bridge
+
+An MCP client such as Claude Code can read and change the scene in a running editor (Milestone 10, plan section 2.3).
+Two programs take part:
+
+```text
+Claude Code --stdio--> engine_mcp.exe --named pipe--> engine_editor.exe (--mcp, or Edit > Allow MCP Control)
+                       handshake, tool list,          the pipe on its own thread; calls queued and run
+                       forwards each call             on the main thread between frames
+```
+
+- `engine_mcp.exe` is the MCP server the client starts. It speaks MCP's stdio transport (JSON-RPC 2.0, one message a
+  line), answers `initialize`, `ping` and `tools/list` itself, and forwards each `tools/call` to the editor. Only
+  protocol goes to its stdout; what it says goes to stderr.
+- The editor runs the tools, on its main thread between frames, so a call never races the UI. You keep your own editor
+  window; the client works in the same scene you see.
+
+Every tool runs: slice 2 of Milestone 10 added the read tools, slice 3 the changes, Play and the view.
+
+## Turn it on in the editor
+
+MCP control is off by default: with it off the editor opens no pipe and writes no file. Turn it on for one session:
+
+- start the editor with `engine_editor --mcp --project <folder> --scene <folder>/Scenes/<file>` (with `--project`
+  alone it opens a starter scene, not the project's start scene), or
+- choose **Edit > Allow MCP Control** in a running editor (choose it again to turn it off).
+
+It is never remembered. While a client is attached, **MCP connected** shows at the right of the main menu bar, and the
+Message Log says when a client connects and leaves.
+
+## Add it to Claude Code
+
+The relay is `engine_mcp.exe` beside the editor, in the build's `bin` folder (for example
+`D:\AI\GameEngine-Integration\build-m8-windows-msvc-release\bin\engine_mcp.exe`).
+
+From a command line in the game's project folder:
+
+```powershell
+claude mcp add gameengine -- D:\AI\GameEngine-Integration\build-m8-windows-msvc-release\bin\engine_mcp.exe --project .
+```
+
+Add `--scope project` to write it into the project's `.mcp.json` instead, to share it with everyone who opens the
+project. That file looks like this:
+
+```json
+{
+  "mcpServers": {
+    "gameengine": {
+      "type": "stdio",
+      "command": "D:/AI/GameEngine-Integration/build-m8-windows-msvc-release/bin/engine_mcp.exe",
+      "args": ["--project", "."]
+    }
+  }
+}
+```
+
+Claude Code starts MCP servers in the folder it was started in, so `--project .` is that folder. Then start the editor
+with MCP control on, and ask Claude to call `editor_status`.
+
+### engine_mcp switches
+
+| Switch | |
+|---|---|
+| `--project <folder>` | Use the editor that has this project open (any spelling of the same folder). Without it, the only editor that allows MCP control; with several, the relay names them and asks for `--project` |
+| `--discovery-dir <folder>` | Where to look for editors; `%LOCALAPPDATA%\GameEngine\mcp` by default. Tests use their own |
+| `--call-timeout <seconds>` | How long to wait for the editor's answer to one call (default 120) |
+| `--version` | Writes the version to stderr and ends |
+
+The relay finds the editor when the first tool is called, not at start, so it can be started before the editor. If the
+editor quits, the next call finds whichever editor is running then.
+
+## Try it with the Third Person template
+
+The Third Person template (Milestone 10) carries a `.mcp.json` like the one above, with `"command": "engine_mcp.exe"`.
+A project made from it in the editor (**File > Project Browser...**, or `create_project_from_template` given the relay's
+path) gets the full path of the `engine_mcp.exe` beside that editor in its copy, with forward slashes, so Claude Code
+started in the new project's folder finds the relay wherever the project was made. A copy made by hand keeps
+`engine_mcp.exe`: put the editor's `bin` folder on `PATH`, or write the full path into `command`.
+
+1. Make a project from Third Person and open it in the editor; choose **Edit > Allow MCP Control**.
+2. Start Claude Code in the project's folder, approve the `gameengine` server, and ask it to call `editor_status`.
+3. Ask it to extend the level, for example "add a platform 1.5 m high after the slope down with a ramp up to it, then
+   play to the goal with `game_input` and show me a capture". The project's `README.md` has more, and what is where in
+   the level.
+
+Each change is an undo step named `MCP: ...`. The project's `Tests/walk_to_goal.txt` is a recorded walk to the goal for
+`engine_player --headless` (`docs/PLAYER.md`): rerun it after a change to see that the goal is still reached
+(`"phase":"won"` in the last state line). `--input` is a path from the current folder, not from the project, so run it
+from the project folder (`engine_player.exe --headless . --input Tests/walk_to_goal.txt --ticks 900`, the project's
+`README.md`) or give the file's full path.
+
+## How it finds the editor
+
+Each editor that allows MCP control has:
+
+- a named pipe `\\.\pipe\GameEngine.Editor.<pid>`, and
+- a discovery file `%LOCALAPPDATA%\GameEngine\mcp\<pid>.json`, such as
+  `{"version":1,"pid":1234,"pipe":"\\\\.\\pipe\\GameEngine.Editor.1234","project":"D:/Games/Arena","scene":"arena.scene"}`.
+  It follows the open project and scene, and is removed when MCP control is turned off or the editor closes. The project
+  is always an absolute path, even when the editor was started with a relative `--project`, so a relay started in
+  another folder still matches it. A rewrite that fails (another program holding the file) is tried again next frame.
+  Files left by an editor that crashed are skipped, and removed by the next editor that turns MCP control on.
+
+The relay believes a file only if its pipe is that pid's, and checks that the process serving the pipe is that pid.
+
+## The tools
+
+Arguments are checked against each tool's input schema before anything runs (unknown arguments, wrong types and values
+out of range are refused with the argument's name). A tool that fails returns a result with `isError: true` and a
+sentence saying why; an unknown tool or a broken message is a JSON-RPC error.
+
+| Group | Tool | What it does |
+|---|---|---|
+| Editor | `editor_status` | The project, the scene and its file, unsaved changes, play state and tick, entity count, selection, the latest undo steps, whether the user is busy |
+| | `log_read` | The Message Log from a `cursor` (each line has a sequence number; pass back the `cursor` returned), at most `limit` lines; lines that dropped out of the log are counted as `dropped`. Also the script errors since Play began, with their text |
+| | `commands_list` | The editor's commands: id, label, category, shortcut, whether each can run now, toggles that are on, and whether `command_run` takes it (`"allowed"` or `"refused: <why>"`); `filter` by text |
+| | `command_run` | Runs a command by `id` as its menu item would, as one undo step `MCP: <label>`. In Play, what it changes in the scene is the running game's, but what it changes in files stays, and the result says so. Refused: every `File.*` command (quitting, dialogs, unsaved-changes prompts: `scene_open` and `scene_save` do files), `Play.*` (the play tools do it without taking the mouse), commands whose label ends in "...", the keymap and layout (`Window.KeyboardShortcuts`, `Window.SaveLayout`, `Window.ResetLayout`), the clipboard and typing (`Edit.Copy`, `Edit.Paste`, `Edit.Rename`, `Asset.Rename`), commands that move the keyboard to a field or panel (`Outliner.NewFolder`, `Assets.ToggleDrawer`, `Assets.EditAsset`, `Asset.Edit`), the user's favorites (`Asset.ToggleFavorite`), `Edit.Undo`/`Edit.Redo` (the `undo`/`redo` tools), `Edit.AllowMcp`, `Script.Save`, `Script.OpenExternal`, `Assets.FixUpRedirectors`, the palette, console, help and the camera's held keys |
+| Scene | `scene_entities` | The shown scene's entities in scene order, 200 at most a page from `cursor`: id, name, parent, components; `filter` by name, `component` by kind |
+| | `entity_get` | One entity by `id` or unique `name`: parent, children, world position, and each component as the Inspector's text (`COMPONENT Mesh Renderer`, then one `property value` a line; behaviors as `BEHAVIOR <type>`, scripts as `SCRIPT <ref>` with the scene file's value syntax) |
+| | `entity_create` | A new entity `name`, under `parent`, at `position`, with a built-in `mesh` (`cube` by default, or `sphere`, `plane`, `none`) and `components` as text (each Collider text adds a collider, in order); selected. Every text is checked before the entity is made. One step `MCP: Create <name>` |
+| | `entity_set` | One entity's `name`, `position`, `rotation` (Euler degrees) and `scale`, a `component` as text (below), or `remove` a component (`index` says which collider or behavior). All of it is checked first and applied as one batch. One step `MCP: Edit <name>` |
+| | `entity_delete` | Entities `ids` and their children. One step `MCP: Delete <name>` or `MCP: Delete <n> Entities` |
+| | `entity_reparent` | Moves `id` under `parent` (0: the root), keeping its place in the world. One step `MCP: Move <name> under <parent>` |
+| | `select` | Selects `ids` (the first is the primary one; `[]` clears). Not an undo step |
+| | `undo`, `redo` | The editor's own Undo and Redo, whoever made the step: `{"undone": "<step>"}` |
+| | `scene_open` | Opens a `scene` of the project (`"Scenes/level.scene"`). Over unsaved changes it needs `confirm: true`; the open is one step `MCP: Open <scene>`, so Undo brings the old scene back, and with it the old scene's file: a save after the Undo writes the old file, not the one opened |
+| | `scene_save` | Saves the open scene to its file, or to `scene`. Overwriting a file that is not the open scene's needs `confirm: true`. Writing a file is not an undo step |
+| Assets | `assets_list` | The project's assets, a page at a time: id, path (relative to `Assets/`), type; `type` and `filter` |
+| | `asset_info` | One asset by path or 16-digit hex id: type, size, import state, the scene's entities that use it; a material's values as its file holds them; a script's properties, defaults and callbacks |
+| | `asset_assign` | Gives `entity` the `asset`: a model or texture to its mesh, a material (to one part with `slot`), an effect to an emitter, a script. One step `MCP: Assign <file> to <name>` |
+| | `material_create` | A new `materials/<name>.material` (never over an existing one), with `text` values over the defaults |
+| | `material_set` | Changes a material's values: `text` lines `key value` as the file holds them; only those named change. Saved, and one step `MCP: Edit Material <name>`: Undo writes the old values back. Refused in Play: a file would outlive Stop |
+| Scripts | `script_read` | A script's text as its file holds it |
+| | `script_check` | Compiles `text` as the script would be, without saving: `{"ok":false,"error":...,"line":n}` or its declared properties and callbacks. A script not made yet is named by the path `script_write` will give it (`"Scripts/Door.lua"`), so a new script can be checked first; the result then says `"new": true` |
+| | `script_write` | Checks `text`, then saves it; in Play the running scripts reload it. A new `Scripts/<name>.lua` is created; overwriting an existing script needs `confirm: true`, and the result holds its `previous_text`. Text that does not compile is not saved. Not an undo step |
+| Play | `game_state` | In Play, the running game's state as the headless runner writes it (`docs/PLAYER.md`, "Headless"); while editing, `{"play_state":"editing"}` |
+| | `play` | Starts Play and the game, as the Play button does but without taking the mouse; resumes when paused |
+| | `stop`, `pause` | Stop (the editor scene is as it was) and Pause |
+| | `step` | Runs `ticks` fixed ticks (1/60 s each) of the game, then leaves it paused |
+| | `game_input` | `hold` actions for `ticks` ticks, `press` actions on the first, `axes` (an object of the game's axis names and values from -1000 to 1000, a stick giving -1 to 1) for all of them, and `look` (mouse x and y, `look_sensitivity` radians a unit) on the first; then lets go. The ticks run at once, between two frames; a game that was playing carries on, a paused one stays paused. The actions and axes are the game's own (`input_action` and `input_axis` in `Game.project`, `docs/PLAYER.md`); without any, `MoveForward`, `MoveBack`, `MoveLeft`, `MoveRight`, `Jump`, `Sprint`, `Fire`, `Reload`, `Interact`, `Shoulder` and the axes `move_x`, `move_y`, `look_x`, `look_y`. The fixed action names are always accepted. A `look_x` or `look_y` axis turns as a stick held there, `1000` units a second times its value. A scene with scripts and no built-in game takes it too |
+| View | `viewport_capture` | The viewport as the last frame drew it: an MCP image (`type: "image"`, base64 PNG) at most `width` (at most 1024) pixels wide, and its size as text. Drawn again from the viewport's own target, so it works when the window is covered or hidden |
+| | `camera_focus` | Frames `ids` in the editor's view, as Focus Selected does; the selection is left as it was |
+
+### Component text
+
+`entity_set`'s `component` and `entity_create`'s `components` take what `entity_get` gives, so a client can read a
+component, change a line and send it back. Several blocks may follow one another:
+
+```text
+COMPONENT Light            the Inspector's name: Transform, Mesh Renderer, Camera, Light, Rigid Body, Collider,
+type choice 1              Environment, Particle Emitter, Animator, Attach To Bone, Ragdoll, Ragdoll Bone
+intensity number 1500      <property> <kind> <value>; kinds: bool, number, vector, rotation, choice, asset, bits, text
+BEHAVIOR pickup            a behavior by type (added if the entity has none of it); <key> <number> lines
+ammo 25
+SCRIPT d92d56840e9e75b3 "Scripts/Gate.lua"     the script (assigned if it differs); <property> <value> lines
+speed n 3                                       n 1.5 | b 1 | t "text" | v x y z | c r g b a | e <id> | a <asset>
+open_offset v 0 4 0
+```
+
+Only the properties named change; a component the entity lacks is added. Every line must mean something: an unknown
+component or property, a value of the wrong kind (`intensity vector 1 2 3`) or out of the Inspector's range, a behavior
+type or key the game's rules do not read (`gameplay::behavior_templates`, which the Inspector's Add Behavior lists), a
+script property the script does not declare or of another kind, and a line before any header are refused with what is
+wrong, and nothing changes. A behavior key or script property the entity already holds passes unchanged, so
+`entity_get`'s text always reads back. A script value equal to the script's default is not kept: the entity follows the
+default. A collider is the first one unless `index` says another (the count adds one; a second Collider block in the
+same text is the next collider); in `entity_create` each Collider block adds one. A behavior is matched by its type
+(an entity has each type once). Ragdoll Bone blocks follow their Ragdoll, one for each bone in order.
+
+## Safety
+
+- **Only you, only this machine.** The pipe's access list lets in only the Windows user who started the editor, and it
+  refuses clients on other machines (`PIPE_REJECT_REMOTE_CLIENTS`). Nothing listens on the network.
+- **Off unless you turn it on,** for one session; nothing is remembered.
+- **One client at a time.** The pipe has one instance: a second relay is told another client is connected.
+- **Calls run between frames** on the editor's main thread; the pipe's thread only queues them. Calls of a client that
+  has gone (killed, restarted, or a relay that gave up waiting) are dropped, not run, and an answer meant for one client
+  never reaches the next.
+- **The user wins.** While you drag a gizmo, type in a field, answer a dialog, have the Project Browser open or play
+  the game with the mouse held, a tool that changes something waits, up to two seconds, then answers "the editor is
+  busy" and changes nothing. A call that waits holds the client's later calls, so they still run in the order sent.
+  Tools that only read answer at once, with `busy` in `editor_status`.
+- **Every change can be taken back.** Each change to the scene or a material is one step in Undo History named
+  `MCP: <what>`, and the Message Log gets a line for every change, save, Play control and undo. Opening a scene over
+  unsaved changes and overwriting a file (a scene other than the open one's, an existing script) need `confirm: true`.
+  Saving a scene or a script writes a file and is not an undo step; `script_write` returns the text it replaced. Nothing
+  deletes a file. In Play, changes to the scene go to the running game and are gone at Stop, and the result says so;
+  `material_set` is refused in Play, and `command_run` says that what it changed in files stays.
+- **A failed change changes nothing.** Each change is checked whole and made with one command or one batch, so a
+  call refused halfway (a bad component text after a rename, say) leaves the scene as it was, while editing and in Play.
+  A tool that fails inside the editor answers with an error; it never closes the editor.
+- **Paths stay inside the project.** Scenes are named relative to the project folder, assets by their path under
+  `Assets/` or by id. A path that leads out (`..`, another folder, a link elsewhere) is refused. No tool runs programs or
+  shell commands, and Lua runs only in the game's sandbox.
+- **Limits.** A message is at most 16 MiB and 64 levels deep; anything that is not exactly JSON is refused with where
+  and why.
+
+An editor run as administrator makes a pipe that a relay started without elevation cannot open (Windows' integrity
+levels): run both the same way.
+
+## Testing
+
+`remote_tests` covers the JSON reader, JSON-RPC, the tool table and its schemas, the pipe and discovery files, and runs
+`engine_mcp.exe` as a child process with no window (handshake, tool list, no editor, faults, an editor that goes
+mid-call). `editor_remote_tests` runs every tool on an `EditorSession` with no window: the Physics Shooter sample for
+the scene, Play and read tools, and a scratch project of each test's own for the tools that write files. It checks
+that each change is one undo step with its name that undoes and redoes, and that undoing them all gives back the scene
+it started from; that component text from `entity_get` reads back unchanged and bad text is refused; that paths
+outside the project and the refused commands are refused; the busy wait, with a gizmo drag in progress and a clock of
+the test's own; and that the shooter sample is won through `play`, `game_state` and `game_input` alone. It serves the
+tools over the pipe to the relay in-process, and starts the real editor with `--hidden --mcp --mcp-dir <scratch>`
+(a window made and never shown or focused) for the relay to drive end to end, `viewport_capture` included: the PNG
+is decoded and checked. It also covers what Edit > Allow MCP Control drives (`McpControl`): off until turned on, and
+the Message Log lines for a client that connects, leaves or is cut off.

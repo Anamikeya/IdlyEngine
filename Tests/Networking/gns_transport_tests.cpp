@@ -1,5 +1,8 @@
 // The GNS transport over real UDP on 127.0.0.1: the connection manager's handshake, reliable and unreliable
 // messages, four clients at once, disconnects, and GNS's simulated loss and lag.
+//
+// Every listen socket here binds 127.0.0.1 (GnsConfig::listen_address): one on every interface makes Windows
+// Firewall ask the user about the test program, and tests must never put a dialog on the screen.
 
 #include "engine/net/connection_manager.h"
 #include "engine/net/gns_transport.h"
@@ -41,8 +44,9 @@ struct Endpoint {
 	std::unique_ptr<ConnectionManager> manager;
 	std::vector<std::string> received;
 
-	Endpoint(Role role, const GnsConfig& gns = {})
+	Endpoint(Role role, GnsConfig gns = {})
 	{
+		gns.listen_address = "127.0.0.1";
 		auto created = GnsTransport::create(gns);
 		ENGINE_REQUIRE(created.ok());
 		transport = std::move(created).value();
@@ -85,6 +89,32 @@ ENGINE_TEST(gns_rejects_a_malformed_address)
 	Endpoint client(Role::Client);
 	ENGINE_CHECK(client.manager->connect("not an address").error() == NetError::InvalidArgument);
 	ENGINE_CHECK(client.manager->connect("127.0.0.1").error() == NetError::InvalidArgument);
+}
+
+ENGINE_TEST(gns_listen_binds_only_the_configured_address)
+{
+	const std::uint16_t port = port_for(__func__);
+	Endpoint server(Role::Server);
+	const auto before = server.transport->listen_address();
+	ENGINE_CHECK(before.error() == NetError::InvalidState);
+	ENGINE_REQUIRE(server.manager->listen(port) == NetError::None);
+	const auto bound = server.transport->listen_address();
+	ENGINE_REQUIRE(bound.ok());
+	const std::string got = bound.value();
+	const std::string expected = "127.0.0.1:" + std::to_string(port);
+	ENGINE_CHECK_EQ(got, expected);
+
+	// An address that is not an IP, or one with a port of its own, is refused before any socket opens.
+	for (const char* wrong : {"not an address", "127.0.0.1:5000"}) {
+		GnsConfig config;
+		config.listen_address = wrong;
+		auto created = GnsTransport::create(config);
+		ENGINE_REQUIRE(created.ok());
+		auto transport = std::move(created).value();
+		ENGINE_CHECK(transport->listen(port_for(wrong)) == NetError::InvalidArgument);
+		const auto none = transport->listen_address();
+		ENGINE_CHECK(none.error() == NetError::InvalidState);
+	}
 }
 
 ENGINE_TEST(gns_handshake_and_reliable_messages_over_udp)

@@ -105,7 +105,7 @@ std::string_view to_string(Choice choice) {
     return "unknown";
 }
 
-PlayerGame::PlayerGame(GameFiles files) : files_(std::move(files)) {}
+PlayerGame::PlayerGame(GameFiles files) : files_(std::move(files)), input_(gameplay::effective_bindings(files_.settings.input)) {}
 PlayerGame::~PlayerGame() = default;
 
 Result<std::unique_ptr<PlayerGame>> PlayerGame::open(GameFiles files) {
@@ -127,6 +127,7 @@ Result<void> PlayerGame::new_run(bool waiting, bool from_start) {
     runtime::PlaySession::Options options;
     options.timing = &timing_;
     options.scene = name;
+    options.input = input_;
     auto started = runtime::PlaySession::start(scene, content_, options);
     if (!started) return fail(started.error().code, "The scene " + name + " cannot start: " + started.error().message);
     if (run_) {
@@ -260,7 +261,9 @@ Result<renderer::Frame> PlayerGame::frame(double aspect) {
     runtime::ScenePartsOptions options = limits_;
     options.shown = nullptr;
     options.outline = nullptr;
-    options.debris = run_->physics().debris();
+    // Drawn between the last two ticks (Milestone 10), unless the host wants the tick itself.
+    options.debris = interpolate_ ? run_->drawn_debris() : run_->physics().debris();
+    if (interpolate_) options.world = [this](EntityId id) { return run_->drawn_world(id); };
     auto parts = runtime::scene_parts(view, entities, options, problem);
     if (const auto *g = run_->game()) run_->horde_drawing().add(parts, view, *g, problem);
     run_->particles().set_emitters(view.emitter_inputs(entities, [](EntityId) { return true; }, problem));
@@ -277,7 +280,10 @@ Result<renderer::Frame> PlayerGame::frame(double aspect) {
     if (const auto *primary = runtime::primary_camera(entities)) {
         const auto &c = *primary->components.camera;
         const renderer::PerspectiveCamera lens{primary->id, c.vertical_fov_degrees * std::numbers::pi / 180, aspect, c.near_plane, c.far_plane};
-        drawn = renderer::extract_frame(run_->scene(), stamp, lens, parts.meshes, parts.lights, parts.environment, false, 1, particles);
+        // The camera interpolated like the rest; the same checks as through the entity.
+        const auto eye = interpolate_ ? run_->drawn_world(primary->id) : std::nullopt;
+        drawn = eye ? renderer::extract_frame(run_->scene(), stamp, lens, *eye, parts.meshes, parts.lights, parts.environment, false, 1, particles)
+                    : renderer::extract_frame(run_->scene(), stamp, lens, parts.meshes, parts.lights, parts.environment, false, 1, particles);
         if (!drawn) problem("Camera '" + primary->name + "' cannot be used: " + drawn.error().message + "; looking from above the origin instead");
     } else problem("The scene has no primary camera; looking from above the origin instead");
     if (!drawn) {
@@ -301,6 +307,8 @@ void PlayerGame::collect() {
         for (const auto &error : scripts->runtime().take_errors()) {
             ++script_errors_;
             messages_.push_back("Script error: " + error_text(error));
+            recent_script_errors_.push_back(error);
+            if (recent_script_errors_.size() > 64) recent_script_errors_.erase(recent_script_errors_.begin());
         }
         for (const auto &line : scripts->runtime().take_output()) {
             if (output_lines_ == max_output_lines) messages_.push_back("Script output: more lines are not logged");

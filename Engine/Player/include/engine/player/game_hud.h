@@ -5,17 +5,23 @@
 #include <imgui.h>
 #include <cfloat>
 #include <string>
+#include <string_view>
 
 namespace engine::player {
 enum class HudAction { None, Start, Resume, Restart, Stop };
 struct HudOptions {
-    // The Ready screen's title.
-    const char *title = "PHYSICS SHOOTER";
+    // The Ready screen's title: the game's name as hud_title() writes it. A host that knows the game passes it.
+    const char *title = "GAME";
     // The overlays for Ready, Paused, Won and Lost, with their buttons. A host with menus of its own leaves them out.
     bool overlays = true;
 };
 // Draws the game's state over the view. `captured`: the mouse is held by the game, so nothing here can be clicked.
 HudAction draw_game_hud(const gameplay::HudState &, ImVec2 origin, ImVec2 size, bool captured, const HudOptions & = {});
+// The Ready screen's title for a game: its name (Game.project's `name`) in capitals, so "Physics Shooter" is
+// "PHYSICS SHOOTER" and "Third Person" is "THIRD PERSON"; "GAME" for a game without a name.
+std::string hud_title(std::string_view game_name);
+// Whether the HUD shows the score: a timed game always does; a game without a time limit only once something scored.
+bool hud_shows_score(const gameplay::HudState &);
 
 // How a game that ended says so: "YOU WIN" or "TIME'S UP", its color, and the score line.
 struct HudEnding {
@@ -24,6 +30,10 @@ struct HudEnding {
     std::string detail;
 };
 HudEnding hud_ending(const gameplay::HudState &);
+// The Ready screen's line about the game, and its line of controls; a game of characters alone has no time, targets
+// or weapon to mention.
+std::string hud_briefing(const gameplay::HudState &);
+const char *hud_controls(const gameplay::HudState &);
 
 // HUD text, with a soft shadow that keeps it readable over a bright sky; `centered` shrinks a line wider than `width`.
 void hud_text(ImDrawList *, ImVec2 at, float size, ImU32 color, const char *value);

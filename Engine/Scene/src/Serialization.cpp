@@ -222,10 +222,16 @@ bool parse_body(const std::string &token, BodyKind &kind) {
     return false;
 }
 const char *shape_token(ColliderShape shape) {
-    return shape == ColliderShape::Sphere ? "sphere" : shape == ColliderShape::Capsule ? "capsule" : "box";
+    return shape == ColliderShape::Sphere    ? "sphere"
+           : shape == ColliderShape::Capsule ? "capsule"
+           : shape == ColliderShape::Mesh    ? "mesh"
+           : shape == ColliderShape::Hull    ? "hull"
+                                             : "box";
 }
+// Mesh and hull colliders carry their model's reference after the other fields (Milestone 10).
+bool shaped_by_model(ColliderShape shape) { return shape == ColliderShape::Mesh || shape == ColliderShape::Hull; }
 bool parse_shape(const std::string &token, ColliderShape &shape) {
-    for (auto candidate : {ColliderShape::Sphere, ColliderShape::Box, ColliderShape::Capsule})
+    for (auto candidate : {ColliderShape::Sphere, ColliderShape::Box, ColliderShape::Capsule, ColliderShape::Mesh, ColliderShape::Hull})
         if (token == shape_token(candidate)) {
             shape = candidate;
             return true;
@@ -350,14 +356,20 @@ Result<void> write_scene(std::ostream &out, const SceneSnapshot &s) {
                     << b->angular_velocity.z << ' ' << b->linear_damping << ' ' << b->angular_damping
                     << ' ' << b->gravity_scale << ' ' << (b->enable_sleep ? 1 : 0) << ' '
                     << (b->is_bullet ? 1 : 0) << ' ' << (b->lock_rotation ? 1 : 0) << '\n';
-            for (const auto &k : e.components.colliders)
+            for (const auto &k : e.components.colliders) {
                 out << "COLLIDER " << e.id << ' ' << shape_token(k.shape) << ' ' << k.center.x << ' '
                     << k.center.y << ' ' << k.center.z << ' ' << k.rotation.x << ' ' << k.rotation.y
                     << ' ' << k.rotation.z << ' ' << k.rotation.w << ' ' << k.half_extents.x << ' '
                     << k.half_extents.y << ' ' << k.half_extents.z << ' ' << k.radius << ' '
                     << k.half_height << ' ' << k.density << ' ' << k.friction << ' ' << k.restitution
                     << ' ' << (k.sensor ? 1 : 0) << ' ' << (k.events ? 1 : 0) << ' ' << k.category << ' '
-                    << k.mask << '\n';
+                    << k.mask;
+                if (shaped_by_model(k.shape)) {
+                    out << ' ';
+                    write_ref(out, k.model);
+                }
+                out << '\n';
+            }
             if (const auto &v = e.components.environment) {
                 out << "ENVIRONMENT " << e.id << ' ' << source_token(v->source) << ' ';
                 write_ref(out, v->image);
@@ -529,7 +541,8 @@ Result<SceneSnapshot> read_scene(std::istream &in) {
                              reader.number(k.friction) && reader.number(k.restitution) &&
                              reader.number(sensor) && reader.number(events) && (sensor == 0 || sensor == 1) &&
                              (events == 0 || events == 1) &&
-                             (version < 6 || (reader.number(k.category) && reader.number(k.mask)));
+                             (version < 6 || (reader.number(k.category) && reader.number(k.mask))) &&
+                             (!shaped_by_model(k.shape) || reader.asset_ref(k.model));
                     k.sensor = sensor == 1;
                     k.events = events == 1;
                     c.colliders.push_back(k);

@@ -1,0 +1,1510 @@
+// The MCP bridge's tools on an EditorSession (Milestone 10: slice 2's read tools, slice 3's changes, play and view).
+#include <engine/editor/RemoteTools.hpp>
+
+#include <engine/assets/asset_database.h>
+#include <engine/assets/importers.h>
+#include <engine/editor/PropertyMeta.hpp>
+#include <engine/gameplay/game.h>
+#include <engine/player/headless.h>
+#include <engine/remote/jsonrpc.h>
+#include <engine/remote/pipe.h>
+#include <engine/remote/png.h>
+
+#include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <charconv>
+#include <cmath>
+#include <map>
+#include <set>
+#include <span>
+#include <sstream>
+#include <type_traits>
+#include <variant>
+
+namespace engine::editor {
+
+namespace {
+
+using remote::Json;
+using remote::ToolResult;
+
+std::string utf8(const std::filesystem::path &path) {
+    const auto text = path.generic_u8string();
+    return {reinterpret_cast<const char *>(text.data()), text.size()};
+}
+
+std::string lowered(std::string_view text) {
+    std::string out(text);
+    std::ranges::transform(out, out.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    return out;
+}
+
+bool contains_any_case(std::string_view haystack, std::string_view needle) {
+    return needle.empty() || lowered(haystack).find(lowered(needle)) != std::string::npos;
+}
+
+const char *play_state_name(PlayState state) {
+    switch (state) {
+    case PlayState::Editing: return "editing";
+    case PlayState::Playing: return "playing";
+    case PlayState::Paused: return "paused";
+    }
+    return "editing";
+}
+
+std::int64_t integer_argument(const Json &arguments, std::string_view name, std::int64_t fallback) {
+    const Json *value = arguments.find(name);
+    return value && value->as_integer() ? *value->as_integer() : fallback;
+}
+
+std::string string_argument(const Json &arguments, std::string_view name) {
+    const Json *value = arguments.find(name);
+    return value ? value->as_string() : std::string();
+}
+
+// The line of a located script error, "<script>:<line>: <message>" (ScriptError::located): read only from the location
+// before the first ": ", never from the message, which may quote the script's own text.
+std::optional<int> error_line(std::string_view message) {
+    const auto location = message.substr(0, message.find(": "));
+    const auto colon = location.rfind(':');
+    if (colon == std::string_view::npos) return std::nullopt;
+    const auto digits = location.substr(colon + 1);
+    if (digits.empty() || digits.size() > 9 || !std::ranges::all_of(digits, [](char c) { return c >= '0' && c <= '9'; })) return std::nullopt;
+    int line = 0;
+    std::from_chars(digits.data(), digits.data() + digits.size(), line);
+    return line;
+}
+
+// The components an entity has, by the names scene_entities filters on.
+std::vector<std::string_view> component_names(const Components &c) {
+    std::vector<std::string_view> names;
+    if (c.mesh) names.push_back("mesh");
+    if (c.camera) names.push_back("camera");
+    if (c.light) names.push_back("light");
+    if (c.body) names.push_back("body");
+    if (!c.colliders.empty()) names.push_back("collider");
+    if (c.environment) names.push_back("environment");
+    if (!c.behaviors.empty()) names.push_back("behavior");
+    if (c.emitter) names.push_back("emitter");
+    if (c.animator) names.push_back("animator");
+    if (c.attach) names.push_back("attach");
+    if (c.ragdoll) names.push_back("ragdoll");
+    if (c.script) names.push_back("script");
+    return names;
+}
+
+std::string ref_text(const AssetRef &ref) {
+    if (ref.empty()) return "-";
+    return assets::to_string(assets::AssetId{ref.id}) + ' ' + remote::json_quote(ref.path);
+}
+
+// A script property's value as the scene file writes it: n 1.5 | b 1 | t "text" | v x y z | c r g b a | e id | a ref.
+std::string script_value_text(const ScriptValue &value) {
+    return std::visit(
+        [](const auto &v) -> std::string {
+            using T = std::decay_t<decltype(v)>;
+            using remote::json_number;
+            if constexpr (std::is_same_v<T, double>) return "n " + json_number(v);
+            else if constexpr (std::is_same_v<T, bool>) return v ? "b 1" : "b 0";
+            else if constexpr (std::is_same_v<T, std::string>) return "t " + remote::json_quote(v);
+            else if constexpr (std::is_same_v<T, Vec3>) return "v " + json_number(v.x) + ' ' + json_number(v.y) + ' ' + json_number(v.z);
+            else if constexpr (std::is_same_v<T, ScriptColor>) return "c " + json_number(v.r) + ' ' + json_number(v.g) + ' ' + json_number(v.b) + ' ' + json_number(v.a);
+            else if constexpr (std::is_same_v<T, EntityLink>) return "e " + std::to_string(v.id);
+            else return "a " + ref_text(v);
+        },
+        value);
+}
+
+Json script_value_json(const scripting::Value &value) {
+    return std::visit(
+        [](const auto &v) -> Json {
+            using T = std::decay_t<decltype(v)>;
+            if constexpr (std::is_same_v<T, double>) return Json(v);
+            else if constexpr (std::is_same_v<T, bool>) return Json(v);
+            else if constexpr (std::is_same_v<T, std::string>) return Json(v);
+            else if constexpr (std::is_same_v<T, scripting::Vector3>) return Json::array({v.x, v.y, v.z});
+            else if constexpr (std::is_same_v<T, scripting::Color>) return Json::array({v.r, v.g, v.b, v.a});
+            else if constexpr (std::is_same_v<T, scripting::EntityRef>) return Json::object({{"entity", std::uint64_t(v.id)}});
+            else return Json::object({{"asset", v.name}});
+        },
+        value);
+}
+
+Json vec3(double x, double y, double z) { return Json::array({x, y, z}); }
+
+Json component(std::string_view name, std::string text) { return Json::object({{"component", name}, {"text", std::move(text)}}); }
+
+// Every component as the Inspector's text: a "COMPONENT <name>" line, then one "<property> <value>" a line.
+Json components_as_text(const EntityRecord &r) {
+    const auto &c = r.components;
+    Json list = Json::array();
+    list.push(component("transform", component_to_text(transform_properties(), r.transform)));
+    if (c.mesh) {
+        auto entry = component("mesh", component_to_text(mesh_properties(), *c.mesh));
+        if (!c.mesh->material_slots.empty()) {
+            Json slots = Json::array();
+            for (const auto &slot : c.mesh->material_slots) slots.push(Json::object({{"slot", std::int64_t(slot.slot)}, {"material", ref_text(slot.material)}}));
+            entry.set("material_slots", std::move(slots));
+        }
+        list.push(std::move(entry));
+    }
+    if (c.camera) list.push(component("camera", component_to_text(camera_properties(), *c.camera)));
+    if (c.light) list.push(component("light", component_to_text(light_properties(), *c.light)));
+    if (c.body) list.push(component("body", component_to_text(body_properties(), *c.body)));
+    for (const auto &collider : c.colliders) list.push(component("collider", component_to_text(collider_properties(), collider)));
+    if (c.environment) list.push(component("environment", component_to_text(environment_properties(), *c.environment)));
+    for (const auto &behavior : c.behaviors) {
+        std::string text = "BEHAVIOR " + behavior.type + "\n";
+        for (const auto &[key, value] : behavior.values) text += key + ' ' + remote::json_number(value) + '\n';
+        list.push(component("behavior", std::move(text)));
+    }
+    if (c.emitter) list.push(component("emitter", component_to_text(emitter_properties(), *c.emitter)));
+    if (c.animator) list.push(component("animator", component_to_text(animator_properties(), *c.animator)));
+    if (c.attach) list.push(component("attach", component_to_text(attach_properties(), *c.attach)));
+    if (c.ragdoll) {
+        std::string text = component_to_text(ragdoll_properties(), *c.ragdoll);
+        for (const auto &bone : c.ragdoll->bones) text += component_to_text(ragdoll_bone_properties(), bone);
+        list.push(component("ragdoll", std::move(text)));
+    }
+    if (c.script) {
+        std::string text = "SCRIPT " + ref_text(c.script->script) + "\n";
+        for (const auto &p : c.script->properties) text += p.name + ' ' + script_value_text(p.value) + '\n';
+        list.push(component("script", std::move(text)));
+    }
+    return list;
+}
+
+// Every asset reference an entity holds, to say which entities use an asset.
+bool references(const Components &c, std::uint64_t id) {
+    const auto is = [&](const AssetRef &ref) { return ref.id == id; };
+    if (c.mesh && (is(c.mesh->mesh_asset) || is(c.mesh->texture) || is(c.mesh->material) ||
+                   std::ranges::any_of(c.mesh->material_slots, [&](const MaterialSlot &s) { return is(s.material); })))
+        return true;
+    if (c.emitter && is(c.emitter->effect)) return true;
+    if (c.environment && is(c.environment->image)) return true;
+    if (c.script && is(c.script->script)) return true;
+    if (std::ranges::any_of(c.colliders, [&](const ColliderComponent &k) { return is(k.model); })) return true;
+    return false;
+}
+
+// ---- Component text back into components (entity_set, entity_create): strict, every line must mean something ----
+
+std::string_view trimmed(std::string_view line) {
+    while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) line.remove_suffix(1);
+    while (!line.empty() && (line.front() == ' ' || line.front() == '\t')) line.remove_prefix(1);
+    return line;
+}
+
+// One block of component text: its header line ("COMPONENT Light", "BEHAVIOR player", "SCRIPT <ref>") and the lines
+// under it, blank ones left out.
+struct TextBlock {
+    std::string_view kind; // COMPONENT, BEHAVIOR or SCRIPT
+    std::string_view name; // The rest of the header line.
+    std::vector<std::string_view> lines;
+};
+
+Result<std::vector<TextBlock>> split_blocks(std::string_view text) {
+    std::vector<TextBlock> blocks;
+    std::size_t number = 0;
+    while (!text.empty()) {
+        const auto end = text.find('\n');
+        const auto line = trimmed(text.substr(0, end));
+        text.remove_prefix(end == std::string_view::npos ? text.size() : end + 1);
+        ++number;
+        if (line.empty()) continue;
+        bool header = false;
+        for (const std::string_view kind : {"COMPONENT", "BEHAVIOR", "SCRIPT"})
+            if (line.starts_with(kind) && line.size() > kind.size() && line[kind.size()] == ' ') {
+                blocks.push_back({kind, trimmed(line.substr(kind.size() + 1)), {}});
+                header = true;
+            }
+        if (header) continue;
+        if (blocks.empty())
+            return fail(ErrorCode::InvalidArgument, "Line " + std::to_string(number) + " comes before any \"COMPONENT <name>\", \"BEHAVIOR <type>\" or \"SCRIPT <ref>\" line");
+        blocks.back().lines.push_back(line);
+    }
+    if (blocks.empty()) return fail(ErrorCode::InvalidArgument, "The component text is empty");
+    return blocks;
+}
+
+// What property_to_text writes for a value of this kind, to say what a property takes.
+std::string value_kind(const PropertyValue &value) {
+    const auto text = property_to_text(value);
+    return text.substr(0, text.find(' '));
+}
+
+// Applies "<property> <value>" lines to `value`. Unknown properties, values of the wrong kind or out of range, and
+// read-only properties are errors that name the line; nothing is applied then.
+template<class T> Result<void> apply_lines(const PropertyTable<T> &table, const std::vector<std::string_view> &lines, T &value) {
+    T result = value;
+    for (const auto line : lines) {
+        const auto space = line.find(' ');
+        const auto id = line.substr(0, space);
+        const auto *property = table.find(id);
+        if (!property) {
+            std::string names;
+            for (const auto &p : table.properties) names += (names.empty() ? "" : ", ") + std::string(p.id);
+            return fail(ErrorCode::InvalidArgument, std::string(table.name) + " has no property \"" + std::string(id) + "\"; it has " + names);
+        }
+        if (property->read_only) return fail(ErrorCode::InvalidArgument, std::string(table.name) + "'s " + std::string(id) + " cannot be set");
+        const auto current = property->get(result);
+        const auto parsed = space == std::string_view::npos ? std::nullopt : property_from_text(line.substr(space + 1));
+        if (!parsed || parsed->index() != current.index())
+            return fail(ErrorCode::InvalidArgument, std::string(table.name) + "'s " + std::string(id) + " takes a value like \"" + property_to_text(current) + "\", not \"" +
+                                                        std::string(space == std::string_view::npos ? std::string_view() : line.substr(space + 1)) + "\"");
+        if (property->min != property->max) {
+            if (const auto *number = std::get_if<double>(&*parsed); number && (*number < property->min || *number > property->max))
+                return fail(ErrorCode::InvalidArgument, std::string(table.name) + "'s " + std::string(id) + " must be from " + remote::json_number(property->min) + " to " + remote::json_number(property->max));
+        }
+        if (const auto *choice = std::get_if<int>(&*parsed); choice && !property->choices.empty() && (*choice < 0 || std::size_t(*choice) >= property->choices.size()))
+            return fail(ErrorCode::InvalidArgument, std::string(table.name) + "'s " + std::string(id) + " is a " + value_kind(current) + " from 0 to " + std::to_string(property->choices.size() - 1));
+        property->set(result, *parsed);
+    }
+    value = std::move(result);
+    return {};
+}
+
+// "-" or "<16 hex digits> \"path\"", as entity_get writes an asset reference.
+Result<AssetRef> parse_ref(std::string_view text) {
+    text = trimmed(text);
+    if (text == "-") return AssetRef{};
+    const auto space = text.find(' ');
+    const auto id = assets::parse_asset_id(text.substr(0, space));
+    if (!id) return fail(ErrorCode::InvalidArgument, "An asset is \"-\" or its 16-digit hex id and quoted path, not \"" + std::string(text) + "\"");
+    AssetRef ref{id->value, {}};
+    if (space != std::string_view::npos) {
+        auto path = remote::parse_json(trimmed(text.substr(space + 1)));
+        if (!path || !path.value().is_string()) return fail(ErrorCode::InvalidArgument, "An asset's path is quoted: " + std::string(text));
+        ref.path = path.value().as_string();
+    }
+    return ref;
+}
+
+// A script property's value in the scene file's syntax: n 1.5 | b 1 | t "text" | v x y z | c r g b a | e id | a ref.
+Result<ScriptValue> parse_script_value(std::string_view text) {
+    text = trimmed(text);
+    const auto kind = text.substr(0, text.find(' '));
+    const auto rest = text.size() > kind.size() ? trimmed(text.substr(kind.size() + 1)) : std::string_view();
+    std::istringstream in{std::string(rest)};
+    const auto whole = [&] { in >> std::ws; return in.eof(); };
+    if (kind == "n") { double v = 0; if (in >> v && whole()) return ScriptValue(v); }
+    else if (kind == "b") { int v = 0; if (in >> v && whole() && (v == 0 || v == 1)) return ScriptValue(v == 1); }
+    else if (kind == "t") { auto v = remote::parse_json(rest); if (v && v.value().is_string()) return ScriptValue(v.value().as_string()); }
+    else if (kind == "v") { Vec3 v; if (in >> v.x >> v.y >> v.z && whole()) return ScriptValue(v); }
+    else if (kind == "c") { ScriptColor v; if (in >> v.r >> v.g >> v.b >> v.a && whole()) return ScriptValue(v); }
+    else if (kind == "e") { std::uint64_t v = 0; if (in >> v && whole()) return ScriptValue(EntityLink{EntityId(v)}); }
+    else if (kind == "a") { auto ref = parse_ref(rest); if (!ref) return ref.error(); return ScriptValue(ref.value()); }
+    return fail(ErrorCode::InvalidArgument, "A script value is n 1.5, b 1, t \"text\", v x y z, c r g b a, e <entity id> or a <asset>, not \"" + std::string(text) + "\"");
+}
+
+// What a SCRIPT block asks of an entity: the session's own calls make it (assign_script, set_script_property).
+struct ScriptEdit {
+    std::optional<AssetRef> script; // From the header.
+    std::vector<std::pair<std::string, ScriptValue>> values;
+};
+
+// The behavior type the game's rules know by this name, with its keys (gameplay::behavior_templates).
+const BehaviorComponent *behavior_template(std::string_view type) {
+    for (const auto &t : gameplay::behavior_templates())
+        if (t.type == type) return &t;
+    return nullptr;
+}
+
+// Every block applied to a copy of the entity's transform and components. A SCRIPT block is returned for the caller to
+// check against the script. A Collider block goes to collider `index`, the next one to index + 1 and so on; with no
+// index each adds a collider. A BEHAVIOR block goes to the entity's behavior of that type (an entity has each type once).
+Result<std::optional<ScriptEdit>> apply_component_text(std::string_view text, std::optional<std::size_t> index, Transform &transform, Components &c) {
+    auto blocks = split_blocks(text);
+    if (!blocks) return blocks.error();
+    std::optional<ScriptEdit> script;
+    std::size_t ragdoll_bone = 0;
+    std::optional<std::size_t> collider = index;
+    for (const auto &block : blocks.value()) {
+        const auto apply = [&](const auto &table, auto &value) { return apply_lines(table, block.lines, value); };
+        Result<void> applied;
+        if (block.kind == "BEHAVIOR") {
+            const std::string type(block.name);
+            const auto *known = behavior_template(type);
+            auto found = std::ranges::find(c.behaviors, type, &BehaviorComponent::type);
+            if (found == c.behaviors.end()) {
+                if (!known) {
+                    std::string types;
+                    for (const auto &t : gameplay::behavior_templates()) types += (types.empty() ? "" : ", ") + t.type;
+                    return fail(ErrorCode::InvalidArgument, "No behavior is called \"" + type + "\"; the game's behaviors are " + types);
+                }
+                if (c.behaviors.size() >= max_behaviors_per_entity) return fail(ErrorCode::InvalidArgument, "An entity has at most " + std::to_string(max_behaviors_per_entity) + " behaviors");
+                c.behaviors.push_back({type, {}});
+                found = c.behaviors.end() - 1;
+            }
+            for (const auto line : block.lines) {
+                const auto space = line.find(' ');
+                double number = 0;
+                std::istringstream in{std::string(space == std::string_view::npos ? std::string_view() : line.substr(space + 1))};
+                if (space == std::string_view::npos || !(in >> number) || !(in >> std::ws).eof() || !std::isfinite(number))
+                    return fail(ErrorCode::InvalidArgument, "A behavior's line is \"<key> <number>\", not \"" + std::string(line) + "\"");
+                const std::string key(line.substr(0, space));
+                auto value = std::ranges::find(found->values, key, &std::pair<std::string, double>::first);
+                // A key the rules read, or one the entity already holds (so entity_get's text reads back unchanged).
+                const bool declared = known && std::ranges::any_of(known->values, [&](const auto &v) { return v.first == key; });
+                if (!declared && value == found->values.end()) {
+                    std::string keys;
+                    if (known)
+                        for (const auto &v : known->values) keys += (keys.empty() ? "" : ", ") + v.first;
+                    return fail(ErrorCode::InvalidArgument, "The " + type + " behavior has no key \"" + key + "\"" + (keys.empty() ? std::string("; it takes none") : "; it takes " + keys));
+                }
+                if (value != found->values.end()) value->second = number;
+                else if (found->values.size() >= max_behavior_values) return fail(ErrorCode::InvalidArgument, "A behavior has at most " + std::to_string(max_behavior_values) + " values");
+                else found->values.emplace_back(key, number);
+            }
+            continue;
+        }
+        if (block.kind == "SCRIPT") {
+            auto ref = parse_ref(block.name);
+            if (!ref) return ref.error();
+            ScriptEdit edit;
+            edit.script = ref.value();
+            for (const auto line : block.lines) {
+                const auto space = line.find(' ');
+                if (space == std::string_view::npos) return fail(ErrorCode::InvalidArgument, "A script's line is \"<property> <value>\", not \"" + std::string(line) + "\"");
+                auto value = parse_script_value(line.substr(space + 1));
+                if (!value) return value.error();
+                edit.values.emplace_back(std::string(line.substr(0, space)), std::move(value.value()));
+            }
+            script = std::move(edit);
+            continue;
+        }
+        const auto name = block.name;
+        if (name == transform_properties().name) applied = apply(transform_properties(), transform);
+        else if (name == mesh_properties().name) { if (!c.mesh) c.mesh.emplace(); applied = apply(mesh_properties(), *c.mesh); }
+        else if (name == camera_properties().name) { if (!c.camera) c.camera.emplace(); applied = apply(camera_properties(), *c.camera); }
+        else if (name == light_properties().name) { if (!c.light) c.light.emplace(); applied = apply(light_properties(), *c.light); }
+        else if (name == body_properties().name) { if (!c.body) c.body.emplace(); applied = apply(body_properties(), *c.body); }
+        else if (name == environment_properties().name) { if (!c.environment) c.environment.emplace(); applied = apply(environment_properties(), *c.environment); }
+        else if (name == emitter_properties().name) { if (!c.emitter) c.emitter.emplace(); applied = apply(emitter_properties(), *c.emitter); }
+        else if (name == animator_properties().name) { if (!c.animator) c.animator.emplace(); applied = apply(animator_properties(), *c.animator); }
+        else if (name == attach_properties().name) { if (!c.attach) c.attach.emplace(); applied = apply(attach_properties(), *c.attach); }
+        else if (name == ragdoll_properties().name) { if (!c.ragdoll) c.ragdoll.emplace(); applied = apply(ragdoll_properties(), *c.ragdoll); ragdoll_bone = 0; }
+        else if (name == ragdoll_bone_properties().name) {
+            // In the order entity_get gives them, after their Ragdoll.
+            if (!c.ragdoll || ragdoll_bone >= c.ragdoll->bones.size())
+                return fail(ErrorCode::InvalidArgument, "A Ragdoll Bone comes after its Ragdoll, one for each of its bones (it has " + std::to_string(c.ragdoll ? c.ragdoll->bones.size() : 0) + ")");
+            applied = apply(ragdoll_bone_properties(), c.ragdoll->bones[ragdoll_bone++]);
+        } else if (name == collider_properties().name) {
+            const auto at = collider.value_or(c.colliders.size());
+            if (at > c.colliders.size()) return fail(ErrorCode::InvalidArgument, "The entity has " + std::to_string(c.colliders.size()) + " colliders; index " + std::to_string(at) + " is past the end");
+            if (at == c.colliders.size()) c.colliders.emplace_back();
+            applied = apply(collider_properties(), c.colliders[at]);
+            if (collider) collider = at + 1;
+        } else
+            return fail(ErrorCode::InvalidArgument, "No component is called \"" + std::string(name) + "\"; entity_get shows the names");
+        if (!applied) return applied.error();
+    }
+    return script;
+}
+
+// The commands that take an entity from `before` to `after`, one for each part that differs.
+std::vector<commands::Command> commands_between(const EntityRecord &before, const EntityRecord &after) {
+    std::vector<commands::Command> out;
+    const auto id = before.id;
+    const auto &b = before.components, &a = after.components;
+    if (before.name != after.name) out.emplace_back(commands::RenameEntity{id, after.name});
+    if (before.transform != after.transform) out.emplace_back(commands::SetTransform{id, after.transform});
+    if (b.mesh != a.mesh) out.emplace_back(commands::SetMesh{id, a.mesh});
+    if (b.camera != a.camera) out.emplace_back(commands::SetCamera{id, a.camera});
+    if (b.light != a.light) out.emplace_back(commands::SetLight{id, a.light});
+    if (b.body != a.body) out.emplace_back(commands::SetRigidBody{id, a.body});
+    if (b.colliders != a.colliders) out.emplace_back(commands::SetColliders{id, a.colliders});
+    if (b.environment != a.environment) out.emplace_back(commands::SetEnvironment{id, a.environment});
+    if (b.behaviors != a.behaviors) out.emplace_back(commands::SetBehaviors{id, a.behaviors});
+    if (b.emitter != a.emitter) out.emplace_back(commands::SetParticleEmitter{id, a.emitter});
+    if (b.animator != a.animator) out.emplace_back(commands::SetAnimator{id, a.animator});
+    if (b.attach != a.attach) out.emplace_back(commands::SetAttachToBone{id, a.attach});
+    if (b.ragdoll != a.ragdoll) out.emplace_back(commands::SetRagdoll{id, a.ragdoll});
+    if (b.script != a.script) out.emplace_back(commands::SetScript{id, a.script});
+    return out;
+}
+
+// Whether command_run may run a command, and why not. Quitting, files and dialogs, the keymap and the layout, the
+// clipboard, typing, the camera's held keys, and Play (the play tools do that without taking the user's mouse).
+std::optional<std::string> refusal(const CommandInfo &info) {
+    if (read_directly(info)) return "it is a key the camera reads while held";
+    if (info.label.ends_with("...")) return "it opens a dialog";
+    static constexpr std::string_view prefixes[] = {"File.", "Palette.", "Console.", "Help.", "Play."};
+    for (const auto prefix : prefixes)
+        if (info.id.starts_with(prefix)) {
+            if (prefix == "File.") return "files are scene_open's and scene_save's; it may quit, ask about unsaved changes or open a dialog";
+            if (prefix == "Play.") return "use the play, stop, pause and step tools, which do not take the user's mouse";
+            return "it opens something to type into";
+        }
+    static const std::map<std::string_view, std::string_view> refused{
+        {"Edit.Undo", "use the undo tool"},
+        {"Edit.Redo", "use the redo tool"},
+        {"Edit.Rename", "it needs typing; entity_set renames"},
+        {"Edit.Copy", "it uses the user's clipboard"},
+        {"Edit.Paste", "it uses the user's clipboard"},
+        {"Edit.AllowMcp", "MCP control is the user's to turn off"},
+        {"Asset.Rename", "it needs typing"},
+        {"Outliner.NewFolder", "it puts the keyboard in the new folder's name field, so the user's next keys would type there"},
+        {"Assets.ToggleDrawer", "it moves the keyboard to the asset drawer"},
+        {"Assets.EditAsset", "it moves the keyboard to the Material Editor; material_set changes a material"},
+        {"Asset.Edit", "it opens an editor that takes the keyboard; material_set and script_write change assets"},
+        {"Asset.ToggleFavorite", "favorites are the user's own settings"},
+        {"Assets.FixUpRedirectors", "it rewrites and deletes files"},
+        {"Script.Save", "use script_write"},
+        {"Script.OpenExternal", "it starts another program"},
+        {"Window.KeyboardShortcuts", "the keymap is the user's"},
+        {"Window.SaveLayout", "the layout is the user's"},
+        {"Window.ResetLayout", "the layout is the user's"},
+    };
+    if (const auto found = refused.find(info.id); found != refused.end()) return std::string(found->second);
+    return std::nullopt;
+}
+
+// The pixels shrunk to at most `width` wide, each a box average; the height keeps the shape.
+std::vector<std::uint8_t> shrink(const std::vector<std::uint8_t> &rgba, std::uint32_t w, std::uint32_t h, std::uint32_t width, std::uint32_t &out_h) {
+    out_h = std::max<std::uint32_t>(1, std::uint32_t(std::uint64_t(h) * width / w));
+    std::vector<std::uint8_t> out(std::size_t(width) * out_h * 4);
+    for (std::uint32_t y = 0; y < out_h; ++y) {
+        const std::uint32_t y0 = std::uint32_t(std::uint64_t(y) * h / out_h), y1 = std::max(y0 + 1, std::uint32_t(std::uint64_t(y + 1) * h / out_h));
+        for (std::uint32_t x = 0; x < width; ++x) {
+            const std::uint32_t x0 = std::uint32_t(std::uint64_t(x) * w / width), x1 = std::max(x0 + 1, std::uint32_t(std::uint64_t(x + 1) * w / width));
+            std::uint32_t sum[4] = {};
+            for (std::uint32_t sy = y0; sy < y1; ++sy)
+                for (std::uint32_t sx = x0; sx < x1; ++sx)
+                    for (int k = 0; k < 4; ++k) sum[k] += rgba[(std::size_t(sy) * w + sx) * 4 + std::size_t(k)];
+            const std::uint32_t n = (y1 - y0) * (x1 - x0);
+            for (int k = 0; k < 4; ++k) out[(std::size_t(y) * width + x) * 4 + std::size_t(k)] = std::uint8_t(sum[k] / n);
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+std::vector<std::uint8_t> shrink_rgba(const std::vector<std::uint8_t> &rgba, std::uint32_t width, std::uint32_t height, std::uint32_t max_width, std::uint32_t &out_width, std::uint32_t &out_height) {
+    if (width <= max_width || width == 0) {
+        out_width = width;
+        out_height = height;
+        return rgba;
+    }
+    out_width = max_width;
+    return shrink(rgba, width, height, max_width, out_height);
+}
+
+namespace {
+
+// ---- The tools, each on the session and host ----
+
+struct Tools {
+    EditorSession &s;
+    RemoteHost &host;
+
+    std::optional<assets::AssetMetadata> find_asset(const std::string &text) const {
+        auto wanted = text;
+        std::ranges::replace(wanted, '\\', '/');
+        if (wanted.starts_with("Assets/")) wanted.erase(0, 7);
+        const auto id = assets::parse_asset_id(wanted);
+        for (auto &meta : s.assets())
+            if ((id && meta.id == *id) || meta.path == wanted) return meta;
+        return std::nullopt;
+    }
+
+    ToolResult editor_status() const {
+        const auto &scene = s.scene();
+        Json selection = Json::array();
+        for (const auto id : s.selected().items()) selection.push(std::uint64_t(id));
+        const auto names = s.history_names();
+        Json history = Json::array();
+        const std::size_t shown = std::min<std::size_t>(names.size(), 20);
+        for (std::size_t i = names.size() - shown; i < names.size(); ++i) history.push(names[i]);
+        Json ready = Json::array();
+        for (const auto &tool : remote::tool_table())
+            if (tool.ready) ready.push(tool.name);
+        return ToolResult::json(Json::object({
+            {"editor", "engine_editor"},
+            {"project", remote::absolute_utf8(s.project())},
+            {"scene", s.scene_name()},
+            {"scene_file", remote::absolute_utf8(s.document())},
+            {"dirty", s.dirty()},
+            {"play_state", play_state_name(s.play_state())},
+            {"runtime_ticks", std::uint64_t(s.runtime_ticks())},
+            {"entities", std::uint64_t(scene.size())},
+            {"selection", std::move(selection)},
+            {"history", Json::object({{"applied", std::uint64_t(s.history_position())}, {"steps", std::uint64_t(names.size())}, {"latest", std::move(history)}})},
+            {"busy", host.busy()},
+            {"tools_ready", std::move(ready)},
+        }));
+    }
+
+    ToolResult log_read(const Json &arguments) const {
+        const auto *log = host.messages();
+        const auto cursor = std::uint64_t(integer_argument(arguments, "cursor", 0));
+        const auto limit = std::size_t(integer_argument(arguments, "limit", 100));
+        Json entries = Json::array();
+        std::uint64_t next = cursor, dropped = 0;
+        if (log) {
+            const auto &all = log->entries();
+            const auto oldest = log->sequence_of(0);
+            if (cursor < oldest) dropped = oldest - cursor;
+            next = std::max(cursor, oldest);
+            for (std::size_t i = 0; i < all.size() && entries.size() < limit; ++i) {
+                const auto sequence = log->sequence_of(i);
+                if (sequence < cursor) continue;
+                next = sequence + 1;
+                const auto &e = all[i];
+                if (e.from_console) continue; // The Console's own lines, which the Message Log leaves out too.
+                Json entry = Json::object({{"seq", sequence}, {"severity", lowered(to_string(e.severity))}, {"text", e.text}});
+                if (e.link) {
+                    static constexpr const char *kinds[] = {"none", "entity", "asset", "script"};
+                    Json link = Json::object({{"kind", kinds[std::size_t(e.link.kind)]}, {"id", e.link.id}, {"label", e.link.label}});
+                    if (e.link.line > 0) link.set("line", e.link.line);
+                    entry.set("link", std::move(link));
+                }
+                entries.push(std::move(entry));
+            }
+            if (entries.size() < limit) next = std::max(next, log->added());
+        }
+        Json errors = Json::array();
+        if (s.play_state() != PlayState::Editing)
+            for (const auto &e : s.recent_script_errors())
+                errors.push(Json::object({{"script", e.script}, {"line", e.line}, {"message", e.message}, {"callback", e.callback}, {"entity", std::uint64_t(e.entity)}, {"text", e.located()}}));
+        Json result = Json::object({{"cursor", next}, {"entries", std::move(entries)}});
+        if (dropped) result.set("dropped", dropped);
+        if (!log) result.set("note", "This editor has no Message Log");
+        result.set("script_errors_since_play", std::uint64_t(s.script_errors_since_play()));
+        result.set("script_errors", std::move(errors));
+        return ToolResult::json(result);
+    }
+
+    ToolResult commands_list(const Json &arguments) const {
+        const auto filter = string_argument(arguments, "filter");
+        const auto *registry = host.registry();
+        Json list = Json::array();
+        const auto add = [&](const CommandInfo &info, bool enabled, bool checked, const std::vector<KeyChord> &chords) {
+            if (!contains_any_case(info.id, filter) && !contains_any_case(info.label, filter) && !contains_any_case(info.category, filter)) return;
+            if (read_directly(info)) return; // Keys the camera reads while held: nothing to run.
+            Json entry = Json::object({{"id", info.id}, {"label", info.label}, {"category", info.category}, {"description", info.tooltip}});
+            entry.set("shortcut", chords.empty() ? std::string() : to_string(chords.front()));
+            entry.set("enabled", enabled);
+            if (checked) entry.set("checked", true);
+            if (const auto why = refusal(info)) entry.set("command_run", "refused: " + *why);
+            else entry.set("command_run", "allowed");
+            list.push(std::move(entry));
+        };
+        if (registry)
+            for (const auto &command : registry->commands()) add(command.info, registry->enabled(command.info.id), registry->checked(command.info.id), command.chords);
+        else
+            for (const auto &info : default_command_table()) add(info, false, false, info.default_chords);
+        return ToolResult::json(Json::object({{"commands", std::move(list)}}));
+    }
+
+    ToolResult scene_entities(const Json &arguments) const {
+        const auto filter = string_argument(arguments, "filter");
+        const auto wanted = string_argument(arguments, "component");
+        const auto cursor = std::size_t(integer_argument(arguments, "cursor", 0));
+        const auto limit = std::size_t(integer_argument(arguments, "limit", 200));
+        const auto snapshot = s.scene().snapshot();
+        Json page = Json::array();
+        std::size_t matched = 0;
+        for (const auto &e : snapshot.entities) {
+            const auto names = component_names(e.components);
+            if (!contains_any_case(e.name, filter)) continue;
+            if (!wanted.empty() && std::ranges::find(names, std::string_view(wanted)) == names.end()) continue;
+            if (matched++ < cursor || page.size() >= limit) continue;
+            Json components = Json::array();
+            for (const auto name : names) components.push(name);
+            page.push(Json::object({{"id", std::uint64_t(e.id)}, {"name", e.name}, {"parent", std::uint64_t(e.parent)}, {"components", std::move(components)}}));
+        }
+        const auto end = cursor + page.size();
+        return ToolResult::json(Json::object({{"scene", s.play_state() == PlayState::Editing ? "editor" : "running"},
+                                              {"total", std::uint64_t(matched)},
+                                              {"cursor", end < matched ? Json(std::uint64_t(end)) : Json()},
+                                              {"entities", std::move(page)}}));
+    }
+
+    ToolResult entity_get(const Json &arguments) const {
+        const auto &scene = s.scene();
+        EntityId id = EntityId(integer_argument(arguments, "id", 0));
+        const auto name = string_argument(arguments, "name");
+        if (id == 0 && name.empty()) return ToolResult::error("entity_get needs an id or a name");
+        const auto snapshot = scene.snapshot();
+        if (id == 0) {
+            std::vector<EntityId> found;
+            for (const auto &e : snapshot.entities)
+                if (e.name == name) found.push_back(e.id);
+            if (found.empty()) return ToolResult::error("No entity is called \"" + name + "\"");
+            if (found.size() > 1) {
+                std::string ids;
+                for (const auto f : found) ids += (ids.empty() ? "" : ", ") + std::to_string(f);
+                return ToolResult::error("Several entities are called \"" + name + "\" (ids " + ids + "); give the id");
+            }
+            id = found.front();
+        }
+        const auto record = scene.inspect(id);
+        if (!record) return ToolResult::error("No entity has the id " + std::to_string(id));
+        Json children = Json::array();
+        for (const auto &e : snapshot.entities)
+            if (e.parent == id) children.push(std::uint64_t(e.id));
+        Json world;
+        if (const auto w = scene.world_transform(id)) world = Json::object({{"position", vec3(w->matrix[12], w->matrix[13], w->matrix[14])}});
+        return ToolResult::json(Json::object({{"id", std::uint64_t(id)},
+                                              {"name", record->name},
+                                              {"parent", std::uint64_t(record->parent)},
+                                              {"children", std::move(children)},
+                                              {"selected", s.selected().contains(id)},
+                                              {"world", std::move(world)},
+                                              {"components", components_as_text(*record)}}));
+    }
+
+    ToolResult assets_list(const Json &arguments) const {
+        const auto type = string_argument(arguments, "type");
+        const auto filter = string_argument(arguments, "filter");
+        const auto cursor = std::size_t(integer_argument(arguments, "cursor", 0));
+        const auto limit = std::size_t(integer_argument(arguments, "limit", 200));
+        auto all = s.assets();
+        std::ranges::sort(all, {}, &assets::AssetMetadata::path);
+        Json page = Json::array();
+        std::size_t matched = 0;
+        for (const auto &meta : all) {
+            const auto kind = lowered(assets::to_string(meta.type));
+            if (!type.empty() && kind != type) continue;
+            if (!contains_any_case(meta.path, filter)) continue;
+            if (matched++ < cursor || page.size() >= limit) continue;
+            page.push(Json::object({{"id", assets::to_string(meta.id)}, {"path", meta.path}, {"type", kind}}));
+        }
+        const auto end = cursor + page.size();
+        Json result = Json::object({{"project", remote::absolute_utf8(s.project())},
+                                    {"total", std::uint64_t(matched)},
+                                    {"cursor", end < matched ? Json(std::uint64_t(end)) : Json()},
+                                    {"assets", std::move(page)}});
+        if (s.project().empty()) result.set("note", "No project is open");
+        return ToolResult::json(result);
+    }
+
+    ToolResult asset_info(const Json &arguments) const {
+        const auto text = string_argument(arguments, "asset");
+        const auto meta = find_asset(text);
+        if (!meta) return ToolResult::error("No asset " + text + " in the project; assets_list names them");
+        Json used_by = Json::array();
+        for (const auto &e : s.scene().snapshot().entities)
+            if (references(e.components, meta->id.value)) used_by.push(std::uint64_t(e.id));
+        Json info = Json::object({{"id", assets::to_string(meta->id)},
+                                  {"path", meta->path},
+                                  {"type", lowered(assets::to_string(meta->type))},
+                                  {"has_meta", meta->has_meta},
+                                  {"bytes", meta->source_bytes},
+                                  {"state", lowered(assets::to_string(s.asset_state(meta->id)))},
+                                  {"used_by", std::move(used_by)}});
+        if (!meta->events.empty()) info.set("clip_events", std::uint64_t(meta->events.size()));
+        if (meta->type == assets::AssetType::Material)
+            if (const auto material = s.material(meta->id)) info.set("material", assets::write_material(*material));
+        if (meta->type == assets::AssetType::Script) {
+            if (const auto script = s.script_info(meta->id)) {
+                Json properties = Json::array();
+                for (const auto &p : script.value().properties)
+                    properties.push(Json::object({{"name", p.name}, {"type", scripting::to_string(scripting::type_of(p.default_value))}, {"default", script_value_json(p.default_value)}}));
+                Json callbacks = Json::array();
+                for (const auto &c : script.value().callbacks) callbacks.push(c);
+                info.set("script", Json::object({{"name", script.value().name}, {"properties", std::move(properties)}, {"callbacks", std::move(callbacks)}}));
+            } else
+                info.set("script_error", script.error().message);
+        }
+        return ToolResult::json(info);
+    }
+
+    ToolResult script_read(const Json &arguments) const {
+        const auto text = string_argument(arguments, "asset");
+        const auto meta = find_asset(text);
+        if (!meta) return ToolResult::error("No asset " + text + " in the project; assets_list names them");
+        if (meta->type != assets::AssetType::Script) return ToolResult::error(meta->path + " is not a script");
+        auto read = s.script_text(meta->id);
+        if (!read) return ToolResult::error(read.error().message);
+        return ToolResult::json(Json::object({{"id", assets::to_string(meta->id)}, {"path", meta->path}, {"text", read.value()}}));
+    }
+
+    ToolResult game_state() const {
+        const auto *run = s.play_session();
+        if (s.play_state() == PlayState::Editing || !run)
+            return ToolResult::json(Json::object({{"play_state", "editing"}, {"note", "Nothing is playing: the state is the running game's, in Play"}}));
+        remote::JsonWriter w;
+        player::StateSource source;
+        source.tick = s.runtime_ticks();
+        const auto scene = s.play_scene();
+        source.scene = scene;
+        source.screen = s.play_state() == PlayState::Paused ? "paused" : "playing";
+        source.run = run;
+        source.script_error_count = s.script_errors_since_play();
+        source.recent_script_errors = &s.recent_script_errors();
+        player::write_state(w, source);
+        return ToolResult::text(w.text());
+    }
+
+    // ---- Changes: each one undo step named "MCP: <what>" and a Message Log line ----
+
+    std::string name_of(EntityId id) const {
+        const auto record = s.scene().inspect(id);
+        return record ? record->name : "#" + std::to_string(id);
+    }
+
+    // Runs `body` as one transaction named "MCP: <what>": one undo step, or none when it fails or changes nothing.
+    // Each tool's body changes the scene with one command or one batch, checked whole before anything is applied, so a
+    // failure leaves nothing behind, in Play too (where the running game's bus keeps no history to roll back). Material
+    // edits name their own step, so the step added is named again. In Play a scene change is the running game's, gone at
+    // Stop, and the result says so; `play_note` says otherwise for a tool whose change may outlive Play.
+    ToolResult change(const std::string &what, LogLink link, const std::function<Result<Json>()> &body, const char *play_note = nullptr) {
+        const std::string label = "MCP: " + what;
+        const auto position = s.history_position();
+        Result<Json> done = Json::object();
+        {
+            ScopedTransaction transaction(s, label);
+            done = body();
+            if (!done) transaction.cancel();
+        }
+        if (!done) return ToolResult::error(done.error().message);
+        Json result = done.value().is_object() ? done.value() : Json::object();
+        const bool stepped = s.history_position() > position;
+        if (stepped) {
+            s.rename_latest_step(label);
+            result.set("undo_step", label);
+        }
+        if (s.play_state() != PlayState::Editing)
+            result.set("note", play_note ? play_note : "Changed in the running game only: Stop puts the scene back as it was");
+        else if (!stepped)
+            result.set("note", "That changed nothing, so no undo step was added");
+        host.log(Severity::Info, label, std::move(link));
+        return ToolResult::json(result);
+    }
+
+    Result<EntityId> existing(const Json &arguments, std::string_view key) const {
+        const auto id = EntityId(integer_argument(arguments, key, 0));
+        if (!s.scene().inspect(id)) return fail(ErrorCode::NotFound, "No entity has the id " + std::to_string(id));
+        return id;
+    }
+
+    static Vec3 vec3_argument(const Json &value) { return {value[0].as_number(), value[1].as_number(), value[2].as_number()}; }
+
+    // A SCRIPT block applied to `c` as the Inspector would (assign_script, set_script_property), but checked strictly:
+    // the asset must be a script, and each property one it declares, of its kind. A value equal to the default is not
+    // kept. A property the entity already holds with this very value passes, so entity_get's text reads back unchanged.
+    Result<void> apply_script(Components &c, const Components *before, const ScriptEdit &edit) const {
+        auto script = c.script.value_or(ScriptComponent{});
+        if (edit.script->empty()) script.script = {};
+        else {
+            const auto meta = find_asset(assets::to_string(assets::AssetId{edit.script->id}));
+            if (!meta) return fail(ErrorCode::NotFound, "No asset has the id " + assets::to_string(assets::AssetId{edit.script->id}) + "; assets_list names the scripts");
+            if (meta->type != assets::AssetType::Script) return fail(ErrorCode::InvalidArgument, meta->path + " is not a script");
+            script.script = AssetRef{meta->id.value, meta->path};
+        }
+        const auto info = script.script.empty() ? Result<scripting::ScriptInfo>(fail(ErrorCode::InvalidState, "the entity has no script"))
+                                                : s.script_info(assets::AssetId{script.script.id});
+        for (const auto &[name, value] : edit.values) {
+            const auto *held = before && before->script ? before->script->find(name) : nullptr;
+            const auto *declared = info ? info.value().property(name) : nullptr;
+            if (!declared) {
+                if (held && held->value == value) continue;
+                if (!info) return fail(ErrorCode::InvalidState, "Script property " + name + ": the script's properties cannot be read (" + info.error().message + ")");
+                std::string names;
+                for (const auto &p : info.value().properties) names += (names.empty() ? "" : ", ") + p.name;
+                return fail(ErrorCode::InvalidArgument, script.script.path + " declares no property \"" + name + "\"" + (names.empty() ? std::string("; it declares none") : "; it declares " + names));
+            }
+            if (declared->default_value.index() != value.index())
+                return fail(ErrorCode::InvalidArgument, "Script property " + name + " is a " + scripting::to_string(scripting::type_of(declared->default_value)) + " (" +
+                                                            script_value_text(s.scene_value(declared->default_value)) + " by default)");
+            std::erase_if(script.properties, [&](const ScriptProperty &p) { return p.name == name; });
+            if (s.scene_value(declared->default_value) != value) {
+                // Kept in name order, as set_script_property keeps them.
+                const auto at = std::ranges::find_if(script.properties, [&](const ScriptProperty &p) { return p.name > name; });
+                script.properties.insert(at, ScriptProperty{name, value});
+            }
+        }
+        c.script = std::move(script);
+        return {};
+    }
+
+    // Component texts applied to a copy of an entity (`after`), each checked whole; nothing reaches the scene here. The
+    // caller changes the scene with one command, so a text that is wrong anywhere changes nothing.
+    Result<void> apply_texts(EntityRecord &after, const Components *before, std::span<const std::string> texts, std::optional<std::size_t> index) const {
+        for (const auto &text : texts) {
+            auto script = apply_component_text(text, index, after.transform, after.components);
+            if (!script) return script.error();
+            if (script.value())
+                if (auto applied = apply_script(after.components, before, *script.value()); !applied) return applied.error();
+        }
+        return {};
+    }
+
+    ToolResult entity_create(const Json &arguments) {
+        const auto name = string_argument(arguments, "name");
+        if (name.empty()) return ToolResult::error("An entity needs a name");
+        const auto parent = EntityId(integer_argument(arguments, "parent", 0));
+        if (parent && !s.scene().inspect(parent)) return ToolResult::error("No entity has the id " + std::to_string(parent) + " to be the parent");
+        return change("Create " + name, {}, [&]() -> Result<Json> {
+            EntityRecord after;
+            after.name = name;
+            if (const Json *position = arguments.find("position")) after.transform.position = vec3_argument(*position);
+            const auto mesh = arguments.find("mesh") ? string_argument(arguments, "mesh") : std::string("cube");
+            if (mesh != "none") after.components.mesh = MeshComponent{mesh == "sphere" ? BuiltinMesh::Sphere : mesh == "plane" ? BuiltinMesh::Plane : BuiltinMesh::Cube};
+            // Every text first, on the new entity's copy: each Collider block adds a collider, in order.
+            std::vector<std::string> texts;
+            if (const Json *given = arguments.find("components"))
+                for (const auto &text : given->items()) texts.push_back(text.as_string());
+            if (auto applied = apply_texts(after, nullptr, texts, std::nullopt); !applied) return applied.error();
+            auto created = s.execute(commands::CreateEntity{name, after.transform, parent, 0, std::move(after.components)}, "Create " + name);
+            if (!created) return created.error();
+            const auto id = created.value().created.front();
+            s.select(id);
+            return Json::object({{"id", std::uint64_t(id)}, {"name", name}});
+        });
+    }
+
+    ToolResult entity_set(const Json &arguments) {
+        auto id = existing(arguments, "id");
+        if (!id) return ToolResult::error(id.error().message);
+        const auto index = std::size_t(integer_argument(arguments, "index", 0));
+        const auto name = name_of(id.value());
+        return change("Edit " + name, LogLink::entity(id.value(), name), [&]() -> Result<Json> {
+            auto record = *s.scene().inspect(id.value());
+            auto after = record;
+            if (arguments.find("name")) {
+                after.name = string_argument(arguments, "name");
+                if (after.name.empty()) return fail(ErrorCode::InvalidArgument, "A name cannot be empty");
+            }
+            if (const Json *p = arguments.find("position")) after.transform.position = vec3_argument(*p);
+            if (const Json *r = arguments.find("rotation")) {
+                const auto q = glm::dquat(glm::radians(glm::dvec3(r->items()[0].as_number(), r->items()[1].as_number(), r->items()[2].as_number())));
+                after.transform.rotation = {q.x, q.y, q.z, q.w};
+            }
+            if (const Json *scale = arguments.find("scale")) after.transform.scale = vec3_argument(*scale);
+            if (arguments.find("remove")) {
+                auto &c = after.components;
+                const auto kind = string_argument(arguments, "remove");
+                const auto missing = [&] { return fail(ErrorCode::NotFound, name + " has no " + kind + (kind == "collider" || kind == "behavior" ? " " + std::to_string(index) : "")); };
+                if (kind == "mesh") { if (!c.mesh) return missing(); c.mesh.reset(); }
+                else if (kind == "camera") { if (!c.camera) return missing(); c.camera.reset(); }
+                else if (kind == "light") { if (!c.light) return missing(); c.light.reset(); }
+                else if (kind == "body") { if (!c.body) return missing(); c.body.reset(); }
+                else if (kind == "environment") { if (!c.environment) return missing(); c.environment.reset(); }
+                else if (kind == "emitter") { if (!c.emitter) return missing(); c.emitter.reset(); }
+                else if (kind == "animator") { if (!c.animator) return missing(); c.animator.reset(); }
+                else if (kind == "attach") { if (!c.attach) return missing(); c.attach.reset(); }
+                else if (kind == "ragdoll") { if (!c.ragdoll) return missing(); c.ragdoll.reset(); }
+                else if (kind == "script") { if (!c.script) return missing(); c.script.reset(); }
+                else if (kind == "collider") { if (index >= c.colliders.size()) return missing(); c.colliders.erase(c.colliders.begin() + std::ptrdiff_t(index)); }
+                else if (kind == "behavior") { if (index >= c.behaviors.size()) return missing(); c.behaviors.erase(c.behaviors.begin() + std::ptrdiff_t(index)); }
+            }
+            if (arguments.find("component")) {
+                const std::string texts[] = {string_argument(arguments, "component")};
+                if (auto applied = apply_texts(after, &record.components, texts, index); !applied) return applied.error();
+            }
+            // Everything in one batch, checked whole: a wrong part changes nothing.
+            if (const auto edits = commands_between(record, after); !edits.empty())
+                if (auto done = s.execute(edits, "Edit " + name); !done) return done.error();
+            return Json::object({{"id", std::uint64_t(id.value())}});
+        });
+    }
+
+    ToolResult entity_delete(const Json &arguments) {
+        std::vector<commands::Command> deletes;
+        std::set<EntityId> ids;
+        for (const auto &item : arguments.find("ids")->items()) {
+            const auto id = EntityId(item.as_integer().value_or(0));
+            if (!s.scene().inspect(id)) return ToolResult::error("No entity has the id " + std::to_string(id));
+            ids.insert(id);
+        }
+        // Children of an entity deleted too go with it; deleting them first as well would fail.
+        for (const auto id : ids) {
+            bool covered = false;
+            for (auto p = s.scene().inspect(id)->parent; p && !covered; p = s.scene().inspect(p)->parent) covered = ids.contains(p);
+            if (!covered) deletes.emplace_back(commands::DeleteEntity{id});
+        }
+        const auto what = deletes.size() == 1 ? "Delete " + name_of(std::get<commands::DeleteEntity>(deletes.front()).id) : "Delete " + std::to_string(deletes.size()) + " Entities";
+        return change(what, {}, [&]() -> Result<Json> {
+            if (auto done = s.execute(deletes, what); !done) return done.error();
+            Json deleted = Json::array();
+            for (const auto &d : deletes) deleted.push(std::uint64_t(std::get<commands::DeleteEntity>(d).id));
+            return Json::object({{"deleted", std::move(deleted)}});
+        });
+    }
+
+    ToolResult entity_reparent(const Json &arguments) {
+        auto id = existing(arguments, "id");
+        if (!id) return ToolResult::error(id.error().message);
+        const auto parent = EntityId(integer_argument(arguments, "parent", 0));
+        if (parent && !s.scene().inspect(parent)) return ToolResult::error("No entity has the id " + std::to_string(parent) + " to be the parent");
+        const auto name = name_of(id.value());
+        return change(parent ? "Move " + name + " under " + name_of(parent) : "Move " + name + " to the Root", LogLink::entity(id.value(), name), [&]() -> Result<Json> {
+            if (auto done = s.reparent(id.value(), parent); !done) return done.error();
+            return Json::object({{"id", std::uint64_t(id.value())}, {"parent", std::uint64_t(parent)}});
+        });
+    }
+
+    ToolResult select(const Json &arguments) {
+        std::vector<EntityId> ids;
+        for (const auto &item : arguments.find("ids")->items()) {
+            const auto id = EntityId(item.as_integer().value_or(0));
+            if (!s.scene().inspect(id)) return ToolResult::error("No entity has the id " + std::to_string(id));
+            ids.push_back(id);
+        }
+        // The first given is the primary one; the selection makes its last the primary.
+        std::ranges::reverse(ids);
+        s.selection_set().set(std::span<const EntityId>(ids));
+        host.log(Severity::Info, ids.empty() ? "MCP: Cleared the selection" : "MCP: Selected " + std::to_string(ids.size()) + (ids.size() == 1 ? " entity" : " entities"));
+        Json selection = Json::array();
+        for (const auto id : s.selected().items()) selection.push(std::uint64_t(id));
+        return ToolResult::json(Json::object({{"selection", std::move(selection)}, {"primary", std::uint64_t(s.selection())}}));
+    }
+
+    ToolResult undo_or_redo(bool undo) {
+        const auto names = s.history_names();
+        const auto position = s.history_position();
+        if (undo ? position == 0 : position >= names.size()) return ToolResult::error(undo ? "There is nothing to undo" : "There is nothing to redo");
+        const auto name = undo ? names[position - 1] : names[position];
+        auto done = undo ? s.undo() : s.redo();
+        if (!done) return ToolResult::error(done.error().message);
+        host.log(Severity::Info, std::string(undo ? "MCP: Undo " : "MCP: Redo ") + name);
+        return ToolResult::json(Json::object({{undo ? "undone" : "redone", name}, {"applied", std::uint64_t(s.history_position())}}));
+    }
+
+    // A path the project holds: relative to its folder, or absolute inside it. Anything that leads out of it (.., another
+    // drive, a link to elsewhere) is refused.
+    Result<std::filesystem::path> project_path(const std::string &text) const {
+        if (s.project().empty()) return fail(ErrorCode::InvalidState, "No project is open");
+        if (text.empty()) return fail(ErrorCode::InvalidArgument, "The path is empty");
+        auto path = std::filesystem::path(std::u8string(reinterpret_cast<const char8_t *>(text.data()), text.size()));
+        if (!path.is_absolute()) path = s.project() / path;
+        std::error_code ec;
+        const auto root = std::filesystem::weakly_canonical(s.project(), ec);
+        const auto full = std::filesystem::weakly_canonical(path, ec);
+        if (ec) return fail(ErrorCode::InvalidArgument, text + " cannot be read as a path: " + ec.message());
+        const auto relative = full.lexically_relative(root);
+        if (relative.empty() || *relative.begin() == std::filesystem::path("..") || relative.is_absolute())
+            return fail(ErrorCode::PermissionDenied, text + " is outside the project; MCP tools only reach the project's own folder");
+        return full;
+    }
+
+    std::string scene_name_of(const std::filesystem::path &file) const {
+        std::error_code ec;
+        return utf8(file.lexically_relative(std::filesystem::weakly_canonical(s.project(), ec)));
+    }
+
+    ToolResult scene_open(const Json &arguments) {
+        auto file = project_path(string_argument(arguments, "scene"));
+        if (!file) return ToolResult::error(file.error().message);
+        if (file.value().extension() != ".scene") return ToolResult::error("A scene file ends in .scene");
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(file.value(), ec)) return ToolResult::error("The project has no scene " + string_argument(arguments, "scene") + "; editor_status and assets_list say what there is");
+        if (s.play_state() != PlayState::Editing) return ToolResult::error("A scene cannot be opened in Play; call stop first");
+        const Json *confirm = arguments.find("confirm");
+        if (s.dirty() && !(confirm && confirm->as_bool()))
+            return ToolResult::error("The open scene has unsaved changes. Save it with scene_save, or call scene_open again with confirm: true to discard them (the open is one undo step)");
+        const auto name = scene_name_of(file.value());
+        auto result = change("Open " + name, {}, [&]() -> Result<Json> {
+            if (auto loaded = s.load(file.value()); !loaded) return loaded.error();
+            return Json::object({{"scene", name}, {"entities", std::uint64_t(s.scene().size())}});
+        });
+        if (!result.is_error) host.document_changed(file.value());
+        return result;
+    }
+
+    ToolResult scene_save(const Json &arguments) {
+        if (s.play_state() != PlayState::Editing) return ToolResult::error("A scene cannot be saved in Play; call stop first");
+        std::filesystem::path file;
+        if (arguments.find("scene")) {
+            auto chosen = project_path(string_argument(arguments, "scene"));
+            if (!chosen) return ToolResult::error(chosen.error().message);
+            file = chosen.value();
+            if (file.extension() != ".scene") return ToolResult::error("A scene file ends in .scene");
+        } else if (s.document().empty())
+            return ToolResult::error("The open scene has no file yet: give \"scene\", such as \"Scenes/level.scene\"");
+        else {
+            auto open = project_path(utf8(std::filesystem::absolute(s.document())));
+            if (!open) return ToolResult::error("The open scene's file is outside the project; give \"scene\" to save it in the project");
+            file = open.value();
+        }
+        std::error_code ec;
+        const bool own = !s.document().empty() && std::filesystem::equivalent(file, s.document(), ec);
+        const Json *confirm = arguments.find("confirm");
+        if (!own && std::filesystem::exists(file, ec) && !(confirm && confirm->as_bool()))
+            return ToolResult::error(scene_name_of(file) + " exists and is not the open scene's file: call scene_save again with confirm: true to overwrite it");
+        std::filesystem::create_directories(file.parent_path(), ec);
+        if (auto saved = s.save(file); !saved) return ToolResult::error(saved.error().message);
+        const auto name = scene_name_of(file);
+        host.log(Severity::Info, "MCP: Saved " + name);
+        host.document_changed(file);
+        return ToolResult::json(Json::object({{"scene", name}, {"file", remote::absolute_utf8(file)}, {"note", "Saving writes the file; it is not an undo step"}}));
+    }
+
+    ToolResult asset_assign(const Json &arguments) {
+        auto id = existing(arguments, "entity");
+        if (!id) return ToolResult::error(id.error().message);
+        const auto text = string_argument(arguments, "asset");
+        const auto meta = find_asset(text);
+        if (!meta) return ToolResult::error("No asset " + text + " in the project; assets_list names them");
+        const auto name = name_of(id.value());
+        const auto file = meta->path.substr(meta->path.rfind('/') + 1); // Asset paths use '/', and are UTF-8.
+        return change("Assign " + file + " to " + name, LogLink::entity(id.value(), name), [&]() -> Result<Json> {
+            Result<commands::Receipt> done = fail(ErrorCode::InvalidArgument, meta->path + " is not something an entity takes (a model, texture, material, effect or script)");
+            switch (meta->type) {
+            case assets::AssetType::Mesh:
+            case assets::AssetType::Texture: done = s.assign_asset(id.value(), meta->id); break;
+            case assets::AssetType::Material: {
+                std::optional<std::uint32_t> slot;
+                if (arguments.find("slot")) slot = std::uint32_t(integer_argument(arguments, "slot", 0));
+                done = s.assign_material(id.value(), meta->id, slot);
+                break;
+            }
+            case assets::AssetType::Effect: done = s.assign_effect(id.value(), meta->id); break;
+            case assets::AssetType::Script: done = s.assign_script(id.value(), meta->id); break;
+            default: break;
+            }
+            if (!done) return done.error();
+            return Json::object({{"entity", std::uint64_t(id.value())}, {"asset", assets::to_string(meta->id)}, {"type", lowered(assets::to_string(meta->type))}});
+        });
+    }
+
+    // "key value" lines over a material's own: those named replace its, the rest stay.
+    static Result<assets::MaterialData> material_with(const assets::MaterialData &base, const std::string &text) {
+        std::vector<std::pair<std::string, std::string>> lines;
+        const auto add = [&](std::string_view all, bool given) -> Result<void> {
+            std::size_t number = 0;
+            while (!all.empty()) {
+                const auto end = all.find('\n');
+                const auto line = trimmed(all.substr(0, end));
+                all.remove_prefix(end == std::string_view::npos ? all.size() : end + 1);
+                ++number;
+                if (line.empty() || line.starts_with("ENGINE_MATERIAL")) continue;
+                const std::string key(line.substr(0, line.find(' ')));
+                if (given && line.find(' ') == std::string_view::npos) return fail(ErrorCode::InvalidArgument, "Line " + std::to_string(number) + " is not \"<key> <value>\": " + std::string(line));
+                auto found = std::ranges::find(lines, key, &std::pair<std::string, std::string>::first);
+                if (found != lines.end()) found->second = std::string(line);
+                else lines.emplace_back(key, std::string(line));
+            }
+            return {};
+        };
+        (void)add(assets::write_material(base), false);
+        if (auto added = add(text, true); !added) return added.error();
+        std::string merged = "ENGINE_MATERIAL 1\n";
+        for (const auto &[key, line] : lines) merged += line + "\n";
+        return assets::parse_material(merged);
+    }
+
+    ToolResult material_create(const Json &arguments) {
+        const auto name = string_argument(arguments, "name");
+        if (name.empty() || name.size() > 64 || name.find_first_of("/\\:*?\"<>|") != std::string::npos || name.starts_with('.') || name.find("..") != std::string::npos)
+            return ToolResult::error("A material's name is a file name of at most 64 characters, without folders, \"..\" or any of / \\ : * ? \" < > |");
+        if (s.project().empty()) return ToolResult::error("No project is open");
+        assets::MaterialData data;
+        if (arguments.find("text")) {
+            auto parsed = material_with(data, string_argument(arguments, "text"));
+            if (!parsed) return ToolResult::error(parsed.error().message);
+            data = parsed.value();
+        }
+        auto created = s.create_material(name, data);
+        if (!created) return ToolResult::error(created.error().message);
+        const auto meta = find_asset(assets::to_string(created.value()));
+        const auto path = meta ? meta->path : std::string();
+        host.log(Severity::Info, "MCP: Created the material " + path, LogLink::asset(created.value().value, path));
+        return ToolResult::json(Json::object({{"id", assets::to_string(created.value())}, {"path", path}, {"note", "A new file; deleting it is not an MCP tool's to do"}}));
+    }
+
+    ToolResult material_set(const Json &arguments) {
+        const auto text = string_argument(arguments, "asset");
+        const auto meta = find_asset(text);
+        if (!meta) return ToolResult::error("No asset " + text + " in the project; assets_list names them");
+        if (meta->type != assets::AssetType::Material) return ToolResult::error(meta->path + " is not a material");
+        // A material is a file: a change would outlive Stop, unlike the running game's other changes.
+        if (s.play_state() != PlayState::Editing) return ToolResult::error("A material cannot be changed in Play (it is a file, which Stop would not put back); call stop first");
+        const auto current = s.material(meta->id);
+        if (!current) return ToolResult::error(meta->path + " cannot be read");
+        auto next = material_with(*current, string_argument(arguments, "text"));
+        if (!next) return ToolResult::error(next.error().message);
+        auto stem = meta->path.substr(meta->path.rfind('/') + 1);
+        stem = stem.substr(0, stem.rfind('.'));
+        return change("Edit Material " + stem, LogLink::asset(meta->id.value, meta->path), [&]() -> Result<Json> {
+            if (auto saved = s.save_material(meta->id, next.value()); !saved) return saved.error();
+            return Json::object({{"id", assets::to_string(meta->id)}, {"path", meta->path}, {"material", assets::write_material(next.value())}});
+        });
+    }
+
+    static Json check_json(const Result<scripting::ScriptInfo> &checked) {
+        if (!checked) {
+            Json result = Json::object({{"ok", false}, {"error", checked.error().message}});
+            if (const auto line = error_line(checked.error().message)) result.set("line", std::int64_t(*line));
+            return result;
+        }
+        Json properties = Json::array();
+        for (const auto &p : checked.value().properties)
+            properties.push(Json::object({{"name", p.name}, {"type", scripting::to_string(scripting::type_of(p.default_value))}, {"default", script_value_json(p.default_value)}}));
+        Json callbacks = Json::array();
+        for (const auto &c : checked.value().callbacks) callbacks.push(c);
+        return Json::object({{"ok", true}, {"properties", std::move(properties)}, {"callbacks", std::move(callbacks)}});
+    }
+
+    // The path under Assets/ that script_write gives a new script named `asset` ("Scripts/<name>.lua"), or empty.
+    static std::string new_script_path(std::string wanted) {
+        std::ranges::replace(wanted, '\\', '/');
+        if (wanted.starts_with("Assets/")) wanted.erase(0, 7);
+        const auto name = wanted.starts_with("Scripts/") && wanted.ends_with(".lua") ? wanted.substr(8, wanted.size() - 12) : std::string();
+        if (name.empty() || name.find_first_of("/\\:*?\"<>|.") != std::string::npos || name.size() > 64) return {};
+        return "Scripts/" + name + ".lua";
+    }
+
+    ToolResult script_check(const Json &arguments) const {
+        const auto text = string_argument(arguments, "asset");
+        const auto meta = find_asset(text);
+        if (!meta) {
+            // A script script_write would make: checked under the name it will have, so it can be checked first.
+            const auto path = new_script_path(text);
+            if (path.empty()) return ToolResult::error("No asset " + text + " in the project; assets_list names them. A new script is \"Scripts/<name>.lua\"");
+            Json result = check_json(s.check_new_script(path, string_argument(arguments, "text")));
+            result.set("new", true);
+            result.set("note", path + " is not made yet: script_write creates it");
+            return ToolResult::json(result);
+        }
+        if (meta->type != assets::AssetType::Script) return ToolResult::error(meta->path + " is not a script");
+        return ToolResult::json(check_json(s.check_script(meta->id, string_argument(arguments, "text"))));
+    }
+
+    ToolResult script_write(const Json &arguments) {
+        const auto asset = string_argument(arguments, "asset");
+        const auto text = string_argument(arguments, "text");
+        auto meta = find_asset(asset);
+        std::string previous;
+        bool created = false;
+        if (!meta) {
+            // A new script: Scripts/<name>.lua, made from the template first, then written over.
+            const auto path = new_script_path(asset);
+            if (path.empty())
+                return ToolResult::error("No script " + asset + " in the project. A new one is \"Scripts/<name>.lua\", the name without folders or dots");
+            const auto name = path.substr(8, path.size() - 12);
+            if (auto inside = project_path(utf8(s.asset_folder() / "Scripts" / (name + ".lua"))); !inside) return ToolResult::error(inside.error().message);
+            auto made = s.create_script(name);
+            if (!made) return ToolResult::error(made.error().message);
+            created = true;
+            meta = find_asset(assets::to_string(made.value()));
+            if (!meta) return ToolResult::error("The new script could not be found in the asset catalogue");
+        } else {
+            if (meta->type != assets::AssetType::Script) return ToolResult::error(meta->path + " is not a script");
+            const Json *confirm = arguments.find("confirm");
+            if (!(confirm && confirm->as_bool())) return ToolResult::error(meta->path + " exists: call script_write again with confirm: true to overwrite it (its old text comes back in the result)");
+            auto old = s.script_text(meta->id);
+            if (!old) return ToolResult::error(old.error().message);
+            previous = std::move(old.value());
+        }
+        // Checked before it is written: a script that does not compile is not saved.
+        const auto checked = s.check_script(meta->id, text);
+        if (!checked) {
+            auto result = ToolResult::json(check_json(checked));
+            result.is_error = true;
+            if (created) result.content.front().text += "\nThe new script " + meta->path + " was made from the template and kept; fix the text and call script_write with confirm: true.";
+            return result;
+        }
+        if (auto saved = s.save_script(meta->id, text); !saved) return ToolResult::error(saved.error().message);
+        host.log(Severity::Info, "MCP: Saved the script " + meta->path, LogLink::script(meta->id.value, meta->path, 0));
+        Json result = check_json(checked);
+        result.set("id", assets::to_string(meta->id));
+        result.set("path", meta->path);
+        if (created) result.set("created", true);
+        else result.set("previous_text", previous);
+        if (s.play_state() != PlayState::Editing) result.set("note", "Saved; the running scripts reload it");
+        else result.set("note", "Saving writes the file; it is not an undo step. previous_text is what it held");
+        return ToolResult::json(result);
+    }
+
+    ToolResult command_run(const Json &arguments) {
+        const auto id = string_argument(arguments, "id");
+        const auto *registry = host.registry();
+        const CommandInfo *info = nullptr;
+        if (registry) {
+            if (const auto *command = registry->find(id)) info = &command->info;
+        }
+        static const auto table = default_command_table();
+        CommandInfo fallback;
+        if (!info)
+            for (const auto &entry : table)
+                if (entry.id == id) { fallback = entry; info = &fallback; }
+        if (!info) return ToolResult::error("No command " + id + "; commands_list names them");
+        if (const auto why = refusal(*info)) return ToolResult::error("command_run does not run " + id + ": " + *why);
+        if (!registry) return ToolResult::error("This editor has no commands to run");
+        if (!registry->enabled(id)) return ToolResult::error(id + " cannot run now (commands_list says which can)");
+        return change(info->label, {}, [&]() -> Result<Json> {
+            if (!registry->run(id)) return fail(ErrorCode::InvalidState, id + " did not run");
+            return Json::object({{"ran", id}});
+        }, "Ran in Play: what it changed in the scene is the running game's and gone at Stop; what it changed in files or "
+           "assets stays (undo_step, when given, is the editor's step for it)");
+    }
+
+    // ---- Play ----
+
+    std::string phase_text() const {
+        const auto *game = s.game();
+        return game ? gameplay::to_string(game->phase()) : "none";
+    }
+
+    Json play_json() const {
+        return Json::object({{"play_state", play_state_name(s.play_state())}, {"runtime_ticks", std::uint64_t(s.runtime_ticks())}, {"game_phase", phase_text()}});
+    }
+
+    ToolResult play() {
+        const bool was_editing = s.play_state() == PlayState::Editing;
+        if (s.play_state() == PlayState::Playing) return ToolResult::json(play_json());
+        if (auto played = s.play(); !played) return ToolResult::error(played.error().message);
+        // As the viewport's Play button: the game starts with Play.
+        if (auto *game = s.game(); game && game->phase() == gameplay::GamePhase::Ready) game->start();
+        host.log(Severity::Info, was_editing ? "MCP: Play" : "MCP: Resume");
+        return ToolResult::json(play_json());
+    }
+
+    ToolResult stop() {
+        if (auto stopped = s.stop(); !stopped) return ToolResult::error(stopped.error().message);
+        host.log(Severity::Info, "MCP: Stop");
+        return ToolResult::json(play_json());
+    }
+
+    ToolResult pause() {
+        if (auto paused = s.pause(); !paused) return ToolResult::error(paused.error().message);
+        host.log(Severity::Info, "MCP: Pause");
+        return ToolResult::json(play_json());
+    }
+
+    // `ticks` fixed ticks of the game running, all at once, each after `before_tick(tick)`: one fixed step of update()
+    // each, as the editor's loop runs Play, then the camera follows the player as that loop has it do. A paused game is
+    // resumed for them (a paused game takes no input and its rules wait) and paused again after; `stay_paused` pauses a
+    // playing one after too.
+    Result<int> run_ticks(int ticks, bool stay_paused, const std::function<void(int)> &before_tick) {
+        if (s.play_state() == PlayState::Editing) return fail(ErrorCode::InvalidState, "Nothing is playing: call play first");
+        const bool was_paused = s.play_state() == PlayState::Paused;
+        if (was_paused)
+            if (auto resumed = s.play(); !resumed) return resumed.error();
+        int done = 0;
+        for (; done < ticks && s.play_state() == PlayState::Playing; ++done) {
+            if (before_tick) before_tick(done);
+            const auto before = s.runtime_ticks();
+            s.update(EditorSession::fixed_step);
+            if (auto *game = s.game()) game->update_view();
+            if (s.runtime_ticks() == before && !s.physics_error().empty()) break; // A physics failure paused the run.
+        }
+        if ((was_paused || stay_paused) && s.play_state() == PlayState::Playing)
+            if (auto paused = s.pause(); !paused) return paused.error();
+        if (!s.physics_error().empty()) return fail(ErrorCode::InvalidState, "The run stopped: " + s.physics_error());
+        return done;
+    }
+
+    ToolResult step(const Json &arguments) {
+        const int ticks = int(integer_argument(arguments, "ticks", 1));
+        auto ran = run_ticks(ticks, true, {});
+        if (!ran) return ToolResult::error(ran.error().message);
+        host.log(Severity::Info, "MCP: Step " + std::to_string(ran.value()) + (ran.value() == 1 ? " tick" : " ticks"));
+        auto result = play_json();
+        result.set("ticks", std::int64_t(ran.value()));
+        return ToolResult::json(result);
+    }
+
+    ToolResult game_input(const Json &arguments) {
+        if (s.play_state() == PlayState::Editing) return ToolResult::error("Nothing is playing: call play first");
+        const auto *run = s.play_session();
+        if (!s.game() && !(run && run->scripts()))
+            return ToolResult::error("The running scene takes no input: it has no game (player or character behaviors) and no scripts");
+        // The game's own names (Milestone 10), as the window's input gives them.
+        const auto names = s.game_input_bindings();
+        gameplay::InputFrame held, first;
+        held.names = names;
+        held.named_held.assign(names->actions.size(), 0);
+        held.named_pressed.assign(names->actions.size(), 0);
+        held.axes.assign(names->axes.size(), 0.0f);
+        const auto actions = [&](std::string_view key, gameplay::InputFrame &into, bool pressed) -> Result<void> {
+            if (const Json *list = arguments.find(key))
+                for (const auto &item : list->items()) {
+                    const auto &name = item.as_string();
+                    const auto index = names->action_index(name);
+                    const auto action = gameplay::action_named(name);
+                    if (!index && !action) {
+                        std::vector<std::string> known;
+                        for (const auto &a : names->actions) known.push_back(a.name);
+                        for (const auto n : gameplay::action_names)
+                            if (std::ranges::find(known, n) == known.end()) known.emplace_back(n);
+                        std::string listed;
+                        for (const auto &n : known) listed += (listed.empty() ? "" : ", ") + n;
+                        return fail(ErrorCode::InvalidArgument, "No action \"" + name + "\"; the actions are " + listed);
+                    }
+                    if (index) (pressed ? into.named_pressed : into.named_held)[*index] = 1;
+                    if (action) (pressed ? into.pressed : into.held)[std::size_t(*action)] = true;
+                }
+            return {};
+        };
+        if (auto read = actions("hold", held, false); !read) return ToolResult::error(read.error().message);
+        if (const Json *axes = arguments.find("axes"))
+            for (std::size_t i = 0; i < axes->size(); ++i) {
+                const auto &name = axes->key(i);
+                const auto index = names->axis_index(name);
+                if (!index) {
+                    std::string listed;
+                    for (const auto &a : names->axes) listed += (listed.empty() ? "" : ", ") + a.name;
+                    return ToolResult::error("No axis \"" + name + "\"; the axes are " + (listed.empty() ? std::string("none") : listed));
+                }
+                const Json &value = (*axes)[i];
+                if (!value.is_number() || !std::isfinite(value.as_number()) || std::abs(value.as_number()) > 1000)
+                    return ToolResult::error("The axis \"" + name + "\" takes a number from -1000 to 1000 (sticks give -1 to 1)");
+                held.axes[*index] = float(value.as_number());
+            }
+        held.fill_fixed();
+        first = held;
+        if (auto read = actions("press", first, true); !read) return ToolResult::error(read.error().message);
+        for (std::size_t i = 0; i < gameplay::action_count; ++i) first.held[i] = first.held[i] || first.pressed[i];
+        for (std::size_t i = 0; i < first.named_held.size(); ++i) first.named_held[i] = std::uint8_t(first.named_held[i] | first.named_pressed[i]);
+        first.fill_fixed();
+        // A look axis turns as a stick held there would, each tick.
+        double turn_x = 0, turn_y = 0;
+        if (const auto i = names->axis_index("look_x")) turn_x = double(held.axes[*i]) * gameplay::InputMap::stick_look_speed * std::chrono::duration<double>(runtime::PlaySession::fixed_step).count();
+        if (const auto i = names->axis_index("look_y")) turn_y = double(held.axes[*i]) * gameplay::InputMap::stick_look_speed * std::chrono::duration<double>(runtime::PlaySession::fixed_step).count();
+        double look_x = 0, look_y = 0;
+        if (const Json *look = arguments.find("look")) { look_x = (*look)[0].as_number(); look_y = (*look)[1].as_number(); }
+        const int ticks = int(integer_argument(arguments, "ticks", 1));
+        auto ran = run_ticks(ticks, false, [&](int tick) {
+            const double x = turn_x + (tick == 0 ? look_x : 0.0), y = turn_y + (tick == 0 ? look_y : 0.0);
+            if (x != 0 || y != 0)
+                if (auto *game = s.game()) { game->look(x, y); game->update_view(); }
+            s.set_game_input(tick == 0 ? first : held);
+        });
+        s.set_game_input({}); // Let go.
+        if (!ran) return ToolResult::error(ran.error().message);
+        auto result = play_json();
+        result.set("ticks", std::int64_t(ran.value()));
+        if (const auto *game = s.game()) {
+            const auto &hud = game->hud();
+            result.set("score", std::int64_t(hud.score));
+            result.set("targets_remaining", std::int64_t(hud.targets_remaining));
+            result.set("health", hud.health);
+            result.set("ammo", std::int64_t(hud.ammo));
+        }
+        result.set("note", "game_state has the whole state");
+        return ToolResult::json(result);
+    }
+
+    // ---- View ----
+
+    ToolResult viewport_capture(const Json &arguments) {
+        const auto width = std::uint32_t(integer_argument(arguments, "width", 1024));
+        auto png = host.capture_viewport(std::min<std::uint32_t>(width, 1024));
+        if (!png) return ToolResult::error(png.error().message);
+        const auto header = remote::read_png_header(png.value());
+        ToolResult result;
+        result.content.push_back({remote::ToolContent::Kind::Image, {}, remote::base64(png.value()), "image/png"});
+        result.content.push_back({remote::ToolContent::Kind::Text,
+                                  remote::to_json(Json::object({{"width", std::uint64_t(header ? header->width : 0)}, {"height", std::uint64_t(header ? header->height : 0)}, {"play_state", play_state_name(s.play_state())}})),
+                                  {}, {}});
+        return result;
+    }
+
+    ToolResult camera_focus(const Json &arguments) {
+        std::vector<EntityId> ids;
+        for (const auto &item : arguments.find("ids")->items()) {
+            const auto id = EntityId(item.as_integer().value_or(0));
+            if (!s.scene().inspect(id)) return ToolResult::error("No entity has the id " + std::to_string(id));
+            ids.push_back(id);
+        }
+        // focus() frames the selection: the entities are selected for it, and the selection put back after.
+        const auto kept = s.selected().items();
+        const auto primary = s.selection();
+        // The schema asks for at least one id, so there is always something to frame (an entity with no bounds by its
+        // position).
+        s.selection_set().set(std::span<const EntityId>(ids));
+        s.focus();
+        std::vector<EntityId> back = kept;
+        std::erase(back, primary);
+        if (primary) back.push_back(primary);
+        s.selection_set().set(std::span<const EntityId>(back));
+        host.log(Severity::Info, "MCP: Framed " + std::to_string(ids.size()) + (ids.size() == 1 ? " entity" : " entities") + " in the view");
+        return ToolResult::json(Json::object({{"target", vec3(s.camera.target.x, s.camera.target.y, s.camera.target.z)}, {"distance", s.camera.distance}}));
+    }
+};
+
+} // namespace
+
+RemoteTools::RemoteTools(EditorSession &session, RemoteHost &host) : session_(session), host_(host) {}
+
+ToolResult RemoteTools::call(std::string_view name, const Json &arguments) {
+    const auto *spec = remote::find_tool(name);
+    if (!spec) return ToolResult::error("No tool " + std::string(name));
+    const Json args = arguments.is_null() ? Json::object() : arguments;
+    if (auto checked = remote::check_arguments(*spec, args); !checked) return ToolResult::error(checked.error().message);
+    // The user wins: nothing changes under a drag, a field being typed in or an open dialog.
+    if (spec->changes && host_.busy())
+        return ToolResult::error("The editor is busy: the user is dragging, typing in a field, answering a dialog or playing with the mouse held. "
+                                 "Nothing was changed; try again in a moment.");
+    // A tool that throws (out of memory, a bug) answers with an error: it never takes the editor, and the user's unsaved
+    // work, down with it. The transactions it opened close as the exception leaves them.
+    try {
+        return dispatch(name, args);
+    } catch (const std::exception &error) {
+        return ToolResult::error(std::string(name) + " failed inside the editor: " + error.what());
+    }
+}
+
+ToolResult RemoteTools::dispatch(std::string_view name, const Json &args) {
+    Tools tools{session_, host_};
+    if (name == "editor_status") return tools.editor_status();
+    if (name == "log_read") return tools.log_read(args);
+    if (name == "commands_list") return tools.commands_list(args);
+    if (name == "command_run") return tools.command_run(args);
+    if (name == "scene_entities") return tools.scene_entities(args);
+    if (name == "entity_get") return tools.entity_get(args);
+    if (name == "entity_create") return tools.entity_create(args);
+    if (name == "entity_set") return tools.entity_set(args);
+    if (name == "entity_delete") return tools.entity_delete(args);
+    if (name == "entity_reparent") return tools.entity_reparent(args);
+    if (name == "select") return tools.select(args);
+    if (name == "undo") return tools.undo_or_redo(true);
+    if (name == "redo") return tools.undo_or_redo(false);
+    if (name == "scene_open") return tools.scene_open(args);
+    if (name == "scene_save") return tools.scene_save(args);
+    if (name == "assets_list") return tools.assets_list(args);
+    if (name == "asset_info") return tools.asset_info(args);
+    if (name == "asset_assign") return tools.asset_assign(args);
+    if (name == "material_create") return tools.material_create(args);
+    if (name == "material_set") return tools.material_set(args);
+    if (name == "script_read") return tools.script_read(args);
+    if (name == "script_check") return tools.script_check(args);
+    if (name == "script_write") return tools.script_write(args);
+    if (name == "play") return tools.play();
+    if (name == "stop") return tools.stop();
+    if (name == "pause") return tools.pause();
+    if (name == "step") return tools.step(args);
+    if (name == "game_input") return tools.game_input(args);
+    if (name == "game_state") return tools.game_state();
+    if (name == "viewport_capture") return tools.viewport_capture(args);
+    if (name == "camera_focus") return tools.camera_focus(args);
+    return ToolResult::error(std::string(name) + " is not available in this build of the editor");
+}
+
+std::optional<std::string> RemoteTools::handle_when_free(std::string_view line, Clock::time_point arrived) {
+    // A call that changes something waits while the user is busy, up to busy_wait; anything else is answered now.
+    if (host_.busy() && clock() - arrived < busy_wait) {
+        auto read = remote::rpc::read_message(line);
+        if (const auto *message = std::get_if<remote::rpc::Message>(&read); message && message->is_request() && message->method == "tools/call")
+            if (const Json *name = message->params.find("name"); name && name->is_string())
+                if (const auto *spec = remote::find_tool(name->as_string()); spec && spec->changes) return std::nullopt;
+    }
+    return handle(line);
+}
+
+std::string RemoteTools::handle(std::string_view line) {
+    namespace rpc = remote::rpc;
+    auto read = rpc::read_message(line);
+    if (auto *fault = std::get_if<rpc::Fault>(&read)) return rpc::error_response(fault->id, fault->code, fault->message);
+    const auto &message = std::get<rpc::Message>(read);
+    if (!message.is_request()) return {};
+    if (message.method == "ping") return rpc::response(message.id, Json::object());
+    if (message.method == "tools/list") return rpc::response(message.id, remote::tool_list());
+    if (message.method != "tools/call") return rpc::error_response(message.id, rpc::method_not_found, "No method " + message.method);
+    const Json *name = message.params.find("name");
+    if (!name || !name->is_string()) return rpc::error_response(message.id, rpc::invalid_params, "tools/call needs the tool's \"name\"");
+    if (!remote::find_tool(name->as_string())) return rpc::error_response(message.id, rpc::invalid_params, "No tool " + name->as_string());
+    const Json *arguments = message.params.find("arguments");
+    return rpc::response(message.id, call(name->as_string(), arguments ? *arguments : Json()).to_json());
+}
+
+} // namespace engine::editor

@@ -20,6 +20,15 @@ functions run from the next call. A module that another script `require`s can be
 require it are run again so that each uses the new one. A script saved with a mistake keeps the last good code running,
 and the error goes to the Message Log and stays marked in the Script Editor. Stop and Play again for a clean start.
 
+## Types in your editor
+
+`docs/lua/engine.lua` describes every binding below for the Lua Language Server (LuaLS, the VS Code "Lua" extension):
+the `engine` table, `Vec3`, `Color`, `Quat`, `Entity`, `Asset`, `log`, and the functions the engine calls, with their
+types. Add the `docs/lua` folder to `workspace.library` in your project's `.luarc.json` (`docs/lua/.luarc.json` is an
+example), and annotate a script's class as `---@class Gate : EngineScript` so `self.entity` and the callbacks are typed
+too. `script_stub_tests` fails when a binding and the stubs differ, so a binding added or renamed must be added to the
+file; its first lines say how.
+
 ## A script is a class
 
 A script returns a table. Its `properties` are what Details shows; its functions are what the engine calls. Each entity
@@ -125,7 +134,7 @@ error at that line; `entity.valid` says whether it is still there.
 | `velocity` | Its body's speed and direction, `nil` without one; can be set on one that moves |
 | `dynamic` | It has a body that physics moves |
 | `apply_impulse(impulse[, point])` | A push in N·s, at its position or a world point |
-| `play(clip[, blend])` | Crossfades its animator to a clip, over `blend` seconds (0.2) |
+| `play(clip[, blend[, loop]])` | Crossfades its animator to a clip, over `blend` seconds (0.2); `loop` false plays it once and holds its last pose |
 | `fire_effect([point[, direction[, strength]]])` | Fires its particle emitter's effect once |
 | `ragdoll()` | Falls as its Ragdoll from the pose it is in |
 | `damage(amount)`, `health` | Through the game's rules: needs a health behavior |
@@ -142,10 +151,11 @@ the end of the ticks before physics, and at the end of the events and late ticks
 | `engine.spawn(entity[, position[, rotation]])` | A copy of the entity and what is under it, at the root; its scripts start on the next tick |
 | `engine.raycast(origin, direction[, distance[, ignore]])` | The first collider along the ray, as `{entity, point, normal, distance}`, or `nil` |
 | `engine.ticks()`, `engine.time()` | Steps, and seconds, since Play began |
-| `engine.input.held(action)`, `engine.input.pressed(action)` | `MoveForward`, `MoveBack`, `MoveLeft`, `MoveRight`, `Jump`, `Sprint`, `Fire`, `Reload`, `Interact` (E). Only while the game has the mouse |
-| `engine.game.active()` | The scene runs a game: an entity has a `game_mode` or `player` behavior |
+| `engine.input.held(action)` (or `down(action)`), `engine.input.pressed(action)` | The game's actions, as `Game.project` names them (`input_action`, `docs/PLAYER.md`); without any, `MoveForward`, `MoveBack`, `MoveLeft`, `MoveRight`, `Jump`, `Sprint`, `Fire`, `Reload`, `Interact` (E), `Shoulder` (Q). The fixed names are always known. `pressed` is true on the tick an action went down. Only while the game has the mouse |
+| `engine.input.axis(name)` | The game's axis now, after its dead zone, scale and inversion (`input_axis`): a stick gives -1 to 1, a mouse axis its movement since the previous tick (each movement is read by one tick only, so the total does not depend on the frame rate). `move_x` and `move_y` are always known: what the movement keys or the left stick say, right and forward positive. An unknown name is an error, as for actions (Milestone 10) |
+| `engine.game.active()` | The scene runs a game: an entity has a `game_mode`, `player`, `character_mover` or `third_person_camera` behavior |
 | `engine.game.score()`, `add_score(points[, message])`, `announce(message)` | |
-| `engine.game.time_left()`, `add_time(seconds)`, `give_ammo(rounds)`, `targets_left()` | |
+| `engine.game.time_left()`, `add_time(seconds)`, `give_ammo(rounds)`, `targets_left()` | A game of characters alone (no `game_mode` or `player`) has no time limit: `time_left()` is `math.huge` |
 | `engine.game.targets()` | The targets still standing, as entities in ID order: not destroyed, and not fallen into a ragdoll |
 | `engine.game.player()`, `phase()`, `win()`, `lose()` | `phase()` is `"ready"`, `"playing"`, `"paused"`, `"won"` or `"lost"` |
 | `engine.game.load_scene("levels/two.scene")` | Go on in another scene of the project, named as `Game.project` names scenes. See below |
@@ -155,6 +165,9 @@ the end of the ticks before physics, and at the end of the events and late ticks
 | `engine.horde.set_spawning(spawner, on)` | Whether a spawner spawns by itself, at its rate (it also waits for the round to start) |
 | `engine.horde.damage(point, radius, amount)` | Hurts every agent within `radius` metres of a point, scored as shots are; how many died |
 | `engine.horde.kill_all()` | Every agent dies now, the end of a wave |
+| `engine.character.move(character, x, z)` | A character (an entity with a `character_mover` behavior) heads for this horizontal velocity, m/s along world X and Z, this tick, in place of the input. Call it every tick |
+| `engine.character.jump(character)` | A jump press: it jumps on the ground, within its coyote time of leaving it, or on landing within its jump buffer |
+| `engine.character.grounded(character)`, `velocity(character)` | Whether it stood on walkable ground after the last tick; its velocity then, a `Vec3` |
 | `print(...)`, `log.info(...)`, `log.warn(...)` | To the Message Log, with the script and line |
 | `require "/Game/Scripts/util"` | Another script, run once; returns what it returned |
 

@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "gameengine": {
+      "type": "stdio",
+      "command": "D:/AI/GameEngine-Integration/build-m8-windows-msvc-release/bin/engine_mcp.exe",
+      "args": ["--project", ".", "--discovery-dir", "<scratch>/m10e2e/disc"]
+    }
+  }
+}

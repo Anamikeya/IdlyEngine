@@ -374,6 +374,7 @@ void EditorUI::bind_commands() {
     // ---- Window ----
     bind("Window.UndoHistory", [this] { show_history = !show_history; }, {}, [this] { return show_history; });
     bind("Edit.ProjectSettings", [this] { show_project_settings = !show_project_settings; }, {}, [this] { return show_project_settings; });
+    bind("Edit.AllowMcp", [this] { set_mcp(!mcp_on()); }, {}, [this] { return mcp_on(); });
     bind("File.PackageProject", [this] { open_package_dialog(); }, [this] { return !session.project().empty() && !session.packaging(); });
     bind("Window.KeyboardShortcuts", [this] { show_shortcuts = !show_shortcuts; }, {}, [this] { return show_shortcuts; });
     const auto panel = [&bind](const char *id, bool &flag) { bind(id, [&flag] { flag = !flag; }, {}, [&flag] { return flag; }); };
@@ -425,6 +426,7 @@ void EditorUI::route_shortcuts(bool rebinding_at_frame_start) {
     // A field being typed in is active too, but that is `text_input`, not a drag.
     block.interacting = gizmo_active || (ImGui::IsAnyItemActive() && !io.WantTextInput) || camera_control.holds_cursor();
     block.rebinding = rebinding_at_frame_start || !rebind_command.empty();
+    last_block = block;
     // While something runs, its keys come first. The viewport answers while the mouse is over it; other panels when they
     // have the focus.
     std::array<std::string_view, 3> stack{};
@@ -486,6 +488,7 @@ void EditorUI::main_menu() {
         for (const auto *id : {"Edit.Hide", "Edit.UnhideAll"}) command_item(id);
         ImGui::Separator();
         command_item("Edit.ProjectSettings");
+        command_item("Edit.AllowMcp");
         ImGui::EndMenu();
     }
     const bool open_create = ImGui::BeginMenu("Create");
@@ -549,6 +552,15 @@ void EditorUI::main_menu() {
         mark("Menu.Layouts");
         for (const auto *id : {"Window.SaveLayout", "Window.ResetLayout"}) command_item(id);
         ImGui::EndMenu();
+    }
+    // While an MCP client is attached, at the right of the bar: someone else can change the scene.
+    if (mcp && mcp->connected()) {
+        const char *label = "MCP connected";
+        const float width = ImGui::CalcTextSize(label).x + ImGui::GetStyle().ItemSpacing.x * 2;
+        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - width));
+        ImGui::TextColored({0.47f, 0.70f, 1.0f, 1}, "%s", label);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("An MCP client (engine_mcp) is attached and may read and change this scene.\nEdit > Allow MCP Control closes the pipe.");
+        mark("Menu.McpConnected");
     }
     ImGui::EndMainMenuBar();
 }

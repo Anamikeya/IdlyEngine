@@ -42,12 +42,17 @@ struct Host {
         if (window) glfwDestroyWindow(window);
         if (glfw) glfwTerminate();
     }
-    void start() {
+    // `hidden` (--hidden, for tests): the window is made but never shown and never takes the focus.
+    void start(bool hidden = false) {
         glfwSetErrorCallback([](int code, const char *message) { std::cerr << "GLFW " << code << ": " << message << '\n'; });
         if (!glfwInit()) throw std::runtime_error("GLFW initialization failed");
         glfw = true;
         glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
         glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+        if (hidden) {
+            glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
+            glfwWindowHint(GLFW_FOCUS_ON_SHOW, GLFW_FALSE);
+        }
         // 1440x900 at the monitor's scale, kept within its work area.
         GLFWmonitor *monitor = glfwGetPrimaryMonitor();
         float scale = 1, unused = 1;
@@ -58,7 +63,7 @@ struct Host {
         window = glfwCreateWindow(window_width, window_height, "GameEngine Editor", nullptr, nullptr);
         if (!window) throw std::runtime_error("Window creation failed");
         if (monitor) glfwSetWindowPos(window, area_x + std::max(area_width - window_width, 0) / 2, area_y + std::max(area_height - window_height, 0) / 2);
-        glfwShowWindow(window);
+        if (!hidden) glfwShowWindow(window);
         IMGUI_CHECKVERSION(); ImGui::CreateContext(); imgui = true;
         ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable | ImGuiConfigFlags_NavEnableKeyboard;
         // A drag in the viewport is navigation, and must not move a floating viewport window.
@@ -165,6 +170,7 @@ struct Host {
 struct StateLog {
     std::ofstream out;
     std::chrono::steady_clock::time_point last_line{}, last_bodies{};
+    std::uint64_t errors_written = 0; // Script errors already given a script_error= line.
     void write(const editor::EditorSession &session, const std::string &ui_fields) {
         if (!out.is_open()) return;
         const auto now = std::chrono::steady_clock::now();
@@ -188,6 +194,9 @@ struct StateLog {
         // Milestone 6: the entities running scripts, where they are, and the script errors since Play began.
         if (session.play_state() != editor::PlayState::Editing) player::write_script_fields(out, session.scene(), session.script_instances(), session.script_errors_since_play());
         out << '\n';
+        // Each script error's text once, on a line of its own; a new Play starts the count again.
+        if (session.play_state() == editor::PlayState::Editing) errors_written = 0;
+        else player::write_script_errors(out, session.recent_script_errors(), session.script_errors_since_play(), errors_written);
         if (session.game() && now - last_bodies >= std::chrono::seconds(1)) {
             last_bodies = now;
             player::write_bodies(out, session.scene());
@@ -238,14 +247,14 @@ int package_from_command_line(const std::filesystem::path &project, const std::f
 int main(int argc, char **argv) {
     try {
         const auto program_start = std::chrono::steady_clock::now();
-        bool smoke = false, open_sample_at_start = false, project_given = false, show_browser = false;
+        bool smoke = false, open_sample_at_start = false, project_given = false, show_browser = false, allow_mcp = false, hidden = false;
         int horde_skinned = -1; // --horde-skinned: agents drawn with a skeleton; the rest in crowds.
         int screenshot_frame = 240; // --screenshot-frame: the frame drawn before the capture.
         std::string select_name, front_panel; // With --screenshot: the entity selected and the panel brought to the front.
         std::vector<std::string> run_commands; // With --screenshot: editor commands run first, such as Window.Horde.
         double perf_run_seconds = 0; // --perf-run: plays the scene, untouched, for this long, then quits.
         std::filesystem::path project = std::filesystem::current_path(), render_test_output, perf_log, game_log, start_scene, config_folder, ui_map_file, shortcuts_file, screenshot_file, projects_folder;
-        std::filesystem::path package_project, package_folder;
+        std::filesystem::path package_project, package_folder, mcp_folder;
         for (int i = 1; i < argc; ++i) {
             const std::string_view arg = argv[i];
             if (arg == "--smoke") smoke = true;
@@ -267,11 +276,14 @@ int main(int argc, char **argv) {
             else if (arg == "--screenshot-frame" && i + 1 < argc) screenshot_frame = std::max(60, std::atoi(argv[++i]));
             else if (arg == "--horde-skinned" && i + 1 < argc) horde_skinned = std::max(0, std::atoi(argv[++i]));
             else if (arg == "--browser") show_browser = true;
+            else if (arg == "--mcp") allow_mcp = true; // Edit > Allow MCP Control from the start (docs/MCP.md).
+            else if (arg == "--mcp-dir" && i + 1 < argc) mcp_folder = utf8_path(argv[++i]); // Where the MCP discovery file goes; tests use their own.
+            else if (arg == "--hidden") hidden = true; // Tests: a window never shown or focused, no settings, no dialogs.
             else if (arg == "--select" && i + 1 < argc) select_name = argv[++i];
             else if (arg == "--panel" && i + 1 < argc) front_panel = argv[++i];
             else if (arg == "--run" && i + 1 < argc) run_commands.emplace_back(argv[++i]);
             else if (arg == "--package" && i + 2 < argc) { package_project = utf8_path(argv[++i]); package_folder = utf8_path(argv[++i]); }
-            else throw std::runtime_error("Usage: engine_editor [--project <folder>] [--scene <file>] [--sample] [--smoke] [--render-test <folder>] [--perf-log <file>] [--perf-run <seconds>] [--game-log <file>] [--config-dir <folder>] [--ui-map <file>] [--dump-shortcuts <file>] [--screenshot <file.ppm> [--select <entity name>] [--panel <panel title>] [--run <command id>]...] [--browser] [--projects-dir <folder>] [--package <project> <folder>]");
+            else throw std::runtime_error("Usage: engine_editor [--project <folder>] [--scene <file>] [--sample] [--smoke] [--render-test <folder>] [--perf-log <file>] [--perf-run <seconds>] [--game-log <file>] [--config-dir <folder>] [--ui-map <file>] [--dump-shortcuts <file>] [--screenshot <file.ppm> [--select <entity name>] [--panel <panel title>] [--run <command id>]...] [--browser] [--projects-dir <folder>] [--mcp] [--mcp-dir <folder>] [--hidden] [--package <project> <folder>]");
         }
         if (!package_project.empty()) return package_from_command_line(package_project, package_folder);
         if (perf_run_seconds > 0 && (start_scene.empty() || perf_log.empty())) throw std::runtime_error("--perf-run needs --scene and --perf-log");
@@ -282,13 +294,20 @@ int main(int argc, char **argv) {
             return 0;
         }
         // Test runs neither read nor change the user's settings.
-        const bool automated = smoke || !render_test_output.empty() || perf_run_seconds > 0 || !screenshot_file.empty();
+        const bool automated = hidden || smoke || !render_test_output.empty() || perf_run_seconds > 0 || !screenshot_file.empty();
+#ifdef _WIN32
+        // A hidden editor is run by tests on a desktop someone is using: a crash or an abort must not put up a dialog.
+        if (hidden) {
+            SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+            _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+        }
+#endif
         if (!automated && config_folder.empty()) config_folder = default_config_folder();
         // ImGui keeps a pointer to this name and saves the layout to it when its context is destroyed, in ~Host: so it
         // is declared first, to be destroyed after the host. The other way round, the editor read freed memory as it
         // closed, and now and then crashed (Milestone 7, slice 6).
         std::string layout_file;
-        Host host; host.start();
+        Host host; host.start(hidden);
         if (automated) ImGui::GetIO().IniFilename = nullptr;
         else {
             std::error_code error;
@@ -328,6 +347,8 @@ int main(int argc, char **argv) {
             ui.set_scene_path(start_scene);
             ui.load_scene(start_scene, project_given);
         }
+        ui.mcp_folder = mcp_folder;
+        if (allow_mcp) ui.set_mcp(true);
         StateLog state_log;
         if (!game_log.empty()) state_log.out.open(game_log);
         int frame = 0, rendered = 0;
@@ -369,7 +390,13 @@ int main(int argc, char **argv) {
                     perf_run_start = std::chrono::steady_clock::now();
                 } else if (perf_run_start && now - *perf_run_start >= std::chrono::duration<double>(perf_run_seconds)) break;
             }
-            if (auto *game = session.game(); game && game_input.captured) session.set_game_input(game_input.feed(host.window, *game));
+            // MCP calls run here, between frames, before the update: they see what the user saw last frame.
+            ui.pump_mcp();
+            // Whenever Play runs with the mouse held, game or not: a scene of characters and scripts alone reads input too.
+            if (game_input.captured && session.play_state() != editor::PlayState::Editing) {
+                game_input.use(session.game_input_bindings());
+                session.set_game_input(game_input.feed(host.window, session.game(), std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed)));
+            }
             const auto update_start = std::chrono::steady_clock::now();
             const auto scripts_before = session.timing().scripts;
             session.update(elapsed);
