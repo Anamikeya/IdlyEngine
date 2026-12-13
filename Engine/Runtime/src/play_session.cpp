@@ -63,6 +63,33 @@ Result<void> PlaySession::load_scene(std::string scene) {
 SceneView PlaySession::view() const {
     return SceneView(scene_, content_, animation_, options_.host_poses, [this](EntityId id) { return ragdoll_pose(id); });
 }
+double PlaySession::interpolation_alpha() const {
+    if (paused_) return 1;
+    return std::clamp(double(accumulated_.count()) / double(fixed_step.count()), 0.0, 1.0);
+}
+std::optional<WorldTransform> PlaySession::drawn_world(EntityId id) const {
+    return history_.drawn_world(scene_, id, interpolation_alpha());
+}
+std::vector<physics::DebrisState> PlaySession::drawn_debris() const {
+    auto pieces = physics_->debris();
+    const double alpha = interpolation_alpha();
+    if (alpha >= 1 || debris_before_.empty()) return pieces;
+    for (auto &piece : pieces) {
+        const auto was = debris_before_.find(piece.id);
+        if (was == debris_before_.end()) continue; // New this tick: drawn where it is.
+        const auto &a = was->second;
+        const auto &b = piece.pose;
+        Transform from, to;
+        from.position = {a.position.x, a.position.y, a.position.z};
+        from.rotation = {a.rotation.x, a.rotation.y, a.rotation.z, a.rotation.w};
+        to.position = {b.position.x, b.position.y, b.position.z};
+        to.rotation = {b.rotation.x, b.rotation.y, b.rotation.z, b.rotation.w};
+        const auto drawn = TransformHistory::blend(from, to, alpha);
+        piece.pose.position = {float(drawn.position.x), float(drawn.position.y), float(drawn.position.z)};
+        piece.pose.rotation = {float(drawn.rotation.x), float(drawn.rotation.y), float(drawn.rotation.z), float(drawn.rotation.w)};
+    }
+    return pieces;
+}
 renderer::Pose PlaySession::host_pose(EntityId id) const {
     if (!options_.host_poses) return nullptr;
     const auto found = options_.host_poses->find(id);
@@ -75,6 +102,10 @@ void PlaySession::pause() {
 }
 void PlaySession::resume() {
     paused_ = false;
+    // Paused frames showed where the last tick left things; drawing between that tick's two states now would step back.
+    // Everything is drawn where it is until the next tick ends, which then blends on from there.
+    history_.clear();
+    debris_before_.clear();
     if (game_) game_->resume();
 }
 void PlaySession::set_input(const gameplay::InputFrame &input) {
@@ -116,6 +147,10 @@ Result<void> PlaySession::step() {
 void PlaySession::tick() {
     ++ticks_;
     const auto start = std::chrono::steady_clock::now();
+    // Where everything was before the tick, for drawing between it and the next (Milestone 10). Only frames read it.
+    history_.begin_tick(scene_);
+    debris_before_.clear();
+    for (const auto &piece : physics_->debris()) debris_before_.emplace(piece.id, piece.pose);
     if (game_) game_->pre_physics();
     const auto before_scripts = std::chrono::steady_clock::now();
     if (scripts_) scripts_->pre_physics();
@@ -175,6 +210,7 @@ void PlaySession::tick() {
         if (auto asked = scripts_->take_scene_request()) scene_request_ = std::move(*asked);
         scripts_took += std::chrono::steady_clock::now() - before_late_scripts;
     }
+    history_.end_tick(scene_);
     const auto end = std::chrono::steady_clock::now();
     if (auto *timing = options_.timing) {
         ++timing->ticks;

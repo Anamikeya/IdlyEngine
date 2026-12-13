@@ -260,6 +260,10 @@ public:
 	// Closest collider along a unit direction. Sees the world as of the last sync and step. Empty on a miss, or for
 	// a direction that is not unit length.
 	[[nodiscard]] std::optional<RaycastHit> raycast(Vec3 origin, Vec3 direction, float max_distance, const RaycastFilter& filter = {}) const;
+	// The closest collider a sphere of `radius` meets swept from origin to origin + translation (Milestone 10, for the
+	// third-person camera's spring arm). `distance` is how far the sphere's center got before touching it: 0 when it
+	// starts inside something. A zero translation finds nothing. Empty on a miss; entities as raycast gives them.
+	[[nodiscard]] std::optional<RaycastHit> cast_sphere(Vec3 origin, float radius, Vec3 translation, const RaycastFilter& filter = {}) const;
 
 	// ---- Character movers (Milestone 10). The planes' user_key is the entity, as for every body of an entity ----
 

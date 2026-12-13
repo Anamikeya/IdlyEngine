@@ -21,6 +21,7 @@ enum class Action : std::uint8_t {
 	Fire,
 	Reload,
 	Interact, // E: for scripts' doors, buttons and switches (Milestone 6).
+	Shoulder, // Q: a third-person camera changes shoulders (Milestone 10).
 	Count,
 };
 
@@ -28,7 +29,7 @@ inline constexpr std::size_t action_count = static_cast<std::size_t>(Action::Cou
 
 // Each action's name, as Lua's engine.input and the headless runner's --input files spell it.
 inline constexpr std::array<std::string_view, action_count> action_names{
-	"MoveForward", "MoveBack", "MoveLeft", "MoveRight", "Jump", "Sprint", "Fire", "Reload", "Interact"};
+	"MoveForward", "MoveBack", "MoveLeft", "MoveRight", "Jump", "Sprint", "Fire", "Reload", "Interact", "Shoulder"};
 [[nodiscard]] constexpr std::string_view to_string(Action action) noexcept
 {
 	const auto index = static_cast<std::size_t>(action);
@@ -53,7 +54,7 @@ struct InputFrame {
 // Device codes for the default bindings. They equal GLFW's key codes for the keyboard; mouse buttons follow from 1000.
 namespace code {
 inline constexpr int space = 32;
-inline constexpr int a = 'A', d = 'D', e = 'E', r = 'R', s = 'S', w = 'W';
+inline constexpr int a = 'A', d = 'D', e = 'E', q = 'Q', r = 'R', s = 'S', w = 'W';
 inline constexpr int left_shift = 340;
 inline constexpr int mouse_left = 1000;
 } // namespace code
@@ -61,7 +62,7 @@ inline constexpr int mouse_left = 1000;
 // Turns device state into actions. A press shorter than a tick still reaches the next take().
 class InputMap {
 public:
-	// WASD, mouse button fires, Space jumps, Shift sprints, R reloads, E interacts.
+	// WASD, mouse button fires, Space jumps, Shift sprints, R reloads, E interacts, Q changes shoulders.
 	static InputMap shooter_defaults();
 
 	void bind(int device_code, Action action);

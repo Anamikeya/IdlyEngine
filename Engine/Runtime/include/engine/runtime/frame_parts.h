@@ -32,6 +32,9 @@ struct ScenePartsOptions {
     double max_shadow_distance = 0;
     // Pieces of debris, drawn like the entity they look like (Milestone 5, D11).
     std::vector<physics::DebrisState> debris;
+    // Where an entity is drawn when that is not its scene transform: a run's render interpolation (Milestone 10,
+    // PlaySession::drawn_world). Empty, or empty for an entity: its scene transform. Joint attachments apply on top.
+    std::function<std::optional<WorldTransform>(EntityId)> world;
 };
 
 // The environment in force for a scene: its first by entity ID, or the defaults.

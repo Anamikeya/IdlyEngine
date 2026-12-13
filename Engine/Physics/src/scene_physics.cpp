@@ -870,6 +870,31 @@ std::optional<RaycastHit> ScenePhysics::raycast(Vec3 origin, Vec3 direction, flo
 	return out;
 }
 
+std::optional<RaycastHit> ScenePhysics::cast_sphere(Vec3 origin, float radius, Vec3 translation, const RaycastFilter& filter) const
+{
+	const float length = std::sqrt(translation.x * translation.x + translation.y * translation.y + translation.z * translation.z);
+	if (!(length > 0.0f) || !std::isfinite(length) || !(radius > 0.0f) || !std::isfinite(radius)) {
+		return std::nullopt;
+	}
+	RayFilter ray{filter.category, filter.mask, {}};
+	if (const auto* ignored = impl_->find(filter.ignore)) {
+		ray.ignore_body = ignored->handle;
+	}
+	const RayHit hit = impl_->world.cast_sphere(origin, radius, translation, ray);
+	if (!hit.hit) {
+		return std::nullopt;
+	}
+	RaycastHit out{hit.user_key, hit.point, hit.normal, hit.fraction * length};
+	if (const auto part = impl_->part_bodies.find(hit.body.value); part != impl_->part_bodies.end()) {
+		out.ragdoll = part->second.first;
+		out.bone = impl_->ragdolls.at(part->second.first).parts[part->second.second].bone;
+	} else if (const auto piece = impl_->piece_bodies.find(hit.body.value); piece != impl_->piece_bodies.end()) {
+		out.debris = piece->second;
+		out.entity = 0;
+	}
+	return out;
+}
+
 void ScenePhysics::set_character(EntityId entity, bool character)
 {
 	if (character ? !impl_->characters.insert(entity).second : impl_->characters.erase(entity) == 0) {

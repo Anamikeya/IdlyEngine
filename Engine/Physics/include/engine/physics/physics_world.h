@@ -102,6 +102,10 @@ public:
 	// Closest collider along origin..origin + translation. Reads the world as of the last step; safe at any time
 	// between steps, never during one.
 	[[nodiscard]] RayHit cast_ray(Vec3 origin, Vec3 translation, const RayFilter& filter = {}) const;
+	// The closest collider a sphere of `radius` meets swept from origin to origin + translation (b3World_CastShape);
+	// point = where it touches, fraction = how far along the sphere's center got. A sphere that starts inside something
+	// hits it at fraction 0. Sensors and the filter's ignore_body are skipped, as for cast_ray (Milestone 10).
+	[[nodiscard]] RayHit cast_sphere(Vec3 origin, float radius, Vec3 translation, const RayFilter& filter = {}) const;
 	// Character movers (b3World_CollideMover, b3World_CastMover). Sensors and the filter's ignore_body are skipped; like
 	// cast_ray, they read the world as of the last step.
 	// The surfaces a capsule at `origin` touches or is inside, up to out.size(); returns how many were written.

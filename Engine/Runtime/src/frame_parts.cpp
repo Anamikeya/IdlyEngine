@@ -64,14 +64,17 @@ SceneParts scene_parts(const SceneView &view, const std::vector<EntityRecord> &e
     std::map<EntityId, const EntityRecord *> by_id;
     bool attached = false;
     for (const auto &e : entities) { by_id.emplace(e.id, &e); attached = attached || e.components.attach.has_value(); }
+    // Where an entity is drawn: where the host says (interpolated), moved by the joint it hangs from. Empty: its scene
+    // transform as it is.
     const auto placed_on_joint = [&](EntityId id) -> std::optional<WorldTransform> {
-        if (!attached) return std::nullopt;
+        auto base = options.world ? options.world(id) : std::nullopt;
+        if (!attached) return base;
         const auto correction = view.attachment_correction(id, [&](EntityId at) -> std::optional<EntityRecord> {
             const auto found = by_id.find(at);
             return found == by_id.end() ? std::nullopt : std::optional<EntityRecord>(*found->second);
         });
-        if (correction == animation::identity) return std::nullopt;
-        const auto world = shown.world_transform(id);
+        if (correction == animation::identity) return base;
+        const auto world = base ? base : shown.world_transform(id);
         if (!world) return std::nullopt;
         return copy(glm::make_mat4(correction.data()) * glm::make_mat4(world->matrix.data()));
     };

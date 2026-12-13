@@ -260,7 +260,9 @@ Result<renderer::Frame> PlayerGame::frame(double aspect) {
     runtime::ScenePartsOptions options = limits_;
     options.shown = nullptr;
     options.outline = nullptr;
-    options.debris = run_->physics().debris();
+    // Drawn between the last two ticks (Milestone 10), unless the host wants the tick itself.
+    options.debris = interpolate_ ? run_->drawn_debris() : run_->physics().debris();
+    if (interpolate_) options.world = [this](EntityId id) { return run_->drawn_world(id); };
     auto parts = runtime::scene_parts(view, entities, options, problem);
     if (const auto *g = run_->game()) run_->horde_drawing().add(parts, view, *g, problem);
     run_->particles().set_emitters(view.emitter_inputs(entities, [](EntityId) { return true; }, problem));
@@ -277,7 +279,10 @@ Result<renderer::Frame> PlayerGame::frame(double aspect) {
     if (const auto *primary = runtime::primary_camera(entities)) {
         const auto &c = *primary->components.camera;
         const renderer::PerspectiveCamera lens{primary->id, c.vertical_fov_degrees * std::numbers::pi / 180, aspect, c.near_plane, c.far_plane};
-        drawn = renderer::extract_frame(run_->scene(), stamp, lens, parts.meshes, parts.lights, parts.environment, false, 1, particles);
+        // The camera interpolated like the rest; the same checks as through the entity.
+        const auto eye = interpolate_ ? run_->drawn_world(primary->id) : std::nullopt;
+        drawn = eye ? renderer::extract_frame(run_->scene(), stamp, lens, *eye, parts.meshes, parts.lights, parts.environment, false, 1, particles)
+                    : renderer::extract_frame(run_->scene(), stamp, lens, parts.meshes, parts.lights, parts.environment, false, 1, particles);
         if (!drawn) problem("Camera '" + primary->name + "' cannot be used: " + drawn.error().message + "; looking from above the origin instead");
     } else problem("The scene has no primary camera; looking from above the origin instead");
     if (!drawn) {

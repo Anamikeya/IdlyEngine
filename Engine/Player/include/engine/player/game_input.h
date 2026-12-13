@@ -43,7 +43,7 @@ struct GameInput {
     // The same for a scene with no game to aim: the actions alone, for its scripts.
     gameplay::InputFrame feed(GLFWwindow *window, gameplay::Game *game) {
         using namespace gameplay::code;
-        for (const int key : {w, a, s, d, e, r, space, left_shift}) map.set(key, glfwGetKey(window, key) == GLFW_PRESS);
+        for (const int key : {w, a, s, d, e, q, r, space, left_shift}) map.set(key, glfwGetKey(window, key) == GLFW_PRESS);
         map.set(mouse_left, glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS);
         double x = 0, y = 0;
         glfwGetCursorPos(window, &x, &y);

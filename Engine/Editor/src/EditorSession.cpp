@@ -1253,7 +1253,11 @@ Result<renderer::Frame> EditorSession::frame(double aspect) {
     options.shadows = view_flags.shadows;
     options.ambient_occlusion = view_flags.ambient_occlusion;
     options.bloom = view_flags.bloom;
-    if (play_) options.debris = play_->physics().debris();
+    // A run is drawn between its last two ticks (Milestone 10).
+    if (play_) {
+        options.debris = play_->drawn_debris();
+        options.world = [this](EntityId id) { return play_->drawn_world(id); };
+    }
     auto parts = runtime::scene_parts(view(), entities, options, problem);
     if (play_ && play_->game()) {
         play_->horde_drawing().options = horde_draw_options;
@@ -1273,7 +1277,9 @@ Result<renderer::Frame> EditorSession::frame(double aspect) {
         if (const auto *primary = runtime::primary_camera(entities)) {
             const auto &c = *primary->components.camera;
             const renderer::PerspectiveCamera lens{primary->id, glm::radians(c.vertical_fov_degrees), aspect, c.near_plane, c.far_plane};
-            auto through_camera = renderer::extract_frame(shown, stamp, lens, parts.meshes, parts.lights, parts.environment, !play_ && view_flags.grid, grid_spacing, particle_batches);
+            const auto eye = play_->drawn_world(primary->id);
+            auto through_camera = eye ? renderer::extract_frame(shown, stamp, lens, *eye, parts.meshes, parts.lights, parts.environment, false, grid_spacing, particle_batches)
+                                      : renderer::extract_frame(shown, stamp, lens, parts.meshes, parts.lights, parts.environment, false, grid_spacing, particle_batches);
             if (through_camera) { view_camera_ = primary->id; return through_camera; }
             view_camera_issue_ = "Camera '" + primary->name + "' cannot be used: " + through_camera.error().message;
         }

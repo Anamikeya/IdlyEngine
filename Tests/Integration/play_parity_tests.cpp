@@ -9,6 +9,9 @@
 #include <engine/player/player_game.h>
 #include <engine/runtime/project_settings.h>
 
+#include <algorithm>
+#include <array>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -220,6 +223,70 @@ ENGINE_TEST(the_editors_play_and_the_player_give_the_same_run_of_the_sample)
 	ENGINE_CHECK_EQ(p.game_->run().ticks(), std::uint64_t{900});
 	ENGINE_CHECK(e.game()->counters().muzzle_flashes > 0); // It shot, and jumped and walked: the same, in both.
 	ENGINE_CHECK_EQ(e.scene(), std::string("physics_shooter.scene"));
+	nothing_went_wrong(e, p);
+	fs::remove_all(project);
+	fs::remove(pack);
+}
+
+// Render interpolation (Milestone 10) in both hosts: at 144 frames a second the editor's Play and the player draw the
+// camera and every model at the same place between the last two ticks, the player's camera between its two tick states,
+// and the runs stay the same tick for tick.
+ENGINE_TEST(the_editors_play_and_the_player_draw_the_same_frames_between_ticks)
+{
+	const auto project = copy_sample("interpolation");
+	const auto pack = cook(project);
+	EditorHost e(project, project / "physics_shooter.scene");
+	PlayerHost p(pack);
+	constexpr std::chrono::nanoseconds frame_144{6'944'444};
+	const auto camera_at = [](const renderer::Frame& f) { return std::array<double, 3>{f->camera.world.matrix[12], f->camera.world.matrix[13], f->camera.world.matrix[14]}; };
+	// Where the player's camera is before the first tick.
+	const auto start = p.game_->run().scene().world_transform(p.game_->game()->camera());
+	ENGINE_REQUIRE(start.has_value());
+	std::array<double, 3> before{}, after{start->matrix[12], start->matrix[13], start->matrix[14]};
+	std::uint64_t seen = p.game_->run().ticks();
+	int between = 0;
+	for (int t = 1; t <= 600; ++t) {
+		const auto a = act(t / 3);
+		if (auto* game = e.session.game()) game->look(a.look_x / 3, a.look_y / 3);
+		if (auto* game = p.game_->game()) game->look(a.look_x / 3, a.look_y / 3);
+		e.session.set_game_input(a.input);
+		p.game_->set_input(a.input);
+		e.session.update(frame_144);
+		p.game_->update(frame_144);
+		if (auto* game = e.session.game()) game->update_view();
+		if (auto* game = p.game_->game()) game->update_view();
+		const auto ef = e.session.frame(aspect);
+		const auto pf = p.game_->frame(aspect);
+		ENGINE_REQUIRE(static_cast<bool>(ef) && static_cast<bool>(pf));
+		same(e, p, t);
+		ENGINE_REQUIRE(ef.value()->camera.world.matrix == pf.value()->camera.world.matrix);
+		ENGINE_REQUIRE(ef.value()->objects.size() == pf.value()->objects.size());
+		for (std::size_t i = 0; i < ef.value()->objects.size(); ++i) {
+			ENGINE_REQUIRE(ef.value()->objects[i].entity == pf.value()->objects[i].entity);
+			ENGINE_REQUIRE(ef.value()->objects[i].world.matrix == pf.value()->objects[i].world.matrix);
+		}
+		// The player's view between where the last two ticks left it: at alpha 1 it would be exactly the newer.
+		const auto ticks = p.game_->run().ticks();
+		const auto& run = p.game_->run();
+		const auto alpha = run.interpolation_alpha();
+		const auto through = camera_at(pf.value());
+		if (ticks != seen) {
+			const auto w = run.scene().world_transform(run.game()->camera());
+			ENGINE_REQUIRE(w.has_value());
+			before = ticks == seen + 1 ? after : std::array<double, 3>{w->matrix[12], w->matrix[13], w->matrix[14]};
+			after = {w->matrix[12], w->matrix[13], w->matrix[14]};
+			seen = ticks;
+		}
+		if (alpha > 0.05 && alpha < 0.95 && before != after) {
+			for (int k = 0; k < 3; ++k) {
+				const bool inside = through[k] >= std::min(before[k], after[k]) - 1e-9 && through[k] <= std::max(before[k], after[k]) + 1e-9;
+				if (!inside) std::fprintf(stderr, "frame %d axis %d: drawn %.9f, the ticks %.9f and %.9f, alpha %.3f\n", t, k, through[k], before[k], after[k], alpha);
+				ENGINE_CHECK(inside);
+			}
+			++between;
+		}
+	}
+	ENGINE_CHECK(between > 50);
 	nothing_went_wrong(e, p);
 	fs::remove_all(project);
 	fs::remove(pack);
