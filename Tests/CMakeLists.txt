@@ -17,7 +17,7 @@ endif()
 if(TARGET engine::physics_scene)
 	gameengine_add_test_executable(physics_scene_tests
 		LABELS physics integration
-		SOURCES Physics/scene_physics_tests.cpp Physics/ragdoll_scene_tests.cpp
+		SOURCES Physics/scene_physics_tests.cpp Physics/ragdoll_scene_tests.cpp Physics/model_collider_tests.cpp
 		LIBRARIES engine::physics_scene)
 endif()
 
@@ -38,6 +38,14 @@ if(TARGET engine::gameplay)
 		LABELS gameplay physics integration
 		SOURCES Gameplay/character_mover_tests.cpp
 		LIBRARIES engine::gameplay)
+	# Milestone 10, slice 6: game-defined input (Game.project bindings, devices to actions and axes, a synthetic gamepad).
+	if(TARGET engine::runtime)
+		gameengine_add_test_executable(input_tests
+			LABELS gameplay unit
+			SOURCES Gameplay/input_tests.cpp
+			LIBRARIES engine::gameplay engine::runtime)
+		target_compile_definitions(input_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+	endif()
 	# Milestone 10: the third-person camera's orbit and spring arm in a level of walls and a low ceiling.
 	gameengine_add_test_executable(third_person_camera_tests
 		LABELS gameplay physics integration

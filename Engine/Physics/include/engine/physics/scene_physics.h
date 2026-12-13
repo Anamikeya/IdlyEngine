@@ -18,6 +18,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -46,7 +47,13 @@ using Collider = ColliderDesc;
 
 // Conversions from the scene's authoring components. No component means a static body.
 [[nodiscard]] RigidBody to_rigid_body(const std::optional<RigidBodyComponent>& body) noexcept;
+// A Mesh or Hull collider comes out with no triangles (MeshShape/HullShape::data null): ScenePhysics fills them in from
+// its GeometrySource.
 [[nodiscard]] Collider to_collider(const ColliderComponent& collider) noexcept;
+
+// The triangles of a model a Mesh or Hull collider names (Milestone 10), for ScenePhysics to build them from; null with
+// the reason in `problem` when there are none (the model is missing, skinned, or not loaded by this host).
+using GeometrySource = std::function<std::shared_ptr<const TriangleSoup>(const AssetRef& model, std::string& problem)>;
 
 struct CollisionEvent {
 	enum class Kind : std::uint8_t {
@@ -193,6 +200,14 @@ struct DebugGeometryOptions {
 	int circle_segments = 16;
 	bool include_static = true;
 	bool include_sensors = true;
+	// Mesh and hull colliders of these entities are drawn edge by edge, up to max_detailed_lines lines all together;
+	// the others as the box around them (Milestone 10). The editor passes its selection.
+	std::span<const EntityId> detailed;
+	std::size_t max_detailed_lines = 60'000;
+	// When not empty, only these entities' colliders (no ragdolls or debris).
+	std::span<const EntityId> only;
+	// Only mesh and hull colliders.
+	bool model_shapes_only = false;
 };
 
 // World-space line list. Renderer-agnostic CPU data; drawing it is the renderer's job (C-4).
@@ -217,6 +232,10 @@ public:
 	ScenePhysics& operator=(ScenePhysics&& other) noexcept;
 	ScenePhysics(const ScenePhysics&) = delete;
 	ScenePhysics& operator=(const ScenePhysics&) = delete;
+
+	// Where Mesh and Hull colliders get their triangles (Milestone 10). Without one they are reported as issues and
+	// build no body. Setting it rebuilds what the next sync finds.
+	void set_geometry_source(GeometrySource source);
 
 	// ---- Authoring as last synced from the scene (edit it through scene commands) ----
 

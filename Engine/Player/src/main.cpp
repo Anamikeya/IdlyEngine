@@ -389,7 +389,7 @@ int run_headless_player(const Arguments &args, const fs::path &exe, LogFile &log
     if (!args.input.empty()) {
         const auto text = read_text_file(args.input);
         if (!text) return failed("The input file " + path_text(args.input) + " cannot be read");
-        auto parsed = InputScript::parse(*text, args.ticks);
+        auto parsed = InputScript::parse(*text, args.ticks, gameplay::effective_bindings(files.value().settings.input));
         if (!parsed) return failed(path_text(args.input) + ": " + parsed.error().message);
         options.input = std::move(parsed.value());
     }
@@ -561,6 +561,7 @@ int run_player(int argc, wchar_t **argv) {
     GameInput input;
     input.sensitivity = settings.mouse_sensitivity;
     input.invert_y = settings.invert_y;
+    input.use(game.input_bindings()); // The game's own actions and axes (Milestone 10).
     UiMap ui_map;
     ui_map.set_file(args.ui_map);
     StateLog state_log;
@@ -599,7 +600,7 @@ int run_player(int argc, wchar_t **argv) {
                 perf_run_start = now;
             } else if (perf_run_start && now - *perf_run_start >= std::chrono::duration<double>(args.perf_run_seconds)) break;
         }
-        if (input.captured) game.set_input(input.feed(host.window, game.game()));
+        if (input.captured) game.set_input(input.feed(host.window, game.game(), std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed)));
         const auto update_start = std::chrono::steady_clock::now();
         const auto scripts_before = game.timing().scripts;
         game.update(elapsed);

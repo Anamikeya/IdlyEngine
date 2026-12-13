@@ -36,16 +36,30 @@ std::optional<double> real_number(std::string_view s) {
     if (error != std::errc{} || end != s.data() + s.size() || !std::isfinite(value)) return std::nullopt;
     return value;
 }
-std::string known_actions() {
+std::string known_actions(const gameplay::InputBindings &bindings) {
     std::string text;
-    for (const auto name : gameplay::action_names) text += std::string(text.empty() ? "" : ", ") + std::string(name);
+    std::vector<std::string_view> said;
+    const auto add = [&](std::string_view name) {
+        if (std::ranges::find(said, name) != said.end()) return;
+        said.push_back(name);
+        text += std::string(text.empty() ? "" : ", ") + std::string(name);
+    };
+    for (const auto &action : bindings.actions) add(action.name);
+    for (const auto name : gameplay::action_names) add(name);
     return text + ", or the axes move_x and move_y with a value";
+}
+std::string known_axes(const gameplay::InputBindings &bindings) {
+    std::string text;
+    for (const auto &axis : bindings.axes) text += std::string(text.empty() ? "" : ", ") + axis.name;
+    return text.empty() ? std::string("none: the game names no axes") : text;
 }
 
 } // namespace
 
-Result<InputScript> InputScript::parse(std::string_view text, std::uint64_t last_tick) {
+Result<InputScript> InputScript::parse(std::string_view text, std::uint64_t last_tick, std::shared_ptr<const gameplay::InputBindings> bindings) {
     InputScript script;
+    script.bindings_ = bindings ? std::move(bindings) : gameplay::effective_bindings({});
+    const auto &names = *script.bindings_;
     std::uint64_t line_number = 0, previous = 0;
     // Notepad and PowerShell 5.1's -Encoding utf8 start a file with a byte order mark; it is not part of line 1.
     if (text.starts_with("\xEF\xBB\xBF")) text.remove_prefix(3);
@@ -63,7 +77,7 @@ Result<InputScript> InputScript::parse(std::string_view text, std::uint64_t last
         const auto colon = line.find(':');
         const auto head = words(line.substr(0, std::min(colon, line.size())));
         if (colon == std::string_view::npos || head.size() != 2 || head[0] != "tick")
-            return error("expected 'tick <n>: <hold|press|release|look> ...' or 'tick <first>-<last>: ...'");
+            return error("expected 'tick <n>: <hold|press|release|look|axis> ...' or 'tick <first>-<last>: ...'");
         const auto dash = head[1].find('-');
         const auto first = whole_number(head[1].substr(0, dash));
         const auto last = dash == std::string_view::npos ? first : whole_number(head[1].substr(dash + 1));
@@ -85,36 +99,52 @@ Result<InputScript> InputScript::parse(std::string_view text, std::uint64_t last
             script.looks_.push_back({*first, *last, *x, *y});
             continue;
         }
-        if (verb != "hold" && verb != "press" && verb != "release") return error("'" + std::string(verb) + "' is not hold, press, release or look");
+        if (verb == "axis") {
+            // axis <name> <value> [<name> <value>...]: the game's axes, as the game would read them.
+            if (body.size() < 3 || body.size() % 2 == 0) return error("axis takes an axis and its value, any number of times: 'axis move_y 0.6'");
+            for (std::size_t i = 1; i + 1 < body.size(); i += 2) {
+                const auto index = names.axis_index(body[i]);
+                if (!index) return error("there is no axis '" + std::string(body[i]) + "': " + known_axes(names));
+                const auto value = real_number(body[i + 1]);
+                if (!value || std::abs(*value) > 1000) return error("an axis's value is a number from -1000 to 1000 (sticks give -1 to 1): 'axis " + std::string(body[i]) + " 0.6'");
+                // Without a range it lasts until the axis's next statement.
+                for (auto &span : script.axes_)
+                    if (span.axis == *index && span.last == no_limit && span.first < *first) span.last = *first - 1;
+                std::erase_if(script.axes_, [&](const AxisSpan &span) { return span.axis == *index && span.first == *first; });
+                script.axes_.push_back({*index, *first, range ? *last : no_limit, *value});
+            }
+            continue;
+        }
+        if (verb != "hold" && verb != "press" && verb != "release") return error("'" + std::string(verb) + "' is not hold, press, release or look, nor axis for the game's axes");
         if (range && verb != "hold") return error(std::string(verb) + " takes one tick, not a range; hold takes a range");
-        if (body.size() < 2) return error(std::string(verb) + " needs an action: " + known_actions());
+        if (body.size() < 2) return error(std::string(verb) + " needs an action: " + known_actions(names));
 
         // The actions named, an axis giving the one its value points to. Each name is a group: releasing an axis
         // releases whichever of its two directions is held.
-        std::vector<std::vector<gameplay::Action>> groups;
+        std::vector<std::vector<std::string>> groups;
         for (std::size_t i = 1; i < body.size(); ++i) {
             const std::string_view name = body[i];
             if (name == "move_x" || name == "move_y") {
                 const bool across = name == "move_x";
+                const std::string plus(across ? "MoveRight" : "MoveForward"), minus(across ? "MoveLeft" : "MoveBack");
                 if (verb == "release") {
-                    groups.push_back({across ? gameplay::Action::MoveRight : gameplay::Action::MoveForward, across ? gameplay::Action::MoveLeft : gameplay::Action::MoveBack});
+                    groups.push_back({plus, minus});
                     continue;
                 }
                 const auto value = i + 1 < body.size() ? real_number(body[i + 1]) : std::nullopt;
                 if (!value || *value < -1 || *value > 1) return error(std::string(name) + " needs a value from -1 to 1: '" + std::string(verb) + " " + std::string(name) + " 1.0'");
                 ++i;
-                if (*value >= 0.5) groups.push_back({across ? gameplay::Action::MoveRight : gameplay::Action::MoveForward});
-                else if (*value <= -0.5) groups.push_back({across ? gameplay::Action::MoveLeft : gameplay::Action::MoveBack});
+                if (*value >= 0.5) groups.push_back({plus});
+                else if (*value <= -0.5) groups.push_back({minus});
                 continue; // Nearer 0 than 0.5: nothing, as a stick in its dead zone.
             }
-            const auto action = gameplay::action_named(name);
-            if (!action) return error("there is no action '" + std::string(name) + "': " + known_actions());
-            groups.push_back({*action});
+            if (!names.action_index(name) && !gameplay::action_named(name)) return error("there is no action '" + std::string(name) + "': " + known_actions(names));
+            groups.push_back({std::string(name)});
         }
 
         for (std::size_t g = 0; g < groups.size(); ++g) {
             bool released = false;
-            for (const auto action : groups[g]) {
+            for (const auto &action : groups[g]) {
                 if (verb == "press") {
                     script.presses_.push_back({action, *first});
                     script.holds_.push_back({action, *first, *first});
@@ -135,8 +165,8 @@ Result<InputScript> InputScript::parse(std::string_view text, std::uint64_t last
                 }
             }
             if (verb == "release" && !released) {
-                std::string name(gameplay::to_string(groups[g].front()));
-                if (groups[g].size() > 1) name = groups[g].front() == gameplay::Action::MoveRight ? "move_x" : "move_y";
+                std::string name = groups[g].front();
+                if (groups[g].size() > 1) name = groups[g].front() == "MoveRight" ? "move_x" : "move_y";
                 return error(name + " is not held on tick " + std::to_string(*first) + ", so it cannot be released");
             }
         }
@@ -144,24 +174,46 @@ Result<InputScript> InputScript::parse(std::string_view text, std::uint64_t last
     return script;
 }
 
-bool InputScript::held(gameplay::Action action, std::uint64_t tick) const {
+bool InputScript::held(std::string_view action, std::uint64_t tick) const {
     return std::ranges::any_of(holds_, [&](const Span &s) { return s.action == action && s.first <= tick && tick <= s.last; });
 }
 
 TickInput InputScript::at(std::uint64_t tick) const {
     TickInput t;
+    auto &in = t.input;
+    const auto pressed = [&](std::string_view action) {
+        if (held(action, tick) && (tick <= 1 || !held(action, tick - 1))) return true;
+        return std::ranges::any_of(presses_, [&](const auto &p) { return p.first == action && p.second == tick; });
+    };
     for (std::size_t i = 0; i < gameplay::action_count; ++i) {
-        const auto action = static_cast<gameplay::Action>(i);
-        t.input.held[i] = held(action, tick);
-        t.input.pressed[i] = t.input.held[i] && (tick <= 1 || !held(action, tick - 1));
+        const auto name = gameplay::action_names[i];
+        in.held[i] = held(name, tick);
+        in.pressed[i] = pressed(name);
     }
-    for (const auto &[action, when] : presses_)
-        if (when == tick) t.input.pressed[std::size_t(action)] = true;
+    if (!bindings_) return t; // Made empty, not parsed: nothing happens.
+    const auto &names = *bindings_;
+    in.names = bindings_;
+    in.named_held.assign(names.actions.size(), 0);
+    in.named_pressed.assign(names.actions.size(), 0);
+    for (std::size_t i = 0; i < names.actions.size(); ++i) {
+        in.named_held[i] = held(names.actions[i].name, tick) ? 1 : 0;
+        in.named_pressed[i] = pressed(names.actions[i].name) ? 1 : 0;
+    }
+    in.axes.assign(names.axes.size(), 0.0f);
+    for (const auto &span : axes_) // In order: a later statement wins.
+        if (span.first <= tick && tick <= span.last && span.axis < in.axes.size()) in.axes[span.axis] = float(span.value);
+    in.fill_fixed();
     for (const auto &look : looks_)
         if (look.first <= tick && tick <= look.last) {
             t.look_x += look.x;
             t.look_y += look.y;
         }
+    // A look axis turns as a stick held there would, over one fixed tick.
+    constexpr double tick_seconds = 1.0 / 60.0;
+    if (const auto i = names.axis_index("look_x")) t.look_x += double(in.axes[*i]) * gameplay::InputMap::stick_look_speed * tick_seconds;
+    if (const auto i = names.axis_index("look_y")) t.look_y += double(in.axes[*i]) * gameplay::InputMap::stick_look_speed * tick_seconds;
+    in.look_x = t.look_x;
+    in.look_y = t.look_y;
     return t;
 }
 

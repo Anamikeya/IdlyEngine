@@ -21,7 +21,7 @@ toolkit and a third-person core). Reports `docs/MILESTONE_<N>_REPORT.md` say wha
 | `Engine/Commands` | `CommandBus`: typed, validated scene changes with undo and redo |
 | `Engine/Renderer` | `RenderSnapshot` (`engine::renderer`), the Filament desktop renderer (`DesktopRenderer`, WGL, ImGui backend) and `materials/` |
 | `Engine/Physics` | `engine::physics` on Box3D, `scene_physics.h` (`engine::physics_scene`, the scene bridge), ragdolls |
-| `Engine/Gameplay` | `game.h`: the built-in rules driven by `BEHAVIOR` records (player, weapon, enemy, pickup, mover, horde_spawner...); `character_mover.h` (a kinematic capsule on Box3D's mover queries, the `character_mover` behavior); `third_person_camera.h` (orbit, shoulder and spring arm, the `third_person_camera` behavior); `input.h` |
+| `Engine/Gameplay` | `game.h`: the built-in rules driven by `BEHAVIOR` records (player, weapon, enemy, pickup, mover, horde_spawner...); `character_mover.h` (a kinematic capsule on Box3D's mover queries, the `character_mover` behavior); `third_person_camera.h` (orbit, shoulder and spring arm, the `third_person_camera` behavior); `input.h` (actions, axes, `Game.project` bindings, `InputMap` from keys, mouse and a gamepad; `src/input.cpp`) |
 | `Engine/Assets` | `engine::assets`: asset database, `.meta` ids, importers (glTF, OBJ, images, `.material`, `.effect`), content packs, virtual paths |
 | `Engine/Effects` | CPU particles from `.effect` assets, visual only |
 | `Engine/Animation` | Skeletal animation on ozz (poses for skinning; never stored in the scene) |
@@ -148,7 +148,7 @@ MATSLOT <id> <slot> <material ref>
 CAMERA <id> <vfov deg> <near> <far> <primary 0|1>
 LIGHT <id> <directional|point|spot> <r g b> <intensity> <range> <inner deg> <outer deg> <shadows 0|1>
 BODY <id> <static|kinematic|dynamic> <vel xyz> <angvel xyz> <lin damp> <ang damp> <gravity> <sleep> <bullet> <lock rot>
-COLLIDER <id> <box|sphere|capsule> <center xyz> <rot xyzw> <half extents xyz> <radius> <half height> <density> <friction> <restitution> <sensor> <events> <category> <mask>
+COLLIDER <id> <box|sphere|capsule|mesh|hull> <center xyz> <rot xyzw> <half extents xyz> <radius> <half height> <density> <friction> <restitution> <sensor> <events> <category> <mask> [<model ref>, mesh and hull only]
 ENVIRONMENT, EMITTER, ANIMATOR, ATTACH, RAGDOLL, RAGBONE   see the writer for their fields
 BEHAVIOR <id> <type> <n> <key value>...                 built-in game rules (Engine/Gameplay/src/game.cpp)
 SCRIPT <id> <script ref> <n> <name value>...            values: n 1.5 | b 1 | t "text" | v x y z | c r g b a | e <entity id> | a <ref>
@@ -169,7 +169,9 @@ copy an existing file from `Samples/PhysicsShooter/Assets` as a starting point.
 
 **`Game.project`** (`Engine/Runtime/src/project_settings.cpp`): `ENGINE_PROJECT 1`, then `name "..."` and
 `start_scene "..."` (required), `version`, `package_scene` (repeatable), `credits`, `window <w> <h>`,
-`fullscreen 0|1`, `vsync 0|1`, `engine <release>`, `template "..."`.
+`fullscreen 0|1`, `vsync 0|1`, `engine <release>`, `template "..."`, and the game's input (repeatable, Milestone 10):
+`input_action "Jump" key:Space pad:A`, `input_axis "move_y" keys:S,W pad:LeftY- dead_zone 0.2 scale 1 invert 0`
+(names and bindings in `docs/PLAYER.md`, "Input"; none at all: the shooter's fixed actions and keys).
 
 **Templates**: `Templates/<id>/Template.txt` (`TEMPLATE 1`, `name`, `description`, `project`, optional `picture`,
 `order`, `start_scene`; see `project_templates.h`). A new project is a copy (`create_project_from_template`, or
@@ -202,7 +204,7 @@ before a report; PowerShell `Set-Content`/`>` rewrite them, so use the Edit and 
   `--perf-run`, `--ui-map`, `--capture-dir`, `--no-dialogs` (`docs/PLAYER.md`).
 - Headless player, no window (`docs/PLAYER.md`, "Headless"): `engine_player.exe --headless [<project folder or .pak>]`
   with `--scene <file>`, `--ticks <n>` (default 600), `--input <file>` (`tick 30-90: hold MoveForward Fire`,
-  `tick 40: press Jump`, `tick 1-60: look 2.5 0`), `--state <file.json>` (else stdout), `--state-every <n>`,
+  `tick 40: press Jump`, `tick 1-60: look 2.5 0`, `tick 50: axis move_y 0.5`), `--state <file.json>` (else stdout), `--state-every <n>`,
   `--capture <file.png>` with `--capture-tick <n>` (drawn in a window created hidden, never shown or focused).
   Deterministic: the same game, input and ticks give the same JSON. Errors on stderr, exit code 1, no dialogs. From
   PowerShell pipe its output (`| Out-Null`) or it is not waited for.

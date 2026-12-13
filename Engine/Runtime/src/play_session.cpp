@@ -29,6 +29,8 @@ Result<std::unique_ptr<PlaySession>> PlaySession::start(const SceneSnapshot &sna
     if (!created) return fail(ErrorCode::Internal, "Physics world creation failed: " + created.error().message);
     run->physics_ = std::make_unique<physics::ScenePhysics>(std::move(created.value()));
     run->physics_->set_simulation_enabled(true);
+    // Mesh and hull colliders take their triangles from the game's models (Milestone 10).
+    run->physics_->set_geometry_source(content.geometry_source());
     // The first sync builds the bodies, so the game's first tick can already query them.
     if (auto synced = run->physics_->sync(run->scene_); !synced) return synced.error();
     run->game_ = gameplay::Game::create(run->scene_, run->bus_, *run->physics_, fixed_step);
@@ -36,6 +38,7 @@ Result<std::unique_ptr<PlaySession>> PlaySession::start(const SceneSnapshot &sna
     scripting::ScriptWorld::Setup setup;
     setup.loader = content.script_loader();
     setup.names = content.script_names();
+    setup.input = run->options_.input;
     run->scripts_ = scripting::ScriptWorld::create(run->scene_, run->bus_, *run->physics_, run->game_.get(), fixed_step, std::move(setup));
     return run;
 }

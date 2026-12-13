@@ -83,6 +83,7 @@ Result<void> validate_project_settings(const ProjectSettings &s) {
     if (s.engine_release < 0 || s.engine_release > 100000) return fail(ErrorCode::InvalidArgument, "An engine release is 0 to 100000");
     if (s.template_name.size() > 64 || s.template_name.find('"') != std::string::npos)
         return fail(ErrorCode::InvalidArgument, "A template's name is at most 64 bytes, with no quotes");
+    if (auto input = gameplay::validate_input_bindings(s.input); !input) return input;
     return {};
 }
 
@@ -93,7 +94,7 @@ Result<ProjectSettings> parse_project_settings(std::string_view text) {
     if (!line.empty() && line.back() == '\r') line.pop_back();
     if (line != "ENGINE_PROJECT 1") return fail(ErrorCode::ParseError, "Project settings start with ENGINE_PROJECT 1");
     ProjectSettings s;
-    std::set<std::string> keys;
+    std::set<std::string> keys, input_names;
     int number = 1;
     while (std::getline(in, line)) {
         ++number;
@@ -103,7 +104,28 @@ Result<ProjectSettings> parse_project_settings(std::string_view text) {
         const auto space = line.find(' ');
         const std::string key = line.substr(0, space);
         const std::string_view value = space == std::string::npos ? std::string_view{} : std::string_view(line).substr(space + 1);
-        if (key != "package_scene" && !keys.insert(key).second) return fail(ErrorCode::ParseError, where + "'" + key + "' is given twice");
+        if (key != "package_scene" && key != "input_action" && key != "input_axis" && !keys.insert(key).second)
+            return fail(ErrorCode::ParseError, where + "'" + key + "' is given twice");
+        if (key == "input_action" || key == "input_axis") {
+            // Milestone 10: the game's own input, one action or axis a line (gameplay/input.h).
+            std::string name;
+            if (key == "input_action") {
+                auto action = gameplay::parse_input_action(value);
+                if (!action) return fail(ErrorCode::ParseError, where + action.error().message);
+                name = action.value().name;
+                s.input.actions.push_back(std::move(action.value()));
+            } else {
+                auto axis = gameplay::parse_input_axis(value);
+                if (!axis) return fail(ErrorCode::ParseError, where + axis.error().message);
+                name = axis.value().name;
+                s.input.axes.push_back(std::move(axis.value()));
+            }
+            if (!input_names.insert(name).second) return fail(ErrorCode::ParseError, where + "the input '" + name + "' is named twice (actions and axes share names)");
+            if (s.input.actions.size() > gameplay::max_input_actions || s.input.axes.size() > gameplay::max_input_axes)
+                return fail(ErrorCode::ParseError, where + "a game has at most " + std::to_string(gameplay::max_input_actions) + " input actions and " +
+                                                       std::to_string(gameplay::max_input_axes) + " axes");
+            continue;
+        }
         if (key == "name" || key == "version" || key == "start_scene" || key == "package_scene" || key == "credits" || key == "template") {
             const auto text_value = quoted(value);
             if (!text_value) return fail(ErrorCode::ParseError, where + "'" + key + "' takes text in quotes");
@@ -149,6 +171,8 @@ std::string write_project_settings(const ProjectSettings &s) {
     out += std::string("vsync ") + (s.vsync ? "1" : "0") + '\n';
     if (s.engine_release > 0) out += "engine " + std::to_string(s.engine_release) + '\n';
     if (!s.template_name.empty()) out += "template \"" + s.template_name + "\"\n";
+    for (const auto &action : s.input.actions) out += "input_action " + gameplay::write_input_action(action) + '\n';
+    for (const auto &axis : s.input.axes) out += "input_axis " + gameplay::write_input_axis(axis) + '\n';
     return out;
 }
 

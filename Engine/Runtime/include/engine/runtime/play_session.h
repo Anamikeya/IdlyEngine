@@ -44,6 +44,9 @@ struct PlaySessionOptions {
     // The scene's name as Game.project names scenes, for scene_name(); empty for a scene that has none, such as one
     // the editor has not saved in its project.
     std::string scene;
+    // The game's input names (Milestone 10, Game.project's input lines), for the scripts' engine.input; null for the
+    // default ones. Hosts make their InputMap from the same bindings.
+    std::shared_ptr<const gameplay::InputBindings> input;
 };
 
 class PlaySession {

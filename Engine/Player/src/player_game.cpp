@@ -105,7 +105,7 @@ std::string_view to_string(Choice choice) {
     return "unknown";
 }
 
-PlayerGame::PlayerGame(GameFiles files) : files_(std::move(files)) {}
+PlayerGame::PlayerGame(GameFiles files) : files_(std::move(files)), input_(gameplay::effective_bindings(files_.settings.input)) {}
 PlayerGame::~PlayerGame() = default;
 
 Result<std::unique_ptr<PlayerGame>> PlayerGame::open(GameFiles files) {
@@ -127,6 +127,7 @@ Result<void> PlayerGame::new_run(bool waiting, bool from_start) {
     runtime::PlaySession::Options options;
     options.timing = &timing_;
     options.scene = name;
+    options.input = input_;
     auto started = runtime::PlaySession::start(scene, content_, options);
     if (!started) return fail(started.error().code, "The scene " + name + " cannot start: " + started.error().message);
     if (run_) {

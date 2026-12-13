@@ -149,10 +149,13 @@ Decision 4 asks whether it should move over.
 
 ### 2.6 Input and colliders (slice 6)
 
-- **Actions defined by the game.** `Game.project` gains an `[input]` section of named actions (buttons) and axes, each
-  bound to keys, mouse buttons and movement, and gamepad buttons and sticks. Dead zones and inversion are
-  settings. Templates and the shooter get the bindings they use today, so nothing changes for them. The fixed enum
-  stays as a fallback for scenes with no `[input]`.
+- **Actions defined by the game.** `Game.project` gains repeatable `input_action "Name" <bindings>` and
+  `input_axis "name" <bindings> dead_zone <d> scale <s> invert 0|1` lines (as built in slice 6; there is no `[input]`
+  section, and the reader refuses one as an unknown key), each bound to keys, mouse buttons and movement, and gamepad
+  buttons and sticks. `docs/PLAYER.md` ("Input") has the binding words. A project with no input lines plays with
+  `InputBindings::shooter_defaults()`: the fixed actions on the keys they always had, plus a gamepad, so the shooter,
+  Dead Signal and the templates carry no bindings and nothing changes for them. The fixed enum stays: a named action
+  with one of its names drives it too.
 - **Gamepads** through GLFW's gamepad API (`glfwGetGamepadState`, which maps XInput and most pads). The first pad
   plays; the player switches between keyboard and pad by whichever was touched last.
 - Lua gets `engine.input.down(name)`, `pressed(name)` and `axis(name)`.
@@ -489,3 +492,62 @@ Cut order if time runs short:
   old code the camera ended 2 rad off and still turning, the character off its line), and a non-primary orbit; in
   `runtime_tests` resuming at 144 Hz, after a pause and after a step, never drawing behind. Each new test was checked
   to fail with its fix taken out. Windows 785/785 (GNS off in this build, as above).
+
+### Slice 6: game-defined input, gamepads, mesh and hull colliders (done)
+
+- Input defined by the game (`Engine/Gameplay/input.h`, `src/input.cpp`): `Game.project` takes repeatable flat lines
+  rather than an `[input]` section, as the rest of the file is written: `input_action "Name" <bindings>` and
+  `input_axis "name" <bindings> [dead_zone x] [scale y] [invert 0|1]`. Bindings are `key:`, `keys:<neg>,<pos>` (axes),
+  `mouse:` (buttons; `X`/`Y` movement for axes) and `pad:` (buttons, sticks, triggers), with a trailing `-` to count one
+  the other way. Mistakes are refused with their line; the writer gives the same text back. A project with no input
+  lines (the shooter, Dead Signal, the templates) plays with `InputBindings::shooter_defaults()`: the fixed actions on
+  their old keys, which a test checks action by action, plus pad bindings. Nothing was written into their
+  `Game.project`s, so they stay as they were. `engine` release is now 10.
+- `InputMap` maps device state to a frame; polling stays outside it (`game_input.h` polls GLFW's keys, mouse buttons
+  and the first `glfwJoystickIsGamepad` pad, `poll_gamepad()`), so tests feed synthetic pad state. Whichever device was
+  touched last drives (a key, button or mouse move; a pad button or a stick or trigger past half way); only its holds
+  and axes count, presses from either. The frame carries the game's names (`InputFrame::names`, shared), named holds
+  and presses, axes, analog `move_x`/`move_y` and `look_x`/`look_y`; the fixed enum is filled from the names that
+  match it, so every built-in consumer still reads it. Movement uses `forward()`/`right()`: half a stick walks at half
+  speed. A stick on a look axis turns 1000 device units a second at full tilt, through the same `Game::look` as the
+  mouse, so the third-person camera orbits with the right stick.
+- The editor's Play now feeds input whenever it runs with the mouse captured, also in a scene of scripts with no
+  `game_mode` or `player` (a double-click in the view captures the mouse there, `EditorSession::scripts_take_input`,
+  so a single click still selects as before); letting go sends an empty frame.
+- Lua: `engine.input.down(name)` (`held`), `pressed(name)` and `axis(name)` over the game's names; an unknown name is an
+  error naming the known ones. Stubs in `docs/lua/engine.lua`.
+- Headless `--input`: the game's action names, and `axis <name> <value>` (until the axis's next statement, or a range).
+  `hold move_y -0.8` keeps its old digital meaning, so the recorded runs give the same JSON. MCP `game_input` takes the
+  game's actions and an `axes` object, and runs for a scene with scripts and no built-in game.
+- Mesh and hull colliders: `ColliderShape::Mesh` and `Hull` with `ColliderComponent::model`. `COLLIDER` lines of those
+  shapes end in the model reference; other lines are unchanged and the version stays 8 (an older reader refuses the
+  new shape words). The scene refuses Mesh on a kinematic or dynamic body ("A Mesh collider only works on a static body
+  (or no body): make it a Hull to move, or make the body static"), and the physics world does too. `GameContent` turns a
+  model's mesh into a `TriangleSoup` (cached, not for skinned models), given to `ScenePhysics` as a geometry source by
+  the play session and the editor. A mesh is built once per soup and pose (`b3CreateMesh`, pose baked in, the scale
+  given to Box3D, no mirroring) and freed when no shape uses it any more, so the editor's long-lived world does not
+  keep a copy per edit; a hull from the posed and scaled points (`b3CreateHull`, at most 64 points). A model
+  that is missing, skinned or empty is an issue with the entity's name and no body. Cooking and the editor's
+  reference fixes follow collider models.
+- Inspector: Shape lists Mesh and Hull, with a Model field for them. The view draws the selected entities' mesh and hull
+  colliders edge by edge (up to 60000 lines, else their box), with Colliders on or off; others as bounding boxes.
+- Tests: `input_tests` (7 cases: bindings read and written, bad lines with their line, the shooter's defaults against
+  the old actions, dead zones, scale and inversion, a synthetic gamepad, last-device switching, presses kept between
+  ticks); in `physics_scene_tests` a capsule walking across a mesh floor, a hull (also scaled) falling to rest on it,
+  Mesh refused on a moving body and a missing model reported, and the selection's wireframe; in `character_mover_tests`
+  a mesh ramp walked up and a half stick walking at half speed; in `engine_core_tests` the `COLLIDER` round trip with
+  models; in `script_world_tests` names, `down` and `axis`; in `headless_tests` the game's names and `axis`; in
+  `editor_remote_tests` `game_input` axes. Windows 861/861 (GNS on, so the 7 `networking_gns_tests` included).
+- Not done: Android's touch controls still give the fixed actions through `InputMap::shooter_defaults()` (a game's
+  own names are not mapped to touch); the pad is read only while the game holds the mouse; no real gamepad was tried
+  (decision 6); the editor's wireframe and the scripts-only capture were not looked at on screen (no visible windows
+  in this run).
+- Review fixes: built meshes are freed with the last shape that uses them (they were kept until the world went, with
+  their soups, so dragging a Mesh collider's center in the editor piled up copies); a mouse axis carries movement
+  (`InputFrame::axis_motion`): frames that ran no tick add theirs up and a tick uses it up (`use_motion`), so
+  `engine.input.axis` turns a script's camera by the same amount at any frame rate; while the pad drives, mouse
+  movement adds up until it comes to `mouse_touch` and then counts in full, so slow aiming is not dropped; the
+  scripts-only capture moved from a click to a double-click; plan 2.6 and `Scene.hpp` say what was built. Tests:
+  `input_tests` (2 more cases), `script_world_tests` (`mouse_movement_on_an_axis_is_read_once_whatever_the_frame_rate`),
+  `physics_scene_tests` (`a_mesh_no_shape_uses_is_freed_with_its_model`), and `editor_script_tests` checks
+  `scripts_take_input` in Play, paused, ejected and Simulate.

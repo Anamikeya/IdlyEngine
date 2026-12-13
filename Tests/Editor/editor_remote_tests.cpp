@@ -1160,6 +1160,15 @@ ENGINE_TEST(play_step_and_game_input_run_the_game_and_stop_puts_it_back)
 	const double z1 = (*after.find("game")->find("player")->find("position"))[2].as_number();
 	ENGINE_CHECK(std::abs(z1 - z0) > 1.0);
 	ENGINE_CHECK(mentions(e.refused("game_input", "{\"hold\":[\"Fly\"]}"), "No action \"Fly\""));
+	// The game's axes (Milestone 10, slice 6): move_y back at full tilt walks the other way, as a stick would.
+	const auto backed = e.call("game_input", "{\"axes\":{\"move_y\":-1},\"ticks\":60}");
+	ENGINE_CHECK_EQ(count(*backed.find("ticks")), std::uint64_t(60));
+	const auto back = state();
+	const double z2 = (*back.find("game")->find("player")->find("position"))[2].as_number();
+	ENGINE_CHECK(std::abs(z2 - z1) > 1.0 && (z2 - z1) * (z1 - z0) < 0);
+	ENGINE_CHECK(mentions(e.refused("game_input", "{\"axes\":{\"yaw\":1}}"), "No axis \"yaw\""));
+	ENGINE_CHECK(mentions(e.refused("game_input", "{\"axes\":{\"move_y\":\"fast\"}}"), "move_y"));
+	ENGINE_CHECK(mentions(e.refused("game_input", "{\"axes\":{\"move_y\":5000}}"), "move_y"));
 	// While paused, changes go to the running game and say so; stop puts the editor scene back.
 	const auto changed = e.call("entity_create", "{\"name\":\"Runtime Only\"}");
 	ENGINE_CHECK(mentions(changed.find("note")->as_string(), "running game only"));

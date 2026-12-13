@@ -58,9 +58,11 @@ public:
 	// Its body is moved by physics (not static, not kinematic).
 	[[nodiscard]] virtual bool is_dynamic(EntityId entity) const = 0;
 
-	// ---- Input: actions by name ("Fire", "Interact"), never devices. Unknown names throw ----
+	// ---- Input: actions and axes by name ("Fire", "Interact", "move_x"), never devices. Unknown names throw ----
+	// The game's own (Game.project's input_action and input_axis, Milestone 10) and the fixed actions.
 	[[nodiscard]] virtual bool held(std::string_view action) const = 0;
 	[[nodiscard]] virtual bool pressed(std::string_view action) const = 0;
+	[[nodiscard]] virtual double axis(std::string_view name) const = 0;
 
 	// ---- Animation, effects and ragdolls: visual, carried out by the host after the call ----
 	virtual void play_clip(EntityId entity, std::string_view clip, double blend_seconds) = 0;

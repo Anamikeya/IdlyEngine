@@ -186,8 +186,15 @@ Result<void> validate_components(const Components &c) {
         return fail(ErrorCode::InvalidArgument, "Too many colliders on one entity");
     for (const auto &k : c.colliders) {
         const auto &q = k.rotation;
-        if (k.shape != ColliderShape::Sphere && k.shape != ColliderShape::Box && k.shape != ColliderShape::Capsule)
+        if (k.shape != ColliderShape::Sphere && k.shape != ColliderShape::Box && k.shape != ColliderShape::Capsule &&
+            k.shape != ColliderShape::Mesh && k.shape != ColliderShape::Hull)
             return fail(ErrorCode::InvalidArgument, "Unknown collider shape");
+        // Milestone 10: Box3D's triangle meshes touch nothing but from a static body.
+        if (k.shape == ColliderShape::Mesh && c.body && c.body->kind != BodyKind::Static)
+            return fail(ErrorCode::InvalidArgument, "A Mesh collider only works on a static body (or no body): make it a Hull to move, "
+                                                    "or make the body static");
+        // Other shapes ignore a model (one left from a Mesh or Hull it was), and the scene file keeps it only for these two.
+        if (!valid_ref(k.model)) return fail(ErrorCode::InvalidArgument, "A collider's model reference needs both its id and its path");
         if (!finite(k.center) || !std::isfinite(q.x) || !std::isfinite(q.y) || !std::isfinite(q.z) || !std::isfinite(q.w) ||
             std::abs(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w - 1) > 1e-6)
             return fail(ErrorCode::InvalidArgument, "Collider placement must be finite with a unit-length rotation");

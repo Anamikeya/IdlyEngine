@@ -107,6 +107,7 @@ struct Cook {
             if (c.environment && c.environment->source == EnvironmentSource::Image) follow(c.environment->image, "Environment", "image");
             if (c.emitter) follow(c.emitter->effect, "Particle Emitter", "effect");
             if (c.animator) follow(c.animator->clips, "Animator", "clip source");
+            for (auto &k : c.colliders) follow(k.model, "Collider", "model");
             if (c.script) {
                 follow(c.script->script, "Script", "script");
                 for (auto &property : c.script->properties)

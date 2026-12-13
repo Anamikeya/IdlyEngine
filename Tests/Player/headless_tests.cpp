@@ -153,6 +153,43 @@ ENGINE_TEST(an_input_file_holds_presses_releases_and_looks)
 	ENGINE_CHECK(parse_ok("# nothing\n\n").empty());
 }
 
+// Milestone 10, slice 6: a game's own action names and the axis verb, with the old syntax still meaning what it did.
+ENGINE_TEST(an_input_file_names_the_games_actions_and_axes)
+{
+	auto names = std::make_shared<engine::gameplay::InputBindings>(engine::gameplay::InputBindings::shooter_defaults());
+	names->actions.push_back({"Roll", {{engine::gameplay::InputSource::Key, 'C', 1}}});
+	names->axes.push_back({"throttle", {{engine::gameplay::InputSource::Key, 'T', 1}}});
+	auto parsed = InputScript::parse("tick 2-3: hold Roll MoveForward\ntick 2: axis throttle 0.25\ntick 4: press Roll\ntick 4: axis throttle -1\ntick 5: axis throttle 0\n"
+									 "tick 6-7: axis move_y 0.4\ntick 8: hold move_y 0.4\ntick 9: axis look_x 0.5\n",
+		InputScript::no_limit, names);
+	if (!parsed) std::fprintf(stderr, "%s\n", parsed.error().message.c_str());
+	ENGINE_REQUIRE(static_cast<bool>(parsed));
+	const auto& script = parsed.value();
+	const auto roll = *names->action_index("Roll");
+	ENGINE_CHECK(script.at(2).input.down("Roll") == true && script.at(2).input.went_down("Roll") == true);
+	ENGINE_CHECK(script.at(3).input.down("Roll") == true && script.at(3).input.went_down("Roll") == false);
+	ENGINE_CHECK(script.at(4).input.went_down("Roll") == true && !script.at(5).input.named_held[roll]);
+	// The fixed action named by its own name drives the fixed one and its named copy alike.
+	ENGINE_CHECK(script.at(2).input.is_held(Action::MoveForward) && script.at(2).input.down("MoveForward") == true);
+	// Without a range an axis holds its value until its next statement.
+	ENGINE_CHECK(script.at(2).input.axis("throttle") == 0.25f && script.at(3).input.axis("throttle") == 0.25f);
+	ENGINE_CHECK(script.at(4).input.axis("throttle") == -1.0f && script.at(5).input.axis("throttle") == 0.0f);
+	// axis move_y is analog: 0.4 walks at 0.4; hold move_y 0.4 stays the old digital form (under half: nothing).
+	ENGINE_CHECK(script.at(6).input.forward() == 0.4f && !script.at(6).input.is_held(Action::MoveForward));
+	ENGINE_CHECK(script.at(8).input.forward() == 0.0);
+	// A look axis turns as a stick held there would for one tick.
+	ENGINE_CHECK_NEAR(script.at(9).look_x, 0.5 * engine::gameplay::InputMap::stick_look_speed / 60, 1e-9);
+	// Names the game does not have are refused, with what it has.
+	const auto unknown = InputScript::parse("tick 1: hold Fly\n", InputScript::no_limit, names);
+	ENGINE_REQUIRE(!unknown);
+	ENGINE_CHECK(contains(unknown.error().message, "line 1: ") && contains(unknown.error().message, "Roll"));
+	const auto no_axis = InputScript::parse("tick 1: axis yaw 1\n", InputScript::no_limit, names);
+	ENGINE_REQUIRE(!no_axis);
+	ENGINE_CHECK(contains(no_axis.error().message, "throttle"));
+	const auto too_far = InputScript::parse("tick 1: axis throttle 2000\n", InputScript::no_limit, names);
+	ENGINE_CHECK(!too_far);
+}
+
 ENGINE_TEST(input_file_mistakes_are_named_with_their_line)
 {
 	const auto check = [](const std::string& text, const std::string& start, const std::string& part, std::uint64_t last = InputScript::no_limit) {

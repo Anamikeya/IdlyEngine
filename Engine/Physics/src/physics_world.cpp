@@ -11,6 +11,22 @@
 #include <vector>
 
 namespace engine::physics {
+
+std::shared_ptr<const TriangleSoup> make_triangle_soup(std::vector<Vec3> points, std::vector<std::uint32_t> indices)
+{
+	auto soup = std::make_shared<TriangleSoup>();
+	soup->points = std::move(points);
+	soup->indices = std::move(indices);
+	if (!soup->points.empty()) {
+		soup->bounds_min = soup->bounds_max = soup->points.front();
+		for (const Vec3 p : soup->points) {
+			soup->bounds_min = {std::min(soup->bounds_min.x, p.x), std::min(soup->bounds_min.y, p.y), std::min(soup->bounds_min.z, p.z)};
+			soup->bounds_max = {std::max(soup->bounds_max.x, p.x), std::max(soup->bounds_max.y, p.y), std::max(soup->bounds_max.z, p.z)};
+		}
+	}
+	return soup;
+}
+
 namespace {
 
 constexpr int max_sub_steps = 64;
@@ -168,7 +184,39 @@ struct ShapeValidator {
 	{
 		return is_finite_positive(c.radius) && is_finite(c.point_a) && is_finite(c.point_b);
 	}
+
+	// Milestone 10. A mesh is never mirrored (its faces would turn inside out); a hull may be.
+	bool operator()(const MeshShape& m) const noexcept
+	{
+		if (!m.data || !valid_frame(m.local_pose) || !is_finite_positive(m.scale.x) || !is_finite_positive(m.scale.y) || !is_finite_positive(m.scale.z)) {
+			return false;
+		}
+		const auto& soup = *m.data;
+		if (soup.points.size() < 3 || soup.points.size() > max_soup_points || soup.indices.size() < 3 || soup.indices.size() % 3 != 0 ||
+			soup.indices.size() / 3 > max_soup_triangles) {
+			return false;
+		}
+		return std::all_of(soup.indices.begin(), soup.indices.end(), [&](std::uint32_t i) { return i < soup.points.size(); }) &&
+			std::all_of(soup.points.begin(), soup.points.end(), [](Vec3 p) { return is_finite(p); });
+	}
+
+	bool operator()(const HullShape& h) const noexcept
+	{
+		const auto nonzero = [](float v) { return is_finite(v) && std::abs(v) > 1.0e-6f; };
+		if (!h.data || !valid_frame(h.local_pose) || !nonzero(h.scale.x) || !nonzero(h.scale.y) || !nonzero(h.scale.z)) {
+			return false;
+		}
+		const auto& points = h.data->points;
+		return points.size() >= 4 && points.size() <= max_soup_points && std::all_of(points.begin(), points.end(), [](Vec3 p) { return is_finite(p); });
+	}
 };
+
+// A point of a mesh or hull as its collider places it in the body: rotated and moved by the local pose, then scaled.
+b3Vec3 placed(Vec3 p, const Pose& pose, Quat rotation, Vec3 scale) noexcept
+{
+	const b3Vec3 turned = b3RotateVector(to_b3(rotation), to_b3(p));
+	return b3Vec3{(turned.x + pose.position.x) * scale.x, (turned.y + pose.position.y) * scale.y, (turned.z + pose.position.z) * scale.z};
+}
 
 // Marks a shape made with ColliderDesc::ignore_dynamic; only its address matters.
 const char ignore_dynamic_mark = 0;
@@ -232,11 +280,71 @@ struct PhysicsWorld::Impl {
 	std::vector<SensorOverlap> sensor_begins;
 	std::vector<SensorOverlap> sensor_ends;
 
+	// Triangle meshes built for mesh colliders (Milestone 10). Box3D's shapes point into them, so each lives while a
+	// shape uses it; one per soup and pose, as many colliders can share a model. A mesh no shape uses any more is freed
+	// when a body or collider goes (release_unused_meshes), so a world that lives long (the editor's) and rebuilds its
+	// bodies keeps only what is in use, and the soups it held can be freed by their owner.
+	struct BuiltMesh {
+		std::shared_ptr<const TriangleSoup> soup;
+		Pose pose;
+		b3MeshData* data = nullptr;
+		std::vector<b3ShapeId> users;
+	};
+	std::vector<BuiltMesh> meshes;
+
 	~Impl()
 	{
 		if (b3World_IsValid(world)) {
 			b3DestroyWorld(world);
 		}
+		for (auto& mesh : meshes) {
+			b3DestroyMesh(mesh.data);
+		}
+	}
+
+	void release_unused_meshes()
+	{
+		std::erase_if(meshes, [](BuiltMesh& mesh) {
+			std::erase_if(mesh.users, [](b3ShapeId id) { return !b3Shape_IsValid(id); });
+			if (!mesh.users.empty()) {
+				return false;
+			}
+			b3DestroyMesh(mesh.data);
+			return true;
+		});
+	}
+
+	BuiltMesh* mesh_for(const MeshShape& shape)
+	{
+		for (auto& mesh : meshes) {
+			if (mesh.soup == shape.data && mesh.pose == shape.local_pose) {
+				return &mesh;
+			}
+		}
+		Quat rotation;
+		normalized(shape.local_pose.rotation, rotation);
+		const auto& soup = *shape.data;
+		std::vector<b3Vec3> points(soup.points.size());
+		for (std::size_t i = 0; i < points.size(); ++i) {
+			points[i] = placed(soup.points[i], shape.local_pose, rotation, Vec3{1.0f, 1.0f, 1.0f});
+		}
+		std::vector<int32_t> indices(soup.indices.begin(), soup.indices.end());
+		b3MeshDef def{};
+		def.vertices = points.data();
+		def.indices = indices.data();
+		def.vertexCount = static_cast<int>(points.size());
+		def.triangleCount = static_cast<int>(indices.size() / 3);
+		// Models split corners by normal and texture: welded back together, the triangles know their neighbours, so a
+		// character slides over the edges between them.
+		def.weldVertices = true;
+		def.weldTolerance = 0.0005f;
+		def.identifyEdges = true;
+		b3MeshData* data = b3CreateMesh(&def, nullptr, 0);
+		if (!data) {
+			return nullptr;
+		}
+		meshes.push_back({shape.data, shape.local_pose, data, {}});
+		return &meshes.back();
 	}
 
 	bool owns(b3BodyId id) const noexcept
@@ -485,6 +593,7 @@ PhysicsError PhysicsWorld::destroy_body(BodyHandle body)
 	}
 	impl_->body_keys[static_cast<std::size_t>(id.index1)] = 0;
 	b3DestroyBody(id);
+	impl_->release_unused_meshes();
 	return PhysicsError::None;
 }
 
@@ -676,6 +785,36 @@ PhysicsResult<ColliderHandle> PhysicsWorld::add_collider(BodyHandle body, const 
 		// Box3D degrades a capsule with coincident points into a sphere.
 		const b3Capsule geometry{to_b3(capsule->point_a), to_b3(capsule->point_b), capsule->radius};
 		shape = b3CreateCapsuleShape(body_id, &def, &geometry);
+	} else if (const auto* mesh = std::get_if<MeshShape>(&desc.shape)) {
+		// Box3D makes contacts for meshes on static bodies alone.
+		if (b3Body_GetType(body_id) != b3_staticBody) {
+			return PhysicsError::InvalidArgument;
+		}
+		Impl::BuiltMesh* built = impl_->mesh_for(*mesh);
+		if (!built) {
+			return PhysicsError::InvalidArgument;
+		}
+		shape = b3CreateMeshShape(body_id, &def, built->data, to_b3(mesh->scale));
+		if (B3_IS_NULL(shape)) {
+			impl_->release_unused_meshes();
+		} else {
+			built->users.push_back(shape);
+		}
+	} else if (const auto* hull = std::get_if<HullShape>(&desc.shape)) {
+		// The points placed and scaled first, so a mirrored or squashed hull is still convex; Box3D clones the result.
+		Quat rotation;
+		normalized(hull->local_pose.rotation, rotation);
+		const auto& source = hull->data->points;
+		std::vector<b3Vec3> points(source.size());
+		for (std::size_t i = 0; i < points.size(); ++i) {
+			points[i] = placed(source[i], hull->local_pose, rotation, hull->scale);
+		}
+		b3HullData* data = b3CreateHull(points.data(), static_cast<int>(points.size()), 64);
+		if (!data) {
+			return PhysicsError::InvalidArgument;
+		}
+		shape = b3CreateHullShape(body_id, &def, data);
+		b3DestroyHull(data);
 	}
 
 	if (B3_IS_NULL(shape)) {
@@ -694,6 +833,7 @@ PhysicsError PhysicsWorld::destroy_collider(ColliderHandle collider)
 		return PhysicsError::InvalidCollider;
 	}
 	b3DestroyShape(id, true);
+	impl_->release_unused_meshes();
 	return PhysicsError::None;
 }
 

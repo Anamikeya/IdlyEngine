@@ -195,11 +195,13 @@ constexpr std::array tools{
              R"(},"additionalProperties":false})",
              true, true},
     ToolSpec{"game_input", "Play",
-             "Plays the game's input for a number of ticks, then lets go: actions held, actions pressed on the first tick, and "
-             "the mouse's look. The ticks run at once; a game that was playing carries on after them.",
+             "Plays the game's input for a number of ticks, then lets go: actions held, actions pressed on the first tick, axes "
+             "held at a value, and the mouse's look. Actions and axes are the game's own (Game.project's input lines) and the "
+             "fixed ones. The ticks run at once; a game that was playing carries on after them.",
              R"({"type":"object","properties":{)"
-             R"("hold":{"type":"array","items":{"type":"string"},"description":"Actions held, such as MoveForward, Fire, Jump."},)"
+             R"("hold":{"type":"array","items":{"type":"string"},"description":"Actions held, such as MoveForward, Fire, Jump, or the game's own."},)"
              R"("press":{"type":"array","items":{"type":"string"},"description":"Actions pressed on the first tick."},)"
+             R"("axes":{"type":"object","description":"The game's axes held at a value for every tick, such as {\"move_y\": 0.5, \"look_x\": -0.3}; sticks give -1 to 1."},)"
              R"("look":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2,"description":"How far the mouse moves on the first tick, x and y in device units (the player's look_sensitivity radians each)."},)"
              R"("ticks":{"type":"integer","minimum":1,"maximum":600,"description":"How many ticks (default 1)."})"
              R"(},"additionalProperties":false})",

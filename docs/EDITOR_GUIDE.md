@@ -59,6 +59,12 @@ work where the mouse is. You can also press `Ctrl+Shift+P` and type part of a co
 A plain **Cube** has no collider, so the sphere would fall straight through it. To make something solid, use **Falling Cube** or **Floor**,
 or add a collider with **Add Component** in the Inspector.
 
+A collider's **Shape** can also be **Mesh** or **Hull**, with a **Model** to build it from. **Mesh** follows the model's
+triangles exactly, for floors, terrain and buildings; it only works on something that does not move (no Rigid Body, or a
+static one), and the Inspector refuses it on a body that moves. **Hull** wraps the model's points like shrink-wrap, with
+no hollows, and works on anything, so a crate or a rock can fall and roll. When one is selected the viewport draws its
+edges; with colliders shown, the others are drawn as boxes around them.
+
 ## Move around the viewport
 
 The mouse must be over the viewport.
@@ -236,6 +242,8 @@ the reference: what a script declares, what the engine calls, and what a script 
    script's default. A value the script no longer declares, after a rename in it, is shown dimmed with **Remove**.
 4. Press Play. What scripts print, and their errors, go to the Message Log, with a link to the line that made them;
    an error also shows as a toast and stays marked in the Script Editor until the script is saved again.
+   In a scene with scripts but no game (no player or game mode), a click still selects; double-click the view to give
+   the scripts the mouse and keys (`engine.input`), and press Esc to take them back.
 
 **Changing a script while playing.** Save it, from the Script Editor or from any other editor, and the running scripts
 take it within half a second, without a restart: each entity keeps the values its script has built up, gains the

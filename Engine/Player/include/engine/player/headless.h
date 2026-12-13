@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <set>
 #include <ostream>
@@ -33,32 +34,44 @@ struct TickInput {
 //   tick 30-90: hold Fire                held on ticks 30 to 90, both included
 //   tick 40: press Jump                  held on tick 40 only, and pressed on it
 //   tick 95: release MoveForward         not held from tick 95
-//   tick 120: hold move_y 1.0            an axis, until slice 6 brings real ones: move_y >= 0.5 is MoveForward and
+//   tick 120: hold move_y 1.0            the move actions by an axis's value: move_y >= 0.5 is MoveForward and
 //                                        <= -0.5 MoveBack, move_x >= 0.5 MoveRight and <= -0.5 MoveLeft
-// Ticks count from 1, the first tick the game runs, as the state's "tick" does. Statements go in tick order (of their
-// first tick). A UTF-8 byte order mark at the start is skipped.
+//   tick 130-200: axis move_y 0.6        Milestone 10: one of the game's axes at a value, as a stick would give it;
+//   tick 210: axis look_x -0.5           from that tick until the axis's next statement without a range
+// Actions are the game's own (Game.project's input_action lines) and the fixed ones; axes the game's input_axis lines,
+// or the default move_x, move_y, look_x and look_y. Ticks count from 1, the first tick the game runs, as the state's
+// "tick" does. Statements go in tick order (of their first tick). A UTF-8 byte order mark at the start is skipped.
 class InputScript {
 public:
     static constexpr std::uint64_t no_limit = std::numeric_limits<std::uint64_t>::max();
-    // ParseError "line 7: ..." for the first line that cannot be used; a tick above `last_tick` is refused too.
-    static Result<InputScript> parse(std::string_view text, std::uint64_t last_tick = no_limit);
+    // ParseError "line 7: ..." for the first line that cannot be used; a tick above `last_tick` is refused too. The
+    // names are those of `bindings`, the default ones when null.
+    static Result<InputScript> parse(std::string_view text, std::uint64_t last_tick = no_limit,
+                                     std::shared_ptr<const gameplay::InputBindings> bindings = nullptr);
     // What tick `tick` is given: pressed on a tick it is held and was not on the tick before, or that presses it.
     TickInput at(std::uint64_t tick) const;
-    bool empty() const { return holds_.empty() && presses_.empty() && looks_.empty(); }
+    bool empty() const { return holds_.empty() && presses_.empty() && looks_.empty() && axes_.empty(); }
 
 private:
     struct Span {
-        gameplay::Action action{};
+        std::string action;
         std::uint64_t first = 0, last = 0; // Inclusive; last is no_limit while a hold is not released.
     };
     struct Look {
         std::uint64_t first = 0, last = 0;
         double x = 0, y = 0;
     };
-    bool held(gameplay::Action, std::uint64_t tick) const;
+    struct AxisSpan {
+        std::size_t axis = 0;
+        std::uint64_t first = 0, last = 0;
+        double value = 0;
+    };
+    bool held(std::string_view action, std::uint64_t tick) const;
+    std::shared_ptr<const gameplay::InputBindings> bindings_;
     std::vector<Span> holds_;
-    std::vector<std::pair<gameplay::Action, std::uint64_t>> presses_;
+    std::vector<std::pair<std::string, std::uint64_t>> presses_;
     std::vector<Look> looks_;
+    std::vector<AxisSpan> axes_;
 };
 
 struct HeadlessOptions {

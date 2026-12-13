@@ -550,6 +550,9 @@ struct ScriptRuntime::Impl {
 		sol::table input = lua.create_table();
 		input.set_function("held", [this](const std::string& action) { return world().held(action); });
 		input.set_function("pressed", [this](const std::string& action) { return world().pressed(action); });
+		// Milestone 10: down is held by another name, as the plan names it; axis reads the game's named axes.
+		input.set_function("down", [this](const std::string& action) { return world().held(action); });
+		input.set_function("axis", [this](const std::string& name) { return world().axis(name); });
 		engine["input"] = input;
 		sol::table game = lua.create_table();
 		game.set_function("active", [this] { return host && host->has_game(); });

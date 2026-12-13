@@ -65,6 +65,9 @@ public:
 
     const GameFiles &files() const { return files_; }
     const runtime::ProjectSettings &settings() const { return files_.settings; }
+    // The game's input (Milestone 10): Game.project's actions and axes, or the default ones when it names none. The
+    // host's InputMap and the scripts' engine.input both use these.
+    const std::shared_ptr<const gameplay::InputBindings> &input_bindings() const { return input_; }
     Screen screen() const { return screen_; }
     // Where Back goes from Settings.
     Screen settings_return() const { return settings_return_; }
@@ -123,6 +126,7 @@ private:
     void collect();
 
     GameFiles files_;
+    std::shared_ptr<const gameplay::InputBindings> input_;
     runtime::GameContent content_;
     SceneSnapshot start_, playing_;
     std::string playing_name_;

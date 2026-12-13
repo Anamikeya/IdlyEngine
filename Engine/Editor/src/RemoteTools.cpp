@@ -186,6 +186,7 @@ bool references(const Components &c, std::uint64_t id) {
     if (c.emitter && is(c.emitter->effect)) return true;
     if (c.environment && is(c.environment->image)) return true;
     if (c.script && is(c.script->script)) return true;
+    if (std::ranges::any_of(c.colliders, [&](const ColliderComponent &k) { return is(k.model); })) return true;
     return false;
 }
 
@@ -1289,31 +1290,68 @@ struct Tools {
 
     ToolResult game_input(const Json &arguments) {
         if (s.play_state() == PlayState::Editing) return ToolResult::error("Nothing is playing: call play first");
-        if (!s.game()) return ToolResult::error("The running scene has no game to take input (no player behavior)");
+        const auto *run = s.play_session();
+        if (!s.game() && !(run && run->scripts()))
+            return ToolResult::error("The running scene takes no input: it has no game (player or character behaviors) and no scripts");
+        // The game's own names (Milestone 10), as the window's input gives them.
+        const auto names = s.game_input_bindings();
         gameplay::InputFrame held, first;
+        held.names = names;
+        held.named_held.assign(names->actions.size(), 0);
+        held.named_pressed.assign(names->actions.size(), 0);
+        held.axes.assign(names->axes.size(), 0.0f);
         const auto actions = [&](std::string_view key, gameplay::InputFrame &into, bool pressed) -> Result<void> {
             if (const Json *list = arguments.find(key))
                 for (const auto &item : list->items()) {
-                    const auto action = gameplay::action_named(item.as_string());
-                    if (!action) {
-                        std::string names;
-                        for (const auto name : gameplay::action_names) names += (names.empty() ? "" : ", ") + std::string(name);
-                        return fail(ErrorCode::InvalidArgument, "No action \"" + item.as_string() + "\"; the actions are " + names);
+                    const auto &name = item.as_string();
+                    const auto index = names->action_index(name);
+                    const auto action = gameplay::action_named(name);
+                    if (!index && !action) {
+                        std::vector<std::string> known;
+                        for (const auto &a : names->actions) known.push_back(a.name);
+                        for (const auto n : gameplay::action_names)
+                            if (std::ranges::find(known, n) == known.end()) known.emplace_back(n);
+                        std::string listed;
+                        for (const auto &n : known) listed += (listed.empty() ? "" : ", ") + n;
+                        return fail(ErrorCode::InvalidArgument, "No action \"" + name + "\"; the actions are " + listed);
                     }
-                    (pressed ? into.pressed : into.held)[std::size_t(*action)] = true;
+                    if (index) (pressed ? into.named_pressed : into.named_held)[*index] = 1;
+                    if (action) (pressed ? into.pressed : into.held)[std::size_t(*action)] = true;
                 }
             return {};
         };
         if (auto read = actions("hold", held, false); !read) return ToolResult::error(read.error().message);
+        if (const Json *axes = arguments.find("axes"))
+            for (std::size_t i = 0; i < axes->size(); ++i) {
+                const auto &name = axes->key(i);
+                const auto index = names->axis_index(name);
+                if (!index) {
+                    std::string listed;
+                    for (const auto &a : names->axes) listed += (listed.empty() ? "" : ", ") + a.name;
+                    return ToolResult::error("No axis \"" + name + "\"; the axes are " + (listed.empty() ? std::string("none") : listed));
+                }
+                const Json &value = (*axes)[i];
+                if (!value.is_number() || !std::isfinite(value.as_number()) || std::abs(value.as_number()) > 1000)
+                    return ToolResult::error("The axis \"" + name + "\" takes a number from -1000 to 1000 (sticks give -1 to 1)");
+                held.axes[*index] = float(value.as_number());
+            }
+        held.fill_fixed();
         first = held;
         if (auto read = actions("press", first, true); !read) return ToolResult::error(read.error().message);
         for (std::size_t i = 0; i < gameplay::action_count; ++i) first.held[i] = first.held[i] || first.pressed[i];
+        for (std::size_t i = 0; i < first.named_held.size(); ++i) first.named_held[i] = std::uint8_t(first.named_held[i] | first.named_pressed[i]);
+        first.fill_fixed();
+        // A look axis turns as a stick held there would, each tick.
+        double turn_x = 0, turn_y = 0;
+        if (const auto i = names->axis_index("look_x")) turn_x = double(held.axes[*i]) * gameplay::InputMap::stick_look_speed * std::chrono::duration<double>(runtime::PlaySession::fixed_step).count();
+        if (const auto i = names->axis_index("look_y")) turn_y = double(held.axes[*i]) * gameplay::InputMap::stick_look_speed * std::chrono::duration<double>(runtime::PlaySession::fixed_step).count();
         double look_x = 0, look_y = 0;
         if (const Json *look = arguments.find("look")) { look_x = (*look)[0].as_number(); look_y = (*look)[1].as_number(); }
         const int ticks = int(integer_argument(arguments, "ticks", 1));
         auto ran = run_ticks(ticks, false, [&](int tick) {
-            if (tick == 0 && (look_x != 0 || look_y != 0))
-                if (auto *game = s.game()) { game->look(look_x, look_y); game->update_view(); }
+            const double x = turn_x + (tick == 0 ? look_x : 0.0), y = turn_y + (tick == 0 ? look_y : 0.0);
+            if (x != 0 || y != 0)
+                if (auto *game = s.game()) { game->look(x, y); game->update_view(); }
             s.set_game_input(tick == 0 ? first : held);
         });
         s.set_game_input({}); // Let go.

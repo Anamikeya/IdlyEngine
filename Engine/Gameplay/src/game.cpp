@@ -169,58 +169,6 @@ const char* to_string(GamePhase phase) noexcept
 	return "unknown";
 }
 
-InputMap InputMap::shooter_defaults()
-{
-	InputMap map;
-	map.bind(code::w, Action::MoveForward);
-	map.bind(code::s, Action::MoveBack);
-	map.bind(code::a, Action::MoveLeft);
-	map.bind(code::d, Action::MoveRight);
-	map.bind(code::space, Action::Jump);
-	map.bind(code::left_shift, Action::Sprint);
-	map.bind(code::mouse_left, Action::Fire);
-	map.bind(code::r, Action::Reload);
-	map.bind(code::e, Action::Interact);
-	map.bind(code::q, Action::Shoulder);
-	return map;
-}
-
-void InputMap::bind(int device_code, Action action)
-{
-	bindings_[device_code] = action;
-}
-
-void InputMap::set(int device_code, bool down)
-{
-	const auto binding = bindings_.find(device_code);
-	if (binding == bindings_.end()) {
-		return;
-	}
-	bool& state = down_[device_code];
-	if (down && !state) {
-		pressed_[static_cast<std::size_t>(binding->second)] = true;
-	}
-	state = down;
-}
-
-void InputMap::release_all()
-{
-	down_.clear();
-	pressed_ = {};
-}
-
-InputFrame InputMap::take()
-{
-	InputFrame frame;
-	frame.pressed = std::exchange(pressed_, {});
-	for (const auto& [device_code, down] : down_) {
-		if (down) {
-			frame.held[static_cast<std::size_t>(bindings_.at(device_code))] = true;
-		}
-	}
-	return frame;
-}
-
 struct Game::Impl {
 	Scene& scene;
 	commands::CommandBus& bus;
@@ -602,8 +550,9 @@ struct Game::Impl {
 		const bool playing = state().phase == GamePhase::Playing;
 		double forward = 0, right = 0;
 		if (playing) {
-			forward = (input.is_held(Action::MoveForward) ? 1.0 : 0.0) - (input.is_held(Action::MoveBack) ? 1.0 : 0.0);
-			right = (input.is_held(Action::MoveRight) ? 1.0 : 0.0) - (input.is_held(Action::MoveLeft) ? 1.0 : 0.0);
+			// The move axes when the game's bindings have them (a stick walks slower), else the move actions.
+			forward = input.forward();
+			right = input.right();
 		}
 		if (const double length = std::hypot(forward, right); length > 1) {
 			forward /= length;
@@ -661,8 +610,8 @@ struct Game::Impl {
 		// The move actions as the player's are, relative to where the view looks, flattened onto the ground.
 		const bool playing = state().phase == GamePhase::Playing;
 		const InputFrame& in = character_input;
-		double forward = (in.is_held(Action::MoveForward) ? 1.0 : 0.0) - (in.is_held(Action::MoveBack) ? 1.0 : 0.0);
-		double right = (in.is_held(Action::MoveRight) ? 1.0 : 0.0) - (in.is_held(Action::MoveLeft) ? 1.0 : 0.0);
+		double forward = in.forward();
+		double right = in.right();
 		double fx = 0, fz = -1;
 		if (orbit && orbit_drives) {
 			// The orbit's own yaw: the mouse turns it between ticks, before the camera entity follows. Its drift behind
@@ -1333,6 +1282,9 @@ void Game::set_input(const InputFrame& input)
 		impl_->input.pressed[i] = impl_->input.pressed[i] || input.pressed[i];
 	}
 	impl_->input.held = input.held;
+	// The move axes (Milestone 10): what the move actions are when a stick drives them.
+	impl_->input.move_x = input.move_x;
+	impl_->input.move_y = input.move_y;
 }
 
 void Game::look(double dx, double dy)

@@ -220,7 +220,10 @@ function engine.time() end
 
 ---@alias engine.Action "MoveForward"|"MoveBack"|"MoveLeft"|"MoveRight"|"Jump"|"Sprint"|"Fire"|"Reload"|"Interact"|"Shoulder"|string
 
---- Input by action, only while the game has the mouse. Unknown actions are an error.
+---@alias engine.Axis "move_x"|"move_y"|"look_x"|"look_y"|string
+
+--- Input by action or axis, only while the game has the mouse. The names are the game's own (Game.project's
+--- input_action and input_axis lines, docs/PLAYER.md) and the fixed actions above. Unknown names are an error.
 ---@class engine.input
 engine.input = {}
 
@@ -228,10 +231,22 @@ engine.input = {}
 ---@return boolean
 function engine.input.held(action) end
 
+--- The same as held.
+---@param action engine.Action
+---@return boolean
+function engine.input.down(action) end
+
 --- Pressed during this tick.
 ---@param action engine.Action
 ---@return boolean
 function engine.input.pressed(action) end
+
+--- An axis's value this tick: keys, buttons, sticks and triggers give -1 to 1, mouse movement adds its movement in
+--- device units since the previous tick (each movement is seen by one tick only, however many frames or ticks there
+--- are). move_x and move_y also come from the move actions.
+---@param name engine.Axis
+---@return number
+function engine.input.axis(name) end
 
 --- The game's rules, when the scene runs a game (an entity has a game_mode or player behavior). Without one, all but
 --- active() are an error.

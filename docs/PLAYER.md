@@ -18,6 +18,56 @@ graphics driver with OpenGL 4.1, and nothing installed.
   invert Y. Each takes effect at once and is saved at once. Fullscreen uses the screen's own resolution, so the display
   never changes mode; the resolution is the window's.
 
+## Input
+
+A game names its own actions and axes in `Game.project` (Milestone 10), one line each, any number of them:
+
+```
+input_action "Jump" key:Space pad:A
+input_action "Fire" mouse:Left pad:RightTrigger
+input_axis "move_y" keys:S,W pad:LeftY- dead_zone 0.2
+input_axis "look_x" mouse:X pad:RightX scale 1.5 invert 0
+```
+
+- A name is 1 to 32 letters, digits or `_`, starting with a letter; actions and axes share names, so each is named
+  once. At most 64 actions, 64 axes and 16 bindings each.
+- Bindings: `key:<key>`, `mouse:<button>`, `pad:<button>` and `pad:<axis>`; an axis also takes `keys:<negative>,<positive>`
+  (two keys against each other) and `mouse:X` / `mouse:Y` (the mouse's movement). A trailing `-` counts a binding the
+  other way (`pad:LeftY-`: the stick pushed forward, which GLFW reads as negative, is +1). Names are read in any case.
+- An action is down while any of its bindings is: a key or button held, or a stick or trigger past half way (in its
+  direction).
+- An axis adds its bindings, a key giving 1 (times its sign), a stick or trigger its position past `dead_zone`
+  (default 0.15) rescaled to reach 1; the sum is kept within -1 to 1, then times `scale` (default 1), then turned
+  over by `invert 1`. The mouse's movement is added after that clamp, in device units, as the look takes it; a stick
+  bound to a look axis turns it as `1000` device units a second at full tilt.
+- Keys: `A`-`Z`, `0`-`9`, `Space`, `Enter`, `Tab`, `Backspace`, `Insert`, `Delete`, `Left`, `Right`, `Up`, `Down`,
+  `PageUp`, `PageDown`, `Home`, `End`, `CapsLock`, `F1`-`F7`, `F9`-`F12`, `Keypad0`-`Keypad9`, `LeftShift`, `LeftControl`,
+  `LeftAlt`, `RightShift`, `RightControl`, `RightAlt`, `Apostrophe`, `Comma`, `Minus`, `Period`, `Slash`, `Semicolon`,
+  `Equal`, `LeftBracket`, `Backslash`, `RightBracket`, `Grave`. Esc (pause) and F8 (the editor's eject) are the
+  engine's own.
+- Mouse: `Left`, `Right`, `Middle`, `Button4`-`Button8`; `X` and `Y` for axes.
+- Gamepad buttons: `A`, `B`, `X`, `Y`, `LeftBumper`, `RightBumper`, `Back`, `Start`, `Guide`, `LeftThumb`, `RightThumb`,
+  `DpadUp`, `DpadDown`, `DpadLeft`, `DpadRight`; axes: `LeftX`, `LeftY`, `RightX`, `RightY` (-1 to 1, down and right
+  positive), `LeftTrigger`, `RightTrigger` (0 to 1). Names are the Xbox layout's, as GLFW's gamepad mappings give them.
+- A mistake stops the game from opening, with its line: `line 7: 'Spcae' is not a key name (in 'key:Spcae'; ...)`.
+
+A project with no `input_action` or `input_axis` line plays with the engine's fixed actions on their old keys, exactly
+as before: `MoveForward` W, `MoveBack` S, `MoveLeft` A, `MoveRight` D, `Jump` Space, `Sprint` LeftShift, `Fire` the left
+button, `Reload` R, `Interact` E, `Shoulder` Q, the mouse to look; and on a gamepad the D-pad and left stick to move,
+A to jump, the left stick's click to sprint, the right trigger to fire, X to reload, Y to interact, the right bumper for
+the shoulder and the right stick to look. A game that names its input names them all: the defaults are not added to it.
+
+The built-in rules read the fixed names when the game has them: `MoveForward`... `Shoulder` as actions, and the axes
+`move_x`, `move_y` (walking at the stick's speed, so half a stick is half the speed), `look_x` and `look_y`. Scripts read
+any name through `engine.input` (`docs/SCRIPTING.md`).
+
+The first gamepad GLFW knows a mapping for plays, while the game holds the mouse. Whichever device was touched last
+drives: a key or button, or the mouse moved, gives the keyboard and mouse; a pad button, or a stick or trigger pushed past
+half way, gives the pad. Only the driving device's holds and axes count, so a stick resting a little off centre does
+not walk someone who is using the keyboard; a press counts from either. While the pad drives, the mouse's movement is
+kept and added up: once it comes to 2 device units the mouse drives again, with all of that movement, so slow aiming
+is never lost. Android's touch controls give the fixed actions.
+
 ## Where it keeps things
 
 | | |
@@ -98,19 +148,28 @@ tick 1-60: look 2.5 0.35            # the mouse's movement on each of those tick
 tick 30: hold Sprint Fire           # held from tick 30 until released
 tick 40: press Jump                 # held on tick 40 only
 tick 95: release Sprint Fire        # not held from tick 95
-tick 120: hold move_y -1.0          # an axis, until released
+tick 120: hold move_y -1.0          # the old form for the move axes, until released
+tick 160: axis move_y 0.5 move_x 0  # the game's axes: half a stick forward, until their next statement
+tick 170-180: axis look_x 0.25      # a range: 0.25 on those ticks, 0 after
 ```
 
-- `hold`, `press` and `release` take one or more actions: `MoveForward`, `MoveBack`, `MoveLeft`, `MoveRight`, `Jump`,
-  `Sprint`, `Fire`, `Reload`, `Interact`, `Shoulder`, as Lua's `engine.input` names them. An action is pressed on the first tick it
-  is held. `hold` takes a single tick (held until released) or a range; `press` and `release` take a single tick.
-- `move_x` and `move_y` take a value from -1 to 1. Until real axes come (slice 6) they stand for the digital actions:
-  `move_y` 0.5 or more is `MoveForward`, -0.5 or less `MoveBack`; `move_x` 0.5 or more is `MoveRight`, -0.5 or less
-  `MoveLeft`; nearer 0 is nothing. `release move_y` releases whichever of the two is held.
+- `hold`, `press` and `release` take one or more of the game's actions (its `input_action` names, or without any the
+  fixed `MoveForward`, `MoveBack`, `MoveLeft`, `MoveRight`, `Jump`, `Sprint`, `Fire`, `Reload`, `Interact`,
+  `Shoulder`), as Lua's `engine.input` names them; the fixed names are always accepted. An action is pressed on the
+  first tick it is held. `hold` takes a single tick (held until released) or a range; `press` and `release` take a
+  single tick.
+- `axis <name> <value>` (Milestone 10, slice 6) sets one or more of the game's axes (`move_x`, `move_y` and its
+  `input_axis` names) to a value from -1000 to 1000 (a stick gives -1 to 1), as the game reads it after the dead zone,
+  scale and inversion. A single tick lasts until the axis's next statement; a range ends after it. `move_x` and `move_y`
+  move at that speed; `look_x` and `look_y` turn as a stick held there would, `1000` device units a second times the
+  value.
+- `hold move_x <v>` and `hold move_y <v>` are the form from before axes, and still mean what they did: `move_y` 0.5 or
+  more is `MoveForward`, -0.5 or less `MoveBack`; `move_x` 0.5 or more is `MoveRight`, -0.5 or less `MoveLeft`; nearer
+  0 is nothing. `release move_y` releases whichever of the two is held.
 - `look <x> <y>` is the mouse's movement in device units, as `Game::look` takes it, without the player's sensitivity or
   invert Y. Two looks on the same tick add up.
 - A mistake stops the run before it starts, with the file and its line: `input.txt: line 2: there is no action 'Fly':
-  MoveForward, ...`.
+  MoveForward, ...` (the game's names are listed).
 
 ### The state
 

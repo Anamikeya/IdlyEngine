@@ -125,6 +125,7 @@ class EditorSession {
     // The scene the run started from and its name, which Restart starts again: the editor scene, or one a script loaded.
     SceneSnapshot play_start_;
     std::string play_start_name_;
+    std::shared_ptr<const gameplay::InputBindings> play_input_;
     std::string physics_error_; // Last runtime physics failure; Play is paused when one occurs.
     std::uint64_t play_sessions_ = 0;
     SimulationTiming timing_;
@@ -377,6 +378,9 @@ public:
     // Detached from the running game's view: the editor camera is used, and the game carries on. Only while running.
     Result<void> set_ejected(bool);
     bool ejected() const { return ejected_; }
+    // Play (running, not simulating or ejected) of a scene with scripts but no built-in game (Milestone 10): the view
+    // hands the scripts the mouse and keys on a double-click, so a single click still selects.
+    bool scripts_take_input() const;
     Result<void> pause();
     // One fixed tick while paused.
     Result<void> step();
@@ -723,6 +727,9 @@ public:
     // ---- Scripts in Play and Simulate (Milestone 6, scripting/script_world.h) ----
     // Actions for the game and the scripts, while the game holds the mouse.
     void set_game_input(const gameplay::InputFrame &);
+    // The run's input names and bindings (Milestone 10): the project's Game.project actions and axes as Play started,
+    // or the default ones. The window's InputMap, MCP's game_input and the scripts all go by these.
+    std::shared_ptr<const gameplay::InputBindings> game_input_bindings() const;
     // What scripts got wrong and printed since the last take, oldest first; each kept at most 512 deep.
     std::vector<scripting::ScriptError> take_script_errors();
     std::vector<scripting::ScriptOutput> take_script_output();

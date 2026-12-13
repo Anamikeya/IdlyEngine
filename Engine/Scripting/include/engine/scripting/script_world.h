@@ -45,6 +45,8 @@ public:
 		AssetNamer names;          // A scene's script reference as the package name to load it by.
 		RuntimeLimits limits;
 		std::uint64_t random_seed = 1;
+		// The game's input names (Milestone 10): what engine.input knows besides the fixed actions. Null: the defaults.
+		std::shared_ptr<const gameplay::InputBindings> input;
 	};
 	// Null when no entity of the scene has a script to run. `game` may be null: a scene without one runs scripts too.
 	static std::unique_ptr<ScriptWorld> create(Scene& scene, commands::CommandBus& bus, physics::ScenePhysics& physics,
@@ -90,6 +92,7 @@ public:
 	bool is_dynamic(EntityId entity) const override;
 	bool held(std::string_view action) const override;
 	bool pressed(std::string_view action) const override;
+	double axis(std::string_view name) const override;
 	void play_clip(EntityId entity, std::string_view clip, double blend_seconds) override;
 	void fire_effect(EntityId entity, const Vector3& point, const Vector3& direction, double strength) override;
 	void ragdoll(EntityId entity) override;
@@ -146,6 +149,7 @@ private:
 	std::unique_ptr<ScriptRuntime> runtime_;
 	std::uint64_t ticks_ = 0;
 	gameplay::InputFrame input_;
+	std::shared_ptr<const gameplay::InputBindings> input_names_;
 	std::map<EntityId, Transform> moved_;  // Local transforms scripts set, not applied yet.
 	std::set<EntityId> destroyed_;         // Not applied yet.
 	std::set<EntityId> waiting_;           // Attached, not started.

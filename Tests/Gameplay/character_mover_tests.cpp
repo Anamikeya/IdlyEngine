@@ -594,3 +594,61 @@ ENGINE_TEST(input_moves_a_character_relative_to_the_view)
 	ENGINE_CHECK(p.x > 3.5);
 	ENGINE_CHECK(std::abs(p.z) < 0.01);
 }
+
+// Milestone 10, slice 6: a ramp of a model's triangles (a Mesh collider) is walked up as a box ramp is.
+ENGINE_TEST(a_character_walks_up_a_mesh_ramp)
+{
+	Level l;
+	l.floor();
+	// 30 degrees, 8 m wide, rising towards -Z from the floor at z = -2 for 12 m along its face.
+	const float rise = 6.0f, run = 12.0f * std::cos(30.0f * std::numbers::pi_v<float> / 180);
+	std::vector<physics::Vec3> points{{-4, 0, -2}, {4, 0, -2}, {4, rise, -2 - run}, {-4, rise, -2 - run}};
+	auto ramp = physics::make_triangle_soup(std::move(points), {0, 1, 3, 1, 2, 3});
+	l.world->set_geometry_source([ramp](const AssetRef& model, std::string& problem) -> std::shared_ptr<const physics::TriangleSoup> {
+		if (model.path == "ramp.obj") return ramp;
+		problem = "no such model";
+		return nullptr;
+	});
+	ColliderComponent mesh;
+	mesh.shape = ColliderShape::Mesh;
+	mesh.model = AssetRef{1, "ramp.obj"};
+	Components c;
+	c.colliders = {mesh};
+	l.add("Ramp", at(0, 0, 0), c);
+	l.character({0, 0, 0});
+	l.begin();
+	ENGINE_CHECK(l.world->diagnostics().issues.empty());
+	l.ticks(10);
+	l.ticks(120, 0, -3);
+	const Vec3 p = l.position(l.hero);
+	ENGINE_CHECK(p.z < -4.0);
+	// On the face: its height there is (distance past the foot) * tan 30.
+	ENGINE_CHECK_NEAR(p.y, (-2 - p.z) * std::tan(30.0 * std::numbers::pi / 180), 0.05);
+	ENGINE_CHECK(l.state().grounded);
+}
+
+// Milestone 10, slice 6: the move axes from a stick walk a character at the speed they say.
+ENGINE_TEST(a_stick_half_way_walks_a_character_at_half_speed)
+{
+	Level l;
+	l.floor();
+	l.character({0, 0, 0});
+	l.begin();
+	l.ticks(10);
+	for (int i = 0; i < 60; ++i) {
+		InputFrame in;
+		in.move_y = 0.5f;
+		l.game->set_input(in);
+		l.game->pre_physics();
+		l.game->move_characters();
+		ENGINE_REQUIRE(static_cast<bool>(l.world->fixed_update(fixed_step, l.scene, l.bus, l.context)));
+		l.game->post_physics();
+	}
+	// With no camera, forward is -Z; half of the 4.5 m/s walk.
+	const physics::Vec3 v = l.state().velocity;
+	ENGINE_CHECK_NEAR(v.z, -2.25, 1e-3);
+	ENGINE_CHECK_NEAR(v.x, 0.0, 1e-3);
+	// Let go: it stops.
+	l.ticks(30);
+	ENGINE_CHECK_NEAR(l.state().velocity.z, 0.0, 1e-3);
+}

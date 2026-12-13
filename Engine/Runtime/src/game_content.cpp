@@ -277,8 +277,32 @@ void GameContent::add_references(const Scene &scene, std::set<assets::AssetId> &
         if (const auto &v = e.components.environment) add(v->image);
         if (const auto &p = e.components.emitter) add(p->effect);
         if (const auto &a = e.components.animator) add(a->clips);
+        for (const auto &k : e.components.colliders) add(k.model);
     }
 }
+std::shared_ptr<const physics::TriangleSoup> GameContent::collision_geometry(const AssetRef &ref, std::string &problem) const {
+    problem.clear();
+    const auto data = model(ref);
+    if (!data) { problem = "the model cannot be found or loaded"; return nullptr; }
+    if (!data->skin.empty()) { problem = "the model is skinned: its triangles follow its skeleton, so they cannot collide"; return nullptr; }
+    if (data->indices.size() < 3) { problem = "the model has no triangles"; return nullptr; }
+    auto found = soups_.find(data.get());
+    // Freed data's address can come back for other data.
+    if (found != soups_.end() && found->second.model.lock() != data) { soups_.erase(found); found = soups_.end(); }
+    if (found == soups_.end()) {
+        std::vector<physics::Vec3> points(data->vertices.size());
+        for (std::size_t i = 0; i < points.size(); ++i) {
+            const auto &p = data->vertices[i].position;
+            points[i] = {p[0], p[1], p[2]};
+        }
+        found = soups_.emplace(data.get(), SoupEntry{data, physics::make_triangle_soup(std::move(points), data->indices)}).first;
+    }
+    return found->second.soup;
+}
+physics::GeometrySource GameContent::geometry_source() const {
+    return [this](const AssetRef &ref, std::string &problem) { return collision_geometry(ref, problem); };
+}
+
 std::size_t GameContent::release_unused(const std::set<assets::AssetId> &used) {
     if (!database_) return 0;
     resources_.release_except(used);
@@ -295,6 +319,7 @@ std::size_t GameContent::release_unused(const std::set<assets::AssetId> &used) {
     std::erase_if(clip_sets_, [](const auto &entry) { return entry.second.model.expired() || entry.second.source.expired(); });
     std::erase_if(rigs_, [](const auto &entry) { return entry.second.model.expired(); });
     std::erase_if(flesh_, [](const auto &entry) { return entry.second.model.expired(); });
+    std::erase_if(soups_, [](const auto &entry) { return entry.second.model.expired(); });
     return freed;
 }
 

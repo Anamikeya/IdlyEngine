@@ -216,6 +216,8 @@ std::size_t apply_selection_tags(Scene &scene, const SelectionSet &selection) {
 }
 EditorSession::EditorSession() : edit_physics_(make_physics(false)) {
     (void)content_.mount(asset_folder());
+    // The edit view's mesh and hull colliders, from the project's models (Milestone 10).
+    edit_physics_->set_geometry_source(content_.geometry_source());
     content_.material_draft = [this](assets::AssetId id) -> const assets::MaterialData * {
         const auto found = material_drafts_.find(id);
         return found == material_drafts_.end() ? nullptr : &found->second;
@@ -933,6 +935,11 @@ std::vector<commands::Command> EditorSession::reference_edits(const std::functio
         if (auto emitter = e.components.emitter; emitter && fix(emitter->effect)) edits.emplace_back(commands::SetParticleEmitter{e.id, std::move(emitter)});
         if (auto animator = e.components.animator; animator && fix(animator->clips)) edits.emplace_back(commands::SetAnimator{e.id, std::move(animator)});
         if (auto script = e.components.script; script && fix_script_references(*script, fix)) edits.emplace_back(commands::SetScript{e.id, std::move(script)});
+        // Mesh and hull colliders name their model (Milestone 10).
+        auto colliders = e.components.colliders;
+        bool collider_changed = false;
+        for (auto &k : colliders) collider_changed |= fix(k.model);
+        if (collider_changed) edits.emplace_back(commands::SetColliders{e.id, std::move(colliders)});
     }
     return edits;
 }
@@ -1057,6 +1064,7 @@ Result<EditorSession::FixUpReport> EditorSession::fix_up_redirectors() {
             if (c.emitter) changed += fix(c.emitter->effect);
             if (c.animator) changed += fix(c.animator->clips);
             if (c.script) changed += fix_script_references(*c.script, fix);
+            for (auto &k : c.colliders) changed += fix(k.model);
         }
         if (!changed) continue;
         auto temporary = file; temporary += ".tmp";
@@ -1315,6 +1323,9 @@ PlayState EditorSession::play_state() const {
     if (!play_) return PlayState::Editing;
     return play_->paused() ? PlayState::Paused : PlayState::Playing;
 }
+bool EditorSession::scripts_take_input() const {
+    return play_ && !play_->paused() && play_->scripts() && !play_->game() && !simulating_ && !ejected_;
+}
 Result<void> EditorSession::play() {
     if (in_transaction()) return fail(ErrorCode::InvalidState, "Finish the drag before Play");
     if (play_) {
@@ -1328,6 +1339,8 @@ Result<void> EditorSession::start_play(const SceneSnapshot &snapshot, const std:
     options.host_poses = &poses_;
     options.timing = &timing_;
     options.scene = name;
+    play_input_ = gameplay::effective_bindings(project_settings().input);
+    options.input = play_input_;
     auto started = runtime::PlaySession::start(snapshot, content_, options);
     if (!started) return started.error();
     play_ = std::move(started.value());
@@ -2415,6 +2428,10 @@ void EditorSession::collect_script_messages() {
 }
 void EditorSession::set_game_input(const gameplay::InputFrame &input) {
     if (play_) play_->set_input(input);
+}
+std::shared_ptr<const gameplay::InputBindings> EditorSession::game_input_bindings() const {
+    if (play_ && play_input_) return play_input_;
+    return gameplay::effective_bindings(project_settings().input);
 }
 void EditorSession::note_recent_script_error(const scripting::ScriptError &error) {
     recent_script_errors_.push_back(error);

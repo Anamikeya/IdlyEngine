@@ -62,13 +62,17 @@ Quaternion compose(const Quaternion& a, const Quaternion& b)
 		a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w, a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z};
 }
 
-gameplay::Action action_or_throw(std::string_view name)
+// What engine.input knows, for the message about a name it does not.
+std::string known_inputs(const gameplay::InputBindings& names)
 {
-	const auto action = gameplay::action_named(name);
-	if (!action)
-		throw std::runtime_error("there is no action '" + std::string(name) +
-			"': MoveForward, MoveBack, MoveLeft, MoveRight, Jump, Sprint, Fire, Reload or Interact");
-	return *action;
+	std::string text;
+	const auto add = [&](std::string_view name) {
+		if (text.find("'" + std::string(name) + "'") == std::string::npos) text += std::string(text.empty() ? "" : ", ") + "'" + std::string(name) + "'";
+	};
+	for (const auto& action : names.actions) add(action.name);
+	for (const auto name : gameplay::action_names) add(name);
+	for (const auto& axis : names.axes) add(axis.name);
+	return text;
 }
 
 const char* cause_name(gameplay::DamageCause cause)
@@ -99,6 +103,7 @@ std::unique_ptr<ScriptWorld> ScriptWorld::create(Scene& scene, commands::Command
 ScriptWorld::ScriptWorld(Scene& scene, commands::CommandBus& bus, physics::ScenePhysics& physics, gameplay::Game* game, double dt, Setup setup)
 	: scene_(scene), bus_(bus), physics_(physics), game_(game), dt_(dt), setup_(std::move(setup))
 {
+	input_names_ = setup_.input ? setup_.input : gameplay::effective_bindings({});
 	runtime_ = std::make_unique<ScriptRuntime>(setup_.loader, setup_.limits, setup_.random_seed, this);
 }
 
@@ -118,8 +123,9 @@ void ScriptWorld::attach_new()
 
 void ScriptWorld::set_input(const gameplay::InputFrame& input)
 {
-	for (std::size_t i = 0; i < gameplay::action_count; ++i) input_.pressed[i] = input_.pressed[i] || input.pressed[i];
-	input_.held = input.held;
+	// Presses stay until a tick has seen them, named ones too (while the names are the same); so does mouse movement,
+	// added up over the frames that ran no tick.
+	input_.merge_later(input);
 }
 
 void ScriptWorld::pre_physics()
@@ -134,6 +140,8 @@ void ScriptWorld::pre_physics()
 	const Value dt[] = {dt_};
 	runtime_->call("tick", dt);
 	input_.pressed = {};
+	std::fill(input_.named_pressed.begin(), input_.named_pressed.end(), std::uint8_t{0});
+	input_.use_motion(); // A tick sees the mouse's movement once: the next one only what came after.
 	apply();
 	forget_gone();
 }
@@ -386,8 +394,26 @@ bool ScriptWorld::is_dynamic(EntityId entity) const
 
 // ---- Input ----
 
-bool ScriptWorld::held(std::string_view action) const { return input_.is_held(action_or_throw(action)); }
-bool ScriptWorld::pressed(std::string_view action) const { return input_.was_pressed(action_or_throw(action)); }
+// A name the game's bindings have but this tick's input does not (input from elsewhere, such as Android's touch, or
+// none yet) is up, and its axis 0. A name nobody has is a mistake in the script.
+bool ScriptWorld::held(std::string_view action) const
+{
+	if (const auto down = input_.down(action)) return *down;
+	if (input_names_->action_index(action)) return false;
+	throw std::runtime_error("there is no action '" + std::string(action) + "': " + known_inputs(*input_names_));
+}
+bool ScriptWorld::pressed(std::string_view action) const
+{
+	if (const auto down = input_.went_down(action)) return *down;
+	if (input_names_->action_index(action)) return false;
+	throw std::runtime_error("there is no action '" + std::string(action) + "': " + known_inputs(*input_names_));
+}
+double ScriptWorld::axis(std::string_view name) const
+{
+	if (const auto value = input_.axis(name)) return *value;
+	if (input_names_->axis_index(name)) return 0;
+	throw std::runtime_error("there is no axis '" + std::string(name) + "': " + known_inputs(*input_names_));
+}
 
 // ---- Animation, effects, ragdolls ----
 

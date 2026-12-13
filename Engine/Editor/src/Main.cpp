@@ -392,7 +392,11 @@ int main(int argc, char **argv) {
             }
             // MCP calls run here, between frames, before the update: they see what the user saw last frame.
             ui.pump_mcp();
-            if (auto *game = session.game(); game && game_input.captured) session.set_game_input(game_input.feed(host.window, *game));
+            // Whenever Play runs with the mouse held, game or not: a scene of characters and scripts alone reads input too.
+            if (game_input.captured && session.play_state() != editor::PlayState::Editing) {
+                game_input.use(session.game_input_bindings());
+                session.set_game_input(game_input.feed(host.window, session.game(), std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed)));
+            }
             const auto update_start = std::chrono::steady_clock::now();
             const auto scripts_before = session.timing().scripts;
             session.update(elapsed);
