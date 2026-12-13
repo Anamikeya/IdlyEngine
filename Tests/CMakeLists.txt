@@ -38,6 +38,11 @@ if(TARGET engine::gameplay)
 		LABELS gameplay physics integration
 		SOURCES Gameplay/character_mover_tests.cpp
 		LIBRARIES engine::gameplay)
+	# Milestone 10: the third-person camera's orbit and spring arm in a level of walls and a low ceiling.
+	gameengine_add_test_executable(third_person_camera_tests
+		LABELS gameplay physics integration
+		SOURCES Gameplay/third_person_camera_tests.cpp
+		LIBRARIES engine::gameplay)
 endif()
 
 # ozz-animation as the engine builds it, and Engine/Animation on it.
@@ -82,7 +87,7 @@ endif()
 if(TARGET engine::runtime)
 	gameengine_add_test_executable(runtime_tests
 		LABELS runtime integration
-		SOURCES Runtime/runtime_tests.cpp Runtime/vertex_animation_tests.cpp
+		SOURCES Runtime/runtime_tests.cpp Runtime/vertex_animation_tests.cpp Runtime/interpolation_tests.cpp
 		LIBRARIES engine::runtime)
 	target_compile_definitions(runtime_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
 endif()

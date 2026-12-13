@@ -151,8 +151,8 @@ the end of the ticks before physics, and at the end of the events and late ticks
 | `engine.spawn(entity[, position[, rotation]])` | A copy of the entity and what is under it, at the root; its scripts start on the next tick |
 | `engine.raycast(origin, direction[, distance[, ignore]])` | The first collider along the ray, as `{entity, point, normal, distance}`, or `nil` |
 | `engine.ticks()`, `engine.time()` | Steps, and seconds, since Play began |
-| `engine.input.held(action)`, `engine.input.pressed(action)` | `MoveForward`, `MoveBack`, `MoveLeft`, `MoveRight`, `Jump`, `Sprint`, `Fire`, `Reload`, `Interact` (E). Only while the game has the mouse |
-| `engine.game.active()` | The scene runs a game: an entity has a `game_mode`, `player` or `character_mover` behavior |
+| `engine.input.held(action)`, `engine.input.pressed(action)` | `MoveForward`, `MoveBack`, `MoveLeft`, `MoveRight`, `Jump`, `Sprint`, `Fire`, `Reload`, `Interact` (E), `Shoulder` (Q). Only while the game has the mouse |
+| `engine.game.active()` | The scene runs a game: an entity has a `game_mode`, `player`, `character_mover` or `third_person_camera` behavior |
 | `engine.game.score()`, `add_score(points[, message])`, `announce(message)` | |
 | `engine.game.time_left()`, `add_time(seconds)`, `give_ammo(rounds)`, `targets_left()` | A game of characters alone (no `game_mode` or `player`) has no time limit: `time_left()` is `math.huge` |
 | `engine.game.targets()` | The targets still standing, as entities in ID order: not destroyed, and not fallen into a ragdoll |

@@ -89,6 +89,10 @@ public:
     // What the device affords over what each scene asks for: a phone draws no ambient occlusion or bloom, and simpler
     // shadows. Only the view's switches and limits are used; `shown`, `outline` and `debris` are the game's own.
     void set_view_limits(const runtime::ScenePartsOptions &limits) { limits_ = limits; }
+    // Render interpolation (Milestone 10): frames draw between the last two ticks (on by default). The headless runner
+    // turns it off, so a frame shows the tick it follows.
+    void set_interpolation(bool on) { interpolate_ = on; }
+    bool interpolation() const { return interpolate_; }
 
     runtime::PlaySession &run() { return *run_; }
     const runtime::PlaySession &run() const { return *run_; }
@@ -126,6 +130,7 @@ private:
     std::unique_ptr<runtime::PlaySession> run_;
     Screen screen_ = Screen::Start, settings_return_ = Screen::Start;
     bool quit_ = false;
+    bool interpolate_ = true;
     std::uint64_t runs_ = 0, sessions_ = 0, frames_ = 0, script_errors_ = 0;
     runtime::ScenePartsOptions limits_;
     std::vector<std::string> messages_;

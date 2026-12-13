@@ -73,6 +73,11 @@ mouse's look and the actions, one fixed step of the game, the camera's view, the
 places effects, so it is made each tick even with nothing to draw). A won or lost game goes on to the end screen and the
 ticks go on with nothing held, so a run always writes the lines it was asked for.
 
+A window's frames are drawn between the last two ticks (render interpolation, Milestone 10: each moving entity, debris
+and the camera at how far the clock is into the next tick), so motion is smooth at any refresh rate. A headless frame
+follows a whole tick and is drawn as that tick left it. Interpolation is only drawn: ticks, the state JSON and replays
+are the same with it or without it.
+
 Errors go to stderr, never to a dialog, and the exit code is 1; a run that went to the end exits with 0, whatever
 happened in the game. The player is a Windows program, not a console one: from a console it writes to that console, and
 redirected (CTest, a pipe, `> file`) it writes where it was sent. Git Bash and CTest wait for it to end; PowerShell
@@ -97,7 +102,7 @@ tick 120: hold move_y -1.0          # an axis, until released
 ```
 
 - `hold`, `press` and `release` take one or more actions: `MoveForward`, `MoveBack`, `MoveLeft`, `MoveRight`, `Jump`,
-  `Sprint`, `Fire`, `Reload`, `Interact`, as Lua's `engine.input` names them. An action is pressed on the first tick it
+  `Sprint`, `Fire`, `Reload`, `Interact`, `Shoulder`, as Lua's `engine.input` names them. An action is pressed on the first tick it
   is held. `hold` takes a single tick (held until released) or a range; `press` and `release` take a single tick.
 - `move_x` and `move_y` take a value from -1 to 1. Until real axes come (slice 6) they stand for the digital actions:
   `move_y` 0.5 or more is `MoveForward`, -0.5 or less `MoveBack`; `move_x` 0.5 or more is `MoveRight`, -0.5 or less

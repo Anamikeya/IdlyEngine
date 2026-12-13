@@ -21,13 +21,13 @@ toolkit and a third-person core). Reports `docs/MILESTONE_<N>_REPORT.md` say wha
 | `Engine/Commands` | `CommandBus`: typed, validated scene changes with undo and redo |
 | `Engine/Renderer` | `RenderSnapshot` (`engine::renderer`), the Filament desktop renderer (`DesktopRenderer`, WGL, ImGui backend) and `materials/` |
 | `Engine/Physics` | `engine::physics` on Box3D, `scene_physics.h` (`engine::physics_scene`, the scene bridge), ragdolls |
-| `Engine/Gameplay` | `game.h`: the built-in rules driven by `BEHAVIOR` records (player, weapon, enemy, pickup, mover, horde_spawner...); `character_mover.h` (a kinematic capsule on Box3D's mover queries, the `character_mover` behavior); `input.h` |
+| `Engine/Gameplay` | `game.h`: the built-in rules driven by `BEHAVIOR` records (player, weapon, enemy, pickup, mover, horde_spawner...); `character_mover.h` (a kinematic capsule on Box3D's mover queries, the `character_mover` behavior); `third_person_camera.h` (orbit, shoulder and spring arm, the `third_person_camera` behavior); `input.h` |
 | `Engine/Assets` | `engine::assets`: asset database, `.meta` ids, importers (glTF, OBJ, images, `.material`, `.effect`), content packs, virtual paths |
 | `Engine/Effects` | CPU particles from `.effect` assets, visual only |
 | `Engine/Animation` | Skeletal animation on ozz (poses for skinning; never stored in the scene) |
 | `Engine/Horde` | Crowds simulated as one group (flow field, spatial hash), plain C++ |
 | `Engine/Scripting` | Lua runtime, sandbox and per-entity script instances (`script_world.h`); bindings in `src/script_runtime.cpp` |
-| `Engine/Runtime` | `play_session.h` (a running game, shared by the editor's Play and the player), `project_settings.h` (`Game.project`), `project_templates.h` |
+| `Engine/Runtime` | `play_session.h` (a running game, shared by the editor's Play and the player), `transform_history.h` (render interpolation: frames drawn between the last two ticks), `project_settings.h` (`Game.project`), `project_templates.h` |
 | `Engine/Package` | Cooking (`cook.h`) and Package Project (`package.h`): `<Game>.exe` + `<Game>.pak` |
 | `Engine/Player` | `engine_player.exe`, the standalone player (`docs/PLAYER.md`) |
 | `Engine/Editor` | `engine_editor.exe`; `EditorSession` (no window, testable) in `include/engine/editor`, panels in `src/ui` |

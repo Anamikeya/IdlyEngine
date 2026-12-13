@@ -911,6 +911,39 @@ RayHit PhysicsWorld::cast_ray(Vec3 origin, Vec3 translation, const RayFilter& fi
 	return out;
 }
 
+RayHit PhysicsWorld::cast_sphere(Vec3 origin, float radius, Vec3 translation, const RayFilter& filter) const
+{
+	RayHit out;
+	if (!valid() || !is_finite(origin) || !is_finite(translation) || !is_finite_positive(radius)) {
+		return out;
+	}
+	b3QueryFilter query = b3DefaultQueryFilter();
+	query.categoryBits = filter.category_bits;
+	query.maskBits = filter.mask_bits;
+	// The same closest-hit sink as rays: CastShape reports through the same callback type.
+	ClosestRay closest;
+	if (!filter.ignore_body.is_null()) {
+		closest.ignore = decode(filter.ignore_body);
+		closest.has_ignore = true;
+	}
+	// One point at the query's origin with a radius: a sphere. Proxy points are relative to the origin.
+	const b3Vec3 center{0.0f, 0.0f, 0.0f};
+	const b3ShapeProxy proxy{&center, 1, radius};
+	b3World_CastShape(impl_->world, b3ToPos(to_b3(origin)), &proxy, to_b3(translation), query, &ClosestRay::report, &closest);
+	if (!closest.hit) {
+		return out;
+	}
+	const b3BodyId body = b3Shape_GetBody(closest.shape);
+	out.hit = true;
+	out.body = encode(body);
+	out.collider = encode(closest.shape);
+	out.user_key = impl_->key_of(body);
+	out.point = from_b3(b3ToVec3(closest.point));
+	out.normal = from_b3(closest.normal);
+	out.fraction = closest.fraction;
+	return out;
+}
+
 namespace {
 
 // Which shapes a mover query sees. Box3D's mover queries filter on category bits only, so sensors are skipped here.

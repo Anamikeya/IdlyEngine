@@ -190,6 +190,8 @@ Result<void> run_headless(PlayerGame &game, const HeadlessOptions &options, std:
         for (const auto &m : game.take_messages())
             if (options.message) options.message(m);
     };
+    // Each frame follows a whole tick: drawn as that tick left it, not between it and the one before.
+    game.set_interpolation(false);
     if (game.screen() == Screen::Start)
         if (const auto played = game.choose(Choice::Play); !played) return played.error();
     said();

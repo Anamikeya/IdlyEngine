@@ -295,3 +295,33 @@ Cut order if time runs short:
 - Found while merging: two `runtime_tests` cases shared one temporary folder and failed when CTest ran them at once
   (now one folder each); and `engine_player --no-dialogs` still showed a dialog for a bad argument (now no dialog
   when `--no-dialogs`, `--headless` or a headless switch is given). Windows 772/772.
+
+### Slice 5: render interpolation and the third-person camera (done)
+
+- Render interpolation (`Engine/Runtime/transform_history.h`): a play session keeps each entity's local transform at
+  the start and end of every tick, and the debris' poses before it. Frames draw what moved in the last tick between the
+  two, at `PlaySession::interpolation_alpha()` (what `update()` has left over the fixed step; 1 while paused), composed
+  up the parents, so the first-person view the host turns between ticks stays live under an interpolated body. The
+  player and the editor's Play both use it through `ScenePartsOptions::world` and the explicit-camera
+  `extract_frame`. A move of more than 2 m in one tick (a respawn, a script putting something elsewhere), a new entity
+  and a new or loaded run are drawn where they are. Ticks never read the history, so runs, replays and the headless
+  JSON are unchanged; the headless runner draws each frame as its tick left it.
+- `PhysicsWorld::cast_sphere` (`b3World_CastShape` with a one-point proxy) and `ScenePhysics::cast_sphere`.
+- `ThirdPersonCamera` (`Engine/Gameplay/third_person_camera.h`), the `third_person_camera` behavior on a root camera:
+  orbits `target` (an entity ID; 0: the first character) with the look input at its own sensitivity, within
+  `pitch_min`/`pitch_max`; a shoulder offset that the new `Shoulder` action (Q) swaps, easing across; a pivot that
+  follows smoothly; a spring arm that sweeps a sphere from inside the target to the shoulder and back along the arm,
+  in at once when blocked, out at `return_rate`; and a drift round behind a moving target after `recenter_delay`
+  without look input. Characters then move relative to its yaw. With nothing to follow it reports it and stays put.
+- Tests: `third_person_camera_tests` (10 cases: `cast_sphere`, following, a scripted orbit of a corridor with a low
+  ceiling never inside geometry, pulled in within one tick and eased back out, pitch limits and look-relative
+  movement, shoulder swap, drift behind, no target, a `target` value, determinism); in `runtime_tests` the history
+  (blending, parents, teleports, new entities, host writes), drawn positions between the two tick states at 144 Hz,
+  a third-person camera at 144 Hz with no repeated or backwards positions, and a run drawn at 144 Hz equal tick for
+  tick to one never drawn; in `play_parity_tests` the editor's Play and the player drawing identical frames at 144 Hz
+  with the camera between its two tick states. Windows 781/781 (this build has GNS off, so without the 7
+  `networking_gns_tests`).
+- Not done: ragdoll joint poses, skinned poses and horde agents are drawn as their last tick left them (they are
+  posed per tick on other paths); gamepad orbit waits for slice 6's input; no `engine.camera` Lua table (the game's
+  `switch_shoulder()` and the Shoulder action cover it for now). The camera moves in ticks; the mouse turns its yaw at
+  once for movement, and the drawn view catches up through interpolation.

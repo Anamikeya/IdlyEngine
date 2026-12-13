@@ -218,7 +218,7 @@ function engine.ticks() end
 ---@return number
 function engine.time() end
 
----@alias engine.Action "MoveForward"|"MoveBack"|"MoveLeft"|"MoveRight"|"Jump"|"Sprint"|"Fire"|"Reload"|"Interact"|string
+---@alias engine.Action "MoveForward"|"MoveBack"|"MoveLeft"|"MoveRight"|"Jump"|"Sprint"|"Fire"|"Reload"|"Interact"|"Shoulder"|string
 
 --- Input by action, only while the game has the mouse. Unknown actions are an error.
 ---@class engine.input
