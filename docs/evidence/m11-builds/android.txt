@@ -1,0 +1,18 @@
+Milestone 11 slice 11: the final Android build, 2026-12-14
+Branch milestone-11 at b07a2ec, no tracked file modified (git_state.txt).
+
+Build: tools\android.cmd cmake --build build-m8-android-arm64 (preset android-arm64-release, arm64-v8a, GNS on),
+host tools from build-m8-windows-msvc-release (built first, windows.txt).
+
+- First run: exit 0, "ninja: no work to do." (already built from this commit), 0 warnings.
+- After the engine sources were touched (windows.txt, time stamps only): exit 0, 183 steps, every engine object,
+  library, test program and the three APKs rebuilt. Lines containing "warning" (case ignored): 0.
+
+APKs (build-m8-android-arm64/apk/), as the build printed them and in bytes
+  [179/183] Building ThirdPerson.apk       ThirdPerson.apk     19,285,273 bytes (18.4 MB)
+  [180/183] Building PhysicsShooter.apk    PhysicsShooter.apk  35,865,882 bytes (34.2 MB)
+  [181/183] Building DeadSignal.apk        DeadSignal.apk      30,303,521 bytes (28.9 MB)
+(each with its .apk.idsig beside it; sizes the same as slice 10's build, docs/evidence/m11-touch/touch_tests.txt)
+
+Device tests: no phone reachable (adb devices listed no device). The APKs were built, not installed or run;
+run_android_tests.ps1 was not run.

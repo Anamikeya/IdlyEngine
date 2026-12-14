@@ -8,8 +8,9 @@ An agent-first C++20 game engine for Windows (MSVC) and Android (arm64): Filamen
 ozz-animation, Lua 5.4 through sol2, an ImGui editor, a standalone player, packaging, LAN networking over
 GameNetworkingSockets (GNS). All content is plain text, so code can read and write it.
 
-Milestones run in order; the current one is in the newest `docs/MILESTONE_<N>_PLAN.md` (Milestone 10: an agent
-toolkit and a third-person core). Reports `docs/MILESTONE_<N>_REPORT.md` say what was done and what was not.
+Milestones run in order; the current one is in the newest `docs/MILESTONE_<N>_PLAN.md` (Milestone 11: the
+animation graph, the shooter's player on `CharacterMover`, drawing between ticks, touch for a game's own input).
+Reports `docs/MILESTONE_<N>_REPORT.md` say what was done and what was not.
 
 ## Layout
 
@@ -253,7 +254,7 @@ update the stub with every binding you add or change.
 ## Working rules
 
 - **Never merge into `main` or push** without the user's explicit approval for that merge or push.
-- Work on the milestone branch (`milestone-10` now) and commit each finished, tested slice there; nothing is
+- Work on the milestone branch (`milestone-11` now) and commit each finished, tested slice there; nothing is
   committed to `main` directly.
 - **Real input** (moving the user's mouse or pressing keys) only through `Tests/RealInput/InputDriver.psm1` and scripts
   built on it: it waits for an idle desktop and stops when the target loses focus, the cursor moves or another window

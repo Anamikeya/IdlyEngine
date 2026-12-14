@@ -33,6 +33,7 @@ powershell -ExecutionPolicy Bypass -File Tests/RealInput/milestone6_shooter.ps1 
 powershell -ExecutionPolicy Bypass -File Tests/RealInput/milestone7_player.ps1 -Player <engine_player.exe> -Output <folder>
 powershell -ExecutionPolicy Bypass -File Tests/RealInput/milestone7_package.ps1 -Editor <engine_editor.exe> -Output <folder>
 powershell -ExecutionPolicy Bypass -File Tests/RealInput/milestone7_shipped.ps1 -Editor <engine_editor.exe> -Output <folder>
+powershell -ExecutionPolicy Bypass -File Tests/RealInput/milestone11.ps1 -Editor <engine_editor.exe> -Output <folder>
 ```
 
 They use a settings folder of their own (`--config-dir`, and the player's `--user-dir`) and find controls by name (`--ui-map`).
@@ -148,6 +149,10 @@ folder: what it loads (its runtime from its folder, nothing from the build, the 
 scripted vault (the shut gate holding the player, its room's targets opening it, E at the button paying once), the rest of
 the targets and the win, Play again with R, the loss when the clock runs out with nobody at the controls, and a resolution
 set from the start screen's Settings kept when the game is started again (see `docs/evidence/m7-shipped/`).
+`Tests/RealInput/milestone11.ps1` (Milestone 11, slice 11) opens a copy of the Third Person template with `--project`
+alone and checks its level opens with nothing in Undo History, walks the character to the goal in Play with real keys
+(W, Space, Shift, C), and holds a real gizmo drag while a change is sent through `engine_mcp`: the change waits for the
+drag, or is answered "busy" after 2 s while the button is still down (see `docs/evidence/m11-realinput/`).
 
 `Tests/Performance/milestone5_performance.ps1` measures the Release editor playing the sample and its stress scene
 (`stress_test.scene`: ten enemies in view and ten fountains of 500 particles). Each run is `engine_editor --scene <file>

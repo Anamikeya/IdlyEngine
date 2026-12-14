@@ -1,8 +1,8 @@
 # Milestone 11 plan: the animation graph
 
 Branch `milestone-11`, worktree `D:\AI\GameEngine-Integration`, from `main` at `85fef1e` (Milestone 10 merged).
-**Status: approved, in progress.** Slice 0 (the GNS loopback patch) is done as `7ff69e0`. Do not merge into `main`
-without the user's approval.
+**Status: done.** Slices 0 to 11 are committed on `milestone-11`; the report is `docs/MILESTONE_11_REPORT.md`. Do not
+merge into `main` without the user's approval.
 Approval: 2026-12-14, "Approve all (Recommended)": every decision in section 6 takes its recommended option. For
 decision 8 the user will sign the Claude Code CLI in and pair the phone; no gamepad is on hand, so the real gamepad
 check is reported as not verified.
@@ -398,7 +398,7 @@ touch_button "Roll" at 168 52 radius 28 label "ROLL"
 | 8 | `engine.camera` | Its tests in `script_world_tests` and `third_person_camera_tests`; stubs match |
 | 9 | Editor start-up scene and history, elevation message, id docs, test margins | Start-up tests without a window; `clear_history` tests; real-input scripts that need the cube still get it; no elevated process started |
 | 10 | Touch controls for named actions and axes; Third Person APK | Touch tests on Windows; the shooter's layout equals the recorded host layout; `dead_signal_apk` builds and `dead_signal_tests` pass; Android builds with no warnings |
-| 11 | Real input, Claude Code end to end, builds, the report | Section 7; `docs/MILESTONE_11_REPORT.md` |
+| 11 | Real input, Claude Code end to end, builds, the report | **Done**: section 7 in `docs/MILESTONE_11_REPORT.md` (phone and gamepad not verified); 979/979 |
 
 Each slice is one commit on `milestone-11`, built in `build-m8-windows-msvc-release` with no warnings, with its tests,
 the full suite passing and plan section 8 updated.
@@ -1186,6 +1186,20 @@ Evidence goes into `docs/evidence/m11-firewall/` (slice 0), `m11-animgraph/`, `m
   (`build-m8-android-arm64`) 0 warnings, the three APKs built (`ThirdPerson.apk` 18.4 MB, `PhysicsShooter.apk`,
   `DeadSignal.apk`). Not verified: touch on a phone (feel, reach, multi-touch, Dead Signal's twin sticks, the Third
   Person APK playing), as no phone was used.
+
+### Slice 11: real input, Claude Code end to end, builds, the report (done)
+
+- Real input on `build-m8-windows-msvc-release` with the focus and idle guards: the new `Tests/RealInput/milestone11.ps1`
+  17/17 (start-up with `--project` alone, the walk to the goal with real keys, the busy wait against a real drag),
+  `shooter_acceptance.ps1` all 26 steps and `milestone6_shooter.ps1` 14/14 on the kinematic player, `editor_ux_phase1.ps1`
+  39/39. Runs stopped by the desktop being in use are kept in `docs/evidence/m11-realinput/stopped_runs/`. One fix in
+  `milestone11.ps1`: `Hide-Paths` also replaces the doubly escaped JSON form of the scratch path.
+- Claude Code CLI 2.1.346, signed in, extended the Third Person level, changed `Character.animgraph` (idle at half
+  speed), saw it in Play, won and saved, choosing its own calls (`docs/evidence/m11-mcp/claude-code-2026-12-14/`). A
+  first run lost its editor process partway; the second succeeded.
+- Final builds: Windows 0 warnings after touching all 280 engine sources, 979/979; Android 0 warnings, three APKs
+  (`docs/evidence/m11-builds/`). No phone, no gamepad.
+- `docs/MILESTONE_11_REPORT.md`; `CLAUDE.md` names Milestone 11; `docs/testing/README.md` lists `milestone11.ps1`.
 
 ## 9. Left for later
 

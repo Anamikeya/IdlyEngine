@@ -1,0 +1,6 @@
+PASS   With --project alone, the editor opens the template's level: its entities, no starter cube, nothing unsaved  [entities 30 (level.scene has 30), dirty 0, Row.Player shown True, Row.Cube shown False]
+PASS   Undo History is empty after start-up (game log)  [history 0/0]
+PASS   editor_status names Scenes/level.scene, with no undo steps  [discovery file True, scene Scenes/level.scene, history 0/0, dirty False]
+STOPPED  The cursor moved without this driver (someone is using the desktop): stopping.
+PASS   The template is unchanged, and the user's own MCP discovery folder got no file  [32 template files compared; default folder 0 files before, 0 after]
+4 of 4 passed; the run stopped early
