@@ -206,6 +206,8 @@ if(GAMEENGINE_WITH_GNS)
 	set(BUILD_TOOLS OFF CACHE BOOL "" FORCE)
 	set(ENABLE_ICE OFF CACHE BOOL "" FORCE)
 	add_subdirectory("${GAMEENGINE_RESOURCES_DIR}/GameNetworkingSockets" "${CMAKE_BINARY_DIR}/_deps/gns" EXCLUDE_FROM_ALL SYSTEM)
+	include("${CMAKE_CURRENT_LIST_DIR}/thirdparty/gns_loopback/gns_loopback.cmake")
+	gameengine_patch_gns_loopback_client(GameNetworkingSockets_s "${GAMEENGINE_RESOURCES_DIR}/GameNetworkingSockets")
 	if(USE_CRYPTO STREQUAL "OpenSSL" AND DEFINED boringssl_INSTALL_DIR)
 		# Two OpenSSL calls GNS makes are gone from BoringSSL: a patched copy of the HMAC file replaces the original,
 		# and a force-included header stands in for CRYPTO_cleanup_all_ex_data. Resources stay untouched.

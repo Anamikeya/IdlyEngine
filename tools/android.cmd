@@ -13,6 +13,9 @@ rem The SDK's CMake (3.31.5, or else the newest under %ANDROID_HOME%\cmake) and 
 rem The exit code is the command's.
 setlocal
 
+rem Filament refuses to configure when MSYSTEM is set, and Git Bash sets it for every program it starts.
+set "MSYSTEM="
+
 cd /d "%~dp0.."
 if errorlevel 1 exit /b 1
 set "REPO=%CD%"

@@ -1,0 +1,8 @@
+﻿program: D:\AI\GameEngine-Integration\build-m8-windows-msvc-release\bin\networking_gns_tests.exe --run gns_handshake_and_reliable_messages_over_udp
+exit code: 0
+samples: 161
+UDP endpoints owned by the process:
+  127.0.0.1:29142
+  127.0.0.1:55575
+output:
+[PASS] gns_handshake_and_reliable_messages_over_udp (37.51 ms)

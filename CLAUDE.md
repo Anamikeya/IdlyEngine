@@ -67,15 +67,16 @@ cmd /c "tools\msvc.cmd cmake --preset windows-msvc-release -B build-m11-windows-
   binds a UDP socket to a non-loopback address; a rule is per program path, so every new build folder asks again.
   Tests that open sockets bind 127.0.0.1: GNS listen sockets through `GnsConfig::listen_address = "127.0.0.1"`, the
   LAN beacon test through `BeaconListener::create(port, "127.0.0.1")`. GNS's *client* sockets
-  (`ConnectByIPAddress`) still bind 0.0.0.0 on an ephemeral port and GNS has no option to change that, so the six
-  `networking_gns_tests` cases that connect may still raise the prompt from a new folder: run `-L gns` only in the
-  working folder (its programs are already allowed), and never from a new one; use `-LE gns` there. A prompt is the
-  user's to answer; never click it, and say so in the report.
+  (`ConnectByIPAddress`) bound 0.0.0.0 in GNS as shipped; since Milestone 11 a patched copy of GNS's socket thread
+  (`cmake/thirdparty/gns_loopback`, made at configure time; resources untouched) binds loopback when the remote is
+  loopback, and `gns_client_to_loopback_binds_only_loopback` checks it (`docs/evidence/m11-firewall/`). No run from a
+  new folder has confirmed that no prompt appears, so still run `-L gns` in the working folder and `-LE gns` in a new
+  one. A prompt is the user's to answer; never click it, and say so in the report.
 
 - Presets (`CMakePresets.json`): `windows-msvc-debug`, `windows-msvc-release`, `windows-msvc-ci` (RelWithDebInfo,
   warnings as errors, strict dependency lock), `linux-gcc-debug` (unverified), `android-arm64-release`. Presets put
   output in `build/<preset>`; this machine uses `-B build-<tag>-<preset>` folders instead (both are gitignored).
-- `GAMEENGINE_WITH_GNS` is OFF by default. Without it `networking_gns_tests` (8 tests) and the `dead_signal` game are
+- `GAMEENGINE_WITH_GNS` is OFF by default. Without it `networking_gns_tests` (9 tests) and the `dead_signal` game are
   not built. Keep it ON in the working folder.
 - Other options: `GAMEENGINE_WITH_PHYSICS`, `_ANIMATION`, `_SCRIPTING`, `GAMEENGINE_BUILD_EDITOR` (all ON),
   `GAMEENGINE_WARNINGS_AS_ERRORS`. See `docs/build/building.md`.

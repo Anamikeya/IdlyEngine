@@ -1,0 +1,8 @@
+﻿program: D:\AI\GameEngine-Integration\build-m8-windows-msvc-release\bin\networking_gns_tests.exe --run gns_server_sees_a_client_leave
+exit code: 0
+samples: 137
+UDP endpoints owned by the process:
+  127.0.0.1:28046
+  127.0.0.1:50422
+output:
+[PASS] gns_server_sees_a_client_leave (31.86 ms)

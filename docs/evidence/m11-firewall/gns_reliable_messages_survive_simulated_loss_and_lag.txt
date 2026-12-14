@@ -1,0 +1,8 @@
+﻿program: D:\AI\GameEngine-Integration\build-m8-windows-msvc-release\bin\networking_gns_tests.exe --run gns_reliable_messages_survive_simulated_loss_and_lag
+exit code: 0
+samples: 9124
+UDP endpoints owned by the process:
+  127.0.0.1:28462
+  127.0.0.1:55576
+output:
+[PASS] gns_reliable_messages_survive_simulated_loss_and_lag (3024.49 ms)

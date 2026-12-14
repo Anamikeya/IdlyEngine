@@ -1,0 +1,8 @@
+﻿program: D:\AI\GameEngine-Integration\build-m8-windows-msvc-release\bin\networking_gns_tests.exe --run gns_unreliable_messages_arrive_on_a_clean_network
+exit code: 0
+samples: 324
+UDP endpoints owned by the process:
+  127.0.0.1:27899
+  127.0.0.1:50423
+output:
+[PASS] gns_unreliable_messages_arrive_on_a_clean_network (95.70 ms)
