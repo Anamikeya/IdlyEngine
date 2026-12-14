@@ -90,6 +90,30 @@ struct AnimatorInput {
 	bool playing = true;                  // False holds the start pose: the editor with its preview off.
 	Matrix world = identity;              // Where the entity is; joint_world() and IK targets use it.
 	std::vector<assets::ClipEvent> events; // Of the clip source, for any of its clips.
+	// An animation graph (Milestone 11) picks the clips instead of `clip`, `loop` and `start_time`. A new graph (another
+	// pointer: a hot-reloaded revision too) starts the animator again, as new clips do. Null: today's clip and crossfade.
+	std::shared_ptr<const assets::AnimGraphData> graph;
+};
+
+// Something wrong found when an animator binds its graph to its clips (a clip the model does not have), once per bind.
+struct AnimationIssue {
+	std::uint64_t entity = 0;
+	std::string message;
+};
+
+// A parameter of a graph animator and its value now (bools and triggers 0 or 1).
+struct GraphParam {
+	std::string name;
+	assets::AnimParamType type = assets::AnimParamType::Float;
+	double value = 0;
+};
+
+// One clip a graph animator blends now: its state (empty for a clip `play` started), clip, weight (the state's share of
+// the fade times the point's share of its blend space) and time in the clip.
+struct GraphLayer {
+	std::string state;
+	std::string clip; // Empty where a missing clip holds the rest pose.
+	double weight = 0, time = 0;
 };
 
 // A clip event a tick crossed, in the order they happened.
@@ -119,6 +143,13 @@ struct AnimatorStatus {
 	std::string layered;       // The additive clip playing on top, if any.
 	double layered_weight = 0;
 	bool ik_reached = true;    // Every IK chain reached its target on the last update.
+	// With a graph, `clip` is the heaviest point of the target state (the one being faded into) from the tick it becomes
+	// the target, `fading_from` the heaviest clip of the heaviest state fading out, and `fade` the target's weight.
+	bool graph = false;        // Driven by an animation graph.
+	bool graph_held = false;   // Its transitions are held (hold_graph: a ragdoll).
+	std::string state;         // The target state; empty while a clip `play` started holds the animator.
+	std::vector<GraphParam> params;  // In the graph's order.
+	std::vector<GraphLayer> layers;  // Oldest state first, then each state's points in order; weights sum to 1.
 };
 
 struct Stats {
@@ -166,6 +197,28 @@ public:
 	Result<void> set_paused(std::uint64_t entity, bool paused);
 	// Replaces the entity's IK chains; empty removes them. Applied after the clips on every update.
 	Result<void> set_ik(std::uint64_t entity, std::vector<TwoBoneIK> chains);
+
+	// ---- Animation graphs (Milestone 11, plan 2.2) ----
+	// On a graph animator, update() first takes at most one transition (`any` ones first, then the target state's own,
+	// each in file order; an `any` one never into the state already targeted), then clears every trigger, then advances
+	// each fading state. A transition pushes its state on a fade stack of at most three: the states fading out keep their
+	// shares, so an interrupted fade does not pop (a fourth drops the lightest, a pop of at most its weight, a third or
+	// less). `exit` counts playback seconds (scaled by the animator's speed). Clip events come only from the clip
+	// reported in `clip`. `play` moves a graph animator into a clip of its own (state "") until set_state or an `any`
+	// transition takes it out; `set_time` sets the target's time and ends the fade. Each call but hold_graph: NotFound for no animator, no graph or an unknown
+	// name, InvalidArgument for a value of the wrong type or out of range.
+	Result<void> set_param(std::uint64_t entity, std::string_view name, double value); // A float parameter; finite.
+	Result<void> set_param(std::uint64_t entity, std::string_view name, bool value);   // A bool parameter.
+	// Sets a trigger until a transition uses it or the next update ends (a held graph's update too).
+	Result<void> trigger(std::uint64_t entity, std::string_view name);
+	[[nodiscard]] Result<GraphParam> param(std::uint64_t entity, std::string_view name) const;
+	// Fades to a state over `blend_seconds` (none: the graph's default blend; 0 cuts). The target state already: nothing.
+	Result<void> set_state(std::uint64_t entity, std::string_view state, std::optional<double> blend_seconds = std::nullopt);
+	// Holds the graph's transitions (a ragdoll); its clips keep their place and triggers set meanwhile are dropped.
+	// NotFound only for no animator: on an animator with no graph it is recorded and does nothing.
+	Result<void> hold_graph(std::uint64_t entity, bool held);
+	// Issues found binding graphs since the last call, oldest first.
+	std::vector<AnimationIssue> take_issues();
 
 private:
 	struct Impl;

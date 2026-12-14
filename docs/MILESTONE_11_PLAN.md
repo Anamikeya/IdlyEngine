@@ -151,8 +151,8 @@ transition land locomotion exit 0.35
   **at most one transition is taken per tick**, so there are no loops and the result is deterministic.
 - An `any` transition is never taken into the state that is already current (roll does not restart roll while the
   trigger is held); there is no "restart" in this milestone.
-- `exit` is seconds in the state; `exit_ratio` the fraction of the clip played, allowed only on a single-clip state
-  with `loop 0` (refused when read on a looping state or a blend space, where `exit` is used instead).
+- `exit` is seconds played in the state (at the animator's speed: half speed takes twice as long); `exit_ratio` the
+  fraction of the clip played, allowed only on a single-clip state with `loop 0` (refused when read on a looping state or a blend space, where `exit` is used instead).
 - A transition must have a `when`, an `exit` or an `exit_ratio`; one with none would fire on the first tick and is
   refused when read.
 - A trigger stays set until a transition uses it or until the end of the **next graph evaluation** (inside
@@ -601,6 +601,70 @@ Evidence goes into `docs/evidence/m11-firewall/` (slice 0), `m11-animgraph/`, `m
 - After review: messages from `validate_animgraph` name a state or parameter once (not "state 'b': state 'b' ..."),
   and a source out of range is called unknown before the type's source rules.
 - 884/884 in `build-m8-windows-msvc-release` (876 + 8); Windows 0 warnings. Android not built for this slice.
+
+### Slice 2: the graph in `AnimationSystem` (done)
+
+- `AnimatorInput::graph` (`std::shared_ptr<const assets::AnimGraphData>`): another pointer (a new graph or a reloaded
+  revision) starts the animator again, as new clips do. Binding checks the graph (`validate_animgraph`) and looks up its
+  clip names; a missing clip is an `AnimationIssue` naming the state and clip (`take_issues()`, once per bind) and that
+  state holds the rest pose; a graph that does not validate is an issue and the animator plays its authored clip as if
+  it had none. Filling the field from the scene (`SceneView::animator_inputs`, `EditorSession::animator_inputs`) waits
+  for 3a, where `AnimatorComponent::graph` exists.
+- All in `Engine/Animation/src/animation.cpp`. **A fade stack** for graph animators: at most three states, the target
+  ramping in linearly over its blend; when a state is pushed the older ones keep the weights they have at that moment
+  as their shares of what the target does not take, so an interrupted fade does not pop; a fourth push drops the
+  lightest state on the stack and the rest are renormalized, a pop of at most its weight (a third or less with three
+  states). Every (state, point) with a weight above 0 is one layer of one ozz
+  `BlendingJob`; sampling buffers and contexts (`Slot`) grow per animator as needed. **Animators without a graph run the
+  old code unchanged** (`current`, `previous`, the additive layer; the branch is taken before any of it).
+- **1D blend spaces:** piecewise linear between the two neighbouring points, clamped at the ends. `sync 1`: one
+  normalized phase, advanced by `dt / L` with `L` = the weighted sum of the points' lengths (duration / point speed).
+- **Each update of a graph animator:** first at most one transition (`any` ones in file order, never into the state
+  already targeted; then the target state's own; `exit`/`exit_ratio` and every `when` condition must all hold; exits
+  have a 1e-9 s tolerance for summed fixed steps; `exit` counts playback seconds, scaled by the animator's speed), then
+  every trigger is cleared, then each state on the stack advances
+  and the fade progresses. Evaluating before advancing makes a parameter change act on this tick's pose, and `exit 1.1`
+  leaves after exactly 66 ticks of 1/60 s.
+- **Status:** `graph`, `graph_held`, `state` (the target; empty while a clip `play` started holds it), `params`, `layers`
+  (state, clip, weight, time of every blended clip). `clip`/`time`/`duration` are the target's heaviest point (the first
+  of equals, as at 5.0 m/s; at 1.9 m/s Walk is a hair heavier in doubles), `fading_from` the heaviest clip of the heaviest older state, `fade` the target's
+  weight.
+- **Clip events** of a graph animator come only from the clip reported in `clip`; layered clips are heard as before.
+- **API:** `set_param(entity, name, double|bool)`, `trigger`, `param` (a `GraphParam`), `set_state(entity, name,
+  optional blend)` (none: the graph's default; the target already: nothing), each `NotFound` for no
+  animator, no graph or an unknown name, `InvalidArgument` for the wrong type, a non-finite number or a bad blend;
+  `hold_graph(entity, held)` is `NotFound` only for no animator (on one without a graph it does nothing).
+  `play` on a graph animator pushes a state of its own with that clip (only `any` transitions and `set_state` leave it);
+  `play_layered` works on top; `set_time` sets the target's time (the phase for a synced space) and ends the fade.
+- **Ragdolls:** `PlaySession::start_ragdoll` holds the animator's graph (`hold_graph`), `stop_ragdoll` lets it go,
+  and so does a ragdoll that physics loses in `pose_ragdolls`; its clips keep their place, as a ragdolled animator's
+  clips do today, and a trigger set while held is cleared by that update, so standing up does not act on it.
+- **Restarts:** a graph animator restarts for new clips or a new graph only, not for the authored clip, loop or start
+  time it does not play; the start time is compared as stored (a negative or non-finite one is 0), so such an animator
+  without a graph no longer starts again on every `set_animators`. The runtime test with a scene comes in 3b.
+- Choices where 2.2 left room: the stack's weights (shares fixed at each push, linear target ramp), a transition
+  needs its exit and its conditions together, a trigger is cleared by the evaluation even when a transition does not
+  use it, a held graph drops triggers each update, set_state to the target is a no-op (no restart).
+- New `animation_tests` cases (10): `a_blend_space_weighs_its_neighbouring_points_and_syncs_their_phase`,
+  `an_interrupted_graph_fade_keeps_every_fading_state_and_does_not_pop`,
+  `graph_transitions_go_in_file_order_one_a_tick_with_exits_and_triggers_used_once`,
+  `a_30_m_s2_speed_ramp_reports_walk_jog_and_sprint_each_for_a_tick_at_least` (Idle first, then Walk 3 ticks, Jog 7,
+  then Sprint, in order, with a Walk-over-Idle crossfade seen), `graph_clip_events_come_only_from_the_reported_clip`,
+  `play_on_a_graph_animator_holds_its_clip_until_set_state_or_an_any_transition`,
+  `a_graph_clip_the_model_lacks_is_an_issue_and_its_state_rests`,
+  `a_new_graph_starts_the_animator_again_and_the_same_one_does_not`, `graph_poses_are_the_same_bit_for_bit` (the twin of
+  `the_same_inputs_give_the_same_poses_bit_for_bit`: poses, states and events), and
+  `an_animator_without_a_graph_is_posed_exactly_as_before` (the same trace alone and beside a graph animator, with an
+  interrupted two-layer fade, and pinned to elbow and hand positions recorded from a build of `9a8c075`).
+- After review: `exit` scaled by the animator's speed, held triggers dropped, a lost ragdoll lets its graph go, no
+  restart of a graph animator for authored fields and the start time compared sanitized, the fourth-push pop bounded
+  and checked, the no-graph trace pinned to the code before graphs, `hold_graph`'s contract written as it is, one
+  `clip_duration`. Two more cases: `a_graph_exit_counts_playback_seconds_at_the_animator_speed`,
+  `a_graph_animator_ignores_its_authored_clip_and_a_bad_start_time_restarts_nothing`.
+- Not done here: `take_issues()` has no caller yet (no scene gives an animator a graph before 3a); 3a drains it into
+  the play session's issues and the editor's problems, kept while the bind stands rather than for one frame. The
+  per-tick vectors of graph evaluation and status are measured in slice 4's perf check.
+- 896/896 in `build-m8-windows-msvc-release` (884 + 12); Windows 0 warnings. Android not built for this slice.
 
 ## 9. Left for later
 

@@ -189,10 +189,10 @@ transition jump_start jump_loop exit_ratio 0.9
   0, speed to 1 (within (0, 100]).
 - `transition <from|any> <to> [blend <s>] [exit <s>|exit_ratio <0..1>] [when <cond> [and <cond>]...]`. A condition is
   a bare bool or trigger name (true), `<float> <|<=|>|>=|==|!= <number>`, or `<bool> ==|!= 0|1`. A transition needs a
-  `when`, an `exit` (seconds in the state) or an `exit_ratio` (the fraction of the clip played; only from a single-clip
-  state with `loop 0`). `any` transitions are checked first, then the current state's, each in file order; at most one
-  is taken per tick, and an `any` transition never re-enters the current state. No transition goes from a state to
-  itself.
+  `when`, an `exit` (seconds played in the state, at the animator's speed) or an `exit_ratio` (the fraction of the
+  clip played; only from a single-clip state with `loop 0`). `any` transitions are checked first, then the current
+  state's, each in file order; at most one is taken per tick, and an `any` transition never re-enters the current
+  state. No transition goes from a state to itself.
 - Names are letters, digits and `_`, not starting with a digit, at most 64 bytes; `any`, `and` and `when` are
   reserved. Every state must be reachable from the start. At most 32 parameters, 64 states, 256 transitions, 8 points a
   blend space and 8 conditions a transition. Every error names its line.

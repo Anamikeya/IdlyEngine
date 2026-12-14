@@ -277,6 +277,8 @@ Result<void> PlaySession::start_ragdoll(EntityId id, std::optional<std::pair<Vec
     run.base = *now;
     run.pose = now;
     ragdolls_[id] = std::move(run);
+    // A ragdolled animator's graph takes no transitions, as it takes no clip requests (Milestone 11).
+    (void)animation_.hold_graph(id, true);
     return {};
 }
 Result<void> PlaySession::stop_ragdoll(EntityId id) {
@@ -284,6 +286,7 @@ Result<void> PlaySession::stop_ragdoll(EntityId id) {
     if (run == ragdolls_.end()) return fail(ErrorCode::NotFound, "It is not a ragdoll");
     physics_->destroy_ragdoll(run->second.id);
     ragdolls_.erase(run);
+    (void)animation_.hold_graph(id, false);
     return {};
 }
 std::vector<EntityId> PlaySession::ragdolled_entities() const {
@@ -301,8 +304,12 @@ void PlaySession::pose_ragdolls() {
         auto &run = it->second;
         const auto state = physics_->ragdoll(run.id);
         const auto world = scene_.world_transform(it->first);
-        // Its entity is gone, and physics took the bodies with it.
-        if (!state || !world) { it = ragdolls_.erase(it); continue; }
+        // Its entity is gone, and physics took the bodies with it. A graph it held is let go, should the animator remain.
+        if (!state || !world) {
+            (void)animation_.hold_graph(it->first, false);
+            it = ragdolls_.erase(it);
+            continue;
+        }
         // Each body puts its joint in the world; the model space is the entity's.
         const glm::dmat4 to_model = glm::inverse(glm::make_mat4(drawn.drawn_world(it->first).value_or(*world).matrix.data()));
         std::vector<std::optional<animation::JointMatrix>> placed(run.base.size());
