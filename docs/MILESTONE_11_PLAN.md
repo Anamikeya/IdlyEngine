@@ -843,6 +843,68 @@ Evidence goes into `docs/evidence/m11-firewall/` (slice 0), `m11-animgraph/`, `m
   0.29 s with start-up) either way.
 - 913/913 in `build-m8-windows-msvc-release` (908 + 5); Windows 0 warnings. Android not built for this slice.
 
+### Slice 5: the kinematic player path in `player`, `CharacterMover::teleport` and no-turn (done)
+
+- **`CharacterMover`** (`character_mover.h/.cpp`): `CharacterSettings::turn` (default true; false keeps the yaw it began
+  with) and `teleport(position)`: at rest there, velocity, coyote time and the jump buffer cleared, not grounded until
+  the next tick finds the ground. A slope of exactly `max_slope` can now be walked: Box3D gave a 45 degree ramp a normal a
+  rounding below cos 45, so the limit is taken 1e-5 lower (under a thousandth of a degree; the 44/46 cases unchanged).
+  **A behaviour change outside the plan:** this is the shared mover, so it applies to every `character_mover`
+  character (Third Person's included), not only the player; the 44/46 and 34/36 slope cases and Third Person's
+  recorded walk are unchanged.
+- **The `player` behavior** (`game.cpp`): a dynamic body runs `move_player` exactly as before (its wish computation moved
+  into `wanted_velocity`, the same expressions). A kinematic body with a non-sensor capsule and no parent gets a
+  `CharacterMover` owned by the game and ticked in `pre_physics` where the player moves today (before the weapon and the
+  scripts); its wish comes from the player's `yaw` and the move input, `turn` is off and only the position is written
+  (one `SetTransform`, none when it stands still), so the body keeps its authored rotation and the camera does not turn
+  twice; its body stops touching dynamic bodies (`set_character`), which the mover pushes instead. Below `spawn_floor` it
+  goes back to the start through `teleport`. Settings: `walk_speed`/`sprint_speed` as its speeds, `acceleration`,
+  `air_acceleration / acceleration` as `air_control` (clamped to 0..1), `jump_height = jump_speed^2 / 2g` with the
+  world's gravity times the body's `gravity` scale (1.38 m for 5.2 m/s), and the new keys `step_height`, `max_slope`,
+  `snap_distance`, `coyote_time`, `jump_buffer`, `push_force`, `terminal_speed` (the mover's defaults), added to the
+  `player` template so the Inspector and MCP's `entity_set` take them. The respawn puts the body at the start with the
+  new `ScenePhysics::place(entity)`: the next sync sets its pose and stops it instead of sweeping a kinematic body
+  there (a sweep takes the whole distance as one step's speed, which the world's speed limit clamps, so the body did
+  not even arrive and scripts or a ragdoll spawned from it would have seen hundreds of m/s).
+- **The setup check:** "Player '...' needs a dynamic body, or a kinematic body with a capsule collider and no parent",
+  followed, when the body is kinematic, by every reason that applies, joined by "; ": "its kinematic body has no capsule
+  collider (a sensor capsule does not count)", "it has a parent", "it also has a character_mover behavior" (that one
+  would move it twice a tick; the entity stays a character, not the player). On a dynamic body the new keys are
+  reported ("... has a dynamic body, which does not use step_height, ... (keys for a kinematic player)") only when set
+  to something other than their default, since the editor adds every key of the template at its default. **For the
+  user to confirm:** 2.5 says "reported as unused if set"; reporting any key that is present would flag every player
+  added from the editor. A test checks that the template's values are `CharacterSettings`' defaults.
+- `Game::grounded()` is the mover's for a kinematic player; new `Game::player_velocity()` (the mover's, or the dynamic
+  body's) and `Game::player_character()` (the mover's state; null for a dynamic player); both report nothing once the
+  player's entity is gone. The headless state's
+  `player.velocity` comes from `player_velocity()` (same keys; a dynamic player's value unchanged). `game.h`'s behavior
+  list and `docs/PLAYER.md`. The sample, its templates and the APK are untouched (slice 6).
+- Choices where 2.5 left room: `turn` is a setting on the mover rather than a `character_mover` key (only the player
+  uses it); the kinematic player is not one of `Game`'s characters (`is_character`, `character_move` and Lua's
+  `engine.character` do not see it), so scripts cannot steer it and the third-person camera never takes it as its
+  default target; the mover's initial yaw is the body's authored facing.
+- Tests. `gameplay_tests`: the player cases became one body run twice, unchanged for the dynamic player and with the same
+  thresholds for a kinematic one (`Arena::kinematic_player`; `begin()` now requires the path it asked for):
+  `kinematic_player_walks_where_it_faces_and_sprints_faster`,
+  `kinematic_player_looking_turns_the_camera_and_the_walking_direction`,
+  `kinematic_player_stands_on_the_floor_and_is_stopped_by_walls`, `kinematic_player_jumps_only_from_the_ground`,
+  `kinematic_player_falling_out_of_the_arena_returns_to_the_start_at_rest` (plus: velocity one tick of gravity at most
+  after the respawn), `kinematic_player_walking_through_a_pickup_collects_it`,
+  `the_same_input_gives_the_same_game_with_a_kinematic_player`; new `a_kinematic_player_climbs_a_35_cm_step_keeping_its_rotation`,
+  `a_kinematic_player_walks_up_45_degrees_and_not_up_50`, `a_kinematic_player_needs_a_capsule_and_no_parent` (a box, a
+  sensor capsule, a parent and a static body refused with their messages; a root capsule beside a sensor taken),
+  `a_dynamic_player_reports_the_kinematic_players_keys_it_does_not_use`; in `scripted_behavior_tests.cpp`
+  `scripted_pickups_collect_like_the_cpp_ones_for_a_kinematic_player`. `character_mover_tests`:
+  `a_mover_that_does_not_turn_keeps_its_yaw_while_one_that_does_turns`,
+  `teleport_clears_velocity_coyote_time_and_the_jump_buffer`, `a_character_walks_up_a_slope_of_exactly_its_max_slope`.
+- After review: `a_kinematic_player_needs_a_capsule_and_no_parent` also refuses a box with a parent (both reasons) and a
+  player with a `character_mover`; the kinematic respawn case checks that the body is at the start and at rest on the
+  respawn tick; new `a_player_that_is_gone_has_no_velocity_and_no_mover` (both paths),
+  `scripted_bonus_zone_scores_like_the_cpp_one_for_a_kinematic_player` (the ninth player-moving case of the audit), and
+  in `scene_physics_tests` `a_placed_kinematic_body_arrives_at_rest_where_a_swept_one_falls_short`.
+  `docs/architecture/007-materials-lighting-gameplay.md` notes the kinematic path.
+- 931/931 in `build-m8-windows-msvc-release` (913 + 18); Windows 0 warnings. Android not built for this slice.
+
 ## 9. Left for later
 
 - Packaging through MCP, MCP resources and prompts, other machines and a headless editor (decision 7).

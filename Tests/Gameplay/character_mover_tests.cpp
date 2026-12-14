@@ -229,6 +229,22 @@ ENGINE_TEST(a_character_walks_up_44_degrees_and_not_up_46)
 	}
 }
 
+// Milestone 11: the limit itself can be walked, though the ramp's normal may come out a rounding steeper.
+ENGINE_TEST(a_character_walks_up_a_slope_of_exactly_its_max_slope)
+{
+	for (const double degrees : {45.0, 40.0}) {
+		Level l;
+		l.floor();
+		l.ramp(degrees);
+		l.character({0, 0, 0}, {{"max_slope", degrees}});
+		l.begin();
+		l.ticks(10);
+		l.ticks(90, 0, -3);
+		ENGINE_CHECK(l.position(l.hero).y > 1.5);
+		ENGINE_CHECK(l.state().grounded);
+	}
+}
+
 ENGINE_TEST(a_character_stands_on_44_degrees_and_slides_down_46)
 {
 	const auto stand = [](double degrees) {
@@ -684,4 +700,85 @@ ENGINE_TEST(a_stick_half_way_walks_a_character_at_half_speed)
 	// Let go: it stops.
 	l.ticks(30);
 	ENGINE_CHECK_NEAR(l.state().velocity.z, 0.0, 1e-3);
+}
+
+namespace {
+
+// Milestone 11: a mover ticked by hand on a kinematic capsule (feet at its origin) with no behavior, so the test holds it.
+struct Bare {
+	Level l;
+	EntityId body_id = 0;
+	CharacterMover mover;
+	double dt = std::chrono::duration<double>(fixed_step).count();
+
+	Bare(CharacterSettings settings, double yaw) : mover(settings, yaw)
+	{
+		l.floor();
+		Components c;
+		c.body = body(BodyKind::Kinematic);
+		ColliderComponent capsule;
+		capsule.shape = ColliderShape::Capsule;
+		capsule.radius = 0.3;
+		capsule.half_height = 0.6;
+		capsule.center = {0, 0.9, 0};
+		c.colliders = {capsule};
+		body_id = l.add("Body", at(0, 0, 0), c);
+		ENGINE_REQUIRE(static_cast<bool>(l.world->sync(l.scene)));
+	}
+
+	// The mover starts each tick where the last one left it (its body is not moved; its queries skip it).
+	void tick(physics::Vec3 wish = {}, bool jump = false) { mover.tick(*l.world, body_id, mover.state().position, wish, jump, dt); }
+};
+
+} // namespace
+
+ENGINE_TEST(a_mover_that_does_not_turn_keeps_its_yaw_while_one_that_does_turns)
+{
+	CharacterSettings fixed;
+	fixed.turn = false;
+	Bare still(fixed, 0.25);
+	Bare turning(CharacterSettings{}, 0.25);
+	for (int i = 0; i < 60; ++i) {
+		still.tick({3, 0, 0});
+		turning.tick({3, 0, 0});
+	}
+	// Both went the same way at the same speed; only one turned towards it (+X: yaw +90 degrees).
+	ENGINE_CHECK(still.mover.state().yaw == 0.25);
+	ENGINE_CHECK_NEAR(turning.mover.state().yaw, std::numbers::pi / 2, 0.01);
+	const physics::Vec3 a = still.mover.state().position, b = turning.mover.state().position;
+	ENGINE_CHECK(a.x == b.x && a.y == b.y && a.z == b.z);
+	ENGINE_CHECK(a.x > 2.5f);
+}
+
+ENGINE_TEST(teleport_clears_velocity_coyote_time_and_the_jump_buffer)
+{
+	Bare b(CharacterSettings{}, 0);
+	for (int i = 0; i < 20; ++i) {
+		b.tick({3, 0, 0});
+	}
+	ENGINE_REQUIRE(b.mover.state().grounded);
+	ENGINE_CHECK(b.mover.state().coyote > 0);
+	// Put two metres up: without the teleport, coyote time would still let a jump go from there.
+	const physics::Vec3 up{0, 2, 0};
+	b.mover.teleport(up);
+	const CharacterState& s = b.mover.state();
+	ENGINE_CHECK(s.position.x == 0 && s.position.y == 2 && s.position.z == 0);
+	ENGINE_CHECK(s.velocity.x == 0 && s.velocity.y == 0 && s.velocity.z == 0);
+	ENGINE_CHECK(s.coyote == 0 && s.buffer == 0);
+	ENGINE_CHECK(!s.grounded && s.ground == 0 && s.air_time == 0);
+	b.tick({}, true);
+	ENGINE_CHECK(!b.mover.state().jumped);
+	// One tick of gravity from rest, no more, and nowhere sideways.
+	ENGINE_CHECK(b.mover.state().velocity.y < 0 && b.mover.state().velocity.y > -0.2f);
+	ENGINE_CHECK(b.mover.state().velocity.x == 0);
+	// A jump pressed in the air waits in the buffer; a teleport drops it, so landing does not jump.
+	b.mover.teleport({0, 0.05f, 0});
+	b.tick({}, true);
+	ENGINE_CHECK(b.mover.state().buffer > 0);
+	b.mover.teleport({0, 0.05f, 0});
+	for (int i = 0; i < 30; ++i) {
+		b.tick();
+		ENGINE_CHECK(!b.mover.state().jumped);
+	}
+	ENGINE_CHECK(b.mover.state().grounded);
 }

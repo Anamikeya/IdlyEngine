@@ -29,6 +29,7 @@ struct CharacterSettings {
 	double jump_buffer = 0.1;   // s a jump pressed before landing is kept.
 	double turn_rate = 12;      // rad/s it turns towards where it goes.
 	double push_force = 400;    // N it pushes dynamic bodies with, at most.
+	bool turn = true;           // False: its yaw stays as it began (Milestone 11), for a first-person player whose camera turns.
 };
 
 struct CharacterState {
@@ -51,6 +52,11 @@ public:
 	// scene's, so a teleport is followed), `wish` the horizontal velocity wanted in m/s, and `jump` a press this tick.
 	// Pushes dynamic bodies it runs into through `physics`; the new pose is state().position and yaw.
 	void tick(physics::ScenePhysics& physics, EntityId self, physics::Vec3 position, physics::Vec3 wish, bool jump, double dt);
+
+	// Puts it at `position` at rest (Milestone 11): no velocity, no coyote time, no buffered jump, nothing under it until
+	// the next tick finds the ground. A respawn uses it, so a fall's speed is not carried to the start. The host moves
+	// the body there itself (the next tick starts from the position it is given).
+	void teleport(physics::Vec3 position);
 
 	[[nodiscard]] const CharacterState& state() const noexcept { return state_; }
 	[[nodiscard]] const CharacterSettings& settings() const noexcept { return settings_; }

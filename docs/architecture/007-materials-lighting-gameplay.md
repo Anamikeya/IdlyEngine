@@ -124,6 +124,14 @@ limited acceleration. Friction is 0, so it slides along walls.
 Costs: no automatic stair stepping (the sample's platform has a step low enough to jump), and it can push hard against
 light crates. Ground is checked with five short rays. Falling below `spawn_floor` returns the player to the start.
 
+Milestone 11 (`docs/MILESTONE_11_PLAN.md`, 2.5) adds the rejected option as a second path, chosen by the body: a
+dynamic body still runs the controller above unchanged; a kinematic body with a solid (non-sensor) capsule, no parent and
+no `character_mover` behavior runs a `CharacterMover` (Milestone 10's mover on `b3World_CastMover` and the solved planes,
+`Engine/Gameplay/include/engine/gameplay/character_mover.h`), which climbs steps, stops at `max_slope` and pushes dynamic
+bodies with `push_force`. The body keeps its authored rotation; only the camera turns. Any other body is refused with a
+setup issue that names what is missing (`game.h`, the `player` behavior). The sample switches to the kinematic path in
+Milestone 11's slice 6.
+
 **Input.** `InputMap` maps device codes to actions, and a press shorter than a tick still reaches the next one. The editor's
 `GameInput` reads GLFW and feeds it; gameplay never sees a device.
 

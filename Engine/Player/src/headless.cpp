@@ -74,7 +74,8 @@ void write_game(JsonWriter &w, const runtime::PlaySession &run, const gameplay::
         if (const auto t = run.scene().world_transform(g.player())) origin(w, *t);
         else w.null();
         w.key("velocity");
-        if (const auto body = run.physics().body_state(g.player())) vec3(w, body->linear_velocity);
+        // A kinematic player's from its mover (Milestone 11): its body's is how the last sync moved it.
+        if (const auto velocity = g.player_velocity()) vec3(w, *velocity);
         else w.null();
         w.key("eye");
         if (const auto t = run.scene().world_transform(g.camera())) origin(w, *t);

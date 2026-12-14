@@ -48,6 +48,41 @@ Quaternion yaw_pitch(double yaw, double pitch)
 struct PlayerController {
 	double walk_speed, sprint_speed, jump_speed, acceleration, air_acceleration, look_sensitivity, spawn_floor;
 };
+
+// The player's keys only a kinematic player reads (Milestone 11), with their defaults: the character mover's.
+const std::vector<std::pair<const char*, double>>& player_mover_keys()
+{
+	static const CharacterSettings d;
+	static const std::vector<std::pair<const char*, double>> keys{{"step_height", d.step_height}, {"max_slope", d.max_slope},
+		{"snap_distance", d.snap_distance}, {"coyote_time", d.coyote_time}, {"jump_buffer", d.jump_buffer}, {"push_force", d.push_force},
+		{"terminal_speed", d.terminal_speed}};
+	return keys;
+}
+
+// A kinematic player's mover, from its player keys: the same speeds and acceleration, the air acceleration as a share
+// of it, and the jump height that jump_speed reaches (v^2 / 2g), so the jump peaks where a dynamic player's does. It
+// keeps its body's authored rotation: only the first-person camera turns.
+CharacterSettings player_settings(const PlayerController& p, const BehaviorComponent& b, double gravity_scale, double gravity_y)
+{
+	const auto number = [&](const char* key, double fallback) { return value_of(b, key, fallback); };
+	CharacterSettings c;
+	c.speed = std::max(p.walk_speed, 0.0);
+	c.sprint_speed = std::max(p.sprint_speed, 0.0);
+	c.acceleration = std::max(p.acceleration, 0.0);
+	c.air_control = c.acceleration > 0 ? std::clamp(p.air_acceleration / c.acceleration, 0.0, 1.0) : 0.0;
+	c.gravity_scale = gravity_scale;
+	const double g = -gravity_y * gravity_scale;
+	c.jump_height = g > 0 ? std::max(p.jump_speed, 0.0) * std::max(p.jump_speed, 0.0) / (2 * g) : 0.0;
+	c.terminal_speed = std::max(number("terminal_speed", c.terminal_speed), 0.0);
+	c.step_height = std::max(number("step_height", c.step_height), 0.0);
+	c.max_slope = std::clamp(number("max_slope", c.max_slope), 0.0, 89.0);
+	c.snap_distance = std::max(number("snap_distance", c.snap_distance), 0.0);
+	c.coyote_time = std::max(number("coyote_time", c.coyote_time), 0.0);
+	c.jump_buffer = std::max(number("jump_buffer", c.jump_buffer), 0.0);
+	c.push_force = std::max(number("push_force", c.push_force), 0.0);
+	c.turn = false;
+	return c;
+}
 struct WeaponComponent {
 	double damage, fire_interval, reload_time, range, impulse;
 	int magazine_size, ammo, reserve;
@@ -115,7 +150,9 @@ const std::vector<BehaviorComponent>& behavior_templates()
 {
 	static const std::vector<BehaviorComponent> templates{
 		{"game_mode", {{"time_limit", 90}}},
-		{"player", {{"walk_speed", 5}, {"sprint_speed", 8.5}, {"jump_speed", 5.2}, {"acceleration", 60}, {"air_acceleration", 12}, {"look_sensitivity", 0.0022}, {"spawn_floor", -20}}},
+		// Milestone 11: step_height to terminal_speed move a kinematic player (a CharacterMover); a dynamic one ignores them.
+		{"player", {{"walk_speed", 5}, {"sprint_speed", 8.5}, {"jump_speed", 5.2}, {"acceleration", 60}, {"air_acceleration", 12}, {"look_sensitivity", 0.0022}, {"spawn_floor", -20},
+					   {"step_height", 0.35}, {"max_slope", 45}, {"snap_distance", 0.3}, {"coyote_time", 0.1}, {"jump_buffer", 0.1}, {"push_force", 400}, {"terminal_speed", 50}}},
 		{"weapon", {{"damage", 25}, {"fire_interval", 0.12}, {"magazine", 15}, {"reserve", 120}, {"reload_time", 1.4}, {"range", 200}, {"impulse", 60}}},
 		{"weapon_view", {{"recoil", 0.04}, {"recoil_recovery", 12}}},
 		{"health", {{"max", 50}}},
@@ -191,6 +228,8 @@ struct Game::Impl {
 	bool view_dirty = true;
 	bool grounded = false;
 	double jump_cooldown = 0;
+	// A kinematic player's mover (Milestone 11); none for a dynamic player, which moves by its velocity.
+	std::optional<CharacterMover> player_mover;
 	std::uint64_t ticks = 0;
 	InputFrame input;
 	double effect_lifetime = 0.25, effect_scale = 0.12;
@@ -312,14 +351,56 @@ struct Game::Impl {
 						issues.push_back("More than one entity has a player behavior; '" + record.name + "' is ignored");
 						continue;
 					}
-					if (!record.components.body || record.components.body->kind != BodyKind::Dynamic) {
-						issues.push_back("Player '" + record.name + "' needs a dynamic body");
+					// A dynamic body moves as it always has; a kinematic one on a CharacterMover (Milestone 11), which needs what
+					// the character_mover behavior needs.
+					const auto& rigid = record.components.body;
+					const bool kinematic = rigid && rigid->kind == BodyKind::Kinematic;
+					const std::string wanted = "Player '" + record.name + "' needs a dynamic body, or a kinematic body with a capsule collider and no parent";
+					if (!rigid || (rigid->kind != BodyKind::Dynamic && !kinematic)) {
+						issues.push_back(wanted);
 						continue;
+					}
+					if (kinematic) {
+						const bool capsule = std::any_of(record.components.colliders.begin(), record.components.colliders.end(),
+							[](const ColliderComponent& c) { return c.shape == ColliderShape::Capsule && !c.sensor; });
+						// Every reason that applies, so one fix does not uncover the next. A character_mover on it would move
+						// it a second time each tick with its own mover.
+						const bool character = std::any_of(record.components.behaviors.begin(), record.components.behaviors.end(),
+							[](const BehaviorComponent& other) { return other.type == "character_mover"; });
+						std::string reasons;
+						const auto reason = [&](const char* text) { reasons += (reasons.empty() ? ": " : "; ") + std::string(text); };
+						if (!capsule) reason("its kinematic body has no capsule collider (a sensor capsule does not count)");
+						if (record.parent != 0) reason("it has a parent");
+						if (character) reason("it also has a character_mover behavior");
+						if (!reasons.empty()) {
+							issues.push_back(wanted + reasons);
+							continue;
+						}
 					}
 					player = record.id;
 					player_start = record.transform;
-					e.set<PlayerController>({number("walk_speed", 5), number("sprint_speed", 8.5), number("jump_speed", 5.2), number("acceleration", 60),
-						number("air_acceleration", 12), number("look_sensitivity", 0.0022), number("spawn_floor", -20)});
+					const PlayerController controller{number("walk_speed", 5), number("sprint_speed", 8.5), number("jump_speed", 5.2), number("acceleration", 60),
+						number("air_acceleration", 12), number("look_sensitivity", 0.0022), number("spawn_floor", -20)};
+					e.set<PlayerController>(controller);
+					if (kinematic) {
+						const auto& q = record.transform.rotation;
+						const double facing = std::atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.x * q.x + q.y * q.y));
+						player_mover.emplace(player_settings(controller, b, rigid->gravity_scale, double(physics.config().gravity.y)), facing);
+						// Its body stops touching dynamic bodies; the mover pushes them with push_force instead.
+						physics.set_character(record.id, true);
+					} else {
+						// The mover's keys mean nothing to a dynamic body. The editor adds every key at its default, so only a
+						// value changed from that is reported.
+						std::string unused;
+						for (const auto& [key, fallback] : player_mover_keys()) {
+							if (number(key, fallback) != fallback) {
+								unused += (unused.empty() ? "" : ", ") + std::string(key);
+							}
+						}
+						if (!unused.empty()) {
+							issues.push_back("Player '" + record.name + "' has a dynamic body, which does not use " + unused + " (keys for a kinematic player)");
+						}
+					}
 				} else if (b.type == "weapon") {
 					const int magazine = std::max(static_cast<int>(number("magazine", 15)), 1);
 					e.set<WeaponComponent>({number("damage", 25), std::max(number("fire_interval", 0.12), 0.0), std::max(number("reload_time", 1.4), 0.0),
@@ -521,9 +602,65 @@ struct Game::Impl {
 
 	float standing_distance = 0.9f; // Center to the bottom of the capsule.
 
+	// The horizontal velocity the move input asks for, relative to where the player looks.
+	std::pair<double, double> wanted_velocity(const PlayerController& controller) const
+	{
+		const bool playing = state().phase == GamePhase::Playing;
+		double forward = 0, right = 0;
+		if (playing) {
+			// The move axes when the game's bindings have them (a stick walks slower), else the move actions.
+			forward = input.forward();
+			right = input.right();
+		}
+		if (const double length = std::hypot(forward, right); length > 1) {
+			forward /= length;
+			right /= length;
+		}
+		const double speed = playing && input.is_held(Action::Sprint) ? controller.sprint_speed : controller.walk_speed;
+		return {(-std::sin(yaw) * forward + std::cos(yaw) * right) * speed, (-std::cos(yaw) * forward - std::sin(yaw) * right) * speed};
+	}
+
+	// A kinematic player (Milestone 11): its CharacterMover, ticked here where a dynamic player gets its velocity, so it
+	// moves before the weapon fires and the scripts run, as before. Its body keeps its authored rotation.
+	void move_kinematic_player(const PlayerController& controller)
+	{
+		const auto record = scene.inspect(player);
+		if (!record) {
+			return;
+		}
+		auto& mover = *player_mover;
+		const Transform& t = record->transform;
+		if (t.position.y < controller.spawn_floor) {
+			batch.push_back(commands::SetTransform{player, player_start});
+			const auto& start = player_start.position;
+			mover.teleport({float(start.x), float(start.y), float(start.z)});
+			// Put there at rest, not swept there: a kinematic body would take the whole distance as one step's speed
+			// (clamped by the world, so not even arriving), which scripts and a ragdoll spawned from it would see.
+			physics.place(player);
+			grounded = false;
+			fall_notice = "You fell out of the arena and were returned to the start";
+			return;
+		}
+		const auto [wanted_x, wanted_z] = wanted_velocity(controller);
+		const bool jump = state().phase == GamePhase::Playing && input.was_pressed(Action::Jump);
+		mover.tick(physics, player, {float(t.position.x), float(t.position.y), float(t.position.z)}, {float(wanted_x), 0, float(wanted_z)}, jump, dt);
+		const auto& now = mover.state();
+		grounded = now.grounded;
+		Transform moved = t;
+		moved.position = {double(now.position.x), double(now.position.y), double(now.position.z)};
+		// Standing still, nothing changes: no command, so the scene is not copied for it.
+		if (moved.position != t.position) {
+			batch.push_back(commands::SetTransform{player, moved});
+		}
+	}
+
 	void move_player()
 	{
 		const auto* controller = native(player).try_get<PlayerController>();
+		if (controller && player_mover) {
+			move_kinematic_player(*controller);
+			return;
+		}
 		const auto body = physics.body_state(player);
 		if (!controller || !body) {
 			return;
@@ -548,19 +685,7 @@ struct Game::Impl {
 			}
 		}
 		const bool playing = state().phase == GamePhase::Playing;
-		double forward = 0, right = 0;
-		if (playing) {
-			// The move axes when the game's bindings have them (a stick walks slower), else the move actions.
-			forward = input.forward();
-			right = input.right();
-		}
-		if (const double length = std::hypot(forward, right); length > 1) {
-			forward /= length;
-			right /= length;
-		}
-		const double speed = playing && input.is_held(Action::Sprint) ? controller->sprint_speed : controller->walk_speed;
-		const double wanted_x = (-std::sin(yaw) * forward + std::cos(yaw) * right) * speed;
-		const double wanted_z = (-std::cos(yaw) * forward - std::sin(yaw) * right) * speed;
+		const auto [wanted_x, wanted_z] = wanted_velocity(*controller);
 		const double rate = (grounded ? controller->acceleration : controller->air_acceleration) * dt;
 		const auto approach = [rate](double current, double wanted) { return current + std::clamp(wanted - current, -rate, rate); };
 		PVec3 velocity = body->linear_velocity;
@@ -1469,6 +1594,20 @@ HudState Game::hud() const
 EntityId Game::player() const noexcept { return impl_->player; }
 EntityId Game::camera() const noexcept { return impl_->camera; }
 bool Game::grounded() const noexcept { return impl_->grounded; }
+std::optional<physics::Vec3> Game::player_velocity() const
+{
+	const auto& g = *impl_;
+	if (!g.player || !g.alive(g.player)) return std::nullopt;
+	if (g.player_mover) return g.player_mover->state().velocity;
+	const auto body = g.physics.body_state(g.player);
+	if (!body) return std::nullopt;
+	return body->linear_velocity;
+}
+const CharacterState* Game::player_character() const
+{
+	const auto& g = *impl_;
+	return g.player_mover && g.player && g.alive(g.player) ? &g.player_mover->state() : nullptr;
+}
 std::uint64_t Game::ticks() const noexcept { return impl_->ticks; }
 const std::vector<DamageEvent>& Game::damage_events() const noexcept { return impl_->damage; }
 const std::vector<ShotResult>& Game::shots() const noexcept { return impl_->shots; }

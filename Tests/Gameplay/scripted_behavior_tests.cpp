@@ -356,11 +356,11 @@ struct Builder {
 		add("Rules", {}, c);
 	}
 
-	// A capsule on the floor looking down -Z, with a camera and a gun.
-	EntityId player(Vec3 where, double reserve = 10)
+	// A capsule on the floor looking down -Z, with a camera and a gun; dynamic, or kinematic (Milestone 11).
+	EntityId player(Vec3 where, double reserve = 10, bool kinematic = false)
 	{
 		Components c;
-		c.body = body(BodyKind::Dynamic);
+		c.body = body(kinematic ? BodyKind::Kinematic : BodyKind::Dynamic);
 		c.body->lock_rotation = true;
 		ColliderComponent capsule;
 		capsule.shape = ColliderShape::Capsule;
@@ -464,12 +464,13 @@ ENGINE_TEST(scripted_mover_moves_like_the_cpp_mover_tick_for_tick)
 	ENGINE_CHECK(defaults_at.x < 3 && defaults_at.x >= -3 && defaults_at.y == 1 && defaults_at.z == 8);
 }
 
-ENGINE_TEST(scripted_pickups_collect_like_the_cpp_ones)
+namespace {
+void scripted_pickups_collect_like_the_cpp_ones_case(bool kinematic)
 {
 	Builder b;
 	b.floor();
 	b.rules(50);
-	b.player({0, 0.9, 0}, 10);
+	b.player({0, 0.9, 0}, 10, kinematic);
 	const EntityId ammo = b.pickup("Ammo", {0, 1, -3}, 20, 0);
 	const EntityId time = b.pickup("Time", {0, 1, -6}, 0, 15.7);
 	const EntityId both = b.pickup("Both", {0, 1, -9}, 5, 4);
@@ -478,6 +479,7 @@ ENGINE_TEST(scripted_pickups_collect_like_the_cpp_ones)
 	b.crate("Faller", {4, 4, -3});
 
 	Twin twin(b.snapshot());
+	ENGINE_REQUIRE((twin.cpp.game->player_character() != nullptr) == kinematic && (twin.lua.game->player_character() != nullptr) == kinematic);
 	twin.ticks(20);
 	std::vector<std::string> messages;
 	for (int i = 0; i < 160; ++i) {
@@ -493,13 +495,26 @@ ENGINE_TEST(scripted_pickups_collect_like_the_cpp_ones)
 	ENGINE_CHECK_NEAR(hud.time_limit, 50 + 15.7 + 4, 1e-9);
 	ENGINE_CHECK(messages == (std::vector<std::string>{"", "Ammo collected", "+15 seconds", "+4 seconds"}));
 }
+} // namespace
 
-ENGINE_TEST(scripted_bonus_zone_scores_like_the_cpp_one)
+ENGINE_TEST(scripted_pickups_collect_like_the_cpp_ones)
+{
+	scripted_pickups_collect_like_the_cpp_ones_case(false);
+}
+
+// Milestone 11: the same with a kinematic player, a CharacterMover, walking through them.
+ENGINE_TEST(scripted_pickups_collect_like_the_cpp_ones_for_a_kinematic_player)
+{
+	scripted_pickups_collect_like_the_cpp_ones_case(true);
+}
+
+namespace {
+void scripted_bonus_zone_scores_like_the_cpp_one_case(bool kinematic)
 {
 	Builder b;
 	b.floor();
 	b.rules();
-	b.player({6.6, 0.9, 0});
+	b.player({6.6, 0.9, 0}, 10, kinematic);
 	Components zone;
 	zone.colliders = {box({2, 1, 2}, true)};
 	zone.behaviors = {{"bonus_zone", {{"points", 50}}}};
@@ -514,6 +529,7 @@ ENGINE_TEST(scripted_bonus_zone_scores_like_the_cpp_one)
 	b.add("Sweeper", at(3.5, 1, -9), sweeper);
 
 	Twin twin(b.snapshot());
+	ENGINE_REQUIRE((twin.cpp.game->player_character() != nullptr) == kinematic && (twin.lua.game->player_character() != nullptr) == kinematic);
 	twin.ticks(150);
 	ENGINE_CHECK_EQ(twin.lua.game->hud().score, 100);
 	ENGINE_CHECK(twin.lua.game->hud().last_event == "+50  Bonus");
@@ -525,6 +541,18 @@ ENGINE_TEST(scripted_bonus_zone_scores_like_the_cpp_one)
 	twin.no_errors();
 	ENGINE_CHECK_EQ(twin.lua.game->hud().score, 100);
 	ENGINE_CHECK(twin.lua.position(twin.lua.game->player()).z < -7.5);
+}
+} // namespace
+
+ENGINE_TEST(scripted_bonus_zone_scores_like_the_cpp_one)
+{
+	scripted_bonus_zone_scores_like_the_cpp_one_case(false);
+}
+
+// Milestone 11: the same with a kinematic player, a CharacterMover, walking through the zone.
+ENGINE_TEST(scripted_bonus_zone_scores_like_the_cpp_one_for_a_kinematic_player)
+{
+	scripted_bonus_zone_scores_like_the_cpp_one_case(true);
 }
 
 // The sample as authored against the same scene with its two moving targets, two pickups and bonus zone run by

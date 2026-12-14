@@ -291,6 +291,47 @@ ENGINE_TEST(kinematic_body_follows_scene_without_teleport_and_stops)
 	ENGINE_CHECK_EQ(f.runtime.revision(), std::uint64_t{0});
 }
 
+// Milestone 11: a kinematic body put back at a far start arrives there at once and at rest. Swept there it would take
+// the whole distance as one step's speed, more than the world's speed limit lets it cover.
+ENGINE_TEST(a_placed_kinematic_body_arrives_at_rest_where_a_swept_one_falls_short)
+{
+	Fixture f;
+	const EntityId swept = f.create("swept", at(0, -30, 0));
+	const EntityId placed = f.create("placed", at(5, -30, 0));
+	ENGINE_REQUIRE(static_cast<bool>(f.author(swept, body_of(BodyType::Kinematic), {box({0.3f, 0.9f, 0.3f})})));
+	ENGINE_REQUIRE(static_cast<bool>(f.author(placed, body_of(BodyType::Kinematic), {box({0.3f, 0.9f, 0.3f})})));
+	f.physics.set_simulation_enabled(true);
+	f.tick();
+	// Moving down first, as a falling character does.
+	f.move(swept, at(0, -30.1, 0));
+	f.move(placed, at(5, -30.1, 0));
+	f.tick();
+
+	ENGINE_CHECK(!f.physics.place(EntityId{999999}));
+	ENGINE_CHECK(f.physics.place(placed));
+	f.move(swept, at(0, 1, 0));
+	f.move(placed, at(5, 1, 0));
+	f.tick();
+	const auto p = f.physics.body_state(placed);
+	ENGINE_REQUIRE(p.has_value());
+	ENGINE_CHECK_NEAR(p->pose.position.y, 1.0, 1e-4);
+	ENGINE_CHECK_EQ(p->linear_velocity.x, 0.0f);
+	ENGINE_CHECK_EQ(p->linear_velocity.y, 0.0f);
+	ENGINE_CHECK_EQ(p->linear_velocity.z, 0.0f);
+	const auto s = f.physics.body_state(swept);
+	ENGINE_REQUIRE(s.has_value());
+	ENGINE_CHECK(s->pose.position.y < 0.5f);
+	ENGINE_CHECK(s->linear_velocity.y > 100.0f);
+
+	// Only that sync: its next move from the scene is a sweep again.
+	f.move(placed, at(5, 1.1, 0));
+	f.tick();
+	const auto again = f.physics.body_state(placed);
+	ENGINE_REQUIRE(again.has_value());
+	ENGINE_CHECK_NEAR(again->pose.position.y, 1.1, 1e-4);
+	ENGINE_CHECK(again->linear_velocity.y > 1.0f);
+}
+
 // ---- Hierarchy and scale -----------------------------------------------------------------------
 
 ENGINE_TEST(parented_dynamic_body_publishes_local_transform)

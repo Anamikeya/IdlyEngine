@@ -83,6 +83,8 @@ struct Arena {
 	commands::Context context{"test", 3};
 	std::unique_ptr<physics::ScenePhysics> world;
 	std::unique_ptr<Game> game;
+	// Milestone 11: player() makes a kinematic capsule, moved by a CharacterMover, instead of a dynamic one.
+	bool kinematic_player = false;
 
 	Arena()
 	{
@@ -106,11 +108,12 @@ struct Arena {
 		return add("Floor", at(0, -0.5, 0), c);
 	}
 
-	// A capsule on the floor at the origin looking down -Z, with a camera and a gun with the given settings.
+	// A capsule on the floor at the origin looking down -Z, with a camera and a gun with the given settings. Dynamic, or
+	// kinematic with kinematic_player.
 	EntityId player(std::vector<std::pair<std::string, double>> weapon = {}, double z = 0)
 	{
 		Components c;
-		c.body = body(BodyKind::Dynamic);
+		c.body = body(kinematic_player ? BodyKind::Kinematic : BodyKind::Dynamic);
 		c.body->lock_rotation = true;
 		c.body->enable_sleep = false;
 		ColliderComponent capsule;
@@ -151,6 +154,8 @@ struct Arena {
 		game = Game::create(scene, bus, *world, fixed_step);
 		ENGINE_REQUIRE(game != nullptr);
 		ENGINE_CHECK(game->setup_issues().empty());
+		// A kinematic player moves on a CharacterMover, a dynamic one does not.
+		ENGINE_REQUIRE(!game->player() || (game->player_character() != nullptr) == kinematic_player);
 		game->start();
 		settle();
 	}
@@ -350,9 +355,11 @@ ENGINE_TEST(unusable_behaviors_are_reported)
 
 // ---- Player ----------------------------------------------------------------------------------
 
-ENGINE_TEST(player_walks_where_it_faces_and_sprints_faster)
+namespace {
+void player_walks_where_it_faces_and_sprints_faster_case(bool kinematic)
 {
 	Arena a;
+	a.kinematic_player = kinematic;
 	a.floor();
 	const auto player = a.player();
 	a.rules();
@@ -371,10 +378,24 @@ ENGINE_TEST(player_walks_where_it_faces_and_sprints_faster)
 	a.ticks(30, held({Action::MoveRight}));
 	ENGINE_CHECK(a.position(player).x > side.x + 1.5);
 }
+} // namespace
 
-ENGINE_TEST(looking_turns_the_camera_and_the_walking_direction)
+ENGINE_TEST(player_walks_where_it_faces_and_sprints_faster)
+{
+	player_walks_where_it_faces_and_sprints_faster_case(false);
+}
+
+// Milestone 11: the same on a kinematic player, a CharacterMover, with the same thresholds.
+ENGINE_TEST(kinematic_player_walks_where_it_faces_and_sprints_faster)
+{
+	player_walks_where_it_faces_and_sprints_faster_case(true);
+}
+
+namespace {
+void looking_turns_the_camera_and_the_walking_direction_case(bool kinematic)
 {
 	Arena a;
+	a.kinematic_player = kinematic;
 	a.floor();
 	const auto player = a.player();
 	a.rules();
@@ -397,10 +418,24 @@ ENGINE_TEST(looking_turns_the_camera_and_the_walking_direction)
 	const auto forward_y = 2 * (q.w * q.x - q.y * q.z);
 	ENGINE_CHECK(forward_y > 0.99 && forward_y < 1.0);
 }
+} // namespace
 
-ENGINE_TEST(player_stands_on_the_floor_and_is_stopped_by_walls)
+ENGINE_TEST(looking_turns_the_camera_and_the_walking_direction)
+{
+	looking_turns_the_camera_and_the_walking_direction_case(false);
+}
+
+// Milestone 11: the same on a kinematic player, a CharacterMover, with the same thresholds.
+ENGINE_TEST(kinematic_player_looking_turns_the_camera_and_the_walking_direction)
+{
+	looking_turns_the_camera_and_the_walking_direction_case(true);
+}
+
+namespace {
+void player_stands_on_the_floor_and_is_stopped_by_walls_case(bool kinematic)
 {
 	Arena a;
+	a.kinematic_player = kinematic;
 	a.floor();
 	const auto player = a.player();
 	a.rules();
@@ -416,10 +451,24 @@ ENGINE_TEST(player_stands_on_the_floor_and_is_stopped_by_walls)
 	ENGINE_CHECK(a.game->grounded());
 	ENGINE_CHECK_NEAR(a.position(wall_id).z, -3.0, 1e-3); // The wall did not move.
 }
+} // namespace
 
-ENGINE_TEST(player_jumps_only_from_the_ground)
+ENGINE_TEST(player_stands_on_the_floor_and_is_stopped_by_walls)
+{
+	player_stands_on_the_floor_and_is_stopped_by_walls_case(false);
+}
+
+// Milestone 11: the same on a kinematic player, a CharacterMover, with the same thresholds.
+ENGINE_TEST(kinematic_player_stands_on_the_floor_and_is_stopped_by_walls)
+{
+	player_stands_on_the_floor_and_is_stopped_by_walls_case(true);
+}
+
+namespace {
+void player_jumps_only_from_the_ground_case(bool kinematic)
 {
 	Arena a;
+	a.kinematic_player = kinematic;
 	a.floor();
 	const auto player = a.player();
 	a.rules();
@@ -444,10 +493,24 @@ ENGINE_TEST(player_jumps_only_from_the_ground)
 	ENGINE_CHECK(a.game->grounded());
 	ENGINE_CHECK(std::abs(a.position(player).y - rest) < 0.05);
 }
+} // namespace
 
-ENGINE_TEST(falling_out_of_the_arena_returns_the_player_to_the_start)
+ENGINE_TEST(player_jumps_only_from_the_ground)
+{
+	player_jumps_only_from_the_ground_case(false);
+}
+
+// Milestone 11: the same on a kinematic player, a CharacterMover, with the same thresholds.
+ENGINE_TEST(kinematic_player_jumps_only_from_the_ground)
+{
+	player_jumps_only_from_the_ground_case(true);
+}
+
+namespace {
+void falling_out_of_the_arena_returns_the_player_to_the_start_case(bool kinematic)
 {
 	Arena a;
+	a.kinematic_player = kinematic;
 	const auto player = a.player(); // No floor at all.
 	a.rules();
 	a.begin();
@@ -459,8 +522,236 @@ ENGINE_TEST(falling_out_of_the_arena_returns_the_player_to_the_start)
 		a.tick();
 	}
 	ENGINE_CHECK(!a.game->hud().fall_notice.empty());
+	if (kinematic) {
+		// The tick that put it back: its body is there and at rest, not carrying the jump there as a speed.
+		const auto body = a.world->body_state(player);
+		ENGINE_REQUIRE(body.has_value());
+		const auto v = body->linear_velocity;
+		ENGINE_CHECK(std::abs(v.x) + std::abs(v.y) + std::abs(v.z) < 1e-3f);
+		ENGINE_CHECK_NEAR(double(body->pose.position.y), 0.9, 0.01);
+	}
 	a.tick();
 	ENGINE_CHECK(a.position(player).y > 0);
+	if (kinematic) {
+		// Put back at rest (CharacterMover::teleport): the fall's speed is gone, one tick of gravity is all it has.
+		const auto velocity = a.game->player_velocity();
+		ENGINE_REQUIRE(velocity.has_value());
+		ENGINE_CHECK(std::abs(velocity->y) < 0.2f);
+		ENGINE_CHECK(velocity->x == 0 && velocity->z == 0);
+		ENGINE_CHECK_NEAR(a.position(player).y, 0.9, 0.01);
+	}
+}
+} // namespace
+
+ENGINE_TEST(falling_out_of_the_arena_returns_the_player_to_the_start)
+{
+	falling_out_of_the_arena_returns_the_player_to_the_start_case(false);
+}
+
+// Milestone 11: the same on a kinematic player, a CharacterMover, with the same thresholds.
+ENGINE_TEST(kinematic_player_falling_out_of_the_arena_returns_to_the_start_at_rest)
+{
+	falling_out_of_the_arena_returns_the_player_to_the_start_case(true);
+}
+
+// ---- Milestone 11: what only a kinematic player does --------------------------------------------
+
+ENGINE_TEST(a_kinematic_player_climbs_a_35_cm_step_keeping_its_rotation)
+{
+	Arena a;
+	a.kinematic_player = true;
+	a.floor();
+	const auto player = a.player();
+	a.rules();
+	// A step 35 cm high from z = -2 to z = -12, 8 m wide.
+	Components step;
+	step.colliders = {box({4, 0.175, 5})};
+	a.add("Step", at(0, 0.175, -7), step);
+	a.begin();
+	const Quaternion authored = a.scene.inspect(player)->transform.rotation;
+	a.ticks(90, held({Action::MoveForward}));
+	const Vec3 p = a.position(player);
+	ENGINE_CHECK(p.z < -3.0);
+	ENGINE_CHECK_NEAR(p.y, 0.9 + 0.35, 0.03);
+	ENGINE_CHECK(a.game->grounded());
+	// Walking turned neither the body nor the camera: only looking turns the camera.
+	const Quaternion now = a.scene.inspect(player)->transform.rotation;
+	ENGINE_CHECK(now == authored);
+	const CharacterState* mover = a.game->player_character();
+	ENGINE_REQUIRE(mover != nullptr);
+	ENGINE_CHECK(mover->yaw == 0);
+}
+
+ENGINE_TEST(a_kinematic_player_walks_up_45_degrees_and_not_up_50)
+{
+	// A ramp whose top face starts at the floor at z = -2 and rises towards -Z for 12 m.
+	const auto walk_up = [](double degrees) {
+		Arena a;
+		a.kinematic_player = true;
+		a.floor();
+		const auto player = a.player();
+		a.rules();
+		const double angle = degrees * std::numbers::pi / 180, half_length = 6, half_thickness = 0.5;
+		const double sy = half_length * std::sin(angle), sz = -2 - half_length * std::cos(angle);
+		Transform t = at(0, sy - half_thickness * std::cos(angle), sz - half_thickness * std::sin(angle));
+		t.rotation = {std::sin(angle / 2), 0, 0, std::cos(angle / 2)};
+		Components ramp;
+		ramp.colliders = {box({4, half_thickness, half_length})};
+		a.add("Ramp", t, ramp);
+		a.begin();
+		a.ticks(90, held({Action::MoveForward}));
+		return std::pair{a.position(player), a.game->grounded()};
+	};
+	const auto [up, standing] = walk_up(45);
+	ENGINE_CHECK(up.y > 0.9 + 1.5);
+	ENGINE_CHECK(standing);
+	const auto [stopped, on_ground] = walk_up(50);
+	ENGINE_CHECK(stopped.y < 0.9 + 0.3);
+	ENGINE_CHECK(stopped.z > -2.5);
+	ENGINE_CHECK(on_ground);
+}
+
+ENGINE_TEST(a_kinematic_player_needs_a_capsule_and_no_parent)
+{
+	// Each scene holds one player; what its setup says, and whether the game took it as the player.
+	const auto setup = [](auto&& make) {
+		Arena a;
+		a.floor();
+		const EntityId id = make(a);
+		ENGINE_REQUIRE(static_cast<bool>(a.world->sync(a.scene)));
+		a.game = Game::create(a.scene, a.bus, *a.world, fixed_step);
+		ENGINE_REQUIRE(a.game != nullptr);
+		return std::pair{a.game->setup_issues(), a.game->player() == id && id != 0};
+	};
+	const auto kinematic = [](std::vector<ColliderComponent> colliders) {
+		Components c;
+		c.body = body(BodyKind::Kinematic);
+		c.colliders = std::move(colliders);
+		c.behaviors = {behavior("player")};
+		return c;
+	};
+	ColliderComponent capsule;
+	capsule.shape = ColliderShape::Capsule;
+	capsule.radius = 0.35;
+	capsule.half_height = 0.55;
+	const std::string wanted = "Player 'Player' needs a dynamic body, or a kinematic body with a capsule collider and no parent";
+
+	// A box is no capsule.
+	const auto [boxed, boxed_taken] = setup([&](Arena& a) { return a.add("Player", at(0, 0.9, 0), kinematic({box({0.35, 0.9, 0.35})})); });
+	ENGINE_REQUIRE(boxed.size() == 1);
+	ENGINE_CHECK(boxed[0] == wanted + ": its kinematic body has no capsule collider (a sensor capsule does not count)");
+	ENGINE_CHECK(!boxed_taken);
+	// A sensor capsule is not one it could walk with.
+	ColliderComponent trigger = capsule;
+	trigger.sensor = true;
+	const auto [sensed, sensed_taken] = setup([&](Arena& a) { return a.add("Player", at(0, 0.9, 0), kinematic({trigger})); });
+	ENGINE_REQUIRE(sensed.size() == 1);
+	ENGINE_CHECK(sensed[0] == boxed[0]);
+	ENGINE_CHECK(!sensed_taken);
+	// A capsule under another entity.
+	const auto [parented, parented_taken] = setup([&](Arena& a) {
+		const EntityId holder = a.add("Holder", at(0, 0, 0));
+		return a.add("Player", at(0, 0.9, 0), kinematic({capsule}), holder);
+	});
+	ENGINE_REQUIRE(parented.size() == 1);
+	ENGINE_CHECK(parented[0] == wanted + ": it has a parent");
+	ENGINE_CHECK(!parented_taken);
+	// A box under another entity: both reasons at once.
+	const auto [both, both_taken] = setup([&](Arena& a) {
+		const EntityId holder = a.add("Holder", at(0, 0, 0));
+		return a.add("Player", at(0, 0.9, 0), kinematic({box({0.35, 0.9, 0.35})}), holder);
+	});
+	ENGINE_REQUIRE(both.size() == 1);
+	ENGINE_CHECK(both[0] == wanted + ": its kinematic body has no capsule collider (a sensor capsule does not count); it has a parent");
+	ENGINE_CHECK(!both_taken);
+	// A player that is also a character_mover would move twice a tick: it stays a character, not the player.
+	const auto [twice, twice_taken] = setup([&](Arena& a) {
+		Components c = kinematic({capsule});
+		c.behaviors.push_back(behavior("character_mover"));
+		return a.add("Player", at(0, 0.9, 0), c);
+	});
+	ENGINE_REQUIRE(twice.size() == 1);
+	ENGINE_CHECK(twice[0] == wanted + ": it also has a character_mover behavior");
+	ENGINE_CHECK(!twice_taken);
+	// A static body is neither.
+	const auto [still, still_taken] = setup([&](Arena& a) {
+		Components c = kinematic({capsule});
+		c.body->kind = BodyKind::Static;
+		return a.add("Player", at(0, 0.9, 0), c);
+	});
+	ENGINE_REQUIRE(still.size() == 1);
+	ENGINE_CHECK(still[0] == wanted);
+	ENGINE_CHECK(!still_taken);
+	// A root kinematic capsule (beside a sensor), with its camera, is taken with nothing to say.
+	const auto [good, good_taken] = setup([&](Arena& a) {
+		const EntityId id = a.add("Player", at(0, 0.9, 0), kinematic({trigger, capsule}));
+		Components view;
+		view.camera = CameraComponent{};
+		a.add("Camera", at(0, 0.6, 0), view, id);
+		return id;
+	});
+	ENGINE_CHECK(good.empty());
+	ENGINE_CHECK(good_taken);
+}
+
+ENGINE_TEST(a_player_that_is_gone_has_no_velocity_and_no_mover)
+{
+	for (const bool kinematic : {false, true}) {
+		Arena a;
+		a.kinematic_player = kinematic;
+		a.floor();
+		const auto player = a.player();
+		a.rules();
+		a.begin();
+		a.ticks(10, held({Action::MoveForward}));
+		ENGINE_CHECK(a.game->player_velocity().has_value());
+		ENGINE_CHECK((a.game->player_character() != nullptr) == kinematic);
+		// A script or a tool removes it.
+		ENGINE_REQUIRE(static_cast<bool>(a.bus.execute(a.context, a.bus.revision(), commands::Command(commands::DeleteEntity{player}))));
+		a.tick();
+		ENGINE_CHECK(!a.game->player_velocity().has_value());
+		ENGINE_CHECK(a.game->player_character() == nullptr);
+	}
+}
+
+ENGINE_TEST(a_dynamic_player_reports_the_kinematic_players_keys_it_does_not_use)
+{
+	const auto issues_of = [](std::vector<std::pair<std::string, double>> values) {
+		Arena a;
+		a.floor();
+		const auto id = a.player();
+		auto record = a.scene.inspect(id);
+		ENGINE_REQUIRE(record.has_value());
+		auto behaviors = record->components.behaviors;
+		behaviors[0].values = std::move(values);
+		ENGINE_REQUIRE(static_cast<bool>(a.bus.execute(a.context, a.bus.revision(), commands::Command(commands::SetBehaviors{id, behaviors}))));
+		ENGINE_REQUIRE(static_cast<bool>(a.world->sync(a.scene)));
+		a.game = Game::create(a.scene, a.bus, *a.world, fixed_step);
+		ENGINE_REQUIRE(a.game != nullptr);
+		ENGINE_CHECK(a.game->player() == id);
+		ENGINE_CHECK(a.game->player_character() == nullptr);
+		return a.game->setup_issues();
+	};
+	// The template's values, as the editor adds them: every key at its default, nothing to say.
+	const auto& templates = behavior_templates();
+	const auto player = std::find_if(templates.begin(), templates.end(), [](const BehaviorComponent& b) { return b.type == "player"; });
+	ENGINE_REQUIRE(player != templates.end());
+	ENGINE_CHECK(issues_of(player->values).empty());
+	// That holds because the template's mover keys are the mover's own defaults; this says which one drifted.
+	const CharacterSettings d;
+	for (const auto& [key, value] : std::vector<std::pair<std::string, double>>{{"step_height", d.step_height}, {"max_slope", d.max_slope},
+			 {"snap_distance", d.snap_distance}, {"coyote_time", d.coyote_time}, {"jump_buffer", d.jump_buffer}, {"push_force", d.push_force},
+			 {"terminal_speed", d.terminal_speed}}) {
+		const auto found = std::find_if(player->values.begin(), player->values.end(), [&](const auto& v) { return v.first == key; });
+		ENGINE_REQUIRE(found != player->values.end());
+		if (found->second != value) ENGINE_FAIL(("the player template's " + key + " is not CharacterSettings' default").c_str());
+	}
+	const auto one = issues_of({{"step_height", 0.5}});
+	ENGINE_REQUIRE(one.size() == 1);
+	ENGINE_CHECK(one[0] == "Player 'Player' has a dynamic body, which does not use step_height (keys for a kinematic player)");
+	const auto two = issues_of({{"walk_speed", 6}, {"max_slope", 30}, {"push_force", 0}});
+	ENGINE_REQUIRE(two.size() == 1);
+	ENGINE_CHECK(two[0] == "Player 'Player' has a dynamic body, which does not use max_slope, push_force (keys for a kinematic player)");
 }
 
 // ---- Weapon ----------------------------------------------------------------------------------
@@ -770,9 +1061,11 @@ ENGINE_TEST(a_bonus_zone_scores_each_dynamic_body_once)
 	ENGINE_CHECK_EQ(a.game->hud().score, 100);
 }
 
-ENGINE_TEST(walking_through_a_pickup_collects_it)
+namespace {
+void walking_through_a_pickup_collects_it_case(bool kinematic)
 {
 	Arena a;
+	a.kinematic_player = kinematic;
 	a.floor();
 	const auto player = a.player({{"reserve", 10}});
 	(void)player;
@@ -792,6 +1085,18 @@ ENGINE_TEST(walking_through_a_pickup_collects_it)
 	ENGINE_CHECK(!a.scene.inspect(id).has_value());
 	ENGINE_CHECK_EQ(a.game->hud().reserve, 30);
 	ENGINE_CHECK(a.game->hud().time_remaining > before + 12);
+}
+} // namespace
+
+ENGINE_TEST(walking_through_a_pickup_collects_it)
+{
+	walking_through_a_pickup_collects_it_case(false);
+}
+
+// Milestone 11: the same on a kinematic player, a CharacterMover, with the same thresholds.
+ENGINE_TEST(kinematic_player_walking_through_a_pickup_collects_it)
+{
+	walking_through_a_pickup_collects_it_case(true);
 }
 
 // ---- Game rules ------------------------------------------------------------------------------
@@ -854,10 +1159,12 @@ ENGINE_TEST(the_clock_runs_only_while_playing)
 	ENGINE_CHECK_NEAR(a.game->hud().time_remaining, 8.0, 0.01);
 }
 
-ENGINE_TEST(the_same_input_gives_the_same_game)
+namespace {
+void the_same_input_gives_the_same_game_case(bool kinematic)
 {
-	const auto run = [] {
+	const auto run = [kinematic] {
 		Arena a;
+		a.kinematic_player = kinematic;
 		a.floor();
 		a.player({{"impulse", 80}, {"fire_interval", 0.1}});
 		a.rules();
@@ -881,6 +1188,18 @@ ENGINE_TEST(the_same_input_gives_the_same_game)
 		return a.scene.snapshot();
 	};
 	ENGINE_CHECK(run() == run());
+}
+} // namespace
+
+ENGINE_TEST(the_same_input_gives_the_same_game)
+{
+	the_same_input_gives_the_same_game_case(false);
+}
+
+// Milestone 11: the same on a kinematic player, a CharacterMover, pushing the crates it walks into.
+ENGINE_TEST(the_same_input_gives_the_same_game_with_a_kinematic_player)
+{
+	the_same_input_gives_the_same_game_case(true);
 }
 
 // ---- Milestone 5: enemies and effects ------------------------------------------------------

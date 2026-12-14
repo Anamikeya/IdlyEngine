@@ -245,6 +245,9 @@ struct ScenePhysics::Impl {
 		bool hierarchy_issue = false;
 		// A kinematic target was set this tick; its velocity must be cleared once the scene stops moving it.
 		bool kinematic_target = false;
+		// ScenePhysics::place (Milestone 11): the next sync puts the body where the scene has it, at rest, even when
+		// it is kinematic and the world is simulating.
+		bool place = false;
 		BodyHandle handle;
 		// Colliders as built: world scale baked in. Used for debug geometry.
 		std::vector<Collider> built;
@@ -468,6 +471,7 @@ struct ScenePhysics::Impl {
 
 	void sync_entry(const Scene& scene, EntityId id, Entry& e)
 	{
+		const bool place = std::exchange(e.place, false);
 		const auto record = scene.inspect(id);
 		if (!record) {
 			destroy_body(e);
@@ -527,11 +531,16 @@ struct ScenePhysics::Impl {
 		}
 
 		const Pose pose = to_pose(*d);
-		if (simulating && e.body.type == BodyType::Kinematic) {
+		if (simulating && e.body.type == BodyType::Kinematic && !place) {
 			world.move_kinematic(e.handle, pose);
 			e.kinematic_target = true;
 		} else {
 			world.set_body_pose(e.handle, pose);
+			if (place) {
+				world.set_linear_velocity(e.handle, {});
+				world.set_angular_velocity(e.handle, {});
+				e.kinematic_target = false;
+			}
 		}
 		++report.scene_updates;
 	}
@@ -940,6 +949,16 @@ std::optional<RaycastHit> ScenePhysics::cast_sphere(Vec3 origin, float radius, V
 		out.entity = 0;
 	}
 	return out;
+}
+
+bool ScenePhysics::place(EntityId entity)
+{
+	auto* e = impl_->find(entity);
+	if (!e) {
+		return false;
+	}
+	e->place = true;
+	return true;
 }
 
 void ScenePhysics::set_character(EntityId entity, bool character)

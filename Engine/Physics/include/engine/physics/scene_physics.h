@@ -286,6 +286,12 @@ public:
 
 	// ---- Character movers (Milestone 10). The planes' user_key is the entity, as for every body of an entity ----
 
+	// The next sync puts the entity's body where the scene has it and stops it (Milestone 11, a character put back at
+	// its start), where a kinematic body would otherwise sweep there in one step with the speed that takes, clamped by
+	// the world's speed limit. Only the next sync; the scene is moved as usual. False when the entity has no body
+	// entry yet.
+	bool place(EntityId entity);
+
 	// Marks an entity's body as a character's: its colliders stop touching dynamic bodies (ColliderDesc::ignore_dynamic),
 	// so only its mover pushes them. The body is rebuilt at the next sync; the mark stays until it is cleared.
 	void set_character(EntityId entity, bool character);
