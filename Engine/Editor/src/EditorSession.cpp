@@ -933,7 +933,11 @@ std::vector<commands::Command> EditorSession::reference_edits(const std::functio
         }
         if (auto environment = e.components.environment; environment && fix(environment->image)) edits.emplace_back(commands::SetEnvironment{e.id, std::move(environment)});
         if (auto emitter = e.components.emitter; emitter && fix(emitter->effect)) edits.emplace_back(commands::SetParticleEmitter{e.id, std::move(emitter)});
-        if (auto animator = e.components.animator; animator && fix(animator->clips)) edits.emplace_back(commands::SetAnimator{e.id, std::move(animator)});
+        if (auto animator = e.components.animator) {
+            const bool clips = fix(animator->clips); // Both fixed, whatever the first gives.
+            const bool graph = fix(animator->graph);
+            if (clips || graph) edits.emplace_back(commands::SetAnimator{e.id, std::move(animator)});
+        }
         if (auto script = e.components.script; script && fix_script_references(*script, fix)) edits.emplace_back(commands::SetScript{e.id, std::move(script)});
         // Mesh and hull colliders name their model (Milestone 10).
         auto colliders = e.components.colliders;
@@ -1062,7 +1066,7 @@ Result<EditorSession::FixUpReport> EditorSession::fix_up_redirectors() {
             }
             if (c.environment) changed += fix(c.environment->image);
             if (c.emitter) changed += fix(c.emitter->effect);
-            if (c.animator) changed += fix(c.animator->clips);
+            if (c.animator) changed += fix(c.animator->clips) + fix(c.animator->graph);
             if (c.script) changed += fix_script_references(*c.script, fix);
             for (auto &k : c.colliders) changed += fix(k.model);
         }
@@ -1234,7 +1238,9 @@ Result<renderer::Frame> EditorSession::frame(double aspect) {
     };
     // Animators first, so the meshes below draw this frame's poses.
     auto &animated = animation();
-    animated.set_animators(animator_inputs(entities, problem));
+    const auto animators = animator_inputs(entities, problem);
+    animated.set_animators(animators);
+    (play_ ? play_graph_issues_ : edit_graph_issues_).update(animated, animators, entities, problem);
     // The nearest tagged entity at or above a model decides its outline, so a selected group outlines its members.
     std::map<EntityId, EntityId> parents;
     for (const auto &e : entities) parents.emplace(e.id, e.parent);
@@ -1351,6 +1357,7 @@ Result<void> EditorSession::start_play(const SceneSnapshot &snapshot, const std:
     auto started = runtime::PlaySession::start(snapshot, content_, options);
     if (!started) return started.error();
     play_ = std::move(started.value());
+    play_graph_issues_.clear(); // A new run's animation system binds afresh.
     play_start_ = snapshot;
     play_start_name_ = name;
     play_game_name_ = std::move(game_name);
@@ -1392,6 +1399,7 @@ Result<void> EditorSession::stop() {
     if (!play_) return fail(ErrorCode::InvalidState, "Not in Play mode");
     stop_scripts();
     play_.reset();
+    play_graph_issues_.clear();
     play_start_ = {};
     play_start_name_.clear();
     play_game_name_.clear();
@@ -1477,6 +1485,7 @@ void EditorSession::load_play_scene(const std::string &name) {
     }
     stop_scripts();
     play_ = std::move(next.value());
+    play_graph_issues_.clear();
     play_start_ = std::move(snapshot.value());
     play_start_name_ = name;
     // A new scene: new scripts to watch, and a new identity, so the renderer keeps nothing of the last one.
@@ -1908,6 +1917,7 @@ Result<void> EditorSession::open_project(const std::filesystem::path &root) {
     std::erase_if(redo_steps_, [](const HistoryStep &step) { return step.material.has_value() || step.effect.has_value() || step.events.has_value(); });
     edit_particles_ = effects::ParticleSystem(1);
     edit_animation_ = animation::AnimationSystem();
+    edit_graph_issues_.clear();
     recent_events_.clear();
     // Its catalogue, package names, and the skeletons and clips of the old project's models, start afresh.
     return content_.open(asset_folder());

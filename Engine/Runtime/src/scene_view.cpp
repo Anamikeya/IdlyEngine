@@ -177,9 +177,40 @@ std::vector<animation::AnimatorInput> SceneView::animator_inputs(const std::vect
         in.playing = playing(e);
         if (const auto world = drawn_world(e.id)) in.world = world->matrix;
         if (const auto source = content_.asset_meta(a->clips.empty() ? e.components.mesh->mesh_asset : a->clips)) in.events = source->events;
+        // Its graph (Milestone 11). One that cannot be read is reported, and the animator plays as if it had none.
+        if (!a->graph.empty()) {
+            in.graph = content_.animgraph(a->graph, why);
+            if (!in.graph) problem("Animator on '" + e.name + "': " + why + "; it plays its clip instead");
+        }
         inputs.push_back(std::move(in));
     }
     return inputs;
+}
+void GraphIssues::update(animation::AnimationSystem &animation, std::span<const animation::AnimatorInput> inputs, const std::vector<EntityRecord> &entities,
+                         const std::function<void(const std::string &)> &problem) {
+    std::map<std::uint64_t, const animation::AnimatorInput *> bound;
+    for (const auto &in : inputs)
+        if (in.graph) bound.emplace(in.entity, &in);
+    // Issues come once, when an animator binds: they replace what its earlier bind said.
+    std::map<std::uint64_t, std::vector<std::string>> fresh;
+    for (auto &issue : animation.take_issues()) fresh[issue.entity].push_back(std::move(issue.message));
+    for (auto &[entity, messages] : fresh) {
+        const auto found = bound.find(entity);
+        if (found == bound.end()) continue;
+        binds_[entity] = Bind{found->second->graph, found->second->clips, std::move(messages)};
+    }
+    std::erase_if(binds_, [&](const auto &entry) {
+        const auto found = bound.find(entry.first);
+        return found == bound.end() || entry.second.graph.lock() != found->second->graph || entry.second.clips.lock() != found->second->clips;
+    });
+    if (binds_.empty()) return;
+    std::map<std::uint64_t, const std::string *> names;
+    for (const auto &e : entities) names.emplace(e.id, &e.name);
+    for (const auto &[entity, bind] : binds_) {
+        const auto name = names.find(entity);
+        const std::string who = name == names.end() ? "entity " + std::to_string(entity) : "'" + *name->second + "'";
+        for (const auto &message : bind.messages) problem("Animator on " + who + ": " + message);
+    }
 }
 std::vector<effects::EmitterInput> SceneView::emitter_inputs(const std::vector<EntityRecord> &entities, const std::function<bool(EntityId)> &shown,
                                                              const std::function<void(const std::string &)> &problem) const {

@@ -260,7 +260,10 @@ Placing a model that has animations gives it an **Animator** component playing i
 edit. Poses are only for show while editing: they never change the scene, its undo history or its file. What the scene
 keeps is what the Animator says: the clip, speed (negative plays backwards), whether it loops, where it starts, and whether it
 plays while editing (**Preview while editing**). **Clips from** plays another model's animations on the joints with the same
-names. Add an Animator to any skinned model with **Add Component > Animator**.
+names. **Graph** gives the Animator an animation graph (a `.animgraph` file, `docs/architecture/006-scene-format.md`): its
+states and transitions then pick the clips, and the clip, loop and start time are kept but not played. A graph that cannot be
+read, or a clip it names that the model lacks, is reported among the viewport's problems for as long as it stays so. Add an
+Animator to any skinned model with **Add Component > Animator**.
 
 **Window > Animation** (or **Open Animation panel** under the Animator in the Inspector) opens the Animation panel for the
 selected animator. It floats; drag its title onto a dock to keep it there.

@@ -35,7 +35,7 @@ template<class T> struct Property {
     double step = 0.01;            // Per pixel of drag.
     std::string_view format = "%.3f";
     std::vector<std::string_view> choices; // For Enum.
-    std::string_view asset_type;   // For Asset: "mesh", "texture", "material", "environment" or "effect".
+    std::string_view asset_type;   // For Asset: "mesh", "texture", "material", "environment", "effect" or "animgraph".
     // For Text: where the inspector finds names to offer for the entity: "clip" (its animator's clips), "bone" (the
     // joints of its parent's model) or "joint" (the joints of its own model).
     std::string_view suggestions;

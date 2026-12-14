@@ -22,6 +22,7 @@
 #include <engine/runtime/game_content.h>
 #include <engine/runtime/play_session.h>
 #include <engine/runtime/project_settings.h>
+#include <engine/runtime/scene_view.h>
 #include <engine/scene/Scene.hpp>
 #include <engine/scripting/script_types.h>
 #include <chrono>
@@ -141,6 +142,8 @@ private:
     std::vector<scripting::ScriptError> recent_script_errors_;
     std::set<std::string> reported_; // Problems already said, said again only after they have gone.
     std::set<std::string> current_;
+    // What binding animators' graphs found, kept while each bind stands.
+    runtime::GraphIssues graph_issues_;
     std::string physics_error_;
     std::size_t issues_seen_ = 0, output_lines_ = 0;
 };

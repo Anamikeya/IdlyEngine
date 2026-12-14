@@ -166,6 +166,9 @@ struct AnimatorComponent {
     bool loop = true;
     double start_time = 0; // Seconds into the clip where playing starts; within [0, 3600].
     bool preview = true;   // Plays in the editor while editing. Off: it holds still (at its start when first shown).
+    // An animation graph (.animgraph, Milestone 11) that picks the clips instead of `clip`, `loop` and `start_time`.
+    // Empty: the authored clip plays. Written as its own ANIMGRAPH record, only when set.
+    AssetRef graph;
     bool operator==(const AnimatorComponent &) const = default;
 };
 inline constexpr std::size_t max_clip_name_bytes = 256;

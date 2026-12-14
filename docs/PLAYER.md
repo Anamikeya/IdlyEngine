@@ -187,7 +187,7 @@ same value; nothing in it is a time of day, a path or a timing.
 | `scripts` | Each script instance: `entity`, `name`, `script`, `enabled`, and `properties`, each declared property with what `self` holds now (numbers, booleans, text, `[x,y,z]`, `[r,g,b,a]`, `{"entity":id}`, `{"asset":name}`) |
 | `script_error_count`, `script_errors` | How many script errors since the start, and the newest 64 with `script`, `line`, `message`, `callback`, `entity` and `text` (as the log's `script_error=` line) |
 | `issue_count`, `issues` | What the scene being played could not do (a ragdoll or clip that failed, a script's change that could not be made, a `load_scene` that could not load): how many since the scene started, and the newest 64 |
-| `content_problems` | What the last tick's frame could not use from the content, sorted: a missing mesh, texture or material, an animator or emitter that cannot be used, no primary camera. The same text as stderr's `Content:` lines, but there each problem is said once while it lasts, and here every line has all that last for that tick |
+| `content_problems` | What the last tick's frame could not use from the content, sorted: a missing mesh, texture or material, an animator or emitter that cannot be used, an animator's graph that cannot be read or names a clip its model lacks (listed for as long as the animator keeps that graph), no primary camera. The same text as stderr's `Content:` lines, but there each problem is said once while it lasts, and here every line has all that last for that tick |
 | `physics_error` | The physics error that paused the run (empty when none) |
 
 Strings are UTF-8; a byte that is not part of valid UTF-8 (from a script's text, for example) is written as U+FFFD.

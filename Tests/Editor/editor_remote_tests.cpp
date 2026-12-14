@@ -406,6 +406,27 @@ ENGINE_TEST(game_state_is_the_headless_runners_json_in_play)
 	ENGINE_REQUIRE(e.s.stop());
 }
 
+// Milestone 11 slice 3a: game_state lists what the last frame could not use from the content, as the headless runner
+// does (an animator that cannot play, an animator's graph that names a clip its model lacks).
+ENGINE_TEST(game_state_lists_the_last_frames_content_problems)
+{
+	Editor e;
+	ENGINE_REQUIRE(e.s.play());
+	(void)e.s.frame(1.5);
+	Components lonely;
+	lonely.animator = AnimatorComponent{};
+	ENGINE_REQUIRE(e.s.execute(commands::CreateEntity{"Lonely", {}, 0, 0, lonely}));
+	(void)e.s.frame(1.5);
+	const auto state = e.call("game_state");
+	const auto *problems = state.find("content_problems");
+	ENGINE_REQUIRE(problems != nullptr && problems->is_array());
+	ENGINE_CHECK_EQ(problems->size(), e.s.asset_problems().size());
+	bool listed = false;
+	for (const auto &p : problems->items()) listed = listed || p.as_string().starts_with("Animator on 'Lonely' cannot play");
+	ENGINE_CHECK(listed);
+	ENGINE_REQUIRE(e.s.stop());
+}
+
 ENGINE_TEST(every_tool_runs_and_bad_arguments_are_errors)
 {
 	// Slice 2 answered "not available yet" for the tools slice 3 adds; now every tool of the table runs.
@@ -1629,3 +1650,47 @@ ENGINE_TEST(relay_drives_a_hidden_editor_end_to_end)
 	std::filesystem::remove_all(folder);
 }
 #endif
+
+// Milestone 11 slice 3a: an Animator's Graph through entity_get and entity_set, one undo step each way, and the entities
+// asset_info says use the graph.
+ENGINE_TEST(an_animators_graph_is_set_through_entity_set_as_one_undo_step)
+{
+	const auto folder = scratch("graph-field");
+	std::filesystem::create_directories(folder / "Assets" / "Animation");
+	{
+		std::ofstream graph(folder / "Assets" / "Animation" / "Hero.animgraph", std::ios::binary);
+		graph << "ENGINE_ANIMGRAPH 1\nstate idle clip \"Idle\"\n";
+	}
+	{
+		Editor e(folder, nullptr);
+		const auto info = e.call("asset_info", "{\"asset\":\"Animation/Hero.animgraph\"}");
+		const std::uint64_t graph_id = std::stoull(info.find("id")->as_string(), nullptr, 16);
+		ENGINE_CHECK_EQ(info.find("used_by")->size(), std::size_t{0});
+		const auto created = e.call("entity_create", args(Json::object({{"name", "Hero"}, {"components", Json::array({"COMPONENT Animator\nclip text Idle\n"})}})));
+		const auto hero = EntityId(count(*created.find("id")));
+		const std::string line = "graph asset " + std::to_string(graph_id) + " Animation/Hero.animgraph\n";
+		one_step(e, "entity_set", Json::object({{"id", std::uint64_t(hero)}, {"component", "COMPONENT Animator\n" + line}}), "MCP: Edit Hero");
+		{
+			const auto record = e.s.scene().inspect(hero);
+			ENGINE_REQUIRE(record.has_value() && record->components.animator.has_value());
+			ENGINE_CHECK((record->components.animator->graph == AssetRef{graph_id, "Animation/Hero.animgraph"}));
+			ENGINE_CHECK_EQ(record->components.animator->clip, std::string("Idle")); // Only the line named changes.
+		}
+		// entity_get gives it on the Animator's text, which reads back unchanged.
+		const auto got = e.call("entity_get", "{\"id\":" + std::to_string(hero) + "}");
+		std::string animator;
+		for (const auto &c : got.find("components")->items())
+			if (c.find("component")->as_string() == "animator") animator = c.find("text")->as_string();
+		ENGINE_CHECK(animator.find("\n" + line) != std::string::npos);
+		const auto position = e.s.history_position();
+		e.call("entity_set", args(Json::object({{"id", std::uint64_t(hero)}, {"component", animator}})));
+		ENGINE_CHECK_EQ(e.s.history_position(), position);
+		const auto used = e.call("asset_info", "{\"asset\":\"Animation/Hero.animgraph\"}");
+		ENGINE_REQUIRE(used.find("used_by")->size() == 1);
+		ENGINE_CHECK_EQ(count((*used.find("used_by"))[0]), std::uint64_t(hero));
+		// And taken away again: the clip plays.
+		one_step(e, "entity_set", Json::object({{"id", std::uint64_t(hero)}, {"component", "COMPONENT Animator\ngraph asset 0 \n"}}), "MCP: Edit Hero");
+		ENGINE_CHECK(e.s.scene().inspect(hero)->components.animator->graph.empty());
+	}
+	std::filesystem::remove_all(folder);
+}

@@ -102,7 +102,7 @@ Result<void> validate_components(const Components &c) {
                std::none_of(text.begin(), text.end(), [](char ch) { return static_cast<unsigned char>(ch) < 32 || ch == 127; });
     };
     if (const auto &a = c.animator) {
-        if (!valid_ref(a->clips))
+        if (!valid_ref(a->clips) || !valid_ref(a->graph))
             return fail(ErrorCode::InvalidArgument, "An asset reference needs both an ID and a short path, or neither");
         if (!joint_name(a->clip, true))
             return fail(ErrorCode::InvalidArgument, "A clip name is at most 256 bytes, without control characters");

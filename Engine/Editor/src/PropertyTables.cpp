@@ -185,6 +185,7 @@ PropertyTable<AnimatorComponent> make_animator() {
         field<T>("start_time", "Start time (s)", "Animation", "Where in the clip playing starts.", PropertyType::Number, &T::start_time, {0, 3600, 0.01}),
         field<T>("preview", "Preview while editing", "Animation", "Plays in the editor while editing. Off: it holds still, and the Animation panel can still scrub it.", PropertyType::Bool, &T::preview),
         asset<T>("clips", "Clips from", "Animation", "Another model whose clips play on the joints with matching names. Empty: this entity's own model.", &T::clips, "mesh"),
+        asset<T>("graph", "Graph", "Animation", "An animation graph (.animgraph) whose states and transitions pick the clips; the clip, loop and start time above are then not played. Empty: the clip plays.", &T::graph, "animgraph"),
     }};
 }
 PropertyTable<AttachToBoneComponent> make_attach() {

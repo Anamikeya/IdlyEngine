@@ -319,7 +319,8 @@ Result<void> write_scene(std::ostream &out, const SceneSnapshot &s) {
                           e.components.light.has_value() + e.components.body.has_value() +
                           e.components.colliders.size() + e.components.environment.has_value() +
                           e.components.behaviors.size() + e.components.emitter.has_value() +
-                          e.components.animator.has_value() + e.components.attach.has_value() +
+                          e.components.animator.has_value() + (e.components.animator && !e.components.animator->graph.empty()) +
+                          e.components.attach.has_value() +
                           (e.components.ragdoll ? 1 + e.components.ragdoll->bones.size() : 0) + e.components.script.has_value() +
                           (e.components.mesh ? e.components.mesh->material_slots.size() : 0);
         out << "COMPONENTS " << components << '\n';
@@ -396,6 +397,12 @@ Result<void> write_scene(std::ostream &out, const SceneSnapshot &s) {
                 write_ref(out, a->clips);
                 out << ' ' << std::quoted(a->clip) << ' ' << a->speed << ' ' << (a->loop ? 1 : 0) << ' ' << a->start_time << ' '
                     << (a->preview ? 1 : 0) << '\n';
+                // Only with a graph, so a scene without one is written as before (Milestone 11).
+                if (!a->graph.empty()) {
+                    out << "ANIMGRAPH " << e.id << ' ';
+                    write_ref(out, a->graph);
+                    out << '\n';
+                }
             }
             if (const auto &b = e.components.attach)
                 out << "ATTACH " << e.id << ' ' << std::quoted(b->bone) << '\n';
@@ -460,8 +467,9 @@ Result<SceneSnapshot> read_scene(std::istream &in) {
             // version 4 adds one BODY and up to max_colliders_per_entity COLLIDER records; version 6 adds one
             // ENVIRONMENT and up to max_material_slots MATSLOT and max_behaviors_per_entity BEHAVIOR records;
             // version 7 adds one EMITTER, ANIMATOR, ATTACH and RAGDOLL, and up to max_ragdoll_bones RAGBONE records;
-            // version 8 adds one SCRIPT.
-            const std::size_t per_entity = version >= 8   ? 10 + max_colliders_per_entity + max_material_slots + max_behaviors_per_entity + max_ragdoll_bones
+            // version 8 adds one SCRIPT, and later one ANIMGRAPH (Milestone 11, the version kept: a file without one is
+            // unchanged, and an older reader refuses one with it by the record's name).
+            const std::size_t per_entity = version >= 8   ? 11 + max_colliders_per_entity + max_material_slots + max_behaviors_per_entity + max_ragdoll_bones
                                            : version >= 7 ? 9 + max_colliders_per_entity + max_material_slots + max_behaviors_per_entity + max_ragdoll_bones
                                            : version >= 6 ? 5 + max_colliders_per_entity + max_material_slots + max_behaviors_per_entity
                                            : version >= 4 ? 4 + max_colliders_per_entity
@@ -471,6 +479,8 @@ Result<SceneSnapshot> read_scene(std::istream &in) {
                 return fail(ErrorCode::ParseError, "Too many component records");
             std::map<EntityId, std::size_t> index;
             std::set<EntityId> mesh_seen;
+            // Graphs by entity, given to the animators once every record is read: records come in any order.
+            std::map<EntityId, AssetRef> graphs;
             for (std::size_t i = 0; i < s.entities.size(); ++i)
                 index.emplace(s.entities[i].id, i);
             for (std::size_t i = 0; i < components; ++i) {
@@ -481,7 +491,7 @@ Result<SceneSnapshot> read_scene(std::istream &in) {
                 const bool physics = kind == "BODY" || kind == "COLLIDER";
                 const bool v6_only = kind == "MATSLOT" || kind == "ENVIRONMENT" || kind == "BEHAVIOR";
                 const bool v7_only = kind == "EMITTER" || kind == "ANIMATOR" || kind == "ATTACH" || kind == "RAGDOLL" || kind == "RAGBONE";
-                const bool v8_only = kind == "SCRIPT";
+                const bool v8_only = kind == "SCRIPT" || kind == "ANIMGRAPH";
                 if ((kind != "MESH" && kind != "CAMERA" && kind != "LIGHT" && !physics && !v6_only && !v7_only && !v8_only) ||
                     (physics && version < 4) || (v6_only && version < 6) || (v7_only && version < 7) || (v8_only && version < 8))
                     return fail(ErrorCode::ParseError, "Unsupported component kind '" + kind + "'");
@@ -605,6 +615,13 @@ Result<SceneSnapshot> read_scene(std::istream &in) {
                     a.loop = loop == 1;
                     a.preview = preview == 1;
                     c.animator = a;
+                } else if (kind == "ANIMGRAPH") {
+                    // An animator's graph: written only when there is one, so "-" is refused.
+                    AssetRef graph;
+                    duplicate = graphs.contains(id);
+                    parsed = reader.asset_ref(graph) && !graph.empty();
+                    if (!duplicate)
+                        graphs.emplace(id, std::move(graph));
                 } else if (kind == "ATTACH") {
                     AttachToBoneComponent b;
                     duplicate = c.attach.has_value();
@@ -663,6 +680,12 @@ Result<SceneSnapshot> read_scene(std::istream &in) {
                                                                                                : "Duplicate " + kind + " record for one entity");
                 if (!parsed)
                     return fail(ErrorCode::ParseError, "Malformed " + kind + " record");
+            }
+            for (auto &[id, graph] : graphs) {
+                auto &animator = s.entities[index.at(id)].components.animator;
+                if (!animator)
+                    return fail(ErrorCode::ParseError, "ANIMGRAPH record on an entity with no ANIMATOR");
+                animator->graph = std::move(graph);
             }
         }
         // Before version 3 there were no components and the editor drew every entity as the built-in cube.

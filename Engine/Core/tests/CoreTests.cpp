@@ -1267,6 +1267,72 @@ void format_v8_scripts() {
     check(plain.value().entities[0].components.script == ScriptComponent{}, "A script component without a script is allowed");
 }
 
+// An animator's graph (Milestone 11): an ANIMGRAPH record, still version 8, written only when there is a graph.
+void format_v8_animgraph() {
+    Scene scene;
+    CommandBus b(scene);
+    Components hero;
+    hero.animator = AnimatorComponent{{}, "Idle_Loop", 1, true, 0, true};
+    auto made = b.execute(owner, 0, CreateEntity{"Hero", {}, 0, 0, hero});
+    ok(made);
+    const auto id = made.value().created.front();
+    // Without a graph the text is exactly what Milestone 10 wrote: no ANIMGRAPH line, the same ANIMATOR line.
+    std::ostringstream plain;
+    ok(write_scene(plain, scene.snapshot()));
+    const std::string before = "ENGINE_SCENE 8 2 1\nENTITY 1 0 \"Hero\" 0 0 0 0 0 0 1 1 1 1\nCOMPONENTS 1\nANIMATOR 1 - \"Idle_Loop\" 1 1 0 1\n";
+    check(plain.str() == before, plain.str().c_str());
+    // With one: the ANIMATOR line unchanged, the graph on its own line after it.
+    auto graphed = *hero.animator;
+    graphed.graph = AssetRef{0x00000000000000ab, "anim/hero \"main\".animgraph"};
+    ok(b.execute(owner, b.revision(), SetAnimator{id, graphed}));
+    check(scene.inspect(id)->components.animator == graphed, "The animator command sets the graph");
+    std::ostringstream out;
+    ok(write_scene(out, scene.snapshot()));
+    const std::string text = out.str();
+    check(text == "ENGINE_SCENE 8 2 1\nENTITY 1 0 \"Hero\" 0 0 0 0 0 0 1 1 1 1\nCOMPONENTS 2\nANIMATOR 1 - \"Idle_Loop\" 1 1 0 1\n"
+                  "ANIMGRAPH 1 00000000000000ab \"anim/hero \\\"main\\\".animgraph\"\n",
+          text.c_str());
+    std::istringstream in(text);
+    auto parsed = read_scene(in);
+    ok(parsed);
+    check(parsed.value() == scene.snapshot(), "The graph round trips");
+    std::ostringstream again;
+    ok(write_scene(again, parsed.value()));
+    check(again.str() == text, "The same text twice");
+    // Undo takes the graph away again, and the text is as before.
+    ok(b.undo(owner, b.revision()));
+    check(scene.inspect(id)->components.animator->graph.empty(), "Undo removes the graph");
+    std::ostringstream undone;
+    ok(write_scene(undone, scene.snapshot()));
+    check(undone.str() == before, undone.str().c_str());
+    // Half a reference is refused by the command.
+    auto half = graphed;
+    half.graph = AssetRef{0, "anim/hero.animgraph"};
+    error(b.execute(owner, b.revision(), SetAnimator{id, half}), ErrorCode::InvalidArgument);
+    // The record may come before its ANIMATOR.
+    const std::string head = " 2 1 ENTITY 1 0 \"A\" 0 0 0 0 0 0 1 1 1 1 COMPONENTS ";
+    const std::string graph = "ANIMGRAPH 1 00000000000000ab \"anim/a.animgraph\"";
+    std::istringstream first("ENGINE_SCENE 8" + head + "2 " + graph + " ANIMATOR 1 - \"\" 1 1 0 1");
+    auto early = read_scene(first);
+    ok(early);
+    check(early.value().entities[0].components.animator->graph == AssetRef{0xab, "anim/a.animgraph"}, "A graph read before its animator is kept");
+    // Refused: without an ANIMATOR, before version 8, twice, without a graph, malformed.
+    for (const std::string bad : {"ENGINE_SCENE 8" + head + "1 " + graph,
+                                  "ENGINE_SCENE 8" + head + "2 " + graph + " MESH 1 cube 1 1 1 0.5 0 - - - 1 1",
+                                  "ENGINE_SCENE 7" + head + "2 ANIMATOR 1 - \"\" 1 1 0 1 " + graph,
+                                  "ENGINE_SCENE 8" + head + "3 ANIMATOR 1 - \"\" 1 1 0 1 " + graph + " " + graph,
+                                  "ENGINE_SCENE 8" + head + "2 ANIMATOR 1 - \"\" 1 1 0 1 ANIMGRAPH 1 -",
+                                  "ENGINE_SCENE 8" + head + "2 ANIMATOR 1 - \"\" 1 1 0 1 ANIMGRAPH 1 ab \"anim/a.animgraph\"",
+                                  "ENGINE_SCENE 8" + head + "2 ANIMATOR 1 - \"\" 1 1 0 1 ANIMGRAPH 1 00000000000000ab anim/a.animgraph",
+                                  "ENGINE_SCENE 8" + head + "2 ANIMATOR 1 - \"\" 1 1 0 1 ANIMGRAPH 2 00000000000000ab \"anim/a.animgraph\""}) {
+        std::istringstream rejected(bad);
+        check(!read_scene(rejected), bad.c_str());
+    }
+    std::istringstream lonely("ENGINE_SCENE 8" + head + "1 " + graph);
+    const auto refused = read_scene(lonely);
+    check(!refused && refused.error().message.find("no ANIMATOR") != std::string::npos, "A graph without an animator says so");
+}
+
 } // namespace
 int main() {
     const std::pair<const char *, std::function<void()>> tests[] = {
@@ -1276,6 +1342,7 @@ int main() {
         {"format_v7_animation", format_v7_animation},
         {"format_v7_ragdoll", format_v7_ragdoll},
         {"format_v8_scripts", format_v8_scripts},
+        {"format_v8_animgraph", format_v8_animgraph},
         {"permissions_and_revision", permissions_and_revision},
         {"atomic_batch", atomic_batch},
         {"hierarchy_and_cycles", hierarchy_and_cycles},

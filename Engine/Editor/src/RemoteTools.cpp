@@ -184,6 +184,7 @@ bool references(const Components &c, std::uint64_t id) {
                    std::ranges::any_of(c.mesh->material_slots, [&](const MaterialSlot &s) { return is(s.material); })))
         return true;
     if (c.emitter && is(c.emitter->effect)) return true;
+    if (c.animator && (is(c.animator->clips) || is(c.animator->graph))) return true;
     if (c.environment && is(c.environment->image)) return true;
     if (c.script && is(c.script->script)) return true;
     if (std::ranges::any_of(c.colliders, [&](const ColliderComponent &k) { return is(k.model); })) return true;
@@ -738,6 +739,10 @@ struct Tools {
         source.run = run;
         source.script_error_count = s.script_errors_since_play();
         source.recent_script_errors = &s.recent_script_errors();
+        // What the last frame could not use from the content (an animator's graph that names a clip its model lacks...),
+        // sorted as the headless runner gives it.
+        const std::set<std::string> problems(s.asset_problems().begin(), s.asset_problems().end());
+        source.content_problems = &problems;
         player::write_state(w, source);
         return ToolResult::text(w.text());
     }

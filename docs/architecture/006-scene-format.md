@@ -19,10 +19,10 @@ COMPONENTS <component_count>
 - `next_id`: the next stable entity ID the scene will allocate. IDs are never recycled.
 - `ENTITY`: stable ID, parent ID (0 = root), quoted name (`\"` and `\\` escapes, at most 256 bytes, no control
   characters), local translation, rotation quaternion (x, y, z, w) and scale.
-- `COMPONENTS`: at most one `MESH`, `CAMERA`, `LIGHT`, `BODY`, `ENVIRONMENT`, `EMITTER`, `ANIMATOR`, `ATTACH`, `RAGDOLL` and `SCRIPT`
+- `COMPONENTS`: at most one `MESH`, `CAMERA`, `LIGHT`, `BODY`, `ENVIRONMENT`, `EMITTER`, `ANIMATOR`, `ANIMGRAPH`, `ATTACH`, `RAGDOLL` and `SCRIPT`
   per entity, and up to 64 `COLLIDER`, 64 `MATSLOT`, 16 `BEHAVIOR` and 256 `RAGBONE` records per entity. The writer sorts them by
-  entity, then `MESH` with its `MATSLOT`s, `CAMERA`, `LIGHT`, `BODY`, `COLLIDER`, `ENVIRONMENT`, `BEHAVIOR`, `EMITTER`, `ANIMATOR`,
-  `ATTACH`, `RAGDOLL` with its `RAGBONE`s, `SCRIPT`; the reader accepts any order, keeping colliders, behaviors and ragdoll bones in file
+  entity, then `MESH` with its `MATSLOT`s, `CAMERA`, `LIGHT`, `BODY`, `COLLIDER`, `ENVIRONMENT`, `BEHAVIOR`, `EMITTER`, `ANIMATOR`
+  with its `ANIMGRAPH`, `ATTACH`, `RAGDOLL` with its `RAGBONE`s, `SCRIPT`; the reader accepts any order, keeping colliders, behaviors and ragdoll bones in file
   order and slots sorted, except that a `RAGBONE` must come after its entity's `RAGDOLL`.
 
 ### Component records
@@ -41,6 +41,7 @@ Colors are sRGB in [0, 1], as picked in the editor. Renderers convert them to li
 | `BEHAVIOR <entity> <type> <count> [<key> <value>]...` | type and keys: 1–32 of `[a-z0-9_]`, each at most once; at most 32 finite values | Named numbers a runtime system reads when Play starts. The scene gives them no meaning. See `Engine/Gameplay/include/engine/gameplay/game.h` for the ones the gameplay module understands |
 | `EMITTER <entity> <effect> <auto_play> <loop> <rate_scale>` | `effect`: asset reference to a `.effect` file, or `-`; flags `0` or `1`; rate scale in [0, 1000] | Plays a particle effect at the entity. `auto_play` starts it by itself in Play and in the editor's preview; otherwise only gameplay fires it. `loop` starts it again when the effect's duration ends. The rate scale multiplies its rate and bursts. Particles are visual only and never change the scene |
 | `ANIMATOR <entity> <clips> "<clip>" <speed> <loop> <start> <preview>` | `clips`: asset reference to a model, or `-`; clip name quoted like an entity name, at most 256 bytes, empty allowed; speed in [−10, 10]; start in [0, 3600] seconds; flags `0` or `1` | Plays a clip of the entity's model (its `MESH` model) from `start`. `clips` names another model whose clips play on the joints with the same names; `-` uses the entity's own model. An empty or unknown clip leaves the model in its rest pose. `preview` plays it in the editor while editing. Poses live in the animation runtime and are never written to a scene |
+| `ANIMGRAPH <entity> <graph>` | `graph`: asset reference to a `.animgraph` file, not `-`; written only when the animator has a graph | The animation graph (below) that picks what the entity's `ANIMATOR` plays (Milestone 11): its states, blend spaces and transitions replace the animator's clip, loop and start time, which are kept but not played. Needs an `ANIMATOR` on the entity, before or after it; refused without one. A graph that cannot be read, or one that does not suit the model, is reported and the animator plays its clip as if it had none; a clip the model lacks is reported naming its state, which holds the rest pose |
 | `ATTACH <entity> "<bone>"` | joint name quoted, 1 to 256 bytes | Draws the entity, and what is under it, on that joint of its parent's model: its transform is then relative to the joint. A joint the parent's model does not have leaves it on the parent. Physics and gameplay see the plain parent transform |
 | `RAGDOLL <entity> <trigger> <density> <swing> <twist> <friction>` | `trigger`: `0` on death, `1` on demand, `2` never; density in [1, 100000] kg/m³; swing in [0, 180] and twist in [0, 178] degrees; friction in [0, 10] | Turns the entity's skinned model into jointed bodies that fall from its pose. The bodies are generated from the skeleton when it falls and live in the run's physics, never in a scene: a capsule per long enough bone, sized from the skin, and ball joints that let each bone swing up to `swing` from its rest direction and turn up to `twist` about itself. `friction` is how much the joints resist turning, as a fraction of each part's own weight |
 | `RAGBONE <entity> "<bone>" <body> <radius> <density> <swing> <twist>` | joint name quoted, 1 to 256 bytes, each at most once per entity; `body`: `0` as generated, `1` a body of its own, `2` none; radius in [0, 100] m, `0` sized from the skin; density in [0, 100000], `0` the ragdoll's; swing `-1` or [0, 180], twist `-1` or [0, 178], `-1` the ragdoll's | Settings for one bone of the entity's `RAGDOLL`, over what is generated for it. With `body` none the bone has neither a body nor a capsule and only follows its parent |
@@ -146,7 +147,8 @@ reference or `-` for a soft round dot. `max_particles` is 1 to 20000.
 A `.animgraph` file in the asset folder (`engine::assets::parse_animgraph`, `write_animgraph`; Milestone 11) is text:
 the line `ENGINE_ANIMGRAPH 1`, then parameters, states, blend points and transitions, one per line. `#` starts a
 comment outside quotes. Clips are named, not referenced, so a graph refers to no other asset; the names are checked
-when an animator binds the graph to its model. At most 64 KiB.
+when an animator binds the graph to its model. At most 64 KiB. A scene's `ANIMGRAPH` record gives an animator its
+graph; cooking packages a graph a scene names as it is.
 
 ```
 ENGINE_ANIMGRAPH 1
@@ -202,6 +204,11 @@ transition jump_start jump_loop exit_ratio 0.9
 Milestone 10 added the `mesh` and `hull` shapes, and the model reference after them, without a new version: a line of
 the other shapes is as it was, and an older reader refuses the new shapes by name rather than misreading them.
 
+Milestone 11 added the `ANIMGRAPH` record the same way, still version 8: it is written only for an animator with a
+graph, so a scene without one is byte for byte what Milestone 10 wrote and every older reader loads it, and an older
+reader refuses a scene with one (`Unsupported component kind 'ANIMGRAPH'`) rather than misreading it. `ANIMATOR` lines
+are unchanged. The per-entity record cap grew by one with it.
+
 - **Version 7** (Milestone 5): no `SCRIPT` record.
 - **Version 6** (Milestone 4): no `EMITTER`, `ANIMATOR`, `ATTACH`, `RAGDOLL` or `RAGBONE` record.
 - **Version 5** (Milestone 3 slice S5): `MESH` has no material or UV scale, `LIGHT` no cones or shadows, `BODY` no rotation
@@ -232,5 +239,5 @@ Loading is all-or-nothing: a file that fails any check leaves the open scene unt
   scene it could not save.
 
 Tests: `Engine/Core/tests/CoreTests.cpp` (`serialization_roundtrip`, `components`, `malformed_serialization`,
-`bounded_parser_and_stream_flags`, `physics_components`, `asset_references`, `format_v6` to `format_v8_scripts`) and the editor's `persistence`,
+`bounded_parser_and_stream_flags`, `physics_components`, `asset_references`, `format_v6` to `format_v8_scripts`, `format_v8_animgraph`) and the editor's `persistence`,
 `documents`, `components_and_rendering`, `physics_play`, `asset_workflow` and `acceptance_workflow` groups.

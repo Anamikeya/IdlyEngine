@@ -666,6 +666,59 @@ Evidence goes into `docs/evidence/m11-firewall/` (slice 0), `m11-animgraph/`, `m
   per-tick vectors of graph evaluation and status are measured in slice 4's perf check.
 - 896/896 in `build-m8-windows-msvc-release` (884 + 12); Windows 0 warnings. Android not built for this slice.
 
+### Slice 3a: `ANIMGRAPH` in scenes, cooking, the Inspector and MCP field (done)
+
+- `AnimatorComponent::graph` (an `AssetRef`, checked as every reference is). The record `ANIMGRAPH <id> <graph ref>`
+  (`Engine/Scene/src/Serialization.cpp`), written right after its `ANIMATOR` line and only when there is a graph, so a
+  scene without one is byte for byte what Milestone 10 wrote; still version 8. The reader takes it before or after the
+  `ANIMATOR` (records come in any order) and refuses it without one ("ANIMGRAPH record on an entity with no ANIMATOR"),
+  twice, with `-`, or in a version 7 file; an older reader refuses it by name. The per-entity record cap grows by one.
+  `006-scene-format.md` (the record, "Earlier versions"), `CLAUDE.md`.
+- **Filled from the scene:** `GameContent::animgraph(ref, problem)` loads a graph through the asset database (cached
+  data, new data for a new revision; one that does not read is remembered for its revision and not read again every
+  frame until it is re-imported or the folder rescanned); `SceneView::animator_inputs` sets `AnimatorInput::graph` from it, so the editor's
+  preview, Play, the player, headless runs, a `.pak` and Android all bind it. A graph that is missing, is not a
+  `.animgraph` or does not read is a problem naming the entity ("Animator on '...': Animation graph '...' cannot be
+  used: ...; it plays its clip instead"), and the animator plays as if it had none. `add_references` keeps the graph,
+  the editor's asset rename (`reference_edits` and scene files on disk) and MCP `asset_info`'s `used_by` follow it.
+- **`take_issues()` has its caller:** `runtime::GraphIssues` (`scene_view.h`) drains the animation system's issues after
+  each `set_animators` and reports them again on every frame for as long as that bind stands (the same graph and clips
+  pointers on the same entity), as "Animator on '<name>': <issue>"; another graph, other clips or the animator gone
+  ends it. `EditorSession::frame` (asset problems, the viewport) and `PlayerGame::frame` (content problems: stderr's
+  `Content:` lines and the headless `content_problems`, so the player says each once while it lasts) hold one beside
+  each animation system: the editor one for its preview and one for the run (emptied when a run starts, loads a scene or
+  stops), so a run's bind ending never hides the preview's. Choice where the plan left room (a change from the slice 2
+  entry above): they go through the frame's problem list, not `PlaySession::issues()`, which only grows and would list a
+  bind's issue again for every run; they are content problems, as "there is no clip" already is. So that MCP sees them
+  in Play, the editor's `game_state` now fills `content_problems` from the last frame's problems (`docs/MCP.md`).
+- **Cooking** (`cook.cpp`) follows `animator->graph` like the clip source; a graph is packaged as it is once it reads
+  (one that does not is a problem of `Assets/<path>`, with its line), and a reference to an asset that is not a graph is
+  a problem of the entity's Animator, and that asset is not packaged for it.
+- **Inspector and MCP:** a "Graph" asset field (type `animgraph`) last in `make_animator`, so the Inspector's picker
+  and `entity_get`/`entity_set` (`graph asset <id> <path>`) have it with no other code; set through
+  `EditorSession::execute`, one undo step. `docs/MCP.md`, `docs/EDITOR_GUIDE.md`, `docs/PLAYER.md` say so.
+- New tests: `engine_core_tests` `format_v8_animgraph` (round trip; the text with no graph pinned exactly and again after
+  undo; the record before its animator; refused without `ANIMATOR`, in version 7, twice, as `-`, malformed, on a
+  missing entity; half a reference refused by the command); `editor_animation_tests`
+  `an_animators_graph_is_an_inspector_field_and_picks_its_clips` (the table's field, one undo step, the graph's states
+  while editing and in Play, the scene text, a rename followed, undo) and
+  `graph_problems_are_shown_for_as_long_as_the_graph_is_bound` (a missing clip shown on every frame while editing, in
+  Play and after Stop, still after the entity was destroyed in Play, gone with another graph; a graph that is not there
+  or not a graph; one that does not read stays unread when mended on disk until it is re-imported); `package_tests`
+  `an_animators_graph_is_cooked_into_the_pack_and_plays_from_it` (left out until a scene names it, packaged byte for
+  byte, bound from the pack with no problem for 30 ticks; a broken graph and a model in its place refused, and a
+  material in its place left out of the pack);
+  `editor_remote_tests` `an_animators_graph_is_set_through_entity_set_as_one_undo_step` (one step each way, `entity_get`'s
+  text reads back unchanged, `used_by`) and `game_state_lists_the_last_frames_content_problems`.
+- After review: one `GraphIssues` per animation system in the editor (a run's animator destroyed in Play no longer
+  hid the preview's problem after Stop) and the player's emptied for a new run; `game_state`'s `content_problems`; a
+  graph that does not read cached by revision; cooking no longer packages what is named as a graph and is not one; the
+  rename fix-up of clips and graph without a bitwise `|`.
+- Not done here: MCP `asset_assign` and the Asset panel's drop do not yet give an animator a graph (the field does);
+  reading and checking graphs as text through MCP is slice 4.
+- 901/901 in `build-m8-windows-msvc-release` (896 + 5 CTest cases; `format_v8_animgraph` runs inside
+  `engine.core.acceptance`, now 31/31); Windows 0 warnings. Android not built for this slice.
+
 ## 9. Left for later
 
 - Packaging through MCP, MCP resources and prompts, other machines and a headless editor (decision 7).

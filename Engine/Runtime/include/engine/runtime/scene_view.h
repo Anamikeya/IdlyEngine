@@ -14,6 +14,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -68,6 +69,27 @@ private:
     const animation::AnimationSystem &animation_;
     const std::map<EntityId, renderer::Pose> *host_poses_;
     std::function<renderer::Pose(EntityId)> ragdoll_pose_;
+};
+
+// What an animation system found binding its animators' graphs (AnimationSystem::take_issues, once per bind: a clip the
+// model lacks, a graph that does not check), kept and reported again on every frame for as long as that bind stands,
+// that is until the animator is gone or binds other clips or another graph (Milestone 11). A host holds one beside the
+// animation system it fills each frame.
+class GraphIssues {
+public:
+    // After `animation.set_animators(inputs)`: drains its issues, forgets those of binds that ended, and reports each kept
+    // one through `problem` as "Animator on '<name>': <issue>".
+    void update(animation::AnimationSystem &animation, std::span<const animation::AnimatorInput> inputs, const std::vector<EntityRecord> &entities,
+                const std::function<void(const std::string &)> &problem);
+    void clear() { binds_.clear(); }
+
+private:
+    struct Bind {
+        std::weak_ptr<const assets::AnimGraphData> graph;
+        std::weak_ptr<const animation::ClipSet> clips;
+        std::vector<std::string> messages;
+    };
+    std::map<std::uint64_t, Bind> binds_;
 };
 
 } // namespace engine::runtime

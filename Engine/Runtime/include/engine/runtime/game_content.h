@@ -68,7 +68,7 @@ public:
     // Resolves once and caches until forget_resolved(). An ID with nothing behind it falls back to the path, and a path
     // that moved to its redirector.
     const Resolved &resolve(const AssetRef &, assets::AssetType) const;
-    void forget_resolved() { resolved_.clear(); }
+    void forget_resolved() { resolved_.clear(); failed_graphs_.clear(); }
     void forget_resolved(assets::AssetType);
     std::optional<assets::AssetMetadata> asset_meta(const AssetRef &) const;
     // A draft while one is being edited, otherwise the saved file.
@@ -78,6 +78,9 @@ public:
     std::optional<EffectSource> effect_source(const AssetRef &, std::string &problem) const;
     // The model a reference names, loading it if needed; null when it cannot be resolved.
     std::shared_ptr<const assets::MeshData> model(const AssetRef &) const;
+    // The animation graph a reference names (Milestone 11), loading it if needed: the same data while its file is
+    // unchanged, new data for a new revision. Null with the reason in `problem`.
+    std::shared_ptr<const assets::AnimGraphData> animgraph(const AssetRef &, std::string &problem) const;
 
     // ---- What models give animation and ragdolls, kept until their model data is freed ----
     std::shared_ptr<const animation::Rig> rig_for(const std::shared_ptr<const assets::MeshData> &, std::string &problem) const;
@@ -106,6 +109,9 @@ private:
     mutable std::optional<assets::AssetDatabase> database_;
     mutable renderer::ResourceRegistry resources_;
     mutable std::map<std::tuple<std::uint64_t, std::string, assets::AssetType>, Resolved> resolved_;
+    // Animation graphs that did not read, by id: the revision tried and why. Not read again every frame until the asset
+    // is reloaded (its revision changes) or the references are forgotten (a rescan).
+    mutable std::map<std::uint64_t, std::pair<std::uint32_t, std::string>> failed_graphs_;
     mutable assets::VirtualFileSystem packages_;
     mutable std::optional<std::uint64_t> packages_scans_;
     mutable std::vector<std::string> package_conflicts_;

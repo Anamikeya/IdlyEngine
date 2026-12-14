@@ -10,6 +10,7 @@
 #include <engine/runtime/game_content.h>
 #include <engine/runtime/play_session.h>
 #include <engine/runtime/project_settings.h>
+#include <engine/runtime/scene_view.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -307,5 +308,113 @@ ENGINE_TEST(scenes_scripts_load_by_name_are_packaged_with_what_they_use)
 	plan = plan_cook(project, settings_of(project));
 	ENGINE_REQUIRE(plan.problems.size() == 1);
 	ENGINE_CHECK(contains(plan.problems.front().message, "which is not a scene of the project"));
+	fs::remove_all(project);
+}
+
+// Milestone 11 slice 3a: an animator's graph is followed from the scene, packaged as it is, and plays from the pack; a
+// graph that does not read, or a reference to something that is not a graph, is a problem with where it is.
+ENGINE_TEST(an_animators_graph_is_cooked_into_the_pack_and_plays_from_it)
+{
+	const auto project = copy_sample("graph");
+	const std::string graph_text = "ENGINE_ANIMGRAPH 1\n# The enemy walks until it stops.\nparam speed float 1\nstart walk\n"
+	                               "state walk clip \"Walk_Loop\"\nstate idle clip \"Idle_Loop\"\n"
+	                               "transition walk idle when speed < 0.1\ntransition idle walk when speed >= 0.1\n";
+	fs::create_directories(project / "Assets" / "anim");
+	std::ofstream(project / "Assets" / "anim" / "enemy.animgraph", std::ios::binary) << graph_text;
+	assets::AssetId graph_id;
+	{
+		auto db = assets::AssetDatabase::open(project / "Assets");
+		ENGINE_REQUIRE(static_cast<bool>(db) && static_cast<bool>(db.value().scan()));
+		const auto meta = db.value().find(std::string_view("anim/enemy.animgraph"));
+		ENGINE_REQUIRE(meta.has_value());
+		graph_id = meta->id;
+	}
+	// Before any scene names it, the graph stays out.
+	ENGINE_CHECK(has(plan_cook(project, settings_of(project)).unused, "anim/enemy.animgraph"));
+	auto snapshot = read_snapshot(project / "physics_shooter.scene");
+	EntityRecord* enemy = nullptr;
+	for (auto& e : snapshot.entities)
+		if (e.components.animator && e.components.animator->clip == "Walk_Loop") { enemy = &e; break; }
+	ENGINE_REQUIRE(enemy != nullptr);
+	const auto enemy_id = enemy->id;
+	enemy->components.animator->graph = AssetRef{graph_id.value, "anim/enemy.animgraph"};
+	write_snapshot(project / "physics_shooter.scene", snapshot);
+	const auto plan = plan_cook(project, settings_of(project));
+	for (const auto& p : plan.problems) std::fprintf(stderr, "%s\n", p.text().c_str());
+	ENGINE_REQUIRE(plan.ok());
+	ENGINE_CHECK(has(plan.assets, "anim/enemy.animgraph") && !has(plan.unused, "anim/enemy.animgraph"));
+	const auto* packed = file_in(plan, "Assets/anim/enemy.animgraph");
+	ENGINE_REQUIRE(packed != nullptr);
+	ENGINE_CHECK_EQ(text_of(*packed), graph_text); // As it is, comments and all.
+	ENGINE_CHECK(contains(text_of(*file_in(plan, "physics_shooter.scene")), "ANIMGRAPH " + std::to_string(enemy_id) + " "));
+	// From the pack: the animator binds the graph, with nothing to say, and the game runs.
+	ENGINE_REQUIRE(static_cast<bool>(write_cooked_pack(plan, project / "graph.pak")));
+	{
+		auto pack = assets::ContentPack::open(project / "graph.pak");
+		ENGINE_REQUIRE(static_cast<bool>(pack));
+		const std::shared_ptr<const assets::ContentSource> source = pack.value();
+		const auto scene_bytes = source->read("physics_shooter.scene", 64 << 20);
+		ENGINE_REQUIRE(static_cast<bool>(scene_bytes));
+		std::istringstream scene_text(std::string(scene_bytes.value().begin(), scene_bytes.value().end()));
+		const auto packed_scene = read_scene(scene_text);
+		ENGINE_REQUIRE(static_cast<bool>(packed_scene));
+		runtime::GameContent content;
+		ENGINE_REQUIRE(content.open(assets::sub_content(source, std::string(packed_assets_folder))));
+		auto started = runtime::PlaySession::start(packed_scene.value(), content);
+		ENGINE_REQUIRE(static_cast<bool>(started));
+		auto& run = *started.value();
+		std::vector<std::string> problems;
+		const auto problem = [&](const std::string& text) { problems.push_back(text); };
+		runtime::GraphIssues issues;
+		for (int i = 0; i < 30; ++i) {
+			const auto entities = run.scene().snapshot().entities;
+			const auto view = run.view();
+			const auto animators = view.animator_inputs(entities, [](const EntityRecord&) { return true; }, problem);
+			run.animation().set_animators(animators);
+			issues.update(run.animation(), animators, entities, problem);
+			if (i == 0) {
+				const auto status = run.animation().status(enemy_id);
+				ENGINE_REQUIRE(status.has_value());
+				ENGINE_CHECK(status->graph);
+				ENGINE_CHECK_EQ(status->state, std::string("walk"));
+				ENGINE_CHECK_EQ(status->clip, std::string("Walk_Loop"));
+			}
+			run.update(runtime::PlaySession::fixed_step);
+		}
+		for (const auto& p : problems) std::fprintf(stderr, "%s\n", p.c_str());
+		ENGINE_CHECK(problems.empty());
+	}
+	// A graph that does not read is not shipped.
+	std::ofstream(project / "Assets" / "anim" / "enemy.animgraph", std::ios::binary | std::ios::trunc) << "ENGINE_ANIMGRAPH 1\nstate walk clip\n";
+	auto broken = plan_cook(project, settings_of(project));
+	ENGINE_REQUIRE(broken.problems.size() == 1);
+	ENGINE_CHECK_EQ(broken.problems.front().file, std::string("Assets/anim/enemy.animgraph"));
+	ENGINE_CHECK(contains(broken.problems.front().message, "it cannot be read") && contains(broken.problems.front().message, "line 2"));
+	// A model where the graph should be.
+	enemy = nullptr;
+	for (auto& e : snapshot.entities)
+		if (e.id == enemy_id) enemy = &e;
+	ENGINE_REQUIRE(enemy != nullptr);
+	enemy->components.animator->graph = enemy->components.mesh->mesh_asset;
+	write_snapshot(project / "physics_shooter.scene", snapshot);
+	broken = plan_cook(project, settings_of(project));
+	ENGINE_REQUIRE(broken.problems.size() == 1);
+	ENGINE_CHECK_EQ(broken.problems.front().entity, enemy_id);
+	ENGINE_CHECK_EQ(broken.problems.front().component, std::string("Animator"));
+	ENGINE_CHECK(contains(broken.problems.front().message, "is not an animation graph"));
+	// What is named there is not packaged for it: a material nothing else uses stays out.
+	{
+		auto db = assets::AssetDatabase::open(project / "Assets");
+		ENGINE_REQUIRE(static_cast<bool>(db) && static_cast<bool>(db.value().scan()));
+		const auto stray = db.value().find(std::string_view("materials/test_m0.material"));
+		ENGINE_REQUIRE(stray.has_value());
+		enemy->components.animator->graph = AssetRef{stray->id.value, stray->path};
+	}
+	write_snapshot(project / "physics_shooter.scene", snapshot);
+	broken = plan_cook(project, settings_of(project));
+	ENGINE_REQUIRE(broken.problems.size() == 1);
+	ENGINE_CHECK(contains(broken.problems.front().message, "is not an animation graph"));
+	ENGINE_CHECK(!has(broken.assets, "materials/test_m0.material"));
+	ENGINE_CHECK(has(broken.unused, "materials/test_m0.material"));
 	fs::remove_all(project);
 }

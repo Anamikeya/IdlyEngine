@@ -5,6 +5,7 @@
 #include "../Assets/glb_writer.hpp"
 
 #include <engine/editor/EditorSession.hpp>
+#include <engine/editor/PropertyMeta.hpp>
 
 #include <chrono>
 #include <cmath>
@@ -96,6 +97,23 @@ AssetRef ref_of(const EditorSession& s, assets::AssetId id) {
 std::string read_file(const std::filesystem::path& path) {
 	std::ifstream in(path, std::ios::binary);
 	return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+// A .animgraph file imported into the project; its reference.
+AssetRef graph_asset(EditorSession& s, const std::filesystem::path& folder, const std::string& file_name, const std::string& text) {
+	const auto file = folder / "source" / file_name;
+	std::filesystem::create_directories(file.parent_path());
+	std::ofstream(file, std::ios::binary) << text;
+	const auto imported = s.import_asset(file);
+	ENGINE_REQUIRE(imported);
+	return ref_of(s, imported.value().id);
+}
+// Holds still until `go`, then slides; no crossfades.
+const std::string hold_then_slide = "ENGINE_ANIMGRAPH 1\nparam go bool 0\nblend 0\nstart hold\nstate hold clip \"Hold\" loop 1\n"
+                                    "state slide clip \"Slide\" loop 1\ntransition hold slide when go\n";
+bool any_problem(const EditorSession& s, const std::string& part) {
+	for (const auto& p : s.asset_problems())
+		if (p.find(part) != std::string::npos) return true;
+	return false;
 }
 EntityId place(EditorSession& s, assets::AssetId model) {
 	const auto placed = s.place_asset_at(model, {0, 0, 0});
@@ -369,4 +387,149 @@ ENGINE_TEST(skeletons_and_clips_of_models_nothing_uses_are_freed) {
 	(void)s.release_unused_assets();
 	ENGINE_CHECK(clips.expired());
 	ENGINE_CHECK(rig.expired());
+}
+
+// Milestone 11 slice 3a: the Animator's Graph field, set as one undo step, picks the clips while editing and in Play.
+ENGINE_TEST(an_animators_graph_is_an_inspector_field_and_picks_its_clips) {
+	const auto* field = animator_properties().find("graph");
+	ENGINE_REQUIRE(field != nullptr);
+	ENGINE_CHECK(field->type == PropertyType::Asset);
+	ENGINE_CHECK_EQ(std::string(field->asset_type), std::string("animgraph"));
+	ENGINE_CHECK_EQ(std::string(field->category), std::string("Animation"));
+	const auto folder = fresh_folder("graph-field");
+	EditorSession s;
+	ENGINE_REQUIRE(s.open_project(folder));
+	const auto bar = place(s, animated_bar(s, folder, "bar.glb", slide_and_hold));
+	const auto graph = graph_asset(s, folder, "bar.animgraph", hold_then_slide);
+	(void)frame_of(s);
+	ENGINE_CHECK_EQ(std::string(s.animation().status(bar)->clip), std::string("Slide"));
+	// Set as the Inspector sets it: through the table, one SetAnimator, one named step.
+	const auto steps = s.history_names().size();
+	const auto position = s.history_position();
+	auto animator = *s.scene().inspect(bar)->components.animator;
+	ENGINE_CHECK(property_to_text(field->get(animator)) == "asset 0 ");
+	field->set(animator, PropertyValue(graph));
+	ENGINE_REQUIRE(s.execute(commands::SetAnimator{bar, animator}));
+	ENGINE_CHECK_EQ(s.history_names().size(), steps + 1);
+	ENGINE_CHECK(s.scene().inspect(bar)->components.animator->graph == graph);
+	(void)frame_of(s);
+	auto status = *s.animation().status(bar);
+	ENGINE_CHECK(status.graph);
+	ENGINE_CHECK_EQ(status.state, std::string("hold"));
+	ENGINE_CHECK_EQ(status.clip, std::string("Hold"));
+	ENGINE_CHECK(s.asset_problems().empty());
+	s.update(250ms);
+	ENGINE_CHECK_NEAR(tip_x(frame_of(s), bar), 0, 1e-3);
+	// The scene file: the same ANIMATOR line, then the graph's.
+	std::ostringstream out;
+	ENGINE_REQUIRE(write_scene(out, s.editor_scene().snapshot()));
+	const std::string id = std::to_string(bar);
+	ENGINE_CHECK(out.str().find("ANIMATOR " + id + " - \"Slide\" 1 1 0 1\nANIMGRAPH " + id + " " + assets::to_string(assets::AssetId{graph.id}) + " \"" +
+	                            graph.path + "\"\n") != std::string::npos);
+	// In Play the graph runs too, and its parameter moves it on.
+	ENGINE_REQUIRE(s.play());
+	(void)frame_of(s);
+	ENGINE_CHECK_EQ(std::string(s.animation().status(bar)->state), std::string("hold"));
+	ENGINE_REQUIRE(s.animation().set_param(bar, "go", true));
+	for (int i = 0; i < 6; ++i) s.update(std::chrono::nanoseconds(5 * EditorSession::fixed_step));
+	status = *s.animation().status(bar);
+	ENGINE_CHECK_EQ(status.state, std::string("slide"));
+	ENGINE_CHECK_NEAR(status.time, 0.5, 1e-6);
+	ENGINE_REQUIRE(s.stop());
+	// Renaming the graph points the animator at its new path; undo takes the graph away.
+	ENGINE_REQUIRE(s.rename_asset(assets::AssetId{graph.id}, "anim/moved.animgraph"));
+	const auto moved = s.scene().inspect(bar)->components.animator->graph;
+	ENGINE_CHECK_EQ(moved.path, std::string("anim/moved.animgraph"));
+	ENGINE_CHECK_EQ(moved.id, graph.id);
+	while (s.history_position() > position) ENGINE_REQUIRE(s.undo());
+	ENGINE_CHECK(s.scene().inspect(bar)->components.animator->graph.empty());
+	(void)frame_of(s);
+	ENGINE_CHECK(!s.animation().status(bar)->graph);
+	ENGINE_CHECK_EQ(std::string(s.animation().status(bar)->clip), std::string("Slide"));
+}
+
+// A graph's problems stay among the viewport's problems for as long as the animator keeps that graph, though the
+// animation system says each only once, when it binds; a graph that cannot be read leaves the clip playing.
+ENGINE_TEST(graph_problems_are_shown_for_as_long_as_the_graph_is_bound) {
+	const auto folder = fresh_folder("graph-problems");
+	EditorSession s;
+	ENGINE_REQUIRE(s.open_project(folder));
+	const auto bar = place(s, animated_bar(s, folder, "bar.glb", slide_and_hold));
+	const auto name = s.scene().inspect(bar)->name;
+	const auto lacking = graph_asset(s, folder, "lacking.animgraph",
+	                                 "ENGINE_ANIMGRAPH 1\nstate hold clip \"Hold\"\nstate gone clip \"Missing\"\ntransition hold gone exit 0.5\n");
+	const auto good = graph_asset(s, folder, "good.animgraph", hold_then_slide);
+	const auto with_graph = [&](const AssetRef& graph) {
+		auto animator = *s.scene().inspect(bar)->components.animator;
+		animator.graph = graph;
+		ENGINE_REQUIRE(s.execute(commands::SetAnimator{bar, animator}));
+	};
+	with_graph(lacking);
+	const std::string said = "Animator on '" + name + "': state 'gone': clip 'Missing' is not in the model";
+	for (int i = 0; i < 4; ++i) {
+		(void)frame_of(s);
+		s.update(100ms);
+		ENGINE_CHECK(any_problem(s, said));
+		ENGINE_CHECK_EQ(s.asset_problems().size(), std::size_t{1});
+	}
+	ENGINE_CHECK(s.animation().status(bar)->graph);
+	// In Play: the run's own animators bind again and say it again; Stop goes back to the preview's, still bound.
+	ENGINE_REQUIRE(s.play());
+	for (int i = 0; i < 3; ++i) {
+		(void)frame_of(s);
+		ENGINE_CHECK(any_problem(s, said));
+		s.update(std::chrono::nanoseconds(EditorSession::fixed_step));
+	}
+	ENGINE_REQUIRE(s.stop());
+	(void)frame_of(s);
+	ENGINE_CHECK(any_problem(s, said));
+	// The run's animator going away ends the run's bind, not the preview's: after Stop the problem is still listed.
+	ENGINE_REQUIRE(s.play());
+	(void)frame_of(s);
+	ENGINE_CHECK(any_problem(s, said));
+	ENGINE_REQUIRE(s.execute(commands::DeleteEntity{bar}));
+	(void)frame_of(s);
+	ENGINE_CHECK(!any_problem(s, said));
+	ENGINE_REQUIRE(s.stop());
+	for (int i = 0; i < 2; ++i) {
+		(void)frame_of(s);
+		ENGINE_CHECK(any_problem(s, said));
+	}
+	// Another graph ends that bind, and its problem with it.
+	with_graph(good);
+	(void)frame_of(s);
+	(void)frame_of(s);
+	ENGINE_CHECK(s.asset_problems().empty());
+	ENGINE_CHECK_EQ(std::string(s.animation().status(bar)->state), std::string("hold"));
+	// A graph that is not there, or is not a graph: said every frame, and the clip plays as if there were none.
+	with_graph(AssetRef{0x0123456789abcdefull, "anim/none.animgraph"});
+	for (int i = 0; i < 2; ++i) {
+		(void)frame_of(s);
+		ENGINE_CHECK(any_problem(s, "Animator on '" + name + "': Animation graph 'anim/none.animgraph' cannot be used: it is not in the asset folder"));
+	}
+	ENGINE_CHECK(!s.animation().status(bar)->graph);
+	ENGINE_CHECK_EQ(std::string(s.animation().status(bar)->clip), std::string("Slide"));
+	with_graph(s.scene().inspect(bar)->components.mesh->mesh_asset);
+	(void)frame_of(s);
+	ENGINE_CHECK(any_problem(s, "is not an animation graph"));
+	ENGINE_CHECK(!s.animation().status(bar)->graph);
+	// A graph that does not read is not read again every frame: mended on disk, it is used once it is re-imported.
+	const auto broken = graph_asset(s, folder, "broken.animgraph", hold_then_slide);
+	const auto file = s.asset_folder() / broken.path;
+	std::ofstream(file, std::ios::binary | std::ios::trunc) << "ENGINE_ANIMGRAPH 1\nstate walk clip\n";
+	ENGINE_REQUIRE(s.reload_asset(assets::AssetId{broken.id}));
+	with_graph(broken);
+	const std::string unread = "Animator on '" + name + "': Animation graph '" + broken.path + "' cannot be used";
+	for (int i = 0; i < 2; ++i) {
+		(void)frame_of(s);
+		ENGINE_CHECK(any_problem(s, unread));
+		ENGINE_CHECK(!s.animation().status(bar)->graph);
+	}
+	std::ofstream(file, std::ios::binary | std::ios::trunc) << hold_then_slide;
+	(void)frame_of(s);
+	ENGINE_CHECK(any_problem(s, unread));
+	ENGINE_REQUIRE(s.reload_asset(assets::AssetId{broken.id}));
+	(void)frame_of(s);
+	ENGINE_CHECK(s.asset_problems().empty());
+	ENGINE_CHECK(s.animation().status(bar)->graph);
 }

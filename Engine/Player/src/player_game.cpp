@@ -135,6 +135,7 @@ Result<void> PlayerGame::new_run(bool waiting, bool from_start) {
         collect();
     }
     run_ = std::move(started.value());
+    graph_issues_.clear(); // A new run's animation system binds afresh.
     playing_ = scene;
     playing_name_ = name;
     ++runs_;
@@ -165,6 +166,7 @@ void PlayerGame::load_scene(const std::string &name) {
     run_->stop_scripts();
     collect();
     run_ = std::move(next.value());
+    graph_issues_.clear();
     playing_ = std::move(scene.value());
     playing_name_ = name;
     ++sessions_;
@@ -257,7 +259,9 @@ Result<renderer::Frame> PlayerGame::frame(double aspect) {
     const auto problem = [this](const std::string &text) { current_.insert(text); };
     const auto view = run_->view();
     // Animators first, so the models below draw this frame's poses.
-    run_->animation().set_animators(view.animator_inputs(entities, [](const EntityRecord &) { return true; }, problem));
+    const auto animators = view.animator_inputs(entities, [](const EntityRecord &) { return true; }, problem);
+    run_->animation().set_animators(animators);
+    graph_issues_.update(run_->animation(), animators, entities, problem);
     runtime::ScenePartsOptions options = limits_;
     options.shown = nullptr;
     options.outline = nullptr;

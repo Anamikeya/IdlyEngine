@@ -133,7 +133,7 @@ sentence saying why; an unknown tool or a broken message is a JSON-RPC error.
 | Scripts | `script_read` | A script's text as its file holds it |
 | | `script_check` | Compiles `text` as the script would be, without saving: `{"ok":false,"error":...,"line":n}` or its declared properties and callbacks. A script not made yet is named by the path `script_write` will give it (`"Scripts/Door.lua"`), so a new script can be checked first; the result then says `"new": true` |
 | | `script_write` | Checks `text`, then saves it; in Play the running scripts reload it. A new `Scripts/<name>.lua` is created; overwriting an existing script needs `confirm: true`, and the result holds its `previous_text`. Text that does not compile is not saved. Not an undo step |
-| Play | `game_state` | In Play, the running game's state as the headless runner writes it (`docs/PLAYER.md`, "Headless"); while editing, `{"play_state":"editing"}` |
+| Play | `game_state` | In Play, the running game's state as the headless runner writes it (`docs/PLAYER.md`, "Headless"), with `content_problems` from the last frame the editor drew (an animator that cannot play, an animator's graph that cannot be read or names a clip its model lacks); while editing, `{"play_state":"editing"}` |
 | | `play` | Starts Play and the game, as the Play button does but without taking the mouse; resumes when paused |
 | | `stop`, `pause` | Stop (the editor scene is as it was) and Pause |
 | | `step` | Runs `ticks` fixed ticks (1/60 s each) of the game, then leaves it paused |
@@ -165,7 +165,9 @@ wrong, and nothing changes. A behavior key or script property the entity already
 `entity_get`'s text always reads back. A script value equal to the script's default is not kept: the entity follows the
 default. A collider is the first one unless `index` says another (the count adds one; a second Collider block in the
 same text is the next collider); in `entity_create` each Collider block adds one. A behavior is matched by its type
-(an entity has each type once). Ragdoll Bone blocks follow their Ragdoll, one for each bone in order.
+(an entity has each type once). Ragdoll Bone blocks follow their Ragdoll, one for each bone in order. An Animator's
+`graph` is its animation graph (Milestone 11): `graph asset <decimal id> <path>` as `entity_get` writes it, or
+`graph asset 0 ` for none.
 
 ## Safety
 

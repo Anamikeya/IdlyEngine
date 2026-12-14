@@ -161,6 +161,7 @@ LIGHT <id> <directional|point|spot> <r g b> <intensity> <range> <inner deg> <out
 BODY <id> <static|kinematic|dynamic> <vel xyz> <angvel xyz> <lin damp> <ang damp> <gravity> <sleep> <bullet> <lock rot>
 COLLIDER <id> <box|sphere|capsule|mesh|hull> <center xyz> <rot xyzw> <half extents xyz> <radius> <half height> <density> <friction> <restitution> <sensor> <events> <category> <mask> [<model ref>, mesh and hull only]
 ENVIRONMENT, EMITTER, ANIMATOR, ATTACH, RAGDOLL, RAGBONE   see the writer for their fields
+ANIMGRAPH <id> <graph ref>                              an animator's .animgraph; only with a graph, needs the ANIMATOR (M11)
 BEHAVIOR <id> <type> <n> <key value>...                 built-in game rules (Engine/Gameplay/src/game.cpp)
 SCRIPT <id> <script ref> <n> <name value>...            values: n 1.5 | b 1 | t "text" | v x y z | c r g b a | e <entity id> | a <ref>
 ```

@@ -163,6 +163,10 @@ class EditorSession {
     effects::ParticleSystem edit_particles_{1};
     // Plays the editor scene's animators while editing (view_flags.animations). Play mode has its own, in Runtime.
     animation::AnimationSystem edit_animation_;
+    // What binding animators' graphs found, kept while each bind stands: one beside each animation system, since each
+    // says its issues once per bind (edit_animation_'s binds outlast a Play; a run's start with it and end at Stop).
+    runtime::GraphIssues edit_graph_issues_;
+    runtime::GraphIssues play_graph_issues_;
     std::deque<animation::AnimationEvent> recent_events_;
     // One ordered history of named steps. A scene step's data lives in the command bus; a material edit carries its own.
     struct MaterialEdit { assets::AssetId id; assets::MaterialData before, after; };
