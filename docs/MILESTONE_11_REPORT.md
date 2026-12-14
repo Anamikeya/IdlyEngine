@@ -68,7 +68,7 @@ From the approval of 2026-12-14 ("Approve all (Recommended)").
 |---|---|---|
 | The Windows build in the working folder finishes with no warnings | **Pass.** The final build had no work to do, so to get a real count all 280 of the engine's own C/C++ files (Engine, Tests, Games, Samples, Templates) were touched (time stamps only) and rebuilt: 250 steps, exit 0, 0 warning lines | `docs/evidence/m11-builds/windows.txt` |
 | The Android build finishes with no warnings | **Pass.** Rebuilt after the same touch: 183 steps, exit 0, 0 warnings. All three APKs built: `ThirdPerson.apk` 19,285,273 bytes, `PhysicsShooter.apk` 35,865,882, `DeadSignal.apk` 30,303,521 (the same sizes as slice 10). Slice 10's first Android build had 64 warnings from slices 7 and 10; they were fixed there, with no value changed | `docs/evidence/m11-builds/android.txt` |
-| Every existing test passes, none removed or weakened | **Pass.** 979/979 (`-j 6`, GNS tests included) before and after the rebuild. Two kinds of existing test were edited, neither weakened. (1) Slice 7: one check in `editor_animation_tests` now expects the frame drawn between ticks (tick 29 of 60, same tolerance); the tick's pose is still checked, on the animator. (2) Slice 9: longer wall-clock pipe waits (2 s to 10 s) and a 180 s CTest timeout in the MCP tests; every check is as it was | `docs/evidence/m11-builds/windows.txt` |
+| Every existing test passes, none removed or weakened | **Pass.** 979/979 (`-j 6`, GNS tests included) before and after the rebuild. Two kinds of existing check were changed, neither weakened. (1) Slice 7: one check in `editor_animation_tests` now expects the frame drawn between ticks (tick 29 of 60, same tolerance); the tick's pose is still checked, on the animator. (2) Slice 9: longer wall-clock pipe waits (2 s to 10 s) and a 180 s CTest timeout in the MCP tests; every check is as it was. Other existing tests were restructured or extended with their checks kept: slice 5 moved seven `gameplay_tests` and two `scripted_behavior_tests` cases into shared bodies that still run for the dynamic player under their old names and again for the kinematic one under new names; `project_template_tests` and `play_parity_tests` gained checks | `docs/evidence/m11-builds/windows.txt` |
 | The Mannequin is animated by `Character.animgraph`, through a blend space whose points share one phase; it jumps, lands and rolls; `CharacterAnimation.lua` picks no clips; the recorded walk reaches the goal | **Pass.** `animation_tests` covers blend-space weights and synced phase. `project_template_tests`: the recorded walk reaches the goal, and the reported states are `idle`, `move`, `jump_start`, `jump_loop`, `land` and `roll`, with the graph in charge on every tick and no played clip. All eight clips and a crossfade are seen. A Roll pressed as the last one ends still shows its roll. The script only fires the `roll` trigger and keeps its own timer. Cost: 0.011 ms a tick for animation, against 0.008 ms with the M10 script | 979/979 above; `docs/evidence/m11-animgraph/` |
 | An assistant can read, check and change a graph through MCP, and the change shows in Play | **Pass.** Test: `editor_remote_tests` `script_tools_read_check_and_write_animation_graphs_and_play_shows_the_change`. Claude Code also did it by itself: it found the graph through `entity_get` and `asset_info`, read it, checked it against `models/Mannequin.glb` (no missing clips), changed `state idle clip "Idle_Loop"` to add `speed 0.5`, checked the new text and saved it. In Play, `game_state` showed the idle clip at 0.7667 s at tick 92 and 1.2667 s at tick 152: half speed. Headless, outside the editor, 120 idle ticks gave clip time 1.0 on the saved project and 2.0 on an untouched copy | `docs/evidence/m11-mcp/claude-code-2026-12-14/` (`Character.animgraph`, `headless_idle_*.json`) |
 | The shooter's player climbs a 0.35 m step and walks up 45 degrees; the shooter is still won through `game_input` alone | **Pass.** `gameplay_tests`: `a_kinematic_player_climbs_a_35_cm_step_keeping_its_rotation` and `a_kinematic_player_walks_up_45_degrees_and_not_up_50`. Also `sample_player_moves_on_a_character_mover` and `horde_arena_player_moves_on_a_character_mover`. The MCP bot in `editor_remote_tests` still wins the sample | 979/979; `docs/evidence/m11-shooter/` |
@@ -97,12 +97,13 @@ was seen.
 
 | Script | Result | Attempts |
 |---|---|---|
-| `Tests/RealInput/milestone11.ps1` (new) | 17/17 | 3. The first stopped at its first click ("The cursor moved without this driver"), after 4 passing checks. The second passed 17/17. The third also passed 17/17, after the script fix below, and is the evidence |
-| `Tests/RealInput/shooter_acceptance.ps1` | all 26 steps | 4. Attempts 1 to 3 stopped on focus loss or cursor movement. Attempts 1 and 2 each also logged one FAIL before stopping: the chain target and Stack Crate 3. The game logs show the aim had turned: shots hit nothing from about tick 1920, and the next walk went the wrong way. That fits someone moving the mouse, which this script's relative moves cannot detect. The same steps passed in attempts 3 and 4, so they are not counted as defects |
+| `Tests/RealInput/milestone11.ps1` (new) | 17/17 | 3. The first stopped at its first click ("The cursor moved without this driver"), after 3 passing checks; its closing check (the template unchanged) also passed, "4 of 4 passed; the run stopped early". The second passed 17/17. The third also passed 17/17, after the script fix below, and is the evidence |
+| `Tests/RealInput/shooter_acceptance.ps1` | all 26 steps | 4. Attempts 1 and 2 stopped on focus loss, attempt 3 on cursor movement. Attempts 1 and 2 each also logged one FAIL before stopping: the chain target and Stack Crate 3. Their game logs (not kept) show the player had been moved off the script's line: in attempt 1 the shots from tick 1974 on hit nothing and the next walk went to the other side of the arena; in attempt 2 the player drifted up to 2.5 m sideways and the next shots hit nothing. That fits someone using the mouse or keys, which this script's relative moves cannot detect. The same steps passed in attempts 3 and 4, so they are not counted as defects |
 | `Tests/RealInput/milestone6_shooter.ps1` | 14/14 | 1 |
 | `Tests/RealInput/editor_ux_phase1.ps1` | 39/39 | 1. It needed no change for slice 9: its scratch project has no `Game.project`, so it still gets the starter cube and its step (history 1/2 after "Ctrl+Z undoes it") |
 
-The results of the stopped attempts are in `docs/evidence/m11-realinput/stopped_runs/`.
+The results of the stopped attempts are in `docs/evidence/m11-realinput/stopped_runs/`, with each stop's console line
+and what the game logs showed in `stop_reasons.txt`.
 
 Fixed in `milestone11.ps1` between its second and third runs: the second run's `relay_transcript.txt` still had the
 scratch path. It was in a doubly escaped JSON form (`\\\\` inside each tool's text), which `Hide-Paths` did not cover. The
@@ -117,11 +118,13 @@ function now replaces that form first. The final transcript shows `<scratch>` an
 - **The prompt** was M10's prompt plus a new step 4: read the Player's graph, check it against the model, make one
   small visible change, save it, and confirm the change through `game_state` in Play.
 - **Run 1 failed when the editor process was lost; no tool was at fault.** The first editor had been started with
-  PowerShell `Start-Process`. About 80 s in it exited, after 20 successful calls, with no crash record, Windows Error
-  Reporting event or dump. Its discovery file was left behind, so it did not shut down cleanly. The next 4 calls failed
-  with "No editor allows MCP control". The same 20 calls replayed on an editor started from a Bash background task all
-  succeeded. The most likely cause is the tool host ending the detached process; this was not confirmed. Run 1 took
-  23 turns, 81 s and $0.45; its transcript is kept as `claude_code_run_1_editor_lost.jsonl`.
+  PowerShell `Start-Process`. Claude's first 18 calls succeeded (the last 9 s after the first); the 19th, 64 s after
+  the first, and the 3 after it failed with "No editor allows MCP control": the editor had exited in between, with no
+  crash record, Windows Error Reporting event or dump. Its discovery file was left behind, so it did not shut down
+  cleanly. Run 2's first 21 calls, on an editor started from a Bash background task, made the same reads (the 18 that
+  had succeeded and the 2 distinct calls that had failed) and all succeeded. The most likely cause is the tool host
+  ending the detached process; this was not confirmed. Run 1 took 23 turns, 81 s and $0.45 (22 tool calls, 4 of them
+  failed); its transcript is kept as `claude_code_run_1_editor_lost.jsonl`.
 - **Run 2 succeeded,** on a new template copy with the editor started from a Bash background task: 67 turns, 201 s,
   $1.63, 66 tool calls, no permission denials.
   - Calls: `entity_get` 18, `game_state` 9, `game_input` 9, `entity_create` 4, `step` 4, `script_read` 3,
@@ -138,7 +141,7 @@ function now replaces that form first. The final transcript shows `<scratch>` an
   capture. Its report says Jump was pressed "at tick 30"; Play had already run about 60 ticks before its first `step`.
 - **Checked apart from its own report.** The saved project, played headless with the template's
   `Tests/walk_to_goal.txt` for 900 ticks, ends `won`. The Player ends at z -58.7, the door at y 4.4 (open), and
-  "Door: opening" is logged. The saved graph differs from the template's only in the idle line.
+  "Door: opening" is logged on stderr (`headless_walk_after_save.stderr.txt`, from a second run with the same JSON). The saved graph differs from the template's only in the idle line.
 - **The evidence** was trimmed of the session id, uuids, other system events and the init event's plugin, skill and
   command lists. Scratch paths are replaced by `<scratch>`. The capture's image data stays inside the transcript, as in
   M10.
@@ -182,6 +185,11 @@ The numbers are in the acceptance table above. No fix was needed.
 - **The shooter's stick change on the phone.** The stick is now analog (see Known issues). Tests check the mapping,
   not how it feels.
 - **A real gamepad.** None on hand.
+- **Drawing between ticks on a 144 Hz screen.** The tests step the play session at 144 frames a second without a
+  window. Every windowed run on this PC drew at about 60 (`fps_mean 59.929` in the shooter's
+  `performance.txt`, 59.99 in `m11-animgraph/`), so nothing drawn between ticks was looked at on a faster screen.
+- **The firewall from a fresh build folder.** No new folder was configured (see "Build and test results"), so it is
+  still not confirmed that slice 0's GNS patch keeps the Windows Firewall prompt away there.
 - **Claude Code set up as `docs/MCP.md` says** (`claude mcp add`, or the template's `.mcp.json` and its approval
   prompt).
 - **Claude Code walking up its own ramp.** It built the ramp but did not use it. The headless check takes the template's

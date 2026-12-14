@@ -1,0 +1,4 @@
+engine_player.exe --headless <scratch>/ThirdPersonRun2 --scene Scenes/level.scene --ticks 900 --input <scratch>/ThirdPersonRun2/Tests/walk_to_goal.txt --state <scratch>/walk.json
+(run again when the report was checked; exit 0, nothing on stdout, the state JSON byte for byte headless_walk_after_save.json)
+stderr:
+Script: /Game/Scripts/Door:30: Door: opening
