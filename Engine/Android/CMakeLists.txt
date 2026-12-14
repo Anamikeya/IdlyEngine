@@ -10,7 +10,8 @@ add_library(gameengine_native_app_glue STATIC "${ANDROID_NDK}/sources/android/na
 target_include_directories(gameengine_native_app_glue SYSTEM PUBLIC "${ANDROID_NDK}/sources/android/native_app_glue")
 set_target_properties(gameengine_native_app_glue PROPERTIES FOLDER "ThirdParty")
 
-# What every game's activity shares: files out of the APK, and touches as sticks, drags and buttons.
+# What every game's activity shares: files out of the APK, and Android's touches to the fingers of engine::touch
+# (sticks, drags and buttons; Milestone 11 moved the tracking into Engine/Gameplay, where it is tested on Windows).
 add_library(engine_android_host STATIC
 	src/apk_files.cpp
 	src/apk_files.h
@@ -20,7 +21,7 @@ add_library(engine_android_host STATIC
 	src/touch_input.h
 )
 target_include_directories(engine_android_host PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(engine_android_host PUBLIC gameengine_native_app_glue android log)
+target_link_libraries(engine_android_host PUBLIC engine::touch gameengine_native_app_glue android log)
 gameengine_target_defaults(engine_android_host)
 set_target_properties(engine_android_host PROPERTIES FOLDER "Engine")
 
@@ -92,6 +93,9 @@ set(ANDROID_APK_PLATFORM "android-36" CACHE STRING "The Android platform whose a
 if(EXISTS "${GAMEENGINE_HOST_BUILD_DIR}/bin/engine_editor.exe")
 	gameengine_add_apk(physics_shooter_apk NAME PhysicsShooter LABEL "Physics Shooter" PACKAGE "com.gameengine.physicsshooter"
 		PROJECT "${GameEngine_SOURCE_DIR}/Samples/PhysicsShooter")
+	# Milestone 11: the Third Person template as it is in the engine, on the touch layout its bindings make.
+	gameengine_add_apk(third_person_apk NAME ThirdPerson LABEL "Third Person" PACKAGE "com.gameengine.thirdperson"
+		PROJECT "${GameEngine_SOURCE_DIR}/Templates/ThirdPerson/Project")
 else()
 	message(STATUS "Engine/Android: no APK, as GAMEENGINE_HOST_BUILD_DIR has no engine_editor.exe to package the game with")
 endif()

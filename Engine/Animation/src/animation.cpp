@@ -1866,10 +1866,10 @@ struct Split {
 Split split(const JointMatrix& m)
 {
 	Split out;
-	out.t = {m[12], m[13], m[14]};
+	out.t = {double(m[12]), double(m[13]), double(m[14])};
 	std::array<std::array<double, 3>, 3> c{};
-	for (int k = 0; k < 3; ++k) {
-		c[k] = {m[4 * k], m[4 * k + 1], m[4 * k + 2]};
+	for (std::size_t k = 0; k < 3; ++k) {
+		c[k] = {double(m[4 * k]), double(m[4 * k + 1]), double(m[4 * k + 2])};
 		out.s[k] = std::sqrt(c[k][0] * c[k][0] + c[k][1] * c[k][1] + c[k][2] * c[k][2]);
 	}
 	const double det = c[0][0] * (c[1][1] * c[2][2] - c[1][2] * c[2][1]) - c[1][0] * (c[0][1] * c[2][2] - c[0][2] * c[2][1]) +
@@ -1878,13 +1878,13 @@ Split split(const JointMatrix& m)
 	if (out.mirrored) {
 		out.s[0] = -out.s[0];
 	}
-	for (int k = 0; k < 3; ++k) {
+	for (std::size_t k = 0; k < 3; ++k) {
 		const double len = out.s[k];
 		for (auto& v : c[k]) {
 			v = len != 0 ? v / len : 0;
 		}
 	}
-	const auto dot = [&](int i, int k) { return c[i][0] * c[k][0] + c[i][1] * c[k][1] + c[i][2] * c[k][2]; };
+	const auto dot = [&](std::size_t i, std::size_t k) { return c[i][0] * c[k][0] + c[i][1] * c[k][1] + c[i][2] * c[k][2]; };
 	out.sheared = !(out.s[0] != 0 && out.s[1] != 0 && out.s[2] != 0) || std::abs(dot(0, 1)) > 1e-4 || std::abs(dot(0, 2)) > 1e-4 ||
 				  std::abs(dot(1, 2)) > 1e-4;
 	// Rotation matrix (columns c) to a quaternion, from its largest component for precision.
@@ -1925,7 +1925,7 @@ std::array<double, 4> slerp_short(std::array<double, 4> a, std::array<double, 4>
 	}
 	std::array<double, 4> q{};
 	double len = 0;
-	for (int k = 0; k < 4; ++k) {
+	for (std::size_t k = 0; k < 4; ++k) {
 		q[k] = wa * a[k] + wb * b[k];
 		len += q[k] * q[k];
 	}
@@ -1948,8 +1948,8 @@ JointMatrix compose(const std::array<double, 3>& t, const std::array<double, 4>&
 		{2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)},
 	}; // r[k] is column k.
 	JointMatrix m{};
-	for (int k = 0; k < 3; ++k) {
-		for (int i = 0; i < 3; ++i) {
+	for (std::size_t k = 0; k < 3; ++k) {
+		for (std::size_t i = 0; i < 3; ++i) {
 			m[4 * k + i] = static_cast<float>(r[k][i] * s[k]);
 		}
 	}
@@ -1992,7 +1992,7 @@ Pose blend_poses(const Pose& from, const Pose& to, double t)
 			continue;
 		}
 		std::array<double, 3> position{}, scale{};
-		for (int k = 0; k < 3; ++k) {
+		for (std::size_t k = 0; k < 3; ++k) {
 			position[k] = sa.t[k] + (sb.t[k] - sa.t[k]) * t;
 			scale[k] = sa.s[k] + (sb.s[k] - sa.s[k]) * t;
 		}

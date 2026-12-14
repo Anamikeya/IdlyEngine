@@ -691,6 +691,91 @@ ENGINE_TEST(a_roll_pressed_as_the_last_one_ends_shows_its_roll_animation)
 	}
 }
 
+ENGINE_TEST(by_touch_the_third_person_template_walks_at_half_speed_on_half_a_stick_rolls_and_swaps_its_shoulder)
+{
+	// Milestone 11, slice 10: the phone's controls fed in as the Android host feeds them (fingers, TouchControls, the
+	// game's own InputMap), on the layout the template's bindings make: no touch lines in its Game.project.
+	const auto project = third_person_project("third-person-touch");
+	auto files = player::open_game_folder(project);
+	ENGINE_REQUIRE(static_cast<bool>(files));
+	auto opened = player::PlayerGame::open(std::move(files.value()));
+	ENGINE_REQUIRE(static_cast<bool>(opened));
+	auto game = std::move(opened.value());
+	const auto &layout = *game->touch_layout();
+	ENGINE_REQUIRE(layout.buttons.size() == 3);
+	gameplay::TouchFingers fingers;
+	gameplay::TouchControls controls(layout);
+	gameplay::InputMap map(*game->input_bindings());
+	controls.arrange(1600, 720, 2);
+	fingers.set_stick_radius(controls.stick_radius());
+	fingers.set_classifier([&](float x, float y) { return controls.classify(x, y); });
+	const auto button = [&](const char *action) {
+		for (const auto &b : controls.buttons())
+			if (b.action == action) return gameplay::Point{b.x, b.y};
+		ENGINE_REQUIRE(false);
+		return gameplay::Point{};
+	};
+
+	game->set_interpolation(false);
+	ENGINE_REQUIRE(game->choose(player::Choice::Play));
+	auto *g = game->game();
+	ENGINE_REQUIRE(g != nullptr && g->third_person_camera() != nullptr);
+	const auto &scene = game->run().scene();
+	const EntityId hero = named(scene, "Player");
+	ENGINE_REQUIRE(hero != 0);
+	const auto tick = [&] {
+		controls.feed(fingers, map);
+		const auto input = map.take(std::chrono::duration<double>(runtime::PlaySession::fixed_step).count());
+		g->look(input.look_x, input.look_y);
+		game->set_input(input);
+		game->update(runtime::PlaySession::fixed_step);
+		g->update_view();
+	};
+	// Metres a second across the ground over the next `ticks` ticks.
+	const auto speed = [&](int ticks) {
+		const Vec3 from = where(scene, hero);
+		for (int i = 0; i < ticks; ++i) tick();
+		const Vec3 to = where(scene, hero);
+		return std::hypot(to.x - from.x, to.z - from.z) / (ticks / 60.0);
+	};
+
+	// The thumb at 0.9 of the stick (short of the rim, so not sprinting), then half that: half the speed.
+	const float r = controls.stick_radius(), x = 300, y = 500;
+	fingers.down(1, x, y);
+	fingers.moved(1, x, y - r * 0.9f);
+	(void)speed(40);
+	const double fast = speed(20);
+	fingers.moved(1, x, y - r * 0.45f);
+	(void)speed(40);
+	const double slow = speed(20);
+	std::fprintf(stderr, "by touch: %.3f m/s at 0.9 of the stick, %.3f at 0.45\n", fast, slow);
+	ENGINE_CHECK(fast > 3.5);
+	ENGINE_CHECK_NEAR(slow / fast, 0.5, 0.03);
+	ENGINE_CHECK(map.device() == gameplay::InputMap::Device::Screen);
+
+	// ROLL tapped within a frame: the graph rolls.
+	const auto roll = button("Roll");
+	fingers.down(2, roll.x, roll.y);
+	fingers.up(2);
+	bool rolled = false;
+	for (int i = 0; i < 10 && !rolled; ++i) {
+		tick();
+		const auto status = game->run().animation().status(hero);
+		rolled = status && status->state == "roll";
+	}
+	ENGINE_CHECK(rolled);
+
+	// SHOULDER: the camera goes over the other shoulder.
+	const double side = g->third_person_camera()->state().side;
+	const auto shoulder = button("Shoulder");
+	fingers.down(3, shoulder.x, shoulder.y);
+	tick();
+	fingers.up(3);
+	tick();
+	ENGINE_CHECK_EQ(g->third_person_camera()->state().side, -side);
+	ENGINE_CHECK_EQ(game->script_errors(), std::uint64_t(0));
+}
+
 ENGINE_TEST(the_third_person_level_s_high_step_and_steep_slope_stop_the_character_and_its_crates_are_pushed)
 {
 	const auto project = third_person_project("third-person-stops");

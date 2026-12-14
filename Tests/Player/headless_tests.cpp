@@ -198,6 +198,58 @@ ENGINE_TEST(an_input_file_names_the_games_actions_and_axes)
 	ENGINE_CHECK(!too_far);
 }
 
+// Milestone 11, slice 10: the phone's touch controls in an input file, through an InputMap as the phone's go.
+ENGINE_TEST(an_input_file_touches_buttons_and_pushes_the_stick)
+{
+	using namespace engine::gameplay;
+	InputBindings own;
+	for (const char *name : {"MoveForward", "Jump", "Sprint", "Roll", "Shoulder"}) own.actions.push_back({name, {}});
+	for (const char *name : {"move_x", "move_y", "look_x", "look_y"}) own.axes.push_back({name, {}});
+	auto names = std::make_shared<const InputBindings>(own);
+	auto parsed = InputScript::parse("tick 2: touch \"Roll\"\ntick 3-5: touch \"Shoulder\" Jump\ntick 4: stick move 0 0.5\ntick 6: stick move -0.25 0\n"
+									 "tick 8-9: stick move 0 1\ntick 10: stick move 0 0\ntick 10: hold Sprint\n",
+		InputScript::no_limit, names);
+	if (!parsed) std::fprintf(stderr, "%s\n", parsed.error().message.c_str());
+	ENGINE_REQUIRE(static_cast<bool>(parsed));
+	const auto &script = parsed.value();
+	ENGINE_CHECK(!script.empty());
+	const auto at = [&](std::uint64_t t) { return script.at(t).input; };
+	// A tap: pressed on its tick, never held.
+	ENGINE_CHECK(at(2).went_down("Roll") == true && at(2).down("Roll") == false && at(3).went_down("Roll") == false);
+	// Fingers held over a range: down throughout, pressed on the first tick only; the fixed Jump too.
+	ENGINE_CHECK(at(3).down("Shoulder") == true && at(3).went_down("Shoulder") == true && at(3).was_pressed(Action::Jump));
+	ENGINE_CHECK(at(4).down("Shoulder") == true && at(4).went_down("Shoulder") == false && at(5).is_held(Action::Jump));
+	ENGINE_CHECK(at(6).down("Shoulder") == false && !at(6).is_held(Action::Jump));
+	// Half the stick forward: half the axis, until the next stick statement.
+	ENGINE_CHECK_NEAR(at(4).forward(), 0.5, 1e-6);
+	ENGINE_CHECK_NEAR(at(5).forward(), 0.5, 1e-6);
+	ENGINE_CHECK_NEAR(at(6).right(), -0.25, 1e-6);
+	ENGINE_CHECK(at(6).forward() == 0.0 && at(7).right() == -0.25);
+	// At the rim, forward: sprinting, pressed on the first tick; after the range, lifted.
+	ENGINE_CHECK(at(8).down("Sprint") == true && at(8).went_down("Sprint") == true && at(9).went_down("Sprint") == false);
+	ENGINE_CHECK(at(8).forward() == 1.0 && at(10).forward() == 0.0);
+	// The other statements still drive on the same tick.
+	ENGINE_CHECK(at(10).down("Sprint") == true);
+	// The same text gives the same ticks.
+	auto again = InputScript::parse("tick 2: touch \"Roll\"\ntick 4: stick move 0 0.5\n", InputScript::no_limit, names);
+	ENGINE_REQUIRE(static_cast<bool>(again));
+	ENGINE_CHECK(again.value().at(4).input.axes == at(4).axes);
+	// A layout of the game's own: no button there, no touch.
+	auto layout = std::make_shared<const TouchLayout>(TouchLayout{std::nullopt, std::nullopt, {{"Jump", 50, 50, false, false, 30, "J"}}});
+	const auto no_roll = InputScript::parse("tick 1: touch \"Roll\"\n", InputScript::no_limit, names, layout);
+	ENGINE_REQUIRE(!no_roll);
+	ENGINE_CHECK(contains(no_roll.error().message, "line 1: there is no touch button for 'Roll': the game's are Jump"));
+	const auto no_stick = InputScript::parse("tick 1: stick move 0 1\n", InputScript::no_limit, names, layout);
+	ENGINE_REQUIRE(!no_stick);
+	ENGINE_CHECK(contains(no_stick.error().message, "no stick"));
+	// The shooter's fixed actions get the shooter's layout: USE is Interact, and there is no Shoulder button.
+	const auto use = parse_ok("tick 1: touch Interact\n");
+	ENGINE_CHECK(use.at(1).input.was_pressed(Action::Interact));
+	ENGINE_CHECK(contains(parse_error("tick 1: touch Shoulder\n"), "no touch button for 'Shoulder': the game's are Fire, Jump, Reload, Interact"));
+	for (const char *bad : {"tick 1: touch\n", "tick 1: stick move 0\n", "tick 1: stick aim 0 1\n", "tick 1: stick move 0 1.5\n"})
+		ENGINE_CHECK(!InputScript::parse(bad, InputScript::no_limit, names));
+}
+
 ENGINE_TEST(input_file_mistakes_are_named_with_their_line)
 {
 	const auto check = [](const std::string& text, const std::string& start, const std::string& part, std::uint64_t last = InputScript::no_limit) {
@@ -378,6 +430,9 @@ ENGINE_TEST(the_input_file_example_in_player_md_is_accepted)
 	ENGINE_CHECK(script.at(30).input.is_held(Action::Sprint) && !script.at(95).input.is_held(Action::Sprint));
 	ENGINE_CHECK(script.at(60).look_x == 2.5 && script.at(61).look_x == 0);
 	ENGINE_CHECK(script.at(120).input.is_held(Action::MoveBack));
+	// Milestone 11: the touch statements, on the shooter's layout.
+	ENGINE_CHECK(script.at(182).input.was_pressed(Action::Jump) && script.at(186).input.is_held(Action::Reload));
+	ENGINE_CHECK_NEAR(script.at(192).input.axis("move_y").value_or(0), 0.5, 1e-6);
 }
 
 // Milestone 11, slice 3b: the state lists every animator with its graph's state, clip, fading clip and parameters. The

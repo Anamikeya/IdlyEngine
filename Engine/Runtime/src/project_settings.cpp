@@ -84,6 +84,7 @@ Result<void> validate_project_settings(const ProjectSettings &s) {
     if (s.template_name.size() > 64 || s.template_name.find('"') != std::string::npos)
         return fail(ErrorCode::InvalidArgument, "A template's name is at most 64 bytes, with no quotes");
     if (auto input = gameplay::validate_input_bindings(s.input); !input) return input;
+    if (auto touch = gameplay::validate_touch_layout(s.touch, *gameplay::effective_bindings(s.input)); !touch) return touch;
     return {};
 }
 
@@ -95,6 +96,9 @@ Result<ProjectSettings> parse_project_settings(std::string_view text) {
     if (line != "ENGINE_PROJECT 1") return fail(ErrorCode::ParseError, "Project settings start with ENGINE_PROJECT 1");
     ProjectSettings s;
     std::set<std::string> keys, input_names;
+    // The touch lines' numbers, for their names, which are checked once every input line is read.
+    int stick_line = 0, look_line = 0;
+    std::vector<int> button_lines;
     int number = 1;
     while (std::getline(in, line)) {
         ++number;
@@ -104,8 +108,32 @@ Result<ProjectSettings> parse_project_settings(std::string_view text) {
         const auto space = line.find(' ');
         const std::string key = line.substr(0, space);
         const std::string_view value = space == std::string::npos ? std::string_view{} : std::string_view(line).substr(space + 1);
-        if (key != "package_scene" && key != "input_action" && key != "input_axis" && !keys.insert(key).second)
+        if (key != "package_scene" && key != "input_action" && key != "input_axis" && key != "touch_button" && !keys.insert(key).second)
             return fail(ErrorCode::ParseError, where + "'" + key + "' is given twice");
+        if (key == "touch_stick" || key == "touch_look" || key == "touch_button") {
+            // Milestone 11: the phone's controls (gameplay/touch_controls.h).
+            if (key == "touch_stick") {
+                auto stick = gameplay::parse_touch_stick(value);
+                if (!stick) return fail(ErrorCode::ParseError, where + stick.error().message);
+                s.touch.stick = std::move(stick.value());
+                stick_line = number;
+            } else if (key == "touch_look") {
+                auto look = gameplay::parse_touch_look(value);
+                if (!look) return fail(ErrorCode::ParseError, where + look.error().message);
+                s.touch.look = std::move(look.value());
+                look_line = number;
+            } else {
+                auto button = gameplay::parse_touch_button(value);
+                if (!button) return fail(ErrorCode::ParseError, where + button.error().message);
+                if (s.touch.buttons.size() == gameplay::max_touch_buttons)
+                    return fail(ErrorCode::ParseError, where + "a game has at most " + std::to_string(gameplay::max_touch_buttons) + " touch buttons");
+                for (const auto &other : s.touch.buttons)
+                    if (other.action == button.value().action) return fail(ErrorCode::ParseError, where + "'" + other.action + "' has a touch button already");
+                s.touch.buttons.push_back(std::move(button.value()));
+                button_lines.push_back(number);
+            }
+            continue;
+        }
         if (key == "input_action" || key == "input_axis") {
             // Milestone 10: the game's own input, one action or axis a line (gameplay/input.h).
             std::string name;
@@ -155,6 +183,17 @@ Result<ProjectSettings> parse_project_settings(std::string_view text) {
     }
     if (!keys.contains("name")) return fail(ErrorCode::ParseError, "Project settings need a name");
     if (!keys.contains("start_scene")) return fail(ErrorCode::ParseError, "Project settings need a start_scene");
+    // The touch lines name the game's actions and axes, wherever its input lines are.
+    if (!s.touch.empty()) {
+        const auto names = gameplay::effective_bindings(s.input);
+        const auto at = [](int line) { return "line " + std::to_string(line) + ": "; };
+        if (s.touch.stick)
+            if (auto ok = gameplay::check_touch_stick(*s.touch.stick, *names); !ok) return fail(ErrorCode::ParseError, at(stick_line) + ok.error().message);
+        if (s.touch.look)
+            if (auto ok = gameplay::check_touch_look(*s.touch.look, *names); !ok) return fail(ErrorCode::ParseError, at(look_line) + ok.error().message);
+        for (std::size_t i = 0; i < s.touch.buttons.size(); ++i)
+            if (auto ok = gameplay::check_touch_button(s.touch.buttons[i], *names); !ok) return fail(ErrorCode::ParseError, at(button_lines[i]) + ok.error().message);
+    }
     if (auto valid = validate_project_settings(s); !valid) return valid.error();
     return s;
 }
@@ -173,6 +212,9 @@ std::string write_project_settings(const ProjectSettings &s) {
     if (!s.template_name.empty()) out += "template \"" + s.template_name + "\"\n";
     for (const auto &action : s.input.actions) out += "input_action " + gameplay::write_input_action(action) + '\n';
     for (const auto &axis : s.input.axes) out += "input_axis " + gameplay::write_input_axis(axis) + '\n';
+    if (s.touch.stick) out += "touch_stick " + gameplay::write_touch_stick(*s.touch.stick) + '\n';
+    if (s.touch.look) out += "touch_look " + gameplay::write_touch_look(*s.touch.look) + '\n';
+    for (const auto &button : s.touch.buttons) out += "touch_button " + gameplay::write_touch_button(button) + '\n';
     return out;
 }
 

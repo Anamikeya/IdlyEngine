@@ -383,7 +383,7 @@ SceneParts draw(PlaySession& run, std::vector<std::string>& problems)
 	return parts;
 }
 
-std::array<double, 3> joint_at(const renderer::Pose& pose, std::size_t j) { return {(*pose)[j][12], (*pose)[j][13], (*pose)[j][14]}; }
+std::array<double, 3> joint_at(const renderer::Pose& pose, std::size_t j) { return {double((*pose)[j][12]), double((*pose)[j][13]), double((*pose)[j][14])}; }
 
 // Every joint of `drawn` where blending `before` into `after` at `alpha` puts it: their translations lerped.
 int joints_off(const renderer::Pose& drawn, const renderer::Pose& before, const renderer::Pose& after, double alpha)
@@ -392,7 +392,7 @@ int joints_off(const renderer::Pose& drawn, const renderer::Pose& before, const 
 	int off = 0;
 	for (std::size_t j = 0; j < after->size(); ++j) {
 		const auto a = joint_at(before, j), b = joint_at(after, j), d = joint_at(drawn, j);
-		for (int k = 0; k < 3; ++k)
+		for (std::size_t k = 0; k < 3; ++k)
 			if (std::abs(d[k] - (a[k] + (b[k] - a[k]) * alpha)) > 1e-4) ++off;
 	}
 	return off;
@@ -677,7 +677,9 @@ ENGINE_TEST(an_item_attached_to_a_joint_follows_the_drawn_parent_and_joint)
 		for (const auto& joint : model->skin.joints) {
 			const auto m = rest.joint_model(enemy, joint.name);
 			ENGINE_REQUIRE(m.has_value());
-			const double turn = std::abs((*m)[1]) + std::abs((*m)[2]) + std::abs((*m)[4]) + std::abs((*m)[6]) + std::abs((*m)[8]) + std::abs((*m)[9]);
+			double turn = 0;
+			constexpr std::size_t turned[] = {1, 2, 4, 6, 8, 9};
+			for (const auto k : turned) turn += double(std::abs((*m)[k]));
 			if (turn > most) { most = turn; bone = joint.name; }
 		}
 	}

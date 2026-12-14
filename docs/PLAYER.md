@@ -67,7 +67,57 @@ drives: a key or button, or the mouse moved, gives the keyboard and mouse; a pad
 half way, gives the pad. Only the driving device's holds and axes count, so a stick resting a little off centre does
 not walk someone who is using the keyboard; a press counts from either. While the pad drives, the mouse's movement is
 kept and added up: once it comes to 2 device units the mouse drives again, with all of that movement, so slow aiming
-is never lost. Android's touch controls give the fixed actions.
+is never lost. On a phone the screen is a device of its own in the same rule (below).
+
+### Touch controls (Android)
+
+On a phone the game's own actions and axes are on the screen (Milestone 11). `Game.project` may place them, naming the
+game's actions (in quotes) and axes:
+
+```
+touch_stick left move_x move_y sprint "Sprint"
+touch_look look_x look_y scale 1
+touch_button "Roll" at 168 52 radius 28 label "ROLL"
+touch_button "Map" at 24 24 left top radius 22 label "MAP"
+```
+
+- `touch_stick <left|right> <across axis> <forward axis> [sprint "<action>"]`: a floating stick on that side of the
+  screen (its 42%); the thumb comes down anywhere there. Its push goes into the two axes through each axis's
+  `dead_zone` and `scale`: inside the dead zone 0, outside it the push itself, so half a push is half the axis (and half
+  the walking speed). Pushed to the rim, forward, it holds the sprint action. Once. Unlike a pad's stick the push is
+  not rescaled past the dead zone, so it jumps from 0 to the dead zone's value at its edge.
+- `touch_stick <left|right> actions [sprint "<action>"]`: the same stick for a game with `MoveForward`, `MoveBack`,
+  `MoveLeft` and `MoveRight` actions and no move axes: each is held while the push that way is past 0.35, at full
+  walking speed, as the phone's stick held W, S, A and D before Milestone 11.
+- `touch_look <across axis> <down axis> [scale <s>]`: a drag on the rest of the screen moves the two axes as the mouse
+  does (2.5 device units a dp, times `scale`; a drag across a 160 dp hand-width turns about 50 degrees). A finger that
+  came down on a button and slides turns the view too. Once.
+- `touch_button "<action>" at <x> <y> [left] [top] [radius <dp>] [label "<text>"]`: a button for an action, its centre
+  `x` and `y` dp from the bottom-right corner, or from the left and/or top edge. `radius` 8 to 200 (28 when left out);
+  a finger within 1.2 of it is on the button. `label` 1 to 16 bytes of UTF-8 text (16 letters of plain ASCII, fewer
+  with accents), the action's name in capitals when left out.
+  Any number of fingers, on any buttons at once; a tap shorter than a frame still presses. At most 16 buttons, one per
+  action.
+- Every name must be one of the game's (with no input lines, the fixed ones); a line naming anything else stops the
+  game from opening, with its line. Settings saved by the editor keep them, after the input lines, with every button's
+  `radius` and `label` written out.
+
+Any touch line replaces the whole automatic layout: the lines are the layout. A game that writes only a
+`touch_button` line has no stick and no look drag, and so cannot walk or turn on a phone; write `touch_stick` and
+`touch_look` lines as well.
+
+With no touch line the layout is made from the bindings: a left stick on `move_x`/`move_y` sprinting with `Sprint`
+(without those axes, a stick on the `Move...` actions if the game has any, as `touch_stick left actions`), a look drag on `look_x`/`look_y`, and a button for each other action except the `Move...` ones and `Sprint`, at most six,
+in an arc at the bottom right in the order the actions are named (the first is the largest). The Third Person template
+gets JUMP, ROLL and SHOULDER. A game with no input lines at all keeps the phone's layout from before: FIRE, JUMP,
+RELOAD and USE (`Interact`), no button for `Shoulder`. The pause button stays at the top right.
+
+While a finger drives (an action going down or tapped, the stick leaving the centre, a drag), only the screen's holds
+and axes count, as with the gamepad; a key or pad button takes over again. A thumb that stays on the stick meanwhile
+takes the screen back when it pushes past the axis's dead zone or moves a quarter of the stick's travel from where it
+was. In a frame where both the screen and a key or pad button were touched, the one touched last drives that frame, and
+a drag in it is not used. The look reaches scripts as `look_x` and
+`look_y`, and the game turns the view from them as it does from the mouse.
 
 ## Where it keeps things
 
@@ -156,6 +206,10 @@ tick 95: release Sprint Fire        # not held from tick 95
 tick 120: hold move_y -1.0          # the old form for the move axes, until released
 tick 160: axis move_y 0.5 move_x 0  # the game's axes: half a stick forward, until their next statement
 tick 170-180: axis look_x 0.25      # a range: 0.25 on those ticks, 0 after
+tick 182: touch "Jump"              # the phone: JUMP tapped within the tick
+tick 184-188: touch "Fire" Reload   # fingers on two buttons on those ticks
+tick 190: stick move 0 0.5          # the touch stick half way forward, until the next stick statement
+tick 196: stick move 0 0            # the thumb lifted
 ```
 
 - `hold`, `press` and `release` take one or more of the game's actions (its `input_action` names, or without any the
@@ -173,6 +227,12 @@ tick 170-180: axis look_x 0.25      # a range: 0.25 on those ticks, 0 after
   0 is nothing. `release move_y` releases whichever of the two is held.
 - `look <x> <y>` is the mouse's movement in device units, as `Game::look` takes it, without the player's sensitivity or
   invert Y. Two looks on the same tick add up.
+- `touch "<action>"...` (Milestone 11) puts a finger on the touch buttons of those actions (the game's layout, "Touch
+  controls" above; quotes optional): on a single tick a tap (pressed, not held), over a range held, pressed on its first
+  tick. `stick move <x> <y>` puts the thumb on the touch stick at `x` (right) and `y` (forward), each -1 to 1: its axes
+  through their dead zones, and sprinting at the rim forward, as on the phone. A single tick lasts until the next
+  `stick` statement, a range ends after it; `stick move 0 0` lifts it. Both go through the game's input as the phone's
+  touches do; on a tick the stick is down its axes are the stick's.
 - A mistake stops the run before it starts, with the file and its line: `input.txt: line 2: there is no action 'Fly':
   MoveForward, ...` (the game's names are listed).
 

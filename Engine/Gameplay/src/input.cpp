@@ -466,6 +466,10 @@ void InputMap::rebuild()
 		for (const auto& b : axis.bindings) note(b);
 	codes_.assign(codes.begin(), codes.end());
 	pressed_.assign(bindings_->actions.size(), 0);
+	screen_held_.assign(bindings_->actions.size(), 0);
+	screen_axes_.assign(bindings_->axes.size(), 0.0f);
+	screen_anchor_.assign(bindings_->axes.size(), 0.0f);
+	screen_motion_.assign(bindings_->axes.size(), 0.0);
 	std::erase_if(down_, [&](const auto& entry) { return !codes.contains(entry.first); });
 }
 
@@ -490,6 +494,7 @@ void InputMap::bind(int device_code, Action action)
 
 bool InputMap::kind_of(const InputBinding& b, Device device) noexcept
 {
+	if (device == Device::Screen) return false; // No binding reads the screen: its touch controls name what they drive.
 	const bool pad = b.source == InputSource::PadButton || b.source == InputSource::PadAxis;
 	return pad == (device == Device::Gamepad);
 }
@@ -537,7 +542,7 @@ void InputMap::move_mouse(double dx, double dy)
 	mouse_dx_ += dx;
 	mouse_dy_ += dy;
 	// Slow movement comes as small steps: it adds up until it is enough to say the mouse is in use.
-	if (device_ == Device::Gamepad) {
+	if (device_ != Device::KeyboardMouse) {
 		mouse_travel_ += std::abs(dx) + std::abs(dy);
 		if (mouse_travel_ >= mouse_touch) touch(Device::KeyboardMouse);
 	}
@@ -545,7 +550,7 @@ void InputMap::move_mouse(double dx, double dy)
 
 void InputMap::touch(Device device)
 {
-	if (device == Device::Gamepad && device_ != Device::Gamepad) {
+	if (device != Device::KeyboardMouse && device_ == Device::KeyboardMouse) {
 		// The mouse's movement so far belonged to the keyboard and mouse; from here on it is counted afresh.
 		mouse_dx_ = mouse_dy_ = 0;
 		mouse_travel_ = 0;
@@ -577,10 +582,55 @@ void InputMap::set_gamepad(const PadState& pad)
 	if (touched) touch(Device::Gamepad);
 }
 
+void InputMap::set_screen_touch(const ScreenTouch& screen)
+{
+	const auto& b = *bindings_;
+	bool touched = false;
+	std::vector<std::uint8_t> held(b.actions.size(), 0);
+	for (const auto& name : screen.held)
+		if (const auto i = b.action_index(name)) held[*i] = 1;
+	for (std::size_t i = 0; i < held.size(); ++i)
+		if (held[i] && !screen_held_[i]) {
+			pressed_[i] = 1;
+			touched = true;
+		}
+	for (const auto& name : screen.tapped)
+		if (const auto i = b.action_index(name)) {
+			pressed_[*i] = 1;
+			touched = true;
+		}
+	screen_held_ = std::move(held);
+	std::vector<float> axes(b.axes.size(), 0.0f);
+	for (const auto& [name, value] : screen.axes)
+		if (const auto i = b.axis_index(name); i && std::isfinite(value)) axes[*i] = std::clamp(value, -1.0f, 1.0f);
+	for (std::size_t i = 0; i < axes.size(); ++i) {
+		const float now = axes[i], was = screen_axes_[i], dz = b.axes[i].dead_zone;
+		// Leaving the centre; or, while a key or the pad drives, crossing the dead zone outward or moving well away from
+		// where the stick was when the screen last drove (a thumb that stayed on it).
+		if (now != 0 && was == 0) touched = true;
+		else if (device_ != Device::Screen &&
+				 ((std::abs(now) > dz && std::abs(was) <= dz) || std::abs(now - screen_anchor_[i]) > screen_retake))
+			touched = true;
+	}
+	screen_axes_ = std::move(axes);
+	for (const auto& [name, value] : screen.motion)
+		if (const auto i = b.axis_index(name); i && std::isfinite(value) && value != 0) {
+			screen_motion_[*i] += value;
+			touched = true;
+		}
+	if (touched) touch(Device::Screen);
+	for (std::size_t i = 0; i < screen_axes_.size(); ++i)
+		if (device_ == Device::Screen || screen_axes_[i] == 0) screen_anchor_[i] = screen_axes_[i];
+}
+
 void InputMap::release_all()
 {
 	down_.clear();
 	pad_ = PadState{};
+	std::fill(screen_held_.begin(), screen_held_.end(), std::uint8_t{0});
+	std::fill(screen_axes_.begin(), screen_axes_.end(), 0.0f);
+	std::fill(screen_anchor_.begin(), screen_anchor_.end(), 0.0f);
+	std::fill(screen_motion_.begin(), screen_motion_.end(), 0.0);
 	mouse_dx_ = mouse_dy_ = 0;
 	mouse_travel_ = 0;
 	std::fill(pressed_.begin(), pressed_.end(), std::uint8_t{0});
@@ -595,9 +645,11 @@ InputFrame InputMap::take(double seconds)
 	frame.named_held.assign(actions.size(), 0);
 	frame.named_pressed = pressed_;
 	std::fill(pressed_.begin(), pressed_.end(), std::uint8_t{0});
-	for (std::size_t i = 0; i < actions.size(); ++i)
+	for (std::size_t i = 0; i < actions.size(); ++i) {
 		for (const auto& b : actions[i].bindings)
 			if (kind_of(b, device_) && binding_down(b)) frame.named_held[i] = 1;
+		if (device_ == Device::Screen && i < screen_held_.size() && screen_held_[i]) frame.named_held[i] = 1;
+	}
 
 	if (!std::isfinite(seconds) || seconds < 0) seconds = 0;
 	const auto& axes = bindings_->axes;
@@ -621,6 +673,12 @@ InputFrame InputMap::take(double seconds)
 				break;
 			}
 		}
+		if (device_ == Device::Screen && i < screen_axes_.size()) {
+			// A touch stick has no drift to hide: inside the dead zone it reads 0, outside it reads as pushed.
+			const double v = double(screen_axes_[i]);
+			if (std::abs(v) > double(def.dead_zone)) position += v;
+			motion += screen_motion_[i];
+		}
 		position = std::clamp(position, -1.0, 1.0);
 		const double factor = double(def.scale) * (def.invert ? -1.0 : 1.0);
 		frame.axes[i] = float((position + motion) * factor);
@@ -631,6 +689,8 @@ InputFrame InputMap::take(double seconds)
 	}
 	// While the gamepad drives, mouse movement waits: once it adds up to mouse_touch the mouse takes over, with all of it.
 	if (device_ == Device::KeyboardMouse) mouse_dx_ = mouse_dy_ = 0;
+	// A drag is used once, whoever drives: a later one counts afresh.
+	std::fill(screen_motion_.begin(), screen_motion_.end(), 0.0);
 	frame.fill_fixed();
 	return frame;
 }

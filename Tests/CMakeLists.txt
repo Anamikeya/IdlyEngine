@@ -45,6 +45,13 @@ if(TARGET engine::gameplay)
 			SOURCES Gameplay/input_tests.cpp
 			LIBRARIES engine::gameplay engine::runtime)
 		target_compile_definitions(input_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+		# Milestone 11, slice 10: the phone's touch controls on Windows (touch lines, layouts, fingers to an InputMap).
+		gameengine_add_test_executable(touch_controls_tests
+			LABELS gameplay unit
+			SOURCES Gameplay/touch_controls_tests.cpp
+			LIBRARIES engine::gameplay engine::runtime)
+		target_compile_definitions(touch_controls_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\""
+			"GAMEENGINE_TEST_TEMPLATES_DIR=\"${CMAKE_SOURCE_DIR}/Templates\"")
 	endif()
 	# Milestone 10: the third-person camera's orbit and spring arm in a level of walls and a low ceiling.
 	gameengine_add_test_executable(third_person_camera_tests

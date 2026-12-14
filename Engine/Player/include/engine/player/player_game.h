@@ -69,6 +69,8 @@ public:
     // The game's input (Milestone 10): Game.project's actions and axes, or the default ones when it names none. The
     // host's InputMap and the scripts' engine.input both use these.
     const std::shared_ptr<const gameplay::InputBindings> &input_bindings() const { return input_; }
+    // The phone's touch controls (Milestone 11): Game.project's touch lines, or the layout made from the bindings.
+    const std::shared_ptr<const gameplay::TouchLayout> &touch_layout() const { return touch_; }
     Screen screen() const { return screen_; }
     // Where Back goes from Settings.
     Screen settings_return() const { return settings_return_; }
@@ -128,6 +130,7 @@ private:
 
     GameFiles files_;
     std::shared_ptr<const gameplay::InputBindings> input_;
+    std::shared_ptr<const gameplay::TouchLayout> touch_;
     runtime::GameContent content_;
     SceneSnapshot start_, playing_;
     std::string playing_name_;

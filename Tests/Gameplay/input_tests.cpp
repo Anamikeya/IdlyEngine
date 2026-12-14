@@ -386,3 +386,89 @@ ENGINE_TEST(mouse_movement_in_merged_frames_adds_up_and_is_used_once)
 	empty.merge_later(map.take());
 	ENGINE_CHECK_NEAR(axis_of(empty, "turn"), 0.5, 1e-6);
 }
+
+ENGINE_TEST(the_screen_is_a_device_of_its_own)
+{
+	// Milestone 11: on-screen touch controls feed the map by the game's names (touch_controls_tests feeds real fingers).
+	InputMap map = InputMap::shooter_defaults();
+	ScreenTouch screen;
+	screen.held = {"Fire", "NoSuchAction"}; // Names the game does not have are ignored.
+	screen.axes = {{"move_y", 0.5f}, {"no_such_axis", 1.0f}};
+	screen.motion = {{"look_x", 12.0}};
+	map.set_screen_touch(screen);
+	ENGINE_CHECK(map.device() == InputMap::Device::Screen);
+	auto frame = map.take(0.5);
+	ENGINE_CHECK(!frame.gamepad);
+	ENGINE_CHECK(frame.is_held(Action::Fire) && frame.was_pressed(Action::Fire));
+	ENGINE_CHECK_NEAR(frame.forward(), 0.5, 1e-6); // Half the stick, half the axis: no rescaling past the dead zone.
+	ENGINE_CHECK_NEAR(frame.look_x, 12.0, 1e-9);   // The drag, as mouse movement.
+	ENGINE_CHECK(!frame.is_held(Action::MoveForward));
+	// The same state again: held, not pressed; the drag is spent.
+	screen.motion.clear();
+	map.set_screen_touch(screen);
+	frame = map.take();
+	ENGINE_CHECK(frame.is_held(Action::Fire) && !frame.was_pressed(Action::Fire) && frame.look_x == 0.0);
+	// A tap: pressed, not held. Within the dead zone, a stick reads 0.
+	screen = {};
+	screen.tapped = {"Jump"};
+	screen.axes = {{"move_x", 0.1f}};
+	map.set_screen_touch(screen);
+	frame = map.take();
+	ENGINE_CHECK(frame.was_pressed(Action::Jump) && !frame.is_held(Action::Jump) && !frame.is_held(Action::Fire));
+	ENGINE_CHECK_EQ(frame.right(), 0.0);
+	// Keys and the screen: whichever went down last.
+	map.set(code::d, true);
+	frame = map.take();
+	ENGINE_CHECK(map.device() == InputMap::Device::KeyboardMouse && frame.right() == 1.0);
+	screen = {};
+	screen.held = {"Reload"};
+	map.set_screen_touch(screen);
+	frame = map.take();
+	ENGINE_CHECK(map.device() == InputMap::Device::Screen && frame.is_held(Action::Reload) && frame.right() == 0.0);
+	// Released: nothing from the screen stays.
+	map.release_all();
+	frame = map.take();
+	ENGINE_CHECK(!frame.is_held(Action::Reload));
+}
+
+ENGINE_TEST(a_thumb_resting_on_the_stick_takes_the_screen_back_when_it_pushes)
+{
+	// A thumb that stays on the stick while a key or the pad takes over: pushing it on takes the screen back.
+	InputMap map = InputMap::shooter_defaults();
+	ScreenTouch screen;
+	screen.axes = {{"move_y", 0.05f}}; // Resting inside the dead zone.
+	map.set_screen_touch(screen);
+	ENGINE_CHECK(map.device() == InputMap::Device::Screen);
+	(void)map.take();
+	map.set(code::d, true);
+	(void)map.take();
+	ENGINE_CHECK(map.device() == InputMap::Device::KeyboardMouse);
+	// Still resting, or a small wobble: the keys keep driving.
+	screen.axes = {{"move_y", 0.1f}};
+	map.set_screen_touch(screen);
+	auto frame = map.take();
+	ENGINE_CHECK(map.device() == InputMap::Device::KeyboardMouse && frame.right() == 1.0);
+	// Pushed out past the dead zone: the screen drives again, D no longer counts.
+	screen.axes = {{"move_y", 0.6f}};
+	map.set_screen_touch(screen);
+	frame = map.take();
+	ENGINE_CHECK(map.device() == InputMap::Device::Screen);
+	ENGINE_CHECK_NEAR(frame.forward(), 0.6, 1e-6);
+	ENGINE_CHECK_EQ(frame.right(), 0.0);
+	// Held outside the dead zone while the pad takes over, then pushed a quarter further: the screen again.
+	PadState pad;
+	pad.connected = true;
+	pad.buttons[0] = true;
+	map.set_gamepad(pad);
+	(void)map.take();
+	ENGINE_CHECK(map.device() == InputMap::Device::Gamepad);
+	screen.axes = {{"move_y", 0.7f}};
+	map.set_screen_touch(screen);
+	(void)map.take();
+	ENGINE_CHECK(map.device() == InputMap::Device::Gamepad); // A tenth: not yet.
+	screen.axes = {{"move_y", 0.9f}};
+	map.set_screen_touch(screen);
+	frame = map.take();
+	ENGINE_CHECK(map.device() == InputMap::Device::Screen && !frame.gamepad);
+	ENGINE_CHECK_NEAR(frame.forward(), 0.9, 1e-6);
+}

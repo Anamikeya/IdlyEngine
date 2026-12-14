@@ -56,10 +56,18 @@ std::string known_axes(const gameplay::InputBindings &bindings) {
 
 } // namespace
 
-Result<InputScript> InputScript::parse(std::string_view text, std::uint64_t last_tick, std::shared_ptr<const gameplay::InputBindings> bindings) {
+Result<InputScript> InputScript::parse(std::string_view text, std::uint64_t last_tick, std::shared_ptr<const gameplay::InputBindings> bindings,
+                                       std::shared_ptr<const gameplay::TouchLayout> touch) {
     InputScript script;
     script.bindings_ = bindings ? std::move(bindings) : gameplay::effective_bindings({});
     const auto &names = *script.bindings_;
+    if (!touch) {
+        // The defaults are what a game with no input lines plays with, so it gets that game's layout.
+        const bool defaults = names == gameplay::InputBindings::shooter_defaults();
+        touch = std::make_shared<const gameplay::TouchLayout>(gameplay::effective_touch_layout({}, defaults ? gameplay::InputBindings{} : names));
+    }
+    script.touch_ = std::move(touch);
+    const auto &layout = *script.touch_;
     std::uint64_t line_number = 0, previous = 0;
     // Notepad and PowerShell 5.1's -Encoding utf8 start a file with a byte order mark; it is not part of line 1.
     if (text.starts_with("\xEF\xBB\xBF")) text.remove_prefix(3);
@@ -77,7 +85,7 @@ Result<InputScript> InputScript::parse(std::string_view text, std::uint64_t last
         const auto colon = line.find(':');
         const auto head = words(line.substr(0, std::min(colon, line.size())));
         if (colon == std::string_view::npos || head.size() != 2 || head[0] != "tick")
-            return error("expected 'tick <n>: <hold|press|release|look|axis> ...' or 'tick <first>-<last>: ...'");
+            return error("expected 'tick <n>: <hold|press|release|look|axis|touch|stick> ...' or 'tick <first>-<last>: ...'");
         const auto dash = head[1].find('-');
         const auto first = whole_number(head[1].substr(0, dash));
         const auto last = dash == std::string_view::npos ? first : whole_number(head[1].substr(dash + 1));
@@ -115,7 +123,35 @@ Result<InputScript> InputScript::parse(std::string_view text, std::uint64_t last
             }
             continue;
         }
-        if (verb != "hold" && verb != "press" && verb != "release") return error("'" + std::string(verb) + "' is not hold, press, release or look, nor axis for the game's axes");
+        if (verb == "touch") {
+            // touch "<action>"...: the touch buttons of those actions, tapped on one tick or held over a range.
+            if (body.size() < 2) return error("touch needs the action of a touch button: 'touch \"Jump\"'");
+            for (std::size_t i = 1; i < body.size(); ++i) {
+                std::string_view name = body[i];
+                if (name.size() >= 2 && name.front() == '"' && name.back() == '"') name = name.substr(1, name.size() - 2);
+                if (std::ranges::none_of(layout.buttons, [&](const gameplay::TouchButtonDef &b) { return b.action == name; })) {
+                    std::string buttons;
+                    for (const auto &b : layout.buttons) buttons += (buttons.empty() ? "" : ", ") + b.action;
+                    return error("there is no touch button for '" + std::string(name) + "': the game's are " + (buttons.empty() ? std::string("none") : buttons));
+                }
+                script.touches_.push_back({std::string(name), *first, *last, !range});
+            }
+            continue;
+        }
+        if (verb == "stick") {
+            // stick move <x> <y>: the touch stick, until its next statement or over the range.
+            if (!layout.stick) return error("the game's touch controls have no stick");
+            const auto x = body.size() == 4 ? real_number(body[2]) : std::nullopt;
+            const auto y = body.size() == 4 ? real_number(body[3]) : std::nullopt;
+            if (body.size() != 4 || body[1] != "move" || !x || !y || std::abs(*x) > 1 || std::abs(*y) > 1)
+                return error("stick takes the stick's name and where the thumb is, across (right) and forward, each -1 to 1: 'stick move 0 0.5'");
+            for (auto &span : script.sticks_)
+                if (span.last == no_limit && span.first < *first) span.last = *first - 1;
+            std::erase_if(script.sticks_, [&](const StickSpan &span) { return span.first == *first; });
+            script.sticks_.push_back({*first, range ? *last : no_limit, float(*x), float(*y)});
+            continue;
+        }
+        if (verb != "hold" && verb != "press" && verb != "release") return error("'" + std::string(verb) + "' is not hold, press, release or look, nor axis for the game's axes, nor touch or stick for its touch controls");
         if (range && verb != "hold") return error(std::string(verb) + " takes one tick, not a range; hold takes a range");
         if (body.size() < 2) return error(std::string(verb) + " needs an action: " + known_actions(names));
 
@@ -174,6 +210,19 @@ Result<InputScript> InputScript::parse(std::string_view text, std::uint64_t last
     return script;
 }
 
+std::optional<gameplay::ScreenTouch> InputScript::screen(std::uint64_t tick) const {
+    if (!touch_) return std::nullopt;
+    std::optional<gameplay::Point> stick;
+    for (const auto &span : sticks_)
+        if (span.first <= tick && tick <= span.last) stick = gameplay::Point{span.x, span.y};
+    if (stick && stick->x == 0 && stick->y == 0) stick.reset(); // The thumb lifted.
+    std::vector<std::string> on, taps;
+    for (const auto &span : touches_)
+        if (span.first <= tick && tick <= span.last) (span.tap ? taps : on).push_back(span.action);
+    if (!stick && on.empty() && taps.empty()) return std::nullopt;
+    return gameplay::screen_touch_for(*touch_, stick, on, taps);
+}
+
 bool InputScript::held(std::string_view action, std::uint64_t tick) const {
     return std::ranges::any_of(holds_, [&](const Span &s) { return s.action == action && s.first <= tick && tick <= s.last; });
 }
@@ -202,6 +251,25 @@ TickInput InputScript::at(std::uint64_t tick) const {
     in.axes.assign(names.axes.size(), 0.0f);
     for (const auto &span : axes_) // In order: a later statement wins.
         if (span.first <= tick && tick <= span.last && span.axis < in.axes.size()) in.axes[span.axis] = float(span.value);
+    // The touch controls go through an InputMap as the phone's do: the tick before, then this one, so a button held on
+    // is pressed only on its first tick. The stick's axes are the stick's while the thumb is on it.
+    constexpr double tick_seconds = 1.0 / 60.0;
+    if (const auto now = screen(tick)) {
+        gameplay::InputMap map(names);
+        if (tick > 1)
+            if (const auto before = screen(tick - 1)) {
+                map.set_screen_touch(*before);
+                (void)map.take(tick_seconds);
+            }
+        map.set_screen_touch(*now);
+        const auto touched = map.take(tick_seconds);
+        for (std::size_t i = 0; i < names.actions.size() && i < touched.named_held.size(); ++i) {
+            in.named_held[i] = std::uint8_t(in.named_held[i] | touched.named_held[i]);
+            in.named_pressed[i] = std::uint8_t(in.named_pressed[i] | touched.named_pressed[i]);
+        }
+        for (const auto &[axis, value] : now->axes)
+            if (const auto i = names.axis_index(axis); i && *i < touched.axes.size()) in.axes[*i] = touched.axes[*i];
+    }
     in.fill_fixed();
     for (const auto &look : looks_)
         if (look.first <= tick && tick <= look.last) {
@@ -209,7 +277,6 @@ TickInput InputScript::at(std::uint64_t tick) const {
             t.look_y += look.y;
         }
     // A look axis turns as a stick held there would, over one fixed tick.
-    constexpr double tick_seconds = 1.0 / 60.0;
     if (const auto i = names.axis_index("look_x")) t.look_x += double(in.axes[*i]) * gameplay::InputMap::stick_look_speed * tick_seconds;
     if (const auto i = names.axis_index("look_y")) t.look_y += double(in.axes[*i]) * gameplay::InputMap::stick_look_speed * tick_seconds;
     in.look_x = t.look_x;

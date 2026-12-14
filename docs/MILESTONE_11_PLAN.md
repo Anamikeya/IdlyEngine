@@ -1100,6 +1100,93 @@ Evidence goes into `docs/evidence/m11-firewall/` (slice 0), `m11-animgraph/`, `m
   `editor_remote_tests` `an_elevated_editor_says_so_in_its_discovery_file_and_warns` (the injected flag, both ways).
 - 964/964 in `build-m8-windows-msvc-release` (954 + 10); Windows 0 warnings. Android not built for this slice.
 
+### Slice 10: touch controls for named actions and axes; Third Person APK (done)
+
+- Finger tracking out of the Android host: `gameplay::TouchFingers` (`Engine/Gameplay/include/engine/gameplay/
+  touch_fingers.h`, `src/touch_fingers.cpp`, its own library `engine_touch` with no dependencies) is `TouchInput` without
+  Android's events, behaviour unchanged; `down`, `moved` and `up` are public. `Engine/Android/src/touch_input.h` keeps its
+  names: `TouchInput` derives from it and only reads `AInputEvent`s, and `TouchRole`, `Stick` and `Point` are aliases, so
+  Dead Signal's host is untouched. `engine_android_host` links `engine::touch`.
+- `ScreenTouch` and `InputMap::set_screen_touch` (`input.h`): actions held and tapped, stick positions and drag movement by
+  the game's names (unknown names ignored). `Device::Screen` in the last-device-drives rule: an action going down or
+  tapped, a stick axis leaving 0 or a drag touches it; `kind_of` matches no binding to it; `frame.gamepad` stays
+  `Device::Gamepad` only. A stick goes into its axes through the axis's dead zone and scale: inside the dead zone 0,
+  outside it the push itself (not rescaled as a pad's is), so half a push is exactly half the axis. A drag is axis
+  movement as the mouse's (`axis_motion`, so `look_x`/`look_y` carry it), used by the next `take()` and dropped after
+  it. While the pad or screen drives, mouse movement is kept as before.
+- `touch_controls.h`/`.cpp` in `Engine/Gameplay`: `TouchStickDef`, `TouchLookDef`, `TouchButtonDef`, `TouchLayout`;
+  `parse_`/`write_`/`check_touch_*` and `validate_touch_layout`; `shooter_touch_layout()` (the host's layout before this
+  slice: FIRE `Fire` 78,92 r42, JUMP `Jump` 168,52 r28, RELOAD `Reload` 162,138 r26, USE `Interact` 78,182 r24; a left
+  stick on `move_x`/`move_y` sprinting with `Sprint`; a look drag); `effective_touch_layout(own, project input)` (own
+  lines; else, no input lines, the shooter's; else a stick on `move_x`/`move_y`, a look on `look_x`/`look_y`, and a
+  button per action but the `Move*` ones and `Sprint`, at most six, in fixed arc slots, the first the largest; labels the
+  name in capitals); `screen_touch_for` (a stick point and buttons to a `ScreenTouch`; rim forward, amount > 0.97 and
+  forward > 0.7, holds the sprint action as before); `TouchControls` (`arrange` in dp from a corner, `classify`: a
+  button within 1.2 radii, the stick's 42% of the screen, else the look drag or nothing; `read`/`feed`: the fingers'
+  held buttons, taps and drag, 2.5 mouse units a dp times the look's `scale`).
+- `Game.project` (`ProjectSettings::touch`): `touch_stick <left|right> <x axis> <y axis> [sprint "<action>"]`,
+  `touch_look <x axis> <y axis> [scale <s>]` (once each), `touch_button "<action>" at <x> <y> [left] [top] [radius <dp>]
+  [label "<text>"]` (up to 16, one per action; radius 28 and the capitalised name when left out). Words are checked on
+  their line; names once all lines are read (touch lines may come before the input lines), against the effective
+  bindings, with the touch line's number. Written after the input lines, always with `radius` and `label`, so the plan's
+  three lines come back as written. `current_engine_release` is 11 (the Third Person template's file still says 10; a
+  project made from it is stamped 11).
+- `PlayerGame::touch_layout()` (effective, made once). Headless `--input`: `touch "<action>"...` (a tap on one tick,
+  fingers held over a range; the action needs a button in the layout) and `stick move <x> <y>` (until the next `stick`,
+  or over its range; `0 0` lifts it). They run through a fresh `InputMap` for the tick before and the tick, so presses
+  and sprint come from the same edges as on the phone; the stick's axes replace `axis` values on its ticks. `main.cpp`
+  passes the game's layout; without one, the layout from the bindings (the shooter's for the default bindings).
+- The Android host (`android_main.cpp`): the game's own `InputMap` and `TouchControls`, remade when the game's bindings
+  or layout pointer changes (checked each frame, so after it opens and on any change); `layout_controls` arranges them
+  and the pause button; `classify_touch` keeps the pause button and asks the controls; `feed_controls` feeds the map,
+  takes a frame with the frame's time and turns the view from `frame.look_x/look_y` as `GameInput::apply` does (the
+  direct `Game::look` call and the fixed WASD/shift codes are gone). Drawing moved beside the HUD:
+  `player::draw_touch_controls` (`game_hud.h`), today's look, labels shrunk to fit their button.
+- `third_person_apk` (`gameengine_add_apk(... PROJECT Templates/ThirdPerson/Project)`, `ThirdPerson.apk`, 18.4 MB):
+  built, not installed (no phone). `dead_signal_apk` and `physics_shooter_apk` built.
+- Android warnings: the first Android build since slice 6 gave 64 (`-Wsign-conversion`, `-Wdouble-promotion`), 63 from
+  slice 7's pose blending (`animation.cpp` `split`/`slerp_short`/`compose`/`blend_poses`: `std::size_t` indices,
+  explicit `double`) and its tests (`animation_tests.cpp` `column_length`, `interpolation_tests.cpp` `joint_at`,
+  `joints_off`, the bone pick), 1 from this slice's headless test; all fixed, values unchanged.
+- Docs: `docs/PLAYER.md` ("Touch controls (Android)", the input file's `touch` and `stick`; the documented example uses
+  them and its test checks them), `docs/SCRIPTING.md` (`move_x`/`move_y` from the touch stick), `CLAUDE.md` (the touch
+  lines, the statements, the APKs, the layout table). Evidence: `docs/evidence/m11-touch/touch_tests.txt`.
+- New tests: `touch_controls_tests` (new, `gameplay unit`): `touch_lines_are_read_and_written_and_unknown_names_refused`,
+  `with_no_input_lines_the_layout_is_the_recorded_host_layout` (the host's four buttons as data: label, device code,
+  place, radius; each code's action under the defaults; pixels, stick radius, hint and the 42% split as the host had
+  them), `third_person_gets_jump_roll_and_shoulder_from_its_bindings` (also six at most, no overlap, own lines win),
+  `a_tap_inside_one_frame_counts`, `half_a_stick_is_half_an_axis` (dead zone, rim sprint, scale and invert),
+  `a_drag_is_look_motion_used_once` (a sliding button finger, the look's scale),
+  `the_last_device_touched_drives_and_the_screen_is_never_the_gamepad`,
+  `two_buttons_at_once_and_lifting_off_a_button_releases_it`, `fingers_keep_their_roles_as_the_android_host_gave_them`;
+  `input_tests` `the_screen_is_a_device_of_its_own`; `runtime_tests`
+  `project_settings_with_touch_lines_round_trip_at_engine_release_11`; `headless_tests`
+  `an_input_file_touches_buttons_and_pushes_the_stick` (and `the_input_file_example_in_player_md_is_accepted` checks the
+  new lines); `project_template_tests`
+  `by_touch_the_third_person_template_walks_at_half_speed_on_half_a_stick_rolls_and_swaps_its_shoulder` (fingers through
+  `TouchControls` into the game: 4.050 m/s at 0.9 of the stick, 2.025 at 0.45; ROLL tapped enters `roll`; SHOULDER swaps
+  the camera's side).
+- After review: a game with `Move*` actions and no `move_x`/`move_y` axes gets a stick on its actions (`touch_stick
+  <side> actions [sprint ...]`, `TouchStickDef::by_actions()`: each Move action held past 0.35 of the push, as the
+  phone's W/A/S/D before; refused for a game with none of them), so it can still walk on a phone; a thumb resting on the
+  stick takes the screen back from keys or the pad when it crosses the axis's dead zone outward or moves 0.25 from where
+  it was when the screen last drove (`InputMap::screen_retake`); `touch_fingers.h` includes `<utility>`; label limits
+  are said in bytes; `run_android_tests.ps1` mirrors `Templates` (`touch_controls_tests` reads the Third Person
+  template on the device); PLAYER.md says any touch line replaces the whole automatic layout, that the stick's push is
+  not rescaled past the dead zone, and how a resting thumb takes the screen back; `docs/testing/README.md` lists
+  `touch_controls_tests`. New tests: `touch_controls_tests`
+  `a_game_with_move_actions_and_no_move_axes_walks_by_a_stick_on_its_actions`, `input_tests`
+  `a_thumb_resting_on_the_stick_takes_the_screen_back_when_it_pushes`.
+- Behaviour change on the phone, to check there: the shooter's stick was digital (past 0.35 it held W/A/S/D, full walk
+  speed, `engine.input.held("MoveForward")` true); it now drives `move_x`/`move_y` analog through the axes' 0.15 dead
+  zone, so the shooter walks slower unless pushed to the rim, and `held("MoveForward")` is false on the phone (scripts
+  should read `engine.input.axis("move_y")`). A game whose touch stick names the Move actions keeps the digital feel.
+- The Third Person template's `Game.project` still says `engine 10` (left as is; a project made from it is stamped 11).
+- 979/979 in `build-m8-windows-msvc-release` (964 + 15, `dead_signal_tests` included); Windows 0 warnings; Android
+  (`build-m8-android-arm64`) 0 warnings, the three APKs built (`ThirdPerson.apk` 18.4 MB, `PhysicsShooter.apk`,
+  `DeadSignal.apk`). Not verified: touch on a phone (feel, reach, multi-touch, Dead Signal's twin sticks, the Third
+  Person APK playing), as no phone was used.
+
 ## 9. Left for later
 
 - Packaging through MCP, MCP resources and prompts, other machines and a headless editor (decision 7).

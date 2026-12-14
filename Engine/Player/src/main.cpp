@@ -389,7 +389,9 @@ int run_headless_player(const Arguments &args, const fs::path &exe, LogFile &log
     if (!args.input.empty()) {
         const auto text = read_text_file(args.input);
         if (!text) return failed("The input file " + path_text(args.input) + " cannot be read");
-        auto parsed = InputScript::parse(*text, args.ticks, gameplay::effective_bindings(files.value().settings.input));
+        const auto &settings = files.value().settings;
+        auto parsed = InputScript::parse(*text, args.ticks, gameplay::effective_bindings(settings.input),
+                                         std::make_shared<const gameplay::TouchLayout>(gameplay::effective_touch_layout(settings.touch, settings.input)));
         if (!parsed) return failed(path_text(args.input) + ": " + parsed.error().message);
         options.input = std::move(parsed.value());
     }

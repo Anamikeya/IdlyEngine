@@ -34,7 +34,7 @@ toolkit and a third-person core). Reports `docs/MILESTONE_<N>_REPORT.md` say wha
 | `Engine/Networking` | `engine::networking` (transports, connection manager, replication, LAN beacon); `engine::networking_gns` when GNS is on |
 | `Engine/Remote` | `engine::remote`: what programs outside the engine read (Milestone 10): JSON (writer, strict reader), PNG encoding, JSON-RPC, the MCP tool table, the named pipe and discovery files; `engine_mcp.exe`, the MCP relay (`docs/MCP.md`). Tests in `Tests/Remote`; the editor's end (`RemoteTools.hpp`) in `Tests/Editor/editor_remote_tests.cpp` |
 | `Engine/OnlineServices` | `engine::online_services`: identity interface, `NullOnlineService` only |
-| `Engine/Android` | NativeActivity host, touch input, APK assembly (`gameengine_add_apk`); built only by the Android build |
+| `Engine/Android` | NativeActivity host, Android's touch events, APK assembly (`gameengine_add_apk`: `physics_shooter_apk`, `third_person_apk`); built only by the Android build. The touch tracking and controls are platform-free in `Engine/Gameplay` (`touch_fingers.h`, `touch_controls.h`), tested on Windows |
 | `Templates/` | New-project templates: `<id>/Template.txt` plus a project folder (Blank and Third Person have their own; Physics Shooter and Horde point at the sample). `ThirdPerson/tools/generate_project.py` writes Third Person's level, materials and rock |
 | `Samples/PhysicsShooter` | The reference project: first-person arena, scripts, ragdolls, effects, hordes. `tools/*.py` generate its scenes |
 | `Games/DeadSignal` | Milestone 8's 1-4 player zombie game (Windows and Android, GNS); `project/` is its content, `tools/generate_project.py` writes it |
@@ -97,7 +97,7 @@ cmd /c "tools\android.cmd cmake --preset android-arm64-release -B build-m8-andro
 cmd /c "tools\android.cmd cmake --build build-m8-android-arm64 > android.log 2>&1"
 ```
 
-APKs land in `build-m8-android-arm64/apk/` (`physics_shooter_apk`, `dead_signal_apk`). Device tests:
+APKs land in `build-m8-android-arm64/apk/` (`physics_shooter_apk`, `third_person_apk`, `dead_signal_apk`). Device tests:
 `powershell -File cmake/scripts/run_android_tests.ps1 -BuildDir build-m8-android-arm64`. The phone is only reachable
 when the user has paired it; installing a new app needs the user's tap on the phone.
 
@@ -185,7 +185,10 @@ copy an existing file from `Samples/PhysicsShooter/Assets` as a starting point. 
 `start_scene "..."` (required), `version`, `package_scene` (repeatable), `credits`, `window <w> <h>`,
 `fullscreen 0|1`, `vsync 0|1`, `engine <release>`, `template "..."`, and the game's input (repeatable, Milestone 10):
 `input_action "Jump" key:Space pad:A`, `input_axis "move_y" keys:S,W pad:LeftY- dead_zone 0.2 scale 1 invert 0`
-(names and bindings in `docs/PLAYER.md`, "Input"; none at all: the shooter's fixed actions and keys).
+(names and bindings in `docs/PLAYER.md`, "Input"; none at all: the shooter's fixed actions and keys), and the phone's
+touch controls naming them (Milestone 11, optional; `gameplay/touch_controls.h`): `touch_stick left move_x move_y sprint
+"Sprint"`, `touch_look look_x look_y scale 1`, `touch_button "Roll" at 168 52 radius 28 label "ROLL"` (none: a layout
+made from the bindings; `docs/PLAYER.md`, "Touch controls").
 
 **Templates**: `Templates/<id>/Template.txt` (`TEMPLATE 1`, `name`, `description`, `project`, optional `picture`,
 `order`, `start_scene`; see `project_templates.h`). A new project is a copy (`create_project_from_template`, or
@@ -228,7 +231,8 @@ before a report; PowerShell `Set-Content`/`>` rewrite them, so use the Edit and 
   `--perf-run`, `--ui-map`, `--capture-dir`, `--no-dialogs` (`docs/PLAYER.md`).
 - Headless player, no window (`docs/PLAYER.md`, "Headless"): `engine_player.exe --headless [<project folder or .pak>]`
   with `--scene <file>`, `--ticks <n>` (default 600), `--input <file>` (`tick 30-90: hold MoveForward Fire`,
-  `tick 40: press Jump`, `tick 1-60: look 2.5 0`, `tick 50: axis move_y 0.5`), `--state <file.json>` (else stdout), `--state-every <n>`,
+  `tick 40: press Jump`, `tick 1-60: look 2.5 0`, `tick 50: axis move_y 0.5`, `tick 60: touch "Roll"`,
+  `tick 70: stick move 0 0.5`), `--state <file.json>` (else stdout), `--state-every <n>`,
   `--capture <file.png>` with `--capture-tick <n>` (drawn in a window created hidden, never shown or focused).
   Deterministic: the same game, input and ticks give the same JSON. Errors on stderr, exit code 1, no dialogs. From
   PowerShell pipe its output (`| Out-Null`) or it is not waited for.

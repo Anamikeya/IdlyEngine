@@ -5,6 +5,7 @@
 // window that is never shown; headless_tests run everything here in-process.
 #include <engine/core/Result.hpp>
 #include <engine/gameplay/input.h>
+#include <engine/gameplay/touch_controls.h>
 #include <engine/player/player_game.h>
 #include <engine/remote/json.h>
 #include <engine/renderer/RenderSnapshot.hpp>
@@ -38,6 +39,10 @@ struct TickInput {
 //                                        <= -0.5 MoveBack, move_x >= 0.5 MoveRight and <= -0.5 MoveLeft
 //   tick 130-200: axis move_y 0.6        Milestone 10: one of the game's axes at a value, as a stick would give it;
 //   tick 210: axis look_x -0.5           from that tick until the axis's next statement without a range
+//   tick 300: touch "Roll"               Milestone 11, the phone's touch controls (touch_controls.h): a tap on the
+//   tick 310-340: touch "Fire" "Jump"    action's button within the tick; over a range, fingers on the buttons
+//   tick 350: stick move 0 0.5           the touch stick at x (right) and y (forward), each -1 to 1, until the next
+//                                        stick statement (or over its range); 'stick move 0 0' lifts the thumb
 // Actions are the game's own (Game.project's input_action lines) and the fixed ones; axes the game's input_axis lines,
 // or the default move_x, move_y, look_x and look_y. Ticks count from 1, the first tick the game runs, as the state's
 // "tick" does. Statements go in tick order (of their first tick). A UTF-8 byte order mark at the start is skipped.
@@ -45,12 +50,14 @@ class InputScript {
 public:
     static constexpr std::uint64_t no_limit = std::numeric_limits<std::uint64_t>::max();
     // ParseError "line 7: ..." for the first line that cannot be used; a tick above `last_tick` is refused too. The
-    // names are those of `bindings`, the default ones when null.
+    // names are those of `bindings`, the default ones when null; the touch statements use `touch`, the layout the game
+    // plays with (PlayerGame::touch_layout), or when null the one made from `bindings`.
     static Result<InputScript> parse(std::string_view text, std::uint64_t last_tick = no_limit,
-                                     std::shared_ptr<const gameplay::InputBindings> bindings = nullptr);
+                                     std::shared_ptr<const gameplay::InputBindings> bindings = nullptr,
+                                     std::shared_ptr<const gameplay::TouchLayout> touch = nullptr);
     // What tick `tick` is given: pressed on a tick it is held and was not on the tick before, or that presses it.
     TickInput at(std::uint64_t tick) const;
-    bool empty() const { return holds_.empty() && presses_.empty() && looks_.empty() && axes_.empty(); }
+    bool empty() const { return holds_.empty() && presses_.empty() && looks_.empty() && axes_.empty() && touches_.empty() && sticks_.empty(); }
 
 private:
     struct Span {
@@ -66,12 +73,26 @@ private:
         std::uint64_t first = 0, last = 0;
         double value = 0;
     };
+    struct TouchSpan {
+        std::string action;
+        std::uint64_t first = 0, last = 0;
+        bool tap = false; // One tick, down and up within it.
+    };
+    struct StickSpan {
+        std::uint64_t first = 0, last = 0;
+        float x = 0, y = 0;
+    };
     bool held(std::string_view action, std::uint64_t tick) const;
+    // The touch controls on a tick, none when no statement touches the screen then.
+    std::optional<gameplay::ScreenTouch> screen(std::uint64_t tick) const;
     std::shared_ptr<const gameplay::InputBindings> bindings_;
+    std::shared_ptr<const gameplay::TouchLayout> touch_;
     std::vector<Span> holds_;
     std::vector<std::pair<std::string, std::uint64_t>> presses_;
     std::vector<Look> looks_;
     std::vector<AxisSpan> axes_;
+    std::vector<TouchSpan> touches_;
+    std::vector<StickSpan> sticks_;
 };
 
 struct HeadlessOptions {

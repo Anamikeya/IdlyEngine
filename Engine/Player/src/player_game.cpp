@@ -105,7 +105,9 @@ std::string_view to_string(Choice choice) {
     return "unknown";
 }
 
-PlayerGame::PlayerGame(GameFiles files) : files_(std::move(files)), input_(gameplay::effective_bindings(files_.settings.input)) {}
+PlayerGame::PlayerGame(GameFiles files)
+    : files_(std::move(files)), input_(gameplay::effective_bindings(files_.settings.input)),
+      touch_(std::make_shared<const gameplay::TouchLayout>(gameplay::effective_touch_layout(files_.settings.touch, files_.settings.input))) {}
 PlayerGame::~PlayerGame() = default;
 
 Result<std::unique_ptr<PlayerGame>> PlayerGame::open(GameFiles files) {

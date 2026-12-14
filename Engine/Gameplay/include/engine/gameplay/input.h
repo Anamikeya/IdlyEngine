@@ -18,6 +18,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace engine::gameplay {
@@ -182,17 +183,32 @@ struct PadState {
 	std::array<float, axis_count> axes{};
 };
 
+// What on-screen touch controls give a frame (Milestone 11, touch_controls.h makes it from the fingers), by the game's
+// own names. Names the bindings do not have are ignored.
+struct ScreenTouch {
+	std::vector<std::string> held;   // Actions a finger is on now.
+	std::vector<std::string> tapped; // Actions a finger came down on since the last one, so a tap within a frame counts.
+	// A stick's position on an axis, -1 to 1, before the axis's dead zone and scale.
+	std::vector<std::pair<std::string, float>> axes;
+	// Movement on an axis (a drag), in mouse units, as mouse:X and mouse:Y give it.
+	std::vector<std::pair<std::string, double>> motion;
+};
+
 // Turns device state into actions and axes. A press shorter than a frame still reaches the next take(). Whichever
 // device was touched last drives (a key or mouse button going down, the mouse moved; a pad button going down, a stick
-// or trigger pushed past half way): only its holds and axes count. Presses count from both.
+// or trigger pushed past half way; on the screen an action going down or tapped, a stick leaving the centre, crossing
+// its dead zone outward or moving screen_retake from where it was when the screen last drove, a drag):
+// only its holds and axes count. Presses count from all.
 class InputMap {
 public:
-	enum class Device : std::uint8_t { KeyboardMouse, Gamepad };
+	enum class Device : std::uint8_t { KeyboardMouse, Gamepad, Screen };
 	// A stick held all the way turns the look this many mouse units a second.
 	static constexpr double stick_look_speed = 1000;
 	// Mouse movement adding up to at least this many units, across and down together, touches the mouse. While the
 	// gamepad drives, the movement is kept, and counts in full once the mouse takes over.
 	static constexpr double mouse_touch = 2;
+	// While another device drives, a touch stick moved this far on an axis (of its -1 to 1) takes the screen back.
+	static constexpr float screen_retake = 0.25f;
 
 	InputMap();
 	explicit InputMap(InputBindings bindings);
@@ -214,6 +230,10 @@ public:
 	void move_mouse(double dx, double dy);
 	// The first gamepad's state now; a pad that is not connected reads as released.
 	void set_gamepad(const PadState& pad);
+	// The screen's touch controls now (Milestone 11). A stick goes into its axes through each axis's dead zone (inside it
+	// 0, outside it the push itself, so half a push is half the axis) and scale; a drag goes in as look movement, used
+	// by the next take() as the mouse's is. The screen is a device of its own: InputFrame::gamepad stays false for it.
+	void set_screen_touch(const ScreenTouch& screen);
 	// Releases everything, for when the host stops delivering input (the cursor was released).
 	void release_all();
 	[[nodiscard]] Device device() const noexcept { return device_; }
@@ -234,6 +254,13 @@ private:
 	double mouse_dx_ = 0, mouse_dy_ = 0;
 	double mouse_travel_ = 0; // Mouse movement, across and down together, since the gamepad took over.
 	std::vector<std::uint8_t> pressed_;
+	// The screen's state: actions held, stick positions and drag movement by action and axis index.
+	std::vector<std::uint8_t> screen_held_;
+	std::vector<float> screen_axes_;
+	// Where each stick axis was when the screen last drove: while another device drives, a push this far from it
+	// (screen_retake) takes the screen back, so a thumb resting on the stick is not ignored for good.
+	std::vector<float> screen_anchor_;
+	std::vector<double> screen_motion_;
 	Device device_ = Device::KeyboardMouse;
 };
 

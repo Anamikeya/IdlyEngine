@@ -217,6 +217,41 @@ ENGINE_TEST(project_settings_round_trip_and_keep_their_defaults)
 	ENGINE_CHECK(again.value() == more);
 }
 
+ENGINE_TEST(project_settings_with_touch_lines_round_trip_at_engine_release_11)
+{
+	// Milestone 11: this engine writes release 11, and touch lines after the input lines they name.
+	ENGINE_CHECK_EQ(current_engine_release, 11);
+	ProjectSettings s;
+	s.name = "Climber";
+	s.start_scene = "Scenes/level.scene";
+	s.engine_release = current_engine_release;
+	s.input.actions = {{"Roll", {{gameplay::InputSource::Key, 'C', 1}}}};
+	s.input.axes = {{"move_x", {}}, {"move_y", {}}, {"look_x", {}}, {"look_y", {}}};
+	s.touch.stick = gameplay::TouchStickDef{true, "move_x", "move_y", ""};
+	s.touch.look = gameplay::TouchLookDef{"look_x", "look_y", 1.5f};
+	s.touch.buttons = {{"Roll", 168, 52.5f, true, false, 28, "ROLL"}};
+	ENGINE_REQUIRE(validate_project_settings(s));
+	const auto text = write_project_settings(s);
+	ENGINE_CHECK(text.find("\nengine 11\n") != std::string::npos);
+	ENGINE_CHECK(text.ends_with("input_axis \"look_y\"\ntouch_stick right move_x move_y\ntouch_look look_x look_y scale 1.5\n"
+								"touch_button \"Roll\" at 168 52.5 left radius 28 label \"ROLL\"\n"));
+	const auto read = parse_project_settings(text);
+	ENGINE_REQUIRE(static_cast<bool>(read));
+	ENGINE_CHECK(read.value() == s);
+	// Without touch lines a project is written as before, but for its release.
+	ProjectSettings plain = s;
+	plain.touch = {};
+	const auto plain_text = write_project_settings(plain);
+	ENGINE_CHECK(plain_text.find("touch_") == std::string::npos);
+	ENGINE_CHECK(plain_text.ends_with("input_axis \"look_y\"\n"));
+	// A stick whose axis is gone is refused when saved.
+	auto broken = s;
+	broken.input.axes.pop_back();
+	broken.touch.look.reset();
+	broken.touch.stick->y_axis = "look_y";
+	ENGINE_CHECK(!validate_project_settings(broken));
+}
+
 ENGINE_TEST(project_settings_refuse_what_a_package_could_not_use)
 {
 	const auto refused = [](auto change) {

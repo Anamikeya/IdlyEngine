@@ -10,6 +10,7 @@
 #include "touch_input.h"
 
 #include <engine/gameplay/input.h>
+#include <engine/gameplay/touch_controls.h>
 #include <engine/player/game_hud.h>
 #include <engine/player/player_game.h>
 #include <engine/renderer/DesktopRenderer.hpp>
@@ -46,27 +47,19 @@ void error(const std::string &text) { log_line(ANDROID_LOG_ERROR, text); }
 
 constexpr ImU32 white = IM_COL32(240, 244, 250, 255), dim = IM_COL32(190, 200, 215, 255);
 
-// An on-screen button: a circle that holds a device code of the game's input map down while a finger is on it.
-struct TouchButton {
-	const char *label;
-	int code;
-	ImVec2 centre;
-	float radius;
-	bool held;
-};
-
 struct Host {
 	android_app *app = nullptr;
 	fs::path storage;
 	std::unique_ptr<PlayerGame> game;
 	std::unique_ptr<renderer::DesktopRenderer> renderer;
 	TouchInput touch;
-	// The touch controls, laid out each frame for the window: the actions they make, the buttons, the pause button.
+	// The touch controls (Milestone 11): the game's own layout and bindings, placed each frame for the window, and the
+	// pause button. `bindings` and `layout` are what `map` and `controls` were made from.
 	gameplay::InputMap map = gameplay::InputMap::shooter_defaults();
-	std::vector<TouchButton> buttons;
+	gameplay::TouchControls controls{gameplay::shooter_touch_layout()};
+	std::shared_ptr<const gameplay::InputBindings> bindings;
+	std::shared_ptr<const gameplay::TouchLayout> layout;
 	ImVec2 pause_min{}, pause_max{};
-	ImVec2 move_hint{};
-	float stick_radius = 140;
 	bool controls_live = false;
 	std::string fatal; // Shown in place of the game when it cannot run.
 	float density = 2;  // Android's density, 1 at 160 dpi.
@@ -131,27 +124,34 @@ void start_imgui(Host &host)
 }
 
 // ---- Touch controls ------------------------------------------------------------------------------------------------
-// While the game plays: the left part of the screen is a floating move stick (WASD; pushed to the rim forward, it
-// sprints), a drag on the right turns the view, and the buttons sit bottom right: Fire, Jump, Reload and Use (E).
-// A finger on Fire that slides also turns the view, so one thumb aims and shoots.
+// While the game plays, the game's own touch layout (Game.project's touch lines, or one made from its bindings; the
+// shooter's FIRE, JUMP, RELOAD and USE where they always were): a floating move stick on one side, a drag on the rest
+// that turns the view, the buttons bottom right. A finger on a button that slides also turns the view, so one thumb
+// aims and shoots. gameplay::TouchControls makes the game's input from the fingers; the host only places and draws.
+
+// The game's bindings and layout, when they are not the ones the map and controls were made from: the game opened, or
+// it changed them.
+void use_game_input(Host &host, const PlayerGame &game)
+{
+	if (game.input_bindings() != host.bindings) {
+		host.bindings = game.input_bindings();
+		host.map = gameplay::InputMap(*host.bindings);
+	}
+	if (game.touch_layout() != host.layout) {
+		host.layout = game.touch_layout();
+		host.controls = gameplay::TouchControls(*host.layout);
+		host.touch.reset();
+	}
+}
 
 void layout_controls(Host &host, float width, float height)
 {
-	using namespace gameplay::code;
 	const float u = host.density; // One dp.
-	host.stick_radius = 55 * u;
-	host.touch.set_stick_radius(host.stick_radius);
+	host.controls.arrange(width, height, u);
+	host.touch.set_stick_radius(host.controls.stick_radius());
 	const float s = 44 * u, margin = 12 * u;
 	host.pause_min = {width - s - margin, margin};
 	host.pause_max = {width - margin, margin + s};
-	host.move_hint = {95 * u, height - 95 * u};
-	const auto at = [&](float right, float bottom) { return ImVec2{width - right * u, height - bottom * u}; };
-	host.buttons = {
-		{"FIRE", mouse_left, at(78, 92), 42 * u, false},
-		{"JUMP", space, at(168, 52), 28 * u, false},
-		{"RELOAD", r, at(162, 138), 26 * u, false},
-		{"USE", e, at(78, 182), 24 * u, false},
-	};
 }
 
 TouchRole classify_touch(const Host &host, float x, float y)
@@ -162,73 +162,19 @@ TouchRole classify_touch(const Host &host, float x, float y)
 	if (x >= host.pause_min.x && x <= host.pause_max.x && y >= host.pause_min.y && y <= host.pause_max.y) {
 		return TouchRole::Ui;
 	}
-	for (const auto &b : host.buttons) {
-		const float dx = x - b.centre.x, dy = y - b.centre.y, reach = b.radius * 1.2f;
-		if (dx * dx + dy * dy <= reach * reach) {
-			return TouchRole::Button;
-		}
-	}
-	const float width = host.app->window ? float(ANativeWindow_getWidth(host.app->window)) : 0.0f;
-	return x < width * 0.42f ? TouchRole::MoveStick : TouchRole::Look;
+	return host.controls.classify(x, y);
 }
 
-// The touches to the game's actions and view, once a frame before it advances.
-void feed_controls(Host &host, PlayerGame &game)
+// The touches to the game's actions, axes and view, once a frame before it advances; the look turns the view as the
+// Windows player's GameInput::apply does.
+void feed_controls(Host &host, PlayerGame &game, double seconds)
 {
-	using namespace gameplay::code;
-	const Stick &stick = host.touch.move();
-	constexpr float dead = 0.35f;
-	host.map.set(a, stick.held && stick.dx < -dead);
-	host.map.set(d, stick.held && stick.dx > dead);
-	host.map.set(w, stick.held && stick.dy < -dead);
-	host.map.set(s, stick.held && stick.dy > dead);
-	host.map.set(left_shift, stick.held && stick.amount > 0.97f && stick.dy < -0.7f);
-
-	const auto held = host.touch.buttons_held();
-	const auto taps = host.touch.take_button_taps();
-	const auto inside = [](const TouchButton &b, const Point &p) {
-		const float dx = p.x - b.centre.x, dy = p.y - b.centre.y, reach = b.radius * 1.2f;
-		return dx * dx + dy * dy <= reach * reach;
-	};
-	for (auto &b : host.buttons) {
-		b.held = std::any_of(held.begin(), held.end(), [&](const Point &p) { return inside(b, p); });
-		const bool tapped = std::any_of(taps.begin(), taps.end(), [&](const Point &p) { return inside(b, p); });
-		if (tapped && !b.held) {
-			host.map.set(b.code, true); // Down and up within one frame: still a press for the next tick.
-		}
-		host.map.set(b.code, b.held);
-	}
-
-	const Point turn = host.touch.take_look();
+	host.controls.feed(host.touch, host.map);
+	const auto input = host.map.take(seconds);
 	if (auto *g = game.game()) {
-		// Pixels to the game's mouse units: a drag across a 160 dp hand-width turns about 50 degrees.
-		const double k = 2.5 / double(host.density);
-		g->look(double(turn.x) * k, double(turn.y) * k);
+		g->look(input.look_x, input.look_y);
 	}
-	game.set_input(host.map.take());
-}
-
-void draw_controls(Host &host, ImDrawList *draw)
-{
-	const float u = host.density;
-	const Stick &stick = host.touch.move();
-	if (stick.held) {
-		const ImVec2 c{stick.centre_x, stick.centre_y};
-		draw->AddCircleFilled(c, host.stick_radius, IM_COL32(20, 26, 36, 90), 48);
-		draw->AddCircle(c, host.stick_radius, IM_COL32(230, 236, 245, 120), 48, 2 * u);
-		draw->AddCircleFilled({c.x + stick.dx * host.stick_radius, c.y + stick.dy * host.stick_radius}, 24 * u,
-			IM_COL32(230, 236, 245, 170), 32);
-	} else {
-		draw->AddCircle(host.move_hint, host.stick_radius, IM_COL32(230, 236, 245, 60), 48, 2 * u);
-		draw->AddCircleFilled(host.move_hint, 20 * u, IM_COL32(230, 236, 245, 50), 32);
-		hud_centered(draw, {host.move_hint.x, host.move_hint.y + host.stick_radius + 10 * u}, 11 * u,
-			IM_COL32(230, 236, 245, 110), "MOVE");
-	}
-	for (const auto &b : host.buttons) {
-		draw->AddCircleFilled(b.centre, b.radius, b.held ? IM_COL32(70, 110, 160, 190) : IM_COL32(20, 26, 36, 120), 40);
-		draw->AddCircle(b.centre, b.radius, IM_COL32(230, 236, 245, b.held ? 230 : 140), 40, 2 * u);
-		hud_centered(draw, b.centre, (b.radius > 35 * u ? 15.0f : 11.0f) * u, white, b.label);
-	}
+	game.set_input(input);
 }
 
 // One frame: the game advances, the UI is built over the scene, and the renderer draws both.
@@ -254,6 +200,9 @@ void frame(Host &host)
 	io.AddMouseButtonEvent(0, host.touch.ui_down());
 
 	PlayerGame *game = host.game.get();
+	if (game) {
+		use_game_input(host, *game);
+	}
 	layout_controls(host, float(width), float(height));
 	const bool live = game && game->screen() == Screen::Playing;
 	if (live != host.controls_live) {
@@ -265,7 +214,7 @@ void frame(Host &host)
 	}
 	if (game) {
 		if (live) {
-			feed_controls(host, *game);
+			feed_controls(host, *game, double(io.DeltaTime));
 		}
 		game->update(elapsed);
 		if (auto *g = game->game()) {
@@ -329,7 +278,7 @@ void frame(Host &host)
 			buttons(center.y - 50 * unit);
 		} else if (screen == Screen::Playing) {
 			if (host.controls_live) {
-				draw_controls(host, draw);
+				draw_touch_controls(draw, host.controls, host.touch.move());
 			}
 			// The pause button, top right.
 			const float s = 44 * unit;

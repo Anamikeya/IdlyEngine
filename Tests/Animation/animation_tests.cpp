@@ -1263,9 +1263,10 @@ JointMatrix joint_at(double degrees, std::array<double, 3> scale, std::array<dou
 
 Pose pose_of(std::vector<JointMatrix> joints) { return std::make_shared<const std::vector<JointMatrix>>(std::move(joints)); }
 
-double column_length(const JointMatrix& m, int column)
+double column_length(const JointMatrix& m, std::size_t column)
 {
-	return std::sqrt(double(m[4 * column]) * m[4 * column] + double(m[4 * column + 1]) * m[4 * column + 1] + double(m[4 * column + 2]) * m[4 * column + 2]);
+	const double x = double(m[4 * column]), y = double(m[4 * column + 1]), z = double(m[4 * column + 2]);
+	return std::sqrt(x * x + y * y + z * z);
 }
 
 // A joint's turn about +Z in degrees, from its x axis.
@@ -1302,7 +1303,7 @@ ENGINE_TEST(a_pose_blend_is_exact_at_its_ends_turns_the_short_way_and_keeps_scal
 	ENGINE_CHECK_NEAR((*quarter)[0][12], 0.5, 1e-6);
 	// Scale kept along each axis while it turns.
 	ENGINE_CHECK_NEAR(turn_of((*mid)[1]), 15.0, 1e-4);
-	for (int k = 0; k < 3; ++k) ENGINE_CHECK_NEAR(column_length((*mid)[1], k), 2.0, 1e-5);
+	for (std::size_t k = 0; k < 3; ++k) ENGINE_CHECK_NEAR(column_length((*mid)[1], k), 2.0, 1e-5);
 	ENGINE_CHECK_NEAR(turn_of((*mid)[2]), 30.0, 1e-4);
 	ENGINE_CHECK_NEAR(column_length((*mid)[2], 0), 1.0, 1e-5);
 	ENGINE_CHECK_NEAR(column_length((*mid)[2], 1), 2.0, 1e-5);
@@ -1313,7 +1314,7 @@ ENGINE_TEST(a_pose_blend_is_exact_at_its_ends_turns_the_short_way_and_keeps_scal
 	JointMatrix sheared = joint_at(0, {1, 1, 1}, {0, 0, 0});
 	sheared[4] = 0.5f; // Its y axis leans along x.
 	JointMatrix mirrored = joint_at(0, {1, 1, 1}, {0, 0, 0});
-	for (int k = 0; k < 3; ++k) mirrored[k] = -mirrored[k];
+	for (std::size_t k = 0; k < 3; ++k) mirrored[k] = -mirrored[k];
 	const auto c = pose_of({sheared, mirrored});
 	const auto d = pose_of({joint_at(20, {1, 1, 1}, {1, 0, 0}), joint_at(20, {1, 1, 1}, {1, 0, 0})});
 	const auto nearly_c = blend_poses(c, d, 1e-4), nearly_d = blend_poses(c, d, 1 - 1e-4), halfway = blend_poses(c, d, 0.5);
