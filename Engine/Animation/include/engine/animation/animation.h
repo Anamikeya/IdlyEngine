@@ -15,6 +15,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace engine::animation {
@@ -219,6 +220,13 @@ public:
 	Result<void> hold_graph(std::uint64_t entity, bool held);
 	// Issues found binding graphs since the last call, oldest first.
 	std::vector<AnimationIssue> take_issues();
+	// The animators running a graph (bound and checked), by ascending entity, with that graph: what a host feeds the
+	// `from character.*` parameters of (Milestone 11, plan 2.3).
+	[[nodiscard]] std::vector<std::pair<std::uint64_t, std::shared_ptr<const assets::AnimGraphData>>> graphs() const;
+	// The entity has an animator (set_animators bound it), and the graph it runs: null without one, or when its graph
+	// could not be bound (Milestone 11). Cheaper than status() for a host that only asks which.
+	[[nodiscard]] bool contains(std::uint64_t entity) const;
+	[[nodiscard]] std::shared_ptr<const assets::AnimGraphData> graph(std::uint64_t entity) const;
 
 private:
 	struct Impl;

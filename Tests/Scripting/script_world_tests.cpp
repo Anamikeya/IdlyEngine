@@ -9,6 +9,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -95,6 +96,7 @@ struct World {
 	}
 
 	std::shared_ptr<const gameplay::InputBindings> input_names; // The game's input names (Milestone 10); null: the defaults.
+	std::function<std::optional<GraphView>(EntityId)> graphs;   // The host's graph animators (Milestone 11); null: none.
 
 	void begin()
 	{
@@ -109,6 +111,7 @@ struct World {
 			return "/Game/" + path;
 		};
 		setup.input = input_names;
+		setup.graphs = graphs;
 		scripts = ScriptWorld::create(scene, bus, *physics, game.get(), fixed_step, std::move(setup));
 		ENGINE_REQUIRE(scripts != nullptr);
 	}
@@ -156,6 +159,12 @@ struct World {
 	{
 		const auto value = scripts->runtime().field(id, field);
 		return value && std::holds_alternative<bool>(*value) && std::get<bool>(*value);
+	}
+
+	std::string text(EntityId id, const char* field)
+	{
+		const auto value = scripts->runtime().field(id, field);
+		return value && std::holds_alternative<std::string>(*value) ? std::get<std::string>(*value) : std::string("<none>");
 	}
 
 	Vec3 position(EntityId id) { return scene.inspect(id)->transform.position; }
@@ -750,4 +759,102 @@ return S
 	ENGINE_CHECK(!clips[3].loop);
 	ENGINE_CHECK_NEAR(clips[3].blend_seconds, 0.1, 0);
 	ENGINE_CHECK(clips[4].loop);
+}
+
+// Milestone 11, slice 3b: Entity:set_param, trigger, param and anim_state. Writes are queued for the host in the order
+// made and read back at once; before the animator runs its graph they wait unchecked and reads are nil; once it runs,
+// a name the graph lacks or a value of the wrong type is an error at its line, as is an entity with no graph.
+ENGINE_TEST(graph_parameters_and_triggers_are_queued_for_the_host_and_read_back_at_once)
+{
+	World w;
+	w.script("Rider", R"lua(local S = { properties = { early = "?", speed = -1, roll = false, grounded = true, state = "?", errors = "" } }
+local function try(f)
+	local ok, message = pcall(f)
+	return ok and "ok" or message
+end
+function S:tick()
+	local e = self.entity
+	if engine.ticks() == 1 then
+		e:set_param("speed", 1)
+		self.early = tostring(e:param("speed")) .. " " .. tostring(e:anim_state())
+		return
+	end
+	e:set_param("speed", 3)
+	e:trigger("roll")
+	e:set_param("grounded", false)
+	self.speed = e:param("speed")
+	self.roll = e:param("roll")
+	self.grounded = e:param("grounded")
+	self.state = e:anim_state()
+	local found = {}
+	found[#found + 1] = try(function() e:set_param("nope", 1) end)
+	found[#found + 1] = try(function() e:set_param("speed", true) end)
+	found[#found + 1] = try(function() e:trigger("speed") end)
+	found[#found + 1] = try(function() e:set_param("speed", "fast") end)
+	found[#found + 1] = try(function() e:set_param("speed", 0 / 0) end)
+	found[#found + 1] = try(function() return e:param("nope") end)
+	found[#found + 1] = try(function() engine.find("Plain"):trigger("roll") end)
+	found[#found + 1] = try(function() return engine.find("Bare"):anim_state() end)
+	self.errors = table.concat(found, "\n")
+	e:set_param("missing", 1)
+end
+return S
+)lua");
+	Components rider = World::scripted("Rider");
+	AnimatorComponent animator;
+	animator.graph = engine::AssetRef{0x1234, "anim/rider.animgraph"};
+	rider.animator = animator;
+	const auto id = w.add("Rider", {}, rider);
+	Components plain;
+	plain.animator = AnimatorComponent{};
+	w.add("Plain", {}, plain);
+	w.add("Bare", {});
+	bool running = false;
+	w.graphs = [&](EntityId entity) -> std::optional<GraphView> {
+		if (!running || entity != id) return std::nullopt;
+		return GraphView{"idle", {{"speed", GraphParamKind::Number, 0.5}, {"grounded", GraphParamKind::Bool, 1}, {"roll", GraphParamKind::Trigger, 0}}};
+	};
+	w.begin();
+	w.ticks(1);
+	ENGINE_CHECK(w.errors().empty());
+	// Not running yet: nil reads, and the write waits for the host unchecked.
+	ENGINE_CHECK_EQ(w.text(id, "early"), std::string("nil nil"));
+	auto requests = w.scripts->take_graph_requests();
+	ENGINE_REQUIRE(requests.size() == 1);
+	ENGINE_CHECK(requests[0].entity == id && requests[0].name == "speed" && requests[0].kind == GraphParamKind::Number && requests[0].value == 1.0);
+	ENGINE_CHECK(w.scripts->take_graph_requests().empty());
+	running = true;
+	w.ticks(1);
+	// Not caught: an error at its line.
+	const auto uncaught = w.errors();
+	ENGINE_REQUIRE(uncaught.size() == 1);
+	ENGINE_CHECK(contains(uncaught[0].message, "has no parameter 'missing'"));
+	ENGINE_CHECK_EQ(uncaught[0].line, 30);
+	ENGINE_CHECK_NEAR(w.number(id, "speed"), 3.0, 0);
+	ENGINE_CHECK(w.flag(id, "roll"));
+	ENGINE_CHECK(!w.flag(id, "grounded"));
+	ENGINE_CHECK_EQ(w.text(id, "state"), std::string("idle"));
+	requests = w.scripts->take_graph_requests();
+	ENGINE_REQUIRE(requests.size() == 3);
+	ENGINE_CHECK(requests[0].name == "speed" && requests[0].value == 3.0);
+	ENGINE_CHECK(requests[1].name == "roll" && requests[1].kind == GraphParamKind::Trigger);
+	ENGINE_CHECK(requests[2].name == "grounded" && requests[2].kind == GraphParamKind::Bool && requests[2].value == 0.0);
+	const auto errors = w.scripts->runtime().field(id, "errors");
+	ENGINE_REQUIRE(errors.has_value() && std::holds_alternative<std::string>(*errors));
+	const auto& text = std::get<std::string>(*errors);
+	std::vector<std::string> found;
+	for (std::size_t at = 0; at <= text.size();) {
+		const auto end = std::min(text.find('\n', at), text.size());
+		found.push_back(text.substr(at, end - at));
+		at = end + 1;
+	}
+	ENGINE_REQUIRE(found.size() == 8);
+	ENGINE_CHECK(contains(found[0], "has no parameter 'nope': speed, grounded, roll"));
+	ENGINE_CHECK(contains(found[1], "parameter 'speed' is a number, not a bool"));
+	ENGINE_CHECK(contains(found[2], "parameter 'speed' is a number, not a trigger"));
+	ENGINE_CHECK(contains(found[3], "set_param takes a number or a boolean"));
+	ENGINE_CHECK(contains(found[4], "needs a finite number"));
+	ENGINE_CHECK(contains(found[5], "has no parameter 'nope'"));
+	ENGINE_CHECK(contains(found[6], "Plain's Animator has no animation graph"));
+	ENGINE_CHECK(contains(found[7], "Bare has no Animator"));
 }

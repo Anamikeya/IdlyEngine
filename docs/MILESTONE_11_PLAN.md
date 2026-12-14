@@ -719,6 +719,66 @@ Evidence goes into `docs/evidence/m11-firewall/` (slice 0), `m11-animgraph/`, `m
 - 901/901 in `build-m8-windows-msvc-release` (896 + 5 CTest cases; `format_v8_animgraph` runs inside
   `engine.core.acceptance`, now 31/31); Windows 0 warnings. Android not built for this slice.
 
+### Slice 3b: the character feed, the Lua API and stubs, headless `animators` (done)
+
+- **The character feed** (`PlaySession::feed_graphs`, `Engine/Runtime/src/play_session.cpp`): just before
+  `animation_.update`, after the characters moved and physics stepped, every graph animator with a `from character.*`
+  parameter is set from the character on its entity or its nearest ancestor that has one: `speed` (|velocity xz|),
+  `vertical_speed`, `grounded` and `air_time`. `CharacterState::air_time` is new (`character_mover.h`): 0 at the end of
+  a grounded tick, otherwise the last value plus the step. `AnimationSystem::graphs()` lists the running graph
+  animators with their graph, which is how the feed finds the sources. An animator with no character above it keeps
+  its values.
+- **Lua** (`script_runtime.cpp`): `Entity:set_param(name, number|boolean)`, `Entity:trigger(name)`, `Entity:param(name)`
+  and `Entity:anim_state()`, through new `ScriptHost` calls (`set_graph_param`, `graph_trigger`, `graph_param`,
+  `graph_state`). `ScriptWorld` queues writes as `GraphRequest`s (`take_graph_requests()`), which `PlaySession` carries
+  out after the scripts' `tick` (they act this tick) and after `late_tick` (next tick; a trigger is used by that tick's
+  evaluation exactly once). It reads through `Setup::graphs`, a `GraphView` (state and parameters) the play session makes
+  from `AnimationSystem::status`. Stubs in `docs/lua/engine.lua`, rows and an "Animation graphs" section in
+  `docs/SCRIPTING.md`.
+- **Headless JSON** (`headless.cpp`): an `"animators"` array after `"scripts"`: every animator posed now, in scene
+  order, with `entity`, `name`, `state` (`null` without a graph, `""` while a played clip holds it), `clip`, `time`,
+  `fading_from`, `fade` and `parameters` (numbers for floats, booleans for bools and triggers). MCP `game_state` has it
+  too (it writes the same state). `docs/PLAYER.md`, `docs/MCP.md`; `006-scene-format.md` says when sources are fed.
+- Choices where 2.3 left room: `PlaySession::start` binds the scene's animators itself (as a host's frame does), so
+  every graph runs from the first tick in the editor, the player and the headless runner alike. Writes are checked
+  when made (Lua error at the line: an entity with no Animator or no graph, a graph that could not be used, a parameter
+  the graph lacks, the wrong type, a non-finite number, a parameter a character feeds). Only an entity spawned since the
+  last frame has no animator yet: reads on it are `nil` and its writes wait unchecked in the play session
+  (`waiting_graph_requests_`, the last per parameter) until a frame binds it; they are dropped if the entity or its
+  graph goes, and after `graph_write_wait_ticks` (60) with one issue for an animator that never binds. `param` reads
+  back the call's own writes not yet carried out, as other script changes are seen at once. A write that fails when
+  carried out is an issue ("Entity N: ..."). Graph writes from `tick` act before this tick's animation, `play` (as
+  before) after the late ticks, so a `play` in the same `tick` wins; `docs/SCRIPTING.md` says so. The `animators` array
+  lists animators without a graph too (the shooter's enemies), so it shows every clip being played. No `set_state` for
+  Lua (2.3 names none). `AnimationSystem::contains` and `graph(entity)` are new, for the play session's checks.
+- New tests: `runtime_tests` (new file `Tests/Runtime/graph_feed_tests.cpp`, on a temporary copy of the Third Person
+  template) `the_character_feed_reaches_the_graph_in_the_tick_the_character_moves` (every tick of a walk and a jump, the
+  four fed values equal the character's, on the character's own animator and on a child's, and the state is what the
+  graph's rules give for this tick's values: no lag; a root animator with no character is never fed),
+  `a_trigger_set_in_tick_acts_this_tick_and_one_set_in_late_tick_acts_next_tick_once` (a Lua probe: `wave` set in
+  `tick` of tick 20 is taken on tick 20; `late` set in `late_tick` of tick 80 is pending after tick 80, taken on tick 81,
+  entered once in 160 ticks; `param` reads its write at once; `late_tick` sees this tick's state and speed; the graph
+  runs on tick 1 before any frame), `graph_writes_wait_for_a_spawned_animator_and_are_refused_where_they_cannot_act`
+  (writes to a copy spawned in `tick` wait, coalesced, and act on the tick after the next frame; a copy destroyed
+  before a frame takes its writes with it; writes every tick to an animator whose model is missing keep one waiting
+  write and are dropped after 60 ticks with one issue; a write to a fed parameter and any call on an animator whose
+  graph could not be used are Lua errors) and `a_ragdoll_holds_its_graph_until_it_stands_or_its_entity_goes`
+  (the runtime check slice 2 left here: held while ragdolled, a trigger dropped, let go by `stop_ragdoll`, and by
+  `pose_ragdolls` when the ragdolled entity is destroyed); `script_world_tests`
+  `graph_parameters_and_triggers_are_queued_for_the_host_and_read_back_at_once` (queue order and kinds, reads before and
+  after the graph runs, eight refusals with their messages, an uncaught one at its line); `headless_tests`
+  `the_state_lists_animators_with_their_graph_and_repeats_byte_for_byte` (Third Person on a blend-space graph, walked and
+  jumped from an input file: 12 lines identical across two runs, `idle`, `move` and `air` seen, speed 0 standing, above
+  1 m/s while walking and above 0.3 whenever the state is `move`, no content problem); the existing
+  `the_sample_played_twice_with_the_same_input_gives_the_same_json` also checks the shooter's enemies are listed with a
+  `null` state and `{}` parameters; `character_mover_tests` `air_time_is_zero_on_the_ground_and_one_step_more_each_tick_in_the_air`.
+  `script_stub_tests` passes with the four new stubs.
+- After review: the animators bound when the run starts (the editor and player read the same on tick 1); waiting
+  writes coalesced and dropped after 60 ticks with one issue; writes to a fed parameter refused; a graph that could not
+  be used is a Lua error instead of an issue on every write; the `play` / graph write order documented; the tests above
+  that check the fed speed, the no-graph animators, the air time step and waiting writes.
+- 908/908 in `build-m8-windows-msvc-release` (901 + 7); Windows 0 warnings. Android not built for this slice.
+
 ## 9. Left for later
 
 - Packaging through MCP, MCP resources and prompts, other machines and a headless editor (decision 7).

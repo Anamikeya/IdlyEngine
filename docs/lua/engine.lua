@@ -176,6 +176,29 @@ function Entity:fire_effect(point, direction, strength) end
 --- Falls as its Ragdoll from the pose it is in.
 function Entity:ragdoll() end
 
+--- Sets a parameter of its Animator's animation graph (Milestone 11): a number for a float, a boolean for a bool.
+--- Set in `tick` it acts on this tick's pose; in `late_tick`, on the next tick's. An unknown name, the wrong type, a
+--- parameter its character feeds (`from character.*`) or a graph that could not be used is an error.
+---@param name string
+---@param value number|boolean
+function Entity:set_param(name, value) end
+
+--- Sets a trigger of its animation graph: it stays set until a transition uses it or the graph's next evaluation
+--- ends. Set in `tick` it acts this tick; in `late_tick`, on the next tick, once.
+---@param name string
+function Entity:trigger(name) end
+
+--- A parameter of its animation graph now, with this call's writes: a number for a float, a boolean for a bool or
+--- trigger. nil only for an entity spawned since the last frame, until a frame binds its animator.
+---@param name string
+---@return number|boolean|nil
+function Entity:param(name) end
+
+--- The state its animation graph is in or fading into; "" while a clip `play` started holds the animator, nil until
+--- a frame binds the animator of an entity spawned since the last one.
+---@return string?
+function Entity:anim_state() end
+
 --- Hurts it through the game's rules, at its position: needs a health behavior.
 ---@param amount number
 function Entity:damage(amount) end

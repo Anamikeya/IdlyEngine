@@ -38,6 +38,7 @@ struct CharacterState {
 	double yaw = 0;                  // Radians about +Y; its model's +Z faces that way.
 	double coyote = 0, buffer = 0;   // Seconds left.
 	bool grounded = false;           // Standing on something walkable at the end of the tick.
+	double air_time = 0;             // Seconds since it was last grounded at the end of a tick; 0 while grounded (Milestone 11).
 	EntityId ground = 0;             // What it stands on; 0 for none, or for something of no entity.
 	bool jumped = false, stepped = false; // In the last tick.
 };

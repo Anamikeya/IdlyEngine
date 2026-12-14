@@ -139,9 +139,39 @@ error at that line; `entity.valid` says whether it is still there.
 | `ragdoll()` | Falls as its Ragdoll from the pose it is in |
 | `damage(amount)`, `health` | Through the game's rules: needs a health behavior |
 | `script` | Its own script instance, to read its fields or call its functions; `nil` when it runs none |
+| `set_param(name, value)` | Sets a parameter of its Animator's animation graph (Milestone 11): a number for a float parameter, a boolean for a bool |
+| `trigger(name)` | Sets a trigger of its animation graph |
+| `param(name)` | A parameter of its animation graph now: a number, or a boolean for a bool or trigger; `nil` for an entity spawned since the last frame, until a frame binds its animator |
+| `anim_state()` | The state its animation graph is in or fading into; `""` while a clip `play` started holds the animator; `nil` as for `param` |
 
 What a script changes shows at once to every script, and reaches the scene at the end of the phase it was made in: at
 the end of the ticks before physics, and at the end of the events and late ticks after it.
+
+### Animation graphs
+
+`set_param`, `trigger`, `param` and `anim_state` work on an entity whose Animator has an animation graph
+(`docs/architecture/006-scene-format.md`, "Animation graph files"); on any other entity they are an error at that line.
+- Writes are carried out after the phase they were made in, in the order made. One made in `tick` acts on this tick's
+  pose: the graph is evaluated after physics. One made in `late_tick` (or an event) comes after this tick's animation,
+  so it acts on the next tick's. A trigger stays set until a transition uses it or the graph's next evaluation ends, so
+  a trigger set in `late_tick` is seen by the next tick's graph exactly once.
+- `play` is carried out later than graph writes: after the events and late ticks, whichever phase asked, as before. So
+  a `trigger` made in `tick` acts on this tick's animation, and a `play` made in the same `tick` acts after it and wins
+  over the state the trigger led to.
+- `param` reads back a write at once, before it is carried out, as the other changes a script makes do.
+- The graphs run from the first tick: a run binds the scene's animators when it starts, in the editor and the player
+  alike. An entity spawned during the run has its animator bound by the next frame; until then `param` and
+  `anim_state` on it are `nil` and its writes wait, unchecked, the last per parameter. A write that waits for more than
+  a second (its model cannot be used, so the animator never binds) is dropped, with one issue for the entity.
+- A parameter the graph does not have, a value of the wrong type, or any graph call on an animator whose graph could
+  not be used (missing, unreadable or not matching its model's clips; it plays its clip instead) is an error at that
+  line.
+- A parameter declared `from character.*` is set every tick, just before the graph is evaluated, from the character
+  (an entity with a `character_mover` behavior) on the animator's entity or its nearest ancestor that has one:
+  `speed` (horizontal m/s), `vertical_speed`, `grounded` and `air_time` (seconds since it was last grounded). The graph
+  sees the tick's movement in the same tick. A script cannot write such a parameter while a character feeds it (an
+  error at that line); with no character above the animator it is an ordinary parameter.
+- `play` on a graph animator holds it in that clip (`anim_state()` is `""`) until an `any` transition takes it out.
 
 ## The engine
 

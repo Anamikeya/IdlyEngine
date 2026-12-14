@@ -1486,6 +1486,25 @@ Stats AnimationSystem::stats() const
 std::vector<AnimationEvent> AnimationSystem::take_events() { return std::exchange(impl_->events, {}); }
 std::vector<AnimationIssue> AnimationSystem::take_issues() { return std::exchange(impl_->issues, {}); }
 
+std::vector<std::pair<std::uint64_t, std::shared_ptr<const assets::AnimGraphData>>> AnimationSystem::graphs() const
+{
+	std::vector<std::pair<std::uint64_t, std::shared_ptr<const assets::AnimGraphData>>> found;
+	for (const auto& [entity, inst] : impl_->instances) {
+		if (inst.graph) {
+			found.emplace_back(entity, inst.graph_data);
+		}
+	}
+	return found;
+}
+
+bool AnimationSystem::contains(std::uint64_t entity) const { return impl_->find(entity) != nullptr; }
+
+std::shared_ptr<const assets::AnimGraphData> AnimationSystem::graph(std::uint64_t entity) const
+{
+	const auto* inst = impl_->find(entity);
+	return inst && inst->graph ? inst->graph_data : nullptr;
+}
+
 Result<void> AnimationSystem::play(std::uint64_t entity, std::string_view clip, double blend_seconds, bool loop)
 {
 	auto* inst = impl_->find(entity);

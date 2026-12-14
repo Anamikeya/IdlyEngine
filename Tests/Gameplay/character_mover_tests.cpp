@@ -312,6 +312,39 @@ ENGINE_TEST(a_jump_rises_its_jump_height)
 	}
 }
 
+// Milestone 11: the air time a graph is fed is 0 at the end of every grounded tick, and one step more at the end of each
+// tick in the air, from the jump to the landing.
+ENGINE_TEST(air_time_is_zero_on_the_ground_and_one_step_more_each_tick_in_the_air)
+{
+	Level l;
+	l.floor();
+	l.character({0, 0, 0});
+	l.begin();
+	l.ticks(20);
+	ENGINE_REQUIRE(l.state().grounded);
+	ENGINE_CHECK_EQ(l.state().air_time, 0.0);
+	const double step = std::chrono::duration<double>(fixed_step).count();
+	l.tick(0, 0, true);
+	double previous = 0;
+	int airborne = 0;
+	bool landed = false;
+	for (int i = 0; i < 120 && !landed; ++i) {
+		const CharacterState s = l.state();
+		if (s.grounded) {
+			ENGINE_CHECK_EQ(s.air_time, 0.0);
+			landed = airborne > 0;
+		} else {
+			++airborne;
+			ENGINE_CHECK_NEAR(s.air_time, previous + step, 1e-9);
+			previous = s.air_time;
+		}
+		if (!landed) l.tick();
+	}
+	ENGINE_CHECK(airborne > 10);
+	ENGINE_CHECK(landed);
+	ENGINE_CHECK_NEAR(previous, airborne * step, 1e-9);
+}
+
 ENGINE_TEST(a_jump_works_within_coyote_time_of_walking_off_a_ledge)
 {
 	// Runs off a 2 m ledge and presses jump `late` ticks after leaving it; whether it jumped.

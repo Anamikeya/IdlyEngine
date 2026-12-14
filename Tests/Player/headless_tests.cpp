@@ -4,6 +4,7 @@
 // engine_player --headless itself, with --capture, is run by headless_command_line_test.cmake.
 #include "engine/test/test.h"
 
+#include <engine/assets/asset_database.h>
 #include <engine/player/headless.h>
 #include <engine/player/player_game.h>
 #include <engine/scene/Scene.hpp>
@@ -102,6 +103,13 @@ ENGINE_TEST(the_sample_played_twice_with_the_same_input_gives_the_same_json)
 		ENGINE_CHECK(contains(state, part));
 	// The input did something: shots were fired and the muzzle flashed.
 	ENGINE_CHECK(!contains(state, "\"muzzle_flashes\":0,"));
+	// Milestone 11: the enemies' animators run no graph and are listed too, with a null state and no parameters.
+	const auto animators = state.find("\"animators\":[{\"entity\":");
+	ENGINE_REQUIRE(animators != std::string::npos);
+	const auto listed = state.substr(animators, state.find("\"script_error_count\":") - animators);
+	ENGINE_CHECK(contains(listed, "\"state\":null,\"clip\":\""));
+	ENGINE_CHECK(contains(listed, "\"parameters\":{}}"));
+	ENGINE_CHECK(!contains(listed, "\"state\":\""));
 	// No wall clock or path in it.
 	ENGINE_CHECK(!contains(state, ":\\\\") && !contains(state, "Samples"));
 }
@@ -370,4 +378,89 @@ ENGINE_TEST(the_input_file_example_in_player_md_is_accepted)
 	ENGINE_CHECK(script.at(30).input.is_held(Action::Sprint) && !script.at(95).input.is_held(Action::Sprint));
 	ENGINE_CHECK(script.at(60).look_x == 2.5 && script.at(61).look_x == 0);
 	ENGINE_CHECK(script.at(120).input.is_held(Action::MoveBack));
+}
+
+// Milestone 11, slice 3b: the state lists every animator with its graph's state, clip, fading clip and parameters. The
+// Third Person template's Mannequin on a graph fed by its character, walked and jumped from an input file: the same
+// JSON twice, and the graph seen leaving idle, in the air and fed this tick's speed.
+ENGINE_TEST(the_state_lists_animators_with_their_graph_and_repeats_byte_for_byte)
+{
+	const auto project = fs::temp_directory_path() / "engine-headless-animators";
+	fs::remove_all(project);
+	fs::copy(fs::path(GAMEENGINE_SAMPLES_DIR).parent_path() / "Templates" / "ThirdPerson" / "Project", project, fs::copy_options::recursive);
+	fs::create_directories(project / "Assets" / "Animation");
+	std::ofstream(project / "Assets" / "Animation" / "Walk.animgraph", std::ios::binary)
+		<< "ENGINE_ANIMGRAPH 1\nparam speed float 0 from character.speed\nparam grounded bool 1 from character.grounded\n"
+		   "param roll trigger\nstart idle\nstate idle clip \"Idle_Loop\"\nstate move blend1d speed sync 1\n"
+		   "point move 0.3 \"Walk_Loop\"\npoint move 3.5 \"Jog_Fwd_Loop\"\nstate air clip \"Jump_Loop\"\n"
+		   "transition any air when grounded == 0\ntransition idle move when speed > 0.3\ntransition move idle when speed <= 0.3\n"
+		   "transition air idle when grounded\n";
+	AssetRef graph;
+	{
+		auto db = assets::AssetDatabase::open(project / "Assets");
+		ENGINE_REQUIRE(static_cast<bool>(db) && static_cast<bool>(db.value().scan()));
+		const auto meta = db.value().find(std::string_view("Animation/Walk.animgraph"));
+		ENGINE_REQUIRE(meta.has_value());
+		graph = AssetRef{meta->id.value, "Animation/Walk.animgraph"};
+	}
+	const auto level = project / "Scenes" / "level.scene";
+	SceneSnapshot scene;
+	{
+		std::ifstream in(level, std::ios::binary);
+		auto read = read_scene(in);
+		ENGINE_REQUIRE(static_cast<bool>(read));
+		scene = std::move(read.value());
+	}
+	for (auto& e : scene.entities)
+		if (e.name == "Player") {
+			ENGINE_REQUIRE(e.components.animator.has_value());
+			e.components.animator->graph = graph;
+			e.components.script.reset(); // CharacterAnimation.lua would play its own clips over the graph.
+		}
+	{
+		std::ofstream out(level, std::ios::binary | std::ios::trunc);
+		ENGINE_REQUIRE(static_cast<bool>(write_scene(out, scene)));
+	}
+	const auto run = [&] {
+		auto game = open_folder(project);
+		HeadlessOptions options;
+		options.ticks = 120;
+		options.state_every = 10;
+		options.input = parse_ok("tick 20-80: hold MoveForward\ntick 60: press Jump\n", options.ticks);
+		std::ostringstream lines;
+		ENGINE_REQUIRE(static_cast<bool>(run_headless(*game, options, lines)));
+		return lines.str();
+	};
+	const auto first = run(), second = run();
+	ENGINE_CHECK(first == second);
+	const auto lines = lines_of(first);
+	ENGINE_REQUIRE(lines.size() == 12);
+	// The animators come after the scripts, before the script errors.
+	for (const auto& line : lines) {
+		const auto at = line.find("\"animators\":[{\"entity\":8,\"name\":\"Player\",\"state\":\"");
+		ENGINE_REQUIRE(at != std::string::npos);
+		ENGINE_CHECK(line.find("\"scripts\":[") < at && at < line.find("\"script_error_count\":"));
+		ENGINE_CHECK(contains(line, "\"parameters\":{\"speed\":"));
+		ENGINE_CHECK(contains(line, ",\"grounded\":true,\"roll\":false}") || contains(line, ",\"grounded\":false,\"roll\":false}"));
+		ENGINE_CHECK(contains(line, "\"fading_from\":\"") && contains(line, "\"fade\":"));
+	}
+	// Fed this tick's speed: 0 standing, more than a walk while held forward, and the state follows it in the same tick
+	// (the graph is in move only above 0.3 m/s: it leaves it in the tick the speed drops).
+	const auto number_after = [](const std::string& line, const std::string& key) {
+		const auto at = line.find(key);
+		ENGINE_REQUIRE(at != std::string::npos);
+		return std::stod(line.substr(at + key.size()));
+	};
+	for (std::size_t i = 0; i < lines.size(); ++i) {
+		const int tick = int(i + 1) * 10;
+		const double speed = number_after(lines[i], "\"parameters\":{\"speed\":");
+		if (tick <= 10) ENGINE_CHECK_EQ(speed, 0.0);
+		if (tick >= 40 && tick <= 80) ENGINE_CHECK(speed > 1.0);
+		if (contains(lines[i], "\"state\":\"move\"")) ENGINE_CHECK(speed > 0.3);
+	}
+	ENGINE_CHECK(contains(lines[0], "\"state\":\"idle\",\"clip\":\"Idle_Loop\""));
+	ENGINE_CHECK(contains(first, "\"state\":\"move\",\"clip\":\"Walk_Loop\"") || contains(first, "\"state\":\"move\",\"clip\":\"Jog_Fwd_Loop\""));
+	ENGINE_CHECK(contains(first, "\"state\":\"air\",\"clip\":\"Jump_Loop\""));
+	ENGINE_CHECK(!contains(first, "content_problems\":[\""));
+	fs::remove_all(project);
 }

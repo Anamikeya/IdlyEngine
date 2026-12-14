@@ -28,6 +28,12 @@ struct RayHit {
 	double distance = 0;
 };
 
+// A parameter of an animation graph as scripts read it (Milestone 11): a number, or a bool or trigger as true or false.
+struct GraphParamValue {
+	bool boolean = false; // A bool or trigger: `value` is 0 or 1.
+	double value = 0;
+};
+
 class ScriptHost {
 public:
 	virtual ~ScriptHost() = default;
@@ -70,6 +76,21 @@ public:
 	// Fires the effect of the entity's particle emitter at a point along a direction.
 	virtual void fire_effect(EntityId entity, const Vector3& point, const Vector3& direction, double strength) = 0;
 	virtual void ragdoll(EntityId entity) = 0;
+
+	// ---- Animation graphs (Milestone 11): an entity whose Animator has a graph. Any other entity throws ----
+	// Writes are carried out by the host after the call that made them: one made in tick() acts on this tick's pose, one
+	// made in late_tick() on the next tick's. A name the graph does not have, a value of the wrong type, a parameter a
+	// character feeds, or a graph that could not be used throws; on an animator not bound yet (an entity spawned since
+	// the last frame) the write waits for it.
+	virtual void set_graph_param(EntityId entity, std::string_view name, double value) = 0; // A float parameter.
+	virtual void set_graph_param(EntityId entity, std::string_view name, bool value) = 0;   // A bool parameter.
+	virtual void graph_trigger(EntityId entity, std::string_view name) = 0;
+	// A parameter's value now, with the writes of this call that are not carried out yet; nullopt until the animator is
+	// bound.
+	[[nodiscard]] virtual std::optional<GraphParamValue> graph_param(EntityId entity, std::string_view name) const = 0;
+	// The state the graph is in or fading into: empty while a clip Entity:play started holds it; nullopt until the
+	// animator is bound.
+	[[nodiscard]] virtual std::optional<std::string> graph_state(EntityId entity) const = 0;
 
 	// ---- The game's rules, when the scene runs a game (game_mode or player). Without one they throw ----
 	[[nodiscard]] virtual bool has_game() const = 0;

@@ -287,6 +287,7 @@ void CharacterMover::tick(ScenePhysics& physics, EntityId self, V position, V wi
 	s.position = p;
 	s.velocity = v;
 	s.grounded = footing.grounded;
+	s.air_time = footing.grounded ? 0.0 : s.air_time + dt;
 	s.ground_normal = footing.normal;
 	s.ground = footing.grounded ? footing.entity : 0;
 	s.jumped = jumped;

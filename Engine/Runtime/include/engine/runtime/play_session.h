@@ -19,6 +19,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -123,6 +124,11 @@ public:
     const std::string &scene_name() const { return options_.scene; }
     // What a host could not do for the run, such as load a scene a script asked for, among issues().
     void report_issue(std::string issue) { issues_.push_back(std::move(issue)); }
+    // Scripts' graph writes waiting for their animator (Milestone 11): one per entity and parameter, the last written.
+    std::size_t graph_writes_waiting() const { return waiting_graph_requests_.size(); }
+    // How many ticks a graph write waits for its animator, one spawned since the last frame, before it is dropped with
+    // an issue: far more than the ticks between two frames (max_ticks_per_update).
+    static constexpr std::uint64_t graph_write_wait_ticks = 60;
 
     // ---- Ragdolls (Milestone 5, D7): the run's physics holds the bodies ----
     // Turns the entity into a ragdoll from the pose it is in, moving as that pose and its body were. An impulse at a world
@@ -153,6 +159,18 @@ private:
     // Fires the effect of the source's emitter, for the game or a script. Visual only.
     void fire_effect(const gameplay::EffectEvent &);
     renderer::Pose host_pose(EntityId) const;
+    // ---- Animation graphs (Milestone 11, plan 2.3) ----
+    // The entity's graph animator as scripts read it; nullopt while it has no animator (spawned since the last frame),
+    // `broken` when it has one whose graph could not be used.
+    std::optional<scripting::GraphView> graph_view(EntityId) const;
+    // Carries out scripts' graph writes in the order made, after any still waiting for their animator; one that fails
+    // is an issue. A write for an animator not bound yet waits (the last per parameter) for graph_write_wait_ticks.
+    void apply_graph_requests(std::vector<scripting::GraphRequest>);
+    // The character that feeds the entity's `from character.*` parameters: its own, or its nearest ancestor's.
+    const gameplay::CharacterState *feeding_character(EntityId) const;
+    // Sets each graph's `from character.*` parameters from the character on its entity or nearest ancestor that has
+    // one, as the tick's movement left it. Just before the animation update, so the graph sees this tick's movement.
+    void feed_graphs();
 
     GameContent &content_;
     Options options_;
@@ -176,6 +194,14 @@ private:
     std::map<EntityId, RagdollRun> ragdolls_;
     std::vector<std::string> issues_;
     std::vector<animation::AnimationEvent> heard_;
+    // Scripts' graph writes made before a frame bound their animator (Milestone 11), carried out once one has, with the
+    // tick each began to wait; entities whose writes were dropped for waiting too long, reported once.
+    struct WaitingGraphWrite {
+        scripting::GraphRequest request;
+        std::uint64_t since = 0;
+    };
+    std::vector<WaitingGraphWrite> waiting_graph_requests_;
+    std::set<EntityId> unbound_graph_reported_;
     std::string physics_error_;
     std::optional<std::string> scene_request_;
     bool paused_ = false;

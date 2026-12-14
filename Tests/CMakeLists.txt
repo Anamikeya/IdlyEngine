@@ -95,7 +95,7 @@ endif()
 if(TARGET engine::runtime)
 	gameengine_add_test_executable(runtime_tests
 		LABELS runtime integration
-		SOURCES Runtime/runtime_tests.cpp Runtime/vertex_animation_tests.cpp Runtime/interpolation_tests.cpp
+		SOURCES Runtime/runtime_tests.cpp Runtime/vertex_animation_tests.cpp Runtime/interpolation_tests.cpp Runtime/graph_feed_tests.cpp
 		LIBRARIES engine::runtime)
 	target_compile_definitions(runtime_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
 endif()

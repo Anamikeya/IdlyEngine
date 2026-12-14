@@ -183,7 +183,10 @@ transition jump_start jump_loop exit_ratio 0.9
 
 - `param <name> float <initial> [from <source>]`, `param <name> bool <0|1> [from <source>]`, `param <name> trigger`.
   Sources: `character.speed`, `character.vertical_speed` and `character.air_time` feed floats, `character.grounded` a
-  bool. A trigger stays set until a transition uses it or the next graph evaluation ends.
+  bool. In a running game they are set each tick, after the characters moved and before the graph is evaluated, from
+  the character on the animator's entity or its nearest ancestor that has one; with no character there they keep what
+  they were given. A trigger stays set until a transition uses it or the next graph evaluation ends. Scripts set
+  parameters and triggers through `Entity:set_param` and `Entity:trigger` (`docs/SCRIPTING.md`).
 - `blend <s>` is the default crossfade (0.2 when absent, within [0, 10]); `start <state>` the first state (the first
   state listed when absent).
 - `state <name> clip "<clip>" [speed <s>] [loop 0|1]`, or `state <name> blend1d <float parameter> [sync 0|1] [loop 0|1]`

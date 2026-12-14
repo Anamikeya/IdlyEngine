@@ -511,6 +511,23 @@ struct ScriptRuntime::Impl {
 			w.fire_effect(e.id, point ? *point : w.world_position(e.id), direction.value_or(Vector3{0, 1, 0}), strength.value_or(1.0));
 		};
 		entity["ragdoll"] = [this](const EntityRef& e) { world_of(e).ragdoll(e.id); };
+		// Its Animator's graph (Milestone 11): parameters by name, triggers, and the state it is in.
+		entity["set_param"] = [this](const EntityRef& e, const std::string& name, const sol::object& value) {
+			auto& w = world_of(e);
+			if (value.get_type() == sol::type::boolean) w.set_graph_param(e.id, name, value.as<bool>());
+			else if (value.get_type() == sol::type::number) w.set_graph_param(e.id, name, value.as<double>());
+			else throw std::runtime_error("set_param takes a number or a boolean for '" + name + "'");
+		};
+		entity["trigger"] = [this](const EntityRef& e, const std::string& name) { world_of(e).graph_trigger(e.id, name); };
+		entity["param"] = [this](const EntityRef& e, const std::string& name) -> sol::object {
+			const auto now = world_of(e).graph_param(e.id, name);
+			if (!now) return sol::make_object(lua, sol::lua_nil);
+			return now->boolean ? sol::make_object(lua, now->value != 0) : sol::make_object(lua, now->value);
+		};
+		entity["anim_state"] = [this](const EntityRef& e) -> sol::object {
+			const auto state = world_of(e).graph_state(e.id);
+			return state ? sol::make_object(lua, *state) : sol::make_object(lua, sol::lua_nil);
+		};
 		entity["damage"] = [this](const EntityRef& e, double amount) {
 			auto& w = world_of(e);
 			w.damage(e.id, amount, w.world_position(e.id));

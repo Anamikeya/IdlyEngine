@@ -134,6 +134,7 @@ void ScriptWorld::pre_physics()
 	clips_.clear();
 	effects_.clear();
 	ragdolls_.clear();
+	graph_requests_.clear();
 	const std::vector<EntityId> starting(waiting_.begin(), waiting_.end());
 	waiting_.clear();
 	for (const EntityId id : starting) runtime_->call(id, "start");
@@ -435,6 +436,87 @@ void ScriptWorld::ragdoll(EntityId entity)
 	const auto found = record(entity);
 	if (!found->components.ragdoll) throw std::runtime_error(found->name + " has no Ragdoll component");
 	ragdolls_.push_back(entity);
+}
+
+// ---- Animation graphs (Milestone 11) ----
+
+namespace {
+const char* kind_name(GraphParamKind kind)
+{
+	switch (kind) {
+	case GraphParamKind::Number: return "a number";
+	case GraphParamKind::Bool: return "a bool";
+	case GraphParamKind::Trigger: return "a trigger";
+	}
+	return "a parameter";
+}
+} // namespace
+
+std::optional<GraphView> ScriptWorld::graph_of(EntityId entity) const
+{
+	const auto found = record(entity);
+	if (!found) throw std::runtime_error("entity " + std::to_string(entity) + " no longer exists");
+	if (!found->components.animator) throw std::runtime_error(found->name + " has no Animator");
+	if (found->components.animator->graph.empty()) throw std::runtime_error(found->name + "'s Animator has no animation graph");
+	if (!setup_.graphs) return std::nullopt;
+	auto graph = setup_.graphs(entity);
+	if (graph && graph->broken)
+		throw std::runtime_error(found->name + "'s animation graph could not be used (see the run's problems); it plays its clip instead");
+	return graph;
+}
+
+void ScriptWorld::write_graph(EntityId entity, std::string_view name, GraphParamKind kind, double value)
+{
+	if (const auto graph = graph_of(entity)) {
+		const auto param = std::ranges::find(graph->params, name, &GraphView::Param::name);
+		if (param == graph->params.end()) {
+			std::string known;
+			for (const auto& p : graph->params) known += (known.empty() ? "" : ", ") + p.name;
+			throw std::runtime_error("the animation graph of " + this->name(entity) + " has no parameter '" + std::string(name) + "'" +
+				(known.empty() ? std::string() : ": " + known));
+		}
+		if (param->kind != kind)
+			throw std::runtime_error("parameter '" + std::string(name) + "' is " + kind_name(param->kind) + ", not " + kind_name(kind));
+		if (param->fed)
+			throw std::runtime_error("parameter '" + std::string(name) + "' is set by " + this->name(entity) +
+				"'s character every tick (from character.*); a script cannot write it");
+	}
+	graph_requests_.push_back({entity, std::string(name), kind, value});
+}
+
+void ScriptWorld::set_graph_param(EntityId entity, std::string_view name, double value)
+{
+	if (!std::isfinite(value)) throw std::runtime_error("parameter '" + std::string(name) + "' needs a finite number");
+	write_graph(entity, name, GraphParamKind::Number, value);
+}
+void ScriptWorld::set_graph_param(EntityId entity, std::string_view name, bool value)
+{
+	write_graph(entity, name, GraphParamKind::Bool, value ? 1.0 : 0.0);
+}
+void ScriptWorld::graph_trigger(EntityId entity, std::string_view name)
+{
+	write_graph(entity, name, GraphParamKind::Trigger, 1.0);
+}
+
+std::optional<GraphParamValue> ScriptWorld::graph_param(EntityId entity, std::string_view name) const
+{
+	const auto graph = graph_of(entity);
+	if (!graph) return std::nullopt;
+	const auto param = std::ranges::find(graph->params, name, &GraphView::Param::name);
+	if (param == graph->params.end())
+		throw std::runtime_error("the animation graph of " + this->name(entity) + " has no parameter '" + std::string(name) + "'");
+	GraphParamValue now{param->kind != GraphParamKind::Number, param->value};
+	// What this call wrote and the host has not carried out yet, as reads see a script's other changes at once.
+	for (const auto& request : graph_requests_)
+		if (request.entity == entity && request.name == name) now.value = request.value;
+	return now;
+}
+
+std::optional<std::string> ScriptWorld::graph_state(EntityId entity) const
+{
+	const auto graph = graph_of(entity);
+	if (!graph) return std::nullopt;
+	return graph->state;
 }
 
 // ---- The game ----
