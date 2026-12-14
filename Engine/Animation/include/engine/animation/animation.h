@@ -178,6 +178,12 @@ public:
 	// The pose before the last update(): with pose(), how fast each joint was moving, which a ragdoll starts with (D7).
 	// The same as pose() for an animator just started or not playing.
 	[[nodiscard]] Pose previous_pose(std::uint64_t entity) const;
+	// The pose drawn `alpha` of the way through the next tick (Milestone 11, render interpolation): between
+	// previous_pose() and pose(), as blend_poses() makes it. pose() itself at alpha >= 1, for an animator whose pose did
+	// not change, and across a cut (play() with no crossfade, set_time(), a restart, a graph's transition or set_state
+	// with no blend), so a cut is drawn where it lands, never smeared. The blend is kept while the tick and alpha are the
+	// same. Only frames read it: nothing a tick does depends on it.
+	[[nodiscard]] Pose drawn_pose(std::uint64_t entity, double alpha) const;
 	[[nodiscard]] std::optional<JointMatrix> joint_model(std::uint64_t entity, std::string_view joint) const;
 	// The joint's world transform this tick: the entity's world times its model-space transform.
 	[[nodiscard]] std::optional<Matrix> joint_world(std::uint64_t entity, std::string_view joint) const;
@@ -238,6 +244,26 @@ private:
 // `base`. All three in the skeleton's order, parents first, as assets::MeshSkin::joints are. Null when the sizes differ.
 [[nodiscard]] Pose place_joints(std::span<const int> parents, std::span<const JointMatrix> base,
 	std::span<const std::optional<JointMatrix>> placed);
+
+// A pose between two (Milestone 11, render interpolation): each joint's model-space transform `t` of the way from
+// `from`'s to `to`'s, its translation and scale lerped and its rotation slerped the short way. A joint sheared at
+// either end (under a parent scaled unevenly), or mirrored at one end only, has its matrix lerped instead, so it never
+// jumps as t leaves 0 or reaches 1. `to` itself at t >= 1,
+// when both are the same pose or hold the same matrices, when either is null and when their sizes differ; `from` itself
+// at t <= 0.
+[[nodiscard]] Pose blend_poses(const Pose& from, const Pose& to, double t);
+
+// The last blend_poses() result, given again while it is asked for with the same poses and t, so frames drawn at one
+// point (a paused run) make no new pose and upload nothing new.
+class PoseBlend {
+public:
+	[[nodiscard]] Pose at(const Pose& from, const Pose& to, double t);
+	void clear() { *this = {}; }
+
+private:
+	Pose from_, to_, blended_;
+	double t_ = -1;
+};
 
 // Which events a clip's time crosses moving from `from` by `delta` seconds (negative plays backwards): indices into
 // `event_times` (ascending), in the order crossed. A looping clip wraps and crosses an event once per lap; one that

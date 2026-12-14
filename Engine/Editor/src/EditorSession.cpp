@@ -1272,10 +1272,12 @@ Result<renderer::Frame> EditorSession::frame(double aspect) {
         options.debris = play_->drawn_debris();
         options.world = [this](EntityId id) { return play_->drawn_world(id); };
     }
-    auto parts = runtime::scene_parts(view(), entities, options, problem);
+    // Poses, ragdolls, the horde and emitters between the ticks too (Milestone 11), as the player draws them.
+    const auto drawn = frame_view();
+    auto parts = runtime::scene_parts(drawn, entities, options, problem);
     if (play_ && play_->game()) {
         play_->horde_drawing().options = horde_draw_options;
-        play_->horde_drawing().add(parts, view(), *play_->game(), problem);
+        play_->horde_drawing().add(parts, drawn, *play_->game(), problem, play_->interpolation_alpha());
     }
     if (++frames_since_trim_ >= 240) { frames_since_trim_ = 0; release_unused_assets(); }
     // Particles: the shown scene's emitters, then what its particle system holds, ready to draw.
@@ -1315,7 +1317,7 @@ effects::ParticleSystem &EditorSession::shown_particles() { return play_ ? play_
 const effects::ParticleSystem &EditorSession::shown_particles() const { return play_ ? play_->particles() : edit_particles_; }
 std::vector<effects::EmitterInput> EditorSession::emitter_inputs(const std::vector<EntityRecord> &entities,
                                                                   const std::function<void(const std::string &)> &problem) const {
-    return view().emitter_inputs(entities, [this](EntityId id) { return play_ || !hidden(id); }, problem);
+    return frame_view().emitter_inputs(entities, [this](EntityId id) { return play_ || !hidden(id); }, problem);
 }
 void EditorSession::advance_effects(std::chrono::nanoseconds elapsed) {
     if (play_ || !view_flags.effects || elapsed.count() <= 0) return;
@@ -2339,6 +2341,10 @@ renderer::Pose EditorSession::shown_pose(EntityId id) const { return view().show
 runtime::SceneView EditorSession::view() const {
     if (play_) return play_->view();
     return runtime::SceneView(scene_, content_, edit_animation_, &poses_);
+}
+runtime::SceneView EditorSession::frame_view() const {
+    if (play_) return play_->frame_view();
+    return view();
 }
 // ---- Ragdolls and debris (D7, D11) ----
 namespace {

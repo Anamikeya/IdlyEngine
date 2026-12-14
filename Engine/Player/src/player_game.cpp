@@ -268,9 +268,11 @@ Result<renderer::Frame> PlayerGame::frame(double aspect) {
     // Drawn between the last two ticks (Milestone 10), unless the host wants the tick itself.
     options.debris = interpolate_ ? run_->drawn_debris() : run_->physics().debris();
     if (interpolate_) options.world = [this](EntityId id) { return run_->drawn_world(id); };
-    auto parts = runtime::scene_parts(view, entities, options, problem);
-    if (const auto *g = run_->game()) run_->horde_drawing().add(parts, view, *g, problem);
-    run_->particles().set_emitters(view.emitter_inputs(entities, [](EntityId) { return true; }, problem));
+    // Poses, ragdolls, the horde and emitters too (Milestone 11): the frame's view draws them between the ticks.
+    const auto shown = interpolate_ ? run_->frame_view() : view;
+    auto parts = runtime::scene_parts(shown, entities, options, problem);
+    if (const auto *g = run_->game()) run_->horde_drawing().add(parts, shown, *g, problem, interpolate_ ? run_->interpolation_alpha() : 1.0);
+    run_->particles().set_emitters(shown.emitter_inputs(entities, [](EntityId) { return true; }, problem));
     auto particles = runtime::particle_parts(run_->particles(), content_, problem);
     // A model the scene no longer uses gives its memory back now and then.
     if (++frames_ % 240 == 0 && content_.database()) {

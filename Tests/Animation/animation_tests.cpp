@@ -1249,3 +1249,172 @@ ENGINE_TEST(a_graph_animator_ignores_its_authored_clip_and_a_bad_start_time_rest
 		ENGINE_CHECK_NEAR(plain.status(2)->time, 0.25, 1e-9);
 	}
 }
+
+// ---- Drawing between ticks (Milestone 11, slice 7) ----
+namespace {
+
+// A model-space joint: turned `degrees` about +Z, scaled by `scale` along its own axes, at `at`.
+JointMatrix joint_at(double degrees, std::array<double, 3> scale, std::array<double, 3> at)
+{
+	const double a = degrees * 3.14159265358979 / 180, c = std::cos(a), s = std::sin(a);
+	return {float(c * scale[0]), float(s * scale[0]), 0, 0, float(-s * scale[1]), float(c * scale[1]), 0, 0, 0, 0, float(scale[2]), 0,
+		float(at[0]), float(at[1]), float(at[2]), 1};
+}
+
+Pose pose_of(std::vector<JointMatrix> joints) { return std::make_shared<const std::vector<JointMatrix>>(std::move(joints)); }
+
+double column_length(const JointMatrix& m, int column)
+{
+	return std::sqrt(double(m[4 * column]) * m[4 * column] + double(m[4 * column + 1]) * m[4 * column + 1] + double(m[4 * column + 2]) * m[4 * column + 2]);
+}
+
+// A joint's turn about +Z in degrees, from its x axis.
+double turn_of(const JointMatrix& m) { return std::atan2(double(m[1]), double(m[0])) * 180 / 3.14159265358979; }
+
+} // namespace
+
+ENGINE_TEST(a_pose_blend_is_exact_at_its_ends_turns_the_short_way_and_keeps_scale)
+{
+	// Joint 0 turns from 10 to 350 degrees (20 degrees the short way, through 0) and moves 2 m along x; joint 1 is scaled
+	// twice its size in both and turns 30 degrees; joint 2 is scaled 1, 2 and 3 along its axes and turns 60 degrees.
+	const auto a = pose_of({joint_at(10, {1, 1, 1}, {0, 0, 0}), joint_at(0, {2, 2, 2}, {0, 1, 0}), joint_at(0, {1, 2, 3}, {1, 0, 0})});
+	const auto b = pose_of({joint_at(350, {1, 1, 1}, {2, 0, 0}), joint_at(30, {2, 2, 2}, {0, 1, 0}), joint_at(60, {1, 2, 3}, {1, 0, 0})});
+	// The ends are the poses themselves, to the pointer.
+	ENGINE_CHECK(blend_poses(a, b, 0) == a);
+	ENGINE_CHECK(blend_poses(a, b, -1) == a);
+	ENGINE_CHECK(blend_poses(a, b, 1) == b);
+	ENGINE_CHECK(blend_poses(a, b, 2) == b);
+	// The same pose, the same matrices, sizes that differ, or a pose missing: the newer pose.
+	ENGINE_CHECK(blend_poses(a, a, 0.5) == a);
+	const auto same_matrices = pose_of(*b);
+	ENGINE_CHECK(blend_poses(same_matrices, b, 0.5) == b);
+	const auto shorter = pose_of({joint_at(0, {1, 1, 1}, {0, 0, 0})});
+	ENGINE_CHECK(blend_poses(shorter, b, 0.5) == b);
+	ENGINE_CHECK(blend_poses(nullptr, b, 0.5) == b);
+	ENGINE_CHECK(blend_poses(a, nullptr, 0.5) == nullptr);
+	// Half way: through 0 degrees, not 180; a quarter of the way, 5 degrees and half a metre.
+	const auto mid = blend_poses(a, b, 0.5);
+	ENGINE_REQUIRE(mid && mid != a && mid != b && mid->size() == 3);
+	ENGINE_CHECK_NEAR(turn_of((*mid)[0]), 0.0, 1e-4);
+	ENGINE_CHECK_NEAR((*mid)[0][12], 1.0, 1e-6);
+	const auto quarter = blend_poses(a, b, 0.25);
+	ENGINE_CHECK_NEAR(turn_of((*quarter)[0]), 5.0, 1e-4);
+	ENGINE_CHECK_NEAR((*quarter)[0][12], 0.5, 1e-6);
+	// Scale kept along each axis while it turns.
+	ENGINE_CHECK_NEAR(turn_of((*mid)[1]), 15.0, 1e-4);
+	for (int k = 0; k < 3; ++k) ENGINE_CHECK_NEAR(column_length((*mid)[1], k), 2.0, 1e-5);
+	ENGINE_CHECK_NEAR(turn_of((*mid)[2]), 30.0, 1e-4);
+	ENGINE_CHECK_NEAR(column_length((*mid)[2], 0), 1.0, 1e-5);
+	ENGINE_CHECK_NEAR(column_length((*mid)[2], 1), 2.0, 1e-5);
+	ENGINE_CHECK_NEAR(column_length((*mid)[2], 2), 3.0, 1e-5);
+	ENGINE_CHECK_NEAR((*mid)[2][12], 1.0, 1e-6);
+	// A sheared joint (under a parent scaled unevenly) and one mirrored at one end only: no jump as t leaves 0 or nears
+	// 1, and half way the matrices lerped.
+	JointMatrix sheared = joint_at(0, {1, 1, 1}, {0, 0, 0});
+	sheared[4] = 0.5f; // Its y axis leans along x.
+	JointMatrix mirrored = joint_at(0, {1, 1, 1}, {0, 0, 0});
+	for (int k = 0; k < 3; ++k) mirrored[k] = -mirrored[k];
+	const auto c = pose_of({sheared, mirrored});
+	const auto d = pose_of({joint_at(20, {1, 1, 1}, {1, 0, 0}), joint_at(20, {1, 1, 1}, {1, 0, 0})});
+	const auto nearly_c = blend_poses(c, d, 1e-4), nearly_d = blend_poses(c, d, 1 - 1e-4), halfway = blend_poses(c, d, 0.5);
+	ENGINE_REQUIRE(nearly_c && nearly_d && halfway && halfway->size() == 2);
+	for (std::size_t j = 0; j < 2; ++j)
+		for (std::size_t k = 0; k < 16; ++k) {
+			ENGINE_CHECK_NEAR((*nearly_c)[j][k], (*c)[j][k], 1e-3);
+			ENGINE_CHECK_NEAR((*nearly_d)[j][k], (*d)[j][k], 1e-3);
+			ENGINE_CHECK_NEAR((*halfway)[j][k], ((*c)[j][k] + (*d)[j][k]) / 2, 1e-6);
+		}
+	// A blend asked for again at the same point is the same pose; another point is a new one.
+	PoseBlend kept;
+	const auto first = kept.at(a, b, 0.5);
+	ENGINE_CHECK(kept.at(a, b, 0.5) == first);
+	ENGINE_CHECK((*first) == (*mid));
+	ENGINE_CHECK(kept.at(a, b, 0.75) != first);
+	ENGINE_CHECK(kept.at(a, b, 1) == b);
+}
+
+ENGINE_TEST(an_animator_is_drawn_between_its_ticks_and_a_cut_where_it_lands)
+{
+	const auto clips = arm_clips();
+	AnimationSystem system;
+	AnimatorInput in[] = {animator(7, clips, "raise")};
+	system.set_animators(in);
+	// Just started: nothing to draw between.
+	ENGINE_CHECK(system.drawn_pose(7, 0.5) == system.pose(7));
+	ENGINE_CHECK(system.drawn_pose(99, 0.5) == nullptr);
+	system.update(0.25);
+	system.update(0.25); // 22.5 degrees before the tick, 45 after it.
+	ENGINE_CHECK_NEAR(arm_angle(system.previous_pose(7)), 22.5, 0.2);
+	ENGINE_CHECK_NEAR(arm_angle(system.pose(7)), 45.0, 0.2);
+	const auto half_way = system.drawn_pose(7, 0.5);
+	ENGINE_CHECK_NEAR(arm_angle(half_way), 33.75, 0.2);
+	ENGINE_CHECK(system.drawn_pose(7, 0.5) == half_way); // Kept: a frame drawn at the same point makes nothing new.
+	ENGINE_CHECK(system.drawn_pose(7, 0) == system.previous_pose(7));
+	ENGINE_CHECK(system.drawn_pose(7, 1) == system.pose(7));
+	// A cut (play with no crossfade) is drawn where it lands, in the tick that poses it.
+	ENGINE_REQUIRE(static_cast<bool>(system.play(7, "up", 0)));
+	system.update(0.25);
+	ENGINE_CHECK_NEAR(arm_angle(system.pose(7)), 90.0, 0.2);
+	ENGINE_CHECK(system.drawn_pose(7, 0.5) == system.pose(7));
+	// The tick after it blends again.
+	ENGINE_REQUIRE(static_cast<bool>(system.play(7, "raise", 0.5)));
+	system.update(0.25);
+	ENGINE_CHECK(system.drawn_pose(7, 0.5) != system.pose(7));
+	// A cut a host's frame poses before the tick (set_animators) is drawn where it lands too, and the tick after blends.
+	ENGINE_REQUIRE(static_cast<bool>(system.play(7, "up", 0)));
+	system.set_animators(in);
+	ENGINE_CHECK_NEAR(arm_angle(system.pose(7)), 90.0, 0.2);
+	ENGINE_CHECK(system.drawn_pose(7, 0.5) == system.pose(7));
+	ENGINE_REQUIRE(static_cast<bool>(system.play(7, "raise", 0.5)));
+	system.update(0.25);
+	ENGINE_CHECK(system.drawn_pose(7, 0.5) != system.pose(7));
+	// set_time jumps: drawn where it lands.
+	ENGINE_REQUIRE(static_cast<bool>(system.set_time(7, 0.5)));
+	ENGINE_CHECK(system.drawn_pose(7, 0.5) == system.pose(7));
+	system.update(0.25);
+	ENGINE_CHECK(system.drawn_pose(7, 0.5) != system.pose(7));
+	// A restart too.
+	system.restart();
+	ENGINE_CHECK(system.drawn_pose(7, 0.5) == system.pose(7));
+	// An animator that does not play is drawn as it is.
+	in[0].playing = false;
+	system.set_animators(in);
+	system.update(0.25);
+	ENGINE_CHECK(system.drawn_pose(7, 0.5) == system.pose(7));
+}
+
+ENGINE_TEST(a_graph_state_taken_with_no_blend_is_drawn_where_it_lands)
+{
+	const auto clips = character_clips();
+	const auto graph = graph_from(R"(ENGINE_ANIMGRAPH 1
+param x float 0
+start walk
+state walk clip "Walk_Loop"
+state up clip "Up"
+state half clip "Half"
+transition walk up blend 0 when x > 1
+transition up half when x > 5
+transition half walk when x > 5
+)");
+	AnimationSystem system;
+	const AnimatorInput in[] = {graph_animator(1, clips, graph)};
+	system.set_animators(in);
+	system.update(0.1);
+	system.update(0.1);
+	ENGINE_CHECK(system.drawn_pose(1, 0.5) != system.pose(1)); // Walking: drawn between.
+	// A transition with no blend, taken in the tick: a cut.
+	ENGINE_REQUIRE(static_cast<bool>(system.set_param(1, "x", 2.0)));
+	system.update(0.1);
+	ENGINE_CHECK_EQ(std::string(system.status(1)->state), std::string("up"));
+	ENGINE_CHECK(system.drawn_pose(1, 0.5) == system.pose(1));
+	// set_state with no blend is one too; with a blend it is drawn between.
+	ENGINE_REQUIRE(static_cast<bool>(system.set_state(1, "half", 0.0)));
+	system.update(0.1);
+	ENGINE_CHECK(system.drawn_pose(1, 0.5) == system.pose(1));
+	ENGINE_REQUIRE(static_cast<bool>(system.set_param(1, "x", 0.0)));
+	ENGINE_REQUIRE(static_cast<bool>(system.set_state(1, "walk", 0.3)));
+	system.update(0.1);
+	ENGINE_CHECK_EQ(std::string(system.status(1)->state), std::string("walk"));
+	ENGINE_CHECK(system.drawn_pose(1, 0.5) != system.pose(1));
+	ENGINE_CHECK_NEAR(arm_angle(system.drawn_pose(1, 0.5)), (arm_angle(system.previous_pose(1)) + arm_angle(system.pose(1))) / 2, 0.5);
+}

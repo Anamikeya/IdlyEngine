@@ -1,0 +1,23 @@
+Slice 7: poses, ragdolls, horde agents and emitters drawn between ticks; the headless runs unchanged
+(build-m8-windows-msvc-release, 2026-12-14)
+
+The same three headless runs before the slice (the build of 21a685d) and after it, 400 ticks, a state line every 20:
+engine_player.exe --headless Samples/PhysicsShooter --scene physics_shooter.scene --ticks 400 --input in.txt --state-every 20
+engine_player.exe --headless Samples/PhysicsShooter --scene horde_arena.scene --ticks 400 --input in.txt --state-every 20
+engine_player.exe --headless Templates/ThirdPerson/Project --scene Scenes/level.scene --ticks 400 --input in.txt --state-every 20
+in.txt:
+tick 1-90: look 2.5 0.3
+tick 10-200: hold MoveForward
+tick 30-120: hold Fire
+tick 60: press Jump
+tick 150-300: hold MoveLeft Sprint
+
+SHA-1 of the state JSON, before and after (byte for byte the same; the horde arena reaches 31 agents):
+physics_shooter.json  eeaf85e496fe8011fb456780711ebcf78fdd5e1f  before  eeaf85e496fe8011fb456780711ebcf78fdd5e1f  after
+horde_arena.json      bb56f324cf82170a97ec580a632b85f7570d1ca3  before  bb56f324cf82170a97ec580a632b85f7570d1ca3  after
+level.scene (tp)      663cd071a27352a9568e0b002d9e6609eddc1a5a  before  663cd071a27352a9568e0b002d9e6609eddc1a5a  after
+
+After the review fixes (attachments on the drawn parent, sheared joints lerped), the same three hashes again.
+
+ctest --test-dir build-m8-windows-msvc-release -j 6:
+100% tests passed, 0 tests failed out of 944

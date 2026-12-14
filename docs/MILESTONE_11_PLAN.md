@@ -940,6 +940,63 @@ Evidence goes into `docs/evidence/m11-firewall/` (slice 0), `m11-animgraph/`, `m
   warnings. Android: `tools\android.cmd cmake --build build-m8-android-arm64` built both APKs (`PhysicsShooter.apk`,
   `DeadSignal.apk`) and the device test programs, 0 warnings.
 
+### Slice 7: poses, ragdolls, horde agents and emitters drawn between ticks; `frame_view()` (done)
+
+- `Engine/Animation`: `blend_poses(from, to, t)` blends two poses joint by joint in model space (translation and scale
+  lerped, rotation slerped the short way; a mirrored joint keeps its mirror on x). `to` itself at t >= 1, for one
+  pointer, for poses holding the same matrices (a ragdoll at rest, a held clip: nothing new to upload), for a missing
+  pose or sizes that differ; `from` itself at t <= 0. A joint sheared at either end (under a parent scaled unevenly), or
+  mirrored at one end only, has its matrix lerped instead, so it never jumps as t leaves 0 or reaches 1. `PoseBlend` keeps the last blend while it is asked for with the
+  same poses and t. `AnimationSystem::drawn_pose(entity, alpha)` blends `previous_pose()` into `pose()`, kept per
+  animator. Cuts are drawn where they land: a `play` with no crossfade (or from the rest pose), `set_time`, `restart`
+  and a graph state pushed with no blend (a transition or `set_state` with `blend 0`, a graph `play` with 0) mark the
+  animator, whether the cut is posed in the tick or by a host frame's `set_animators` before it.
+- `SceneView` takes an optional `Drawing` (the animators' poses and the entities' places as drawn): `shown_pose`,
+  `joint_model`, `attachment_correction` (the parent where the frame draws it, so an item on a joint follows the drawn
+  parent and joint; before, the parent's tick place was used, off by up to its motion in a tick) and `drawn_world` (so
+  emitters) use it. `PlaySession::frame_view()` gives that view at
+  `interpolation_alpha()`; `view()` stays the tick's, and everything on the tick side (clip event places, ragdoll starts
+  and posing, the animators' world for IK) keeps reading it. `RagdollRun` keeps its previous pose (set in
+  `pose_ragdolls` before the new one, the starting pose at the start); `drawn_ragdoll_pose()`. Poses are drawn between
+  ticks only once a tick has ended since the run started or resumed, so resuming never draws behind the paused frame.
+- `HordeDrawing`: `begin_tick` (called at the start of each tick) copies every agent's id, position, yaw, clip and clip
+  time, sorted by id (24 bytes an agent); `forget_tick` on resume; `add(..., alpha)` draws each agent through
+  `HordeDrawing::between` (position and clip time lerped, the yaw the short way), found by id, and snaps one that is
+  new, changed its clip, started its clip over or moved more than 2 m. Skinned agents and crowd instances use the drawn
+  state; the skinned budget picks by the drawn positions too. The horde's clip times only grow, so no unwrapping is
+  needed.
+- Hosts: `PlayerGame::frame` binds animators from `view()` and draws models, the horde (with the alpha) and emitters from
+  `frame_view()`; with `set_interpolation(false)` (the headless runner) from `view()` at alpha 1, as before.
+  `EditorSession::frame` the same through a new `frame_view()` (Play: the run's; editing: `view()`), and
+  `emitter_inputs` with it. `EditorSession::shown_pose`, `drawn_world`, bone lines and picking stay on the tick's view.
+- The run is unchanged: the headless state JSON of the sample, the horde arena and the Third Person level (400 ticks
+  with input) is byte for byte what it was before the slice (`docs/evidence/m11-interp/slice7_headless_unchanged.txt`).
+- New tests: `animation_tests` `a_pose_blend_is_exact_at_its_ends_turns_the_short_way_and_keeps_scale`,
+  `an_animator_is_drawn_between_its_ticks_and_a_cut_where_it_lands`,
+  `a_graph_state_taken_with_no_blend_is_drawn_where_it_lands`; `runtime_tests` (`interpolation_tests.cpp`)
+  `a_skinned_model_and_a_ragdoll_are_drawn_between_their_tick_poses` (every joint where the blend puts it, the frame's
+  binding the same pose, paused and just resumed at the tick's), `a_horde_agent_is_drawn_between_its_ticks_unless_it_is_new_jumped_or_changed_its_clip`
+  (`between` on its own, then the horde arena at 144 Hz with every agent skinned), `an_emitter_on_a_moving_entity_is_drawn_where_the_entity_is_drawn`
+  (a local-space effect's particles on a falling box, drawn on the drawn box), `drawing_poses_ragdolls_the_horde_and_emitters_changes_nothing_the_run_does`
+  (the sample with a ragdoll and the horde arena: snapshot, ragdoll poses, agents and footsteps equal every tick to a
+  run never drawn); `play_parity_tests` `the_editors_play_and_the_player_draw_the_same_poses_and_crowds_between_ticks`
+  (horde arena, a skinned budget of 4: poses and crowd instances equal, agents drawn off their tick places).
+  `the_editors_play_and_the_player_draw_the_same_frames_between_ticks` now also compares the poses and checks the
+  enemies' walks are drawn between their tick poses (a check added, none removed). After review:
+  `runtime_tests` `an_item_attached_to_a_joint_follows_the_drawn_parent_and_joint` (a box on the joint of a walking
+  enemy drawn at drawn parent x drawn joint x its own transform; it fails without the fix) and `play_parity_tests`
+  `a_player_drawing_no_interpolation_draws_poses_and_the_horde_as_the_tick_left_them` (interpolation off, mid-tick:
+  models, poses and skinned agents exactly as the tick left them, sample and horde arena); the pose blend test gained a
+  sheared and a one-end-mirrored joint; the emitter test's folder is unique per run.
+- One existing check changed with the behaviour: `editor_animation_tests`'
+  `play_mode_animates_with_the_fixed_ticks_and_stop_returns_to_the_preview` drew the frame after updates that end on a
+  tick (alpha 0) and expected the tick's pose (0.5). Drawn between ticks, as a moving body already was, that frame shows
+  tick 29 (29/60, same tolerance); the 0.5 is now checked on the animator's pose. No other test changed.
+- Docs: `docs/PLAYER.md` (what a window's frames draw between ticks, and cuts; fired effects such as footstep dust
+  start where their tick placed them).
+- 944/944 in `build-m8-windows-msvc-release` (934 + 10); Windows 0 warnings; the headless hashes checked again after the
+  review fixes, unchanged. Android not built for this slice; the cost of uploading blended bones each frame not measured.
+
 ## 9. Left for later
 
 - Packaging through MCP, MCP resources and prompts, other machines and a headless editor (decision 7).

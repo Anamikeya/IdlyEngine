@@ -62,11 +62,48 @@ std::array<std::optional<std::size_t>, std::size_t(horde::Clip::Count)> HordeDra
 	return found;
 }
 
-void HordeDrawing::add(SceneParts &parts, const SceneView &view, const gameplay::Game &game, const std::function<void(const std::string &)> &problem)
+void HordeDrawing::begin_tick(const horde::HordeWorld *world)
+{
+	before_.clear();
+	if (!world) return;
+	before_.reserve(world->size());
+	for (std::size_t i = 0; i < world->size(); ++i)
+		before_.push_back({world->ids()[i], world->positions()[i], world->yaws()[i], world->clips()[i], world->clip_times()[i]});
+	std::sort(before_.begin(), before_.end(), [](const HordeAgentState &a, const HordeAgentState &b) { return a.id < b.id; });
+}
+
+HordeAgentState HordeDrawing::between(const HordeAgentState *before, const HordeAgentState &after, double alpha)
+{
+	if (!before || !(alpha < 1) || before->clip != after.clip || after.clip_time < before->clip_time) return after;
+	const double dx = double(after.position.x) - double(before->position.x), dz = double(after.position.z) - double(before->position.z);
+	if (dx * dx + dz * dz > teleport_distance * teleport_distance) return after;
+	if (!(alpha > 0)) return *before;
+	HordeAgentState out = after;
+	out.position.x = float(double(before->position.x) + dx * alpha);
+	out.position.z = float(double(before->position.z) + dz * alpha);
+	const double turn = std::remainder(double(after.yaw) - double(before->yaw), 2 * std::numbers::pi);
+	out.yaw = float(double(before->yaw) + turn * alpha);
+	out.clip_time = float(double(before->clip_time) + (double(after.clip_time) - double(before->clip_time)) * alpha);
+	return out;
+}
+
+void HordeDrawing::add(SceneParts &parts, const SceneView &view, const gameplay::Game &game, const std::function<void(const std::string &)> &problem,
+					   double alpha)
 {
 	stats_ = {};
 	const horde::HordeWorld *h = game.horde();
 	if (!h) return;
+	// Each agent as drawn: between its two tick states, found by id, or as the tick left it.
+	std::vector<HordeAgentState> agents(h->size());
+	for (std::size_t i = 0; i < h->size(); ++i) {
+		const HordeAgentState after{h->ids()[i], h->positions()[i], h->yaws()[i], h->clips()[i], h->clip_times()[i]};
+		const HordeAgentState *before = nullptr;
+		if (alpha < 1 && !before_.empty()) {
+			const auto found = std::lower_bound(before_.begin(), before_.end(), after.id, [](const HordeAgentState &a, std::uint32_t id) { return a.id < id; });
+			if (found != before_.end() && found->id == after.id) before = &*found;
+		}
+		agents[i] = before ? between(before, after, alpha) : after;
+	}
 	const auto &spawners = game.horde_spawners();
 	// The templates: each spawner's own binding, hidden; agents start from copies of them.
 	std::vector<std::optional<renderer::MeshBinding>> templates(spawners.size());
@@ -130,7 +167,7 @@ void HordeDrawing::add(SceneParts &parts, const SceneView &view, const gameplay:
 		std::vector<std::pair<float, std::size_t>> by_distance;
 		by_distance.reserve(h->size());
 		for (std::size_t i = 0; i < h->size(); ++i) {
-			const auto d = h->positions()[i] - horde::Vec2{ex, ez};
+			const auto d = agents[i].position - horde::Vec2{ex, ez};
 			by_distance.push_back({d.x * d.x + d.z * d.z, i});
 		}
 		std::nth_element(by_distance.begin(), by_distance.begin() + std::ptrdiff_t(options.skinned_budget), by_distance.end());
@@ -160,7 +197,7 @@ void HordeDrawing::add(SceneParts &parts, const SceneView &view, const gameplay:
 		if (!skinned[i] || s >= spawners.size() || !templates[s]) continue;
 		const Look &look = looks_[spawners[s]];
 		if (!look.clips) continue;
-		const auto clip = h->clips()[i];
+		const auto clip = agents[i].clip;
 		animation::AnimatorInput in;
 		in.entity = renderer::runtime_object_base + 0x100000000ull + ids[i];
 		in.clips = look.clips;
@@ -174,13 +211,13 @@ void HordeDrawing::add(SceneParts &parts, const SceneView &view, const gameplay:
 		if (s >= spawners.size() || !templates[s]) continue;
 		if (!skinned[i]) {
 			// Far: an instance of its spawner's crowd, between two baked frames of its clip.
-			const auto p = h->positions()[i];
-			const double yaw = double(h->yaws()[i]) + std::numbers::pi, scale = double(h->scales()[i]);
+			const auto p = agents[i].position;
+			const double yaw = double(agents[i].yaw) + std::numbers::pi, scale = double(h->scales()[i]);
 			const float c = float(std::cos(yaw) * scale), sn = float(std::sin(yaw) * scale);
 			renderer::CrowdInstance instance;
 			instance.world = {c, 0, -sn, 0, 0, float(scale), 0, 0, sn, 0, c, 0, p.x, 0, p.z, 1};
-			const auto clip = h->clips()[i];
-			looks_[spawners[s]].baked->clips[std::size_t(clip)].frames_at(double(h->clip_times()[i]), instance.frame_a, instance.frame_b, instance.blend);
+			const auto clip = agents[i].clip;
+			looks_[spawners[s]].baked->clips[std::size_t(clip)].frames_at(double(agents[i].clip_time), instance.frame_a, instance.frame_b, instance.blend);
 			instance.tint = 0.82f + 0.06f * float(h->variations()[i] % 4);
 			crowds[s]->instances.push_back(instance);
 			++stats_.drawn;
@@ -194,8 +231,8 @@ void HordeDrawing::add(SceneParts &parts, const SceneView &view, const gameplay:
 		b.visible = true;
 		b.outline = renderer::Outline::None;
 		// Placed at the agent, turned by its yaw (0 faces -z; the models face +z, so half a turn more), at its scale.
-		const auto p = h->positions()[i];
-		const double yaw = double(h->yaws()[i]) + std::numbers::pi;
+		const auto p = agents[i].position;
+		const double yaw = double(agents[i].yaw) + std::numbers::pi;
 		const double scale = double(h->scales()[i]);
 		const double c = std::cos(yaw) * scale, sn = std::sin(yaw) * scale;
 		WorldTransform world;
@@ -203,13 +240,13 @@ void HordeDrawing::add(SceneParts &parts, const SceneView &view, const gameplay:
 		b.world = world;
 		b.pose = nullptr;
 		if (looks_[spawners[s]].clips) {
-			const auto clip = h->clips()[i];
+			const auto clip = agents[i].clip;
 			const double duration = [&] {
 				const auto &look = looks_[spawners[s]];
 				const auto found = look.clips->find(look.names[std::size_t(clip)]);
 				return found ? look.clips->duration(*found) : 0.0;
 			}();
-			double t = double(h->clip_times()[i]);
+			double t = double(agents[i].clip_time);
 			// Deaths, hits and attacks play once and hold their last pose.
 			if (clip != horde::Clip::Idle && clip != horde::Clip::Walk && clip != horde::Clip::Run && duration > 0) t = std::min(t, duration - 1e-3);
 			(void)animation_.set_time(key, t);

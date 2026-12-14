@@ -84,7 +84,7 @@ public:
     const effects::ParticleSystem &particles() const { return particles_; }
     animation::AnimationSystem &animation() { return animation_; }
     const animation::AnimationSystem &animation() const { return animation_; }
-    // How the run's scene is drawn now.
+    // How the run's scene is as its last tick left it: what the tick side reads (clip events, ragdolls, attachments).
     SceneView view() const;
 
     // ---- Render interpolation (Milestone 10): what a frame draws between the last two ticks. Ticks never read it ----
@@ -97,10 +97,19 @@ public:
     // The debris as drawn at interpolation_alpha(): each piece between its pose before the last tick and now.
     std::vector<physics::DebrisState> drawn_debris() const;
     const TransformHistory &transform_history() const { return history_; }
+    // A frame's view of the run (Milestone 11): view(), with each animator's and ragdoll's pose and each entity's place as
+    // drawn at interpolation_alpha(), so models, what hangs from their joints and emitters follow one blend. Hosts draw
+    // with it (scene_parts, the horde, emitters); a host that draws whole ticks uses view(). Ticks never read it, so a
+    // run is the same however it is drawn.
+    SceneView frame_view() const;
+    // A ragdoll's pose as drawn at interpolation_alpha(): between its pose before the last tick and after it. Null for an
+    // entity that is not one.
+    renderer::Pose drawn_ragdoll_pose(EntityId) const;
 
     bool paused() const { return paused_; }
     void pause();
-    // Also forgets the last tick's history, so the frames after it never draw behind what the paused frames showed.
+    // Also forgets the last tick's history (places, poses and the horde), so the frames after it never draw behind what
+    // the paused frames showed.
     void resume();
     // Advances the particles, then the run in whole fixed ticks, at most max_ticks_per_update a call: a long stall drops
     // the backlog instead of catching up in a burst. Nothing while paused, and no tick once a scene load is asked for.
@@ -190,6 +199,8 @@ private:
         std::vector<animation::JointMatrix> base;     // The pose it fell from; joints without a body keep its local transforms.
         std::vector<std::array<double, 3>> scales;    // Each joint's world scale when it fell, which bodies do not carry.
         renderer::Pose pose;
+        renderer::Pose previous;                      // Before the last tick, for drawing between (Milestone 11).
+        mutable animation::PoseBlend drawn;
     };
     std::map<EntityId, RagdollRun> ragdolls_;
     std::vector<std::string> issues_;
@@ -207,9 +218,13 @@ private:
     bool paused_ = false;
     std::uint64_t ticks_ = 0;
     std::chrono::nanoseconds accumulated_{0};
-    // Render interpolation: entities' locals around the last tick, and the debris' poses before it.
+    // Render interpolation: entities' locals around the last tick, and the debris' poses before it. Poses are drawn
+    // between ticks once a tick has ended since the run started or resumed (Milestone 11).
     TransformHistory history_;
     std::map<std::uint64_t, physics::Pose> debris_before_;
+    bool poses_between_ = false;
+    // The alpha poses are drawn at: interpolation_alpha(), or 1 before a tick has ended since the run started or resumed.
+    double pose_alpha() const { return poses_between_ ? interpolation_alpha() : 1.0; }
 };
 
 } // namespace engine::runtime

@@ -125,7 +125,11 @@ places effects, so it is made each tick even with nothing to draw). A won or los
 ticks go on with nothing held, so a run always writes the lines it was asked for.
 
 A window's frames are drawn between the last two ticks (render interpolation, Milestone 10: each moving entity, debris
-and the camera at how far the clock is into the next tick), so motion is smooth at any refresh rate. A headless frame
+and the camera at how far the clock is into the next tick; Milestone 11: skinned poses, ragdolls, horde agents and
+particle emitters too, so an item attached to a joint, such as a weapon in a hand, and an emitter on a moving entity
+follow the same blend; effects a tick fires, such as footstep dust, start where that tick placed them), so motion is smooth
+at any refresh rate. A cut (a clip started with no crossfade, a jump in a clip's time, a horde agent that is new, changed
+its clip or moved more than 2 m in a tick) is drawn where it lands, never smeared across. A headless frame
 follows a whole tick and is drawn as that tick left it. Interpolation is only drawn: ticks, the state JSON and replays
 are the same with it or without it.
 

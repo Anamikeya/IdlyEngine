@@ -28,18 +28,31 @@ public:
     SceneView(const Scene &scene, const GameContent &content, const animation::AnimationSystem &animation,
               const std::map<EntityId, renderer::Pose> *host_poses = nullptr, std::function<renderer::Pose(EntityId)> ragdoll_pose = {});
 
+    // A frame's view of a run between two ticks (Milestone 11, render interpolation; PlaySession::frame_view): the
+    // animators' poses and the entities' places as drawn, in place of the tick's. Empty functions, or an empty answer
+    // for an entity, keep the tick's.
+    struct Drawing {
+        std::function<renderer::Pose(EntityId)> animator_pose;
+        std::function<std::optional<WorldTransform>(EntityId)> world;
+    };
+    SceneView(const Scene &scene, const GameContent &content, const animation::AnimationSystem &animation,
+              const std::map<EntityId, renderer::Pose> *host_poses, std::function<renderer::Pose(EntityId)> ragdoll_pose, Drawing drawing);
+
     const Scene &scene() const { return scene_; }
     const GameContent &content() const { return content_; }
     // The host's pose for the entity; null when it set none.
     renderer::Pose host_pose(EntityId) const;
-    // The pose the entity is drawn with now: the host's, else its ragdoll's, else its animator's. Null: its rest pose.
+    // The pose the entity is drawn with now: the host's, else its ragdoll's, else its animator's (as drawn, in a frame's
+    // view). Null: its rest pose.
     renderer::Pose shown_pose(EntityId) const;
     // The model-space transform of a joint of the entity's model as drawn now; empty when it has no such joint.
     std::optional<animation::JointMatrix> joint_model(EntityId, std::string_view joint) const;
     // What an attachment on the way up from `id` does to its scene transform: drawn = correction * scene. Identity when
-    // nothing is attached. `records` finds entities, so a frame can use its snapshot.
+    // nothing is attached. `records` finds entities, so a frame can use its snapshot. In a frame's view, "scene" is where
+    // the frame draws the entity and its parent, and the joint is as drawn.
     std::array<double, 16> attachment_correction(EntityId, const std::function<std::optional<EntityRecord>(EntityId)> &records) const;
-    // Where the entity is drawn: its scene transform, moved by the joint it or an ancestor is attached to.
+    // Where the entity is drawn: its scene transform (in a frame's view, where the frame draws it), moved by the joint it
+    // or an ancestor is attached to.
     std::optional<WorldTransform> drawn_world(EntityId) const;
     // A joint of the entity's model as drawn now (its pose, or its rest pose), in world space.
     std::optional<WorldTransform> joint_world(EntityId, std::string_view joint) const;
@@ -69,6 +82,7 @@ private:
     const animation::AnimationSystem &animation_;
     const std::map<EntityId, renderer::Pose> *host_poses_;
     std::function<renderer::Pose(EntityId)> ragdoll_pose_;
+    Drawing drawing_;
 };
 
 // What an animation system found binding its animators' graphs (AnimationSystem::take_issues, once per bind: a clip the

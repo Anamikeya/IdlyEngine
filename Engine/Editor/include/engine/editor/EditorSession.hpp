@@ -817,7 +817,7 @@ private:
     std::optional<runtime::GameContent::EffectSource> effect_source(const AssetRef &ref, std::string &problem) const { return content_.effect_source(ref, problem); }
     effects::ParticleSystem &shown_particles();
     const effects::ParticleSystem &shown_particles() const;
-    // Emitters of the shown scene, for its particle system.
+    // Emitters of the shown scene as a frame draws them, for its particle system.
     std::vector<effects::EmitterInput> emitter_inputs(const std::vector<EntityRecord> &entities, const std::function<void(const std::string &)> &problem) const;
     // Animators of the shown scene, for its animation system.
     std::vector<animation::AnimatorInput> animator_inputs(const std::vector<EntityRecord> &entities, const std::function<void(const std::string &)> &problem) const;
@@ -826,6 +826,8 @@ private:
     std::optional<assets::AssetMetadata> asset_meta(const AssetRef &ref) const { return content_.asset_meta(ref); }
     // How the shown scene is drawn now: its poses, attachments and ragdolls (Milestone 7).
     runtime::SceneView view() const;
+    // What a frame draws: in Play, the run between its last two ticks (PlaySession::frame_view, Milestone 11); else view().
+    runtime::SceneView frame_view() const;
     // What an attachment on the way up from `id` does to its scene transform: drawn = correction * scene. Identity when
     // nothing is attached. `records` finds entities, so a frame can use its snapshot.
     std::array<double, 16> attachment_correction(EntityId id, const std::function<std::optional<EntityRecord>(EntityId)> &records) const;

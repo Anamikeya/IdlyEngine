@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <functional>
 #include <memory>
 #include <string>
@@ -244,7 +245,7 @@ ENGINE_TEST(the_editors_play_and_the_player_draw_the_same_frames_between_ticks)
 	ENGINE_REQUIRE(start.has_value());
 	std::array<double, 3> before{}, after{start->matrix[12], start->matrix[13], start->matrix[14]};
 	std::uint64_t seen = p.game_->run().ticks();
-	int between = 0;
+	int between = 0, poses_between = 0;
 	for (int t = 1; t <= 600; ++t) {
 		const auto a = act(t / 3);
 		if (auto* game = e.session.game()) game->look(a.look_x / 3, a.look_y / 3);
@@ -264,6 +265,13 @@ ENGINE_TEST(the_editors_play_and_the_player_draw_the_same_frames_between_ticks)
 		for (std::size_t i = 0; i < ef.value()->objects.size(); ++i) {
 			ENGINE_REQUIRE(ef.value()->objects[i].entity == pf.value()->objects[i].entity);
 			ENGINE_REQUIRE(ef.value()->objects[i].world.matrix == pf.value()->objects[i].world.matrix);
+			// The same poses, drawn between the ticks too (Milestone 11).
+			const auto &ep = ef.value()->objects[i].pose, &pp = pf.value()->objects[i].pose;
+			ENGINE_REQUIRE((ep == nullptr) == (pp == nullptr));
+			if (ep) ENGINE_REQUIRE(*ep == *pp);
+			const auto alpha_now = p.game_->run().interpolation_alpha();
+			if (pp && alpha_now > 0.05 && alpha_now < 0.95)
+				if (const auto tick = p.game_->run().view().shown_pose(pf.value()->objects[i].entity); tick && *tick != *pp) ++poses_between;
 		}
 		// The player's view between where the last two ticks left it: at alpha 1 it would be exactly the newer.
 		const auto ticks = p.game_->run().ticks();
@@ -287,6 +295,86 @@ ENGINE_TEST(the_editors_play_and_the_player_draw_the_same_frames_between_ticks)
 		}
 	}
 	ENGINE_CHECK(between > 50);
+	ENGINE_CHECK(poses_between > 50); // The enemies' walks, drawn between their tick poses (Milestone 11).
+	nothing_went_wrong(e, p);
+	fs::remove_all(project);
+	fs::remove(pack);
+}
+
+// Horde agents between ticks (Milestone 11, slice 7) in both hosts: in the horde arena at 144 frames a second, the
+// editor's Play and the player draw every skinned agent's place and pose and every crowd instance alike, the agents
+// between their last two tick states (not where the tick left them), and the runs stay the same tick for tick.
+ENGINE_TEST(the_editors_play_and_the_player_draw_the_same_poses_and_crowds_between_ticks)
+{
+	const auto project = copy_sample("horde-interpolation");
+	fs::copy_file(sample / "horde_arena.scene", project / "horde_arena.scene");
+	{
+		std::ifstream in(project / "Game.project", std::ios::binary);
+		std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+		in.close();
+		const std::string from = "start_scene \"physics_shooter.scene\"";
+		const auto at = text.find(from);
+		ENGINE_REQUIRE(at != std::string::npos);
+		text.replace(at, from.size(), "start_scene \"horde_arena.scene\"");
+		std::ofstream(project / "Game.project", std::ios::binary | std::ios::trunc) << text;
+	}
+	const auto pack = cook(project);
+	EditorHost e(project, project / "horde_arena.scene");
+	PlayerHost p(pack);
+	ENGINE_REQUIRE(e.scene() == p.scene());
+	// Few skinned agents, so the rest are drawn in crowds.
+	e.session.horde_draw_options.skinned_budget = 4;
+	p.game_->run().horde_drawing().options.skinned_budget = 4;
+	constexpr std::chrono::nanoseconds frame_144{6'944'444};
+	int blended = 0, instances = 0;
+	for (int t = 1; t <= 1500; ++t) {
+		const auto a = act(t / 3);
+		if (auto* game = e.session.game()) game->look(a.look_x / 3, a.look_y / 3);
+		if (auto* game = p.game_->game()) game->look(a.look_x / 3, a.look_y / 3);
+		e.session.set_game_input(a.input);
+		p.game_->set_input(a.input);
+		e.session.update(frame_144);
+		p.game_->update(frame_144);
+		if (auto* game = e.session.game()) game->update_view();
+		if (auto* game = p.game_->game()) game->update_view();
+		const auto ef = e.session.frame(aspect);
+		const auto pf = p.game_->frame(aspect);
+		ENGINE_REQUIRE(static_cast<bool>(ef) && static_cast<bool>(pf));
+		same(e, p, t);
+		const auto& eo = ef.value()->objects;
+		const auto& po = pf.value()->objects;
+		ENGINE_REQUIRE(eo.size() == po.size());
+		const auto& run = p.game_->run();
+		const double alpha = run.interpolation_alpha();
+		for (std::size_t i = 0; i < eo.size(); ++i) {
+			ENGINE_REQUIRE(eo[i].entity == po[i].entity);
+			ENGINE_REQUIRE(eo[i].world.matrix == po[i].world.matrix);
+			ENGINE_REQUIRE((eo[i].pose == nullptr) == (po[i].pose == nullptr));
+			if (eo[i].pose) ENGINE_REQUIRE(*eo[i].pose == *po[i].pose);
+			ENGINE_REQUIRE((eo[i].crowd == nullptr) == (po[i].crowd == nullptr));
+			if (eo[i].crowd) {
+				const auto &x = eo[i].crowd->instances, &y = po[i].crowd->instances;
+				ENGINE_REQUIRE(x.size() == y.size());
+				for (std::size_t k = 0; k < x.size(); ++k)
+					ENGINE_REQUIRE(x[k].world == y[k].world && x[k].frame_a == y[k].frame_a && x[k].frame_b == y[k].frame_b && x[k].blend == y[k].blend &&
+						x[k].tint == y[k].tint);
+				instances += int(x.size());
+			}
+			// A skinned agent drawn between its ticks, not where the tick left it.
+			const std::uint64_t skinned_agents = renderer::runtime_object_base + 0x100000000ull;
+			if (po[i].entity >= skinned_agents && po[i].entity < skinned_agents + 0x100000000ull && alpha > 0.05 && alpha < 0.95) {
+				const auto* h = run.game()->horde();
+				const auto& ids = h->ids();
+				const auto at = std::find(ids.begin(), ids.end(), std::uint32_t(po[i].entity - skinned_agents));
+				ENGINE_REQUIRE(at != ids.end());
+				const auto tick = h->positions()[std::size_t(at - ids.begin())];
+				if (double(tick.x) != po[i].world.matrix[12] || double(tick.z) != po[i].world.matrix[14]) ++blended;
+			}
+		}
+	}
+	ENGINE_CHECK(blended > 50);
+	ENGINE_CHECK(instances > 0);
+	ENGINE_CHECK(e.game()->horde() != nullptr && e.game()->horde()->size() > 4);
 	nothing_went_wrong(e, p);
 	fs::remove_all(project);
 	fs::remove(pack);
@@ -414,4 +502,73 @@ return S
 	ENGINE_CHECK(contains(logged, "package_scene"));
 	fs::remove_all(project);
 	fs::remove(pack);
+}
+
+// A player with render interpolation off (the headless runner with --capture, Milestone 11): every frame shows the tick
+// it follows, even half way to the next. Each model where the scene has it with the pose the tick left it in (an
+// animator's or a ragdoll's), and each skinned horde agent where the tick left it, in the sample and the horde arena.
+ENGINE_TEST(a_player_drawing_no_interpolation_draws_poses_and_the_horde_as_the_tick_left_them)
+{
+	for (const std::string scene : {"physics_shooter.scene", "horde_arena.scene"}) {
+		const bool horde = scene == "horde_arena.scene";
+		const auto project = copy_sample(horde ? "no-interpolation-horde" : "no-interpolation-shooter");
+		if (horde) {
+			fs::copy_file(sample / scene, project / scene);
+			std::ifstream in(project / "Game.project", std::ios::binary);
+			std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+			in.close();
+			const std::string from = "start_scene \"physics_shooter.scene\"";
+			const auto at = text.find(from);
+			ENGINE_REQUIRE(at != std::string::npos);
+			text.replace(at, from.size(), "start_scene \"horde_arena.scene\"");
+			std::ofstream(project / "Game.project", std::ios::binary | std::ios::trunc) << text;
+		}
+		const auto pack = cook(project);
+		PlayerHost p(pack);
+		p.game_->set_interpolation(false);
+		p.game_->run().horde_drawing().options.skinned_budget = 4;
+		constexpr std::chrono::nanoseconds frame_144{6'944'444};
+		int poses = 0, agents = 0;
+		for (int t = 1; t <= 900; ++t) {
+			const auto a = act(t / 3);
+			if (auto* game = p.game_->game()) game->look(a.look_x / 3, a.look_y / 3);
+			p.game_->set_input(a.input);
+			p.game_->update(frame_144);
+			if (auto* game = p.game_->game()) game->update_view();
+			const auto pf = p.game_->frame(aspect);
+			ENGINE_REQUIRE(static_cast<bool>(pf));
+			const auto& run = p.game_->run();
+			const double alpha = run.interpolation_alpha();
+			if (!(alpha > 0.05 && alpha < 0.95)) continue;
+			const auto view = run.view();
+			const std::uint64_t skinned_agents = renderer::runtime_object_base + 0x100000000ull;
+			for (const auto& object : pf.value()->objects) {
+				if (object.entity < renderer::runtime_object_base) {
+					const auto world = run.scene().world_transform(object.entity);
+					ENGINE_REQUIRE(world.has_value());
+					ENGINE_REQUIRE(object.world.matrix == world->matrix);
+					const auto tick = view.shown_pose(object.entity);
+					ENGINE_REQUIRE((tick == nullptr) == (object.pose == nullptr));
+					if (tick) {
+						ENGINE_REQUIRE(*tick == *object.pose);
+						++poses;
+					}
+				} else if (object.entity >= skinned_agents && object.entity < skinned_agents + 0x100000000ull) {
+					const auto* h = run.game()->horde();
+					ENGINE_REQUIRE(h != nullptr);
+					const auto& ids = h->ids();
+					const auto at = std::find(ids.begin(), ids.end(), std::uint32_t(object.entity - skinned_agents));
+					ENGINE_REQUIRE(at != ids.end());
+					const auto tick = h->positions()[std::size_t(at - ids.begin())];
+					ENGINE_REQUIRE(object.world.matrix[12] == double(tick.x) && object.world.matrix[14] == double(tick.z));
+					++agents;
+				}
+			}
+		}
+		if (horde) ENGINE_CHECK(agents > 100);
+		else ENGINE_CHECK(poses > 100);
+		p.game_.reset();
+		fs::remove_all(project);
+		fs::remove(pack);
+	}
 }

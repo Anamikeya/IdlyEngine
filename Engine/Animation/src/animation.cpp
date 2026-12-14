@@ -575,6 +575,7 @@ struct Graph {
 	int start = 0;
 	std::vector<GraphEntry> stack; // Oldest first; the last is the target.
 	double fade = 0, fade_elapsed = 0; // The target's weight ramp while fade > 0.
+	bool cut = false; // A state pushed with no blend since the last pose: drawn where it lands (render interpolation).
 };
 
 int find_index(const auto& items, std::string_view name)
@@ -745,6 +746,7 @@ void push(Graph& g, GraphEntry e, double blend)
 		g.stack.clear();
 		g.stack.push_back(std::move(e));
 		g.fade = g.fade_elapsed = 0;
+		g.cut = true;
 		return;
 	}
 	const auto w = entry_weights(g);
@@ -838,6 +840,10 @@ struct Instance {
 	Pose pose;
 	Pose previous_pose; // Before the last update, for how fast the pose moves (D7).
 	bool dirty = true;
+	// Render interpolation (Milestone 11): `cut` says previous_pose to pose is a jump, never drawn between; `cut_next`
+	// that the next pose made is one (a play() with no crossfade). The blend drawn, kept per tick and alpha.
+	bool cut = false, cut_next = false;
+	mutable PoseBlend drawn;
 	// An animation graph (Milestone 11): its data as given, bound to the clips; null without one.
 	std::shared_ptr<const assets::AnimGraphData> graph_data;
 	std::unique_ptr<Graph> graph;
@@ -847,6 +853,17 @@ struct Instance {
 
 const ClipSet::Impl& set_of(const Instance& inst) { return inst.clips->impl(); }
 const Rig::Impl& rig_of(const Instance& inst) { return set_of(inst).rig->impl(); }
+
+// Whether a cut waits for the next pose made (a play() or a graph's state with no blend), forgetting it.
+bool take_cut(Instance& inst)
+{
+	const bool cut = inst.cut_next || (inst.graph && inst.graph->cut);
+	inst.cut_next = false;
+	if (inst.graph) {
+		inst.graph->cut = false;
+	}
+	return cut;
+}
 
 double clip_duration(const Instance& inst, int clip)
 {
@@ -1333,12 +1350,15 @@ void AnimationSystem::set_animators(std::span<const AnimatorInput> animators)
 			inst.world = input.world;
 			inst.dirty = inst.dirty || !inst.chains.empty();
 		}
+		const bool jumped = take_cut(inst);
 		if (inst.dirty) {
 			Impl::compute(inst);
 		}
 		// Starting again is a jump, not movement.
 		if (restart || !inst.previous_pose) {
 			inst.previous_pose = inst.pose;
+		} else if (jumped) {
+			inst.cut = true; // A cut asked for since the tick, posed now: drawn where it lands.
 		}
 		next.emplace(input.entity, std::move(inst));
 	}
@@ -1356,6 +1376,7 @@ void AnimationSystem::update(double seconds)
 		if (inst.dirty) {
 			Impl::compute(inst);
 		}
+		inst.cut = take_cut(inst);
 	}
 }
 
@@ -1366,6 +1387,8 @@ void AnimationSystem::restart()
 		reset(inst);
 		Impl::compute(inst);
 		inst.previous_pose = inst.pose;
+		(void)take_cut(inst);
+		inst.cut = false;
 	}
 	impl_->events.clear();
 }
@@ -1380,6 +1403,18 @@ Pose AnimationSystem::previous_pose(std::uint64_t entity) const
 {
 	const auto* inst = impl_->find(entity);
 	return inst ? inst->previous_pose : nullptr;
+}
+
+Pose AnimationSystem::drawn_pose(std::uint64_t entity, double alpha) const
+{
+	const auto* inst = impl_->find(entity);
+	if (!inst) {
+		return nullptr;
+	}
+	if (!(alpha < 1) || inst->cut || !inst->previous_pose || inst->previous_pose == inst->pose) {
+		return inst->pose;
+	}
+	return inst->drawn.at(inst->previous_pose, inst->pose, alpha);
 }
 
 std::optional<JointMatrix> AnimationSystem::joint_model(std::uint64_t entity, std::string_view joint) const
@@ -1535,6 +1570,7 @@ Result<void> AnimationSystem::play(std::uint64_t entity, std::string_view clip, 
 	} else {
 		inst->previous = Layer{};
 		inst->fade = inst->fade_elapsed = 0;
+		inst->cut_next = true;
 	}
 	inst->current = Layer{static_cast<int>(*found), 0, loop, true};
 	inst->dirty = true;
@@ -1593,6 +1629,8 @@ Result<void> AnimationSystem::set_time(std::uint64_t entity, double seconds)
 		g.stack.back().base = 1;
 		g.fade = g.fade_elapsed = 0;
 		Impl::compute(*inst);
+		(void)take_cut(*inst);
+		inst->cut = true; // A jump in time: drawn where it lands.
 		return {};
 	}
 	if (inst->current.clip < 0) {
@@ -1606,6 +1644,8 @@ Result<void> AnimationSystem::set_time(std::uint64_t entity, double seconds)
 	inst->previous = Layer{};
 	inst->fade = inst->fade_elapsed = 0;
 	Impl::compute(*inst);
+	(void)take_cut(*inst);
+	inst->cut = true; // A jump in time: drawn where it lands.
 	return {};
 }
 
@@ -1810,6 +1850,167 @@ Pose place_joints(std::span<const int> parents, std::span<const JointMatrix> bas
 		}
 	}
 	return out;
+}
+
+namespace {
+
+// A model-space joint transform as translation, rotation (x, y, z, w) and scale along its own axes. A mirrored one
+// (negative determinant) keeps the mirror on its x scale. `sheared`: its axes are not at right angles (a joint under a
+// parent scaled unevenly), so translation, rotation and scale do not make it again.
+struct Split {
+	std::array<double, 3> t{}, s{};
+	std::array<double, 4> q{};
+	bool mirrored = false, sheared = false;
+};
+
+Split split(const JointMatrix& m)
+{
+	Split out;
+	out.t = {m[12], m[13], m[14]};
+	std::array<std::array<double, 3>, 3> c{};
+	for (int k = 0; k < 3; ++k) {
+		c[k] = {m[4 * k], m[4 * k + 1], m[4 * k + 2]};
+		out.s[k] = std::sqrt(c[k][0] * c[k][0] + c[k][1] * c[k][1] + c[k][2] * c[k][2]);
+	}
+	const double det = c[0][0] * (c[1][1] * c[2][2] - c[1][2] * c[2][1]) - c[1][0] * (c[0][1] * c[2][2] - c[0][2] * c[2][1]) +
+					   c[2][0] * (c[0][1] * c[1][2] - c[0][2] * c[1][1]);
+	out.mirrored = det < 0;
+	if (out.mirrored) {
+		out.s[0] = -out.s[0];
+	}
+	for (int k = 0; k < 3; ++k) {
+		const double len = out.s[k];
+		for (auto& v : c[k]) {
+			v = len != 0 ? v / len : 0;
+		}
+	}
+	const auto dot = [&](int i, int k) { return c[i][0] * c[k][0] + c[i][1] * c[k][1] + c[i][2] * c[k][2]; };
+	out.sheared = !(out.s[0] != 0 && out.s[1] != 0 && out.s[2] != 0) || std::abs(dot(0, 1)) > 1e-4 || std::abs(dot(0, 2)) > 1e-4 ||
+				  std::abs(dot(1, 2)) > 1e-4;
+	// Rotation matrix (columns c) to a quaternion, from its largest component for precision.
+	const double m00 = c[0][0], m11 = c[1][1], m22 = c[2][2];
+	const double trace = m00 + m11 + m22;
+	auto& q = out.q;
+	if (trace > 0) {
+		const double r = std::sqrt(1 + trace) * 2;
+		q = {(c[1][2] - c[2][1]) / r, (c[2][0] - c[0][2]) / r, (c[0][1] - c[1][0]) / r, r / 4};
+	} else if (m00 > m11 && m00 > m22) {
+		const double r = std::sqrt(1 + m00 - m11 - m22) * 2;
+		q = {r / 4, (c[1][0] + c[0][1]) / r, (c[2][0] + c[0][2]) / r, (c[1][2] - c[2][1]) / r};
+	} else if (m11 > m22) {
+		const double r = std::sqrt(1 + m11 - m00 - m22) * 2;
+		q = {(c[1][0] + c[0][1]) / r, r / 4, (c[2][1] + c[1][2]) / r, (c[2][0] - c[0][2]) / r};
+	} else {
+		const double r = std::sqrt(1 + m22 - m00 - m11) * 2;
+		q = {(c[2][0] + c[0][2]) / r, (c[2][1] + c[1][2]) / r, r / 4, (c[0][1] - c[1][0]) / r};
+	}
+	return out;
+}
+
+std::array<double, 4> slerp_short(std::array<double, 4> a, std::array<double, 4> b, double t)
+{
+	double dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+	if (dot < 0) {
+		for (auto& v : b) {
+			v = -v;
+		}
+		dot = -dot;
+	}
+	double wa = 1 - t, wb = t;
+	if (dot < 0.9995) {
+		const double angle = std::acos(std::min(dot, 1.0));
+		const double s = std::sin(angle);
+		wa = std::sin((1 - t) * angle) / s;
+		wb = std::sin(t * angle) / s;
+	}
+	std::array<double, 4> q{};
+	double len = 0;
+	for (int k = 0; k < 4; ++k) {
+		q[k] = wa * a[k] + wb * b[k];
+		len += q[k] * q[k];
+	}
+	len = std::sqrt(len);
+	for (auto& v : q) {
+		v = len > 0 ? v / len : 0;
+	}
+	if (!(len > 0)) {
+		q[3] = 1;
+	}
+	return q;
+}
+
+JointMatrix compose(const std::array<double, 3>& t, const std::array<double, 4>& q, const std::array<double, 3>& s)
+{
+	const double x = q[0], y = q[1], z = q[2], w = q[3];
+	const double r[3][3] = {
+		{1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w)},
+		{2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w)},
+		{2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)},
+	}; // r[k] is column k.
+	JointMatrix m{};
+	for (int k = 0; k < 3; ++k) {
+		for (int i = 0; i < 3; ++i) {
+			m[4 * k + i] = static_cast<float>(r[k][i] * s[k]);
+		}
+	}
+	m[12] = static_cast<float>(t[0]);
+	m[13] = static_cast<float>(t[1]);
+	m[14] = static_cast<float>(t[2]);
+	m[15] = 1;
+	return m;
+}
+
+} // namespace
+
+Pose blend_poses(const Pose& from, const Pose& to, double t)
+{
+	if (!from || !to || from == to || from->size() != to->size() || !(t < 1)) {
+		return to;
+	}
+	// Nothing moved (a ragdoll at rest, a held clip): the pose itself, so a renderer has nothing new to upload.
+	if (*from == *to) {
+		return to;
+	}
+	if (!(t > 0)) {
+		return from;
+	}
+	auto out = std::make_shared<std::vector<JointMatrix>>(to->size());
+	for (std::size_t j = 0; j < to->size(); ++j) {
+		const auto& a = (*from)[j];
+		const auto& b = (*to)[j];
+		if (a == b) {
+			(*out)[j] = b;
+			continue;
+		}
+		const Split sa = split(a), sb = split(b);
+		// Sheared, flat, or mirrored at one end only: the matrices themselves lerped, so the joint still starts at `from`
+		// and ends at `to` with no jump (a split would drop the shear, or pass the scale through 0).
+		if (sa.sheared || sb.sheared || sa.mirrored != sb.mirrored) {
+			for (std::size_t k = 0; k < 16; ++k) {
+				(*out)[j][k] = static_cast<float>(double(a[k]) + (double(b[k]) - double(a[k])) * t);
+			}
+			continue;
+		}
+		std::array<double, 3> position{}, scale{};
+		for (int k = 0; k < 3; ++k) {
+			position[k] = sa.t[k] + (sb.t[k] - sa.t[k]) * t;
+			scale[k] = sa.s[k] + (sb.s[k] - sa.s[k]) * t;
+		}
+		(*out)[j] = compose(position, slerp_short(sa.q, sb.q, t), scale);
+	}
+	return out;
+}
+
+Pose PoseBlend::at(const Pose& from, const Pose& to, double t)
+{
+	if (blended_ && from == from_ && to == to_ && t == t_) {
+		return blended_;
+	}
+	from_ = from;
+	to_ = to;
+	t_ = t;
+	blended_ = blend_poses(from, to, t);
+	return blended_;
 }
 
 } // namespace engine::animation

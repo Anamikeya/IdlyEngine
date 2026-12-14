@@ -75,6 +75,19 @@ Result<void> PlaySession::load_scene(std::string scene) {
 SceneView PlaySession::view() const {
     return SceneView(scene_, content_, animation_, options_.host_poses, [this](EntityId id) { return ragdoll_pose(id); });
 }
+SceneView PlaySession::frame_view() const {
+    SceneView::Drawing drawing;
+    drawing.animator_pose = [this, alpha = pose_alpha()](EntityId id) { return animation_.drawn_pose(id, alpha); };
+    drawing.world = [this](EntityId id) { return drawn_world(id); };
+    return SceneView(scene_, content_, animation_, options_.host_poses, [this](EntityId id) { return drawn_ragdoll_pose(id); }, std::move(drawing));
+}
+renderer::Pose PlaySession::drawn_ragdoll_pose(EntityId id) const {
+    const auto run = ragdolls_.find(id);
+    if (run == ragdolls_.end()) return nullptr;
+    const double alpha = pose_alpha();
+    if (!(alpha < 1)) return run->second.pose;
+    return run->second.drawn.at(run->second.previous, run->second.pose, alpha);
+}
 double PlaySession::interpolation_alpha() const {
     if (paused_) return 1;
     return std::clamp(double(accumulated_.count()) / double(fixed_step.count()), 0.0, 1.0);
@@ -118,6 +131,8 @@ void PlaySession::resume() {
     // Everything is drawn where it is until the next tick ends, which then blends on from there.
     history_.clear();
     debris_before_.clear();
+    horde_drawing_.forget_tick();
+    poses_between_ = false;
     if (game_) game_->resume();
 }
 void PlaySession::set_input(const gameplay::InputFrame &input) {
@@ -163,6 +178,7 @@ void PlaySession::tick() {
     history_.begin_tick(scene_);
     debris_before_.clear();
     for (const auto &piece : physics_->debris()) debris_before_.emplace(piece.id, piece.pose);
+    horde_drawing_.begin_tick(game_ ? game_->horde() : nullptr);
     if (game_) game_->pre_physics();
     const auto before_scripts = std::chrono::steady_clock::now();
     if (scripts_) {
@@ -231,6 +247,7 @@ void PlaySession::tick() {
         scripts_took += std::chrono::steady_clock::now() - before_late_scripts;
     }
     history_.end_tick(scene_);
+    poses_between_ = true;
     const auto end = std::chrono::steady_clock::now();
     if (auto *timing = options_.timing) {
         ++timing->ticks;
@@ -293,6 +310,7 @@ Result<void> PlaySession::start_ragdoll(EntityId id, std::optional<std::pair<Vec
     run.id = made.value();
     run.base = *now;
     run.pose = now;
+    run.previous = now; // Drawn as it fell until its bodies have moved it.
     ragdolls_[id] = std::move(run);
     // A ragdolled animator's graph takes no transitions, as it takes no clip requests (Milestone 11).
     (void)animation_.hold_graph(id, true);
@@ -342,6 +360,7 @@ void PlaySession::pose_ragdolls() {
             std::copy_n(glm::value_ptr(model), 16, m.begin());
             placed[j] = m;
         }
+        run.previous = run.pose;
         if (auto posed = animation::place_joints(run.parents, run.base, placed)) run.pose = std::move(posed);
         ++it;
     }

@@ -28,6 +28,9 @@ physics::RagdollSettings ragdoll_settings(const RagdollComponent &r) {
 SceneView::SceneView(const Scene &scene, const GameContent &content, const animation::AnimationSystem &animation,
                      const std::map<EntityId, renderer::Pose> *host_poses, std::function<renderer::Pose(EntityId)> ragdoll_pose)
     : scene_(scene), content_(content), animation_(animation), host_poses_(host_poses), ragdoll_pose_(std::move(ragdoll_pose)) {}
+SceneView::SceneView(const Scene &scene, const GameContent &content, const animation::AnimationSystem &animation,
+                     const std::map<EntityId, renderer::Pose> *host_poses, std::function<renderer::Pose(EntityId)> ragdoll_pose, Drawing drawing)
+    : scene_(scene), content_(content), animation_(animation), host_poses_(host_poses), ragdoll_pose_(std::move(ragdoll_pose)), drawing_(std::move(drawing)) {}
 
 renderer::Pose SceneView::host_pose(EntityId id) const {
     if (!host_poses_) return nullptr;
@@ -38,6 +41,7 @@ renderer::Pose SceneView::shown_pose(EntityId id) const {
     if (auto host = host_pose(id)) return host;
     if (ragdoll_pose_)
         if (auto lying = ragdoll_pose_(id)) return lying;
+    if (drawing_.animator_pose) return drawing_.animator_pose(id);
     return animation_.pose(id);
 }
 std::optional<animation::JointMatrix> SceneView::joint_model(EntityId id, std::string_view joint) const {
@@ -57,6 +61,7 @@ std::optional<animation::JointMatrix> SceneView::joint_model(EntityId id, std::s
 }
 std::array<double, 16> SceneView::attachment_correction(EntityId id, const std::function<std::optional<EntityRecord>(EntityId)> &records) const {
     // Each attachment moves its subtree by W(parent) * joint * W(parent)^-1; outer ones apply first (Milestone 5, D2).
+    // In a frame's view W is the parent where the frame draws it, so the item follows the drawn parent and joint.
     std::vector<std::pair<EntityId, std::string>> attachments;
     std::set<EntityId> seen;
     for (auto record = records(id); record && seen.insert(record->id).second; record = record->parent ? records(record->parent) : std::nullopt)
@@ -64,7 +69,8 @@ std::array<double, 16> SceneView::attachment_correction(EntityId id, const std::
     glm::dmat4 correction(1);
     for (auto it = attachments.rbegin(); it != attachments.rend(); ++it) {
         const auto joint = joint_model(it->first, it->second);
-        const auto parent = scene_.world_transform(it->first);
+        auto parent = drawing_.world ? drawing_.world(it->first) : std::nullopt;
+        if (!parent) parent = scene_.world_transform(it->first);
         if (!joint || !parent) continue; // An unknown joint leaves it on its parent.
         const auto w = glm::make_mat4(parent->matrix.data());
         correction = correction * w * glm::dmat4(glm::make_mat4(joint->data())) * glm::inverse(w);
@@ -74,7 +80,8 @@ std::array<double, 16> SceneView::attachment_correction(EntityId id, const std::
     return out;
 }
 std::optional<WorldTransform> SceneView::drawn_world(EntityId id) const {
-    const auto world = scene_.world_transform(id);
+    auto world = drawing_.world ? drawing_.world(id) : std::nullopt;
+    if (!world) world = scene_.world_transform(id);
     if (!world) return std::nullopt;
     const auto correction = attachment_correction(id, [this](EntityId at) { return scene_.inspect(at); });
     if (correction == animation::identity) return world;

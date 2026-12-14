@@ -191,7 +191,10 @@ ENGINE_TEST(play_mode_animates_with_the_fixed_ticks_and_stop_returns_to_the_prev
 	for (int i = 0; i < 6; ++i) s.update(std::chrono::nanoseconds(5 * EditorSession::fixed_step));
 	ENGINE_CHECK_EQ(s.runtime_ticks(), std::uint64_t{30});
 	ENGINE_CHECK_NEAR(s.animation().status(bar)->time, 0.5, 1e-6);
-	ENGINE_CHECK_NEAR(tip_x(frame_of(s), bar), 0.5, 2e-3);
+	ENGINE_CHECK_NEAR((*s.animation().pose(bar))[1][12], 0.5, 2e-3);
+	// The frame is drawn between the last two ticks (Milestone 11), as a moving body is: the update ended on a tick
+	// (alpha 0), so it shows where tick 29 left the bar, a tick behind the pose.
+	ENGINE_CHECK_NEAR(tip_x(frame_of(s), bar), 29.0 / 60, 2e-3);
 	// Gameplay's controls work in Play and touch no scene: a quarter-second crossfade to Hold, 6 ticks in.
 	ENGINE_REQUIRE(s.animation().play(bar, "Hold", 0.25));
 	s.update(std::chrono::nanoseconds(5 * EditorSession::fixed_step));
