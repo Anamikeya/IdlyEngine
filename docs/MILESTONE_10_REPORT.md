@@ -6,6 +6,8 @@ only half checked:** Claude Code itself never ran a model turn against the edito
 PC is signed out. It connected and listed the tools. The same steps were then driven through the real relay by a small
 scripted client, and they all passed. That is not the same check: the scripted client's calls were written in
 advance (positions, script, the prompt's route), where Claude Code would have had to choose them.
+**Checked after the merge (2026-12-14):** once the user signed the CLI in, Claude Code ran the same prompt against a
+hidden editor and did the whole task itself (see "Claude Code run, 2026-12-14" below).
 
 ## Verdict
 
@@ -111,8 +113,7 @@ whole window instead of the 3D Viewport.
 
 ## Not verified
 
-- **Claude Code doing the task itself.** The CLI must be signed in (`claude auth login`) and step 3 of
-  `docs/evidence/m10-mcp/README.md` rerun with `claude_code_prompt.txt`. No one signed in for this run.
+- **Claude Code doing the task itself:** not verified at the close; **done on 2026-12-14**, below.
 - **Claude Code set up the way `docs/MCP.md` says:** `claude mcp add`, or the project's `.mcp.json` and its approval
   prompt. The CLI runs used an `--mcp-config` file instead.
 - **The Third Person template walked with real keys,** and its look on screen while moving (crossfades, lighting,
@@ -136,6 +137,32 @@ whole window instead of the 3D Viewport.
   an `engine.camera` Lua table.
 - From the plan's "left for later": packaging through MCP, MCP resources and prompts, other machines, a headless
   editor.
+
+## Claude Code run, 2026-12-14
+
+After the merge, with the CLI signed in (claude.ai subscription, CLI 2.1.346), step 3 of
+`docs/evidence/m10-mcp/README.md` was run with the unchanged `claude_code_prompt.txt`: a fresh copy of the Third
+Person template, the editor started with `--hidden --mcp --mcp-dir <scratch> --config-dir <scratch>`, and
+`claude -p` with only the `gameengine` tools allowed. The binaries were a copy of `build-m8-windows-msvc-release/bin`
+at `efdebb3` plus Milestone 11 slice 1's uncommitted asset-type work (nothing the MCP tools use).
+
+- Claude Code chose every call itself: 58 turns, 187 s, 52 tool calls, no tool errors (`editor_status` 3,
+  `scene_entities` 1, `entity_get` 24, `script_read` 3, `assets_list` 1, `entity_create` 3, `script_check` 1,
+  `script_write` 1, `asset_info` 1, `play` 1, `game_input` 10, `game_state` 4, `viewport_capture` 1, `stop` 1,
+  `scene_save` 1, `log_read` 1).
+- It made `Yard Platform` (31, 3 x 1 x 3 m at x -7, z -53), `Yard Ramp` (32, tilted 27 degrees up to it) and
+  `Corridor Door` (33, kinematic, across the corridor entrance) with a new `Scripts/Door.lua` that slides it up when
+  the Player is within 3 m; it drove the Player through the opened door to the goal (phase `won`, "Goal reached"),
+  captured the viewport at the goal, stopped and saved. Undo history: `MCP: Create Yard Platform`,
+  `MCP: Create Yard Ramp`, `MCP: Create Corridor Door`; the scene not dirty after the save.
+- Checked apart from its own report: the saved level, played headless with the template's recorded walk
+  (`Tests/walk_to_goal.txt`, 900 ticks), ends `won` with the door at y 4.7 (opened); the capture shows the character
+  on the goal pad. It said itself that it did not walk up its ramp.
+- Not checked: `claude mcp add` or the template's `.mcp.json` with its approval prompt (an `--mcp-config` file again).
+
+Evidence: `docs/evidence/m10-mcp/claude-code-2026-12-14/` (the transcript with the session's plugin and command
+lists removed, the config with the scratch path replaced, the saved scene, `Door.lua`, the capture, the final
+`editor_status`, the headless state).
 
 ## Known issues
 
