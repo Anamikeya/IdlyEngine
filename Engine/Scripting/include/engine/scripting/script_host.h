@@ -130,6 +130,33 @@ public:
 	[[nodiscard]] virtual bool character_grounded(EntityId entity) const = 0;
 	[[nodiscard]] virtual Vector3 character_velocity(EntityId entity) const = 0;
 
+	// ---- The third-person camera (Milestone 11): when the game has one (a third_person_camera behavior with something
+	// to follow). Without one all but has_camera() throw. Angles are in radians, as ThirdPersonCamera keeps them: yaw
+	// about +Y (0 looks down -Z), pitch up from level; the runtime gives scripts degrees. Changes act at once on the
+	// camera's angles and settings; its next tick places the camera entity ----
+	[[nodiscard]] virtual bool has_camera() const = 0;
+	// 0 once that entity is gone (the camera then stays where it was).
+	[[nodiscard]] virtual EntityId camera_entity() const = 0;
+	[[nodiscard]] virtual EntityId camera_target() const = 0;
+	// An entity of the scene that is neither the camera nor under it, or it throws.
+	virtual void camera_set_target(EntityId target) = 0;
+	[[nodiscard]] virtual double camera_yaw() const = 0;
+	[[nodiscard]] virtual double camera_pitch() const = 0;
+	// By these angles, the pitch kept within the camera's limits; as a look does, it stops the drift behind the target
+	// for the camera's recenter_delay. Numbers that are not finite throw.
+	virtual void camera_turn(double yaw, double pitch) = 0;
+	virtual void camera_set_angles(double yaw, double pitch) = 0;
+	virtual void camera_switch_shoulder() = 0;
+	[[nodiscard]] virtual double camera_side() const = 0; // +1: over the right shoulder, -1: the left.
+	// The arm's length when nothing is in the way, m. A distance that is not finite, or outside 0 to
+	// ThirdPersonCamera::max_distance (1000), throws.
+	[[nodiscard]] virtual double camera_distance() const = 0;
+	virtual void camera_set_distance(double distance) = 0;
+	// Where the camera looks, flattened onto the ground: a unit vector along its yaw.
+	[[nodiscard]] virtual Vector3 camera_forward() const = 0;
+	// Where its last tick put it; before its first tick, where the camera entity is.
+	[[nodiscard]] virtual Vector3 camera_position() const = 0;
+
 	// ---- Scenes (Milestone 7, D7). With or without a game ----
 	// Asks for the run to go on in another scene of the project, named as Game.project names scenes ("levels/two.scene"):
 	// once this tick ends, the host starts that scene fresh in place of this one. The last call in a tick wins. A name

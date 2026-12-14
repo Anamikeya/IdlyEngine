@@ -307,6 +307,16 @@ struct Game::Impl {
 	}
 	double random(double low, double high) { return low + (high - low) * random01(); }
 	bool alive(EntityId id) const { return scene.native(id) != 0 && !removing.contains(id); }
+	// The third-person camera moves what hangs under it, so it can follow neither itself nor anything below it.
+	bool on_orbit_camera(EntityId id) const
+	{
+		for (std::optional<EntityId> at = id; at && *at != 0; at = scene.parent_of(*at)) {
+			if (*at == orbit_camera) {
+				return true;
+			}
+		}
+		return false;
+	}
 	GameState& state() { return *world.try_get_mut<GameState>(); }
 	const GameState& state() const { return *world.try_get_mut<GameState>(); }
 
@@ -540,13 +550,15 @@ struct Game::Impl {
 		// as authored.
 		if (orbit) {
 			const auto wanted = orbit_wanted_target >= 1 && orbit_wanted_target < 1.8e19 ? EntityId(orbit_wanted_target) : EntityId{0};
-			if (wanted && wanted != orbit_camera && scene.native(wanted)) {
+			const bool under_camera = wanted && on_orbit_camera(wanted);
+			if (wanted && !under_camera && scene.native(wanted)) {
 				orbit_target = wanted;
 			} else if (!characters.empty()) {
 				orbit_target = characters.begin()->first;
 			}
 			if (wanted && orbit_target != wanted) {
-				issues.push_back("Third-person camera target " + std::to_string(wanted) + " is not an entity of the scene");
+				issues.push_back("Third-person camera target " + std::to_string(wanted) +
+					(under_camera ? " is the camera or hangs under it" : " is not an entity of the scene"));
 			}
 			if (!orbit_target) {
 				issues.push_back("Third-person camera has nothing to follow: give it a target, or add a character_mover");
@@ -1725,8 +1737,20 @@ bool Game::character_jump(EntityId entity)
 }
 
 const ThirdPersonCamera* Game::third_person_camera() const noexcept { return impl_->orbit ? &*impl_->orbit : nullptr; }
+ThirdPersonCamera* Game::third_person_camera() noexcept { return impl_->orbit ? &*impl_->orbit : nullptr; }
 EntityId Game::third_person_camera_entity() const noexcept { return impl_->orbit_camera; }
 EntityId Game::third_person_target() const noexcept { return impl_->orbit_target; }
+bool Game::set_third_person_target(EntityId target)
+{
+	auto& g = *impl_;
+	if (!g.orbit || target == 0 || !g.alive(target) || g.on_orbit_camera(target)) return false;
+	if (target != g.orbit_target) {
+		g.orbit_target = target;
+		// Its speed is measured afresh: the step from the old target to the new one is no movement.
+		g.orbit_last.reset();
+	}
+	return true;
+}
 bool Game::switch_shoulder()
 {
 	if (!impl_->orbit) return false;

@@ -575,6 +575,76 @@ void ScriptWorld::character_jump(EntityId entity)
 }
 bool ScriptWorld::character_grounded(EntityId entity) const { return the_character(game_, *this, entity).grounded; }
 Vector3 ScriptWorld::character_velocity(EntityId entity) const { return from_physics(the_character(game_, *this, entity).velocity); }
+namespace {
+gameplay::ThirdPersonCamera& the_camera(gameplay::Game* game)
+{
+	auto* camera = game ? game->third_person_camera() : nullptr;
+	if (!camera) throw std::runtime_error("This scene has no third-person camera: give a camera a third_person_camera behavior and something to follow");
+	return *camera;
+}
+void check_finite(double a, double b, const char* what)
+{
+	if (!std::isfinite(a) || !std::isfinite(b)) throw std::runtime_error(std::string("the camera's ") + what + " are two finite numbers");
+}
+} // namespace
+// 0 (nil in Lua) once the entity is gone.
+EntityId ScriptWorld::camera_entity() const
+{
+	(void)the_camera(game_);
+	const EntityId camera = game_->third_person_camera_entity();
+	return exists(camera) ? camera : 0;
+}
+EntityId ScriptWorld::camera_target() const
+{
+	(void)the_camera(game_);
+	const EntityId target = game_->third_person_target();
+	return exists(target) ? target : 0;
+}
+void ScriptWorld::camera_set_target(EntityId target)
+{
+	(void)the_camera(game_);
+	const EntityId camera = game_->third_person_camera_entity();
+	for (EntityId at = exists(target) ? target : 0; at != 0; at = scene_.parent_of(at).value_or(0))
+		if (at == camera) throw std::runtime_error("the third-person camera cannot follow itself or anything under it");
+	if (!exists(target) || !game_->set_third_person_target(target))
+		throw std::runtime_error("the third-person camera cannot follow entity " + std::to_string(target) + ": it is not an entity of the scene");
+}
+double ScriptWorld::camera_yaw() const { return the_camera(game_).state().yaw; }
+double ScriptWorld::camera_pitch() const { return the_camera(game_).state().pitch; }
+void ScriptWorld::camera_turn(double yaw, double pitch)
+{
+	auto& camera = the_camera(game_);
+	check_finite(yaw, pitch, "turns");
+	camera.turn(yaw, pitch);
+}
+void ScriptWorld::camera_set_angles(double yaw, double pitch)
+{
+	auto& camera = the_camera(game_);
+	check_finite(yaw, pitch, "angles");
+	camera.set_angles(yaw, pitch);
+}
+void ScriptWorld::camera_switch_shoulder() { the_camera(game_).switch_shoulder(); }
+double ScriptWorld::camera_side() const { return the_camera(game_).state().side; }
+double ScriptWorld::camera_distance() const { return the_camera(game_).settings().distance; }
+void ScriptWorld::camera_set_distance(double distance)
+{
+	auto& camera = the_camera(game_);
+	if (!std::isfinite(distance) || distance < 0 || distance > gameplay::ThirdPersonCamera::max_distance)
+		throw std::runtime_error("the camera's distance is a number of metres from 0 to " +
+			std::to_string(static_cast<int>(gameplay::ThirdPersonCamera::max_distance)));
+	camera.set_distance(distance);
+}
+Vector3 ScriptWorld::camera_forward() const
+{
+	const double yaw = the_camera(game_).state().yaw;
+	return {-std::sin(yaw), 0, -std::cos(yaw)};
+}
+Vector3 ScriptWorld::camera_position() const
+{
+	const auto& state = the_camera(game_).state();
+	if (state.started) return {state.position.x, state.position.y, state.position.z};
+	return world_position(game_->third_person_camera_entity());
+}
 void ScriptWorld::announce(std::string_view message) { game().announce(message); }
 void ScriptWorld::damage(EntityId entity, double amount, const Vector3& point) { game().damage(entity, amount, to_physics(point)); }
 std::optional<double> ScriptWorld::health(EntityId entity) const { return game_ ? game_->health(entity) : std::nullopt; }

@@ -150,6 +150,20 @@ public:
 	void character_jump(EntityId entity) override;
 	bool character_grounded(EntityId entity) const override;
 	Vector3 character_velocity(EntityId entity) const override;
+	bool has_camera() const override { return game_ && game_->third_person_camera(); }
+	EntityId camera_entity() const override;
+	EntityId camera_target() const override;
+	void camera_set_target(EntityId target) override;
+	double camera_yaw() const override;
+	double camera_pitch() const override;
+	void camera_turn(double yaw, double pitch) override;
+	void camera_set_angles(double yaw, double pitch) override;
+	void camera_switch_shoulder() override;
+	double camera_side() const override;
+	double camera_distance() const override;
+	void camera_set_distance(double distance) override;
+	Vector3 camera_forward() const override;
+	Vector3 camera_position() const override;
 	int score() const override;
 	void add_score(int points, std::string_view message) override;
 	void announce(std::string_view message) override;

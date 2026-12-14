@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <map>
 #include <new>
+#include <numbers>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -612,6 +613,24 @@ struct ScriptRuntime::Impl {
 		character.set_function("grounded", [this](const EntityRef& e) { return world_of(e).character_grounded(e.id); });
 		character.set_function("velocity", [this](const EntityRef& e) { return world_of(e).character_velocity(e.id); });
 		engine["character"] = character;
+		// The third-person camera (Milestone 11): engine.camera. Scripts speak degrees, the camera radians.
+		static constexpr double degrees = 180.0 / std::numbers::pi;
+		sol::table camera = lua.create_table();
+		camera.set_function("active", [this] { return host && host->has_camera(); });
+		camera.set_function("entity", [this] { return entity_or_nil(world().camera_entity()); });
+		camera.set_function("target", [this] { return entity_or_nil(world().camera_target()); });
+		camera.set_function("set_target", [this](const EntityRef& target) { world_of(target).camera_set_target(target.id); });
+		camera.set_function("yaw", [this] { return world().camera_yaw() * degrees; });
+		camera.set_function("pitch", [this] { return world().camera_pitch() * degrees; });
+		camera.set_function("turn", [this](double yaw, double pitch) { world().camera_turn(yaw / degrees, pitch / degrees); });
+		camera.set_function("set_angles", [this](double yaw, double pitch) { world().camera_set_angles(yaw / degrees, pitch / degrees); });
+		camera.set_function("switch_shoulder", [this] { world().camera_switch_shoulder(); });
+		camera.set_function("side", [this] { return static_cast<lua_Integer>(world().camera_side()); });
+		camera.set_function("distance", [this] { return world().camera_distance(); });
+		camera.set_function("set_distance", [this](double distance) { world().camera_set_distance(distance); });
+		camera.set_function("forward", [this] { return world().camera_forward(); });
+		camera.set_function("position", [this] { return world().camera_position(); });
+		engine["camera"] = camera;
 	}
 
 	// Whole numbers go in as Lua integers, so a property of 3 prints as 3, not 3.0.

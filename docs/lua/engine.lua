@@ -384,6 +384,70 @@ function engine.character.grounded(character) end
 ---@return Vec3
 function engine.character.velocity(character) end
 
+--- The third-person camera (Milestone 11): the entity with a third_person_camera behavior, when it has something to
+--- follow. Without one, all but active() are an error. Angles are in degrees: yaw about +Y (0 looks down -Z, 90 down
+--- -X), pitch up from level. Changes act at once on the camera's angles and settings; its next tick moves the camera.
+---@class engine.camera
+engine.camera = {}
+
+---@return boolean
+function engine.camera.active() end
+
+--- The camera entity; nil once it is gone.
+---@return Entity?
+function engine.camera.entity() end
+
+--- What it follows; nil once that is gone (the camera then stays where it was).
+---@return Entity?
+function engine.camera.target() end
+
+--- Follows another entity from the next tick; the pivot glides there at the camera's follow_rate (before the camera's
+--- first tick it starts there). The camera itself, or an entity under it, is an error.
+---@param target Entity
+function engine.camera.set_target(target) end
+
+--- Degrees about +Y.
+---@return number
+function engine.camera.yaw() end
+
+--- Degrees up from level, within the camera's pitch_min and pitch_max.
+---@return number
+function engine.camera.pitch() end
+
+--- Turns by these degrees (positive yaw to the left, positive pitch up), the pitch kept within its limits. As a look
+--- does, it stops the drift behind the target for the camera's recenter_delay.
+---@param yaw number
+---@param pitch number
+function engine.camera.turn(yaw, pitch) end
+
+--- Looks along these angles in degrees, the pitch kept within its limits.
+---@param yaw number
+---@param pitch number
+function engine.camera.set_angles(yaw, pitch) end
+
+--- Over the other shoulder, as the Shoulder action does.
+function engine.camera.switch_shoulder() end
+
+--- 1 over the right shoulder, -1 over the left.
+---@return integer
+function engine.camera.side() end
+
+--- The arm's length when nothing is in the way, m.
+---@return number
+function engine.camera.distance() end
+
+--- A new arm length, m, 0 to 1000 (an aim zoom): shorter is pulled in on the next tick, longer eases out.
+---@param metres number
+function engine.camera.set_distance(metres) end
+
+--- Where the camera looks, flattened onto the ground: a unit Vec3 along its yaw.
+---@return Vec3
+function engine.camera.forward() end
+
+--- Where its last tick put the camera; before its first, where the camera entity is.
+---@return Vec3
+function engine.camera.position() end
+
 -- ---- Scripts ---------------------------------------------------------------------------------------------------
 
 ---@alias PropertyValue number|boolean|string|Vec3|Color|Entity|Asset

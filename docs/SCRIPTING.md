@@ -204,6 +204,13 @@ the end of the ticks before physics, and at the end of the events and late ticks
 | `engine.character.move(character, x, z)` | A character (an entity with a `character_mover` behavior) heads for this horizontal velocity, m/s along world X and Z, this tick, in place of the input. Call it every tick |
 | `engine.character.jump(character)` | A jump press: it jumps on the ground, within its coyote time of leaving it, or on landing within its jump buffer |
 | `engine.character.grounded(character)`, `velocity(character)` | Whether it stood on walkable ground after the last tick; its velocity then, a `Vec3` |
+| `engine.camera.active()` | The scene has a third-person camera: an entity with a `third_person_camera` behavior that has something to follow. Without one every other `engine.camera` call is an error (Milestone 11) |
+| `engine.camera.entity()`, `target()`, `set_target(entity)` | The camera entity; what it follows (either `nil` once that entity is gone: the camera then stays where it was); follow another entity from the next tick, its pivot gliding there at `follow_rate` (before the camera's first tick it starts there). The camera itself, an entity under it, or an entity gone is an error |
+| `engine.camera.yaw()`, `pitch()` | Its angles in degrees: yaw about +Y (0 looks down -Z, 90 down -X), pitch up from level |
+| `engine.camera.turn(yaw, pitch)`, `set_angles(yaw, pitch)` | Turn by degrees, or look along them; the pitch is kept within `pitch_min` and `pitch_max`. As the mouse does, either stops the drift behind the target for `recenter_delay`, and characters walk the new way in the same tick when called from `tick` |
+| `engine.camera.switch_shoulder()`, `side()` | Over the other shoulder, as the Shoulder action does; `1` over the right, `-1` over the left |
+| `engine.camera.distance()`, `set_distance(metres)` | The arm's length when nothing is in the way, 0 to 1000 (an aim zoom; more is an error): shorter is pulled in on the next tick, longer eases out at `return_rate` |
+| `engine.camera.forward()`, `position()` | Where it looks flattened onto the ground (a unit `Vec3` along its yaw); where its last tick put it |
 | `print(...)`, `log.info(...)`, `log.warn(...)` | To the Message Log, with the script and line |
 | `require "/Game/Scripts/util"` | Another script, run once; returns what it returned |
 

@@ -997,6 +997,53 @@ Evidence goes into `docs/evidence/m11-firewall/` (slice 0), `m11-animgraph/`, `m
 - 944/944 in `build-m8-windows-msvc-release` (934 + 10); Windows 0 warnings; the headless hashes checked again after the
   review fixes, unchanged. Android not built for this slice; the cost of uploading blended bones each frame not measured.
 
+### Slice 8: `engine.camera` (done)
+
+- `ThirdPersonCamera::set_angles(yaw, pitch)` (radians: the yaw wrapped, the pitch within the limits, and the idle time
+  reset, as `turn` does, so it is a look: no drift behind the target for `recenter_delay`, and characters steer by it
+  in the same tick) and `set_distance(m)` (0 to `ThirdPersonCamera::max_distance`, 1000 m, which the constructor also
+  holds the authored `distance` to: the swept sphere measures in float, and far longer casts passed through walls; a shorter arm is pulled in on the next tick, a longer one eases
+  out at `return_rate`, as after a wall). `Game` gains a non-const `third_person_camera()` and
+  `set_third_person_target(e)` with the behavior's own checks (an entity of the scene, alive, neither the camera nor an
+  entity under it: the camera moves what hangs under it, so the behavior's `target` now refuses those too); a
+  new target forgets the last place, so the jump between targets is not taken for movement, and the pivot glides to it
+  at `follow_rate` (before the camera's first tick it starts there).
+- `ScriptHost` gains `has_camera`, `camera_entity`, `camera_target`, `camera_set_target`, `camera_yaw`, `camera_pitch`,
+  `camera_turn`, `camera_set_angles`, `camera_switch_shoulder`, `camera_side`, `camera_distance`,
+  `camera_set_distance`, `camera_forward`, `camera_position` in radians, implemented by `ScriptWorld`
+  (`script_world.cpp`). Without a third-person camera (no game, or a camera with nothing to follow) every one but
+  `has_camera` is an error ("This scene has no third-person camera ..."), as `engine.horde` is without a horde. Angles
+  or a distance that are not finite, a distance outside 0 to 1000, and the camera or an entity under it as the target
+  are errors. `camera_entity` and `camera_target` give 0 (nil in Lua) once that entity is gone.
+- `engine.camera` in `script_runtime.cpp`: `active`, `entity`, `target`, `set_target`, `yaw`, `pitch`, `turn`,
+  `set_angles`, `switch_shoulder`, `side` (an integer, 1 or -1), `distance`, `set_distance`, `forward`, `position`;
+  degrees in and out, converted in the binding. Choices where 2.6 left room: `distance()` is the arm length asked for
+  (the setting), not the arm now; `position()` is where the camera's last tick put it, and before its first tick the
+  camera entity's place; `forward()` is the unit vector along the yaw, `(-sin yaw, 0, -cos yaw)`; turning is allowed
+  whether or not the camera is the primary one (the mouse only turns it when it is).
+- Docs: `docs/lua/engine.lua` (the `engine.camera` class and its 14 functions), `docs/SCRIPTING.md` (seven rows in "The
+  engine").
+- New tests: `third_person_camera_tests` `set_angles_wraps_the_yaw_keeps_the_pitch_within_its_limits_and_counts_as_a_look`,
+  `a_shorter_distance_pulls_the_arm_in_at_once_and_a_longer_one_eases_out`,
+  `a_new_target_is_followed_from_the_next_tick_with_the_behaviors_checks` (not itself, not 0, not an unknown id; a
+  target that goes stops the camera; nothing to set without a camera); `script_world_tests`
+  `scripts_turn_zoom_swap_and_retarget_the_third_person_camera` (angles and forward in degrees, turn and set_angles at
+  the pitch limits, the yaw wrapped, shoulder, distance and the arm that tick, position before and after the first tick,
+  the character walking the way the script turned the camera, a new target followed, bad calls as errors at their
+  line), `camera_calls_without_a_third_person_camera_are_errors_at_their_line` (no game, and a camera with nothing to
+  follow), `a_scripted_camera_repeats_tick_for_tick` (300 ticks of turns, swaps, zooms and retargets: camera and
+  character equal in two runs). `script_stub_tests` pass with the new stubs.
+- Review fixes: the distance capped at 1000 m (a script's 1e20 had put the camera through walls); `target()` and
+  `entity()` nil once gone (stubs `Entity?`); entities under the camera refused as targets, by script and by the
+  behavior; the snap before the first tick documented. Four more tests: `third_person_camera_tests`
+  `the_arm_is_never_longer_than_max_distance_so_walls_still_stop_it`,
+  `neither_the_camera_nor_what_hangs_under_it_can_be_its_target` (by `set_third_person_target` and by the authored
+  `target`, with its setup issue); `script_world_tests`
+  `camera_distances_targets_gone_and_entities_under_the_camera_are_checked` (1e20 an error, 1000 allowed, a child of the
+  camera an error, a destroyed target nil at once and an error to follow again, the camera then still),
+  `scripts_turn_a_third_person_camera_that_is_not_the_primary_one`.
+- 954/954 in `build-m8-windows-msvc-release` (944 + 10); Windows 0 warnings. Android not built for this slice.
+
 ## 9. Left for later
 
 - Packaging through MCP, MCP resources and prompts, other machines and a headless editor (decision 7).

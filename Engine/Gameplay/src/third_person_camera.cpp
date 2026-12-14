@@ -43,7 +43,7 @@ ThirdPersonCamera::ThirdPersonCamera(ThirdPersonSettings settings, double yaw, d
 {
 	settings_.pitch_min = std::clamp(settings_.pitch_min, -89.0, 89.0);
 	settings_.pitch_max = std::clamp(settings_.pitch_max, settings_.pitch_min, 89.0);
-	settings_.distance = std::max(settings_.distance, 0.0);
+	settings_.distance = std::clamp(settings_.distance, 0.0, max_distance);
 	settings_.radius = std::max(settings_.radius, 0.01);
 	state_.yaw = std::remainder(yaw, 2 * std::numbers::pi);
 	state_.pitch = std::clamp(pitch, radians(settings_.pitch_min), radians(settings_.pitch_max));
@@ -67,7 +67,16 @@ void ThirdPersonCamera::turn(double yaw, double pitch)
 	state_.idle = 0;
 }
 
+void ThirdPersonCamera::set_angles(double yaw, double pitch)
+{
+	state_.yaw = std::remainder(yaw, 2 * std::numbers::pi);
+	state_.pitch = std::clamp(pitch, radians(settings_.pitch_min), radians(settings_.pitch_max));
+	state_.idle = 0;
+}
+
 void ThirdPersonCamera::switch_shoulder() { state_.side = -state_.side; }
+
+void ThirdPersonCamera::set_distance(double distance) { settings_.distance = std::clamp(distance, 0.0, max_distance); }
 
 void ThirdPersonCamera::tick(const ScenePhysics& physics, EntityId target, Vec3 position, double facing, double speed, double dt)
 {

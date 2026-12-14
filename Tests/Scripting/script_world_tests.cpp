@@ -6,9 +6,11 @@
 #include <engine/scripting/script_world.h>
 
 #include <chrono>
+#include <cmath>
 #include <functional>
 #include <map>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <vector>
@@ -857,4 +859,296 @@ return S
 	ENGINE_CHECK(contains(found[5], "has no parameter 'nope'"));
 	ENGINE_CHECK(contains(found[6], "Plain's Animator has no animation graph"));
 	ENGINE_CHECK(contains(found[7], "Bare has no Animator"));
+}
+
+// Milestone 11, slice 8: engine.camera turns, zooms, swaps and retargets the third-person camera, in degrees.
+namespace {
+
+// A floor, a character walked by the move keys, its third-person camera (primary, at 0 3 5) and a crate at x = 5.
+struct CameraWorld : World {
+	EntityId hero = 0, camera = 0, crate = 0;
+
+	// The orbit camera is the primary one unless `primary` is false; then a fixed camera, added first, is.
+	void level(bool primary = true)
+	{
+		floor();
+		if (!primary) {
+			Components fixed;
+			fixed.camera = CameraComponent{};
+			fixed.camera->primary = true;
+			add("Fixed", at(0, 10, 10), fixed);
+		}
+		Components c;
+		c.body = body(BodyKind::Kinematic);
+		ColliderComponent capsule;
+		capsule.shape = ColliderShape::Capsule;
+		capsule.radius = 0.3;
+		capsule.half_height = 0.6;
+		capsule.center = {0, 0.9, 0};
+		c.colliders = {capsule};
+		c.behaviors = {{"character_mover", {}}};
+		hero = add("Hero", at(0, 0, 0), c);
+		Components view;
+		view.camera = CameraComponent{};
+		view.camera->primary = primary;
+		view.behaviors = {{"third_person_camera", {}}};
+		camera = add("Camera", at(0, 3, 5), view);
+		Components solid;
+		solid.colliders = {box({0.5, 0.5, 0.5})};
+		crate = add("Crate", at(5, 0.5, 0), solid);
+	}
+};
+
+gameplay::InputFrame walking()
+{
+	gameplay::InputFrame input;
+	input.held[static_cast<std::size_t>(gameplay::Action::MoveForward)] = true;
+	return input;
+}
+
+} // namespace
+
+ENGINE_TEST(scripts_turn_zoom_swap_and_retarget_the_third_person_camera)
+{
+	CameraWorld w;
+	w.script("Director", R"lua(local S = {}
+function S:tick()
+	local cam, t = engine.camera, engine.ticks()
+	if t == 1 then
+		self.active = cam.active()
+		self.is_camera = cam.entity() == engine.find("Camera")
+		self.follows_hero = cam.target() == engine.find("Hero")
+		self.before = cam.position() == Vec3(0, 3, 5)
+		cam.set_angles(90, 10)
+		self.yaw, self.pitch = cam.yaw(), cam.pitch()
+		local f = cam.forward()
+		self.fx, self.fy, self.fz = f.x, f.y, f.z
+		cam.turn(-30, 100)
+		self.turned, self.top = cam.yaw(), cam.pitch()
+		cam.set_angles(400, -100)
+		self.wrapped, self.bottom = cam.yaw(), cam.pitch()
+		self.side = cam.side()
+		cam.switch_shoulder()
+		self.swapped = cam.side()
+		self.distance = cam.distance()
+		cam.set_distance(2.5)
+		self.zoomed = cam.distance()
+		cam.set_angles(90, 0)
+	elseif t == 2 then
+		self.placed = cam.position() == cam.entity().world_position
+	elseif t == 40 then
+		cam.set_target(engine.find("Crate"))
+		self.crate = cam.target() == engine.find("Crate")
+	elseif t == 41 then
+		local _, message = pcall(cam.set_target, cam.entity())
+		self.itself = message
+		_, message = pcall(cam.set_distance, -1)
+		self.negative = message
+		_, message = pcall(cam.turn, 0 / 0, 0)
+		self.nan = message
+		cam.set_target(cam.entity())
+	end
+end
+return S
+)lua");
+	w.level();
+	const auto director = w.add("Director", {}, World::scripted("Director"));
+	w.begin();
+	ENGINE_REQUIRE(w.game != nullptr && w.game->third_person_camera() != nullptr);
+	w.tick(walking());
+	ENGINE_CHECK(w.flag(director, "active"));
+	ENGINE_CHECK(w.flag(director, "is_camera"));
+	ENGINE_CHECK(w.flag(director, "follows_hero"));
+	ENGINE_CHECK(w.flag(director, "before"));
+	// Degrees in and out; the forward of a yaw of 90 is -X.
+	ENGINE_CHECK_NEAR(w.number(director, "yaw"), 90.0, 1e-9);
+	ENGINE_CHECK_NEAR(w.number(director, "pitch"), 10.0, 1e-9);
+	ENGINE_CHECK_NEAR(w.number(director, "fx"), -1.0, 1e-12);
+	ENGINE_CHECK_NEAR(w.number(director, "fy"), 0.0, 0);
+	ENGINE_CHECK_NEAR(w.number(director, "fz"), 0.0, 1e-12);
+	// Turned by degrees, the pitch held at its limits (70 up, -60 down by default), the yaw wrapped.
+	ENGINE_CHECK_NEAR(w.number(director, "turned"), 60.0, 1e-9);
+	ENGINE_CHECK_NEAR(w.number(director, "top"), 70.0, 1e-9);
+	ENGINE_CHECK_NEAR(w.number(director, "wrapped"), 40.0, 1e-9);
+	ENGINE_CHECK_NEAR(w.number(director, "bottom"), -60.0, 1e-9);
+	// Shoulders and distance.
+	ENGINE_CHECK_NEAR(w.number(director, "side"), 1.0, 0);
+	ENGINE_CHECK_NEAR(w.number(director, "swapped"), -1.0, 0);
+	ENGINE_CHECK_NEAR(w.number(director, "distance"), 4.0, 0);
+	ENGINE_CHECK_NEAR(w.number(director, "zoomed"), 2.5, 0);
+	const auto& view = w.game->third_person_camera()->state();
+	ENGINE_CHECK_NEAR(view.yaw, std::numbers::pi / 2, 1e-12);
+	ENGINE_CHECK_NEAR(view.side, -1.0, 0);
+	// The shorter arm in the same tick's camera.
+	ENGINE_CHECK_NEAR(view.arm, 2.5, 1e-9);
+	// The character walked the way the script turned the camera, in that tick and after.
+	for (int i = 1; i < 30; ++i) w.tick(walking());
+	ENGINE_CHECK(w.flag(director, "placed"));
+	const Vec3 hero = w.position(w.hero);
+	ENGINE_CHECK(hero.x < -1.5);
+	ENGINE_CHECK_NEAR(hero.z, 0.0, 1e-3);
+	// Another target, followed from the next tick.
+	w.ticks(10);
+	ENGINE_CHECK(w.flag(director, "crate"));
+	ENGINE_CHECK_EQ(w.game->third_person_target(), w.crate);
+	w.ticks(160);
+	const Vec3 pivot = w.game->third_person_camera()->state().pivot;
+	ENGINE_CHECK_NEAR(pivot.x, 5.0, 1e-6);
+	ENGINE_CHECK_NEAR(pivot.z, 0.0, 1e-6);
+	// Bad calls are errors, at their line.
+	ENGINE_CHECK(contains(w.text(director, "itself"), "cannot follow itself"));
+	ENGINE_CHECK(contains(w.text(director, "negative"), "distance"));
+	ENGINE_CHECK(contains(w.text(director, "nan"), "finite"));
+	const auto errors = w.errors();
+	ENGINE_REQUIRE(errors.size() == 1);
+	ENGINE_CHECK(contains(errors[0].message, "cannot follow itself"));
+	ENGINE_CHECK_EQ(errors[0].line, 36);
+	ENGINE_CHECK_EQ(w.game->third_person_target(), w.crate);
+}
+
+ENGINE_TEST(camera_calls_without_a_third_person_camera_are_errors_at_their_line)
+{
+	const char* script = R"lua(local S = {}
+function S:tick()
+	self.active = engine.camera.active()
+	self.yaw = engine.camera.yaw()
+end
+return S
+)lua";
+	// No game at all, and a game whose camera has nothing to follow.
+	for (const bool with_game : {false, true}) {
+		World w;
+		w.script("Director", script);
+		w.floor();
+		if (with_game) {
+			w.rules();
+			Components view;
+			view.camera = CameraComponent{};
+			view.camera->primary = true;
+			view.behaviors = {{"third_person_camera", {}}};
+			w.add("Camera", at(0, 3, 5), view);
+		}
+		const auto director = w.add("Director", {}, World::scripted("Director"));
+		w.begin();
+		const bool has_game = w.game != nullptr;
+		ENGINE_CHECK_EQ(has_game, with_game);
+		w.tick();
+		ENGINE_CHECK(w.scripts->runtime().field(director, "active").has_value());
+		ENGINE_CHECK(!w.flag(director, "active"));
+		const auto errors = w.errors();
+		ENGINE_REQUIRE(errors.size() == 1);
+		ENGINE_CHECK(contains(errors[0].message, "no third-person camera"));
+		ENGINE_CHECK_EQ(errors[0].line, 4);
+	}
+}
+
+ENGINE_TEST(a_scripted_camera_repeats_tick_for_tick)
+{
+	const auto run = [] {
+		CameraWorld w;
+		w.script("Director", R"lua(local S = {}
+function S:tick()
+	local t = engine.ticks()
+	engine.camera.turn(3 * math.sin(t * 0.05), 2 * math.cos(t * 0.07))
+	if t % 60 == 0 then engine.camera.switch_shoulder() end
+	if t % 45 == 0 then engine.camera.set_distance(2 + (t % 4)) end
+	if t == 120 then engine.camera.set_target(engine.find("Crate")) end
+	if t == 200 then engine.camera.set_target(engine.find("Hero")) end
+	self.yaw = engine.camera.yaw()
+end
+return S
+)lua");
+		w.level();
+		w.add("Director", {}, World::scripted("Director"));
+		w.begin();
+		std::vector<Vec3> placed;
+		for (int t = 0; t < 300; ++t) {
+			w.tick(t % 100 < 70 ? walking() : gameplay::InputFrame{});
+			placed.push_back(w.position(w.camera));
+			placed.push_back(w.position(w.hero));
+		}
+		ENGINE_CHECK(w.errors().empty());
+		return placed;
+	};
+	const auto first = run();
+	const auto second = run();
+	ENGINE_REQUIRE(first.size() == second.size());
+	for (std::size_t i = 0; i < first.size(); ++i) ENGINE_REQUIRE(first[i] == second[i]);
+	// It moved: the script turned it.
+	ENGINE_CHECK(!(first[0] == first[first.size() - 2]));
+}
+
+ENGINE_TEST(camera_distances_targets_gone_and_entities_under_the_camera_are_checked)
+{
+	CameraWorld w;
+	w.script("Director", R"lua(local S = {}
+function S:tick()
+	local cam, t = engine.camera, engine.ticks()
+	if t == 1 then
+		local _, message = pcall(cam.set_distance, 1e20)
+		self.huge = message
+		cam.set_distance(1000)
+		self.longest = cam.distance()
+		cam.set_distance(4)
+		_, message = pcall(cam.set_target, engine.find("Lamp"))
+		self.under = message
+		local crate = engine.find("Crate")
+		cam.set_target(crate)
+		crate:destroy()
+		self.gone_now = cam.target() == nil
+		_, message = pcall(cam.set_target, crate)
+		self.destroyed = message
+	elseif t == 2 then
+		self.gone = cam.target() == nil
+		self.still = cam.active() and cam.entity() == engine.find("Camera")
+	end
+end
+return S
+)lua");
+	w.level();
+	w.add("Lamp", at(0, 0, -1), {}, w.camera);
+	const auto director = w.add("Director", {}, World::scripted("Director"));
+	w.begin();
+	ENGINE_REQUIRE(w.game != nullptr && w.game->third_person_camera() != nullptr);
+	w.tick();
+	// At most 1000 m: a longer cast would pass through walls.
+	ENGINE_CHECK(contains(w.text(director, "huge"), "from 0 to 1000"));
+	ENGINE_CHECK_NEAR(w.number(director, "longest"), 1000.0, 0);
+	ENGINE_CHECK(contains(w.text(director, "under"), "cannot follow itself or anything under it"));
+	// A target that is gone reads as nil, and cannot be followed again.
+	ENGINE_CHECK(w.flag(director, "gone_now"));
+	ENGINE_CHECK(contains(w.text(director, "destroyed"), "no longer exists"));
+	const Vec3 before = w.position(w.camera);
+	w.tick();
+	ENGINE_CHECK(w.flag(director, "gone"));
+	ENGINE_CHECK(w.flag(director, "still"));
+	const Vec3 after = w.position(w.camera);
+	ENGINE_CHECK(before == after);
+	ENGINE_CHECK(w.errors().empty());
+}
+
+ENGINE_TEST(scripts_turn_a_third_person_camera_that_is_not_the_primary_one)
+{
+	CameraWorld w;
+	w.script("Director", R"lua(local S = {}
+function S:tick()
+	if engine.ticks() == 1 then
+		engine.camera.turn(90, 0)
+		self.yaw = engine.camera.yaw()
+	end
+end
+return S
+)lua");
+	w.level(false);
+	const auto director = w.add("Director", {}, World::scripted("Director"));
+	w.begin();
+	ENGINE_REQUIRE(w.game != nullptr && w.game->third_person_camera() != nullptr);
+	w.tick();
+	ENGINE_CHECK_NEAR(w.number(director, "yaw"), 90.0, 1e-9);
+	ENGINE_CHECK_NEAR(w.game->third_person_camera()->state().yaw, std::numbers::pi / 2, 1e-12);
+	// A yaw of 90 looks down -X, so the camera sits off +X of the hero: it follows, though the view is the fixed camera.
+	const Vec3 placed = w.position(w.camera);
+	ENGINE_CHECK(placed.x > 2);
+	ENGINE_CHECK(std::abs(placed.z) < 1);
+	ENGINE_CHECK(w.errors().empty());
 }

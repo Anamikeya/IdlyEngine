@@ -52,9 +52,9 @@ struct Level {
 		world->set_simulation_enabled(true);
 	}
 
-	EntityId add(const char* name, Transform t, Components c = {})
+	EntityId add(const char* name, Transform t, Components c = {}, EntityId parent = 0)
 	{
-		auto r = bus.execute(context, bus.revision(), commands::Command(commands::CreateEntity{name, t, 0, 0, std::move(c)}));
+		auto r = bus.execute(context, bus.revision(), commands::Command(commands::CreateEntity{name, t, parent, 0, std::move(c)}));
 		ENGINE_REQUIRE(static_cast<bool>(r));
 		return r.value().created.front();
 	}
@@ -503,4 +503,153 @@ ENGINE_TEST(the_same_ticks_and_looks_give_the_same_camera)
 	}
 	ENGINE_REQUIRE(runs[0].size() == runs[1].size());
 	for (std::size_t i = 0; i < runs[0].size(); ++i) ENGINE_REQUIRE(runs[0][i] == runs[1][i]);
+}
+
+// Milestone 11, slice 8: what engine.camera calls, on the camera itself and through Game.
+ENGINE_TEST(set_angles_wraps_the_yaw_keeps_the_pitch_within_its_limits_and_counts_as_a_look)
+{
+	ThirdPersonSettings settings;
+	settings.pitch_min = -30;
+	settings.pitch_max = 20;
+	ThirdPersonCamera camera(settings);
+	camera.set_angles(1.5 * std::numbers::pi, 0.1);
+	ENGINE_CHECK_NEAR(camera.state().yaw, -0.5 * std::numbers::pi, 1e-12);
+	ENGINE_CHECK_NEAR(camera.state().pitch, 0.1, 0);
+	camera.set_angles(0, 1);
+	ENGINE_CHECK_NEAR(camera.state().pitch, 20 * std::numbers::pi / 180, 1e-12);
+	camera.set_angles(0, -1);
+	ENGINE_CHECK_NEAR(camera.state().pitch, -30 * std::numbers::pi / 180, 1e-12);
+	// turn() keeps to the same limits, and both reset the time since the last look.
+	camera.turn(0, 5);
+	ENGINE_CHECK_NEAR(camera.state().pitch, 20 * std::numbers::pi / 180, 1e-12);
+	Level l;
+	l.floor();
+	l.character({0, 0, 0});
+	l.orbit();
+	l.begin();
+	for (int i = 0; i < 10; ++i) l.tick();
+	ENGINE_CHECK(l.view().idle > 0.1);
+	l.game->third_person_camera()->set_angles(0.5, 0);
+	ENGINE_CHECK_NEAR(l.view().idle, 0.0, 0);
+	ENGINE_CHECK_NEAR(l.view().yaw, 0.5, 0);
+}
+
+ENGINE_TEST(a_shorter_distance_pulls_the_arm_in_at_once_and_a_longer_one_eases_out)
+{
+	Level l;
+	l.floor();
+	l.character({0, 0, 0});
+	l.orbit({{"shoulder", 0}});
+	l.begin();
+	for (int i = 0; i < 10; ++i) l.tick();
+	ENGINE_CHECK_NEAR(l.view().arm, 4.0, 1e-9);
+	auto* camera = l.game->third_person_camera();
+	camera->set_distance(2);
+	ENGINE_CHECK_NEAR(camera->settings().distance, 2.0, 0);
+	l.tick();
+	ENGINE_CHECK_NEAR(l.view().arm, 2.0, 1e-9);
+	ENGINE_CHECK(!l.view().blocked);
+	ENGINE_CHECK_NEAR(distance(l.position(l.camera), l.view().focus), 2.0, 1e-6);
+	camera->set_distance(6);
+	l.tick();
+	ENGINE_CHECK(l.view().arm > 2.0 && l.view().arm < 2.3);
+	ENGINE_CHECK(!l.view().blocked);
+	for (int i = 0; i < 300; ++i) l.tick();
+	ENGINE_CHECK_NEAR(l.view().arm, 6.0, 1e-3);
+	// Never below 0.
+	camera->set_distance(-3);
+	ENGINE_CHECK_NEAR(camera->settings().distance, 0.0, 0);
+	l.tick();
+	ENGINE_CHECK_NEAR(l.view().arm, 0.0, 1e-9);
+}
+
+ENGINE_TEST(a_new_target_is_followed_from_the_next_tick_with_the_behaviors_checks)
+{
+	Level l;
+	l.floor();
+	l.character({0, 0, 0});
+	const auto crate = l.solid("Crate", {5, 0.5, 0}, {0.5, 0.5, 0.5});
+	l.orbit({{"shoulder", 0}});
+	l.begin();
+	for (int i = 0; i < 10; ++i) l.tick();
+	ENGINE_CHECK_EQ(l.game->third_person_target(), l.hero);
+	// Not itself, not nothing, not an entity the scene does not have.
+	ENGINE_CHECK(!l.game->set_third_person_target(l.camera));
+	ENGINE_CHECK(!l.game->set_third_person_target(0));
+	ENGINE_CHECK(!l.game->set_third_person_target(crate + 1000));
+	ENGINE_CHECK_EQ(l.game->third_person_target(), l.hero);
+	ENGINE_CHECK(l.game->set_third_person_target(crate));
+	ENGINE_CHECK_EQ(l.game->third_person_target(), crate);
+	// The pivot glides there.
+	l.tick();
+	const double first = l.view().pivot.x;
+	ENGINE_CHECK(first > 0.5 && first < 5);
+	for (int i = 0; i < 240; ++i) l.tick();
+	ENGINE_CHECK_NEAR(l.view().pivot.x, 5.0, 1e-6);
+	ENGINE_CHECK_NEAR(l.view().pivot.y, 0.5, 1e-6);
+	// A target that goes stops the camera where it is.
+	l.remove(crate);
+	const Vec3 before = l.position(l.camera);
+	for (int i = 0; i < 10; ++i) l.tick();
+	const Vec3 after = l.position(l.camera);
+	ENGINE_CHECK(before == after);
+	// A camera with nothing to follow is no third-person camera: there is nothing to set.
+	Level none;
+	none.floor();
+	const auto box = none.solid("Box", {0, 0.5, 0}, {0.5, 0.5, 0.5});
+	none.orbit({}, at(1, 2, 3));
+	none.begin(false);
+	ENGINE_CHECK(none.game->third_person_camera() == nullptr);
+	ENGINE_CHECK(!none.game->set_third_person_target(box));
+}
+
+ENGINE_TEST(the_arm_is_never_longer_than_max_distance_so_walls_still_stop_it)
+{
+	ThirdPersonSettings settings;
+	settings.distance = 1e20;
+	ThirdPersonCamera camera(settings);
+	ENGINE_CHECK_NEAR(camera.settings().distance, ThirdPersonCamera::max_distance, 0);
+	camera.set_distance(5);
+	camera.set_distance(1e20);
+	ENGINE_CHECK_NEAR(camera.settings().distance, ThirdPersonCamera::max_distance, 0);
+	// The longest arm a script can ask for still stops at a wall behind the target.
+	Level l;
+	l.floor();
+	l.character({0, 0, 0});
+	l.solid("Wall behind", {0, 2, 3}, {5, 2, 0.25});
+	l.orbit({{"shoulder", 0}});
+	l.begin();
+	l.game->third_person_camera()->set_distance(1e20);
+	for (int i = 0; i < 120; ++i) l.tick();
+	ENGINE_CHECK(l.view().blocked);
+	ENGINE_CHECK(l.view().arm < 3);
+	ENGINE_CHECK(l.position(l.camera).z < 2.75);
+	ENGINE_CHECK(!l.camera_in_geometry());
+}
+
+ENGINE_TEST(neither_the_camera_nor_what_hangs_under_it_can_be_its_target)
+{
+	Level l;
+	l.floor();
+	l.character({0, 0, 0});
+	l.orbit({{"shoulder", 0}});
+	const auto lamp = l.add("Lamp", at(0, 0, -1), {}, l.camera);
+	const auto bulb = l.add("Bulb", at(0, 0, -0.5), {}, lamp);
+	l.begin();
+	ENGINE_CHECK(!l.game->set_third_person_target(l.camera));
+	ENGINE_CHECK(!l.game->set_third_person_target(lamp));
+	ENGINE_CHECK(!l.game->set_third_person_target(bulb));
+	ENGINE_CHECK_EQ(l.game->third_person_target(), l.hero);
+	// The behavior's own target is checked the same way: it follows the first character instead, and says why.
+	Level authored;
+	authored.floor();
+	authored.character({0, 0, 0});
+	const EntityId lamp_id = authored.hero + 2;
+	authored.orbit({{"shoulder", 0}, {"target", double(lamp_id)}});
+	ENGINE_REQUIRE(authored.add("Lamp", at(0, 0, -1), {}, authored.camera) == lamp_id);
+	authored.begin(false);
+	ENGINE_CHECK_EQ(authored.game->third_person_target(), authored.hero);
+	const auto& issues = authored.game->setup_issues();
+	ENGINE_REQUIRE(issues.size() == 1);
+	ENGINE_CHECK(issues[0].find("is the camera or hangs under it") != std::string::npos);
 }

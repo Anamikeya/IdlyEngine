@@ -266,8 +266,14 @@ public:
 	// ---- The third-person camera (Milestone 10): an entity with a third_person_camera behavior ----
 	// Null without one, or when it has nothing to follow; then the camera stays as authored.
 	[[nodiscard]] const ThirdPersonCamera* third_person_camera() const noexcept;
+	// For scripts (Milestone 11, engine.camera): turned, zoomed and swapped in place. Its next tick places the camera.
+	[[nodiscard]] ThirdPersonCamera* third_person_camera() noexcept;
 	[[nodiscard]] EntityId third_person_camera_entity() const noexcept;
 	[[nodiscard]] EntityId third_person_target() const noexcept;
+	// Follows another entity from the next tick, with the behavior's own checks: an entity of the scene that is neither
+	// the camera nor under it. The pivot glides there at follow_rate (before the camera's first tick it starts there).
+	// False without a third-person camera or for such an entity.
+	bool set_third_person_target(EntityId target);
 	// Over the other shoulder, as the Shoulder action does; false without a third-person camera.
 	bool switch_shoulder();
 

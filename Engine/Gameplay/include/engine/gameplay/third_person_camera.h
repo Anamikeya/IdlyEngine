@@ -53,7 +53,12 @@ public:
 	void look(double dx, double dy);
 	// Turns by radians, as look() does without the sensitivity.
 	void turn(double yaw, double pitch);
+	// Looks along these angles in radians (yaw wrapped, pitch within the limits), as a turn there would (Milestone 11).
+	void set_angles(double yaw, double pitch);
 	void switch_shoulder();
+	// The arm's length when nothing is in the way, in m, from 0 to max_distance (Milestone 11: an aim zoom). A shorter
+	// arm is pulled in on the next tick; a longer one eases out at return_rate, as after a wall.
+	void set_distance(double distance);
 
 	// One fixed tick following `target`, whose origin is at `position` facing `facing` (radians about +Y; its +Z is
 	// forward) and moving at `speed` m/s across the ground. The target's own body is ignored by the arm.
@@ -64,6 +69,8 @@ public:
 
 	// The space kept between the swept sphere and what it touches, in m.
 	static constexpr double skin = 0.02;
+	// The longest arm, in m: the swept sphere measures in float, and far longer casts would pass through walls.
+	static constexpr double max_distance = 1000;
 
 private:
 	ThirdPersonSettings settings_;
