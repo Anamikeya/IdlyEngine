@@ -1,4 +1,5 @@
 #include "EditorUI.hpp"
+#include <engine/assets/importers.h>
 #include <algorithm>
 #include <cfloat>
 #include <cstdio>
@@ -6,7 +7,9 @@
 
 // The Animation panel (Milestone 5): previews the selected entity's animator. Clips can be played, crossfaded and layered
 // on top, the timeline scrubbed, and events marked on the clips. Playing and scrubbing are the preview's, or the run's in
-// Play: they never change the scene. Events are saved in the model's .meta, one undo step each.
+// Play: they never change the scene. Events are saved in the model's .meta, one undo step each. An animator running a
+// graph (Milestone 11) has a Graph block: its state and fade stack, its parameters to set and triggers to fire (the
+// preview's or the run's values, never the scene's), and its states and transitions with those that can be taken marked.
 namespace engine::editor {
 std::vector<std::string> EditorUI::name_suggestions(std::string_view kind, EntityId id) const {
     std::vector<std::string> names;
@@ -106,6 +109,66 @@ void EditorUI::animation_panel() {
     }
     if (!status->fading_from.empty()) ImGui::TextDisabled("Crossfading from %s: %.0f%%", status->fading_from.c_str(), status->fade * 100);
     if (!status->layered.empty()) ImGui::TextDisabled("Layered on top: %s at %.0f%%", status->layered.c_str(), status->layered_weight * 100);
+    // ---- The graph it runs ----
+    if (const auto graph = status->graph ? session.graph_overview(id) : std::nullopt) {
+        ImGui::SeparatorText("Graph");
+        const ImVec4 live{0.55f, 0.85f, 1, 1};
+        ImGui::TextDisabled("%s", authored.graph.path.c_str());
+        ImGui::Text("State: %s%s", graph->state.empty() ? "(a played clip)" : graph->state.c_str(), graph->held ? "  (held by a ragdoll)" : "");
+        mark("Animation.Graph.State");
+        if (graph->stack.size() > 1)
+            for (const auto &fading : graph->stack)
+                ImGui::TextDisabled("  %s %.0f%%", fading.state.empty() ? ("(played) " + fading.clip).c_str() : fading.state.c_str(), fading.weight * 100);
+        // Parameters: the preview's or the run's values. In Play a character feeds those with a source every tick.
+        for (const auto &param : graph->params) {
+            ImGui::PushID(param.name.c_str());
+            const auto declared = std::ranges::find(graph->graph->params, param.name, &assets::AnimGraphParam::name);
+            const char *source = declared != graph->graph->params.end() ? assets::to_string(declared->source) : "";
+            if (param.type == assets::AnimParamType::Float) {
+                float v = float(param.value);
+                ImGui::SetNextItemWidth(px(110));
+                if (ImGui::DragFloat(param.name.c_str(), &v, 0.02f, 0, 0, "%.2f")) quiet(system.set_param(id, param.name, double(v)));
+            } else if (param.type == assets::AnimParamType::Bool) {
+                bool v = param.value != 0;
+                if (ImGui::Checkbox(param.name.c_str(), &v)) quiet(system.set_param(id, param.name, v));
+            } else {
+                if (ImGui::SmallButton(param.name.c_str())) quiet(system.trigger(id, param.name));
+                ImGui::SetItemTooltip("Fire the trigger: the next update uses it or drops it");
+                if (param.value != 0) { ImGui::SameLine(); ImGui::TextDisabled("(set)"); }
+            }
+            if (*source) {
+                ImGui::SameLine();
+                ImGui::TextDisabled("from %s", source);
+                ImGui::SetItemTooltip("In Play the character under it sets this every tick");
+            }
+            mark("Animation.Graph.Param." + param.name);
+            ImGui::PopID();
+        }
+        if (ImGui::TreeNode("States and transitions")) {
+            for (const auto &state : graph->graph->states) {
+                const bool current = state.name == graph->state;
+                if (current) ImGui::PushStyleColor(ImGuiCol_Text, live);
+                ImGui::PushID(state.name.c_str());
+                if (ImGui::SmallButton(state.name.c_str())) quiet(system.set_state(id, state.name));
+                ImGui::SetItemTooltip("Fade to this state over the graph's blend. Only the preview, or the run, changes.");
+                ImGui::PopID();
+                if (current) ImGui::PopStyleColor();
+                ImGui::SameLine();
+                if (state.kind == assets::AnimStateKind::Clip) ImGui::TextDisabled("%s%s", state.clip.c_str(), state.loop ? "" : ", once");
+                else ImGui::TextDisabled("blend space on %s, %zu clips", state.param.c_str(), state.points.size());
+            }
+            mark("Animation.Graph.States");
+            ImGui::Spacing();
+            for (const auto &transition : graph->transitions) {
+                // Live: it leaves the state now and its conditions hold (an exit may still be waited for).
+                if (transition.from_here && transition.holds) ImGui::TextColored(live, "> %s", transition.text.c_str());
+                else if (transition.from_here) ImGui::Text("  %s", transition.text.c_str());
+                else ImGui::TextDisabled("  %s", transition.text.c_str());
+            }
+            mark("Animation.Graph.Transitions");
+            ImGui::TreePop();
+        }
+    }
     // ---- Clips ----
     ImGui::SeparatorText("Clips");
     ImGui::SetNextItemWidth(px(110));

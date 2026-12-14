@@ -264,7 +264,7 @@ std::vector<CommandInfo> default_command_table() {
         {"Assets.EditAsset", "Edit Asset", "Open the selected entity's material in the Material Editor.", "Assets", global, {chord(Key::E, ctrl)}},
         {"Asset.Assign", "Assign to Selection", "Give the selected asset to the selected entity.", "Assets", std::string(context::asset_browser), {}},
         {"Asset.AddToScene", "Add to Scene", "Place the selected model in the scene.", "Assets", std::string(context::asset_browser), {}},
-        {"Asset.Edit", "Edit", "Open the selected material, effect or script in its editor.", "Assets", std::string(context::asset_browser), {}},
+        {"Asset.Edit", "Edit", "Open the selected material, effect, script or animation graph in its editor.", "Assets", std::string(context::asset_browser), {}},
         {"Asset.Reload", "Reload", "Read the selected asset from disk again.", "Assets", std::string(context::asset_browser), {}},
         {"Asset.Rename", "Rename or Move", "Change the selected asset's path, keeping its references.", "Assets", std::string(context::asset_browser), {chord(Key::F2)}},
         {"Asset.ToggleFavorite", "Favorite", "Keep the selected asset in Favorites.", "Assets", std::string(context::asset_browser), {}},

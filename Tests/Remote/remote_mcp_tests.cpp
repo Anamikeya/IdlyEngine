@@ -341,6 +341,32 @@ ENGINE_TEST(tool_arguments_are_checked_against_the_schema)
 	ENGINE_CHECK(!not_object);
 }
 
+// Milestone 11 slice 4: the script tools take animation graphs too. script_check gains an optional `model` (a string);
+// the other arguments and the tool count stay as they were.
+ENGINE_TEST(script_check_takes_an_optional_model_for_animation_graphs)
+{
+	ENGINE_CHECK_EQ(tool_table().size(), std::size_t{31});
+	const auto& check = *find_tool("script_check");
+	auto schema = parse_json(check.input_schema);
+	ENGINE_REQUIRE(schema);
+	const Json& properties = *schema.value().find("properties");
+	ENGINE_CHECK_EQ(properties.size(), std::size_t{3});
+	ENGINE_REQUIRE(properties.find("model") != nullptr);
+	ENGINE_CHECK_EQ(properties.find("model")->find("type")->as_string(), std::string("string"));
+	std::vector<std::string> required;
+	for (const auto& name : schema.value().find("required")->items()) required.push_back(name.as_string());
+	ENGINE_CHECK((required == std::vector<std::string>{"asset", "text"}));
+	ENGINE_CHECK(check_arguments(check, parsed("{\"asset\":\"Animation/Hero.animgraph\",\"text\":\"x\",\"model\":\"models/Mannequin.glb\"}")));
+	ENGINE_CHECK(check_arguments(check, parsed("{\"asset\":\"Scripts/Door.lua\",\"text\":\"x\"}")));
+	const auto numeric = check_arguments(check, parsed("{\"asset\":\"a\",\"text\":\"x\",\"model\":5}"));
+	ENGINE_REQUIRE(!numeric);
+	ENGINE_CHECK(mentions(numeric.error().message, "\"model\" must be a string"));
+	// The descriptions say graphs are taken, and script_read and script_write keep their arguments.
+	for (const char* name : {"script_read", "script_check", "script_write"}) ENGINE_CHECK(mentions(std::string(find_tool(name)->description), "animation graph"));
+	ENGINE_CHECK(parse_json(find_tool("script_read")->input_schema).value().find("properties")->size() == 1);
+	ENGINE_CHECK(parse_json(find_tool("script_write")->input_schema).value().find("properties")->size() == 3);
+}
+
 ENGINE_TEST(tool_results_and_base64)
 {
 	ENGINE_CHECK_EQ(to_json(ToolResult::text("hi").to_json()), std::string("{\"content\":[{\"type\":\"text\",\"text\":\"hi\"}],\"isError\":false}"));

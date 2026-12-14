@@ -750,6 +750,39 @@ Result<void> AssetDatabase::save_animgraph(AssetId id, const AnimGraphData& grap
 	return {};
 }
 
+Result<AssetId> AssetDatabase::create_animgraph_text(std::string_view path, std::string_view text)
+{
+	if (auto parsed = parse_animgraph(text); !parsed) {
+		return parsed.error();
+	}
+	return impl_->create_text(*this, path, AssetType::AnimGraph, "animation graph", ".animgraph", std::string(text));
+}
+
+Result<void> AssetDatabase::save_animgraph_text(AssetId id, std::string_view text)
+{
+	if (!impl_->writable()) {
+		return impl_->read_only();
+	}
+	const auto it = impl_->by_id.find(id);
+	if (it == impl_->by_id.end()) {
+		return fail(ErrorCode::NotFound, "unknown asset id " + to_string(id));
+	}
+	if (it->second.meta.type != AssetType::AnimGraph) {
+		return fail(ErrorCode::InvalidArgument, it->second.meta.path + " is not an animation graph");
+	}
+	auto parsed = parse_animgraph(text);
+	if (!parsed) {
+		return parsed.error();
+	}
+	if (auto written = impl_->write_atomic(impl_->source_of(it->second.meta), text); !written) {
+		return written.error();
+	}
+	it->second.animgraph = std::make_shared<const AnimGraphData>(std::move(parsed.value()));
+	it->second.state = AssetState::Loaded;
+	++it->second.revision;
+	return {};
+}
+
 Result<void> AssetDatabase::set_clip_events(AssetId id, std::vector<ClipEvent> events)
 {
 	if (!impl_->writable()) {

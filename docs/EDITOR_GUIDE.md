@@ -262,8 +262,14 @@ keeps is what the Animator says: the clip, speed (negative plays backwards), whe
 plays while editing (**Preview while editing**). **Clips from** plays another model's animations on the joints with the same
 names. **Graph** gives the Animator an animation graph (a `.animgraph` file, `docs/architecture/006-scene-format.md`): its
 states and transitions then pick the clips, and the clip, loop and start time are kept but not played. A graph that cannot be
-read, or a clip it names that the model lacks, is reported among the viewport's problems for as long as it stays so. Add an
+read, or a clip it names that the model lacks, is reported among the viewport's problems for as long as it stays so. Select
+an animator and press **Assign to Selection** on a graph in the Asset Browser to give it that graph (one undo step). Add an
 Animator to any skinned model with **Add Component > Animator**.
+
+**Editing a graph.** Double-click a `.animgraph` in the Asset Browser to open it in the **Script Editor**: its words are
+colored, it is checked a moment after you stop typing (the error in red, its line marked), and its states and parameters
+are listed above the text. **Ctrl+S** saves it; text that does not read is not saved. Animators using it start it again
+from the next frame, in the preview and in Play.
 
 **Window > Animation** (or **Open Animation panel** under the Animator in the Inspector) opens the Animation panel for the
 selected animator. It floats; drag its title onto a dock to keep it there.
@@ -276,6 +282,7 @@ selected animator. It floats; drag its title onto a dock to keep it there.
 | A clip's **Layer** | Plays it once on top of the current clip, as its difference from its first frame: a flinch over a walk |
 | A clip's **Default** | Makes it the clip the Animator starts with. This changes the scene, as one undo step |
 | **Events** | Named moments of a clip, such as `footstep`. **Add at** marks one at the timeline's time; drag a time to move it. They are saved in the model's `.meta` file, each change one undo step, and gameplay hears them every time playback crosses them |
+| **Graph** (an animator with a graph) | The state it is in and, during a fade, each state's share. Each parameter as a number or a checkbox, and each trigger as a button: setting one changes the preview, or the running game, never the scene. In Play a parameter fed by the character (`from character.speed`...) is set again every tick. **States and transitions** lists them: a state's button fades to it; a transition from the current state is drawn brighter, and marked `>` when its conditions hold now (an exit time may still be waited for) |
 
 **View > Play Animations** stops every preview while editing (scrubbing still works); **View > Restart Animations** starts them
 all again; **View > Show Bones** draws the skeletons. Play and Simulate run every animator from its clip's start, in step with the
@@ -369,9 +376,10 @@ scores (`engine.game.add_score`). Its controls:
 | `C`, RMB, B | Roll |
 | `Q`, right bumper | Shoulder |
 
-The bindings are in the project's `Game.project` (`docs/PLAYER.md`, "Input"); the clips are picked by
-`Scripts/CharacterAnimation.lua`. The project's `README.md` says how to have Claude Code extend the level, and its
-`.mcp.json` already names the `engine_mcp.exe` beside the editor that made it (see the next section and `docs/MCP.md`).
+The bindings are in the project's `Game.project` (`docs/PLAYER.md`, "Input"); the clips are picked by the Player's
+animation graph, `Animation/Character.animgraph`, and `Scripts/CharacterAnimation.lua` starts the roll. The project's
+`README.md` says how to have Claude Code extend the level, and its `.mcp.json` already names the `engine_mcp.exe`
+beside the editor that made it (see the next section and `docs/MCP.md`).
 
 ## Ship the game
 

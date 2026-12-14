@@ -1917,6 +1917,49 @@ ENGINE_TEST(animgraph_assets_are_listed_prepared_created_and_reloaded)
 	ENGINE_CHECK(!db.find("Bad.animgraph").has_value()); // Nothing left behind.
 }
 
+// Milestone 11 slice 4: a graph typed in the editor's text editor or sent through MCP is checked, then saved as it was
+// typed (comments kept); one that does not read is not written and its error names the line.
+ENGINE_TEST(animgraph_text_is_created_and_saved_as_typed_after_it_is_checked)
+{
+	const fs::path root = scratch("animgraph_text");
+	AssetDatabase db = open_scanned(root);
+	const std::string typed = "ENGINE_ANIMGRAPH 1\n# Typed by hand: this comment stays.\nstate idle clip \"Idle\"   # and this one\n";
+	ENGINE_CHECK(!db.create_animgraph_text("Animation/Hero.lua", typed));
+	const auto broken = db.create_animgraph_text("Animation/Broken.animgraph", "ENGINE_ANIMGRAPH 1\nstate a clip \"A\"\nstate b clip \"B\"\n");
+	ENGINE_REQUIRE(!broken);
+	ENGINE_CHECK(mentions(broken.error().message, "line 3"));
+	ENGINE_CHECK(!fs::exists(root / "Animation/Broken.animgraph"));
+	const auto id = db.create_animgraph_text("Animation/Hero.animgraph", typed);
+	ENGINE_REQUIRE(static_cast<bool>(id));
+	ENGINE_CHECK_EQ(read_text(root / "Animation/Hero.animgraph"), typed);
+	const auto first = db.load_animgraph(id.value());
+	ENGINE_REQUIRE(static_cast<bool>(first));
+	ENGINE_CHECK_EQ(first.value().data->states.front().clip, std::string("Idle"));
+
+	const std::string walked = typed + "state walk clip \"Walk\"\ntransition idle walk exit 1 # out after a second\n";
+	ENGINE_REQUIRE(static_cast<bool>(db.save_animgraph_text(id.value(), walked)));
+	ENGINE_CHECK_EQ(read_text(root / "Animation/Hero.animgraph"), walked);
+	const auto second = db.load_animgraph(id.value());
+	ENGINE_REQUIRE(static_cast<bool>(second));
+	ENGINE_CHECK(second.value().revision > first.value().revision);
+	ENGINE_CHECK_EQ(second.value().data->states.size(), std::size_t{2});
+	// Refused: text that does not read (the file keeps what it held), an unknown id, an asset that is not a graph.
+	const auto refused = db.save_animgraph_text(id.value(), walked + "transition walk nowhere exit 1\n");
+	ENGINE_REQUIRE(!refused);
+	ENGINE_CHECK(mentions(refused.error().message, "line 6"));
+	ENGINE_CHECK_EQ(read_text(root / "Animation/Hero.animgraph"), walked);
+	ENGINE_CHECK_EQ(db.revision(id.value()), second.value().revision);
+	ENGINE_CHECK(!db.save_animgraph_text(AssetId{123}, walked));
+	const auto script = db.create_script("Scripts/Thing.lua", "return {}\n");
+	ENGINE_REQUIRE(static_cast<bool>(script));
+	ENGINE_CHECK(!db.save_animgraph_text(script.value(), walked));
+	// A fresh database reads the same text.
+	auto reopened = open_scanned(root);
+	const auto from_disk = reopened.load_animgraph(id.value());
+	ENGINE_REQUIRE(static_cast<bool>(from_disk));
+	ENGINE_CHECK(*from_disk.value().data == *second.value().data);
+}
+
 ENGINE_TEST(the_documented_animgraph_example_parses_and_round_trips)
 {
 	std::ifstream doc(std::string(GAMEENGINE_TEST_ASSETS_DIR) + "/../../docs/architecture/006-scene-format.md");

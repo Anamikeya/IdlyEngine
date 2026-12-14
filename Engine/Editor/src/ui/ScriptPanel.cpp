@@ -1,4 +1,5 @@
 #include "EditorUI.hpp"
+#include <engine/assets/importers.h>
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -11,7 +12,9 @@
 
 // The Script Editor (Milestone 6, D9): one script at a time, in Lua colors, checked as it is typed, saved with Ctrl+S.
 // In Play, saving reloads the running scripts at once (D8). What is typed stays here until it is saved: the file, and
-// what Details and Play read, change only then.
+// what Details and Play read, change only then. Animation graphs (.animgraph, Milestone 11) open here too: checked as they
+// would be read, with the error on its line; saving one that does not read is refused, and the animators using a saved
+// graph start it again from the next frame, in Play too.
 namespace engine::editor {
 namespace {
 std::filesystem::file_time_type written_at(const std::filesystem::path &file) {
@@ -27,6 +30,34 @@ int line_in(const std::string &message, const std::string &script) {
     int line = 0;
     while (digit < message.size() && std::isdigit(static_cast<unsigned char>(message[digit]))) line = line * 10 + (message[digit++] - '0');
     return line;
+}
+// "Invalid animation graph: line 7: ..." -> 7.
+int graph_line(const std::string &message) {
+    const auto at = message.find("line ");
+    if (at == std::string::npos) return 0;
+    std::size_t digit = at + 5;
+    int line = 0;
+    while (digit < message.size() && digit < at + 14 && std::isdigit(static_cast<unsigned char>(message[digit]))) line = line * 10 + (message[digit++] - '0');
+    return digit < message.size() && message[digit] == ':' ? line : 0;
+}
+// The graph format's words in the keyword color, '#' comments and quoted clip names as in Lua.
+const TextEditor::Language *graph_language() {
+    static const TextEditor::Language language = [] {
+        TextEditor::Language l = *TextEditor::Language::Lua();
+        l.name = "Animation graph";
+        l.singleLineComment = "#";
+        l.commentLevelStart = nullptr;
+        l.commentLevelEnd = nullptr;
+        l.hasSingleQuotedStrings = false;
+        l.stringLevelStart = nullptr;
+        l.stringLevelEnd = nullptr;
+        l.stringEscape = 0;
+        l.keywords = {"ENGINE_ANIMGRAPH", "param", "blend", "start", "state", "point", "transition", "when", "and", "any", "clip", "blend1d", "loop",
+                      "sync", "speed", "exit", "exit_ratio", "from", "float", "bool", "trigger"};
+        l.identifiers.clear();
+        return l;
+    }();
+    return &language;
 }
 // Where the script defines a function: "function Gate:tick(" or "function Gate.tick(", 1-based; 0 when not found.
 int definition_line(const TextEditor &text, const std::string &function) {
@@ -56,6 +87,13 @@ bool launch(const std::string &command) {
 }
 } // namespace
 
+std::string EditorUI::script_label(assets::AssetId id) const {
+    const auto catalogue = session.assets();
+    const auto meta = std::ranges::find(catalogue, id, &assets::AssetMetadata::id);
+    if (meta != catalogue.end() && meta->type == assets::AssetType::AnimGraph) return meta->path;
+    return session.package_name_of(id);
+}
+
 bool EditorUI::script_unsaved() const { return script_edit.text && script_edit.text->GetUndoIndex() != script_edit.saved_undo; }
 
 bool EditorUI::load_script_text(assets::AssetId id) {
@@ -64,8 +102,10 @@ bool EditorUI::load_script_text(assets::AssetId id) {
     auto &e = script_edit;
     e = ScriptEdit{};
     e.id = id;
+    const auto catalogue = session.assets();
+    e.graph = std::ranges::any_of(catalogue, [&](const assets::AssetMetadata &m) { return m.id == id && m.type == assets::AssetType::AnimGraph; });
     e.text = std::make_unique<TextEditor>();
-    e.text->SetLanguage(TextEditor::Language::Lua());
+    e.text->SetLanguage(e.graph ? graph_language() : TextEditor::Language::Lua());
     e.text->SetTabSize(4);
     // The widget skips a closing bracket it added only when it is typed at once: typing "f(x)" would give "f(x))".
     e.text->SetCompletePairedGlyphs(false);
@@ -77,7 +117,7 @@ bool EditorUI::load_script_text(assets::AssetId id) {
 
 void EditorUI::open_script(assets::AssetId id, int line) {
     if (id != script_edit.id && script_unsaved()) {
-        notify(Severity::Warning, session.package_name_of(script_edit.id) + " has unsaved changes: save it, or revert it, before opening another script");
+        notify(Severity::Warning, script_label(script_edit.id) + " has unsaved changes: save it, or revert it, before opening another script");
         show_script = focus_script = true;
         return;
     }
@@ -89,8 +129,10 @@ void EditorUI::open_script(assets::AssetId id, int line) {
 void EditorUI::save_open_script() {
     auto &e = script_edit;
     if (!e.text) return;
-    const auto script_name = session.package_name_of(e.id);
-    if (!report(session.save_script(e.id, e.text->GetText()), playing() ? "Script saved: the running scripts use it now" : "Script saved")) return;
+    const auto script_name = script_label(e.id);
+    const char *done = e.graph ? (playing() ? "Animation graph saved: the animators using it start it again" : "Animation graph saved")
+                               : (playing() ? "Script saved: the running scripts use it now" : "Script saved");
+    if (!report(session.save_script(e.id, e.text->GetText()), done)) return;
     e.saved_undo = e.text->GetUndoIndex();
     e.file_time = written_at(session.script_file(e.id));
     e.changed_on_disk = false;
@@ -118,13 +160,15 @@ void EditorUI::script_editor() {
     e.focused = false;
     const bool open = begin_panel("Script Editor", "Script Editor", context::script_editor, &show_script);
     const auto catalogue = session.assets();
-    const auto meta = std::ranges::find_if(catalogue, [&](const assets::AssetMetadata &m) { return m.id == e.id && m.type == assets::AssetType::Script; });
+    const auto meta = std::ranges::find_if(catalogue, [&](const assets::AssetMetadata &m) {
+        return m.id == e.id && (m.type == assets::AssetType::Script || m.type == assets::AssetType::AnimGraph);
+    });
     if (!open || meta == catalogue.end() || !e.text) {
-        if (open) ImGui::TextWrapped("Open a script to edit it: double-click one in the Asset Browser, or press Edit Script in Details. New script there makes one.");
+        if (open) ImGui::TextWrapped("Open a script or an animation graph to edit it: double-click one in the Asset Browser, or press Edit Script in Details. New script there makes one.");
         ImGui::End();
         return;
     }
-    const std::string script_name = session.package_name_of(e.id);
+    const std::string script_name = script_label(e.id);
     // ---- Another editor changed the file ----
     if (const auto now = written_at(session.script_file(e.id)); now != e.file_time) {
         e.file_time = now;
@@ -199,12 +243,34 @@ void EditorUI::script_editor() {
     if (undo != e.seen_undo) { e.seen_undo = undo; e.edited_at = ImGui::GetTime(); }
     if (undo != e.checked_undo && ImGui::GetTime() - e.edited_at > 0.4) {
         e.checked_undo = undo;
-        const auto checked = session.check_script(e.id, e.text->GetText());
-        if (checked) { e.declares = checked.value(); e.problem.clear(); e.problem_line = 0; }
-        else { e.problem = checked.error().message; e.problem_line = line_in(e.problem, script_name); }
+        if (e.graph) {
+            const auto checked = session.check_graph(e.text->GetText());
+            if (checked) { e.graph_check = checked.value(); e.problem.clear(); e.problem_line = 0; }
+            else { e.problem = checked.error().message; e.problem_line = graph_line(e.problem); }
+        } else {
+            const auto checked = session.check_script(e.id, e.text->GetText());
+            if (checked) { e.declares = checked.value(); e.problem.clear(); e.problem_line = 0; }
+            else { e.problem = checked.error().message; e.problem_line = line_in(e.problem, script_name); }
+        }
         e.markers_stale = true;
     }
-    if (e.declares) {
+    if (e.graph && e.graph_check) {
+        const auto &g = e.graph_check->graph;
+        ImGui::TextDisabled("States:");
+        for (const auto &state : g.states) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s%s", state.name.c_str(), state.name == g.start ? " (start)" : "");
+        }
+        ImGui::TextDisabled("Parameters:");
+        if (g.params.empty()) { ImGui::SameLine(); ImGui::TextDisabled("none"); }
+        for (const auto &p : g.params) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s (%s)", p.name.c_str(), assets::to_string(p.type));
+        }
+        ImGui::TextDisabled("%zu transitions, %zu clips named. The Animation panel shows it running.", g.transitions.size(), e.graph_check->clips.size());
+        mark("Script.Graph");
+    }
+    if (!e.graph && e.declares) {
         ImGui::TextDisabled("Properties:");
         if (e.declares->properties.empty()) { ImGui::SameLine(); ImGui::TextDisabled("none"); }
         for (const auto &p : e.declares->properties) {

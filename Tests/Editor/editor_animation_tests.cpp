@@ -8,6 +8,7 @@
 #include <engine/editor/PropertyMeta.hpp>
 
 #include <chrono>
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -532,4 +533,147 @@ ENGINE_TEST(graph_problems_are_shown_for_as_long_as_the_graph_is_bound) {
 	(void)frame_of(s);
 	ENGINE_CHECK(s.asset_problems().empty());
 	ENGINE_CHECK(s.animation().status(bar)->graph);
+}
+
+// Milestone 11 slice 4: a graph is text the Script Editor opens. It is checked as it would be read (the error with its
+// line; with a model, the clips the model lacks), saved only when it reads, and the animators using it run the new text
+// from the next frame, in the preview and in Play. A new graph is made from its text; an Animator is given one as one
+// undo step; the Animation panel's Graph block reads the state, fade, parameters and transitions.
+ENGINE_TEST(a_graph_is_edited_as_text_and_its_animators_run_the_saved_text_at_once) {
+	const auto folder = fresh_folder("graph-text");
+	EditorSession s;
+	ENGINE_REQUIRE(s.open_project(folder));
+	const auto model = animated_bar(s, folder, "bar.glb", slide_and_hold);
+	const auto bar = place(s, model);
+	const auto graph = graph_asset(s, folder, "bar.animgraph", hold_then_slide);
+	const assets::AssetId graph_id{graph.id};
+
+	// Opened as text, as a script is.
+	const auto file = s.script_file(graph_id);
+	ENGINE_CHECK(!file.empty() && file.extension() == ".animgraph");
+	const auto text = s.script_text(graph_id);
+	ENGINE_REQUIRE(text);
+	ENGINE_CHECK_EQ(text.value(), hold_then_slide);
+	ENGINE_CHECK(!s.check_script(graph_id, hold_then_slide)); // Not Lua.
+
+	// Checked: the graph, its clips, and with the model those it lacks; the error names its line.
+	const auto checked = s.check_graph(hold_then_slide, model);
+	ENGINE_REQUIRE(checked);
+	ENGINE_CHECK_EQ(checked.value().graph.states.size(), std::size_t{2});
+	ENGINE_CHECK((checked.value().clips == std::vector<std::string>{"Hold", "Slide"}));
+	ENGINE_CHECK(!checked.value().model.empty() && checked.value().missing.empty());
+	const std::string lacking = "ENGINE_ANIMGRAPH 1\nparam go bool 0\nparam level float 0\nstart hold\nstate hold clip \"Hold\"\nstate slide clip \"Slide\"\n"
+	                            "state fly blend1d level\npoint fly 0 \"Fly\"\npoint fly 1 \"Slide\"\ntransition hold slide when go\ntransition any fly when go == 0\n";
+	const auto missing = s.check_graph(lacking, model);
+	ENGINE_REQUIRE(missing);
+	ENGINE_CHECK((missing.value().missing == std::vector<std::string>{"state 'fly' plays 'Fly'"}));
+	ENGINE_CHECK(s.check_graph(lacking).value().missing.empty()); // Without a model nothing is looked up.
+	// Two states playing the same missing clip are both named; the clip is listed once.
+	const auto shared = s.check_graph(lacking + "state glide clip \"Fly\"\ntransition fly glide exit 1\n", model);
+	ENGINE_REQUIRE(shared);
+	ENGINE_CHECK((shared.value().missing == std::vector<std::string>{"state 'fly' plays 'Fly'", "state 'glide' plays 'Fly'"}));
+	ENGINE_CHECK_EQ(std::ranges::count(shared.value().clips, std::string("Fly")), std::ptrdiff_t{1});
+	ENGINE_CHECK(!s.check_graph(lacking, graph_id));          // A graph is not a model.
+	const auto broken = s.check_graph("ENGINE_ANIMGRAPH 1\nstate a clip \"Hold\"\n\ntransition a b exit 1\n");
+	ENGINE_REQUIRE(!broken);
+	ENGINE_CHECK(broken.error().message.find("line 4") != std::string::npos);
+
+	// Saved only when it reads: the file keeps what it held.
+	ENGINE_CHECK(!s.save_script(graph_id, "ENGINE_ANIMGRAPH 1\nstate a clip \"Hold\"\n\ntransition a b exit 1\n"));
+	ENGINE_CHECK_EQ(read_file(file), hold_then_slide);
+	(void)frame_of(s);
+	ENGINE_CHECK_EQ(std::string(s.animation().status(bar)->clip), std::string("Slide")); // No graph yet: the clip plays.
+
+	// Given to the bar's Animator: one undo step; refused on an entity without an Animator and for what is not a graph.
+	const auto steps = s.history_names().size();
+	ENGINE_REQUIRE(s.assign_graph(bar, graph_id));
+	ENGINE_CHECK_EQ(s.history_names().size(), steps + 1);
+	const auto names = s.history_names();
+	const std::string latest = names[s.history_position() - 1];
+	ENGINE_CHECK_EQ(latest, std::string("Assign Graph"));
+	ENGINE_CHECK(s.scene().inspect(bar)->components.animator->graph == graph);
+	ENGINE_CHECK(!s.assign_graph(bar, model));
+	const auto plain = s.execute(commands::CreateEntity{"Plain", Transform{}, 0, 0, Components{}});
+	ENGINE_REQUIRE(plain);
+	ENGINE_CHECK(!s.assign_graph(plain.value().created.front(), graph_id));
+	(void)frame_of(s);
+	ENGINE_CHECK_EQ(std::string(s.animation().status(bar)->state), std::string("hold"));
+
+	// The Graph block's view of it.
+	auto view = s.graph_overview(bar);
+	ENGINE_REQUIRE(view.has_value());
+	ENGINE_CHECK_EQ(view->state, std::string("hold"));
+	ENGINE_REQUIRE(view->stack.size() == 1);
+	ENGINE_CHECK_NEAR(view->stack[0].weight, 1.0, 1e-12);
+	ENGINE_REQUIRE(view->params.size() == 1);
+	ENGINE_CHECK_EQ(view->params[0].name, std::string("go"));
+	ENGINE_REQUIRE(view->transitions.size() == 1);
+	ENGINE_CHECK_EQ(view->transitions[0].text, std::string("transition hold slide when go"));
+	ENGINE_CHECK(view->transitions[0].from_here && !view->transitions[0].holds);
+	ENGINE_REQUIRE(s.animation().set_param(bar, "go", true));
+	ENGINE_CHECK(s.graph_overview(bar)->transitions[0].holds);
+	ENGINE_REQUIRE(s.animation().set_param(bar, "go", false));
+	ENGINE_CHECK(!s.graph_overview(EntityId(9999)).has_value());
+
+	// Saved with a comment and a slower crossfade: kept as typed, and the preview runs it from the next frame.
+	const std::string faded = "ENGINE_ANIMGRAPH 1\n# Typed in the editor.\nparam go bool 1\nblend 0.5\nstart hold\nstate hold clip \"Hold\" loop 1\n"
+	                          "state slide clip \"Slide\" loop 1\ntransition hold slide when go\n";
+	ENGINE_REQUIRE(s.save_script(graph_id, faded));
+	ENGINE_CHECK_EQ(read_file(file), faded);
+	(void)frame_of(s);
+	s.update(100ms);
+	(void)frame_of(s);
+	view = s.graph_overview(bar);
+	ENGINE_REQUIRE(view.has_value());
+	ENGINE_CHECK_EQ(view->state, std::string("slide")); // `go` starts true now.
+	ENGINE_REQUIRE(view->stack.size() == 2);             // Hold fading out over half a second.
+	ENGINE_CHECK_EQ(view->stack[0].state, std::string("hold"));
+	ENGINE_CHECK_NEAR(view->stack[0].weight + view->stack[1].weight, 1.0, 1e-9);
+	ENGINE_CHECK(view->stack[1].weight > 0 && view->stack[1].weight < 1);
+	ENGINE_CHECK(!view->transitions[0].from_here);
+	ENGINE_CHECK(s.asset_problems().empty());
+
+	// Clips `play` started, one fading in over the other: each is its own entry, by its clip, not one "played" sum.
+	ENGINE_REQUIRE(s.animation().play(bar, "Hold", 0.5));
+	s.update(100ms);
+	(void)frame_of(s);
+	ENGINE_REQUIRE(s.animation().play(bar, "Slide", 0.5));
+	s.update(100ms);
+	(void)frame_of(s);
+	view = s.graph_overview(bar);
+	ENGINE_REQUIRE(view.has_value());
+	ENGINE_CHECK(view->state.empty());
+	std::vector<std::string> played;
+	double total = 0;
+	for (const auto &fading : view->stack) {
+		total += fading.weight;
+		if (fading.state.empty()) played.push_back(fading.clip);
+		else ENGINE_CHECK(fading.clip.empty());
+	}
+	ENGINE_CHECK_NEAR(total, 1.0, 1e-9);
+	ENGINE_CHECK((played == std::vector<std::string>{"Hold", "Slide"}));
+	ENGINE_REQUIRE(s.save_script(graph_id, faded)); // Back to the graph's own states.
+	(void)frame_of(s);
+
+	// In Play too: the run's animator takes a saved change on its next frame.
+	ENGINE_REQUIRE(s.play());
+	(void)frame_of(s);
+	for (int i = 0; i < 3; ++i) s.update(std::chrono::nanoseconds(5 * EditorSession::fixed_step));
+	ENGINE_CHECK_EQ(std::string(s.animation().status(bar)->state), std::string("slide"));
+	ENGINE_REQUIRE(s.save_script(graph_id, hold_then_slide)); // `go` starts false again.
+	(void)frame_of(s);
+	s.update(std::chrono::nanoseconds(EditorSession::fixed_step));
+	ENGINE_CHECK_EQ(std::string(s.animation().status(bar)->state), std::string("hold"));
+	ENGINE_REQUIRE(s.stop());
+
+	// A new graph from its text: checked first, written as typed, catalogued as a graph.
+	ENGINE_CHECK(!s.create_graph("Animation/Bad.animgraph", "ENGINE_ANIMGRAPH 1\n"));
+	ENGINE_CHECK(!std::filesystem::exists(folder / "Assets" / "Animation" / "Bad.animgraph"));
+	const auto made = s.create_graph("Animation/New.animgraph", faded);
+	ENGINE_REQUIRE(made);
+	ENGINE_CHECK_EQ(read_file(folder / "Assets" / "Animation" / "New.animgraph"), faded);
+	ENGINE_CHECK(ref_of(s, made.value()).path == "Animation/New.animgraph");
+	const auto made_text = s.script_text(made.value());
+	ENGINE_REQUIRE(made_text);
+	ENGINE_CHECK_EQ(made_text.value(), faded);
 }

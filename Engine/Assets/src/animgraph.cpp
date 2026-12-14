@@ -516,26 +516,41 @@ std::string write_animgraph(const AnimGraphData& g)
 		out += '\n';
 	}
 	for (const AnimGraphTransition& t : g.transitions) {
-		out += "transition " + (t.from_any() ? std::string("any") : t.from) + ' ' + t.to;
-		if (t.blend) {
-			out += " blend " + number_text(*t.blend);
-		}
-		if (t.exit == AnimExit::Seconds) {
-			out += " exit " + number_text(t.exit_value);
-		} else if (t.exit == AnimExit::Ratio) {
-			out += " exit_ratio " + number_text(t.exit_value);
-		}
-		for (std::size_t i = 0; i < t.conditions.size(); ++i) {
-			const AnimCondition& c = t.conditions[i];
-			out += i == 0 ? " when " : " and ";
-			out += c.param;
-			if (c.compare != AnimCompare::Set) {
-				out += std::string(" ") + compare_token(c.compare) + ' ' + number_text(c.value);
-			}
-		}
-		out += '\n';
+		out += write_animgraph_transition(t) + '\n';
 	}
 	return out;
+}
+
+std::string write_animgraph_transition(const AnimGraphTransition& t)
+{
+	std::string out = "transition " + (t.from_any() ? std::string("any") : t.from) + ' ' + t.to;
+	if (t.blend) {
+		out += " blend " + number_text(*t.blend);
+	}
+	if (t.exit == AnimExit::Seconds) {
+		out += " exit " + number_text(t.exit_value);
+	} else if (t.exit == AnimExit::Ratio) {
+		out += " exit_ratio " + number_text(t.exit_value);
+	}
+	for (std::size_t i = 0; i < t.conditions.size(); ++i) {
+		const AnimCondition& c = t.conditions[i];
+		out += i == 0 ? " when " : " and ";
+		out += c.param;
+		if (c.compare != AnimCompare::Set) {
+			out += std::string(" ") + compare_token(c.compare) + ' ' + number_text(c.value);
+		}
+	}
+	return out;
+}
+
+const char* to_string(AnimParamType type) noexcept
+{
+	return type_token(type);
+}
+
+const char* to_string(AnimParamSource source) noexcept
+{
+	return source_token(source);
 }
 
 Result<AnimGraphData> parse_animgraph(std::string_view text)

@@ -1694,3 +1694,121 @@ ENGINE_TEST(an_animators_graph_is_set_through_entity_set_as_one_undo_step)
 	}
 	std::filesystem::remove_all(folder);
 }
+
+// Milestone 11 slice 4: an animation graph through the script tools. script_check reads a graph's text as it would be
+// saved (its line on an error; with a model, the clips it lacks), before the file exists too; script_write makes a new
+// one by its extension and overwrites one with confirm, keeping the text as typed; script_read and asset_info read it;
+// asset_assign gives it to an Animator; and a graph rewritten in Play is what the running game shows next.
+ENGINE_TEST(script_tools_read_check_and_write_animation_graphs_and_play_shows_the_change)
+{
+	const auto folder = scratch("graph-text");
+	std::filesystem::create_directories(folder / "Assets" / "models");
+	std::filesystem::copy_file(sample / "Assets" / "models" / "Mannequin.glb", folder / "Assets" / "models" / "Mannequin.glb");
+	std::filesystem::create_directories(folder / "Assets" / "Scripts");
+	std::ofstream(folder / "Assets" / "Scripts" / "Lamp.lua", std::ios::binary) << "return {}\n";
+	const std::string standing = "ENGINE_ANIMGRAPH 1\n# Typed by an assistant.\nparam go bool 0\nstart idle\nstate idle clip \"Idle_Loop\"\n"
+	                             "state walk clip \"Walk_Loop\"\ntransition idle walk when go\n";
+	const std::string walking = "ENGINE_ANIMGRAPH 1\nparam go bool 1\nstart walk\nstate idle clip \"Idle_Loop\"\nstate walk clip \"Walk_Loop\"\n"
+	                            "transition walk idle when go == 0\n";
+	const std::string broken = "ENGINE_ANIMGRAPH 1\nstate idle clip \"Idle_Loop\"\n\ntransition idle nowhere exit 1\n";
+	{
+		Editor e(folder, nullptr);
+		const auto file = folder / "Assets" / "Animation" / "Hero.animgraph";
+		// Checked before it exists: what it holds, and with the model the clip it lacks.
+		const auto fine = e.call("script_check", args(Json::object({{"asset", "Animation/Hero.animgraph"}, {"text", standing}})));
+		ENGINE_CHECK(*fine.find("ok") == Json(true));
+		ENGINE_CHECK(*fine.find("new") == Json(true));
+		ENGINE_CHECK_EQ(fine.find("kind")->as_string(), std::string("animgraph"));
+		ENGINE_CHECK_EQ(fine.find("start")->as_string(), std::string("idle"));
+		ENGINE_REQUIRE(fine.find("states")->size() == 2);
+		ENGINE_CHECK_EQ((*fine.find("states"))[1].find("name")->as_string(), std::string("walk"));
+		ENGINE_CHECK_EQ((*(*fine.find("states"))[1].find("clips"))[0].as_string(), std::string("Walk_Loop"));
+		ENGINE_CHECK_EQ((*fine.find("parameters"))[0].find("type")->as_string(), std::string("bool"));
+		ENGINE_CHECK_EQ((*fine.find("transitions"))[0].as_string(), std::string("transition idle walk when go"));
+		ENGINE_CHECK(fine.find("missing_clips") == nullptr);
+		const std::string flying = standing + "state fly clip \"Fly_Loop\"\ntransition walk fly exit 2\n";
+		const auto lacking = e.call("script_check", args(Json::object({{"asset", "Animation/Hero.animgraph"}, {"text", flying}, {"model", "models/Mannequin.glb"}})));
+		ENGINE_CHECK(*lacking.find("ok") == Json(true));
+		ENGINE_CHECK_EQ(lacking.find("model")->as_string(), std::string("models/Mannequin.glb"));
+		ENGINE_REQUIRE(lacking.find("missing_clips")->size() == 1);
+		ENGINE_CHECK_EQ((*lacking.find("missing_clips"))[0].as_string(), std::string("state 'fly' plays 'Fly_Loop'"));
+		// Both notes: what a missing clip does, and that the file is not made yet.
+		ENGINE_REQUIRE(lacking.find("note") != nullptr);
+		ENGINE_CHECK(mentions(lacking.find("note")->as_string(), "rest pose"));
+		ENGINE_CHECK(mentions(lacking.find("note")->as_string(), "is not made yet"));
+		const auto all_there = e.call("script_check", args(Json::object({{"asset", "Animation/Hero.animgraph"}, {"text", standing}, {"model", "models/Mannequin.glb"}})));
+		ENGINE_CHECK_EQ(all_there.find("missing_clips")->size(), std::size_t{0});
+		const auto bad = e.call("script_check", args(Json::object({{"asset", "Animation/Hero.animgraph"}, {"text", broken}})));
+		ENGINE_CHECK(*bad.find("ok") == Json(false));
+		ENGINE_REQUIRE(bad.find("line") != nullptr);
+		ENGINE_CHECK_EQ(count(*bad.find("line")), std::uint64_t(4));
+		ENGINE_CHECK(mentions(e.refused("script_check", args(Json::object({{"asset", "Animation/Hero.animgraph"}, {"text", standing}, {"model", "Scripts/Lamp.lua"}}))), "is not a model"));
+		ENGINE_CHECK(mentions(e.refused("script_check", args(Json::object({{"asset", "Scripts/Lamp.lua"}, {"text", "return {}\n"}, {"model", "models/Mannequin.glb"}}))), "for animation graphs"));
+		ENGINE_CHECK(!std::filesystem::exists(file)); // Checking makes nothing.
+		// Paths a new graph cannot have.
+		for (const char *path : {"../Hero.animgraph", "Animation/../../Hero.animgraph", "Animation/He.ro.animgraph", "/Hero.animgraph"})
+			ENGINE_CHECK(mentions(e.refused("script_write", args(Json::object({{"asset", path}, {"text", standing}}))), "Scripts/<name>.lua"));
+
+		// Written new by its extension, as typed; text that does not read makes nothing.
+		const auto refused = e.tools.call("script_write", Json::object({{"asset", "Animation/Hero.animgraph"}, {"text", broken}}));
+		ENGINE_CHECK(refused.is_error);
+		ENGINE_CHECK(mentions(text_of(refused), "line 4"));
+		ENGINE_CHECK(!std::filesystem::exists(file));
+		const auto written = e.call("script_write", args(Json::object({{"asset", "Animation/Hero.animgraph"}, {"text", standing}})));
+		ENGINE_CHECK(*written.find("created") == Json(true));
+		ENGINE_CHECK_EQ(written.find("path")->as_string(), std::string("Animation/Hero.animgraph"));
+		ENGINE_CHECK_EQ(read_file(file), standing);
+		ENGINE_CHECK(logged(e.host, "MCP: Saved the animation graph Animation/Hero.animgraph"));
+		const auto read = e.call("script_read", "{\"asset\":\"Animation/Hero.animgraph\"}");
+		const std::string read_text = read.find("text")->as_string();
+		ENGINE_CHECK_EQ(read_text, standing);
+		const auto info = e.call("asset_info", "{\"asset\":\"Animation/Hero.animgraph\"}");
+		ENGINE_CHECK_EQ(info.find("type")->as_string(), std::string("animgraph"));
+		ENGINE_REQUIRE(info.find("graph") != nullptr);
+		ENGINE_CHECK_EQ(info.find("graph")->find("states")->size(), std::size_t{2});
+		const auto again = e.call("script_check", args(Json::object({{"asset", "Animation/Hero.animgraph"}, {"text", walking}})));
+		ENGINE_CHECK(*again.find("ok") == Json(true) && again.find("new") == nullptr);
+
+		// Given to an Animator: one undo step; an entity with no Animator is refused.
+		assets::AssetId mannequin;
+		for (const auto &meta : e.s.assets())
+			if (meta.path == "models/Mannequin.glb") mannequin = meta.id;
+		const auto placed = e.s.place_asset(mannequin);
+		ENGINE_REQUIRE(placed);
+		const EntityId hero = placed.value().created.front();
+		ENGINE_REQUIRE(e.s.scene().inspect(hero)->components.animator.has_value());
+		const auto hero_name = e.s.scene().inspect(hero)->name;
+		one_step(e, "asset_assign", Json::object({{"entity", std::uint64_t(hero)}, {"asset", "Animation/Hero.animgraph"}}), "MCP: Assign Hero.animgraph to " + hero_name);
+		const std::string given = e.s.scene().inspect(hero)->components.animator->graph.path;
+		ENGINE_CHECK_EQ(given, std::string("Animation/Hero.animgraph"));
+		const auto plain = e.call("entity_create", "{\"name\":\"Plain\"}");
+		ENGINE_CHECK(mentions(e.refused("asset_assign", args(Json::object({{"entity", count(*plain.find("id"))}, {"asset", "Animation/Hero.animgraph"}}))), "no Animator"));
+
+		// In Play: the running game stands, then walks once the graph is rewritten.
+		e.call("play");
+		ENGINE_REQUIRE(e.s.frame(1.0));
+		e.call("step", "{\"ticks\":5}");
+		const auto animator_state = [&] {
+			const auto state = e.tools.call("game_state", Json::object());
+			auto value = remote::parse_json(state.content.front().text);
+			ENGINE_REQUIRE(value);
+			for (const auto &a : value.value().find("animators")->items())
+				if (count(*a.find("entity")) == hero) return a.find("state")->as_string();
+			return std::string("none");
+		};
+		ENGINE_CHECK_EQ(animator_state(), std::string("idle"));
+		ENGINE_CHECK(mentions(e.refused("script_write", args(Json::object({{"asset", "Animation/Hero.animgraph"}, {"text", walking}}))), "confirm: true"));
+		const auto unread = e.tools.call("script_write", Json::object({{"asset", "Animation/Hero.animgraph"}, {"text", broken}, {"confirm", true}}));
+		ENGINE_CHECK(unread.is_error);
+		ENGINE_CHECK_EQ(read_file(file), standing);
+		const auto rewritten = e.call("script_write", args(Json::object({{"asset", "Animation/Hero.animgraph"}, {"text", walking}, {"confirm", true}})));
+		ENGINE_CHECK_EQ(rewritten.find("previous_text")->as_string(), standing);
+		ENGINE_CHECK(mentions(rewritten.find("note")->as_string(), "next frame"));
+		ENGINE_CHECK_EQ(read_file(file), walking);
+		ENGINE_REQUIRE(e.s.frame(1.0));
+		e.call("step", "{\"ticks\":2}");
+		ENGINE_CHECK_EQ(animator_state(), std::string("walk"));
+		e.call("stop");
+	}
+	std::filesystem::remove_all(folder);
+}

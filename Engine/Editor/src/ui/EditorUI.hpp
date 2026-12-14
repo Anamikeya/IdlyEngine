@@ -321,6 +321,8 @@ struct EditorUI {
     bool load_script_text(assets::AssetId);
     bool script_unsaved() const;
     void save_open_script();
+    // The name the Script Editor shows for what it has open: a script's package name, a graph's asset path.
+    std::string script_label(assets::AssetId) const;
     void open_script_externally();
     static assets::EffectData starter_effect();
     // The Animation panel (Milestone 5): the selected animator's clips, a timeline to scrub, crossfades and layered
@@ -467,7 +469,8 @@ struct EditorUI {
     // The Animation panel floats, closed until asked for: the right-hand dock's tabs would no longer fit.
     bool show_effect = true, show_animation = false, focus_animation = false, show_horde = false, focus_horde = false;
     bool show_script = false, focus_script = false;
-    // ---- The Script Editor (Milestone 6, D9): one script at a time, its text as typed, checked as it is ----
+    // ---- The Script Editor (Milestone 6, D9): one script at a time, its text as typed, checked as it is. It opens
+    // animation graphs too (Milestone 11), checked as they would be read ----
     struct ScriptEdit {
         assets::AssetId id;
         std::unique_ptr<TextEditor> text;
@@ -478,6 +481,8 @@ struct EditorUI {
         double edited_at = 0;                                // ImGui time of the latest change.
         std::size_t seen_undo = 0;
         std::optional<scripting::ScriptInfo> declares;       // From the last check that passed.
+        bool graph = false;                                  // An animation graph (.animgraph), not a Lua script (Milestone 11).
+        std::optional<EditorSession::GraphCheck> graph_check; // A graph's last check that passed.
         std::string problem;                                 // From the last check that failed.
         int problem_line = 0;
         bool markers_stale = true;

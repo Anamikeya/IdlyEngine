@@ -653,11 +653,50 @@ public:
     // A scene's value as the script sees it.
     scripting::Value script_value(const ScriptValue &) const;
     // ---- The Script Editor and hot reload (Milestone 6, D8, D9) ----
-    // A script's file on disk, and its text as the file holds it.
+    // A script's file on disk, and its text as the file holds it. Animation graphs (.animgraph) are text the same way
+    // (Milestone 11): the Script Editor and MCP's script tools open them too.
     std::filesystem::path script_file(assets::AssetId) const;
     Result<std::string> script_text(assets::AssetId) const;
-    // Writes a script's text to its file in one step. In Play the running scripts take it at once (hot reload).
+    // Writes a script's text to its file in one step. In Play the running scripts take it at once (hot reload). A graph's
+    // text is checked first (check_graph) and not written when it does not read; the next frame binds the new graph,
+    // in Play too.
     Result<void> save_script(assets::AssetId, std::string_view text);
+    // ---- Animation graphs as text (Milestone 11, plan 2.4) ----
+    struct GraphCheck {
+        assets::AnimGraphData graph;
+        std::vector<std::string> clips;   // Every clip the graph names, in the order first named.
+        std::string model;                // The model the clips were looked up in, its path; empty when none was given.
+        std::vector<std::string> missing; // With a model: "state 'x' plays 'Clip'" for each clip it lacks.
+    };
+    // Reads a graph's text as it would be saved: the parse error with its line, or the graph. With a model (a Mesh asset),
+    // also the clips it names that the model does not have, which would rest in the pose when bound.
+    Result<GraphCheck> check_graph(std::string_view text, assets::AssetId model = {}) const;
+    // Makes a new graph file from its text, checked first, at a path under the asset folder ("Animation/Hero.animgraph").
+    Result<assets::AssetId> create_graph(std::string_view path, std::string_view text);
+    // Gives the entity's Animator the graph, or takes it away with an empty id. One undo step "Assign Graph".
+    Result<commands::Receipt> assign_graph(EntityId, assets::AssetId);
+    // What the Animation panel's Graph block shows of an animator running a graph, in the preview or in Play: the graph,
+    // its target state, the fade stack, the parameters' values now, and each transition with whether it leaves the target
+    // state (or any) and whether its `when` conditions hold now (exits are not counted). None without a running graph.
+    struct GraphOverview {
+        std::shared_ptr<const assets::AnimGraphData> graph;
+        std::string state; // The target; empty while a clip `play` started holds the animator.
+        bool held = false; // A ragdoll holds it.
+        struct Fading {
+            std::string state; // Empty for a played clip.
+            std::string clip;  // The played clip's name; empty for a state.
+            double weight = 0;
+        };
+        std::vector<Fading> stack; // Oldest first, one entry a state or played clip; the weights sum to 1.
+        std::vector<animation::GraphParam> params;
+        struct Transition {
+            std::string text;      // As the file writes it.
+            bool from_here = false; // From the target state, or from any state but into another.
+            bool holds = false;     // Every `when` condition holds now; one with no conditions holds.
+        };
+        std::vector<Transition> transitions;
+    };
+    std::optional<GraphOverview> graph_overview(EntityId) const;
     // What a script's text would declare if it were saved, for marking errors as it is typed. Like script_info, its top
     // level runs in a throwaway sandbox; scripts it requires come from their files.
     Result<scripting::ScriptInfo> check_script(assets::AssetId, std::string_view text) const;

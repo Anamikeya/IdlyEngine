@@ -152,7 +152,7 @@ struct GraphProject {
 		auto& p = record(player);
 		ENGINE_REQUIRE(p.components.animator.has_value() && p.components.mesh.has_value());
 		p.components.animator->graph = graph;
-		p.components.script.reset(); // CharacterAnimation.lua picks clips; the graph does here.
+		p.components.script.reset(); // Without CharacterAnimation.lua (it only rolls): the graph alone.
 	}
 	~GraphProject() { fs::remove_all(folder); }
 

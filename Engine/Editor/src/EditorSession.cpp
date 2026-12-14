@@ -2459,7 +2459,7 @@ void EditorSession::note_recent_script_error(const scripting::ScriptError &error
 std::vector<scripting::ScriptError> EditorSession::take_script_errors() { return std::exchange(script_errors_, {}); }
 std::filesystem::path EditorSession::script_file(assets::AssetId id) const {
     const auto meta = content_.database() ? content_.database()->find(id) : std::nullopt;
-    if (!meta || meta->type != assets::AssetType::Script) return {};
+    if (!meta || (meta->type != assets::AssetType::Script && meta->type != assets::AssetType::AnimGraph)) return {};
     return asset_folder() / utf8_file(meta->path);
 }
 Result<std::string> EditorSession::script_text(assets::AssetId id) const {
@@ -2470,10 +2470,120 @@ Result<std::string> EditorSession::script_text(assets::AssetId id) const {
 Result<void> EditorSession::save_script(assets::AssetId id, std::string_view text) {
     const auto file = script_file(id);
     if (file.empty()) return fail(ErrorCode::NotFound, "The script is not in the asset folder");
+    const auto meta = content_.database()->find(id);
+    if (meta && meta->type == assets::AssetType::AnimGraph) {
+        // Checked, written and cached at once: the next frame binds the new revision, in the preview and in Play.
+        auto saved = content_.database()->save_animgraph_text(id, text);
+        content_.forget_resolved();
+        return saved;
+    }
     if (text.size() > scripting::max_script_bytes) return fail(ErrorCode::InvalidArgument, "A script is at most 1 MB");
     if (auto written = write_text_file(file, std::string(text)); !written) return written;
     if (play_ && play_->scripts()) reload_changed_scripts();
     return {};
+}
+Result<EditorSession::GraphCheck> EditorSession::check_graph(std::string_view text, assets::AssetId model) const {
+    auto parsed = assets::parse_animgraph(text);
+    if (!parsed) return parsed.error();
+    GraphCheck check;
+    check.graph = std::move(parsed.value());
+    // Every state that plays each clip (two states may share one), in the order named.
+    std::vector<std::pair<std::string, std::string>> uses;
+    const auto use = [&](const std::string &state, const std::string &clip) {
+        if (clip.empty()) return;
+        if (std::ranges::find(check.clips, clip) == check.clips.end()) check.clips.push_back(clip);
+        const std::pair<std::string, std::string> pair{state, clip};
+        if (std::ranges::find(uses, pair) == uses.end()) uses.push_back(pair);
+    };
+    for (const auto &state : check.graph.states) {
+        if (state.kind == assets::AnimStateKind::Clip) use(state.name, state.clip);
+        else
+            for (const auto &point : state.points) use(state.name, point.clip);
+    }
+    if (model.is_null()) return check;
+    const auto meta = content_.database() ? content_.database()->find(model) : std::nullopt;
+    if (!meta) return fail(ErrorCode::NotFound, "The model is not in the asset folder");
+    if (meta->type != assets::AssetType::Mesh) return fail(ErrorCode::InvalidArgument, meta->path + " is not a model");
+    const auto loaded = content_.database()->load_mesh(model);
+    if (!loaded) return loaded.error();
+    check.model = meta->path;
+    const auto &clips = loaded.value().data->clips;
+    for (const auto &[state, clip] : uses)
+        if (std::ranges::none_of(clips, [&](const auto &c) { return c.name == clip; }))
+            check.missing.push_back("state '" + state + "' plays '" + clip + "'");
+    return check;
+}
+Result<assets::AssetId> EditorSession::create_graph(std::string_view path, std::string_view text) {
+    if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");
+    if (!content_.database()) {
+        std::error_code ec;
+        std::filesystem::create_directories(asset_folder(), ec);
+        if (ec) return fail(ErrorCode::InvalidState, "Cannot create the asset folder: " + ec.message());
+        auto database = assets::AssetDatabase::open(asset_folder());
+        if (!database) return database.error();
+        content_.database().emplace(std::move(database.value()));
+    }
+    auto id = content_.database()->create_animgraph_text(path, text);
+    if (id) content_.forget_resolved();
+    return id;
+}
+std::optional<EditorSession::GraphOverview> EditorSession::graph_overview(EntityId id) const {
+    const auto &system = animation();
+    auto graph = system.graph(id);
+    const auto status = graph ? system.status(id) : std::nullopt;
+    if (!status || !status->graph) return std::nullopt;
+    GraphOverview view;
+    view.graph = std::move(graph);
+    view.state = status->state;
+    view.held = status->graph_held;
+    view.params = status->params;
+    // Layers come oldest state first, each state's points together: one entry a state. A clip `play` started has no
+    // state and one layer, so each is an entry of its own, even beside another.
+    for (std::size_t i = 0; i < status->layers.size(); ++i) {
+        const auto &layer = status->layers[i];
+        const bool same = i > 0 && !layer.state.empty() && status->layers[i - 1].state == layer.state && !view.stack.empty();
+        if (same) view.stack.back().weight += layer.weight;
+        else view.stack.push_back({layer.state, layer.state.empty() ? layer.clip : std::string{}, layer.weight});
+    }
+    const auto value = [&](const std::string &name) {
+        const auto found = std::ranges::find(view.params, name, &animation::GraphParam::name);
+        return found == view.params.end() ? 0.0 : found->value;
+    };
+    for (const auto &t : view.graph->transitions) {
+        GraphOverview::Transition entry;
+        entry.text = assets::write_animgraph_transition(t);
+        entry.from_here = t.from_any() ? t.to != view.state : t.from == view.state;
+        entry.holds = std::ranges::all_of(t.conditions, [&](const assets::AnimCondition &c) {
+            const double v = value(c.param);
+            switch (c.compare) {
+            case assets::AnimCompare::Set: return v != 0;
+            case assets::AnimCompare::Less: return v < c.value;
+            case assets::AnimCompare::LessEqual: return v <= c.value;
+            case assets::AnimCompare::Greater: return v > c.value;
+            case assets::AnimCompare::GreaterEqual: return v >= c.value;
+            case assets::AnimCompare::Equal: return v == c.value;
+            case assets::AnimCompare::NotEqual: return v != c.value;
+            }
+            return false;
+        });
+        view.transitions.push_back(std::move(entry));
+    }
+    return view;
+}
+Result<commands::Receipt> EditorSession::assign_graph(EntityId id, assets::AssetId asset) {
+    const auto record = scene().inspect(id);
+    if (!record) return fail(ErrorCode::NotFound, "Entity no longer exists");
+    if (!record->components.animator) return fail(ErrorCode::InvalidState, record->name + " has no Animator to run a graph");
+    auto animator = *record->components.animator;
+    if (asset.is_null()) {
+        animator.graph = {};
+    } else {
+        const auto meta = content_.database() ? content_.database()->find(asset) : std::nullopt;
+        if (!meta) return fail(ErrorCode::NotFound, "The animation graph is not in the asset folder");
+        if (meta->type != assets::AssetType::AnimGraph) return fail(ErrorCode::InvalidArgument, meta->path + " is not an animation graph");
+        animator.graph = reference(*meta);
+    }
+    return execute(commands::SetAnimator{id, animator}, "Assign Graph");
 }
 Result<scripting::ScriptInfo> EditorSession::check_script(assets::AssetId id, std::string_view text) const {
     const auto meta = content_.database() ? content_.database()->find(id) : std::nullopt;

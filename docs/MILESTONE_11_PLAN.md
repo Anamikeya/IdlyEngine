@@ -779,6 +779,70 @@ Evidence goes into `docs/evidence/m11-firewall/` (slice 0), `m11-animgraph/`, `m
   that check the fed speed, the no-graph animators, the air time step and waiting writes.
 - 908/908 in `build-m8-windows-msvc-release` (901 + 7); Windows 0 warnings. Android not built for this slice.
 
+### Slice 4: Third Person on its graph; the Graph block; graphs through the text editor and MCP (done)
+
+- **The template** (`Templates/ThirdPerson`, rewritten by `tools/generate_project.py`): `Assets/Animation/Character.animgraph`
+  (with its `.meta`, id from the path) on the Player's Animator (`ANIMGRAPH 8 f0c529d6303beb79 "Animation/Character.animgraph"`;
+  no entity, id or other line of `level.scene` changed). Its rules are those `CharacterAnimation.lua` followed in M10:
+  `idle`; `move`, a synced blend space on `speed` with Walk at 1.5, Jog at 4.5 and Sprint at 7 m/s (the mover's walk
+  and sprint speeds, so they show alone); `jump_start` on the first tick off the ground going up (`air_time < 0.025`),
+  `jump_loop` after it (0.3 s or falling) or after 0.15 s off the ground, `land` held 0.35 s unless running on above
+  2.6 m/s; `roll` from `any` on the trigger, left after `exit 1.1` by speed or into the air. `CharacterAnimation.lua`
+  picks no clip: on `pressed("Roll")` while grounded it calls `trigger("roll")` and starts its own 1.1 s timer in the
+  same tick, accumulated exactly as before, and moves the character at 5 m/s while it runs. That timer ends a tick
+  before the graph's `exit 1.1`; a trigger fired on the tick the graph leaves `roll` was spent there (an `any`
+  transition never enters the state it is in) and the character rolled with no Roll shown, so the script holds a press
+  on that one tick and starts the roll on the next (found in review). `Tests/walk_to_goal.txt` is
+  unchanged and still reaches the goal: no slow segment was needed. `README.md` ("Changing the animation"),
+  `docs/EDITOR_GUIDE.md`, `docs/SCRIPTING.md` (the roll as the example of a trigger).
+- **Text:** `AssetDatabase::create_animgraph_text` and `save_animgraph_text` check with `parse_animgraph` (nothing written
+  when it does not read; the error has its line), then write the text as typed, comments kept, and cache the parsed graph
+  with a new revision. `EditorSession`: `script_file`/`script_text`/`save_script` take graphs (the next frame binds the new
+  revision, in the preview and in Play); `check_graph(text, model)` gives the graph, the clips it names and, with a model,
+  those the model lacks ("state 'x' plays 'Clip'", every state that plays it); `create_graph(path, text)`; `assign_graph(entity, graph)` (one undo
+  step "Assign Graph", refused without an Animator). `write_animgraph_transition` and `to_string` for parameter types and
+  sources are public in `importers.h`.
+- **The Script Editor** (`ScriptPanel.cpp`) opens `.animgraph` files (double-click in the Asset Browser, **Edit**): the
+  format's words colored, `#` comments, checked a moment after typing with the error on its line, states and parameters
+  listed, Ctrl+S refused for text that does not read. **Assign to Selection** on a graph gives it to the selected
+  entity's Animator (before, it set the mesh's texture to the graph).
+- **The Animation panel's Graph block** (`AnimationPanel.cpp`, from `EditorSession::graph_overview`): the graph, the
+  target state (or a played clip, or held by a ragdoll), the fade stack with each state's or played clip's share (two
+  played clips fading are two entries, named by clip), each parameter as a
+  drag or checkbox and each trigger as a button (the preview's or the run's values, never the scene; a fed one says
+  `from character.*`), and under **States and transitions** a button per state (`set_state`) and every transition as
+  its line: brighter when it leaves the current state, marked `>` when its conditions hold now.
+- **MCP** (`RemoteTools.cpp`, `tools.cpp`): `script_read`, `script_check` and `script_write` take `.animgraph` paths;
+  `script_check` on a graph gives `ok`, `kind`, `start`, `states`, `parameters`, `transitions` and `clips`, or the error
+  and its `line`, and with the new optional `model` argument `missing_clips` (with its note, kept beside the "not made
+  yet" note of a new graph). A new graph is made by its extension at
+  `<folders>/<name>.animgraph` (folders and name as a script's name: no dots, at most 8 parts). `asset_info` gives a
+  graph's summary (`graph`/`graph_error`); `asset_assign` gives a graph to an Animator. Tool count still 31.
+  `docs/MCP.md`.
+- Choices where 2.4 left room: `assign_script` stays Script-only (a graph is not a script). A departure from 2.4's line
+  list: `apply_script` (`RemoteTools.cpp`, MCP `entity_set`'s SCRIPT block) does not learn `AssetType::AnimGraph`
+  either; a graph reaches an Animator through `entity_set`'s ANIMATOR `graph` field (slice 3a) or `asset_assign`; the editor checks a graph's clips only through MCP's `model` (the Script Editor shows parse errors; a missing
+  clip still shows among the viewport's problems once bound); missing clips are reported with `ok: true`, since such a
+  graph reads and binds (the state rests) and `script_write` saves it.
+- New tests: `asset_tests` `animgraph_text_is_created_and_saved_as_typed_after_it_is_checked`; `editor_animation_tests`
+  `a_graph_is_edited_as_text_and_its_animators_run_the_saved_text_at_once` (text, `check_graph` with and without a
+  model, a refused save leaving the file, `assign_graph` one step and its refusals, `graph_overview`'s state, stack,
+  parameters and transitions, a saved change run by the preview at the next frame and by Play, `create_graph`);
+  `editor_remote_tests` `script_tools_read_check_and_write_animation_graphs_and_play_shows_the_change` (a new graph
+  checked, with `model` and its missing clip, broken with line 4, refused paths, written as typed, read, `asset_info`,
+  assigned as one step, overwritten in Play only with `confirm`, and the running game's `game_state` moving from
+  `idle` to `walk`); `remote_tests` `script_check_takes_an_optional_model_for_animation_graphs` (the schema). Added
+  checks in `project_template_tests`: the walk reports the states `idle`, `move`, `jump_start`, `jump_loop`, `land` and
+  `roll`, the graph on every tick with no played clip, the animators in the state JSON; the template lists the graph
+  file and the project starts in `idle` with no problem. The eight clips and the crossfade are seen as before. After
+  review: `project_template_tests` `a_roll_pressed_as_the_last_one_ends_shows_its_roll_animation` (the walk with a second
+  Roll at 665, ignored mid-roll; at 666 or 667, the graph back in `roll` from 667 for the whole 1.1 s), and checks for
+  two states sharing a missing clip, two played clips as two stack entries, and both notes of `script_check`.
+- Cost: `engine_editor --hidden --perf-run 10` on a copy of the template (`docs/evidence/m11-animgraph/`): animation tick
+  0.011 ms mean (0.008 ms with the M10 script); 900 headless ticks of the recorded walk take the same wall time (about
+  0.29 s with start-up) either way.
+- 913/913 in `build-m8-windows-msvc-release` (908 + 5); Windows 0 warnings. Android not built for this slice.
+
 ## 9. Left for later
 
 - Packaging through MCP, MCP resources and prompts, other machines and a headless editor (decision 7).

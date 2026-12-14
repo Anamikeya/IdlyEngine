@@ -139,8 +139,8 @@ constexpr std::array tools{
              R"(},"required":["asset"],"additionalProperties":false})",
              false, true},
     ToolSpec{"asset_assign", "Assets",
-             "Gives an entity an asset: a model or texture to its mesh, a material, an effect to an emitter or a script. One "
-             "undo step.",
+             "Gives an entity an asset: a model or texture to its mesh, a material, an effect to an emitter, a script, or an "
+             "animation graph to its Animator. One undo step.",
              R"({"type":"object","properties":{)"
              R"("entity":{"type":"integer","minimum":1,"description":"The entity's id."},)"
              R"("asset":{"type":"string","description":"The asset's path or hex id."},)"
@@ -162,25 +162,30 @@ constexpr std::array tools{
              R"(},"required":["asset","text"],"additionalProperties":false})",
              true, true},
     // ---- Scripts ----
-    ToolSpec{"script_read", "Scripts", "A Lua script's text, as its file holds it.",
+    ToolSpec{"script_read", "Scripts", "A Lua script's or an animation graph's (.animgraph) text, as its file holds it.",
              R"({"type":"object","properties":{)"
-             R"("asset":{"type":"string","description":"The script's path (such as \"Scripts/door.lua\") or hex id."})"
+             R"("asset":{"type":"string","description":"The script's or graph's path (such as \"Scripts/door.lua\" or \"Animation/Hero.animgraph\") or hex id."})"
              R"(},"required":["asset"],"additionalProperties":false})",
              false, true},
     ToolSpec{"script_check", "Scripts",
              "Compiles Lua text as the script would be, without saving: its errors with lines, or the properties it declares. "
-             "A new Scripts/<name>.lua can be checked before script_write makes it.",
+             "An animation graph's text (.animgraph) is read as it would be saved: its error with the line, or its states, "
+             "parameters and transitions; with model, the clips it names that the model lacks. A new Scripts/<name>.lua or "
+             "<folder>/<name>.animgraph can be checked before script_write makes it.",
              R"({"type":"object","properties":{)"
-             R"("asset":{"type":"string","description":"The script's path or hex id, or the path a new script will have (\"Scripts/Door.lua\")."},)"
-             R"("text":{"type":"string","description":"The text to check."})"
+             R"("asset":{"type":"string","description":"The script's or graph's path or hex id, or the path a new one will have (\"Scripts/Door.lua\", \"Animation/Hero.animgraph\")."},)"
+             R"("text":{"type":"string","description":"The text to check."},)"
+             R"("model":{"type":"string","description":"For a graph: a model's path or hex id whose clips the graph's clip names are checked against."})"
              R"(},"required":["asset","text"],"additionalProperties":false})",
              false, true},
     ToolSpec{"script_write", "Scripts",
-             "Checks Lua text, then saves it as the script's file; in Play the running scripts reload it. Overwriting an existing "
-             "script needs confirm: true (its old text comes back in the result); a new Scripts/<name>.lua is created.",
+             "Checks Lua text, then saves it as the script's file; in Play the running scripts reload it. An animation graph's "
+             "text is checked and saved the same way, and the animators using it start it again from the next frame. "
+             "Overwriting an existing file needs confirm: true (its old text comes back in the result); a new "
+             "Scripts/<name>.lua or <folder>/<name>.animgraph is created.",
              R"({"type":"object","properties":{)"
-             R"("asset":{"type":"string","description":"The script's path or hex id."},)"
-             R"("text":{"type":"string","description":"The script's new text."},)"
+             R"("asset":{"type":"string","description":"The script's or graph's path or hex id."},)"
+             R"("text":{"type":"string","description":"The new text."},)"
              R"("confirm":{"type":"boolean","description":"Overwrite the file."})"
              R"(},"required":["asset","text"],"additionalProperties":false})",
              true, true},

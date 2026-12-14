@@ -172,6 +172,12 @@ the end of the ticks before physics, and at the end of the events and late ticks
   sees the tick's movement in the same tick. A script cannot write such a parameter while a character feeds it (an
   error at that line); with no character above the animator it is an ordinary parameter.
 - `play` on a graph animator holds it in that clip (`anim_state()` is `""`) until an `any` transition takes it out.
+- An example: the Third Person template's `Scripts/CharacterAnimation.lua` fires its graph's `roll` trigger in `tick`
+  and starts its own 1.1 s timer in the same tick, which carries the character while it runs. It does not wait for
+  `anim_state() == "roll"`: that is read a tick late, and the roll would start a tick later. Its timer ends a tick
+  before the graph's `exit 1.1`, and a trigger fired on the tick the graph leaves `roll` would be spent there (an `any`
+  transition never goes into the state it is in), so a press on that tick waits one tick. The graph,
+  `Animation/Character.animgraph`, picks every other clip from what the character feeds it.
 
 ## The engine
 

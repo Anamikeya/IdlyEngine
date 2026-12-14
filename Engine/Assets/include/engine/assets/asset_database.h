@@ -115,6 +115,10 @@ public:
 	// The same for animation graphs (.animgraph), written canonically (write_animgraph); comments are not kept.
 	Result<AssetId> create_animgraph(std::string_view path, const AnimGraphData& graph);
 	Result<void> save_animgraph(AssetId id, const AnimGraphData& graph);
+	// The same from text as a person or a tool typed it (Milestone 11): checked with parse_animgraph first (nothing is
+	// written when it does not read, and the error names its line), then written as it is, comments and all.
+	Result<AssetId> create_animgraph_text(std::string_view path, std::string_view text);
+	Result<void> save_animgraph_text(AssetId id, std::string_view text);
 	// Replaces a model's clip events in its .meta (see normalize_clip_events). The model is not re-imported and its
 	// revision stays; find() returns the new events at once.
 	Result<void> set_clip_events(AssetId id, std::vector<ClipEvent> events);

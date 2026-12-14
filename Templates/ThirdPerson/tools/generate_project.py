@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Writes the Third Person template's project (Milestone 10): its .meta files, materials, the rock model and the test
-level. Run from anywhere: python -I generate_project.py
+"""Writes the Third Person template's project (Milestone 10): its .meta files, materials, the rock model, the
+Mannequin's animation graph (Milestone 11) and the test level. Run from anywhere: python -I generate_project.py
 
 Everything it writes is committed, in ../Project. Rerun it after changing the layout here; asset IDs come from the paths
 (SHA-1, the first 16 hex digits), as the Physics Shooter's generator does, so references stay valid. Not touched: the
@@ -72,10 +72,79 @@ GOAL = material("goal", (1, 0.82, 0.2, 1), roughness=0.4, emissive=(1, 0.75, 0.1
 MANNEQUIN = "models/Mannequin.glb"
 ROCK = "models/rock.obj"
 ANIMATION = "Scripts/CharacterAnimation.lua"
+GRAPH = "Animation/Character.animgraph"
 GOAL_SCRIPT = "Scripts/Goal.lua"
 for kept in (MANNEQUIN, ANIMATION, GOAL_SCRIPT):
     write_meta(kept)
 assert asset_id(MANNEQUIN) == "3587bebaf186dc15"  # The same ID as the Physics Shooter's copy.
+
+
+# The Mannequin's animation graph (Milestone 11; the format is in the engine's docs/architecture/006-scene-format.md,
+# "Animation graph files"). The character_mover feeds speed, vertical_speed, grounded and air_time every tick, after it
+# moved, so the graph follows this tick's movement; CharacterAnimation.lua fires `roll`. Its rules are those the script
+# followed in Milestone 10: idle below 0.3 m/s, a jump start on leaving the ground going up, a fall after 0.15 s off it,
+# a landing held 0.35 s unless running on, and a roll of 1.1 s.
+CHARACTER_GRAPH = """ENGINE_ANIMGRAPH 1
+# The Mannequin's animation, written by tools/generate_project.py. Edit it in the editor (double-click it in the Asset
+# Browser) or with any text editor; README.md says how.
+
+# Fed by the character_mover every tick, after it moved.
+param speed float 0 from character.speed                  # m/s across the ground
+param vertical_speed float 0 from character.vertical_speed # m/s, up positive
+param grounded bool 1 from character.grounded
+param air_time float 0 from character.air_time            # s since it left the ground
+# Fired by Scripts/CharacterAnimation.lua on the Roll action.
+param roll trigger
+
+blend 0.2   # s each crossfade takes, unless a transition says otherwise
+start idle
+
+state idle clip "Idle_Loop"
+# Walk, jog and sprint blended by speed, their steps kept in time (sync): the character_mover walks at 4.5 m/s and
+# sprints at 7, so those speeds show the jog and the sprint alone.
+state move blend1d speed sync 1
+point move 1.5 "Walk_Loop"
+point move 4.5 "Jog_Fwd_Loop"
+point move 7 "Sprint_Loop"
+state jump_start clip "Jump_Start" loop 0
+state jump_loop clip "Jump_Loop"
+state land clip "Jump_Land" loop 0
+state roll clip "Roll" loop 0
+
+# From anywhere, as soon as the script fires it.
+transition any roll blend 0.1 when roll
+
+# On the ground.
+transition idle move when speed > 0.3
+transition move idle when speed <= 0.3
+
+# Off the ground: going up on the first tick is a jump; 0.15 s off it without one is a fall.
+transition idle jump_start when grounded == 0 and vertical_speed > 0.5 and air_time < 0.025
+transition move jump_start when grounded == 0 and vertical_speed > 0.5 and air_time < 0.025
+transition land jump_start when grounded == 0 and vertical_speed > 0.5 and air_time < 0.025
+transition idle jump_loop when grounded == 0 and air_time >= 0.15
+transition move jump_loop when grounded == 0 and air_time >= 0.15
+transition land jump_loop when grounded == 0 and air_time >= 0.15
+transition jump_start land when grounded
+transition jump_start jump_loop exit 0.3
+transition jump_start jump_loop when vertical_speed <= 0
+transition jump_loop land when grounded
+
+# Back on the ground: the landing shows for 0.35 s, cut short when running on.
+transition land move when speed > 2.6
+transition land move exit 0.35 when speed > 0.3
+transition land idle exit 0.35
+
+# A roll lasts 1.1 s, as long as the script carries the character.
+transition roll move exit 1.1 when grounded and speed > 0.3
+transition roll idle exit 1.1 when grounded
+transition roll jump_loop exit 1.1 when grounded == 0
+"""
+
+
+def animation_graph():
+    write(ASSETS / GRAPH, CHARACTER_GRAPH)
+    write_meta(GRAPH)
 
 
 def rock_obj():
@@ -179,8 +248,10 @@ class Scene:
                 fields.append(f"{key} n {number(value)}")
         self.components.append(f"SCRIPT {id} {ref(path)} {len(fields)}" + (" " + " ".join(fields) if fields else ""))
 
-    def animator(self, id, clip):
+    def animator(self, id, clip, graph=None):
         self.components.append(f'ANIMATOR {id} - "{clip}" 1 1 0 1')
+        if graph:
+            self.components.append(f"ANIMGRAPH {id} {ref(graph)}")
 
     def environment(self, id):
         self.components.append("ENVIRONMENT 1 procedural - 0.32 0.5 0.82 0.78 0.84 0.92 0.3 0.27 0.24 22000 0 1 14.6 aces medium 50 1 1"
@@ -188,7 +259,7 @@ class Scene:
 
     def write(self, path):
         order = {"MESH": 0, "CAMERA": 1, "LIGHT": 2, "BODY": 3, "COLLIDER": 4, "ENVIRONMENT": 5, "BEHAVIOR": 6, "ANIMATOR": 8,
-                 "SCRIPT": 10}
+                 "ANIMGRAPH": 9, "SCRIPT": 10}
         records = sorted(self.components, key=lambda r: (int(r.split()[1]), order[r.split()[0]]))
         text = [f"ENGINE_SCENE 8 {self.next} {len(self.entities)}"] + self.entities + [f"COMPONENTS {len(records)}"] + records
         write(path, "\n".join(text) + "\n")
@@ -232,13 +303,15 @@ def level():
                                ("Wall West", (-20.25, 0.6, -24), (0.5, 1.2, 70)), ("Wall East", (20.25, 0.6, -24), (0.5, 1.2, 70))):
         block(s, name, center, size, WALL)
 
-    # The character: the Mannequin on a kinematic capsule, walked by the character_mover, its clips picked by a script.
+    # The character: the Mannequin on a kinematic capsule, walked by the character_mover, animated by its graph (which
+    # the mover feeds), and rolled by a script.
     player = s.add("Player", (0, 0, 0), rotation=yaw(180))
     s.mesh(player, model=MANNEQUIN)
     s.body(player, "kinematic", sleep=0)
     s.collider(player, "capsule", radius=0.3, half_height=0.6, center=(0, 0.9, 0), friction=0)
     s.behavior(player, "character_mover", speed=4.5, sprint_speed=7, jump_height=1.2, step_height=0.4, max_slope=50)
-    s.animator(player, "Idle_Loop")
+    animation_graph()
+    s.animator(player, "Idle_Loop", graph=GRAPH)
     s.script(player, ANIMATION)
 
     camera = s.add("Camera", (0, 2.6, 4.2), rotation=euler(pitch=-12))

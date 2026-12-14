@@ -415,7 +415,7 @@ ENGINE_TEST(the_state_lists_animators_with_their_graph_and_repeats_byte_for_byte
 		if (e.name == "Player") {
 			ENGINE_REQUIRE(e.components.animator.has_value());
 			e.components.animator->graph = graph;
-			e.components.script.reset(); // CharacterAnimation.lua would play its own clips over the graph.
+			e.components.script.reset(); // Without CharacterAnimation.lua: the graph alone, no roll trigger.
 		}
 	{
 		std::ofstream out(level, std::ios::binary | std::ios::trunc);

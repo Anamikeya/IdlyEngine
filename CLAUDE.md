@@ -191,7 +191,8 @@ copy an existing file from `Samples/PhysicsShooter/Assets` as a starting point. 
 `order`, `start_scene`; see `project_templates.h`). A new project is a copy (`create_project_from_template`, or
 File > Project Browser in the editor) and keeps every asset id. A template's `.mcp.json` whose command is
 `"engine_mcp.exe"` gets the full path of the relay beside the editor in the copy. Third Person
-(`Templates/ThirdPerson/Project`) has its own input lines, scripts, a `README.md` and a recorded walk to its goal
+(`Templates/ThirdPerson/Project`) has its own input lines, scripts, an animation graph
+(`Assets/Animation/Character.animgraph`, Milestone 11), a `README.md` and a recorded walk to its goal
 (`Tests/walk_to_goal.txt`, played by `project_template_tests`).
 
 **Line endings:** LF everywhere (`core.autocrlf=false`; `.gitattributes` only pins `docs/EDITOR_SHORTCUTS.md`).

@@ -96,6 +96,11 @@ Result<AnimGraphData> parse_animgraph(std::string_view text);
 [[nodiscard]] std::string write_animgraph(const AnimGraphData& graph);
 // The checks parse_animgraph applies, naming states and transitions instead of lines.
 Result<void> validate_animgraph(const AnimGraphData& graph);
+// One transition's line as write_animgraph writes it, without the newline (Milestone 11: the Animation panel lists them).
+[[nodiscard]] std::string write_animgraph_transition(const AnimGraphTransition& transition);
+// The words the format uses: "float", "bool", "trigger"; "character.speed"... and "" for AnimParamSource::None.
+[[nodiscard]] const char* to_string(AnimParamType type) noexcept;
+[[nodiscard]] const char* to_string(AnimParamSource source) noexcept;
 
 // Sidecar "<asset>.meta", version 1:
 //   version = 1

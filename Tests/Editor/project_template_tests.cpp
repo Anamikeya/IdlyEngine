@@ -426,7 +426,8 @@ ENGINE_TEST(the_third_person_template_comes_after_the_others)
 	ENGINE_CHECK(!list[3].description.empty());
 	ENGINE_CHECK(list[3].project == (templates / "ThirdPerson" / "Project").lexically_normal());
 	for (const char *file : {"Game.project", "Scenes/level.scene", ".mcp.json", "README.md", "ASSET_LICENSES.md", "Tests/walk_to_goal.txt",
-		     "Assets/models/Mannequin.glb", "Assets/models/rock.obj", "Assets/Scripts/CharacterAnimation.lua", "Assets/Scripts/Goal.lua"})
+		     "Assets/models/Mannequin.glb", "Assets/models/rock.obj", "Assets/Scripts/CharacterAnimation.lua", "Assets/Scripts/Goal.lua",
+		     "Assets/Animation/Character.animgraph"})
 		ENGINE_CHECK(fs::exists(list[3].project / file));
 }
 
@@ -504,6 +505,10 @@ ENGINE_TEST(a_third_person_project_loads_plays_and_packages_and_its_template_is_
 	const auto status = s.play_session()->animation().status(player);
 	ENGINE_REQUIRE(status.has_value());
 	ENGINE_CHECK_EQ(status->clip, std::string("Idle_Loop"));
+	// Milestone 11: the Mannequin runs its graph, standing in its start state.
+	ENGINE_CHECK(status->graph);
+	ENGINE_CHECK_EQ(status->state, std::string("idle"));
+	ENGINE_CHECK(s.asset_problems().empty());
 	ENGINE_REQUIRE(s.stop());
 
 	// Edited and saved in the copy.
@@ -556,8 +561,8 @@ ENGINE_TEST(a_third_person_project_walks_its_level_to_the_goal_with_its_recorded
 	const float clearance = float(g->third_person_camera()->settings().radius * 0.95);
 	physics::RaycastFilter filter;
 	filter.ignore = hero;
-	std::set<std::string> clips;
-	bool blended = false, once = false, pulled_in = false, won = false;
+	std::set<std::string> clips, states;
+	bool blended = false, once = false, pulled_in = false, won = false, graph_throughout = true;
 	double highest = 0;
 	std::uint64_t inside = 0, reached = 0;
 	for (std::uint64_t tick = 1; tick <= ticks; ++tick) {
@@ -579,6 +584,9 @@ ENGINE_TEST(a_third_person_project_walks_its_level_to_the_goal_with_its_recorded
 		highest = std::max(highest, where(scene, hero).y);
 		if (const auto status = game->run().animation().status(hero)) {
 			clips.insert(status->clip);
+			// Milestone 11: the graph picks every clip; the script plays none (a played clip would leave the state empty).
+			states.insert(status->state);
+			graph_throughout = graph_throughout && status->graph && !status->state.empty();
 			blended = blended || !status->fading_from.empty();
 			once = once || (status->clip == "Roll" && !status->loop);
 		}
@@ -596,6 +604,11 @@ ENGINE_TEST(a_third_person_project_walks_its_level_to_the_goal_with_its_recorded
 		ENGINE_CHECK(clips.contains(clip));
 	}
 	ENGINE_CHECK(blended && once);
+	ENGINE_CHECK(graph_throughout);
+	for (const char *state : {"idle", "move", "jump_start", "jump_loop", "land", "roll"}) {
+		if (!states.contains(state)) std::fprintf(stderr, "never in: %s\n", state);
+		ENGINE_CHECK(states.contains(state));
+	}
 	ENGINE_CHECK_EQ(game->script_errors(), std::uint64_t(0));
 	ENGINE_CHECK(game->run().issues().empty());
 
@@ -604,6 +617,7 @@ ENGINE_TEST(a_third_person_project_walks_its_level_to_the_goal_with_its_recorded
 	ENGINE_CHECK(state.find("\"screen\":\"ended\"") != std::string::npos);
 	ENGINE_CHECK(state.find("\"phase\":\"won\"") != std::string::npos);
 	ENGINE_CHECK(state.find("\"last_event\":\"Goal reached\"") != std::string::npos);
+	ENGINE_CHECK(state.find("\"animators\":[{\"entity\":" + std::to_string(hero) + ",\"name\":\"Player\",\"state\":\"") != std::string::npos);
 	auto again = open();
 	player::HeadlessOptions options;
 	options.ticks = ticks;
@@ -611,6 +625,70 @@ ENGINE_TEST(a_third_person_project_walks_its_level_to_the_goal_with_its_recorded
 	std::ostringstream lines;
 	ENGINE_REQUIRE(player::run_headless(*again, options, lines));
 	ENGINE_CHECK(lines.str() == state + "\n");
+}
+
+ENGINE_TEST(a_roll_pressed_as_the_last_one_ends_shows_its_roll_animation)
+{
+	// CharacterAnimation.lua's timer ends a tick before the graph's `exit 1.1`. A trigger fired on the tick the graph
+	// leaves `roll` would be spent there (no transition into the state it is in), and the script would carry the
+	// character through a roll the graph never shows. The recorded walk rolls at tick 600; press again round 666.
+	const auto project = third_person_project("third-person-second-roll");
+	const auto walk = file_text(project / "Tests" / "walk_to_goal.txt");
+	ENGINE_REQUIRE(!walk.empty());
+	constexpr std::uint64_t ticks = 900;
+	for (const std::uint64_t again : {std::uint64_t(665), std::uint64_t(666), std::uint64_t(667)}) {
+		auto files = player::open_game_folder(project);
+		ENGINE_REQUIRE(static_cast<bool>(files));
+		auto opened = player::PlayerGame::open(std::move(files.value()));
+		ENGINE_REQUIRE(static_cast<bool>(opened));
+		auto game = std::move(opened.value());
+		const std::string text = walk + "tick " + std::to_string(again) + ": press Roll\n";
+		auto input = player::InputScript::parse(text, ticks, game->input_bindings());
+		if (!input) std::fprintf(stderr, "%s\n", input.error().message.c_str());
+		ENGINE_REQUIRE(static_cast<bool>(input));
+		game->set_interpolation(false);
+		ENGINE_REQUIRE(game->choose(player::Choice::Play));
+		auto *g = game->game();
+		ENGINE_REQUIRE(g != nullptr);
+		const EntityId hero = named(game->run().scene(), "Player");
+		ENGINE_REQUIRE(hero != 0);
+		std::vector<std::uint64_t> entered;   // Ticks the graph went into `roll`.
+		std::uint64_t last_roll = 0;          // The last tick it was in `roll`.
+		std::string was;
+		for (std::uint64_t tick = 1; tick <= ticks; ++tick) {
+			const auto given = input.value().at(tick);
+			if (game->screen() == player::Screen::Playing && (given.look_x != 0 || given.look_y != 0)) g->look(given.look_x, given.look_y);
+			game->set_input(given.input);
+			game->update(runtime::PlaySession::fixed_step);
+			g->update_view();
+			if (game->screen() != player::Screen::Playing) {
+				break;
+			}
+			const auto status = game->run().animation().status(hero);
+			ENGINE_REQUIRE(status.has_value());
+			const std::string now = status->state;
+			if (now == "roll" && was != "roll") entered.push_back(tick);
+			if (now == "roll") last_roll = tick;
+			was = now;
+		}
+		std::fprintf(stderr, "press at %llu: rolls entered at", static_cast<unsigned long long>(again));
+		for (const auto t : entered) std::fprintf(stderr, " %llu", static_cast<unsigned long long>(t));
+		std::fprintf(stderr, ", last in roll at %llu\n", static_cast<unsigned long long>(last_roll));
+		ENGINE_REQUIRE(!entered.empty());
+		ENGINE_CHECK_EQ(entered.front(), std::uint64_t(600));
+		if (again == 665) {
+			// Still rolling on 665: the press is ignored, as it always was.
+			ENGINE_CHECK_EQ(entered.size(), std::size_t(1));
+		} else {
+			// 666, the tick the graph leaves `roll`: held for one tick. 667: at once. Either way the roll shows whole.
+			ENGINE_CHECK_EQ(entered.size(), std::size_t(2));
+			if (entered.size() == 2) {
+				ENGINE_CHECK_EQ(entered[1], std::uint64_t(667));
+				ENGINE_CHECK(last_roll >= 667 + 60);   // The whole 1.1 s, not cut short.
+			}
+		}
+		ENGINE_CHECK_EQ(game->script_errors(), std::uint64_t(0));
+	}
 }
 
 ENGINE_TEST(the_third_person_level_s_high_step_and_steep_slope_stop_the_character_and_its_crates_are_pushed)

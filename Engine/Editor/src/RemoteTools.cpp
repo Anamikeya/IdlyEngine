@@ -713,6 +713,12 @@ struct Tools {
             } else
                 info.set("script_error", script.error().message);
         }
+        if (meta->type == assets::AssetType::AnimGraph) {
+            const auto file = s.script_text(meta->id);
+            const auto checked = file ? s.check_graph(file.value()) : Result<EditorSession::GraphCheck>(file.error());
+            if (checked) info.set("graph", graph_json(checked.value()));
+            else info.set("graph_error", checked.error().message);
+        }
         return ToolResult::json(info);
     }
 
@@ -720,7 +726,7 @@ struct Tools {
         const auto text = string_argument(arguments, "asset");
         const auto meta = find_asset(text);
         if (!meta) return ToolResult::error("No asset " + text + " in the project; assets_list names them");
-        if (meta->type != assets::AssetType::Script) return ToolResult::error(meta->path + " is not a script");
+        if (!text_asset(meta->type)) return ToolResult::error(meta->path + " is not a script or an animation graph");
         auto read = s.script_text(meta->id);
         if (!read) return ToolResult::error(read.error().message);
         return ToolResult::json(Json::object({{"id", assets::to_string(meta->id)}, {"path", meta->path}, {"text", read.value()}}));
@@ -1051,7 +1057,7 @@ struct Tools {
         const auto name = name_of(id.value());
         const auto file = meta->path.substr(meta->path.rfind('/') + 1); // Asset paths use '/', and are UTF-8.
         return change("Assign " + file + " to " + name, LogLink::entity(id.value(), name), [&]() -> Result<Json> {
-            Result<commands::Receipt> done = fail(ErrorCode::InvalidArgument, meta->path + " is not something an entity takes (a model, texture, material, effect or script)");
+            Result<commands::Receipt> done = fail(ErrorCode::InvalidArgument, meta->path + " is not something an entity takes (a model, texture, material, effect, script or animation graph)");
             switch (meta->type) {
             case assets::AssetType::Mesh:
             case assets::AssetType::Texture: done = s.assign_asset(id.value(), meta->id); break;
@@ -1063,6 +1069,7 @@ struct Tools {
             }
             case assets::AssetType::Effect: done = s.assign_effect(id.value(), meta->id); break;
             case assets::AssetType::Script: done = s.assign_script(id.value(), meta->id); break;
+            case assets::AssetType::AnimGraph: done = s.assign_graph(id.value(), meta->id); break;
             default: break;
             }
             if (!done) return done.error();
@@ -1148,28 +1155,119 @@ struct Tools {
         return Json::object({{"ok", true}, {"properties", std::move(properties)}, {"callbacks", std::move(callbacks)}});
     }
 
-    // The path under Assets/ that script_write gives a new script named `asset` ("Scripts/<name>.lua"), or empty.
+    static bool text_asset(assets::AssetType type) { return type == assets::AssetType::Script || type == assets::AssetType::AnimGraph; }
+
+    static bool plain_name(std::string_view name) { return !name.empty() && name.find_first_of("/\\:*?\"<>|.") == std::string_view::npos && name.size() <= 64; }
+
+    // The path under Assets/ that script_write gives a new asset named `asset`, or empty: a script "Scripts/<name>.lua",
+    // or an animation graph "<folders>/<name>.animgraph" (Milestone 11), made by its extension.
     static std::string new_script_path(std::string wanted) {
         std::ranges::replace(wanted, '\\', '/');
         if (wanted.starts_with("Assets/")) wanted.erase(0, 7);
+        if (wanted.ends_with(".animgraph")) {
+            const std::string_view path(wanted.data(), wanted.size() - 10);
+            std::size_t start = 0, parts = 0;
+            while (true) {
+                const auto end = path.find('/', start);
+                if (!plain_name(path.substr(start, end == std::string_view::npos ? std::string_view::npos : end - start)) || ++parts > 8) return {};
+                if (end == std::string_view::npos) break;
+                start = end + 1;
+            }
+            return wanted;
+        }
         const auto name = wanted.starts_with("Scripts/") && wanted.ends_with(".lua") ? wanted.substr(8, wanted.size() - 12) : std::string();
-        if (name.empty() || name.find_first_of("/\\:*?\"<>|.") != std::string::npos || name.size() > 64) return {};
+        if (!plain_name(name)) return {};
         return "Scripts/" + name + ".lua";
+    }
+    static constexpr const char *new_asset_rule = "A new script is \"Scripts/<name>.lua\", a new animation graph \"<folder>/<name>.animgraph\" (\"Animation/Hero.animgraph\")";
+
+    // What a graph's text gives: its start state, states with their clips, parameters, transitions, and with a model the
+    // clips that model lacks.
+    static Json graph_json(const EditorSession::GraphCheck &checked) {
+        const auto &g = checked.graph;
+        Json states = Json::array();
+        for (const auto &state : g.states) {
+            Json clips = Json::array();
+            if (state.kind == assets::AnimStateKind::Clip) clips.push(state.clip);
+            else
+                for (const auto &point : state.points) clips.push(point.clip);
+            Json entry = Json::object({{"name", state.name}, {"kind", state.kind == assets::AnimStateKind::Clip ? "clip" : "blend1d"}, {"clips", std::move(clips)}, {"loop", state.loop}});
+            if (state.kind == assets::AnimStateKind::Blend1D) entry.set("parameter", state.param);
+            states.push(std::move(entry));
+        }
+        Json parameters = Json::array();
+        for (const auto &p : g.params) {
+            Json entry = Json::object({{"name", p.name}, {"type", assets::to_string(p.type)}});
+            if (p.source != assets::AnimParamSource::None) entry.set("from", assets::to_string(p.source));
+            parameters.push(std::move(entry));
+        }
+        Json transitions = Json::array();
+        for (const auto &transition : g.transitions) transitions.push(assets::write_animgraph_transition(transition));
+        Json clips = Json::array();
+        for (const auto &clip : checked.clips) clips.push(clip);
+        Json result = Json::object({{"ok", true}, {"kind", "animgraph"}, {"start", g.start}, {"states", std::move(states)}, {"parameters", std::move(parameters)},
+                                    {"transitions", std::move(transitions)}, {"clips", std::move(clips)}});
+        if (!checked.model.empty()) {
+            Json missing = Json::array();
+            for (const auto &m : checked.missing) missing.push(m);
+            result.set("model", checked.model);
+            result.set("missing_clips", std::move(missing));
+            if (!checked.missing.empty()) result.set("note", "The model has no clip of those names: such a state holds the rest pose when the graph is bound");
+        }
+        return result;
+    }
+
+    // An animation graph's text read as it would be saved: its error with the line, or what it holds.
+    static Json graph_check_json(const Result<EditorSession::GraphCheck> &checked) {
+        if (checked) return graph_json(checked.value());
+        const auto &message = checked.error().message;
+        Json result = Json::object({{"ok", false}, {"kind", "animgraph"}, {"error", message}});
+        // "Invalid animation graph: line 7: ..."
+        if (const auto at = message.find("line "); at != std::string::npos) {
+            std::size_t end = at + 5;
+            while (end < message.size() && end < at + 14 && message[end] >= '0' && message[end] <= '9') ++end;
+            if (end > at + 5 && end < message.size() && message[end] == ':') {
+                int line = 0;
+                std::from_chars(message.data() + at + 5, message.data() + end, line);
+                result.set("line", std::int64_t(line));
+            }
+        }
+        return result;
+    }
+
+    // The optional `model` of script_check: a model's path or hex id; null when not given.
+    Result<assets::AssetId> model_argument(const Json &arguments) const {
+        const Json *model = arguments.find("model");
+        if (!model) return assets::AssetId{};
+        const auto meta = find_asset(model->as_string());
+        if (!meta) return fail(ErrorCode::NotFound, "No asset " + model->as_string() + " in the project; assets_list names the models");
+        if (meta->type != assets::AssetType::Mesh) return fail(ErrorCode::InvalidArgument, meta->path + " is not a model");
+        return meta->id;
     }
 
     ToolResult script_check(const Json &arguments) const {
         const auto text = string_argument(arguments, "asset");
         const auto meta = find_asset(text);
+        const auto model = model_argument(arguments);
+        if (!model) return ToolResult::error(model.error().message);
         if (!meta) {
-            // A script script_write would make: checked under the name it will have, so it can be checked first.
+            // A script or graph script_write would make: checked under the name it will have, so it can be checked first.
             const auto path = new_script_path(text);
-            if (path.empty()) return ToolResult::error("No asset " + text + " in the project; assets_list names them. A new script is \"Scripts/<name>.lua\"");
-            Json result = check_json(s.check_new_script(path, string_argument(arguments, "text")));
+            if (path.empty()) return ToolResult::error("No asset " + text + " in the project; assets_list names them. " + new_asset_rule);
+            const bool graph = path.ends_with(".animgraph");
+            if (!graph && !model.value().is_null()) return ToolResult::error("model is for animation graphs: a script names no clips");
+            Json result = graph ? graph_check_json(s.check_graph(string_argument(arguments, "text"), model.value()))
+                                : check_json(s.check_new_script(path, string_argument(arguments, "text")));
             result.set("new", true);
-            result.set("note", path + " is not made yet: script_write creates it");
+            // A graph's note on missing clips is kept: both are said.
+            std::string note = path + " is not made yet: script_write creates it";
+            if (const Json *before = result.find("note")) note = before->as_string() + ". " + note;
+            result.set("note", note);
             return ToolResult::json(result);
         }
-        if (meta->type != assets::AssetType::Script) return ToolResult::error(meta->path + " is not a script");
+        if (meta->type == assets::AssetType::AnimGraph) return ToolResult::json(graph_check_json(s.check_graph(string_argument(arguments, "text"), model.value())));
+        if (meta->type != assets::AssetType::Script) return ToolResult::error(meta->path + " is not a script or an animation graph");
+        if (!model.value().is_null()) return ToolResult::error("model is for animation graphs: a script names no clips");
         return ToolResult::json(check_json(s.check_script(meta->id, string_argument(arguments, "text"))));
     }
 
@@ -1179,11 +1277,34 @@ struct Tools {
         auto meta = find_asset(asset);
         std::string previous;
         bool created = false;
+        if (!meta && new_script_path(asset).ends_with(".animgraph")) {
+            // A new graph: checked, then written as it is.
+            const auto path = new_script_path(asset);
+            const std::u8string file(reinterpret_cast<const char8_t *>(path.data()), path.size());
+            if (auto inside = project_path(utf8(s.asset_folder() / std::filesystem::path(file))); !inside) return ToolResult::error(inside.error().message);
+            const auto checked = s.check_graph(text);
+            if (!checked) {
+                auto result = ToolResult::json(graph_check_json(checked));
+                result.is_error = true;
+                return result;
+            }
+            auto made = s.create_graph(path, text);
+            if (!made) return ToolResult::error(made.error().message);
+            meta = find_asset(assets::to_string(made.value()));
+            if (!meta) return ToolResult::error("The new animation graph could not be found in the asset catalogue");
+            host.log(Severity::Info, "MCP: Saved the animation graph " + meta->path, LogLink::script(meta->id.value, meta->path, 0));
+            Json result = graph_json(checked.value());
+            result.set("id", assets::to_string(meta->id));
+            result.set("path", meta->path);
+            result.set("created", true);
+            result.set("note", "Give it to an Animator with asset_assign, or entity_set's \"graph\" line");
+            return ToolResult::json(result);
+        }
         if (!meta) {
             // A new script: Scripts/<name>.lua, made from the template first, then written over.
             const auto path = new_script_path(asset);
             if (path.empty())
-                return ToolResult::error("No script " + asset + " in the project. A new one is \"Scripts/<name>.lua\", the name without folders or dots");
+                return ToolResult::error("No script " + asset + " in the project. " + std::string(new_asset_rule) + ", the name without dots");
             const auto name = path.substr(8, path.size() - 12);
             if (auto inside = project_path(utf8(s.asset_folder() / "Scripts" / (name + ".lua"))); !inside) return ToolResult::error(inside.error().message);
             auto made = s.create_script(name);
@@ -1192,12 +1313,30 @@ struct Tools {
             meta = find_asset(assets::to_string(made.value()));
             if (!meta) return ToolResult::error("The new script could not be found in the asset catalogue");
         } else {
-            if (meta->type != assets::AssetType::Script) return ToolResult::error(meta->path + " is not a script");
+            if (!text_asset(meta->type)) return ToolResult::error(meta->path + " is not a script or an animation graph");
             const Json *confirm = arguments.find("confirm");
             if (!(confirm && confirm->as_bool())) return ToolResult::error(meta->path + " exists: call script_write again with confirm: true to overwrite it (its old text comes back in the result)");
             auto old = s.script_text(meta->id);
             if (!old) return ToolResult::error(old.error().message);
             previous = std::move(old.value());
+        }
+        if (meta->type == assets::AssetType::AnimGraph) {
+            // Checked before it is written: a graph that does not read is not saved.
+            const auto checked = s.check_graph(text);
+            if (!checked) {
+                auto result = ToolResult::json(graph_check_json(checked));
+                result.is_error = true;
+                return result;
+            }
+            if (auto saved = s.save_script(meta->id, text); !saved) return ToolResult::error(saved.error().message);
+            host.log(Severity::Info, "MCP: Saved the animation graph " + meta->path, LogLink::script(meta->id.value, meta->path, 0));
+            Json result = graph_json(checked.value());
+            result.set("id", assets::to_string(meta->id));
+            result.set("path", meta->path);
+            result.set("previous_text", previous);
+            result.set("note", s.play_state() != PlayState::Editing ? "Saved; the animators using it start it again from the next frame, in Play too"
+                                                                      : "Saving writes the file; it is not an undo step. previous_text is what it held");
+            return ToolResult::json(result);
         }
         // Checked before it is written: a script that does not compile is not saved.
         const auto checked = s.check_script(meta->id, text);

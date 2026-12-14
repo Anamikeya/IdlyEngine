@@ -29,7 +29,7 @@ ENTITY 27 0 "Crate 5" -3 0.4 -51 0 0 0 1 0.8 0.8 0.8
 ENTITY 28 0 "Rock" -4.5 0 -46.5 0 0.21643961393810288 0 0.9762960071199334 1 1 1
 ENTITY 29 0 "Goal" 0 0.03 -54 0 0 0 1 2 0.06 2
 ENTITY 30 0 "Goal Beacon" 0 1.5 -54 0 0 0 1 0.15 3 0.15
-COMPONENTS 66
+COMPONENTS 67
 ENVIRONMENT 1 procedural - 0.32 0.5 0.82 0.78 0.84 0.92 0.3 0.27 0.24 22000 0 1 14.6 aces medium 50 1 1
 LIGHT 2 directional 1 0.95 0.86 85000 10 25 35 1
 MESH 3 cube 1 1 1 0.65 0 - - 0bc281ea2e882e68 "materials/ground.material" 35 0.5
@@ -47,6 +47,7 @@ BODY 8 kinematic 0 0 0 0 0 0 0 0 1 0 0 0
 COLLIDER 8 capsule 0 0.9 0 0 0 0 1 0.5 0.5 0.5 0.3 0.6 1000 0 0 0 0 18446744073709551615 18446744073709551615
 BEHAVIOR 8 character_mover 5 speed 4.5 sprint_speed 7 jump_height 1.2 step_height 0.4 max_slope 50
 ANIMATOR 8 - "Idle_Loop" 1 1 0 1
+ANIMGRAPH 8 f0c529d6303beb79 "Animation/Character.animgraph"
 SCRIPT 8 fde84accf3615ca1 "Scripts/CharacterAnimation.lua" 0
 CAMERA 9 60 0.05 300 1
 BEHAVIOR 9 third_person_camera 3 distance 4 height 1.6 shoulder 0.5
