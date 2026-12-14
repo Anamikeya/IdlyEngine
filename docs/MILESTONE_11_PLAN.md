@@ -1,10 +1,11 @@
 # Milestone 11 plan: the animation graph
 
 Branch `milestone-11`, worktree `D:\AI\GameEngine-Integration`, from `main` at `85fef1e` (Milestone 10 merged).
-**Status: draft, waiting for the user's approval.** Slice 0 (the GNS loopback patch) is already done as `7ff69e0`;
-nothing else is started. Do not merge into `main` or push without the user's approval.
-Approval: _(date, the user's exact words, and for each decision in section 6 whether the recommended option was
-taken)_.
+**Status: approved, in progress.** Slice 0 (the GNS loopback patch) is done as `7ff69e0`. Do not merge into `main`
+without the user's approval.
+Approval: 2026-12-14, "Approve all (Recommended)": every decision in section 6 takes its recommended option. For
+decision 8 the user will sign the Claude Code CLI in and pair the phone; no gamepad is on hand, so the real gamepad
+check is reported as not verified.
 
 Goal: the second of the milestones toward story-driven third-person games made with AI help (the roadmap of 2026-12:
 M10 agent toolkit and third-person core, **M11 animation graph**, M12 story runtime, M13 cinematics and NPCs, M14
