@@ -1,0 +1,571 @@
+# Milestone 11 plan: the animation graph
+
+Branch `milestone-11`, worktree `D:\AI\GameEngine-Integration`, from `main` at `85fef1e` (Milestone 10 merged).
+**Status: draft, waiting for the user's approval.** Slice 0 (the GNS loopback patch) is already done as `7ff69e0`;
+nothing else is started. Do not merge into `main` or push without the user's approval.
+Approval: _(date, the user's exact words, and for each decision in section 6 whether the recommended option was
+taken)_.
+
+Goal: the second of the milestones toward story-driven third-person games made with AI help (the roadmap of 2026-12:
+M10 agent toolkit and third-person core, **M11 animation graph**, M12 story runtime, M13 cinematics and NPCs, M14
+combat and world scale). It takes everything the Milestone 10 report moved here ("Moved to Milestone 11") but the MCP
+extras, which decision 7 defers again. By the end of this milestone:
+- a character's animation is driven by an **animation graph**: a plain-text `.animgraph` asset of states, transitions
+  and 1D blend spaces, fed by the character mover with no lag, which an assistant can read and write as easily as a
+  script. The Third Person template's `CharacterAnimation.lua` no longer picks clips;
+- the Physics Shooter's first-person player moves on `CharacterMover`: it climbs steps and keeps to slopes;
+- skinned poses, ragdolls and horde agents are drawn between their two tick states as rigid bodies already are, and
+  Lua can drive the third-person camera through `engine.camera`;
+- on Android, touch controls give a game's own named actions and axes, so the Third Person template's `Roll`,
+  `Shoulder` and analog movement work on a phone;
+- `engine_editor --project <folder>` opens the project's start scene;
+- the checks M10 could not make are made where the user can make them possible: Claude Code's own run through MCP,
+  the template walked with real keys, a real gamepad.
+
+No new dependency is needed for any of this. `D:\AI\GameEngine\resources` stays read-only; a node editor would need
+one, and decision 2 asks about it.
+
+## 1. Audit: what is there now
+
+Taken from five read-only maps of the code made for this plan (animation, the shooter's player, interpolation, touch,
+the leftovers), checked against the Milestone 10 report.
+
+### Animation
+
+- `CharacterAnimation.lua` (`Templates/ThirdPerson/Project/Assets/Scripts`, 104 lines) picks eight clips by speed
+  thresholds (0.3, 2.6 and 5.4 m/s) and state (jump start, loop, land, roll) in `late_tick`, and calls
+  `Entity:play(clip, 0.2, loop)`. Its `tick` also moves the character during a roll through `engine.character.move`;
+  a graph cannot do that, so that part stays in Lua.
+- **A clip a script picks shows one tick late.** `PlaySession::tick` updates the animation (step 5) before the
+  scripts' `late_tick` (step 9), and applies their clip requests after it (step 10).
+- **The blender holds two base layers** (`current` and `previous`) and one additive layer (`animation.cpp:511-532`).
+  `play` during a crossfade drops the older clip at once, a visible pop. There are no blend spaces and no phase sync,
+  so walk, jog and sprint are separate clips that crossfade at fixed speeds.
+- The animator has no parameters, no state, no reference to a graph; the headless state JSON has nothing about
+  animation; MCP can write only `.lua` text assets.
+- The scene's `ANIMATOR` line is checked byte for byte by two `engine_core_tests` cases (`CoreTests.cpp:1065,1081`), so
+  it should not grow a field.
+
+### The shooter's player
+
+- `move_player()` (`game.cpp:524-575`) drives a **dynamic** capsule: velocity set per axis each tick, grounded by five
+  rays, `normal.y > 0.6`; no steps, no slope limit, a 0.25 s jump cooldown, no coyote time. Only the child camera
+  turns; the body keeps its authored rotation (`lock_rotation`).
+- `CharacterMover` (M10) has steps, a slope limit, snap, coyote time, a buffer, pushing and riding, but it turns the
+  body toward its velocity and has **no teleport**: a respawn would keep its fall speed.
+- `gameplay_tests` (including `Tests/Gameplay/scripted_behavior_tests.cpp`, compiled into it) builds a dynamic player
+  and ticks without `move_characters`; nine of its cases check how that player moves. They must keep passing
+  unchanged.
+- The player's setup check refuses any body that is not dynamic ("Player '...' needs a dynamic body",
+  `game.cpp:315-316`).
+- `Samples/PhysicsShooter` is not only the sample: the Physics Shooter and Horde templates point at it and
+  `physics_shooter_apk` packs it, so a change to its scenes changes both templates and the phone build.
+- Dead Signal does not use the player, the mover or Box3D for movement (its own 2-D sim, shared by host and client
+  prediction). It is out of scope.
+
+### Drawing between ticks
+
+- M10 slice 5 draws rigid entities, debris and the camera between a tick's two states (`TransformHistory`,
+  `ScenePartsOptions::world`, `PlaySession::drawn_debris`).
+- **Not interpolated:** skinned poses (`frame_parts.cpp:86` takes the tick's pose; `previous_pose()` already exists
+  and is unused for drawing), ragdoll poses (`pose_ragdolls` makes a new pose each tick and keeps no previous),
+  horde agents (position, yaw and clip time at the tick), and particle emitters on moving entities (`emitter_inputs`
+  takes the scene's end-of-tick world, so a local-space effect jumps away from an interpolated mesh).
+- There is no `engine.camera` Lua table. `ThirdPersonCamera` has no setter for its settings, and `Game` gives only
+  const access to it.
+
+### Touch
+
+- The Android host (`Engine/Android/src/android_main.cpp`) keeps `InputMap::shooter_defaults()` forever (`:65`), even
+  after the game's own bindings are loaded. Its buttons hold raw key codes (FIRE, JUMP, RELOAD, USE at
+  `android_main.cpp:150-153`); USE is the `Interact` action, and `shooter_defaults()` also has a `Shoulder` action with
+  no button. The stick is
+  digital WASD with a 0.35 dead zone; sprint is a rim gesture on `left_shift`; look calls `Game::look` directly, so
+  `look_x`/`look_y` are 0 for scripts.
+- On a phone the Third Person template walks (digitally), jumps and looks; `Roll` and `Shoulder` cannot be reached,
+  and `engine.input.pressed("Roll")` is silently false.
+- No touch code compiles on Windows (`touch_input.h` includes `<android/input.h>`), and no test covers touch at all.
+- Dead Signal's Android host (`Games/DeadSignal/src/android/main.cpp`) includes `touch_input.h` and uses `TouchInput`
+  (`move()`, `aim()`, the classifier, `take_button_taps`) from `engine_android_host`; its touch is only checked on a
+  phone.
+- `InputMap` already has a private `touch(Device)`, meaning "this device was used" (`input.cpp:546`).
+- A `Game.project` with an unknown key is refused, so new lines need the parser and a release bump (now 10).
+
+### The editor and the test suite
+
+- `engine_editor --project <folder>` alone always makes a starter cube (`Main.cpp:330-333`) and never reads
+  `start_scene`; "Create Cube" stays under every loaded scene in Undo History. `EditorUI::enter_project` (the Project
+  Browser) already does the right thing and can be shared. `cube` is kept for `--smoke` (`Main.cpp:444-461`).
+  Neither `CommandBus` nor `EditorSession` can clear the history today.
+- `Tests/RealInput/editor_ux_phase1.ps1:190-215` clicks `History.0` and reads "1/N" history counts that include the
+  starter "Create Cube" step.
+- An elevated editor's pipe refuses a relay that is not elevated, and the relay says the user is not let in, which
+  is misleading.
+- `editor_remote_tests`' `relay_drives_a_hidden_editor_end_to_end` waits up to 90 s and 120 s inside a program with
+  CTest's 60 s default timeout; several pipe waits are 2 s of wall clock under `-j 8`.
+- The GNS client firewall prompt from new build folders is closed by slice 0.
+
+## 2. Design
+
+### 2.1 The animation graph asset (slice 1)
+
+A new text asset type, `.animgraph`, parsed like `.effect` (`Engine/Assets/src/importers.cpp`: `parse_animgraph`,
+`write_animgraph`, `AssetType::AnimGraph`, 64 KiB cap, errors with their line). Clips are named, not referenced, so
+cooking copies the file as it is.
+
+```text
+ENGINE_ANIMGRAPH 1
+param speed float 0 from character.speed            # horizontal m/s, fed each tick
+param vertical_speed float 0 from character.vertical_speed
+param grounded bool 1 from character.grounded
+param air_time float 0 from character.air_time      # s since last grounded
+param roll trigger                                   # set by Lua, used up by the transition that takes it
+blend 0.2                                            # default crossfade, s
+start idle
+
+state idle clip "Idle_Loop" loop 1
+state locomotion blend1d speed sync 1 loop 1         # a 1D blend space on a float parameter
+point locomotion 0.3 "Walk_Loop" 1.4                 # <state> <param value> "<clip>" [playback speed]
+point locomotion 3.5 "Jog_Fwd_Loop"
+point locomotion 6.5 "Sprint_Loop"
+state jump_start clip "Jump_Start" loop 0
+state jump_loop  clip "Jump_Loop"  loop 1
+state land       clip "Jump_Land"  loop 0
+state roll       clip "Roll"       loop 0
+
+# transition <from|any> <to> [blend s] [exit <s>|exit_ratio <0..1>] [when <cond> [and <cond>]...]
+transition any roll blend 0.1 when roll and grounded
+transition roll locomotion exit 1.1
+transition idle locomotion when speed > 0.3
+transition locomotion idle when speed <= 0.3
+transition idle jump_loop when grounded == 0 and air_time >= 0.15
+transition jump_loop land when grounded
+transition land locomotion exit 0.35
+```
+
+(Example only; the template's graph is written in slice 4.) The rules:
+- Operators `< <= > >= == !=`; a bare bool or trigger name means true; conditions joined by `and` only (two
+  transitions for an "or").
+- `any` transitions are checked first, then the current state's, each in file order; the first that holds wins, and
+  **at most one transition is taken per tick**, so there are no loops and the result is deterministic.
+- An `any` transition is never taken into the state that is already current (roll does not restart roll while the
+  trigger is held); there is no "restart" in this milestone.
+- `exit` is seconds in the state; `exit_ratio` the fraction of the clip played, allowed only on a single-clip state
+  with `loop 0` (refused when read on a looping state or a blend space, where `exit` is used instead).
+- A transition must have a `when`, an `exit` or an `exit_ratio`; one with none would fire on the first tick and is
+  refused when read.
+- A trigger stays set until a transition uses it or until the end of the **next graph evaluation** (inside
+  `AnimationSystem::update`), not the end of `PlaySession::tick`. So a trigger set in `late_tick`, which is applied
+  after this tick's `animation_.update`, is seen by the next tick's graph exactly once.
+- Checked when read: unique names, declared parameters, operators that suit the parameter's type, points in order,
+  every state reachable, the transition rules above; at most 64 states, 256 transitions, 32 parameters, 8 points a
+  blend space.
+- Clip names are checked when an animator binds the graph: an unknown clip is an issue naming the state, never a
+  crash, and that state holds the rest pose.
+- Idle stays its own state, not a blend point: syncing its phase with a walk looks wrong, and it keeps the reported
+  clip `Idle_Loop` meaningful.
+
+### 2.2 The graph at run time (slice 2)
+
+The graph runs **inside `AnimationSystem`** (`Engine/Animation`, which already depends on `Engine/Assets`), so the
+editor's preview, the player, the headless runner and Android all use one path (decision 1).
+- `AnimatorInput` gains `std::shared_ptr<const assets::AnimGraphData> graph`; a new graph (or a hot-reloaded revision)
+  restarts the instance, as new clips do. It is filled where the animator's model and clips are resolved today:
+  `SceneView::animator_inputs` (`scene_view.cpp:160`, used by the play session in the editor, the player, headless
+  runs, a `.pak` through its virtual paths and Android) and `EditorSession::animator_inputs` (the edit preview). An
+  unreadable graph is an issue naming the entity, and the animator then plays as if it had none.
+- **A fade stack, for animators with a graph:** up to three states fading, each with its own weight ramp and one to
+  eight clip layers, flattened into one ozz `BlendingJob` (weight = state weight x point weight). Interrupting a
+  transition pushes a state instead of dropping one, so a graph character does not pop. Sampling buffers and contexts
+  grow to about six per graph animator.
+- **Animators without a graph keep today's two-layer path unchanged** (`current`, `previous`, the additive layer), so
+  shooter enemies, Dead Signal's zombies, `previous_pose()` and the ragdoll start velocities `start_ragdoll` takes from
+  it are exactly as before, and `a_crossfade_blends_the_old_clip_into_the_new_one` keeps its meaning. The pop of
+  `play` during a fade stays on that path (left for later).
+- **1D blend spaces:** weights piecewise linear between the two neighbouring points, clamped at the ends. With
+  `sync 1` every point is sampled at one shared normalized phase, and the state's length is the weighted blend of the
+  clips' lengths (ozz's own sample does this), so feet do not slide.
+- **Parameters:** `set_param(entity, name, double|bool)`, `trigger(entity, name)`, `param(entity, name)` and
+  `set_state(entity, name, blend)`, each a `Result` (`NotFound` for no animator or parameter, `InvalidArgument` for the
+  wrong type).
+- **`AnimatorStatus`** gains `state`, `graph` and the parameters. On a graph animator, `clip` is the heaviest point of
+  the **target** state (the one being faded into) from the tick it becomes the target, `fading_from` the heaviest clip
+  of the state fading out, and `fade` the target state's weight (1 with no fade). So an idle-to-locomotion fade
+  reports `Walk_Loop` at once rather than `Idle_Loop` until the locomotion weight passes 0.5, and with points at 0.3,
+  3.5 and 6.5 m/s Walk leads below 1.9 m/s, Jog to 5.0 and Sprint above: several ticks each at 30 m/s^2. Slice 2
+  proves this with a synthetic speed ramp at 30 m/s^2 (Walk, Jog and Sprint each reported for at least one tick), so
+  the Third Person walk test (all eight clips seen in `clip`, a crossfade) keeps its checks without a change to
+  `Tests/walk_to_goal.txt`.
+- **Clip events on a graph animator** come only from the clip reported in `clip` (the heaviest point of the target
+  state), once per pass of that clip; other points and fading states emit none, so a footstep is heard once, not
+  once per point. Layered clips (`play_layered`) emit as today.
+- **`play` on a graph-driven animator** (decision 4): it moves the animator into an implicit "manual" state with that
+  clip until `set_state` or a transition from `any` takes it out. `play_layered` stays allowed on top (Dead Signal's
+  flinch). A ragdolled animator stops evaluating its graph, as it stops playing clips today. This is part of slice 2.
+- Determinism: fixed step only, doubles, no wall clock, instances in a `std::map`, transitions in file order.
+  `the_same_inputs_give_the_same_poses_bit_for_bit` gets a graph twin.
+
+### 2.3 The graph in scenes, games and scripts (slices 3a and 3b)
+
+Slice 3a: the scene record, cooking and the Inspector and MCP field. Slice 3b: the character feed, the Lua API and the
+headless JSON.
+
+- **Scene record** (decision 3): `ANIMGRAPH <id> <graph ref>`, written only when an animator has a graph (as
+  `MATSLOT` is), stored as `AnimatorComponent::graph`; the reader refuses it on an entity with no `ANIMATOR`, and the
+  per-entity record cap grows by one. **The version stays 8**, as M10's `mesh` and `hull` shapes did: a file with no
+  graph is unchanged and every older reader still loads it; a file with one is refused by an older reader naming the
+  record, never misread. `ANIMATOR` lines and the generators that write them are unchanged.
+  `docs/architecture/006-scene-format.md` says so under "Earlier versions".
+- **Cooking** follows `animator->graph` (`cook.cpp:108`). Cooking follows scene references (`cook.cpp:100-115`), so
+  a graph is first cooked here, not in slice 1.
+- **Inspector and MCP:** a "Graph" asset field in `make_animator` (`PropertyTables.cpp:179`), which gives the Inspector
+  and `entity_get`/`entity_set` the field with no other code. Setting it goes through `EditorSession::execute`, one
+  undo step.
+- **The character feed:** in `PlaySession::tick`, just before `animation_.update`, every animator whose graph declares
+  `from character.*` parameters reads the character on its entity, or on its nearest ancestor that has one:
+  `speed` = |velocity xz|, `vertical_speed`, `grounded`, `air_time` (a counter kept with the character). Character
+  state is final after the physics step, so the graph sees this tick's movement: **no one-tick lag**.
+- **Lua:** `Entity:set_param(name, number|bool)`, `Entity:trigger(name)`, `Entity:param(name)` and
+  `Entity:anim_state()`, queued through `ScriptHost` as clip requests are and applied in two places: after the scripts'
+  `tick` (so a trigger set there acts this tick) and after `late_tick` (acts next tick, once: see the trigger rule in
+  2.1). Stubs in
+  `docs/lua/engine.lua` (`script_stub_tests` enforces them) and rows in `docs/SCRIPTING.md`.
+- **Headless JSON:** an `"animators"` array (entity, state, clip, fading_from, parameters) in `write_state`, so the
+  headless runner and MCP `game_state` show the graph. Runs stay identical twice.
+
+### 2.4 Third Person on the graph; seeing and editing graphs (slice 4)
+
+- `Templates/ThirdPerson/Project/Assets/Animation/Character.animgraph` (written by `tools/generate_project.py`), set on
+  the Mannequin's animator. `CharacterAnimation.lua` shrinks to the roll: on `pressed("Roll")` while grounded it calls
+  `self.entity:trigger("roll")` and starts its own 1.1 s roll timer in the same tick, as today, and moves the character
+  at 5 m/s while that timer runs. The graph gives only the pose; Lua does not wait for `anim_state() == "roll"`, which
+  would be seen a tick late and shift the roll by one tick. So `Tests/walk_to_goal.txt` still reaches the goal. The
+  template's `README.md` says how to change the graph.
+- **Editing is text** (decision 2): a `.animgraph` opens in the editor's existing text editor (the script editor's
+  ImGuiColorTextEdit), checked on save with errors by line, as scripts are. That editor and the script tools are
+  Lua-only in several places, each of which learns `AssetType::AnimGraph`: `RemoteTools.cpp:704, 722, 798, 1167,
+  1190` (`:1060`, assigning a script to an entity, stays Script-only), `EditorSession.cpp:1729, 1772, 2452, 2470`,
+  `ScriptPanel.cpp:121` and the type switches in `AssetPanel` and `CommandUI`. New `.animgraph` files are created by
+  their extension (`script_write` today always creates through `create_text(..., AssetType::Script, ..., ".lua",
+  ...)`, `asset_database.cpp:672`).
+- **The Animation panel gains a Graph block:** the current state and the fade stack with weights, the parameters as
+  sliders and checkboxes (the run's values only, never the scene), a button per trigger, and the list of states and
+  transitions with the active ones marked.
+- **MCP:** `script_read`, `script_check` and `script_write` take `.animgraph` paths too (the tool names stay, their
+  descriptions and `docs/MCP.md` say so); `script_check` on a graph parses it and, with a new optional `model`
+  argument, checks its clip names. That argument changes `script_check`'s input schema, which `remote_tests` checks.
+  The tool count stays 31.
+
+### 2.5 The shooter's player on CharacterMover (slices 5 and 6)
+
+Decision 5. The `player` behavior gets a second movement path chosen by its body:
+- **A dynamic body** runs today's `move_player` unchanged, so old projects and every current test fixture behave as
+  before.
+- **A kinematic body** (a non-sensor capsule, no parent) runs a `CharacterMover` that `move_player` owns and ticks in
+  `pre_physics`, where the player moves today, so its order relative to the weapon and the scripts does not change.
+  The wish comes from the player's `yaw`; the body keeps its authored rotation (a new no-turn setting on the mover),
+  so the first-person camera does not turn twice.
+- The setup check "Player '...' needs a dynamic body" (`game.cpp:315-316`) becomes "needs a dynamic body, or a
+  kinematic non-sensor capsule with no parent". A test checks that a scene with a kinematic player is refused with a
+  clear issue when it is not a capsule (or has a parent), and still accepted when it is.
+- Settings map from the `player` keys (`walk_speed` to `speed`, `sprint_speed`, `acceleration`, `air_acceleration`
+  to `air_control`, `jump_speed` to `jump_height` = v^2/2g, 1.38 m for today's 5.2 m/s, so the jump peak is kept). New
+  optional keys in the `player` template: `step_height`, `max_slope`, `snap_distance`, `coyote_time`, `jump_buffer`,
+  `push_force`, `terminal_speed`; on a dynamic body they are reported as unused if set.
+- `CharacterMover::teleport(position)` clears velocity, coyote time and the buffer; respawn below `spawn_floor` uses
+  it. `Game::grounded()` and the headless `velocity` come from the mover's state for a kinematic player (the JSON keys
+  are the same).
+- **Slice 6 switches the sample:** `BODY 13` becomes kinematic in `generate_project.py` and `make_horde_arena.py`, and
+  the four scenes with the player are regenerated (values only; version 8). This also changes the Physics Shooter and
+  Horde templates (they point at the sample) and `physics_shooter_apk` (decision 5). Then every test that plays the
+  sample or those templates is run: the MCP bot that wins the shooter through `game_input`,
+  `sample_scene_settles_without_exploding`, `play_parity_tests`, `headless_tests`,
+  `engine.player.headless_command_line`, `runtime_tests`, `player_tests`, `project_template_tests`,
+  `editor_shooter_tests`, `editor_package_tests`, `systems_smoke_tests`; the Android build; and with real input
+  `Tests/RealInput/shooter_acceptance.ps1` and `milestone6_shooter.ps1`. If one fails, the fault is fixed in the mover
+  or the scene (a crate's mass, a doorway), never by loosening the test.
+- What changes in feel, and is said in the report: velocity is clamped as a vector, the player keeps momentum in the
+  air with no input (today it brakes at 12 m/s^2), coyote time and a jump buffer replace the 0.25 s cooldown, the
+  ground limit goes from about 53 to 45 degrees, steps are climbed, falling crates pass through the player and it can
+  no longer be shoved by physics.
+
+### 2.6 Drawing poses between ticks (slice 7), and `engine.camera` (slice 8)
+
+A design choice, not one for the user: before and after states kept per tick, blended at draw time, as rigid bodies
+already are. Re-sampling the clips at the frame's time would be exact for clips but a full sample per character per
+frame and no help for ragdolls; parent-space blending is the fallback named in Risks.
+- **Skinned animators:** blend `previous_pose()` and `pose()` joint by joint in model space (translation and scale
+  lerped, rotation slerped the short way). At alpha 1, with equal pointers or with different sizes the tick's pose
+  pointer itself is returned. The blended pose is cached per (tick, alpha), so a paused run, which keeps a fixed
+  fractional alpha, blends once and uploads nothing new after that. A cut (`play` with blend 0, `set_time`, a restart)
+  marks the animator so it is not smeared across the cut.
+- **Ragdolls:** `RagdollRun` keeps the previous pose, set in `pose_ragdolls` before the new one.
+- **Horde agents:** at the start of each tick the id, position, yaw, clip and clip time of every agent are copied
+  (about 29 bytes an agent, 119 KB at 4,096); `HordeDrawing::add` blends position, the shortest yaw and the clip time
+  (unwrapped for a looping clip) by agent id, since removal reorders them, and snaps new agents, changed clips and
+  jumps over 2 m. Skinned and crowd poses then come from the blended clip time as they do now.
+- **Emitters** on moving entities take the drawn world, as meshes do.
+- A `PlaySession::frame_view()` gives the frame side a `SceneView` whose `shown_pose` is the drawn pose, so attached
+  items (a weapon in a hand) follow the same blend. The tick side (`view()`) stays tick-exact: clip events, ragdoll
+  starts and ragdoll posing never read a blended pose. Both hosts use it; `set_interpolation(false)` keeps the
+  headless runner drawing each frame as its tick left it.
+- **`engine.camera`** (slice 8, its own slice so it can be cut or landed cleanly): `active()`; `entity()`; `target()`
+  and `set_target(e)` (with the behavior's own target checks); `yaw()` and `pitch()` in degrees; `turn(dyaw, dpitch)`
+  and `set_angles(yaw, pitch)` within the pitch limits; `switch_shoulder()` and `side()`; `distance()` and
+  `set_distance(m)` (aim zoom); `forward()` (flattened along the yaw) and `position()`. Every call but `active()` is an error without a `third_person_camera`, as `engine.horde` is
+  without a horde. The Lua API speaks degrees, `ThirdPersonCamera` radians; the binding converts. Stubs and
+  `docs/SCRIPTING.md` rows with it.
+
+### 2.7 Touch controls for a game's own input (slice 10)
+
+Decision 6. The last feature slice, so the cut order can drop it whole (section 3). New repeatable `Game.project`
+lines that name the game's actions and axes:
+
+```text
+touch_stick left move_x move_y sprint "Sprint"
+touch_look look_x look_y scale 1
+touch_button "Roll" at 168 52 radius 28 label "ROLL"
+```
+
+- Positions are in dp from the bottom-right corner, or with `left`/`top` for the other corners. Every name must be one
+  of the game's actions or axes; the reader refuses others with their line, and the writer gives the same text back.
+- **With no `touch_*` lines, a layout is made from the bindings:** a stick on `move_x`/`move_y`, a look drag on
+  `look_x`/`look_y`, and a button for each other action except the `Move*` and `Sprint` actions, at most six, in an arc
+  at the bottom right. Third Person gets JUMP, ROLL and SHOULDER with no file change.
+- **The shooter's buttons stay explicit.** The automatic rule applied to `shooter_defaults()` would give five buttons
+  (JUMP, FIRE, RELOAD, INTERACT, SHOULDER), not today's four, so when a game has no input lines at all (the shooter's
+  fixed actions) the layout is today's host layout exactly: FIRE, JUMP, RELOAD and USE (the `Interact` action), no
+  Shoulder button, at today's places and radii. Before the slice starts, those positions, radii and labels are copied
+  from `android_main.cpp:150-153` into the test as data, and a test pins the layout to them.
+- `InputMap::set_screen_touch(ScreenTouch)` and a new `Device::Screen` in the last-device-drives rule (named so it does
+  not read as the existing private `InputMap::touch(Device)`, "this device was used"). The stick goes into its axes as
+  an analog value through the axis's dead zone and scale (half a push walks at half speed), the drag goes in as look
+  motion like the mouse, so `frame.look_x/look_y` carry it and the host turns the view through the frame as
+  `GameInput::apply` does on Windows. `frame.gamepad` stays true only for `Device::Gamepad` (`input.cpp:593`), and
+  `kind_of()` reports the screen as its own kind. The direct `Game::look` call goes, so look is not applied twice.
+- **The Android host uses the game's own bindings** after the game opens and when the scene changes.
+- **Testable on Windows:** the new platform-free code (the layout, hit tests, feeding an `InputMap`) goes into
+  `Engine/Gameplay` (`touch_controls.h`) and is built **on top of** `TouchInput`'s finger tracking, which keeps its API
+  and behaviour, because Dead Signal's Android host uses `TouchInput` (`move()`, `aim()`, the classifier,
+  `take_button_taps`) directly. The parts of `TouchInput` that need no `<android/input.h>` may move behind it into a
+  header that also compiles on Windows; `touch_input.h` keeps its names. The drawing moves beside `game_hud`. Headless
+  `--input` gains `touch "Roll"` and `stick move <x> <y>` statements.
+- `current_engine_release` becomes 11. A project with `touch_*` lines is refused by an M10 editor, as any newer
+  project is; a project without them is written as before apart from `engine 11`.
+- A **Third Person APK** target (`gameengine_add_apk(third_person_apk ...)`). Installing and feeling it need the phone
+  and the user's tap (section 4, decision 8).
+- Dead Signal keeps its own twin-stick controls; it has no named bindings. Because it shares `TouchInput`, the slice is
+  done only when `dead_signal_apk` builds and `dead_signal_tests` pass; its touch on a phone is not verified without
+  the phone (Risks).
+
+### 2.8 Editor fixes and test-suite margins (slice 9)
+
+- **Start-up scene:** the choice moves into one function both start-up paths use (`EditorSession`, tested without a
+  window): `--scene` wins; otherwise, with `--project` and a readable `Game.project` whose `start_scene` exists, that
+  scene; otherwise the starter cube. The cube is made only when nothing else is loaded; the function returns the cube's
+  id when it made one, which `--smoke` uses as today (`Main.cpp:444-461`).
+- **History after start-up:** emptied only when a real scene was loaded (the `--scene`, `start_scene` and Project
+  Browser paths), never in the cube fallback, so `Tests/RealInput/editor_ux_phase1.ps1`'s `History.0` and "1/N"
+  checks, which include the starter "Create Cube" step, are unchanged; that script is re-run in slice 11 anyway.
+  Clearing is new code: `CommandBus::clear_history()` in `Engine/Commands` (with its own `engine_core_tests` cases:
+  undo and redo empty afterwards, revision kept, the clean mark kept) and `EditorSession::reset_history()` over it.
+  The real-input scripts that start with `--project` and click `Row.Cube` use scratch projects with no
+  `Game.project`, so they still get the cube. `CLAUDE.md` and `docs/MCP.md` change with it.
+- **An elevated editor:** the discovery file says `"elevated": true`, the relay answers "the editor runs as
+  administrator; start Claude Code the same way, or the editor without elevation", and the editor logs a warning when
+  MCP is turned on while elevated. The pipe's access is not widened. The check is injectable: `EditorSession` takes
+  an "elevated" flag that tests set, and the relay's message is tested from a discovery file the test writes with
+  `"elevated": true`. **No test starts an elevated process** (that would raise a UAC prompt on the user's screen).
+- **Ids are not reused after undo:** documented (next id only grows, for redo, script links and MCP clients holding
+  ids) in `006-scene-format.md` and `docs/MCP.md`; no code change.
+- **Timeouts:** `editor_remote_tests` gets a CTest `TIMEOUT` of 180 s; the 2 s wall-clock pipe waits in
+  `remote_mcp_tests` and `editor_remote_tests` become 10 s. Margins only: every check stays as it is.
+
+## 3. Slices
+
+| # | Slice | Done when |
+|---|---|---|
+| 0 | GNS clients to a loopback address bind loopback (`cmake/thirdparty/gns_loopback`) | **Done, `7ff69e0`**: the six connecting GNS cases bind only 127.0.0.1 (`docs/evidence/m11-firewall/`); `gns_client_to_loopback_binds_only_loopback`; 876/876 |
+| 1 | The `.animgraph` asset: type, parser, writer, asset database | Round trips; every error has its line; caps and the transition rules of 2.1 refused; the asset listed and prepared by the asset database (cooking is checked in 3a, once a scene can refer to a graph) |
+| 2 | The graph in `AnimationSystem`: fade stack for graph animators, 1D blend spaces with sync, parameters, transitions, status, clip events, the `play` policy | Animation tests (section 4) pass, bit-for-bit determinism with a graph included; an interrupted crossfade does not pop; the 30 m/s^2 ramp reports Walk, Jog and Sprint each for at least one tick; animators without a graph unchanged |
+| 3a | `ANIMGRAPH` in scenes, cooking, the Inspector and MCP field | A v8 scene with a graph round-trips and one without is byte-identical to before; the graph cooked into a pack; the field set through `entity_set` as one undo step |
+| 3b | The character feed, the Lua API and stubs, headless `animators` | Speed and grounded seen by the graph in the same tick; a trigger set in `tick` acts this tick, one set in `late_tick` acts on the next tick exactly once; headless JSON identical twice |
+| 4 | Third Person on its graph; the Animation panel's Graph block; graphs through MCP's script tools and the text editor | The recorded walk reaches the goal, all eight clips and a crossfade still seen, the states reported; the template unchanged by use; `remote_tests` pass with `script_check`'s new schema |
+| 5 | The kinematic player path in `player` (and its setup check), `CharacterMover::teleport` and no-turn | Kinematic twins of the player cases pass with the dynamic cases' thresholds; steps and slopes in first person; a pickup sensor collected; respawn clears velocity; a bad kinematic player refused with a clear issue |
+| 6 | The sample's player switched to kinematic (and with it the Physics Shooter and Horde templates and the shooter APK) | Every test in 2.5's list passes unchanged, the MCP bot test included; the Android build has no warnings |
+| 7 | Poses, ragdolls, horde agents and emitters drawn between ticks; `frame_view()` | Interpolation tests (section 4); the run unchanged with them drawn; editor and player draw the same frames |
+| 8 | `engine.camera` | Its tests in `script_world_tests` and `third_person_camera_tests`; stubs match |
+| 9 | Editor start-up scene and history, elevation message, id docs, test margins | Start-up tests without a window; `clear_history` tests; real-input scripts that need the cube still get it; no elevated process started |
+| 10 | Touch controls for named actions and axes; Third Person APK | Touch tests on Windows; the shooter's layout equals the recorded host layout; `dead_signal_apk` builds and `dead_signal_tests` pass; Android builds with no warnings |
+| 11 | Real input, Claude Code end to end, builds, the report | Section 7; `docs/MILESTONE_11_REPORT.md` |
+
+Each slice is one commit on `milestone-11`, built in `build-m8-windows-msvc-release` with no warnings, with its tests,
+the full suite passing and plan section 8 updated.
+
+Cut order if time runs short:
+1. the headless `touch` and `stick` statements;
+2. horde agents drawn between ticks (skinned poses and ragdolls stay);
+3. emitters drawn between ticks;
+4. the Animation panel's list of states and transitions (the state, parameters and triggers stay);
+5. `engine.camera`'s `set_target` and `set_distance`, then slice 8 as a whole;
+6. the Third Person APK;
+7. slice 10 as a whole (touch controls move to a later milestone; the Android host keeps today's controls).
+
+## 4. Tests
+
+| Area | Tests |
+|---|---|
+| `.animgraph`: read, written, round trip; errors with lines; caps; unknown parameter, bad operator, unreachable state; a transition with no `when` or exit; `exit_ratio` on a looping or blend-space state | `asset_tests` |
+| Graph: blend-space weights and synced phase; fade stack and an interrupted transition with no pop; transition order, `exit`, `exit_ratio`, a trigger used once, an `any` transition not re-entering its state; `clip` under a fade (the target's heaviest point) and the 30 m/s^2 ramp; clip events from one clip only (a footstep once, not once per point); `play` on a graph animator; unknown clip an issue; graph poses bit for bit; an animator without a graph posed exactly as before | `animation_tests` |
+| Scene: `ANIMGRAPH` round trip; refused without `ANIMATOR`; a scene with no graph written exactly as before | `engine_core_tests` |
+| `CommandBus::clear_history` | `engine_core_tests` |
+| Cooking follows the graph | `package_tests` |
+| Lua `set_param`, `trigger`, `param`, `anim_state`; stubs match | `script_world_tests`, `script_stub_tests` |
+| Character feed in the same tick; a trigger set in `late_tick` fires on the next tick exactly once; ragdoll stops the graph | `runtime_tests` |
+| Headless `animators` JSON, identical twice | `headless_tests` |
+| Third Person walk: goal reached, all eight clips, a crossfade, states reported | `project_template_tests` |
+| The graph field in the Inspector table and through `entity_set`; `script_check` (new `model` argument) and `script_write` on a graph, a new `.animgraph` created by its extension | `editor_animation_tests`, `editor_remote_tests`, `remote_tests` (the tool schema) |
+| Kinematic player: walking, sprinting, looking, standing, walls, jump peak, respawn, determinism, pickups, a 0.35 m step, a 45 degree slope; a kinematic player that is not a capsule, or has a parent, refused with a clear issue | `gameplay_tests` (including `scripted_behavior_tests.cpp`), `character_mover_tests` (`teleport`, no-turn) |
+| The sample on a kinematic player, and the templates that point at it | `editor_remote_tests` (the bot), `gameplay_tests` sample cases, `play_parity_tests`, `headless_tests`, `player_tests`, `runtime_tests`, `project_template_tests`, `editor_shooter_tests`, `editor_package_tests`, `systems_smoke_tests` |
+| Pose blend: alpha 0 and 1 exact, shortest slerp, scale kept, sizes differ | `animation_tests` |
+| Between ticks: a skinned model's joints, a ragdoll's, horde agents (new, teleported and clip-changed agents snap), a local-space emitter's frame; the run unchanged with all drawn | `runtime_tests` (`interpolation_tests.cpp`) |
+| Editor and player draw identical poses and crowd instances | `play_parity_tests` |
+| `engine.camera`: angles, turn, limits, target, distance, shoulder; an error without a camera; deterministic | `script_world_tests`, `third_person_camera_tests` |
+| Touch: `touch_*` lines read and written, unknown names refused; with no input lines the layout equals today's host layout (FIRE, JUMP, RELOAD, USE; places, radii and labels recorded from `android_main.cpp`); `Device::Screen` never sets `frame.gamepad`; Third Person gets JUMP, ROLL, SHOULDER; a tap inside one frame counts; half a stick is half an axis; a drag is look motion used once; last device drives; two buttons at once; lifting off a button releases it | `touch_controls_tests` (new, `gameplay unit`), `input_tests` |
+| `Game.project` with touch lines round-trips; engine release 11 | `runtime_tests` |
+| Start-up scene choice (the cube id still returned for `--smoke`); history empty after loading a real scene, kept in the cube fallback; the elevation message and discovery field from an injected flag and a test-written discovery file | `editor_workflow_tests`, `remote_tests` |
+| Dead Signal still builds and runs its checks on the shared `TouchInput` | `dead_signal_tests`, the `dead_signal_apk` build |
+| Real input: the Third Person template walked to the goal with real keys from `--project` alone; the busy wait against a real drag; the shooter's acceptance steps 3, 5 and 6 on the kinematic player; the M6 shooter script; the editor UX history checks | `Tests/RealInput/milestone11.ps1`, `shooter_acceptance.ps1`, `milestone6_shooter.ps1`, `editor_ux_phase1.ps1`, with the focus and idle guards |
+| Everything before this milestone | Unchanged; none removed or weakened |
+
+No test opens a visible window or a dialog, and none starts an elevated process; captures use the hidden-window path,
+each test its own temporary folder.
+
+## 5. Risks
+
+- **The recorded walk and the blend space.** `project_template_tests` (`:594`) needs `Walk_Loop`, `Jog_Fwd_Loop` and
+  `Sprint_Loop` each to be the reported clip at some tick; with a blend space Walk leads only while accelerating
+  (30 m/s^2). Reporting the target state's heaviest point (2.2) avoids Idle hiding Walk during the idle fade, and
+  slice 2's synthetic ramp proves each band lasts at least one tick before slice 4. If it still did not, the fix
+  would be a slow span in `Tests/walk_to_goal.txt` (`axis move_y 0.4`), which changes a recorded test input and so
+  would be put to the user first. The test's checks are not changed.
+- **The roll** must keep its distance and timing in Lua, or the recorded walk misses the goal; Lua keeps its own roll
+  timer (2.4) for that reason.
+- **Blend cost:** up to six sampled clips per graph character instead of two or three. Only the Mannequin and a few
+  shooter animators use graphs; hordes have their own system. Checked with `engine_editor --hidden --config-dir
+  <scratch> --scene ... --perf-run ... --perf-log ...`, so no visible window opens.
+- **The shooter's feel and the MCP bot.** Crates and enemies the player used to shoulder aside may now block it
+  (pushing is capped, kinematic enemies are walls). If the bot test fails, the scene or the mover is fixed, not the
+  test. The dynamic path stays for old projects, at the cost of two movement paths in `game.cpp`.
+- **Pose blending in model space** shortens a bone slightly mid-tick (about 0.4% at 10 degrees a tick). If it shows
+  (a ragdoll tumbling), blend in parent space instead, about twice the cost. This is a design choice (2.6), not a
+  decision for the user.
+- **Determinism:** nothing on the tick side may read a drawn pose; tests prove a run drawn at 144 Hz equals one never
+  drawn.
+- **Bone uploads every frame** instead of every tick for moving characters (about 2.4 times at 144 Hz), on the phone
+  too; measured with `--perf-log` where the phone is reachable.
+- **The release bump to 11:** an M10 editor refuses a project an M11 editor saved. The same happened at 9 and 10.
+- **Touch feel** (sizes, reach, look speed, real multi-touch) can only be judged on the phone; the tests prove the
+  mapping, not the feel.
+- **Dead Signal touch** shares `TouchInput` with the new touch code. Its API and behaviour are kept, the APK is built
+  and `dead_signal_tests` run, but its touch on a phone is **not verified without the phone**.
+- **The sample's dependants.** Switching the sample's player (slice 6) also changes the Physics Shooter and Horde
+  templates and the shooter APK; all their tests are in slice 6's list.
+- **Things outside the agent's hands:** the Claude Code sign-in, a gamepad and the phone (decision 8). Each is
+  reported as not verified if not made possible.
+- **Scope.** Four tracks (graph, shooter player, interpolation and camera, touch) plus fixes, in twelve slices against
+  M10's nine. The graph and the shooter's player come first; touch is the last feature slice and the last in the cut
+  order, so it can move to a later milestone whole.
+
+## 6. Decisions for the user
+
+1. **Where the animation graph runs.** Recommended: inside `AnimationSystem`, with states, transitions and 1D blend
+   spaces (2.2), one path for the editor, player, headless runs and Android, with no lag. Alternative: states and
+   transitions only on today's two-layer blender (the pop fixed, no blend spaces), a smaller slice; walk, jog and
+   sprint stay separate clips.
+2. **How graphs are edited.** Recommended: as text (the editor's text editor, MCP's script tools), with the Inspector
+   field and a live Graph block in the Animation panel; no new dependency. Alternative: a node editor as well (imnodes
+   or imgui-node-editor), which means fetching a new dependency into `resources` (your approval), a layout file beside
+   each graph and two or three more slices.
+3. **The scene record for a graph.** Recommended: a new `ANIMGRAPH` record with the version kept at 8, as M10's mesh
+   and hull shapes were: files without a graph are unchanged, and an older reader refuses one with a graph by name.
+   Alternative: version 9 for every saved scene, so an M10 engine refuses all M11 scenes.
+4. **Hit reactions on graph characters.** Recommended: a game cue or script that plays a clip (a hit, a flinch) still
+   plays it on a character driven by a graph; the graph takes the character back through one of its `any` transitions,
+   or when a script says so (in the engine: `Entity:play` moves the animator into a "manual" state until `set_state`
+   or an `any` transition). Alternative: such cues are refused on graph characters with an error, and every reaction
+   must be written into the graph.
+5. **The shooter's first-person player.** Recommended: a second path in `player` for a kinematic body on
+   `CharacterMover`, with the sample switched to it and the dynamic path kept for old projects and tests. Switching
+   the sample also changes the **Physics Shooter and Horde templates** (they point at it) and the **shooter APK**
+   (it packs it): new projects from those templates get the new movement. Alternatives: `player` and
+   `character_mover` on one entity (one movement path, but movement then runs after the scripts, the test harnesses
+   change and two behaviors' rules clash); the dynamic path removed (old projects stop moving, and existing tests
+   would have to be rewritten); or the kinematic path added but the sample, templates and APK left on the dynamic
+   player (no slice 6; the shooter does not climb steps).
+6. **Touch controls.** Recommended: `touch_stick`, `touch_look` and `touch_button` lines in `Game.project` naming the
+   game's own actions and axes, with a layout made from the bindings when there are none and the shooter's layout
+   kept exactly (engine release 11), as the last feature slice. Alternatives: touch as a virtual gamepad (smaller;
+   only actions with a `pad:` binding get a button, no placement, and a real pad and the screen share one state); or
+   touch left out of this milestone (the phone keeps today's controls; Third Person's `Roll` and `Shoulder` stay
+   unreachable there).
+7. **MCP extras.** Recommended: packaging through MCP, MCP resources and prompts, other machines and a headless editor
+   stay for later; `engine_editor --package` already packages with no window, and the tools already read what the
+   resources would. Alternative: packaging through MCP in this milestone (one more slice; it needs a rule for the
+   package folder, which is outside the project and has files removed on repackaging, for example only
+   `<project>/Build/<name>`, or any folder with `confirm: true`).
+8. **What only you can make possible.** Will you sign the Claude Code CLI in (`claude auth login`) so its own run can
+   be made? Is there a gamepad on this PC to try once? Can the phone be paired for the Third Person APK and the device
+   tests (installing needs your tap)? Without each, that check is reported as not verified, as in M10.
+
+## 7. Acceptance
+
+- The Windows build in the working folder and the Android build finish with no warnings. Every existing test passes,
+  and none is removed or weakened.
+- The Third Person template's Mannequin is animated by `Character.animgraph`: it walks, jogs and sprints through a
+  blend space whose points all share one normalized phase (`animation_tests`), jumps, lands and rolls, and
+  `CharacterAnimation.lua` picks no clips. The recorded walk still reaches the goal.
+- An assistant can read, check and change a graph through MCP, and the change shows in Play.
+- The Physics Shooter's player climbs a 0.35 m step and walks up a 45 degree slope, and the shooter is still won
+  through `game_input` alone. The real-input acceptance steps (walk, wall stop, jump) pass.
+- At 144 Hz, skinned characters, ragdolls and horde agents are drawn between their tick states, and a run drawn so is
+  identical tick for tick to one never drawn.
+- A script can turn the third-person camera, swap its shoulder and change its distance through `engine.camera`.
+- With touch input fed in tests, the Third Person template rolls, swaps the shoulder and walks at half speed on half a
+  stick; the shooter's touch layout is unchanged. On the phone, if it is paired, the Third Person APK plays.
+- `engine_editor --project <Third Person project>` opens its level with nothing in Undo History.
+- With real keys, the Third Person template is walked to the goal (`Tests/RealInput/milestone11.ps1`), and the
+  editor's busy wait holds against a real drag.
+- Dead Signal still builds for Android and passes `dead_signal_tests`.
+- If the CLI is signed in: Claude Code, set up as `docs/MCP.md` says, extends the Third Person level and wins it,
+  choosing its own calls. If a gamepad is on hand: the template is walked with it once.
+
+Evidence goes into `docs/evidence/m11-firewall/` (slice 0), `m11-animgraph/`, `m11-shooter/`, `m11-interp/`,
+`m11-touch/`, `m11-realinput/`, `m11-mcp/` and `m11-builds/`.
+
+## 8. Progress
+
+### Slice 0: GNS clients to a loopback address bind loopback (done, `7ff69e0`)
+
+- GNS opened a client's UDP socket with no local address, so a test connecting to 127.0.0.1 bound 0.0.0.0 and Windows
+  Firewall asked about the program from every new build folder. `cmake/thirdparty/gns_loopback` writes a patched copy
+  of GNS's socket thread into the build folder at configure time (`resources` untouched; configuring fails if the line
+  it replaces is gone): a loopback remote binds the loopback address of its family. Other remotes are unchanged, so
+  LAN play still binds every interface.
+- New test `gns_client_to_loopback_binds_only_loopback` reads the process's UDP table after a loopback connect.
+  `docs/evidence/m11-firewall/`: the six connecting GNS cases sampled while running, every endpoint on 127.0.0.1.
+- `tools/android.cmd` clears `MSYSTEM` as `msvc.cmd` does. `CLAUDE.md`: the firewall note.
+- 876/876 in `build-m8-windows-msvc-release`; Windows and Android 0 warnings.
+
+## 9. Left for later
+
+- Packaging through MCP, MCP resources and prompts, other machines and a headless editor (decision 7).
+- The pop of `play` during a crossfade on animators without a graph (they keep the two-layer path, 2.2).
+- A node editor for graphs (decision 2), 2D blend spaces, layers and masks in the graph, root motion.
+- Dead Signal on `CharacterMover` or on the shared touch code: its 2-D sim and client prediction are independent and
+  would lose exact prediction between x64 and arm64 on Box3D.
+- Reusing ids after undo, or compacting the next id on save.
+- Drawing the orbit camera from the live mouse yaw between ticks (it is drawn up to about two ticks behind the mouse).
+- The small known issues: the pad read only while the game holds the mouse, the toolbar's scene field after a redone
+  New Scene, `command_run` view toggles saving the user's view settings, no Project Browser picture for Third Person.
+- Hordes over the network and on the phone (Milestone 9's deferred slice 5).
