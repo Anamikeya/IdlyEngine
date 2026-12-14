@@ -558,6 +558,50 @@ Evidence goes into `docs/evidence/m11-firewall/` (slice 0), `m11-animgraph/`, `m
 - `tools/android.cmd` clears `MSYSTEM` as `msvc.cmd` does. `CLAUDE.md`: the firewall note.
 - 876/876 in `build-m8-windows-msvc-release`; Windows and Android 0 warnings.
 
+### Slice 1: the `.animgraph` asset (done)
+
+- `AssetType::AnimGraph` (`.animgraph`, `to_string` "animgraph") and the data in `asset_types.h`: `AnimGraphData`
+  (parameters, default blend, start state, states, transitions in file order), `AnimGraphParam` (float, bool or
+  trigger, initial value, `from character.*` source), `AnimGraphState` (a clip, or a `blend1d` space with its points,
+  sync and loop), `AnimGraphTransition` (from a state or `any`, optional blend, `exit`/`exit_ratio`, conditions joined
+  by `and`) and the `max_animgraph_*` caps (64 states, 256 transitions, 32 parameters, 8 points, 8 conditions, 64-byte
+  names).
+- `parse_animgraph`, `write_animgraph` and `validate_animgraph` in a new `Engine/Assets/src/animgraph.cpp`, declared in
+  `importers.h`. 64 KiB cap; `#` comments outside quotes; CRLF read. Every parse error names its line (a missing
+  header or a graph with no state the last line read, a file over 64 KiB the line it passes the cap on); checks made in
+  code (`validate_animgraph`, used by `create_animgraph`/`save_animgraph`) name the state or transition instead. All the
+  rules of 2.1 are checked when read: unique names, declared parameters, operators that suit the type (floats compare,
+  bools bare or `== / != 0|1`, triggers bare), points in ascending order, every state reachable from the start (`any`
+  transitions lead from every reachable state), a `when` or an exit on every transition, `exit_ratio` only from a
+  single-clip `loop 0` state, no transition from a state to itself, the caps. The writer's text is canonical:
+  `parse(write(g)) == g` and `write(parse(write(g))) == write(g)`.
+- Choices where 2.1 left room: `start` is optional (the first state when absent) and may come before its state; `point`
+  lines may come anywhere and are attached in file order; `loop` defaults to 1, `sync` to 0, `speed` to 1 (within
+  (0, 100]); `blend` values within [0, 10] s, `exit` within (0, 3600] s; `any`, `and` and `when` are reserved names;
+  clip names must be quoted; a trigger takes no `from`; `character.grounded` feeds only a bool and the other three only
+  floats.
+- `AssetDatabase`: `load_animgraph` (cached, revisioned, `Failed` with the path and line when broken),
+  `create_animgraph`, `save_animgraph`, `validate_all`, `prepare_import`/`commit_import`, `import_file` and
+  `unload_unused` know the type; the "supported" lists name `.animgraph`. Cooking is untouched (a graph is copied as
+  it is; checked in 3a). `content_pack_tests` compares graphs between a folder and a pack when a sample holds one.
+- `docs/architecture/006-scene-format.md`: "Animation graph files", the format and the plan's example (with a
+  `jump_start` exit_ratio added), which a test parses. `CLAUDE.md`: the format in "Content formats".
+- MCP and the editor know the type: `assets_list`'s `type` enum gains `"animgraph"` (before, a client could not filter
+  for graphs and an unfiltered list gave a type its schema did not allow); the Asset panel shows `ANIMGRAPH` with its
+  own colour and an `AnimGraph` filter chip, and the asset picker's type name `animgraph` selects graphs. Opening and
+  checking graphs as text stays in slice 4.
+- New `asset_tests` cases (7): `animgraph_text_is_read_with_its_comments`, `animgraph_text_round_trips_exactly`,
+  `animgraph_errors_name_their_line` (60 broken graphs, each with its line and reason: unknown parameter, bad
+  operator, unreachable state, a transition with no `when` or exit, `exit_ratio` on a looping or blend-space state
+  and the rest), `animgraph_caps_are_refused_on_the_line_past_them`,
+  `animgraph_checks_name_states_and_transitions_when_built_in_code`,
+  `animgraph_assets_are_listed_prepared_created_and_reloaded`, `the_documented_animgraph_example_parses_and_round_trips`.
+  New `editor_remote_tests` case `assets_list_filters_by_every_asset_type`: the enum holds every `AssetType`'s name
+  once, and a graph is listed under `animgraph` and described by `asset_info`.
+- After review: messages from `validate_animgraph` name a state or parameter once (not "state 'b': state 'b' ..."),
+  and a source out of range is called unknown before the type's source rules.
+- 884/884 in `build-m8-windows-msvc-release` (876 + 8); Windows 0 warnings. Android not built for this slice.
+
 ## 9. Left for later
 
 - Packaging through MCP, MCP resources and prompts, other machines and a headless editor (decision 7).

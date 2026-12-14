@@ -41,6 +41,7 @@ ImU32 type_color(assets::AssetType type) {
     case assets::AssetType::Environment: return IM_COL32(165, 105, 215, 255);
     case assets::AssetType::Effect: return IM_COL32(55, 185, 200, 255);
     case assets::AssetType::Script: return IM_COL32(215, 200, 70, 255);
+    case assets::AssetType::AnimGraph: return IM_COL32(220, 105, 150, 255);
     default: return IM_COL32(120, 120, 120, 255);
     }
 }
@@ -52,6 +53,7 @@ const char *type_label(assets::AssetType type) {
     case assets::AssetType::Environment: return "HDR";
     case assets::AssetType::Effect: return "EFFECT";
     case assets::AssetType::Script: return "SCRIPT";
+    case assets::AssetType::AnimGraph: return "ANIMGRAPH";
     default: return "?";
     }
 }
@@ -62,6 +64,7 @@ assets::AssetType type_from_name(std::string_view name) {
     if (name == "environment") return assets::AssetType::Environment;
     if (name == "effect") return assets::AssetType::Effect;
     if (name == "script") return assets::AssetType::Script;
+    if (name == "animgraph") return assets::AssetType::AnimGraph;
     return assets::AssetType::Unknown;
 }
 bool has_text(std::string_view text, std::string_view wanted) {
@@ -459,8 +462,8 @@ void EditorUI::asset_browser_contents() {
     ImGui::SetNextItemWidth(px(140));
     ImGui::InputTextWithHint("##asset-search", "Search assets", asset_search.data(), asset_search.size());
     mark("Asset.Search");
-    constexpr const char *chip_names[] = {"Model", "Image", "Material", "HDR", "Effect", "Script"};
-    constexpr assets::AssetType chip_types[] = {assets::AssetType::Mesh, assets::AssetType::Texture, assets::AssetType::Material, assets::AssetType::Environment, assets::AssetType::Effect, assets::AssetType::Script};
+    constexpr const char *chip_names[] = {"Model", "Image", "Material", "HDR", "Effect", "Script", "AnimGraph"};
+    constexpr assets::AssetType chip_types[] = {assets::AssetType::Mesh, assets::AssetType::Texture, assets::AssetType::Material, assets::AssetType::Environment, assets::AssetType::Effect, assets::AssetType::Script, assets::AssetType::AnimGraph};
     for (std::size_t i = 0; i < std::size(chip_names); ++i) {
         flow(button_width(chip_names[i]));
         if (asset_chips[i]) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::ColorConvertU32ToFloat4(type_color(chip_types[i])));

@@ -176,7 +176,9 @@ id is derived from the path. The generators derive ids from the path (SHA-1, fir
 **`.material`**: `ENGINE_MATERIAL 1`, then `key value` lines (`base_color r g b a`, `metallic`, `roughness`,
 `emissive`, `alpha_mode`, `uv_scale`, `*_map <ref or ->`...). **`.effect`**: `ENGINE_EFFECT 1`, then `duration`,
 `rate`, `burst`, `lifetime`, `speed`, `size`, `color` keys and so on. Both parsed in `Engine/Assets/src/importers.cpp`;
-copy an existing file from `Samples/PhysicsShooter/Assets` as a starting point.
+copy an existing file from `Samples/PhysicsShooter/Assets` as a starting point. **`.animgraph`** (Milestone 11):
+`ENGINE_ANIMGRAPH 1`, then `param`, `blend`, `start`, `state`, `point` and `transition` lines naming clips by name
+(`Engine/Assets/src/animgraph.cpp`; the format and an example in `docs/architecture/006-scene-format.md`).
 
 **`Game.project`** (`Engine/Runtime/src/project_settings.cpp`): `ENGINE_PROJECT 1`, then `name "..."` and
 `start_scene "..."` (required), `version`, `package_scene` (repeatable), `credits`, `window <w> <h>`,

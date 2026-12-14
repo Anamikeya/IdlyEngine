@@ -8,6 +8,7 @@ add_library(engine_assets STATIC
 	include/engine/assets/content_source.h
 	include/engine/assets/content_pack.h
 	src/importers.cpp
+	src/animgraph.cpp
 	src/virtual_paths.cpp
 	src/skeleton.cpp
 	src/gltf_importer.cpp

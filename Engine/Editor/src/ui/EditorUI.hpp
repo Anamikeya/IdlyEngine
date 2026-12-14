@@ -376,7 +376,7 @@ struct EditorUI {
     AssetSource asset_source = AssetSource::All;
     std::string asset_folder;
     std::array<char, 128> asset_search{}, asset_field_search{};
-    std::array<bool, 6> asset_chips{};
+    std::array<bool, 7> asset_chips{};
     bool asset_list_view = false;
     assets::AssetId asset_scroll_to;
     bool asset_drawer_open = false, asset_drawer_focus = false;

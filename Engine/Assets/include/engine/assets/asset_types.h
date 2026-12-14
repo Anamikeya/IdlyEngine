@@ -40,6 +40,7 @@ enum class AssetType : std::uint8_t {
 	Environment, // .hdr: equirectangular radiance
 	Effect, // .effect: text, see parse_effect
 	Script, // .lua: text that Engine/Scripting runs; the database only catalogues it
+	AnimGraph, // .animgraph: text, see parse_animgraph
 };
 
 [[nodiscard]] const char* to_string(AssetType type) noexcept;
@@ -330,6 +331,113 @@ struct EffectData {
 	std::uint32_t max_particles = 500;       // Alive at once; 1..max_effect_particles.
 
 	friend bool operator==(const EffectData&, const EffectData&) = default;
+};
+
+// ---- Animation graphs (.animgraph, Milestone 11) -------------------------------------------------
+// States, transitions and 1D blend spaces that pick a character's clips from named parameters. Clips are named, not
+// referenced: they are checked when an animator binds the graph to a model. See parse_animgraph for the text.
+
+inline constexpr std::size_t max_animgraph_states = 64;
+inline constexpr std::size_t max_animgraph_transitions = 256;
+inline constexpr std::size_t max_animgraph_params = 32;
+inline constexpr std::size_t max_animgraph_points = 8;     // Of one blend space.
+inline constexpr std::size_t max_animgraph_conditions = 8; // Of one transition.
+inline constexpr std::size_t max_animgraph_name = 64;      // Bytes of a state or parameter name.
+
+enum class AnimParamType : std::uint8_t {
+	Float,
+	Bool,
+	Trigger, // Set by a script; stays set until a transition uses it or the next graph evaluation ends.
+};
+
+// What feeds a parameter each tick; None: only scripts and tools set it.
+enum class AnimParamSource : std::uint8_t {
+	None,
+	CharacterSpeed,         // float: horizontal speed, m/s
+	CharacterVerticalSpeed, // float: m/s, up positive
+	CharacterGrounded,      // bool
+	CharacterAirTime,       // float: seconds since last grounded
+};
+
+struct AnimGraphParam {
+	std::string name;
+	AnimParamType type = AnimParamType::Float;
+	double initial = 0.0; // Float: any finite value. Bool: 0 or 1. Trigger: 0.
+	AnimParamSource source = AnimParamSource::None;
+
+	friend bool operator==(const AnimGraphParam&, const AnimGraphParam&) = default;
+};
+
+enum class AnimStateKind : std::uint8_t {
+	Clip,    // One clip.
+	Blend1D, // Points along a float parameter, weighted piecewise linearly between the two neighbours.
+};
+
+struct AnimBlendPoint {
+	double value = 0.0;  // Of the state's parameter; strictly ascending within a state.
+	std::string clip;
+	double speed = 1.0;  // Playback speed; (0, 100].
+
+	friend bool operator==(const AnimBlendPoint&, const AnimBlendPoint&) = default;
+};
+
+struct AnimGraphState {
+	std::string name;
+	AnimStateKind kind = AnimStateKind::Clip;
+	std::string clip;   // Clip states.
+	double speed = 1.0; // Clip states: playback speed; (0, 100].
+	bool loop = true;
+	std::string param;  // Blend spaces: a float parameter.
+	bool sync = false;  // Blend spaces: every point sampled at one normalized phase.
+	std::vector<AnimBlendPoint> points; // Blend spaces: 1 to max_animgraph_points.
+
+	friend bool operator==(const AnimGraphState&, const AnimGraphState&) = default;
+};
+
+enum class AnimCompare : std::uint8_t {
+	Set,          // A bare bool or trigger name: it is true.
+	Less,
+	LessEqual,
+	Greater,
+	GreaterEqual,
+	Equal,
+	NotEqual,
+};
+
+struct AnimCondition {
+	std::string param;
+	AnimCompare compare = AnimCompare::Set;
+	double value = 0.0; // Unused for Set.
+
+	friend bool operator==(const AnimCondition&, const AnimCondition&) = default;
+};
+
+enum class AnimExit : std::uint8_t {
+	None,
+	Seconds, // After this long in the state.
+	Ratio,   // After this fraction of the clip; single-clip states with loop 0 only.
+};
+
+struct AnimGraphTransition {
+	std::string from; // A state, or empty for "any".
+	std::string to;
+	std::optional<double> blend; // Crossfade, s; none: the graph's default.
+	AnimExit exit = AnimExit::None;
+	double exit_value = 0.0;
+	std::vector<AnimCondition> conditions; // All must hold ("and").
+
+	[[nodiscard]] bool from_any() const noexcept { return from.empty(); }
+	friend bool operator==(const AnimGraphTransition&, const AnimGraphTransition&) = default;
+};
+
+struct AnimGraphData {
+	std::vector<AnimGraphParam> params;
+	double blend = 0.2; // Default crossfade, s; [0, 10].
+	std::string start;  // A state.
+	std::vector<AnimGraphState> states;
+	std::vector<AnimGraphTransition> transitions; // In file order: `any` ones are checked first, then the state's own.
+
+	friend bool operator==(const AnimGraphData&, const AnimGraphData&) = default;
 };
 
 } // namespace engine::assets

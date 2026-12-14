@@ -223,6 +223,12 @@ ENGINE_TEST(an_asset_database_reads_the_sample_from_a_pack_as_from_its_folder)
 			ENGINE_CHECK(*x.value().data == *y.value().data);
 			break;
 		}
+		case AssetType::AnimGraph: {
+			const auto x = left.load_animgraph(a.id), y = right.load_animgraph(b.id);
+			ENGINE_REQUIRE(static_cast<bool>(x) && static_cast<bool>(y));
+			ENGINE_CHECK(*x.value().data == *y.value().data);
+			break;
+		}
 		case AssetType::Environment: {
 			const auto x = left.load_environment(a.id), y = right.load_environment(b.id);
 			ENGINE_REQUIRE(static_cast<bool>(x) && static_cast<bool>(y));

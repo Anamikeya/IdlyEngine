@@ -777,6 +777,8 @@ const char* to_string(AssetType type) noexcept
 		return "effect";
 	case AssetType::Script:
 		return "script";
+	case AssetType::AnimGraph:
+		return "animgraph";
 	}
 	return "unknown";
 }
@@ -806,6 +808,9 @@ AssetType asset_type_for(std::string_view path) noexcept
 	}
 	if (iequals(ext, "lua")) {
 		return AssetType::Script;
+	}
+	if (iequals(ext, "animgraph")) {
+		return AssetType::AnimGraph;
 	}
 	return AssetType::Unknown;
 }

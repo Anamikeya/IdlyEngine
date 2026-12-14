@@ -16,6 +16,7 @@
 #include <engine/remote/jsonrpc.h>
 #include <engine/remote/pipe.h>
 #include <engine/remote/png.h>
+#include <engine/remote/tools.h>
 
 #include <algorithm>
 #include <atomic>
@@ -267,6 +268,44 @@ ENGINE_TEST(assets_list_and_asset_info_describe_the_project)
 	ENGINE_CHECK(mentions(glass.find("material")->as_string(), "ENGINE_MATERIAL"));
 	ENGINE_CHECK(mentions(e.refused("asset_info", "{\"asset\":\"nothing/here.png\"}"), "No asset nothing/here.png"));
 	ENGINE_CHECK(mentions(e.refused("asset_info", "{\"asset\":\"../Game.project\"}"), "No asset"));
+}
+
+ENGINE_TEST(assets_list_filters_by_every_asset_type)
+{
+	// The schema's enum names every type the database gives, so each can be asked for and none is answered unlisted.
+	const auto *tool = remote::find_tool("assets_list");
+	ENGINE_REQUIRE(tool != nullptr);
+	auto schema = remote::parse_json(tool->input_schema);
+	ENGINE_REQUIRE(schema);
+	const Json *allowed = schema.value().find("properties")->find("type")->find("enum");
+	ENGINE_REQUIRE(allowed != nullptr);
+	std::vector<std::string> names;
+	for (const auto &name : allowed->items()) names.emplace_back(name.as_string());
+	for (int t = 0; t <= int(assets::AssetType::AnimGraph); ++t) {
+		const std::string name = assets::to_string(assets::AssetType(t));
+		ENGINE_CHECK(std::count(names.begin(), names.end(), name) == 1);
+	}
+	ENGINE_CHECK_EQ(names.size(), std::size_t(int(assets::AssetType::AnimGraph) + 1));
+
+	// An animation graph is listed under its type and described.
+	const auto folder = scratch("animgraph");
+	std::filesystem::create_directories(folder / "Assets" / "Animation");
+	{
+		std::ofstream graph(folder / "Assets" / "Animation" / "Hero.animgraph", std::ios::binary);
+		graph << "ENGINE_ANIMGRAPH 1\nstate idle clip \"Idle\"\n";
+	}
+	{
+		Editor e(folder, nullptr);
+		const auto graphs = e.call("assets_list", "{\"type\":\"animgraph\"}");
+		ENGINE_CHECK_EQ(count(*graphs.find("total")), std::uint64_t(1));
+		ENGINE_REQUIRE(graphs.find("assets")->size() == 1);
+		const auto &graph = (*graphs.find("assets"))[0];
+		ENGINE_CHECK_EQ(graph.find("path")->as_string(), std::string("Animation/Hero.animgraph"));
+		ENGINE_CHECK_EQ(graph.find("type")->as_string(), std::string("animgraph"));
+		const auto info = e.call("asset_info", "{\"asset\":\"Animation/Hero.animgraph\"}");
+		ENGINE_CHECK_EQ(info.find("type")->as_string(), std::string("animgraph"));
+	}
+	std::filesystem::remove_all(folder);
 }
 
 ENGINE_TEST(script_read_gives_the_files_text)

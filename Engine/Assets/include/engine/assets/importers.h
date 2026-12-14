@@ -74,6 +74,29 @@ Result<EffectData> parse_effect(std::string_view text);
 // The same range checks parse_effect applies.
 Result<void> validate_effect(const EffectData& effect);
 
+// Animation graphs (.animgraph), at most 64 KiB. '#' starts a comment outside quotes; blank lines are skipped.
+//   ENGINE_ANIMGRAPH 1
+//   param <name> float <initial> [from character.speed|character.vertical_speed|character.air_time]
+//   param <name> bool <0|1> [from character.grounded]
+//   param <name> trigger
+//   blend <seconds>                     default crossfade, at most once (0.2 when absent)
+//   start <state>                       at most once (the first state when absent)
+//   state <name> clip "<clip>" [speed <s>] [loop 0|1]
+//   state <name> blend1d <float param> [sync 0|1] [loop 0|1]
+//   point <state> <value> "<clip>" [speed]
+//   transition <from|any> <to> [blend <s>] [exit <s>|exit_ratio <0..1>] [when <cond> [and <cond>]...]
+//     <cond>: <bool or trigger name> | <name> <|<=|>|>=|==|!= <number>
+// Names are [A-Za-z_][A-Za-z0-9_]*, at most 64 bytes; `any`, `and` and `when` are reserved. Loop defaults to 1, sync
+// to 0, speed to 1. Every error names its line. Checked: unique names, declared parameters, operators that suit the
+// parameter (floats compare, bools are bare or == / != 0|1, triggers are bare), blend points in ascending order, every
+// state reachable from the start, a transition needs a `when` or an exit, `exit_ratio` only from a single-clip state
+// with loop 0, no transition from a state to itself, and the max_animgraph_* caps.
+Result<AnimGraphData> parse_animgraph(std::string_view text);
+// Canonical text: parse_animgraph(write_animgraph(g)) == g for every valid g. Comments are not kept.
+[[nodiscard]] std::string write_animgraph(const AnimGraphData& graph);
+// The checks parse_animgraph applies, naming states and transitions instead of lines.
+Result<void> validate_animgraph(const AnimGraphData& graph);
+
 // Sidecar "<asset>.meta", version 1:
 //   version = 1
 //   id = 0123456789abcdef      (optional)

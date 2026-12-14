@@ -141,6 +141,62 @@ sRGB color with linear alpha. Both are interpolated linearly. `stretch` above 0 
 speed times that many seconds long, for sparks. `blend` is `additive` or `alpha`. `texture` is an image asset
 reference or `-` for a soft round dot. `max_particles` is 1 to 20000.
 
+## Animation graph files
+
+A `.animgraph` file in the asset folder (`engine::assets::parse_animgraph`, `write_animgraph`; Milestone 11) is text:
+the line `ENGINE_ANIMGRAPH 1`, then parameters, states, blend points and transitions, one per line. `#` starts a
+comment outside quotes. Clips are named, not referenced, so a graph refers to no other asset; the names are checked
+when an animator binds the graph to its model. At most 64 KiB.
+
+```
+ENGINE_ANIMGRAPH 1
+param speed float 0 from character.speed            # horizontal m/s, fed each tick
+param vertical_speed float 0 from character.vertical_speed
+param grounded bool 1 from character.grounded
+param air_time float 0 from character.air_time      # s since last grounded
+param roll trigger                                   # set by a script, used up by the transition that takes it
+blend 0.2                                            # default crossfade, s
+start idle
+
+state idle clip "Idle_Loop" loop 1
+state locomotion blend1d speed sync 1 loop 1         # a 1D blend space on a float parameter
+point locomotion 0.3 "Walk_Loop" 1.4                 # <state> <param value> "<clip>" [playback speed]
+point locomotion 3.5 "Jog_Fwd_Loop"
+point locomotion 6.5 "Sprint_Loop"
+state jump_start clip "Jump_Start" loop 0
+state jump_loop clip "Jump_Loop" loop 1
+state land clip "Jump_Land" loop 0
+state roll clip "Roll" loop 0
+
+transition any roll blend 0.1 when roll and grounded
+transition roll locomotion exit 1.1
+transition idle locomotion when speed > 0.3
+transition locomotion idle when speed <= 0.3
+transition idle jump_loop when grounded == 0 and air_time >= 0.15
+transition jump_loop land when grounded
+transition land locomotion exit 0.35
+transition idle jump_start when vertical_speed > 1
+transition jump_start jump_loop exit_ratio 0.9
+```
+
+- `param <name> float <initial> [from <source>]`, `param <name> bool <0|1> [from <source>]`, `param <name> trigger`.
+  Sources: `character.speed`, `character.vertical_speed` and `character.air_time` feed floats, `character.grounded` a
+  bool. A trigger stays set until a transition uses it or the next graph evaluation ends.
+- `blend <s>` is the default crossfade (0.2 when absent, within [0, 10]); `start <state>` the first state (the first
+  state listed when absent).
+- `state <name> clip "<clip>" [speed <s>] [loop 0|1]`, or `state <name> blend1d <float parameter> [sync 0|1] [loop 0|1]`
+  with 1 to 8 `point <state> <value> "<clip>" [speed]` lines in ascending order of value. Loop defaults to 1, sync to
+  0, speed to 1 (within (0, 100]).
+- `transition <from|any> <to> [blend <s>] [exit <s>|exit_ratio <0..1>] [when <cond> [and <cond>]...]`. A condition is
+  a bare bool or trigger name (true), `<float> <|<=|>|>=|==|!= <number>`, or `<bool> ==|!= 0|1`. A transition needs a
+  `when`, an `exit` (seconds in the state) or an `exit_ratio` (the fraction of the clip played; only from a single-clip
+  state with `loop 0`). `any` transitions are checked first, then the current state's, each in file order; at most one
+  is taken per tick, and an `any` transition never re-enters the current state. No transition goes from a state to
+  itself.
+- Names are letters, digits and `_`, not starting with a digit, at most 64 bytes; `any`, `and` and `when` are
+  reserved. Every state must be reachable from the start. At most 32 parameters, 64 states, 256 transitions, 8 points a
+  blend space and 8 conditions a transition. Every error names its line.
+
 ## Earlier versions
 
 Milestone 10 added the `mesh` and `hull` shapes, and the model reference after them, without a new version: a line of

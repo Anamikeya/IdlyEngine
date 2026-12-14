@@ -86,8 +86,9 @@ struct AssetDatabase::Impl {
 		std::shared_ptr<const MaterialData> material;
 		std::shared_ptr<const EnvironmentData> environment;
 		std::shared_ptr<const EffectData> effect;
+		std::shared_ptr<const AnimGraphData> animgraph;
 
-		[[nodiscard]] bool cached() const noexcept { return mesh || texture || material || environment || effect; }
+		[[nodiscard]] bool cached() const noexcept { return mesh || texture || material || environment || effect || animgraph; }
 		void drop() noexcept
 		{
 			mesh.reset();
@@ -95,6 +96,7 @@ struct AssetDatabase::Impl {
 			material.reset();
 			environment.reset();
 			effect.reset();
+			animgraph.reset();
 		}
 	};
 
@@ -175,6 +177,20 @@ struct AssetDatabase::Impl {
 			return effect.error();
 		}
 		return std::make_shared<const EffectData>(std::move(effect.value()));
+	}
+
+	Result<std::shared_ptr<const AnimGraphData>> import_animgraph(const AssetMetadata& meta) const
+	{
+		auto bytes = read(meta.path, 1024 * 1024);
+		if (!bytes) {
+			return bytes.error();
+		}
+		const auto& b = bytes.value();
+		auto graph = parse_animgraph(std::string_view(reinterpret_cast<const char*>(b.data()), b.size()));
+		if (!graph) {
+			return graph.error();
+		}
+		return std::make_shared<const AnimGraphData>(std::move(graph.value()));
 	}
 
 	// Writes a new text asset of `type` under a free name based on `path`, with a .meta holding a new random id.
@@ -378,7 +394,7 @@ Result<std::size_t> AssetDatabase::scan()
 		meta.path = std::move(path.value());
 		meta.type = asset_type_for(meta.path);
 		if (meta.type == AssetType::Unknown) {
-			issues.push_back({meta.path, "unsupported format (supported: .glb, .obj, .png, .jpg, .jpeg, .tga, .ppm, .material, .effect, .lua, .hdr)"});
+			issues.push_back({meta.path, "unsupported format (supported: .glb, .obj, .png, .jpg, .jpeg, .tga, .ppm, .material, .effect, .lua, .animgraph, .hdr)"});
 			continue;
 		}
 		meta.source_bytes = file.size;
@@ -514,6 +530,12 @@ Result<EffectAsset> AssetDatabase::load_effect(AssetId id)
 {
 	return impl_->load<EffectData>(id, AssetType::Effect, &Impl::Entry::effect,
 		[this](const AssetMetadata& meta) { return impl_->import_effect(meta); });
+}
+
+Result<AnimGraphAsset> AssetDatabase::load_animgraph(AssetId id)
+{
+	return impl_->load<AnimGraphData>(id, AssetType::AnimGraph, &Impl::Entry::animgraph,
+		[this](const AssetMetadata& meta) { return impl_->import_animgraph(meta); });
 }
 
 Result<EnvironmentAsset> AssetDatabase::load_environment(AssetId id)
@@ -696,6 +718,38 @@ Result<void> AssetDatabase::save_effect(AssetId id, const EffectData& effect)
 	return {};
 }
 
+Result<AssetId> AssetDatabase::create_animgraph(std::string_view path, const AnimGraphData& graph)
+{
+	if (auto valid = validate_animgraph(graph); !valid) {
+		return valid.error();
+	}
+	return impl_->create_text(*this, path, AssetType::AnimGraph, "animation graph", ".animgraph", write_animgraph(graph));
+}
+
+Result<void> AssetDatabase::save_animgraph(AssetId id, const AnimGraphData& graph)
+{
+	if (!impl_->writable()) {
+		return impl_->read_only();
+	}
+	const auto it = impl_->by_id.find(id);
+	if (it == impl_->by_id.end()) {
+		return fail(ErrorCode::NotFound, "unknown asset id " + to_string(id));
+	}
+	if (it->second.meta.type != AssetType::AnimGraph) {
+		return fail(ErrorCode::InvalidArgument, it->second.meta.path + " is not an animation graph");
+	}
+	if (auto valid = validate_animgraph(graph); !valid) {
+		return valid.error();
+	}
+	if (auto written = impl_->write_atomic(impl_->source_of(it->second.meta), write_animgraph(graph)); !written) {
+		return written.error();
+	}
+	it->second.animgraph = std::make_shared<const AnimGraphData>(graph);
+	it->second.state = AssetState::Loaded;
+	++it->second.revision;
+	return {};
+}
+
 Result<void> AssetDatabase::set_clip_events(AssetId id, std::vector<ClipEvent> events)
 {
 	if (!impl_->writable()) {
@@ -749,7 +803,7 @@ Result<AssetId> AssetDatabase::import_source(const fs::path& source, const Prepa
 		const std::string extension = utf8(source.extension());
 		return fail(ErrorCode::InvalidArgument, "unsupported file type '" + extension + "'" +
 			(lowercase(extension) == ".gltf" ? " (re-export the model as a self-contained .glb)" : "") +
-			"; supported: .glb, .obj, .png, .jpg, .jpeg, .tga, .ppm, .material, .effect, .lua, .hdr");
+			"; supported: .glb, .obj, .png, .jpg, .jpeg, .tga, .ppm, .material, .effect, .lua, .animgraph, .hdr");
 	}
 	const auto load = [&](AssetId id) -> Result<void> {
 		if (prepared && prepared->type == type) {
@@ -761,6 +815,7 @@ Result<AssetId> AssetDatabase::import_source(const fs::path& source, const Prepa
 				entry.material = prepared->material;
 				entry.environment = prepared->environment;
 				entry.effect = prepared->effect;
+				entry.animgraph = prepared->animgraph;
 				entry.state = AssetState::Loaded;
 				return {};
 			}
@@ -773,6 +828,8 @@ Result<AssetId> AssetDatabase::import_source(const fs::path& source, const Prepa
 			return done(load_material(id));
 		case AssetType::Effect:
 			return done(load_effect(id));
+		case AssetType::AnimGraph:
+			return done(load_animgraph(id));
 		case AssetType::Environment:
 			return done(load_environment(id));
 		case AssetType::Script:
@@ -872,6 +929,9 @@ std::vector<AssetIssue> AssetDatabase::validate_all()
 		case AssetType::Effect:
 			check(impl_->import_effect(meta));
 			break;
+		case AssetType::AnimGraph:
+			check(impl_->import_animgraph(meta));
+			break;
 		case AssetType::Environment:
 			check(impl_->import_environment(meta));
 			break;
@@ -932,7 +992,8 @@ std::size_t AssetDatabase::unload_unused()
 		const bool material_unused = e.material && e.material.use_count() == 1;
 		const bool environment_unused = e.environment && e.environment.use_count() == 1;
 		const bool effect_unused = e.effect && e.effect.use_count() == 1;
-		if (mesh_unused || texture_unused || material_unused || environment_unused || effect_unused) {
+		const bool animgraph_unused = e.animgraph && e.animgraph.use_count() == 1;
+		if (mesh_unused || texture_unused || material_unused || environment_unused || effect_unused || animgraph_unused) {
 			e.drop();
 			if (e.state == AssetState::Loaded) {
 				e.state = AssetState::Unloaded;
@@ -966,7 +1027,7 @@ Result<PreparedImport> prepare_import(const fs::path& source, const ImportLimits
 		return fail(ErrorCode::NotFound, "file not found: " + utf8(source));
 	}
 	const std::string name = utf8(source.filename());
-	PreparedImport prepared{source, asset_type_for(name), {}, {}, {}, {}};
+	PreparedImport prepared{source, asset_type_for(name), {}, {}, {}, {}, {}, {}};
 	if (prepared.type == AssetType::Unknown) {
 		return fail(ErrorCode::InvalidArgument, "unsupported file type '" + utf8(source.extension()) + "'");
 	}
@@ -1011,6 +1072,14 @@ Result<PreparedImport> prepare_import(const fs::path& source, const ImportLimits
 			return failed(effect.error());
 		}
 		prepared.effect = std::make_shared<const EffectData>(std::move(effect.value()));
+		break;
+	}
+	case AssetType::AnimGraph: {
+		auto graph = parse_animgraph(text);
+		if (!graph) {
+			return failed(graph.error());
+		}
+		prepared.animgraph = std::make_shared<const AnimGraphData>(std::move(graph.value()));
 		break;
 	}
 	case AssetType::Environment: {

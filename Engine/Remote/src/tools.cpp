@@ -125,7 +125,7 @@ constexpr std::array tools{
     ToolSpec{"assets_list", "Assets",
              "The project's assets, a page at a time: id, path (relative to Assets/) and type.",
              R"({"type":"object","properties":{)"
-             R"("type":{"type":"string","enum":["mesh","texture","material","environment","effect","script","unknown"],"description":"Only assets of this type."},)"
+             R"("type":{"type":"string","enum":["mesh","texture","material","environment","effect","script","animgraph","unknown"],"description":"Only assets of this type."},)"
              R"("filter":{"type":"string","description":"Only assets whose path contains this text (any case)."},)"
              R"("cursor":{"type":"integer","minimum":0,"description":"Where the page starts (default 0)."},)"
              R"("limit":{"type":"integer","minimum":1,"maximum":500,"description":"At most this many (default 200)."})"

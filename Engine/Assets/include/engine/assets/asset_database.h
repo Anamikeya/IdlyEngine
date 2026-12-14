@@ -51,6 +51,7 @@ using TextureAsset = LoadedAsset<TextureData>;
 using MaterialAsset = LoadedAsset<MaterialData>;
 using EnvironmentAsset = LoadedAsset<EnvironmentData>;
 using EffectAsset = LoadedAsset<EffectData>;
+using AnimGraphAsset = LoadedAsset<AnimGraphData>;
 
 // A file decoded away from the database, ready for AssetDatabase::commit_import. Holds no database state.
 struct PreparedImport {
@@ -61,6 +62,7 @@ struct PreparedImport {
 	std::shared_ptr<const MaterialData> material;
 	std::shared_ptr<const EnvironmentData> environment;
 	std::shared_ptr<const EffectData> effect;
+	std::shared_ptr<const AnimGraphData> animgraph;
 };
 
 // Reads and decodes a file with default settings. Touches nothing shared, so any thread may call it.
@@ -99,6 +101,7 @@ public:
 	Result<MaterialAsset> load_material(AssetId id);
 	Result<EnvironmentAsset> load_environment(AssetId id);
 	Result<EffectAsset> load_effect(AssetId id);
+	Result<AnimGraphAsset> load_animgraph(AssetId id);
 
 	// Writes a new .material under a free name based on `path`, with a .meta holding a new random id, and rescans.
 	Result<AssetId> create_material(std::string_view path, const MaterialData& material);
@@ -109,6 +112,9 @@ public:
 	Result<void> save_effect(AssetId id, const EffectData& effect);
 	// The same for scripts (.lua), with the text as it is: the scripting runtime reads and checks it.
 	Result<AssetId> create_script(std::string_view path, std::string_view text);
+	// The same for animation graphs (.animgraph), written canonically (write_animgraph); comments are not kept.
+	Result<AssetId> create_animgraph(std::string_view path, const AnimGraphData& graph);
+	Result<void> save_animgraph(AssetId id, const AnimGraphData& graph);
 	// Replaces a model's clip events in its .meta (see normalize_clip_events). The model is not re-imported and its
 	// revision stays; find() returns the new events at once.
 	Result<void> set_clip_events(AssetId id, std::vector<ClipEvent> events);
