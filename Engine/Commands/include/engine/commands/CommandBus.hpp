@@ -168,6 +168,9 @@ class CommandBus final {
     void discard_redo() noexcept {
         redo_.clear();
     }
+    // Forgets every undo and redo step, as after opening a document (Milestone 11). The scene, the revision and recorded()
+    // are kept, so whoever compares them sees no change. Refused while a transaction is open: its step would be lost half made.
+    Result<void> clear_history();
     // Everything executed until end_transaction() becomes one undo step, while each execute still validates and commits,
     // so a live drag is drawn as it happens. Undo and redo are refused meanwhile. A transaction that changes nothing
     // adds no step and keeps the redo history. A bus without history has nothing to merge, so these only track the state.

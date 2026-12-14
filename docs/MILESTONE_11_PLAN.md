@@ -1044,6 +1044,62 @@ Evidence goes into `docs/evidence/m11-firewall/` (slice 0), `m11-animgraph/`, `m
   `scripts_turn_a_third_person_camera_that_is_not_the_primary_one`.
 - 954/954 in `build-m8-windows-msvc-release` (944 + 10); Windows 0 warnings. Android not built for this slice.
 
+### Slice 9: editor start-up scene and history, elevation message, id docs, test margins (done)
+
+- `CommandBus::clear_history()` (`Engine/Commands`): undo and redo emptied; the scene, the revision and `recorded()` kept;
+  refused while a transaction is open. `EditorSession::reset_history()` over it (also drops the session's own steps:
+  material, effect, events and folder edits, and a pending document change); refused in Play and during a drag.
+- One start-up choice for both paths, `EditorSession::open_startup_scene(scene, use_project_start, starter_cube)` with
+  `startup_scene_file()`: `--scene` wins; else, with `use_project_start`, a readable `Game.project` whose
+  `start_scene` file exists; a scene loaded so empties the history. Otherwise the starter cube, made only when no
+  document was loaded before (`--sample` loads its own), selected, marked clean, its "Create Cube" step kept; its id is
+  returned for `--smoke`. A scene that cannot be read is reported (`problem`) and the cube made instead; so are a
+  `Game.project` that does not read and a start scene it names that is not there (no `Game.project` at all: the cube,
+  nothing said). A `--scene` without `--project` opens its own project first, as before, now inside
+  `open_startup_scene`; if that project refuses (a newer engine's), the scene is not loaded under the open project: the
+  cube, and why. `Main.cpp` calls it through `EditorUI::start_up` after the UI exists, instead of making the cube first;
+  `--smoke` never reads a start scene (it always gets its cube); `--sample` opens its scene through
+  `open_startup_scene` too (empty history) and no start scene is read over it. `EditorUI::enter_project` (the Project
+  Browser and File > Open Project) calls it with no cube, passing the scene its settings name (a `Game.project`'s, or
+  the defaults' first scene as before), and keeps its empty new scene for a project with none. Checked: every `Tests/RealInput` script that
+  starts with `--project` alone (`editor_ux_phase1`-`3`, `editor_workflow`, `milestone5_animation`, `milestone5_effects`)
+  makes a scratch project with no `Game.project`, so it still gets the cube and its step; the rest pass `--scene` and
+  read history counts only relative to a step taken in the run. None was run (they move the mouse).
+- Elevation: `EditorEndpoint::elevated`, written as `"elevated"` in the discovery file (absent in older files: false);
+  `remote::process_elevated()` (the token's `TokenElevation`), `elevated_editor_message()` and
+  `access_problem(endpoint, error, relay_elevated)`. `EditorSession::elevated` is read from the process when the
+  session is made and set by tests; `McpServer::start(folder, elevated)` writes it and `McpControl::set(true)` notes a
+  warning in an elevated editor. The relay (`mcp_main.cpp`), failing to connect to an editor whose file says elevated
+  while it is not, answers "The editor runs as administrator; start Claude Code the same way, or the editor without
+  elevation." when Windows refused access (PermissionDenied); for another failure but a busy pipe (Conflict) it gives
+  its usual answer with `elevated_editor_hint()` appended. The pipe's access is not widened. No test starts an elevated
+  process.
+- Ids are not reused after undo: documented in `006-scene-format.md` (`next_id`) and `docs/MCP.md`; no code change.
+- Margins: `editor_remote_tests` has a CTest `TIMEOUT` of 180 s (`Tests/CMakeLists.txt`); the 2 s wall-clock pipe
+  waits in `remote_mcp_tests.cpp` and `editor_remote_tests.cpp` (`wait_for_lines`, `wait_until`, `wait_for`, the
+  connect-and-pump loops, `receive(2000)`, `connect(..., 2000)`) are 10 s, and so are the connects expected to succeed
+  that used the 1 s default or 1000. Short waits that expect nothing (`receive(50)`, `connect(..., 200)`) are unchanged,
+  and every check is as it was.
+- Docs: `CLAUDE.md` (the start-up scene), `docs/MCP.md` (`--project` opens the start scene; the elevated editor; ids),
+  `docs/EDITOR_GUIDE.md` (the `--project` and `--scene` rows; history after start-up, `--sample`, the Project Browser
+  and File > Open Project), `006-scene-format.md`.
+- New tests: `editor_workflow_tests` `the_start_scene_of_game_project_opens_with_an_empty_history`,
+  `a_scene_named_on_the_command_line_wins_over_the_start_scene`,
+  `a_scene_alone_opens_its_own_project_and_not_under_one_that_refuses` (a newer engine's project: not loaded, the cube
+  and why),
+  `without_a_start_scene_the_starter_cube_is_made_and_its_step_kept` (no `Game.project`, a missing start scene and an
+  unreadable `Game.project`, both with the reason, no `--project`, no project; the cube's id moved, undone and redone
+  as `--smoke` does),
+  `a_scene_that_cannot_be_read_falls_back_to_the_cube_and_says_why`,
+  `no_cube_is_made_over_a_scene_already_open_or_when_none_is_wanted`,
+  `reset_history_keeps_the_scene_the_document_and_the_clean_mark` (also reset while dirty: still dirty, clean again
+  back at the mark); `engine_core_tests` `clear_history` (inside the one
+  `engine.core.acceptance` test); `remote_tests` `discovery_files_say_whether_the_editor_is_elevated`,
+  `relay_explains_an_elevated_editor_it_cannot_reach` (a discovery file the test writes with `"elevated": true` and no
+  pipe: the "start an editor" answer with the hint; if the test itself runs elevated, the relay is too and no hint);
+  `editor_remote_tests` `an_elevated_editor_says_so_in_its_discovery_file_and_warns` (the injected flag, both ways).
+- 964/964 in `build-m8-windows-msvc-release` (954 + 10); Windows 0 warnings. Android not built for this slice.
+
 ## 9. Left for later
 
 - Packaging through MCP, MCP resources and prompts, other machines and a headless editor (decision 7).

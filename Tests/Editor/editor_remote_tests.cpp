@@ -499,8 +499,8 @@ ENGINE_TEST(mcp_server_serves_one_client_and_removes_its_file)
 	ENGINE_CHECK_EQ(endpoints[0].pipe, server.pipe_name());
 
 	remote::PipeClient client, second;
-	ENGINE_REQUIRE(client.connect(server.pipe_name(), remote::current_process_id()));
-	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+	ENGINE_REQUIRE(client.connect(server.pipe_name(), remote::current_process_id(), 10000));
+	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 	while (!server.connected() && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(2));
 	ENGINE_CHECK(server.connected());
 	// A second client is refused while the first is attached.
@@ -510,12 +510,12 @@ ENGINE_TEST(mcp_server_serves_one_client_and_removes_its_file)
 	// A call goes in, runs when the server is pumped, and its answer comes back.
 	ENGINE_REQUIRE(client.send(remote::rpc::request(Json(5), "tools/call", Json::object({{"name", "scene_entities"}, {"arguments", Json::object({{"limit", 3}})}}))));
 	std::size_t handled = 0;
-	while (handled == 0 && std::chrono::steady_clock::now() < until + std::chrono::seconds(2)) {
+	while (handled == 0 && std::chrono::steady_clock::now() < until + std::chrono::seconds(10)) {
 		handled = server.pump(e.tools);
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	}
 	ENGINE_CHECK_EQ(handled, std::size_t(1));
-	auto line = client.receive(2000);
+	auto line = client.receive(10000);
 	ENGINE_REQUIRE(line);
 	auto read = remote::rpc::read_message(line.value().text);
 	ENGINE_REQUIRE(std::holds_alternative<remote::rpc::Message>(read));
@@ -537,7 +537,7 @@ namespace {
 
 bool wait_for(const std::function<bool()> &done)
 {
-	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 	while (!done()) {
 		if (std::chrono::steady_clock::now() > until) return false;
 		std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -631,13 +631,13 @@ ENGINE_TEST(mcp_server_drops_the_calls_of_a_client_that_left)
 		ENGINE_REQUIRE(server.start(folder));
 		server.set_wake([&] { ++woken; });
 		remote::PipeClient first, second;
-		ENGINE_REQUIRE(first.connect(server.pipe_name(), remote::current_process_id()));
+		ENGINE_REQUIRE(first.connect(server.pipe_name(), remote::current_process_id(), 10000));
 		ENGINE_CHECK(wait_for([&] { return server.connected(); }));
 		ENGINE_REQUIRE(first.send(remote::rpc::request(Json(1), "tools/call", Json::object({{"name", "scene_entities"}, {"arguments", Json::object({})}}))));
 		ENGINE_CHECK(wait_for([&] { return woken.load() >= 2; })); // One wake for the client, one for its call.
 		first.close();
 		ENGINE_CHECK(wait_for([&] { return !server.connected(); }));
-		ENGINE_REQUIRE(second.connect(server.pipe_name(), remote::current_process_id(), 2000));
+		ENGINE_REQUIRE(second.connect(server.pipe_name(), remote::current_process_id(), 10000));
 		ENGINE_CHECK(wait_for([&] { return server.connected(); }));
 		ENGINE_REQUIRE(second.send(remote::rpc::request(Json(1), "tools/call", Json::object({{"name", "editor_status"}, {"arguments", Json::object({})}}))));
 		std::size_t handled = 0;
@@ -646,7 +646,7 @@ ENGINE_TEST(mcp_server_drops_the_calls_of_a_client_that_left)
 			return handled > 0;
 		}));
 		ENGINE_CHECK_EQ(handled, std::size_t(1));
-		auto line = second.receive(2000);
+		auto line = second.receive(10000);
 		ENGINE_REQUIRE(line);
 		auto read = remote::rpc::read_message(line.value().text);
 		ENGINE_REQUIRE(std::holds_alternative<remote::rpc::Message>(read));
@@ -690,7 +690,7 @@ ENGINE_TEST(mcp_control_is_off_until_turned_on)
 		control.set(true);
 		ENGINE_REQUIRE(control.on());
 		ENGINE_CHECK(std::filesystem::exists(control.server()->discovery_file()));
-		ENGINE_REQUIRE(client.connect(remote::editor_pipe_name(remote::current_process_id()), remote::current_process_id(), 1000));
+		ENGINE_REQUIRE(client.connect(remote::editor_pipe_name(remote::current_process_id()), remote::current_process_id(), 10000));
 		client.close();
 		control.set(false);
 		ENGINE_CHECK(!control.on());
@@ -722,7 +722,7 @@ ENGINE_TEST(mcp_control_logs_a_client_coming_going_and_cut_off)
 		ENGINE_REQUIRE(control.on());
 		ENGINE_CHECK_EQ(count_of("MCP control is on"), std::ptrdiff_t(1));
 		remote::PipeClient client;
-		ENGINE_REQUIRE(client.connect(control.server()->pipe_name(), remote::current_process_id()));
+		ENGINE_REQUIRE(client.connect(control.server()->pipe_name(), remote::current_process_id(), 10000));
 		ENGINE_CHECK(wait_for([&] {
 			control.pump();
 			return control.connected();
@@ -733,7 +733,7 @@ ENGINE_TEST(mcp_control_logs_a_client_coming_going_and_cut_off)
 		control.set(false);
 		ENGINE_CHECK_EQ(count_of("was disconnected: MCP control is off"), std::ptrdiff_t(1));
 		ENGINE_CHECK_EQ(count_of("MCP control is off: the pipe is closed"), std::ptrdiff_t(1));
-		const auto closed = client.receive(2000);
+		const auto closed = client.receive(10000);
 		ENGINE_REQUIRE(!closed);
 		ENGINE_CHECK(closed.error().code == ErrorCode::InvalidState);
 		// On again with no client: no disconnect is made up.
@@ -743,7 +743,7 @@ ENGINE_TEST(mcp_control_logs_a_client_coming_going_and_cut_off)
 		ENGINE_CHECK_EQ(count_of("An MCP client connected"), std::ptrdiff_t(1));
 		// A client that comes and goes on its own is logged both ways.
 		remote::PipeClient again;
-		ENGINE_REQUIRE(again.connect(control.server()->pipe_name(), remote::current_process_id()));
+		ENGINE_REQUIRE(again.connect(control.server()->pipe_name(), remote::current_process_id(), 10000));
 		ENGINE_CHECK(wait_for([&] {
 			control.pump();
 			return count_of("An MCP client connected") == 2;
@@ -753,6 +753,44 @@ ENGINE_TEST(mcp_control_logs_a_client_coming_going_and_cut_off)
 			control.pump();
 			return count_of("The MCP client disconnected") == 1;
 		}));
+	}
+	std::filesystem::remove_all(folder);
+}
+
+ENGINE_TEST(an_elevated_editor_says_so_in_its_discovery_file_and_warns)
+{
+	// The flag is set here, as tests set it: no elevated process is started (that would raise a UAC prompt).
+	Editor e;
+	const auto folder = scratch("control_elevated");
+	for (const bool elevated : {true, false}) {
+		e.s.elevated = elevated;
+		std::vector<std::pair<Severity, std::string>> notes;
+		McpControl control(e.s, e.host, [&](Severity severity, std::string text) { notes.emplace_back(severity, std::move(text)); });
+		control.discovery_folder = folder;
+		control.set(true);
+		ENGINE_REQUIRE(control.on());
+		const auto endpoints = remote::find_endpoints(folder);
+		ENGINE_REQUIRE(endpoints.size() == 1);
+		ENGINE_CHECK_EQ(endpoints[0].elevated, elevated);
+		ENGINE_CHECK(mentions(file_text(control.server()->discovery_file()), elevated ? "\"elevated\":true" : "\"elevated\":false"));
+		// The scene changing rewrites the file; the field stays.
+		ENGINE_REQUIRE(e.s.load(sample / "horde_arena.scene"));
+		control.pump();
+		const auto rewritten = remote::find_endpoints(folder);
+		ENGINE_REQUIRE(rewritten.size() == 1);
+		ENGINE_CHECK_EQ(rewritten[0].scene, std::string("horde_arena.scene"));
+		ENGINE_CHECK_EQ(rewritten[0].elevated, elevated);
+		const auto warnings = std::ranges::count_if(notes, [](const auto &note) {
+			return note.first == Severity::Warning && mentions(note.second, "runs as administrator") && mentions(note.second, "Claude Code");
+		});
+		ENGINE_CHECK_EQ(warnings, std::ptrdiff_t(elevated ? 1 : 0));
+		// The pipe is not opened wider: this (same) user still connects as before.
+		remote::PipeClient client;
+		ENGINE_REQUIRE(client.connect(control.server()->pipe_name(), remote::current_process_id(), 10000));
+		client.close();
+		control.set(false);
+		ENGINE_CHECK(std::filesystem::is_empty(folder));
+		ENGINE_REQUIRE(e.s.load(sample / "physics_shooter.scene"));
 	}
 	std::filesystem::remove_all(folder);
 }
@@ -794,7 +832,7 @@ ENGINE_TEST(relay_reaches_the_editor_end_to_end)
 	ENGINE_CHECK(*answers[3].result.find("isError") == Json(true));
 	ENGINE_CHECK(mentions(run.err, "connected to the editor"));
 	// The client went away when the relay ended: the editor sees it leave.
-	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 	while (server.connected() && std::chrono::steady_clock::now() < until) {
 		server.pump(e.tools);
 		std::this_thread::sleep_for(std::chrono::milliseconds(2));

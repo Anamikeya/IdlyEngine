@@ -8,7 +8,12 @@
 #include <engine/editor/EditorSession.hpp>
 #include <engine/editor/FuzzyMatch.hpp>
 
+#include <filesystem>
+#include <fstream>
+#include <optional>
+#include <process.h>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using namespace engine;
@@ -389,4 +394,282 @@ ENGINE_TEST(the_requested_workflow_keys_are_registered) {
 		{"Palette.Commands", "Ctrl+Shift+P"}, {"Palette.QuickOpen", "Ctrl+P"}, {"Console.Toggle", "`"},
 	};
 	for (const auto& [id, keys] : expected) ENGINE_CHECK_EQ(r.shortcut(id), std::string(keys));
+}
+
+// ---- The scene the editor starts with, and its Undo History (Milestone 11, slice 9) ----
+namespace {
+// A project folder of this test's own: CTest runs cases as parallel processes.
+std::filesystem::path startup_project(const std::string& name) {
+	const auto folder = std::filesystem::temp_directory_path() / ("editor_workflow_tests_" + name + "_" + std::to_string(_getpid()));
+	std::filesystem::remove_all(folder);
+	std::filesystem::create_directories(folder / "Assets");
+	std::filesystem::create_directories(folder / "Scenes");
+	return folder;
+}
+void write_text(const std::filesystem::path& file, const std::string& text) {
+	std::ofstream out(file, std::ios::binary | std::ios::trunc);
+	out << text;
+	ENGINE_REQUIRE(static_cast<bool>(out));
+}
+// A scene file of `count` cubes named "<name> 1".. in the project, written by another session.
+void write_scene(const std::filesystem::path& file, const std::string& name, int count) {
+	EditorSession writer;
+	for (int i = 1; i <= count; ++i) make(writer, name + " " + std::to_string(i));
+	ENGINE_REQUIRE(writer.save(file));
+}
+std::vector<std::string> names_in(const EditorSession& s) {
+	std::vector<std::string> names;
+	for (const auto& e : s.scene().snapshot().entities) names.push_back(e.name);
+	return names;
+}
+} // namespace
+ENGINE_TEST(the_start_scene_of_game_project_opens_with_an_empty_history) {
+	const auto project = startup_project("start_scene");
+	write_scene(project / "Scenes" / "level.scene", "Level", 2);
+	write_text(project / "Game.project", "ENGINE_PROJECT 1\nname \"Start\"\nstart_scene \"Scenes/level.scene\"\n");
+	EditorSession s;
+	ENGINE_REQUIRE(s.open_project(project));
+	ENGINE_CHECK_EQ(s.startup_scene_file({}, true), project / "Scenes" / "level.scene");
+	const auto opened = s.open_startup_scene({}, true);
+	ENGINE_CHECK(!opened.problem);
+	ENGINE_CHECK_EQ(opened.scene, project / "Scenes" / "level.scene");
+	ENGINE_CHECK_EQ(opened.cube, EntityId(0));
+	ENGINE_CHECK((names_in(s) == std::vector<std::string>{"Level 1", "Level 2"}));
+	// Nothing to undo or redo: not even the load. The document is the scene, saved as it is.
+	ENGINE_CHECK(s.history_names().empty());
+	ENGINE_CHECK_EQ(s.history_position(), std::size_t(0));
+	ENGINE_CHECK(!s.can_undo());
+	ENGINE_CHECK(!s.can_redo());
+	ENGINE_CHECK(!s.undo());
+	ENGINE_CHECK(!s.dirty());
+	ENGINE_CHECK_EQ(s.document(), project / "Scenes" / "level.scene");
+	// An edit afterwards is the first step, and undoing it goes back to the scene as opened.
+	const auto revision = s.commands().revision();
+	make(s, "Added");
+	ENGINE_CHECK(s.dirty());
+	ENGINE_CHECK_EQ(s.history_names().size(), std::size_t(1));
+	ENGINE_REQUIRE(s.undo());
+	ENGINE_CHECK((names_in(s) == std::vector<std::string>{"Level 1", "Level 2"}));
+	ENGINE_CHECK(!s.dirty());
+	ENGINE_CHECK(s.commands().revision() > revision);
+	ENGINE_CHECK(!s.undo());
+	ENGINE_REQUIRE(s.redo());
+	ENGINE_CHECK_EQ(names_in(s).size(), std::size_t(3));
+	std::filesystem::remove_all(project);
+}
+ENGINE_TEST(a_scene_named_on_the_command_line_wins_over_the_start_scene) {
+	const auto project = startup_project("scene_wins");
+	write_scene(project / "Scenes" / "level.scene", "Level", 1);
+	write_scene(project / "Scenes" / "other.scene", "Other", 3);
+	write_text(project / "Game.project", "ENGINE_PROJECT 1\nname \"Start\"\nstart_scene \"Scenes/level.scene\"\n");
+	EditorSession s;
+	ENGINE_REQUIRE(s.open_project(project));
+	const auto other = project / "Scenes" / "other.scene";
+	for (const bool use_project_start : {true, false}) ENGINE_CHECK_EQ(s.startup_scene_file(other, use_project_start), other);
+	const auto opened = s.open_startup_scene(other, true);
+	ENGINE_CHECK(!opened.problem);
+	ENGINE_CHECK_EQ(opened.scene, other);
+	ENGINE_CHECK_EQ(opened.cube, EntityId(0));
+	ENGINE_CHECK_EQ(names_in(s).size(), std::size_t(3));
+	ENGINE_CHECK(s.history_names().empty());
+	ENGINE_CHECK(!s.dirty());
+	// Without --project (use_project_start false), --scene still opens, with the history emptied the same way.
+	EditorSession t;
+	ENGINE_REQUIRE(t.open_project(project));
+	const auto alone = t.open_startup_scene(other, false);
+	ENGINE_CHECK_EQ(alone.scene, other);
+	ENGINE_CHECK(t.history_names().empty());
+	std::filesystem::remove_all(project);
+}
+ENGINE_TEST(a_scene_alone_opens_its_own_project_and_not_under_one_that_refuses) {
+	// --scene without --project: the scene's own project is opened first, as before. One saved by a newer engine refuses
+	// to open; the scene is then not loaded under the project that is open (its refs would resolve there and a save could
+	// lose data): the cube instead, and why.
+	const auto here = startup_project("own_here");
+	const auto other = startup_project("own_other");
+	write_scene(other / "Scenes" / "a.scene", "Other", 2);
+	write_text(other / "Game.project", "ENGINE_PROJECT 1\nname \"Other\"\nstart_scene \"Scenes/a.scene\"\n");
+	const auto newer = startup_project("own_newer");
+	write_scene(newer / "Scenes" / "a.scene", "Newer", 2);
+	write_text(newer / "Game.project", "ENGINE_PROJECT 1\nname \"Newer\"\nstart_scene \"Scenes/a.scene\"\nengine 99999\n");
+	{
+		EditorSession s;
+		ENGINE_REQUIRE(s.open_project(here));
+		const auto opened = s.open_startup_scene(other / "Scenes" / "a.scene", false);
+		ENGINE_CHECK(!opened.problem);
+		ENGINE_CHECK_EQ(opened.project, other);
+		ENGINE_CHECK_EQ(s.project(), other);
+		ENGINE_CHECK_EQ(opened.scene, other / "Scenes" / "a.scene");
+		ENGINE_CHECK_EQ(names_in(s).size(), std::size_t(2));
+		ENGINE_CHECK(s.history_names().empty());
+	}
+	{
+		EditorSession s;
+		ENGINE_REQUIRE(s.open_project(here));
+		const auto opened = s.open_startup_scene(newer / "Scenes" / "a.scene", false);
+		ENGINE_REQUIRE(opened.problem.has_value());
+		const std::string message = opened.problem->message;
+		ENGINE_CHECK(message.find("newer engine") != std::string::npos);
+		ENGINE_CHECK(opened.scene.empty());
+		ENGINE_CHECK(opened.project.empty());
+		ENGINE_CHECK_EQ(s.project(), here);
+		ENGINE_CHECK(s.document().empty());
+		ENGINE_CHECK(opened.cube != EntityId(0));
+		ENGINE_CHECK((names_in(s) == std::vector<std::string>{"Cube"}));
+		ENGINE_CHECK((s.history_names() == std::vector<std::string>{"Create Cube"}));
+	}
+	// With --project (use_project_start), the project named stays, whatever project the scene was saved in.
+	{
+		EditorSession s;
+		ENGINE_REQUIRE(s.open_project(here));
+		const auto opened = s.open_startup_scene(other / "Scenes" / "a.scene", true);
+		ENGINE_CHECK(!opened.problem);
+		ENGINE_CHECK(opened.project.empty());
+		ENGINE_CHECK_EQ(s.project(), here);
+		ENGINE_CHECK_EQ(opened.scene, other / "Scenes" / "a.scene");
+	}
+	for (const auto& folder : {here, other, newer}) std::filesystem::remove_all(folder);
+}
+ENGINE_TEST(without_a_start_scene_the_starter_cube_is_made_and_its_step_kept) {
+	// What Tests/RealInput/editor_ux_phase1.ps1 starts with: --project on a folder with no Game.project. The cube is made,
+	// selected, its "Create Cube" step kept (the script clicks History.0 and counts it) and the scene clean.
+	const auto bare = startup_project("no_game_project");
+	write_scene(bare / "Scenes" / "level.scene", "Level", 2); // A scene, but no Game.project naming it.
+	EditorSession s;
+	ENGINE_REQUIRE(s.open_project(bare));
+	ENGINE_CHECK(s.startup_scene_file({}, true).empty());
+	const auto opened = s.open_startup_scene({}, true);
+	ENGINE_CHECK(!opened.problem);
+	ENGINE_CHECK(opened.scene.empty());
+	ENGINE_REQUIRE(opened.cube != EntityId(0));
+	ENGINE_CHECK_EQ(s.selection(), opened.cube);
+	ENGINE_CHECK((names_in(s) == std::vector<std::string>{"Cube"}));
+	ENGINE_CHECK((s.history_names() == std::vector<std::string>{"Create Cube"}));
+	ENGINE_CHECK_EQ(s.history_position(), std::size_t(1));
+	ENGINE_CHECK(!s.dirty());
+	ENGINE_CHECK(s.document().empty());
+	// The id is the cube's: --smoke moves it, undoes and redoes it.
+	Transform moved;
+	moved.position = {1.5, 0.75, 0};
+	ENGINE_REQUIRE(s.execute(commands::SetTransform{opened.cube, moved}));
+	ENGINE_REQUIRE(s.undo());
+	ENGINE_REQUIRE(s.redo());
+	ENGINE_CHECK_NEAR(s.scene().inspect(opened.cube)->transform.position.x, 1.5, 1e-9);
+
+	// The cube too: a Game.project whose start scene is not there, one that cannot be read, a run without --project, and
+	// no project at all.
+	const auto missing = startup_project("missing_start");
+	write_text(missing / "Game.project", "ENGINE_PROJECT 1\nname \"Start\"\nstart_scene \"Scenes/gone.scene\"\n");
+	const auto broken = startup_project("broken_project");
+	write_scene(broken / "Scenes" / "level.scene", "Level", 1);
+	write_text(broken / "Game.project", "ENGINE_PROJECT 1\nname \"Start\"\nstart_scene \"Scenes/level.scene\"\nno_such_key 1\n");
+	const auto named = startup_project("not_given");
+	write_scene(named / "Scenes" / "level.scene", "Level", 1);
+	write_text(named / "Game.project", "ENGINE_PROJECT 1\nname \"Start\"\nstart_scene \"Scenes/level.scene\"\n");
+	// The first two say why the start scene was not opened; a run without --project (and --smoke) or with no project has
+	// nothing to say.
+	for (const auto& [folder, use_project_start, why] : {std::tuple{missing, true, std::string("Scenes/gone.scene")}, std::tuple{broken, true, std::string("cannot be read")},
+			 std::tuple{named, false, std::string()}, std::tuple{std::filesystem::path{}, true, std::string()}}) {
+		EditorSession u;
+		if (!folder.empty()) ENGINE_REQUIRE(u.open_project(folder));
+		std::optional<Error> why_not;
+		ENGINE_CHECK(u.startup_scene_file({}, use_project_start, &why_not).empty());
+		ENGINE_CHECK_EQ(why_not.has_value(), !why.empty());
+		const auto fallback = u.open_startup_scene({}, use_project_start);
+		ENGINE_CHECK_EQ(fallback.problem.has_value(), !why.empty());
+		if (fallback.problem) {
+			const std::string message = fallback.problem->message;
+			ENGINE_CHECK(message.find(why) != std::string::npos);
+		}
+		ENGINE_CHECK(fallback.scene.empty());
+		ENGINE_CHECK(fallback.cube != EntityId(0));
+		ENGINE_CHECK((u.history_names() == std::vector<std::string>{"Create Cube"}));
+		ENGINE_CHECK(!u.dirty());
+	}
+	for (const auto& folder : {bare, missing, broken, named}) std::filesystem::remove_all(folder);
+}
+ENGINE_TEST(a_scene_that_cannot_be_read_falls_back_to_the_cube_and_says_why) {
+	const auto project = startup_project("unreadable");
+	write_text(project / "Scenes" / "bad.scene", "ENGINE_SCENE 8 2 1\nnot a scene\n");
+	for (const auto& file : {project / "Scenes" / "bad.scene", project / "Scenes" / "absent.scene"}) {
+		EditorSession t;
+		ENGINE_REQUIRE(t.open_project(project));
+		const auto opened = t.open_startup_scene(file, true);
+		ENGINE_CHECK(opened.problem.has_value());
+		ENGINE_CHECK(opened.scene.empty());
+		ENGINE_CHECK(opened.cube != EntityId(0));
+		ENGINE_CHECK((t.history_names() == std::vector<std::string>{"Create Cube"}));
+		ENGINE_CHECK(t.document().empty());
+	}
+	std::filesystem::remove_all(project);
+}
+ENGINE_TEST(no_cube_is_made_over_a_scene_already_open_or_when_none_is_wanted) {
+	const auto project = startup_project("already_open");
+	write_scene(project / "Scenes" / "level.scene", "Level", 2);
+	// --sample loads its scene first: the start-up then adds nothing and leaves that history alone.
+	EditorSession s;
+	ENGINE_REQUIRE(s.open_project(project));
+	ENGINE_REQUIRE(s.load(project / "Scenes" / "level.scene"));
+	const auto before = s.history_names();
+	const auto opened = s.open_startup_scene({}, false);
+	ENGINE_CHECK(!opened.problem);
+	ENGINE_CHECK(opened.scene.empty());
+	ENGINE_CHECK_EQ(opened.cube, EntityId(0));
+	ENGINE_CHECK_EQ(names_in(s).size(), std::size_t(2));
+	ENGINE_CHECK(s.history_names() == before);
+	// The Project Browser asks for no cube: a project with no start scene gets nothing here (it starts an empty scene).
+	EditorSession t;
+	ENGINE_REQUIRE(t.open_project(project));
+	const auto none = t.open_startup_scene({}, true, false);
+	ENGINE_CHECK(!none.problem);
+	ENGINE_CHECK(none.scene.empty());
+	ENGINE_CHECK_EQ(none.cube, EntityId(0));
+	ENGINE_CHECK(names_in(t).empty());
+	ENGINE_CHECK(t.history_names().empty());
+	std::filesystem::remove_all(project);
+}
+ENGINE_TEST(reset_history_keeps_the_scene_the_document_and_the_clean_mark) {
+	const auto project = startup_project("reset");
+	write_scene(project / "Scenes" / "level.scene", "Level", 1);
+	EditorSession s;
+	ENGINE_REQUIRE(s.open_project(project));
+	make(s, "Before");
+	ENGINE_REQUIRE(s.load(project / "Scenes" / "level.scene"));
+	make(s, "Edited");
+	ENGINE_REQUIRE(s.undo()); // Something to redo as well.
+	ENGINE_CHECK(s.can_undo());
+	ENGINE_CHECK(s.can_redo());
+	const auto revision = s.commands().revision();
+	const auto names = names_in(s);
+	ENGINE_REQUIRE(s.reset_history());
+	ENGINE_CHECK(s.history_names().empty());
+	ENGINE_CHECK(!s.can_undo());
+	ENGINE_CHECK(!s.can_redo());
+	ENGINE_CHECK_EQ(s.commands().revision(), revision);
+	ENGINE_CHECK(names_in(s) == names);
+	ENGINE_CHECK(!s.dirty());
+	ENGINE_CHECK_EQ(s.document(), project / "Scenes" / "level.scene");
+	// Reset while dirty: still dirty afterwards, so the clean mark was neither moved to now nor dropped; deleting the
+	// unsaved entity (a new step) brings the scene back to the mark, and it is clean again.
+	const auto unsaved = make(s, "Unsaved");
+	ENGINE_CHECK(s.dirty());
+	ENGINE_REQUIRE(s.reset_history());
+	ENGINE_CHECK(s.history_names().empty());
+	ENGINE_CHECK(s.dirty());
+	ENGINE_REQUIRE(s.execute(commands::DeleteEntity{unsaved}));
+	ENGINE_CHECK(names_in(s) == names);
+	ENGINE_CHECK(!s.dirty());
+	ENGINE_REQUIRE(s.reset_history());
+	// Refused while a drag is open; the drag then ends as one step.
+	ENGINE_REQUIRE(s.begin_transaction("Drag"));
+	make(s, "Dragged");
+	ENGINE_CHECK(!s.reset_history());
+	ENGINE_REQUIRE(s.end_transaction());
+	ENGINE_CHECK((s.history_names() == std::vector<std::string>{"Drag"}));
+	// Refused in Play, where the editor scene's history is not in use.
+	ENGINE_REQUIRE(s.play());
+	ENGINE_CHECK(!s.reset_history());
+	ENGINE_REQUIRE(s.stop());
+	ENGINE_CHECK((s.history_names() == std::vector<std::string>{"Drag"}));
+	std::filesystem::remove_all(project);
 }

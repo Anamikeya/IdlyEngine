@@ -21,8 +21,9 @@ Every tool runs: slice 2 of Milestone 10 added the read tools, slice 3 the chang
 
 MCP control is off by default: with it off the editor opens no pipe and writes no file. Turn it on for one session:
 
-- start the editor with `engine_editor --mcp --project <folder> --scene <folder>/Scenes/<file>` (with `--project`
-  alone it opens a starter scene, not the project's start scene), or
+- start the editor with `engine_editor --mcp --project <folder>` (it opens the project's start scene from
+  `Game.project`, with nothing in Undo History; add `--scene <folder>/Scenes/<file>` for another scene, and a project
+  with no `Game.project` gets a starter cube), or
 - choose **Edit > Allow MCP Control** in a running editor (choose it again to turn it off).
 
 It is never remembered. While a client is attached, **MCP connected** shows at the right of the main menu bar, and the
@@ -198,7 +199,16 @@ same text is the next collider); in `entity_create` each Collider block adds one
   and why.
 
 An editor run as administrator makes a pipe that a relay started without elevation cannot open (Windows' integrity
-levels): run both the same way.
+levels): run both the same way. Such an editor writes `"elevated": true` in its discovery file and warns in the Message
+Log when MCP control is turned on; the relay, not elevated, refused by that pipe, then answers every call with "The
+editor runs as administrator; start Claude Code the same way, or the editor without elevation." When it fails for
+another reason (the pipe is not there yet, or has gone), it gives its usual answer and adds that the editor's
+discovery file says it runs as administrator. The pipe's access is not widened.
+
+**Entity ids are never reused.** A scene's next id only grows: deleting an entity, or undoing its creation, does not
+give its id back, so an id a client holds never comes to mean another entity, redo brings an entity back under its own
+id, and script links (`e <id>`) stay right. After an undo, a new entity gets a new, higher id. Ask `scene_entities` or
+`entity_get` again rather than guessing ids.
 
 ## Testing
 

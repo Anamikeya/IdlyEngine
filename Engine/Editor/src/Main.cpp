@@ -327,10 +327,6 @@ int main(int argc, char **argv) {
         // Not fatal: the editor works without a project, and imports then say why they cannot run.
         const auto project_opened = browser ? Result<void>{} : session.open_project(project);
         if (horde_skinned >= 0) session.horde_draw_options.skinned_budget = std::size_t(horde_skinned);
-        auto created = session.create("Cube");
-        if (!created) throw std::runtime_error(created.error().message);
-        session.mark_clean(); // The starter cube is not a user change.
-        const auto cube = session.selection();
         renderer::DesktopRenderer renderer(glfwGetWin32Window(host.window), EDITOR_MATERIAL_DIR);
         renderer.resize_viewport(800, 600);
         GameInput game_input;
@@ -342,11 +338,14 @@ int main(int argc, char **argv) {
         if (browser) ui.open_launcher();
         ui.ui_map.set_file(ui_map_file);
         if (!project_opened) ui.log_error(project_opened.error().message);
-        if (open_sample_at_start) ui.open_sample();
-        if (!start_scene.empty()) {
-            ui.set_scene_path(start_scene);
-            ui.load_scene(start_scene, project_given);
-        }
+        if (open_sample_at_start) ui.open_sample(true);
+        // --scene, else --project's start scene (Undo History empty after either), else the starter cube (Milestone 11).
+        // Behind the Project Browser, when it is shown, the cube as before: the project it opens brings its own scene.
+        // --sample's scene, once loaded, is the start-up scene: no start scene is read again over it and no cube is made.
+        // --smoke always wants its cube, as before, whatever start scene the project names.
+        const bool sample_opened = open_sample_at_start && !session.document().empty();
+        const EntityId cube = ui.start_up(start_scene, project_given && !smoke && !sample_opened);
+        if (smoke && !cube) throw std::runtime_error("Smoke: the starter cube was not made");
         ui.mcp_folder = mcp_folder;
         if (allow_mcp) ui.set_mcp(true);
         StateLog state_log;

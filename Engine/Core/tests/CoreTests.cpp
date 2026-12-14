@@ -790,6 +790,40 @@ void history_bound_and_noop() {
     error(b.undo(owner, b.revision()), ErrorCode::InvalidState);
     check(s.inspect(id)->name == "Entity", "History restoration");
 }
+// Milestone 11: what an opened document starts with. Undo and redo are empty afterwards; the scene, the revision (the
+// editor's clean mark compares against it) and recorded() stay; a transaction must end first; new steps record as before.
+void clear_history() {
+    Scene s;
+    CommandBus b(s);
+    auto id = create(b, "A");
+    ok(b.execute(owner, b.revision(), RenameEntity{id, "B"}));
+    ok(b.execute(owner, b.revision(), RenameEntity{id, "C"}));
+    ok(b.undo(owner, b.revision()));
+    check(b.undo_size() == 2 && b.redo_size() == 1, "History before clearing");
+    const auto revision = b.revision();
+    const auto recorded = b.recorded();
+    const auto before = s.snapshot();
+    ok(b.clear_history());
+    check(b.undo_size() == 0 && b.redo_size() == 0, "Clearing leaves undo and redo empty");
+    check(b.latest_name().empty(), "No latest step after clearing");
+    check(b.revision() == revision, "Clearing keeps the revision");
+    check(b.recorded() == recorded, "Clearing keeps the count of recorded steps");
+    check(s.snapshot() == before && s.inspect(id)->name == "B", "Clearing leaves the scene as it was");
+    error(b.undo(owner, b.revision()), ErrorCode::InvalidState);
+    error(b.redo(owner, b.revision()), ErrorCode::InvalidState);
+    check(b.revision() == revision, "A refused undo changes nothing");
+    // A transaction must end first; its step is then recorded as usual.
+    ok(b.begin_transaction("Drag"));
+    ok(b.execute(owner, b.revision(), RenameEntity{id, "D"}));
+    error(b.clear_history(), ErrorCode::InvalidState);
+    ok(b.end_transaction());
+    check(b.undo_size() == 1 && b.latest_name() == "Drag" && b.recorded() == recorded + 1, "A step after clearing is recorded");
+    ok(b.undo(owner, b.revision()));
+    check(s.inspect(id)->name == "B", "Undo after clearing goes back to the cleared state, no further");
+    error(b.undo(owner, b.revision()), ErrorCode::InvalidState);
+    ok(b.clear_history());
+    check(b.redo_size() == 0, "Clearing drops redo steps too");
+}
 void thread_boundary() {
     Scene s;
     CommandBus b(s);
@@ -1358,6 +1392,7 @@ int main() {
         {"asset_references", asset_references},
         {"malformed_serialization", malformed_serialization},
         {"history_bound_and_noop", history_bound_and_noop},
+        {"clear_history", clear_history},
         {"thread_boundary", thread_boundary},
         {"deterministic_loop", deterministic_loop},
         {"catchup_and_invalid_time", catchup_and_invalid_time},

@@ -305,6 +305,30 @@ public:
     bool dirty() const;
     // Treats the current editor scene as saved, e.g. for a starter scene the user has not touched.
     void mark_clean();
+    // Forgets the whole Undo History (Milestone 11): a scene opened at start-up starts with nothing to undo. The scene, the
+    // document, the clean mark and the revision are kept. Refused in Play and while a transaction is open.
+    Result<void> reset_history();
+    // What the editor opens with (Milestone 11, both start-up paths: the command line and the Project Browser).
+    struct StartupScene {
+        std::filesystem::path scene;  // The scene file loaded; empty when none was.
+        EntityId cube = 0;            // The starter cube, when it was made.
+        // Why the scene asked for, or the start scene a Game.project names, was not opened (it cannot be read, is not
+        // there, its project refused, or that Game.project does not read); the fallback was used. No Game.project: none.
+        std::optional<Error> problem;
+        std::filesystem::path project; // The scene's own project, when opening it switched to that project.
+    };
+    // `scene` (--scene) when given; otherwise, with `use_project_start` (--project, or the Project Browser) and a readable
+    // Game.project in the open project whose start_scene file exists, that scene. Without `use_project_start` (no
+    // --project), a `scene` saved in another project opens that project first; if it refuses, the scene is not loaded. A
+    // scene loaded here empties the history (reset_history). Otherwise, with `starter_cube` and no document loaded before,
+    // a starter cube, selected, its "Create Cube" step kept and the scene marked clean.
+    StartupScene open_startup_scene(const std::filesystem::path &scene, bool use_project_start, bool starter_cube = true);
+    // The scene open_startup_scene would load for `scene` and `use_project_start` in the open project; empty for the
+    // fallback, with the reason in `why_not` when there is one worth saying (see StartupScene::problem).
+    std::filesystem::path startup_scene_file(const std::filesystem::path &scene, bool use_project_start, std::optional<Error> *why_not = nullptr) const;
+    // The editor runs as administrator. Read from the process when the session is made; tests set it. An elevated
+    // editor's MCP pipe refuses relays that are not elevated, so its discovery file says so and turning MCP on warns.
+    bool elevated = false;
     Result<void> set_world(EntityId, const WorldTransform &);
     // Moves the entity under `parent` (0 = root) keeping its world transform: one undo step. Rejects cycles
     // and parents whose transform would force shear.

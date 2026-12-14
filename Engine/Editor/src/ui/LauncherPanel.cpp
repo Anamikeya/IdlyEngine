@@ -197,12 +197,21 @@ void EditorUI::enter_project(const fs::path &folder)
 		launcher_error = entered.error().message;
 		return;
 	}
+	// The start scene, opened as the command line's --project opens it (EditorSession::open_startup_scene), with an empty
+	// Undo History. Without a Game.project, the scene its defaults name (the first one found); a project with no scene at
+	// all gets an empty scene rather than the starter cube.
 	const auto opened = session.project_settings();
-	const fs::path start = opened.start_scene.empty() ? fs::path{} : session.project_scene_path(opened.start_scene);
-	if (!start.empty() && fs::is_regular_file(start, ec)) {
-		set_scene_path(start);
-		announce(session.load(start), ("Opened " + opened.name).c_str());
+	fs::path named = opened.start_scene.empty() ? fs::path{} : session.project_scene_path(opened.start_scene);
+	if (!named.empty() && !fs::is_regular_file(named, ec)) named.clear();
+	const auto start = session.open_startup_scene(named, true, false);
+	if (!start.scene.empty()) {
+		set_scene_path(start.scene);
+		notify(Severity::Success, "Opened " + opened.name);
+	} else if (!named.empty()) { // There, but it would not load.
+		set_scene_path(named);
+		if (start.problem) log_error(start.problem->message);
 	} else {
+		if (start.problem) log_error(start.problem->message); // A start scene named but not there.
 		if (report(session.new_scene(), ("Opened " + opened.name + ", which has no start scene yet").c_str())) {
 			set_scene_path(folder / "Scenes" / "main.scene");
 		}

@@ -249,7 +249,12 @@ struct EditorUI {
     // Loads a scene file. A scene saved in another project (see EditorSession::project_of) opens that project first, so its
     // assets come from where it was saved, unless `keep_project`: --project named the project.
     void load_scene(const std::filesystem::path &file, bool keep_project = false);
-    void open_sample();
+    // The scene the editor starts with (EditorSession::open_startup_scene): --scene (opening its own project first unless
+    // `use_project_start`: --project named one), else with `use_project_start` its Game.project's start_scene, else the
+    // starter cube. Problems go to the Message Log. Returns the cube's id when it was made (--smoke moves it), else 0.
+    EntityId start_up(const std::filesystem::path &scene, bool use_project_start);
+    // `at_start` (--sample): through EditorSession::open_startup_scene, so the Undo History starts empty.
+    void open_sample(bool at_start = false);
     // A folder with an Assets folder and an empty scene: nothing of the sample comes along.
     void create_project(const std::filesystem::path &folder);
     void open_project(const std::filesystem::path &folder);

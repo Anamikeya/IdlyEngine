@@ -213,8 +213,13 @@ before a report; PowerShell `Set-Content`/`>` rewrite them, so use the Edit and 
   `--package <project> <folder>` (no window), `--smoke`, `--render-test <folder>`, `--horde-skinned <n>`,
   `--mcp` (MCP control on for the session: the pipe and discovery file of `docs/MCP.md`; off by default),
   `--mcp-dir <folder>` (where that discovery file goes; tests use a scratch folder), `--hidden` (tests: the window is
-  made but never shown or focused, no settings are read, crashes and aborts show no dialog). `--project` alone opens a
-  starter scene, not the project's `start_scene`: add `--scene <project>/Scenes/<file>` to open one.
+  made but never shown or focused, no settings are read, crashes and aborts show no dialog). The scene it starts with
+  (Milestone 11, `EditorSession::open_startup_scene`): `--scene` wins; else, with `--project` and a readable
+  `Game.project` whose `start_scene` exists, that scene; else a starter cube (`--smoke` always gets the cube). A
+  `--scene` alone opens its own project first, and is not loaded if that project refuses. Undo History is empty after
+  a scene opened this way (and `--sample`'s, the Project Browser's and File > Open Project's); the cube's "Create Cube"
+  step is kept, so real-input scripts that start on a scratch project with no `Game.project` still get the cube and
+  its step.
 - `engine_mcp.exe` (console, the MCP relay a client starts): `--project <folder>`, `--discovery-dir <folder>`,
   `--call-timeout <seconds>`, `--version`. stdout carries only JSON-RPC; tests run it with `--discovery-dir` in a
   scratch folder and serve the editor's end in-process (`McpServer`), or start the real editor with

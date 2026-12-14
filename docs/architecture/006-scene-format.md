@@ -16,7 +16,10 @@ COMPONENTS <component_count>
 <KIND> <entity> <fields...>            (exactly component_count lines)
 ```
 
-- `next_id`: the next stable entity ID the scene will allocate. IDs are never recycled.
+- `next_id`: the next stable entity ID the scene will allocate. IDs are never recycled: `next_id` only grows, also
+  across a deleted entity, an undone creation and New Scene in one editor session, so redo brings an entity back under
+  its own ID and script links (`e <id>`) and MCP clients holding an ID never meet another entity under it. A saved
+  scene keeps its `next_id`; it is not compacted on save.
 - `ENTITY`: stable ID, parent ID (0 = root), quoted name (`\"` and `\\` escapes, at most 256 bytes, no control
   characters), local translation, rotation quaternion (x, y, z, w) and scale.
 - `COMPONENTS`: at most one `MESH`, `CAMERA`, `LIGHT`, `BODY`, `ENVIRONMENT`, `EMITTER`, `ANIMATOR`, `ANIMGRAPH`, `ATTACH`, `RAGDOLL` and `SCRIPT`

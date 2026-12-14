@@ -27,7 +27,7 @@ McpServer::McpServer() = default;
 
 McpServer::~McpServer() { stop(); }
 
-Result<void> McpServer::start(std::filesystem::path discovery_folder) {
+Result<void> McpServer::start(std::filesystem::path discovery_folder, bool elevated) {
     if (state_) return {};
     if (discovery_folder.empty()) discovery_folder = remote::default_discovery_folder();
     if (discovery_folder.empty()) return fail(ErrorCode::NotFound, "Windows does not say where %LOCALAPPDATA% is, so MCP clients could not find this editor");
@@ -35,6 +35,7 @@ Result<void> McpServer::start(std::filesystem::path discovery_folder) {
     state->folder = discovery_folder;
     state->endpoint.pid = remote::current_process_id();
     state->endpoint.pipe = remote::editor_pipe_name(state->endpoint.pid);
+    state->endpoint.elevated = elevated;
     if (auto opened = state->pipe.start(state->endpoint.pipe); !opened) return opened;
     remote::remove_stale_endpoints(state->folder);
     if (auto written = remote::write_endpoint(state->folder, state->endpoint); !written) return written;
@@ -122,7 +123,7 @@ void McpControl::set(bool on) {
         return;
     }
     auto server = std::make_unique<McpServer>();
-    if (const auto started = server->start(discovery_folder); !started) {
+    if (const auto started = server->start(discovery_folder, session_.elevated); !started) {
         note_(Severity::Error, "MCP control could not start: " + started.error().message);
         return;
     }
@@ -131,6 +132,10 @@ void McpControl::set(bool on) {
     was_connected_ = false;
     server_->describe(session_.project(), session_.scene_name());
     note_(Severity::Info, "MCP control is on for this session: engine_mcp can connect through " + server_->pipe_name() + ".");
+    // The pipe is not opened wider: Windows keeps programs that are not elevated out of an elevated one's objects.
+    if (session_.elevated)
+        note_(Severity::Warning, "The editor runs as administrator: only an MCP client started as administrator too can connect. Start Claude Code "
+                                 "the same way, or the editor without elevation.");
 }
 
 bool McpControl::on() const { return server_ && server_->running(); }

@@ -75,10 +75,27 @@ void EditorUI::load_scene(const std::filesystem::path &file, bool keep_project) 
     if (switching && !report(session.open_project(project), ("Opened the project " + project.generic_string()).c_str())) return;
     announce(session.load(file), switching ? "Scene loaded, with the project it was saved in" : "Scene loaded (undoable)");
 }
-void EditorUI::open_sample() {
+EntityId EditorUI::start_up(const std::filesystem::path &scene, bool use_project_start) {
+    const auto opened = session.open_startup_scene(scene, use_project_start);
+    if (!opened.project.empty()) notify(Severity::Success, "Opened the project " + opened.project.generic_string());
+    if (opened.problem) log_error(opened.problem->message);
+    if (!opened.scene.empty()) {
+        set_scene_path(opened.scene);
+        notify(Severity::Success, "Opened " + opened.scene.filename().string());
+    } else if (!scene.empty())
+        set_scene_path(scene); // Not loaded: the field still names the file asked for, as before.
+    return opened.cube;
+}
+void EditorUI::open_sample(bool at_start) {
     if (!report(session.open_project(sample_project), "Opened the Physics Shooter sample project")) return;
     set_scene_path(sample_project / sample_scene);
-    announce(session.load(scene_path.data()), "Scene loaded. Press Play, then click the view to start.");
+    if (at_start) {
+        // --sample: opened as any start-up scene is (EditorSession::open_startup_scene), with an empty Undo History.
+        const auto opened = session.open_startup_scene(sample_project / sample_scene, true, false);
+        if (opened.problem) log_error(opened.problem->message);
+        else notify(Severity::Success, "Scene loaded. Press Play, then click the view to start.");
+    } else
+        announce(session.load(scene_path.data()), "Scene loaded. Press Play, then click the view to start.");
     remember_project();
 }
 void EditorUI::create_project(const std::filesystem::path &folder) {

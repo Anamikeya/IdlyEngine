@@ -15,8 +15,8 @@ build\windows-msvc-release\bin\engine_editor.exe --sample
 |---|---|
 | (none) | Opens an untitled scene with one cube, and treats the current folder as the project |
 | `--sample` | Opens the Physics Shooter sample |
-| `--project <folder>` | Uses this folder as the project |
-| `--scene <file>` | Loads this scene at the start |
+| `--project <folder>` | Uses this folder as the project, and opens the start scene its `Game.project` names; without one, a scene with one cube (the Message Log says why when a `Game.project` cannot be read or its start scene is not there) |
+| `--scene <file>` | Loads this scene at the start, instead of the start scene |
 | `--config-dir <folder>` | Keeps settings in this folder instead of `%APPDATA%\GameEngine\` |
 
 With no options, the current folder matters: imports go to its `Assets` folder, and `Untitled.scene` saves there too. Choose a project
@@ -131,7 +131,8 @@ A plane handle needs an axis letter first, and the whole typed drag is one undo 
 `Ctrl+H` unhides everything. `End` drops the selection onto the surface below it.
 
 **Undo:** `Ctrl+Z` and `Ctrl+Y`. **Window > Undo History** shows every step, and clicking one jumps there. Selecting, hiding and bookmarks
-aren't undo steps.
+aren't undo steps. A scene the editor opens as it starts (`--scene`, `--sample`, the project's start scene), or with a
+project chosen in the Project Browser or with **File > Open Project**, starts with an empty history.
 
 **What's selected** has an orange line around its outer edge, lighter orange for the others when several are selected. The line follows
 the model's silhouette only. No box is drawn, and no edge inside it. It shows even where something else hides the model, and selecting a

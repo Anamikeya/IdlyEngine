@@ -2,6 +2,9 @@
 #include <engine/assets/importers.h>
 #include <engine/assets/skeleton.h>
 #include <engine/editor/EditorPrefs.hpp>
+#ifdef _WIN32
+#include <engine/remote/pipe.h>
+#endif
 #include <engine/scripting/script_world.h>
 #include <algorithm>
 #include <cctype>
@@ -215,6 +218,9 @@ std::size_t apply_selection_tags(Scene &scene, const SelectionSet &selection) {
     return changed;
 }
 EditorSession::EditorSession() : edit_physics_(make_physics(false)) {
+#ifdef _WIN32
+    elevated = remote::process_elevated();
+#endif
     (void)content_.mount(asset_folder());
     // The edit view's mesh and hull colliders, from the project's models (Milestone 10).
     edit_physics_->set_geometry_source(content_.geometry_source());
@@ -423,6 +429,67 @@ bool EditorSession::dirty() const {
     return dirty_;
 }
 void EditorSession::mark_clean() { clean_ = scene_.snapshot().entities; dirty_revision_ = ~std::uint64_t(0); }
+Result<void> EditorSession::reset_history() {
+    if (auto allowed = editing_only("Clearing the history"); !allowed) return allowed;
+    if (in_transaction()) return fail(ErrorCode::InvalidState, "Finish the drag before clearing the history");
+    if (auto cleared = bus_.clear_history(); !cleared) return cleared;
+    undo_steps_.clear();
+    redo_steps_.clear();
+    pending_document_.reset();
+    bus_recorded_ = bus_.recorded();
+    return {};
+}
+std::filesystem::path EditorSession::startup_scene_file(const std::filesystem::path &scene, bool use_project_start, std::optional<Error> *why_not) const {
+    if (!scene.empty()) return scene;
+    if (!use_project_start || project_.empty()) return {};
+    const auto settings = runtime::read_project_settings(project_);
+    if (!settings) {
+        // No Game.project is the usual case for a scratch folder: the cube, and nothing to say.
+        if (why_not && settings.error().code != ErrorCode::NotFound)
+            *why_not = Error{settings.error().code, "The project's " + std::string(runtime::project_file_name) + " cannot be read, so its start scene was not opened: " + settings.error().message};
+        return {};
+    }
+    if (settings.value().start_scene.empty()) return {};
+    const auto start = project_scene_path(settings.value().start_scene);
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(start, ec)) return start;
+    if (why_not)
+        *why_not = Error{ErrorCode::NotFound, "The start scene " + settings.value().start_scene + " that " + std::string(runtime::project_file_name) + " names is not there: " + start.generic_string()};
+    return {};
+}
+EditorSession::StartupScene EditorSession::open_startup_scene(const std::filesystem::path &scene, bool use_project_start, bool starter_cube) {
+    StartupScene opened;
+    // A --scene without --project opens the project it was saved in first, as File > Open does. If that project refuses
+    // (a newer engine's, say), the scene is not loaded under the wrong project: the cube instead, and why.
+    bool load_it = true;
+    if (!scene.empty() && !use_project_start) {
+        const auto own = project_of(scene);
+        std::error_code ec;
+        if (!own.empty() && !std::filesystem::equivalent(own, project_, ec)) {
+            if (auto switched = open_project(own); !switched) {
+                opened.problem = Error{switched.error().code, "The project of " + scene.generic_string() + " cannot be opened, so the scene was not: " + switched.error().message};
+                load_it = false;
+            } else
+                opened.project = own;
+        }
+    }
+    if (const auto file = load_it ? startup_scene_file(scene, use_project_start, &opened.problem) : std::filesystem::path{}; !file.empty()) {
+        if (auto loaded = load(file); !loaded) opened.problem = loaded.error();
+        else {
+            opened.scene = file;
+            if (auto reset = reset_history(); !reset) opened.problem = reset.error();
+            return opened;
+        }
+    }
+    if (!starter_cube || !document_.empty()) return opened;
+    if (auto created = create("Cube"); !created) {
+        if (!opened.problem) opened.problem = created.error();
+        return opened;
+    }
+    mark_clean(); // The starter cube is not a user change.
+    opened.cube = selection();
+    return opened;
+}
 Result<void> EditorSession::save(const std::filesystem::path &path) {
     if (auto allowed = editing_only("Save"); !allowed) return allowed;
     if (path.empty()) return fail(ErrorCode::InvalidArgument, "Choose a scene filename");

@@ -155,6 +155,13 @@ void CommandBus::record(History history) {
     while (undo_.size() > history_limit_)
         undo_.pop_front();
 }
+Result<void> CommandBus::clear_history() {
+    if (open_)
+        return fail(ErrorCode::InvalidState, "Finish the transaction before clearing the history");
+    undo_.clear();
+    redo_.clear();
+    return {};
+}
 Result<void> CommandBus::begin_transaction(std::string name) {
     if (open_)
         return fail(ErrorCode::InvalidState, "A transaction is already open");

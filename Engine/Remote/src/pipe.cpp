@@ -115,6 +115,32 @@ std::string editor_pipe_name(std::uint32_t pid) { return "\\\\.\\pipe\\GameEngin
 
 std::uint32_t current_process_id() { return GetCurrentProcessId(); }
 
+bool process_elevated() {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return false;
+    TOKEN_ELEVATION elevation{};
+    DWORD size = 0;
+    const bool read = GetTokenInformation(token, TokenElevation, &elevation, sizeof(elevation), &size) != FALSE;
+    CloseHandle(token);
+    return read && elevation.TokenIsElevated != 0;
+}
+
+std::string elevated_editor_message() {
+    return "The editor runs as administrator; start Claude Code the same way, or the editor without elevation. (Windows keeps a "
+           "program that is not elevated out of an elevated editor's MCP pipe.)";
+}
+
+std::string access_problem(const EditorEndpoint &endpoint, ErrorCode error, bool relay_elevated) {
+    if (!endpoint.elevated || relay_elevated || error != ErrorCode::PermissionDenied) return {};
+    return elevated_editor_message();
+}
+
+std::string elevated_editor_hint(const EditorEndpoint &endpoint, ErrorCode error, bool relay_elevated) {
+    if (!endpoint.elevated || relay_elevated || error == ErrorCode::Conflict || error == ErrorCode::PermissionDenied) return {};
+    return "(The editor's discovery file says it runs as administrator: if it does, start Claude Code the same way, or the "
+           "editor without elevation.)";
+}
+
 std::string absolute_utf8(const std::filesystem::path &path) {
     if (path.empty()) return {};
     std::error_code error;
@@ -135,7 +161,7 @@ std::filesystem::path default_discovery_folder() {
 }
 
 std::string endpoint_json(const EditorEndpoint &e) {
-    return to_json(Json::object({{"version", 1}, {"pid", std::int64_t(e.pid)}, {"pipe", e.pipe}, {"project", e.project}, {"scene", e.scene}}));
+    return to_json(Json::object({{"version", 1}, {"pid", std::int64_t(e.pid)}, {"pipe", e.pipe}, {"project", e.project}, {"scene", e.scene}, {"elevated", e.elevated}}));
 }
 
 Result<EditorEndpoint> parse_endpoint(std::string_view text) {
@@ -151,6 +177,7 @@ Result<EditorEndpoint> parse_endpoint(std::string_view text) {
     e.pipe = pipe->as_string();
     if (const Json *project = j.find("project")) e.project = project->as_string();
     if (const Json *scene = j.find("scene")) e.scene = scene->as_string();
+    if (const Json *elevated = j.find("elevated")) e.elevated = elevated->as_bool();
     // Only this editor's own pipe name: a file cannot send the relay to some other pipe.
     if (e.pipe != editor_pipe_name(e.pid)) return fail(ErrorCode::ParseError, "A discovery file names a pipe that is not its editor's");
     return e;

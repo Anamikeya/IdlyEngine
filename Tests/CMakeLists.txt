@@ -243,7 +243,9 @@ if(TARGET engine_editor_session)
 	# The MCP bridge's editor end (Milestone 10, slices 2 and 3): every tool on the sample's scenes with no window, the
 	# pipe and discovery file, engine_mcp.exe talking to it end to end, and to the real editor started with --hidden.
 	if(TARGET engine_mcp)
+		# 180 s: relay_drives_a_hidden_editor_end_to_end waits up to 90 s for the editor and 120 s for the relay (Milestone 11).
 		gameengine_add_test_executable(editor_remote_tests
+			TIMEOUT 180
 			LABELS editor integration
 			SOURCES Editor/editor_remote_tests.cpp
 			LIBRARIES engine_editor_session)

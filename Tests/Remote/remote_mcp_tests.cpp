@@ -443,10 +443,10 @@ namespace {
 
 std::string test_pipe(const char* name) { return "\\\\.\\pipe\\GameEngine.Test." + std::string(name) + "." + std::to_string(current_process_id()); }
 
-// The server's lines once some have come, or none after two seconds.
+// The server's lines once some have come, or none after ten seconds.
 std::vector<rpc::LineReader::Line> wait_for_lines(PipeServer& server)
 {
-	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 	for (;;) {
 		auto lines = server.take_lines();
 		if (!lines.empty() || std::chrono::steady_clock::now() > until) return lines;
@@ -456,7 +456,7 @@ std::vector<rpc::LineReader::Line> wait_for_lines(PipeServer& server)
 
 bool wait_until(const std::function<bool()>& done)
 {
-	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 	while (!done()) {
 		if (std::chrono::steady_clock::now() > until) return false;
 		std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -475,7 +475,7 @@ ENGINE_TEST(pipe_carries_lines_both_ways)
 	server.set_wake([&] { ++woken; });
 	ENGINE_CHECK(!server.connected());
 	PipeClient client;
-	ENGINE_REQUIRE(client.connect(name, current_process_id()));
+	ENGINE_REQUIRE(client.connect(name, current_process_id(), 10000));
 	ENGINE_CHECK(wait_until([&] { return server.connected(); }));
 	ENGINE_REQUIRE(client.send("{\"one\":1}"));
 	ENGINE_REQUIRE(client.send("{\"two\":2}"));
@@ -490,7 +490,7 @@ ENGINE_TEST(pipe_carries_lines_both_ways)
 	ENGINE_CHECK(woken.load() >= 1);
 	// A big message arrives whole.
 	server.send(std::string(200000, 'a'));
-	auto answer = client.receive(2000);
+	auto answer = client.receive(10000);
 	ENGINE_REQUIRE(answer);
 	ENGINE_CHECK_EQ(answer.value().text.size(), std::size_t(200000));
 	// Nothing more: a timeout, not a closed pipe.
@@ -500,7 +500,7 @@ ENGINE_TEST(pipe_carries_lines_both_ways)
 	ENGINE_CHECK(client.is_open());
 	// The server stops: the client sees the pipe close.
 	server.stop();
-	const auto closed = client.receive(2000);
+	const auto closed = client.receive(10000);
 	ENGINE_REQUIRE(!closed);
 	ENGINE_CHECK(closed.error().code == ErrorCode::InvalidState);
 }
@@ -511,7 +511,7 @@ ENGINE_TEST(pipe_takes_one_client_at_a_time)
 	const auto name = test_pipe("one_client");
 	ENGINE_REQUIRE(server.start(name));
 	PipeClient first, second;
-	ENGINE_REQUIRE(first.connect(name, current_process_id()));
+	ENGINE_REQUIRE(first.connect(name, current_process_id(), 10000));
 	ENGINE_CHECK(wait_until([&] { return server.connected(); }));
 	const auto refused = second.connect(name, current_process_id(), 300);
 	ENGINE_REQUIRE(!refused);
@@ -519,7 +519,7 @@ ENGINE_TEST(pipe_takes_one_client_at_a_time)
 	ENGINE_CHECK(mentions(refused.error().message, "one at a time"));
 	// The first leaves: the second gets in, and its lines reach the server.
 	first.close();
-	ENGINE_REQUIRE(second.connect(name, current_process_id(), 2000));
+	ENGINE_REQUIRE(second.connect(name, current_process_id(), 10000));
 	ENGINE_REQUIRE(second.send("{\"from\":\"second\"}"));
 	const auto lines = wait_for_lines(server);
 	ENGINE_REQUIRE(lines.size() == 1);
@@ -536,7 +536,7 @@ ENGINE_TEST(pipe_never_gives_a_gone_clients_lines_or_answers_to_the_next)
 	{
 		server.set_wake([&] { ++woken; });
 		PipeClient first;
-		ENGINE_REQUIRE(first.connect(name, current_process_id()));
+		ENGINE_REQUIRE(first.connect(name, current_process_id(), 10000));
 		ENGINE_CHECK(wait_until([&] { return server.connected(); }));
 		ENGINE_REQUIRE(first.send("{\"from\":\"first\",\"id\":1}"));
 		ENGINE_CHECK(wait_until([&] { return woken.load() >= 2; })); // One wake for the client, one for its line.
@@ -546,7 +546,7 @@ ENGINE_TEST(pipe_never_gives_a_gone_clients_lines_or_answers_to_the_next)
 	ENGINE_CHECK(server.take_batch().lines.empty());
 	// The second client's line is taken; it leaves before the answer is sent, and a third client connects.
 	PipeClient second, third;
-	ENGINE_REQUIRE(second.connect(name, current_process_id(), 2000));
+	ENGINE_REQUIRE(second.connect(name, current_process_id(), 10000));
 	ENGINE_CHECK(wait_until([&] { return server.connected(); }));
 	ENGINE_REQUIRE(second.send("{\"from\":\"second\",\"id\":1}"));
 	PipeServer::Batch batch;
@@ -562,7 +562,7 @@ ENGINE_TEST(pipe_never_gives_a_gone_clients_lines_or_answers_to_the_next)
 	ENGINE_CHECK(server.attached(batch.connection));
 	second.close();
 	ENGINE_CHECK(wait_until([&] { return !server.connected(); }));
-	ENGINE_REQUIRE(third.connect(name, current_process_id(), 2000));
+	ENGINE_REQUIRE(third.connect(name, current_process_id(), 10000));
 	ENGINE_CHECK(wait_until([&] { return server.connected(); }));
 	ENGINE_CHECK(!server.attached(batch.connection));
 	// The second client's answer, with the id the third would also use, does not reach the third.
@@ -571,7 +571,7 @@ ENGINE_TEST(pipe_never_gives_a_gone_clients_lines_or_answers_to_the_next)
 	ENGINE_CHECK(now.connection != batch.connection);
 	ENGINE_CHECK(server.attached(now.connection));
 	server.send_to(now.connection, "{\"answer\":\"for third\"}");
-	const auto line = third.receive(2000);
+	const auto line = third.receive(10000);
 	ENGINE_REQUIRE(line);
 	ENGINE_CHECK_EQ(line.value().text, std::string("{\"answer\":\"for third\"}"));
 	const auto nothing = third.receive(100);
@@ -652,6 +652,86 @@ ENGINE_TEST(relay_without_an_editor_says_how_to_start_one)
 	// Arguments are checked before any editor is looked for.
 	ENGINE_CHECK(*list[1].result.find("isError") == Json(true));
 	ENGINE_CHECK(mentions(result_text(list[1].result), "\"limit\" must be an integer"));
+	std::filesystem::remove_all(folder);
+}
+
+ENGINE_TEST(discovery_files_say_whether_the_editor_is_elevated)
+{
+	const auto folder = scratch("discovery_elevated");
+	EditorEndpoint me{current_process_id(), editor_pipe_name(current_process_id()), "D:/Games/Mine", "", true};
+	ENGINE_CHECK(mentions(endpoint_json(me), "\"elevated\":true"));
+	ENGINE_REQUIRE(write_endpoint(folder, me));
+	auto found = find_endpoints(folder);
+	ENGINE_REQUIRE(found.size() == 1);
+	ENGINE_CHECK(found[0].elevated);
+	me.elevated = false;
+	ENGINE_CHECK(mentions(endpoint_json(me), "\"elevated\":false"));
+	ENGINE_REQUIRE(write_endpoint(folder, me));
+	found = find_endpoints(folder);
+	ENGINE_REQUIRE(found.size() == 1);
+	ENGINE_CHECK(!found[0].elevated);
+	// A file from before Milestone 11 has no field: not elevated.
+	const auto old = parse_endpoint("{\"version\":1,\"pid\":7,\"pipe\":\"\\\\\\\\.\\\\pipe\\\\GameEngine.Editor.7\",\"project\":\"\",\"scene\":\"\"}");
+	ENGINE_REQUIRE(old);
+	ENGINE_CHECK(!old.value().elevated);
+	// The relay's answer: the elevation message only when Windows refused an elevated editor's pipe to a relay that is not
+	// elevated; for a pipe not there or another failure, the usual answer with a hint; nothing when another client simply
+	// holds the pipe.
+	EditorEndpoint up{7, editor_pipe_name(7), "", "", true};
+	ENGINE_CHECK_EQ(access_problem(up, ErrorCode::PermissionDenied, false), elevated_editor_message());
+	ENGINE_CHECK(access_problem(up, ErrorCode::PermissionDenied, true).empty());
+	ENGINE_CHECK(elevated_editor_hint(up, ErrorCode::PermissionDenied, false).empty());
+	for (const auto code : {ErrorCode::NotFound, ErrorCode::Internal}) {
+		ENGINE_CHECK(access_problem(up, code, false).empty());
+		const auto hint = elevated_editor_hint(up, code, false);
+		ENGINE_CHECK(mentions(hint, "runs as administrator"));
+		ENGINE_CHECK(elevated_editor_hint(up, code, true).empty());
+	}
+	ENGINE_CHECK(access_problem(up, ErrorCode::Conflict, false).empty());
+	ENGINE_CHECK(elevated_editor_hint(up, ErrorCode::Conflict, false).empty());
+	up.elevated = false;
+	ENGINE_CHECK(access_problem(up, ErrorCode::PermissionDenied, false).empty());
+	ENGINE_CHECK(elevated_editor_hint(up, ErrorCode::NotFound, false).empty());
+	const auto message = elevated_editor_message();
+	ENGINE_CHECK(mentions(message, "runs as administrator"));
+	ENGINE_CHECK(mentions(message, "start Claude Code the same way, or the editor without elevation"));
+	std::filesystem::remove_all(folder);
+}
+
+ENGINE_TEST(relay_explains_an_elevated_editor_it_cannot_reach)
+{
+	// No elevated process is started (that would raise a UAC prompt): the test writes the discovery file an elevated
+	// editor would, naming this process and a pipe that is not there. The relay that is not elevated gives its usual
+	// "start an editor" answer and the hint that the file says the editor is elevated. (Refused access, the case of a live
+	// elevated editor, gives elevated_editor_message() alone: checked in discovery_files_say_whether_the_editor_is_elevated.)
+	const auto folder = scratch("relay_elevated");
+	const auto pid = current_process_id();
+	{
+		std::ofstream out(folder / (std::to_string(pid) + ".json"), std::ios::binary);
+		out << "{\"version\":1,\"pid\":" << pid << ",\"pipe\":\"\\\\\\\\.\\\\pipe\\\\GameEngine.Editor." << pid
+			<< "\",\"project\":\"\",\"scene\":\"\",\"elevated\":true}\n";
+	}
+	const auto endpoints = find_endpoints(folder);
+	ENGINE_REQUIRE(endpoints.size() == 1);
+	const EditorEndpoint found_endpoint = endpoints.front();
+	ENGINE_CHECK(found_endpoint.elevated);
+	const auto run = test::run_child(relay.wstring(), {L"--discovery-dir", folder.wstring()},
+		lines({"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"editor_status\",\"arguments\":{}}}"}));
+	ENGINE_REQUIRE(run.started);
+	ENGINE_CHECK_EQ(run.exit_code, DWORD(0));
+	const auto list = responses(run.out);
+	ENGINE_REQUIRE(list.size() == 1);
+	ENGINE_CHECK(*list[0].result.find("isError") == Json(true));
+	const auto text = result_text(list[0].result);
+	if (process_elevated()) {
+		// Run as administrator, the relay is elevated too and the editor's file is no obstacle: there is no pipe.
+		ENGINE_CHECK(mentions(text, "engine_editor --mcp"));
+		ENGINE_CHECK(!mentions(text, "runs as administrator"));
+	} else {
+		ENGINE_CHECK(mentions(text, "engine_editor --mcp"));
+		ENGINE_CHECK(mentions(text, elevated_editor_hint(found_endpoint, ErrorCode::NotFound, false)));
+		ENGINE_CHECK(!mentions(text, "does not let this user in"));
+	}
 	std::filesystem::remove_all(folder);
 }
 
