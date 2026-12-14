@@ -112,25 +112,28 @@ to its default; unknown behavior types are reported. `behavior_templates()` list
 Commands are batched because `CommandBus::execute` copies the scene per transaction. Runtime commands use the runtime bus,
 which keeps no history.
 
-**Player controller: a dynamic capsule with locked rotation.** Each tick sets its velocity, approaching the wanted speed at a
-limited acceleration. Friction is 0, so it slides along walls.
+**Player controller: a dynamic capsule with locked rotation (until Milestone 11; still the path for a dynamic body).**
+Each tick sets its velocity, approaching the wanted speed at a limited acceleration. Friction is 0, so it slides along
+walls.
 
 | Option | Verdict |
 |---|---|
-| Dynamic capsule, locked rotation | **Chosen.** One collision path: walls and floors stop it through the normal solver, and it pushes crates |
-| Kinematic with `b3World_CastMover` and `b3SolvePlanes` | Handles steps and slopes better, but needs its own collision logic and manual pushes |
+| Dynamic capsule, locked rotation | **Chosen** (Milestone 11: kept for dynamic bodies). One collision path: walls and floors stop it through the normal solver, and it pushes crates |
+| Kinematic with `b3World_CastMover` and `b3SolvePlanes` | Rejected then; added in Milestone 11 as the second path, and the sample's. Handles steps and slopes better, but needs its own collision logic and manual pushes |
 | Unlocked dynamic body | Tips over |
 
-Costs: no automatic stair stepping (the sample's platform has a step low enough to jump), and it can push hard against
-light crates. Ground is checked with five short rays. Falling below `spawn_floor` returns the player to the start.
+Costs of this dynamic path: no automatic stair stepping, and it can push hard against light crates. Since Milestone 11
+the sample uses the kinematic row instead (below). Ground is checked with five short rays. Falling below `spawn_floor`
+returns the player to the start.
 
 Milestone 11 (`docs/MILESTONE_11_PLAN.md`, 2.5) adds the rejected option as a second path, chosen by the body: a
 dynamic body still runs the controller above unchanged; a kinematic body with a solid (non-sensor) capsule, no parent and
 no `character_mover` behavior runs a `CharacterMover` (Milestone 10's mover on `b3World_CastMover` and the solved planes,
 `Engine/Gameplay/include/engine/gameplay/character_mover.h`), which climbs steps, stops at `max_slope` and pushes dynamic
 bodies with `push_force`. The body keeps its authored rotation; only the camera turns. Any other body is refused with a
-setup issue that names what is missing (`game.h`, the `player` behavior). The sample switches to the kinematic path in
-Milestone 11's slice 6.
+setup issue that names what is missing (`game.h`, the `player` behavior). Since Milestone 11's slice 6 the sample's player
+(and so the Physics Shooter and Horde templates and the shooter APK) is kinematic, with the mover's default step height
+(0.35 m) and slope limit (45 degrees).
 
 **Input.** `InputMap` maps device codes to actions, and a press shorter than a tick still reaches the next one. The editor's
 `GameInput` reads GLFW and feeds it; gameplay never sees a device.

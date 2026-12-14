@@ -1,0 +1,22 @@
+Slice 6: the sample's player on the kinematic path (headless, build-m8-windows-msvc-release)
+engine_player.exe --headless Samples/PhysicsShooter --ticks 140 --input in.txt --state-every 20
+in.txt:
+tick 30-90: hold MoveForward
+tick 100: press Jump
+player state every 20 ticks (velocity is the mover's):
+"tick":20 "grounded":true "player":{"entity":13,"position":[0,0.8949999809265137,12],"velocity":[0,0,0],"eye":[0,1.5749999809265138,12],"look":[0,0,-1]}
+"tick":40 "grounded":true "player":{"entity":13,"position":[0,0.8950001001358032,11.250001907348633],"velocity":[0,0,-5],"eye":[0,1.5750001001358034,11.250001907348633],"look":[0,0,-1]}
+"tick":60 "grounded":true "player":{"entity":13,"position":[0,0.8950001001358032,9.583341598510742],"velocity":[0,0,-5],"eye":[0,1.5750001001358034,9.583341598510742],"look":[0,0,-1]}
+"tick":80 "grounded":true "player":{"entity":13,"position":[0,0.8950001001358032,7.916680812835693],"velocity":[0,0,-5],"eye":[0,1.5750001001358034,7.916680812835693],"look":[0,0,-1]}
+"tick":100 "grounded":false "player":{"entity":13,"position":[0,0.9803043007850647,6.9166789054870605],"velocity":[0,5.0365005,0],"eye":[0,1.6603043007850649,6.9166789054870605],"look":[0,0,-1]}
+"tick":120 "grounded":false "player":{"entity":13,"position":[0,2.11413836479187,6.9166789054870605],"velocity":[0,1.7665005,0],"eye":[0,2.7941383647918703,6.9166789054870605],"look":[0,0,-1]}
+"tick":140 "grounded":false "player":{"entity":13,"position":[0,2.1579716205596924,6.9166789054870605],"velocity":[0,-1.5035002,0],"eye":[0,2.8379716205596925,6.9166789054870605],"look":[0,0,-1]}
+
+ctest:
+100% tests passed, 0 tests failed out of 931
+Android build (tools\android.cmd cmake --build build-m8-android-arm64):
+[118/119] Building DeadSignal.apk
+D:/AI/GameEngine-Integration/build-m8-android-arm64/apk/DeadSignal.apk: 28.7 MB
+[119/119] Building PhysicsShooter.apk
+D:/AI/GameEngine-Integration/build-m8-android-arm64/apk/PhysicsShooter.apk: 34.0 MB
+warnings: 0

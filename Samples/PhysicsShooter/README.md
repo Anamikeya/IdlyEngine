@@ -35,6 +35,10 @@ build-m4-windows-msvc-release\bin\engine_editor.exe --sample
 
 **Stop** returns to the unchanged editor scene.
 
+The player is a kinematic capsule moved by a character mover (Milestone 11): it climbs steps up to 0.35 m, walks up
+slopes up to 45 degrees, keeps its momentum in the air and pushes crates with a capped force rather than being shoved by
+them.
+
 ## What is here
 
 | Path | What |

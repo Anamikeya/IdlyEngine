@@ -1241,6 +1241,41 @@ ENGINE_TEST(an_enemy_patrols_facing_the_way_it_walks_and_stands_at_each_end)
 	ENGINE_CHECK_NEAR(state->pose.position.x, a.position(enemy).x, 0.05);
 }
 
+// Milestone 11: a kinematic enemy is moved by its transform and a kinematic player is not shoved by physics, so an
+// enemy patrolling through a player held against a wall leaves it to the mover: the player is not pushed into the
+// wall, not thrown, and the enemy walks on.
+ENGINE_TEST(a_patrolling_enemy_walks_through_a_kinematic_player_held_against_a_wall)
+{
+	Arena a;
+	a.kinematic_player = true;
+	a.floor();
+	const auto player = a.player();
+	Components wall;
+	wall.colliders = {box({0.5, 2, 6})};
+	a.add("Wall", at(-0.9, 2, 0), wall); // Its face is at x = -0.4.
+	a.rules();
+	const auto enemy = a.enemy(0.1, -3, {{"ax", 0.1}, {"az", -3}, {"bx", 0.1}, {"bz", 3}, {"walk_speed", 2}, {"pause", 0.2}, {"turn_rate", 20}}, 100, false);
+	a.begin();
+	const double rest = a.position(player).y;
+	double min_x = 1e9, max_speed = 0, max_dy = 0, enemy_far = -1e9;
+	for (int i = 0; i < 240; ++i) {
+		a.tick(held({Action::MoveLeft}));
+		const Vec3 p = a.position(player);
+		min_x = std::min(min_x, p.x);
+		max_dy = std::max(max_dy, std::abs(p.y - rest));
+		const auto v = a.game->player_velocity();
+		ENGINE_REQUIRE(v.has_value());
+		max_speed = std::max(max_speed, std::hypot(double(v->x), double(v->y), double(v->z)));
+		enemy_far = std::max(enemy_far, a.position(enemy).z);
+	}
+	ENGINE_CHECK(min_x > -0.4 + 0.35 - 0.05); // Never pushed into the wall.
+	ENGINE_CHECK(max_speed < 9);              // Not thrown: at most a sprint.
+	ENGINE_CHECK(max_dy < 0.3);               // Not lifted onto the enemy.
+	ENGINE_CHECK(enemy_far > 2.9);            // The enemy reached the far end of its patrol.
+	ENGINE_CHECK(a.game->grounded());
+	ENGINE_CHECK_NEAR(a.position(player).x, -0.05, 0.05);
+}
+
 ENGINE_TEST(a_shot_enemy_flinches_and_stands_for_a_moment)
 {
 	Arena a;
@@ -1491,6 +1526,50 @@ ENGINE_TEST(sample_scene_settles_without_exploding)
 	}
 	ENGINE_CHECK_NEAR(play.position(play.player_id).z, 12.0, 0.01);
 	ENGINE_CHECK(play.game->grounded());
+}
+
+namespace {
+SceneSnapshot read_sample_scene(const char* file)
+{
+	std::ifstream in(fs::path(GAMEENGINE_SAMPLES_DIR) / "PhysicsShooter" / file, std::ios::binary);
+	ENGINE_REQUIRE(static_cast<bool>(in));
+	auto snapshot = read_scene(in);
+	if (!snapshot) {
+		ENGINE_FAIL(snapshot.error().message.c_str());
+	}
+	return snapshot.value();
+}
+
+// Milestone 11, slice 6: the sample's player is a kinematic capsule on a CharacterMover, and walks at its speed.
+void sample_player_moves_on_a_character_mover_case(const SceneSnapshot& snapshot)
+{
+	SamplePlay play(snapshot);
+	ENGINE_REQUIRE(play.player_id != 0);
+	const auto record = play.scene.inspect(play.player_id);
+	ENGINE_REQUIRE(record.has_value() && record->components.body.has_value());
+	ENGINE_CHECK(record->components.body->kind == BodyKind::Kinematic);
+	ENGINE_REQUIRE(play.game->player_character() != nullptr);
+	play.ticks(20);
+	ENGINE_CHECK(play.game->grounded());
+	const double start_z = play.position(play.player_id).z;
+	play.ticks(30, held({Action::MoveForward}));
+	const auto velocity = play.game->player_velocity();
+	ENGINE_REQUIRE(velocity.has_value());
+	const double vz = double(velocity->z);
+	ENGINE_CHECK_NEAR(vz, -5.0, 0.1);
+	ENGINE_CHECK(play.game->player_character()->grounded);
+	ENGINE_CHECK(play.position(play.player_id).z < start_z - 1.5);
+}
+} // namespace
+
+ENGINE_TEST(sample_player_moves_on_a_character_mover)
+{
+	sample_player_moves_on_a_character_mover_case(read_sample());
+}
+
+ENGINE_TEST(horde_arena_player_moves_on_a_character_mover)
+{
+	sample_player_moves_on_a_character_mover_case(read_sample_scene("horde_arena.scene"));
 }
 
 ENGINE_TEST(sample_can_be_won_by_shooting_every_target)

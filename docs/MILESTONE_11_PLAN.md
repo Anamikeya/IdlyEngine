@@ -528,7 +528,8 @@ each test its own temporary folder.
   `CharacterAnimation.lua` picks no clips. The recorded walk still reaches the goal.
 - An assistant can read, check and change a graph through MCP, and the change shows in Play.
 - The Physics Shooter's player climbs a 0.35 m step and walks up a 45 degree slope, and the shooter is still won
-  through `game_input` alone. The real-input acceptance steps (walk, wall stop, jump) pass.
+  through `game_input` alone. The real-input acceptance steps (walk, wall stop, jump) pass, and so does
+  `milestone6_shooter.ps1` (the shut gate stops the player) on the kinematic player.
 - At 144 Hz, skinned characters, ragdolls and horde agents are drawn between their tick states, and a run drawn so is
   identical tick for tick to one never drawn.
 - A script can turn the third-person camera, swap its shoulder and change its distance through `engine.camera`.
@@ -904,6 +905,40 @@ Evidence goes into `docs/evidence/m11-firewall/` (slice 0), `m11-animgraph/`, `m
   in `scene_physics_tests` `a_placed_kinematic_body_arrives_at_rest_where_a_swept_one_falls_short`.
   `docs/architecture/007-materials-lighting-gameplay.md` notes the kinematic path.
 - 931/931 in `build-m8-windows-msvc-release` (913 + 18); Windows 0 warnings. Android not built for this slice.
+
+### Slice 6: the sample's player switched to kinematic (done; real input pending in slice 11)
+
+- `Samples/PhysicsShooter/tools/generate_project.py`: the player's body is `kinematic` (sleep 0, rotation locked as
+  before, bullet off: it only applies to dynamic bodies); its collider and `player` keys are unchanged, so the mover
+  takes its defaults (0.35 m steps, 45 degrees, the jump peak of 5.2 m/s). The collider's density and friction are
+  inert on the kinematic body and kept for a switch back to dynamic (said in a comment). Regenerated with `python -I`:
+  the one `BODY 13` line changes in `physics_shooter.scene`, `stress_test.scene`, `script_stress.scene` and, through
+  `make_horde_arena.py` (which copies the player from `physics_shooter.scene`, so it needed no edit),
+  `horde_arena.scene`; version 8, nothing else written differently (the generators, rerun before the change, reproduced
+  the committed files exactly). The Physics Shooter and Horde templates point at the sample, and `physics_shooter_apk`
+  packs it, so all three move the same way now.
+- Every test of 2.5's list passed unchanged on the first run, with no change to the mover or a scene: the MCP bot that
+  wins the shooter through `game_input` (`editor_remote_tests`), `sample_scene_settles_without_exploding` and the
+  other sample cases of `gameplay_tests`, `play_parity_tests`, `headless_tests`, `engine.player.headless_command_line`,
+  `runtime_tests`, `player_tests`, `project_template_tests`, `editor_shooter_tests`, `editor_package_tests`,
+  `systems_smoke_tests`. `docs/evidence/m11-shooter/slice6_headless_and_builds.txt`: a headless walk and jump in the
+  sample (the mover's velocity in the state), the ctest line and the Android build's end.
+- After review, three `gameplay_tests` cases (no existing case changed): `sample_player_moves_on_a_character_mover` and
+  `horde_arena_player_moves_on_a_character_mover` (the scene's player body is kinematic, the game runs it on a
+  `CharacterMover`, it walks at 5 m/s and stays grounded; without them a revert to a dynamic player passed every test),
+  and `a_patrolling_enemy_walks_through_a_kinematic_player_held_against_a_wall` (a kinematic enemy, moved by its
+  transform, patrols through a kinematic player pressed against a wall: the player is not pushed into the wall, thrown
+  or lifted, and the enemy reaches the end of its patrol). All passed with no change to the mover.
+- Docs: the sample's `README.md` (how the player moves now, after the Play/Stop lines),
+  `docs/architecture/007-materials-lighting-gameplay.md` (the dynamic controller's heading, table and costs now say it
+  is the dynamic path, and the sample uses the kinematic one).
+- Not run here: the real-input scripts `Tests/RealInput/shooter_acceptance.ps1` (walk, wall stop at 15 < z < 15.7,
+  jump peak and landing) and `milestone6_shooter.ps1` (the shut gate, a Lua-moved kinematic body, stops the player)
+  move the mouse and press keys; slice 11 runs both on the kinematic sample with the focus and idle guards and records
+  their steps in `docs/evidence/m11-realinput/`. Until then 2.5's list is met except for these two.
+- 934/934 in `build-m8-windows-msvc-release` (931 + 3; Dead Signal built, `dead_signal_tests` 16/16); Windows 0
+  warnings. Android: `tools\android.cmd cmake --build build-m8-android-arm64` built both APKs (`PhysicsShooter.apk`,
+  `DeadSignal.apk`) and the device test programs, 0 warnings.
 
 ## 9. Left for later
 
