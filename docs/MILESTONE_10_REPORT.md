@@ -70,7 +70,7 @@ From the approval of 2026-12-12 ("yes start": the recommended option on decision
 | Third Person on keyboard and mouse: walks, jogs, sprints, jumps, climbs 0.35 m steps and 45 degree slopes, stops at higher ones | **Pass by recorded input** (`project_template_tests`): the walk to the goal climbs the 0.35 m step and the 45 degree slope to the 2 m ledge, plays all eight clips (idle, walk, jog, sprint, the three jump clips, roll); in an `EditorSession`'s Play (no window) the 0.5 m step stops the character at its face and the 55 degree slope at its foot. **Not checked with real keys**: the real-input run did not walk the character | 871/871 above |
 | ... with a gamepad, if one is on hand | **Not checked**: no answer on a gamepad (decision 6); a synthetic pad in `input_tests` and pad bindings in the template's test | |
 | The camera orbits and never shows the inside of a wall | **Pass**: `third_person_camera_tests` (a scripted orbit of a corridor with a low ceiling never inside geometry) and the template walk (camera never inside anything but the character, checked every tick). Real input: the mouse turned the camera -64.5 degrees round the character, which stayed put, and the viewport on screen changed (2.57 mean pixel difference against 0.24 with no input) | `docs/evidence/m10-realinput/` |
-| Edit > Allow MCP Control and **MCP connected** with real input | **Pass**: 12/12 in the final run (menu item, pipe and discovery file, `initialize`, `editor_status`, the label in the menu bar and its going when the relay ends, Play, orbit, Stop with the scene unchanged, the editor closing with no prompt and removing its file, the template unchanged) | `docs/evidence/m10-realinput/real_input_results.txt`, `script_output.txt` (the screenshots were lost afterwards, see Known issues) |
+| Edit > Allow MCP Control and **MCP connected** with real input | **Pass**: 12/12 in the final run (menu item, pipe and discovery file, `initialize`, `editor_status`, the label in the menu bar and its going when the relay ends, Play, orbit, Stop with the scene unchanged, the editor closing with no prompt and removing its file, the template unchanged) | `docs/evidence/m10-realinput/real_input_results.txt`, `script_output.txt`; screenshots in `rerun-2026-12-14/` (the first run's were lost, see Known issues) |
 | `CLAUDE.md` is enough for a fresh session to build, run the tests and make a project from a template | **Not checked on its own.** Slice 8's build, Android, end-to-end and real-input runs were each made by a new assistant session that worked from `CLAUDE.md` and its task; they configured and built a fresh folder, ran every test, built Android and copied the template into a project (by a script that does what `create_project_from_template` does, not through the editor) | |
 
 ## Defects found and fixed in slice 8
@@ -160,12 +160,15 @@ whole window instead of the 3D Viewport.
   binds its own UDP socket to 0.0.0.0 on an ephemeral port (`OpenUDPSocketBoundToHost` in GNS's
   `steamnetworkingsockets_socketthread.cpp` passes no local address), and GNS has no option for it. Windows Filtering
   Platform sees that bind exactly as it sees a server's, so the six connecting cases may still prompt from a new
-  folder; they were not run for this fix. Closing it needs a small GNS source patch (bind loopback when the remote is
-  loopback), built the way `cmake/thirdparty/gns_boringssl` already patches GNS: a decision for the user.
-- **The real-input screenshots were lost.** While converting them from PNG to JPG to shrink the evidence, the
-  converting script deleted each PNG after a save that had failed. The text results (`real_input_results.txt`,
-  `script_output.txt`, with the orbit angle and the pixel differences) are kept; the pictures are not. Rerunning
-  `Tests/RealInput/milestone10.ps1` on an idle desktop, with the firewall prompts answered, makes them again.
+  folder; they were not run for this fix. **Closed in Milestone 11, slice 0** (`7ff69e0`): `cmake/thirdparty/gns_loopback`
+  builds a patched copy of that file in which a loopback remote binds loopback; all six cases then bound only
+  127.0.0.1 (`docs/evidence/m11-firewall/`), checked by the new test `gns_client_to_loopback_binds_only_loopback`.
+- **The real-input screenshots were lost, then made again.** While converting them from PNG to JPG to shrink the
+  evidence, the converting script deleted each PNG after a save that had failed. The text results of that run
+  (`real_input_results.txt`, `script_output.txt`) are kept. On 2026-12-14, after the merge, `milestone10.ps1` was run
+  again on an idle desktop with the firewall prompts answered: 12/12, with its six screenshots, in
+  `docs/evidence/m10-realinput/rerun-2026-12-14/`. That run is after the HUD fix: Play shows the character, not a
+  "PHYSICS SHOOTER" screen; the orbit turned the camera -64.5 degrees (mean pixel difference 7.69 against 0.61).
 - Ids are not reused after an undo, so a scene saved after undoing additions has a higher next id than before.
 - An elevated editor cannot be reached by a relay that is not elevated (Windows integrity levels; `docs/MCP.md`).
 - The pad is read only while the game holds the mouse.
