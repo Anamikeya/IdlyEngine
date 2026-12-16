@@ -1,0 +1,24 @@
+12-16 16:34:24.307 I/GameEngine(31591): Graphics: scale 0.60, msaa 1, fxaa 1, shadows up to 1 within 30 m
+12-16 16:34:25.022 I/GameEngine(31591): Opened Third Person 0.1
+12-16 16:34:25.383 W/Filament(31591): Using 'soft' CircularBuffer (12288 KiB)
+12-16 16:34:25.391 I/Filament(31591): FEngine (64 bits) created at 0xb400007aee801180 (threading is enabled)
+12-16 16:34:25.393 I/Filament(31591): FEngine resolved backend: OpenGL
+12-16 16:34:25.458 I/Filament(31591): [Qualcomm], [Adreno (TM) 611], [OpenGL ES 3.2 V@0762.43 (GIT@3e46547c6d, I05d4d500aa, 1763457967) (Date:11/18/25)], [OpenGL ES GLSL ES 3.20]
+12-16 16:34:25.458 I/Filament(31591): Feature level: 2
+12-16 16:34:25.459 I/Filament(31591): Active workarounds: 
+12-16 16:34:25.459 I/Filament(31591): dont_use_timer_query
+12-16 16:34:25.459 I/Filament(31591): disable_blit_into_texture_array
+12-16 16:34:25.459 I/Filament(31591): split_easu
+12-16 16:34:25.459 I/Filament(31591): allow_read_only_ancillary_feedback_loop
+12-16 16:34:25.459 I/Filament(31591): enable_initialize_non_used_uniform_array
+12-16 16:34:25.459 I/Filament(31591): disable_es2_srgb_ext
+12-16 16:34:25.469 I/Filament(31591): Backend feature level: 2
+12-16 16:34:25.469 I/Filament(31591): FEngine feature level: 1
+12-16 16:34:25.565 I/GameEngine(31591): Renderer started on a 1640x720 window
+12-16 16:34:28.554 I/GameEngine(31591): First frame after 4248 ms, 1640x720
+12-16 16:34:28.554 I/GameEngine(31591): The system bars are hidden
+12-16 16:34:34.307 I/GameEngine(31591): 32.0 fps
+12-16 16:34:44.309 I/GameEngine(31591): 59.9 fps
+12-16 16:34:54.310 I/GameEngine(31591): 59.9 fps
+12-16 16:35:04.311 I/GameEngine(31591): 59.8 fps
+12-16 16:35:14.312 I/GameEngine(31591): 59.9 fps

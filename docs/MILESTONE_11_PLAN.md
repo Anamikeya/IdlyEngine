@@ -1201,6 +1201,21 @@ Evidence goes into `docs/evidence/m11-firewall/` (slice 0), `m11-animgraph/`, `m
   (`docs/evidence/m11-builds/`). No phone, no gamepad.
 - `docs/MILESTONE_11_REPORT.md`; `CLAUDE.md` names Milestone 11; `docs/testing/README.md` lists `milestone11.ps1`.
 
+### Phone checks (2026-12-16, after the report; partly done)
+
+- The Xiaomi (24116RNC1I, 1640x720 landscape, 2 px a dp) was paired over wireless debugging with the current APKs
+  installed. Evidence: `docs/evidence/m11-phone/` (`phone_checks.txt` has every command).
+- Device tests (`run_android_tests.ps1 -Serial ... -OutFile ...`): 598 passed, 2 failed; 23 of 25 programs (two show
+  no cases on Android). `touch_controls_tests` 10/10, `character_mover_tests` 23/23, `third_person_camera_tests`
+  18/18, `dead_signal_tests` 16/16, `networking_gns_tests` 8/8 (its ninth case is Windows only). Failing: the x64
+  trace comparison in `animation_tests` (off by up to 1.79e-4 on arm64; cause not verified) and the `std::stod`
+  read-back of a subnormal in `remote_tests` (json_number shown neither wrong nor right on arm64).
+- Third Person, the shooter and Dead Signal each start and draw their title screen or menu at 59.8-59.9 fps.
+- Not done: everything that needs a touch. The phone refuses synthetic input from adb (`INJECT_EVENTS`); Xiaomi's
+  "USB debugging (Security settings)" is a phone setting and was left off. So no game got past its title screen; the
+  touch layouts in play, the analog stick, ROLL, SHOULDER, the look drag and Dead Signal's touch were not tried.
+- Found: Dead Signal's menu hint line overlaps the lower part of Quit on a 720 px high screen.
+
 ## 9. Left for later
 
 - Packaging through MCP, MCP resources and prompts, other machines and a headless editor (decision 7).

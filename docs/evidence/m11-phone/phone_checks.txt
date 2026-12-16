@@ -1,0 +1,137 @@
+# Milestone 11: the phone checks (2026-12-16)
+
+Phone: Xiaomi 24116RNC1I, Android 16, Adreno 611, screen 720x1640 (wm size), density 320 (2 px a dp), games run
+landscape on a 1640x720 window. Connected over wireless debugging as 192.168.29.10:38637.
+APKs: the current build-m8-android-arm64/apk ones, installed before these checks (com.gameengine.thirdperson,
+com.gameengine.physicsshooter, com.gameengine.deadsignal). Activity of each (cmd package resolve-activity --brief):
+android.app.NativeActivity.
+adb below is "$LOCALAPPDATA/Android/Sdk/platform-tools/adb.exe" -s 192.168.29.10:38637. Screenshots were taken only
+after `dumpsys window | grep mCurrentFocus` showed the game's window in front. Logcat files keep only the app's own
+process (`logcat -d --pid=<pid>`), and of that only the GameEngine / DeadSignal / Filament / AndroidRuntime lines.
+
+## What stopped the touch checks
+
+The phone refused synthetic input from adb (the exception text below was copied from the console; the raw adb
+output was not saved, but tp_02_playing.png, taken 3 s after the tap, is still the title screen):
+
+    adb shell input tap 820 304
+    java.lang.SecurityException: Injecting input events requires the caller (or the source of the instrumentation,
+    if any) to have the INJECT_EVENTS permission.
+
+On Xiaomi (MIUI / HyperOS) this needs the developer option "USB debugging (Security settings)" turned on, which also
+needs a Mi account sign-in on the phone (known Xiaomi behaviour; nothing in these files shows it). That is a phone setting, so it was not changed. `input keyevent` is refused
+the same way. Every check that needs a touch (Play on the title screen, the stick, the buttons, the look drag) is
+therefore NOT DONE; nothing past each game's title screen was reached. To finish them, the user can turn that option
+on (and these checks can be rerun), or play by hand.
+
+## 1. Device tests: FAIL (2 cases of 600; neither shows the engine wrong, neither shows it right, see below)
+
+    powershell -File cmake/scripts/run_android_tests.ps1 -BuildDir build-m8-android-arm64 -Serial 192.168.29.10:38637 -OutFile docs/evidence/m11-phone/device_tests.txt
+
+Result (device_tests.txt): 598 passed, 2 failed; 23 of 25 programs passed, among them touch_controls_tests 10/10,
+character_mover_tests 23/23, third_person_camera_tests 18/18, headless_tests 13/13, player_tests 15/15,
+dead_signal_tests 16/16, networking_gns_tests 8/8 (on the phone's loopback).
+(engine_core_tests and engine_renderer_tests report 0 cases: they print no [PASS] lines on Android, as in M8. The
+"23 of 25 programs" counts these two as passed although none of their cases was shown.)
+networking_gns_tests is 8/8 against 9 on Windows: gns_client_to_loopback_binds_only_loopback is Windows only
+(#if defined(_WIN32) in Tests/Networking/gns_transport_tests.cpp).
+
+The two failures:
+- animation_tests.an_animator_without_a_graph_is_posed_exactly_as_before: its first check (a scene without a graph
+  poses exactly as one beside a graph) passes; the comparison with the trace recorded on Windows x64 (build of
+  9a8c075) at 1e-6 fails on arm64 by up to 1.8e-4 (largest: hand_y 0.466899 vs 0.467078; every failure line is in
+  the loop over the recorded values, animation_tests.cpp 1162-1165). The gap is about 180 times the bound and grows
+  through the fade and its interruption (ticks 41-47). The cause is NOT VERIFIED: it fits ozz's different SIMD code
+  on arm64, but nothing here shows it, so the test neither shows the engine wrong nor right on arm64. Next step: find
+  where the arm64 poses part from x64, then give the test a per-platform record or a bound that is justified.
+- remote_tests.json_numbers_are_the_shortest_that_read_back_the_same: "unhandled exception: stod: out of range". The
+  test reads back 4.9406564584124654e-324 (the smallest subnormal) with std::stod (remote_tests.cpp 72-74), and the
+  logged exception matches. That Android's strtod sets ERANGE for a subnormal and libc++'s stod then throws is
+  plausible but NOT VERIFIED. The exception ends the loop, so neither that value nor 16.666667 was round-tripped on
+  arm64: json_number is not shown wrong there, and not shown right either. The test could read back with
+  std::from_chars.
+The script was run twice: the first run's console capture failed on a missing scratch folder (no summary kept); the
+second is the one in device_tests.txt. It leaves its programs in /data/local/tmp/gameengine-tests, as before.
+
+## 2. Third Person APK: starts, draws its level and title screen at 60 fps: PASS. Plays under touch: NOT DONE
+
+    adb shell am start -W -n com.gameengine.thirdperson/android.app.NativeActivity     (Status: ok, COLD, 1793 ms)
+    adb exec-out screencap -p > tp_01_start.png
+
+Proof: thirdperson_logcat.txt: "Opened Third Person 0.1", "Renderer started on a 1640x720 window", "First frame after
+4248 ms, 1640x720", "The system bars are hidden", then "32.0 fps" (the first 10 s, with loading) and 59.8-59.9 fps
+every 10 s after. tp_01_start.png: the level (floor, walls, the red and green platforms) with the skinned character
+behind the title "Third Person" and the Play and Quit buttons.
+Tapping Play (adb shell input tap 820 304) was refused (above); tp_02_playing.png, taken 3 s later, is still the
+title screen, which shows the tap did not reach the game. (A pixel diff of the two shots: almost every changed pixel
+differs by 1; the largest change, 25, is a small spot on the character's legs at about x 807-866, y 477-592. The
+character barely moves between them, so that it plays its idle clip is not verified.)
+
+Not done, and so not proved on the phone: half stick (walk), full stick (sprint), ROLL, SHOULDER, the look drag, and
+the automatic touch layout drawn in play. Third Person's Game.project has no touch_* lines, so its layout is the one
+made from its bindings (effective_touch_layout): a floating stick on move_x/move_y sprinting with Sprint, a look drag
+on look_x/look_y, and buttons JUMP, ROLL, SHOULDER in the first three automatic slots. On this screen (2 px a dp,
+centres from the bottom-right corner) that would be (predicted from touch_controls.cpp, not observed):
+    JUMP     (78, 92) dp r 42 -> centre (1484, 536) px, radius 84 (a touch counts within 1.2 x radius)
+    ROLL     (168, 52) dp r 28 -> centre (1304, 616) px, radius 56
+    SHOULDER (162, 138) dp r 28 -> centre (1316, 444) px, radius 56
+    stick: a finger landing at x < 689 px (42%) sets its centre; radius 110 px (55 dp): half = 55 px, full >= 107 px
+           forward (sprint past 0.97 of the rim with y > 0.7)
+    look: a drag anywhere else; pause button: x 1504-1616, y 24-112
+The game logs nothing per input, so those effects would have had to be shown by before/after screenshots.
+
+Frame rate: from the game's own log (above), 59.8-59.9 fps on the title screen with the level drawn behind it, at
+render scale 0.60, MSAA 1, FXAA on, one shadow ("Graphics: scale 0.60, ..."). Not measured in play.
+
+## 3. The shooter: starts and draws at 60 fps: PASS. Touch layout and analog stick: NOT DONE
+
+    adb shell am force-stop com.gameengine.thirdperson
+    adb shell am start -W -n com.gameengine.physicsshooter/android.app.NativeActivity  (Status: ok, 1626 ms)
+    adb exec-out screencap -p > shooter_01_start.png
+
+Proof: shooter_logcat.txt: "Opened Physics Shooter 1.0", "Renderer started on a 1640x720 window", "First frame after
+4497 ms", then 31.0 fps (loading), 59.9 and 59.8 fps (only two samples after loading, about 20 s). shooter_01_start.png: the arena (walls, crates, the two
+enemies, the gun) behind the title and Play/Quit.
+Not done: the touch controls are drawn only while playing, and Play could not be pressed, so the layout was not
+captured and could not be compared with the recorded one (shooter_touch_layout(): FIRE (78,92) r42, JUMP (168,52) r28,
+RELOAD (162,138) r26, USE (78,182) r24 dp from bottom right; on this screen FIRE (1484,536) r84, JUMP (1304,616) r56,
+RELOAD (1316,444) r52, USE (1484,356) r48 px; m8-android/slice2_playing.png is the earlier phone capture to compare).
+The stick's analog behaviour (half and full push) and firing were not tried.
+
+## 4. Dead Signal: reaches its menu at 60 fps: PASS. Takes touch: NOT DONE
+
+    adb shell am force-stop com.gameengine.physicsshooter
+    adb shell am start -W -n com.gameengine.deadsignal/android.app.NativeActivity      (Status: ok, 1387 ms)
+    adb exec-out screencap -p > deadsignal_01_start.png
+
+Proof: deadsignal_logcat.txt: "Dead Signal opened", "Renderer started on a 1640x720 window", "First frame after
+3967 ms", 34.7 fps while loading, then twice "59.8 fps, screen 0, no game; ms a frame: update 0.0, ui 1.5, build 2.2, render 4.6".
+deadsignal_01_start.png: the menu (Play alone, Host a game, Join a game, Quit) and its hint line.
+Seen in the screenshot: the hint line at the bottom ("Left thumb moves. ...") is drawn over the lower part of the Quit
+button on this 720 px high screen.
+Not done: that it takes touch (no tap could be sent). Nothing was hosted or joined.
+
+## 5. Stopped and home: done, NOT VERIFIED by saved output
+
+    adb shell am force-stop com.gameengine.thirdperson
+    adb shell am force-stop com.gameengine.physicsshooter
+    adb shell am force-stop com.gameengine.deadsignal
+    adb shell am start -a android.intent.action.MAIN -c android.intent.category.HOME   (input keyevent HOME is refused)
+
+The runner reported that afterwards `pidof` found none of the three and mCurrentFocus was com.miui.home's Launcher,
+but that output was not saved, so the files do not show it. The home step started the launcher through the HOME
+intent instead of pressing HOME; the effect is the same.
+
+Personal data: the logcats hold only lines tagged GameEngine, DeadSignal or Filament from the games' own processes.
+This file names the phone's LAN address, model and Android version (above).
+
+## Files
+
+device_tests.txt            check 1, the script's summary
+thirdperson_logcat.txt      check 2
+tp_01_start.png             check 2, after start
+tp_02_playing.png           check 2, 3 s after the refused tap on Play (still the title screen)
+shooter_logcat.txt          check 3
+shooter_01_start.png        check 3
+deadsignal_logcat.txt       check 4
+deadsignal_01_start.png     check 4

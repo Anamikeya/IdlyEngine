@@ -2,8 +2,10 @@
 
 Branch `milestone-11`, plan `docs/MILESTONE_11_PLAN.md`. Work ran from 2026-12-14 (draft plan `efdebb3`, approved the
 same day as `8e303db`: every decision on its recommended option) and closed on 2026-12-14. Slices 0 to 11 are done.
-Nothing on the plan's cut list was cut. **Three checks were not made:** none of them could be made on this PC.
-- No phone was paired, so the Third Person APK and the new touch controls were built but never run on a device.
+Nothing on the plan's cut list was cut. **Three checks were not made or only partly made:**
+- The phone (a Xiaomi, paired on 2026-12-16 after the milestone closed) ran the device tests and started all three
+  APKs, but it refused every synthetic touch from adb, so no game got past its title screen and the touch controls
+  were never tried on it (`docs/evidence/m11-phone/`).
 - No gamepad was on hand.
 - Claude Code was started from an `--mcp-config` file, not set up the way `docs/MCP.md` describes.
 
@@ -60,7 +62,7 @@ From the approval of 2026-12-14 ("Approve all (Recommended)").
 | 5. The shooter's player | A second, kinematic path in `player`, with the sample, its templates and the APK switched to it. The dynamic path is kept |
 | 6. Touch controls | `touch_*` lines naming the game's own actions and axes; the shooter's layout kept; engine release 11 |
 | 7. MCP extras | Left for later |
-| 8. What only the user can make possible | The CLI was signed in (done). No gamepad. The phone was to be paired, but it was not paired during this milestone |
+| 8. What only the user can make possible | The CLI was signed in (done). No gamepad. The phone was paired on 2026-12-16, after the milestone closed; it refuses synthetic touches from adb, so only start-up and the device tests were checked on it |
 
 ## Acceptance
 
@@ -77,11 +79,11 @@ From the approval of 2026-12-14 ("Approve all (Recommended)").
 | At 144 Hz, skinned characters, ragdolls and horde agents are drawn between their tick states, and a run drawn so is identical to one never drawn | **Pass.** `runtime_tests` (`interpolation_tests.cpp`): joints, ragdolls, agents, emitters, and `drawing_poses_ragdolls_the_horde_and_emitters_changes_nothing_the_run_does`. `play_parity_tests`: the editor and the player draw the same poses and crowds. The headless JSON of the sample, the horde arena and Third Person is byte for byte unchanged by the slice | 979/979; `docs/evidence/m11-interp/slice7_headless_unchanged.txt` |
 | A script can turn the third-person camera, swap its shoulder and change its distance through `engine.camera` | **Pass.** `script_world_tests` (`scripts_turn_zoom_swap_and_retarget_the_third_person_camera` and four more) and `third_person_camera_tests`. The stubs match (`script_stub_tests`) | 979/979 |
 | With touch input fed in tests, Third Person rolls, swaps the shoulder and walks at half speed on half a stick; the shooter's layout is unchanged | **Pass.** `project_template_tests` `by_touch_the_third_person_template_walks_at_half_speed_...`: 4.050 m/s at 0.9 of the stick and 2.025 at 0.45; ROLL enters `roll`; SHOULDER swaps the side. `touch_controls_tests` `with_no_input_lines_the_layout_is_the_recorded_host_layout`: the buttons, places, radii and labels are as the host had them. **But** the shooter's stick now works differently: it is analog, where it used to be digital. See Known issues | `docs/evidence/m11-touch/touch_tests.txt` |
-| On the phone, if it is paired, the Third Person APK plays | **Not verified.** No phone was paired (`adb devices` empty). `ThirdPerson.apk` was built, not installed or run | `docs/evidence/m11-builds/android.txt` |
+| On the phone, if it is paired, the Third Person APK plays | **Partly verified.** On the Xiaomi (1640x720), 2026-12-16: it starts and draws its level and the skinned character behind the title screen at 59.8-59.9 fps (32.0 fps in the first 10 s, while loading; first frame after 4248 ms). **Playing it is not verified:** the phone refuses synthetic input from adb (`INJECT_EVENTS`; Xiaomi's "USB debugging (Security settings)" was not turned on, as it is a phone setting), so the tap on Play did not reach the game; a shot 3 s later is still the title screen. Half and full stick, ROLL, SHOULDER, the look drag, the touch layout in play and the frame rate in play were not tried. Device tests: 598 passed, 2 failed (below, Known issues) | `docs/evidence/m11-phone/` (`phone_checks.txt`, `thirdperson_logcat.txt`, `tp_01_start.png`, `tp_02_playing.png`, `device_tests.txt`) |
 | `engine_editor --project <Third Person project>` opens its level with nothing in Undo History | **Pass.** `editor_workflow_tests` (seven start-up cases). Real input, step 1 of `milestone11.ps1`: 30 entities as in `level.scene`, no cube, not dirty, history 0/0; `editor_status` names `Scenes/level.scene`; the Undo History panel shows only "(Start)" | `docs/evidence/m11-realinput/milestone11/` (`real_input_results.txt`, `m11_02_undo_history_empty.png`) |
 | With real keys, the Third Person template is walked to the goal (`milestone11.ps1`) | **Pass**, 17/17 in the final run. Real keys only: W the whole way, Space, Shift and C. It reached the goal in 11.9 s, at z -54.28, widest \|x\| 0.00 m, highest y 2.00 m (the 2 m ledge). The jump rose 1.20 m; speed with Shift held was 6.67 m/s; the roll was pressed. "Goal reached", game won, 0 script errors. Stop gave back the level unchanged | same folder, `m11_04` to `m11_09` |
 | ... and the editor's busy wait holds against a real drag | **Pass.** (a) A gizmo drag held 1.00 s: `editor_status` said busy, the `entity_create` sent during the drag was not answered while the button was down, and it ran 0.01 s after release as the step after "Move Step 0.2 m". (b) A drag held 3.52 s: the call was answered "busy" at 2.05 s with the button still down, and nothing was created. All of it was undone through MCP, and the editor closed with no prompt | same folder, `m11_10` to `m11_13`, `relay_transcript.txt` |
-| Dead Signal still builds for Android and passes `dead_signal_tests` | **Pass.** `DeadSignal.apk` built, and `dead_signal_tests` passed 16/16 on Windows. Its touch on a phone is **not verified** | `docs/evidence/m11-builds/` |
+| Dead Signal still builds for Android and passes `dead_signal_tests` | **Pass.** `DeadSignal.apk` built, and `dead_signal_tests` passed 16/16 on Windows and 16/16 on the phone. On the phone it reaches its menu at 59.8 fps (Play alone, Host a game, Join a game, Quit). Its touch on a phone is **not verified** (no touch could be sent); nothing was hosted or joined | `docs/evidence/m11-builds/`, `docs/evidence/m11-phone/` |
 | If the CLI is signed in: Claude Code, set up as `docs/MCP.md` says, extends the Third Person level and wins it, choosing its own calls | **Pass, with a different set-up.** CLI 2.1.346, signed in. It ran against a hidden editor on a fresh template copy, with only the `gameengine` tools allowed, and chose all 66 calls itself. It made `Yard Platform 1 m`, `Yard Ramp 27` and `Corridor Door`, the door with a new `Scripts/Door.lua` (checked before it was written). It changed the graph (above), played, opened the door, reached the goal (`won`, "Goal reached", 0 script errors), captured the view and saved. Undo history is exactly its three steps. The saved project, played headless with `Tests/walk_to_goal.txt`, also wins, with the door open. Not as `docs/MCP.md` says: the relay came from an `--mcp-config` file, not `claude mcp add` or the template's `.mcp.json` | `docs/evidence/m11-mcp/claude-code-2026-12-14/` |
 | If a gamepad is on hand: the template is walked with it once | **Not verified.** No gamepad was on hand. Pads are tested with synthetic state only (`input_tests`, the template's pad bindings) | |
 
@@ -176,14 +178,24 @@ The numbers are in the acceptance table above. No fix was needed.
 
 ## Not verified
 
-- **Anything on the phone.** No phone was paired (`adb devices` empty), so `run_android_tests.ps1` did not run and
-  nothing was installed. Built but never run on a device:
-  - the Third Person APK;
-  - the new touch controls (feel, reach, real multi-touch, ROLL and SHOULDER on screen);
-  - Dead Signal's twin sticks on the shared `TouchFingers`;
+- **Anything on the phone that needs a touch.** The phone (Xiaomi 24116RNC1I, 2026-12-16, `docs/evidence/m11-phone/`)
+  refuses synthetic input from adb (`input tap` and `input keyevent`: `SecurityException`, `INJECT_EVENTS`; the raw
+  adb output was not saved, the title-screen shot taken after the tap backs it). On Xiaomi this needs the developer
+  option "USB debugging (Security settings)", a phone setting, so it was left off. Checked on the phone: the device
+  tests (598 passed, 2 failed), and that all three APKs start and draw their title screen or menu at about 60 fps.
+  Not verified there:
+  - the Third Person APK in play (half and full stick, ROLL, SHOULDER, the look drag, the frame rate in play);
+  - the new touch controls (layout in play, feel, reach, real multi-touch). Where they should be on this screen is
+    predicted in `phone_checks.txt` from `touch_controls.cpp`, not observed;
+  - Dead Signal's twin sticks on the shared `TouchFingers`, hosting and joining;
   - the cost of uploading blended bones every frame on the phone (slice 7).
+- **That the phone was left with the games stopped and the launcher in front.** Done (force-stop, then the HOME
+  intent, as `input keyevent HOME` is refused too), but its `pidof`/`dumpsys` output was not saved.
 - **The shooter's stick change on the phone.** The stick is now analog (see Known issues). Tests check the mapping,
-  not how it feels.
+  not how it feels. On the phone the shooter starts and draws at 59.8-59.9 fps, but its touch controls appear only in
+  play, which could not be reached, so the layout was not captured or compared with `m8-android/slice2_playing.png`
+  and the stick and FIRE were not tried.
+- **The two device-test failures' causes** (Known issues).
 - **A real gamepad.** None on hand.
 - **Drawing between ticks on a 144 Hz screen.** The tests step the play session at 144 frames a second without a
   window. Every windowed run on this PC drew at about 60 (`fps_mean 59.929` in the shooter's
@@ -205,6 +217,16 @@ The numbers are in the acceptance table above. No fix was needed.
   pushed to the rim. On the phone, `engine.input.held("MoveForward")` is false; scripts should read
   `engine.input.axis("move_y")`. The buttons, places and sprint at the rim are as before. A game whose `touch_stick`
   names its Move actions keeps the digital feel.
+- **Two device tests fail on the phone (arm64).** (1) `animation_tests.an_animator_without_a_graph_is_posed_exactly_as_before`:
+  its own check (a pose without a graph equals one beside a graph) passes; the comparison with the trace recorded on
+  Windows x64 at 1e-6 fails by up to 1.79e-4 (hand_y 0.466899 against 0.467078), growing through the fade and its
+  interruption (ticks 41-47). Why arm64 differs is not verified (ozz's different SIMD code on arm64 would fit). (2)
+  `remote_tests.json_numbers_are_the_shortest_that_read_back_the_same`: "stod: out of range" reading back
+  4.94e-324 (a subnormal) with `std::stod`; that Android's `strtod` flags it is plausible, not shown. The exception
+  ends the loop, so `json_number` is shown neither wrong nor right on arm64. Neither test was changed.
+- **Dead Signal's menu hint covers part of Quit on a 720 px high screen.** On the phone (1640x720) the hint line
+  ("Left thumb moves. ...") is drawn at about y 677, inside the Quit button (about y 606-690)
+  (`docs/evidence/m11-phone/deadsignal_01_start.png`). Not fixed.
 - **The 45 degree slope tolerance applies to every character.** `CharacterMover` takes `max_slope` 1e-5 lower, so a
   slope of exactly the limit can be walked (Box3D's normal for a 45 degree ramp was a rounding below cos 45). Third
   Person's characters get it too. Its 44/46 and 34/36 slope cases and its recorded walk are unchanged.
@@ -234,12 +256,16 @@ The numbers are in the acceptance table above. No fix was needed.
    included? **Recommended: keep it.** It is under a thousandth of a degree, and without it a 45 degree ramp cannot be
    walked at a 45 degree limit.
 3. **The shooter's stick on the phone (slice 10).** Keep it analog, or give the shooter `touch_stick left actions`
-   for the old digital feel? This is best judged on the phone. **Recommended: keep analog until it is tried on the
-   phone.**
+   for the old digital feel? This is best judged on the phone. On the phone (2026-12-16) the shooter started and drew
+   at 59.8-59.9 fps, but the stick could not be tried: the phone refuses synthetic touches, and the controls appear
+   only in play. **Recommended: keep analog until it is tried on the phone,** by hand or after turning on "USB
+   debugging (Security settings)".
 4. **Third Person's `Game.project` says `engine 10`.** Bump it to 11 in the template? It changes nothing for a copy,
    which is stamped 11 anyway.
-5. **The phone and a gamepad:** pair the phone for the Third Person APK, the touch controls and `run_android_tests.ps1`;
-   try a pad once if one turns up.
+5. **The phone and a gamepad:** the phone is paired, but it refuses synthetic touches. To finish the touch checks,
+   either turn on Xiaomi's "USB debugging (Security settings)" (it needs a Mi account sign-in) so they can be rerun,
+   or play the three games by hand. Also: fix the two arm64 test failures (Known issues) and Dead Signal's menu hint
+   on 720 px screens? Try a pad once if one turns up.
 6. **Merging `milestone-11` into `main` and pushing.** Not done; it needs your approval.
 
 ## Build and test results
@@ -248,7 +274,10 @@ The numbers are in the acceptance table above. No fix was needed.
   the engine's sources, exit 0, 0 warnings; 979/979 (`-j 6`, 16.76 s) with the GNS tests. No firewall prompt
   appeared.
 - **Android** (`build-m8-android-arm64`): 183 steps, exit 0, 0 warnings; `ThirdPerson.apk` 18.4 MB,
-  `PhysicsShooter.apk` 34.2 MB, `DeadSignal.apk` 28.9 MB. No device tests.
+  `PhysicsShooter.apk` 34.2 MB, `DeadSignal.apk` 28.9 MB. Device tests on the phone (2026-12-16,
+  `docs/evidence/m11-phone/device_tests.txt`): 598 passed, 2 failed; 23 of 25 programs passed (two of those,
+  `engine_core_tests` and `engine_renderer_tests`, show no cases on Android, as in M8). `networking_gns_tests` 8/8: its
+  ninth case is Windows only.
 - **No fresh build folder** was configured this milestone; section 7 asks for the working folder only. So no run from a
   new folder has yet confirmed that slice 0's GNS patch keeps the firewall prompt away there.
 - **Real input:** `milestone11.ps1` 17/17, `shooter_acceptance.ps1` 26 steps, `milestone6_shooter.ps1` 14/14,
