@@ -5,7 +5,8 @@ same day as `8e303db`: every decision on its recommended option) and closed on 2
 Nothing on the plan's cut list was cut. **Three checks were not made or only partly made:**
 - The phone (a Xiaomi, paired on 2026-12-16 after the milestone closed) ran the device tests and started all three
   APKs, but it refused every synthetic touch from adb, so no game got past its title screen and the touch controls
-  were never tried on it (`docs/evidence/m11-phone/`).
+  were never tried on it by the checks (`docs/evidence/m11-phone/`). The user then played it by hand on the phone
+  the same day and reported "played it works"; nothing of that play was recorded.
 - No gamepad was on hand.
 - Claude Code was started from an `--mcp-config` file, not set up the way `docs/MCP.md` describes.
 
@@ -79,7 +80,7 @@ From the approval of 2026-12-14 ("Approve all (Recommended)").
 | At 144 Hz, skinned characters, ragdolls and horde agents are drawn between their tick states, and a run drawn so is identical to one never drawn | **Pass.** `runtime_tests` (`interpolation_tests.cpp`): joints, ragdolls, agents, emitters, and `drawing_poses_ragdolls_the_horde_and_emitters_changes_nothing_the_run_does`. `play_parity_tests`: the editor and the player draw the same poses and crowds. The headless JSON of the sample, the horde arena and Third Person is byte for byte unchanged by the slice | 979/979; `docs/evidence/m11-interp/slice7_headless_unchanged.txt` |
 | A script can turn the third-person camera, swap its shoulder and change its distance through `engine.camera` | **Pass.** `script_world_tests` (`scripts_turn_zoom_swap_and_retarget_the_third_person_camera` and four more) and `third_person_camera_tests`. The stubs match (`script_stub_tests`) | 979/979 |
 | With touch input fed in tests, Third Person rolls, swaps the shoulder and walks at half speed on half a stick; the shooter's layout is unchanged | **Pass.** `project_template_tests` `by_touch_the_third_person_template_walks_at_half_speed_...`: 4.050 m/s at 0.9 of the stick and 2.025 at 0.45; ROLL enters `roll`; SHOULDER swaps the side. `touch_controls_tests` `with_no_input_lines_the_layout_is_the_recorded_host_layout`: the buttons, places, radii and labels are as the host had them. **But** the shooter's stick now works differently: it is analog, where it used to be digital. See Known issues | `docs/evidence/m11-touch/touch_tests.txt` |
-| On the phone, if it is paired, the Third Person APK plays | **Partly verified.** On the Xiaomi (1640x720), 2026-12-16: it starts and draws its level and the skinned character behind the title screen at 59.8-59.9 fps (32.0 fps in the first 10 s, while loading; first frame after 4248 ms). **Playing it is not verified:** the phone refuses synthetic input from adb (`INJECT_EVENTS`; Xiaomi's "USB debugging (Security settings)" was not turned on, as it is a phone setting), so the tap on Play did not reach the game; a shot 3 s later is still the title screen. Half and full stick, ROLL, SHOULDER, the look drag, the touch layout in play and the frame rate in play were not tried. Device tests: 598 passed, 2 failed (below, Known issues) | `docs/evidence/m11-phone/` (`phone_checks.txt`, `thirdperson_logcat.txt`, `tp_01_start.png`, `tp_02_playing.png`, `device_tests.txt`) |
+| On the phone, if it is paired, the Third Person APK plays | **Partly verified.** On the Xiaomi (1640x720), 2026-12-16: it starts and draws its level and the skinned character behind the title screen at 59.8-59.9 fps (32.0 fps in the first 10 s, while loading; first frame after 4248 ms). **Playing it is not verified:** the phone refuses synthetic input from adb (`INJECT_EVENTS`; Xiaomi's "USB debugging (Security settings)" was not turned on, as it is a phone setting), so the tap on Play did not reach the game; a shot 3 s later is still the title screen. Half and full stick, ROLL, SHOULDER, the look drag, the touch layout in play and the frame rate in play were not tried. Device tests: 598 passed, 2 failed (below, Known issues). **Afterwards the user played it by hand on the phone** (2026-12-16) and reported "played it works"; that is the user's word, with no capture, log or frame rate from it | `docs/evidence/m11-phone/` (`phone_checks.txt`, `thirdperson_logcat.txt`, `tp_01_start.png`, `tp_02_playing.png`, `device_tests.txt`) |
 | `engine_editor --project <Third Person project>` opens its level with nothing in Undo History | **Pass.** `editor_workflow_tests` (seven start-up cases). Real input, step 1 of `milestone11.ps1`: 30 entities as in `level.scene`, no cube, not dirty, history 0/0; `editor_status` names `Scenes/level.scene`; the Undo History panel shows only "(Start)" | `docs/evidence/m11-realinput/milestone11/` (`real_input_results.txt`, `m11_02_undo_history_empty.png`) |
 | With real keys, the Third Person template is walked to the goal (`milestone11.ps1`) | **Pass**, 17/17 in the final run. Real keys only: W the whole way, Space, Shift and C. It reached the goal in 11.9 s, at z -54.28, widest \|x\| 0.00 m, highest y 2.00 m (the 2 m ledge). The jump rose 1.20 m; speed with Shift held was 6.67 m/s; the roll was pressed. "Goal reached", game won, 0 script errors. Stop gave back the level unchanged | same folder, `m11_04` to `m11_09` |
 | ... and the editor's busy wait holds against a real drag | **Pass.** (a) A gizmo drag held 1.00 s: `editor_status` said busy, the `entity_create` sent during the drag was not answered while the button was down, and it ran 0.01 s after release as the step after "Move Step 0.2 m". (b) A drag held 3.52 s: the call was answered "busy" at 2.05 s with the button still down, and nothing was created. All of it was undone through MCP, and the editor closed with no prompt | same folder, `m11_10` to `m11_13`, `relay_transcript.txt` |
@@ -183,7 +184,8 @@ The numbers are in the acceptance table above. No fix was needed.
   adb output was not saved, the title-screen shot taken after the tap backs it). On Xiaomi this needs the developer
   option "USB debugging (Security settings)", a phone setting, so it was left off. Checked on the phone: the device
   tests (598 passed, 2 failed), and that all three APKs start and draw their title screen or menu at about 60 fps.
-  Not verified there:
+  The user then played by hand and reported "played it works" (2026-12-16, nothing recorded). Not verified there by
+  the checks themselves:
   - the Third Person APK in play (half and full stick, ROLL, SHOULDER, the look drag, the frame rate in play);
   - the new touch controls (layout in play, feel, reach, real multi-touch). Where they should be on this screen is
     predicted in `phone_checks.txt` from `touch_controls.cpp`, not observed;
@@ -262,9 +264,9 @@ The numbers are in the acceptance table above. No fix was needed.
    debugging (Security settings)".
 4. **Third Person's `Game.project` says `engine 10`.** Bump it to 11 in the template? It changes nothing for a copy,
    which is stamped 11 anyway.
-5. **The phone and a gamepad:** the phone is paired, but it refuses synthetic touches. To finish the touch checks,
-   either turn on Xiaomi's "USB debugging (Security settings)" (it needs a Mi account sign-in) so they can be rerun,
-   or play the three games by hand. Also: fix the two arm64 test failures (Known issues) and Dead Signal's menu hint
+5. **The phone and a gamepad:** the phone is paired, but it refuses synthetic touches. The user played by hand and
+   reported "played it works" (2026-12-16). For recorded touch checks, turn on Xiaomi's "USB debugging (Security
+   settings)" (it needs a Mi account sign-in) so they can be rerun. Also: fix the two arm64 test failures (Known issues) and Dead Signal's menu hint
    on 720 px screens? Try a pad once if one turns up.
 6. **Merging `milestone-11` into `main` and pushing.** Not done; it needs your approval.
 
