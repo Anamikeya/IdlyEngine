@@ -1,0 +1,12 @@
+discovery file after 278 ms (editor start + scene load + MCP on)
+editor_status (read, waits for the next frame): n=15 median 11.7 ms, min 11.0, max 22.6  all 22.6,17.0,12.4,11.8,11.7,11.5,11.0,11.9,11.9,12.4,11.0,11.2,11.3,11.1,11.1
+  status: {"editor":"engine_editor","project":"C:\\Users\\user\\AppData\\Local\\Temp\\claude\\084b19127aa48100\\79eea1b6-171a-4265-92e9-bcf4025b39ba\\scratchpad\\m12base\\mcp_1000","scene":"district.scene","scene_file":"C:\\Users\\user\\AppData\\Local\\Temp\\claude\\084b19127aa48100\\79eea1b6-171a-4265-92e9-bcf4025b39ba\\scratchpad\\m12base\\mcp_1000\\district.scene","dirty":false,"play_state":"editing","ru
+scene_entities first page (200): n=5 median 12.1 ms, min 11.6, max 12.5  all 12.1,12.5,11.6,12.5,12.1
+scene_entities filter 'building_000' (scans all): n=5 median 12.3 ms, min 12.2, max 13.7  all 12.2,12.3,12.2,12.3,13.7
+entity_set position of entity 1007 (one undo step): n=15 median 12.2 ms, min 11.4, max 21.9  all 21.9,17.9,15.5,13.0,12.0,12.2,12.9,12.5,11.4,12.0,11.6,11.9,12.2,12.1,12.7
+undo: n=5 median 15.9 ms, min 13.4, max 21.3  all 13.4,15.3,15.9,20.4,21.3
+scene_save to district_saved.scene: n=3 median 42.7 ms, min 41.5, max 45.0  all 45.0,42.7,41.5
+scene_save to its own file: n=3 median 33.2 ms, min 33.0, max 33.5  all 33.2,33.0,33.5
+scene_open district_saved.scene: n=3 median 36.5 ms, min 35.3, max 37.5  all 37.5,35.3,36.5
+editor_status after open: n=10 median 12.0 ms, min 11.1, max 12.6  all 11.9,11.2,11.8,11.1,12.4,12.6,12.0,11.9,12.5,12.4
+saved file bytes 390589 generated file bytes 273621

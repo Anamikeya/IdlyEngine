@@ -1,0 +1,125 @@
+== 1000 pieces: exit 0, wall 22501 ms
+stdout: FEngine (64 bits) created at 0000020046F4D760 (threading is enabled)
+[NVIDIA Corporation], [NVIDIA GeForce RTX 3080/PCIe/SSE2], [4.5.0 NVIDIA 576.28], [4.50 NVIDIA]
+Feature level: 3
+Active workarounds: 
+allow_read_only_ancillary_feedback_loop
+Backend feature level: 3
+FEngine feature level: 1
+Editor stopped cleanly.
+
+stderr: 
+== 5000 pieces: exit 0, wall 28984 ms
+stdout: FEngine (64 bits) created at 000001E65CEAD010 (threading is enabled)
+[NVIDIA Corporation], [NVIDIA GeForce RTX 3080/PCIe/SSE2], [4.5.0 NVIDIA 576.28], [4.50 NVIDIA]
+Feature level: 3
+Active workarounds: 
+allow_read_only_ancillary_feedback_loop
+Backend feature level: 3
+FEngine feature level: 1
+Editor stopped cleanly.
+
+stderr: 
+== 10000 pieces: exit 0, wall 37175 ms
+stdout: FEngine (64 bits) created at 000001F9A2E225E0 (threading is enabled)
+[NVIDIA Corporation], [NVIDIA GeForce RTX 3080/PCIe/SSE2], [4.5.0 NVIDIA 576.28], [4.50 NVIDIA]
+Feature level: 3
+Active workarounds: 
+allow_read_only_ancillary_feedback_loop
+Backend feature level: 3
+FEngine feature level: 1
+Editor stopped cleanly.
+
+stderr: PanicLog
+in allocateHandleSlow:172
+reason: HandleAllocator arena is full, using slower system heap. Please increase the appropriate constant (e.g. FILAMENT_OPENGL_HANDLE_ARENA_SIZE_IN_MB).
+
+
+== 20000 pieces: exit 0, wall 54943 ms
+stdout: FEngine (64 bits) created at 000002E7DE94E960 (threading is enabled)
+[NVIDIA Corporation], [NVIDIA GeForce RTX 3080/PCIe/SSE2], [4.5.0 NVIDIA 576.28], [4.50 NVIDIA]
+Feature level: 3
+Active workarounds: 
+allow_read_only_ancillary_feedback_loop
+Backend feature level: 3
+FEngine feature level: 1
+Command Arena arena: High watermark 1814208 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Command Arena arena: High watermark 1814592 bytes (86%)
+Editor stopped cleanly.
+
+stderr: PanicLog
+in allocateHandleSlow:172
+reason: HandleAllocator arena is full, using slower system heap. Please increase the appropriate constant (e.g. FILAMENT_OPENGL_HANDLE_ARENA_SIZE_IN_MB).
+
+

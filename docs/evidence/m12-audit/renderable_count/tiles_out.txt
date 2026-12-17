@@ -1,0 +1,2 @@
+tile 32 m: pieces 20000, kinds 200, tiles used 100, (kind, tile) pairs 11591, max per pair 11, mean per pair 1.7, x3 levels 34773
+tile 64 m: pieces 20000, kinds 200, tiles used 25, (kind, tile) pairs 4875, max per pair 15, mean per pair 4.1, x3 levels 14625

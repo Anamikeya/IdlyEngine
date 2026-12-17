@@ -1,0 +1,5 @@
+N,select_all_set_ms,hier_contains_1sel_ms,hier_contains_allsel_ms,inspect_each_ms,local_transform_each_ms,world_transform_each_ms,parent_of_each_ms
+1000,0.07,0.002,0.06,0.310,0.042,0.043,0.041  (7891)
+5000,1.43,0.012,1.41,2.121,0.270,0.239,0.237  (43891)
+10000,5.60,0.024,5.59,4.293,0.515,0.489,0.479  (88891)
+20000,22.09,0.049,22.42,8.753,1.186,0.998,0.977  (188891)

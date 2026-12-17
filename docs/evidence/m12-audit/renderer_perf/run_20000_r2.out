@@ -1,0 +1,31 @@
+PanicLog
+in allocateHandleSlow:172
+reason: HandleAllocator arena is full, using slower system heap. Please increase the appropriate constant (e.g. FILAMENT_OPENGL_HANDLE_ARENA_SIZE_IN_MB).
+
+PanicLog
+in RenderPass:138
+reason: RenderPass arena is full, using slower system heap. Please increase the appropriate constant (e.g. FILAMENT_PER_RENDER_PASS_ARENA_SIZE_IN_MB).
+
+FEngine (64 bits) created at 00000224C2CC12B0 (threading is enabled)
+[NVIDIA Corporation], [NVIDIA GeForce RTX 3080/PCIe/SSE2], [4.5.0 NVIDIA 576.28], [4.50 NVIDIA]
+Feature level: 3
+Active workarounds: 
+allow_read_only_ancillary_feedback_loop
+Backend feature level: 3
+FEngine feature level: 1
+Command Arena arena: High watermark 1887360 bytes (89%)
+Command Arena arena: High watermark 2345536 bytes (111%)
+Command Arena arena: High watermark 2345536 bytes (111%)
+Command Arena arena: High watermark 2345536 bytes (111%)
+Command Arena arena: High watermark 2345536 bytes (111%)
+Command Arena arena: High watermark 2345536 bytes (111%)
+Command Arena arena: High watermark 2345536 bytes (111%)
+Command Arena arena: High watermark 2345536 bytes (111%)
+Command Arena arena: High watermark 2345536 bytes (111%)
+Command Arena arena: High watermark 2345536 bytes (111%)
+Command Arena arena: High watermark 2345536 bytes (111%)
+Command Arena arena: High watermark 2345536 bytes (111%)
+Command Arena arena: High watermark 2345536 bytes (111%)
+Command Arena arena: High watermark 2345536 bytes (111%)
+Command Arena arena: High watermark 2345536 bytes (111%)
+Editor stopped cleanly.

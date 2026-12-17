@@ -1,0 +1,10 @@
+sizeof(EntityRecord)=1192 sizeof(Components)=1064 sizeof(MeshComponent)=208 sizeof(EnvironmentComponent)=176
+N,fill_ms,fill_batches,snapshot_ms,dirty_ms,move_hist_ms,move_tx_ms,setmesh_ms,create1_ms,delete1_ms,undo_move_ms,write_ms,bytes,read_ms,replace_ms,abort_tx_ms
+N=1000 fill inside one transaction: 15.09 ms, undo steps 1
+1000,14.99,4,0.620,0.619,0.0171,0.0017,0.0091,4.473,4.106,2.435,21.94,429269,17.44,5.14,2.723
+N=5000 fill inside one transaction: 307.72 ms, undo steps 1
+5000,289.67,20,3.318,5.554,0.0146,0.0021,0.0090,28.928,27.198,19.614,109.54,2174287,86.19,30.00,16.941
+N=10000 fill inside one transaction: 1248.34 ms, undo steps 1
+10000,1233.78,40,6.410,9.600,0.0154,0.0022,0.0097,69.337,66.108,35.028,217.47,4351369,173.14,64.91,37.366
+N=20000 fill inside one transaction: 4965.74 ms, undo steps 1
+20000,4973.99,79,13.201,21.947,0.0184,0.0023,0.0095,126.201,119.183,77.835,441.26,8765206,348.73,146.89,76.369
