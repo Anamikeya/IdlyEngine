@@ -1,0 +1,8 @@
+project | wall@1 ms | wall@121 ms | wall@601 ms | per tick 1..121 ms | per tick 1..601 ms | peak working set | exit | stderr (first distinct lines)
+rays_100 | 156 | 359 | 1173 | 1.696 | 1.695 | 21 MiB | 0 | 
+rays_1000 | 156 | 563 | 2181 | 3.395 | 3.375 | 21 MiB | 0 | 
+rays_10000 | 156 | 2641 | 12973 | 20.708 | 21.361 | 21 MiB | 0 | 
+rays_100000 | 308 | 23655 | 119462 | 194.551 | 198.590 | 20 MiB | 0 | 
+rays_1000000 | 1120 | 1320 | 2033 | 1.671 | 1.521 | 21 MiB | 0 | Script error: /Game/Scripts/Rays:9: took too long: more than 10000000 instructions in one call (in tick, entity 1005)
+project | wall@1 ms | wall@121 ms | wall@601 ms | per tick 1..121 ms | per tick 1..601 ms | peak working set | exit | stderr (first distinct lines)
+rays_0 | 155 | 308 | 1068 | 1.276 | 1.522 | 20 MiB | 0 | 

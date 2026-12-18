@@ -1,0 +1,11 @@
+d3000: exit 0, wall 15281 ms, peak working set 240 MiB, fps_mean 58.7308, frame_ms_mean 17.0268, frame_ms_p99 26.0802, gpu_frame_ms_mean 7.36886, startup_ms 362.762, ticks 596, physics_step_ms_mean 1.52859, objects 3001
+
+distinct stdout/stderr lines (count x line):
+1 x FEngine (64 bits) created at 000001E59AADF9B0 (threading is enabled)
+1 x [NVIDIA Corporation], [NVIDIA GeForce RTX 3080/PCIe/SSE2], [4.5.0 NVIDIA 576.28], [4.50 NVIDIA]
+1 x Feature level: 3
+1 x Active workarounds: 
+1 x allow_read_only_ancillary_feedback_loop
+1 x Backend feature level: 3
+1 x FEngine feature level: 1
+1 x Editor stopped cleanly.

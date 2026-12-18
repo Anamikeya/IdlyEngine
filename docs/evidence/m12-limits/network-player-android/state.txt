@@ -1,0 +1,5 @@
+# state: 5800X / RTX 3080 (headless: CPU only)
+Blank, --ticks 1000 --state-every 1: exit 0, 105 ms, peak 10 MiB; state file 806786 bytes, 1000 lines, 807 bytes a line
+Blank, --ticks 100000 --state-every 1: exit 0, 1426 ms, peak 10 MiB; state file 81077790 bytes, 100000 lines, 811 bytes a line
+PhysicsShooter sample, --ticks 600 --state-every 1: exit 0, 814 ms, peak 165 MiB; state file 11620211 bytes, 600 lines, 19367 bytes a line
+PhysicsShooter sample, --ticks 6000 --state-every 1: exit 0, 3199 ms, peak 165 MiB; state file 116227371 bytes, 6000 lines, 19371 bytes a line

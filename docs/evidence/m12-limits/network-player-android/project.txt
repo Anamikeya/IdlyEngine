@@ -1,0 +1,18 @@
+# project: 5800X / RTX 3080 (headless: CPU only)
+name 64 bytes (181 bytes): exit 0, 105 ms, peak 10 MiB
+name 65 bytes (182 bytes): exit 1, 104 ms, peak 7 MiB, stderr: Game.project in C:/Users/user/AppData/Local/Temp/m12-limits-npa/project is not valid: A game's name is 1 to 64 bytes
+version 32 (151 bytes): exit 0, 103 ms, peak 10 MiB
+version 33 (152 bytes): exit 1, 103 ms, peak 7 MiB, stderr: Game.project in C:/Users/user/AppData/Local/Temp/m12-limits-npa/project is not valid: A version is 1 to 32 letters, digits, '.', '-', '_' or '+'
+window 16384 16384 (125 bytes): exit 0, 104 ms, peak 10 MiB
+window 16385 900 (123 bytes): exit 1, 103 ms, peak 7 MiB, stderr: Game.project in C:/Users/user/AppData/Local/Temp/m12-limits-npa/project is not valid: A window is 640x360 to 16384x16384
+window 639 360 (121 bytes): exit 1, 103 ms, peak 7 MiB, stderr: Game.project in C:/Users/user/AppData/Local/Temp/m12-limits-npa/project is not valid: A window is 640x360 to 16384x16384
+256 package scenes (8716 bytes): exit 0, 102 ms, peak 10 MiB
+257 package scenes (8750 bytes): exit 1, 103 ms, peak 7 MiB, stderr: Game.project in C:/Users/user/AppData/Local/Temp/m12-limits-npa/project is not valid: A package holds at most 256 scenes besides the start scene
+64 input actions (1712 bytes): exit 0, 103 ms, peak 10 MiB
+65 input actions (1737 bytes): exit 1, 103 ms, peak 7 MiB, stderr: Game.project in C:/Users/user/AppData/Local/Temp/m12-limits-npa/project is not valid: line 73: a game has at most 64 input actions and 64 axes
+16 touch buttons (1314 bytes): exit 0, 103 ms, peak 10 MiB
+17 touch buttons (1390 bytes): exit 1, 102 ms, peak 7 MiB, stderr: Game.project in C:/Users/user/AppData/Local/Temp/m12-limits-npa/project is not valid: line 42: a game has at most 16 touch buttons
+16 bindings on one action (238 bytes): exit 0, 103 ms, peak 10 MiB
+17 bindings on one action (244 bytes): exit 1, 103 ms, peak 7 MiB, stderr: Game.project in C:/Users/user/AppData/Local/Temp/m12-limits-npa/project is not valid: line 9: 'Jump' has more than 16 bindings
+file of exactly 1 MiB (blank lines) (1048576 bytes): exit 0, 153 ms, peak 10 MiB
+file of 1 MiB + 1 byte (1048577 bytes): exit 1, 103 ms, peak 7 MiB, stderr: Game.project in C:/Users/user/AppData/Local/Temp/m12-limits-npa/project cannot be read: source file exceeds the size limit

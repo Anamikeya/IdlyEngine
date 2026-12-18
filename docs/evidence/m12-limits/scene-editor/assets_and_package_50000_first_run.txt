@@ -1,0 +1,4 @@
+== assets_50000: 100000 files under Assets, scene 16184632 bytes
+  headless 1 tick: 187045 ms, exit 0, peak 591 MiB; 
+  package: 21591 ms, exit 0, peak 199 MiB; pak 29934940 bytes; Packaging Assets 50000 1.0 into C:\Users\user\AppData\Local\Temp\m12-limits-se\assets_50000_pkg: 1 scenes, 50000 assets (0 left out as unused), 4 runtime DLLs. | Packaged Assets 50000: 18 files, 39184696 bytes. | 
+  headless 1 tick from the .pak: 5723 ms, exit 0, peak 604 MiB; 

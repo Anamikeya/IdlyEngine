@@ -1,0 +1,22 @@
+== assets_1000: 2000 files under Assets, scene 317621 bytes
+  headless 1 tick: 459 ms, exit 0, peak 21 MiB; 
+  package: 614 ms, exit 0, peak 17 MiB; pak 592928 bytes; Packaging Assets 1000 1.0 into C:\Users\user\AppData\Local\Temp\m12-limits-se\assets_1000_pkg: 1 scenes, 1000 assets (0 left out as unused), 4 runtime DLLs. | Packaged Assets 1000: 18 files, 9842679 bytes. | 
+  headless 1 tick from the .pak: 206 ms, exit 0, peak 21 MiB; 
+  editor: start to MCP up 0+ ms; first editor_status after 584 ms from start
+  editor_status median 12 ms
+  assets_list first page (500): 13 ms; reply 40116 bytes; keys ['project', 'total', 'cursor', 'assets']; total 1000
+  assets_list page at cursor 500: 2 ms; reply 40117 bytes
+  assets_list filter with no match: 12 ms
+  assets_list limit 501: "limit" must be at most 500
+  editor working set 154 MiB, peak 161 MiB
+== assets_10000: 20000 files under Assets, scene 3203521 bytes
+  headless 1 tick: 3347 ms, exit 0, peak 125 MiB; 
+  package: 4462 ms, exit 0, peak 47 MiB; pak 5953829 bytes; Packaging Assets 10000 1.0 into C:\Users\user\AppData\Local\Temp\m12-limits-se\assets_10000_pkg: 1 scenes, 10000 assets (0 left out as unused), 4 runtime DLLs. | Packaged Assets 10000: 18 files, 15203584 bytes. | 
+  headless 1 tick from the .pak: 1220 ms, exit 0, peak 128 MiB; 
+  editor: start to MCP up 0+ ms; first editor_status after 3836 ms from start
+  editor_status median 140 ms
+  assets_list first page (500): 159 ms; reply 40118 bytes; keys ['project', 'total', 'cursor', 'assets']; total 10000
+  assets_list page at cursor 9500: 58 ms; reply 40119 bytes
+  assets_list filter with no match: 138 ms
+  assets_list limit 501: "limit" must be at most 500
+  editor working set 397 MiB, peak 450 MiB

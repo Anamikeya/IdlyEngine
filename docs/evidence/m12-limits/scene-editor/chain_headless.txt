@@ -1,0 +1,9 @@
+project | ticks | runs | wall ms median (all) | exit | peak working set max | state bytes | stderr first line
+chain_100 | 1 | 1 | 106 (106) | 0 | 10 MiB | 14809 | 
+chain_100 | 60 | 1 | 105 (105) | 0 | 10 MiB | 14799 | 
+chain_1000 | 1 | 1 | 155 (155) | 0 | 18 MiB | 134649 | 
+chain_1000 | 60 | 1 | 207 (207) | 0 | 18 MiB | 134639 | 
+chain_10000 | 1 | 1 | 308 (308) | 0 | 107 MiB | 1360129 | 
+chain_10000 | 60 | 1 | 1069 (1069) | 0 | 107 MiB | 1360119 | 
+chain_99993 | 1 | 1 | 2031 (2031) | 0 | 1017 MiB | 13883526 | 
+chain_99993 | 60 | 1 | 10567 (10567) | 0 | 1017 MiB | 13883516 | 

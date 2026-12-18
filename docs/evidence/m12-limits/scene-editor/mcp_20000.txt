@@ -1,0 +1,33 @@
+editor start to MCP up: 722 ms; working set 143 MiB, peak 270 MiB
+editor_status: n=10 median 255.0 ms, min 247.7, max 1424.6  all 1425,248,302,260,254,251,249,255,286,255
+  entities 20007; history {"applied": 0, "steps": 0, "latest": []}; working set 670 MiB
+scene_entities first page (200): n=3 median 267.2 ms, min 264.9, max 290.7  all 267,291,265
+scene_entities last page (cursor 19807): n=3 median 264.7 ms, min 262.5, max 293.5  all 263,265,293
+scene_entities filter with no match (scans all): n=3 median 265.1 ms, min 263.5, max 265.7  all 263,266,265
+scene_entities component camera (scans all): n=3 median 271.4 ms, min 264.5, max 293.6  all 294,271,264
+scene_entities limit 201 (schema maximum is 200): 0.1 ms, ERROR: "limit" must be at most 200
+entity_set position of entity 20007: n=10 median 271.9 ms, min 262.7, max 314.4  all 272,266,264,267,307,280,276,314,272,263
+undo: n=5 median 362.3 ms, min 341.5, max 390.0  all 342,384,362,390,359
+redo: n=3 median 356.7 ms, min 353.8, max 374.3  all 354,374,357
+select all entities (one call): n=2 median 373.8 ms, min 329.4, max 418.3  all 329,418
+select none: 323.9 ms, ok: {"selection":[],"primary":0}
+entity_delete 257 root entities in one call: 332.6 ms, ERROR: Transaction must contain 1..256 commands
+entity_delete 256 root entities in one call: 523.8 ms, ok: {"deleted":[19752,19753,19754,19755,19756,19757,19758,19759,19760,19761,19762,19763,19764,19765,19766,19767,19768,19769,19770,19771,19772,19773,19774,19775,19776,19777,19778,19779,19780,19781,19782,19783,19784,19785,19786,19787,19788,19789,19790,19791,19792,19793,19794,19795,19796,19797,19798,19799,
+undo the 256 deletes: 377.5 ms, ok: {"undone":"MCP: Delete 256 Entities","applied":8}
+entity_create one entity: 450.3 ms, ok: {"id":20008,"name":"probe","undo_step":"MCP: Create probe"}
+undo the create: 362.9 ms, ok: {"undone":"MCP: Create probe","applied":8}
+  working set 642 MiB, peak 830 MiB
+17 MiB message: 11 ms, reply {"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "A message over 16 MiB"}}
+15 MiB message: 403 ms, reply {"jsonrpc": "2.0", "id": 52, "result": {"content": [{"type": "text", "text": "Names must contain 1..256 non-control bytes"}], "isError": true}}
+editor_status after the big messages: 284.6 ms, ok: {"editor":"engine_editor","project":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-limits-se\\district_20000","scene":"district.scene","scene_file":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-limits-se\\district_20000\\district.scene","dirty":true,"play_state":"editing","runtime_ticks":0,"entities":200
+  working set 759 MiB, peak 830 MiB
+after 130 entity_set calls: history {"applied": 128, "steps": 128, "latest": ["MCP: Edit wall_032_20000", "MCP: Edit wall_032_20000", "MCP: Edit wall_032_20000", "MCP: Edit wall_032_20000", "MCP: ; working set 747 MiB
+undo #129 refused: There is nothing to undo
+undo steps available after 130 edits: 128
+scene_save to limits_saved.scene: n=2 median 686.9 ms, min 661.8, max 712.1  all 662,712
+  saved bytes 7888106; source bytes 5572061
+scene_open limits_saved.scene: n=2 median 822.8 ms, min 815.9, max 829.6  all 830,816
+  after open: entities 20007, scene limits_saved.scene; working set 791 MiB, peak 885 MiB
+scene_save through a relay with --call-timeout 1: 698.6 ms, ok: {"scene":"limits_saved.scene","file":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-limits-se\\district_20000\\limits_saved.scene","note":"Saving writes the file; it is not an undo step"}
+editor_status after the timeout: 269 ms, ok, the answer is a status: True: {"editor":"engine_editor","project":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-limits-se\\district_20000","scene":"limits_saved.scene","scene_file":"C:\\Users\
+editor peak working set 885 MiB

@@ -1,0 +1,7 @@
+project | ticks | runs | wall ms median (all) | exit | peak working set max | state bytes | stderr first line
+district_99993 | 1 | 1 | 4017 (4017) | 0 | 1153 MiB | 20388869 | 
+district_99993 | 60 | 1 | 18784 (18784) | 0 | 1153 MiB | 20388937 | 
+district_99993 | 600 | 1 | 147389 (147389) | 0 | 1154 MiB | 20388945 | 
+district_99994 | 1 | 1 | 106 (106) | 1 | 60 MiB | 0 | The scene district.scene is not valid: Scene entity limit exceeded
+district_99994 | 60 | 1 | 106 (106) | 1 | 60 MiB | 0 | The scene district.scene is not valid: Scene entity limit exceeded
+district_99994 | 600 | 1 | 106 (106) | 1 | 60 MiB | 0 | The scene district.scene is not valid: Scene entity limit exceeded

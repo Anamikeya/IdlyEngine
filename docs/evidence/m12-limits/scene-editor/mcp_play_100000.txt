@@ -1,0 +1,8 @@
+district.scene:
+  27987.7 ms editor_status {} -> {"editor":"engine_editor","project":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-limits-se\\district_99993","scene":"district.scene","scene_file":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-limits-se\\district_99993\\district.scene","dirty":
+  3291.1 ms play {} -> {"play_state":"playing","runtime_ticks":0,"game_phase":"playing"}
+  108234.4 ms editor_status {} -> {"editor":"engine_editor","project":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-limits-se\\district_99993","scene":"district.scene","scene_file":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-limits-se\\district_99993\\district.scene","dirty":
+  1024.5 ms editor_status {} -> {"editor":"engine_editor","project":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-limits-se\\district_99993","scene":"district.scene","scene_file":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-limits-se\\district_99993\\district.scene","dirty":
+  121346.4 ms game_state {} -> ERROR The editor did not answer within 120 s.
+  841.5 ms stop {} -> {"play_state":"editing","runtime_ticks":0,"game_phase":"none"}
+  97545.3 ms editor_status {} -> {"editor":"engine_editor","project":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-limits-se\\district_99993","scene":"district.scene","scene_file":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-limits-se\\district_99993\\district.scene","dirty":

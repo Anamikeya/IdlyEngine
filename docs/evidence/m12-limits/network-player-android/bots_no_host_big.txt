@@ -1,0 +1,17 @@
+--bots 4096: exit 0, 23756 ms, peak 76 MiB, 0 ended 'The host did not answer.', 4096 other endings, 0 error lines
+    [249059.855] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249059.865] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249059.876] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249059.882] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249059.890] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249059.896] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249060.046] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249060.353] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249060.356] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249060.364] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249056.415] bots: 4096 joining 127.0.0.1:27999
+    [249059.855] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249059.865] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+--bots 16384: exit 1, 74757 ms, peak 144 MiB, 0 ended 'The host did not answer.', 0 other endings, 1 error lines
+    [249110.370] error: cannot join 127.0.0.1:27999
+    [249110.370] error: cannot join 127.0.0.1:27999

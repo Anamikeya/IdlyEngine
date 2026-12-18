@@ -1,0 +1,7 @@
+project | wall@1 ms | wall@121 ms | wall@601 ms | per tick 1..121 ms | per tick 1..601 ms | peak working set | exit | stderr (first distinct lines)
+ragdolls_1 | 207 | 207 | 206 | 0.003 | -0.002 | 28 MiB | 0 | 
+ragdolls_8 | 206 | 258 | 308 | 0.429 | 0.169 | 28 MiB | 0 | 
+ragdolls_16 | 206 | 309 | 408 | 0.857 | 0.337 | 29 MiB | 0 | 
+ragdolls_32 | 206 | 360 | 612 | 1.282 | 0.675 | 30 MiB | 0 | 
+ragdolls_64 | 207 | 563 | 1064 | 2.964 | 1.428 | 34 MiB | 0 | 
+ragdolls_66 | 207 | 560 | 1068 | 2.944 | 1.435 | 34 MiB | 0 | Game: There can be at most 64 ragdolls

@@ -1,0 +1,10 @@
+# args: 5800X / RTX 3080 (headless: CPU only)
+--ticks 0: exit 1, 105 ms, peak 7 MiB, stderr: --ticks takes a whole number from 1 to 10000000
+--ticks 10000000 --state-every 10000001: exit 1, 106 ms, peak 7 MiB, stderr: --state-every takes a whole number from 1 to 10000000
+--ticks 10000001: exit 1, 105 ms, peak 7 MiB, stderr: --ticks takes a whole number from 1 to 10000000
+--ticks -5: exit 1, 105 ms, peak 7 MiB, stderr: --ticks takes a whole number from 1 to 10000000
+--ticks 1e3: exit 1, 104 ms, peak 7 MiB, stderr: --ticks takes a whole number from 1 to 10000000
+--ticks 18446744073709551617: exit 1, 104 ms, peak 7 MiB, stderr: --ticks takes a whole number from 1 to 10000000
+--ticks 10 --state-every 11: exit 1, 104 ms, peak 7 MiB, stderr: --state-every is more than --ticks
+--ticks 10 --capture C:\Users\user\AppData\Local\Temp\m12-limits-npa\c.png --capture-tick 11: exit 1, 106 ms, peak 7 MiB, stderr: --capture-tick 11 is after the last tick, 10
+--ticks 10 --state-every 10: exit 0, 105 ms, peak 10 MiB

@@ -1,0 +1,7 @@
+project | wall@1 ms | wall@121 ms | wall@601 ms | per tick 1..121 ms | per tick 1..601 ms | peak working set | exit | stderr (first distinct lines)
+boxes_500_sleep0 | 106 | 411 | 1373 | 2.543 | 2.112 | 16 MiB | 0 | 
+boxes_1000_sleep0 | 156 | 664 | 2738 | 4.234 | 4.305 | 23 MiB | 0 | 
+boxes_2000_sleep0 | 156 | 1269 | 5431 | 9.277 | 8.791 | 36 MiB | 0 | 
+boxes_4000_sleep0 | 259 | 2636 | 12328 | 19.813 | 20.115 | 59 MiB | 0 | 
+boxes_8000_sleep0 | 410 | 5472 | 25328 | 42.186 | 41.530 | 106 MiB | 0 | 
+boxes_16000_sleep0 | 714 | 11163 | 55331 | 87.074 | 91.028 | 200 MiB | 0 | 

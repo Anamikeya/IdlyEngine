@@ -1,0 +1,39 @@
+# Android, 2026-12-18: read from the build folder and the M11/M8 evidence; no phone connected
+
+$ adb devices -l   (then adb kill-server: the call had started the adb daemon)
+List of devices attached
+(nothing listed)
+
+## APKs in build-m8-android-arm64/apk (built 2026-12-14; DeadSignal's Game.pak dated 2026-11-15)
+30303521 build-m8-android-arm64/apk/DeadSignal.apk
+35865882 build-m8-android-arm64/apk/PhysicsShooter.apk
+19285273 build-m8-android-arm64/apk/ThirdPerson.apk
+
+### build-m8-android-arm64/apk/DeadSignal.apk (largest entries; 'Stored' = not compressed)
+15581248  Stored 15581248   0% 2026-12-14 18:22 8617621b  lib/arm64-v8a/libdeadsignal.so
+14283797  Stored 14283797   0% 2026-11-15 13:07 36d2d663  assets/game/Game.pak
+   77052  Stored    77052   0% 2026-11-15 13:07 ca931182  assets/materials/pbr_masked.filamat
+   73999  Stored    73999   0% 2026-11-23 20:13 65ab37fa  assets/materials/crowd.filamat
+   72492  Stored    72492   0% 2026-11-15 13:07 5b7770b4  assets/materials/pbr_opaque.filamat
+
+### build-m8-android-arm64/apk/PhysicsShooter.apk (largest entries; 'Stored' = not compressed)
+23277368  Stored 23277368   0% 2026-12-14 14:40 28a72511  assets/game/Game.pak
+12162616  Stored 12162616   0% 2026-12-14 18:22 df0f6c40  lib/arm64-v8a/libgame.so
+   77052  Stored    77052   0% 2026-11-14 20:57 ca931182  assets/materials/pbr_masked.filamat
+   73999  Stored    73999   0% 2026-11-23 20:13 65ab37fa  assets/materials/crowd.filamat
+   72492  Stored    72492   0% 2026-11-14 20:57 5b7770b4  assets/materials/pbr_opaque.filamat
+
+### build-m8-android-arm64/apk/ThirdPerson.apk (largest entries; 'Stored' = not compressed)
+12162616  Stored 12162616   0% 2026-12-14 18:22 df0f6c40  lib/arm64-v8a/libgame.so
+ 6694595  Stored  6694595   0% 2026-12-14 16:17 6b18ea5f  assets/game/Game.pak
+   77052  Stored    77052   0% 2026-12-14 16:17 ca931182  assets/materials/pbr_masked.filamat
+   73999  Stored    73999   0% 2026-12-14 16:17 65ab37fa  assets/materials/crowd.filamat
+   72492  Stored    72492   0% 2026-12-14 16:17 5b7770b4  assets/materials/pbr_opaque.filamat
+
+## Netstat UDP dynamic port range (Windows, for the --bots run)
+
+Protocol udp Dynamic Port Range
+---------------------------------
+Start Port      : 49152
+Number of Ports : 16384
+

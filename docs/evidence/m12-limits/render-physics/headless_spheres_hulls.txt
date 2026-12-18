@@ -1,0 +1,7 @@
+project | wall@1 ms | wall@121 ms | wall@601 ms | per tick 1..121 ms | per tick 1..601 ms | peak working set | exit | stderr (first distinct lines)
+boxes_1000_shapesphere | 105 | 614 | 2589 | 4.240 | 4.139 | 22 MiB | 0 | 
+boxes_4000_shapesphere | 258 | 2390 | 11967 | 17.760 | 19.515 | 59 MiB | 0 | 
+boxes_16000_shapesphere | 716 | 10148 | 52436 | 78.601 | 86.200 | 204 MiB | 0 | 
+hulls_250 | 310 | 409 | 614 | 0.830 | 0.507 | 101 MiB | 0 | 
+hulls_1000 | 562 | 762 | 1629 | 1.664 | 1.777 | 105 MiB | 0 | 
+hulls_4000 | 1527 | 2536 | 6441 | 8.404 | 8.190 | 121 MiB | 0 | 

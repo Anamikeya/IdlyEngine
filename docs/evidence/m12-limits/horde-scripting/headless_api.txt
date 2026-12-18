@@ -1,0 +1,13 @@
+project | wall@1 ms | wall@61 ms | per tick 1..61 ms | peak working set | exit | stderr (first distinct lines)
+api_0_opvec | 105 | 156 | 0.851 | 18 MiB | 0 | 
+api_1000_opfind_scene1000 | 460 | 20755 | 338.257 | 18 MiB | 0 | 
+api_100_opfind_scene10000 | 565 | 20701 | 335.611 | 106 MiB | 0 | 
+api_10000_opfind_first_scene1000 | 3245 | 205820 | 3376.243 | 18 MiB | 0 | 
+api_10000_opraycast_scene1000 | 156 | 1017 | 14.349 | 18 MiB | 0 | 
+api_10000_oppos_read_scene1000 | 105 | 308 | 3.372 | 18 MiB | 0 | 
+api_10000_oppos_write_scene1000 | 155 | 408 | 4.218 | 18 MiB | 0 | 
+api_100000_opvec_scene1000 | 156 | 2125 | 32.808 | 18 MiB | 0 | 
+api_10_opspawn_scene1000 | 206 | 3853 | 60.783 | 23 MiB | 0 | 
+api_100_opspawn_scene1000 | 715 | 123090 | 2039.580 | 55 MiB | 0 | 
+api_100_ophorde_spawn_scene1000 | 358 | 513 | 2.578 | 55 MiB | 0 | 
+api_0_opvec_scene10000 | 206 | 563 | 5.939 | 106 MiB | 0 | 

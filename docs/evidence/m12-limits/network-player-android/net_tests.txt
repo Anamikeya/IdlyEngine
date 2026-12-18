@@ -1,0 +1,87 @@
+== networking_tests: 54 cases
+networking_tests.beacon_heard_over_udp_on_this_machine: exit 0, 105 ms, peak 4 MiB
+networking_tests.beacon_round_trip_and_rejections: exit 0, 54 ms, peak 4 MiB
+networking_tests.broadcast_reaches_all_ready_clients: exit 0, 54 ms, peak 4 MiB
+networking_tests.client_learns_unreachable_server: exit 0, 54 ms, peak 4 MiB
+networking_tests.close_is_silent_locally_and_final: exit 0, 54 ms, peak 4 MiB
+networking_tests.connect_accept_and_exchange: exit 0, 54 ms, peak 4 MiB
+networking_tests.connect_without_listener_fails_asynchronously: exit 0, 54 ms, peak 4 MiB
+networking_tests.destroying_endpoint_disconnects_peers: exit 0, 54 ms, peak 4 MiB
+networking_tests.diagnostics_count_traffic: exit 0, 54 ms, peak 4 MiB
+networking_tests.encoding_is_little_endian: exit 0, 54 ms, peak 4 MiB
+networking_tests.handler_may_disconnect_sender: exit 0, 54 ms, peak 4 MiB
+networking_tests.handler_registration_rules: exit 0, 54 ms, peak 4 MiB
+networking_tests.handshake_makes_both_sides_ready: exit 0, 54 ms, peak 4 MiB
+networking_tests.handshake_timeout_closes_silent_peer: exit 0, 54 ms, peak 4 MiB
+networking_tests.invalid_address_and_port_reuse: exit 0, 54 ms, peak 4 MiB
+networking_tests.malformed_payload_is_violation: exit 0, 54 ms, peak 4 MiB
+networking_tests.message_flood_is_violation: exit 0, 54 ms, peak 4 MiB
+networking_tests.messages_sent_before_close_are_still_delivered: exit 0, 55 ms, peak 4 MiB
+networking_tests.nan_payload_survives_roundtrip: exit 0, 54 ms, peak 4 MiB
+networking_tests.oversized_and_runt_messages_are_violations: exit 0, 54 ms, peak 4 MiB
+networking_tests.oversized_message_rejected: exit 0, 54 ms, peak 4 MiB
+networking_tests.protocol_version_mismatch_disconnects: exit 0, 54 ms, peak 4 MiB
+networking_tests.raw_message_before_handshake_is_violation: exit 0, 54 ms, peak 4 MiB
+networking_tests.read_bytes_returns_view: exit 0, 54 ms, peak 4 MiB
+networking_tests.reader_detects_trailing_bytes: exit 0, 54 ms, peak 4 MiB
+networking_tests.reader_rejects_invalid_bool: exit 0, 54 ms, peak 4 MiB
+networking_tests.reader_truncation_is_sticky: exit 0, 54 ms, peak 4 MiB
+networking_tests.rejecting_incoming_notifies_client: exit 0, 54 ms, peak 4 MiB
+networking_tests.reliable_messages_arrive_in_order: exit 0, 54 ms, peak 4 MiB
+networking_tests.replication_a_silent_player_keeps_the_last_input_and_the_queue_is_bounded: exit 0, 54 ms, peak 4 MiB
+networking_tests.replication_clients_see_the_host_world_through_snapshots: exit 0, 54 ms, peak 4 MiB
+networking_tests.replication_game_messages_go_both_ways: exit 0, 54 ms, peak 4 MiB
+networking_tests.replication_input_round_trip_quantizes_sticks: exit 0, 54 ms, peak 4 MiB
+networking_tests.replication_inputs_survive_loss_in_order_and_are_acknowledged: exit 0, 54 ms, peak 4 MiB
+networking_tests.replication_interpolates_entities_the_short_way_round: exit 0, 54 ms, peak 4 MiB
+networking_tests.replication_players_take_slots_and_a_fifth_is_turned_away: exit 0, 54 ms, peak 4 MiB
+networking_tests.replication_rejects_malformed_snapshots: exit 0, 54 ms, peak 4 MiB
+networking_tests.replication_snapshot_buffer_samples_behind_the_host: exit 0, 54 ms, peak 4 MiB
+networking_tests.replication_snapshot_round_trip: exit 0, 54 ms, peak 4 MiB
+networking_tests.replication_turns_away_another_game_or_version: exit 0, 54 ms, peak 4 MiB
+networking_tests.role_restrictions: exit 0, 54 ms, peak 4 MiB
+networking_tests.roundtrip_all_scalar_types: exit 0, 54 ms, peak 4 MiB
+networking_tests.send_before_accept_is_invalid_state: exit 0, 54 ms, peak 4 MiB
+networking_tests.send_before_ready_is_rejected: exit 0, 54 ms, peak 4 MiB
+networking_tests.server_full_rejects_extra_clients: exit 0, 54 ms, peak 4 MiB
+networking_tests.shutdown_notifies_and_is_idempotent: exit 0, 54 ms, peak 4 MiB
+networking_tests.string_length_beyond_buffer_does_not_allocate: exit 0, 54 ms, peak 4 MiB
+networking_tests.string_roundtrip_and_length_limit: exit 0, 54 ms, peak 4 MiB
+networking_tests.unknown_message_type_is_violation: exit 0, 54 ms, peak 4 MiB
+networking_tests.unreliable_loss_is_seeded_and_counted: exit 0, 54 ms, peak 4 MiB
+networking_tests.user_messages_dispatch_to_handlers: exit 0, 54 ms, peak 4 MiB
+networking_tests.varuint_rejects_overlong_and_overflow: exit 0, 54 ms, peak 4 MiB
+networking_tests.varuint_roundtrip_and_sizes: exit 0, 54 ms, peak 4 MiB
+networking_tests.writer_enforces_max_size: exit 0, 54 ms, peak 4 MiB
+== networking_gns_tests: 9 cases
+networking_gns_tests.gns_client_to_loopback_binds_only_loopback: exit 0, 105 ms, peak 6 MiB
+networking_gns_tests.gns_four_clients_join_and_hear_a_broadcast: exit 0, 104 ms, peak 6 MiB
+networking_gns_tests.gns_handshake_and_reliable_messages_over_udp: exit 0, 105 ms, peak 6 MiB
+networking_gns_tests.gns_listen_binds_only_the_configured_address: exit 0, 54 ms, peak 5 MiB
+networking_gns_tests.gns_rejects_a_malformed_address: exit 0, 54 ms, peak 5 MiB
+networking_gns_tests.gns_reliable_messages_survive_simulated_loss_and_lag: exit 0, 2339 ms, peak 6 MiB
+networking_gns_tests.gns_server_sees_a_client_leave: exit 0, 105 ms, peak 6 MiB
+networking_gns_tests.gns_unreliable_messages_arrive_on_a_clean_network: exit 0, 155 ms, peak 6 MiB
+networking_gns_tests.replication_four_players_over_gns_with_loss_and_lag: exit 0, 8075 ms, peak 6 MiB
+    [info] Ana: 146 checks, worst error 0.006 m, view at most 6.1 ticks behind the host
+    [info] Ben: 108 checks, worst error 0.003 m, view at most 6.1 ticks behind the host
+    [info] Cat: 110 checks, worst error 0.006 m, view at most 6.1 ticks behind the host
+    [info] 240 ticks, 160 snapshots, 203 bytes per snapshot to all clients
+== dead_signal_tests: 16 cases
+dead_signal_tests.dead_signal_a_fifth_player_is_told_the_game_is_full: exit 0, 54 ms, peak 4 MiB
+dead_signal_tests.dead_signal_a_shot_kills_a_zombie_and_counts: exit 0, 54 ms, peak 4 MiB
+dead_signal_tests.dead_signal_clients_hear_when_the_host_leaves: exit 0, 54 ms, peak 4 MiB
+dead_signal_tests.dead_signal_downs_revives_and_the_end_of_a_run: exit 0, 54 ms, peak 4 MiB
+dead_signal_tests.dead_signal_equal_inputs_give_equal_games: exit 0, 54 ms, peak 4 MiB
+dead_signal_tests.dead_signal_four_players_play_waves_together: exit 0, 155 ms, peak 4 MiB
+    [info] after the run: phase wave, wave 9, 260 kills, worst prediction 0.090 m over 408 checks
+dead_signal_tests.dead_signal_game_state_round_trip: exit 0, 54 ms, peak 4 MiB
+dead_signal_tests.dead_signal_players_join_and_leave_a_run: exit 0, 54 ms, peak 4 MiB
+dead_signal_tests.dead_signal_players_leave_and_join_mid_run: exit 0, 54 ms, peak 4 MiB
+dead_signal_tests.dead_signal_prediction_matches_the_host_without_zombies: exit 0, 54 ms, peak 4 MiB
+dead_signal_tests.dead_signal_rays_stop_at_walls: exit 0, 55 ms, peak 4 MiB
+dead_signal_tests.dead_signal_reads_its_arena_from_a_scene: exit 0, 54 ms, peak 4 MiB
+dead_signal_tests.dead_signal_solo_plays_and_pauses: exit 0, 54 ms, peak 4 MiB
+dead_signal_tests.dead_signal_survivors_move_slide_along_walls_and_stay_inside: exit 0, 54 ms, peak 4 MiB
+dead_signal_tests.dead_signal_waves_come_and_clear: exit 0, 54 ms, peak 4 MiB
+dead_signal_tests.dead_signal_zombies_find_their_way_round_a_wall: exit 0, 54 ms, peak 4 MiB

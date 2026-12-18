@@ -1,0 +1,6 @@
+texture_256 | wall 462 ms | exit 0 | peak working set 113 MiB | capture 790439 bytes | 
+texture_1024 | wall 461 ms | exit 0 | peak working set 121 MiB | capture 800080 bytes | 
+texture_4096 | wall 513 ms | exit 0 | peak working set 253 MiB | capture 847938 bytes | 
+texture_8192 | wall 766 ms | exit 0 | peak working set 697 MiB | capture 916807 bytes | 
+texture_16384 | wall 1679 ms | exit 0 | peak working set 2452 MiB | capture 907647 bytes | 
+texture_16385 | wall 461 ms | exit 0 | peak working set 112 MiB | capture 783789 bytes | Content: Texture 'textures/checker_16385.png' cannot be used: textures/checker_16385.png: the image exceeds the dimension limit

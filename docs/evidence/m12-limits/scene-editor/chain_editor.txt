@@ -1,0 +1,13 @@
+Hidden editor --perf-run on a single parent chain N deep (7 district entities + N links, each a cube MESH).
+Exit 3221225725 = 0xC00000FD, STATUS_STACK_OVERFLOW. 2026-12-18, Ryzen 7 5800X / RTX 3080.
+
+chain_100: exit 0, wall 3402 ms, peak working set 145 MiB, fps_mean 59.9787, frame_ms_mean 16.6726, frame_ms_p99 18.5285, gpu_frame_ms_mean 14.8751, startup_ms 249.169, ticks 60, physics_step_ms_mean 0.01498, objects 101
+chain_200: exit 0, wall 3406 ms, peak working set 149 MiB, fps_mean 59.968, frame_ms_mean 16.6756, frame_ms_p99 18.4502, gpu_frame_ms_mean 15.0638, startup_ms 253.412, ticks 60, physics_step_ms_mean 0.0150033, objects 201
+chain_400: exit 0, wall 3405 ms, peak working set 157 MiB, fps_mean 60.133, frame_ms_mean 16.6298, frame_ms_p99 19.5845, gpu_frame_ms_mean 14.514, startup_ms 249.509, ticks 60, physics_step_ms_mean 0.014765, objects 401
+chain_450: exit 0, wall 3452 ms, peak working set 157 MiB, fps_mean 60.1247, frame_ms_mean 16.6321, frame_ms_p99 18.6934, gpu_frame_ms_mean 14.8378, startup_ms 286.815, ticks 60, physics_step_ms_mean 0.01491, objects 451
+chain_500: exit 0, wall 3453 ms, peak working set 158 MiB, fps_mean 59.8935, frame_ms_mean 16.6963, frame_ms_p99 19.1368, gpu_frame_ms_mean 14.7232, startup_ms 279.462, ticks 60, physics_step_ms_mean 0.0127583, objects 501
+chain_550: exit 0, wall 3454 ms, peak working set 159 MiB, fps_mean 60.1513, frame_ms_mean 16.6248, frame_ms_p99 19.4703, gpu_frame_ms_mean 14.6741, startup_ms 284.989, ticks 60, physics_step_ms_mean 0.0156583, objects 551
+chain_600: exit 3221225725, wall 307 ms, peak working set 103 MiB, fps_mean None, frame_ms_mean None, frame_ms_p99 None, gpu_frame_ms_mean None, startup_ms None, ticks None, physics_step_ms_mean None, objects None
+chain_800: exit 3221225725, wall 309 ms, peak working set 103 MiB, fps_mean None, frame_ms_mean None, frame_ms_p99 None, gpu_frame_ms_mean None, startup_ms None, ticks None, physics_step_ms_mean None, objects None
+chain_1000: exit 3221225725, wall 678 ms, peak working set 104 MiB, fps_mean None, frame_ms_mean None, frame_ms_p99 None, gpu_frame_ms_mean None, startup_ms None, ticks None, physics_step_ms_mean None, objects None
+chain_10000: exit 3221225725, wall 409 ms, peak working set 172 MiB, fps_mean None, frame_ms_mean None, frame_ms_p99 None, gpu_frame_ms_mean None, startup_ms None, ticks None, physics_step_ms_mean None, objects None

@@ -1,0 +1,2 @@
+# bigfile: 5800X / RTX 3080 (headless: CPU only)
+input file of comment lines, 1073741824 bytes, 1 tick: exit 0, 6993 ms, peak 1474 MiB

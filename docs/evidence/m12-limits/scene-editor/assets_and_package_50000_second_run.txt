@@ -1,0 +1,11 @@
+== assets_50000: 100000 files under Assets, scene 16184632 bytes
+  headless 1 tick: 16846 ms, exit 0, peak 591 MiB; 
+  package: 21757 ms, exit 0, peak 199 MiB; pak 29934940 bytes; Packaging Assets 50000 1.0 into C:\Users\user\AppData\Local\Temp\m12-limits-se\assets_50000_pkg: 1 scenes, 50000 assets (0 left out as unused), 4 runtime DLLs. | Packaged Assets 50000: 18 files, 39184696 bytes. | 
+  headless 1 tick from the .pak: 5780 ms, exit 0, peak 604 MiB; 
+  editor: start to MCP up 0+ ms; first editor_status after 23819 ms from start
+  editor_status median 808 ms
+  assets_list first page (500): 835 ms; reply 40118 bytes; keys ['project', 'total', 'cursor', 'assets']; total 50000
+  assets_list page at cursor 49500: 370 ms; reply 40119 bytes
+  assets_list filter with no match: 829 ms
+  assets_list limit 501: "limit" must be at most 500
+  editor working set 1164 MiB, peak 1506 MiB

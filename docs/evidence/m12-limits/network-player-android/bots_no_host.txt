@@ -1,0 +1,69 @@
+--bots 1: exit 0, 10146 ms, peak 8 MiB, 0 ended 'The host did not answer.', 1 other endings, 0 error lines
+    [248990.493] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [248980.492] bots: 1 joining 127.0.0.1:27999
+    [248985.492] state: lobby wave 0, 0 kills, 0 players, ping -1 ms
+    [248990.493] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+--bots 4: exit 0, 10149 ms, peak 8 MiB, 0 ended 'The host did not answer.', 4 other endings, 0 error lines
+    [249000.642] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249000.642] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249000.642] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249000.642] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [248990.637] bots: 4 joining 127.0.0.1:27999
+    [248995.641] state: lobby wave 0, 0 kills, 0 players, ping -1 ms
+    [249000.642] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+--bots 16: exit 0, 10156 ms, peak 9 MiB, 0 ended 'The host did not answer.', 16 other endings, 0 error lines
+    [249010.788] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249010.788] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249010.788] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249010.788] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249010.788] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249010.788] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249010.788] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249010.788] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249010.788] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249010.788] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249000.790] bots: 16 joining 127.0.0.1:27999
+    [249005.793] state: lobby wave 0, 0 kills, 0 players, ping -1 ms
+    [249010.788] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+--bots 64: exit 0, 10165 ms, peak 9 MiB, 0 ended 'The host did not answer.', 64 other endings, 0 error lines
+    [249020.950] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249020.950] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249020.950] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249020.950] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249020.950] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249020.950] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249020.951] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249020.951] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249020.951] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249020.951] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249010.959] bots: 64 joining 127.0.0.1:27999
+    [249015.965] state: lobby wave 0, 0 kills, 0 players, ping -1 ms
+    [249020.950] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+--bots 256: exit 0, 10214 ms, peak 13 MiB, 0 ended 'The host did not answer.', 256 other endings, 0 error lines
+    [249031.112] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249031.113] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249031.113] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249031.113] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249031.113] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249031.114] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249031.114] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249031.114] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249031.115] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249031.115] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249021.179] bots: 256 joining 127.0.0.1:27999
+    [249026.179] state: lobby wave 0, 0 kills, 0 players, ping -1 ms
+    [249031.112] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+--bots 1024: exit 0, 10918 ms, peak 26 MiB, 0 ended 'The host did not answer.', 1024 other endings, 0 error lines
+    [249041.367] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249041.377] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249041.396] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249041.397] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249041.399] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249041.401] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249041.403] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249041.404] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249041.410] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249041.411] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
+    [249031.917] bots: 1024 joining 127.0.0.1:27999
+    [249036.920] state: lobby wave 0, 0 kills, 0 players, ping -1 ms
+    [249041.367] bot slot 255: ended: The connection to the host was lost (Timed out attempting to connect).
