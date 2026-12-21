@@ -328,7 +328,7 @@ std::uint64_t new_structure_revision() {
     return next.fetch_add(1, std::memory_order_relaxed);
 }
 } // namespace
-Scene::Scene() : structure_revision_(new_structure_revision()) {
+Scene::Scene() : structure_revision_(new_structure_revision()), revision_(new_structure_revision()) {
     auto &w = world_.native();
     w.component<StableId>();
     w.component<Name>();
@@ -459,6 +459,7 @@ Result<void> Scene::commit_transforms(const std::map<EntityId, Transform> &moved
         if (!e.has<WorldTransform>() || e.get<WorldTransform>().matrix != world.matrix)
             e.set<WorldTransform>(world);
     }
+    revision_ = new_structure_revision();
     return {};
 }
 Result<void> Scene::commit_in_place(const std::map<EntityId, EntityRecord> &changed) {
@@ -503,6 +504,7 @@ Result<void> Scene::commit_in_place(const std::map<EntityId, EntityRecord> &chan
     }
     if (structural)
         structure_revision_ = new_structure_revision();
+    revision_ = new_structure_revision();
     return {};
 }
 Result<void> Scene::validate(const SceneSnapshot &s) {
@@ -570,6 +572,7 @@ Result<void> Scene::commit(const SceneSnapshot &s) {
     for (const auto &record : s.entities)
         children_[record.parent].push_back(record.id);
     structure_revision_ = new_structure_revision();
+    revision_ = new_structure_revision();
     return {};
 }
 } // namespace engine

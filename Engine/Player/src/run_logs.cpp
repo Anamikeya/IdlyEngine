@@ -106,6 +106,8 @@ void PerformanceLog::rendered(bool drawn, std::chrono::nanoseconds took, std::ch
     skinned_peak = std::max(skinned_peak, stats.skinned);
     posed_peak = std::max(posed_peak, stats.posed);
     animators_peak = std::max(animators_peak, animators);
+    stream_flushes_peak = std::max(stream_flushes_peak, stats.stream_flushes);
+    stream_flushes_total += stats.stream_flushes;
     last = stats; bodies = body_count;
 }
 
@@ -147,6 +149,7 @@ void PerformanceLog::write(const std::filesystem::path &path, const runtime::Sim
         << "\nparticle_update_ms_mean " << (timing.effect_updates ? ms(timing.effects) / double(timing.effect_updates) : 0.0) << "\nparticle_update_ms_max " << ms(timing.effects_max)
         << "\nparticles_drawn_mean " << (frames ? particles_total / double(frames) : 0.0) << "\nparticles_drawn_peak " << particles_peak
         << "\nskinned_objects_peak " << skinned_peak << "\nposed_objects_peak " << posed_peak << "\nanimators_peak " << animators_peak
+        << "\ncommand_stream_flushes_peak " << stream_flushes_peak << "\ncommand_stream_flushes_total " << stream_flushes_total
         << "\nbodies " << bodies << "\nobjects " << last.objects << "\nprimitives " << last.parts << "\nlights " << last.lights
         << "\ngpu_asset_meshes " << last.meshes << "\ngpu_asset_textures " << last.textures << "\nmaterial_instances " << last.material_instances << "\nibl_builds " << last.environment_builds << '\n';
 }

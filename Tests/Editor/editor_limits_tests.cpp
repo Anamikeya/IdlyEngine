@@ -1,0 +1,359 @@
+// Fixes for the engine limits found before Milestone 12 (docs/evidence/m12-limits/LIMITS.md, issues 1 and 2):
+// a hierarchy of any depth walks without recursion, the editor's session works on a parent chain as deep as a scene can
+// be, and the real editor, started with --hidden (its window never shown or focused, no settings read, no dialogs),
+// draws a 5,000-deep chain and 2,400 animated Mannequins without aborting.
+#include "engine/test/test.h"
+
+#include <engine/editor/EditorSession.hpp>
+#include <engine/editor/RemoteTools.hpp>
+#include <engine/editor/TreeWalk.hpp>
+
+#if defined(ENGINE_EDITOR_EXE)
+#include "child_process.h"
+#endif
+
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <set>
+#include <sstream>
+#include <string>
+#include <vector>
+
+using namespace engine;
+using namespace engine::editor;
+namespace fs = std::filesystem;
+
+namespace {
+
+fs::path scratch(const std::string &name)
+{
+	const auto folder = fs::temp_directory_path() / ("editor_limits_tests_" + name);
+	fs::remove_all(folder);
+	fs::create_directories(folder / "Assets");
+	return folder;
+}
+
+std::string read_file(const fs::path &path)
+{
+	std::ifstream in(path, std::ios::binary);
+	std::ostringstream text;
+	text << in.rdbuf();
+	return text.str();
+}
+
+void write_file(const fs::path &path, const std::string &text)
+{
+	std::ofstream out(path, std::ios::binary);
+	out << text;
+}
+
+// One parent chain: entity 1 at the root, each next one the child of the one before, 1 m above it.
+std::string chain_scene(std::size_t depth)
+{
+	std::string text = "ENGINE_SCENE 8 " + std::to_string(depth + 1) + " " + std::to_string(depth) + "\n";
+	for (std::size_t id = 1; id <= depth; ++id)
+		text += "ENTITY " + std::to_string(id) + " " + std::to_string(id - 1) + " \"Link " + std::to_string(id) + "\" 0 1 0 0 0 0 1 1 1 1\n";
+	text += "COMPONENTS 0\n";
+	return text;
+}
+
+// The order a recursive walk gives, for comparison.
+void recursive_order(int node, const std::map<int, std::vector<int>> &children, const std::set<int> &closed, std::vector<std::string> &out)
+{
+	out.push_back("enter " + std::to_string(node));
+	if (closed.contains(node)) return;
+	const auto kids = children.find(node);
+	if (kids != children.end())
+		for (const int kid : kids->second) recursive_order(kid, children, closed, out);
+	out.push_back("leave " + std::to_string(node));
+}
+
+} // namespace
+
+ENGINE_TEST(walk_tree_gives_the_order_of_a_recursive_walk)
+{
+	// Two roots, branches of different depths, a node with no children that is entered, and one not entered (closed).
+	const std::map<int, std::vector<int>> children{{1, {2, 5, 6}}, {2, {3, 4}}, {6, {7}}, {7, {8, 9}}, {10, {11}}, {11, {}}};
+	const std::set<int> closed{5, 9};
+	std::vector<std::string> expected;
+	for (const int root : {1, 10}) recursive_order(root, children, closed, expected);
+	std::vector<std::string> walked;
+	walk_tree(std::vector<int>{1, 10}, [&](int node, std::vector<int> &inside) {
+		walked.push_back("enter " + std::to_string(node));
+		if (closed.contains(node)) return false;
+		if (const auto kids = children.find(node); kids != children.end()) inside = kids->second;
+		return true;
+	}, [&](int node) { walked.push_back("leave " + std::to_string(node)); });
+	ENGINE_CHECK(walked == expected);
+}
+
+ENGINE_TEST(walk_tree_walks_a_chain_a_million_deep)
+{
+	// A recursive walk of this depth overflows any thread's stack; this one keeps its own on the heap.
+	constexpr int depth = 1000000;
+	int entered = 0, left = 0, deepest = 0, last_left = -1;
+	bool in_order = true;
+	walk_tree(std::vector<int>{1}, [&](int node, std::vector<int> &inside) {
+		in_order = in_order && node == entered + 1;
+		++entered;
+		deepest = node;
+		if (node < depth) inside.push_back(node + 1);
+		return true;
+	}, [&](int node) {
+		// Left from the deepest up.
+		in_order = in_order && (last_left < 0 ? node == depth : node == last_left - 1);
+		last_left = node;
+		++left;
+	});
+	ENGINE_CHECK_EQ(entered, depth);
+	ENGINE_CHECK_EQ(left, depth);
+	ENGINE_CHECK_EQ(deepest, depth);
+	ENGINE_CHECK_EQ(last_left, 1);
+	ENGINE_CHECK(in_order);
+}
+
+ENGINE_TEST(a_session_edits_a_chain_as_deep_as_a_scene_can_be)
+{
+	// 100,000 entities, the scene's limit, each the child of the one before. Every step below walks the whole chain.
+	const std::size_t depth = Scene::max_entities;
+	const auto folder = scratch("chain");
+	write_file(folder / "chain.scene", chain_scene(depth));
+	EditorSession s;
+	ENGINE_REQUIRE(s.open_project(folder));
+	ENGINE_REQUIRE(s.load(folder / "chain.scene"));
+	ENGINE_CHECK_EQ(s.scene().size(), depth);
+	const EntityId deepest = depth;
+	const auto drawn = s.drawn_world(deepest);
+	ENGINE_REQUIRE(drawn.has_value());
+	const double deepest_y = drawn->matrix[13];
+	ENGINE_CHECK_NEAR(deepest_y, double(depth), 1e-6);
+	// Hiding the root hides all of it; showing it shows all of it.
+	s.set_hidden(1, true);
+	ENGINE_CHECK_EQ(s.view_state().hidden.size(), depth);
+	s.set_hidden(1, false);
+	ENGINE_CHECK(s.view_state().hidden.empty());
+	// All selected: one root, and a copy of the selection is the whole scene.
+	s.select_all();
+	const auto roots = s.selection_roots();
+	ENGINE_CHECK((roots == std::vector<EntityId>{1}));
+	const auto copied = s.copy_selection();
+	ENGINE_REQUIRE(copied);
+	std::istringstream copied_text(copied.value());
+	const auto copied_scene = read_scene(copied_text);
+	ENGINE_REQUIRE(copied_scene);
+	ENGINE_CHECK_EQ(copied_scene.value().entities.size(), depth);
+	// The deepest one to the root, keeping where it is, then back.
+	s.select(deepest);
+	ENGINE_CHECK((s.selection_roots() == std::vector<EntityId>{deepest}));
+	ENGINE_REQUIRE(s.reparent(deepest, 0));
+	ENGINE_CHECK_EQ(s.scene().parent_of(deepest).value_or(1), EntityId(0));
+	ENGINE_REQUIRE(s.undo());
+	ENGINE_CHECK_EQ(s.scene().parent_of(deepest).value_or(0), deepest - 1);
+	// A link under itself is refused.
+	ENGINE_CHECK(!s.reparent(1, deepest));
+	// Saved, loaded and saved again: the same bytes.
+	ENGINE_REQUIRE(s.save(folder / "saved.scene"));
+	ENGINE_REQUIRE(s.load(folder / "saved.scene"));
+	ENGINE_REQUIRE(s.save(folder / "saved again.scene"));
+	const auto saved = read_file(folder / "saved.scene"), saved_again = read_file(folder / "saved again.scene");
+	ENGINE_CHECK(!saved.empty());
+	ENGINE_CHECK(saved == saved_again);
+	// Deleting the root takes the whole chain, as one step; undo brings all of it back.
+	s.select(1);
+	ENGINE_REQUIRE(s.delete_selection());
+	ENGINE_CHECK_EQ(s.scene().size(), std::size_t(0));
+	ENGINE_REQUIRE(s.undo());
+	ENGINE_CHECK_EQ(s.scene().size(), depth);
+	const auto restored = s.drawn_world(deepest);
+	ENGINE_REQUIRE(restored.has_value());
+	const double restored_y = restored->matrix[13];
+	ENGINE_CHECK_NEAR(restored_y, double(depth), 1e-6);
+	fs::remove_all(folder);
+}
+
+ENGINE_TEST(the_hierarchy_search_finds_the_rows_above_every_match_in_one_pass)
+{
+	// The Scene Hierarchy's search keeps every match and the rows that lead to it. On a chain a million deep with every
+	// link matching, walking up from each to the root took about 5e11 steps; each walk now stops where an earlier one
+	// passed, so every link is looked up at most once.
+	constexpr EntityId depth = 1000000;
+	std::size_t lookups = 0;
+	const auto up = [&](EntityId at) {
+		++lookups;
+		return at > 1 ? at - 1 : EntityId(0);
+	};
+	std::set<EntityId> passes;
+	for (EntityId id = 1; id <= depth; ++id) add_with_ancestors(passes, id, up);
+	ENGINE_CHECK_EQ(passes.size(), std::size_t(depth));
+	ENGINE_CHECK(lookups <= std::size_t(depth));
+	// Only the deepest matching: the whole chain above it, walked once; another match below the first walk adds nothing.
+	passes.clear();
+	lookups = 0;
+	add_with_ancestors(passes, depth, up);
+	ENGINE_CHECK_EQ(passes.size(), std::size_t(depth));
+	add_with_ancestors(passes, depth / 2, up);
+	ENGINE_CHECK_EQ(passes.size(), std::size_t(depth));
+	ENGINE_CHECK_EQ(lookups, std::size_t(depth));
+	// A match whose parent is not in the tree (up gives 0): itself only.
+	std::set<EntityId> alone;
+	add_with_ancestors(alone, 7, [](EntityId) { return EntityId(0); });
+	ENGINE_CHECK((alone == std::set<EntityId>{7}));
+}
+
+ENGINE_TEST(subtrees_topmost_and_mcp_deletes_on_a_deep_chain_cost_the_chain)
+{
+	// The Inspector's Parent list (which entities would make a cycle) and MCP's entity_delete (which ids the others go
+	// with) walked up from every entity or id: entities or ids times depth, a frozen editor on a deep chain. Both now go
+	// down once (with_descendants, topmost).
+	const std::size_t depth = 50000;
+	const auto folder = scratch("chain_delete");
+	write_file(folder / "chain.scene", chain_scene(depth));
+	EditorSession s;
+	ENGINE_REQUIRE(s.open_project(folder));
+	ENGINE_REQUIRE(s.load(folder / "chain.scene"));
+	const auto started = std::chrono::steady_clock::now();
+	ENGINE_CHECK_EQ(with_descendants(s.scene(), {1}).size(), depth);
+	ENGINE_CHECK_EQ(with_descendants(s.scene(), {EntityId(depth - 9)}).size(), std::size_t(10));
+	std::set<EntityId> every;
+	for (EntityId id = 1; id <= EntityId(depth); ++id) every.insert(id);
+	ENGINE_CHECK((topmost(s.scene(), every) == std::vector<EntityId>{1}));
+	ENGINE_CHECK((topmost(s.scene(), {5, 70, EntityId(depth)}) == std::vector<EntityId>{5}));
+	// Every id of the chain deleted through MCP: one delete, of the root, as one step.
+	RemoteHost host;
+	RemoteTools tools(s, host);
+	remote::Json ids = remote::Json::array();
+	for (const auto id : every) ids.push(std::uint64_t(id));
+	const auto result = tools.call("entity_delete", remote::Json::object({{"ids", std::move(ids)}}));
+	ENGINE_REQUIRE(result.content.size() == 1);
+	if (result.is_error) engine::test::report_failure(__FILE__, __LINE__, result.content[0].text);
+	ENGINE_REQUIRE(!result.is_error);
+	ENGINE_CHECK(result.content[0].text.find("\"deleted\":[1]") != std::string::npos);
+	ENGINE_CHECK_EQ(s.scene().size(), std::size_t(0));
+	ENGINE_REQUIRE(s.undo());
+	ENGINE_CHECK_EQ(s.scene().size(), depth);
+	const auto seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+	std::printf("subtrees, topmost and an MCP delete of a chain %zu deep: %.2f s\n", depth, seconds);
+	ENGINE_CHECK(seconds < 60.0);
+	fs::remove_all(folder);
+}
+
+#if defined(ENGINE_EDITOR_EXE) && defined(GAMEENGINE_TEST_SAMPLES_DIR)
+namespace {
+// engine_editor.exe --hidden --perf-run: draws the scene for 120 frames while editing (every panel, the Scene Hierarchy
+// among them), then plays it for `seconds`, then quits. The perf log's fields, or none if it wrote no log.
+struct PerfRun {
+	engine::test::ChildRun run;
+	std::map<std::string, std::string> fields;
+};
+PerfRun perf_run(const fs::path &folder, const fs::path &scene, const char *seconds)
+{
+	const auto config = folder / "cfg";
+	fs::create_directories(config);
+	const auto log = folder / "perf.txt";
+	PerfRun result;
+	result.run = engine::test::run_child(fs::path(ENGINE_EDITOR_EXE).wstring(),
+		{L"--hidden", L"--config-dir", config.wstring(), L"--scene", scene.wstring(), L"--perf-log", log.wstring(), L"--perf-run",
+			std::wstring(seconds, seconds + std::char_traits<char>::length(seconds))}, {}, {}, 240000);
+	std::istringstream lines(read_file(log));
+	for (std::string line; std::getline(lines, line);) {
+		if (!line.empty() && line.back() == '\r') line.pop_back(); // The log is a text-mode stream: CRLF.
+		const auto space = line.find(' ');
+		if (space != std::string::npos) result.fields[line.substr(0, space)] = line.substr(space + 1);
+	}
+	return result;
+}
+} // namespace
+
+ENGINE_TEST(the_hidden_editor_draws_a_hierarchy_5000_deep)
+{
+	// The Scene Hierarchy drew itself recursively and overflowed the stack at about 600 deep (exit 0xC00000FD).
+	const auto folder = scratch("hidden_chain");
+	write_file(folder / "Game.project", "ENGINE_PROJECT 1\nname \"Chain\"\nstart_scene \"chain.scene\"\n");
+	write_file(folder / "chain.scene", chain_scene(5000));
+	const auto result = perf_run(folder, folder / "chain.scene", "1");
+	ENGINE_REQUIRE(result.run.started);
+	ENGINE_CHECK(!result.run.timed_out);
+	if (result.run.exit_code != 0) engine::test::report_failure(__FILE__, __LINE__, "The editor exited with " + std::to_string(result.run.exit_code) + ": " + result.run.err);
+	ENGINE_CHECK_EQ(result.run.exit_code, DWORD(0));
+	ENGINE_CHECK(result.fields.contains("ticks"));
+	// The editor drew frames, the Hierarchy's chain among them, not only the first.
+	const auto frames = result.fields.find("frames_drawn");
+	ENGINE_REQUIRE(frames != result.fields.end());
+	ENGINE_CHECK(std::stoull(frames->second) > 1);
+	fs::remove_all(folder);
+}
+
+ENGINE_TEST(the_hidden_editor_draws_a_deep_chain_in_folders_nested_deep)
+{
+	// The editor's folders (its view state, never content) drew themselves recursively too. 1,000 folders each in the one
+	// before, a 2,000-deep chain filed in the innermost, and a folder named twice in the file (drawn once, never looping).
+	const auto folder = scratch("hidden_folders");
+	write_file(folder / "Game.project", "ENGINE_PROJECT 1\nname \"Folders\"\nstart_scene \"chain.scene\"\n");
+	write_file(folder / "chain.scene", chain_scene(2000));
+	constexpr int folders = 1000;
+	std::string view = "EDITORVIEW 1\nNEXTFOLDER " + std::to_string(folders + 1) + "\n";
+	for (int f = 1; f <= folders; ++f) view += "FOLDER " + std::to_string(f) + " " + std::to_string(f - 1) + " Folder " + std::to_string(f) + "\n";
+	view += "FOLDER 2 1 Folder 2 again\n";
+	view += "MEMBER 1 " + std::to_string(folders) + "\n";
+	write_file(folder / "chain.scene.editor", view);
+	const auto result = perf_run(folder, folder / "chain.scene", "1");
+	ENGINE_REQUIRE(result.run.started);
+	ENGINE_CHECK(!result.run.timed_out);
+	if (result.run.exit_code != 0) engine::test::report_failure(__FILE__, __LINE__, "The editor exited with " + std::to_string(result.run.exit_code) + ": " + result.run.err);
+	ENGINE_CHECK_EQ(result.run.exit_code, DWORD(0));
+	const auto frames = result.fields.find("frames_drawn");
+	ENGINE_REQUIRE(frames != result.fields.end());
+	ENGINE_CHECK(std::stoull(frames->second) > 1);
+	fs::remove_all(folder);
+}
+
+ENGINE_TEST(the_hidden_editor_draws_2400_animated_mannequins)
+{
+	// Each animated Mannequin adds about 3.4 KB of bones to Filament's command stream every frame. 2,400 of them are 8.2 MB
+	// a frame, more than the whole 6 MiB ring: before the renderer handed the stream over in parts, every such run
+	// aborted on its second frame ("Backend CommandStream overflow", exit 3).
+	const auto folder = scratch("hidden_mannequins");
+	const fs::path models = fs::path(GAMEENGINE_TEST_SAMPLES_DIR) / "PhysicsShooter" / "Assets" / "models";
+	fs::create_directories(folder / "Assets" / "models");
+	for (const char *file : {"Mannequin.glb", "Mannequin.glb.meta"}) fs::copy_file(models / file, folder / "Assets" / "models" / file);
+	write_file(folder / "Game.project", "ENGINE_PROJECT 1\nname \"Mannequins\"\nstart_scene \"walkers.scene\"\n");
+	constexpr int count = 2400, side = 49;
+	std::string entities, components;
+	entities += "ENTITY 1 0 \"Sun\" 0 50 0 -0.42261826 0 0 0.90630779 1 1 1\n";
+	components += "LIGHT 1 directional 1 0.95 0.86 85000 10 25 35 1\n";
+	entities += "ENTITY 2 0 \"Camera\" 0 45 70 -0.30070580 0 0 0.95371695 1 1 1\n";
+	components += "CAMERA 2 68 0.1 1000 1\n";
+	for (int k = 0; k < count; ++k) {
+		const int id = k + 3;
+		entities += "ENTITY " + std::to_string(id) + " 0 \"Walker " + std::to_string(k) + "\" " + std::to_string(-side + (k / side) * 2) + " 0 " +
+			std::to_string(-side + (k % side) * 2) + " 0 0 0 1 1 1 1\n";
+		components += "MESH " + std::to_string(id) + " cube 1 1 1 0.65 0 3587bebaf186dc15 \"models/Mannequin.glb\" - - 1 1\n";
+		components += "ANIMATOR " + std::to_string(id) + " - \"Walk_Loop\" 1 1 " + std::to_string((k % 97) / 97.0) + " 1\n";
+	}
+	write_file(folder / "walkers.scene", "ENGINE_SCENE 8 " + std::to_string(count + 3) + " " + std::to_string(count + 2) + "\n" + entities + "COMPONENTS " +
+		std::to_string(2 + 2 * count) + "\n" + components);
+	const auto result = perf_run(folder, folder / "walkers.scene", "2");
+	ENGINE_REQUIRE(result.run.started);
+	ENGINE_CHECK(!result.run.timed_out);
+	if (result.run.exit_code != 0) engine::test::report_failure(__FILE__, __LINE__, "The editor exited with " + std::to_string(result.run.exit_code) + ": " + result.run.err);
+	ENGINE_CHECK_EQ(result.run.exit_code, DWORD(0));
+	ENGINE_CHECK(result.run.err.find("CommandStream overflow") == std::string::npos);
+	ENGINE_CHECK(result.run.out.find("CommandStream overflow") == std::string::npos);
+	const auto skinned = result.fields.find("skinned_objects_peak");
+	ENGINE_REQUIRE(skinned != result.fields.end());
+	ENGINE_CHECK_EQ(skinned->second, std::to_string(count));
+	const auto frames = result.fields.find("frames_drawn");
+	ENGINE_REQUIRE(frames != result.fields.end());
+	ENGINE_CHECK(std::stoull(frames->second) > 1);
+	// 8.2 MB of bones a frame, handed over in parts of at most 1 MiB: several early hand-overs in a frame, which the
+	// renderer also says once as an issue.
+	const auto flushes = result.fields.find("command_stream_flushes_peak");
+	ENGINE_REQUIRE(flushes != result.fields.end());
+	ENGINE_CHECK(std::stoull(flushes->second) >= 4);
+	fs::remove_all(folder);
+}
+#endif

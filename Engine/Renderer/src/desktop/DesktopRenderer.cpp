@@ -250,6 +250,46 @@ struct DesktopRenderer::Impl {
     std::vector<GpuMesh> retired_meshes; // Replaced this sync; freed once no object draws them.
     std::vector<Texture *> retired_textures;
     std::vector<std::string> issues;
+    // Filament's command stream (Milestone 12 limits, issue 1). Commands for its render thread go into a ring buffer,
+    // and only when a batch is handed over (Engine::flush, or the end of a frame) does Filament check that the batch
+    // fits the part of the ring the render thread has finished with. At least minCommandBufferSizeMB of it is free
+    // when a batch starts; more is luck. setBones copies every bone into the stream (64 bytes a bone, about 3.4 KB a
+    // Mannequin), and nothing handed the bones over between two frames, so 750-820 animated Mannequins (2.7 MB)
+    // overflowed it when the render thread was behind, and from about 1,900 every frame did: Filament aborts then.
+    // What this renderer adds to the stream in bulk is counted in `stream`, and the batch is handed over at half the
+    // guaranteed size. A flush waits while the render thread is behind, so a frame with very many characters gets
+    // slower; none aborts. Frames that keep needing several flushes (half a second of them in a row; the first frames,
+    // which also create every renderable, do not count alone) are said once, as a renderer issue (the editor's
+    // notifications, the player's game log); every frame's count is in stats() for the perf logs.
+    static constexpr std::size_t stream_flushes_heavy = 4, stream_heavy_frames_warned = 30;
+    std::size_t stream_bytes = 0, stream_budget = 0;
+    std::size_t stream_flushes = 0, last_stream_flushes = 0; // This frame's so far; the latest finished frame's.
+    std::size_t stream_heavy_frames = 0;                     // Frames in a row with stream_flushes_heavy or more.
+    bool stream_warned = false;
+    void stream(std::size_t bytes) {
+        stream_bytes += bytes;
+        if (stream_bytes < stream_budget) return;
+        engine->flush();
+        stream_bytes = 0;
+        ++stream_flushes;
+    }
+    // At the end of each frame: the count kept, and said once when it stays high.
+    void end_stream_frame() {
+        stream_heavy_frames = stream_flushes >= stream_flushes_heavy ? stream_heavy_frames + 1 : 0;
+        if (stream_heavy_frames >= stream_heavy_frames_warned && !stream_warned) {
+            stream_warned = true;
+            issues.push_back("Each frame sends about " + std::to_string((stream_flushes * stream_budget) >> 20) +
+                             " MB of bone and object data to Filament's command stream, more than it takes at once: it is sent in " +
+                             std::to_string(stream_flushes + 1) + " parts, each waiting for the GPU, so frames are slower (" +
+                             std::to_string(objects.size()) + " objects). Said once.");
+        }
+        last_stream_flushes = stream_flushes;
+        stream_flushes = 0;
+        stream_bytes = 0;
+    }
+    // What a setBones of `bones` bones adds: Filament's BoneData (three rows and a cofactor, 64 bytes) a bone, plus the
+    // command and its alignment.
+    static constexpr std::size_t bone_stream_bytes(std::size_t bones) { return bones * 64 + 256; }
     std::map<Key, Object> objects;
     std::map<Key, Light> lights;
     // Crowds (Milestone 9): an instanced renderable each, posed from a vertex animation's textures.
@@ -467,13 +507,22 @@ struct DesktopRenderer::Impl {
             if (!before || before->maps[i] != p.maps[i]) m.setParameter(slot_names[i], p.maps[i] ? p.maps[i] : fallbacks[i], sampler);
     }
     void init(void *window, const std::filesystem::path &materials) {
+        // The command stream's sizes, stated here rather than left to the build's defaults (Filament from resources is
+        // built with these on Windows and Android alike): 2 MiB free at the start of each batch, three batches in the
+        // ring. `stream` keeps each batch this renderer makes under half of the 2 MiB.
+        Engine::Config config;
+        config.minCommandBufferSizeMB = 2;
+        config.commandBufferSizeMB = 6;
+        config.perFrameCommandsSizeMB = 2;
+        config.perRenderPassArenaSizeMB = 3;
 #ifdef _WIN32
-        engine = Engine::Builder().backend(Engine::Backend::OPENGL).platform(wgl.platform()).build();
+        engine = Engine::Builder().backend(Engine::Backend::OPENGL).platform(wgl.platform()).config(&config).build();
 #else
         // Filament's own platform for the system: EGL and OpenGL ES on Android, the window an ANativeWindow.
-        engine = Engine::Builder().backend(Engine::Backend::OPENGL).build();
+        engine = Engine::Builder().backend(Engine::Backend::OPENGL).config(&config).build();
 #endif
         if (!engine) throw std::runtime_error("Filament OpenGL engine creation failed");
+        stream_budget = std::size_t(engine->getConfig().minCommandBufferSizeMB) * 1024 * 1024 / 2;
         swap = engine->createSwapChain(window, SwapChain::CONFIG_READABLE);
         renderer = engine->createRenderer(); scene = engine->createScene(); view = engine->createView();
         camera_entity = utils::EntityManager::get().create(); camera = engine->createCamera(camera_entity);
@@ -908,6 +957,8 @@ struct DesktopRenderer::Impl {
             auto it = objects.find(key);
             if (it != objects.end() && it->second.mesh != object.mesh) { remove(it->second); objects.erase(it); it = objects.end(); }
             if (it == objects.end()) {
+                // A new renderable: its build and material instances, and a skinned one's rest bones.
+                stream(gpu->parts.size() * 512 + 1024 + (gpu->skinned() ? bone_stream_bytes(gpu->rest_palette.size()) : 0));
                 Object fresh{utils::EntityManager::get().create(), {}, object.mesh, true, gpu->skinned(), {}};
                 RenderableManager::Builder builder(gpu->parts.size());
                 builder.boundingBox(gpu->bounds).castShadows(true).receiveShadows(true);
@@ -972,11 +1023,13 @@ struct DesktopRenderer::Impl {
         if (applied == usable) return;
         auto &rm = engine->getRenderableManager();
         if (!usable) {
+            stream(bone_stream_bytes(gpu.rest_palette.size()));
             rm.setBones(renderable, gpu.rest_palette.data(), gpu.rest_palette.size());
             rm.setAxisAlignedBoundingBox(renderable, gpu.bounds);
         } else {
             const auto palette = assets::skinning_palette(gpu.rig, *usable);
             const auto bones = matrices(palette);
+            stream(bone_stream_bytes(bones.size()));
             rm.setBones(renderable, bones.data(), bones.size());
             rm.setAxisAlignedBoundingBox(renderable, box(assets::skinned_bounds(gpu.rig, palette)));
         }
@@ -1325,6 +1378,7 @@ RendererStats DesktopRenderer::stats() const {
     s.environment_builds = p.environment_builds;
     s.particle_batches = p.particles.size(); s.particles = p.particles_drawn;
     s.crowds = p.crowds_drawn; s.crowd_instances = p.crowd_instances_drawn;
+    s.stream_flushes = p.last_stream_flushes;
     for (const auto &info : p.renderer->getFrameInfoHistory(4))
         if (info.gpuFrameDuration > 0) { s.gpu_frame_ms = double(info.gpuFrameDuration) / 1e6; break; }
     return s;
@@ -1356,7 +1410,8 @@ bool DesktopRenderer::render(const FrameSnapshot &frame, const ResourceRegistry 
     if (p.preview_material.index) p.renderer->render(p.preview_view);
     p.draw_viewport();
     p.renderer->render(p.ui->view());
-    p.renderer->endFrame();
+    p.renderer->endFrame(); // Hands the frame's commands over.
+    p.end_stream_frame();
     p.destroy_retired_thumbnails();
     return true;
 }

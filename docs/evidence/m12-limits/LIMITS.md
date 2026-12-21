@@ -49,11 +49,11 @@ for the user's approval, so these are the limits of the engine as it is now.
 |---|---|---|---|
 | Entities in a scene | 100,000 (`Scene.hpp:283`); refused cleanly | Editing frame: about **1,450** (5800X / 3080). Editor Play: about **3,000** cubes (58.7 fps). Headless tick: about **6,500** district pieces (derived, 5800X) | The editor's editing frame: about 11.7 µs per entity per frame |
 | Scene file | 64 MiB read (`Serialization.cpp:35`); the writer has no limit | Open 4.2 s and save 3.5 s at 100,000 entities over MCP (5800X / 3080) | **The editor saves files over 64 MiB that it cannot open again** |
-| Hierarchy depth | none in the scene | Editor: 550 deep works | **Editor crashes at 600 deep** (stack overflow). Player and packager: no depth limit found (99,993 deep) |
+| Hierarchy depth | none in the scene | Editor: 550 deep works | **Editor crashes at 600 deep** (stack overflow). Player and packager: no depth limit found (99,993 deep). *Fixed since (F1, below): the editor opens and plays 99,993 deep* |
 | Enter / leave Play | none | First frame after Play: 6.2 s at 20,000 entities, 39 s at 50,000, 108 s at 100,000 (5800X / 3080) | Render submit; Filament's command arena at 150-290 % |
 | Undo | 128 steps (`CommandBus.hpp:146`), oldest dropped silently | 256 commands per transaction (`CommandBus.hpp:149`), refused cleanly over that | — |
 | Drawn cubes (editor Play) | Filament handle arena 4 MiB (warns at about 8,000 objects and carries on) | about **3,800** (4,000: 56 fps; 8,000: 25.7 fps) | CPU work per thing drawn; the 3080 was never the limit |
-| Animated characters (Mannequin) | 256 bones per model (code) | Editor: about **450** (400: 15.6 ms CPU). Headless: 1,600 take 12.9 ms a tick | **Editor aborts at 750-820** (Filament CommandStream overflow) |
+| Animated characters (Mannequin) | 256 bones per model (code) | Editor: about **450** (400: 15.6 ms CPU). Headless: 1,600 take 12.9 ms a tick | **Editor aborts at 750-820** (Filament CommandStream overflow). *Fixed since (F1, below): no count aborts, frames slow down* |
 | Lights | Filament keeps the nearest 255 in view; 10 shadowed point or 60 shadowed spot lights; 1 shadowed sun. All silent | about **2,000** light entities (1,024: 60 fps; 4,096: 41 fps) | CPU per entity |
 | Particles | 20,000 per effect, 100,000/s, 20,000 burst (refused cleanly); **200,000 drawn per frame, rest cut silently** | Editor: about **45,000** alive. Headless: 10 emitters of 20,000 cost 40.9 ms a tick | CPU (the frame is built every tick headless) |
 | Dynamic bodies (Box3D) | shapes 4,194,304 per world (unreachable from a scene); 1 worker thread (`physics_world.h:19`) | Headless: about **3,300** boxes (4,000: 20.2 ms). Editor Play: 1,000 at 60 fps, 2,000 at 34 fps | The solver on one thread, 3.3-3.6 µs per active body. Over budget the game runs in slow motion (5 ticks a frame at most, `play_session.h:56`) |
@@ -83,12 +83,19 @@ to `docs/evidence/m12-limits/`; `<bin>` is `build-m8-windows-msvc-release\bin` a
 
 | # | Issue | Measured on | Reproduce | Log |
 |---|---|---|---|---|
-| 1 | **The editor aborts with 750-820 animated Mannequins** (exit 3, Filament "Backend CommandStream overflow. Commands are corrupted and unrecoverable", 461,208 bytes over the 3 MiB default). 7 of 8 runs at 800, 2 of 2 at 750, 780 and 820. Never at 400-700 or 850-1,600 (36 runs in `editor/` and `editor_repeat/`); why only this band is not traced. The engine passes no `Engine::Config` (`DesktopRenderer.cpp:471`). The player's `--capture` of the same scenes does not crash | 5800X / 3080 | `python -I render-physics/tools/gen.py <tmp> skinned 800`, then `python -I render-physics/tools/run.py editor <bin> <out> 10 <tmp>\skinned_800` | `render-physics/editor_repeat/` |
+| 1 | **The editor aborts with 750-820 animated Mannequins** (exit 3, Filament "Backend CommandStream overflow. Commands are corrupted and unrecoverable", 461,208 bytes over the free part of the ring; corrected by F1's trace: the ring is 6 MiB, of which at least 2 MiB is free when a batch starts, not a 3 MiB default). 7 of 8 runs at 800, 2 of 2 at 750, 780 and 820. Never at 400-700 or 850-1,600 (36 runs in `editor/` and `editor_repeat/`); why only this band is not traced (F1 traced it: timing, see the note below the table). The engine passes no `Engine::Config` (`DesktopRenderer.cpp:471`). The player's `--capture` of the same scenes does not crash | 5800X / 3080 | `python -I render-physics/tools/gen.py <tmp> skinned 800`, then `python -I render-physics/tools/run.py editor <bin> <out> 10 <tmp>\skinned_800` | `render-physics/editor_repeat/` |
 | 2 | **The editor crashes on a hierarchy 600 deep** (exit `0xC00000FD`, stack overflow, about 0.3 s after start, no message, unsaved work lost). 550 works. Over MCP, `scene_open` of the 600-deep scene answers OK and the editor dies on the next frame. The recursive Hierarchy panel (`HierarchyPanel.cpp:99-185`, calls itself at `:182`) is the likely cause; inferred, not traced | 5800X / 3080 | `python -I scene-editor/tools/gen.py chain 600 <tmp>\chain_600`, then `python -I scene-editor/tools/run_editor_perf.py <bin> <out> 3 chain_600=<tmp>\chain_600\<scene>` | `scene-editor/chain_editor.txt` |
 | 3 | **A Lua C library call is never stopped.** The 10M-instruction limit counts Lua instructions only. `string.find(s, ".-.-b")`: 0.71 s at 1,000 characters, 6.0 s at 2,000, 48.6 s at 4,000; at 20,000 killed at 600 s on tick 1. The call runs again each tick, so the game hangs | 5800X | `python -I horde-scripting/tools/gen.py <tmp> sandbox 1 mode=pattern arg=4000`, then `python -I horde-scripting/tools/sandbox.py <bin> <tmp> <log> 2 <case>` | `horde-scripting/sandbox.txt` |
 | 4 | **No time budget per tick for scripts.** 16 instances each just under the per-call limit take 595 ms every tick with no error (4: 145 ms, 1: 36 ms) | 5800X | `python -I horde-scripting/tools/gen.py <tmp> sandbox 1 mode=near arg=4900000 copies=16`, then `sandbox.py` (case `near_x16`) | `horde-scripting/sandbox.txt` |
 | 5 | **Entering and leaving Play stalls** on big scenes: the first frame after Play or Stop took 6.2 s at 20,000 entities, 39 s at 50,000, 108 s at 100,000. A 20 s perf-run at 50,000 drew 1 Play frame and 5 ticks. Once, at 100,000, MCP `game_state` got no answer within 120 s (cause not isolated) | 5800X / 3080 | `python -I scene-editor/tools/gen.py district 50000 <tmp>\d50000`, then `run_editor_perf.py <bin> <out> 20 d50000=<scene>` | `scene-editor/editor_perf_d{20000,50000,100000}*.txt`, `mcp_play_*.txt` |
 | 6 | **A horde on a wide level is very slow to load and tick.** The level is the box around every static box collider (`game.cpp:878-897`); one stray 0.2 m box 4 km away makes a 60 m arena take 0.7 s a tick and 8.3 s to load; at 10 km, 64 s to load and 2.7 GB | 5800X | `python -I horde-scripting/tools/gen.py <tmp> horde 1000 far=4000`, then `run.py headless` | `horde-scripting/headless_horde_stray.txt` |
+
+**Fixed since (2026-12-21, fix F1, [`fixes/F1/runs.txt`](fixes/F1/runs.txt)):** issue 1 (the renderer now hands
+Filament's command stream over in parts while it builds a frame; 750, 800 and 820 Mannequins ran 15 of 15 times, 4,000
+run at 7.6 fps; no count aborts, but frames slow down: 16,000 draw under 1 fps) and issue 2 (the Scene Hierarchy and its
+folders draw without recursion; chains 600, 1,000, 10,000 and 99,993 deep open and play; render interpolation, the
+Inspector's Parent list, hide and lock, the search filter and MCP `entity_delete` no longer cost entities times depth,
+so a 10,000-deep chain whose top moves plays at 14 fps, where it took 4.2 s a frame).
 
 ### Data written or read wrongly
 
@@ -164,7 +171,7 @@ Shadow quality from Off to High made no measurable difference.
 | Thing | Soft limit | Measured steps | Log |
 |---|---|---|---|
 | Cubes, editor Play | about 3,800 | 4,000: 56 fps; 8,000: 25.7 fps | [`render-physics/editor/`](render-physics/editor/) |
-| Mannequins, editor | about 450 | 400: 15.6 ms CPU; 1,600: 18.8 fps; crash at 750-820 | `editor/`, [`editor_repeat/`](render-physics/editor_repeat/) |
+| Mannequins, editor | about 450 | 400: 15.6 ms CPU; 1,600: 18.8 fps; crash at 750-820 (fixed since, F1) | `editor/`, [`editor_repeat/`](render-physics/editor_repeat/) |
 | Particles, editor | about 45,000 | 40,000: 16.0 ms; 89,000: 36 fps | `editor/` |
 | Lights, editor | about 2,000 | 1,024: 60 fps; 4,096: 41 fps | `editor/` |
 | Dynamic boxes, headless tick | about 3,300 | 1,000: 4.1 ms; 2,000: 8.2; 4,000: 20.2; 16,000: 90.8; 32,000: 197.7 | [`headless_boxes.txt`](render-physics/headless_boxes.txt) |
@@ -263,7 +270,7 @@ the plan does not name it.
     skipped;
   - 1,000 animators at speed 10 gave 15,000 clip events where 20,000 were expected: not explained.
 - **Not measured:** the memory of one undo step holding a whole-scene move (no MCP tool does that); which function
-  overflows the stack at 600 deep (no symbols); the cause of the one 100,000-entity `game_state` timeout; physics events
+  overflows the stack at 600 deep (no symbols; F1 found it: the Hierarchy's recursive `tree_node`); the cause of the one 100,000-entity `game_state` timeout; physics events
   per tick; no profiler was run.
 - **Repeat counts:** editor perf-runs and the 100,000-entity headless timings are single runs; the 20,000 and 50,000
   headless timings are two runs; the 800-Mannequin crash was repeated 8 times.

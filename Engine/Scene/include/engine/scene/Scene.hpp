@@ -268,6 +268,7 @@ class Scene final {
     std::map<EntityId, std::vector<EntityId>> children_; // Ascending; rebuilt by commit(), kept by the in-place commits.
     EntityId next_id_ = 1;
     std::uint64_t structure_revision_ = 0;
+    std::uint64_t revision_ = 0;
     friend class commands::CommandBus;
     Result<void> commit(const SceneSnapshot &);
     // The command bus's paths for changes that keep every entity, ID and parent: names, transforms and components.
@@ -300,6 +301,15 @@ class Scene final {
     // transforms do. No two scenes share a value, so a system mirroring components may skip its scan while it stands.
     std::uint64_t structure_revision() const noexcept {
         return structure_revision_;
+    }
+    // Changes with every committed change, transforms included. Like the structure revision, no two scenes share a value.
+    std::uint64_t revision() const noexcept {
+        return revision_;
+    }
+    // The children of an entity (0: the roots), ascending; nullptr when it has none. Valid until the next commit.
+    const std::vector<EntityId> *children_of(EntityId id) const noexcept {
+        const auto it = children_.find(id);
+        return it == children_.end() ? nullptr : &it->second;
     }
     ecs::World &ecs() noexcept {
         return world_;

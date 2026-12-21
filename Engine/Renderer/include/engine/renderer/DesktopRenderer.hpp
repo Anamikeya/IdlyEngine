@@ -25,6 +25,9 @@ struct RendererStats {
     std::size_t material_instances = 0;
     std::uint64_t environment_builds = 0;           // IBL rebuilds so far.
     double gpu_frame_ms = 0;                        // Of the latest finished frame; 0 when the driver does not say.
+    // Times the latest frame handed its commands to Filament early, its bone and object data being more than the
+    // command stream takes in one batch (Milestone 12 limits, issue 1). 0 normally; each one can wait for the GPU.
+    std::size_t stream_flushes = 0;
 };
 // Desktop host boundary only; never include this in ECS components or scene files.
 // UI uses an opaque texture token, not a Filament resource handle.

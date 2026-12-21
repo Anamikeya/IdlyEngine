@@ -49,6 +49,8 @@ struct PerformanceLog {
     // What the drawn frames held: particles drawn, skinned objects and animators running.
     double particles_total = 0;
     std::size_t particles_peak = 0, skinned_peak = 0, posed_peak = 0, animators_peak = 0;
+    // Early hand-overs to Filament's command stream (RendererStats::stream_flushes): the most in one frame, and in all.
+    std::size_t stream_flushes_peak = 0, stream_flushes_total = 0;
     // Frames over 100 ms, a hitch anyone would see, and when the first 16 of them ended, in seconds since the log began.
     std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
     std::size_t slow_frames = 0;

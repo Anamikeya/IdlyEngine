@@ -50,7 +50,13 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
   agents skinned [M9].
 - Render interpolation: frames drawn between a tick's two states (`transform_history.h`) for entities, debris and
   the camera [M10]; skinned poses (`blend_poses`, `AnimationSystem::drawn_pose`), ragdolls, horde agents and
-  particle emitters, through `PlaySession::frame_view()` [M11].
+  particle emitters, through `PlaySession::frame_view()` [M11]. A frame works out what moved and everything under it
+  once, down from the topmost that moved, so its cost is what moves, at any depth (engine limits fix F1).
+- Filament's command stream is handed over in parts while a frame is built (at 1 MiB of bones and new renderables):
+  no count of animated characters aborts, frames get slower instead (2,400 Mannequins about 12 fps, 16,000 under 1 fps
+  with Filament's handle arena full). Frames that keep needing 4 or more hand-overs are reported once as a renderer
+  issue; the perf logs have `command_stream_flushes_peak` and `_total`. 750-820 Mannequins used to abort the editor
+  (engine limits fix F1).
 - Not present: render modes Wireframe and Unlit, decals, more than one directional shadow caster, secondary UV sets.
 
 ### Physics (`Engine/Physics`)
@@ -188,7 +194,8 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
   scale gizmos, orbit, pan, zoom, focus, save and load [M2].
 - New Scene, unsaved-changes prompt, Play mode on an isolated runtime scene with Pause and Step, hierarchy tree
   with drag-reparent and duplicate, component sections in the Inspector, Create menu, asset import by path or drop,
-  `--project` [M3].
+  `--project` [M3]. The Scene Hierarchy draws a parent chain of any depth (`TreeWalk.hpp`, no recursion; it
+  overflowed the stack at about 600 before engine limits fix F1).
 - Material Editor and Lighting panels, behaviors in the Inspector, HUD, cursor capture, `--sample`, `--scene`,
   `--game-log`, `--perf-log`, `--render-test` [M4].
 - Editor UX [UX]: commands with chords and a keymap file, Keyboard Shortcuts panel, generated

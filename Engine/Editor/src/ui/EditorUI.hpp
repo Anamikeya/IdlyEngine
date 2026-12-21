@@ -284,11 +284,17 @@ struct EditorUI {
     void click_row(EntityId id);
     void drop_onto(EntityId parent);
     bool entity_shown(const EntityRecord &e) const;
-    void folder_node(const SceneFolder &folder, const std::set<EntityId> &open_path, const std::set<EntityId> &passes);
+    // A row of the tree: an entity, or a folder of the editor's view (`folder` true, `id` the folder's).
+    struct HierarchyNode {
+        std::uint64_t id = 0;
+        bool folder = false;
+    };
+    std::set<std::uint64_t> drawn_folders; // This frame's: each folder is drawn once.
+    bool folder_row(const SceneFolder folder, const std::set<EntityId> &passes, std::vector<HierarchyNode> &inside);
     void duplicate_selection();
     void delete_selection();
     // `passes`: when filtering, the rows to show. Empty: all of them.
-    void tree_node(EntityId id, const std::set<EntityId> &open_path, const std::set<EntityId> &passes);
+    bool entity_row(EntityId id, const std::set<EntityId> &open_path, const std::set<EntityId> &passes, std::vector<HierarchyNode> &inside);
     void hierarchy();
     // ---- Details panel, generated from the property tables ----
     std::vector<EntityRecord> details_targets; // This frame's, the primary one last.

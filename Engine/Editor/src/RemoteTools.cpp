@@ -4,6 +4,7 @@
 #include <engine/assets/asset_database.h>
 #include <engine/assets/importers.h>
 #include <engine/editor/PropertyMeta.hpp>
+#include <engine/editor/TreeWalk.hpp>
 #include <engine/gameplay/game.h>
 #include <engine/player/headless.h>
 #include <engine/remote/jsonrpc.h>
@@ -925,12 +926,9 @@ struct Tools {
             if (!s.scene().inspect(id)) return ToolResult::error("No entity has the id " + std::to_string(id));
             ids.insert(id);
         }
-        // Children of an entity deleted too go with it; deleting them first as well would fail.
-        for (const auto id : ids) {
-            bool covered = false;
-            for (auto p = s.scene().inspect(id)->parent; p && !covered; p = s.scene().inspect(p)->parent) covered = ids.contains(p);
-            if (!covered) deletes.emplace_back(commands::DeleteEntity{id});
-        }
+        // Children of an entity deleted too go with it; deleting them first as well would fail. Found down from the ids,
+        // not up from each (ids times depth: many ids in a deep chain hung the editor).
+        for (const auto id : topmost(s.scene(), ids)) deletes.emplace_back(commands::DeleteEntity{id});
         const auto what = deletes.size() == 1 ? "Delete " + name_of(std::get<commands::DeleteEntity>(deletes.front()).id) : "Delete " + std::to_string(deletes.size()) + " Entities";
         return change(what, {}, [&]() -> Result<Json> {
             if (auto done = s.execute(deletes, what); !done) return done.error();

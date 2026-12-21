@@ -11,8 +11,10 @@
 // a run just started or loaded are drawn where they are, never smeared across the jump.
 #include <engine/scene/Scene.hpp>
 #include <cstdint>
+#include <cstddef>
 #include <map>
 #include <optional>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -37,7 +39,9 @@ public:
     // transform when it did not move. Empty for no such entity.
     std::optional<Transform> drawn_local(const Scene &, EntityId, double alpha) const;
     // Its world transform as drawn: its own and its ancestors' drawn locals composed. Empty when neither it nor an
-    // ancestor moved in the last tick, so callers use its scene transform unchanged, to the bit.
+    // ancestor moved in the last tick, so callers use its scene transform unchanged, to the bit. The first call for a
+    // frame (an alpha, a scene state) works out every entity that moved and everything under them at once, down from
+    // the topmost that moved, and later calls look them up: a frame costs what moved and is under it, however deep.
     std::optional<WorldTransform> drawn_world(const Scene &, EntityId, double alpha) const;
 
     // a and b blended at t: positions and scales lerped, rotations slerped the short way.
@@ -49,7 +53,21 @@ private:
     std::vector<EntityId> ids_;                   // Every entity, ascending.
     std::vector<std::optional<Transform>> before_; // Their locals when the tick began; empty for one that was not there.
     std::map<EntityId, std::pair<Transform, Transform>> moved_; // Before and after the last tick.
+    std::uint64_t epoch_ = 0;                                   // Changes with moved_.
+    // drawn_world's answers for one frame: every moved entity and everything under it, keyed by what they depend on.
+    struct Drawn {
+        WorldTransform world;
+        bool finite = true;
+    };
+    struct Frame {
+        bool known = false;
+        std::uint64_t scene = 0, epoch = 0; // The scene's revision() and epoch_ they were made at.
+        double alpha = 0;
+        std::unordered_map<EntityId, Drawn> worlds;
+    };
+    mutable Frame frame_;
     void refresh(const Scene &);
+    void draw_frame(const Scene &, double alpha) const;
 };
 
 } // namespace engine::runtime

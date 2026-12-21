@@ -162,6 +162,103 @@ ENGINE_TEST(the_history_draws_what_moved_in_the_tick_between_its_two_states)
 	ENGINE_CHECK(begun->matrix[12] == 0.0 && begun->matrix[0] == 1.0);
 }
 
+namespace {
+// A chain `depth` links deep, chain[k] k + 1 levels deep and k metres up (each link 1 m above its parent).
+std::vector<EntityId> make_chain(Edits& e, std::size_t depth)
+{
+	SceneSnapshot whole;
+	std::vector<EntityId> chain;
+	for (std::size_t i = 0; i < depth; ++i) {
+		EntityRecord link;
+		link.id = EntityId(i + 1);
+		link.parent = i ? EntityId(i) : 0;
+		link.name = "Link";
+		link.transform = at(0, i ? 1.0 : 0.0, 0);
+		whole.entities.push_back(link);
+		chain.push_back(link.id);
+	}
+	whole.next_id = EntityId(depth + 1);
+	ENGINE_REQUIRE(static_cast<bool>(e.bus.execute(e.context, e.bus.revision(), commands::Command(commands::ReplaceScene{whole}))));
+	return chain;
+}
+}
+
+ENGINE_TEST(a_chain_of_any_depth_is_drawn_blended_down_to_its_last_link)
+{
+	// Engine limits fixes (docs/evidence/m12-limits/LIMITS.md, issue 2). A chain 5,000 deep, a link near its top moving:
+	// everything under it is carried, the deepest link too (once composed from only part of its chain, then not blended).
+	Edits e;
+	const std::size_t depth = 5000;
+	const auto chain = make_chain(e, depth);
+	const auto still = e.add("Still", at(5, 0, 0));
+	const std::size_t moving = 100;
+	TransformHistory h;
+	h.begin_tick(e.scene);
+	e.move(chain[moving], at(1, 1, 0));
+	h.end_tick(e.scene);
+	ENGINE_CHECK(h.moving(chain[moving]));
+	for (const std::size_t k : {moving, std::size_t(4095), std::size_t(4096), depth - 1}) {
+		const auto drawn = h.drawn_world(e.scene, chain[k], 0.5);
+		ENGINE_REQUIRE(drawn.has_value());
+		ENGINE_CHECK_NEAR(drawn->matrix[12], 0.5, 1e-9);
+		ENGINE_CHECK_NEAR(drawn->matrix[13], double(k), 1e-9);
+	}
+	// At alpha 0 the deepest link is exactly where the scene had it before the tick; later alphas follow.
+	const auto begun = h.drawn_world(e.scene, chain.back(), 0.0);
+	ENGINE_REQUIRE(begun.has_value());
+	ENGINE_CHECK_NEAR(begun->matrix[12], 0.0, 1e-9);
+	const auto later = h.drawn_world(e.scene, chain.back(), 0.75);
+	ENGINE_REQUIRE(later.has_value());
+	ENGINE_CHECK_NEAR(later->matrix[12], 0.75, 1e-9);
+	// Above the moving link, and beside the chain: nothing to blend.
+	ENGINE_CHECK(!h.drawn_world(e.scene, chain[moving - 1], 0.5).has_value());
+	ENGINE_CHECK(!h.drawn_world(e.scene, still, 0.5).has_value());
+	// Reparented between ticks under the moving link: carried as the scene now stands.
+	ENGINE_REQUIRE(static_cast<bool>(e.bus.execute(e.context, e.bus.revision(), commands::Command(commands::SetParent{still, chain[moving]}))));
+	const auto adopted = h.drawn_world(e.scene, still, 0.5);
+	ENGINE_REQUIRE(adopted.has_value());
+	ENGINE_CHECK_NEAR(adopted->matrix[12], 5.5, 1e-9);
+	// A host's write between ticks to a link that did not move is drawn at once, under the blended link.
+	e.move(chain[moving + 1], at(0, 2, 0));
+	const auto written = h.drawn_world(e.scene, chain[moving + 1], 0.5);
+	ENGINE_REQUIRE(written.has_value());
+	ENGINE_CHECK_NEAR(written->matrix[13], double(moving) + 2.0, 1e-9);
+	const auto under_written = h.drawn_world(e.scene, chain.back(), 0.5);
+	ENGINE_REQUIRE(under_written.has_value());
+	ENGINE_CHECK_NEAR(under_written->matrix[13], double(depth), 1e-9);
+	// After clear() nothing is blended.
+	h.clear();
+	ENGINE_CHECK(!h.drawn_world(e.scene, chain.back(), 0.5).has_value());
+}
+
+ENGINE_TEST(drawing_every_link_of_a_deep_moving_chain_costs_the_chain_not_its_square)
+{
+	// Review of the engine limits fixes: with the top of a chain 50,000 deep moving, every link was found by walking up
+	// to its root and composing every matrix on the way, each frame: about 1.25e9 matrix products for one frame here. A
+	// frame now composes each link once. Several frames, each at a new alpha, well inside a generous time.
+	Edits e;
+	const std::size_t depth = 50000;
+	const auto chain = make_chain(e, depth);
+	TransformHistory h;
+	h.begin_tick(e.scene);
+	e.move(chain[0], at(1, 0, 0));
+	h.end_tick(e.scene);
+	const auto started = std::chrono::steady_clock::now();
+	for (const double alpha : {0.25, 0.5, 0.75}) {
+		std::size_t blended = 0;
+		for (const auto id : chain)
+			if (h.drawn_world(e.scene, id, alpha)) ++blended;
+		ENGINE_CHECK_EQ(blended, depth);
+		const auto last = h.drawn_world(e.scene, chain.back(), alpha);
+		ENGINE_REQUIRE(last.has_value());
+		ENGINE_CHECK_NEAR(last->matrix[12], alpha, 1e-9);
+		ENGINE_CHECK_NEAR(last->matrix[13], double(depth - 1), 1e-9);
+	}
+	const auto seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+	std::printf("three frames of a moving chain %zu deep: %.3f s\n", depth, seconds);
+	ENGINE_CHECK(seconds < 10.0);
+}
+
 ENGINE_TEST(teleports_new_entities_and_host_writes_are_drawn_where_they_are)
 {
 	Edits e;

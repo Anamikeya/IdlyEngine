@@ -2,6 +2,7 @@
 #include <engine/assets/importers.h>
 #include <engine/assets/skeleton.h>
 #include <engine/editor/EditorPrefs.hpp>
+#include <engine/editor/TreeWalk.hpp>
 #ifdef _WIN32
 #include <engine/remote/pipe.h>
 #endif
@@ -244,11 +245,20 @@ void EditorSession::select_all() {
 }
 std::vector<EntityId> EditorSession::selection_roots() const {
     std::vector<EntityId> roots;
+    // Whether an entity, or one above it, is selected: remembered for every entity a walk up passes, so each is walked
+    // through once however many selected entities lie below it (select all on a deep chain).
+    std::map<EntityId, bool> under_selection;
     for (const auto id : selection_.items()) {
-        const auto record = scene().inspect(id);
-        if (!record) continue;
+        const auto parent = scene().parent_of(id);
+        if (!parent) continue;
         bool covered = false;
-        for (EntityId p = record->parent; p && !covered; p = scene().inspect(p)->parent) covered = selection_.contains(p);
+        std::vector<EntityId> passed;
+        for (EntityId p = *parent; p; p = scene().parent_of(p).value_or(0)) {
+            if (const auto known = under_selection.find(p); known != under_selection.end()) { covered = known->second; break; }
+            if (selection_.contains(p)) { covered = true; break; }
+            passed.push_back(p);
+        }
+        for (const auto p : passed) under_selection[p] = covered;
         if (!covered) roots.push_back(id);
     }
     return roots;
@@ -660,11 +670,7 @@ Result<void> EditorSession::cancel_drag() {
     return end_transaction();
 }
 std::set<EntityId> EditorSession::selection_subtrees() const {
-    std::set<EntityId> all(selection_.items().begin(), selection_.items().end());
-    for (const auto &e : scene().snapshot().entities)
-        for (EntityId p = e.parent; p; p = scene().inspect(p)->parent)
-            if (all.contains(p)) { all.insert(e.id); break; }
-    return all;
+    return with_descendants(scene(), std::set<EntityId>(selection_.items().begin(), selection_.items().end()));
 }
 namespace {
 // World-space box around a local box.
@@ -822,12 +828,7 @@ void EditorSession::unhide_all() {
     store_view_state();
 }
 void EditorSession::set_flag_on_subtree(std::set<EntityId> &flags, EntityId id, bool on) {
-    const auto entities = scene().snapshot().entities;
-    std::set<EntityId> subtree{id};
-    // Entities are in ID order, and a child may have a lower ID than its parent after a reparent, so walk up from each.
-    for (const auto &e : entities)
-        for (EntityId p = e.parent; p; p = scene().inspect(p)->parent)
-            if (p == id) { subtree.insert(e.id); break; }
+    const auto subtree = with_descendants(scene(), {id});
     for (const auto entity : subtree) { if (on) flags.insert(entity); else flags.erase(entity); }
     store_view_state();
 }

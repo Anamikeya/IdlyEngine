@@ -1,5 +1,6 @@
 #include "EditorUI.hpp"
 #include <engine/editor/PropertyMeta.hpp>
+#include <engine/editor/TreeWalk.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <algorithm>
 #include <cctype>
@@ -420,10 +421,11 @@ void EditorUI::inspector() {
         ImGui::SetNextItemWidth(-FLT_MIN);
         if (ImGui::BeginCombo("##parent", (std::string("Parent: ") + (primary.parent ? session.scene().inspect(primary.parent)->name : "(root)")).c_str())) {
             if (ImGui::Selectable("(root)", !primary.parent)) report(session.reparent(primary.id, 0), "Moved to root (world transform kept)");
+            // The entity itself and its descendants would form a cycle. Found once, down from it: walking up from every
+            // entity each frame took entities times depth, and froze the editor on a deep chain.
+            const auto own_subtree = with_descendants(session.scene(), {primary.id});
             for (const auto &e : session.scene().snapshot().entities) {
-                // The entity itself and its descendants would form a cycle.
-                bool own = false;
-                for (EntityId p = e.id; p && !own; p = session.scene().inspect(p)->parent) own = p == primary.id;
+                const bool own = own_subtree.contains(e.id);
                 ImGui::PushID(reinterpret_cast<void *>(static_cast<uintptr_t>(e.id)));
                 if (ImGui::Selectable(e.name.c_str(), primary.parent == e.id, own ? ImGuiSelectableFlags_Disabled : 0))
                     report(session.reparent(primary.id, e.id), "Reparented (world transform kept)");

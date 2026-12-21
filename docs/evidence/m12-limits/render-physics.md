@@ -41,6 +41,10 @@ Ordered by how soon each one bites:
    at 400, 600, 700, 850, 900, 1000, 1200 or 1600 (36 runs in `editor/` and `editor_repeat/`). Cause: Filament's default 3 MiB command buffer; the
    engine passes no `Engine::Config` (`DesktopRenderer.cpp:471`). Why only this band crashes is not traced. The
    player's `--capture` of the same scenes does not crash (`capture_skinned.txt`).
+   *Fixed since (fix F1, `../fixes/F1/runs.txt`). The cause above was wrong: the build's ring is 6 MiB, at least 2 MiB
+   of it free when a batch starts. Every animated character's bones went into one batch a frame; the band 750-820 was
+   the render thread's timing, and from about 1,840 every frame overflowed. The renderer now hands the stream over at
+   1 MiB; no count aborts, frames slow down instead.*
 2. **Dynamic bodies are the tightest budget.** Each active body in a pile costs about 4-6 µs per tick headless.
    Box3D's own step is about 3.3-3.6 µs per body on its single worker thread.
    - The headless 60 Hz tick passes 16.7 ms at about **3,300 boxes** (2,000: 8.2 ms; 4,000: 20.2 ms).
@@ -84,7 +88,7 @@ Engine paths are relative to the repo. Filament is `D:\AI\GameEngine\resources\f
 
 | Limit | Value | Where | Tested? Result |
 |---|---|---|---|
-| Filament backend command buffer | 3 MiB (1 MiB min x 3); engine passes no Config | Filament `filament/include/filament/Engine.h:90-95,294`; engine `Engine/Renderer/src/desktop/DesktopRenderer.cpp:471` | **Yes: crash.** Editor abort (exit 3, "CommandStream overflow ... unrecoverable") with 750-820 Mannequins, reproducible (`editor_repeat/`). No dialog with `--hidden`. |
+| Filament backend command buffer | 3 MiB (1 MiB min x 3); engine passes no Config | Filament `filament/include/filament/Engine.h:90-95,294`; engine `Engine/Renderer/src/desktop/DesktopRenderer.cpp:471` | **Yes: crash.** Editor abort (exit 3, "CommandStream overflow ... unrecoverable") with 750-820 Mannequins, reproducible (`editor_repeat/`). No dialog with `--hidden`. *Fixed since (F1): the build's sizes are 2 MiB min, 6 MiB ring; the engine now passes them and hands the stream over in parts.* |
 | Filament handle arena (OpenGL) | 4 MiB | Filament `filament/backend/src/opengl/OpenGLDriver.h:72-73` | Yes. "HandleAllocator arena is full, using slower system heap" once, then the run goes on: 8,000 cubes, 16,000 boxes, 4,000 emitters (`editor/*console.txt`). Not at 4,000 cubes or 1,600 skinned. |
 | Filament per-render-pass arena / per-frame commands | 3 MiB / 2 MiB | Filament `Engine.h:82-87` | Not hit here. The renderer audit hit them at 20,000 cubes (`m12-audit/renderer.md`). |
 | Lights per view | 255 point and spot, nearest kept; the rest dropped silently | Filament `libs/filabridge/include/private/filament/EngineEnums.h:113`; `filament/src/details/View.cpp:1510-1511` | Partly. 256, 1,024, 4,096 and 16,384 lights draw with no message (`editor_point_*`). That far lights go dark was not checked by image. |

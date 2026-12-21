@@ -1,4 +1,5 @@
 #include "EditorUI.hpp"
+#include <engine/editor/TreeWalk.hpp>
 #include <algorithm>
 #include <cctype>
 #include <cfloat>
@@ -96,8 +97,10 @@ void EditorUI::click_row(EntityId id) {
     else session.select(id);
     selection_anchor = id;
 }
-void EditorUI::tree_node(EntityId id, const std::set<EntityId> &open_path, const std::set<EntityId> &passes) {
-    if (!passes.empty() && !passes.contains(id)) return;
+// One entity's row. Returns true when the row is open with entities under it: `inside` then holds them, and the tree
+// level its row pushed is popped by the walk after them (`hierarchy`).
+bool EditorUI::entity_row(EntityId id, const std::set<EntityId> &open_path, const std::set<EntityId> &passes, std::vector<HierarchyNode> &inside) {
+    if (!passes.empty() && !passes.contains(id)) return false;
     visible_rows.push_back(id);
     const auto &e = records.at(id);
     const auto kids = children.find(id);
@@ -178,19 +181,22 @@ void EditorUI::tree_node(EntityId id, const std::set<EntityId> &open_path, const
         mark("Lock." + e.name);
         ImGui::PopID();
     }
-    if (open && !leaf) {
-        for (const auto child : kids->second) tree_node(child, open_path, passes);
-        ImGui::TreePop();
-    }
+    if (!open || leaf) return false;
+    for (const auto child : kids->second) inside.push_back({child, false});
+    return true;
 }
-void EditorUI::folder_node(const SceneFolder &folder, const std::set<EntityId> &open_path, const std::set<EntityId> &passes) {
+// One folder's row, as `entity_row`: true when open, with the folders and then the entities in it in `inside`. A copy of
+// the folder, because renaming it here replaces the session's folder list. A folder already drawn this frame is not
+// drawn again, so a view state file that names a folder twice, or its own parent, cannot make the walk endless.
+bool EditorUI::folder_row(const SceneFolder folder, const std::set<EntityId> &passes, std::vector<HierarchyNode> &inside) {
+    if (!drawn_folders.insert(folder.id).second) return false;
     const auto &folders = session.view_state().folders;
     std::vector<EntityId> contents;
     for (const auto &[entity, in_folder] : folders.members)
         if (in_folder == folder.id && records.contains(entity) && !records.at(entity).parent && (passes.empty() || passes.contains(entity))) contents.push_back(entity);
-    std::vector<const SceneFolder *> inner;
-    for (const auto &other : folders.folders) if (other.parent == folder.id) inner.push_back(&other);
-    if (!passes.empty() && contents.empty() && inner.empty()) return;
+    std::vector<std::uint64_t> inner;
+    for (const auto &other : folders.folders) if (other.parent == folder.id) inner.push_back(other.id);
+    if (!passes.empty() && contents.empty() && inner.empty()) return false;
     const bool renaming = rename_folder_id == folder.id;
     ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_AllowOverlap;
     if (selected_folder == folder.id) flags |= ImGuiTreeNodeFlags_Selected;
@@ -249,11 +255,10 @@ void EditorUI::folder_node(const SceneFolder &folder, const std::set<EntityId> &
         if (row_icon("##lock", icon + px(2), all_locked, false, "Lock or unlock what is in this folder")) for (const auto entity : contents) session.set_locked(entity, !all_locked);
         ImGui::PopID();
     }
-    if (open) {
-        for (const auto *other : inner) folder_node(*other, open_path, passes);
-        for (const auto entity : contents) tree_node(entity, open_path, passes);
-        ImGui::TreePop();
-    }
+    if (!open) return false;
+    for (const auto other : inner) inside.push_back({other, true});
+    for (const auto entity : contents) inside.push_back({entity, false});
+    return true;
 }
 void EditorUI::hierarchy() {
     if (!show_hierarchy) return;
@@ -280,11 +285,13 @@ void EditorUI::hierarchy() {
     std::set<EntityId> passes;
     const bool filtering = outliner_search[0] || outliner_show_mesh || outliner_show_light || outliner_show_camera || outliner_show_physics;
     if (filtering) {
+        // Each walk up ends at the first ancestor already in, so a deep chain is walked once.
+        const auto up = [&](EntityId at) {
+            const EntityId parent = records.at(at).parent;
+            return records.contains(parent) ? parent : EntityId(0);
+        };
         for (const auto &[id, e] : records)
-            if (entity_shown(e)) {
-                passes.insert(id);
-                for (EntityId p = e.parent; p && records.contains(p); p = records.at(p).parent) passes.insert(p);
-            }
+            if (entity_shown(e)) add_with_ancestors(passes, id, up);
         if (passes.empty()) ImGui::TextDisabled("Nothing matches.");
     }
     std::set<EntityId> open_path;
@@ -296,14 +303,22 @@ void EditorUI::hierarchy() {
     ImGui::BeginChild("##tree");
     const auto &folders = session.view_state().folders;
     if (!filtering || !passes.empty()) {
-        for (const auto &folder : folders.folders) if (!folder.parent) folder_node(folder, open_path, passes);
+        std::vector<HierarchyNode> top;
+        for (const auto &folder : folders.folders) if (!folder.parent) top.push_back({folder.id, true});
         for (const auto &[id, e] : records) {
             if (e.parent) continue;
             // Filed in a folder that still exists: drawn there.
             const auto in_folder = session.folder_of(id);
             if (in_folder && folders.find(in_folder)) continue;
-            tree_node(id, open_path, passes);
+            top.push_back({id, false});
         }
+        // Rows in tree order without recursion: a parent chain of any depth draws (it overflowed the stack at about 600).
+        drawn_folders.clear();
+        walk_tree(std::move(top), [&](const HierarchyNode &node, std::vector<HierarchyNode> &inside) {
+            if (!node.folder) return entity_row(node.id, open_path, passes, inside);
+            const auto *folder = session.view_state().folders.find(node.id);
+            return folder && folder_row(*folder, passes, inside);
+        }, [](const HierarchyNode &) { ImGui::TreePop(); });
     }
     // The rest of the panel is a drop zone for moving entities back to the root.
     const auto room = ImGui::GetContentRegionAvail();

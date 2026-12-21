@@ -30,7 +30,9 @@ In order of the entity count at which it happens:
 3. **The headless 60 Hz tick passes 16.7 ms at about 6,500 entities** (derived from the audit's 5,000: 13.4 ms and
    10,000: 25.0 ms per tick).
 4. **A hierarchy deeper than about 550-600 crashes the editor** (stack overflow, `0xC00000FD`), whatever the entity
-   count. The headless player and the packager take a 99,993-deep chain.
+   count. The headless player and the packager take a 99,993-deep chain. *Fixed since (fix F1,
+   `../fixes/F1/runs.txt`): the Hierarchy drew itself recursively; it and every walk a deep chain reaches now go
+   without recursion and without entities-times-depth work; the editor opens and plays 99,993 deep.*
 5. **Entering and leaving Play stalls for minutes on big scenes**: the first frame after Play (and after Stop) took
    6.2 s at 20,000 entities, 39 s at 50,000 and 108 s at 100,000 (render submit; Filament's command arena at 150-290 %
    of its size).
@@ -63,7 +65,7 @@ over each limit) or from MCP on a hidden editor (`mcp_*.txt`). The reader's limi
 | Clip and bone names; ragdoll bones | 256 bytes; 256 bones | `Scene.hpp:174,192` | Read from code only. |
 | Entity ids | 64-bit, sorted, below `next_id`; the last id 2^64-2 | `Scene.hpp:18`; `Scene.cpp:297`; `CommandBus.cpp:232` | Yes. A scene whose entity is 2^64-2 and `next_id` 2^64-1 loads; MCP `entity_create` on it is refused, "Requested ID is recycled or exhausted". |
 | MCP integer arguments (ids) | at most 2^63-1 | `Engine/Remote/src/json_reader.cpp:381-385` (integers kept only if they fit in int64), `:34-39` (`as_integer` refuses 2^63 and over) | Yes. **Entities with ids of 2^63 or more cannot be reached over MCP**: `entity_get`/`entity_set` with id 18446744073709551614 answer "\"id\" must be an integer". |
-| Hierarchy depth | no limit in the scene (breadth-first, `Scene.cpp:310-322`); editor: about 550-600 | Editor Hierarchy draws recursively, `Engine/Editor/src/ui/HierarchyPanel.cpp:99-185` (`tree_node` calls itself at :182) | Yes. Headless player: 99,993 deep loads and ticks (2.0 s for one tick, 1,017 MiB). Package: 1,000 deep packs. **Editor: 550 works, 600 crashes** with `0xC00000FD` (stack overflow) about 0.3 s after start, no dialog, no log line. Over MCP, `scene_open` of a 600-deep scene answers OK (607 entities) and the editor dies before the next call: the load is fine, the frame after it overflows. That the recursion is the Hierarchy's is inferred, not traced (no symbols). |
+| Hierarchy depth | no limit in the scene (breadth-first, `Scene.cpp:310-322`); editor: about 550-600 | Editor Hierarchy draws recursively, `Engine/Editor/src/ui/HierarchyPanel.cpp:99-185` (`tree_node` calls itself at :182) | Yes. Headless player: 99,993 deep loads and ticks (2.0 s for one tick, 1,017 MiB). Package: 1,000 deep packs. **Editor: 550 works, 600 crashes** with `0xC00000FD` (stack overflow) about 0.3 s after start, no dialog, no log line. Over MCP, `scene_open` of a 600-deep scene answers OK (607 entities) and the editor dies before the next call: the load is fine, the frame after it overflows. That the recursion is the Hierarchy's is inferred, not traced (no symbols). *Fixed since (F1): the Hierarchy walks without recursion; 99,993 deep opens and plays in the editor.* |
 | Undo history | 128 steps | `Engine/Commands/include/engine/commands/CommandBus.hpp:146` (default), drop at `CommandBus.cpp:155`; the editor uses the default (`EditorSession.hpp:121`) | Yes. After 130 `entity_set` calls: 128 steps, the 129th undo "There is nothing to undo". **Oldest steps are dropped silently.** |
 | Commands in one transaction | 256 | `CommandBus.hpp:149`; refused at `CommandBus.cpp:212` | Yes. MCP `entity_delete` with 257 root ids: refused, "Transaction must contain 1..256 commands"; 256 work and undo as one step. The editor's own multi-moves and edits split into 256-command batches inside one undo step (`EditorSession.cpp:639,1044,1160`), so one step can hold every entity (memory per step not measured). |
 | MCP message size | 16 MiB per line, both ends | `Engine/Remote/include/engine/remote/json.h:129` (and depth 64, :130); `jsonrpc.h:57`; relay `Engine/Remote/src/mcp_main.cpp:228-230`; editor `Engine/Editor/src/McpServer.cpp:83-85` | Yes. 17 MiB: the relay answers in 10 ms, "A message over 16 MiB" (id null), and keeps working. 15 MiB: passed to the editor, answered (name refused) in 0.4-2.0 s. An editor answer over 16 MiB would be skipped by the relay until its timeout (`mcp_main.cpp:179`); no tool answer came near that (largest seen: 40 KB). |
@@ -186,7 +188,7 @@ pack was reached; the soft limit is load time, about 0.33 ms per asset from a fo
   65 material slots and 17 behaviors say "Duplicate ... record".
 - **Silent**: undo history drops its oldest step after 128; the editor's `--perf-log` into a folder that does not
   exist writes nothing and still exits 0 (seen once by mistake: a relative path from the `bin` folder).
-- **Crash**: the editor at a hierarchy 600 deep (stack overflow, no message, unsaved work lost).
+- **Crash**: the editor at a hierarchy 600 deep (stack overflow, no message, unsaved work lost). Fixed since (F1).
 - **Writes what it cannot read**: scene save over 64 MiB.
 - **Unreachable**: entities with ids of 2^63 or more over MCP.
 - **Stalls**: Play/Stop at 50,000+ entities (39-108 s with no frame); MCP calls wait for those frames, and a 1 s

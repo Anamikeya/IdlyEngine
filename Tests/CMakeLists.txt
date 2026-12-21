@@ -265,6 +265,19 @@ if(TARGET engine_editor_session)
 			add_dependencies(editor_remote_tests engine_editor)
 		endif()
 	endif()
+	# Engine limits fixed before Milestone 12 (docs/evidence/m12-limits/LIMITS.md, issues 1 and 2): hierarchies of any
+	# depth headless, and the real editor started with --hidden on a deep chain and on 2,400 animated Mannequins.
+	gameengine_add_test_executable(editor_limits_tests
+		TIMEOUT 600
+		LABELS editor integration
+		SOURCES Editor/editor_limits_tests.cpp
+		LIBRARIES engine_editor_session)
+	target_include_directories(editor_limits_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Remote")
+	target_compile_definitions(editor_limits_tests PRIVATE "GAMEENGINE_TEST_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+	if(TARGET engine_editor)
+		target_compile_definitions(editor_limits_tests PRIVATE "ENGINE_EDITOR_EXE=\"$<TARGET_FILE:engine_editor>\"")
+		add_dependencies(editor_limits_tests engine_editor)
+	endif()
 	gameengine_add_test_executable(editor_shooter_tests
 		LABELS editor gameplay unit
 		SOURCES Editor/editor_shooter_tests.cpp
