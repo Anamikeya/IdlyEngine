@@ -5,6 +5,7 @@
 #include <cmath>
 #include <limits>
 #include <queue>
+#include <utility>
 
 namespace engine::horde {
 
@@ -27,10 +28,49 @@ const char *to_string(Clip c)
 	return "?";
 }
 
+const char *to_string(State s)
+{
+	switch (s) {
+	case State::Chase: return "chase";
+	case State::Attack: return "attack";
+	case State::Hit: return "hit";
+	case State::Dying: return "dying";
+	case State::Idle: return "idle";
+	case State::Investigate: return "investigate";
+	}
+	return "?";
+}
+
+const char *to_string(Part p)
+{
+	switch (p) {
+	case Part::Body: return "body";
+	case Part::Head: return "head";
+	case Part::LeftArm: return "left_arm";
+	case Part::RightArm: return "right_arm";
+	case Part::LeftLeg: return "left_leg";
+	case Part::RightLeg: return "right_leg";
+	case Part::Count: break;
+	}
+	return "?";
+}
+
+Part part_at(float height, float side)
+{
+	// Proportions of a standing person: the head is the top seventh, the legs the lower half, the arms hang beside the
+	// chest and belly.
+	if (height >= 0.86f) return Part::Head;
+	if (height < 0.47f) return side < 0 ? Part::LeftLeg : Part::RightLeg;
+	if (side <= -0.55f) return Part::LeftArm;
+	if (side >= 0.55f) return Part::RightArm;
+	return Part::Body;
+}
+
 namespace {
 
 constexpr float wall_margin = 0.3f; // Walls are grown by about an agent's radius in the grid, so agents keep off them.
 constexpr float pi = 3.14159265f;
+constexpr float investigate_seconds = 15; // How long an agent keeps going to a noise or a last sight before it gives up.
 
 float wrap_angle(float a)
 {
@@ -42,6 +82,24 @@ float wrap_angle(float a)
 float yaw_of(Vec2 d)
 {
 	return std::atan2(-d.x, -d.z);
+}
+
+// The unit vector an agent at yaw `y` faces (0 faces -z).
+Vec2 facing(float y)
+{
+	return {-std::sin(y), -std::cos(y)};
+}
+
+// Index of an arm or a leg in Limbs::health; -1 for the body and the head.
+int limb_index(Part p)
+{
+	switch (p) {
+	case Part::LeftArm: return 0;
+	case Part::RightArm: return 1;
+	case Part::LeftLeg: return 2;
+	case Part::RightLeg: return 3;
+	default: return -1;
+	}
 }
 
 } // namespace
@@ -106,6 +164,17 @@ void HordeWorld::set_targets(std::vector<Target> targets)
 	}
 }
 
+std::optional<float> HordeWorld::nearest_target(Vec2 at) const
+{
+	std::optional<float> best;
+	for (const auto &t : targets_) {
+		if (!t.active) continue;
+		const float d = std::max(0.0f, length(t.position - at) - t.radius);
+		if (!best || d < *best) best = d;
+	}
+	return best;
+}
+
 bool HordeWorld::blocked(Vec2 at) const
 {
 	if (at.x < bounds_.min.x || at.z < bounds_.min.z || at.x >= bounds_.max.x || at.z >= bounds_.max.z) {
@@ -151,12 +220,14 @@ void HordeWorld::rebuild_flow()
 	}
 	static constexpr int dc[8]{1, -1, 0, 0, 1, 1, -1, -1}, dr[8]{0, 0, 1, -1, 1, -1, 1, -1};
 	const float diagonal = cell * 1.41421356f;
+	std::uint32_t reached = 0;
 	while (!open.empty()) {
 		const auto [d, index] = open.top();
 		open.pop();
 		if (d > distance_[index]) {
 			continue;
 		}
+		++reached;
 		const int c = int(index) % columns_, r = int(index) / columns_;
 		for (int k = 0; k < 8; ++k) {
 			const int nc = c + dc[k], nr = r + dr[k];
@@ -172,6 +243,9 @@ void HordeWorld::rebuild_flow()
 				continue;
 			}
 			const float nd = d + (k < 4 ? cell : diagonal);
+			if (settings_.flow_range > 0 && nd > settings_.flow_range) {
+				continue; // Beyond the field's reach: agents there head straight for their target.
+			}
 			if (distance_[next] < 0 || nd < distance_[next]) {
 				distance_[next] = nd;
 				open.push({nd, next});
@@ -179,6 +253,7 @@ void HordeWorld::rebuild_flow()
 		}
 	}
 	++stats_.flow_rebuilds;
+	stats_.flow_cells = reached;
 	stats_.flow_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 }
 
@@ -233,6 +308,97 @@ Vec2 HordeWorld::resolve_walls(Vec2 from, Vec2 to, float) const
 	return from;
 }
 
+bool HordeWorld::clear_line(Vec2 from, Vec2 to) const
+{
+	// Samples every half cell along the line; walls are at least a cell thick in the grid, so none is stepped over.
+	const Vec2 d = to - from;
+	const float l = length(d);
+	const int samples = int(l / (settings_.cell * 0.5f));
+	for (int k = 1; k < samples; ++k) {
+		const float t = float(k) / float(samples);
+		if (blocked(from + d * t)) return false;
+	}
+	return true;
+}
+
+bool HordeWorld::aware(std::size_t i) const
+{
+	return mind_[i].sight <= 0 || mind_[i].aware_timer > 0;
+}
+
+const Target *HordeWorld::sees(std::size_t i) const
+{
+	const Mind &m = mind_[i];
+	const Vec2 at = position_[i], ahead = facing(yaw_[i]);
+	const Target *best = nullptr;
+	float best_distance = std::numeric_limits<float>::max();
+	for (const auto &t : targets_) {
+		if (!t.active) continue;
+		const Vec2 to = t.position - at;
+		const float l = length(to);
+		if (l >= best_distance) continue;
+		const bool touching = l <= settings_.touch + t.radius;
+		if (!touching) {
+			if (l > m.sight) continue;
+			if (l > 1e-4f && (to.x * ahead.x + to.z * ahead.z) / l < m.view_cos) continue;
+			if (!clear_line(at, t.position)) continue;
+		}
+		best = &t;
+		best_distance = l;
+	}
+	return best;
+}
+
+void HordeWorld::become_aware(std::size_t i, Vec2 last_seen, std::uint32_t target)
+{
+	Mind &m = mind_[i];
+	const bool was = aware(i);
+	m.aware_timer = m.forget;
+	m.goal = last_seen;
+	if (!was) {
+		if (state_[i] == State::Idle || state_[i] == State::Investigate) state_[i] = State::Chase;
+		events_.push_back({EventKind::Alerted, id_[i], position_[i], target, 0});
+	}
+}
+
+Vec2 HordeWorld::wander(std::size_t i, float dt)
+{
+	Mind &m = mind_[i];
+	if (m.wander_speed <= 0) return {};
+	m.wander_timer -= dt;
+	if (m.wander_timer <= 0) {
+		// Every few seconds: stand a while, or shuffle off another way.
+		m.wander_timer = 2 + random01() * 3;
+		if (random01() < 0.4f) {
+			m.wander_dir = {};
+		} else {
+			const float a = random01() * 2 * pi;
+			m.wander_dir = {std::cos(a), std::sin(a)};
+		}
+	}
+	// Turned back by a wall ahead.
+	if (blocked(position_[i] + m.wander_dir * 0.6f)) m.wander_dir = m.wander_dir * -1.0f;
+	return m.wander_dir * m.wander_speed;
+}
+
+std::uint32_t HordeWorld::noise(Vec2 at, float radius, bool alert)
+{
+	std::uint32_t reached = 0;
+	for (std::size_t i = 0; i < id_.size(); ++i) {
+		if (state_[i] == State::Dying) continue;
+		if (length(position_[i] - at) > radius * mind_[i].hearing) continue;
+		++reached;
+		if (alert) {
+			become_aware(i, at, 0);
+		} else if (!aware(i)) {
+			state_[i] = State::Investigate;
+			mind_[i].goal = at;
+			mind_[i].wander_timer = investigate_seconds;
+		}
+	}
+	return reached;
+}
+
 std::optional<std::uint32_t> HordeWorld::spawn(const AgentKind &kind, Vec2 at, std::uint32_t spawner)
 {
 	if (id_.size() >= settings_.max_agents) {
@@ -273,7 +439,30 @@ std::optional<std::uint32_t> HordeWorld::spawn(const AgentKind &kind, Vec2 at, s
 	range_.push_back(kind.attack_range);
 	damage_.push_back(kind.attack_damage);
 	interval_.push_back(kind.attack_interval);
-	state_.push_back(State::Chase);
+	state_.push_back(kind.sight_range > 0 ? State::Idle : State::Chase);
+	{
+		Mind m;
+		m.sight = std::max(0.0f, kind.sight_range);
+		m.view_cos = std::cos(std::clamp(kind.sight_angle, 0.0f, 360.0f) * 0.5f * pi / 180);
+		m.hearing = std::max(0.0f, kind.hearing);
+		m.forget = std::max(0.0f, kind.forget_seconds);
+		m.wander_speed = std::max(0.0f, kind.wander_speed);
+		// Spread the looks round over the horde, so they do not all come on one step. Only agents that notice draw
+		// these numbers, so an always-aware horde gets the same numbers from a seed as before.
+		if (m.sight > 0) {
+			m.sense_timer = random01() * settings_.sense_interval;
+			m.wander_timer = random01() * 2;
+		}
+		mind_.push_back(m);
+		Limbs l;
+		l.health.fill(kind.limb_health > 0 ? kind.limb_health : std::numeric_limits<float>::infinity());
+		l.head_multiplier = std::max(0.0f, kind.head_multiplier);
+		l.share = std::clamp(kind.limb_share, 0.0f, 1.0f);
+		l.crawl_speed = std::max(0.0f, kind.crawl_speed);
+		limbs_.push_back(l);
+		lost_.push_back(0);
+	}
+	index_by_id_[id] = std::uint32_t(id_.size() - 1);
 	look_.push_back(kind.look);
 	variation_.push_back(std::uint8_t(kind.variations > 1 ? std::min<std::uint32_t>(std::uint32_t(random01() * float(kind.variations)), kind.variations - 1u) : 0));
 	from_spawner_.push_back(spawner);
@@ -341,10 +530,9 @@ void HordeWorld::spawn_from_spawners(float seconds)
 
 std::optional<std::size_t> HordeWorld::index_of(std::uint32_t id) const
 {
-	for (std::size_t i = 0; i < id_.size(); ++i) {
-		if (id_[i] == id) return i;
-	}
-	return std::nullopt;
+	const auto found = index_by_id_.find(id);
+	if (found == index_by_id_.end()) return std::nullopt;
+	return std::size_t(found->second);
 }
 
 std::size_t HordeWorld::alive() const
@@ -354,12 +542,48 @@ std::size_t HordeWorld::alive() const
 
 bool HordeWorld::damage(std::uint32_t id, float amount, Vec2 push)
 {
+	return damage_part(id, Part::Body, amount, push);
+}
+
+bool HordeWorld::damage_part(std::uint32_t id, Part part, float amount, Vec2 push)
+{
 	const auto found = index_of(id);
 	if (!found || state_[*found] == State::Dying) {
 		return false;
 	}
 	const std::size_t i = *found;
 	position_[i] = resolve_walls(position_[i], position_[i] + push, radius_[i]);
+	Limbs &limbs = limbs_[i];
+	float taken = amount;
+	if (part == Part::Head) {
+		taken = amount * limbs.head_multiplier;
+	} else if (const int limb = limb_index(part); limb >= 0) {
+		const std::uint8_t b = bit(part);
+		if (!(lost_[i] & b)) {
+			limbs.health[std::size_t(limb)] -= amount;
+			if (limbs.health[std::size_t(limb)] <= 0) {
+				lost_[i] = std::uint8_t(lost_[i] | b);
+				++stats_.dismembered;
+				events_.push_back({EventKind::Dismembered, id, position_[i], 0, amount, part});
+			}
+		}
+		taken = amount * limbs.share;
+	}
+	// Shot, it knows something is there: it turns on the nearest target.
+	{
+		const Target *nearest_target = nullptr;
+		float best = std::numeric_limits<float>::max();
+		for (const auto &t : targets_) {
+			if (!t.active) continue;
+			const float l = length(t.position - position_[i]);
+			if (l < best) {
+				best = l;
+				nearest_target = &t;
+			}
+		}
+		if (nearest_target) become_aware(i, nearest_target->position, nearest_target->id);
+	}
+	amount = taken;
 	health_[i] -= amount;
 	if (health_[i] <= 0) {
 		state_[i] = State::Dying;
@@ -370,14 +594,14 @@ bool HordeWorld::damage(std::uint32_t id, float amount, Vec2 push)
 		if (from_spawner_[i] < alive_by_.size() && alive_by_[from_spawner_[i]] > 0) {
 			--alive_by_[from_spawner_[i]];
 		}
-		events_.push_back({EventKind::Died, id, position_[i], 0, amount});
+		events_.push_back({EventKind::Died, id, position_[i], 0, amount, part});
 		return true;
 	}
 	state_[i] = State::Hit;
 	timer_[i] = settings_.hit_seconds;
 	clip_[i] = Clip::Hit;
 	clip_time_[i] = 0;
-	events_.push_back({EventKind::Hit, id, position_[i], 0, amount});
+	events_.push_back({EventKind::Hit, id, position_[i], 0, amount, part});
 	return false;
 }
 
@@ -424,13 +648,15 @@ void HordeWorld::remove(std::size_t i)
 {
 	events_.push_back({EventKind::Removed, id_[i], position_[i], 0, 0});
 	const std::size_t last = id_.size() - 1;
+	index_by_id_.erase(id_[i]);
+	if (i != last) index_by_id_[id_[last]] = std::uint32_t(i);
 	const auto move = [&](auto &v) {
 		v[i] = v[last];
 		v.pop_back();
 	};
 	move(id_); move(position_); move(velocity_); move(yaw_); move(speed_); move(speed_now_); move(clip_); move(clip_time_);
 	move(scale_); move(health_); move(timer_); move(attack_timer_); move(radius_); move(range_); move(damage_); move(interval_);
-	move(state_); move(look_); move(variation_); move(from_spawner_);
+	move(state_); move(look_); move(variation_); move(from_spawner_); move(mind_); move(limbs_); move(lost_);
 }
 
 void HordeWorld::step(float dt)
@@ -495,6 +721,26 @@ void HordeWorld::step(float dt)
 			if (timer_[i] <= 0) finished.push_back(i);
 			continue;
 		}
+		// Noticing (LMS work): every so often an agent with a sight range looks round. Seeing a target makes it aware,
+		// or keeps it aware; aware too long without a sight of one, it goes to where it saw one last.
+		Mind &mind = mind_[i];
+		if (mind.sight > 0 && state_[i] != State::Hit) {
+			mind.sense_timer -= dt;
+			if (mind.sense_timer <= 0) {
+				mind.sense_timer += settings_.sense_interval;
+				if (mind.sense_timer <= 0) mind.sense_timer = settings_.sense_interval;
+				if (const Target *seen = sees(i)) become_aware(i, seen->position, seen->id);
+			}
+			if (mind.aware_timer > 0) {
+				mind.aware_timer -= dt;
+				if (mind.aware_timer <= 0) {
+					mind.aware_timer = 0;
+					state_[i] = State::Investigate;
+					mind.wander_timer = investigate_seconds;
+				}
+			}
+		}
+		const bool knows = aware(i);
 		// The nearest target, and how far from its edge.
 		const Target *target = nullptr;
 		float gap = std::numeric_limits<float>::max();
@@ -511,8 +757,8 @@ void HordeWorld::step(float dt)
 		bool facing_set = false;
 		if (state_[i] == State::Hit) {
 			timer_[i] -= dt;
-			if (timer_[i] <= 0) state_[i] = State::Chase;
-		} else if (target && gap <= range_[i]) {
+			if (timer_[i] <= 0) state_[i] = knows ? State::Chase : State::Idle;
+		} else if (knows && target && gap <= range_[i]) {
 			if (state_[i] != State::Attack) {
 				state_[i] = State::Attack;
 				clip_time_[i] = 0;
@@ -523,11 +769,32 @@ void HordeWorld::step(float dt)
 			if (attack_timer_[i] <= 0) {
 				attack_timer_[i] = interval_[i];
 				clip_time_[i] = 0;
-				events_.push_back({EventKind::Attacked, id_[i], before, target->id, damage_[i]});
+				// Each arm off takes a quarter off its blows; it still bites.
+				const int arms_off = int((lost_[i] & bit(Part::LeftArm)) != 0) + int((lost_[i] & bit(Part::RightArm)) != 0);
+				events_.push_back({EventKind::Attacked, id_[i], before, target->id, damage_[i] * (1 - 0.25f * float(arms_off))});
 			}
-		} else {
+		} else if (knows) {
 			state_[i] = State::Chase;
 			if (target) desired = flow_direction(before) * speed_[i];
+		} else if (state_[i] == State::Investigate) {
+			// Straight for the noise or the last sight, a little slower than a chase; it gives up after a while.
+			const Vec2 to_goal = mind.goal - before;
+			const float l = length(to_goal);
+			mind.wander_timer -= dt;
+			if (l < 1.0f || mind.wander_timer <= 0) {
+				state_[i] = State::Idle;
+				mind.wander_timer = 0;
+			} else {
+				desired = to_goal * (speed_[i] * 0.8f / l);
+			}
+		} else {
+			state_[i] = State::Idle;
+			desired = wander(i, dt);
+		}
+		// With a leg off it crawls, slower still with both.
+		if (const int legs_off = int((lost_[i] & bit(Part::LeftLeg)) != 0) + int((lost_[i] & bit(Part::RightLeg)) != 0)) {
+			const float cap = limbs_[i].crawl_speed / float(legs_off), l = length(desired);
+			if (l > cap) desired = desired * (cap / l);
 		}
 		// Speed eases towards what it wants; hits slow it.
 		const float ease = std::min(1.0f, dt * 6);

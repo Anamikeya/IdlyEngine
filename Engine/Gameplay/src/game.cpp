@@ -171,8 +171,19 @@ const std::vector<BehaviorComponent>& behavior_templates()
 		// Milestone 9: the entity's model is what the horde looks like; its children, if any, are where agents appear.
 		{"horde_spawner", {{"rate", 2}, {"max_alive", 60}, {"total", 0}, {"health", 60}, {"speed_min", 1.1}, {"speed_max", 1.6},
 						   {"runner_chance", 0.15}, {"runner_speed", 3.6}, {"attack_range", 0.9}, {"attack_damage", 8}, {"attack_interval", 1.2},
-						   {"scatter", 1.5}, {"area_x", 0}, {"area_z", 0}, {"variations", 1}, {"points", 10}, {"active", 1}}},
+						   {"scatter", 1.5}, {"area_x", 0}, {"area_z", 0}, {"variations", 1}, {"points", 10}, {"active", 1},
+						   // LMS work, each off by default so a Milestone 9 horde plays as before: `sight_range` > 0 makes
+						   // agents start unaware and notice by sight, shots (`shot_noise` metres) and hits; `limb_health`
+						   // > 0 lets shots take arms and legs off (a leg off: a crawler); `head_multiplier` for head shots;
+						   // `flow_range` (the largest any spawner gives) stops the flow field that far from the targets.
+						   {"sight_range", 0}, {"sight_angle", 140}, {"hearing", 1}, {"forget", 6}, {"wander_speed", 0.45},
+						   {"shot_noise", 30}, {"limb_health", 0}, {"head_multiplier", 1}, {"crawl_speed", 0.6}, {"flow_range", 0}}},
 		{"horde_target", {{"radius", 0.45}}},
+		// LMS work: the AI director (engine/horde/director.h), one per scene. It paces the spawners by how hard the
+		// players are pressed: build up, peak (with a call that brings unaware agents in), fade, relax.
+		{"horde_director", {{"peak_at", 0.8}, {"peak_seconds", 12}, {"relax_below", 0.3}, {"relax_seconds", 25}, {"build_up_rate", 1},
+							{"peak_rate", 3}, {"call_radius", 40}, {"call_alerts", 0}, {"per_damage", 0.02}, {"per_kill", 0.03},
+							{"per_near", 0.01}, {"near_radius", 6}, {"decay", 0.06}}},
 		// Effects the horde fires: where an agent appears, where one is hit (at `height`), and where one falls.
 		{"horde_spawn_effect", {}},
 		{"horde_hit_effect", {{"height", 1.2}}},
@@ -248,6 +259,9 @@ struct Game::Impl {
 	std::set<EntityId> removing;
 	// Hordes (Milestone 9).
 	std::unique_ptr<horde::HordeWorld> horde;
+	std::unique_ptr<horde::Director> horde_director; // LMS work: with a horde_director behavior.
+	std::vector<float> horde_shot_noise;             // By spawner: how far its agents hear a shot (LMS work).
+	std::vector<bool> horde_parts;                   // By spawner: whether shots land on parts (LMS work).
 	std::vector<EntityId> horde_spawner_entities;
 	std::vector<int> horde_points; // Score a kill gives, by spawner.
 	std::vector<EntityId> horde_targets;
@@ -530,7 +544,7 @@ struct Game::Impl {
 					orbit.emplace(c, y, p);
 					orbit_camera = record.id;
 					orbit_wanted_target = number("target", 0);
-				} else if (b.type == "horde_spawner" || b.type == "horde_target") {
+				} else if (b.type == "horde_spawner" || b.type == "horde_target" || b.type == "horde_director") {
 					// Set up below, once every entity is known.
 				} else {
 					issues.push_back("Unknown behavior '" + b.type + "' on '" + record.name + "'");
@@ -893,6 +907,9 @@ struct Game::Impl {
 		}
 		horde::Settings settings;
 		settings.seed = 0x5eed;
+		for (const EntityRecord* record : spawners) {
+			settings.flow_range = std::max(settings.flow_range, float(std::max(value_of(*find_behavior(*record, "horde_spawner"), "flow_range", 0), 0.0)));
+		}
 		horde = std::make_unique<horde::HordeWorld>(settings);
 		horde->set_level({{bounds.min.x - 1, bounds.min.z - 1}, {bounds.max.x + 1, bounds.max.z + 1}}, std::move(walls));
 		for (const EntityRecord* record : spawners) {
@@ -914,6 +931,18 @@ struct Game::Impl {
 			s.max_alive = std::uint32_t(std::clamp(number("max_alive", 60), 0.0, 4096.0));
 			s.total = std::uint32_t(std::clamp(number("total", 0), 0.0, 1e9));
 			s.active = number("active", 1) != 0;
+			s.kind.sight_range = float(std::max(number("sight_range", 0), 0.0));
+			s.kind.sight_angle = float(std::clamp(number("sight_angle", 140), 0.0, 360.0));
+			s.kind.hearing = float(std::max(number("hearing", 1), 0.0));
+			s.kind.forget_seconds = float(std::max(number("forget", 6), 0.0));
+			s.kind.wander_speed = float(std::max(number("wander_speed", 0.45), 0.0));
+			s.kind.limb_health = float(std::max(number("limb_health", 0), 0.0));
+			s.kind.head_multiplier = float(std::max(number("head_multiplier", 1), 0.0));
+			s.kind.crawl_speed = float(std::max(number("crawl_speed", 0.6), 0.0));
+			// Limbs that never come off take a shot whole, as a body would.
+			if (s.kind.limb_health <= 0) s.kind.limb_share = 1;
+			horde_parts.push_back(s.kind.limb_health > 0 || s.kind.head_multiplier != 1);
+			horde_shot_noise.push_back(float(std::max(number("shot_noise", 30), 0.0)));
 			// Where agents appear: the spawner's children, or its own place, or an area round it.
 			const auto at = [&](EntityId id) {
 				const auto w = scene.world_transform(id);
@@ -932,6 +961,26 @@ struct Game::Impl {
 			horde->add_spawner(std::move(s));
 			horde_spawner_entities.push_back(record->id);
 			horde_points.push_back(int(number("points", 10)));
+		}
+		for (const EntityRecord& record : snapshot.entities) {
+			const auto* b = find_behavior(record, "horde_director");
+			if (!b || horde_director) continue;
+			const auto number = [&](const char* key, double fallback) { return float(value_of(*b, key, fallback)); };
+			horde::DirectorSettings d;
+			d.peak_at = std::clamp(number("peak_at", 0.8), 0.0f, 1.0f);
+			d.peak_seconds = std::max(number("peak_seconds", 12), 0.0f);
+			d.relax_below = std::clamp(number("relax_below", 0.3), 0.0f, 1.0f);
+			d.relax_seconds = std::max(number("relax_seconds", 25), 0.0f);
+			d.build_up_rate = std::max(number("build_up_rate", 1), 0.0f);
+			d.peak_rate = std::max(number("peak_rate", 3), 0.0f);
+			d.call_radius = std::max(number("call_radius", 40), 0.0f);
+			d.call_alerts = number("call_alerts", 0) != 0;
+			d.per_damage = std::max(number("per_damage", 0.02), 0.0f);
+			d.per_kill = std::max(number("per_kill", 0.03), 0.0f);
+			d.per_near = std::max(number("per_near", 0.01), 0.0f);
+			d.near_radius = std::max(number("near_radius", 6), 0.0f);
+			d.decay = std::max(number("decay", 0.06), 0.0f);
+			horde_director = std::make_unique<horde::Director>(d);
 		}
 	}
 
@@ -963,7 +1012,10 @@ struct Game::Impl {
 			horde->spawner(i).active = state().phase == GamePhase::Playing && on;
 		}
 		horde->step(float(dt));
-		for (const auto& e : horde->take_events()) {
+		auto events = horde->take_events();
+		// The director paces the spawners from what this step did; only while the round is on.
+		if (horde_director && state().phase == GamePhase::Playing) horde_director->update(*horde, events, float(dt));
+		for (const auto& e : events) {
 			if (e.kind == horde::EventKind::Attacked) {
 				++counters.horde_attacks;
 				const EntityId target = EntityId(e.target);
@@ -1019,7 +1071,21 @@ struct Game::Impl {
 						shot.point = point;
 						shot.normal = {-direction.x, -direction.y, -direction.z};
 						shot.horde_agent = agent->first;
-						shot.horde_kill = horde->damage(agent->first, float(weapon.damage), {along.x * 0.25f, along.z * 0.25f});
+						const horde::Vec2 push{along.x * 0.25f, along.z * 0.25f};
+						const auto index = horde->index_of(agent->first);
+						const std::size_t spawner = index ? horde->looks()[*index] : horde_parts.size();
+						if (index && spawner < horde_parts.size() && horde_parts[spawner]) {
+							// Where on it the shot landed (LMS work): how high up a person 1.8 m tall, scaled as the agent
+							// is, and how far to its side as it faces.
+							const float scale = horde->scales()[*index], facing = horde->yaws()[*index];
+							const horde::Vec2 centre = horde->positions()[*index];
+							const horde::Vec2 struck{point.x - centre.x, point.z - centre.z};
+							const float side = (struck.x * std::cos(facing) - struck.z * std::sin(facing)) / std::max(0.05f, 0.32f * scale);
+							const auto part = horde::part_at(y / (1.8f * scale), side);
+							shot.horde_kill = horde->damage_part(agent->first, part, float(weapon.damage), push);
+						} else {
+							shot.horde_kill = horde->damage(agent->first, float(weapon.damage), push);
+						}
 						++counters.horde_hits;
 						hit_marker = 1;
 						if (shot.horde_kill) {
@@ -1031,6 +1097,11 @@ struct Game::Impl {
 					}
 				}
 			}
+		}
+		// The shot is heard (LMS work): unaware agents within the loudest spawner's `shot_noise` go to look.
+		if (horde && !horde_shot_noise.empty()) {
+			const float loudest = *std::max_element(horde_shot_noise.begin(), horde_shot_noise.end());
+			if (loudest > 0) horde->noise({origin.x, origin.z}, loudest);
 		}
 		if (hit && !took) {
 			shot.entity = hit->entity;
@@ -1656,6 +1727,20 @@ bool Game::set_horde_spawning(EntityId spawner, bool on)
 	auto& g = *impl_;
 	if (!g.horde || !g.spawner_index(spawner)) return false;
 	g.horde_spawning[spawner] = on;
+	return true;
+}
+std::size_t Game::horde_noise(physics::Vec3 at, double radius, bool alert)
+{
+	auto& g = *impl_;
+	if (!g.horde || !std::isfinite(radius) || radius <= 0) return 0;
+	return g.horde->noise({at.x, at.z}, float(radius), alert);
+}
+const horde::Director* Game::horde_director() const noexcept { return impl_->horde_director.get(); }
+bool Game::add_horde_intensity(double amount)
+{
+	auto& g = *impl_;
+	if (!g.horde_director || !std::isfinite(amount)) return false;
+	g.horde_director->add_intensity(float(amount));
 	return true;
 }
 std::size_t Game::damage_horde(physics::Vec3 center, double radius, double amount)

@@ -8,6 +8,7 @@
 
 #include <engine/scripting/script_types.h>
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -121,6 +122,17 @@ public:
 	// Damage to every agent within `radius` of a point, scored like shots; how many it killed.
 	virtual std::size_t horde_damage(const Vector3& center, double radius, double amount) = 0;
 	virtual void horde_kill_all() = 0;
+	// LMS work: a noise at a point that unaware agents within `radius` go to see (with `alert`, they chase at once);
+	// how many it reached. The AI director's state, or nothing without a horde_director behavior; intensity added to
+	// it, false without one.
+	struct HordeDirectorView {
+		std::string phase; // "build_up", "peak", "fade" or "relax".
+		double intensity = 0;
+		std::uint32_t peaks = 0;
+	};
+	virtual std::size_t horde_noise(const Vector3& at, double radius, bool alert) = 0;
+	[[nodiscard]] virtual std::optional<HordeDirectorView> horde_director() const = 0;
+	virtual bool horde_add_intensity(double amount) = 0;
 
 	// ---- Characters (Milestone 10): entities with a character_mover behavior. Any other entity throws ----
 	// The horizontal velocity it should go at in the next tick, in m/s along world X and Z, in place of the input.

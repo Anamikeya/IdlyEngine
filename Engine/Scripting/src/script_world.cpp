@@ -554,6 +554,26 @@ std::size_t ScriptWorld::horde_damage(const Vector3& center, double radius, doub
 	return game().damage_horde({float(center.x), float(center.y), float(center.z)}, radius, amount);
 }
 void ScriptWorld::horde_kill_all() { the_horde(game()).kill_all(); }
+std::size_t ScriptWorld::horde_noise(const Vector3& at, double radius, bool alert)
+{
+	(void)the_horde(game());
+	if (!std::isfinite(radius) || radius < 0) throw std::runtime_error("a noise's radius is a number of metres, 0 or more");
+	return game().horde_noise({float(at.x), float(at.y), float(at.z)}, radius, alert);
+}
+std::optional<ScriptHost::HordeDirectorView> ScriptWorld::horde_director() const
+{
+	(void)the_horde(game());
+	const auto* director = game().horde_director();
+	if (!director) return std::nullopt;
+	const auto& s = director->status();
+	return HordeDirectorView{horde::to_string(s.phase), double(s.intensity), s.peaks};
+}
+bool ScriptWorld::horde_add_intensity(double amount)
+{
+	(void)the_horde(game());
+	if (!std::isfinite(amount)) throw std::runtime_error("intensity is a finite number");
+	return game().add_horde_intensity(amount);
+}
 namespace {
 const gameplay::CharacterState& the_character(const gameplay::Game* game, const ScriptWorld& world, EntityId entity)
 {

@@ -358,6 +358,28 @@ function engine.horde.damage(point, radius, amount) end
 --- Every agent dies now.
 function engine.horde.kill_all() end
 
+--- A noise at a point: unaware agents within `radius` metres go to look; with `alert`, they chase at once. How many
+--- it reached (LMS work).
+---@param point Vec3
+---@param radius number
+---@param alert? boolean
+---@return integer
+function engine.horde.noise(point, radius, alert) end
+
+---@class HordeDirector
+---@field phase "build_up"|"peak"|"fade"|"relax"
+---@field intensity number 0 to 1.
+---@field peaks integer Peaks so far.
+
+--- The AI director from a horde_director behavior, or nil without one (LMS work).
+---@return HordeDirector|nil
+function engine.horde.director() end
+
+--- Raises (or lowers) the director's intensity; false without a director (LMS work).
+---@param amount number
+---@return boolean
+function engine.horde.add_intensity(amount) end
+
 --- Characters (Milestone 10): entities with a character_mover behavior. Any other entity is an error.
 ---@class engine.character
 engine.character = {}

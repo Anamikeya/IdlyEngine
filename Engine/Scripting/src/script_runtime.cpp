@@ -605,6 +605,20 @@ struct ScriptRuntime::Impl {
 			return static_cast<lua_Integer>(world().horde_damage(center, radius, amount));
 		});
 		horde.set_function("kill_all", [this] { world().horde_kill_all(); });
+		// LMS work: noises, and the AI director.
+		horde.set_function("noise", [this](const Vector3& at, double radius, sol::optional<bool> alert) {
+			return static_cast<lua_Integer>(world().horde_noise(at, radius, alert.value_or(false)));
+		});
+		horde.set_function("director", [this](sol::this_state state) -> sol::object {
+			const auto view = world().horde_director();
+			if (!view) return sol::make_object(state, sol::lua_nil);
+			sol::table t = sol::state_view(state).create_table();
+			t["phase"] = view->phase;
+			t["intensity"] = view->intensity;
+			t["peaks"] = static_cast<lua_Integer>(view->peaks);
+			return t;
+		});
+		horde.set_function("add_intensity", [this](double amount) { return world().horde_add_intensity(amount); });
 		engine["horde"] = horde;
 		// Characters (Milestone 10): engine.character, on entities with a character_mover behavior.
 		sol::table character = lua.create_table();
