@@ -193,7 +193,7 @@ struct ScriptRuntime::Impl {
 		lua_setglobal(L, "__over_budget"); // Taken into the sandbox's own functions, then removed.
 		const auto setup = lua.safe_script(sandbox_setup, sol::script_pass_on_error, "=sandbox");
 		if (!setup.valid()) throw std::runtime_error("the script sandbox could not be set up");
-		const sol::protected_function seed_random = lua["math"]["randomseed"];
+		const auto seed_random = lua["math"]["randomseed"].get<sol::protected_function>();
 		const auto seeded = seed_random(static_cast<lua_Integer>(seed & 0x7fff'ffff'ffff'ffffu));
 		if (!seeded.valid()) throw std::runtime_error("the script random generator could not be seeded");
 		lua.set_function("print", [this](sol::variadic_args args, sol::this_state state) { print(state, args, false); });

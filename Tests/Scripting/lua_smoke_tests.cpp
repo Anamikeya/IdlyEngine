@@ -47,11 +47,11 @@ ENGINE_TEST(scripts_get_only_the_libraries_opened)
 	sol::state lua;
 	open_script_libraries(lua);
 	for (const char* name : {"io", "os", "debug", "package", "require"}) {
-		const sol::object value = lua[name];
+		const auto value = lua[name].get<sol::object>();
 		ENGINE_CHECK(value.get_type() == sol::type::lua_nil);
 	}
 	for (const char* name : {"math", "string", "table", "utf8", "pcall"}) {
-		const sol::object value = lua[name];
+		const auto value = lua[name].get<sol::object>();
 		ENGINE_CHECK(value.get_type() != sol::type::lua_nil);
 	}
 }
@@ -79,7 +79,7 @@ ENGINE_TEST(a_script_calls_into_cpp_and_back)
 	ENGINE_CHECK_EQ(calls, 1);
 
 	// C++ calls a function the script defined.
-	const sol::protected_function length_squared = lua["length_squared"];
+	const auto length_squared = lua["length_squared"].get<sol::protected_function>();
 	const auto length = length_squared(Vec{1, 2, 2});
 	ENGINE_REQUIRE(length.valid());
 	ENGINE_CHECK_NEAR(length.get<double>(), 9.0, 1e-12);
