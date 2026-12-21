@@ -191,6 +191,9 @@ private:
 	void apply();
 	// Forgets the instances whose entities are gone. Only between calls: never while one of them runs.
 	void forget_gone();
+	// Calls an event callback (on_hit, on_damage...), or, once the tick's script budget is spent, keeps it for the next
+	// tick (RuntimeLimits::instructions_per_tick).
+	void deliver(EntityId entity, std::string callback, std::vector<Value> args);
 	std::optional<EntityRecord> record(EntityId entity) const;
 	// Its local transform as scripts see it, without copying the rest of the entity.
 	Transform transform_of(EntityId entity) const;
@@ -213,6 +216,14 @@ private:
 	std::map<EntityId, Transform> moved_;  // Local transforms scripts set, not applied yet.
 	std::set<EntityId> destroyed_;         // Not applied yet.
 	std::set<EntityId> waiting_;           // Attached, not started.
+	struct DeferredEvent {
+		EntityId entity = 0;
+		std::string callback;
+		std::vector<Value> args;
+	};
+	static constexpr std::size_t max_deferred_events = 4096;
+	std::vector<DeferredEvent> deferred_;  // Events a tick over its script budget could not deliver, oldest first.
+	bool deferred_overflowed_ = false;     // Reported that some were dropped, until none wait.
 	std::vector<ClipRequest> clips_;
 	std::vector<gameplay::EffectEvent> effects_;
 	std::vector<EntityId> ragdolls_;

@@ -1,0 +1,27 @@
+== minexp100, 1 tick: 139 ms wall (process, loading included), exit 0
+   local c = string.rep("b", 100000) .. "a"
+   local s = string.rep("a", 100000)
+   self.note = tostring(string.find(s, "[" .. c .. "]-$"))
+   script_error_count 1
+   error: /Game/Scripts/Sandbox:29: /Game/Scripts/Sandbox:29: took too long: more than 10000000 instructions in one call
+== upper, 1 tick: 136 ms wall (process, loading included), exit 0
+   local s = string.rep("x", 1 << 24)
+   for i = 1, 200 do local u = s:upper() end
+   self.note = "done"
+   script_error_count 1
+   error: /Game/Scripts/Sandbox:28: /Game/Scripts/Sandbox:28: took too long: more than 10000000 instructions in one call
+== cmp, 1 tick: 151 ms wall (process, loading included), exit 0
+   local a = string.rep("x", 1 << 23)
+   local b = string.rep("x", 1 << 23)
+   local k = 0
+   for i = 1, 300 do if a < b then k = k + 1 end end
+   self.note = "done" .. k
+   script_error_count 1
+   error: /Game/Scripts/Sandbox:30: /Game/Scripts/Sandbox:30: took too long: more than 10000000 instructions in one call
+== load, 1 tick: 89 ms wall (process, loading included), exit 0
+   local s = "a=1 "
+   for i = 1, 22 do s = s .. s end
+   for i = 1, 10 do local f = load(s) end
+   self.note = "done"
+   script_error_count 1
+   error: /Game/Scripts/Sandbox:29: /Game/Scripts/Sandbox:29: took too long: more than 10000000 instructions in one call

@@ -99,6 +99,7 @@ struct World {
 
 	std::shared_ptr<const gameplay::InputBindings> input_names; // The game's input names (Milestone 10); null: the defaults.
 	std::function<std::optional<GraphView>(EntityId)> graphs;   // The host's graph animators (Milestone 11); null: none.
+	RuntimeLimits limits;                                       // The scripts' budgets; the defaults unless a test sets them.
 
 	void begin()
 	{
@@ -114,6 +115,7 @@ struct World {
 		};
 		setup.input = input_names;
 		setup.graphs = graphs;
+		setup.limits = limits;
 		scripts = ScriptWorld::create(scene, bus, *physics, game.get(), fixed_step, std::move(setup));
 		ENGINE_REQUIRE(scripts != nullptr);
 	}
@@ -1151,4 +1153,98 @@ return S
 	ENGINE_CHECK(placed.x > 2);
 	ENGINE_CHECK(std::abs(placed.z) < 1);
 	ENGINE_CHECK(w.errors().empty());
+}
+
+// Fix F2: a tick's calls share one budget (RuntimeLimits::instructions_per_tick). The call that goes over is stopped
+// and names its instance; a start the spent budget would skip waits for the next tick instead, and every tick has a
+// budget of its own.
+ENGINE_TEST(a_tick_over_its_budget_stops_one_call_and_start_waits_for_the_next_tick)
+{
+	World w;
+	w.script("Heavy", R"lua(local S = {}
+function S:start()
+	local s = 0
+	for i = 1, 450000 do s = s + i end
+end
+return S
+)lua");
+	w.script("Light", R"lua(local S = {}
+function S:start() print("start") end
+function S:tick() print("tick") end
+return S
+)lua");
+	w.limits = RuntimeLimits{std::size_t{64} << 20, 1'000'000, 1'500'000};
+	const EntityId first = w.add("Heavy 1", {}, World::scripted("Heavy"));
+	const EntityId second = w.add("Heavy 2", {}, World::scripted("Heavy"));
+	const EntityId light = w.add("Light", {}, World::scripted("Light"));
+	w.begin();
+	w.tick();
+	ENGINE_CHECK(w.lines().empty());
+	const auto errors = w.errors();
+	ENGINE_REQUIRE(errors.size() == 1);
+	ENGINE_CHECK_EQ(errors[0].entity, second);
+	ENGINE_CHECK_EQ(errors[0].callback, std::string("start"));
+	ENGINE_CHECK(errors[0].message.find("instructions in this tick") != std::string::npos);
+	ENGINE_CHECK(w.scripts->runtime().enabled(first));
+	ENGINE_CHECK(w.scripts->runtime().enabled(second)); // It only crossed the line (review of fix F2).
+	ENGINE_CHECK(w.scripts->runtime().enabled(light));
+	w.ticks(2);
+	ENGINE_CHECK(w.lines() == (std::vector<std::string>{"start", "tick", "tick"}));
+	ENGINE_CHECK(w.errors().empty());
+}
+
+// Events a tick over its budget could not deliver (on_damage, on_death...) wait for the next tick, as start does,
+// rather than being lost (review of fix F2): the score a kill awards in on_death still comes.
+ENGINE_TEST(events_after_a_tick_over_its_budget_come_the_next_tick)
+{
+	World w;
+	w.script("Watch", R"lua(local S = {}
+function S:on_damage(amount, cause) print("hurt", amount, cause) end
+function S:on_death() print("dead") end
+return S
+)lua");
+	w.script("Referee", R"lua(local S = {}
+function S:tick()
+	local t = engine.ticks()
+	if t == 1 or t == 2 then engine.find("Target"):damage(30) end
+end
+return S
+)lua");
+	w.script("Hog", R"lua(local S = {}
+function S:tick()
+	if engine.ticks() > 2 then return end
+	local s = 0
+	for i = 1, 450000 do s = s + i end
+end
+return S
+)lua");
+	w.limits = RuntimeLimits{std::size_t{64} << 20, 1'000'000, 1'500'000};
+	w.rules();
+	w.add("Referee", {}, World::scripted("Referee"));
+	const EntityId first = w.add("Hog 1", {}, World::scripted("Hog"));
+	const EntityId second = w.add("Hog 2", {}, World::scripted("Hog"));
+	Components target = World::scripted("Watch");
+	target.colliders = {box({0.5, 0.5, 0.1})};
+	target.behaviors = {{"health", {{"max", 50}}}, {"target", {{"points", 100}}}};
+	w.add("Target", at(0, 1.5, -5), target);
+	w.begin();
+	ENGINE_REQUIRE(w.game != nullptr);
+	w.tick();
+	ENGINE_CHECK(w.lines().empty()); // Hog 2 spent the tick before on_damage.
+	auto errors = w.errors();
+	ENGINE_REQUIRE(errors.size() == 1);
+	ENGINE_CHECK_EQ(errors[0].entity, second);
+	w.tick();
+	ENGINE_CHECK(w.lines() == (std::vector<std::string>{"hurt\t30\tscript"}));
+	errors = w.errors();
+	ENGINE_REQUIRE(errors.size() == 1);
+	ENGINE_CHECK_EQ(errors[0].entity, first); // Hog 2, stopped last tick, went first this one.
+	ENGINE_CHECK(w.scripts->runtime().enabled(first));
+	ENGINE_CHECK(w.scripts->runtime().enabled(second));
+	w.tick();
+	ENGINE_CHECK(w.lines() == (std::vector<std::string>{"hurt\t30\tscript", "dead"}));
+	ENGINE_CHECK(w.errors().empty());
+	w.tick();
+	ENGINE_CHECK(w.lines().empty());
+	ENGINE_CHECK(w.scripts->take_issues().empty());
 }

@@ -62,8 +62,8 @@ for the user's approval, so these are the limits of the engine as it is now.
 | Ragdolls | 64 at once (`scene_physics.h:104`), refused cleanly | 64 falling: 2.96 ms a tick headless; editor Play 49.5 fps | The hard cap comes first headless |
 | Horde agents | 4,096 per horde (`horde.h:88`), **clamped silently** | Simulation: 4,096 cost 2.2-4.5 ms a tick (60 m arena). Drawing: about **2,000-2,500** (2,500: 40 fps, GPU 23 ms) | The **level's area**, not the agent count: 1,000 agents pass 16.7 ms at about a 700 m level |
 | Horde spawners | 256 distinct; **spawner 257+ wraps to index mod 256** silently | — | Wrong points and models past 256 |
-| Lua: one call | 10,000,000 instructions; 256 MB for all scripts together; both refused cleanly | — | **No time limit inside C library calls**: one `string.find` can hang the game |
-| Lua: per tick | **none** (only per call) | Mover script instances: about **3,500** headless, about **1,000** in the editor. `engine.spawn`: about 2 calls a tick. `engine.find`: 3.3 ms per call at 10,000 entities | 16 instances just under the call limit take 595 ms a tick with no error |
+| Lua: one call | 10,000,000 instructions; 256 MB for all scripts together; both refused cleanly | — | **No time limit inside C library calls**: one `string.find` can hang the game. *Fixed since (F2, below): work outside the instructions counts, except the engine's own bindings* |
+| Lua: per tick | **none** (only per call). *Since F2: 20,000,000 instructions for all calls of a tick (about 80 ms: a safety net, not a frame budget)* | Mover script instances: about **3,500** headless, about **1,000** in the editor. `engine.spawn`: about 2 calls a tick. `engine.find`: 3.3 ms per call at 10,000 entities | 16 instances just under the call limit take 595 ms a tick with no error |
 | Animators with graphs | graph file limits (64 states, 256 transitions, 32 params, 8 points, 8 conditions, 64 KiB), refused cleanly | Headless: about **1,500** (2,100 for plain clips). Editor: about **500** | CPU, about 11.5 µs each per tick. Clip events past **1,024** in one update are dropped silently |
 | Assets in a project | content pack 1,000,000 files, 512 MiB index (code; pack limits tested) | 10,000 materials: 140 ms editing frame; 50,000: 808 ms (5800X / 3080) | The editor frame; packing 50,000 assets takes 21.8 s |
 | Networking (replication) | client decodes at most **1,024 entities** (`replication.h:97`); roster 64 players | about **560** entities fill GNS's default 256 KiB/s send rate (derived) | More than 1,024 replicated entities **disconnects every client** (code). Dead Signal sends at most 44 |
@@ -96,6 +96,18 @@ run at 7.6 fps; no count aborts, but frames slow down: 16,000 draw under 1 fps) 
 folders draw without recursion; chains 600, 1,000, 10,000 and 99,993 deep open and play; render interpolation, the
 Inspector's Parent list, hide and lock, the search filter and MCP `entity_delete` no longer cost entities times depth,
 so a 10,000-deep chain whose top moves plays at 14 fps, where it took 4.2 s a frame).
+
+**Fixed since (2026-12-21, fix F2, [`fixes/F2/runs.txt`](fixes/F2/runs.txt)):** issue 3 (work Lua does outside
+its own instructions now counts against the 10 million of a call: the C library's loops (pattern matching, `string.rep`,
+the table and `utf8` functions...), long strings made, copied and compared, many values moved, `load`'s parsing and
+`collectgarbage`. The pattern case at 1,000, 4,000 and 20,000 characters is stopped within its first tick, as are the
+review's `-` over a 100,000-byte class, a loop of `upper` on 16 MiB, `<` on two 8 MiB strings and `load` of 16 MiB)
+and issue 4 (all calls of a tick share 20 million instructions; the call that goes over is stopped and reported with the
+instance that ran most, no instance is disabled, the rest of that tick is skipped and the skipped instances go first the
+next tick; `near_x16` runs 78 ms a tick, where it took 595 ms, and every instance takes its turn). Left: the engine's
+own bindings (`engine.find` at 3.3 ms, `engine.spawn`) are not charged; a coroutine that compares long strings as table
+keys is stopped at its next hook, up to 1,000 instructions late (125 ms in the test); and the tick's budget is a safety
+net of about 80 ms, not a frame budget, so scripts that keep crossing it still run at about 12 ticks a second.
 
 ### Data written or read wrongly
 

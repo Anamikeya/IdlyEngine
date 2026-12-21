@@ -1,0 +1,65 @@
+Fix F2: Lua work outside its instructions is stopped, and a tick's scripts share one budget (known issues 3 and 4)
+=================================================================================================================
+2026-12-21, build-m8-windows-msvc-release (Release, Ninja), Ryzen 7 5800X. Headless player only, no window.
+
+Reproduction (LIMITS.md, issues 3 and 4), from the repo root:
+  python -I docs/evidence/m12-limits/horde-scripting/tools/sandbox.py <repo>/build-m8-windows-msvc-release/bin <scratch>
+      <log> <ticks> <case>...
+  python -I docs/evidence/m12-limits/fixes/F2/review/review_cases.py <repo>/build-m8-windows-msvc-release/bin <scratch>
+  before/sandbox.txt        the build before the fix (7d63a9c): pattern1000 and pattern2000 for 2 ticks, near_x16 and
+                            near_x4 for 60 ticks.
+  sandbox.txt               the build with the fix: control, pattern1000, pattern4000, pattern20k, near, near_x4,
+                            near_x16 and loop_pcall, each for 60 ticks.
+  review/review_cases.txt   the review's cases, which the first version of the fix still let run: '-' over a
+                            100,000-byte class, upper of 16 MiB in a loop, '<' on two 8 MiB strings, load of 16 MiB.
+
+Issue 3, string.find(string.rep("a", n), ".-.-b") once a tick:
+  before   n = 1,000: 757 ms a tick; 2,000: 6.1 s a tick; no error (4,000: 48.6 s; 20,000: killed at 600 s, LIMITS.md).
+  after    n = 1,000, 4,000 and 20,000: the first call fails with "took too long: more than 10000000 instructions in
+           one call (in tick, entity 5)" and the instance stops; 60 ticks take no longer than 1 (157 ms, loading
+           included). The Victim instance runs all 60 ticks.
+  The review's cases (one tick each; the time is the whole process, loading included):
+           '-' over a class of 100,000 bytes   before 6.9 s in one call, no error   after stopped, 139 ms
+           s:upper() of 16 MiB, 200 times      before 7.3 s, no error               after stopped, 136 ms
+           a < b on two equal 8 MiB strings    before about 1 s for 300, no error   after stopped, 151 ms
+           load() of a 16 MiB chunk, 10 times  before 3.5 s, no error               after stopped, 89 ms
+
+Issue 4, 16 instances each just under the per-call limit (near_x16):
+  before   617.5 ms every tick, no error (near_x4: 153.2 ms).
+  after    each tick two instances run (about 9.8 million instructions each) and the third goes over the tick's 20
+           million: its call is stopped and reported, "took too long: the scripts ran more than 20000000 instructions
+           in this tick, 401000 of them in this call; the calls left in this tick are skipped; the most this tick:
+           entity 5 (/Game/Scripts/Sandbox), 9800000 instructions". No instance is disabled. The instances that tick
+           skipped, and the one stopped, go first the next tick, so all take turns: over 60 ticks each of the 16 got
+           through 7 or 8 ticks and the Victim 7 (near_x4: each of the 4 and the Victim 30). 78 ms a tick, one error a
+           tick. One instance alone (near) is unchanged: 37.7 ms a tick, no error.
+  loop_pcall names the script's own line (/Game/Scripts/Sandbox:8), not the sandbox's pcall.
+
+Unit tests (scripting_tests, script_world_tests):
+  a_pathological_pattern_is_stopped_like_a_loop          find, match, gmatch, gsub, find in a pcall loop and '-' over
+                                                         a 100,000-byte class: 315 ms together
+  unbounded_library_loops_are_stopped                    rep of "" 2^62 times (with and without a separator), insert
+                                                         and remove on a __len of maxinteger - 1, move of 2^60, concat
+                                                         of 2^40, a 4 MiB plain find, a sort of a million: 97 ms
+  copies_comparisons_and_parsing_of_long_strings_are_stopped
+                                                         each of 15 loops over an 8 MiB string stopped in 30-125 ms:
+                                                         upper, sub, '..', '<', '==', a table key, rawequal, load,
+                                                         byte(1, 900000), '...' of 400,000 values, utf8.len,
+                                                         utf8.offset, string.packsize of 4 MiB of spaces,
+                                                         collectgarbage() over 200,000 tables, a table key in a
+                                                         coroutine (the slowest: charged at its next hook)
+  the_scripts_of_a_tick_share_one_budget                 the crossing call is stopped even through pcall and named
+                                                         with the heaviest instance; nobody is disabled; the skipped go
+                                                         first next tick; two runs give the same counts and errors
+  scripts_load_and_reload_after_a_tick_ran_over          attach, load and reload work in a spent tick; an endless top
+                                                         level still stops at the call's budget
+  an_adversarial_sort_makes_the_same_comparisons_every_run
+                                                         a McIlroy-adversary array sorted in two runs 1.1 s apart:
+                                                         251,497 comparisons both times (11,375 and 11,902 with Lua's
+                                                         clock-seeded pivot, checked by building without the fix)
+  events_after_a_tick_over_its_budget_come_the_next_tick (script_world_tests) on_damage and on_death skipped by a
+                                                         spent tick come the next tick, in order, on_death of an entity
+                                                         the game removed included
+
+Unchanged: the headless JSON (engine_player --headless, 600 ticks) of the Physics Shooter, its horde arena and
+script_stress scenes, Third Person and Dead Signal is byte for byte what the build before the fix wrote.

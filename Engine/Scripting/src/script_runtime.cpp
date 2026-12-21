@@ -2,12 +2,15 @@
 
 #include <sol/sol.hpp>
 
+#include <engine_lua_budget.h> // The patched C library's charges (cmake/thirdparty/lua_budget).
+
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <map>
 #include <new>
 #include <numbers>
@@ -57,6 +60,11 @@ std::string ScriptError::located() const
 namespace {
 
 constexpr int hook_interval = 1000; // Instructions between two looks at the budget.
+
+std::uint64_t saturating_add(std::uint64_t a, std::uint64_t b)
+{
+	return b > std::numeric_limits<std::uint64_t>::max() - a ? std::numeric_limits<std::uint64_t>::max() : a + b;
+}
 
 bool is_identifier_char(char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; }
 
@@ -111,8 +119,8 @@ std::string format_number(double value)
 constexpr const char* sandbox_setup = R"lua(
 local raw_load, raw_collect, raw_seed = load, collectgarbage, math.randomseed
 local raw_pcall, raw_xpcall, raw_resume, raw_close = pcall, xpcall, coroutine.resume, coroutine.close
-local over_budget, type, error, tostring = __over_budget, type, error, tostring
-__over_budget = nil
+local over_budget, charge_collect, type, error, tostring = __over_budget, __charge_collect, type, error, tostring
+__over_budget, __charge_collect = nil, nil
 dofile, loadfile, string.dump, warn = nil, nil, nil, nil
 local function pass_on(ok, ...)
 	if not ok and over_budget() then error((...), 0) end
@@ -132,6 +140,7 @@ load = function(chunk, name, mode, env)
 end
 collectgarbage = function(option, ...)
 	option = option or "collect"
+	if option == "collect" or option == "step" then charge_collect(option, ...) end
 	if option == "count" or option == "collect" or option == "step" then return raw_collect(option, ...) end
 	error("collectgarbage(\"" .. tostring(option) .. "\") is not allowed in scripts", 2)
 end
@@ -174,7 +183,17 @@ struct ScriptRuntime::Impl {
 	std::vector<std::string> chunk_names; // Every script and module ever compiled, for reading error messages.
 	std::vector<ScriptError> errors;
 	std::vector<ScriptOutput> output;
-	std::uint64_t instructions = 0;
+	std::uint64_t instructions = 0; // This call's, its nested calls' included.
+	int call_depth = 0;             // protected_call()s running: a script's top level can run inside a call (a spawn).
+	int loading = 0;                // build_class()es running: a script's top level, which the tick's budget spares.
+	int raising = 0;                // Set while a budget error or the message handler makes its message.
+	std::uint64_t pending = 0;      // Work charged where there was no lua_State (engine_lua_charge_later).
+	bool hook_soon = false;         // The main thread's hook is set to look at the next instruction.
+	bool tick_running = false;      // Since the first begin_tick().
+	std::uint64_t tick_used = 0;    // Every call's since the last begin_tick().
+	std::map<EntityId, std::uint64_t> tick_by_entity; // Each instance's calls since the last begin_tick().
+	std::uint64_t tick_serial = 0;                    // begin_tick()s so far.
+	std::map<EntityId, std::uint64_t> starved;        // Skipped by a spent tick, with the tick: they go first next.
 	ErrorPlace last_place;
 
 	Impl(ScriptLoader script_loader, RuntimeLimits runtime_limits, std::uint64_t seed, ScriptHost* world_host)
@@ -191,6 +210,8 @@ struct ScriptRuntime::Impl {
 		bind_values();
 		lua_pushcfunction(L, &is_over_budget);
 		lua_setglobal(L, "__over_budget"); // Taken into the sandbox's own functions, then removed.
+		lua_pushcfunction(L, &charge_collect);
+		lua_setglobal(L, "__charge_collect");
 		const auto setup = lua.safe_script(sandbox_setup, sol::script_pass_on_error, "=sandbox");
 		if (!setup.valid()) throw std::runtime_error("the script sandbox could not be set up");
 		const sol::protected_function seed_random = lua["math"]["randomseed"];
@@ -202,6 +223,11 @@ struct ScriptRuntime::Impl {
 		log.set_function("warn", [this](sol::variadic_args args, sol::this_state state) { print(state, args, true); });
 		lua.set_function("require", [this](const std::string& name) { return require(name); });
 		lua_sethook(L, &count_instructions, LUA_MASKCOUNT, hook_interval);
+		// Lua's patched sources charge their work here. Installed once for every runtime: the functions tell states of
+		// a runtime by their hook, and charge only the call that runs on this thread, so a Lua state made elsewhere (a
+		// test's) is never charged.
+		static const bool installed = (engine_lua_charge = &charge_library_work, engine_lua_later = &charge_later, true);
+		(void)installed;
 	}
 
 	static Impl& of(lua_State* L) { return **static_cast<Impl**>(lua_getextraspace(L)); }
@@ -668,33 +694,109 @@ struct ScriptRuntime::Impl {
 
 	// ---- Running ------------------------------------------------------------------------------------------------
 
-	static void count_instructions(lua_State* L, lua_Debug*)
+	[[nodiscard]] bool tick_over() const noexcept
+	{
+		return tick_running && limits.instructions_per_tick != 0 && tick_used > limits.instructions_per_tick;
+	}
+
+	// A script's top level (loading or reloading it) is spared the tick's budget, never the call's: a load must not fail
+	// because other scripts spent the tick, and an endless loop at the top level must still stop.
+	[[nodiscard]] bool over_budget() const noexcept
+	{
+		return instructions > limits.instructions_per_call || (tick_over() && loading == 0);
+	}
+
+	// The runtime whose call runs on this thread: work charged without a lua_State goes to it.
+	static inline thread_local Impl* running = nullptr;
+
+	// Counts `work` instructions, and what was charged for later, against the call and the tick. Once either is over,
+	// every later look raises again, so a script that catches the error still stops. Outside a call (compiling a script
+	// at the top level, the host pushing values) nothing counts and nothing is raised.
+	static void charge(lua_State* L, std::uint64_t work)
 	{
 		Impl& self = of(L);
-		self.instructions += hook_interval;
-		// Once over, every later look raises again, so a script that catches the error still stops.
-		if (self.instructions > self.limits.instructions_per_call)
-			luaL_error(L, "took too long: more than %I instructions in one call",
-				static_cast<lua_Integer>(self.limits.instructions_per_call));
+		if (self.call_depth == 0) return;
+		work = saturating_add(work, std::exchange(self.pending, 0));
+		self.instructions = saturating_add(self.instructions, work);
+		if (self.tick_running) self.tick_used = saturating_add(self.tick_used, work);
+		if (self.raising) return; // The message of a budget error, or the message handler: count only.
+		if (self.instructions > self.limits.instructions_per_call) {
+			raise(L, "took too long: more than " + std::to_string(self.limits.instructions_per_call) + " instructions in one call");
+		} else if (self.tick_over() && self.loading == 0) {
+			raise(L, "took too long: the scripts ran more than " + std::to_string(self.limits.instructions_per_tick)
+				+ " instructions in this tick, " + std::to_string(self.instructions)
+				+ " of them in this call; the calls left in this tick are skipped");
+		}
+	}
+
+	static void raise(lua_State* L, const std::string& message) { engine_lua_raise(L, message.c_str(), &of(L).raising); }
+
+	// Every `hook_interval` instructions, or at the next one when work was charged for later.
+	static void count_instructions(lua_State* L, lua_Debug*)
+	{
+		const int every = lua_gethookcount(L);
+		if (every != hook_interval) lua_sethook(L, &count_instructions, LUA_MASKCOUNT, hook_interval);
+		of(L).hook_soon = false;
+		charge(L, static_cast<std::uint64_t>(every));
+	}
+
+	// What a patched part of Lua did (engine_lua_budget.h). Only for states of a runtime, which all have this hook;
+	// a coroutine has its state's.
+	static void charge_library_work(lua_State* L, std::size_t work)
+	{
+		if (lua_gethook(L) != &count_instructions) return;
+		charge(L, work);
+	}
+
+	// Work done where there is no lua_State (comparing long strings in a table lookup). It is charged at the next
+	// charge or hook; the main thread's hook is set to come at its next instruction, so a script stops as soon as the
+	// work is over its budget (in a coroutine, within `hook_interval` instructions).
+	static void charge_later(std::size_t work)
+	{
+		Impl* self = running;
+		if (!self || self->call_depth == 0) return;
+		self->pending = saturating_add(self->pending, work);
+		if (self->pending >= hook_interval && !self->hook_soon) {
+			self->hook_soon = true;
+			lua_sethook(self->lua.lua_state(), &count_instructions, LUA_MASKCOUNT, 1);
+		}
+	}
+
+	// collectgarbage("collect") walks the whole heap, and "step" up to as much as it is asked for: neither is a Lua
+	// instruction, and a loop of them would otherwise run for as long as it liked. 1 per 32 bytes walked.
+	static int charge_collect(lua_State* L)
+	{
+		Impl& self = of(L);
+		std::size_t walked = self.allocator.used;
+		if (std::string_view(luaL_checkstring(L, 1)) == "step") {
+			const lua_Integer kilobytes = lua_tointegerx(L, 2, nullptr);
+			const std::size_t asked = kilobytes > 0 && kilobytes < (lua_Integer{1} << 40) ? static_cast<std::size_t>(kilobytes) << 10 : 0;
+			walked = std::min(walked, asked + (std::size_t{64} << 10));
+		}
+		charge(L, walked / 32);
+		return 0;
 	}
 
 	static int is_over_budget(lua_State* L)
 	{
-		const Impl& self = of(L);
-		lua_pushboolean(L, self.instructions > self.limits.instructions_per_call);
+		lua_pushboolean(L, of(L).over_budget());
 		return 1;
 	}
 
-	// Records where the error happened, before the stack unwinds. Runs no Lua: a __tostring could raise again.
+	// Records where the error happened, before the stack unwinds. Runs no Lua: a __tostring could raise again. The
+	// traceback it makes is counted, never stopped.
 	static int message_handler(lua_State* L)
 	{
 		Impl& self = of(L);
+		const int was_raising = std::exchange(self.raising, 1);
 		self.last_place = {};
 		lua_Debug frame{};
 		for (int level = 1; lua_getstack(L, level, &frame); ++level) {
 			if (!lua_getinfo(L, "Sl", &frame) || frame.currentline <= 0) continue;
 			std::string source = frame.source ? frame.source : "";
 			if (!source.empty() && (source[0] == '@' || source[0] == '=')) source.erase(0, 1);
+			// The sandbox's own pcall passes a budget error on: the place is the script's line that called it.
+			if (source == "sandbox") continue;
 			self.last_place.script = std::move(source);
 			self.last_place.line = frame.currentline;
 			break;
@@ -704,19 +806,33 @@ struct ScriptRuntime::Impl {
 		lua_pop(L, 1);
 		if (!lua_isstring(L, 1)) lua_pushfstring(L, "(the error is a %s value, not a message)", luaL_typename(L, 1));
 		else lua_pushvalue(L, 1);
+		self.raising = was_raising;
 		return 1;
 	}
 
-	// Calls what is on the stack: a function and `nargs` arguments. The budget starts again.
+	// Calls what is on the stack: a function and `nargs` arguments. The call's budget starts again; one inside another
+	// (a script's top level, run when a script spawns an entity) counts towards the outer one too.
 	int protected_call(int nargs, int nresults)
 	{
 		lua_State* L = lua.lua_state();
 		const int base = lua_gettop(L) - nargs;
 		lua_pushcfunction(L, &message_handler);
 		lua_insert(L, base);
+		const std::uint64_t outer = call_depth > 0 ? instructions : 0;
 		instructions = 0;
 		last_place = {};
+		++call_depth;
+		Impl* const previous = std::exchange(running, this);
 		const int status = lua_pcall(L, nargs, nresults, base);
+		running = previous;
+		--call_depth;
+		raising = 0; // A message whose making failed (out of memory) left it set.
+		instructions = saturating_add(outer, instructions);
+		if (call_depth == 0) {
+			pending = 0;
+			if (hook_soon) lua_sethook(L, &count_instructions, LUA_MASKCOUNT, hook_interval);
+			hook_soon = false;
+		}
 		lua_remove(L, base);
 		return status;
 	}
@@ -816,7 +932,9 @@ struct ScriptRuntime::Impl {
 			line.text.append(text, length);
 			lua_pop(L, 1);
 		}
+		const std::size_t bytes = line.text.size();
 		output.push_back(std::move(line));
+		charge(L, bytes / 8); // Copied twice: a long line printed in a loop counts.
 	}
 
 	// `require`: runs a module once and keeps what it returned. Errors become Lua errors at the require.
@@ -869,6 +987,11 @@ struct ScriptRuntime::Impl {
 	// Runs a script's top level and reads the class it returns, storing nothing.
 	Result<Built> build_class(const ScriptSource& script)
 	{
+		++loading;
+		struct Done {
+			int& depth;
+			~Done() { --depth; }
+		} done{loading};
 		const auto failed_with = [this](ScriptError error) -> Result<Built> {
 			const std::string message = error.located();
 			errors.push_back(std::move(error));
@@ -995,11 +1118,17 @@ struct ScriptRuntime::Impl {
 		return {};
 	}
 
-	bool call(EntityId entity, Instance& instance, std::string_view callback, std::span<const Value> args)
+	// `in_turn`: a call made on every instance (tick, late_tick), whose skipped and stopped instances go first next time.
+	bool call(EntityId entity, Instance& instance, std::string_view callback, std::span<const Value> args, bool in_turn)
 	{
 		if (!instance.enabled) return false;
 		const LoadedScript& script = scripts.at(instance.script);
 		if (!script.info.defines(callback)) return false;
+		if (tick_over()) {
+			// Skipped: this tick's budget is spent. The instance runs again next tick, among the first.
+			if (in_turn) starved.try_emplace(entity, tick_serial);
+			return false;
+		}
 		lua_State* L = lua.lua_state();
 		const int top = lua_gettop(L);
 		const sol::object function = script.cls.raw_get<sol::object>(callback);
@@ -1007,15 +1136,41 @@ struct ScriptRuntime::Impl {
 		instance.self.push(L);
 		for (const auto& arg : args) make_object(arg).push(L);
 		const int status = protected_call(1 + static_cast<int>(args.size()), 0);
+		if (tick_running) tick_by_entity[entity] = saturating_add(tick_by_entity[entity], instructions);
 		if (status != LUA_OK) {
 			ScriptError error = error_from_stack(status, instance.script);
 			error.callback = std::string(callback);
 			error.entity = entity;
+			// Stopped by the tick's budget alone: this call happened to be the one that crossed it, so the instance is
+			// not to blame and stays enabled; it keeps its place among those waiting (first, if it was waiting already).
+			// The error names the instance that ran most this tick.
+			if (tick_over() && instructions <= limits.instructions_per_call) {
+				error.message += "; " + heaviest_of_tick();
+				if (in_turn) starved.try_emplace(entity, tick_serial);
+			} else {
+				instance.enabled = false;
+				starved.erase(entity);
+			}
 			errors.push_back(std::move(error));
-			instance.enabled = false;
 		}
+		if (status == LUA_OK && in_turn) starved.erase(entity);
 		lua_settop(L, top);
 		return status == LUA_OK;
+	}
+
+	// "the most this tick: entity 4 (/Game/Scripts/Busy), 900000 instructions"
+	std::string heaviest_of_tick() const
+	{
+		EntityId most = 0;
+		std::uint64_t used = 0;
+		for (const auto& [entity, count] : tick_by_entity) {
+			if (count <= used) continue;
+			most = entity;
+			used = count;
+		}
+		const auto found = instances.find(most);
+		const std::string script = found != instances.end() ? found->second.script : std::string("?");
+		return "the most this tick: entity " + std::to_string(most) + " (" + script + "), " + std::to_string(used) + " instructions";
 	}
 };
 
@@ -1044,7 +1199,11 @@ Result<void> ScriptRuntime::attach(EntityId entity, std::string_view script, std
 	return impl_->attach(entity, script, overrides);
 }
 
-void ScriptRuntime::detach(EntityId entity) { impl_->instances.erase(entity); }
+void ScriptRuntime::detach(EntityId entity)
+{
+	impl_->instances.erase(entity);
+	impl_->starved.erase(entity);
+}
 
 bool ScriptRuntime::has_instance(EntityId entity) const { return impl_->instances.contains(entity); }
 
@@ -1062,13 +1221,35 @@ std::vector<EntityId> ScriptRuntime::instances() const
 	return ids;
 }
 
+void ScriptRuntime::begin_tick()
+{
+	impl_->tick_running = true;
+	impl_->tick_used = 0;
+	impl_->tick_by_entity.clear();
+	++impl_->tick_serial;
+}
+
+bool ScriptRuntime::tick_spent() const noexcept { return impl_->tick_over(); }
+
+std::uint64_t ScriptRuntime::tick_instructions() const noexcept { return impl_->tick_used; }
+
 std::size_t ScriptRuntime::call(std::string_view callback, std::span<const Value> args)
 {
 	// The instances there were when the call began: one a script attaches meanwhile (a spawned copy) waits for the next.
+	// Entity order, but those a spent tick skipped go first, the longest waiting first: while the scripts run over their
+	// tick's budget, each instance still gets its turn.
+	std::vector<EntityId> order = instances();
+	if (!impl_->starved.empty()) {
+		const auto since = [this](EntityId entity) {
+			const auto found = impl_->starved.find(entity);
+			return found != impl_->starved.end() ? found->second : std::numeric_limits<std::uint64_t>::max();
+		};
+		std::stable_sort(order.begin(), order.end(), [&](EntityId a, EntityId b) { return since(a) < since(b); });
+	}
 	std::size_t succeeded = 0;
-	for (const EntityId entity : instances()) {
+	for (const EntityId entity : order) {
 		const auto found = impl_->instances.find(entity);
-		if (found != impl_->instances.end() && impl_->call(entity, found->second, callback, args)) ++succeeded;
+		if (found != impl_->instances.end() && impl_->call(entity, found->second, callback, args, true)) ++succeeded;
 	}
 	return succeeded;
 }
@@ -1076,7 +1257,7 @@ std::size_t ScriptRuntime::call(std::string_view callback, std::span<const Value
 bool ScriptRuntime::call(EntityId entity, std::string_view callback, std::span<const Value> args)
 {
 	const auto found = impl_->instances.find(entity);
-	return found != impl_->instances.end() && impl_->call(entity, found->second, callback, args);
+	return found != impl_->instances.end() && impl_->call(entity, found->second, callback, args, false);
 }
 
 std::optional<Value> ScriptRuntime::field(EntityId entity, std::string_view name) const

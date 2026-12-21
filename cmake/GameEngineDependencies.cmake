@@ -130,9 +130,12 @@ if(GAMEENGINE_WITH_SCRIPTING)
 			lundump lutf8lib lvm lzio)
 		list(APPEND _lua_sources "${_lua_dir}/${lua_file}.c")
 	endforeach()
+	# Some Lua sources are patched copies that charge the work a script decides against its budget (fix F2).
+	include("${CMAKE_CURRENT_LIST_DIR}/thirdparty/lua_budget/lua_budget.cmake")
+	gameengine_patch_lua_budget(_lua_sources "${_lua_dir}")
 	set_source_files_properties(${_lua_sources} PROPERTIES LANGUAGE CXX)
 	add_library(gameengine_lua STATIC EXCLUDE_FROM_ALL ${_lua_sources})
-	target_include_directories(gameengine_lua SYSTEM PUBLIC "${_lua_dir}")
+	target_include_directories(gameengine_lua SYSTEM PUBLIC "${_lua_dir}" "${CMAKE_CURRENT_LIST_DIR}/thirdparty/lua_budget")
 	target_include_directories(gameengine_lua PRIVATE "${CMAKE_CURRENT_LIST_DIR}/thirdparty")
 	# Debug builds also check every use of Lua's C API, so a mistake in a binding stops at once.
 	target_compile_definitions(gameengine_lua PRIVATE "LUA_USER_H=\"engine_lua_user.h\"" "$<$<CONFIG:Debug>:LUA_USE_APICHECK>")

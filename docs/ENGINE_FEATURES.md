@@ -177,7 +177,9 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
 - Lua 5.4.9 compiled as C++ with a fixed string hash seed, sol2 3.5.0, ImGuiColorTextEdit [M6].
 - One Lua state per session, sandbox (no `io`, `os`, `debug`, `package`, bytecode), budget of 10 million
   instructions (about 40 ms) that `pcall` cannot swallow, 256 MB memory, `require` through the virtual file system
-  [M6].
+  [M6]. Work outside the instructions counts against it (pattern matching and the other library loops, long strings
+  made and compared, many values moved, `load`, `collectgarbage`); all calls of a tick share 20 million, with the
+  instances a spent tick skipped going first the next [M12 fix F2].
 - Script classes with typed properties (number, boolean, text, Vec3, Color, Entity, Asset), callbacks (`start`,
   `tick`, `late_tick`, hits, triggers, damage, death, clip events, `on_stop`) inside the fixed tick [M6].
 - Script Editor, hot reload in Play keeping state, Open in External Editor, Message Log links to lines [M6].

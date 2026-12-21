@@ -135,9 +135,18 @@ void ScriptWorld::pre_physics()
 	effects_.clear();
 	ragdolls_.clear();
 	graph_requests_.clear();
+	runtime_->begin_tick(); // Every call from here to the next tick shares one budget (RuntimeLimits).
+	if (deferred_.empty()) deferred_overflowed_ = false;
 	const std::vector<EntityId> starting(waiting_.begin(), waiting_.end());
 	waiting_.clear();
-	for (const EntityId id : starting) runtime_->call(id, "start");
+	for (const EntityId id : starting) {
+		// Once the tick's budget is spent, start waits for the next tick rather than being skipped for good.
+		if (runtime_->tick_spent()) waiting_.insert(id);
+		else runtime_->call(id, "start");
+	}
+	// The events a tick over its budget could not deliver, in their order, before anything new.
+	for (auto& late : std::exchange(deferred_, {}))
+		if (runtime_->has_instance(late.entity)) deliver(late.entity, late.callback, std::move(late.args));
 	const Value dt[] = {dt_};
 	runtime_->call("tick", dt);
 	input_.pressed = {};
@@ -156,7 +165,7 @@ void ScriptWorld::post_physics(std::span<const gameplay::AnimationNotice> notice
 			if (!self || !runtime_->has_instance(self)) continue;
 			std::vector<Value> args{EntityRef{other}};
 			args.insert(args.end(), rest.begin(), rest.end());
-			runtime_->call(self, callback, args);
+			deliver(self, callback, std::move(args));
 		}
 	};
 	for (const auto& event : physics_.events()) {
@@ -173,16 +182,14 @@ void ScriptWorld::post_physics(std::span<const gameplay::AnimationNotice> notice
 	if (game_) {
 		for (const auto& hurt : game_->damage_taken()) {
 			if (!runtime_->has_instance(hurt.target)) continue;
-			const Value args[] = {hurt.amount, std::string(cause_name(hurt.cause)), from_physics(hurt.point)};
-			runtime_->call(hurt.target, "on_damage", args);
+			deliver(hurt.target, "on_damage", {hurt.amount, std::string(cause_name(hurt.cause)), from_physics(hurt.point)});
 		}
 		for (const EntityId dead : game_->deaths())
-			if (runtime_->has_instance(dead)) runtime_->call(dead, "on_death");
+			if (runtime_->has_instance(dead)) deliver(dead, "on_death", {});
 	}
 	for (const auto& notice : notices) {
 		if (!runtime_->has_instance(notice.entity)) continue;
-		const Value args[] = {notice.name, from_physics(notice.point)};
-		runtime_->call(notice.entity, "on_clip_event", args);
+		deliver(notice.entity, "on_clip_event", {notice.name, from_physics(notice.point)});
 	}
 	const Value dt[] = {dt_};
 	runtime_->call("late_tick", dt);
@@ -192,12 +199,29 @@ void ScriptWorld::post_physics(std::span<const gameplay::AnimationNotice> notice
 
 void ScriptWorld::stop()
 {
+	runtime_->begin_tick(); // on_stop has a budget of its own, whatever the last tick spent.
 	runtime_->call("on_stop");
 	apply();
 	forget_gone();
 }
 
 std::vector<std::string> ScriptWorld::take_issues() { return std::exchange(issues_, {}); }
+
+void ScriptWorld::deliver(EntityId entity, std::string callback, std::vector<Value> args)
+{
+	if (!runtime_->tick_spent()) {
+		runtime_->call(entity, callback, args);
+		return;
+	}
+	// The tick's budget is spent: the event waits for the next tick, as start does, rather than being lost.
+	if (deferred_.size() < max_deferred_events) {
+		deferred_.push_back({entity, std::move(callback), std::move(args)});
+	} else if (!deferred_overflowed_) {
+		deferred_overflowed_ = true;
+		issues_.push_back("Scripts ran over their budget for many ticks running: more than "
+			+ std::to_string(max_deferred_events) + " events (on_hit, on_damage, on_death...) waited, and the later ones were dropped");
+	}
+}
 
 void ScriptWorld::apply()
 {
@@ -220,8 +244,12 @@ void ScriptWorld::apply()
 
 void ScriptWorld::forget_gone()
 {
+	// An instance with events still to deliver (on_death of an entity the game removed) stays until they are.
+	const auto has_events = [this](EntityId id) {
+		return std::any_of(deferred_.begin(), deferred_.end(), [id](const DeferredEvent& event) { return event.entity == id; });
+	};
 	for (const EntityId id : runtime_->instances())
-		if (!scene_.native(id)) {
+		if (!scene_.native(id) && !has_events(id)) {
 			runtime_->detach(id);
 			waiting_.erase(id);
 		}

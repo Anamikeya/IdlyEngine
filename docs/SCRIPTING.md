@@ -85,7 +85,8 @@ declares, after a rename, is kept and shown dimmed with **Remove**, so nothing i
 
 ### What the engine calls
 
-All are optional. They are called on the instances in the order of their entities' IDs.
+All are optional. They are called on the instances in the order of their entities' IDs (while the scripts run over
+their tick's budget, those a tick skipped go first: see "The sandbox").
 
 | Function | When |
 |---|---|
@@ -268,9 +269,38 @@ text only, and `require` finds only the project's scripts. Each script has its o
 
 - **Runaway loops** are stopped: a call that runs more than 10 million Lua instructions (about 40 ms) fails, even if it
   catches the error.
+- **Work outside the instructions counts too** (Milestone 12, fix F2). Lua's hook sees only its own instructions, so
+  the engine builds Lua with copies of some of its sources patched to charge the work a script decides, in about the
+  Lua instructions it is worth: pattern matching (`string.find`, `match`, `gmatch`, `gsub`, plain `find`),
+  `string.rep`, `upper`, `lower`, `reverse`, `pack` and `unpack`, `table.insert`, `remove`, `move`, `concat` and
+  `sort`, `utf8.len` and `utf8.offset`, every long string made (`..`, `sub`, `tostring`, any string result), `<`, `<=`
+  and `==` on long strings (a table lookup by a long string key too), returning or spreading (`...`) more than 64
+  values, the text `load` parses or `print` writes, and `collectgarbage("collect")` and `"step"` (the heap they walk). So
+  `string.find(string.rep("a", 4000), ".-.-b")`, which ran for 48 s, and a loop of `s:upper()` on a 16 MB string fail
+  after tens of milliseconds like any loop. Work whose size is known first is charged before it starts:
+  `string.rep("", 1 << 62)`, or `table.insert` on a table whose `__len` says it is huge, fails at once. Ordinary
+  string and table work costs a few hundred instructions. (`cmake/thirdparty/lua_budget` has the patches and their
+  weights.) Not charged: the engine's own functions (`engine.find`, `engine.spawn`, raycasts...), and the garbage
+  collector's work as you allocate, which follows what you allocate.
+- **A tick has a budget** (fix F2): all the calls of one tick together, of every instance (`start`, `tick`, the
+  events and `late_tick`), may run 20 million instructions (about 80 ms). The call that goes over is stopped part way,
+  as above, and reported with the instance that ran most that tick ("took too long: the scripts ran more than 20000000
+  instructions in this tick, ... of them in this call; the calls left in this tick are skipped; the most this tick:
+  entity 5 (/Game/Scripts/Spawner), 9800000 instructions"). Its own instance only crossed the line, so it is **not**
+  disabled. The calls left in that tick are skipped without an error: a skipped `start`, `on_hit`, trigger,
+  `on_damage`, `on_death` or `on_clip_event` comes the next tick, in order, before anything new (at most 4,096 wait;
+  past that they are dropped and the Message Log says so); a skipped `tick` or `late_tick` is simply missed. In `tick`
+  and `late_tick` the instances a tick skipped, and the one stopped, go first the next tick, so while the scripts keep
+  running over, each still gets its turn. A script's top level (loading or hot reloading it, or the first `engine.spawn` of it) is spared the
+  tick's budget, never the call's. Counted in instructions, not time, so a run still repeats exactly. `on_stop` has a
+  budget of its own.
 - **Memory**: the scripts of a game share 256 MB.
-- **Errors** stop only the instance that made them. The Message Log shows the script, line and function, and a toast
-  appears; the other instances and the game go on. Stop and Play again to start it afresh.
+- **Errors** stop only the instance that made them (a call stopped by the tick's budget alone stops no instance). The
+  Message Log shows the script, line and function, and a toast appears; the other instances and the game go on. Stop
+  and Play again to start it afresh.
+- **`table.sort`** takes a fixed pivot where Lua would take one from the clock, so the same input sorts the same way,
+  with the same comparisons, every run. Input built to defeat the pivot takes quadratic time, stopped by the budget like
+  any loop.
 
 ## What scripts cost
 
