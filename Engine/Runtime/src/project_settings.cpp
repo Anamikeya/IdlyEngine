@@ -186,7 +186,7 @@ Result<ProjectSettings> parse_project_settings(std::string_view text) {
     // The touch lines name the game's actions and axes, wherever its input lines are.
     if (!s.touch.empty()) {
         const auto names = gameplay::effective_bindings(s.input);
-        const auto at = [](int line) { return "line " + std::to_string(line) + ": "; };
+        const auto at = [](int at_line) { return "line " + std::to_string(at_line) + ": "; };
         if (s.touch.stick)
             if (auto ok = gameplay::check_touch_stick(*s.touch.stick, *names); !ok) return fail(ErrorCode::ParseError, at(stick_line) + ok.error().message);
         if (s.touch.look)

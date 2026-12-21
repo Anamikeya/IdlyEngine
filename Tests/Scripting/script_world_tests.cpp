@@ -675,6 +675,49 @@ return S
 	ENGINE_CHECK_EQ(errors[0].line, 14);
 }
 
+ENGINE_TEST(scripts_make_noises_for_the_horde_and_read_the_director)
+{
+	World w;
+	w.script("Caller", R"lua(local S = {}
+function S:tick()
+	local t = engine.ticks()
+	if t == 1 then
+		engine.horde.spawn(engine.find("Spawner"), 3)
+		local d = engine.horde.director()
+		self.phase = d.phase
+		self.reached = engine.horde.noise(Vec3(0, 0, -10), 5)
+		self.raised = engine.horde.add_intensity(0.9)
+	elseif t == 2 then
+		local d = engine.horde.director()
+		self.later = d.phase
+		self.peaks = d.peaks
+	elseif t == 3 then
+		engine.horde.noise(Vec3(0, 0, 0), -1)
+	end
+end
+return S
+)lua");
+	w.rules();
+	Components spawner;
+	spawner.behaviors = {{"horde_spawner", {{"rate", 0}, {"scatter", 0.5}, {"sight_range", 4}}}};
+	w.add("Spawner", at(0, 0, -10), spawner);
+	Components director;
+	director.behaviors = {{"horde_director", {{"call_radius", 0}}}};
+	w.add("Director", {}, director);
+	const auto caller = w.add("Caller", {}, World::scripted("Caller"));
+	w.begin();
+	ENGINE_REQUIRE(w.game != nullptr && w.game->horde() != nullptr);
+	w.ticks(3);
+	ENGINE_CHECK_EQ(w.text(caller, "phase"), std::string("build_up"));
+	ENGINE_CHECK_NEAR(w.number(caller, "reached"), 3.0, 0);
+	ENGINE_CHECK(w.flag(caller, "raised"));
+	ENGINE_CHECK_EQ(w.text(caller, "later"), std::string("peak"));
+	ENGINE_CHECK_NEAR(w.number(caller, "peaks"), 1.0, 0);
+	const auto errors = w.errors();
+	ENGINE_REQUIRE(errors.size() == 1);
+	ENGINE_CHECK(contains(errors[0].message, "radius"));
+}
+
 ENGINE_TEST(scripts_walk_and_jump_a_character)
 {
 	World w;

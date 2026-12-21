@@ -201,6 +201,9 @@ the end of the ticks before physics, and at the end of the events and late ticks
 | `engine.horde.set_spawning(spawner, on)` | Whether a spawner spawns by itself, at its rate (it also waits for the round to start) |
 | `engine.horde.damage(point, radius, amount)` | Hurts every agent within `radius` metres of a point, scored as shots are; how many died |
 | `engine.horde.kill_all()` | Every agent dies now, the end of a wave |
+| `engine.horde.noise(point, radius[, alert])` | A noise at a point (a car alarm, a scream): agents that have not noticed anyone and are within `radius` metres (times their `hearing`) go to look; with `alert` true they chase at once. How many it reached. Only agents whose spawner has a `sight_range` start unaware (LMS work) |
+| `engine.horde.director()` | The AI director, from a `horde_director` behavior: a table with `phase` (`"build_up"`, `"peak"`, `"fade"` or `"relax"`), `intensity` (0 to 1) and `peaks` (how many so far); `nil` without one (LMS work) |
+| `engine.horde.add_intensity(amount)` | Raises (or, negative, lowers) the director's intensity, 0 to 1: a scripted scare, a player down. `false` without a director |
 | `engine.character.move(character, x, z)` | A character (an entity with a `character_mover` behavior) heads for this horizontal velocity, m/s along world X and Z, this tick, in place of the input. Call it every tick |
 | `engine.character.jump(character)` | A jump press: it jumps on the ground, within its coyote time of leaving it, or on landing within its jump buffer |
 | `engine.character.grounded(character)`, `velocity(character)` | Whether it stood on walkable ground after the last tick; its velocity then, a `Vec3` |

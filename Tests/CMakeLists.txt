@@ -162,7 +162,7 @@ endif()
 if(TARGET engine::horde)
 	gameengine_add_test_executable(horde_tests
 		LABELS horde unit
-		SOURCES Horde/horde_tests.cpp
+		SOURCES Horde/horde_tests.cpp Horde/horde_lms_tests.cpp Horde/director_tests.cpp
 		LIBRARIES engine::horde)
 endif()
 

@@ -26,7 +26,7 @@ Reports `docs/MILESTONE_<N>_REPORT.md` say what was done and what was not.
 | `Engine/Assets` | `engine::assets`: asset database, `.meta` ids, importers (glTF, OBJ, images, `.material`, `.effect`), content packs, virtual paths |
 | `Engine/Effects` | CPU particles from `.effect` assets, visual only |
 | `Engine/Animation` | Skeletal animation on ozz (poses for skinning; never stored in the scene); `.animgraph` graphs run here (fade stack, 1D blend spaces, parameters, transitions; Milestone 11) |
-| `Engine/Horde` | Crowds simulated as one group (flow field, spatial hash), plain C++ |
+| `Engine/Horde` | Crowds simulated as one group (flow field, spatial hash), plain C++; agents that notice by sight, noise and hits, limbs that come off, a flow field with a range, and the AI director (`director.h`) (LMS work, `docs/LMS_HORDE.md`) |
 | `Engine/Scripting` | Lua runtime, sandbox and per-entity script instances (`script_world.h`); bindings in `src/script_runtime.cpp` |
 | `Engine/Runtime` | `play_session.h` (a running game, shared by the editor's Play and the player), `transform_history.h` (render interpolation: frames drawn between the last two ticks), `project_settings.h` (`Game.project`), `project_templates.h` |
 | `Engine/Package` | Cooking (`cook.h`) and Package Project (`package.h`): `<Game>.exe` + `<Game>.pak` |

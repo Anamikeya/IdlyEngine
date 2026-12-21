@@ -68,6 +68,7 @@
 #include "engine/gameplay/third_person_camera.h"
 
 #include <engine/commands/CommandBus.hpp>
+#include <engine/horde/director.h>
 #include <engine/horde/horde.h>
 #include <engine/physics/scene_physics.h>
 #include <engine/scene/Scene.hpp>
@@ -250,6 +251,12 @@ public:
 	std::size_t spawn_horde(EntityId spawner, std::size_t count);
 	bool set_horde_spawning(EntityId spawner, bool on);
 	std::size_t damage_horde(physics::Vec3 center, double radius, double amount);
+	// LMS work: a noise at a point that unaware agents within `radius` go to see (with `alert`, they chase at once);
+	// how many it reached. The AI director, or null without a horde_director behavior; intensity added to it (a
+	// scripted scare), false without one.
+	std::size_t horde_noise(physics::Vec3 at, double radius, bool alert);
+	[[nodiscard]] const horde::Director* horde_director() const noexcept;
+	bool add_horde_intensity(double amount);
 
 	// ---- Characters (Milestone 10): entities with a character_mover behavior ----
 	// Moves every character one tick, by what a script asked or by the input. The host calls it after the scripts'

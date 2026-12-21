@@ -193,7 +193,7 @@ struct ScriptRuntime::Impl {
 		lua_setglobal(L, "__over_budget"); // Taken into the sandbox's own functions, then removed.
 		const auto setup = lua.safe_script(sandbox_setup, sol::script_pass_on_error, "=sandbox");
 		if (!setup.valid()) throw std::runtime_error("the script sandbox could not be set up");
-		const sol::protected_function seed_random = lua["math"]["randomseed"];
+		const auto seed_random = lua["math"]["randomseed"].get<sol::protected_function>();
 		const auto seeded = seed_random(static_cast<lua_Integer>(seed & 0x7fff'ffff'ffff'ffffu));
 		if (!seeded.valid()) throw std::runtime_error("the script random generator could not be seeded");
 		lua.set_function("print", [this](sol::variadic_args args, sol::this_state state) { print(state, args, false); });
@@ -605,6 +605,20 @@ struct ScriptRuntime::Impl {
 			return static_cast<lua_Integer>(world().horde_damage(center, radius, amount));
 		});
 		horde.set_function("kill_all", [this] { world().horde_kill_all(); });
+		// LMS work: noises, and the AI director.
+		horde.set_function("noise", [this](const Vector3& at, double radius, sol::optional<bool> alert) {
+			return static_cast<lua_Integer>(world().horde_noise(at, radius, alert.value_or(false)));
+		});
+		horde.set_function("director", [this](sol::this_state state) -> sol::object {
+			const auto view = world().horde_director();
+			if (!view) return sol::make_object(state, sol::lua_nil);
+			sol::table t = sol::state_view(state).create_table();
+			t["phase"] = view->phase;
+			t["intensity"] = view->intensity;
+			t["peaks"] = static_cast<lua_Integer>(view->peaks);
+			return t;
+		});
+		horde.set_function("add_intensity", [this](double amount) { return world().horde_add_intensity(amount); });
 		engine["horde"] = horde;
 		// Characters (Milestone 10): engine.character, on entities with a character_mover behavior.
 		sol::table character = lua.create_table();

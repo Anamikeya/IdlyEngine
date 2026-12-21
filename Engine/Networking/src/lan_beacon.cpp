@@ -6,6 +6,7 @@
 #include <array>
 #include <cstring>
 #include <map>
+#include <type_traits>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -177,7 +178,7 @@ NetError BeaconSender::send(const BeaconInfo& info)
 	const auto bytes = encode_beacon(info);
 	const auto sent = ::sendto(impl_->udp.socket, reinterpret_cast<const char*>(bytes.data()), static_cast<Length>(bytes.size()), 0,
 		reinterpret_cast<const sockaddr*>(&impl_->target), sizeof(impl_->target));
-	return sent == static_cast<decltype(sent)>(bytes.size()) ? NetError::None : NetError::SendFailed;
+	return sent == static_cast<std::remove_cv_t<decltype(sent)>>(bytes.size()) ? NetError::None : NetError::SendFailed;
 }
 
 // ---- Listener ------------------------------------------------------------------------------------------------------

@@ -1,7 +1,10 @@
-# Hordes (Milestone 9): many characters simulated as one group on a level's ground. Plain C++ with no dependency, so
-# the editor, the runtime, games and tests all use it, and the host and clients agree on it.
+# Hordes (Milestone 9): many characters simulated as one group on a level's ground, and the AI director that paces
+# them (LMS work). Plain C++ with no dependency, so the editor, the runtime, games and tests all use it, and the host
+# and clients agree on it.
 add_library(engine_horde STATIC
+	include/engine/horde/director.h
 	include/engine/horde/horde.h
+	src/director.cpp
 	src/horde.cpp
 )
 add_library(engine::horde ALIAS engine_horde)

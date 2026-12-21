@@ -146,6 +146,9 @@ public:
 	void horde_set_spawning(EntityId spawner, bool on) override;
 	std::size_t horde_damage(const Vector3& center, double radius, double amount) override;
 	void horde_kill_all() override;
+	std::size_t horde_noise(const Vector3& at, double radius, bool alert) override;
+	std::optional<HordeDirectorView> horde_director() const override;
+	bool horde_add_intensity(double amount) override;
 	void character_move(EntityId entity, double x, double z) override;
 	void character_jump(EntityId entity) override;
 	bool character_grounded(EntityId entity) const override;

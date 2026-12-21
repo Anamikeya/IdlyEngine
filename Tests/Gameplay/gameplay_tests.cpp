@@ -1865,3 +1865,110 @@ ENGINE_TEST(shots_kill_horde_agents_for_the_spawner_s_points)
 	ENGINE_CHECK_EQ(a.game->damage_horde({0, 0, -10}, 2.5, 1000), std::size_t(3));
 	ENGINE_CHECK_EQ(a.game->hud().score, score + 60);
 }
+
+// ---- Hordes for Last Man Standing (LMS work): noticing, limbs, the director ----
+
+ENGINE_TEST(a_horde_spawner_without_the_new_values_keeps_its_agents_aware)
+{
+	Arena a;
+	a.floor();
+	a.rules(600);
+	a.player();
+	const auto spawner = horde_spawner(a, 0, -10, {{"rate", 0}});
+	a.begin();
+	ENGINE_REQUIRE(a.game->spawn_horde(spawner, 1) == 1);
+	a.tick();
+	ENGINE_CHECK(a.game->horde()->aware(0));
+	ENGINE_CHECK(a.game->horde_director() == nullptr);
+	ENGINE_CHECK(!a.game->add_horde_intensity(0.5));
+}
+
+ENGINE_TEST(an_unaware_horde_hears_a_shot_and_comes_to_look)
+{
+	Arena a;
+	a.floor();
+	a.rules(600);
+	a.player({{"fire_interval", 0.1}});
+	// Off to the side of the shot's line, 21 m off: out of its 6 m of sight, within the shot's 30 m.
+	const auto spawner = horde_spawner(a, 15, -15, {{"rate", 0}, {"scatter", 0}, {"sight_range", 6}, {"wander_speed", 0}, {"shot_noise", 30},
+											   {"speed_min", 1.5}, {"speed_max", 1.5}, {"runner_chance", 0}});
+	a.begin();
+	ENGINE_REQUIRE(a.game->spawn_horde(spawner, 1) == 1);
+	const auto* horde = a.game->horde();
+	a.ticks(60);
+	ENGINE_CHECK(!horde->aware(0));
+	ENGINE_CHECK(horde->states()[0] == horde::State::Idle);
+	const float before = horde::length(horde->positions()[0]);
+	a.tick(pressed({Action::Fire}));
+	ENGINE_REQUIRE(a.game->shots().size() == 1);
+	ENGINE_CHECK_EQ(a.game->shots()[0].horde_agent, std::uint32_t(0)); // The shot missed it...
+	ENGINE_CHECK(horde->states()[0] == horde::State::Investigate); // ...but it heard it.
+	a.ticks(60 * 4);
+	ENGINE_CHECK(horde::length(horde->positions()[0]) < before - 4);
+}
+
+ENGINE_TEST(shots_land_on_parts_when_the_spawner_has_limbs)
+{
+	Arena a;
+	a.floor();
+	a.rules(600);
+	a.player({{"damage", 25}, {"fire_interval", 0.1}});
+	const auto spawner = horde_spawner(a, 0, -6, {{"rate", 0}, {"scatter", 0}, {"health", 60}, {"limb_health", 20}, {"head_multiplier", 3},
+											  {"speed_min", 0.01}, {"speed_max", 0.01}, {"runner_chance", 0}});
+	a.begin();
+	ENGINE_REQUIRE(a.game->spawn_horde(spawner, 1) == 1);
+	a.tick();
+	// The eye is 1.5 m up: the shot lands on the chest or, on a short agent, the head; never a leg.
+	bool hit_body = false, hit_head = false;
+	const auto look = [&] {
+		for (const auto& e : a.game->horde_events()) {
+			if (e.kind == horde::EventKind::Hit || e.kind == horde::EventKind::Died) {
+				ENGINE_CHECK(e.part == horde::Part::Body || e.part == horde::Part::Head || e.part == horde::Part::LeftArm || e.part == horde::Part::RightArm);
+				hit_head |= e.part == horde::Part::Head;
+				hit_body |= e.part != horde::Part::Head;
+			}
+		}
+	};
+	a.tick(pressed({Action::Fire}));
+	ENGINE_REQUIRE(a.game->shots().size() == 1);
+	ENGINE_REQUIRE(a.game->shots()[0].horde_agent != 0);
+	look();
+	a.tick();
+	look();
+	ENGINE_CHECK(hit_body != hit_head);
+	if (hit_head) {
+		ENGINE_CHECK_EQ(a.game->counters().horde_kills, std::uint64_t(1)); // 75 of 60.
+	} else {
+		ENGINE_CHECK_EQ(a.game->counters().horde_kills, std::uint64_t(0));
+	}
+	// A leg shot from a script's point of view: the horde takes it, and the agent crawls.
+	auto* horde = a.game->horde();
+	if (horde->alive() == 1) {
+		ENGINE_CHECK(!horde->damage_part(horde->ids()[0], horde::Part::RightLeg, 20));
+		ENGINE_CHECK(horde->crawling(0));
+	}
+}
+
+ENGINE_TEST(the_director_paces_the_horde_s_spawners)
+{
+	Arena a;
+	a.floor();
+	a.rules(600);
+	a.player();
+	horde_spawner(a, 0, -20, {{"rate", 2}, {"max_alive", 100}});
+	Components director;
+	director.behaviors = {behavior("horde_director", {{"peak_at", 0.5}, {"peak_rate", 3}, {"peak_seconds", 5}, {"call_radius", 0}})};
+	a.add("Director", {}, director);
+	a.begin();
+	ENGINE_REQUIRE(a.game->horde_director() != nullptr);
+	a.tick();
+	ENGINE_CHECK(a.game->horde_director()->status().phase == horde::Phase::BuildUp);
+	ENGINE_CHECK_NEAR(a.game->horde()->spawner(0).rate, 2.0f, 1e-6f);
+	ENGINE_CHECK(a.game->add_horde_intensity(0.7));
+	a.tick();
+	ENGINE_CHECK(a.game->horde_director()->status().phase == horde::Phase::Peak);
+	ENGINE_CHECK_NEAR(a.game->horde()->spawner(0).rate, 6.0f, 1e-5f);
+	a.ticks(60 * 6);
+	ENGINE_CHECK(a.game->horde_director()->status().phase != horde::Phase::Peak);
+	ENGINE_CHECK_NEAR(a.game->horde()->spawner(0).rate, 0.0f, 1e-6f);
+}
