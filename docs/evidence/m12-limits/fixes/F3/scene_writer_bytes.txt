@@ -1,0 +1,35 @@
+Scene writer before and after fix F3, byte for byte (tools/compare_writers.cpp): each scene read once, then written by
+the writer of a0ea8ba (Serialization.cpp from git, compiled with its functions renamed) and by the fixed one.
+Files: the 8 .scene files under Samples/, Templates/ and Games/, and generated ones (gen.py limits cases that load,
+render-physics hulls 20, horde-scripting hordewrap 257, the 100,000-entity big_names district and its MCP save).
+
+Samples/PhysicsShooter/horde_arena.scene: 9048 bytes, identical
+Samples/PhysicsShooter/lighting_test.scene: 3863 bytes, identical
+Samples/PhysicsShooter/physics_shooter.scene: 30515 bytes, identical
+Samples/PhysicsShooter/script_stress.scene: 184382 bytes, identical
+Samples/PhysicsShooter/stress_test.scene: 36511 bytes, identical
+Templates/Blank/Project/Scenes/main.scene: 878 bytes, identical
+Templates/ThirdPerson/Project/Scenes/level.scene: 9621 bytes, identical
+Games/DeadSignal/project/arena.scene: 7563 bytes, identical
+<tmp>/limits/behavior_values_32.scene: 1597 bytes, identical
+<tmp>/limits/behaviors_16.scene: 1660 bytes, identical
+<tmp>/limits/colliders_64.scene: 9206 bytes, identical
+<tmp>/limits/district.scene: 1362 bytes, identical
+<tmp>/limits/header_count_100000_short.scene: read new=Malformed entity record or input limit exceeded old=Malformed entity record or input limit exceeded
+<tmp>/limits/header_count_100001.scene: read new=Scene entity limit exceeded old=Scene entity limit exceeded
+<tmp>/limits/header_count_2pow64.scene: read new=Invalid scene header or unsupported schema version old=Invalid scene header or unsupported schema version
+<tmp>/limits/matslots_64.scene: 4190 bytes, identical
+<tmp>/limits/name_256.scene: 1652 bytes, identical
+<tmp>/limits/name_257.scene: read new=Malformed entity record or input limit exceeded old=Malformed entity record or input limit exceeded
+<tmp>/limits/next_id_max.scene: 1438 bytes, identical
+<tmp>/limits/path_1024.scene: 2490 bytes, identical
+<tmp>/limits/script_props_64.scene: 1945 bytes, identical
+<tmp>/limits/script_text_4096.scene: 5545 bytes, identical
+<tmp>/limits/token_64.scene: 1397 bytes, identical
+<tmp>/big_names/district.scene: 73308152 bytes, identical
+<tmp>/big_names/limits_saved.scene: read new=ok old=Malformed COLLIDER record
+<tmp>/hordewrap_257/test.scene: 70971 bytes, identical
+<tmp>/hulls_20/test.scene: 10129 bytes, identical
+
+All 22 scenes both readers take are written identically. The 4 refused by both are refused the same way; the last
+(the 73.3 MB save) is the file only the new reader takes (issue 7).

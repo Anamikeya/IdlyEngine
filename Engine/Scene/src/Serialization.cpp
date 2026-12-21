@@ -1,4 +1,5 @@
 ﻿#include <algorithm>
+#include <array>
 #include <charconv>
 #include <engine/scene/Scene.hpp>
 #include <iomanip>
@@ -7,32 +8,15 @@
 #include <locale>
 #include <ostream>
 #include <set>
+#include <streambuf>
 #include <string>
 #include <type_traits>
 namespace engine {
 namespace {
-struct StreamState {
-    std::ios &stream;
-    std::locale locale;
-    std::ios::fmtflags flags;
-    std::streamsize precision;
-    explicit StreamState(std::ios &s)
-        : stream(s), locale(s.getloc()), flags(s.flags()), precision(s.precision()) {
-        s.imbue(std::locale::classic());
-    }
-    ~StreamState() noexcept {
-        try {
-            stream.imbue(locale);
-            stream.flags(flags);
-            stream.precision(precision);
-        } catch (...) {
-        }
-    }
-};
 class Reader {
     std::istream &in_;
     std::size_t bytes_ = 0;
-    static constexpr std::size_t byte_limit = 64 * 1024 * 1024;
+    static constexpr std::size_t byte_limit = max_scene_file_bytes;
     bool exhausted_ = false;
     static bool space(int c) {
         return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
@@ -50,6 +34,10 @@ class Reader {
 
   public:
     explicit Reader(std::istream &in) : in_(in) {}
+    // True once a read stopped at byte_limit: whatever failed then failed for the size, not for the record.
+    bool exhausted() const {
+        return exhausted_;
+    }
     bool whitespace() {
         char c = 0;
         while (space(in_.peek()))
@@ -106,6 +94,50 @@ class Reader {
     }
     bool end() {
         return whitespace() && in_.peek() == std::char_traits<char>::eof() && !in_.bad();
+    }
+};
+// The text of a scene as write_scene makes it, kept in memory until it is whole and known to fit in
+// max_scene_file_bytes; nothing goes to the caller's stream before that. Filled through a put area of its own, so
+// formatting a number costs no more than writing to a file.
+class LimitedText : public std::streambuf {
+    std::string text_;
+    std::array<char, 1 << 16> buffer_{};
+    bool over_ = false;
+    bool drain() {
+        const auto count = static_cast<std::size_t>(pptr() - pbase());
+        setp(buffer_.data(), buffer_.data() + buffer_.size());
+        if (over_ || text_.size() + count > max_scene_file_bytes) {
+            over_ = true;
+            return false;
+        }
+        text_.append(buffer_.data(), count);
+        return true;
+    }
+
+  protected:
+    int_type overflow(int_type c) override {
+        if (!drain())
+            return traits_type::eof();
+        if (!traits_type::eq_int_type(c, traits_type::eof())) {
+            *pptr() = traits_type::to_char_type(c);
+            pbump(1);
+        }
+        return traits_type::not_eof(c);
+    }
+    int sync() override {
+        return drain() ? 0 : -1;
+    }
+
+  public:
+    LimitedText() {
+        setp(buffer_.data(), buffer_.data() + buffer_.size());
+    }
+    // False when the text went past max_scene_file_bytes.
+    bool finish() {
+        return drain();
+    }
+    const std::string &text() const {
+        return text_;
     }
 };
 void write_ref(std::ostream &out, const AssetRef &ref) {
@@ -294,12 +326,15 @@ bool parse_mesh(const std::string &token, BuiltinMesh &mesh) {
     return false;
 }
 } // namespace
-Result<void> write_scene(std::ostream &out, const SceneSnapshot &s) {
+Result<void> write_scene(std::ostream &destination, const SceneSnapshot &s) {
     auto valid = Scene::validate(s);
     if (!valid)
         return valid.error();
     try {
-        StreamState guard(out);
+        // Written into memory first, so a scene too long to be read again is refused with nothing written.
+        LimitedText text;
+        std::ostream out(&text);
+        out.imbue(std::locale::classic());
         out << std::dec << std::defaultfloat << std::noshowpos
             << std::setprecision(std::numeric_limits<double>::max_digits10);
         out << "ENGINE_SCENE " << scene_format_version << ' ' << s.next_id << ' '
@@ -424,16 +459,22 @@ Result<void> write_scene(std::ostream &out, const SceneSnapshot &s) {
                 out << '\n';
             }
         }
-        if (!out)
+        if (!text.finish() || !out)
+            return fail(ErrorCode::InvalidArgument,
+                        "The scene is too big to save: written out it would be over " +
+                            std::to_string(max_scene_file_bytes >> 20) +
+                            " MiB, the most a scene file can have and still be opened; nothing was written");
+        destination.write(text.text().data(), static_cast<std::streamsize>(text.text().size()));
+        if (!destination)
             return fail(ErrorCode::ParseError, "Scene output stream failed");
         return {};
     } catch (const std::ios_base::failure &) {
         return fail(ErrorCode::ParseError, "Scene output stream threw an I/O failure");
     }
 }
-Result<SceneSnapshot> read_scene(std::istream &in) {
+namespace {
+Result<SceneSnapshot> read_records(Reader &reader) {
     try {
-        Reader reader(in);
         std::string word;
         unsigned version = 0;
         std::size_t count = 0;
@@ -589,7 +630,10 @@ Result<SceneSnapshot> read_scene(std::istream &in) {
                     BehaviorComponent b;
                     std::size_t values = 0;
                     duplicate = c.behaviors.size() >= max_behaviors_per_entity;
-                    parsed = reader.token(b.type, 32) && reader.number(values) && values <= max_behavior_values;
+                    parsed = reader.token(b.type, 32) && reader.number(values);
+                    if (parsed && values > max_behavior_values)
+                        return fail(ErrorCode::ParseError, "BEHAVIOR record with " + std::to_string(values) + " values: at most " +
+                                                               std::to_string(max_behavior_values));
                     for (std::size_t v = 0; parsed && v < values; ++v) {
                         std::pair<std::string, double> entry;
                         parsed = reader.token(entry.first, 32) && reader.number(entry.second);
@@ -675,9 +719,16 @@ Result<SceneSnapshot> read_scene(std::istream &in) {
                     l.cast_shadows = shadows == 1;
                     c.light = l;
                 }
-                if (duplicate)
-                    return fail(ErrorCode::ParseError, kind == "COLLIDER" || kind == "RAGBONE" ? "Too many " + kind + " records for one entity"
-                                                                                               : "Duplicate " + kind + " record for one entity");
+                // Kinds an entity may have many of are refused by count, with the limit; the rest once only.
+                if (duplicate) {
+                    const std::size_t most = kind == "COLLIDER"  ? max_colliders_per_entity
+                                             : kind == "RAGBONE" ? max_ragdoll_bones
+                                             : kind == "MATSLOT" ? max_material_slots
+                                             : kind == "BEHAVIOR" ? max_behaviors_per_entity
+                                                                  : 0;
+                    return fail(ErrorCode::ParseError, most ? "Too many " + kind + " records for one entity: at most " + std::to_string(most)
+                                                            : "Duplicate " + kind + " record for one entity");
+                }
                 if (!parsed)
                     return fail(ErrorCode::ParseError, "Malformed " + kind + " record");
             }
@@ -701,6 +752,16 @@ Result<SceneSnapshot> read_scene(std::istream &in) {
     } catch (const std::ios_base::failure &) {
         return fail(ErrorCode::ParseError, "Scene input stream threw an I/O failure");
     }
+}
+} // namespace
+Result<SceneSnapshot> read_scene(std::istream &in) {
+    Reader reader(in);
+    auto read = read_records(reader);
+    // The limit reached inside a record would otherwise be blamed on that record.
+    if (!read && reader.exhausted())
+        return fail(ErrorCode::ParseError, "The scene file is over " + std::to_string(max_scene_file_bytes >> 20) +
+                                               " MiB, the most a scene file can have; it was not read");
+    return read;
 }
 
 } // namespace engine

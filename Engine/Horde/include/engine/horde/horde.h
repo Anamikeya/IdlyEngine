@@ -39,7 +39,7 @@ enum class State : std::uint8_t { Chase, Attack, Hit, Dying };
 
 // What a spawner makes. Ranges are picked from per agent, by the world's random numbers.
 struct AgentKind {
-	std::uint8_t look = 0;          // Which model the renderer draws it with.
+	std::uint32_t look = 0;         // Which model the renderer draws it with: the game gives its spawner's index.
 	std::uint8_t variations = 1;    // How many tints or textures that look has; each agent gets one.
 	float health = 60;
 	float speed_min = 1.1f, speed_max = 1.6f; // Metres a second.
@@ -140,7 +140,7 @@ public:
 	const std::vector<Clip> &clips() const { return clip_; }
 	const std::vector<float> &clip_times() const { return clip_time_; }
 	const std::vector<float> &scales() const { return scale_; }
-	const std::vector<std::uint8_t> &looks() const { return look_; }
+	const std::vector<std::uint32_t> &looks() const { return look_; }
 	const std::vector<std::uint8_t> &variations() const { return variation_; }
 	const std::vector<State> &states() const { return state_; }
 	const std::vector<float> &healths() const { return health_; }
@@ -182,7 +182,8 @@ private:
 		interval_;
 	std::vector<Clip> clip_;
 	std::vector<State> state_;
-	std::vector<std::uint8_t> look_, variation_;
+	std::vector<std::uint32_t> look_; // 32 bits: a game's spawner index, which went past 255 (Milestone 12, fix F3).
+	std::vector<std::uint8_t> variation_;
 	std::vector<std::uint32_t> from_spawner_;
 	std::uint32_t next_id_ = 1;
 	std::uint32_t random_;

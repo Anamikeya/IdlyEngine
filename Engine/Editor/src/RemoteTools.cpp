@@ -61,6 +61,14 @@ std::int64_t integer_argument(const Json &arguments, std::string_view name, std:
     return value && value->as_integer() ? *value->as_integer() : fallback;
 }
 
+// An entity id: any whole number from 0 to 2^64 - 1 (as_integer stops at 2^63 - 1); 0, which names no entity, for
+// anything else.
+EntityId entity_id(const Json &value) { return EntityId(value.as_unsigned().value_or(0)); }
+EntityId entity_id_argument(const Json &arguments, std::string_view name) {
+    const Json *value = arguments.find(name);
+    return value ? entity_id(*value) : 0;
+}
+
 std::string string_argument(const Json &arguments, std::string_view name) {
     const Json *value = arguments.find(name);
     return value ? value->as_string() : std::string();
@@ -629,7 +637,7 @@ struct Tools {
 
     ToolResult entity_get(const Json &arguments) const {
         const auto &scene = s.scene();
-        EntityId id = EntityId(integer_argument(arguments, "id", 0));
+        EntityId id = entity_id_argument(arguments, "id");
         const auto name = string_argument(arguments, "name");
         if (id == 0 && name.empty()) return ToolResult::error("entity_get needs an id or a name");
         const auto snapshot = scene.snapshot();
@@ -791,7 +799,7 @@ struct Tools {
     }
 
     Result<EntityId> existing(const Json &arguments, std::string_view key) const {
-        const auto id = EntityId(integer_argument(arguments, key, 0));
+        const auto id = entity_id_argument(arguments, key);
         if (!s.scene().inspect(id)) return fail(ErrorCode::NotFound, "No entity has the id " + std::to_string(id));
         return id;
     }
@@ -851,7 +859,7 @@ struct Tools {
     ToolResult entity_create(const Json &arguments) {
         const auto name = string_argument(arguments, "name");
         if (name.empty()) return ToolResult::error("An entity needs a name");
-        const auto parent = EntityId(integer_argument(arguments, "parent", 0));
+        const auto parent = entity_id_argument(arguments, "parent");
         if (parent && !s.scene().inspect(parent)) return ToolResult::error("No entity has the id " + std::to_string(parent) + " to be the parent");
         return change("Create " + name, {}, [&]() -> Result<Json> {
             EntityRecord after;
@@ -922,7 +930,7 @@ struct Tools {
         std::vector<commands::Command> deletes;
         std::set<EntityId> ids;
         for (const auto &item : arguments.find("ids")->items()) {
-            const auto id = EntityId(item.as_integer().value_or(0));
+            const auto id = entity_id(item);
             if (!s.scene().inspect(id)) return ToolResult::error("No entity has the id " + std::to_string(id));
             ids.insert(id);
         }
@@ -941,7 +949,7 @@ struct Tools {
     ToolResult entity_reparent(const Json &arguments) {
         auto id = existing(arguments, "id");
         if (!id) return ToolResult::error(id.error().message);
-        const auto parent = EntityId(integer_argument(arguments, "parent", 0));
+        const auto parent = entity_id_argument(arguments, "parent");
         if (parent && !s.scene().inspect(parent)) return ToolResult::error("No entity has the id " + std::to_string(parent) + " to be the parent");
         const auto name = name_of(id.value());
         return change(parent ? "Move " + name + " under " + name_of(parent) : "Move " + name + " to the Root", LogLink::entity(id.value(), name), [&]() -> Result<Json> {
@@ -953,7 +961,7 @@ struct Tools {
     ToolResult select(const Json &arguments) {
         std::vector<EntityId> ids;
         for (const auto &item : arguments.find("ids")->items()) {
-            const auto id = EntityId(item.as_integer().value_or(0));
+            const auto id = entity_id(item);
             if (!s.scene().inspect(id)) return ToolResult::error("No entity has the id " + std::to_string(id));
             ids.push_back(id);
         }
@@ -1544,7 +1552,7 @@ struct Tools {
     ToolResult camera_focus(const Json &arguments) {
         std::vector<EntityId> ids;
         for (const auto &item : arguments.find("ids")->items()) {
-            const auto id = EntityId(item.as_integer().value_or(0));
+            const auto id = entity_id(item);
             if (!s.scene().inspect(id)) return ToolResult::error("No entity has the id " + std::to_string(id));
             ids.push_back(id);
         }

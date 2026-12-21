@@ -41,7 +41,10 @@ In order of the entity count at which it happens:
 The worst correctness problem found: **the editor saves files it cannot open again.** A valid 100,000-entity scene
 of 61.7 MB loads, saves as 73.3 MB (the writer uses 17 significant digits) and is then refused on open, by the
 editor and by the player, with the misleading message "Malformed COLLIDER record": the reader stops at 64 MiB
-(`Serialization.cpp:35`) and reports whatever record it was reading.
+(`Serialization.cpp:35`) and reports whatever record it was reading. *Fixed since (fix F3, `fixes/F3/runs.txt`):
+reader and writer share a 256 MiB limit (`max_scene_file_bytes`, the player's own read limit); the 73.3 MB save opens
+in the editor and the player, a scene that would save over 256 MiB is refused with nothing written, and a file over
+the limit is refused as "over 256 MiB" wherever the limit falls.*
 
 ## 2. Hard limits
 
@@ -64,7 +67,7 @@ over each limit) or from MCP on a hidden editor (`mcp_*.txt`). The reader's limi
 | Script properties / script text value | 64 / 4,096 bytes | `Scene.hpp:222`; `Serialization.cpp:166,655` | Yes. 64 and 4,096 load; 65 and 4,097 refused, "Malformed SCRIPT record". |
 | Clip and bone names; ragdoll bones | 256 bytes; 256 bones | `Scene.hpp:174,192` | Read from code only. |
 | Entity ids | 64-bit, sorted, below `next_id`; the last id 2^64-2 | `Scene.hpp:18`; `Scene.cpp:297`; `CommandBus.cpp:232` | Yes. A scene whose entity is 2^64-2 and `next_id` 2^64-1 loads; MCP `entity_create` on it is refused, "Requested ID is recycled or exhausted". |
-| MCP integer arguments (ids) | at most 2^63-1 | `Engine/Remote/src/json_reader.cpp:381-385` (integers kept only if they fit in int64), `:34-39` (`as_integer` refuses 2^63 and over) | Yes. **Entities with ids of 2^63 or more cannot be reached over MCP**: `entity_get`/`entity_set` with id 18446744073709551614 answer "\"id\" must be an integer". |
+| MCP integer arguments (ids) | at most 2^63-1 | `Engine/Remote/src/json_reader.cpp:381-385` (integers kept only if they fit in int64), `:34-39` (`as_integer` refuses 2^63 and over) | Yes. **Entities with ids of 2^63 or more cannot be reached over MCP**: `entity_get`/`entity_set` with id 18446744073709551614 answer "\"id\" must be an integer". *Fixed since (fix F3): ids up to 2^64 - 1 are read and written exactly (`fixes/F3/mcp_probes.txt`).* |
 | Hierarchy depth | no limit in the scene (breadth-first, `Scene.cpp:310-322`); editor: about 550-600 | Editor Hierarchy draws recursively, `Engine/Editor/src/ui/HierarchyPanel.cpp:99-185` (`tree_node` calls itself at :182) | Yes. Headless player: 99,993 deep loads and ticks (2.0 s for one tick, 1,017 MiB). Package: 1,000 deep packs. **Editor: 550 works, 600 crashes** with `0xC00000FD` (stack overflow) about 0.3 s after start, no dialog, no log line. Over MCP, `scene_open` of a 600-deep scene answers OK (607 entities) and the editor dies before the next call: the load is fine, the frame after it overflows. That the recursion is the Hierarchy's is inferred, not traced (no symbols). *Fixed since (F1): the Hierarchy walks without recursion; 99,993 deep opens and plays in the editor.* |
 | Undo history | 128 steps | `Engine/Commands/include/engine/commands/CommandBus.hpp:146` (default), drop at `CommandBus.cpp:155`; the editor uses the default (`EditorSession.hpp:121`) | Yes. After 130 `entity_set` calls: 128 steps, the 129th undo "There is nothing to undo". **Oldest steps are dropped silently.** |
 | Commands in one transaction | 256 | `CommandBus.hpp:149`; refused at `CommandBus.cpp:212` | Yes. MCP `entity_delete` with 257 root ids: refused, "Transaction must contain 1..256 commands"; 256 work and undo as one step. The editor's own multi-moves and edits split into 256-command batches inside one undo step (`EditorSession.cpp:639,1044,1160`), so one step can hold every entity (memory per step not measured). |
@@ -185,12 +188,13 @@ pack was reached; the soft limit is load time, about 0.33 ms per asset from a fo
   cap in the player, the editor and the packager, id exhaustion, 257-command transactions, 201/501 page sizes,
   over-16-MiB MCP messages, bad `--call-timeout` values.
 - **Misleading message**: the 64 MiB limit reached inside a record names that record ("Malformed COLLIDER record");
-  65 material slots and 17 behaviors say "Duplicate ... record".
+  65 material slots and 17 behaviors say "Duplicate ... record". Fixed since (F3).
 - **Silent**: undo history drops its oldest step after 128; the editor's `--perf-log` into a folder that does not
-  exist writes nothing and still exits 0 (seen once by mistake: a relative path from the `bin` folder).
+  exist writes nothing and still exits 0 (seen once by mistake: a relative path from the `bin` folder; fixed since,
+  F3: exit 1, and the message names the option).
 - **Crash**: the editor at a hierarchy 600 deep (stack overflow, no message, unsaved work lost). Fixed since (F1).
-- **Writes what it cannot read**: scene save over 64 MiB.
-- **Unreachable**: entities with ids of 2^63 or more over MCP.
+- **Writes what it cannot read**: scene save over 64 MiB. Fixed since (F3).
+- **Unreachable**: entities with ids of 2^63 or more over MCP. Fixed since (F3).
 - **Stalls**: Play/Stop at 50,000+ entities (39-108 s with no frame); MCP calls wait for those frames, and a 1 s
   `--call-timeout` fails every call at 50,000.
 

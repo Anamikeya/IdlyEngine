@@ -503,7 +503,6 @@ EditorSession::StartupScene EditorSession::open_startup_scene(const std::filesys
 Result<void> EditorSession::save(const std::filesystem::path &path) {
     if (auto allowed = editing_only("Save"); !allowed) return allowed;
     if (path.empty()) return fail(ErrorCode::InvalidArgument, "Choose a scene filename");
-    document_ = path;
     auto temp = path; temp += ".tmp";
     std::ofstream stream(temp, std::ios::binary | std::ios::trunc);
     if (!stream) return fail(ErrorCode::InvalidState, "Cannot open temporary scene file");
@@ -511,7 +510,13 @@ Result<void> EditorSession::save(const std::filesystem::path &path) {
     stream.flush();
     const bool good = static_cast<bool>(stream);
     stream.close();
-    if (!written || !good) return fail(ErrorCode::InvalidState, "Scene write failed; original preserved");
+    if (!written || !good) {
+        std::error_code ignored;
+        std::filesystem::remove(temp, ignored);
+        // A scene too big to be opened again is refused by write_scene: say why, not only that it failed.
+        if (!written) return fail(written.error().code, written.error().message + "; the scene file was not changed");
+        return fail(ErrorCode::InvalidState, "Scene write failed; original preserved");
+    }
 #ifdef _WIN32
     if (!MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
         return fail(ErrorCode::InvalidState, "Cannot replace scene file; original preserved");
@@ -519,15 +524,28 @@ Result<void> EditorSession::save(const std::filesystem::path &path) {
     std::error_code ec; std::filesystem::rename(temp, path, ec);
     if (ec) return fail(ErrorCode::InvalidState, ec.message());
 #endif
+    // Only once the file is there: a save that failed leaves the scene named as it was (Milestone 12, fix F3).
+    document_ = path;
     mark_clean();
     store_view_state();
     return {};
 }
+namespace {
+// A scene file read_scene would refuse for its size, refused from the size alone without reading it all first (that
+// took 6 s for a 256 MiB file, with the editor waiting), in read_scene's words.
+Result<SceneSnapshot> read_scene_file(std::istream &stream, const std::filesystem::path &path) {
+    std::error_code ec;
+    if (const auto size = std::filesystem::file_size(path, ec); !ec && size > max_scene_file_bytes)
+        return fail(ErrorCode::ParseError, "The scene file is over " + std::to_string(max_scene_file_bytes >> 20) +
+                                               " MiB, the most a scene file can have; it was not read");
+    return read_scene(stream);
+}
+} // namespace
 Result<void> EditorSession::load(const std::filesystem::path &path) {
     if (auto allowed = editing_only("Load"); !allowed) return allowed;
     std::ifstream stream(path, std::ios::binary);
     if (!stream) return fail(ErrorCode::NotFound, "Cannot open scene file");
-    auto snapshot = read_scene(stream);
+    auto snapshot = read_scene_file(stream, path);
     if (!snapshot) return snapshot.error();
     pending_document_ = DocumentEdit{document_, path};
     auto r = execute(commands::ReplaceScene{std::move(snapshot.value())}, "Load Scene");
@@ -1122,7 +1140,7 @@ Result<EditorSession::FixUpReport> EditorSession::fix_up_redirectors() {
     }
     for (const auto &file : files) {
         std::ifstream in(file, std::ios::binary);
-        auto snapshot = read_scene(in);
+        auto snapshot = read_scene_file(in, file);
         in.close();
         if (!snapshot) { report.kept.push_back(file.generic_string() + " could not be read: " + snapshot.error().message); continue; }
         std::size_t changed = 0;
@@ -1532,7 +1550,7 @@ void EditorSession::load_play_scene(const std::string &name) {
     else {
         std::ifstream stream(project_ / utf8_file(name), std::ios::binary);
         if (!stream) snapshot = fail(ErrorCode::NotFound, "it is not in the project " + project_.generic_string());
-        else snapshot = read_scene(stream);
+        else snapshot = read_scene_file(stream, project_ / utf8_file(name));
     }
     // A scene that cannot be had is the script's error to see, as the player logs it; the game goes on where it is.
     const auto refuse = [&](const std::string &why) {

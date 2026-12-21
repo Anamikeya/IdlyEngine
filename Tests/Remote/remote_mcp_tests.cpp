@@ -127,6 +127,38 @@ ENGINE_TEST(json_round_trips_through_text)
 	ENGINE_CHECK_EQ(to_json(list), std::string("[1,\"two\"]"));
 }
 
+// Milestone 12, fix F3: an entity id of 2^63 or more (ids are unsigned 64-bit) was refused, "\"id\" must be an
+// integer", and written back as a rounded double. Whole numbers up to 2^64 - 1 are now read and written exactly.
+ENGINE_TEST(json_keeps_unsigned_64_bit_integers_exactly)
+{
+	for (const std::string_view text : {"9223372036854775807", "9223372036854775808", "18446744073709551614", "18446744073709551615",
+			 "[18446744073709551615,-1,0]", "{\"id\":9223372036854775809}"})
+		ENGINE_CHECK_EQ(to_json(parsed(text)), std::string(text));
+	const Json top = parsed("18446744073709551615");
+	ENGINE_CHECK(top.as_unsigned() == std::uint64_t(18446744073709551615ull));
+	ENGINE_CHECK(!top.as_integer().has_value()); // Past int64: as before.
+	ENGINE_CHECK(parsed("9223372036854775808").as_unsigned() == (std::uint64_t(1) << 63));
+	ENGINE_CHECK(parsed("7").as_unsigned() == std::uint64_t(7));
+	ENGINE_CHECK(parsed("0").as_unsigned() == std::uint64_t(0));
+	ENGINE_CHECK(parsed("4.0e0").as_unsigned() == std::uint64_t(4)); // A whole number however written.
+	// Not unsigned 64-bit: negative, fractional, too big, not a number.
+	for (const std::string_view text : {"-1", "2.5", "18446744073709551616", "1e300", "\"5\"", "null"})
+		ENGINE_CHECK(!parsed(text).as_unsigned().has_value());
+	// 2^64 and beyond stay doubles, written as before.
+	ENGINE_CHECK_EQ(to_json(parsed("18446744073709551616")), to_json(Json(18446744073709551616.0)));
+	ENGINE_CHECK_EQ(to_json(parsed("1e19")), to_json(Json(1e19)));
+	// Made in code, compared exactly.
+	ENGINE_CHECK_EQ(to_json(Json(std::uint64_t(18446744073709551614ull))), std::string("18446744073709551614"));
+	ENGINE_CHECK(Json(std::uint64_t(18446744073709551614ull)) == parsed("18446744073709551614"));
+	ENGINE_CHECK(!(Json(std::uint64_t(18446744073709551614ull)) == parsed("18446744073709551615")));
+	ENGINE_CHECK(!(parsed("9223372036854775807") == parsed("9223372036854775808")));
+	// The tool schemas take them as integers; the bounds still hold.
+	ENGINE_CHECK(check_arguments(*find_tool("entity_get"), parsed("{\"id\":18446744073709551614}")));
+	ENGINE_CHECK(check_arguments(*find_tool("entity_delete"), parsed("{\"ids\":[9223372036854775808,1]}")));
+	ENGINE_CHECK(!check_arguments(*find_tool("entity_get"), parsed("{\"id\":18446744073709551616.5}")));
+	ENGINE_CHECK(!check_arguments(*find_tool("entity_get"), parsed("{\"id\":0}")));
+}
+
 ENGINE_TEST(json_reader_refuses_what_is_not_exactly_json)
 {
 	ENGINE_CHECK(mentions(refusal(""), "ends where a value should be"));

@@ -67,7 +67,8 @@ struct PerformanceLog {
     // `took` the render call.
     void rendered(bool drawn, std::chrono::nanoseconds took, std::chrono::nanoseconds update, std::chrono::nanoseconds scripts,
                   std::chrono::nanoseconds build, const renderer::RendererStats &stats, int body_count, std::size_t animators);
-    void write(const std::filesystem::path &path, const runtime::SimulationTiming &timing, std::size_t script_instances);
+    // False when the file could not be written (its folder does not exist, say).
+    bool write(const std::filesystem::path &path, const runtime::SimulationTiming &timing, std::size_t script_instances);
 };
 
 } // namespace engine::player

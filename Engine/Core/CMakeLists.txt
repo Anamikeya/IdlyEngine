@@ -61,4 +61,7 @@ if(ENGINE_CORE_BUILD_TESTS)
     endif()
     add_test(NAME engine.core.acceptance COMMAND engine_core_tests)
     set_tests_properties(engine.core.acceptance PROPERTIES TIMEOUT 60)
+    # Writes and reads scenes of 256 MiB, the most a scene file can have (Milestone 12, fix F3): half a minute on its own.
+    add_test(NAME engine.core.scene_file_size_limit COMMAND engine_core_tests scene_file_size_limit)
+    set_tests_properties(engine.core.scene_file_size_limit PROPERTIES TIMEOUT 300)
 endif()

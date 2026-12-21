@@ -7,6 +7,9 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <cstdio>
+#include <mutex>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -30,6 +33,40 @@ std::shared_ptr<const TriangleSoup> make_triangle_soup(std::vector<Vec3> points,
 namespace {
 
 constexpr int max_sub_steps = 64;
+
+// Box3D's log lines go to stdout as its own default does, except on a thread that is making a hull: those are kept, as
+// a hull it refuses is tried again with fewer corners and only the last refusal matters.
+thread_local std::string* kept_box3d_line = nullptr;
+
+void box3d_log(const char* message)
+{
+	if (kept_box3d_line) {
+		*kept_box3d_line = message;
+		return;
+	}
+	std::printf("Box3D: %s\n", message);
+}
+
+std::once_flag box3d_log_set;
+
+// The convex hull of the points for Box3D, which takes at most B3_MAX_HULL_EDGES edges (256 half-edges). Up to 64
+// corners first, as always; a hull of so many can have more edges than that (a round bottle: 366 half-edges), so then
+// fewer corners: at 44 any hull fits (Euler: at most 3 * 44 - 6 = 126 edges), and fewer still for points it refuses
+// for another reason. Null, with Box3D's last reason in `refused`, when none works.
+b3HullData* make_hull(const std::vector<b3Vec3>& points, std::string& refused)
+{
+	kept_box3d_line = &refused;
+	b3HullData* data = nullptr;
+	for (const int corners : {64, 44, 32, 16}) {
+		refused.clear();
+		data = b3CreateHull(points.data(), static_cast<int>(points.size()), corners);
+		if (data) {
+			break;
+		}
+	}
+	kept_box3d_line = nullptr;
+	return data;
+}
 
 b3Vec3 to_b3(Vec3 v) noexcept
 {
@@ -268,6 +305,8 @@ struct PhysicsWorld::Impl {
 	float fixed_dt = 0.0f;
 	std::chrono::nanoseconds accumulator{0};
 	std::uint64_t step_count = 0;
+	// Why the last add_collider refused its shape, when there is more to say than its error code.
+	std::string refusal;
 
 	// Indexed by b3BodyId::index1; Box3D reuses slots, create_body overwrites.
 	std::vector<std::uint64_t> body_keys;
@@ -463,6 +502,7 @@ PhysicsResult<PhysicsWorld> PhysicsWorld::create(const WorldConfig& config)
 		return PhysicsError::WorldLimitReached;
 	}
 
+	std::call_once(box3d_log_set, [] { b3SetLogFcn(&box3d_log); });
 	b3WorldDef def = b3DefaultWorldDef();
 	def.gravity = to_b3(config.gravity);
 	def.enableSleep = config.enable_sleep;
@@ -746,6 +786,7 @@ PhysicsResult<ColliderHandle> PhysicsWorld::add_collider(BodyHandle body, const 
 	if (!valid()) {
 		return PhysicsError::InvalidWorld;
 	}
+	impl_->refusal.clear();
 	const b3BodyId body_id = decode(body);
 	if (!impl_->owns(body_id)) {
 		return PhysicsError::InvalidBody;
@@ -809,8 +850,14 @@ PhysicsResult<ColliderHandle> PhysicsWorld::add_collider(BodyHandle body, const 
 		for (std::size_t i = 0; i < points.size(); ++i) {
 			points[i] = placed(source[i], hull->local_pose, rotation, hull->scale);
 		}
-		b3HullData* data = b3CreateHull(points.data(), static_cast<int>(points.size()), 64);
+		std::string refused;
+		b3HullData* data = make_hull(points, refused);
 		if (!data) {
+			// Said through last_refusal(), not on stdout: a headless run's state can be on stdout.
+			impl_->refusal = "Box3D cannot make a convex hull of its model's points, even with 16 corners";
+			if (!refused.empty()) {
+				impl_->refusal += " (Box3D: " + refused + ")";
+			}
 			return PhysicsError::InvalidArgument;
 		}
 		shape = b3CreateHullShape(body_id, &def, data);
@@ -821,6 +868,12 @@ PhysicsResult<ColliderHandle> PhysicsWorld::add_collider(BodyHandle body, const 
 		return PhysicsError::InvalidArgument;
 	}
 	return encode(shape);
+}
+
+const std::string& PhysicsWorld::last_refusal() const noexcept
+{
+	static const std::string none;
+	return impl_ ? impl_->refusal : none;
 }
 
 PhysicsError PhysicsWorld::destroy_collider(ColliderHandle collider)

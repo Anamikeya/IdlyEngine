@@ -1,5 +1,7 @@
 ﻿#include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <engine/core/Application.hpp>
 #include <functional>
@@ -8,6 +10,7 @@
 #include <limits>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
 #include <thread>
 using namespace engine;
 using namespace engine::commands;
@@ -737,6 +740,117 @@ void format_v6() {
     const auto &old_components = loaded.value().entities[0].components;
     check(old_components.mesh->material.empty() && old_components.mesh->uv_scale_u == 1 && !old_components.body->lock_rotation && !old_components.light->cast_shadows, "Version 5 defaults");
 }
+// Milestone 12, fix F3: the editor saved a 73 MB scene the reader, stopping at 64 MiB, then refused as a "Malformed
+// COLLIDER record". Reader and writer now share max_scene_file_bytes: the writer refuses a longer scene, writing nothing,
+// and the reader names the size when it stops there, wherever it is.
+struct EndlessSpaces : std::streambuf {
+    std::string prefix;
+    std::array<char, 1 << 16> spaces{};
+    bool prefix_given = false;
+    std::size_t given = 0;
+    explicit EndlessSpaces(std::string text) : prefix(std::move(text)) { spaces.fill(' '); }
+    int_type underflow() override {
+        if (!prefix_given) {
+            prefix_given = true;
+            setg(prefix.data(), prefix.data(), prefix.data() + prefix.size());
+        } else {
+            given += spaces.size();
+            setg(spaces.data(), spaces.data(), spaces.data() + spaces.size());
+        }
+        return traits_type::to_int_type(*gptr());
+    }
+};
+void scene_file_size_limit() {
+    check(max_scene_file_bytes == std::size_t(256) << 20, "The scene file limit is 256 MiB");
+    // Stopped inside a record (a MESH whose fields never come): the size is named, not the record.
+    {
+        EndlessSpaces source("ENGINE_SCENE 8 2 1\nENTITY 1 0 \"Big\" 0 0 0 0 0 0 1 1 1 1\nCOMPONENTS 1\nMESH 1 cube");
+        std::istream in(&source);
+        const auto read = read_scene(in);
+        check(!read, "A scene past the limit was read");
+        check(read.error().message.find("over 256 MiB") != std::string::npos && read.error().message.find("MESH") == std::string::npos,
+              ("The size is named, not the record: " + read.error().message).c_str());
+        check(source.given >= max_scene_file_bytes - (1 << 16) && source.given <= max_scene_file_bytes + (1 << 16), "The reader stops at the limit");
+    }
+    // A scene that writes out longer than the limit (64 colliders an entity, numbers of 17 digits: about 26 KB an
+    // entity) is refused and nothing reaches the stream; a few entities fewer write and read back.
+    SceneSnapshot big;
+    ColliderComponent collider;
+    collider.center = {0.1, 0.2, 0.3};
+    collider.half_extents = {0.7, 0.9, 1.1};
+    collider.radius = 0.3;
+    collider.half_height = 0.7;
+    collider.density = 1000.1;
+    collider.friction = 0.3;
+    collider.restitution = 0.1;
+    collider.category = 0x7fffffffffffffffull;
+    // What one entity takes with the shortest id and with the longest the scene below has: bounds either way.
+    const auto bytes_of_one = [&](EntityId id) {
+        SceneSnapshot single;
+        single.next_id = id + 1;
+        single.entities.push_back({id, "Rock pile 0000000", 0, {}});
+        single.entities.back().components.colliders.assign(max_colliders_per_entity, collider);
+        std::ostringstream one;
+        ok(write_scene(one, single));
+        return one.view().size();
+    };
+    const std::size_t least = bytes_of_one(1), most = bytes_of_one(99999), entities = max_scene_file_bytes / least + 2;
+    big.next_id = entities + 1;
+    big.entities.reserve(entities);
+    for (std::size_t i = 0; i < entities; ++i) {
+        char name[32];
+        std::snprintf(name, sizeof name, "Rock pile %07zu", i);
+        big.entities.push_back({EntityId(i + 1), name, 0, {}});
+        big.entities.back().components.colliders.assign(max_colliders_per_entity, collider);
+    }
+    std::ostringstream out;
+    const auto refused = write_scene(out, big);
+    check(!refused, "A scene too big to read again was written");
+    check(refused.error().message.find("too big to save") != std::string::npos && refused.error().message.find("256 MiB") != std::string::npos,
+          ("The refusal says why: " + refused.error().message).c_str());
+    check(out.view().empty() && out.good(), "Nothing was written");
+    // Under the limit: written whole and read back the same.
+    big.entities.resize(max_scene_file_bytes / most - 2);
+    big.next_id = big.entities.size() + 1;
+    std::stringstream fits;
+    ok(write_scene(fits, big));
+    check(fits.view().size() <= max_scene_file_bytes && fits.view().size() > max_scene_file_bytes / 100 * 99, "Close to the limit");
+    auto back = read_scene(fits);
+    ok(back);
+    check(back.value() == big, "A scene just under the limit reads back the same");
+}
+// Milestone 12, fix F3: a 65th material slot and a 17th behavior were refused as "Duplicate ... record"; it is the count.
+void count_limits_are_named() {
+    const auto refusal = [](const std::string &records) {
+        std::istringstream in("ENGINE_SCENE 8 2 1\nENTITY 1 0 \"E\" 0 0 0 0 0 0 1 1 1 1\n" + records);
+        const auto read = read_scene(in);
+        return read ? std::string("accepted") : read.error().message;
+    };
+    const auto many = [](std::size_t count, const std::string &record) {
+        std::string text = "COMPONENTS " + std::to_string(count) + "\n";
+        for (std::size_t i = 0; i < count; ++i) {
+            auto line = record;
+            if (const auto at = line.find('#'); at != std::string::npos) line.replace(at, 1, std::to_string(i));
+            text += line + "\n";
+        }
+        return text;
+    };
+    const std::string slots_65 = refusal(many(65, "MATSLOT 1 # 0123456789abcdef \"s.material\""));
+    check(slots_65 == "Too many MATSLOT records for one entity: at most 64", slots_65.c_str());
+    check(refusal(many(64, "MATSLOT 1 # 0123456789abcdef \"s.material\"")) == "accepted", "64 material slots load");
+    const std::string behaviors_17 = refusal(many(17, "BEHAVIOR 1 b# 0"));
+    check(behaviors_17 == "Too many BEHAVIOR records for one entity: at most 16", behaviors_17.c_str());
+    check(refusal(many(16, "BEHAVIOR 1 b# 0")) == "accepted", "16 behaviors load");
+    const std::string colliders_65 = refusal(many(65, "COLLIDER 1 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.6 0 0 0 1 1"));
+    check(colliders_65 == "Too many COLLIDER records for one entity: at most 64", colliders_65.c_str());
+    std::string values_33 = "COMPONENTS 1\nBEHAVIOR 1 b 33";
+    for (int i = 0; i < 33; ++i) values_33 += " k" + std::to_string(i) + " 1";
+    const std::string values = refusal(values_33 + "\n");
+    check(values == "BEHAVIOR record with 33 values: at most 32", values.c_str());
+    // Kinds an entity has once are still duplicates.
+    const std::string twice = refusal("COMPONENTS 2\nCAMERA 1 60 0.1 100 1\nCAMERA 1 60 0.1 100 1\n");
+    check(twice == "Duplicate CAMERA record for one entity", twice.c_str());
+}
 void malformed_serialization() {
     for (const auto *text :
          {"WRONG 1 1 0", "ENGINE_SCENE 2 1 0", "ENGINE_SCENE 1 0 0", "ENGINE_SCENE 1 1 100001",
@@ -1368,7 +1482,24 @@ void format_v8_animgraph() {
 }
 
 } // namespace
-int main() {
+// Run by name only, each a CTest test of its own (Engine/Core/CMakeLists.txt): too slow for the acceptance run's minute.
+const std::pair<const char *, std::function<void()>> slow_tests[] = {{"scene_file_size_limit", scene_file_size_limit}};
+int main(int argc, char **argv) {
+    if (argc == 2) {
+        for (const auto &[name, test] : slow_tests)
+            if (std::string_view(argv[1]) == name) {
+                try {
+                    test();
+                    std::cout << "PASS " << name << '\n';
+                    return 0;
+                } catch (const std::exception &e) {
+                    std::cerr << "FAIL " << name << ": " << e.what() << '\n';
+                    return 1;
+                }
+            }
+        std::cerr << "No slow test is called " << argv[1] << '\n';
+        return 1;
+    }
     const std::pair<const char *, std::function<void()>> tests[] = {
         {"creation_and_flecs", creation_and_flecs},
         {"format_v6", format_v6},
@@ -1391,6 +1522,7 @@ int main() {
         {"mesh_and_hull_colliders", mesh_and_hull_colliders},
         {"asset_references", asset_references},
         {"malformed_serialization", malformed_serialization},
+        {"count_limits_are_named", count_limits_are_named},
         {"history_bound_and_noop", history_bound_and_noop},
         {"clear_history", clear_history},
         {"thread_boundary", thread_boundary},

@@ -332,6 +332,95 @@ return Spinner
 
 } // namespace
 
+// Milestone 12, fix F3: an entity physics gave no body (here a hull of a flat model, which Box3D cannot make) hung in
+// the air with only a Box3D line on stdout. The player lists it with the content problems and says it in the game log.
+ENGINE_TEST(an_entity_physics_cannot_build_is_a_content_problem)
+{
+	const auto folder = fs::temp_directory_path() / "engine-headless-flat-hull";
+	fs::remove_all(folder);
+	fs::create_directories(folder / "Assets");
+	std::ofstream(folder / "Game.project", std::ios::binary) << "ENGINE_PROJECT 1\nname \"Flat\"\nstart_scene \"main.scene\"\n";
+	std::ofstream(folder / "Assets" / "flat.obj", std::ios::binary) << "v 0 0 0\nv 1 0 0\nv 1 0 1\nv 0 0 1\nf 1 2 3\nf 1 3 4\n";
+	{
+		SceneSnapshot scene;
+		scene.next_id = 2;
+		EntityRecord plate;
+		plate.id = 1;
+		plate.name = "Plate";
+		plate.transform.position = {0, 2, 0};
+		plate.components.body = RigidBodyComponent{};
+		plate.components.body->kind = BodyKind::Dynamic;
+		ColliderComponent hull;
+		hull.shape = ColliderShape::Hull;
+		hull.model = AssetRef{0x0123456789abcdefull, "flat.obj"};
+		plate.components.colliders = {hull};
+		scene.entities = {plate};
+		std::ofstream out(folder / "main.scene", std::ios::binary);
+		ENGINE_REQUIRE(static_cast<bool>(write_scene(out, scene)));
+	}
+	{
+		auto game = open_folder(folder);
+		HeadlessOptions options;
+		options.ticks = 3;
+		std::vector<std::string> said;
+		options.message = [&](const std::string& m) { said.push_back(m); };
+		std::ostringstream lines;
+		ENGINE_REQUIRE(static_cast<bool>(run_headless(*game, options, lines)));
+		const auto state = lines.str();
+		ENGINE_CHECK(contains(state, "\"Physics: Plate: collider 0 rejected: Box3D cannot make a convex hull of its model's points, even with 16 corners\""));
+		// Said once, in the game log's words.
+		ENGINE_CHECK_EQ(std::ranges::count_if(said, [](const std::string& m) { return m.starts_with("Content: Physics: Plate: collider 0 rejected"); }), std::ptrdiff_t(1));
+	}
+	fs::remove_all(folder);
+}
+
+// Review of fix F3: a scene with many bodies physics cannot build names the first 32 and counts the rest, so a district
+// of failing bodies neither floods the log and the state nor costs a search for each of them every frame.
+ENGINE_TEST(many_entities_without_a_body_are_named_up_to_32_and_counted)
+{
+	const auto folder = fs::temp_directory_path() / "engine-headless-flat-hulls";
+	fs::remove_all(folder);
+	fs::create_directories(folder / "Assets");
+	std::ofstream(folder / "Game.project", std::ios::binary) << "ENGINE_PROJECT 1\nname \"Flat\"\nstart_scene \"main.scene\"\n";
+	std::ofstream(folder / "Assets" / "flat.obj", std::ios::binary) << "v 0 0 0\nv 1 0 0\nv 1 0 1\nv 0 0 1\nf 1 2 3\nf 1 3 4\n";
+	{
+		SceneSnapshot scene;
+		scene.next_id = 41;
+		for (EntityId id = 1; id <= 40; ++id) {
+			EntityRecord plate;
+			plate.id = id;
+			plate.name = "Plate " + std::to_string(100 + id);
+			plate.transform.position = {double(id) * 2, 2, 0};
+			plate.components.body = RigidBodyComponent{};
+			plate.components.body->kind = BodyKind::Dynamic;
+			ColliderComponent hull;
+			hull.shape = ColliderShape::Hull;
+			hull.model = AssetRef{0x0123456789abcdefull, "flat.obj"};
+			plate.components.colliders = {hull};
+			scene.entities.push_back(plate);
+		}
+		std::ofstream out(folder / "main.scene", std::ios::binary);
+		ENGINE_REQUIRE(static_cast<bool>(write_scene(out, scene)));
+	}
+	{
+		auto game = open_folder(folder);
+		HeadlessOptions options;
+		options.ticks = 3;
+		std::vector<std::string> said;
+		options.message = [&](const std::string& m) { said.push_back(m); };
+		std::ostringstream lines;
+		ENGINE_REQUIRE(static_cast<bool>(run_headless(*game, options, lines)));
+		const auto state = lines.str();
+		// Plates 101 to 132 by name (the entities with the lowest ids), then a count of the other 8.
+		ENGINE_CHECK(contains(state, "\"Physics: Plate 101: collider 0 rejected: Box3D cannot make a convex hull"));
+		ENGINE_CHECK(contains(state, "\"Physics: Plate 132: collider 0 rejected"));
+		ENGINE_CHECK(!contains(state, "Physics: Plate 133"));
+		ENGINE_CHECK(contains(state, "\"Physics: 8 more entities have no body\""));
+		ENGINE_CHECK_EQ(std::ranges::count_if(said, [](const std::string& m) { return m.starts_with("Content: Physics: "); }), std::ptrdiff_t(33));
+	}
+	fs::remove_all(folder);
+}
+
 ENGINE_TEST(the_state_has_script_properties_and_errors_with_their_text)
 {
 	ScriptedProject project;

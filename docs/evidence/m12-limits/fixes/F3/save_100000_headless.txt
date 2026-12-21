@@ -1,0 +1,9 @@
+Headless player on the big_names project (100,000 entities, 256-byte names, an 80-byte material path on every MESH), fix F3 build:
+
+engine_player.exe --headless big_names --scene district.scene --ticks 1   (61742410 bytes)
+  Content: Material 'mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm.material' cannot be used: it is not in the asset folder
+  exit 0, 5.2 s wall
+engine_player.exe --headless big_names --scene limits_saved.scene --ticks 1   (73308152 bytes)
+  Content: Material 'mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm.material' cannot be used: it is not in the asset folder
+  exit 0, 5.6 s wall
+  The state after 1 tick (all 100,000 entities) is the same from both files, apart from the scene's name.

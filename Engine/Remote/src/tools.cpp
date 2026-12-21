@@ -55,7 +55,7 @@ constexpr std::array tools{
              "One entity in full: name, parent, children, where it is in the world, and each component as the Inspector's "
              "text (\"COMPONENT Mesh\" then one \"property value\" a line), which entity_set accepts back.",
              R"({"type":"object","properties":{)"
-             R"("id":{"type":"integer","minimum":1,"description":"The entity's id."},)"
+             R"("id":{"type":"integer","minimum":1,"maximum":18446744073709551615,"description":"The entity's id."},)"
              R"("name":{"type":"string","description":"Its name, when it is the only one with that name; give id or name."})"
              R"(},"additionalProperties":false})",
              false, true},
@@ -64,7 +64,7 @@ constexpr std::array tools{
              "built-in mesh and components given as the Inspector's text.",
              R"({"type":"object","properties":{)"
              R"("name":{"type":"string","description":"The new entity's name."},)"
-             R"("parent":{"type":"integer","minimum":0,"description":"The parent's id; 0 or none for the root."},)"
+             R"("parent":{"type":"integer","minimum":0,"maximum":18446744073709551615,"description":"The parent's id; 0 or none for the root."},)"
              R"("position":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"Local position x, y, z in metres."},)"
              R"("mesh":{"type":"string","enum":["none","cube","sphere","plane"],"description":"A built-in mesh (default cube)."},)"
              R"("components":{"type":"array","items":{"type":"string"},"description":"Components as entity_get gives them, one text each; each Collider adds a collider, in order. All are checked before the entity is made."})"
@@ -74,7 +74,7 @@ constexpr std::array tools{
              "Changes an entity in one undo step: its name, its transform, a component given as the Inspector's text "
              "(only the properties named change; a component it lacks is added), or removes a component.",
              R"({"type":"object","properties":{)"
-             R"("id":{"type":"integer","minimum":1,"description":"The entity's id."},)"
+             R"("id":{"type":"integer","minimum":1,"maximum":18446744073709551615,"description":"The entity's id."},)"
              R"("name":{"type":"string","description":"A new name."},)"
              R"("position":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"Local position x, y, z."},)"
              R"("rotation":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"Local rotation as Euler angles in degrees, x, y, z."},)"
@@ -87,20 +87,20 @@ constexpr std::array tools{
     ToolSpec{"entity_delete", "Scene",
              "Deletes entities and their children, one undo step.",
              R"({"type":"object","properties":{)"
-             R"("ids":{"type":"array","items":{"type":"integer"},"minItems":1,"description":"The entities' ids."})"
+             R"("ids":{"type":"array","items":{"type":"integer","maximum":18446744073709551615},"minItems":1,"description":"The entities' ids."})"
              R"(},"required":["ids"],"additionalProperties":false})",
              true, true},
     ToolSpec{"entity_reparent", "Scene",
              "Moves an entity under another (or to the root), keeping where it is in the world. One undo step.",
              R"({"type":"object","properties":{)"
-             R"("id":{"type":"integer","minimum":1,"description":"The entity's id."},)"
-             R"("parent":{"type":"integer","minimum":0,"description":"The new parent's id; 0 for the root."})"
+             R"("id":{"type":"integer","minimum":1,"maximum":18446744073709551615,"description":"The entity's id."},)"
+             R"("parent":{"type":"integer","minimum":0,"maximum":18446744073709551615,"description":"The new parent's id; 0 for the root."})"
              R"(},"required":["id","parent"],"additionalProperties":false})",
              true, true},
     ToolSpec{"select", "Scene",
              "Selects entities in the editor (an empty list clears the selection). Not an undo step.",
              R"({"type":"object","properties":{)"
-             R"("ids":{"type":"array","items":{"type":"integer"},"description":"The entities' ids; the first is the primary selection."})"
+             R"("ids":{"type":"array","items":{"type":"integer","maximum":18446744073709551615},"description":"The entities' ids; the first is the primary selection."})"
              R"(},"required":["ids"],"additionalProperties":false})",
              true, true},
     ToolSpec{"undo", "Scene", "Undoes the latest step in the editor's Undo History, whoever made it.",
@@ -142,7 +142,7 @@ constexpr std::array tools{
              "Gives an entity an asset: a model or texture to its mesh, a material, an effect to an emitter, a script, or an "
              "animation graph to its Animator. One undo step.",
              R"({"type":"object","properties":{)"
-             R"("entity":{"type":"integer","minimum":1,"description":"The entity's id."},)"
+             R"("entity":{"type":"integer","minimum":1,"maximum":18446744073709551615,"description":"The entity's id."},)"
              R"("asset":{"type":"string","description":"The asset's path or hex id."},)"
              R"("slot":{"type":"integer","minimum":0,"description":"For a material: the model part it is for."})"
              R"(},"required":["entity","asset"],"additionalProperties":false})",
@@ -225,7 +225,7 @@ constexpr std::array tools{
              false, true},
     ToolSpec{"camera_focus", "View", "Frames entities in the editor's view.",
              R"({"type":"object","properties":{)"
-             R"("ids":{"type":"array","items":{"type":"integer"},"minItems":1,"description":"The entities to frame."})"
+             R"("ids":{"type":"array","items":{"type":"integer","maximum":18446744073709551615},"minItems":1,"description":"The entities to frame."})"
              R"(},"required":["ids"],"additionalProperties":false})",
              true, true},
 };
@@ -247,7 +247,8 @@ bool of_type(const Json &value, std::string_view type) {
     if (type == "string") return value.is_string();
     if (type == "boolean") return value.is_bool();
     if (type == "number") return value.is_number();
-    if (type == "integer") return value.as_integer().has_value();
+    // Unsigned too: entity ids go up to 2^64 - 1 (Milestone 12, fix F3).
+    if (type == "integer") return value.as_integer().has_value() || value.as_unsigned().has_value();
     if (type == "array") return value.is_array();
     if (type == "object") return value.is_object();
     if (type == "null") return value.is_null();
@@ -259,6 +260,14 @@ Result<void> check_value(const std::string &where, const Json &value, const Json
     const Json *type = schema.find("type");
     if (type && type->is_string() && !of_type(value, type->as_string()))
         return fail(ErrorCode::InvalidArgument, where + " must be " + (type->as_string() == "integer" || type->as_string() == "array" || type->as_string() == "object" ? "an " : "a ") + type->as_string());
+    // A whole number past 2^63 - 1 only where the schema's maximum allows it, as entity ids' does: every other integer
+    // argument is read as a signed 64-bit number and would otherwise fall back to its default.
+    if (type && type->is_string() && type->as_string() == "integer" && !value.as_integer()) {
+        const Json *most = schema.find("maximum");
+        const auto most_unsigned = most ? most->as_unsigned() : std::nullopt;
+        if (!most_unsigned || *value.as_unsigned() > *most_unsigned)
+            return fail(ErrorCode::InvalidArgument, where + " must be at most " + (most ? to_json(*most) : std::string("9223372036854775807")));
+    }
     if (const Json *options = schema.find("enum")) {
         bool listed = false;
         std::string names;

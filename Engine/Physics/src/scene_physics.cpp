@@ -280,6 +280,10 @@ struct ScenePhysics::Impl {
 
 	PhysicsWorld world;
 	std::map<EntityId, Entry> entries;
+	// Entries whose issue is not empty, so asking for issues every frame costs nothing while there are none.
+	std::size_t failing = 0;
+	// Bumped whenever an entity's issue appears, changes or goes, so a host rebuilds its list only then.
+	std::uint64_t issue_revision = 0;
 	// The scene structure the entries were last mirrored from (Scene::structure_revision); 0 for none yet.
 	std::uint64_t mirrored_structure = 0;
 	bool simulating = false;
@@ -386,7 +390,16 @@ struct ScenePhysics::Impl {
 	void fail(Entry& e, std::string message) noexcept
 	{
 		destroy_body(e);
+		failing += e.issue.empty();
+		issue_revision += e.issue != message;
 		e.issue = std::move(message);
+	}
+
+	void clear_issue(Entry& e) noexcept
+	{
+		failing -= !e.issue.empty();
+		issue_revision += !e.issue.empty();
+		e.issue.clear();
 	}
 
 	// Dynamic bodies publish world poses as local transforms; that needs a rigid, uniformly scaled
@@ -455,13 +468,15 @@ struct ScenePhysics::Impl {
 		for (std::size_t i = 0; i < scaled.size(); ++i) {
 			auto collider = world.add_collider(e.handle, scaled[i]);
 			if (!collider) {
-				fail(e, "collider " + std::to_string(i) + " rejected: " + to_string(collider.error()));
+				// A hull Box3D refuses even with 16 corners (points on a plane or a line, say) is said as such, with Box3D's reason.
+				const auto& refusal = world.last_refusal();
+				fail(e, "collider " + std::to_string(i) + " rejected: " + (refusal.empty() ? std::string(to_string(collider.error())) : refusal));
 				return;
 			}
 		}
 		e.built = std::move(scaled);
 		e.built_scale = d.scale;
-		e.issue.clear();
+		clear_issue(e);
 		// A rebuilt body stays out while its entity lies as a ragdoll.
 		if (owner_disabled(id)) {
 			world.set_body_enabled(e.handle, false);
@@ -757,6 +772,7 @@ Result<void> ScenePhysics::sync(const Scene& scene)
 		for (auto it = entries.begin(); it != entries.end();) {
 			if (!std::binary_search(authored.begin(), authored.end(), it->first)) {
 				impl_->destroy_body(it->second);
+				impl_->clear_issue(it->second);
 				std::erase_if(impl_->pending, [id = it->first](const auto& p) { return p.first == id; });
 				it = entries.erase(it);
 			} else {
@@ -1328,6 +1344,25 @@ bool ScenePhysics::set_linear_velocity(EntityId entity, Vec3 velocity)
 std::span<const CollisionEvent> ScenePhysics::events() const noexcept
 {
 	return impl_->events;
+}
+
+std::uint64_t ScenePhysics::issues_revision() const noexcept
+{
+	return impl_->issue_revision;
+}
+
+std::vector<EntityIssue> ScenePhysics::issues() const
+{
+	std::vector<EntityIssue> out;
+	if (impl_->failing == 0) {
+		return out;
+	}
+	for (const auto& [id, e] : impl_->entries) {
+		if (!e.issue.empty()) {
+			out.push_back({id, e.issue});
+		}
+	}
+	return out;
 }
 
 PhysicsDiagnostics ScenePhysics::diagnostics() const

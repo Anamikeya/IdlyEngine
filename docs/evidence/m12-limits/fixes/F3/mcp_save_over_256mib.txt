@@ -1,0 +1,8 @@
+editor start to MCP up: 9671 ms; working set 1238 MiB, peak 2954 MiB
+editor_status: n=3 median 1984.6 ms, min 1926.6, max 3361.4  all 3361,1985,1927
+  entities 24000; history {"applied": 0, "steps": 0, "latest": []}; working set 2555 MiB
+scene_save to limits_saved.scene: n=1 median 9896.5 ms, min 9896.5, max 9896.5, 1 errors: The scene is too big to save: written out it would be over 256 MiB, the most a scene file can have and still be opened; nothing was written; the scene file was not changed  all 9897
+  saved bytes none; source bytes 103682739
+scene_open limits_saved.scene: n=1 median 1877.8 ms, min 1877.8, max 1877.8, 1 errors: The project has no scene limits_saved.scene; editor_status and assets_list say what there is  all 1878
+  after open: entities 24000, scene wide.scene; working set 2593 MiB, peak 2989 MiB
+editor peak working set 2989 MiB

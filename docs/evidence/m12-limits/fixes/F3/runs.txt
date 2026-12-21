@@ -1,0 +1,94 @@
+Fix F3, "Data written or read wrongly": LIMITS.md issues 7, 8, 9 and 11 and the misleading messages, reproduced again
+on 2026-12-21 with the fixed Release build (build-m8-windows-msvc-release). <tmp> is a scratch folder outside the repo.
+Editors ran with --hidden (--mcp, a scratch --mcp-dir and --config-dir through the m12-limits tools); players headless.
+
+Issue 7: the editor saved scenes it could not open
+  Before (scene-editor.md): the 100,000-entity district with 256-byte names and an 80-byte material path on every mesh,
+  61.7 MB, saved as 73.3 MB and was then refused by the editor and the player as "Malformed COLLIDER record" (the
+  reader stopped at 64 MiB).
+  After:
+  - mcp_save_100000.txt: the same district (gen.py district 99993 --name-pad 256 --matref-pad 80: 100,000 entities)
+    saved over MCP as 73,308,152 bytes in 3.9 s and opened again in 5.4 s, 100,000 entities.
+  - save_100000_headless.txt: the player plays both the source and the saved file (exit 0, about 5.5 s each); the state
+    after one tick, all 100,000 entities, is the same from both.
+  - scene_writer_bytes.txt: the saved file is byte for byte what the old writer wrote; every scene both readers take
+    (the 8 in the repo and 14 generated) is written byte for byte as before.
+  - mcp_save_over_256mib.txt: tools/gen_wide.py 24000 (24,000 entities x 16 behaviors x 32 values, 103.7 MB, about
+    300 MiB once saved with 17 digits): scene_save is refused, "The scene is too big to save: written out it would be
+    over 256 MiB, the most a scene file can have and still be opened; nothing was written; the scene file was not
+    changed". No file and no .tmp are left; the editor still names wide.scene.
+  - reader_limits_256mib_headless.txt (tools/over_256mib.py): 255 MiB of scene plays (5.6 s, 518 MiB peak); 257 MiB is
+    refused at once, "The scene ... is over 256 MiB, the most a scene file can have; it was not read", both when the
+    limit falls in trailing spaces and inside a COLLIDER record (that case used to say "Malformed COLLIDER record").
+    mcp_open_over_256mib.txt: the editor's scene_open gives the same message for both and opens the 255 MiB file.
+  - reader_limits_headless.txt: bytes_over_64mib (65 MiB), refused before as "Trailing scene content or input limit
+    exceeded", now plays.
+
+Issue 8: hulls over Box3D's 256 half-edges got no body
+  Before: WaterBottle.glb (366 half-edges at 64 corners): stdout "Box3D: hull final half edge count of 366 exceeds limit
+  of 256", no body, bottle y 1 after 120 ticks (it started at 1), exit 0, nothing in the game log.
+  After:
+  - hard_limits_headless.txt (render-physics/tools/hard_limits.py): "hull of WaterBottle.glb | exit 0 | (nothing
+    printed) | bottle y after 120 ticks 0.528 (started at 1)": it falls. Every other line is the same as before but
+    ragbone 257, which now names its limit (below).
+  - hulls_bottle_20.txt: 20 bottles dropped from y 1.0-5.8 lie at y 0.20-0.39 after 240 ticks; nothing printed, no
+    content problem.
+  - A hull refused even at 16 corners (a flat model: every point in one plane) is a content problem and a game log
+    line, "Physics: Plate: collider 0 rejected: Box3D cannot make a convex hull of its model's points, even with 16
+    corners" (headless_tests an_entity_physics_cannot_build_is_a_content_problem).
+
+Issue 9: the 257th horde spawner scored as spawner 0
+  Before (horde-scripting/hordewrap.txt): 257 and 300 spawners scored 70 (spawner 256's 1,000-point kills scored 7).
+  After (hordewrap.txt, tools/hordewrap_run.py, 60 ticks): 256 spawners score 35, 257 and 300 score 5,035 (5 x 7 +
+  5 x 1,000).
+
+Issue 11: entities with ids of 2^63 or more were out of reach over MCP
+  Before: entity_get/entity_set with id 18446744073709551614 answered "\"id\" must be an integer".
+  After (mcp_probes.txt, scene-editor/tools/mcp_probe.py on next_id_max.scene): entity_get, entity_set (position 1 2 3,
+  undo step "MCP: Edit Last"), select and entity_delete reach id 18446744073709551614 and answer it exactly; id
+  18446744073709551615 is "No entity has the id ..."; 18446744073709551616 (over 64 bits) "\"id\" must be an
+  integer". entity_create still says "Requested ID is recycled or exhausted": next_id is 2^64 - 1, so no id is left
+  (by design).
+
+Misleading messages
+  - reader_limits_headless.txt (scene-editor/tools/run_reader_limits.py on gen.py limits), before -> after:
+      matslots_65          "Duplicate MATSLOT record for one entity"  -> "Too many MATSLOT records for one entity: at most 64"
+      behaviors_17         "Duplicate BEHAVIOR record for one entity" -> "Too many BEHAVIOR records for one entity: at most 16"
+      colliders_65         "Too many COLLIDER records for one entity" -> "...: at most 64"
+      behavior_values_33   "Malformed BEHAVIOR record"                -> "BEHAVIOR record with 33 values: at most 32"
+      ragbone 257 (hard_limits_headless.txt)                           -> "Too many RAGBONE records for one entity: at most 256"
+    Every other case gives the same exit and message as before.
+  - editor_perf_log_missing_folder.txt: engine_editor --hidden ... --perf-log <tmp>\no_such_folder\perf.txt --perf-run 2
+    exits 1 at once, "Editor failed: --perf-log cannot write ...: its folder does not exist or cannot be written", and
+    creates no folder (before: exit 0, nothing written). --game-log the same.
+
+Unchanged
+  - Headless JSON (600 ticks, --state-every 30) of the shooter, the horde arena, Third Person, script_stress and
+    Dead Signal: byte for byte the same as before the fix (compared with a run of a0ea8ba's build).
+  - ctest: 100% tests passed, 0 tests failed out of 1008 (1011 after the review fixes below).
+
+After review (same slice)
+  - MCP: only entity ids (id, parent, entity, ids[]) take whole numbers past 2^63 - 1; their schemas carry
+    "maximum": 18446744073709551615. Every other integer argument refuses one ("\"index\" must be at most
+    9223372036854775807") instead of reading it as its default: entity_set remove collider/behavior with index 2^64 - 1
+    no longer removes collider 0, asset_assign slot 2^64 - 1 no longer fills slot 0, a cursor of 2^63 or more no longer
+    starts again from 0 (editor_remote_tests: integers_past_int64_are_refused_where_they_are_not_entity_ids).
+  - Player: the physics content problems are read again only when ScenePhysics::issues_revision() changes, names are
+    found by binary search, and at most 32 are named, then "Physics: <n> more entities have no body"
+    (headless_tests: many_entities_without_a_body_are_named_up_to_32_and_counted).
+  - A hull Box3D refuses says so through PhysicsWorld::last_refusal(), with Box3D's own line when it gave one; any other
+    invalid argument keeps its plain code. Nothing goes to stdout any more (a headless run's state can be there).
+    Rerun of the 20 bottles: exit 0, stdout and stderr empty, content_problems [], y 0.197 to 0.394 after 240 ticks.
+  - The editor's open, the project's asset-id fix-up and load_scene in Play refuse a file over 256 MiB from its size,
+    without reading it (before: 6.4 s with the editor waiting, mcp_open_over_256mib.txt).
+  - EditorSession::save of a scene too big to open again is tested (editor_remote_tests:
+    a_scene_too_big_to_open_again_is_not_saved, 1,100 entities of 64 script texts, about 3.4 s): the old file is
+    unchanged, no .tmp, the message names 256 MiB and "the scene file was not changed", the session keeps its scene.
+  - --perf-log / --game-log: the startup try removes a file it made, so a run that ends early leaves no empty log. The
+    player checks both the same way before its window opens and exits 1 when the final perf log cannot be written
+    (engine.player.headless_command_line).
+  - Headless JSON (600 ticks, --state-every 30) of the shooter, the horde arena, Third Person, script_stress and Dead
+    Signal: still byte for byte as a0ea8ba's build.
+
+Tools here: tools/gen_wide.py (the over-limit save), tools/over_256mib.py (files around the limit), tools/hordewrap_run.py
+(issue 9), tools/compare_writers.cpp (the old and the new writer side by side; how it is built is at its top).

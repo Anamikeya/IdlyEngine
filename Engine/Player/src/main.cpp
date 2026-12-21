@@ -173,6 +173,17 @@ Result<Arguments> parse_arguments(int argc, wchar_t **argv) {
         if (a.capture_tick > a.ticks)
             return fail(ErrorCode::InvalidArgument, "--capture-tick " + std::to_string(a.capture_tick) + " is after the last tick, " + std::to_string(a.ticks) + (ticks_given ? "" : " (--ticks' default)"));
         if (a.state_every > a.ticks) return fail(ErrorCode::InvalidArgument, "--state-every is more than --ticks");
+    } else {
+        // The logs are tried before the window opens, so a run whose log cannot be kept fails at once, saying why, as the
+        // editor's does (Milestone 12, fix F3); a file the try made is removed again.
+        for (const auto &[option, file] : {std::pair{"--perf-log", &a.perf_log}, std::pair{"--game-log", &a.game_log}}) {
+            if (file->empty()) continue;
+            std::error_code ec;
+            const bool existed = fs::exists(*file, ec);
+            if (!std::ofstream(*file, std::ios::app))
+                return fail(ErrorCode::InvalidArgument, std::string(option) + " cannot write " + path_text(*file) + ": its folder does not exist or cannot be written");
+            if (!existed) fs::remove(*file, ec);
+        }
     }
     return a;
 }
@@ -780,7 +791,10 @@ int run_player(int argc, wchar_t **argv) {
     if (!game.quit()) (void)game.choose(Choice::Quit); // Closed from the window: the scripts still hear on_stop.
     for (const auto &m : game.take_messages()) log.write("game", m);
     if (!args.perf_log.empty()) {
-        performance.write(args.perf_log, game.timing(), game.run().scripts() ? game.run().scripts()->runtime().instances().size() : 0);
+        if (!performance.write(args.perf_log, game.timing(), game.run().scripts() ? game.run().scripts()->runtime().instances().size() : 0)) {
+            log.write("error", "--perf-log could not be written to " + path_text(args.perf_log));
+            return 1;
+        }
         std::ofstream more(args.perf_log, std::ios::app);
         int width = 0, height = 0;
         glfwGetFramebufferSize(host.window, &width, &height);

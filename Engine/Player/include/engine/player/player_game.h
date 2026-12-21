@@ -29,6 +29,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -149,6 +150,11 @@ private:
     runtime::GraphIssues graph_issues_;
     std::string physics_error_;
     std::size_t issues_seen_ = 0, output_lines_ = 0;
+    // The run's physics issues as last read (at most max_physics_problems of them), the revision they were read at
+    // (none: read them again) and how many there were.
+    std::vector<physics::EntityIssue> physics_issues_;
+    std::optional<std::uint64_t> physics_issues_revision_;
+    std::size_t physics_issues_total_ = 0;
 };
 
 } // namespace engine::player

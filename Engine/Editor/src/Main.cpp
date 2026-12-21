@@ -287,6 +287,17 @@ int main(int argc, char **argv) {
         }
         if (!package_project.empty()) return package_from_command_line(package_project, package_folder);
         if (perf_run_seconds > 0 && (start_scene.empty() || perf_log.empty())) throw std::runtime_error("--perf-run needs --scene and --perf-log");
+        // The logs are tried before anything starts, so a run whose numbers could not be kept fails at once, saying why,
+        // instead of running and exiting 0 with nothing written (Milestone 12, fix F3).
+        // A file the try made is removed again, so a run that stops before writing it leaves none behind, as before.
+        for (const auto &[option, file] : {std::pair{"--perf-log", &perf_log}, std::pair{"--game-log", &game_log}}) {
+            if (file->empty()) continue;
+            std::error_code ec;
+            const bool existed = std::filesystem::exists(*file, ec);
+            if (!std::ofstream(*file, std::ios::app))
+                throw std::runtime_error(std::string(option) + " cannot write " + text_of(*file) + ": its folder does not exist or cannot be written");
+            if (!existed) std::filesystem::remove(*file, ec);
+        }
         if (!shortcuts_file.empty()) {
             const auto table = default_command_table();
             const auto written = write_text_file(shortcuts_file, shortcuts_markdown(table));
@@ -546,7 +557,8 @@ int main(int argc, char **argv) {
         }
         game_input.release(host.window);
         if (!perf_log.empty()) {
-            performance.write(perf_log, session.timing(), session.script_instances().size());
+            if (!performance.write(perf_log, session.timing(), session.script_instances().size()))
+                throw std::runtime_error("--perf-log could not be written to " + text_of(perf_log));
             std::ofstream imports(perf_log, std::ios::app);
             for (const auto &[path, ms] : ui.import_times) imports << "import_ms " << ms << ' ' << path << '\n';
             int width = 0, height = 0;

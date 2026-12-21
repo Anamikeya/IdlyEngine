@@ -1,0 +1,8 @@
+editor start to MCP up: 3364 ms; working set 396 MiB, peak 1112 MiB
+editor_status: n=3 median 1808.9 ms, min 1708.8, max 27706.3  all 27706,1809,1709
+  entities 100000; history {"applied": 0, "steps": 0, "latest": []}; working set 2088 MiB
+scene_save to limits_saved.scene: n=1 median 3854.9 ms, min 3854.9, max 3854.9  all 3855
+  saved bytes 73308152; source bytes 61742410
+scene_open limits_saved.scene: n=1 median 5387.4 ms, min 5387.4, max 5387.4  all 5387
+  after open: entities 100000, scene limits_saved.scene; working set 2234 MiB, peak 3133 MiB
+editor peak working set 3133 MiB

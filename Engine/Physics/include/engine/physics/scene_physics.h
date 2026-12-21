@@ -338,6 +338,11 @@ public:
 	// Events of the last step(). Valid until the next step(), fixed_update or reset_simulation.
 	[[nodiscard]] std::span<const CollisionEvent> events() const noexcept;
 	[[nodiscard]] PhysicsDiagnostics diagnostics() const;
+	// diagnostics().issues alone: why entities have no body. Costs nothing while there are none, so a host can ask every
+	// frame and report them (the player's content problems and game log).
+	[[nodiscard]] std::vector<EntityIssue> issues() const;
+	// Changes whenever issues() would: an issue appears, changes or goes. Starts at 0 with none.
+	[[nodiscard]] std::uint64_t issues_revision() const noexcept;
 	[[nodiscard]] DebugGeometry debug_geometry(const DebugGeometryOptions& options = {}) const;
 	[[nodiscard]] const WorldConfig& config() const noexcept;
 

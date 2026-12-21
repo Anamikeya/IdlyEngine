@@ -208,7 +208,11 @@ discovery file says it runs as administrator. The pipe's access is not widened.
 **Entity ids are never reused.** A scene's next id only grows: deleting an entity, or undoing its creation, does not
 give its id back, so an id a client holds never comes to mean another entity, redo brings an entity back under its own
 id, and script links (`e <id>`) stay right. After an undo, a new entity gets a new, higher id. Ask `scene_entities` or
-`entity_get` again rather than guessing ids.
+`entity_get` again rather than guessing ids. Ids are unsigned 64-bit: the tools take and give any id up to
+18446744073709551615 exactly, as JSON integers (before Milestone 12's fix F3 an id of 2^63 or more was refused,
+"\"id\" must be an integer"); the relay passes such numbers on unchanged. Only entity ids take whole numbers past 2^63 - 1 (their schemas' `maximum` is
+18446744073709551615); every other integer argument (`index`, `slot`, `cursor`...) refuses one, "must be at most
+9223372036854775807".
 
 ## Testing
 

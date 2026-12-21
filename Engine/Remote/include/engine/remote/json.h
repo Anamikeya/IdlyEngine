@@ -59,8 +59,9 @@ std::string json_number(double value);
 std::string json_number(float value);
 
 // A JSON value. Objects keep their members in the order they were read or added; a key appears at most once (the reader
-// refuses duplicates, set() replaces). A number read without a fraction or exponent that fits 64 bits is also kept
-// exactly as an integer, so a JSON-RPC id such as 9007199254740993 is echoed back unchanged.
+// refuses duplicates, set() replaces). A number read without a fraction or exponent that fits 64 bits, signed or
+// unsigned, is also kept exactly as an integer, so a JSON-RPC id such as 9007199254740993, or an entity id of 2^63 or
+// more (Milestone 12, fix F3), is read and written back unchanged.
 class Json {
 public:
     enum class Type : std::uint8_t { Null, Bool, Number, String, Array, Object };
@@ -92,6 +93,8 @@ public:
     double as_number() const { return type_ == Type::Number ? number_ : 0; }
     // A number that is a whole number within 64 bits; empty otherwise (2.5, 1e300, a string).
     std::optional<std::int64_t> as_integer() const;
+    // A whole number from 0 to 2^64 - 1, as an entity id is; empty otherwise (-1, 2.5, 2^64, a string).
+    std::optional<std::uint64_t> as_unsigned() const;
     const std::string &as_string() const;
 
     // Array elements or object member values, in order.
@@ -115,11 +118,14 @@ public:
 
 private:
     friend class JsonReader;
+    friend void write_json(JsonWriter &, const Json &);
     Type type_ = Type::Null;
     bool bool_ = false;
     bool integral_ = false;
+    bool above_signed_ = false; // A whole number from 2^63 to 2^64 - 1, exactly in unsigned_.
     double number_ = 0;
     std::int64_t integer_ = 0;
+    std::uint64_t unsigned_ = 0;
     std::string string_;
     std::vector<std::string> keys_; // Objects: one per element of items_.
     std::vector<Json> items_;

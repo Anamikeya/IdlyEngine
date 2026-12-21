@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <vector>
 
 using namespace engine::horde;
 
@@ -256,4 +257,29 @@ ENGINE_TEST(a_thousand_agents_step_quickly)
 #ifdef NDEBUG
 	ENGINE_CHECK(mean < 1.0);
 #endif
+}
+
+// Milestone 12, fix F3: the look an agent is drawn with (its spawner's index, as the game gives it) was 8 bits, so
+// spawner 256 drew and scored as spawner 0. Kept whole now, through removals that move agents in the arrays.
+ENGINE_TEST(an_agent_keeps_a_look_past_255)
+{
+	HordeWorld w;
+	w.set_level({{-20, -20}, {20, 20}}, {});
+	std::vector<std::uint32_t> ids;
+	for (const std::uint32_t look : {0u, 255u, 256u, 70000u}) {
+		AgentKind kind;
+		kind.look = look;
+		const auto id = w.spawn(kind, {float(ids.size()), 0});
+		ENGINE_REQUIRE(id.has_value());
+		ids.push_back(*id);
+	}
+	ENGINE_CHECK((w.looks() == std::vector<std::uint32_t>{0, 255, 256, 70000}));
+	// The first dies and is removed: the last takes its place, look and all.
+	ENGINE_CHECK(w.damage(ids[0], 1e9f));
+	for (int i = 0; i < 30 * 5; ++i) w.step(step);
+	ENGINE_REQUIRE(w.size() == 3);
+	for (std::size_t i = 0; i < w.size(); ++i) {
+		const std::uint32_t expected = w.ids()[i] == ids[1] ? 255u : w.ids()[i] == ids[2] ? 256u : 70000u;
+		ENGINE_CHECK_EQ(w.looks()[i], expected);
+	}
 }

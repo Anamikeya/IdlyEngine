@@ -174,6 +174,130 @@ ENGINE_TEST(scene_entities_pages_and_filters)
 	ENGINE_CHECK(mentions(e.refused("scene_entities", "{\"component\":\"wheel\"}"), "must be one of"));
 }
 
+// Milestone 12, fix F3: ids are unsigned 64-bit, but the tools read them as signed: an entity of id 2^63 or more could
+// not be got, set, moved, selected or deleted ("\"id\" must be an integer").
+ENGINE_TEST(tools_reach_entities_with_ids_past_int64)
+{
+	const auto folder = scratch("big_ids");
+	Editor e(folder, nullptr);
+	const std::string past = "9223372036854775813", last = "18446744073709551614";
+	{
+		std::ofstream scene(folder / "big_ids.scene", std::ios::binary);
+		scene << "ENGINE_SCENE 8 18446744073709551615 2\nENTITY " << past << " 0 \"Past int64\" 0 0 0 0 0 0 1 1 1 1\nENTITY " << last << ' ' << past
+			  << " \"Last id\" 0 0 0 0 0 0 1 1 1 1\nCOMPONENTS 0\n";
+	}
+	ENGINE_REQUIRE(e.s.load(folder / "big_ids.scene"));
+	const EntityId past_id = 9223372036854775813ull, last_id = 18446744073709551614ull;
+	const auto got = e.call("entity_get", "{\"id\":" + last + "}");
+	ENGINE_CHECK_EQ(got.find("name")->as_string(), std::string("Last id"));
+	ENGINE_CHECK(got.find("id")->as_unsigned() == std::uint64_t(last_id));
+	ENGINE_CHECK(e.call("entity_get", "{\"name\":\"Last id\"}").find("id")->as_unsigned() == std::uint64_t(last_id));
+	const auto listed = e.call("scene_entities");
+	ENGINE_REQUIRE(listed.find("entities")->size() == 2);
+	ENGINE_CHECK((*listed.find("entities"))[1].find("parent")->as_unsigned() == std::uint64_t(past_id));
+	e.call("entity_set", "{\"id\":" + last + ",\"position\":[1,2,3]}");
+	ENGINE_CHECK_NEAR(e.s.scene().inspect(last_id)->transform.position.y, 2.0, 1e-12);
+	e.call("entity_reparent", "{\"id\":" + last + ",\"parent\":0}");
+	ENGINE_CHECK_EQ(e.s.scene().inspect(last_id)->parent, EntityId(0));
+	e.call("entity_reparent", "{\"id\":" + last + ",\"parent\":" + past + "}");
+	ENGINE_CHECK_EQ(e.s.scene().inspect(last_id)->parent, past_id);
+	e.call("select", "{\"ids\":[" + past + "]}");
+	ENGINE_CHECK(e.s.selected().size() == 1 && e.s.selection() == past_id);
+	e.call("camera_focus", "{\"ids\":[" + last + "]}");
+	ENGINE_CHECK(mentions(e.refused("entity_get", "{\"id\":18446744073709551613}"), "No entity has the id 18446744073709551613"));
+	ENGINE_CHECK(mentions(e.refused("entity_get", "{\"id\":18446744073709551616}"), "must be an integer"));
+	e.call("entity_delete", "{\"ids\":[" + past + "]}");
+	ENGINE_CHECK(e.s.scene().size() == 0);
+	std::filesystem::remove_all(folder);
+}
+
+// Milestone 12, fix F3: a save that fails (a scene too big to open again is now one) left the session naming the file
+// it could not write, so editor_status and the title showed a scene that was not there. The name changes on success.
+ENGINE_TEST(a_failed_save_keeps_the_scene_s_name)
+{
+	const auto folder = scratch("failed_save");
+	Editor e(folder, nullptr);
+	e.call("entity_create", "{\"name\":\"Kept\"}");
+	ENGINE_REQUIRE(e.s.save(folder / "first.scene"));
+	ENGINE_CHECK(e.s.document() == folder / "first.scene");
+	e.call("entity_create", "{\"name\":\"Unsaved\"}");
+	ENGINE_CHECK(!e.s.save(folder / "no such folder" / "second.scene"));
+	ENGINE_CHECK(e.s.document() == folder / "first.scene");
+	ENGINE_CHECK(e.s.dirty());
+	ENGINE_CHECK(!std::filesystem::exists(folder / "no such folder"));
+	std::filesystem::remove_all(folder);
+}
+
+// Milestone 12, fix F3 (issue 7): a scene that would write out past max_scene_file_bytes, which no reader would open
+// again, is refused by the save itself: the old file stays as it was, no .tmp is left, the message names the size and
+// the session still names the scene it had. Scripts with 64 text properties of 4000 bytes make it big with few
+// entities (1100 of about 260 KB each).
+ENGINE_TEST(a_scene_too_big_to_open_again_is_not_saved)
+{
+	const auto folder = scratch("too_big_to_save");
+	Editor e(folder, nullptr);
+	e.call("entity_create", "{\"name\":\"Kept\"}");
+	ENGINE_REQUIRE(e.s.save(folder / "first.scene"));
+	const auto read_all = [](const std::filesystem::path &file) {
+		std::ifstream in(file, std::ios::binary);
+		return std::string(std::istreambuf_iterator<char>(in), {});
+	};
+	const auto before = read_all(folder / "first.scene");
+	{
+		SceneSnapshot big;
+		ScriptComponent script;
+		script.script = AssetRef{0x0123456789abcdefull, "Scripts/big.lua"};
+		for (std::size_t i = 0; i < max_script_properties; ++i) script.properties.push_back({"p" + std::to_string(i), std::string(4000, 'x')});
+		for (EntityId id = 1; id <= 1100; ++id) {
+			big.entities.push_back({id, "Big " + std::to_string(id), 0, {}});
+			big.entities.back().components.script = script;
+		}
+		big.next_id = 1101;
+		ENGINE_REQUIRE(e.s.execute(commands::ReplaceScene{std::move(big)}, "Make it big"));
+	}
+	for (const auto &target : {folder / "first.scene", folder / "other.scene"}) {
+		const auto saved = e.s.save(target);
+		ENGINE_REQUIRE(!saved);
+		const std::string message = saved.error().message;
+		ENGINE_CHECK(mentions(message, "too big to save") && mentions(message, "256 MiB") && mentions(message, "the scene file was not changed"));
+		auto temp = target;
+		temp += ".tmp";
+		ENGINE_CHECK(!std::filesystem::exists(temp));
+		ENGINE_CHECK(e.s.document() == folder / "first.scene");
+		ENGINE_CHECK(e.s.dirty());
+	}
+	ENGINE_CHECK(read_all(folder / "first.scene") == before);
+	ENGINE_CHECK(!std::filesystem::exists(folder / "other.scene"));
+	std::filesystem::remove_all(folder);
+}
+
+// Milestone 12, fix F3 (review): only entity ids take whole numbers past 2^63 - 1. Every other integer argument is
+// read as a signed number, so such a value is refused, not read as the default (collider 0, slot 0, the first line).
+ENGINE_TEST(integers_past_int64_are_refused_where_they_are_not_entity_ids)
+{
+	Editor e;
+	const auto before = e.s.scene().snapshot();
+	EntityId with_collider = 0;
+	for (const auto &entity : before.entities)
+		if (!entity.components.colliders.empty()) {
+			with_collider = entity.id;
+			break;
+		}
+	ENGINE_REQUIRE(with_collider != 0);
+	const auto id = std::to_string(with_collider);
+	const std::string past = "18446744073709551615";
+	ENGINE_CHECK(mentions(e.refused("entity_set", "{\"id\":" + id + ",\"remove\":\"collider\",\"index\":" + past + "}"), "\"index\" must be at most 9223372036854775807"));
+	ENGINE_CHECK(mentions(e.refused("entity_set", "{\"id\":" + id + ",\"remove\":\"behavior\",\"index\":9223372036854775808}"), "\"index\" must be at most"));
+	ENGINE_CHECK(mentions(e.refused("asset_assign", "{\"entity\":" + id + ",\"asset\":\"materials/none.material\",\"slot\":" + past + "}"), "\"slot\" must be at most"));
+	ENGINE_CHECK(mentions(e.refused("log_read", "{\"cursor\":" + past + "}"), "\"cursor\" must be at most"));
+	ENGINE_CHECK(mentions(e.refused("scene_entities", "{\"cursor\":" + past + "}"), "\"cursor\" must be at most"));
+	ENGINE_CHECK(e.s.scene().snapshot() == before);
+	// Ids still reach 2^64 - 1, and no further.
+	ENGINE_CHECK(mentions(e.refused("entity_get", "{\"id\":" + past + "}"), "No entity has the id " + past));
+	ENGINE_CHECK(mentions(e.refused("select", "{\"ids\":[" + past + "]}"), "No entity has the id " + past));
+	ENGINE_CHECK(mentions(e.refused("entity_get", "{\"id\":18446744073709551616}"), "must be an integer"));
+}
+
 ENGINE_TEST(entity_get_gives_components_as_the_inspectors_text)
 {
 	Editor e;
@@ -1596,6 +1720,37 @@ ENGINE_TEST(script_check_reads_the_line_from_where_lua_says_not_from_the_text)
 }
 
 #if defined(ENGINE_EDITOR_EXE)
+// Milestone 12, fix F3: --perf-log into a folder that does not exist ran, wrote nothing and exited 0. Now the editor
+// tries its logs before anything starts (no window is made) and exits 1 saying which; --game-log too.
+ENGINE_TEST(perf_and_game_logs_into_a_missing_folder_fail_at_once)
+{
+	const auto folder = scratch("missing_log_folder");
+	for (const std::string option : {"--perf-log", "--game-log"}) {
+		const auto run = engine::test::run_child(std::filesystem::path(ENGINE_EDITOR_EXE).wstring(),
+			{L"--hidden", L"--config-dir", (folder / "cfg").wstring(), L"--project", sample.wstring(), L"--scene", (sample / "physics_shooter.scene").wstring(),
+				std::wstring(option.begin(), option.end()), (folder / "no such folder" / "log.txt").wstring()},
+			{}, {}, 60000);
+		ENGINE_REQUIRE(run.started);
+		ENGINE_CHECK(!run.timed_out);
+		ENGINE_CHECK_EQ(run.exit_code, DWORD(1));
+		ENGINE_CHECK(mentions(run.err, option + " cannot write"));
+		ENGINE_CHECK(mentions(run.err, "no such folder"));
+		ENGINE_CHECK(!std::filesystem::exists(folder / "no such folder"));
+	}
+	// A log that can be written is only tried: a run that ends before writing it (here --dump-shortcuts, which opens no
+	// window) leaves no empty file behind.
+	const auto run = engine::test::run_child(std::filesystem::path(ENGINE_EDITOR_EXE).wstring(),
+		{L"--config-dir", (folder / "cfg").wstring(), L"--dump-shortcuts", (folder / "shortcuts.md").wstring(), L"--perf-log", (folder / "perf.txt").wstring(),
+			L"--game-log", (folder / "game.txt").wstring()},
+		{}, {}, 60000);
+	ENGINE_REQUIRE(run.started);
+	ENGINE_CHECK_EQ(run.exit_code, DWORD(0));
+	ENGINE_CHECK(std::filesystem::exists(folder / "shortcuts.md"));
+	ENGINE_CHECK(!std::filesystem::exists(folder / "perf.txt"));
+	ENGINE_CHECK(!std::filesystem::exists(folder / "game.txt"));
+	std::filesystem::remove_all(folder);
+}
+
 ENGINE_TEST(relay_drives_a_hidden_editor_end_to_end)
 {
 	// engine_editor.exe started as a person would with --mcp, but --hidden: its window is never shown or focused, it reads

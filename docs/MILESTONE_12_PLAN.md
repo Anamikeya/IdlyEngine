@@ -135,7 +135,8 @@ A gizmo step cannot show faster than one editor frame. So today, at 20,000 piece
 after it happens (5800X / 3080, reasoned from the measured frame time).
 
 **Scene files.** Saved by the engine, a scene is about **394 bytes per piece**, so 20,000 pieces make 7,888,106 bytes
-(measured). The reader refuses files over 64 MiB (`Serialization.cpp:35`) and scenes over 100,000 entities
+(measured). The reader refused files over 64 MiB when this was measured (256 MiB since fix F3: `max_scene_file_bytes` in
+`Scene.hpp`, the writer refusing the same) and scenes over 100,000 entities
 (`Scene.hpp:283`).
 
 **Not measured in the baseline:**
@@ -471,8 +472,8 @@ INSTANCES <id> <collide none|box|hull|mesh> <shadows 0|1> <count>
 I <px py pz> <qx qy qz qw> <sx sy sz>                  count lines, written at full precision like ENTITY
 ```
 
-- **Limits:** 65,536 instances per set and 200,000 per scene. A scene stays under the 64 MiB file limit at about
-  200 bytes per instance line (reasoned).
+- **Limits:** 65,536 instances per set and 200,000 per scene. A scene stays under the scene file limit (64 MiB when
+  this was written, 256 MiB since fix F3) at about 200 bytes per instance line (reasoned).
 - **Checks:** the reader checks the count, quaternions whose squared norm is within 1e-6 of 1 (as `ENTITY`,
   `Scene.cpp:255-258`), and positive scale when `collide mesh` is set.
 - **How it is counted.** `INSTANCES` counts as **one** record in the `COMPONENTS` count; its `I` lines are part of that
@@ -638,7 +639,7 @@ place lamp 18 0 -33        0 0 0 1                   1 1 1
   - finite numbers;
   - quaternions within 1e-4 of unit length, normalized on import;
   - positive scale for `collide mesh`;
-  - limits of 1,024 meshes, 200,000 placements and 64 MiB.
+  - limits of 1,024 meshes, 200,000 placements and the scene file limit (`max_scene_file_bytes`, 256 MiB since fix F3).
 - **A bad line** is refused with its line number and reason ("line 1207: scale must be positive for collide mesh"), and
   the scene does not change.
 - **What an import makes.** One transaction, so **one undo step** named "Import Placements <file>". It creates a parent

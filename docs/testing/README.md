@@ -159,7 +159,9 @@ drag, or is answered "busy" after 2 s while the button is still down (see `docs/
 --perf-run <seconds> --perf-log <file>`, which plays the scene with nobody at the controls, then quits and writes the log. It
 sends no input, but waits for an idle desktop and records whether it stayed idle, because someone using the machine
 changes the numbers. The log holds frame times (mean, p50, p99, maximum, and when frames over 100 ms happened), the CPU's
-share of a frame, physics, gameplay, animation and particle times, and what was drawn.
+share of a frame, physics, gameplay, animation and particle times, and what was drawn. A `--perf-log` or `--game-log` the editor
+cannot write (its folder does not exist) stops it at once with exit 1 and says which (Milestone 12, fix F3); before,
+the run went on, wrote nothing and exited 0. The player's `--perf-log` and `--game-log` are checked the same way.
 
 `Tests/Performance/milestone6_performance.ps1` (Milestone 6, slice 6) measures what scripts cost in the Release editor
 the same way: the sample, its scripting performance scene (`script_stress.scene`: 500 cubes over the arena, each moved by

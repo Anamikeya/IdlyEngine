@@ -1,0 +1,26 @@
+case | bytes | exit | wall ms | peak working set | stderr (first line) | state phase
+behavior_values_32 | 1292 | 0 | 107 | 11 MiB | Game: Unknown behavior 'bx' on 'V' | playing
+behavior_values_33 | 1298 | 1 | 106 | 8 MiB | The scene behavior_values_33.scene is not valid: BEHAVIOR record with 33 values: at most 32 | ?
+behaviors_16 | 1355 | 0 | 105 | 11 MiB | Game: Unknown behavior 'b0' on 'B' | playing
+behaviors_17 | 1372 | 1 | 106 | 8 MiB | The scene behaviors_17.scene is not valid: Too many BEHAVIOR records for one entity: at most 16 | ?
+bytes_over_64mib | 68158497 | 0 | 1520 | 138 MiB |  | playing
+bytes_under_64mib | 66061345 | 0 | 1473 | 134 MiB |  | playing
+colliders_64 | 7877 | 0 | 106 | 11 MiB |  | playing
+colliders_65 | 7983 | 1 | 106 | 8 MiB | The scene colliders_65.scene is not valid: Too many COLLIDER records for one entity: at most 64 | ?
+components_count_huge | 1072 | 1 | 106 | 8 MiB | The scene components_count_huge.scene is not valid: Too many component records | ?
+header_count_100000_short | 1062 | 1 | 106 | 8 MiB | The scene header_count_100000_short.scene is not valid: Malformed entity record or input limit exceeded | ?
+header_count_100001 | 1062 | 1 | 106 | 8 MiB | The scene header_count_100001.scene is not valid: Scene entity limit exceeded | ?
+header_count_2pow64 | 1076 | 1 | 106 | 8 MiB | The scene header_count_2pow64.scene is not valid: Invalid scene header or unsupported schema version | ?
+matslots_64 | 3869 | 0 | 105 | 11 MiB | Content: Material 's.material' cannot be used: it is not in the asset folder | playing
+matslots_65 | 3912 | 1 | 105 | 8 MiB | The scene matslots_65.scene is not valid: Too many MATSLOT records for one entity: at most 64 | ?
+name_256 | 1347 | 0 | 106 | 11 MiB |  | playing
+name_257 | 1348 | 1 | 106 | 8 MiB | The scene name_257.scene is not valid: Malformed entity record or input limit exceeded | ?
+next_id_max | 1133 | 0 | 106 | 11 MiB |  | playing
+path_1024 | 2169 | 0 | 106 | 11 MiB | Content: Material 'mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm.material' cannot be used: it is not in the asset folder | playing
+path_1025 | 2170 | 1 | 106 | 8 MiB | The scene path_1025.scene is not valid: Malformed MESH record | ?
+script_props_64 | 1640 | 0 | 106 | 12 MiB |  | playing
+script_props_65 | 1648 | 1 | 106 | 8 MiB | The scene script_props_65.scene is not valid: Malformed SCRIPT record | ?
+script_text_4096 | 5240 | 0 | 106 | 12 MiB |  | playing
+script_text_4097 | 5241 | 1 | 106 | 8 MiB | The scene script_text_4097.scene is not valid: Malformed SCRIPT record | ?
+token_64 | 1155 | 0 | 106 | 11 MiB |  | playing
+token_65 | 1156 | 1 | 106 | 8 MiB | The scene token_65.scene is not valid: Malformed entity record or input limit exceeded | ?

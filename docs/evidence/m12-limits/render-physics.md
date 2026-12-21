@@ -57,7 +57,10 @@ Ordered by how soon each one bites:
    sample's own `WaterBottle.glb` makes 366 half-edges, so every bottle body is refused. The bottle hangs where it
    was placed: y = 1 after 120 ticks. The only sign is one Box3D line per collider on stdout ("hull final half edge
    count of 366 exceeds limit of 256"; it goes to stderr when the state goes to stdout). Nothing appears in the game
-   log, the exit code is 0, and the player shows nothing. A 34-point cylinder works.
+   log, the exit code is 0, and the player shows nothing. A 34-point cylinder works. *Fixed since (fix F3,
+   `fixes/F3/runs.txt`): a hull Box3D refuses at 64 corners is made again with 44, 32 or 16 (at 44 any hull fits); the
+   bottles fall and lie on the ground. A hull refused even so, and any other entity physics gives no body, is a
+   content problem and a game log line (`Physics: <name>: ...`).*
 4. **Editor frames are bound by the CPU per thing drawn.** Each case passes 16.7 ms at about:
 
    | What | Count at 16.7 ms |

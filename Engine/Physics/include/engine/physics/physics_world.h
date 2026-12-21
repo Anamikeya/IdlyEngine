@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <string>
 
 namespace engine::physics {
 
@@ -79,6 +80,9 @@ public:
 	[[nodiscard]] PhysicsResult<JointState> joint_state(JointHandle joint) const;
 
 	PhysicsResult<ColliderHandle> add_collider(BodyHandle body, const ColliderDesc& desc);
+	// Why the last add_collider refused its shape when its error code does not say it all (a hull Box3D cannot make, with
+	// Box3D's own reason when it gave one); empty after any other result.
+	[[nodiscard]] const std::string& last_refusal() const noexcept;
 	PhysicsError destroy_collider(ColliderHandle collider);
 	[[nodiscard]] bool is_valid(ColliderHandle collider) const noexcept;
 	[[nodiscard]] BodyHandle collider_body(ColliderHandle collider) const noexcept;

@@ -14,6 +14,9 @@ Json::Json(std::uint64_t value) : type_(Type::Number), number_(static_cast<doubl
     if (value <= static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
         integral_ = true;
         integer_ = static_cast<std::int64_t>(value);
+    } else {
+        above_signed_ = true;
+        unsigned_ = value;
     }
 }
 
@@ -37,6 +40,15 @@ std::optional<std::int64_t> Json::as_integer() const {
     // 2^63 is the first double past int64's range.
     if (std::trunc(number_) != number_ || !(number_ >= -9223372036854775808.0 && number_ < 9223372036854775808.0)) return std::nullopt;
     return static_cast<std::int64_t>(number_);
+}
+
+std::optional<std::uint64_t> Json::as_unsigned() const {
+    if (type_ != Type::Number) return std::nullopt;
+    if (above_signed_) return unsigned_;
+    if (integral_) return integer_ >= 0 ? std::optional<std::uint64_t>(static_cast<std::uint64_t>(integer_)) : std::nullopt;
+    // 2^64 is the first double past uint64's range.
+    if (std::trunc(number_) != number_ || !(number_ >= 0 && number_ < 18446744073709551616.0)) return std::nullopt;
+    return static_cast<std::uint64_t>(number_);
 }
 
 const std::string &Json::as_string() const {
@@ -78,6 +90,10 @@ bool Json::operator==(const Json &other) const {
     case Type::Null: return true;
     case Type::Bool: return bool_ == other.bool_;
     case Type::Number:
+        if (above_signed_ || other.above_signed_) {
+            if (above_signed_ && other.above_signed_) return unsigned_ == other.unsigned_;
+            if (integral_ || other.integral_) return false; // Below 2^63 against 2^63 or more.
+        }
         if (integral_ && other.integral_) return integer_ == other.integer_;
         return number_ == other.number_;
     case Type::String: return string_ == other.string_;
@@ -382,6 +398,12 @@ private:
             std::int64_t whole = 0;
             const auto [whole_end, whole_failure] = std::from_chars(number.data(), number.data() + number.size(), whole);
             if (whole_failure == std::errc{} && whole_end == number.data() + number.size()) out = Json(whole);
+            else if (whole_failure == std::errc::result_out_of_range && number.front() != '-') {
+                // 2^63 to 2^64 - 1: an entity id can be that big (Milestone 12, fix F3).
+                std::uint64_t big = 0;
+                const auto [big_end, big_failure] = std::from_chars(number.data(), number.data() + number.size(), big);
+                if (big_failure == std::errc{} && big_end == number.data() + number.size()) out = Json(big);
+            }
             out.number_ = value;
         }
         return true;
@@ -397,7 +419,8 @@ void write_json(JsonWriter &w, const Json &value) {
     case Json::Type::Null: w.null(); break;
     case Json::Type::Bool: w.boolean(value.as_bool()); break;
     case Json::Type::Number:
-        if (const auto whole = value.as_integer(); whole && std::abs(value.as_number()) < 9007199254740992.0) w.integer(*whole);
+        if (value.above_signed_) w.unsigned_integer(value.unsigned_);
+        else if (const auto whole = value.as_integer(); whole && std::abs(value.as_number()) < 9007199254740992.0) w.integer(*whole);
         else if (whole && static_cast<double>(*whole) == value.as_number()) w.integer(*whole);
         else w.number(value.as_number());
         break;

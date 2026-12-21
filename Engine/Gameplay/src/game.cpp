@@ -899,7 +899,7 @@ struct Game::Impl {
 			const BehaviorComponent& b = *find_behavior(*record, "horde_spawner");
 			const auto number = [&](const char* key, double fallback) { return value_of(b, key, fallback); };
 			horde::Spawner s;
-			s.kind.look = std::uint8_t(horde_spawner_entities.size());
+			s.kind.look = std::uint32_t(horde_spawner_entities.size());
 			s.kind.variations = std::uint8_t(std::clamp(number("variations", 1), 1.0, 16.0));
 			s.kind.health = float(std::max(number("health", 60), 1.0));
 			s.kind.speed_min = float(std::max(number("speed_min", 1.1), 0.0));

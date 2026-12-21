@@ -326,6 +326,11 @@ class Scene final {
 };
 // Text scene format, docs/architecture/006-scene-format.md. Writes the current version; reads 1..current.
 inline constexpr unsigned scene_format_version = 8;
+// The most bytes a scene file may have: read_scene stops there and says so, and write_scene refuses a scene that would
+// be longer, writing nothing, so the engine never saves a file it cannot open again. 256 MiB, the most the player reads
+// of a scene (a pack's or a folder's): 2,684 bytes an entity at max_entities, where a 100,000-entity district with
+// 256-byte names and a material on every mesh writes about 733.
+inline constexpr std::size_t max_scene_file_bytes = std::size_t(256) * 1024 * 1024;
 Result<void> write_scene(std::ostream &, const SceneSnapshot &);
 Result<SceneSnapshot> read_scene(std::istream &);
 } // namespace engine

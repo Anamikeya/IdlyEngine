@@ -1,0 +1,3 @@
+256 spawners | exit 0 | score 35 (spawner 0: 5 x 7, spawner 256: 5 x 1000 -> 35) | kills 5 | alive 5 | stderr ''
+257 spawners | exit 0 | score 5035 (spawner 0: 5 x 7, spawner 256: 5 x 1000 -> 5035) | kills 10 | alive 10 | stderr ''
+300 spawners | exit 0 | score 5035 (spawner 0: 5 x 7, spawner 256: 5 x 1000 -> 5035) | kills 10 | alive 10 | stderr ''

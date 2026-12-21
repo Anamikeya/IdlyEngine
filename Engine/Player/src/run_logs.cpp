@@ -111,8 +111,9 @@ void PerformanceLog::rendered(bool drawn, std::chrono::nanoseconds took, std::ch
     last = stats; bodies = body_count;
 }
 
-void PerformanceLog::write(const std::filesystem::path &path, const runtime::SimulationTiming &timing, std::size_t script_instances) {
+bool PerformanceLog::write(const std::filesystem::path &path, const runtime::SimulationTiming &timing, std::size_t script_instances) {
     std::ofstream out(path);
+    if (!out) return false;
     // Mean, p99 and max of a per-frame series, sorting it.
     const auto spread = [](std::vector<float> &v) {
         std::sort(v.begin(), v.end());
@@ -152,6 +153,8 @@ void PerformanceLog::write(const std::filesystem::path &path, const runtime::Sim
         << "\ncommand_stream_flushes_peak " << stream_flushes_peak << "\ncommand_stream_flushes_total " << stream_flushes_total
         << "\nbodies " << bodies << "\nobjects " << last.objects << "\nprimitives " << last.parts << "\nlights " << last.lights
         << "\ngpu_asset_meshes " << last.meshes << "\ngpu_asset_textures " << last.textures << "\nmaterial_instances " << last.material_instances << "\nibl_builds " << last.environment_builds << '\n';
+    out.flush();
+    return static_cast<bool>(out);
 }
 
 void write_scene_field(std::ostream &out, std::string_view scene) {

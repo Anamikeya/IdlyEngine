@@ -10,9 +10,12 @@
 namespace engine::player {
 namespace fs = std::filesystem;
 namespace {
-constexpr std::uint64_t max_settings_bytes = 1 << 20, max_scene_bytes = 256ull << 20;
+// A scene as long as read_scene takes, and no longer.
+constexpr std::uint64_t max_settings_bytes = 1 << 20, max_scene_bytes = max_scene_file_bytes;
 // Script output a run logs before it stops logging more: a script printing every tick would fill the disk.
 constexpr std::size_t max_output_lines = 2000;
+// Entities without a body named one by one in the content problems; the rest are counted.
+constexpr std::size_t max_physics_problems = 32;
 
 Result<runtime::ProjectSettings> settings_in(const assets::ContentSource &root) {
     const auto bytes = root.read(runtime::project_file_name, max_settings_bytes);
@@ -75,6 +78,10 @@ Result<GameFiles> open_game_folder(const fs::path &project) {
 
 Result<SceneSnapshot> read_game_scene(const assets::ContentSource &root, std::string_view path) {
     const auto bytes = root.read(path, max_scene_bytes);
+    // A folder's and a pack's reads refuse only a file over the limit as an invalid argument: said as read_scene says it.
+    if (!bytes && bytes.error().code == ErrorCode::InvalidArgument)
+        return fail(ErrorCode::InvalidArgument, "The scene " + std::string(path) + " is over " + std::to_string(max_scene_file_bytes >> 20) +
+                                                    " MiB, the most a scene file can have; it was not read");
     if (!bytes) return fail(bytes.error().code, "The scene " + std::string(path) + " cannot be read from " + root.where() + ": " + bytes.error().message);
     std::istringstream text(std::string(bytes.value().begin(), bytes.value().end()));
     auto scene = read_scene(text);
@@ -137,6 +144,7 @@ Result<void> PlayerGame::new_run(bool waiting, bool from_start) {
         collect();
     }
     run_ = std::move(started.value());
+    physics_issues_revision_.reset();
     graph_issues_.clear(); // A new run's animation system binds afresh.
     playing_ = scene;
     playing_name_ = name;
@@ -168,6 +176,7 @@ void PlayerGame::load_scene(const std::string &name) {
     run_->stop_scripts();
     collect();
     run_ = std::move(next.value());
+    physics_issues_revision_.reset();
     graph_issues_.clear();
     playing_ = std::move(scene.value());
     playing_name_ = name;
@@ -303,6 +312,25 @@ Result<renderer::Frame> PlayerGame::frame(double aspect) {
         eye.matrix = {1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 4, 10, 1};
         drawn = renderer::extract_frame(run_->scene(), stamp, lens, eye, parts.meshes, parts.lights, parts.environment, false, 1, std::move(particles));
     }
+    // Entities physics could not give a body (a hull Box3D refuses, a mesh collider on a moving body...), as the editor
+    // lists them: otherwise such an object just hangs in the air with nothing said.
+    // The list is rebuilt only when physics says it changed, and at most max_physics_problems are named: a district
+    // with thousands of failing bodies must not cost a search of every entity for each of them every frame.
+    const auto &physics = run_->physics();
+    if (!physics_issues_revision_ || *physics_issues_revision_ != physics.issues_revision()) {
+        physics_issues_revision_ = physics.issues_revision();
+        physics_issues_ = physics.issues();
+        physics_issues_total_ = physics_issues_.size();
+        if (physics_issues_.size() > max_physics_problems) physics_issues_.resize(max_physics_problems);
+    }
+    for (const auto &issue : physics_issues_) {
+        // A snapshot lists its entities in ascending id order.
+        const auto found = std::ranges::lower_bound(entities, issue.entity, {}, &EntityRecord::id);
+        const bool named = found != entities.end() && found->id == issue.entity;
+        problem("Physics: " + (named ? found->name : "entity " + std::to_string(issue.entity)) + ": " + issue.message);
+    }
+    if (physics_issues_total_ > physics_issues_.size())
+        problem("Physics: " + std::to_string(physics_issues_total_ - physics_issues_.size()) + " more entities have no body");
     for (const auto &text : current_)
         if (reported_.insert(text).second) messages_.push_back("Content: " + text);
     std::erase_if(reported_, [this](const std::string &text) { return !current_.contains(text); });

@@ -65,6 +65,29 @@ std::shared_ptr<const TriangleSoup> cube()
 	return make_triangle_soup(std::move(points), std::move(indices));
 }
 
+// `count` points spread over a sphere of `radius` (a Fibonacci lattice), with no triangles a hull needs: a round model
+// whose hull of 64 corners has more edges than Box3D takes (about 372 half-edges against its 256).
+std::shared_ptr<const TriangleSoup> round_model(int count, float radius)
+{
+	std::vector<Vec3> points;
+	const double golden = 3.14159265358979323846 * (3.0 - std::sqrt(5.0));
+	for (int i = 0; i < count; ++i) {
+		const double y = 1.0 - 2.0 * (double(i) + 0.5) / double(count), r = std::sqrt(1.0 - y * y), a = golden * double(i);
+		points.push_back({float(radius * r * std::cos(a)), float(radius * y), float(radius * r * std::sin(a))});
+	}
+	std::vector<std::uint32_t> indices{0, 1, 2};
+	return make_triangle_soup(std::move(points), std::move(indices));
+}
+
+// Points all on one plane: no hull has a volume there.
+std::shared_ptr<const TriangleSoup> flat_model()
+{
+	std::vector<Vec3> points;
+	for (int i = 0; i < 6; ++i)
+		for (int j = 0; j < 6; ++j) points.push_back({float(i) * 0.2f, 0.0f, float(j) * 0.2f});
+	return make_triangle_soup(std::move(points), {0, 1, 6});
+}
+
 ColliderComponent model_collider(ColliderShape shape, const char* path)
 {
 	ColliderComponent c;
@@ -89,7 +112,8 @@ struct World {
 		ENGINE_REQUIRE(static_cast<bool>(created));
 		return std::move(created.value());
 	}();
-	std::map<std::string, std::shared_ptr<const TriangleSoup>> models{{"floor.obj", floor_grid(20)}, {"cube.obj", cube()}};
+	std::map<std::string, std::shared_ptr<const TriangleSoup>> models{
+		{"floor.obj", floor_grid(20)}, {"cube.obj", cube()}, {"round.obj", round_model(400, 0.5f)}, {"flat.obj", flat_model()}};
 	int asked = 0;
 
 	World()
@@ -231,6 +255,69 @@ ENGINE_TEST(a_mesh_on_a_body_that_moves_is_refused_and_a_missing_model_is_an_iss
 	ENGINE_CHECK(w.issue(gone).find("gone.obj") != std::string::npos && w.issue(gone).find("no such model") != std::string::npos);
 	ENGINE_CHECK(w.issue(nameless).find("names no model") != std::string::npos);
 	ENGINE_CHECK(!w.physics.body_state(gone).has_value());
+}
+
+// Milestone 12, fix F3: the shooter's water bottle made a hull of 366 half-edges, which Box3D refuses past 256; no body
+// was made, the bottle hung in the air and only Box3D's line on stdout said so. Such a hull is now made with fewer
+// corners; one Box3D refuses even so is an issue, which hosts list.
+ENGINE_TEST(a_hull_with_more_edges_than_box3d_takes_is_made_with_fewer_corners)
+{
+	auto created = PhysicsWorld::create();
+	ENGINE_REQUIRE(static_cast<bool>(created));
+	PhysicsWorld& world = created.value();
+	BodyDesc desc;
+	desc.type = BodyType::Dynamic;
+	auto made = world.create_body(desc);
+	ENGINE_REQUIRE(static_cast<bool>(made));
+	ColliderDesc round;
+	round.shape = HullShape{round_model(400, 0.5f), {}, {1, 1, 1}};
+	ENGINE_CHECK(static_cast<bool>(world.add_collider(made.value(), round)));
+	ENGINE_CHECK(world.last_refusal().empty());
+	round.shape = HullShape{flat_model(), {}, {1, 1, 1}};
+	ENGINE_CHECK(!world.add_collider(made.value(), round));
+	// Why, for hosts to say: the hull's own words, not a bare "invalid argument" (review of fix F3).
+	ENGINE_CHECK(world.last_refusal().starts_with("Box3D cannot make a convex hull of its model's points, even with 16 corners"));
+	// Another refusal of the same code is not blamed on a hull: a box with a negative half extent.
+	ColliderDesc bad_box;
+	bad_box.shape = BoxShape{{-1, 1, 1}, {}};
+	ENGINE_CHECK(!world.add_collider(made.value(), bad_box));
+	ENGINE_CHECK(world.last_refusal().empty());
+
+	World w;
+	ENGINE_CHECK(w.physics.issues().empty());
+	Components ground;
+	ground.colliders = {model_collider(ColliderShape::Mesh, "floor.obj")};
+	w.add("Floor", at(0, 0, 0), ground);
+	Components ball;
+	ball.body = body(BodyKind::Dynamic);
+	ball.colliders = {model_collider(ColliderShape::Hull, "round.obj")};
+	const EntityId dropped = w.add("Round", at(0, 2, 0), ball);
+	Components plate;
+	plate.body = body(BodyKind::Dynamic);
+	plate.colliders = {model_collider(ColliderShape::Hull, "flat.obj")};
+	const EntityId flat = w.add("Flat", at(5, 2, 0), plate);
+	w.ticks(240);
+	ENGINE_CHECK(w.issue(dropped).empty());
+	ENGINE_REQUIRE(w.physics.body_state(dropped).has_value());
+	// Fell from 2 m and lies on the floor: a hull of a 0.5 m ball, its corners on the sphere.
+	ENGINE_CHECK(w.position(dropped).y > 0.4 && w.position(dropped).y < 0.51);
+	// The flat one has no body, and says why, in issues() as in diagnostics().
+	ENGINE_CHECK(!w.physics.body_state(flat).has_value());
+	ENGINE_CHECK(w.issue(flat).find("cannot make a convex hull") != std::string::npos);
+	const auto issues = w.physics.issues();
+	ENGINE_REQUIRE(issues.size() == 1);
+	ENGINE_CHECK_EQ(issues.front().entity, flat);
+	ENGINE_CHECK_EQ(issues.front().message, w.issue(flat));
+	// The revision stands while the issues do, so a host reads them again only when they change.
+	const auto revision = w.physics.issues_revision();
+	ENGINE_CHECK(revision != 0);
+	w.ticks(30);
+	ENGINE_CHECK_EQ(w.physics.issues_revision(), revision);
+	// Gone with its entity.
+	ENGINE_REQUIRE(static_cast<bool>(w.bus.execute(context, w.bus.revision(), commands::DeleteEntity{flat})));
+	w.ticks(1);
+	ENGINE_CHECK(w.physics.issues().empty());
+	ENGINE_CHECK(w.physics.issues_revision() != revision);
 }
 
 ENGINE_TEST(a_selected_mesh_is_drawn_edge_by_edge_and_the_others_by_their_box)

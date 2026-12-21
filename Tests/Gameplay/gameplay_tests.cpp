@@ -1840,6 +1840,36 @@ ENGINE_TEST(the_horde_fires_its_effects_where_agents_rise_are_hit_and_fall)
 	ENGINE_CHECK_EQ(a.game->counters().muzzle_flashes, std::uint64_t(shots));
 }
 
+// Milestone 12, fix F3: an agent kept its spawner's index in 8 bits, so spawner 256 (the 257th) made its agents at
+// spawner 0's points, with spawner 0's model and score.
+ENGINE_TEST(the_257th_horde_spawner_spawns_and_scores_as_itself)
+{
+	Arena a;
+	a.floor();
+	a.rules(600);
+	a.player();
+	std::vector<EntityId> spawners;
+	for (int i = 0; i < 256; ++i)
+		spawners.push_back(horde_spawner(a, -8, -10, {{"rate", 0}, {"points", 1}, {"scatter", 0}, {"speed_min", 0.3}, {"speed_max", 0.3}}));
+	const auto last = horde_spawner(a, 8, -10, {{"rate", 0}, {"points", 99}, {"scatter", 0}, {"speed_min", 0.3}, {"speed_max", 0.3}});
+	a.begin();
+	ENGINE_REQUIRE(a.game->horde_spawners().size() == 257);
+	ENGINE_CHECK_EQ(a.game->horde_spawners().back(), last);
+	ENGINE_CHECK_EQ(a.game->spawn_horde(last, 1), std::size_t(1));
+	const auto* horde = a.game->horde();
+	ENGINE_REQUIRE(horde != nullptr && horde->size() == 1);
+	const std::uint32_t look = horde->looks().front();
+	ENGINE_CHECK_EQ(look, std::uint32_t(256));
+	// At its own spawner, 16 m from the others.
+	ENGINE_CHECK_NEAR(double(horde->positions().front().x), 8.0, 0.5);
+	ENGINE_CHECK_EQ(horde->spawned_from(256), std::uint32_t(1));
+	ENGINE_CHECK_EQ(horde->spawned_from(0), std::uint32_t(0));
+	// Scored as its own.
+	const int score = a.game->hud().score;
+	ENGINE_CHECK_EQ(a.game->damage_horde({8, 0, -10}, 2.5, 1000), std::size_t(1));
+	ENGINE_CHECK_EQ(a.game->hud().score, score + 99);
+}
+
 ENGINE_TEST(shots_kill_horde_agents_for_the_spawner_s_points)
 {
 	Arena a;

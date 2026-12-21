@@ -56,7 +56,8 @@ Transaction count is capped, entity/name/data validity checked, undo history bou
 ## Persistence / networking
 SceneSnapshot is a sorted sequence of stable records plus next_id. Version-1 text
 serialization is stream-based, locale independent, bounded and strict: 100,000
-entities, 256 bytes per name, 64 bytes per numeric token and 64 MiB input total. Parse into
+entities, 256 bytes per name, 64 bytes per numeric token and 64 MiB input total
+(256 MiB since Milestone 12's fix F3, `max_scene_file_bytes`, which the writer keeps to as well). Parse into
 a candidate snapshot, validate it, then submit ReplaceScene through commands.
 Replacing a scene retains the same Flecs world and registered systems; matching
 managed entities are updated, missing IDs removed, and new IDs created.

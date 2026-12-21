@@ -119,6 +119,18 @@ net of about 80 ms, not a frame budget, so scripts that keep crossing it still r
 | 10 | **Replicating more than 1,024 entities disconnects every client** (code only, not run). The client decodes at most 1,024 (`replication.h:97`, `replication.cpp:655`); the host's 256 KiB writer would send about 11,000 (`replication.cpp:477-488`); the client treats it as malformed and closes (`connection_manager.cpp:269-273`). The host gets no warning | code | needs a benchmark program (a code change) | `network-player-android.md` 1 |
 | 11 | **Entities with ids of 2^63 or more cannot be reached over MCP** (the reader keeps an integer only if it fits in int64, `json_reader.cpp:381-385`; `as_integer` refuses 2^63 and over, `:34-39`): `entity_get`/`entity_set` answer "\"id\" must be an integer" | 5800X / 3080 | `scene-editor/tools/mcp_probe.py` on a scene with such an id | `scene-editor/mcp_probes.txt` |
 
+**Fixed since (2026-12-21, fix F3, [`fixes/F3/runs.txt`](fixes/F3/runs.txt)):** issue 7 (reader and writer share one
+limit, `max_scene_file_bytes`, now 256 MiB: the player already read scenes up to that, and the 100,000-entity save of
+73.3 MB, byte for byte what the editor wrote before, opens in the editor and the player; a scene that would write out
+longer is refused with "The scene is too big to save...", nothing written and the scene keeping its name; a file past
+the limit is refused as "over 256 MiB" wherever the limit falls, not as a malformed record. Reading 256 MiB takes about
+6 s), issue 8 (a hull Box3D refuses at 64 corners is made again with 44, at which any hull fits, then 32 and 16: the
+bottles fall and lie on the ground; one refused even so, and every other entity physics gives no body, is a content
+problem and a game log line, `Physics: <name>: <why>`), issue 9 (the spawner index an agent keeps is 32 bits: 257 and
+300 spawners score 5,035) and issue 11 (whole numbers up to 2^64 - 1 are read and written exactly, and the tools take
+them as ids: `entity_get`, `entity_set`, `entity_reparent`, `select`, `camera_focus` and `entity_delete` reach id
+18446744073709551614).
+
 ### Silent clamps and drops
 
 | # | What | Where | Measured? |
@@ -139,6 +151,11 @@ net of about 80 ms, not a frame budget, so scripts that keep crossing it still r
 - The 64 MiB scene limit reached inside a record names that record ("Malformed COLLIDER record").
 - 65 material slots and 17 behaviors on one entity are refused as "Duplicate ... record".
 - The editor's `--perf-log` into a folder that does not exist writes nothing and still exits 0.
+
+**Fixed since (fix F3):** all three. The size limit is named as such (above); 65 material slots, 17 behaviors and 65
+colliders say "Too many MATSLOT records for one entity: at most 64" and so on, 33 behavior values "BEHAVIOR record with
+33 values: at most 32"; the editor tries its `--perf-log` and `--game-log` files before it starts and exits 1 naming the
+option when one cannot be written.
 
 ## Per area
 

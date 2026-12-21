@@ -193,7 +193,8 @@ struct MeshShape {
 	Vec3 scale{1.0f, 1.0f, 1.0f};
 };
 
-// The convex hull of the points, placed by `local_pose` then scaled (mirroring allowed); at most 64 corners.
+// The convex hull of the points, placed by `local_pose` then scaled (mirroring allowed); at most 64 corners, fewer (down
+// to 16) when Box3D refuses a hull with that many, as it does past 256 half-edges.
 struct HullShape {
 	std::shared_ptr<const TriangleSoup> data;
 	Pose local_pose;
