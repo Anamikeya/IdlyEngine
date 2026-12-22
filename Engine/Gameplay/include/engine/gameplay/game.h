@@ -83,6 +83,15 @@
 
 namespace engine::gameplay {
 
+// A horde's level: the static box colliders that come within this many metres of where the horde lives (its
+// spawners' places, points and areas, its targets and the player), and every collider joined to those through others
+// that touch or overlap; colliders apart from all of them are not part of it. A level over horde_slow_level_cells
+// flow-field cells (0.5 m each; 700 m square and the metre round it) is a setup issue: its ticks miss 60 Hz. One over
+// horde_max_level_cells (1,024 m square) is also cut down to that size round the horde.
+inline constexpr float horde_level_reach = 64.0f;
+inline constexpr double horde_slow_level_cells = 1404.0 * 1404.0;
+inline constexpr double horde_max_level_cells = 2048.0 * 2048.0;
+
 // Every behavior type this module understands, with its keys at their default values, for an editor to offer.
 [[nodiscard]] const std::vector<BehaviorComponent>& behavior_templates();
 

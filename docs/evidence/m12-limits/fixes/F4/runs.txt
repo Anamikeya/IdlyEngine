@@ -1,0 +1,76 @@
+Fix F4, "Big levels": LIMITS.md issues 5, 6 and 10, reproduced again on 2026-12-22 with the fixed Release build
+(build-m8-windows-msvc-release), 5800X / 3080. <tmp> is a scratch folder outside the repo (%TEMP%\m12-F4 for the
+districts, %TEMP%\m12-F4hs for the hordes). Editors ran with --hidden and scratch --config-dir (and --mcp with a
+scratch --mcp-dir through tools/mcp_play.py); players headless. Nothing was shown or focused.
+
+Issue 5: entering and leaving Play stalled on big scenes
+  Cause: Filament's correctness check engine.debug.assert_material_instance_in_use (on by default in every build of
+  the pinned Filament, resources/filament/libs/utils/include/private/utils/FeatureFlagManager.h:59; the check is in
+  FEngine::destroy(const FMaterialInstance*), filament/src/details/Engine.cpp:1437-1460). On every material instance
+  destroyed it reads every primitive of every renderable to make sure none still uses it. Play, Stop and opening a
+  scene replace every renderable, so N objects cost N destroys times up to 2N renderables. The flag is a runtime
+  feature flag (not constant), so Engine::setFeatureFlag can turn it off; it only checks, it draws nothing.
+  Fix: DesktopRenderer turns it off in Release builds (Debug builds keep it). The one place that destroyed an instance
+  while its renderable still held it (a particle batch changing blend mode) now hands the renderable the new instance
+  first.
+  Before (scene-editor/mcp_play_*.txt, before/mcp_play_20000.txt): first frame after Play 6.2-6.4 s at 20,000, 39.1 s
+  at 50,000, 108.2 s at 100,000; first frame after Stop 6.5 s, 38.9 s, 97.5 s; the first call after the editor opened
+  the 100,000 scene 28.0 s; at 100,000 game_state got no answer within 120 s.
+  After (tools/mcp_play.py <bin> <tmp>\d<N> district.scene <log>), MCP round trips, each also waiting for one editor
+  frame (an editing frame is 255 / 690 / 1,400 ms at 20,000 / 50,000 / 100,000, which is Milestone 12's slice 1):
+                          20,000      50,000      100,000
+    play call             612 ms      1,599 ms    3,289 ms
+    first frame in Play   403 ms      1,331 ms    3,553 ms
+    stop call             216 ms      580 ms      1,084 ms
+    first frame after     498 ms      1,505 ms    3,901 ms
+    first call on open    461 ms      1,312 ms    2,933 ms
+  (mcp_play_20000.txt, mcp_play_50000.txt, mcp_play_100000.txt). Play to its first frame: 6.9 s -> 1.0 s at 20,000,
+  111.5 s -> 6.8 s at 100,000; what is left grows linearly (PlaySession::start, 327 ms at 20,000 in
+  m12-audit/scale_costs.md row 22, and the editor's per-frame work).
+  - The game_state that got no answer at 100,000: its answer is about 21 MiB, over the pipe's 16 MiB line limit; the
+    relay dropped the line and waited for its timeout (mcp_play_100000_renderer_fix_only.txt: 601 s twice with
+    --call-timeout 600). Now the editor answers "The answer of game_state is about 21 MiB, over the 16 MiB a message
+    may be, so it is not sent." in 1.3 s, and the relay answers an error at once if a line over 16 MiB still comes.
+  - editor_perf_d20000.txt / editor_perf_d50000.txt (scene-editor/tools/run_editor_perf.py, 20 s perf runs): at
+    50,000, 38 Play frames and 190 ticks (before: 1 frame, 5 ticks, render_submit_ms_mean 38,286 ms; now 82.9 ms);
+    startup 8.8 s -> 2.7 s. At 20,000, 5.3 fps, 525 ticks (before 5.1 fps, 355 ticks: the 6 s stall is gone from
+    the 20 s). The frame rate itself is the editor's per-entity cost, not this issue.
+
+Issue 6: one stray box far away made the horde's level huge
+  Cause: the level was the box round every static box collider in the scene (game.cpp parse_horde), and set_level
+  tested every flow-field cell (0.5 m) against every wall.
+  Fix: the level is the extent of the static box colliders within 64 m (horde_level_reach) of where the horde lives:
+  its spawners' places, child points and areas, its targets and the player. Walls are laid on the grid one run of
+  cells per wall (found by bisection), with exactly the same cells blocked. A level over 2048 x 2048 cells (1,024 m
+  square) is cut to what lies within 64 m of the horde (or, if the horde itself is spread wider, a 1,024 m square
+  round its middle) and named in the setup issues.
+  Before (horde-scripting/headless_horde_stray.txt): 1,000 agents, 60 m arena, a 0.2 m box at far=1000: 715 ms to
+  start, 33.6 ms a tick; far=4000: 8,253 ms, 698 ms a tick, 483 MiB; far=10000: 64,096 ms, 2,736 MiB.
+  After (horde-scripting/tools/run.py headless, headless_horde_stray.txt and headless_horde_stray_600.txt):
+    far=0, 1000, 4000, 10000: 357-360 ms to start, 49-50 MiB, all the same; over 600 ticks 0.674-0.682 ms a tick
+    for far=0, 4000 and 10000 alike.
+
+Issue 10: more than 1,024 replicated entities disconnected every client
+  Cause: the client decoded at most 1,024 entities (read_snapshot's default) while the host's 256 KiB writer took about
+  11,000; the client called the larger snapshot malformed and closed. A game blob over 16 KiB was the same: sent by
+  the host, refused by the client.
+  Fix: one limit for both, max_snapshot_entities = 11,915 (as many as one 256 KiB message can hold, 22 bytes an entity
+  at the least), the client's default. send_snapshot refuses a snapshot over that, over a message, or with a game blob
+  over 16 KiB: MessageTooLarge, nothing sent to anyone, counted in snapshots_refused(), and the host's warning handler
+  (on_warning) is told once until a snapshot is sent again. Snapshots are still one unreliable message (not parts).
+  new_tests.txt: replication_more_than_1024_entities_reach_clients_over_loopback (1,025, 5,000 and 11,915 entities
+  reach two loopback clients, which stay joined) and replication_host_refuses_and_warns_about_a_snapshot_clients_
+  cannot_take (11,916 entities, 11,915 with 5-byte ids, a 16,385-byte blob: refused, one warning, the client stays
+  joined with its last snapshot; after a good snapshot the next refusal warns again).
+
+Unchanged
+  - Headless JSON (600 ticks, --state-every 30) of the shooter, the horde arena, script_stress, Third Person and Dead
+    Signal: byte for byte the same as before the fix (recorded before the horde, networking and MCP changes; the
+    renderer does not run headless, and the recording matched one made on 2026-12-21 before any change of this slice).
+  - ctest: see the slice's report (all pass).
+
+Tools here: tools/mcp_play.py (issue 5 over MCP). The other runs used the area tools named above.
+
+After review (same slice): review/runs.txt. It replaces what is said above about the snapshot limit (now 11,396, for
+distinct ids below 16,384), about what is left of issue 5 growing linearly (part of it does not), and about the horde
+level (now also every collider joined to it, and a setup issue over 700 m square).

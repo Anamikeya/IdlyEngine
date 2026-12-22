@@ -175,7 +175,13 @@ private:
                                               : "The editor did not answer within " + std::to_string(call_timeout_ms / 1000) + " s.");
                 return;
             }
-            if (line.value().too_long) continue;
+            if (line.value().too_long) {
+                // The editor answers one call at a time and sends nothing else, so this was the answer: say so rather
+                // than wait for the timeout.
+                say("the editor's answer was over 16 MiB");
+                answer_error(message.id, "The editor's answer was over 16 MiB, more than a message may be.");
+                return;
+            }
             auto read = rpc::read_message(line.value().text);
             const auto *reply = std::get_if<rpc::Message>(&read);
             if (!reply || !reply->is_response() || !(reply->id == id)) continue; // Not this call's answer.

@@ -57,6 +57,9 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
   with Filament's handle arena full). Frames that keep needing 4 or more hand-overs are reported once as a renderer
   issue; the perf logs have `command_stream_flushes_peak` and `_total`. 750-820 Mannequins used to abort the editor
   (engine limits fix F1).
+- Release builds turn off Filament's check, on every material instance destroyed, that no renderable still uses it
+  (it read every renderable each time): replacing every renderable of a big scene, as entering and leaving Play do,
+  took 6 s at 20,000 objects and 108 s at 100,000 (engine limits fix F4).
 - Not present: render modes Wireframe and Unlit, decals, more than one directional shadow caster, secondary UV sets.
 
 ### Physics (`Engine/Physics`)
@@ -142,6 +145,10 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
 - 1,000 agents: 0.33 ms a simulation step [M9].
 - Horde agents interpolated between ticks by id; new, teleported or clip-changed agents snap [M11].
 - Not networked; knows only static box colliders seen from above.
+- The level is the extent of the static box colliders within 64 m (`horde_level_reach`) of the spawners, targets and
+  player and of every collider joined to those through others that touch or overlap (a tiled floor is one level), not
+  of every collider in the scene. A level over 700 m square is a setup issue (1,000 agents: 15 ms a tick at 700 m,
+  32 ms at 1,000 m); one over 1,024 m square is also cut round the horde (engine limits fix F4).
 
 ### Gameplay, input and touch (`Engine/Gameplay`)
 
@@ -241,6 +248,12 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
 - GNS built from source with protobuf v21.12 and BoringSSL, `GAMEENGINE_WITH_GNS=ON` [M8].
 - `ReplicationServer` and `ReplicationClient`: player slots, inputs at the tick rate, snapshots at 20 a second,
   interpolation 100 ms behind, own-player prediction; leave and late join; the LAN beacon [M8].
+- Host and client share one snapshot limit, `max_snapshot_entities` (11,396: what one 256 KiB message always holds
+  with ids below 16,384); the host refuses a larger snapshot, one that does not fit (larger ids, a game blob) or a game
+  blob over 16 KiB, sends nothing and warns, so no client is disconnected by it (it was 1,024 on the client; engine
+  limits fix F4). It also warns when the transport cannot send a snapshot to a player (its message size; over GNS its
+  send rate and buffer, reached first at about 560 entities). Warnings go to `on_warning`, by default stderr.
+  Interpolating a client's snapshots looks entities up by id, not by a pass over the older snapshot.
 - Dead Signal: 1-4 player zombie game with waves, walkers and runners, downs and revives, bots, solo, host and
   join, title, lobby, HUD, pause and results screens; rules in C++ [M8].
 - GNS listen sockets bind a configured address; tests listen on 127.0.0.1 [M10]. GNS clients connecting to

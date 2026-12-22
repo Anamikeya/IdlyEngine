@@ -50,7 +50,7 @@ for the user's approval, so these are the limits of the engine as it is now.
 | Entities in a scene | 100,000 (`Scene.hpp:283`); refused cleanly | Editing frame: about **1,450** (5800X / 3080). Editor Play: about **3,000** cubes (58.7 fps). Headless tick: about **6,500** district pieces (derived, 5800X) | The editor's editing frame: about 11.7 µs per entity per frame |
 | Scene file | 64 MiB read (`Serialization.cpp:35`); the writer has no limit | Open 4.2 s and save 3.5 s at 100,000 entities over MCP (5800X / 3080) | **The editor saves files over 64 MiB that it cannot open again** |
 | Hierarchy depth | none in the scene | Editor: 550 deep works | **Editor crashes at 600 deep** (stack overflow). Player and packager: no depth limit found (99,993 deep). *Fixed since (F1, below): the editor opens and plays 99,993 deep* |
-| Enter / leave Play | none | First frame after Play: 6.2 s at 20,000 entities, 39 s at 50,000, 108 s at 100,000 (5800X / 3080) | Render submit; Filament's command arena at 150-290 % |
+| Enter / leave Play | none | First frame after Play: 6.2 s at 20,000 entities, 39 s at 50,000, 108 s at 100,000 (5800X / 3080) | Render submit; Filament's command arena at 150-290 %. *Fixed since (F4, below): 0.37 s at 20,000, 3.0 s at 100,000* |
 | Undo | 128 steps (`CommandBus.hpp:146`), oldest dropped silently | 256 commands per transaction (`CommandBus.hpp:149`), refused cleanly over that | — |
 | Drawn cubes (editor Play) | Filament handle arena 4 MiB (warns at about 8,000 objects and carries on) | about **3,800** (4,000: 56 fps; 8,000: 25.7 fps) | CPU work per thing drawn; the 3080 was never the limit |
 | Animated characters (Mannequin) | 256 bones per model (code) | Editor: about **450** (400: 15.6 ms CPU). Headless: 1,600 take 12.9 ms a tick | **Editor aborts at 750-820** (Filament CommandStream overflow). *Fixed since (F1, below): no count aborts, frames slow down* |
@@ -60,13 +60,13 @@ for the user's approval, so these are the limits of the engine as it is now.
 | Hull colliders | the engine asks for 64 points; Box3D allows 256 half-edges | about **3,100** 34-point hulls (derived) | **Some hulls are refused with no visible error** (the shooter's own `WaterBottle.glb`) |
 | Character movers | none | about **2,000** walking (16.2 ms a tick) | CPU, about 8 µs each |
 | Ragdolls | 64 at once (`scene_physics.h:104`), refused cleanly | 64 falling: 2.96 ms a tick headless; editor Play 49.5 fps | The hard cap comes first headless |
-| Horde agents | 4,096 per horde (`horde.h:88`), **clamped silently** | Simulation: 4,096 cost 2.2-4.5 ms a tick (60 m arena). Drawing: about **2,000-2,500** (2,500: 40 fps, GPU 23 ms) | The **level's area**, not the agent count: 1,000 agents pass 16.7 ms at about a 700 m level |
+| Horde agents | 4,096 per horde (`horde.h:88`), **clamped silently** | Simulation: 4,096 cost 2.2-4.5 ms a tick (60 m arena). Drawing: about **2,000-2,500** (2,500: 40 fps, GPU 23 ms) | The **level's area**, not the agent count: 1,000 agents pass 16.7 ms at about a 700 m level. *Since F4 the level is what lies within 64 m of the horde and the colliders joined to it, a setup issue over 700 m square and cut at 1,024 m* |
 | Horde spawners | 256 distinct; **spawner 257+ wraps to index mod 256** silently | — | Wrong points and models past 256 |
 | Lua: one call | 10,000,000 instructions; 256 MB for all scripts together; both refused cleanly | — | **No time limit inside C library calls**: one `string.find` can hang the game. *Fixed since (F2, below): work outside the instructions counts, except the engine's own bindings* |
 | Lua: per tick | **none** (only per call). *Since F2: 20,000,000 instructions for all calls of a tick (about 80 ms: a safety net, not a frame budget)* | Mover script instances: about **3,500** headless, about **1,000** in the editor. `engine.spawn`: about 2 calls a tick. `engine.find`: 3.3 ms per call at 10,000 entities | 16 instances just under the call limit take 595 ms a tick with no error |
 | Animators with graphs | graph file limits (64 states, 256 transitions, 32 params, 8 points, 8 conditions, 64 KiB), refused cleanly | Headless: about **1,500** (2,100 for plain clips). Editor: about **500** | CPU, about 11.5 µs each per tick. Clip events past **1,024** in one update are dropped silently |
 | Assets in a project | content pack 1,000,000 files, 512 MiB index (code; pack limits tested) | 10,000 materials: 140 ms editing frame; 50,000: 808 ms (5800X / 3080) | The editor frame; packing 50,000 assets takes 21.8 s |
-| Networking (replication) | client decodes at most **1,024 entities** (`replication.h:97`); roster 64 players | about **560** entities fill GNS's default 256 KiB/s send rate (derived) | More than 1,024 replicated entities **disconnects every client** (code). Dead Signal sends at most 44 |
+| Networking (replication) | client decodes at most **1,024 entities** (`replication.h:97`); roster 64 players | about **560** entities fill GNS's default 256 KiB/s send rate (derived) | More than 1,024 replicated entities **disconnects every client** (code). Dead Signal sends at most 44. *Fixed since (F4, below): host and client take 11,396, the host refuses more and warns* |
 | GNS clients in one process | none in `--bots` | about **16,000** (Windows has 16,384 dynamic UDP ports; 16,384 bots fail with "cannot join", 4,096 run in 76 MiB) | The OS port range |
 | Headless `--input` file | none: a 1 GiB file is read whole (7.0 s, 1,474 MiB) | about **150,000-250,000** statements | Every action is looked up in every statement every tick |
 | Headless `--ticks` | 1 to 10,000,000, refused cleanly outside | 10,000,000 ticks of Blank: 41.4 s | — |
@@ -109,6 +109,26 @@ own bindings (`engine.find` at 3.3 ms, `engine.spawn`) are not charged; a corout
 keys is stopped at its next hook, up to 1,000 instructions late (125 ms in the test); and the tick's budget is a safety
 net of about 80 ms, not a frame budget, so scripts that keep crossing it still run at about 12 ticks a second.
 
+**Fixed since (2026-12-22, fix F4, [`fixes/F4/runs.txt`](fixes/F4/runs.txt)):** issue 5 (the stall was Filament's
+check, on every material instance destroyed, that no renderable still uses it, which reads every renderable each time:
+Play, Stop and opening a scene replace every renderable, so it cost objects squared. Release builds turn the check off
+and the renderer never destroys an instance its renderable still holds; a new object is built with the instance it
+draws with, so making renderables destroys none. The first frame after Play takes 0.37 s at 20,000 entities, 1.2 s at
+50,000 and 3.0 s at 100,000, where it took 6.2, 39 and 108 s; after Stop 0.45, 1.3 and 3.3 s; the 100,000 scene's first
+answer after opening 2.3 s, where it took 28 s ([`fixes/F4/review/`](fixes/F4/review/)). The `game_state` with no
+answer at 100,000 was an answer of about 21 MiB, over the pipe's 16 MiB: it is now an error saying so, at once) and issue 6 (the horde's level
+is the extent of the static box colliders within 64 m of its spawners, their points and areas, its targets and the
+player, and of every collider joined to those through others that touch or overlap, so a floor of tiles is as wide a
+level as a floor of one box; walls are laid on the grid one run of cells each. The stray box at 1, 4 and 10 km changes
+nothing: 0.36 s to start and 0.68 ms a tick, as without it. The level's area still sets the cost of a tick (1,000
+agents: 2.9 ms at 300 m, 11.2 ms at 600 m, 15.3 ms at 700 m, 20.3 ms at 800 m, 32.0 ms at 1,000 m,
+[`fixes/F4/review/horde_level_sizes.txt`](fixes/F4/review/horde_level_sizes.txt)): a level over 700 m square is a
+setup issue, and one over 1,024 m square is also cut round the horde). Left:
+Play to its first frame is still about 1.0 s at 20,000 (the target was well under 1 s) and 6.2 s at 100,000. The Play
+call (0.60, 1.6, 3.3 s) and a steady Play frame (0.20, 0.53, 0.98 s) grow about linearly, which is Milestone 12's
+slices 1 and 4; but what the first frame after Play or Stop takes beyond a steady frame (0.17, 0.64, 2.0 s after Play
+at 20,000, 50,000 and 100,000) still grows faster than the entity count, about as n^1.5, and is not yet attributed.
+
 ### Data written or read wrongly
 
 | # | Issue | Measured on | Reproduce | Log |
@@ -130,6 +150,17 @@ problem and a game log line, `Physics: <name>: <why>`), issue 9 (the spawner ind
 300 spawners score 5,035) and issue 11 (whole numbers up to 2^64 - 1 are read and written exactly, and the tools take
 them as ids: `entity_get`, `entity_set`, `entity_reparent`, `select`, `camera_focus` and `entity_delete` reach id
 18446744073709551614).
+
+**Fixed since (2026-12-22, fix F4, [`fixes/F4/runs.txt`](fixes/F4/runs.txt)):** issue 10 (host and client share one
+limit, `max_snapshot_entities`, 11,396: as many entities as one 256 KiB snapshot message always holds when their ids
+are below 16,384. The host refuses a larger snapshot, one that does not fit in a message (larger ids, a game blob), or
+one with a game blob over 16 KiB (which clients refused too): nothing is sent, `send_snapshot` returns MessageTooLarge
+and clients stay connected. That, and a player the transport could not send a snapshot to (its message size; over GNS
+its send rate and buffer), is told to the host's `on_warning` handler (stderr by default) once until a snapshot reaches
+every player. 1,025, 5,000 and 11,396 entities with distinct ids reach two loopback clients in `networking_tests`, and
+a client's interpolation looks entities up by id (the test of it between two snapshots of 11,396 runs in 1.4 ms; a pass
+over the older snapshot for each entity was up to 130 million comparisons a frame). Left: a snapshot is still one unreliable message, so on a real network a large one is lost
+whole when any of its packets is, and the bandwidth estimate above (about 560 entities at GNS's default rate) stands.
 
 ### Silent clamps and drops
 

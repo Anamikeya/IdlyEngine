@@ -283,3 +283,50 @@ ENGINE_TEST(an_agent_keeps_a_look_past_255)
 		ENGINE_CHECK_EQ(w.looks()[i], expected);
 	}
 }
+
+// Milestone 12, fix F4: the level's walls are laid on the grid one run of cells per wall instead of every wall tried
+// at every cell (8.3 s to load a level made 4 km wide by one stray box). The cells blocked are exactly the same.
+ENGINE_TEST(walls_block_the_same_cells_as_testing_every_cell_against_every_wall)
+{
+	std::uint32_t seed = 12345;
+	const auto random = [&](float low, float high) {
+		seed ^= seed << 13;
+		seed ^= seed >> 17;
+		seed ^= seed << 5;
+		return low + (high - low) * float(seed >> 8) / float(1u << 24);
+	};
+	const Box bounds{{-20.3f, -13.7f}, {17.1f, 21.9f}};
+	std::vector<Box> walls;
+	for (int i = 0; i < 200; ++i) {
+		const float x = random(-30, 30), z = random(-30, 30); // Some outside the level, some across its edge.
+		walls.push_back({{x, z}, {x + random(0, 6), z + random(0, 6)}});
+	}
+	walls.push_back({{-1, -1}, {-1, -1}});                     // A point: the margin still blocks round it.
+	walls.push_back({{5, 5}, {4, 4}});                         // Upside down: blocks nothing.
+	walls.push_back({{-100, -0.1f}, {100, 0.1f}});             // Wider than the level.
+	walls.push_back({{std::nanf(""), 0}, {std::nanf(""), 1}}); // Not a number: blocks nothing.
+	HordeWorld w;
+	w.set_level(bounds, walls);
+	const float cell = Settings{}.cell, margin = 0.3f;
+	const int columns = int(std::ceil((bounds.max.x - bounds.min.x) / cell)), rows = int(std::ceil((bounds.max.z - bounds.min.z) / cell));
+	int blocked = 0, wrong = 0;
+	for (int r = 0; r < rows; ++r) {
+		for (int c = 0; c < columns; ++c) {
+			const Vec2 centre{bounds.min.x + (float(c) + 0.5f) * cell, bounds.min.z + (float(r) + 0.5f) * cell};
+			if (centre.x >= bounds.max.x || centre.z >= bounds.max.z) {
+				continue; // The last column and row reach past the bounds, where blocked() says yes to everything.
+			}
+			bool expected = false;
+			for (const auto &wall : walls) {
+				if (centre.x > wall.min.x - margin && centre.x < wall.max.x + margin && centre.z > wall.min.z - margin && centre.z < wall.max.z + margin) {
+					expected = true;
+					break;
+				}
+			}
+			blocked += expected ? 1 : 0;
+			wrong += w.blocked(centre) != expected ? 1 : 0;
+		}
+	}
+	ENGINE_CHECK_EQ(wrong, 0);
+	ENGINE_CHECK(blocked > 500 && blocked < columns * rows);
+}

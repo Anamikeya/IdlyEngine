@@ -12,6 +12,7 @@
 #include <memory>
 #include <numbers>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -160,6 +161,175 @@ ENGINE_TEST(replication_rejects_malformed_snapshots)
 	std::memcpy(raw.data() + 12, &qnan, 4);
 	ByteReader rn(raw);
 	ENGINE_CHECK(!read_snapshot(rn).has_value());
+}
+
+// LIMITS.md issue 10: the client used to decode at most 1,024 entities while the host sent up to about 11,000, so a
+// host with more disconnected every client. Both now use max_snapshot_entities.
+ENGINE_TEST(replication_more_than_1024_entities_reach_clients_over_loopback)
+{
+	World world;
+	auto& ana = world.add_client("Ana");
+	auto& ben = world.add_client("Ben");
+	world.step(5);
+	ENGINE_REQUIRE(ana.state() == ReplicationClient::State::Joined);
+	ENGINE_REQUIRE(ben.state() == ReplicationClient::State::Joined);
+	std::vector<std::string> warnings;
+	world.host.on_warning([&](std::string_view w) { warnings.emplace_back(w); });
+
+	for (const std::size_t count : {std::size_t{1025}, std::size_t{5000}, max_snapshot_entities}) {
+		Snapshot s;
+		s.tick = static_cast<std::uint32_t>(count);
+		for (std::size_t i = 0; i < count; ++i) {
+			// Distinct ids from 1, as a game numbers its entities: at the limit most take two bytes.
+			const auto id = static_cast<std::uint32_t>(i + 1);
+			s.entities.push_back({id, 1, no_player, float(i), 0.5f, -float(i) / 4, 0.25f, 2, 0.5f, 100, 0});
+		}
+		ENGINE_REQUIRE(world.host.send_snapshot(s) == NetError::None);
+		world.step(3);
+		for (ReplicationClient* client : {&ana, &ben}) {
+			ENGINE_REQUIRE(client->state() == ReplicationClient::State::Joined);
+			const Snapshot* got = client->snapshots().latest();
+			ENGINE_REQUIRE(got != nullptr);
+			ENGINE_CHECK_EQ(got->tick, s.tick);
+			ENGINE_REQUIRE(got->entities.size() == count);
+			const EntityState last = got->entities.back();
+			ENGINE_CHECK_EQ(last.id, s.entities.back().id);
+			ENGINE_CHECK_EQ(last.x, s.entities.back().x);
+		}
+	}
+	ENGINE_CHECK(warnings.empty());
+	ENGINE_CHECK_EQ(world.host.snapshots_refused(), std::uint64_t{0});
+	ENGINE_CHECK_EQ(max_snapshot_entities, std::size_t{11396});
+}
+
+ENGINE_TEST(replication_host_refuses_and_warns_about_a_snapshot_clients_cannot_take)
+{
+	World world;
+	auto& ana = world.add_client("Ana");
+	world.step(5);
+	ENGINE_REQUIRE(ana.state() == ReplicationClient::State::Joined);
+	std::vector<std::string> warnings;
+	world.host.on_warning([&](std::string_view w) { warnings.emplace_back(w); });
+
+	Snapshot fine;
+	fine.tick = 1;
+	fine.entities.resize(10);
+	ENGINE_REQUIRE(world.host.send_snapshot(fine) == NetError::None);
+	world.step(2);
+
+	// One entity over the limit: nothing is sent, the host is told once while it keeps trying.
+	Snapshot over;
+	over.tick = 2;
+	over.entities.resize(max_snapshot_entities + 1);
+	ENGINE_CHECK(world.host.send_snapshot(over) == NetError::MessageTooLarge);
+	ENGINE_CHECK(world.host.send_snapshot(over) == NetError::MessageTooLarge);
+	ENGINE_REQUIRE(warnings.size() == 1);
+	ENGINE_CHECK(warnings[0].find("11397 entities") != std::string::npos);
+	ENGINE_CHECK(warnings[0].find("at most 11396") != std::string::npos);
+	// Within the count but not within a message: large ids take five bytes each.
+	Snapshot wide;
+	wide.tick = 3;
+	wide.entities.resize(max_snapshot_entities);
+	for (auto& e : wide.entities) e.id = 0xfffffff0u;
+	ENGINE_CHECK(world.host.send_snapshot(wide) == NetError::MessageTooLarge);
+	// A game blob over 16 KiB, which the client refuses.
+	Snapshot blob;
+	blob.tick = 4;
+	blob.game.resize(16 * 1024 + 1);
+	ENGINE_CHECK(world.host.send_snapshot(blob) == NetError::MessageTooLarge);
+	ENGINE_CHECK_EQ(world.host.snapshots_refused(), std::uint64_t{4});
+	ENGINE_CHECK_EQ(warnings.size(), std::size_t{1});
+	world.step(3);
+	ENGINE_REQUIRE(ana.state() == ReplicationClient::State::Joined);
+	const Snapshot* got = ana.snapshots().latest();
+	ENGINE_REQUIRE(got != nullptr);
+	ENGINE_CHECK_EQ(got->tick, 1u);
+
+	// A snapshot sent again; the next refusal warns again.
+	fine.tick = 5;
+	ENGINE_REQUIRE(world.host.send_snapshot(fine) == NetError::None);
+	ENGINE_CHECK(world.host.send_snapshot(blob) == NetError::MessageTooLarge);
+	ENGINE_REQUIRE(warnings.size() == 2);
+	ENGINE_CHECK(warnings[1].find("16385 bytes of game state") != std::string::npos);
+	world.step(3);
+	ENGINE_CHECK(ana.state() == ReplicationClient::State::Joined);
+	const Snapshot* latest = ana.snapshots().latest();
+	ENGINE_REQUIRE(latest != nullptr);
+	ENGINE_CHECK_EQ(latest->tick, 5u);
+}
+
+// Review of F4: what the host may send, the transport may still refuse (its message size here; over GNS its send rate
+// and buffer). The host is warned once, and again only after a snapshot reached every player.
+ENGINE_TEST(replication_host_warns_when_the_transport_cannot_send_a_snapshot)
+{
+	LoopbackConfig loop;
+	loop.max_message_size = 64 * 1024;
+	World world(loop);
+	auto& ana = world.add_client("Ana");
+	world.step(5);
+	ENGINE_REQUIRE(ana.state() == ReplicationClient::State::Joined);
+	std::vector<std::string> warnings;
+	world.host.on_warning([&](std::string_view w) { warnings.emplace_back(w); });
+
+	Snapshot big; // About 115 KB: within the layer's limits, over this transport's.
+	big.tick = 1;
+	for (std::uint32_t i = 0; i < 5000; ++i) {
+		big.entities.push_back({i + 1, 1, no_player, float(i), 0, 0, 0, 0, 0, 100, 0});
+	}
+	ENGINE_CHECK(world.host.send_snapshot(big) == NetError::MessageTooLarge);
+	ENGINE_CHECK(world.host.send_snapshot(big) == NetError::MessageTooLarge);
+	ENGINE_REQUIRE(warnings.size() == 1);
+	ENGINE_CHECK(warnings[0].find("5000 entities") != std::string::npos);
+	ENGINE_CHECK(warnings[0].find("could not be sent to player") != std::string::npos);
+	ENGINE_CHECK_EQ(world.host.snapshots_refused(), std::uint64_t{0}); // Not refused by the host: lost on the way.
+
+	Snapshot fine;
+	fine.tick = 2;
+	fine.entities.resize(10);
+	ENGINE_REQUIRE(world.host.send_snapshot(fine) == NetError::None);
+	ENGINE_CHECK(world.host.send_snapshot(big) == NetError::MessageTooLarge);
+	ENGINE_CHECK_EQ(warnings.size(), std::size_t{2});
+	world.step(3);
+	ENGINE_CHECK(ana.state() == ReplicationClient::State::Joined);
+	const Snapshot* got = ana.snapshots().latest();
+	ENGINE_REQUIRE(got != nullptr);
+	ENGINE_CHECK_EQ(got->tick, 2u);
+}
+
+// Review of F4: a client interpolates every frame; at max_snapshot_entities each entity of the newer snapshot must
+// still meet its own in the older one, in whatever order they come, and the first of a repeated id.
+ENGINE_TEST(replication_snapshot_buffer_samples_max_snapshot_entities_by_id)
+{
+	SnapshotBuffer buffer(30);
+	const std::size_t count = max_snapshot_entities;
+	Snapshot a, b;
+	a.tick = 0;
+	b.tick = 3;
+	for (std::size_t i = 0; i < count; ++i) {
+		const auto id = static_cast<std::uint32_t>(i + 1);
+		a.entities.push_back({id, 0, 0, float(i), 0, 0, 0, 0, 0, 0, 0});
+		// b lists them backwards and moves each by 3 m along x.
+		const auto back = static_cast<std::uint32_t>(count - i);
+		b.entities.push_back({back, 0, 0, float(back - 1) + 3.0f, 0, 0, 0, 0, 0, 0, 0});
+	}
+	a.entities.push_back({1, 0, 0, 1000.0f, 0, 0, 0, 0, 0, 0, 0}); // A repeated id: the first one counts.
+	b.entities.push_back({999999, 0, 0, 50.0f, 0, 0, 0, 0, 0, 0, 0}); // New in b: taken as it is.
+	const auto arrival = [](int tick) {
+		return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::duration<double>(tick / 30.0));
+	};
+	buffer.add(a, arrival(0));
+	buffer.add(b, arrival(3));
+	const auto mid = buffer.sample(arrival(3), 50ms); // Tick 1.5: halfway.
+	ENGINE_REQUIRE(mid.has_value());
+	ENGINE_REQUIRE(mid->entities.size() == count + 1);
+	bool all = true;
+	for (std::size_t i = 0; i < count; ++i) {
+		const EntityState& e = mid->entities[i];
+		all = all && e.id == count - i && std::abs(e.x - (float(e.id - 1) + 1.5f)) < 1e-3f;
+	}
+	ENGINE_CHECK(all);
+	ENGINE_CHECK_NEAR(mid->entities.back().x, 50.0f, 1e-6f);
+	ENGINE_CHECK_NEAR(mid->entities[count - 1].x, 1.5f, 1e-3f); // Id 1, from its first place in a.
 }
 
 ENGINE_TEST(replication_interpolates_entities_the_short_way_round)

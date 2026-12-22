@@ -44,6 +44,22 @@ float yaw_of(Vec2 d)
 	return std::atan2(-d.x, -d.z);
 }
 
+// The first of 0 .. n - 1 for which `test` holds, or n; `test` is false and then true along the range.
+template <class Test>
+int first_where(int n, Test test)
+{
+	int low = 0, high = n;
+	while (low < high) {
+		const int mid = low + (high - low) / 2;
+		if (test(mid)) {
+			high = mid;
+		} else {
+			low = mid + 1;
+		}
+	}
+	return low;
+}
+
 } // namespace
 
 HordeWorld::HordeWorld(Settings settings) : settings_(settings), random_(settings.seed ? settings.seed : 1)
@@ -68,14 +84,19 @@ void HordeWorld::set_level(Box bounds, std::vector<Box> walls)
 	columns_ = std::max(1, int(std::ceil((bounds_.max.x - bounds_.min.x) / cell)));
 	rows_ = std::max(1, int(std::ceil((bounds_.max.z - bounds_.min.z) / cell)));
 	blocked_.assign(std::size_t(columns_) * std::size_t(rows_), 0);
-	for (int r = 0; r < rows_; ++r) {
-		for (int c = 0; c < columns_; ++c) {
-			const Vec2 centre{bounds_.min.x + (float(c) + 0.5f) * cell, bounds_.min.z + (float(r) + 0.5f) * cell};
-			for (const auto &w : walls_) {
-				if (centre.x > w.min.x - wall_margin && centre.x < w.max.x + wall_margin && centre.z > w.min.z - wall_margin && centre.z < w.max.z + wall_margin) {
-					blocked_[std::size_t(r) * std::size_t(columns_) + std::size_t(c)] = 1;
-					break;
-				}
+	// A cell is blocked when its centre lies inside a wall grown by the margin. Centres only grow along a row or a
+	// column, so each wall covers one run of columns and one of rows, found by bisection: the cost is the cells walls
+	// cover, not every cell times every wall.
+	const auto centre_x = [&](int c) { return bounds_.min.x + (float(c) + 0.5f) * cell; };
+	const auto centre_z = [&](int r) { return bounds_.min.z + (float(r) + 0.5f) * cell; };
+	for (const auto &w : walls_) {
+		const int c0 = first_where(columns_, [&](int c) { return centre_x(c) > w.min.x - wall_margin; });
+		const int c1 = first_where(columns_, [&](int c) { return !(centre_x(c) < w.max.x + wall_margin); });
+		const int r0 = first_where(rows_, [&](int r) { return centre_z(r) > w.min.z - wall_margin; });
+		const int r1 = first_where(rows_, [&](int r) { return !(centre_z(r) < w.max.z + wall_margin); });
+		for (int r = r0; r < r1; ++r) {
+			for (int c = c0; c < c1; ++c) {
+				blocked_[std::size_t(r) * std::size_t(columns_) + std::size_t(c)] = 1;
 			}
 		}
 	}

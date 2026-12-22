@@ -817,3 +817,47 @@ ENGINE_TEST(relay_reports_an_editor_that_goes_mid_call)
 	ENGINE_CHECK(mentions(result_text(list[0].result), "closed the connection during the call"));
 	std::filesystem::remove_all(folder);
 }
+
+// Review of Milestone 12's fix F4: an editor's answer over the pipe's 16 MiB line limit is dropped by the reader. The
+// relay used to wait for its timeout (601 s twice at 100,000 entities); it answers an error at once with the call's
+// id, skips the rest of that line and the next call works.
+ENGINE_TEST(relay_answers_an_error_at_once_for_an_editor_answer_over_16_mib)
+{
+	const auto folder = scratch("relay_too_long");
+	PipeServer server;
+	const auto pid = current_process_id();
+	ENGINE_REQUIRE(server.start(editor_pipe_name(pid)));
+	ENGINE_REQUIRE(write_endpoint(folder, {pid, editor_pipe_name(pid), "", ""}));
+	int calls = 0;
+	const auto started = std::chrono::steady_clock::now();
+	const auto run = test::run_child(relay.wstring(), {L"--discovery-dir", folder.wstring(), L"--call-timeout", L"50"},
+		lines({"{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"editor_status\"}}",
+			"{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\"editor_status\"}}"}),
+		[&] {
+			for (const auto& line : server.take_lines()) {
+				auto read = rpc::read_message(line.text);
+				if (!std::holds_alternative<rpc::Message>(read)) continue;
+				const auto& request = std::get<rpc::Message>(read);
+				if (request.method != "tools/call") continue;
+				++calls;
+				// The first answer is 17 MiB of text; the second a short one.
+				const std::string text = calls == 1 ? std::string(17u << 20, 'x') : std::string("fine");
+				server.send(rpc::response(request.id,
+					Json::object({{"content", Json::array({Json::object({{"type", "text"}, {"text", text}})})}})));
+			}
+		});
+	const auto seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+	ENGINE_REQUIRE(run.started);
+	ENGINE_CHECK_EQ(run.exit_code, DWORD(0));
+	ENGINE_CHECK_EQ(calls, 2);
+	ENGINE_CHECK(seconds < 40.0); // Not the 50 s call timeout.
+	const auto list = responses(run.out);
+	ENGINE_REQUIRE(list.size() == 2);
+	ENGINE_CHECK(list[0].id == Json(7));
+	ENGINE_CHECK(*list[0].result.find("isError") == Json(true));
+	ENGINE_CHECK(mentions(result_text(list[0].result), "over 16 MiB"));
+	ENGINE_CHECK(list[1].id == Json(8));
+	ENGINE_CHECK_EQ(result_text(list[1].result), std::string("fine"));
+	server.stop();
+	std::filesystem::remove_all(folder);
+}

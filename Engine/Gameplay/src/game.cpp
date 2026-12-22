@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <map>
 #include <numbers>
 #include <optional>
@@ -143,6 +144,55 @@ struct GameState {
 	double time_limit = 90, elapsed = 0;
 	int score = 0, targets_total = 0, targets_remaining = 0;
 };
+
+// The extent of the boxes that overlap `around` and of every box joined to those through boxes that touch or overlap
+// (5 cm apart at most: generated tiles meet edge to edge, give or take rounding). Empty (min above max) when no box
+// overlaps `around`; boxes that are not finite are never part of it. A sweep along x, so the cost is the boxes times
+// those that share their stretch of x, not every box times every box.
+horde::Box joined_extent(const std::vector<horde::Box>& boxes, const horde::Box& around)
+{
+	constexpr float join = 0.05f;
+	const auto finite = [](const horde::Box& b) {
+		return std::isfinite(b.min.x) && std::isfinite(b.min.z) && std::isfinite(b.max.x) && std::isfinite(b.max.z);
+	};
+	std::vector<std::uint32_t> order, parent(boxes.size());
+	for (std::uint32_t i = 0; i < boxes.size(); ++i) {
+		parent[i] = i;
+		if (finite(boxes[i])) order.push_back(i);
+	}
+	const auto root = [&](std::uint32_t i) {
+		while (parent[i] != i) {
+			parent[i] = parent[parent[i]];
+			i = parent[i];
+		}
+		return i;
+	};
+	std::sort(order.begin(), order.end(), [&](std::uint32_t a, std::uint32_t b) { return boxes[a].min.x < boxes[b].min.x || (boxes[a].min.x == boxes[b].min.x && a < b); });
+	std::vector<std::uint32_t> active;
+	for (const std::uint32_t i : order) {
+		const horde::Box& b = boxes[i];
+		// A box that ends before this one begins ends before every later one begins too.
+		std::erase_if(active, [&](std::uint32_t j) { return boxes[j].max.x + join < b.min.x; });
+		for (const std::uint32_t j : active) {
+			const horde::Box& o = boxes[j];
+			if (o.min.z <= b.max.z + join && o.max.z + join >= b.min.z) parent[root(i)] = root(j);
+		}
+		active.push_back(i);
+	}
+	std::vector<char> taken(boxes.size(), 0);
+	for (const std::uint32_t i : order) {
+		const horde::Box& b = boxes[i];
+		if (b.min.x <= around.max.x && b.max.x >= around.min.x && b.min.z <= around.max.z && b.max.z >= around.min.z) taken[root(i)] = 1;
+	}
+	horde::Box extent{{1e9f, 1e9f}, {-1e9f, -1e9f}};
+	for (const std::uint32_t i : order) {
+		if (!taken[root(i)]) continue;
+		const horde::Box& b = boxes[i];
+		extent.min = {std::min(extent.min.x, b.min.x), std::min(extent.min.z, b.min.z)};
+		extent.max = {std::max(extent.max.x, b.max.x), std::max(extent.max.z, b.max.z)};
+	}
+	return extent;
+}
 
 } // namespace
 
@@ -873,23 +923,83 @@ struct Game::Impl {
 		if (spawners.empty()) {
 			return;
 		}
+		const auto at = [&](EntityId id) {
+			const auto w = scene.world_transform(id);
+			return w ? horde::Vec2{float(w->matrix[12]), float(w->matrix[14])} : horde::Vec2{};
+		};
+		const auto grow = [](horde::Box& box, const horde::Box& other) {
+			box.min = {std::min(box.min.x, other.min.x), std::min(box.min.z, other.min.z)};
+			box.max = {std::max(box.max.x, other.max.x), std::max(box.max.z, other.max.z)};
+		};
+		// Where the horde lives: its spawners (their places, points and areas), its targets and the player.
+		horde::Box reach{{1e9f, 1e9f}, {-1e9f, -1e9f}};
+		const auto take = [&](horde::Vec2 p) { grow(reach, {p, p}); };
+		for (const EntityRecord* record : spawners) {
+			const BehaviorComponent& b = *find_behavior(*record, "horde_spawner");
+			const auto c = at(record->id);
+			const float area_x = float(std::clamp(value_of(b, "area_x", 0), 0.0, 1e6)), area_z = float(std::clamp(value_of(b, "area_z", 0), 0.0, 1e6));
+			grow(reach, {{c.x - area_x, c.z - area_z}, {c.x + area_x, c.z + area_z}});
+		}
+		std::vector<EntityId> spawner_ids;
+		for (const EntityRecord* record : spawners) spawner_ids.push_back(record->id);
+		std::sort(spawner_ids.begin(), spawner_ids.end());
+		for (const EntityRecord& record : snapshot.entities) {
+			if (record.parent && std::binary_search(spawner_ids.begin(), spawner_ids.end(), record.parent)) take(at(record.id));
+		}
+		for (const EntityId id : horde_targets) take(at(id));
+		if (player) take(at(player));
 		// The level: everything with a box collider and no dynamic body. What lies below knee height is floor; above
-		// head height, roof. The floor's extent is the level's.
-		horde::Box bounds{{1e9f, 1e9f}, {-1e9f, -1e9f}};
-		std::vector<horde::Box> walls;
+		// head height, roof. The level's extent is that of the colliders within horde_level_reach of all that, and of
+		// every collider joined to those through others that touch or overlap (a floor of many tiles is the same level
+		// as one of a single box); a stray box away from all of it is not the horde's. Walls outside the level block
+		// nothing.
+		const horde::Box around{{reach.min.x - horde_level_reach, reach.min.z - horde_level_reach},
+			{reach.max.x + horde_level_reach, reach.max.z + horde_level_reach}};
+		std::vector<horde::Box> walls, boxes;
 		for (const EntityRecord& record : snapshot.entities) {
 			if (record.components.colliders.empty() || (record.components.body && record.components.body->kind == BodyKind::Dynamic)) {
 				continue;
 			}
 			float low = 0, high = 0;
 			for (const auto& box : footprints(record, low, high)) {
-				bounds.min = {std::min(bounds.min.x, box.min.x), std::min(bounds.min.z, box.min.z)};
-				bounds.max = {std::max(bounds.max.x, box.max.x), std::max(bounds.max.z, box.max.z)};
+				boxes.push_back(box);
 				if (high > 0.4f && low < 2.0f) walls.push_back(box);
 			}
 		}
+		horde::Box bounds = joined_extent(boxes, around);
 		if (bounds.min.x > bounds.max.x) {
 			bounds = {{-30, -30}, {30, 30}};
+		}
+		// The flow field covers the level, so its size sets the cost of a tick: over horde_slow_level_cells a level is a
+		// content problem, and over horde_max_level_cells it is also cut down to what lies near the horde.
+		const double cell = horde::Settings{}.cell;
+		const auto cells = [cell](const horde::Box& b) {
+			return std::ceil((double(b.max.x) - b.min.x + 2) / cell) * std::ceil((double(b.max.z) - b.min.z + 2) / cell);
+		};
+		const auto metres = [](const horde::Box& b) {
+			return std::to_string(std::lround(b.max.x - b.min.x)) + " x " + std::to_string(std::lround(b.max.z - b.min.z)) + " m";
+		};
+		const float slow_side = float(std::sqrt(horde_slow_level_cells) * cell) - 2; // Less the metre round the level.
+		if (cells(bounds) > horde_max_level_cells) {
+			const horde::Box was = bounds;
+			bounds = {{std::max(bounds.min.x, around.min.x), std::max(bounds.min.z, around.min.z)},
+				{std::min(bounds.max.x, around.max.x), std::min(bounds.max.z, around.max.z)}};
+			if (cells(bounds) > horde_max_level_cells) {
+				// The horde itself is spread wider: a square of the most cells round the middle of where it lives.
+				const float half = float(std::sqrt(horde_max_level_cells) * cell / 2) - 1;
+				const horde::Vec2 mid{(reach.min.x + reach.max.x) / 2, (reach.min.z + reach.max.z) / 2};
+				bounds = {{std::max(bounds.min.x, mid.x - half), std::max(bounds.min.z, mid.z - half)},
+					{std::min(bounds.max.x, mid.x + half), std::min(bounds.max.z, mid.z + half)}};
+			}
+			const float side = float(std::sqrt(horde_max_level_cells) * cell);
+			issues.push_back("Horde level of " + metres(was) + " cut to " + metres(bounds) +
+				" round the spawners, targets and player: a horde's level is at most " + metres({{0, 0}, {side, side}}) +
+				" (ticks miss 60 Hz from about " + metres({{0, 0}, {slow_side, slow_side}}) + ")");
+		} else if (cells(bounds) > horde_slow_level_cells) {
+			// Kept whole, but its flow field takes most of a 60 Hz tick (1,000 agents: 15 ms a tick at 700 m, 32 ms at
+			// 1,000 m; LIMITS.md issue 6).
+			issues.push_back("Horde level of " + metres(bounds) + " is over " + metres({{0, 0}, {slow_side, slow_side}}) +
+				": its flow field makes ticks miss 60 Hz; keep the horde's floor smaller or split it from the rest of the level");
 		}
 		horde::Settings settings;
 		settings.seed = 0x5eed;
@@ -915,10 +1025,6 @@ struct Game::Impl {
 			s.total = std::uint32_t(std::clamp(number("total", 0), 0.0, 1e9));
 			s.active = number("active", 1) != 0;
 			// Where agents appear: the spawner's children, or its own place, or an area round it.
-			const auto at = [&](EntityId id) {
-				const auto w = scene.world_transform(id);
-				return w ? horde::Vec2{float(w->matrix[12]), float(w->matrix[14])} : horde::Vec2{};
-			};
 			for (const EntityRecord& child : snapshot.entities) {
 				if (child.parent == record->id) s.points.push_back(at(child.id));
 			}

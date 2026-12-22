@@ -1,0 +1,17 @@
+d20000: exit 0, wall 52295 ms, peak working set 805 MiB, fps_mean 5.27924, frame_ms_mean 189.421, frame_ms_p99 221.722, gpu_frame_ms_mean 18.1787, startup_ms 1124.86, ticks 525, physics_step_ms_mean 11.4238, objects 19994
+
+distinct stdout/stderr lines (count x line):
+1 x FEngine (64 bits) created at 000001DDE6BA9C30 (threading is enabled)
+1 x [NVIDIA Corporation], [NVIDIA GeForce RTX 3080/PCIe/SSE2], [4.5.0 NVIDIA 576.28], [4.50 NVIDIA]
+1 x Feature level: 3
+1 x Active workarounds: 
+1 x allow_read_only_ancillary_feedback_loop
+1 x Backend feature level: 3
+1 x FEngine feature level: 1
+1 x Command Arena arena: High watermark 1813312 bytes (86%)
+104 x Command Arena arena: High watermark 1813696 bytes (86%)
+1 x Editor stopped cleanly.
+1 x PanicLog
+1 x in allocateHandleSlow:172
+1 x reason: HandleAllocator arena is full, using slower system heap. Please increase the appropriate constant (e.g. FILAMENT_OPENGL_HANDLE_ARENA_SIZE_IN_MB).
+1 x 

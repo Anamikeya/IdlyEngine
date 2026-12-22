@@ -522,6 +522,17 @@ struct DesktopRenderer::Impl {
         engine = Engine::Builder().backend(Engine::Backend::OPENGL).config(&config).build();
 #endif
         if (!engine) throw std::runtime_error("Filament OpenGL engine creation failed");
+        // Filament checks, on every MaterialInstance destroyed, that no renderable still uses it, by reading every
+        // primitive of every renderable (a correctness check, on by default; it changes nothing it draws): a scene
+        // of N objects whose renderables are all replaced (entering and leaving Play, opening a scene) destroyed
+        // at least N instances against up to 2N renderables, which took 6 s at 20,000 objects and 108 s at 100,000
+        // (LIMITS.md issue 5). This renderer only destroys an instance after it has given its renderable another
+        // (setMaterialInstanceAt) or destroyed the renderable (`remove`), so Release builds turn the check off; Debug
+        // builds keep it, to catch a mistake there (new objects destroy no instance, but removing N objects still costs
+        // a Debug build N passes over the renderables).
+#ifdef NDEBUG
+        engine->setFeatureFlag("engine.debug.assert_material_instance_in_use", false);
+#endif
         stream_budget = std::size_t(engine->getConfig().minCommandBufferSizeMB) * 1024 * 1024 / 2;
         swap = engine->createSwapChain(window, SwapChain::CONFIG_READABLE);
         renderer = engine->createRenderer(); scene = engine->createScene(); view = engine->createView();
@@ -965,7 +976,13 @@ struct DesktopRenderer::Impl {
                 if (gpu->skinned()) builder.skinning(gpu->rest_palette.size(), gpu->rest_palette.data());
                 fresh.parts.resize(gpu->parts.size());
                 for (std::size_t i = 0; i < gpu->parts.size(); ++i) {
-                    fresh.parts[i].instance = pbr[size_t(AlphaMode::Opaque)]->createInstance();
+                    // Built with the instance of the blend mode it draws with, written, so the first sync below has
+                    // none to replace (a replaced instance is destroyed: N new objects were N destroys, see `init`).
+                    const Parameters wanted = parameters(object, gpu->parts[i], static_cast<std::uint32_t>(i), registry, used_textures);
+                    auto &part = fresh.parts[i];
+                    part.instance = pbr[size_t(wanted.alpha_mode)]->createInstance();
+                    apply(*part.instance, wanted, nullptr);
+                    part.applied = wanted; part.written = true;
                     builder.geometry(i, RenderableManager::PrimitiveType::TRIANGLES, gpu->vertices, gpu->indices, gpu->parts[i].first, gpu->parts[i].count)
                         .material(i, fresh.parts[i].instance);
                 }
@@ -1074,12 +1091,14 @@ struct DesktopRenderer::Impl {
                 gpu.capacity = capacity;
             }
             if (!gpu.instance || gpu.blend != batch.blend) {
-                if (gpu.instance) engine->destroy(gpu.instance);
+                // The renderable takes the new instance before the old one is destroyed (see `init`).
+                auto *previous = gpu.instance;
                 gpu.instance = particle_materials[size_t(batch.blend)]->createInstance();
                 gpu.blend = batch.blend;
                 gpu.image = nullptr;
                 gpu.strength = -1;
                 if (rm.hasComponent(gpu.entity)) rm.setMaterialInstanceAt(rm.getInstance(gpu.entity), 0, gpu.instance);
+                if (previous) engine->destroy(previous);
             }
             Texture *image = this->image(batch.texture, true, registry, used);
             if (!image) image = particle_dot;

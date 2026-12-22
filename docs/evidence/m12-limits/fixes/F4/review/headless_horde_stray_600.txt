@@ -1,0 +1,5 @@
+project | wall@1 ms | wall@600 ms | per tick 1..600 ms | peak working set | exit | stderr (first distinct lines)
+horde_1000_far0 | 358 | 763 | 0.676 | 50 MiB | 0 | 
+horde_1000_far1000 | 357 | 763 | 0.678 | 50 MiB | 0 | 
+horde_1000_far4000 | 359 | 763 | 0.675 | 50 MiB | 0 | 
+horde_1000_far10000 | 359 | 763 | 0.675 | 50 MiB | 0 | 

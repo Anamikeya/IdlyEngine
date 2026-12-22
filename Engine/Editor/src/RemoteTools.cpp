@@ -1647,14 +1647,28 @@ std::string RemoteTools::handle(std::string_view line) {
     if (auto *fault = std::get_if<rpc::Fault>(&read)) return rpc::error_response(fault->id, fault->code, fault->message);
     const auto &message = std::get<rpc::Message>(read);
     if (!message.is_request()) return {};
-    if (message.method == "ping") return rpc::response(message.id, Json::object());
-    if (message.method == "tools/list") return rpc::response(message.id, remote::tool_list());
-    if (message.method != "tools/call") return rpc::error_response(message.id, rpc::method_not_found, "No method " + message.method);
-    const Json *name = message.params.find("name");
-    if (!name || !name->is_string()) return rpc::error_response(message.id, rpc::invalid_params, "tools/call needs the tool's \"name\"");
-    if (!remote::find_tool(name->as_string())) return rpc::error_response(message.id, rpc::invalid_params, "No tool " + name->as_string());
-    const Json *arguments = message.params.find("arguments");
-    return rpc::response(message.id, call(name->as_string(), arguments ? *arguments : Json()).to_json());
+    std::string tool; // The tool called, if it is a tools/call.
+    auto answer = [&]() -> std::string {
+        if (message.method == "ping") return rpc::response(message.id, Json::object());
+        if (message.method == "tools/list") return rpc::response(message.id, remote::tool_list());
+        if (message.method != "tools/call") return rpc::error_response(message.id, rpc::method_not_found, "No method " + message.method);
+        const Json *name = message.params.find("name");
+        if (!name || !name->is_string()) return rpc::error_response(message.id, rpc::invalid_params, "tools/call needs the tool's \"name\"");
+        if (!remote::find_tool(name->as_string())) return rpc::error_response(message.id, rpc::invalid_params, "No tool " + name->as_string());
+        tool = name->as_string();
+        const Json *arguments = message.params.find("arguments");
+        return rpc::response(message.id, call(tool, arguments ? *arguments : Json()).to_json());
+    }();
+    // Every answer goes through here. A line over the pipe's 16 MiB is dropped by the reader, so the client would wait
+    // for an answer that never comes (game_state of 100,000 entities): it is told instead.
+    if (const std::size_t limit = remote::JsonLimits{}.max_bytes; answer.size() > limit) {
+        const auto mib = [](std::size_t bytes) { return std::to_string((bytes + (1u << 20) - 1) >> 20); };
+        const std::string why = "The answer of " + (tool.empty() ? message.method : tool) + " is about " + mib(answer.size()) +
+                                " MiB, over the " + mib(limit) + " MiB a message may be, so it is not sent.";
+        answer = tool.empty() ? rpc::error_response(message.id, rpc::internal_error, why)
+                              : rpc::response(message.id, ToolResult::error(why).to_json());
+    }
+    return answer;
 }
 
 } // namespace engine::editor

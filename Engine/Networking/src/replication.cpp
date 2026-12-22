@@ -2,7 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <numbers>
+#include <string>
+#include <utility>
 
 namespace engine::net {
 
@@ -55,7 +58,7 @@ ConnectionManagerConfig manager_config(Role role, const ReplicationConfig& confi
 	c.max_peers = config.max_players;
 	// The layer's own wire version: games are told apart by name and version in the join.
 	c.protocol_version = 0x4d380001u; // "M8", 1
-	c.max_message_bytes = 256 * 1024;
+	c.max_message_bytes = max_replication_message_bytes;
 	return c;
 }
 
@@ -257,9 +260,16 @@ std::optional<Snapshot> SnapshotBuffer::sample(std::chrono::nanoseconds now, std
 	out.input_ack = a.input_ack;
 	out.game = a.game;
 	out.entities.reserve(b.entities.size());
+	// Each entity of b meets the first of a with its id, looked up in a's ids sorted (id, then place): a search per
+	// entity, not a pass over a, which at max_snapshot_entities was over 100 million comparisons a frame.
+	std::vector<std::pair<std::uint32_t, std::uint32_t>> ids(a.entities.size());
+	for (std::size_t i = 0; i < a.entities.size(); ++i) {
+		ids[i] = {a.entities[i].id, static_cast<std::uint32_t>(i)};
+	}
+	std::sort(ids.begin(), ids.end());
 	for (const auto& eb : b.entities) {
-		const auto ea = std::find_if(a.entities.begin(), a.entities.end(), [&](const EntityState& e) { return e.id == eb.id; });
-		out.entities.push_back(ea == a.entities.end() ? eb : interpolate(*ea, eb, t));
+		const auto found = std::lower_bound(ids.begin(), ids.end(), std::pair<std::uint32_t, std::uint32_t>{eb.id, 0});
+		out.entities.push_back(found == ids.end() || found->first != eb.id ? eb : interpolate(a.entities[found->second], eb, t));
 	}
 	return out;
 }
@@ -280,6 +290,10 @@ struct ReplicationServer::Slot {
 ReplicationServer::ReplicationServer(ITransport& transport, ReplicationConfig config)
 	: config_(std::move(config)), manager_(transport, manager_config(Role::Server, config_))
 {
+	// Until the game hooks its own, a limit reached is at least written where a console or a log would show it.
+	on_warning_ = [](std::string_view warning) {
+		std::fprintf(stderr, "%.*s\n", static_cast<int>(warning.size()), warning.data());
+	};
 	slots_.resize(config_.max_players);
 	manager_.register_handler(message_type_join, [this](ConnectionId c, ByteReader& r) { handle_join(c, r); });
 	manager_.register_handler(message_type_input, [this](ConnectionId c, ByteReader& r) { handle_input(c, r); });
@@ -471,17 +485,41 @@ void ReplicationServer::handle_input(ConnectionId c, ByteReader& r)
 	}
 }
 
+void ReplicationServer::refuse_snapshot(const std::string& why)
+{
+	++snapshots_refused_;
+	if (!warned_ && on_warning_) {
+		on_warning_(why);
+	}
+	warned_ = true;
+}
+
 NetError ReplicationServer::send_snapshot(const Snapshot& snapshot)
 {
+	// The client's limit is the host's: what is refused here is never sent, so no client sees it as malformed.
+	if (snapshot.entities.size() > max_snapshot_entities) {
+		refuse_snapshot("Replication: a snapshot of " + std::to_string(snapshot.entities.size()) +
+			" entities was not sent: at most " + std::to_string(max_snapshot_entities) + " in one snapshot");
+		return NetError::MessageTooLarge;
+	}
+	if (snapshot.game.size() > max_game_blob) {
+		refuse_snapshot("Replication: a snapshot with " + std::to_string(snapshot.game.size()) +
+			" bytes of game state was not sent: at most " + std::to_string(max_game_blob));
+		return NetError::MessageTooLarge;
+	}
 	// Encoded once; each client's copy differs only in its input ack, the second u32 of the header.
-	ByteWriter body(256 * 1024);
+	ByteWriter body(max_snapshot_bytes);
 	write_snapshot(body, snapshot);
 	if (!body.ok()) {
+		refuse_snapshot("Replication: a snapshot of " + std::to_string(snapshot.entities.size()) + " entities and " +
+			std::to_string(snapshot.game.size()) + " bytes of game state was not sent: over " +
+			std::to_string(max_snapshot_bytes) + " bytes in one message");
 		return NetError::MessageTooLarge;
 	}
 	const auto rest = body.bytes().subspan(8);
 	NetError first = NetError::None;
-	ByteWriter w(256 * 1024);
+	bool limited = false;
+	ByteWriter w(max_snapshot_bytes);
 	for (auto& s : slots_) {
 		if (!s || s->info.local || !s->joined) {
 			continue;
@@ -497,6 +535,21 @@ NetError ReplicationServer::send_snapshot(const Snapshot& snapshot)
 		if (first == NetError::None) {
 			first = e;
 		}
+		// The transport's own limits (its message size; over GNS its send rate and buffer, reached first on a real
+		// network): this player did not get the snapshot.
+		if ((e == NetError::MessageTooLarge || e == NetError::SendFailed) && !limited) {
+			limited = true;
+			if (!warned_ && on_warning_) {
+				on_warning_("Replication: a snapshot of " + std::to_string(snapshot.entities.size()) + " entities (" +
+					std::to_string(w.size() + sizeof(MessageType)) + " bytes) could not be sent to player " +
+					std::to_string(s->info.slot) + ": " + to_string(e) + " (the transport's limit)");
+			}
+			warned_ = true;
+		}
+	}
+	// Warned again only after a snapshot went out whole.
+	if (!limited) {
+		warned_ = false;
 	}
 	return first;
 }

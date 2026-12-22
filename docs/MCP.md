@@ -196,7 +196,8 @@ same text is the next collider); in `entity_create` each Collider block adds one
   `Assets/` or by id. A path that leads out (`..`, another folder, a link elsewhere) is refused. No tool runs programs or
   shell commands, and Lua runs only in the game's sandbox.
 - **Limits.** A message is at most 16 MiB and 64 levels deep; anything that is not exactly JSON is refused with where
-  and why.
+  and why. A tool whose answer would be longer (`game_state` of about 100,000 entities) answers with an error saying
+  so, at once, instead of nothing.
 
 An editor run as administrator makes a pipe that a relay started without elevation cannot open (Windows' integrity
 levels): run both the same way. Such an editor writes `"elevated": true` in its discovery file and warns in the Message

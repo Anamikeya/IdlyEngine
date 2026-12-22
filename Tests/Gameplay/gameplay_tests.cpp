@@ -1895,3 +1895,143 @@ ENGINE_TEST(shots_kill_horde_agents_for_the_spawner_s_points)
 	ENGINE_CHECK_EQ(a.game->damage_horde({0, 0, -10}, 2.5, 1000), std::size_t(3));
 	ENGINE_CHECK_EQ(a.game->hud().score, score + 60);
 }
+
+// Milestone 12, fix F4 (LIMITS.md issue 6): the horde's level was the box round every static box collider, so one
+// 0.2 m box 4 km away made a 60 m arena's every tick take 0.7 s. Colliders far from the spawners, targets and player
+// are no longer part of it.
+ENGINE_TEST(a_stray_box_far_away_does_not_widen_the_horde_level)
+{
+	for (const double far_x : {0.0, 4000.0, -10000.0}) {
+		Arena a;
+		a.floor();
+		a.rules(600);
+		a.player();
+		horde_spawner(a, 0, -12, {{"rate", 0}});
+		if (far_x != 0) {
+			Components stray;
+			stray.colliders = {box({0.1, 0.1, 0.1})};
+			a.add("Stray", at(far_x, 1, 0), stray); // Wall height: it would block, were it in the level.
+		}
+		a.begin();
+		const auto* horde = a.game->horde();
+		ENGINE_REQUIRE(horde != nullptr);
+		const auto bounds = horde->bounds();
+		ENGINE_CHECK_NEAR(bounds.min.x, -31.0f, 1e-4f); // The floor's 60 m and a metre round it, as without the box.
+		ENGINE_CHECK_NEAR(bounds.max.x, 31.0f, 1e-4f);
+		ENGINE_CHECK_NEAR(bounds.min.z, -31.0f, 1e-4f);
+		ENGINE_CHECK_NEAR(bounds.max.z, 31.0f, 1e-4f);
+	}
+}
+
+ENGINE_TEST(a_horde_level_too_big_for_its_flow_field_is_cut_round_the_horde_with_an_issue)
+{
+	// A floor 10 km wide: the level is cut to what lies within horde_level_reach of the spawner and the player.
+	{
+		Arena a;
+		Components ground;
+		ground.colliders = {box({5000, 0.5, 5000})};
+		a.add("Ground", at(0, -0.5, 0), ground);
+		a.rules(600);
+		a.player();
+		horde_spawner(a, 0, -12, {{"rate", 0}});
+		ENGINE_REQUIRE(static_cast<bool>(a.world->sync(a.scene)));
+		a.game = Game::create(a.scene, a.bus, *a.world, fixed_step);
+		ENGINE_REQUIRE(a.game != nullptr);
+		const auto* horde = a.game->horde();
+		ENGINE_REQUIRE(horde != nullptr);
+		const auto bounds = horde->bounds();
+		const float reach = horde_level_reach;
+		ENGINE_CHECK_NEAR(bounds.min.x, -reach - 1, 1e-3f);
+		ENGINE_CHECK_NEAR(bounds.max.x, reach + 1, 1e-3f);
+		ENGINE_CHECK_NEAR(bounds.min.z, -12 - reach - 1, 1e-3f);
+		ENGINE_CHECK_NEAR(bounds.max.z, reach + 1, 1e-3f);
+		const auto& issues = a.game->setup_issues();
+		ENGINE_REQUIRE(issues.size() == 1);
+		ENGINE_CHECK_EQ(issues[0], std::string("Horde level of 10000 x 10000 m cut to 128 x 140 m round the spawners, targets "
+			"and player: a horde's level is at most 1024 x 1024 m (ticks miss 60 Hz from about 700 x 700 m)"));
+		ENGINE_CHECK(!horde->blocked({0, -12}) && !horde->blocked({0, 0}));
+	}
+	// Spawners 3 km apart both ways: a square of the most cells round the middle.
+	{
+		Arena a;
+		Components ground;
+		ground.colliders = {box({5000, 0.5, 5000})};
+		a.add("Ground", at(0, -0.5, 0), ground);
+		a.rules(600);
+		a.player();
+		horde_spawner(a, -1500, -1500, {{"rate", 0}});
+		horde_spawner(a, 1500, 1500, {{"rate", 0}});
+		ENGINE_REQUIRE(static_cast<bool>(a.world->sync(a.scene)));
+		a.game = Game::create(a.scene, a.bus, *a.world, fixed_step);
+		ENGINE_REQUIRE(a.game != nullptr);
+		const auto bounds = a.game->horde()->bounds();
+		ENGINE_CHECK_NEAR(bounds.min.x, -512.0f, 1e-3f);
+		ENGINE_CHECK_NEAR(bounds.max.x, 512.0f, 1e-3f);
+		ENGINE_CHECK_NEAR(bounds.min.z, -512.0f, 1e-3f);
+		ENGINE_CHECK_NEAR(bounds.max.z, 512.0f, 1e-3f);
+		ENGINE_REQUIRE(a.game->setup_issues().size() == 1);
+		ENGINE_CHECK(a.game->setup_issues()[0].find("cut to 1022 x 1022 m") != std::string::npos);
+	}
+}
+
+// Review of F4: a floor made of tiles is the same level as a floor of one box. The tiles beyond horde_level_reach
+// touch those within it, so they are all the horde's (agents could not leave the reach box before); a stray box that
+// touches none of them is still not.
+ENGINE_TEST(a_floor_of_tiles_is_as_wide_a_horde_level_as_a_floor_of_one_box)
+{
+	Arena a;
+	for (int i = 0; i < 25; ++i) {
+		for (int j = 0; j < 25; ++j) {
+			Components tile; // 20 m tiles edge to edge: 500 m square.
+			tile.colliders = {box({10, 0.5, 10})};
+			a.add("Tile", at(-240.0 + 20 * i, -0.5, -240.0 + 20 * j), tile);
+		}
+	}
+	Components stray;
+	stray.colliders = {box({0.1, 0.1, 0.1})};
+	a.add("Stray", at(4000, 1, 0), stray);
+	a.rules(600);
+	a.player();
+	horde_spawner(a, 0, -12, {{"rate", 0}});
+	ENGINE_REQUIRE(static_cast<bool>(a.world->sync(a.scene)));
+	a.game = Game::create(a.scene, a.bus, *a.world, fixed_step);
+	ENGINE_REQUIRE(a.game != nullptr);
+	const auto* horde = a.game->horde();
+	ENGINE_REQUIRE(horde != nullptr);
+	const auto bounds = horde->bounds();
+	ENGINE_CHECK_NEAR(bounds.min.x, -251.0f, 1e-3f);
+	ENGINE_CHECK_NEAR(bounds.max.x, 251.0f, 1e-3f);
+	ENGINE_CHECK_NEAR(bounds.min.z, -251.0f, 1e-3f);
+	ENGINE_CHECK_NEAR(bounds.max.z, 251.0f, 1e-3f);
+	ENGINE_CHECK(a.game->setup_issues().empty());
+	ENGINE_CHECK(!horde->blocked({240, 240}) && !horde->blocked({-240, -240}));
+}
+
+// Review of F4: a level under the cut but over about 700 m makes ticks miss 60 Hz (1,000 agents: 15 ms a tick at
+// 700 m, 32 ms at 1,000 m); it is kept whole and named in the setup issues.
+ENGINE_TEST(a_horde_level_too_wide_for_60_hz_is_kept_whole_with_an_issue)
+{
+	for (const double half : {340.0, 410.0}) {
+		Arena a;
+		Components ground;
+		ground.colliders = {box({half, 0.5, half})};
+		a.add("Ground", at(0, -0.5, 0), ground);
+		a.rules(600);
+		a.player();
+		horde_spawner(a, 0, -12, {{"rate", 0}});
+		ENGINE_REQUIRE(static_cast<bool>(a.world->sync(a.scene)));
+		a.game = Game::create(a.scene, a.bus, *a.world, fixed_step);
+		ENGINE_REQUIRE(a.game != nullptr);
+		const auto bounds = a.game->horde()->bounds();
+		ENGINE_CHECK_NEAR(bounds.min.x, -float(half) - 1, 1e-3f);
+		ENGINE_CHECK_NEAR(bounds.max.z, float(half) + 1, 1e-3f);
+		const auto& issues = a.game->setup_issues();
+		if (half < 350) {
+			ENGINE_CHECK(issues.empty());
+		} else {
+			ENGINE_REQUIRE(issues.size() == 1);
+			ENGINE_CHECK_EQ(issues[0], std::string("Horde level of 820 x 820 m is over 700 x 700 m: its flow field makes ticks miss "
+				"60 Hz; keep the horde's floor smaller or split it from the rest of the level"));
+		}
+	}
+}

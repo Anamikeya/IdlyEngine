@@ -588,6 +588,30 @@ ENGINE_TEST(jsonrpc_calls_are_answered_by_id)
 	ENGINE_CHECK(e.tools.handle("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\"}").empty());
 }
 
+// Milestone 12, fix F4: game_state of 100,000 entities made an answer over the pipe's 16 MiB, which the relay dropped
+// and then waited for until its timeout. An answer that long is now an error the client gets at once.
+ENGINE_TEST(an_answer_over_16_mib_is_an_error_not_silence)
+{
+	const auto folder = scratch("big_answer");
+	std::filesystem::create_directories(folder / "Assets" / "Scripts");
+	{
+		std::ofstream big(folder / "Assets" / "Scripts" / "Big.lua", std::ios::binary);
+		big << "-- " << std::string(17u << 20, 'x') << "\nreturn {}\n";
+	}
+	Editor e(folder, nullptr);
+	namespace rpc = remote::rpc;
+	const auto line = e.tools.handle("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"script_read\",\"arguments\":{\"asset\":\"Scripts/Big.lua\"}}}");
+	ENGINE_CHECK(line.size() < 4096);
+	auto read = rpc::read_message(line);
+	ENGINE_REQUIRE(std::holds_alternative<rpc::Message>(read));
+	const auto &answer = std::get<rpc::Message>(read);
+	ENGINE_CHECK(answer.id == Json(7));
+	ENGINE_CHECK(*answer.result.find("isError") == Json(true));
+	const auto text = remote::to_json(answer.result);
+	ENGINE_CHECK(mentions(text, "The answer of script_read is about 18 MiB, over the 16 MiB a message may be"));
+	std::filesystem::remove_all(folder);
+}
+
 // ---- The pipe and the discovery file ----
 
 ENGINE_TEST(mcp_off_opens_no_pipe_and_writes_no_file)

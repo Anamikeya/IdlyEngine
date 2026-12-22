@@ -1,0 +1,7 @@
+project | wall@1 ms | wall@600 ms | per tick 1..600 ms | peak working set | exit | stderr (first distinct lines)
+horde_1000_level300_tagL300 | 424 | 2180 | 2.933 | 52 MiB | 0 | 
+horde_1000_level500_tagL500 | 461 | 5119 | 7.776 | 56 MiB | 0 | 
+horde_1000_level600_tagL600 | 513 | 7246 | 11.241 | 59 MiB | 0 | Game: Horde level of 600 x 600 m is over 600 x 600 m: its flow field makes ticks miss 60 Hz; keep the horde's floor smaller or split the level
+horde_1000_level700_tagL700 | 561 | 9713 | 15.278 | 62 MiB | 0 | Game: Horde level of 700 x 700 m is over 600 x 600 m: its flow field makes ticks miss 60 Hz; keep the horde's floor smaller or split the level
+horde_1000_level800_tagL800 | 613 | 12774 | 20.302 | 66 MiB | 0 | Game: Horde level of 800 x 800 m is over 600 x 600 m: its flow field makes ticks miss 60 Hz; keep the horde's floor smaller or split the level
+horde_1000_level1000_tagL1000 | 765 | 19942 | 32.015 | 76 MiB | 0 | Game: Horde level of 1000 x 1000 m is over 600 x 600 m: its flow field makes ticks miss 60 Hz; keep the horde's floor smaller or split the level
