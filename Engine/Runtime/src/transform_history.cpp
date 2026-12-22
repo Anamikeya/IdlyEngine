@@ -14,45 +14,29 @@ glm::dmat4 local_matrix(const Transform &t) {
 double lerp(double a, double b, double t) { return a + (b - a) * t; }
 }
 
-void TransformHistory::refresh(const Scene &scene) {
-    if (known_ && revision_ == scene.structure_revision()) return;
-    ids_.clear();
-    for (const auto &e : scene.snapshot().entities) ids_.push_back(e.id);
-    std::sort(ids_.begin(), ids_.end());
-    revision_ = scene.structure_revision();
-    known_ = true;
-}
-
 void TransformHistory::begin_tick(const Scene &scene) {
-    refresh(scene);
-    before_.resize(ids_.size());
-    for (std::size_t i = 0; i < ids_.size(); ++i) before_[i] = scene.local_transform(ids_[i]);
+    if (!touched_ || !touched_->of(scene)) touched_ = scene.watch(TransformWatch::What::Locals);
+    touched_->locals.clear(); // What a host wrote between ticks is not this tick's.
 }
 
 void TransformHistory::end_tick(const Scene &scene) {
     moved_.clear();
-    // Entities made or removed in the tick change the list: what was there before is found by ID.
-    const auto ids = ids_;
-    const auto before = std::move(before_);
-    before_.clear();
-    refresh(scene);
-    for (const EntityId id : ids_) {
-        const auto at = std::lower_bound(ids.begin(), ids.end(), id);
-        if (at == ids.end() || *at != id) continue; // New: drawn where it is.
-        const auto &was = before[std::size_t(at - ids.begin())];
-        if (!was) continue;
+    ++epoch_;
+    if (!touched_ || !touched_->of(scene)) return; // No tick of this scene began.
+    for (const auto &[id, was] : touched_->locals) {
+        if (!was) continue; // New: drawn where it is.
         const auto now = scene.local_transform(id);
-        if (!now || *now == *was) continue;
+        if (!now || *now == *was) continue; // Gone, or back where it was.
         const double jump = std::hypot(now->position.x - was->position.x, now->position.y - was->position.y, now->position.z - was->position.z);
         if (!(jump <= teleport_distance)) continue; // A teleport: drawn at once.
-        moved_.emplace(id, std::pair{*was, *now});
+        moved_.emplace_hint(moved_.end(), id, std::pair{*was, *now});
     }
-    ++epoch_;
+    touched_->locals.clear();
 }
 
 void TransformHistory::clear() {
     moved_.clear();
-    before_.clear();
+    if (touched_) touched_->locals.clear();
     ++epoch_;
 }
 

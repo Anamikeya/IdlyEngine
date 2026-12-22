@@ -319,6 +319,13 @@ struct ScenePhysics::Impl {
 	std::uint64_t issue_revision = 0;
 	// The scene structure the entries were last mirrored from (Scene::structure_revision); 0 for none yet.
 	std::uint64_t mirrored_structure = 0;
+	// What moved in the scene since the last sync (Milestone 12, slice 1b). With `due` it says which entries a sync has
+	// to look at: every other one is as the last sync left it, so a static district costs a tick nothing.
+	std::shared_ptr<TransformWatch> scene_moves;
+	// Entries to look at in the next sync whether they moved or not: marked dirty or placed, or swept by the last one.
+	std::vector<EntityId> due;
+	bool all_due = true;
+	std::vector<EntityId> visits; // The entries of the sync under way, ascending. Kept for its memory.
 	bool simulating = false;
 	std::uint64_t ticks = 0;
 	std::uint64_t simulated_ticks = 0;
@@ -451,8 +458,7 @@ struct ScenePhysics::Impl {
 			if (ancestor && ancestor->body.type == BodyType::Dynamic) {
 				return "dynamic bodies cannot be nested under another dynamic body";
 			}
-			const auto record = scene.inspect(parent);
-			parent = record ? record->parent : 0;
+			parent = scene.parent_of(parent).value_or(0);
 		}
 		return std::nullopt;
 	}
@@ -524,8 +530,8 @@ struct ScenePhysics::Impl {
 	void sync_entry(const Scene& scene, EntityId id, Entry& e)
 	{
 		const bool place = std::exchange(e.place, false);
-		const auto record = scene.inspect(id);
-		if (!record) {
+		const auto parent = scene.parent_of(id);
+		if (!parent) {
 			destroy_body(e);
 			return;
 		}
@@ -538,10 +544,11 @@ struct ScenePhysics::Impl {
 			fail(e, "entity has no world transform");
 			return;
 		}
-		// Checked on every sync: a reparent that keeps the world transform, or a parent's body changing,
-		// alters this verdict without changing the entity's own world matrix.
+		// Checked whenever anything above it may have changed: a reparent that keeps the world transform, or a parent's
+		// body changing, alters this verdict without changing the entity's own world matrix. Both change the scene's
+		// structure, after which sync looks at every dynamic body.
 		if (e.body.type == BodyType::Dynamic) {
-			if (auto error = check_dynamic_hierarchy(scene, record->parent)) {
+			if (auto error = check_dynamic_hierarchy(scene, *parent)) {
 				fail(e, *error);
 				e.synced_world = *scene_world;
 				e.hierarchy_issue = true;
@@ -595,6 +602,48 @@ struct ScenePhysics::Impl {
 			}
 		}
 		++report.scene_updates;
+	}
+
+	// Brings the entries that may differ from the scene in line with it, in ID order as if every one was looked at:
+	// Box3D's results depend on the order bodies are made and moved in.
+	void sync_entries(const Scene& scene, bool structure_changed)
+	{
+		if (!scene_moves || !scene_moves->of(scene)) {
+			scene_moves = scene.watch(TransformWatch::What::Worlds);
+			all_due = true;
+		}
+		visits.clear();
+		if (all_due) {
+			for (const auto& [id, e] : entries) {
+				(void)e;
+				visits.push_back(id);
+			}
+		} else {
+			visits.assign(due.begin(), due.end());
+			visits.insert(visits.end(), scene_moves->worlds.begin(), scene_moves->worlds.end());
+			if (structure_changed) {
+				for (const auto& [id, e] : entries) {
+					if (e.body.type == BodyType::Dynamic) {
+						visits.push_back(id);
+					}
+				}
+			}
+			std::sort(visits.begin(), visits.end());
+			visits.erase(std::unique(visits.begin(), visits.end()), visits.end());
+		}
+		due.clear();
+		scene_moves->worlds.clear();
+		all_due = false;
+		for (const EntityId id : visits) {
+			Entry* e = find(id);
+			if (!e) {
+				continue;
+			}
+			sync_entry(scene, id, *e);
+			if (e->kinematic_target) {
+				due.push_back(id); // To be stopped by the next sync, should the scene stop moving it.
+			}
+		}
 	}
 
 	void collect_events()
@@ -743,6 +792,7 @@ Result<void> ScenePhysics::reset_simulation(const Scene& scene)
 		(void)id;
 		e.dirty = true;
 	}
+	impl_->all_due = true;
 	impl_->events.clear();
 	impl_->pending.clear();
 	return sync(scene);
@@ -762,27 +812,43 @@ Result<void> ScenePhysics::sync(const Scene& scene)
 		it = next;
 	}
 	// Mirror the scene's physics components: add or update entries, then drop entities that lost them. Only when the
-	// scene's structure changed since the last time, as nothing else changes them; moves are followed entry by entry
-	// below, so a tick that only moved things costs what has a body, not what the scene holds.
+	// scene's structure changed since the last time, as nothing else changes them; moves are followed below, so a tick
+	// costs what moved in it, not what the scene holds.
 	auto& entries = impl_->entries;
-	if (scene.structure_revision() != impl_->mirrored_structure) {
+	const bool structure_changed = scene.structure_revision() != impl_->mirrored_structure;
+	if (structure_changed) {
 		impl_->mirrored_structure = scene.structure_revision();
-		std::vector<EntityId> authored;
-		for (const EntityRecord& record : scene.snapshot().entities) {
-			const Components& c = record.components;
-			if (!c.body && c.colliders.empty()) {
-				continue;
+		// Both are in ID order, so one walk goes through the two side by side. `at`: the first entry not walked yet.
+		auto at = entries.begin();
+		const auto drop = [&] {
+			impl_->destroy_body(at->second);
+			impl_->clear_issue(at->second);
+			std::erase_if(impl_->pending, [id = at->first](const auto& p) { return p.first == id; });
+			at = entries.erase(at);
+		};
+		scene.for_each([&](const EntityView& entity) {
+			const auto* body = entity.get<RigidBodyComponent>();
+			const auto colliders = entity.colliders();
+			if (!body && colliders.empty()) {
+				return;
 			}
-			authored.push_back(record.id);
-			auto [it, created] = entries.try_emplace(record.id);
-			Impl::Entry& e = it->second;
-			if (created || e.body_source != c.body || e.collider_source != c.colliders) {
-				e.body_source = c.body;
-				e.collider_source = c.colliders;
-				e.body = to_rigid_body(c.body);
+			while (at != entries.end() && at->first < entity.id()) {
+				drop(); // The scene's next one comes after it: gone, or without physics now.
+			}
+			const bool created = at == entries.end() || at->first != entity.id();
+			if (created) {
+				at = entries.try_emplace(at, entity.id());
+			}
+			Impl::Entry& e = at->second;
+			++at;
+			const bool same_body = body ? e.body_source == *body : !e.body_source;
+			if (created || !same_body || !std::ranges::equal(e.collider_source, colliders)) {
+				e.body_source = body ? std::optional(*body) : std::nullopt;
+				e.collider_source.assign(colliders.begin(), colliders.end());
+				e.body = to_rigid_body(e.body_source);
 				e.colliders.clear();
 				e.authoring_issue.clear();
-				for (const ColliderComponent& collider : c.colliders) {
+				for (const ColliderComponent& collider : e.collider_source) {
 					Collider k = to_collider(collider);
 					// Mesh and hull colliders: the model's triangles, or why there are none.
 					auto* mesh = std::get_if<MeshShape>(&k.shape);
@@ -804,22 +870,14 @@ Result<void> ScenePhysics::sync(const Scene& scene)
 					e.authoring_issue = "rigid body or collider values are not accepted by the physics world";
 				}
 				e.dirty = true;
+				impl_->due.push_back(entity.id());
 			}
-		}
-		for (auto it = entries.begin(); it != entries.end();) {
-			if (!std::binary_search(authored.begin(), authored.end(), it->first)) {
-				impl_->destroy_body(it->second);
-				impl_->clear_issue(it->second);
-				std::erase_if(impl_->pending, [id = it->first](const auto& p) { return p.first == id; });
-				it = entries.erase(it);
-			} else {
-				++it;
-			}
+		});
+		while (at != entries.end()) {
+			drop();
 		}
 	}
-	for (auto& [id, e] : entries) {
-		impl_->sync_entry(scene, id, e);
-	}
+	impl_->sync_entries(scene, structure_changed);
 	return {};
 }
 
@@ -857,15 +915,15 @@ std::vector<commands::SetTransform> ScenePhysics::pending_transforms(const Scene
 	std::vector<commands::SetTransform> out;
 	out.reserve(impl_->pending.size());
 	for (const auto& [id, pose] : impl_->pending) {
-		const auto record = scene.inspect(id);
-		if (!record) {
+		const auto parent_id = scene.parent_of(id);
+		if (!parent_id) {
 			continue;
 		}
 		DVec3 position{double(pose.position.x), double(pose.position.y), double(pose.position.z)};
 		DQuat rotation = normalize(DQuat{double(pose.rotation.x), double(pose.rotation.y), double(pose.rotation.z), double(pose.rotation.w)});
-		if (record->parent != 0) {
+		if (*parent_id != 0) {
 			// sync() guaranteed a rigid, uniformly scaled parent when the body was built.
-			const auto parent_world = scene.world_transform(record->parent);
+			const auto parent_world = scene.world_transform(*parent_id);
 			const auto parent = parent_world ? decompose(*parent_world) : std::nullopt;
 			if (!parent || !parent->uniform()) {
 				continue;
@@ -874,7 +932,7 @@ std::vector<commands::SetTransform> ScenePhysics::pending_transforms(const Scene
 			position = rotate(inverse, position - parent->translation) * (1.0 / parent->scale.x);
 			rotation = normalize(inverse * rotation);
 		}
-		Transform local = record->transform;
+		Transform local = *scene.local_transform(id);
 		local.position = {position.x, position.y, position.z};
 		local.rotation = {rotation.x, rotation.y, rotation.z, rotation.w};
 		out.push_back({id, local});
@@ -1011,6 +1069,7 @@ bool ScenePhysics::place(EntityId entity)
 		return false;
 	}
 	e->place = true;
+	impl_->due.push_back(entity);
 	return true;
 }
 
@@ -1021,6 +1080,7 @@ void ScenePhysics::set_character(EntityId entity, bool character)
 	}
 	if (auto* e = impl_->find(entity)) {
 		e->dirty = true;
+		impl_->due.push_back(entity);
 	}
 }
 

@@ -1084,3 +1084,46 @@ selection order and saves are as before.
 - **Not done:** `Tests/RealInput/editor_ux_phase1.ps1` was not rerun (it needs the mouse and an idle desktop), so arrow
   keys, clicks and drags in the clipped lists are not checked with real input, nor are Quick Open and the Asset Browser's
   list scrolled. To be run when the desktop is idle. The APKs were built, not run.
+
+**Slice 1b, a tick costs what moved: done** (2026-12-22, on `c225ffb`; `docs/evidence/m12-scale/slice1b/`). The headless JSON
+of the three games is identical, and that of three districts too (5,000 and 20,000 pieces, 20,000 with 500 agents).
+- **`Scene::watch`:** a reader's own list of what commits did to transforms: world transforms that changed, or local ones with
+  what they were. Every commit path tells it; slice 1c's new ones have to as well.
+- **Physics sync** looks only at bodies whose entity or a parent moved, whose components changed, or that it marked itself, in
+  ID order as before. That holds for every kind of body, not only static ones as 2.2 asked. After a structural change it
+  compares components without a snapshot and checks every dynamic body's place in the hierarchy.
+- **`TransformHistory`** takes from the watch what the tick's commits moved, with where it was. The interpolation tests are
+  unchanged.
+- **Meshes** count the shapes that use them, so destroying a body looks at its own shapes only.
+- Tests compare the bridge with one made afresh along 600 steps of random edits, twice: paused, with undo, redo and
+  aborted drags, and while simulating, with swept, stopped and placed kinematic bodies, published poses, and mesh and hull
+  colliders. The history is compared with whole scenes over 300 ticks. Six parts of the sync and of the mesh count, each
+  broken on purpose, make tests fail (`m12-builds/slice1b/README.txt`).
+
+| At 20,000 entities | Before | Now | Where |
+|---|---|---|---|
+| Static tick, physics, < 2 ms (criterion 10) | 12.4 | **0.006 ms** in the player (0.57 at most), 0.0003 in the test (asserted) | 5800X / 3080; 5800X / - |
+| The same with 100 crates awake and a box moved | 10.7 | 0.15 ms (asserted < 2) | 5800X / - |
+| Physics in a tick after a rename | 28 to 33 | 1.5 to 4.3 ms (asserted < 15) | 5800X / - |
+| Physics in a tick after a body came or went | 28 to 30 | **5.1 to 5.5 ms** (asserted < 15) | 5800X / - |
+| 20,000 mesh bodies destroyed one by one | 400 (537 in the audit's own bench) | 4.6 to 5.1 ms (asserted < 100) | 5800X / - |
+| Gameplay part of a tick, `TransformHistory` in it | 3.1 | 0.02 ms | 5800X / 3080 |
+| Physics in an editing frame; in a drag's | 12.7; 12.5 | 0.001; 0.008 ms | 5800X / 3080 |
+| A headless tick, all of it, no state written | 46.6 | 30.3 ms | 5800X / - |
+
+- **A tick after a structural change can take over 2 ms.** Every component is compared once in it, so a script that creates, deletes,
+  renames or changes a component every tick pays the times above every tick. The target is for a static tick, which meets it.
+  The loose bound in the test only keeps the old cost from coming back.
+- **Frames (5800X / 3080):** standing 7.7 to 19.8 fps; the target scene's tour (200 models, 500 agents) 6.6 to **14.7 fps**, p95
+  169 to 82 ms, and its 3,600 ticks now take 60.7 s, not 110.5; an editing frame 48 to 36 ms, a drag's 49 to 37; Play in the editor
+  9.2 to 29.6 fps. What is left is building the frame (snapshot, parts, extract) and submitting it, for slice 2 on.
+- **The start of Play** is about as before (266 against 291 ms in the player, single runs). The first sync still builds
+  20,000 bodies in 66 ms (5800X / -).
+- **F4's open question stays open:** the first Play frame's cost beyond a steady one is 164, 656 and 1,932 ms at 20,000,
+  50,000 and 98,000 pieces, against 163, 686 and 2,043 before (5800X / 3080). This slice does not touch its cause.
+- **Seen on the way, older than this slice, not changed:** a kinematic body whose scale changes in the tick after it was swept
+  is built anew with the sweep's velocity, coasts one tick past its place and stays off by that until it moves again
+  (`ScenePhysics::Impl::build`, `keep_velocity`). The simulating test above lets sweeps stop before it changes a scale.
+- **Test discovery:** `SERIAL_CASES` with more than one case was refused (`DiscoverTests.cmake`); fixed.
+- **Builds and tests** (`docs/evidence/m12-builds/slice1b/`): Windows and Android, all of the engine's code compiled again,
+  0 warnings; 1,074 of 1,074 tests, slice 1a's 1,063 among them. The APKs were built, not run.

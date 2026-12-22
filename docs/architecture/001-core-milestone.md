@@ -66,7 +66,10 @@ no entity record unless the bus keeps history. Physics, gameplay and scripts sen
 fixed tick; until then each such transaction copied and validated the whole scene, so a tick cost
 what the scene held (moving all 500 entities of a scene: 4.7 ms, and 0.45 ms in place).
 `Scene::structure_revision()` moves only when more than transforms change, and physics mirrors
-components only when it does. History retains only changed entities. World matrices are recomputed
+components only when it does. Since Milestone 12 (slice 1b) `Scene::watch()` gives a system that follows
+transforms a list of what commits moved, one per reader; physics and render interpolation read theirs
+once a tick instead of every entity. Any new commit path must tell it too (`note_world`,
+`note_local`). History retains only changed entities. World matrices are recomputed
 on successful commits; unchanged matrix components are not rewritten. Optimize profiled hot paths
 before adding generic storage or plugin frameworks.
 

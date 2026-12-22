@@ -320,44 +320,61 @@ struct PhysicsWorld::Impl {
 	std::vector<SensorOverlap> sensor_ends;
 
 	// Triangle meshes built for mesh colliders (Milestone 10). Box3D's shapes point into them, so each lives while a
-	// shape uses it; one per soup and pose, as many colliders can share a model. A mesh no shape uses any more is freed
-	// when a body or collider goes (release_unused_meshes), so a world that lives long (the editor's) and rebuilds its
-	// bodies keeps only what is in use, and the soups it held can be freed by their owner.
+	// shape uses it; one per soup and pose, as many colliders can share a model. Each counts its shapes (Milestone 12)
+	// and is freed with the last of them, so a world that lives long (the editor's) and rebuilds its bodies keeps only
+	// what is in use, the soups it held can be freed by their owner, and destroying a body costs its own shapes.
 	struct BuiltMesh {
 		std::shared_ptr<const TriangleSoup> soup;
 		Pose pose;
-		b3MeshData* data = nullptr;
-		std::vector<b3ShapeId> users;
+		std::size_t users = 0;
 	};
-	std::vector<BuiltMesh> meshes;
+	std::unordered_map<const b3MeshData*, BuiltMesh> meshes;
+	std::unordered_multimap<const TriangleSoup*, b3MeshData*> meshes_of; // The same meshes by model.
 
 	~Impl()
 	{
 		if (b3World_IsValid(world)) {
 			b3DestroyWorld(world);
 		}
-		for (auto& mesh : meshes) {
-			b3DestroyMesh(mesh.data);
+		for (const auto& [soup, data] : meshes_of) {
+			(void)soup;
+			b3DestroyMesh(data);
 		}
 	}
 
-	void release_unused_meshes()
+	// Frees a mesh no shape uses.
+	void free_if_unused(const b3MeshData* data)
 	{
-		std::erase_if(meshes, [](BuiltMesh& mesh) {
-			std::erase_if(mesh.users, [](b3ShapeId id) { return !b3Shape_IsValid(id); });
-			if (!mesh.users.empty()) {
-				return false;
-			}
-			b3DestroyMesh(mesh.data);
-			return true;
-		});
+		const auto mesh = meshes.find(data);
+		if (mesh == meshes.end() || mesh->second.users > 0) {
+			return;
+		}
+		const auto [first, last] = meshes_of.equal_range(mesh->second.soup.get());
+		const auto entry = std::find_if(first, last, [&](const auto& of) { return of.second == data; });
+		b3MeshData* const owned = entry->second;
+		meshes_of.erase(entry);
+		meshes.erase(mesh);
+		b3DestroyMesh(owned);
 	}
 
-	BuiltMesh* mesh_for(const MeshShape& shape)
+	// The built mesh a live shape points into; null for the other shapes.
+	static const b3MeshData* mesh_of(b3ShapeId shape) { return b3Shape_GetType(shape) == b3_meshShape ? b3Shape_GetMesh(shape).data : nullptr; }
+
+	// A shape that pointed into the mesh is gone.
+	void release_mesh(const b3MeshData* data)
 	{
-		for (auto& mesh : meshes) {
-			if (mesh.soup == shape.data && mesh.pose == shape.local_pose) {
-				return &mesh;
+		if (const auto mesh = meshes.find(data); mesh != meshes.end()) {
+			--mesh->second.users;
+			free_if_unused(data);
+		}
+	}
+
+	b3MeshData* mesh_for(const MeshShape& shape)
+	{
+		const auto [first, last] = meshes_of.equal_range(shape.data.get());
+		for (auto it = first; it != last; ++it) {
+			if (meshes.at(it->second).pose == shape.local_pose) {
+				return it->second;
 			}
 		}
 		Quat rotation;
@@ -382,8 +399,9 @@ struct PhysicsWorld::Impl {
 		if (!data) {
 			return nullptr;
 		}
-		meshes.push_back({shape.data, shape.local_pose, data, {}});
-		return &meshes.back();
+		meshes.emplace(data, BuiltMesh{shape.data, shape.local_pose, 0});
+		meshes_of.emplace(shape.data.get(), data);
+		return data;
 	}
 
 	bool owns(b3BodyId id) const noexcept
@@ -632,8 +650,20 @@ PhysicsError PhysicsWorld::destroy_body(BodyHandle body)
 		return PhysicsError::InvalidBody;
 	}
 	impl_->body_keys[static_cast<std::size_t>(id.index1)] = 0;
+	std::vector<const b3MeshData*> used; // By its shapes, which go with it. Only a static body has any.
+	if (!impl_->meshes.empty() && b3Body_GetType(id) == b3_staticBody) {
+		std::vector<b3ShapeId> shapes(static_cast<std::size_t>(b3Body_GetShapeCount(id)));
+		b3Body_GetShapes(id, shapes.data(), static_cast<int>(shapes.size()));
+		for (const b3ShapeId shape : shapes) {
+			if (const auto* mesh = Impl::mesh_of(shape)) {
+				used.push_back(mesh);
+			}
+		}
+	}
 	b3DestroyBody(id);
-	impl_->release_unused_meshes();
+	for (const auto* mesh : used) {
+		impl_->release_mesh(mesh);
+	}
 	return PhysicsError::None;
 }
 
@@ -831,15 +861,15 @@ PhysicsResult<ColliderHandle> PhysicsWorld::add_collider(BodyHandle body, const 
 		if (b3Body_GetType(body_id) != b3_staticBody) {
 			return PhysicsError::InvalidArgument;
 		}
-		Impl::BuiltMesh* built = impl_->mesh_for(*mesh);
+		b3MeshData* built = impl_->mesh_for(*mesh);
 		if (!built) {
 			return PhysicsError::InvalidArgument;
 		}
-		shape = b3CreateMeshShape(body_id, &def, built->data, to_b3(mesh->scale));
+		shape = b3CreateMeshShape(body_id, &def, built, to_b3(mesh->scale));
 		if (B3_IS_NULL(shape)) {
-			impl_->release_unused_meshes();
+			impl_->free_if_unused(built);
 		} else {
-			built->users.push_back(shape);
+			++impl_->meshes.at(built).users;
 		}
 	} else if (const auto* hull = std::get_if<HullShape>(&desc.shape)) {
 		// The points placed and scaled first, so a mirrored or squashed hull is still convex; Box3D clones the result.
@@ -885,8 +915,9 @@ PhysicsError PhysicsWorld::destroy_collider(ColliderHandle collider)
 	if (!impl_->owns(id)) {
 		return PhysicsError::InvalidCollider;
 	}
+	const auto* mesh = Impl::mesh_of(id);
 	b3DestroyShape(id, true);
-	impl_->release_unused_meshes();
+	impl_->release_mesh(mesh);
 	return PhysicsError::None;
 }
 

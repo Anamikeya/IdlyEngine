@@ -22,6 +22,7 @@
 #include <numbers>
 #include <optional>
 #include <random>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -284,6 +285,82 @@ ENGINE_TEST(teleports_new_entities_and_host_writes_are_drawn_where_they_are)
 	ENGINE_CHECK(h.drawn_world(e.scene, walker, 0.5).has_value());
 	h.snap(walker);
 	ENGINE_CHECK(!h.drawn_world(e.scene, walker, 0.5).has_value());
+}
+
+// Milestone 12, slice 1b: the history is told what the tick's commits touched. It must say what comparing every entity
+// before and after the tick says, whatever happened in between.
+ENGINE_TEST(the_history_says_what_comparing_the_whole_scene_says)
+{
+	Edits e;
+	std::mt19937 random(7);
+	const auto roll = [&](std::size_t n) { return std::size_t(random() % n); };
+	const auto place = [&] { return at(double(roll(5)) * 0.4, double(roll(3)) * 0.4, double(roll(2)) * 5); };
+	for (int i = 0; i < 10; ++i) e.add("Start", place());
+	TransformHistory h;
+	int moving = 0, still = 0;
+	for (int tick = 0; tick < 300; ++tick) {
+		if (roll(5) == 0) e.move(e.scene.ids()[roll(e.scene.size())], place()); // Between ticks: not the tick's.
+		h.begin_tick(e.scene);
+		const auto whole = e.scene.snapshot();
+		std::map<EntityId, Transform> before;
+		for (const auto& r : whole.entities) before.emplace(r.id, r.transform);
+		const auto edits = roll(5);
+		for (std::size_t i = 0; i < edits; ++i) {
+			const auto ids = e.scene.ids();
+			const auto id = ids[roll(ids.size())];
+			switch (roll(8)) {
+			case 0: e.add("Born", place(), {}, roll(2) ? id : 0); break;
+			case 1:
+				if (ids.size() > 6) ENGINE_REQUIRE(static_cast<bool>(e.bus.execute(e.context, e.bus.revision(), commands::Command(commands::DeleteEntity{id}))));
+				break;
+			case 2: // Everything back as the tick found it: entities removed in it return under their IDs.
+				ENGINE_REQUIRE(static_cast<bool>(e.bus.execute(e.context, e.bus.revision(), commands::Command(commands::ReplaceScene{whole}))));
+				break;
+			case 3: { // A rename and a move in one batch, the way that commits whole records.
+				const commands::Command both[] = {commands::RenameEntity{id, "Renamed"}, commands::SetTransform{id, place()}};
+				ENGINE_REQUIRE(static_cast<bool>(e.bus.execute(e.context, e.bus.revision(), std::span<const commands::Command>(both))));
+				break;
+			}
+			default: e.move(id, place()); break;
+			}
+		}
+		h.end_tick(e.scene);
+		e.scene.for_each([&](const EntityView& now) {
+			const auto was = before.find(now.id());
+			bool moved = was != before.end() && was->second != now.transform();
+			if (moved) {
+				const auto &a = was->second.position, &b = now.transform().position;
+				moved = std::hypot(b.x - a.x, b.y - a.y, b.z - a.z) <= TransformHistory::teleport_distance;
+			}
+			ENGINE_CHECK_EQ(h.moving(now.id()), moved);
+			if (moved) ENGINE_CHECK((h.drawn_local(e.scene, now.id(), 0) == was->second));
+			++(moved ? moving : still);
+		});
+		for (const auto& [id, t] : before)
+			if (!e.scene.contains(id)) ENGINE_CHECK(!h.moving(id));
+	}
+	ENGINE_CHECK(moving > 100 && still > 1000);
+}
+
+ENGINE_TEST(a_history_that_goes_on_in_another_scene_starts_anew_there)
+{
+	TransformHistory h;
+	{
+		Edits first;
+		const auto id = first.add("Mover", at(0, 0, 0));
+		h.begin_tick(first.scene);
+		first.move(id, at(1, 0, 0));
+		h.end_tick(first.scene);
+		ENGINE_CHECK(h.moving(id));
+	}
+	Edits second;
+	const auto id = second.add("Mover", at(0, 0, 0));
+	h.end_tick(second.scene); // No tick of this scene began.
+	ENGINE_CHECK(!h.moving(id));
+	h.begin_tick(second.scene);
+	second.move(id, at(0, 1, 0));
+	h.end_tick(second.scene);
+	ENGINE_CHECK(h.moving(id));
 }
 
 ENGINE_TEST(drawn_positions_lie_between_the_two_fixed_step_states)

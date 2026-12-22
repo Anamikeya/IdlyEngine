@@ -1128,6 +1128,56 @@ void change_listener() {
     ok(quiet.execute(owner, quiet.revision(), RenameEntity{a, "Quiet"}));
     ok(quiet.execute(owner, quiet.revision(), CreateEntity{"Quiet too"}));
 }
+// Milestone 12, slice 1b: a watch lists what commits did to transforms, whichever way they were committed.
+void transform_watch() {
+    using What = TransformWatch::What;
+    Scene scene;
+    CommandBus bus(scene);
+    const auto top = create(bus, "Top"), under = create(bus, "Under", top), alone = create(bus, "Alone");
+    const auto at = [](double x) {
+        Transform t;
+        t.position.x = x;
+        return t;
+    };
+    const auto worlds = scene.watch(What::Worlds), locals = scene.watch(What::Locals);
+    check(worlds->of(scene) && worlds->worlds.empty() && locals->locals.empty(), "A new watch has something to say");
+    using Ids = std::unordered_set<EntityId>;
+    ok(bus.execute(owner, bus.revision(), SetTransform{top, at(1)}));
+    ok(bus.execute(owner, bus.revision(), SetTransform{top, at(2)}));
+    check(worlds->worlds == Ids{top, under} && worlds->locals.empty(), "A move is its subtree's");
+    check(locals->locals.size() == 1 && locals->locals.at(top) == Transform{} && locals->worlds.empty(), "The first local of two moves is kept");
+    worlds->worlds.clear();
+    locals->locals.clear();
+    // Neither a component nor a name moves anything; both with a move go the way of whole records.
+    ok(bus.execute(owner, bus.revision(), RenameEntity{alone, "Named"}));
+    ok(bus.execute(owner, bus.revision(), SetLight{alone, LightComponent{}}));
+    error(bus.execute(owner, bus.revision(), SetTransform{999, at(1)}), ErrorCode::NotFound);
+    check(worlds->worlds.empty() && locals->locals.empty(), "Something else than a move was told");
+    const Command both[] = {RenameEntity{alone, "Moved"}, SetTransform{alone, at(5)}};
+    ok(bus.execute(owner, bus.revision(), both));
+    check(worlds->worlds == Ids{alone} && locals->locals.size() == 1 && locals->locals.at(alone) == Transform{}, "A move beside a rename was missed");
+    worlds->worlds.clear();
+    locals->locals.clear();
+    // The whole-scene way: undo, a new entity, one removed and one put under another.
+    ok(bus.undo(owner, bus.revision()));
+    check(worlds->worlds == Ids{alone} && locals->locals.at(alone) == at(5), "An undone move was missed");
+    const auto born = create(bus, "Born", top);
+    check(worlds->worlds == Ids{alone, born} && locals->locals.contains(born) && !locals->locals.at(born), "A new entity was missed");
+    worlds->worlds.clear();
+    locals->locals.clear();
+    ok(bus.execute(owner, bus.revision(), SetParent{alone, top}));
+    check(worlds->worlds == Ids{alone} && locals->locals.empty(), "A new parent moves the world transform alone");
+    ok(bus.execute(owner, bus.revision(), DeleteEntity{born}));
+    check(locals->locals.size() == 1 && locals->locals.at(born) == Transform{}, "A removed entity was missed");
+    // Another scene is not this one, and a watch may outlive its scene.
+    std::shared_ptr<TransformWatch> kept;
+    {
+        Scene gone;
+        kept = gone.watch(What::Worlds);
+        check(kept->of(gone) && !kept->of(scene) && !worlds->of(gone), "A watch took one scene for another");
+    }
+    check(!kept->of(scene), "A watch of a scene gone took another for it");
+}
 void replace_keeps_native_systems() {
     Scene s;
     CommandBus b(s);
@@ -1680,6 +1730,7 @@ int main(int argc, char **argv) {
         {"replace_keeps_native_systems", replace_keeps_native_systems},
         {"reads_agree_with_snapshots", reads_agree_with_snapshots},
         {"change_listener", change_listener},
+        {"transform_watch", transform_watch},
         {"bounded_parser_and_stream_flags", bounded_parser_and_stream_flags},
         {"startup_failure_and_reentry", startup_failure_and_reentry},
         {"transaction_limits_and_replace_rejection", transaction_limits_and_replace_rejection},

@@ -328,7 +328,7 @@ std::uint64_t new_structure_revision() {
     return next.fetch_add(1, std::memory_order_relaxed);
 }
 } // namespace
-Scene::Scene() : structure_revision_(new_structure_revision()), revision_(new_structure_revision()) {
+Scene::Scene() : structure_revision_(new_structure_revision()), revision_(new_structure_revision()), identity_(new_structure_revision()) {
     auto &w = world_.native();
     w.component<StableId>();
     w.component<Name>();
@@ -437,13 +437,32 @@ std::optional<EntityId> Scene::parent_of(EntityId id) const {
         return std::nullopt;
     return world_.native().entity(it->second).get<Parent>().value;
 }
-Result<std::vector<std::pair<flecs::entity_t, WorldTransform>>> Scene::moved_worlds(const std::map<EntityId, Transform> &moved) const {
+std::shared_ptr<TransformWatch> Scene::watch(TransformWatch::What what) const {
+    require_owner();
+    auto watch = std::make_shared<TransformWatch>();
+    watch->what = what;
+    watch->scene_ = identity_;
+    std::erase_if(watches_, [](const auto &old) { return old.expired(); });
+    watches_.push_back(watch);
+    return watch;
+}
+void Scene::note_world(EntityId id) const {
+    for (const auto &entry : watches_)
+        if (const auto watch = entry.lock(); watch && watch->what == TransformWatch::What::Worlds)
+            watch->worlds.insert(id);
+}
+void Scene::note_local(EntityId id, const std::optional<Transform> &was) const {
+    for (const auto &entry : watches_)
+        if (const auto watch = entry.lock(); watch && watch->what == TransformWatch::What::Locals)
+            watch->locals.try_emplace(id, was);
+}
+Result<std::vector<Scene::MovedWorld>> Scene::moved_worlds(const std::map<EntityId, Transform> &moved) const {
     const auto &w = world_.native();
     const auto local_of = [&](EntityId id) -> const Transform & {
         const auto found = moved.find(id);
         return found != moved.end() ? found->second : w.entity(entities_.at(id)).get<Transform>();
     };
-    std::vector<std::pair<flecs::entity_t, WorldTransform>> out;
+    std::vector<MovedWorld> out;
     for (const auto &[root, transform] : moved) {
         (void)transform;
         // Under another entity that moves, its subtree covers this one.
@@ -459,18 +478,18 @@ Result<std::vector<std::pair<flecs::entity_t, WorldTransform>>> Scene::moved_wor
         auto world = world_matrix(parent ? &w.entity(entities_.at(parent)).get<WorldTransform>() : nullptr, local_of(root));
         if (!world)
             return world.error();
-        out.emplace_back(entities_.at(root), world.value());
+        out.push_back({root, entities_.at(root), world.value()});
         std::vector<std::pair<EntityId, std::size_t>> queue{{root, first}}; // An entity and where its world is in `out`.
         for (std::size_t i = 0; i < queue.size(); ++i) {
             const auto kids = children_.find(queue[i].first);
             if (kids == children_.end())
                 continue;
             for (const EntityId child : kids->second) {
-                auto below = world_matrix(&out[queue[i].second].second, local_of(child));
+                auto below = world_matrix(&out[queue[i].second].world, local_of(child));
                 if (!below)
                     return below.error();
                 queue.emplace_back(child, out.size());
-                out.emplace_back(entities_.at(child), below.value());
+                out.push_back({child, entities_.at(child), below.value()});
             }
         }
     }
@@ -491,10 +510,13 @@ Result<void> Scene::commit_transforms(const std::map<EntityId, Transform> &moved
     auto &w = world_.native();
     for (const auto &[id, transform] : moved) {
         auto e = w.entity(entities_.at(id));
-        if (e.get<Transform>() != transform)
+        if (e.get<Transform>() != transform) {
+            note_local(id, e.get<Transform>());
             e.set<Transform>(transform);
+        }
     }
-    for (const auto &[native, world] : worlds.value()) {
+    for (const auto &[id, native, world] : worlds.value()) {
+        note_world(id);
         auto e = w.entity(native);
         if (!e.has<WorldTransform>() || e.get<WorldTransform>().matrix != world.matrix)
             e.set<WorldTransform>(world);
@@ -528,8 +550,10 @@ Result<void> Scene::commit_in_place(const std::map<EntityId, EntityRecord> &chan
             e.set<Name>({record.name});
             structural = true;
         }
-        if (e.get<Transform>() != record.transform)
+        if (e.get<Transform>() != record.transform) {
+            note_local(id, e.get<Transform>());
             e.set<Transform>(record.transform);
+        }
         const auto &c = record.components;
         // Each one, whatever the others did.
         const bool changes[] = {mirror(e, c.mesh), mirror(e, c.camera), mirror(e, c.light), mirror(e, c.body),
@@ -537,7 +561,8 @@ Result<void> Scene::commit_in_place(const std::map<EntityId, EntityRecord> &chan
                                 mirror(e, c.animator), mirror(e, c.attach), mirror(e, c.ragdoll), mirror(e, c.script)};
         structural = structural || std::find(std::begin(changes), std::end(changes), true) != std::end(changes);
     }
-    for (const auto &[native, world] : worlds.value()) {
+    for (const auto &[id, native, world] : worlds.value()) {
+        note_world(id);
         auto e = w.entity(native);
         if (!e.has<WorldTransform>() || e.get<WorldTransform>().matrix != world.matrix)
             e.set<WorldTransform>(world);
@@ -567,6 +592,7 @@ Result<void> Scene::commit(const SceneSnapshot &s) {
         desired.emplace(e.id, &e);
     for (auto it = entities_.begin(); it != entities_.end();) {
         if (!desired.contains(it->first)) {
+            note_local(it->first, w.entity(it->second).get<Transform>());
             w.entity(it->second).destruct();
             it = entities_.erase(it);
         } else
@@ -577,6 +603,7 @@ Result<void> Scene::commit(const SceneSnapshot &s) {
         if (it == entities_.end()) {
             auto e = w.entity();
             entities_.emplace(record.id, e.id());
+            note_local(record.id, std::nullopt);
             e.set<StableId>({record.id})
                 .set<Name>({record.name})
                 .set<Parent>({record.parent})
@@ -587,8 +614,10 @@ Result<void> Scene::commit(const SceneSnapshot &s) {
                 e.set<Name>({record.name});
             if (e.get<Parent>().value != record.parent)
                 e.set<Parent>({record.parent});
-            if (e.get<Transform>() != record.transform)
+            if (e.get<Transform>() != record.transform) {
+                note_local(record.id, e.get<Transform>());
                 e.set<Transform>(record.transform);
+            }
         }
         auto e = w.entity(entities_.at(record.id));
         mirror(e, record.components.mesh);
@@ -604,8 +633,10 @@ Result<void> Scene::commit(const SceneSnapshot &s) {
         mirror(e, record.components.ragdoll);
         mirror(e, record.components.script);
         const auto &desired_transform = transforms.value().at(record.id);
-        if (!e.has<WorldTransform>() || e.get<WorldTransform>().matrix != desired_transform.matrix)
+        if (!e.has<WorldTransform>() || e.get<WorldTransform>().matrix != desired_transform.matrix) {
+            note_world(record.id);
             e.set<WorldTransform>(desired_transform);
+        }
     }
     next_id_ = std::max(next_id_, s.next_id);
     children_.clear();

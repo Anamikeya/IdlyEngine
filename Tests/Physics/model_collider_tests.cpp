@@ -5,8 +5,10 @@
 #include "engine/test/test.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <iostream>
 #include <map>
 #include <memory>
 #include <string>
@@ -409,4 +411,89 @@ ENGINE_TEST(a_mesh_no_shape_uses_is_freed_with_its_model)
 	const EntityId box = w.add("Crate", at(1, 2, 0), crate);
 	w.ticks(120);
 	ENGINE_CHECK_NEAR(w.position(box).y, 0.5, 0.02);
+}
+
+// Milestone 12, slice 1b: a mesh counts the shapes that use it, and destroying a body looks only at its own.
+ENGINE_TEST(a_shared_mesh_is_freed_with_the_last_of_its_shapes)
+{
+	auto created = PhysicsWorld::create();
+	ENGINE_REQUIRE(static_cast<bool>(created));
+	PhysicsWorld& world = created.value();
+	auto soup = floor_grid(4);
+	const std::weak_ptr<const TriangleSoup> watched = soup;
+	const auto collider = [&](Pose pose, float scale) {
+		ColliderDesc c;
+		c.shape = MeshShape{soup, pose, {scale, scale, scale}};
+		return c;
+	};
+	const Pose aside{{3, 0, 0}, {}};
+	const auto body = [&] {
+		BodyDesc still;
+		still.type = BodyType::Static;
+		auto made = world.create_body(still);
+		ENGINE_REQUIRE(static_cast<bool>(made));
+		return made.value();
+	};
+	const auto add = [&](BodyHandle to, const ColliderDesc& c) {
+		auto made = world.add_collider(to, c);
+		ENGINE_REQUIRE(static_cast<bool>(made));
+		return made.value();
+	};
+	const auto one = body(), two = body(), three = body();
+	// Two shapes of one mesh on a body, with another shape between them, and a second mesh of the same model at another pose.
+	add(one, collider({}, 1));
+	ColliderDesc ball;
+	ball.shape = SphereShape{0.5f, {}};
+	add(one, ball);
+	add(one, collider({}, 2));
+	add(two, collider({}, 1));
+	const auto moved = add(two, collider(aside, 1));
+	add(three, collider(aside, 1));
+	add(three, ball);
+	soup.reset();
+	ENGINE_CHECK_EQ(watched.use_count(), 2L); // Two meshes, however many shapes.
+	ENGINE_CHECK(world.destroy_body(one) == PhysicsError::None);
+	ENGINE_CHECK_EQ(watched.use_count(), 2L);
+	ENGINE_CHECK(world.destroy_collider(moved) == PhysicsError::None);
+	ENGINE_CHECK_EQ(watched.use_count(), 2L);
+	ENGINE_CHECK(world.destroy_body(two) == PhysicsError::None);
+	ENGINE_CHECK_EQ(watched.use_count(), 1L);
+	// The one left still holds a ray up.
+	ENGINE_CHECK(world.cast_ray({3.5f, 5, 0.7f}, {0, -10, 0}).hit);
+	ENGINE_CHECK(world.destroy_body(three) == PhysicsError::None);
+	ENGINE_CHECK(watched.expired());
+}
+
+ENGINE_TEST(destroying_twenty_thousand_mesh_bodies_costs_their_number)
+{
+	auto created = PhysicsWorld::create();
+	ENGINE_REQUIRE(static_cast<bool>(created));
+	PhysicsWorld& world = created.value();
+	auto soup = floor_grid(4);
+	const std::weak_ptr<const TriangleSoup> watched = soup;
+	ColliderDesc mesh;
+	mesh.shape = MeshShape{soup, {}, {1, 1, 1}};
+	soup.reset();
+	const auto fill = [&](int count) {
+		std::vector<BodyHandle> bodies;
+		for (int i = 0; i < count; ++i) {
+			BodyDesc still;
+			still.type = BodyType::Static;
+			still.pose.position = {10.0f * float(i % 142), 0, 10.0f * float(i / 142)};
+			auto body = world.create_body(still);
+			ENGINE_REQUIRE(static_cast<bool>(body) && static_cast<bool>(world.add_collider(body.value(), mesh)));
+			bodies.push_back(body.value());
+		}
+		return bodies;
+	};
+	const auto bodies = fill(20'000);
+	mesh = {};
+	const auto began = std::chrono::steady_clock::now();
+	for (const BodyHandle body : bodies) ENGINE_CHECK(world.destroy_body(body) == PhysicsError::None);
+	const double took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+	ENGINE_CHECK(watched.expired());
+	std::cout << "20000 mesh bodies destroyed one by one in " << took << " ms\n";
+#ifdef NDEBUG
+	ENGINE_CHECK(took < 100); // 400 ms on a 5800X with the code before slice 1b, which searched every mesh's users.
+#endif
 }

@@ -1,0 +1,21 @@
+With the slice:
+20000 static boxes, 0 crates awake: physics takes 0.0003 ms a tick, 0.2685 at most; 1.4565 in a tick after a rename, 5.0777 after a new body, 5.1407 after a deleted one; the first sync 65.8711 ms
+20000 static boxes, 100 crates awake, one box moved a tick: physics takes 0.1526 ms a tick, 0.4812 at most; 2.6464 in a tick after a rename, 5.4868 after a new body, 5.4861 after a deleted one; the first sync 66.4684 ms
+20000 mesh bodies destroyed one by one in 4.732 ms
+20000 static boxes, 0 crates awake: physics takes 0.0003 ms a tick, 0.3549 at most; 4.3089 in a tick after a rename, 5.1374 after a new body, 5.1607 after a deleted one; the first sync 66.6254 ms
+20000 static boxes, 100 crates awake, one box moved a tick: physics takes 0.149 ms a tick, 0.5338 at most; 2.1772 in a tick after a rename, 5.5298 after a new body, 5.5247 after a deleted one; the first sync 66.4184 ms
+20000 mesh bodies destroyed one by one in 4.6418 ms
+20000 static boxes, 0 crates awake: physics takes 0.0003 ms a tick, 0.3228 at most; 1.4739 in a tick after a rename, 5.2818 after a new body, 5.1606 after a deleted one; the first sync 67.3187 ms
+20000 static boxes, 100 crates awake, one box moved a tick: physics takes 0.1473 ms a tick, 0.5194 at most; 1.7832 in a tick after a rename, 5.4229 after a new body, 5.4295 after a deleted one; the first sync 66.5818 ms
+20000 mesh bodies destroyed one by one in 5.1407 ms
+
+With scene_physics.cpp and physics_world.cpp of c225ffb (both tests fail, as they should):
+20000 static boxes, 0 crates awake: physics takes 10.2466 ms a tick, 14.9597 at most; 29.2434 in a tick after a rename, 28.9936 after a new body, 29.005 after a deleted one; the first sync 87.8865 ms
+20000 static boxes, 100 crates awake, one box moved a tick: physics takes 10.7244 ms a tick, 14.1781 at most; 27.9478 in a tick after a rename, 29.1572 after a new body, 29.547 after a deleted one; the first sync 99.5268 ms
+20000 mesh bodies destroyed one by one in 399.031 ms
+20000 static boxes, 0 crates awake: physics takes 10.1832 ms a tick, 15.1 at most; 28.4131 in a tick after a rename, 28.7325 after a new body, 28.6752 after a deleted one; the first sync 86.9259 ms
+20000 static boxes, 100 crates awake, one box moved a tick: physics takes 10.7973 ms a tick, 15.8543 at most; 32.8787 in a tick after a rename, 29.0779 after a new body, 29.178 after a deleted one; the first sync 87.5334 ms
+20000 mesh bodies destroyed one by one in 402.432 ms
+20000 static boxes, 0 crates awake: physics takes 10.0095 ms a tick, 11.0198 at most; 28.652 in a tick after a rename, 28.3534 after a new body, 28.3782 after a deleted one; the first sync 96.1417 ms
+20000 static boxes, 100 crates awake, one box moved a tick: physics takes 10.6731 ms a tick, 13.507 at most; 28.1069 in a tick after a rename, 28.5898 after a new body, 29.0691 after a deleted one; the first sync 88.5472 ms
+20000 mesh bodies destroyed one by one in 398.18 ms

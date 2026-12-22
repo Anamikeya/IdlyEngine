@@ -1,0 +1,6 @@
+cubes_5000 before tick ms 8.93 with --state-every 20 9.31 1 tick 246 1ccad86ac1cb8d5e
+cubes_5000 after tick ms 6.18 with --state-every 20 6.86 1 tick 231 1ccad86ac1cb8d5e
+cubes_20000 before tick ms 46.58 with --state-every 20 46.94 1 tick 799 1913482d3174f17d
+cubes_20000 after tick ms 30.30 with --state-every 20 31.96 1 tick 732 1913482d3174f17d
+models_20000_tour_horde before tick ms 51.21 with --state-every 20 53.63 1 tick 1242 e864b99ba97915e0
+models_20000_tour_horde after tick ms 34.83 with --state-every 20 36.41 1 tick 1212 e864b99ba97915e0

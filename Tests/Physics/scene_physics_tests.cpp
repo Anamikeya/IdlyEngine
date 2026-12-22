@@ -9,8 +9,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <iostream>
 #include <numbers>
 #include <optional>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -330,6 +332,24 @@ ENGINE_TEST(a_placed_kinematic_body_arrives_at_rest_where_a_swept_one_falls_shor
 	ENGINE_REQUIRE(again.has_value());
 	ENGINE_CHECK_NEAR(again->pose.position.y, 1.1, 1e-4);
 	ENGINE_CHECK(again->linear_velocity.y > 1.0f);
+}
+
+// Milestone 12, slice 1b: a sync visits a placed body even when nothing moved it, so the placing does not wait for, and
+// swallow the sweep of, a move that comes later.
+ENGINE_TEST(placing_a_body_that_does_not_move_leaves_its_next_move_a_sweep)
+{
+	Fixture f;
+	const EntityId lift = f.create("lift", at(0, 1, 0), 0, physical(body_of(BodyType::Kinematic), {box({1, 0.1f, 1})}));
+	f.physics.set_simulation_enabled(true);
+	f.ticks(2);
+	ENGINE_CHECK(f.physics.place(lift));
+	f.ticks(3);
+	f.move(lift, at(0, 1.05, 0));
+	f.tick();
+	const auto state = f.physics.body_state(lift);
+	ENGINE_REQUIRE(state.has_value());
+	ENGINE_CHECK_NEAR(state->linear_velocity.y, 3.0, 1e-2); // 0.05 m in a tick.
+	ENGINE_CHECK_NEAR(state->pose.position.y, 1.05, 1e-4);
 }
 
 // ---- Hierarchy and scale -----------------------------------------------------------------------
@@ -1031,4 +1051,478 @@ ENGINE_TEST(reset_and_restart_return_bodies_to_the_scene)
 	ENGINE_REQUIRE(static_cast<bool>(f.physics.reset_simulation(f.scene)));
 	ENGINE_CHECK_NEAR(f.physics.body_state(crate)->pose.position.y, 3.0f, 1e-4f);
 	ENGINE_CHECK_NEAR(f.physics.body_state(crate)->linear_velocity.y, 0.0f, 1e-5f);
+}
+
+// ---- Milestone 12, slice 1b: a sync looks only at what may have changed ------------------------------
+
+namespace {
+
+Transform scaled(double x, double y, double z, double sx, double sy, double sz)
+{
+	Transform t = at(x, y, z);
+	t.scale = {sx, sy, sz};
+	return t;
+}
+
+void check_pose(const std::optional<BodyState>& a, const std::optional<BodyState>& b)
+{
+	ENGINE_REQUIRE(a.has_value() == b.has_value());
+	if (!a) {
+		return;
+	}
+	ENGINE_CHECK(a->type == b->type);
+	ENGINE_CHECK_NEAR(a->pose.position.x, b->pose.position.x, 1e-4);
+	ENGINE_CHECK_NEAR(a->pose.position.y, b->pose.position.y, 1e-4);
+	ENGINE_CHECK_NEAR(a->pose.position.z, b->pose.position.z, 1e-4);
+	const Quat &p = a->pose.rotation, &q = b->pose.rotation;
+	ENGINE_CHECK_NEAR(std::abs(p.x * q.x + p.y * q.y + p.z * q.z + p.w * q.w), 1.0, 1e-4);
+	ENGINE_CHECK_NEAR(a->mass, b->mass, 1e-2 * (1.0 + double(b->mass)));
+}
+
+// What a bridge that followed every edit holds is what one made now builds from the scene.
+void check_like_a_fresh_one(const Scene& scene, const ScenePhysics& followed, const GeometrySource& models = {})
+{
+	ScenePhysics fresh = make_physics();
+	if (models) {
+		fresh.set_geometry_source(models);
+	}
+	ENGINE_REQUIRE(static_cast<bool>(fresh.sync(scene)));
+	const auto ids = fresh.authored_entities();
+	ENGINE_REQUIRE((followed.authored_entities() == ids));
+	for (const EntityId id : ids) {
+		check_pose(followed.body_state(id), fresh.body_state(id));
+	}
+	const auto issues = followed.issues(), expected = fresh.issues();
+	ENGINE_REQUIRE(issues.size() == expected.size());
+	for (std::size_t i = 0; i < issues.size(); ++i) {
+		ENGINE_CHECK_EQ(issues[i].entity, expected[i].entity);
+		ENGINE_CHECK_EQ(issues[i].message, expected[i].message);
+	}
+	// The outlines are the colliders as built, world scale and all, at their bodies.
+	const auto lines = followed.debug_geometry().lines, built = fresh.debug_geometry().lines;
+	ENGINE_REQUIRE(lines.size() == built.size());
+	for (std::size_t i = 0; i < lines.size(); ++i) {
+		ENGINE_REQUIRE(lines[i].entity == built[i].entity);
+		ENGINE_CHECK_NEAR(lines[i].a.x, built[i].a.x, 1e-3);
+		ENGINE_CHECK_NEAR(lines[i].a.y, built[i].a.y, 1e-3);
+		ENGINE_CHECK_NEAR(lines[i].a.z, built[i].a.z, 1e-3);
+	}
+}
+
+double ms_of(const auto& work)
+{
+	const auto began = std::chrono::steady_clock::now();
+	work();
+	return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+}
+
+double median_of(std::vector<double> values)
+{
+	std::sort(values.begin(), values.end());
+	return values[values.size() / 2];
+}
+
+} // namespace
+
+ENGINE_TEST(bodies_follow_a_moved_scaled_or_changed_parent)
+{
+	Fixture f;
+	// Two groups with no physics of their own between the root and the bodies.
+	const EntityId outer = f.create("outer", at(10, 0, 0));
+	const EntityId inner = f.create("inner", at(0, 1, 0), outer);
+	const EntityId wall = f.create("wall", at(0, 0, 2), inner, physical(body_of(BodyType::Static), {box({1, 1, 1})}));
+	const EntityId crate = f.create("crate", at(3, 0, 0), inner, physical(body_of(BodyType::Dynamic), {sphere(0.5f)}));
+	const EntityId other = f.create("other", at(0, 0, 50));
+	const auto rebuilt = [&] { return f.tick().rebuilt; };
+	ENGINE_CHECK_EQ(rebuilt(), std::size_t{2});
+	ENGINE_CHECK_EQ(f.physics.body_state(wall)->pose.position.x, 10.0f);
+
+	f.move(outer, at(20, 0, 0));
+	TickReport report = f.tick();
+	ENGINE_CHECK_EQ(report.scene_updates, std::size_t{2});
+	ENGINE_CHECK_EQ(report.rebuilt, std::size_t{0});
+	ENGINE_CHECK_EQ(f.physics.body_state(wall)->pose.position.x, 20.0f);
+	ENGINE_CHECK_EQ(f.physics.body_state(crate)->pose.position.x, 23.0f);
+	report = f.tick(); // Nothing moved: nothing to do.
+	ENGINE_CHECK_EQ(report.scene_updates + report.rebuilt, std::size_t{0});
+
+	// A parent's scale is baked into the colliders under it, so both are built anew.
+	f.move(outer, scaled(20, 0, 0, 2, 2, 2));
+	ENGINE_CHECK_EQ(rebuilt(), std::size_t{2});
+	const auto hit = f.physics.raycast({20, 20, 4}, {0, -1, 0}, 40);
+	ENGINE_REQUIRE(hit.has_value());
+	ENGINE_CHECK_EQ(hit->entity, wall);
+	ENGINE_CHECK_NEAR(hit->point.y, 4.0, 1e-3); // Up 1 x 2, and 1 x 2 of box.
+	// Not uniform: the static box can take it, the dynamic body cannot.
+	f.move(outer, scaled(20, 0, 0, 2, 1, 1));
+	f.tick();
+	ENGINE_CHECK_EQ(f.physics.issues().size(), std::size_t{1});
+	ENGINE_CHECK(f.physics.body_state(wall).has_value() && !f.physics.body_state(crate).has_value());
+	f.move(outer, at(20, 0, 0));
+	f.tick();
+	ENGINE_CHECK(f.physics.issues().empty() && f.physics.body_state(crate).has_value());
+
+	// Its parent's scale stops being uniform in a move that keeps the body itself where it is, to the bit.
+	const commands::Command squash[] = {commands::SetTransform{inner, scaled(0, 1, 0, 1, 2, 1)},
+		commands::SetTransform{crate, scaled(3, 0, 0, 1, 0.5, 1)}};
+	const auto before = f.scene.world_transform(crate)->matrix;
+	ENGINE_REQUIRE(static_cast<bool>(f.editor.execute(f.editor_ctx, f.editor.revision(), std::span<const commands::Command>(squash))));
+	ENGINE_REQUIRE((f.scene.world_transform(crate)->matrix == before));
+	f.tick();
+	ENGINE_CHECK_EQ(f.physics.issues().size(), std::size_t{1});
+	ENGINE_REQUIRE(static_cast<bool>(f.editor.undo(f.editor_ctx, f.editor.revision())));
+	f.tick();
+	ENGINE_CHECK(f.physics.issues().empty());
+
+	// Another parent: the body goes along, and follows the new one from then on.
+	ENGINE_REQUIRE(static_cast<bool>(f.editor.execute(f.editor_ctx, f.editor.revision(), commands::SetParent{wall, other})));
+	f.tick();
+	ENGINE_CHECK_EQ(f.physics.body_state(wall)->pose.position.z, 52.0f);
+	f.move(other, at(0, 0, 60));
+	f.tick();
+	ENGINE_CHECK_EQ(f.physics.body_state(wall)->pose.position.z, 62.0f);
+	check_like_a_fresh_one(f.scene, f.physics);
+}
+
+ENGINE_TEST(a_kinematic_body_under_a_moved_parent_is_swept_and_stops)
+{
+	Fixture f;
+	const EntityId platform = f.create("platform", at(0, 0, 0));
+	const EntityId lift = f.create("lift", at(0, 1, 0), platform, physical(body_of(BodyType::Kinematic), {box({1, 0.1f, 1})}));
+	f.physics.set_simulation_enabled(true);
+	f.tick();
+	for (int i = 1; i <= 5; ++i) {
+		f.move(platform, at(0.05 * i, 0, 0));
+		f.tick();
+		ENGINE_CHECK_NEAR(f.physics.body_state(lift)->linear_velocity.x, 3.0, 1e-2); // 0.05 m a tick.
+	}
+	f.ticks(2);
+	ENGINE_CHECK_EQ(f.physics.body_state(lift)->linear_velocity.x, 0.0f);
+	ENGINE_CHECK_NEAR(f.physics.body_state(lift)->pose.position.x, 0.25, 1e-4);
+	// Stopped by a sync after a pause too.
+	f.move(platform, at(0.3, 0, 0));
+	f.tick();
+	f.physics.set_simulation_enabled(false);
+	f.tick();
+	ENGINE_CHECK_EQ(f.physics.body_state(lift)->linear_velocity.x, 0.0f);
+}
+
+ENGINE_TEST(following_random_edits_gives_what_a_fresh_bridge_builds)
+{
+	Fixture f;
+	std::uint32_t state = 12345; // Our own numbers, the same on every platform.
+	const auto roll = [&](std::size_t n) {
+		state = state * 1664525u + 1013904223u;
+		return std::size_t(state >> 16) % n;
+	};
+	const auto random_transform = [&] {
+		static constexpr double sizes[] = {1, 1, 1, 0.5, 2};
+		const double s = sizes[roll(5)];
+		Transform t = scaled(double(roll(21)) - 10, double(roll(21)) - 10, double(roll(21)) - 10, s, roll(6) == 0 ? 2 * s : s, s);
+		const double angle = double(roll(8)) * std::numbers::pi / 4;
+		if (roll(2) == 0) {
+			t.rotation = {0, std::sin(angle / 2), 0, std::cos(angle / 2)};
+		}
+		return t;
+	};
+	const auto random_body = [&]() -> std::optional<RigidBodyComponent> {
+		static constexpr BodyType types[] = {BodyType::Static, BodyType::Kinematic, BodyType::Dynamic};
+		const auto pick = roll(4);
+		return pick == 3 ? std::nullopt : std::optional(body_of(types[pick]));
+	};
+	const auto random_colliders = [&] {
+		std::vector<ColliderComponent> out;
+		if (roll(4) != 0) out.push_back(box({0.5f, 1.0f, 0.5f}));
+		if (roll(4) == 0) out.push_back(sphere(0.5f));
+		return out;
+	};
+	for (int i = 0; i < 12; ++i) {
+		f.create("start", random_transform(), 0, physical(random_body(), random_colliders()));
+	}
+	int accepted = 0;
+	for (int step = 0; step < 600; ++step) {
+		const auto ids = f.scene.ids();
+		const EntityId id = ids.empty() ? 0 : ids[roll(ids.size())];
+		const EntityId to = ids.empty() || roll(4) == 0 ? 0 : ids[roll(ids.size())];
+		const auto run = [&](commands::Command c) { accepted += static_cast<bool>(f.editor.execute(f.editor_ctx, f.editor.revision(), std::move(c))); };
+		// A refused edit (a cycle, say) changes nothing, which is checked as well.
+		switch (roll(12)) {
+		case 0:
+			if (ids.size() < 40) run(commands::CreateEntity{"made", random_transform(), to, 0, physical(random_body(), random_colliders())});
+			break;
+		case 1:
+			if (ids.size() > 8) run(commands::DeleteEntity{id});
+			break;
+		case 2:
+			run(commands::SetParent{id, to});
+			break;
+		case 3:
+			run(commands::SetRigidBody{id, random_body()});
+			break;
+		case 4:
+			run(commands::SetColliders{id, random_colliders()});
+			break;
+		case 5:
+			(void)f.editor.undo(f.editor_ctx, f.editor.revision());
+			break;
+		case 6:
+			(void)f.editor.redo(f.editor_ctx, f.editor.revision());
+			break;
+		case 7: // A drag given up.
+			ENGINE_REQUIRE(static_cast<bool>(f.editor.begin_transaction("Drag")));
+			run(commands::SetTransform{id, random_transform()});
+			if (roll(2) == 0) ENGINE_REQUIRE(static_cast<bool>(f.physics.sync(f.scene)));
+			ENGINE_REQUIRE(static_cast<bool>(f.editor.abort_transaction(f.editor_ctx)));
+			break;
+		default:
+			run(commands::SetTransform{id, random_transform()});
+			break;
+		}
+		if (roll(4) != 0) { // Sometimes several edits between two syncs.
+			ENGINE_REQUIRE(static_cast<bool>(f.physics.sync(f.scene)));
+			check_like_a_fresh_one(f.scene, f.physics);
+		}
+	}
+	ENGINE_CHECK(accepted > 300);
+}
+
+// The same while the world runs: bodies fall and publish, kinematic ones are swept, stopped and placed, and mesh and
+// hull colliders come and go. After a tick every body is where the scene has its entity, so a bridge made now agrees.
+// Moves are short enough for a sweep to arrive in its tick.
+ENGINE_TEST(following_random_edits_while_simulating_gives_what_a_fresh_bridge_builds)
+{
+	Fixture f;
+	std::vector<Vec3> corners;
+	for (int i = 0; i < 8; ++i) corners.push_back({(i & 1) ? 0.3f : -0.3f, (i & 2) ? 0.3f : -0.3f, (i & 4) ? 0.3f : -0.3f});
+	const auto soup = make_triangle_soup(corners, {0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5});
+	const GeometrySource models = [&](const engine::AssetRef&, std::string&) { return soup; };
+	f.physics.set_geometry_source(models);
+	f.physics.set_simulation_enabled(true);
+
+	std::uint32_t state = 777;
+	const auto roll = [&](std::size_t n) {
+		state = state * 1664525u + 1013904223u;
+		return std::size_t(state >> 16) % n;
+	};
+	const auto near_home = [&] { return at(double(roll(5)) * 0.25 - 0.5, double(roll(5)) * 0.25 - 0.5, double(roll(5)) * 0.25 - 0.5); };
+	const auto random_body = [&]() -> std::optional<RigidBodyComponent> {
+		static constexpr BodyType types[] = {BodyType::Static, BodyType::Kinematic, BodyType::Kinematic, BodyType::Dynamic};
+		const auto pick = roll(5);
+		if (pick == 4) return std::nullopt;
+		auto body = body_of(types[pick]);
+		body.lock_rotation = true;
+		return body;
+	};
+	const auto random_colliders = [&] {
+		std::vector<ColliderComponent> out;
+		if (roll(5) == 0) return out;
+		ColliderComponent c = box({0.25f, 0.25f, 0.25f});
+		if (const auto pick = roll(5); pick >= 3) {
+			c.shape = pick == 3 ? ColliderShape::Mesh : ColliderShape::Hull;
+			c.model = engine::AssetRef{0x77, "block.obj"};
+		} else if (pick == 2) {
+			c = sphere(0.25f);
+		}
+		c.category = 2; // They pass through each other and rest on the floor.
+		c.mask = 1;
+		out.push_back(c);
+		return out;
+	};
+
+	ColliderComponent floor = box({50, 0.5f, 50});
+	floor.category = 1;
+	f.create("floor", at(0, -3, 0), 0, physical(std::nullopt, {floor}));
+	std::vector<EntityId> groups; // Only these are parents, and have no physics.
+	for (int i = 0; i < 3; ++i) groups.push_back(f.create("group", near_home()));
+	const auto is_group = [&](EntityId id) { return std::ranges::find(groups, id) != groups.end(); };
+	for (int i = 0; i < 12; ++i) {
+		f.create("start", near_home(), roll(2) ? groups[roll(3)] : 0, physical(random_body(), random_colliders()));
+	}
+	f.tick();
+
+	int swept = 0, rested = 0, placed_still = 0, fell = 0;
+	for (int step = 0; step < 600; ++step) {
+		std::vector<std::pair<EntityId, engine::WorldTransform>> before;
+		for (const EntityId id : f.physics.authored_entities()) before.emplace_back(id, *f.scene.world_transform(id));
+		bool only_moves = true;
+		EntityId placed = 0;
+		const auto edits = roll(3);
+		for (std::size_t i = 0; i < edits; ++i) {
+			std::vector<EntityId> pieces;
+			for (const EntityId id : f.scene.ids())
+				if (id != 1 && !is_group(id)) pieces.push_back(id);
+			const EntityId id = pieces[roll(pieces.size())];
+			// Refused is a mesh collider on a body that moves; it changes nothing.
+			const auto run = [&](commands::Command c) { (void)f.editor.execute(f.editor_ctx, f.editor.revision(), std::move(c)); };
+			const auto pick = roll(16);
+			only_moves = only_moves && pick >= 7;
+			switch (pick) {
+			case 0:
+				if (pieces.size() < 24) run(commands::CreateEntity{"made", near_home(), roll(2) ? groups[roll(3)] : 0, 0, physical(random_body(), random_colliders())});
+				break;
+			case 1:
+				if (pieces.size() > 8) run(commands::DeleteEntity{id});
+				break;
+			case 2:
+				run(commands::SetParent{id, roll(2) ? groups[roll(3)] : 0});
+				break;
+			case 3:
+				run(commands::SetRigidBody{id, random_body()});
+				break;
+			case 4:
+				run(commands::SetColliders{id, random_colliders()});
+				break;
+			case 5: { // A group's scale is baked into the colliders under it.
+				f.ticks(2); // Whatever was swept stops first: a body built anew for its scale keeps its velocity.
+				Transform t = near_home();
+				t.scale = roll(4) == 0 ? engine::Vec3{1, 1.5, 1} : roll(2) ? engine::Vec3{1.5, 1.5, 1.5} : engine::Vec3{1, 1, 1};
+				run(commands::SetTransform{groups[roll(3)], t});
+				break;
+			}
+			case 6:
+				f.ticks(2);
+				(void)f.editor.undo(f.editor_ctx, f.editor.revision());
+				break;
+			case 7:
+			case 8:
+				if (f.physics.place(id)) placed = id;
+				break;
+			case 9: {
+				const EntityId group = groups[roll(3)];
+				Transform t = near_home();
+				t.scale = f.scene.local_transform(group)->scale;
+				run(commands::SetTransform{group, t});
+				break;
+			}
+			default:
+				run(commands::SetTransform{id, near_home()});
+				break;
+			}
+		}
+		std::vector<std::pair<EntityId, bool>> kinematic; // And whether the edits moved it.
+		for (const auto& [id, was] : before) {
+			const auto now = f.scene.world_transform(id);
+			const auto body = f.physics.body_state(id);
+			if (now && body && body->type == BodyType::Kinematic) kinematic.emplace_back(id, now->matrix != was.matrix);
+		}
+		fell += int(f.tick().published);
+		check_like_a_fresh_one(f.scene, f.physics, models);
+		if (!only_moves) {
+			continue; // A body built anew is not swept.
+		}
+		for (const auto& [id, moved] : kinematic) {
+			const auto body = f.physics.body_state(id);
+			ENGINE_REQUIRE(body.has_value());
+			const Vec3 v = body->linear_velocity;
+			const bool moving = v.x != 0 || v.y != 0 || v.z != 0;
+			if (id == placed) {
+				ENGINE_CHECK(!moving);
+				placed_still += !moved;
+			} else if (edits < 2 || placed == 0) { // Two edits may place two, of which the last is known.
+				ENGINE_CHECK_EQ(moving, moved);
+				++(moved ? swept : rested);
+			}
+		}
+	}
+	std::cout << swept << " swept, " << rested << " at rest, " << placed_still << " placed where they were, " << fell << " poses published\n";
+	ENGINE_CHECK(swept > 30 && rested > 300 && placed_still > 5 && fell > 300);
+}
+
+ENGINE_TEST(syncing_another_scene_builds_that_scenes_bodies)
+{
+	Fixture f;
+	const EntityId wall = f.create("wall", at(1, 0, 0), 0, physical(std::nullopt, {box({1, 1, 1})}));
+	f.tick();
+	Fixture g;
+	ENGINE_REQUIRE(g.create("wall", at(7, 0, 0), 0, physical(std::nullopt, {box({1, 1, 1})})) == wall);
+	ENGINE_REQUIRE(static_cast<bool>(f.physics.sync(g.scene)));
+	ENGINE_CHECK_EQ(f.physics.body_state(wall)->pose.position.x, 7.0f);
+	g.move(wall, at(8, 0, 0));
+	ENGINE_REQUIRE(static_cast<bool>(f.physics.sync(g.scene)));
+	ENGINE_CHECK_EQ(f.physics.body_state(wall)->pose.position.x, 8.0f);
+	ENGINE_REQUIRE(static_cast<bool>(f.physics.sync(f.scene)));
+	ENGINE_CHECK_EQ(f.physics.body_state(wall)->pose.position.x, 1.0f);
+}
+
+ENGINE_TEST(a_tick_of_twenty_thousand_static_boxes_meets_its_time)
+{
+	SceneSnapshot district;
+	constexpr int side = 142;
+	for (int i = 0; i < 20'000; ++i) {
+		engine::EntityRecord piece;
+		piece.id = EntityId(i + 1);
+		piece.name = "piece_" + std::to_string(i + 1);
+		piece.transform = at(4.0 * (i % side), 1, 4.0 * (i / side));
+		piece.components = physical(body_of(BodyType::Static), {box({1, 1, 1})});
+		piece.components.mesh = engine::MeshComponent{};
+		district.entities.push_back(std::move(piece));
+	}
+	district.next_id = 20'001;
+	const auto run = [&](int crates, bool walker) {
+		SceneSnapshot s = district;
+		for (int i = 0; i < crates; ++i) {
+			engine::EntityRecord crate;
+			crate.id = s.next_id++;
+			crate.name = "crate";
+			crate.transform = at(4.0 * (i % 10) + 2, 1, 4.0 * (i / 10) + 2);
+			auto body = body_of(BodyType::Dynamic);
+			body.gravity_scale = 0;
+			body.linear_velocity = {0, 0.5, 0}; // Awake all along.
+			crate.components = physical(body, {box({0.5f, 0.5f, 0.5f})});
+			s.entities.push_back(std::move(crate));
+		}
+		Scene scene;
+		commands::CommandBus bus{scene, 0};
+		const commands::Context ctx{"test", all_grants};
+		ENGINE_REQUIRE(static_cast<bool>(bus.execute(ctx, bus.revision(), commands::ReplaceScene{s})));
+		ScenePhysics physics = make_physics();
+		physics.set_simulation_enabled(true);
+		const double first = ms_of([&] { ENGINE_REQUIRE(static_cast<bool>(physics.sync(scene))); });
+		std::vector<double> took;
+		for (int i = 0; i < 121; ++i) {
+			if (walker) { // One piece moved each tick, as a script would.
+				ENGINE_REQUIRE(static_cast<bool>(bus.execute(ctx, bus.revision(), commands::SetTransform{1, at(0.01 * i, 1, 0)})));
+			}
+			took.push_back(ms_of([&] {
+				const auto report = physics.fixed_update(physics.config().fixed_timestep, scene, bus, ctx);
+				ENGINE_REQUIRE(static_cast<bool>(report));
+				ENGINE_CHECK_EQ(report.value().published, std::size_t(crates));
+			}));
+		}
+		// A tick after a structural change: every component is compared once more. A rename leaves the bridge's entries
+		// as they are, a new body adds one and a deleted one takes one out of the middle.
+		const auto after = [&](const auto& change) {
+			std::vector<double> ticks;
+			for (int i = 0; i < 9; ++i) {
+				ENGINE_REQUIRE(static_cast<bool>(bus.execute(ctx, bus.revision(), change(i))));
+				ticks.push_back(ms_of([&] { ENGINE_REQUIRE(static_cast<bool>(physics.fixed_update(physics.config().fixed_timestep, scene, bus, ctx))); }));
+			}
+			return median_of(ticks);
+		};
+		const double renamed = after([](int i) { return commands::Command(commands::RenameEntity{2, "renamed " + std::to_string(i)}); });
+		const double came = after([](int i) {
+			return commands::Command(commands::CreateEntity{"new", at(-10.0 - 4 * i, 1, 0), 0, 0, physical(body_of(BodyType::Static), {box({1, 1, 1})})});
+		});
+		const double went = after([](int i) { return commands::Command(commands::DeleteEntity{EntityId(10'000 + i)}); });
+		ENGINE_CHECK_EQ(physics.authored_entities().size(), std::size_t(20'000 + crates));
+		std::cout << "20000 static boxes, " << crates << " crates awake" << (walker ? ", one box moved a tick" : "") << ": physics takes " << median_of(took)
+				  << " ms a tick, " << *std::ranges::max_element(took) << " at most; " << renamed << " in a tick after a rename, " << came
+				  << " after a new body, " << went << " after a deleted one; the first sync " << first << " ms\n";
+		return std::pair{median_of(took), std::max({renamed, came, went})};
+	};
+	const auto [still, still_changed] = run(0, false);
+	const auto [moving, moving_changed] = run(100, true);
+#ifdef NDEBUG // An unoptimized build is not what the times are for.
+	ENGINE_CHECK(still < 2);
+	ENGINE_CHECK(moving < 2);
+	// No target: a loose bound, so that a tick after a structural change does not go back to what it was (28 to 33 ms
+	// with the code before slice 1b, 5800X).
+	ENGINE_CHECK(still_changed < 15);
+	ENGINE_CHECK(moving_changed < 15);
+#else
+	(void)still;
+	(void)moving;
+	(void)still_changed;
+	(void)moving_changed;
+#endif
 }

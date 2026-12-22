@@ -4,15 +4,17 @@
 // and where it left it, at how far the clock is into the next tick, makes motion smooth at any frame rate.
 //
 // The history only watches: the simulation never reads it, so ticks, replays and the headless runner's JSON are what
-// they were. It keeps each entity's local transform at the start and end of the last tick, and draws an entity that
-// moved in that tick at the blend of the two (positions and scales lerped, rotations slerped), composed up its parents;
-// so a camera the host turns between ticks, under a body that is interpolated, keeps both. An entity that jumped more
-// than `teleport_distance` in one tick (a respawn, a script putting it somewhere), one that is new, and every entity of
-// a run just started or loaded are drawn where they are, never smeared across the jump.
+// they were. It keeps the local transforms, at the start and end of the last tick, of what the tick's commits moved
+// (Milestone 12: a TransformWatch gathers them, so a tick costs what moved and not what the scene holds), and draws an
+// entity that moved in that tick at the blend of the two (positions and scales lerped, rotations slerped), composed up
+// its parents; so a camera the host turns between ticks, under a body that is interpolated, keeps both. An entity that
+// jumped more than `teleport_distance` in one tick (a respawn, a script putting it somewhere), one that is new, and
+// every entity of a run just started or loaded are drawn where they are, never smeared across the jump.
 #include <engine/scene/Scene.hpp>
 #include <cstdint>
 #include <cstddef>
 #include <map>
+#include <memory>
 #include <optional>
 #include <unordered_map>
 #include <utility>
@@ -48,10 +50,7 @@ public:
     static Transform blend(const Transform &a, const Transform &b, double t);
 
 private:
-    std::uint64_t revision_ = 0;
-    bool known_ = false;                          // ids_ is the scene's at revision_.
-    std::vector<EntityId> ids_;                   // Every entity, ascending.
-    std::vector<std::optional<Transform>> before_; // Their locals when the tick began; empty for one that was not there.
+    std::shared_ptr<TransformWatch> touched_; // What the tick under way changed, and from what.
     std::map<EntityId, std::pair<Transform, Transform>> moved_; // Before and after the last tick.
     std::uint64_t epoch_ = 0;                                   // Changes with moved_.
     // drawn_world's answers for one frame: every moved entity and everything under it, keyed by what they depend on.
@@ -66,7 +65,6 @@ private:
         std::unordered_map<EntityId, Drawn> worlds;
     };
     mutable Frame frame_;
-    void refresh(const Scene &);
     void draw_frame(const Scene &, double alpha) const;
 };
 

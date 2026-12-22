@@ -88,8 +88,11 @@ Hierarchy rules:
   An entity with colliders but no body is a static collider.
 - Entity deleted, components removed, or entity absent after `ReplaceScene`: the body is destroyed
   on the next sync. Undo restores the record, and the next sync rebuilds the body.
-- The dynamic-hierarchy rule is checked on every sync, because a reparent that keeps the world
-  transform changes the verdict without changing the entity's world matrix.
+- The dynamic-hierarchy rule is checked for every dynamic body after any structural change, because a
+  reparent that keeps the world transform changes the verdict without changing the entity's world matrix.
+- Since Milestone 12 a sync looks only at what may differ: bodies whose entity, or anything above it, was moved by a
+  commit (`Scene::watch`), changed components, and what the bridge marked itself (a reset, `place`,
+  `set_character`, a kinematic body to stop). They are visited in ID order, as when every body was.
 - Body `user_key` is the `EntityId`. Collision events report `EntityId`s, never Box3D handles.
 
 ## C-3 Simulation stepping

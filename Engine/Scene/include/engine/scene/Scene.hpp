@@ -5,11 +5,13 @@
 #include <engine/ecs/World.hpp>
 #include <iosfwd>
 #include <map>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -285,6 +287,26 @@ class EntityView {
     std::span<const ColliderComponent> colliders() const;
     std::span<const BehaviorComponent> behaviors() const;
 };
+class Scene;
+// What a scene's commits did to transforms since its reader last looked (Milestone 12, slice 1b), so a system following
+// them pays for what moved and not for what the scene holds. Scene::watch() gives one; each reader has its own, clears
+// it when it has read it, and lets go of it to stop. Whatever is not read is kept, at most once per entity.
+class TransformWatch {
+    std::uint64_t scene_ = 0;
+    friend class Scene;
+
+  public:
+    enum class What { Worlds, Locals }; // Which of the two below is gathered.
+    // Worlds: every entity whose world transform changed, and every new one. A commit that only moves lists everything
+    // under what moved, also an entity whose own move kept it where it was.
+    std::unordered_set<EntityId> worlds;
+    // Locals: every entity whose local transform changed, with what it was before the first change; empty for an entity
+    // that was not there then. An entity removed since is listed too, with what it was.
+    std::map<EntityId, std::optional<Transform>> locals;
+    What what = What::Worlds;
+    // Whether it watches this scene: false once that scene is gone, whatever took its place in memory.
+    bool of(const Scene &) const noexcept;
+};
 class Scene final {
     ecs::World world_;
     std::map<EntityId, flecs::entity_t> entities_;
@@ -292,7 +314,13 @@ class Scene final {
     EntityId next_id_ = 1;
     std::uint64_t structure_revision_ = 0;
     std::uint64_t revision_ = 0;
+    std::uint64_t identity_ = 0; // No two scenes share it.
+    mutable std::vector<std::weak_ptr<TransformWatch>> watches_;
     friend class commands::CommandBus;
+    friend class TransformWatch;
+    // Told by every commit as it writes: a world transform worked out, a local one replaced (`was` empty: a new entity).
+    void note_world(EntityId) const;
+    void note_local(EntityId, const std::optional<Transform> &was) const;
     Result<void> commit(const SceneSnapshot &);
     // The command bus's paths for changes that keep every entity, ID and parent: names, transforms and components.
     // Each checks the changed entities as validate() checks a scene, then the world transforms of their subtrees, and
@@ -301,7 +329,12 @@ class Scene final {
     Result<void> commit_in_place(const std::map<EntityId, EntityRecord> &changed);
     Result<void> commit_transforms(const std::map<EntityId, Transform> &moved);
     // The world transforms of what moves, and of everything under it, with `moved` as their new local transforms.
-    Result<std::vector<std::pair<flecs::entity_t, WorldTransform>>> moved_worlds(const std::map<EntityId, Transform> &moved) const;
+    struct MovedWorld {
+        EntityId id = 0;
+        flecs::entity_t native = 0;
+        WorldTransform world;
+    };
+    Result<std::vector<MovedWorld>> moved_worlds(const std::map<EntityId, Transform> &moved) const;
     void require_owner() const; // Throws on any other thread, as snapshot() does.
 
   public:
@@ -369,6 +402,8 @@ class Scene final {
     std::uint64_t revision() const noexcept {
         return revision_;
     }
+    // From now on the watch gathers what commits do to transforms. Owner thread only, as commits are.
+    std::shared_ptr<TransformWatch> watch(TransformWatch::What) const;
     // The children of an entity (0: the roots), ascending; nullptr when it has none. Valid until the next commit.
     const std::vector<EntityId> *children_of(EntityId id) const noexcept {
         const auto it = children_.find(id);
@@ -387,6 +422,9 @@ class Scene final {
     }
     static Result<void> validate(const SceneSnapshot &);
 };
+inline bool TransformWatch::of(const Scene &scene) const noexcept {
+    return scene_ == scene.identity_;
+}
 // Text scene format, docs/architecture/006-scene-format.md. Writes the current version; reads 1..current.
 inline constexpr unsigned scene_format_version = 8;
 // The most bytes a scene file may have: read_scene stops there and says so, and write_scene refuses a scene that would

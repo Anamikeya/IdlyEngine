@@ -72,7 +72,8 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
   [M4].
 - Joints in `PhysicsWorld`, ragdolls built from the skin with handoff from the pose, bone hits, debris capped at 64
   [M5].
-- Physics mirrors components only when the scene's structure revision moves [M6].
+- Physics mirrors components only when the scene's structure revision moves [M6], and follows only the entities that
+  moved (`Scene::watch`), so static bodies cost a tick nothing [M12].
 - `PhysicsWorld::cast_sphere` [M10]; mesh (static) and hull (static or dynamic) colliders from a model [M10].
 - `ScenePhysics::place` for respawns [M11].
 
