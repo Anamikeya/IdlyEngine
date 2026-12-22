@@ -6,6 +6,8 @@
 #include <stdexcept>
 #include <thread>
 #include <type_traits>
+#include <string>
+#include <vector>
 
 using namespace engine;
 using namespace engine::commands;
@@ -247,6 +249,46 @@ void thread_boundary() {
     check(rejected, "Non-owner extraction allowed");
     ok(f.extract());
 }
+// Milestone 12, fix F5 (LIMITS.md issue 16): lights past what Filament lights or shadows are counted from the frame.
+void light_limits() {
+    Fixture f;
+    std::vector<LightBinding> lights;
+    const auto add = [&](LightKind kind, Vec3 at, double range, bool shadows) {
+        Transform pose; pose.position = at;
+        LightBinding light{f.create(pose), kind, {1, 1, 1}, 100, range};
+        light.cast_shadows = shadows;
+        lights.push_back(light);
+    };
+    // 255 point lights in front of the camera (it looks down -Z from the origin), and 20 behind it, out of reach.
+    for (int i = 0; i < 255; ++i) add(LightKind::Point, {double(i % 15) - 7, double(i / 15) * 0.2 - 1.5, -20}, 1, false);
+    for (int i = 0; i < 20; ++i) add(LightKind::Point, {0, 0, 50.0 + i}, 1, false);
+    // One behind the camera whose range reaches into the view counts.
+    auto frame = f.extract({}, lights); ok(frame);
+    auto load = light_load(*frame.value());
+    check(load.in_view == 255 && load.shadow_maps == 0 && load.shadowed_directional == 0, "255 lights in view");
+    check(light_load_problems(load).empty(), "255 lights in view are within the limit");
+    add(LightKind::Point, {0, 0, 3}, 5, false);
+    frame = f.extract({}, lights); ok(frame);
+    load = light_load(*frame.value());
+    check(load.in_view == 256, "a light behind the camera reaching the view counts");
+    auto problems = light_load_problems(load);
+    check(problems.size() == 1 && problems[0].find("256 point and spot lights reach the view: only the 255 nearest") == 0, "past 255 in view");
+    // Shadows: ten shadowed point lights (60 maps) fit; a spot light more does not. Two shadowed suns.
+    lights.clear();
+    for (int i = 0; i < 10; ++i) add(LightKind::Point, {double(i) * 0.5 - 2, 0, -10}, 2, true);
+    add(LightKind::Directional, {}, 0, true);
+    frame = f.extract({}, lights); ok(frame);
+    load = light_load(*frame.value());
+    check(load.shadow_maps == 60 && load.shadowed_directional == 1 && light_load_problems(load).empty(), "60 shadow maps and one sun fit");
+    add(LightKind::Spot, {0, 0, -10}, 2, true);
+    add(LightKind::Directional, {}, 0, true);
+    frame = f.extract({}, lights); ok(frame);
+    load = light_load(*frame.value());
+    problems = light_load_problems(load);
+    check(load.shadow_maps == 61 && load.shadowed_directional == 2 && problems.size() == 2, "61 shadow maps and two suns");
+    check(problems[0].find("need 61 shadow maps, more than the 60") != std::string::npos, "shadow map problem");
+    check(problems[1] == "2 directional lights cast shadows: only one of them gets shadows", "directional shadow problem");
+}
 } // namespace
 int main() {
     const std::pair<const char *, void (*)()> tests[] = {
@@ -254,6 +296,7 @@ int main() {
         {"hierarchy, sort and visibility", hierarchy_sort_and_visibility},
         {"snapshot lifetime and undo", snapshot_lifetime},
         {"light extraction", light_extraction},
+        {"light limits", light_limits},
         {"invalid meshes", invalid_meshes},
         {"invalid surface texture", invalid_surface_texture},
         {"invalid cameras", invalid_cameras},

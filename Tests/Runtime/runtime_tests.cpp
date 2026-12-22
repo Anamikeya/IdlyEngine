@@ -10,10 +10,13 @@
 #include <engine/runtime/project_settings.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace engine;
@@ -478,4 +481,154 @@ ENGINE_TEST(a_scene_load_keeps_a_waiting_game_waiting_and_a_paused_run_paused)
 	two.resume();
 	two.update(PlaySession::fixed_step * 2);
 	ENGINE_CHECK_EQ(two.ticks(), std::uint64_t{2});
+}
+
+// ---- Milestone 12, fix F5: limits a run reaches say so once (LIMITS.md issues 13, 15 and 17) ----
+
+namespace {
+
+// A floor, the rules and, when asked, a horde spawner that spawns only when told.
+SceneSnapshot limits_scene(bool horde)
+{
+	Scene scene;
+	commands::CommandBus bus{scene, 0};
+	const commands::Context context{"test", 3};
+	const auto add = [&](const char* entity, Vec3 at, Components c) {
+		Transform t;
+		t.position = at;
+		ENGINE_REQUIRE(static_cast<bool>(bus.execute(context, bus.revision(), commands::Command(commands::CreateEntity{entity, t, 0, 0, std::move(c)}))));
+	};
+	Components rules;
+	rules.behaviors = {{"game_mode", {{"time_limit", 90}}}};
+	add("Rules", {}, rules);
+	Components floor;
+	ColliderComponent ground;
+	ground.half_extents = {30, 0.5, 30};
+	floor.colliders = {ground};
+	add("Floor", {0, -0.5, 0}, floor);
+	if (horde) {
+		Components spawner;
+		spawner.behaviors = {{"horde_spawner", {{"rate", 0}, {"scatter", 20}}}};
+		add("Spawner", {0, 0, -10}, spawner);
+	}
+	return scene.snapshot();
+}
+
+std::size_t count_containing(const std::vector<std::string>& lines, const std::string& part)
+{
+	return std::size_t(std::ranges::count_if(lines, [&](const std::string& line) { return line.find(part) != std::string::npos; }));
+}
+
+} // namespace
+
+ENGINE_TEST(a_run_in_slow_motion_says_so_once_and_counts_the_time_it_dropped)
+{
+	GameContent content;
+	SimulationTiming timing;
+	PlaySession::Options options;
+	options.timing = &timing;
+	auto started = PlaySession::start(limits_scene(false), content, options);
+	ENGINE_REQUIRE(started);
+	auto& run = *started.value();
+	// Whole ticks, as a headless run feeds them: never slow.
+	for (int i = 0; i < 600; ++i) run.update(PlaySession::fixed_step);
+	ENGINE_CHECK_EQ(run.ticks(), std::uint64_t(600));
+	ENGINE_CHECK(run.warnings().empty());
+	ENGINE_CHECK_EQ(timing.slow_updates, std::uint64_t(0));
+	// One stall, then frames on time: not slow motion.
+	run.update(std::chrono::seconds(2));
+	for (int i = 0; i < 100; ++i) run.update(PlaySession::fixed_step);
+	ENGINE_CHECK(run.warnings().empty());
+	ENGINE_CHECK_EQ(timing.slow_updates, std::uint64_t(1));
+	// Frames of 150 ms: five ticks (83 ms) each, and the rest dropped. Said at the 30th in a row (4.5 s), once.
+	for (int i = 1; i < PlaySession::slow_updates_before_warning; ++i) run.update(std::chrono::milliseconds(150));
+	ENGINE_CHECK(run.warnings().empty());
+	run.update(std::chrono::milliseconds(150));
+	ENGINE_REQUIRE(run.warnings().size() == 1);
+	ENGINE_CHECK_EQ(count_containing(run.warnings(), "slow motion"), std::size_t(1));
+	ENGINE_CHECK_EQ(count_containing(run.issues(), "slow motion"), std::size_t(1));
+	for (int i = 0; i < 100; ++i) run.update(std::chrono::milliseconds(150));
+	ENGINE_CHECK_EQ(run.warnings().size(), std::size_t(1));
+	ENGINE_CHECK_EQ(timing.slow_updates, std::uint64_t(1 + PlaySession::slow_updates_before_warning + 100));
+	const double dropped = std::chrono::duration<double>(timing.dropped).count();
+	// 1.9 s of the stall; 50 ms of the first slow frame, then 66.7 ms of each (the tick's worth kept is spent next time).
+	ENGINE_CHECK_NEAR(dropped, 1.9 + 0.05 + 129.0 / 15, 0.01);
+}
+
+ENGINE_TEST(slow_frames_say_slow_motion_once_a_few_have_taken_five_seconds)
+{
+	GameContent content;
+	auto started = PlaySession::start(limits_scene(false), content);
+	ENGINE_REQUIRE(started);
+	auto& run = *started.value();
+	// Frames of two seconds: the third in a row ends 6 s of them.
+	run.update(std::chrono::seconds(2));
+	run.update(std::chrono::seconds(2));
+	ENGINE_CHECK(run.warnings().empty());
+	run.update(std::chrono::seconds(2));
+	ENGINE_CHECK_EQ(run.warnings().size(), std::size_t(1));
+	// A frame on time between stalls starts the count again.
+	auto again = PlaySession::start(limits_scene(false), content);
+	ENGINE_REQUIRE(again);
+	for (int i = 0; i < 10; ++i) {
+		again.value()->update(std::chrono::seconds(3));
+		again.value()->update(PlaySession::fixed_step);
+	}
+	ENGINE_CHECK(again.value()->warnings().empty());
+}
+
+ENGINE_TEST(a_full_horde_is_a_warning_of_the_run_once)
+{
+	GameContent content;
+	auto started = PlaySession::start(limits_scene(true), content);
+	ENGINE_REQUIRE(started);
+	auto& run = *started.value();
+	ENGINE_REQUIRE(run.game() != nullptr && run.game()->horde() != nullptr);
+	const auto spawner = run.game()->horde_spawners().front();
+	ENGINE_CHECK_EQ(run.game()->spawn_horde(spawner, 4096), std::size_t(4096));
+	run.update(PlaySession::fixed_step);
+	ENGINE_CHECK(run.warnings().empty()); // Full, but nothing refused.
+	ENGINE_CHECK_EQ(run.game()->spawn_horde(spawner, 10), std::size_t(0));
+	run.update(PlaySession::fixed_step);
+	ENGINE_REQUIRE(run.warnings().size() == 1);
+	ENGINE_CHECK_EQ(run.warnings()[0], std::string("Horde: a horde holds at most 4096 agents, so spawns past that are refused (spawners wait for room; "
+		"engine.horde.spawn returns how many it made)"));
+	ENGINE_CHECK_EQ(count_containing(run.issues(), "Horde: a horde holds"), std::size_t(1));
+	(void)run.game()->spawn_horde(spawner, 10);
+	for (int i = 0; i < 10; ++i) run.update(PlaySession::fixed_step);
+	ENGINE_CHECK_EQ(run.warnings().size(), std::size_t(1));
+}
+
+ENGINE_TEST(particles_past_what_a_frame_draws_are_a_content_problem)
+{
+	GameContent content;
+	auto effect = std::make_shared<assets::EffectData>();
+	effect->rate = 0;
+	effect->burst = assets::max_effect_particles;
+	effect->max_particles = assets::max_effect_particles;
+	effect->duration = 100;
+	effect->lifetime = {50, 50};
+	const auto alive_problems = [&](std::size_t emitters) {
+		effects::ParticleSystem particles{1};
+		std::vector<effects::EmitterInput> inputs(emitters);
+		for (std::size_t i = 0; i < emitters; ++i) {
+			inputs[i].entity = i + 1;
+			inputs[i].effect = effect;
+			inputs[i].asset = 1;
+		}
+		particles.set_emitters(inputs);
+		particles.update(0.1);
+		std::vector<std::string> problems;
+		const auto batches = particle_parts(particles, content, [&](const std::string& text) { problems.push_back(text); });
+		std::size_t total = 0;
+		for (const auto& batch : batches) total += batch.particles.size();
+		return std::make_pair(total, problems);
+	};
+	const auto [ten, ten_problems] = alive_problems(10); // 200,000: all drawn.
+	ENGINE_CHECK_EQ(ten, std::size_t(200000));
+	ENGINE_CHECK(ten_problems.empty());
+	const auto [eleven, eleven_problems] = alive_problems(11);
+	ENGINE_CHECK_EQ(eleven, std::size_t(220000));
+	ENGINE_REQUIRE(eleven_problems.size() == 1);
+	ENGINE_CHECK_EQ(eleven_problems[0], std::string("Effects: more than 200000 particles are alive at once; a frame draws 200000 and leaves the rest out"));
 }

@@ -152,8 +152,10 @@ void CommandBus::record(History history) {
         return;
     undo_.push_back(std::move(history));
     ++recorded_;
-    while (undo_.size() > history_limit_)
+    while (undo_.size() > history_limit_) {
         undo_.pop_front();
+        ++dropped_;
+    }
 }
 Result<void> CommandBus::clear_history() {
     if (open_)

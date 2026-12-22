@@ -257,6 +257,7 @@ Vec2 HordeWorld::resolve_walls(Vec2 from, Vec2 to, float) const
 std::optional<std::uint32_t> HordeWorld::spawn(const AgentKind &kind, Vec2 at, std::uint32_t spawner)
 {
 	if (id_.size() >= settings_.max_agents) {
+		++stats_.refused_full;
 		return std::nullopt;
 	}
 	// Out of a wall: the nearest free spot on rings round it.

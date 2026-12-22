@@ -158,7 +158,45 @@ void PlaySession::update(std::chrono::nanoseconds elapsed) {
     // A scene load asked for ends the run here: the next tick is the new scene's, which the host starts.
     while (accumulated_ >= fixed_step && ticks < max_ticks_per_update && !paused_ && !scene_request_) { accumulated_ -= fixed_step; tick(); ++ticks; }
     // A long stall (breakpoint, window drag) drops the backlog instead of catching up in a burst.
-    if (ticks == max_ticks_per_update) accumulated_ = std::min(accumulated_, fixed_step);
+    if (ticks == max_ticks_per_update && accumulated_ > fixed_step) {
+        const auto dropped = accumulated_ - fixed_step;
+        accumulated_ = fixed_step;
+        if (auto *timing = options_.timing) {
+            ++timing->slow_updates;
+            timing->dropped += dropped;
+        }
+        // Every update dropping time is a game slower than real time, in slow motion: said once a run (LIMITS issue 17),
+        // after slow_updates_before_warning such updates in a row, or a few that took slow_seconds_before_warning.
+        ++slow_updates_in_row_;
+        slow_time_in_row_ += elapsed;
+        const bool sustained = slow_updates_in_row_ >= slow_updates_before_warning ||
+                               (slow_updates_in_row_ >= 3 && slow_time_in_row_ >= slow_seconds_before_warning);
+        if (sustained && !std::exchange(slow_warned_, true))
+            warn("The game is running in slow motion: its ticks take longer than real time allows, and at most " + std::to_string(max_ticks_per_update) +
+                 " run per frame, so the time left over is dropped (a perf log counts it as slow_motion_updates and slow_motion_dropped_s)");
+    } else if (ticks > 0) {
+        slow_updates_in_row_ = 0;
+        slow_time_in_row_ = {};
+    }
+}
+void PlaySession::warn(std::string warning) {
+    issues_.push_back(warning);
+    warnings_.push_back(std::move(warning));
+}
+void PlaySession::check_limits() {
+    if (!horde_full_warned_ && game_)
+        if (const auto *horde = game_->horde(); horde && horde->stats().refused_full > 0) {
+            horde_full_warned_ = true;
+            warn("Horde: a horde holds at most " + std::to_string(horde->settings().max_agents) +
+                 " agents, so spawns past that are refused (spawners wait for room; engine.horde.spawn returns how many it made)");
+        }
+    if (!events_dropped_warned_ && animation_.dropped_events() > 0) {
+        events_dropped_warned_ = true;
+        const auto dropped = animation_.dropped_events();
+        warn("Animation: " + std::to_string(animation::max_queued_events + dropped) + " clip events in one tick, more than the " +
+             std::to_string(animation::max_queued_events) + " kept: the oldest " + std::to_string(dropped) +
+             " were dropped, and the game and scripts never heard them (said once a run)");
+    }
 }
 Result<void> PlaySession::step() {
     if (!paused_) return fail(ErrorCode::InvalidState, "Step requires a paused run");
@@ -246,6 +284,7 @@ void PlaySession::tick() {
         if (auto asked = scripts_->take_scene_request()) scene_request_ = std::move(*asked);
         scripts_took += std::chrono::steady_clock::now() - before_late_scripts;
     }
+    check_limits();
     history_.end_tick(scene_);
     poses_between_ = true;
     const auto end = std::chrono::steady_clock::now();

@@ -1,0 +1,5 @@
+test.scene (cubes_10), mode undo: editor start to MCP up 236 ms
+  history after 130 entity_create: applied 128
+  log_read: 135 lines (0 dropped out of the log), 1 warnings
+    warning: Undo History keeps the newest 128 scene changes: "MCP: Create Box 0" can no longer be undone, and each older change drops out the same way from now on
+peak working set 299 MiB

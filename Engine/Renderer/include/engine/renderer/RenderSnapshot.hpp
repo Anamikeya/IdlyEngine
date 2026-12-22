@@ -208,4 +208,21 @@ Result<Frame> extract_frame(const Scene &, FrameStamp, const PerspectiveCamera &
 // and the total capped at max_frame_particles. Throws nothing.
 inline constexpr std::size_t max_frame_particles = 200000;
 std::vector<RenderParticles> clean_particles(std::vector<RenderParticles> particles);
+
+// ---- What Filament can light and shadow of a frame (Milestone 12, fix F5; LIMITS.md issue 16) ----
+// Filament keeps the 255 point and spot lights nearest the camera among those whose range reaches the view; the rest light
+// nothing. Shadows: one directional light gets them; point and spot lights share 60 shadow maps (64 less the sun's
+// cascades), a point light taking 6 and a spot light 1, and those past that cast none.
+inline constexpr std::size_t max_lights_in_view = 255;
+inline constexpr std::size_t max_punctual_shadow_maps = 60;
+struct LightLoad {
+    std::size_t in_view = 0;               // Point and spot lights whose range reaches the camera's frustum.
+    std::size_t shadow_maps = 0;           // Shadow maps the shadow-casting ones among them ask for.
+    std::size_t shadowed_directional = 0;  // Directional lights that cast shadows.
+};
+// A sphere of the light's range against the frustum: a spot light pointing away still counts, as for Filament's
+// shadow maps, so this can count a few more than Filament lights. Throws nothing.
+LightLoad light_load(const FrameSnapshot &frame);
+// What a load past those limits leaves out, one line each; empty within them.
+std::vector<std::string> light_load_problems(const LightLoad &load);
 } // namespace engine::renderer

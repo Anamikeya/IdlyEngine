@@ -11,6 +11,7 @@
 #include <cstring>
 #include <memory>
 #include <numbers>
+#include <set>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -612,4 +613,108 @@ ENGINE_TEST(beacon_heard_over_udp_on_this_machine)
 	// Unheard for longer than the age: gone from the list.
 	const auto later = std::chrono::steady_clock::now().time_since_epoch() + 10s;
 	ENGINE_CHECK(listener.value()->games(later, 3s, "Dead Signal").empty());
+}
+
+// Milestone 12, fix F5 (LIMITS.md issue 18): names are cut to their byte limits on a UTF-8 character's edge, never
+// inside one: player names at 32 bytes, beacon names at 64.
+ENGINE_TEST(utf8_prefix_never_splits_a_character)
+{
+	ENGINE_CHECK_EQ(utf8_prefix("short", 32), std::string("short"));
+	ENGINE_CHECK_EQ(utf8_prefix("abcdef", 3), std::string("abc"));
+	const std::string e_acute = "\xC3\xA9", euro = "\xE2\x82\xAC", smile = "\xF0\x9F\x98\x80";
+	ENGINE_CHECK_EQ(utf8_prefix("ab" + e_acute, 3), std::string("ab"));
+	ENGINE_CHECK_EQ(utf8_prefix("ab" + e_acute, 4), "ab" + e_acute);
+	ENGINE_CHECK_EQ(utf8_prefix("a" + euro, 3), std::string("a"));
+	ENGINE_CHECK_EQ(utf8_prefix(smile + smile, 7), smile);
+	ENGINE_CHECK_EQ(utf8_prefix(smile, 3), std::string());
+	ENGINE_CHECK_EQ(utf8_prefix(smile, 0), std::string());
+}
+
+ENGINE_TEST(player_and_beacon_names_are_cut_on_a_character_edge)
+{
+	const std::string e_acute = "\xC3\xA9", euro = "\xE2\x82\xAC";
+	World world;
+	const std::string long_host = std::string(31, 'h') + e_acute; // 33 bytes: the e would be cut in half at 32.
+	ENGINE_REQUIRE(world.host.add_local_player(long_host).has_value());
+	auto& ana = world.add_client(std::string(30, 'a') + euro); // 33 bytes: the euro sign would be cut at 32.
+	world.step(5);
+	ENGINE_REQUIRE(ana.state() == ReplicationClient::State::Joined);
+	ENGINE_REQUIRE(ana.roster().size() == 2);
+	ENGINE_CHECK_EQ(ana.roster().at(0).name, std::string(31, 'h'));
+	ENGINE_CHECK_EQ(ana.roster().at(1).name, std::string(30, 'a'));
+	BeaconInfo info{std::string(63, 'g') + e_acute, 1, std::string(62, 's') + euro, 1, 4, 27020, true};
+	const auto decoded = decode_beacon(encode_beacon(info));
+	ENGINE_REQUIRE(decoded.has_value());
+	ENGINE_CHECK_EQ(decoded->game, std::string(63, 'g'));
+	ENGINE_CHECK_EQ(decoded->session, std::string(62, 's'));
+}
+
+// Milestone 12, fix F5 (LIMITS.md issue 19): a listener forgets a game it has not heard from for beacon_forget_after.
+ENGINE_TEST(beacon_listener_forgets_games_not_heard_for_a_minute)
+{
+	constexpr std::uint16_t beacon_port = 27932;
+	auto listener = BeaconListener::create(beacon_port, "127.0.0.1");
+	ENGINE_REQUIRE(listener.ok());
+	auto sender = BeaconSender::create(beacon_port, "127.0.0.1");
+	ENGINE_REQUIRE(sender.ok());
+	const BeaconInfo info{"Dead Signal", 1, "Host", 1, 4, 27020, true};
+	std::vector<FoundGame> found;
+	std::chrono::nanoseconds heard{0};
+	const auto start = std::chrono::steady_clock::now();
+	while (found.empty() && std::chrono::steady_clock::now() - start < 3s) {
+		ENGINE_REQUIRE(sender.value()->send(info) == NetError::None);
+		std::this_thread::sleep_for(20ms);
+		heard = std::chrono::steady_clock::now().time_since_epoch();
+		listener.value()->poll(heard);
+		found = listener.value()->games(heard, 3s, "Dead Signal");
+	}
+	ENGINE_REQUIRE(found.size() == 1);
+	// Anything still on its way is read now, as heard then, so the polls below hear nothing new.
+	std::this_thread::sleep_for(50ms);
+	listener.value()->poll(heard);
+	const auto any_age = std::chrono::hours(24);
+	// Polled within the minute (nothing new heard): kept, so a long max_age still finds it.
+	listener.value()->poll(heard + 59s);
+	ENGINE_CHECK_EQ(listener.value()->games(heard + 59s, any_age).size(), std::size_t(1));
+	// Polled past it: forgotten, whatever max_age is asked.
+	listener.value()->poll(heard + beacon_forget_after + 1s);
+	ENGINE_CHECK(listener.value()->games(heard + beacon_forget_after + 1s, any_age).empty());
+}
+
+// A listener keeps at most beacon_max_games games: beacons from more addresses push out the one heard longest ago, in
+// the order they came, even when they are read in the same poll (review of fix F5).
+ENGINE_TEST(beacon_listener_keeps_at_most_its_cap_dropping_the_one_heard_longest_ago)
+{
+	constexpr std::uint16_t beacon_port = 27933;
+	auto listener = BeaconListener::create(beacon_port, "127.0.0.1");
+	ENGINE_REQUIRE(listener.ok());
+	auto sender = BeaconSender::create(beacon_port, "127.0.0.1");
+	ENGINE_REQUIRE(sender.ok());
+	// Every datagram is read as heard at the same `now`, as one poll's are: only the order they came in tells them apart.
+	const auto now = std::chrono::steady_clock::now().time_since_epoch();
+	const auto drain = [&] {
+		for (int i = 0; i < 4; ++i) {
+			std::this_thread::sleep_for(10ms);
+			listener.value()->poll(now);
+		}
+	};
+	// The real game first, then 300 others from ever new ports, 20 at a time so none is lost on the way. The ports count
+	// down, so the order they came in is not the order of their addresses.
+	ENGINE_REQUIRE(sender.value()->send(BeaconInfo{"Dead Signal", 1, "Real", 1, 4, 27020, true}) == NetError::None);
+	drain();
+	ENGINE_REQUIRE(listener.value()->games(now, 1h).size() == 1);
+	constexpr std::uint16_t flood = 300;
+	for (std::uint16_t i = 0; i < flood; ++i) {
+		ENGINE_REQUIRE(sender.value()->send(BeaconInfo{"Dead Signal", 1, "Flood", 1, 4, std::uint16_t(30000 + flood - 1 - i), true}) == NetError::None);
+		if (i % 20 == 19) drain();
+	}
+	drain();
+	const auto games = listener.value()->games(now, 1h);
+	ENGINE_REQUIRE(games.size() == beacon_max_games);
+	std::set<std::uint16_t> ports;
+	for (const auto &game : games) ports.insert(game.info.port);
+	// Kept: the newest 256, ports 30255 down to 30000; the real game and the 44 heard first (30299 to 30256) went.
+	ENGINE_CHECK(!ports.contains(27020));
+	ENGINE_CHECK_EQ(*ports.begin(), std::uint16_t(30000));
+	ENGINE_CHECK_EQ(*ports.rbegin(), std::uint16_t(30000 + beacon_max_games - 1));
 }

@@ -136,6 +136,7 @@ SceneParts scene_parts(const SceneView &view, const std::vector<EntityRecord> &e
 std::vector<renderer::RenderParticles> particle_parts(effects::ParticleSystem &particles, const GameContent &content,
                                                       const std::function<void(const std::string &)> &problem) {
     std::vector<renderer::RenderParticles> batches;
+    std::size_t total = 0;
     for (auto &batch : particles.batches()) {
         renderer::RenderParticles drawn;
         drawn.key = batch.key;
@@ -149,8 +150,14 @@ std::vector<renderer::RenderParticles> particle_parts(effects::ParticleSystem &p
         }
         drawn.particles.reserve(batch.particles.size());
         for (const auto &p : batch.particles) drawn.particles.push_back({p.position, p.velocity, p.size, p.rotation, p.color});
+        total += drawn.particles.size();
         batches.push_back(std::move(drawn));
     }
+    // A frame draws at most renderer::max_frame_particles (clean_particles cuts the rest): said, not done silently
+    // (Milestone 12, fix F5). One text whatever the count, so it is reported once while it lasts.
+    if (total > renderer::max_frame_particles)
+        problem("Effects: more than " + std::to_string(renderer::max_frame_particles) + " particles are alive at once; a frame draws " +
+                std::to_string(renderer::max_frame_particles) + " and leaves the rest out");
     return batches;
 }
 

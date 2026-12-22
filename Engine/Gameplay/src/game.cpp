@@ -1021,7 +1021,10 @@ struct Game::Impl {
 			s.kind.attack_interval = float(std::max(number("attack_interval", 1.2), 0.1));
 			s.scatter = float(std::max(number("scatter", 1.5), 0.0));
 			s.rate = float(std::max(number("rate", 2), 0.0));
-			s.max_alive = std::uint32_t(std::clamp(number("max_alive", 60), 0.0, 4096.0));
+			s.max_alive = std::uint32_t(std::clamp(number("max_alive", 60), 0.0, double(settings.max_agents)));
+			if (number("max_alive", 60) > double(settings.max_agents))
+				issues.push_back("Horde spawner '" + record->name + "': max_alive " + std::to_string(std::llround(std::min(number("max_alive", 60), 1e15))) +
+					" is more than a horde holds; it keeps at most " + std::to_string(settings.max_agents) + " agents");
 			s.total = std::uint32_t(std::clamp(number("total", 0), 0.0, 1e9));
 			s.active = number("active", 1) != 0;
 			// Where agents appear: the spawner's children, or its own place, or an area round it.
@@ -1755,7 +1758,16 @@ std::size_t Game::spawn_horde(EntityId spawner, std::size_t count)
 {
 	auto& g = *impl_;
 	const auto index = g.horde ? g.spawner_index(spawner) : std::nullopt;
-	return index ? g.horde->spawn_from(*index, std::uint32_t(std::min<std::size_t>(count, 4096))) : 0;
+	if (!index) return 0;
+	// At most a horde's worth asked of it, as before; what was asked past a full horde counts as refused, so the run says
+	// the horde is full (Milestone 12, fix F5) as it does for spawners.
+	const auto refused_before = g.horde->stats().refused_full;
+	const std::size_t made = g.horde->spawn_from(*index, std::uint32_t(std::min<std::size_t>(count, g.horde->settings().max_agents)));
+	if (made < count && g.horde->size() >= g.horde->settings().max_agents) {
+		const auto refused = g.horde->stats().refused_full - refused_before; // The one spawn_from was refused, if any.
+		g.horde->note_refused_full(count - made - std::min<std::uint64_t>(refused, count - made));
+	}
+	return made;
 }
 bool Game::set_horde_spawning(EntityId spawner, bool on)
 {

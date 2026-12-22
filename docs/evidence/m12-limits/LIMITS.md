@@ -51,20 +51,20 @@ for the user's approval, so these are the limits of the engine as it is now.
 | Scene file | 64 MiB read (`Serialization.cpp:35`); the writer has no limit | Open 4.2 s and save 3.5 s at 100,000 entities over MCP (5800X / 3080) | **The editor saves files over 64 MiB that it cannot open again** |
 | Hierarchy depth | none in the scene | Editor: 550 deep works | **Editor crashes at 600 deep** (stack overflow). Player and packager: no depth limit found (99,993 deep). *Fixed since (F1, below): the editor opens and plays 99,993 deep* |
 | Enter / leave Play | none | First frame after Play: 6.2 s at 20,000 entities, 39 s at 50,000, 108 s at 100,000 (5800X / 3080) | Render submit; Filament's command arena at 150-290 %. *Fixed since (F4, below): 0.37 s at 20,000, 3.0 s at 100,000* |
-| Undo | 128 steps (`CommandBus.hpp:146`), oldest dropped silently | 256 commands per transaction (`CommandBus.hpp:149`), refused cleanly over that | — |
+| Undo | 128 steps (`CommandBus.hpp:146`), oldest dropped silently. *Since F5: the first drop is a warning in the Message Log* | 256 commands per transaction (`CommandBus.hpp:149`), refused cleanly over that | — |
 | Drawn cubes (editor Play) | Filament handle arena 4 MiB (warns at about 8,000 objects and carries on) | about **3,800** (4,000: 56 fps; 8,000: 25.7 fps) | CPU work per thing drawn; the 3080 was never the limit |
 | Animated characters (Mannequin) | 256 bones per model (code) | Editor: about **450** (400: 15.6 ms CPU). Headless: 1,600 take 12.9 ms a tick | **Editor aborts at 750-820** (Filament CommandStream overflow). *Fixed since (F1, below): no count aborts, frames slow down* |
-| Lights | Filament keeps the nearest 255 in view; 10 shadowed point or 60 shadowed spot lights; 1 shadowed sun. All silent | about **2,000** light entities (1,024: 60 fps; 4,096: 41 fps) | CPU per entity |
-| Particles | 20,000 per effect, 100,000/s, 20,000 burst (refused cleanly); **200,000 drawn per frame, rest cut silently** | Editor: about **45,000** alive. Headless: 10 emitters of 20,000 cost 40.9 ms a tick | CPU (the frame is built every tick headless) |
+| Lights | Filament keeps the nearest 255 in view; 10 shadowed point or 60 shadowed spot lights; 1 shadowed sun. All silent. *Since F5: each is a renderer warning, once a scene* | about **2,000** light entities (1,024: 60 fps; 4,096: 41 fps) | CPU per entity |
+| Particles | 20,000 per effect, 100,000/s, 20,000 burst (refused cleanly); **200,000 drawn per frame, rest cut silently**. *Since F5: a content problem says so* | Editor: about **45,000** alive. Headless: 10 emitters of 20,000 cost 40.9 ms a tick | CPU (the frame is built every tick headless) |
 | Dynamic bodies (Box3D) | shapes 4,194,304 per world (unreachable from a scene); 1 worker thread (`physics_world.h:19`) | Headless: about **3,300** boxes (4,000: 20.2 ms). Editor Play: 1,000 at 60 fps, 2,000 at 34 fps | The solver on one thread, 3.3-3.6 µs per active body. Over budget the game runs in slow motion (5 ticks a frame at most, `play_session.h:56`) |
 | Hull colliders | the engine asks for 64 points; Box3D allows 256 half-edges | about **3,100** 34-point hulls (derived) | **Some hulls are refused with no visible error** (the shooter's own `WaterBottle.glb`) |
 | Character movers | none | about **2,000** walking (16.2 ms a tick) | CPU, about 8 µs each |
 | Ragdolls | 64 at once (`scene_physics.h:104`), refused cleanly | 64 falling: 2.96 ms a tick headless; editor Play 49.5 fps | The hard cap comes first headless |
-| Horde agents | 4,096 per horde (`horde.h:88`), **clamped silently** | Simulation: 4,096 cost 2.2-4.5 ms a tick (60 m arena). Drawing: about **2,000-2,500** (2,500: 40 fps, GPU 23 ms) | The **level's area**, not the agent count: 1,000 agents pass 16.7 ms at about a 700 m level. *Since F4 the level is what lies within 64 m of the horde and the colliders joined to it, a setup issue over 700 m square and cut at 1,024 m* |
+| Horde agents | 4,096 per horde (`horde.h:88`), **clamped silently**. *Since F5: a run issue says so once, and a `max_alive` over 4,096 is a setup issue* | Simulation: 4,096 cost 2.2-4.5 ms a tick (60 m arena). Drawing: about **2,000-2,500** (2,500: 40 fps, GPU 23 ms) | The **level's area**, not the agent count: 1,000 agents pass 16.7 ms at about a 700 m level. *Since F4 the level is what lies within 64 m of the horde and the colliders joined to it, a setup issue over 700 m square and cut at 1,024 m* |
 | Horde spawners | 256 distinct; **spawner 257+ wraps to index mod 256** silently | — | Wrong points and models past 256 |
 | Lua: one call | 10,000,000 instructions; 256 MB for all scripts together; both refused cleanly | — | **No time limit inside C library calls**: one `string.find` can hang the game. *Fixed since (F2, below): work outside the instructions counts, except the engine's own bindings* |
 | Lua: per tick | **none** (only per call). *Since F2: 20,000,000 instructions for all calls of a tick (about 80 ms: a safety net, not a frame budget)* | Mover script instances: about **3,500** headless, about **1,000** in the editor. `engine.spawn`: about 2 calls a tick. `engine.find`: 3.3 ms per call at 10,000 entities | 16 instances just under the call limit take 595 ms a tick with no error |
-| Animators with graphs | graph file limits (64 states, 256 transitions, 32 params, 8 points, 8 conditions, 64 KiB), refused cleanly | Headless: about **1,500** (2,100 for plain clips). Editor: about **500** | CPU, about 11.5 µs each per tick. Clip events past **1,024** in one update are dropped silently |
+| Animators with graphs | graph file limits (64 states, 256 transitions, 32 params, 8 points, 8 conditions, 64 KiB), refused cleanly | Headless: about **1,500** (2,100 for plain clips). Editor: about **500** | CPU, about 11.5 µs each per tick. Clip events past **1,024** in one update are dropped silently. *Since F5: a run issue says so once* |
 | Assets in a project | content pack 1,000,000 files, 512 MiB index (code; pack limits tested) | 10,000 materials: 140 ms editing frame; 50,000: 808 ms (5800X / 3080) | The editor frame; packing 50,000 assets takes 21.8 s |
 | Networking (replication) | client decodes at most **1,024 entities** (`replication.h:97`); roster 64 players | about **560** entities fill GNS's default 256 KiB/s send rate (derived) | More than 1,024 replicated entities **disconnects every client** (code). Dead Signal sends at most 44. *Fixed since (F4, below): host and client take 11,396, the host refuses more and warns* |
 | GNS clients in one process | none in `--bots` | about **16,000** (Windows has 16,384 dynamic UDP ports; 16,384 bots fail with "cannot join", 4,096 run in 76 MiB) | The OS port range |
@@ -78,6 +78,33 @@ for the user's approval, so these are the limits of the engine as it is now.
 Each is a crash, a hang, a silent clamp or an unclean refusal, found by these runs. Paths in "Reproduce" are relative
 to `docs/evidence/m12-limits/`; `<bin>` is `build-m8-windows-msvc-release\bin` and `<tmp>` a scratch folder in
 `%TEMP%`. Every editor run below uses `--hidden --config-dir <tmp>\cfg`.
+
+**Where each issue stands** (2026-12-22; slices F1-F5 are committed on `milestone-12`; F5 is the commit titled "M12 fixes
+F5", the one after `ecb03c6`: `git log --grep "M12 fixes F5"` gives its hash). The notes below each table say what each fix does and how it was checked.
+
+| # | Issue | Fixed | Commit | What is left |
+|---|---|---|---|---|
+| 1 | Editor aborts at 750-820 Mannequins | Yes, F1 | `7d63a9c` | Frames slow down with the count (16,000 under 1 fps); the 750-820 band is explained by timing, not by count |
+| 2 | Editor crashes 600 deep | Yes, F1 | `7d63a9c` | — |
+| 3 | Lua C calls never stopped | Yes, F2 | `a0ea8ba` | The engine's own bindings are not charged; a coroutine comparing long strings as keys stops up to 1,000 instructions late |
+| 4 | No per-tick script budget | Yes, F2 | `a0ea8ba` | The budget (about 80 ms) is a safety net, not a frame budget |
+| 5 | Play / Stop stall | Mostly, F4 | `ecb03c6` | Play to first frame about 1.0 s at 20,000 and 6.2 s at 100,000; the first frame's extra cost grows about as n^1.5, not attributed |
+| 6 | Wide horde level | Yes, F4 | `ecb03c6` | The level's area still sets a tick's cost: over 700 m square is a setup issue |
+| 7 | Saves the editor cannot reopen | Yes, F3 | `b78a27e` | Reading 256 MiB takes about 6 s |
+| 8 | Hulls refused with no error | Yes, F3 | `b78a27e` | A hull Box3D refuses even at 16 corners has no body, and says so |
+| 9 | Spawner 257 wraps | Yes, F3 | `b78a27e` | — |
+| 10 | Over 1,024 replicated entities | Yes, F4 | `ecb03c6` | A snapshot is one unreliable message: lost whole on a real network when a packet is; about 560 entities fill GNS's default send rate |
+| 11 | MCP ids of 2^63 and over | Yes, F3 | `b78a27e` | — |
+| 12 | Undo drops its oldest step silently | Made visible, F5 | "M12 fixes F5" | The depth stays 128 (no setting), for scene changes and for each of material, effect and clip event edits; one warning per kind until the history starts empty again (the editor starts, or a project is opened) |
+| 13 | Horde clamped at 4,096 silently | Made visible, F5 | "M12 fixes F5" | The cap stays |
+| 14 | Clip events past 1,024 dropped silently | Made visible, F5 | "M12 fixes F5" | The cap stays; said once a run, with the count of the first tick that dropped |
+| 15 | Particles past 200,000 cut silently | Made visible, F5 | "M12 fixes F5" | The cap stays |
+| 16 | Lights past Filament's limits silent | Made visible, F5 | "M12 fixes F5" | Counted by each light's range sphere against the view, so a spot light facing away counts; whether far lights go dark is still not checked by image |
+| 17 | Slow motion over budget | Made visible, F5 | "M12 fixes F5" | The 5-tick cap stays (the game still runs in slow motion) |
+| 18 | Names cut inside a UTF-8 character | Yes, F5 | "M12 fixes F5" | Names received from a peer are not checked for valid UTF-8 |
+| 19 | LAN listener never forgets a game | Yes, F5 | "M12 fixes F5" | The 256-game cap bounds memory only: a flood of more addresses within a few seconds pushes real games out until they are heard again |
+| 20 | 64 debris, 256 one-shot effects replace their oldest | Documented, F5 | "M12 fixes F5" | Still silent, by design (visual only) |
+| 21 | Android graphics extras clamped | Documented, F5 | "M12 fixes F5" | Still silent apart from the `Graphics:` logcat line; not run (no phone) |
 
 ### Crashes and hangs
 
@@ -176,6 +203,30 @@ whole when any of its packets is, and the bandwidth estimate above (about 560 en
 | 19 | The LAN listener remembers every game it hears and never forgets one | `lan_beacon.cpp:252` | Code only |
 | 20 | 64 debris pieces and 256 one-shot effects: the oldest is replaced | `scene_physics.h:105`, `particles.cpp:15,302` | Code only |
 | 21 | Android graphics settings from intent extras are clamped (scale 0.25-1, MSAA 1-4, shadows 0-3) | `Engine/Android` | Code only |
+
+**Fixed since (2026-12-22, fix F5, [`fixes/F5/runs.txt`](fixes/F5/runs.txt)):** the deliberate caps stay as they were,
+and each now says so once, where its user looks. Issue 12: the command bus counts the steps it drops
+(`CommandBus::dropped()`), and the editor's first drop since the history was reset is a Message Log warning naming the
+step that can no longer be undone (MCP's `log_read` shows it: 130 `entity_create` calls give one warning naming
+"MCP: Create Box 0"). Material, effect and clip event edits keep their own 128 steps each; the first of each kind to
+drop is said the same way, once per kind. Issue 13: spawns refused by a full horde are counted (`horde::Stats::refused_full`), also what
+`engine.horde.spawn` was asked past the cap, and the run says once, among its issues (the player's game log, the
+editor's Message Log, the headless `issues`), that the horde holds at most 4,096; a `max_alive` over 4,096 is a setup
+issue. `engine.horde.spawn(spawner, 10000)` still makes 4,096 and returns 4,096. Issue 14: the animation system counts
+the events it drops (`dropped_events()`), and the run says once how many events one tick crossed and how many were
+dropped (1,100 animators in step: "1100 clip events in one tick ... the oldest 76 were dropped"); 1,000 say nothing.
+Issue 15: more than 200,000 particles alive is a content problem; 10 emitters of 20,000 say nothing, 11 do. Issue 16:
+the renderer counts the point and spot lights whose range reaches the view and the shadow maps the shadowed ones need,
+and warns once a scene past 255 lights, past 60 shadow maps (10 shadowed point lights fit, 11 do not; 60 shadowed spot
+lights fit, 70 do not) or with more than one shadowed directional light. Issue 17: a run whose updates keep dropping
+time warns once that it is in slow motion (30 such updates in a row, or three or more that took 5 s), and the perf log
+has `slow_motion_updates` and `slow_motion_dropped_s` (16,000 boxes for 10 s: 22 slow frames, 8.4 s dropped; 10
+cubes: none). Issue 18: player names (32 bytes) and beacon names (64) are cut on a character's edge
+(`net::utf8_prefix`). Issue 19: a LAN listener forgets a game not heard for 60 s (`beacon_forget_after`) and keeps at
+most 256 at once (`beacon_max_games`), dropping the one heard first, in the order beacons came even within one poll. Issues 20 and 21 are documented (`docs/EDITOR_GUIDE.md`, `docs/SCRIPTING.md`, `docs/PLAYER.md`).
+None of these appears in a normal run: the headless JSON of the shooter, the horde arena, script_stress, Third Person
+and Dead Signal is byte for byte as before. Left: the caps themselves (they are deliberate); the undo depth is not a
+setting; issue 16's count is by range sphere, so a spot light facing away counts.
 
 ### Misleading messages
 
@@ -306,7 +357,7 @@ the plan does not name it.
 | Hidden 1080p measurement | Slice 0 adds a hidden 1920x1080 perf run to the player | slice 0 |
 | Crashes 1-2 (CommandStream abort, Hierarchy depth) | **Not in the plan.** The clipped Hierarchy may or may not remove the recursion; a test at 600+ deep would show it | — |
 | Lua hang in C calls, no per-tick budget (3-4) | **Not in the plan** | — |
-| Hull refusal, spawner wrap, clip-event drop, silent horde cap, undo depth, MCP ids (8, 9, 11-14) | **Not in the plan.** Slice 4 adds a hull cache for instance sets, not a fix for the 256 half-edge refusal | 2.4 |
+| Hull refusal, spawner wrap, clip-event drop, silent horde cap, undo depth, MCP ids (8, 9, 11-14) | **Not in the plan.** Slice 4 adds a hull cache for instance sets, not a fix for the 256 half-edge refusal. *Fixed or made visible since by F3 and F5* | 2.4 |
 | Box3D on one worker thread | **Not in the plan** (the horde's "no threads" rule is separate) | — |
 | Replication over 1,024 entities, GNS send rate (10) | **Not in the plan**; the horde over the network is out of scope | 10 |
 | `--input` file scan cost | **Not in the plan.** Slice 7's fuzzer writes input files of 3,600 ticks, far below where this costs a tick | 2.7 |

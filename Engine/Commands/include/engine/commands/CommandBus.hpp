@@ -128,7 +128,7 @@ class CommandBus final {
     std::deque<History> undo_, redo_;
     std::size_t history_limit_;
     std::optional<History> open_; // Open transaction: what every execute since begin_transaction() changed.
-    std::uint64_t recorded_ = 0;
+    std::uint64_t recorded_ = 0, dropped_ = 0;
     bool executing_ = false;
     void record(History);
     static void merge(History &into, std::vector<Delta> deltas);
@@ -159,6 +159,15 @@ class CommandBus final {
     // Counts the undo steps ever added; an observer compares it to learn that one was.
     std::uint64_t recorded() const noexcept {
         return recorded_;
+    }
+    // How many undo steps the bus keeps (0: none), and how many it has dropped, oldest first, to stay within that
+    // (Milestone 12, fix F5). dropped() is for a host that needs only the count (and for tests): EditorSession keeps a
+    // name per step, so it finds the dropped one by comparing its own step count with undo_size() instead.
+    std::size_t history_limit() const noexcept {
+        return history_limit_;
+    }
+    std::uint64_t dropped() const noexcept {
+        return dropped_;
     }
     // The newest undo step's name; empty when there is none.
     std::string_view latest_name() const noexcept {

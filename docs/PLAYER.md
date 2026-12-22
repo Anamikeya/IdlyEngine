@@ -119,6 +119,12 @@ was. In a frame where both the screen and a key or pad button were touched, the 
 a drag in it is not used. The look reaches scripts as `look_x` and
 `look_y`, and the game turns the view from them as it does from the mouse.
 
+The phone's graphics can be set when the app is started with intent string extras (`adb shell am start -n
+<package>/android.app.NativeActivity --es scale 0.75 --es msaa 2`): `scale` (the drawn resolution against the screen's), `msaa`,
+`fxaa` (`0` turns it off) and `shadows` (the most shadow quality, 0 off to 3 high). Values past their range are taken as
+the nearest end, with no error: `scale` 0.25 to 1, `msaa` 1 to 4, `shadows` 0 to 3; text that is not a number (`nan`
+included) reads as 0 and is clamped the same way. The `Graphics:` line the app writes to logcat as it starts says what was used.
+
 ## Where it keeps things
 
 | | |
@@ -129,6 +135,17 @@ a drag in it is not used. The look reaches scripts as `look_x` and
 An error that stops the game, such as a missing or damaged pack, a missing material or no OpenGL 4.1, goes to the log
 and to a message box that says what to do. Script errors and the game's problems are logged and the game goes on, as in
 the editor's Play.
+
+Limits a run reaches that change what it does without an error are logged once, as `Game:` lines (Milestone 12, fix
+F5): the horde full (4,096 agents; spawns past that are refused, and `engine.horde.spawn` returns how many came), more
+than 1,024 clip events in one tick (the oldest are dropped), and the game in slow motion (its ticks take longer than
+real time; at most five run a frame and the time left over is dropped; said after 30 such frames in a row, or after
+three or more that took five seconds together, and counted
+in the perf log as `slow_motion_updates` and `slow_motion_dropped_s`). More than 200,000 particles alive at once (a
+frame draws 200,000) is a content problem, and lights past what the renderer lights or shadows (the 255 point and spot
+lights nearest the camera, one shadowed directional light, 60 shadow maps shared by point lights at 6 each and spot
+lights at 1) are `warning` lines, once a scene. Debris (64 pieces) and effects fired once (256) replace their oldest
+past their limits with nothing logged. A headless run feeds whole ticks, so it is never in slow motion.
 
 ## Switches
 
@@ -251,8 +268,8 @@ same value; nothing in it is a time of day, a path or a timing.
 | `scripts` | Each script instance: `entity`, `name`, `script`, `enabled`, and `properties`, each declared property with what `self` holds now (numbers, booleans, text, `[x,y,z]`, `[r,g,b,a]`, `{"entity":id}`, `{"asset":name}`) |
 | `animators` | Every animator posed now, in scene order (Milestone 11): `entity`, `name`, `state` (its animation graph's state or the one it fades into; `""` while a clip played by a script or the game holds it; `null` without a graph), `clip` (with a graph, the heaviest clip of that state) and its `time`, `fading_from` (the clip fading out, `""` for none) and `fade` (1 when not fading), and `parameters`, the graph's by name (numbers for floats, booleans for bools and triggers; `{}` without a graph) |
 | `script_error_count`, `script_errors` | How many script errors since the start, and the newest 64 with `script`, `line`, `message`, `callback`, `entity` and `text` (as the log's `script_error=` line) |
-| `issue_count`, `issues` | What the scene being played could not do (a ragdoll or clip that failed, a script's change that could not be made, a `load_scene` that could not load): how many since the scene started, and the newest 64 |
-| `content_problems` | What the last tick's frame could not use from the content, sorted: a missing mesh, texture or material, an animator or emitter that cannot be used, an animator's graph that cannot be read or names a clip its model lacks (listed for as long as the animator keeps that graph), no primary camera, an entity physics could not give a body (`Physics: <name>: <why>`, such as a hull Box3D cannot make, with Box3D's reason, or a model that cannot be used; the first 32 by name, then `Physics: <n> more entities have no body`; Milestone 12, fix F3). The same text as stderr's `Content:` lines, but there each problem is said once while it lasts, and here every line has all that last for that tick |
+| `issue_count`, `issues` | What the scene being played could not do (a ragdoll or clip that failed, a script's change that could not be made, a `load_scene` that could not load) and the limits it reached (the horde full, clip events dropped; once each, Milestone 12, fix F5): how many since the scene started, and the newest 64 |
+| `content_problems` | What the last tick's frame could not use from the content, sorted: a missing mesh, texture or material, an animator or emitter that cannot be used, an animator's graph that cannot be read or names a clip its model lacks (listed for as long as the animator keeps that graph), no primary camera, an entity physics could not give a body (`Physics: <name>: <why>`, such as a hull Box3D cannot make, with Box3D's reason, or a model that cannot be used; the first 32 by name, then `Physics: <n> more entities have no body`; Milestone 12, fix F3), more particles alive than a frame draws (`Effects: more than 200000 particles...`; fix F5). The same text as stderr's `Content:` lines, but there each problem is said once while it lasts, and here every line has all that last for that tick |
 | `physics_error` | The physics error that paused the run (empty when none) |
 
 Strings are UTF-8; a byte that is not part of valid UTF-8 (from a script's text, for example) is written as U+FFFD.

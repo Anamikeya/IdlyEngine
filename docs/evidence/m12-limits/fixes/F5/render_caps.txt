@@ -1,0 +1,7 @@
+particles 10 emitters x 20,000: exit 0; content_problems []
+particles 11 emitters x 20,000: exit 0; content_problems ['Effects: more than 200000 particles are alive at once; a frame draws 200000 and leaves the rest out']
+point 200 shadows=0: exit 0; renderer warnings []; content_problems []
+point 300 shadows=0: exit 0; renderer warnings ['Capture: Lights: 300 point and spot lights reach the view: only the 255 nearest the camera light anything, the rest stay dark until they are among them']; content_problems []
+spot 60 shadows=1: exit 0; renderer warnings []; content_problems []
+spot 70 shadows=1: exit 0; renderer warnings ['Capture: Lights: Shadow-casting point and spot lights in view need 70 shadow maps, more than the 60 there are (a point light takes 6, a spot light 1): those past that cast no shadow']; content_problems []
+point 11 shadows=1: exit 0; renderer warnings ['Capture: Lights: Shadow-casting point and spot lights in view need 66 shadow maps, more than the 60 there are (a point light takes 6, a spot light 1): those past that cast no shadow']; content_problems []

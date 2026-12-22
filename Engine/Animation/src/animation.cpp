@@ -35,7 +35,6 @@ constexpr double max_step = 10;
 // ozz blends rotation keys with nlerp, which lags glTF's slerp between keys far apart (0.9 degrees a quarter of the
 // way through a quarter turn). Keys are added so no segment turns more than this, where nlerp is within 0.001 degrees.
 constexpr double max_segment_turn = 0.2;
-constexpr std::size_t max_queued_events = 1024;
 constexpr std::size_t max_crossed = 64;
 constexpr std::size_t max_queued_issues = 256;
 // A graph animator blends at most this many states at once (plan 2.2); pushing another drops the lightest older one.
@@ -1032,6 +1031,7 @@ double layered_envelope(const Instance& inst, double duration)
 struct AnimationSystem::Impl {
 	std::map<std::uint64_t, Instance> instances;
 	std::vector<AnimationEvent> events;
+	std::uint64_t dropped_events = 0;
 	std::vector<AnimationIssue> issues;
 
 	void issue(std::uint64_t entity, std::string message)
@@ -1061,6 +1061,7 @@ struct AnimationSystem::Impl {
 			events.push_back({entity, set_of(inst).clips[c].name, inst.event_names[c][i], inst.event_times[c][i]});
 		}
 		if (events.size() > max_queued_events) {
+			dropped_events += events.size() - max_queued_events;
 			events.erase(events.begin(), events.begin() + static_cast<std::ptrdiff_t>(events.size() - max_queued_events));
 		}
 	}
@@ -1519,6 +1520,7 @@ Stats AnimationSystem::stats() const
 }
 
 std::vector<AnimationEvent> AnimationSystem::take_events() { return std::exchange(impl_->events, {}); }
+std::uint64_t AnimationSystem::dropped_events() const { return impl_->dropped_events; }
 std::vector<AnimationIssue> AnimationSystem::take_issues() { return std::exchange(impl_->issues, {}); }
 
 std::vector<std::pair<std::uint64_t, std::shared_ptr<const assets::AnimGraphData>>> AnimationSystem::graphs() const

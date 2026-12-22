@@ -33,6 +33,11 @@ struct SimulationTiming {
     std::uint64_t ticks = 0, effect_updates = 0;
     std::chrono::nanoseconds physics{0}, physics_max{0}, gameplay{0}, animation{0}, animation_max{0}, effects{0}, effects_max{0};
     std::chrono::nanoseconds scripts{0}, scripts_max{0};
+    // Updates that ran PlaySession::max_ticks_per_update ticks and still had time left, and the game time they dropped
+    // (Milestone 12, fix F5): the game ran in slow motion for that long. Real time only: a host that feeds fixed steps
+    // (headless) never drops any.
+    std::uint64_t slow_updates = 0;
+    std::chrono::nanoseconds dropped{0};
 };
 
 // PlaySession::Options. Outside the class because a nested struct's member initializers cannot serve a default argument
@@ -54,6 +59,11 @@ class PlaySession {
 public:
     static constexpr std::chrono::nanoseconds fixed_step{16'666'667}; // 60 Hz.
     static constexpr int max_ticks_per_update = 5;
+    // Updates in a row that drop time before the run warns that it is in slow motion: half a second at 60 fps, so a
+    // single stall (loading, a window drag) says nothing. Slow frames say it sooner: three or more in a row that took
+    // this long together (2 fps: after 5 s).
+    static constexpr int slow_updates_before_warning = 30;
+    static constexpr std::chrono::nanoseconds slow_seconds_before_warning{5'000'000'000};
     using Options = PlaySessionOptions;
     // Copies the scene and starts it: its bodies built, its game and scripts set up. The content must outlive the run.
     static Result<std::unique_ptr<PlaySession>> start(const SceneSnapshot &, GameContent &, Options = {});
@@ -154,6 +164,11 @@ public:
     const std::string &physics_error() const { return physics_error_; }
     // What the game or scripts asked for that could not be done, newest last.
     const std::vector<std::string> &issues() const { return issues_; }
+    // Limits the run reached that change what it does without an error, each said once a run (Milestone 12, fix F5): the
+    // horde full (spawns refused), clip events past animation::max_queued_events in a tick (the oldest dropped), and the
+    // game in slow motion (updates in a row dropped time: see slow_updates_before_warning). Each is among issues() too, so
+    // hosts that log issues log them; hosts that show only some issues (the editor) show these.
+    const std::vector<std::string> &warnings() const { return warnings_; }
     // Clip events crossed since the last take, oldest first.
     std::vector<animation::AnimationEvent> take_events() { return std::exchange(heard_, {}); }
 
@@ -204,6 +219,13 @@ private:
     };
     std::map<EntityId, RagdollRun> ragdolls_;
     std::vector<std::string> issues_;
+    std::vector<std::string> warnings_;
+    void warn(std::string warning);
+    // Ticks' end: says once a run that the horde was full or clip events were dropped.
+    void check_limits();
+    bool horde_full_warned_ = false, events_dropped_warned_ = false, slow_warned_ = false;
+    int slow_updates_in_row_ = 0;
+    std::chrono::nanoseconds slow_time_in_row_{0};
     std::vector<animation::AnimationEvent> heard_;
     // Scripts' graph writes made before a frame bound their animator (Milestone 11), carried out once one has, with the
     // tick each began to wait; entities whose writes were dropped for waiting too long, reported once.

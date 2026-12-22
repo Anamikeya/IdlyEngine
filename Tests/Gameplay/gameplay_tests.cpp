@@ -2035,3 +2035,47 @@ ENGINE_TEST(a_horde_level_too_wide_for_60_hz_is_kept_whole_with_an_issue)
 		}
 	}
 }
+
+// Milestone 12, fix F5 (LIMITS.md issue 13): a horde stops at 4,096 agents. That cap stays, but it is no longer silent:
+// engine.horde.spawn's count is what came, what was asked past a full horde counts as refused (so the run says so), and
+// a spawner's max_alive over the cap is a setup issue.
+ENGINE_TEST(a_full_horde_counts_spawns_refused_and_max_alive_past_the_cap_is_an_issue)
+{
+	Arena a;
+	a.floor();
+	a.rules(600);
+	a.player();
+	const auto spawner = horde_spawner(a, 0, -12, {{"rate", 0}, {"max_alive", 10000}, {"scatter", 20}});
+	ENGINE_REQUIRE(static_cast<bool>(a.world->sync(a.scene)));
+	a.game = Game::create(a.scene, a.bus, *a.world, fixed_step);
+	ENGINE_REQUIRE(a.game != nullptr);
+	const auto& issues = a.game->setup_issues();
+	ENGINE_REQUIRE(issues.size() == 1);
+	ENGINE_CHECK_EQ(issues[0], std::string("Horde spawner 'Horde Spawner': max_alive 10000 is more than a horde holds; it keeps at most 4096 agents"));
+	const auto* horde = a.game->horde();
+	ENGINE_REQUIRE(horde != nullptr);
+	ENGINE_CHECK_EQ(horde->spawner(0).max_alive, std::uint32_t(4096));
+	// Within the cap nothing is refused.
+	ENGINE_CHECK_EQ(a.game->spawn_horde(spawner, 4000), std::size_t(4000));
+	ENGINE_CHECK_EQ(horde->stats().refused_full, std::uint64_t(0));
+	// 10,000 asked of a horde with room for 96: 96 come, and the rest count as refused.
+	ENGINE_CHECK_EQ(a.game->spawn_horde(spawner, 10000), std::size_t(96));
+	ENGINE_CHECK_EQ(horde->size(), std::size_t(4096));
+	ENGINE_CHECK_EQ(horde->stats().refused_full, std::uint64_t(10000 - 96));
+	// Asked of a full horde, none come.
+	ENGINE_CHECK_EQ(a.game->spawn_horde(spawner, 1), std::size_t(0));
+	ENGINE_CHECK_EQ(horde->stats().refused_full, std::uint64_t(10000 - 96 + 1));
+}
+
+ENGINE_TEST(spawn_horde_from_empty_past_the_cap_makes_4096_and_counts_the_rest)
+{
+	Arena a;
+	a.floor();
+	a.rules(600);
+	a.player();
+	const auto spawner = horde_spawner(a, 0, -12, {{"rate", 0}, {"scatter", 20}});
+	a.begin();
+	ENGINE_CHECK(a.game->setup_issues().empty());
+	ENGINE_CHECK_EQ(a.game->spawn_horde(spawner, 10000), std::size_t(4096));
+	ENGINE_CHECK_EQ(a.game->horde()->stats().refused_full, std::uint64_t(10000 - 4096));
+}

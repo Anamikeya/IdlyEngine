@@ -93,11 +93,14 @@ struct Stats {
 	double step_ms = 0, flow_ms = 0;
 	std::uint32_t flow_rebuilds = 0;
 	std::uint32_t spawned = 0, killed = 0;
+	// Spawns refused because the horde held max_agents already (Milestone 12, fix F5): a game says so once.
+	std::uint64_t refused_full = 0;
 };
 
 class HordeWorld {
 public:
 	explicit HordeWorld(Settings settings = {});
+	const Settings &settings() const { return settings_; }
 
 	// The level: its bounds on the ground and what blocks. Rebuilds the flow field's walls.
 	void set_level(Box bounds, std::vector<Box> walls);
@@ -116,6 +119,8 @@ public:
 	// Up to `count` agents from a spawner now, at its points or in its area, past its rate but within the horde's
 	// limit; how many came.
 	std::uint32_t spawn_from(std::uint32_t spawner, std::uint32_t count);
+	// For a host that cuts a request to the horde's limit before asking: counts those it cut as refused (Stats).
+	void note_refused_full(std::uint64_t count) { stats_.refused_full += count; }
 	// Advances everything by `seconds` (a fixed step suits it best).
 	void step(float seconds);
 

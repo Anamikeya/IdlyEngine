@@ -157,6 +157,9 @@ struct Stats {
 	std::size_t animators = 0, posed_joints = 0;
 };
 
+// Clip events waiting to be taken; past this the oldest are dropped (dropped_events() counts them).
+inline constexpr std::size_t max_queued_events = 1024;
+
 class AnimationSystem {
 public:
 	AnimationSystem();
@@ -189,8 +192,10 @@ public:
 	[[nodiscard]] std::optional<Matrix> joint_world(std::uint64_t entity, std::string_view joint) const;
 	[[nodiscard]] std::optional<AnimatorStatus> status(std::uint64_t entity) const;
 	[[nodiscard]] Stats stats() const;
-	// Events crossed since the last call, oldest first. At most 1,024 are kept.
+	// Events crossed since the last call, oldest first. At most max_queued_events (1,024) are kept: the oldest past that
+	// are dropped, and counted in dropped_events() (Milestone 12, fix F5), so a host can say so.
 	std::vector<AnimationEvent> take_events();
+	[[nodiscard]] std::uint64_t dropped_events() const;
 
 	// ---- Control at run time; none of it changes the scene ----
 	// Crossfades to a clip over `blend_seconds` (0 cuts), starting it from its beginning.

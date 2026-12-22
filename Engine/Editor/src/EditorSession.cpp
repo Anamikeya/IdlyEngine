@@ -272,7 +272,34 @@ void EditorSession::sync_history() {
     // The bus forgets its oldest step past its limit, so its name has to go too.
     auto scene_steps = std::size_t(std::ranges::count_if(undo_steps_, [](const HistoryStep &step) { return step.scene; }));
     for (auto it = undo_steps_.begin(); it != undo_steps_.end() && scene_steps > bus_.undo_size();)
-        if (it->scene) { it = undo_steps_.erase(it); --scene_steps; } else ++it;
+        if (it->scene) {
+            warn_undo_drop("scene changes", bus_.history_limit(), it->name);
+            it = undo_steps_.erase(it);
+            --scene_steps;
+        } else ++it;
+}
+void EditorSession::warn_undo_drop(std::string_view kind, std::size_t limit, const std::string &name) {
+    // Said once per kind, so the user knows Undo no longer goes back that far (Milestone 12, fix F5); the rest go quietly.
+    if (undo_drop_warned_.contains(kind)) return;
+    undo_drop_warned_.emplace(kind);
+    warnings_.push_back("Undo History keeps the newest " + std::to_string(limit) + " " + std::string(kind) + ": \"" + name +
+                        "\" can no longer be undone, and each older change drops out the same way from now on");
+}
+void EditorSession::cap_asset_steps(std::string_view kind, bool (*has)(const HistoryStep &)) {
+    constexpr std::size_t limit = 128;
+    if (std::size_t(std::ranges::count_if(undo_steps_, has)) <= limit) return;
+    const auto oldest = std::ranges::find_if(undo_steps_, has);
+    warn_undo_drop(kind, limit, oldest->name);
+    undo_steps_.erase(oldest);
+}
+void EditorSession::collect_play_warnings() {
+    if (!play_) return;
+    const auto &warnings = play_->warnings();
+    for (; play_warnings_seen_ < warnings.size(); ++play_warnings_seen_) warnings_.push_back("Game: " + warnings[play_warnings_seen_]);
+}
+std::vector<std::string> EditorSession::take_warnings() {
+    collect_play_warnings();
+    return std::exchange(warnings_, {});
 }
 Result<void> EditorSession::begin_transaction(std::string name) {
     if (transaction_depth_++ == 0 && !play_) {
@@ -447,6 +474,7 @@ Result<void> EditorSession::reset_history() {
     redo_steps_.clear();
     pending_document_.reset();
     bus_recorded_ = bus_.recorded();
+    undo_drop_warned_.clear();
     return {};
 }
 std::filesystem::path EditorSession::startup_scene_file(const std::filesystem::path &scene, bool use_project_start, std::optional<Error> *why_not) const {
@@ -1444,7 +1472,9 @@ Result<void> EditorSession::start_play(const SceneSnapshot &snapshot, const std:
     }
     auto started = runtime::PlaySession::start(snapshot, content_, options);
     if (!started) return started.error();
+    collect_play_warnings();
     play_ = std::move(started.value());
+    play_warnings_seen_ = 0;
     play_graph_issues_.clear(); // A new run's animation system binds afresh.
     play_start_ = snapshot;
     play_start_name_ = name;
@@ -1486,6 +1516,7 @@ Result<void> EditorSession::step() {
 Result<void> EditorSession::stop() {
     if (!play_) return fail(ErrorCode::InvalidState, "Not in Play mode");
     stop_scripts();
+    collect_play_warnings();
     play_.reset();
     play_graph_issues_.clear();
     play_start_ = {};
@@ -1501,6 +1532,7 @@ Result<void> EditorSession::stop() {
 Result<void> EditorSession::restart() {
     if (!play_) return fail(ErrorCode::InvalidState, "Not in Play mode");
     stop_scripts();
+    collect_play_warnings();
     play_.reset();
     physics_error_.clear();
     transaction_depth_ = 0; drag_start_.clear();
@@ -1572,7 +1604,9 @@ void EditorSession::load_play_scene(const std::string &name) {
         return;
     }
     stop_scripts();
+    collect_play_warnings();
     play_ = std::move(next.value());
+    play_warnings_seen_ = 0;
     play_graph_issues_.clear();
     play_start_ = std::move(snapshot.value());
     play_start_name_ = name;
@@ -1749,8 +1783,7 @@ Result<void> EditorSession::save_material(assets::AssetId id, const assets::Mate
         undo_steps_.push_back({"Edit Material " + std::string(reinterpret_cast<const char *>(stem.data()), stem.size()), MaterialEdit{id, before, data}, std::nullopt, false});
         redo_steps_.clear();
         bus_.discard_redo();
-        if (std::ranges::count_if(undo_steps_, [](const HistoryStep &step) { return step.material.has_value(); }) > 128)
-            undo_steps_.erase(std::ranges::find_if(undo_steps_, [](const HistoryStep &step) { return step.material.has_value(); }));
+        cap_asset_steps("material edits", [](const HistoryStep &step) { return step.material.has_value(); });
     }
     return {};
 }
@@ -1790,8 +1823,7 @@ Result<void> EditorSession::save_effect(assets::AssetId id, const assets::Effect
         undo_steps_.push_back(std::move(step));
         redo_steps_.clear();
         bus_.discard_redo();
-        if (std::ranges::count_if(undo_steps_, [](const HistoryStep &s) { return s.effect.has_value(); }) > 128)
-            undo_steps_.erase(std::ranges::find_if(undo_steps_, [](const HistoryStep &s) { return s.effect.has_value(); }));
+        cap_asset_steps("effect edits", [](const HistoryStep &s) { return s.effect.has_value(); });
     }
     return {};
 }
@@ -2412,8 +2444,7 @@ Result<void> EditorSession::set_clip_events(assets::AssetId id, std::vector<asse
     undo_steps_.push_back(std::move(step));
     redo_steps_.clear();
     bus_.discard_redo();
-    if (std::ranges::count_if(undo_steps_, [](const HistoryStep &s) { return s.events.has_value(); }) > 128)
-        undo_steps_.erase(std::ranges::find_if(undo_steps_, [](const HistoryStep &s) { return s.events.has_value(); }));
+    cap_asset_steps("clip event edits", [](const HistoryStep &s) { return s.events.has_value(); });
     return {};
 }
 Result<commands::Receipt> EditorSession::assign_clip(EntityId id, const std::string &clip) {

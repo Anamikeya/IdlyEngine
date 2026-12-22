@@ -357,3 +357,111 @@ ENGINE_TEST(the_hidden_editor_draws_2400_animated_mannequins)
 	fs::remove_all(folder);
 }
 #endif
+
+// Milestone 12, fix F5 (LIMITS.md issue 12): Undo History keeps 128 scene changes. Dropping the oldest is no longer
+// silent: the bus counts what it dropped, and the session warns once (the Message Log shows it), again only after the
+// history is reset.
+ENGINE_TEST(undo_history_warns_once_when_its_oldest_step_drops)
+{
+	{
+		Scene scene;
+		commands::CommandBus bus{scene, 3};
+		const commands::Context context{"test", 3};
+		for (int i = 0; i < 5; ++i)
+			ENGINE_REQUIRE(bus.execute(context, bus.revision(), commands::Command(commands::CreateEntity{"E"})));
+		ENGINE_CHECK_EQ(bus.history_limit(), std::size_t(3));
+		ENGINE_CHECK_EQ(bus.undo_size(), std::size_t(3));
+		ENGINE_CHECK_EQ(bus.dropped(), std::uint64_t(2));
+	}
+	EditorSession s;
+	ENGINE_CHECK_EQ(s.commands().history_limit(), std::size_t(128));
+	ENGINE_CHECK(s.take_warnings().empty());
+	for (int i = 0; i < 128; ++i) ENGINE_REQUIRE(s.create("Box " + std::to_string(i)));
+	ENGINE_CHECK(s.take_warnings().empty());
+	ENGINE_CHECK_EQ(s.history_position(), std::size_t(128));
+	const std::string oldest = s.history_names().front();
+	ENGINE_REQUIRE(s.create("Box 128"));
+	auto warnings = s.take_warnings();
+	ENGINE_REQUIRE(warnings.size() == 1);
+	ENGINE_CHECK_EQ(warnings[0], "Undo History keeps the newest 128 scene changes: \"" + oldest +
+		"\" can no longer be undone, and each older change drops out the same way from now on");
+	ENGINE_CHECK_EQ(s.history_position(), std::size_t(128));
+	ENGINE_CHECK_EQ(s.commands().dropped(), std::uint64_t(1));
+	for (int i = 0; i < 10; ++i) ENGINE_REQUIRE(s.create("More"));
+	ENGINE_CHECK(s.take_warnings().empty());
+	ENGINE_CHECK_EQ(s.commands().dropped(), std::uint64_t(11));
+	// A history started again says it again when it next fills.
+	ENGINE_REQUIRE(s.reset_history());
+	for (int i = 0; i < 128; ++i) ENGINE_REQUIRE(s.create("Again"));
+	ENGINE_CHECK(s.take_warnings().empty());
+	ENGINE_REQUIRE(s.create("Again"));
+	ENGINE_CHECK_EQ(s.take_warnings().size(), std::size_t(1));
+}
+
+// Material, effect and clip event edits keep their own 128 undo steps beside the scene's: the first of a kind to drop
+// says so too, once per kind (review of fix F5).
+ENGINE_TEST(undo_history_warns_once_when_its_oldest_material_edit_drops)
+{
+	const auto folder = scratch("undo_materials");
+	EditorSession s;
+	ENGINE_REQUIRE(s.open_project(folder));
+	const auto material = s.create_material("Steel");
+	ENGINE_REQUIRE(material);
+	(void)s.take_warnings();
+	assets::MaterialData data;
+	for (int i = 1; i <= 128; ++i) {
+		data.metallic = i / 256.0;
+		ENGINE_REQUIRE(s.save_material(material.value(), data));
+	}
+	ENGINE_CHECK(s.take_warnings().empty());
+	ENGINE_CHECK_EQ(s.history_position(), std::size_t(128));
+	data.metallic = 0.75;
+	ENGINE_REQUIRE(s.save_material(material.value(), data));
+	auto warnings = s.take_warnings();
+	ENGINE_REQUIRE(warnings.size() == 1);
+	ENGINE_CHECK_EQ(warnings[0], std::string("Undo History keeps the newest 128 material edits: \"Edit Material Steel\" can no longer be undone, "
+		"and each older change drops out the same way from now on"));
+	ENGINE_CHECK_EQ(s.history_position(), std::size_t(128));
+	data.metallic = 0.8;
+	ENGINE_REQUIRE(s.save_material(material.value(), data));
+	ENGINE_CHECK(s.take_warnings().empty());
+	// Scene changes are their own kind: their first drop is still said.
+	for (int i = 0; i < 128; ++i) ENGINE_REQUIRE(s.create("Box"));
+	ENGINE_CHECK(s.take_warnings().empty());
+	ENGINE_REQUIRE(s.create("Box"));
+	warnings = s.take_warnings();
+	ENGINE_REQUIRE(warnings.size() == 1);
+	ENGINE_CHECK(warnings[0].starts_with("Undo History keeps the newest 128 scene changes: "));
+	fs::remove_all(folder);
+}
+
+// The run's warnings reach the session's (and so the Message Log and MCP's log_read), each once, prefixed "Game: ".
+ENGINE_TEST(a_run_s_warnings_reach_the_editor_once)
+{
+	const auto folder = scratch("run_warnings");
+	write_file(folder / "horde.scene",
+		"ENGINE_SCENE 8 4 3\n"
+		"ENTITY 1 0 \"Rules\" 0 0 0 0 0 0 1 1 1 1\n"
+		"ENTITY 2 0 \"Floor\" 0 -0.5 0 0 0 0 1 1 1 1\n"
+		"ENTITY 3 0 \"Spawner\" 0 0 -10 0 0 0 1 1 1 1\n"
+		"COMPONENTS 3\n"
+		"COLLIDER 2 box 0 0 0 0 0 0 1 30 0.5 30 0.5 0.5 1 0.5 0 0 0 1 18446744073709551615\n"
+		"BEHAVIOR 1 game_mode 1 time_limit 90\n"
+		"BEHAVIOR 3 horde_spawner 3 rate 1000000 max_alive 4096 scatter 20\n");
+	EditorSession s;
+	ENGINE_REQUIRE(s.open_project(folder));
+	ENGINE_REQUIRE(s.load(folder / "horde.scene"));
+	(void)s.take_warnings();
+	ENGINE_REQUIRE(s.play());
+	ENGINE_REQUIRE(s.game() != nullptr);
+	const auto spawner = EntityId(3);
+	ENGINE_CHECK_EQ(s.game()->spawn_horde(spawner, 5000), std::size_t(4096));
+	s.update(runtime::PlaySession::fixed_step);
+	auto warnings = s.take_warnings();
+	ENGINE_REQUIRE(warnings.size() == 1);
+	ENGINE_CHECK(warnings[0].starts_with("Game: Horde: a horde holds at most 4096 agents"));
+	for (int i = 0; i < 5; ++i) s.update(runtime::PlaySession::fixed_step);
+	ENGINE_CHECK(s.take_warnings().empty());
+	ENGINE_REQUIRE(s.stop());
+	ENGINE_CHECK(s.take_warnings().empty());
+}

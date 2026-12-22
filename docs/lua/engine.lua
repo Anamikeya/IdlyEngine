@@ -337,7 +337,8 @@ function engine.horde.count() end
 ---@return integer
 function engine.horde.kills() end
 
---- Spawns `count` agents (1 by default) from a spawner now, at its points; how many came.
+--- Spawns `count` agents (1 by default) from a spawner now, at its points; how many came. A horde holds at most 4,096
+--- agents: past that, fewer come than asked (none once it is full), and the run's issues say so once.
 ---@param spawner Entity
 ---@param count? integer
 ---@return integer

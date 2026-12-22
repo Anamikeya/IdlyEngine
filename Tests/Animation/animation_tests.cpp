@@ -322,6 +322,39 @@ ENGINE_TEST(clip_events_fire_as_playback_crosses_them_across_loops)
 	ENGINE_CHECK(other);
 }
 
+// Milestone 12, fix F5 (LIMITS.md issue 14): past max_queued_events waiting, the oldest events are still dropped, but
+// counted, so a host can say so.
+ENGINE_TEST(clip_events_past_the_queue_limit_are_dropped_oldest_first_and_counted)
+{
+	const auto clips = arm_clips();
+	AnimationSystem system;
+	std::vector<AnimatorInput> inputs;
+	for (std::uint64_t id = 1; id <= 1100; ++id) {
+		inputs.push_back(animator(id, clips, "raise"));
+		inputs.back().events = {{"raise", 0.1f, "step"}};
+	}
+	system.set_animators(inputs);
+	system.update(0.05);
+	ENGINE_CHECK(system.take_events().empty());
+	ENGINE_CHECK_EQ(system.dropped_events(), std::uint64_t(0));
+	system.update(0.1); // Every animator crosses its step: 1,100 events.
+	const auto events = system.take_events();
+	ENGINE_REQUIRE(events.size() == max_queued_events);
+	ENGINE_CHECK_EQ(system.dropped_events(), std::uint64_t(1100 - max_queued_events));
+	// The newest are kept: entities 77 to 1,100, in order.
+	const std::uint64_t first = events.front().entity, last = events.back().entity;
+	ENGINE_CHECK_EQ(first, std::uint64_t(1100 - max_queued_events + 1));
+	ENGINE_CHECK_EQ(last, std::uint64_t(1100));
+	// Taken in time, 1,000 a tick drop none.
+	inputs.resize(1000);
+	AnimationSystem fewer;
+	fewer.set_animators(inputs);
+	fewer.update(0.05);
+	fewer.update(0.1);
+	ENGINE_CHECK_EQ(fewer.take_events().size(), std::size_t(1000));
+	ENGINE_CHECK_EQ(fewer.dropped_events(), std::uint64_t(0));
+}
+
 ENGINE_TEST(joint_world_places_a_joint_where_the_entity_is)
 {
 	const auto clips = arm_clips();

@@ -132,7 +132,12 @@ A plane handle needs an axis letter first, and the whole typed drag is one undo 
 
 **Undo:** `Ctrl+Z` and `Ctrl+Y`. **Window > Undo History** shows every step, and clicking one jumps there. Selecting, hiding and bookmarks
 aren't undo steps. A scene the editor opens as it starts (`--scene`, `--sample`, the project's start scene), or with a
-project chosen in the Project Browser or with **File > Open Project**, starts with an empty history.
+project chosen in the Project Browser or with **File > Open Project**, starts with an empty history. The history keeps the newest
+128 scene changes, and beside them the newest 128 material edits, 128 effect edits and 128 clip event edits: the 129th
+of a kind drops the oldest of that kind, which can no longer be undone. The first time that happens for a kind the
+Message Log says so with a warning naming the step; later drops of that kind are quiet until the history starts empty
+again (the editor starts, or a project is opened). Opening a scene with **File > Open** is itself an undo step and
+does not start the history again.
 
 **What's selected** has an orange line around its outer edge, lighter orange for the others when several are selected. The line follows
 the model's silhouette only. No box is drawn, and no edge inside it. It shows even where something else hides the model, and selecting a
@@ -309,7 +314,8 @@ In Play or Simulate, **Ragdoll now** in Details (or **Play > Ragdoll Selected**)
 it back to its animator. Its own collider sits out while it lies, and a shot pushes the part it hits. Stop takes the bodies away.
 
 **Play > Drop Debris** drops eight pieces that look like the selected entity from above it. Debris bounces and piles up, and goes
-two seconds after it settles, or after ten seconds; there are at most 64 pieces at once, and Stop takes them away.
+two seconds after it settles, or after ten seconds; there are at most 64 pieces at once (a new piece past that replaces
+the oldest, with no message), and Stop takes them away.
 
 ## Light the scene
 
@@ -331,6 +337,15 @@ A scene with no lights uses two default editor lights. Once you add a light, onl
 Clicking the view takes the mouse back. Stopping discards everything that changed during the run, including your own edits, and restores
 the scene. The viewport's edge shows the mode: green when playing, blue when simulating, yellow when you've left the player. Saving and
 undo are off until you stop.
+
+A run says once in the Message Log, as a warning starting `Game:`, when it reaches a limit that changes what it does
+without an error: the horde is full (4,096 agents; spawns past that are refused), more than 1,024 clip events crossed
+in one tick (the oldest are dropped), or the game is in slow motion (its ticks take longer than real time, and at most
+five run a frame, so the rest of the time is dropped; said after 30 such frames in a row, or after three or more that
+took five seconds together). Effects past 200,000 particles
+and lights past what the renderer lights or shadows (the 255 point and spot lights nearest the camera, one shadowed
+directional light, 60 shadow maps for point and spot lights, a point light taking 6) are warnings too, once while they
+last.
 
 A script can take the game to another scene with `engine.game.load_scene` (`docs/SCRIPTING.md`). Play goes on there:
 the open scene as it is in the editor, any other as saved. **Stop** returns to the scene you were editing, and

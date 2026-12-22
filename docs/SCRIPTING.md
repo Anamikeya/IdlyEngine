@@ -98,7 +98,7 @@ their tick's budget, those a tick skipped go first: see "The sandbox").
 | `on_trigger_exit(other)` | It left |
 | `on_damage(amount, cause, point)` | This entity's health was hurt: cause `"weapon"`, `"impact"`, `"script"` or `"horde"` |
 | `on_death()` | Its health ran out. The entity may already be gone, so this should not use `self.entity` |
-| `on_clip_event(name, point)` | Its animation crossed a clip event, such as a footstep, at `point` |
+| `on_clip_event(name, point)` | Its animation crossed a clip event, such as a footstep, at `point`. At most 1,024 clip events are heard a tick, for all animators together: past that the oldest are dropped, and the run says so once among its issues (1,100 animators stepping together cross 1,100 events in one tick: 76 are dropped; 1,000 are all heard) |
 | `on_stop()` | Play is stopping |
 
 A collision or sensor event is not passed on when the game removed one of its two entities in the same tick, as the
@@ -136,7 +136,7 @@ error at that line; `entity.valid` says whether it is still there.
 | `dynamic` | It has a body that physics moves |
 | `apply_impulse(impulse[, point])` | A push in N·s, at its position or a world point |
 | `play(clip[, blend[, loop]])` | Crossfades its animator to a clip, over `blend` seconds (0.2); `loop` false plays it once and holds its last pose |
-| `fire_effect([point[, direction[, strength]]])` | Fires its particle emitter's effect once |
+| `fire_effect([point[, direction[, strength]]])` | Fires its particle emitter's effect once. At most 256 effects fired this way play at once: one more replaces the oldest, with no message |
 | `ragdoll()` | Falls as its Ragdoll from the pose it is in |
 | `damage(amount)`, `health` | Through the game's rules: needs a health behavior |
 | `script` | Its own script instance, to read its fields or call its functions; `nil` when it runs none |
@@ -198,7 +198,7 @@ the end of the ticks before physics, and at the end of the events and late ticks
 | `engine.game.load_scene("levels/two.scene")` | Go on in another scene of the project, named as `Game.project` names scenes. See below |
 | `engine.horde.active()` | The scene has a horde: an entity has a `horde_spawner` behavior |
 | `engine.horde.count()`, `kills()` | Agents alive now; agents killed since the run began |
-| `engine.horde.spawn(spawner[, count])` | `count` agents (1 by default) from a spawner entity now, at its points; how many came |
+| `engine.horde.spawn(spawner[, count])` | `count` agents (1 by default) from a spawner entity now, at its points; how many came. A horde holds at most 4,096 agents: asked for more, it makes what fits (`spawn(s, 10000)` on an empty horde returns 4,096), and the run says once, among its issues (the game log, the Message Log, the headless `issues`), that the horde is full |
 | `engine.horde.set_spawning(spawner, on)` | Whether a spawner spawns by itself, at its rate (it also waits for the round to start) |
 | `engine.horde.damage(point, radius, amount)` | Hurts every agent within `radius` metres of a point, scored as shots are; how many died |
 | `engine.horde.kill_all()` | Every agent dies now, the end of a wave |

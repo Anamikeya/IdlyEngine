@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
@@ -141,7 +142,9 @@ PhoneGraphics phone_graphics(android_app *activity)
 	PhoneGraphics g;
 	const auto extra = [&](const char *key) { return intent_extra(activity, key); };
 	if (const auto v = extra("scale"); !v.empty()) {
-		g.scale = std::clamp(std::strtof(v.c_str(), nullptr), 0.25f, 1.0f);
+		// "nan" reads as NaN, which std::clamp passes through: it counts as 0, as text that is not a number does.
+		const float scale = std::strtof(v.c_str(), nullptr);
+		g.scale = std::clamp(std::isnan(scale) ? 0.0f : scale, 0.25f, 1.0f);
 	}
 	if (const auto v = extra("msaa"); !v.empty()) {
 		g.msaa = static_cast<unsigned>(std::clamp(std::atoi(v.c_str()), 1, 4));

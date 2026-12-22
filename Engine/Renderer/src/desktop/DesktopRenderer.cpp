@@ -292,6 +292,10 @@ struct DesktopRenderer::Impl {
     static constexpr std::size_t bone_stream_bytes(std::size_t bones) { return bones * 64 + 256; }
     std::map<Key, Object> objects;
     std::map<Key, Light> lights;
+    // Light limits a frame went past (bits: lights in view, punctual shadow maps, shadowed directional lights), said once
+    // a scene identity (Milestone 12, fix F5).
+    std::uint64_t light_limits_scene = 0;
+    unsigned light_limits_said = 0;
     // Crowds (Milestone 9): an instanced renderable each, posed from a vertex animation's textures.
     Material *crowd_material = nullptr;
     struct CrowdRecord {
@@ -1179,6 +1183,21 @@ struct DesktopRenderer::Impl {
         }
         preview_applied = wanted;
     }
+    // Lights past what Filament lights or shadows go dark or cast no shadow with nothing said by Filament: said here.
+    void report_light_limits(const FrameSnapshot &frame) {
+        if (frame.stamp.scene != light_limits_scene) { light_limits_scene = frame.stamp.scene; light_limits_said = 0; }
+        const auto load = light_load(frame);
+        const unsigned over = (load.in_view > max_lights_in_view ? 1u : 0u) | (load.shadow_maps > max_punctual_shadow_maps ? 2u : 0u) |
+                              (load.shadowed_directional > 1 ? 4u : 0u);
+        const unsigned fresh = over & ~light_limits_said;
+        if (!fresh) return;
+        light_limits_said |= fresh;
+        LightLoad only;
+        if (fresh & 1u) only.in_view = load.in_view;
+        if (fresh & 2u) only.shadow_maps = load.shadow_maps;
+        if (fresh & 4u) only.shadowed_directional = load.shadowed_directional;
+        for (auto &problem : light_load_problems(only)) issues.push_back("Lights: " + std::move(problem));
+    }
     void sync_lights(const FrameSnapshot &frame) {
         std::set<Key> live;
         auto &lm = engine->getLightManager();
@@ -1212,6 +1231,7 @@ struct DesktopRenderer::Impl {
         }
         for (auto it = lights.begin(); it != lights.end();)
             if (!live.contains(it->first)) { remove(it->second); it = lights.erase(it); } else ++it;
+        report_light_limits(frame);
         const bool wanted = frame.lights.empty();
         if (wanted != editor_lights) {
             if (wanted) { scene->addEntity(sun); scene->addEntity(fill); } else { scene->remove(sun); scene->remove(fill); }

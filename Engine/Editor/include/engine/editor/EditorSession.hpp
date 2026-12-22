@@ -191,6 +191,16 @@ class EditorSession {
     // at once, or when the transaction it is in ends.
     std::optional<DocumentEdit> pending_document_;
     std::uint64_t bus_recorded_ = 0;
+    // take_warnings(): those not yet taken, the kinds of undo step (scene changes, material edits, effect edits, clip
+    // event edits) whose drop was said since the history was reset, and how many of the run's warnings were taken (a new
+    // run starts again at 0).
+    std::vector<std::string> warnings_;
+    std::set<std::string, std::less<>> undo_drop_warned_;
+    // Undo History keeps the newest `limit` steps of each kind: the first time one of a kind drops, it is said once.
+    void warn_undo_drop(std::string_view kind, std::size_t limit, const std::string &name);
+    // Drops the oldest asset steps (those `has` picks) past 128, saying so once per kind.
+    void cap_asset_steps(std::string_view kind, bool (*has)(const HistoryStep &));
+    std::size_t play_warnings_seen_ = 0;
     int transaction_depth_ = 0;
     bool transaction_cancelled_ = false;
     std::string transaction_name_;
@@ -212,6 +222,8 @@ class EditorSession {
     // Nearest hit along a world ray, skipping `exclude`. 0 and an empty distance when nothing is hit.
     std::pair<EntityId, std::optional<double>> cast_ray(const renderer::FrameSnapshot &, const Vec3 &origin, const Vec3 &direction, double limit, const std::set<EntityId> &exclude) const;
     void sync_history();
+    // The run's warnings not yet taken, into warnings_.
+    void collect_play_warnings();
     std::vector<std::shared_future<Result<assets::PreparedImport>>> imports_;
     std::vector<std::filesystem::path> import_sources_;
     std::vector<std::uint64_t> import_ids_;
@@ -796,6 +808,10 @@ public:
     std::vector<physics::DebrisState> debris() const;
     // What the run's game asked for that could not be done, such as a ragdoll for a model without a skeleton.
     const std::vector<std::string> &game_issues() const;
+    // Limits reached that change what the user sees without an error (Milestone 12, fix F5), each said once, since the
+    // last call: the oldest undo step dropped (once until the history is reset), and a run's warnings (the horde full,
+    // clip events dropped, the game in slow motion: runtime::PlaySession::warnings()). The Message Log shows them.
+    std::vector<std::string> take_warnings();
 
     // ---- Scripts in Play and Simulate (Milestone 6, scripting/script_world.h) ----
     // Actions for the game and the scripts, while the game holds the mouse.

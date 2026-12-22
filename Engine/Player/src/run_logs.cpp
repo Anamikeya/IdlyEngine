@@ -142,7 +142,8 @@ bool PerformanceLog::write(const std::filesystem::path &path, const runtime::Sim
         << "\nrender_submit_ms_mean " << (frames ? render_ms_total / double(frames) : 0.0)
         << "\ncpu_frame_ms_mean " << cpu[0] << "\ncpu_frame_ms_p99 " << cpu[1] << "\ncpu_frame_ms_max " << cpu[2]
         << "\ngpu_frame_ms_mean " << (gpu_samples ? gpu_ms_total / double(gpu_samples) : 0.0)
-        << "\nticks " << timing.ticks << "\nphysics_step_ms_mean " << per_tick(timing.physics) << "\nphysics_step_ms_max " << ms(timing.physics_max)
+        << "\nticks " << timing.ticks << "\nslow_motion_updates " << timing.slow_updates
+        << "\nslow_motion_dropped_s " << std::chrono::duration<double>(timing.dropped).count() << "\nphysics_step_ms_mean " << per_tick(timing.physics) << "\nphysics_step_ms_max " << ms(timing.physics_max)
         << "\ngameplay_tick_ms_mean " << per_tick(timing.gameplay)
         << "\nscript_instances " << script_instances << "\nscript_tick_ms_mean " << per_tick(timing.scripts) << "\nscript_tick_ms_max " << ms(timing.scripts_max)
         << "\nscript_frame_ms_mean " << script[0] << "\nscript_frame_ms_p99 " << script[1] << "\nscript_frame_ms_max " << script[2]

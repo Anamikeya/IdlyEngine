@@ -98,9 +98,9 @@ std::vector<std::byte> encode_beacon(const BeaconInfo& info)
 	ByteWriter w(max_beacon);
 	w.write_u32(beacon_magic);
 	w.write_u8(beacon_format);
-	w.write_string(info.game.substr(0, 64));
+	w.write_string(utf8_prefix(info.game, 64));
 	w.write_u32(info.game_version);
-	w.write_string(info.session.substr(0, 64));
+	w.write_string(utf8_prefix(info.session, 64));
 	w.write_u8(info.players);
 	w.write_u8(info.max_players);
 	w.write_u16(info.port);
@@ -184,7 +184,14 @@ NetError BeaconSender::send(const BeaconInfo& info)
 
 struct BeaconListener::Impl {
 	UdpSocket udp;
-	std::map<std::string, FoundGame> found; // By address.
+	// By address, with the order each was last heard in: datagrams read in one poll share its `now`, so the order is what
+	// tells the one heard longest ago when beacon_max_games is passed.
+	struct Heard {
+		FoundGame game;
+		std::uint64_t order = 0;
+	};
+	std::map<std::string, Heard> found;
+	std::uint64_t next_order = 0;
 };
 
 BeaconListener::BeaconListener(std::unique_ptr<Impl> impl) noexcept : impl_(std::move(impl)) {}
@@ -249,14 +256,24 @@ void BeaconListener::poll(std::chrono::nanoseconds now)
 			continue;
 		}
 		const std::string address = std::string(ip) + ":" + std::to_string(info->port);
-		impl_->found[address] = FoundGame{*info, address, now};
+		impl_->found[address] = Impl::Heard{FoundGame{*info, address, now}, impl_->next_order++};
+		if (impl_->found.size() > beacon_max_games) {
+			// A flood of beacons from ever new addresses: the one heard longest ago goes. This bounds memory only; a flood
+			// of more than beacon_max_games addresses within a few seconds pushes real games out until they are heard again.
+			impl_->found.erase(std::min_element(impl_->found.begin(), impl_->found.end(),
+				[](const auto& a, const auto& b) { return a.second.order < b.second.order; }));
+		}
 	}
+	// Games not heard for a while are forgotten (Milestone 12, fix F5): a listener left on a busy network, or one sent
+	// beacons from ever new ports, would otherwise keep every game it ever heard.
+	std::erase_if(impl_->found, [&](const auto& entry) { return now - entry.second.game.last_heard > beacon_forget_after; });
 }
 
 std::vector<FoundGame> BeaconListener::games(std::chrono::nanoseconds now, std::chrono::nanoseconds max_age, std::string_view game) const
 {
 	std::vector<FoundGame> out;
-	for (const auto& [address, found] : impl_->found) {
+	for (const auto& [address, heard] : impl_->found) {
+		const FoundGame& found = heard.game;
 		if (now - found.last_heard <= max_age && (game.empty() || found.info.game == game)) {
 			out.push_back(found);
 		}

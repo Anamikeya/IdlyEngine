@@ -304,6 +304,8 @@ void EditorUI::draw() {
     finish_imports();
     finish_package();
     report_scripts();
+    // Limits reached with nothing else to show for it (the oldest undo step dropped, the horde full, slow motion...).
+    for (auto &warning : session.take_warnings()) notify(Severity::Warning, std::move(warning));
     // An undone or redone scene open points the session back at the other file; Save must write there too.
     if (session.document() != shown_document) {
         shown_document = session.document();

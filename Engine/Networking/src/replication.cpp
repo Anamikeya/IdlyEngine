@@ -1,4 +1,5 @@
 #include "engine/net/replication.h"
+#include "engine/net/byte_stream.h"
 
 #include <algorithm>
 #include <cmath>
@@ -357,7 +358,7 @@ std::optional<std::uint8_t> ReplicationServer::add_local_player(std::string name
 	for (std::size_t i = 0; i < slots_.size(); ++i) {
 		if (!slots_[i]) {
 			auto s = std::make_unique<Slot>();
-			s->info = {static_cast<std::uint8_t>(i), name.substr(0, max_name), true};
+			s->info = {static_cast<std::uint8_t>(i), utf8_prefix(name, max_name), true};
 			s->joined = true;
 			slots_[i] = std::move(s);
 			if (on_join_) {
@@ -661,7 +662,7 @@ ReplicationClient::ReplicationClient(ITransport& transport, ReplicationConfig co
 		ByteWriter w;
 		w.write_string(config_.game);
 		w.write_u32(config_.game_version);
-		w.write_string(name_.substr(0, max_name));
+		w.write_string(utf8_prefix(name_, max_name));
 		manager_.send(c, message_type_join, w.bytes(), Delivery::Reliable);
 	});
 	manager_.on_peer_disconnected([this](ConnectionId, const DisconnectInfo& info) {
