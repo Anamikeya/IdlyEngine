@@ -208,11 +208,17 @@ struct DebugGeometryOptions {
 	std::span<const EntityId> only;
 	// Only mesh and hull colliders.
 	bool model_shapes_only = false;
+	// In a scene with more colliders than this, only those of `detailed` entities and those near `eye` (Milestone 12):
+	// of bodies whose colliders, taken as one ball around the body, come within near_distance meters of it. 0: all.
+	std::size_t all_up_to = 0;
+	Vec3 eye;
+	float near_distance = 50.0f;
 };
 
 // World-space line list. Renderer-agnostic CPU data; drawing it is the renderer's job (C-4).
 struct DebugGeometry {
 	std::vector<DebugLine> lines;
+	bool only_near = false; // More colliders than all_up_to: the far ones were left out.
 };
 
 // Linear RGBA suggestion per category. Renderers are free to use their own palette.

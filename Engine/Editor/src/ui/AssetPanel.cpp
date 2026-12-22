@@ -531,7 +531,14 @@ void EditorUI::asset_browser_contents() {
         else if (shown.empty()) ImGui::TextDisabled("Nothing here matches.");
         if (asset_list_view) {
             const float picture = ImGui::GetTextLineHeight() + px(2);
-            for (const auto *meta : shown) {
+            // Only the rows in sight, and one asked for by "Find in Asset Browser", which its row scrolls to.
+            ImGuiListClipper clipper;
+            clipper.Begin(int(shown.size()), ImGui::GetTextLineHeightWithSpacing());
+            if (asset_scroll_to.value)
+                if (const auto wanted_row = std::ranges::find(shown, asset_scroll_to, &assets::AssetMetadata::id); wanted_row != shown.end())
+                    clipper.IncludeItemByIndex(int(wanted_row - shown.begin()));
+            while (clipper.Step()) for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
+                const auto *meta = shown[std::size_t(row)];
                 ImGui::PushID(int(std::distance(catalogue.data(), meta)));
                 const auto state = session.asset_state(meta->id);
                 const bool failed = state == assets::AssetState::Failed || state == assets::AssetState::Missing;

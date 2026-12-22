@@ -1037,6 +1037,97 @@ void callback_failure_and_stop() {
     ok(other.advance(30ms));
     check(other.tick() == 1 && stop.stops == 1 && stop.updates == 0, "Stop request ignored");
 }
+// Milestone 12, slice 1a: the reads without a snapshot say what a snapshot says.
+void reads_agree_with_snapshots() {
+    Scene scene;
+    CommandBus bus(scene);
+    const auto a = create(bus, "A"), b = create(bus, "B", a), twin = create(bus, "B"), last = create(bus, "Last", twin);
+    Components lit;
+    lit.light = LightComponent{};
+    lit.colliders = {ColliderComponent{}, ColliderComponent{}};
+    lit.behaviors = {BehaviorComponent{"mover", {{"speed", 2}}}};
+    ok(bus.execute(owner, bus.revision(), CreateEntity{"Lit", {}, 0, 0, lit}));
+    const auto agrees = [&] {
+        const auto s = scene.snapshot();
+        std::size_t at = 0;
+        scene.for_each([&](const EntityView &e) {
+            const auto &r = s.entities.at(at++);
+            check(e.id() == r.id && e.name() == r.name && e.parent() == r.parent && e.transform() == r.transform, "A view differs from its record");
+            const auto *light = e.get<LightComponent>();
+            check((light != nullptr) == r.components.light.has_value() && (!light || *light == *r.components.light), "A view's light differs");
+            check(e.get<CameraComponent>() == nullptr, "A view has a component its record has not");
+            check(std::ranges::equal(e.colliders(), r.components.colliders) && std::ranges::equal(e.behaviors(), r.components.behaviors), "A view's lists differ");
+        });
+        check(at == s.entities.size(), "for_each missed an entity");
+        const auto ids = scene.ids();
+        check(ids.size() == s.entities.size(), "ids() missed an entity");
+        for (std::size_t i = 0; i < ids.size(); ++i)
+            check(ids[i] == s.entities[i].id, "ids() is out of order");
+    };
+    agrees();
+    check(scene.find_by_name("B") == b && scene.find_by_name("Nobody") == 0, "find_by_name gives the first by ID");
+    check(scene.with<LightComponent>().size() == 1 && scene.with<ColliderComponent>() == scene.with<LightComponent>() && scene.with<BehaviorComponent>() == scene.with<LightComponent>() &&
+              scene.with<CameraComponent>().empty(), "with<> found the wrong entities");
+    check(scene.contains(last) && !scene.contains(999) && scene.view(last)->name() == "Last" && !scene.view(999), "contains or view is wrong");
+    int seen = 0;
+    scene.for_each([&](const EntityView &) { return ++seen < 2; });
+    check(seen == 2, "for_each went on after false");
+    ok(bus.execute(owner, bus.revision(), DeleteEntity{b}));
+    agrees();
+    check(scene.find_by_name("B") == twin, "find_by_name still finds a deleted entity");
+    bool threw = false;
+    std::thread([&] { try { (void)scene.ids(); } catch (const std::logic_error &) { threw = true; } }).join();
+    check(threw, "A read from another thread went through");
+}
+// The bus tells one listener of every entity a commit changed, and a copy kept from that alone stays the scene.
+void change_listener() {
+    Scene scene;
+    CommandBus bus(scene);
+    std::map<EntityId, EntityRecord> copy;
+    int told = 0;
+    bus.on_change([&](EntityId id, const EntityRecord *before, const EntityRecord *after) {
+        ++told;
+        const auto kept = copy.find(id);
+        check(before ? kept != copy.end() && kept->second == *before : kept == copy.end(), "The listener was told of a state that was not");
+        if (after)
+            copy.insert_or_assign(id, *after);
+        else
+            copy.erase(id);
+    });
+    const auto same = [&] {
+        const auto s = scene.snapshot();
+        check(copy.size() == s.entities.size() && std::ranges::all_of(s.entities, [&](const EntityRecord &e) { return copy.at(e.id) == e; }), "The listener missed a change");
+    };
+    const auto a = create(bus, "A"), b = create(bus, "B", a);
+    Transform moved;
+    moved.position.x = 3;
+    ok(bus.execute(owner, bus.revision(), SetTransform{a, moved}));
+    ok(bus.execute(owner, bus.revision(), RenameEntity{b, "C"}));
+    same();
+    const int before = told;
+    ok(bus.execute(owner, bus.revision(), RenameEntity{b, "C"})); // Changes nothing.
+    error(bus.execute(owner, bus.revision(), RenameEntity{999, "X"}), ErrorCode::NotFound);
+    check(told == before, "The listener was told of nothing");
+    ok(bus.begin_transaction("Several"));
+    ok(bus.execute(owner, bus.revision(), RenameEntity{a, "In it"}));
+    ok(bus.execute(owner, bus.revision(), DeleteEntity{b}));
+    same();
+    ok(bus.abort_transaction(owner));
+    same();
+    ok(bus.execute(owner, bus.revision(), DeleteEntity{a}));
+    same();
+    for (int i = 0; i < 3; ++i) {
+        ok(bus.undo(owner, bus.revision()));
+        same();
+    }
+    ok(bus.redo(owner, bus.revision()));
+    same();
+    // Without history nothing is kept to tell of.
+    CommandBus quiet(scene, 0);
+    quiet.on_change([](EntityId, const EntityRecord *, const EntityRecord *) { check(false, "A bus without history told of a change"); });
+    ok(quiet.execute(owner, quiet.revision(), RenameEntity{a, "Quiet"}));
+    ok(quiet.execute(owner, quiet.revision(), CreateEntity{"Quiet too"}));
+}
 void replace_keeps_native_systems() {
     Scene s;
     CommandBus b(s);
@@ -1587,6 +1678,8 @@ int main(int argc, char **argv) {
         {"catchup_and_invalid_time", catchup_and_invalid_time},
         {"callback_failure_and_stop", callback_failure_and_stop},
         {"replace_keeps_native_systems", replace_keeps_native_systems},
+        {"reads_agree_with_snapshots", reads_agree_with_snapshots},
+        {"change_listener", change_listener},
         {"bounded_parser_and_stream_flags", bounded_parser_and_stream_flags},
         {"startup_failure_and_reentry", startup_failure_and_reentry},
         {"transaction_limits_and_replace_rejection", transaction_limits_and_replace_rejection},

@@ -13,6 +13,7 @@ import collections
 import ctypes
 import hashlib
 import json
+import os
 import pathlib
 import re
 import statistics
@@ -21,7 +22,8 @@ import sys
 import time
 
 BIN, SCRATCH = pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(sys.argv[2]).resolve()
-HERE = pathlib.Path(__file__).resolve().parents[1]
+# Later slices measure the same things into their own folder: M12_EVIDENCE names it; the baseline's files then stay.
+HERE = pathlib.Path(os.environ.get("M12_EVIDENCE", pathlib.Path(__file__).resolve().parents[1])).resolve()
 GENERATOR = pathlib.Path(__file__).resolve().parents[4] / "tools" / "district" / "generate_district.py"
 SIZES = (1000, 5000, 10000, 20000)
 NO_WINDOW = 0x08000000

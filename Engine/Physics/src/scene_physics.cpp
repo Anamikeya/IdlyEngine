@@ -6,6 +6,7 @@
 #include <map>
 #include <numbers>
 #include <set>
+#include <type_traits>
 #include <utility>
 
 namespace engine::physics {
@@ -230,6 +231,37 @@ std::array<float, 4> default_color(DebugCategory category) noexcept
 	return {1.0f, 0.0f, 1.0f, 1.0f};
 }
 
+namespace {
+
+// How far a shape comes from the origin of the body it is on, at most.
+float reach_of(const ShapeDesc& shape)
+{
+	const auto length = [](Vec3 v) { return std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z); };
+	return std::visit(
+		[&](const auto& s) -> float {
+			using T = std::decay_t<decltype(s)>;
+			if constexpr (std::is_same_v<T, SphereShape>) {
+				return length(s.center) + s.radius;
+			} else if constexpr (std::is_same_v<T, BoxShape>) {
+				return length(s.local_pose.position) + length(s.half_extents);
+			} else if constexpr (std::is_same_v<T, CapsuleShape>) {
+				return std::max(length(s.point_a), length(s.point_b)) + s.radius;
+			} else {
+				if (!s.data) {
+					return 0.0f;
+				}
+				const auto far_side = [](float lo, float hi) { return std::max(std::abs(lo), std::abs(hi)); };
+				const Vec3 corner{far_side(s.data->bounds_min.x, s.data->bounds_max.x), far_side(s.data->bounds_min.y, s.data->bounds_max.y),
+					far_side(s.data->bounds_min.z, s.data->bounds_max.z)};
+				const float scale = std::max({std::abs(s.scale.x), std::abs(s.scale.y), std::abs(s.scale.z)});
+				return (length(s.local_pose.position) + length(corner)) * scale;
+			}
+		},
+		shape);
+}
+
+} // namespace
+
 struct ScenePhysics::Impl {
 	struct Entry {
 		// Scene components the body was converted from; a difference at sync marks the entry dirty.
@@ -251,6 +283,7 @@ struct ScenePhysics::Impl {
 		BodyHandle handle;
 		// Colliders as built: world scale baked in. Used for debug geometry.
 		std::vector<Collider> built;
+		float reach = 0.0f; // How far from the body's origin they come at most.
 		DVec3 built_scale{1.0, 1.0, 1.0};
 		// Scene world matrix the body currently corresponds to. A different scene matrix is an external edit.
 		std::optional<WorldTransform> synced_world;
@@ -475,6 +508,10 @@ struct ScenePhysics::Impl {
 			}
 		}
 		e.built = std::move(scaled);
+		e.reach = 0.0f;
+		for (const Collider& collider : e.built) {
+			e.reach = std::max(e.reach, reach_of(collider.shape));
+		}
 		e.built_scale = d.scale;
 		clear_issue(e);
 		// A rebuilt body stays out while its entity lies as a ragdoll.
@@ -1546,12 +1583,39 @@ DebugGeometry ScenePhysics::debug_geometry(const DebugGeometryOptions& options) 
 	DebugGeometry geometry;
 	const int segments = std::clamp(options.circle_segments, 4, 256);
 	std::size_t budget = options.max_detailed_lines;
-	const auto listed = [](std::span<const EntityId> ids, EntityId id) { return std::find(ids.begin(), ids.end(), id) != ids.end(); };
+	// Sorted, or a large selection is gone through for every body.
+	const auto sorted = [](std::span<const EntityId> ids) {
+		std::vector<EntityId> out(ids.begin(), ids.end());
+		std::sort(out.begin(), out.end());
+		return out;
+	};
+	const std::vector<EntityId> only = sorted(options.only), detailed = sorted(options.detailed);
+	const auto listed = [](const std::vector<EntityId>& ids, EntityId id) { return std::binary_search(ids.begin(), ids.end(), id); };
+	if (options.all_up_to > 0) {
+		std::size_t colliders = 0;
+		for (const auto& [id, e] : impl_->entries) {
+			(void)id;
+			colliders += e.built.size();
+		}
+		geometry.only_near = colliders > options.all_up_to;
+	}
+	const auto near_eye = [&](const auto& e) {
+		if (!e.synced_world) {
+			return true;
+		}
+		const auto& m = e.synced_world->matrix;
+		const double x = m[12] - double(options.eye.x), y = m[13] - double(options.eye.y), z = m[14] - double(options.eye.z);
+		const double most = double(options.near_distance) + double(e.reach);
+		return x * x + y * y + z * z <= most * most;
+	};
 	for (const auto& [id, e] : impl_->entries) {
 		if (!impl_->world.is_valid(e.handle)) {
 			continue;
 		}
-		if (!options.only.empty() && !listed(options.only, id)) {
+		if (!only.empty() && !listed(only, id)) {
+			continue;
+		}
+		if (geometry.only_near && !near_eye(e) && !listed(detailed, id)) {
 			continue;
 		}
 		if (e.body.type == BodyType::Static && !options.include_static) {
@@ -1575,7 +1639,7 @@ DebugGeometry ScenePhysics::debug_geometry(const DebugGeometryOptions& options) 
 			}
 			const LineSink sink{geometry.lines, pose, id, collider.is_sensor ? DebugCategory::Sensor : body_category};
 			// A selected mesh or hull edge by edge (a hull by its model's triangles, which its hull wraps).
-			if ((mesh || hull) && listed(options.detailed, id)) {
+			if ((mesh || hull) && listed(detailed, id)) {
 				const std::size_t before = geometry.lines.size();
 				const bool whole = mesh ? emit_triangles(sink, mesh->data.get(), mesh->local_pose, mesh->scale, budget)
 										: emit_triangles(sink, hull->data.get(), hull->local_pose, hull->scale, budget);

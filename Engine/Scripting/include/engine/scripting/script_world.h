@@ -28,6 +28,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -216,6 +217,10 @@ private:
 	std::map<EntityId, Transform> moved_;  // Local transforms scripts set, not applied yet.
 	std::set<EntityId> destroyed_;         // Not applied yet.
 	std::set<EntityId> waiting_;           // Attached, not started.
+	// find()'s index: the entities of each name, ascending, as of a structure revision; and the revision last searched
+	// without it. 0: none yet.
+	mutable std::unordered_map<std::string, std::vector<EntityId>> by_name_;
+	mutable std::uint64_t names_revision_ = 0, searched_revision_ = 0;
 	struct DeferredEvent {
 		EntityId entity = 0;
 		std::string callback;

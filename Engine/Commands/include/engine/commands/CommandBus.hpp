@@ -1,6 +1,7 @@
 ﻿#pragma once
 #include <deque>
 #include <engine/scene/Scene.hpp>
+#include <functional>
 #include <span>
 #include <string_view>
 #include <variant>
@@ -115,6 +116,11 @@ struct Receipt {
     std::size_t changed_entities = 0;
 };
 class CommandBus final {
+  public:
+    // Told of each entity a committed change changed, as it was and as it is now; null where it did not exist.
+    using ChangeListener = std::function<void(EntityId, const EntityRecord *before, const EntityRecord *after)>;
+
+  private:
     struct Delta {
         EntityId id;
         std::optional<EntityRecord> before, after;
@@ -130,6 +136,8 @@ class CommandBus final {
     std::optional<History> open_; // Open transaction: what every execute since begin_transaction() changed.
     std::uint64_t recorded_ = 0, dropped_ = 0;
     bool executing_ = false;
+    ChangeListener listener_;
+    void tell(const std::vector<Delta> &, bool backwards) const;
     void record(History);
     static void merge(History &into, std::vector<Delta> deltas);
     Result<void> authorize(const Context &, Capability) const;
@@ -172,6 +180,12 @@ class CommandBus final {
     // The newest undo step's name; empty when there is none.
     std::string_view latest_name() const noexcept {
         return undo_.empty() ? std::string_view{} : std::string_view(undo_.back().name);
+    }
+    // One listener, told after each commit: an execute (in a transaction too), an undo, a redo, a transaction taken back
+    // (Milestone 12, slice 1a: EditorSession knows what differs from the saved scene from it, without comparing scenes).
+    // It must not run commands. A bus without history keeps no record of what it changed, so it tells of nothing.
+    void on_change(ChangeListener listener) {
+        listener_ = std::move(listener);
     }
     // For a host whose history also holds other kinds of step: a new step of another kind ends the redo chain here too.
     void discard_redo() noexcept {

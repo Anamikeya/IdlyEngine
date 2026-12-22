@@ -13,7 +13,7 @@ Vec3 linear(const Vec3 &srgb) { return {linear(srgb.x), linear(srgb.y), linear(s
 Result<void> GameContent::open(const std::filesystem::path &folder) {
     folder_ = folder;
     database_.reset();
-    resolved_.clear();
+    resolved_.clear(); ++resolved_revision_;
     failed_graphs_.clear();
     rigs_.clear(); clip_sets_.clear(); flesh_.clear();
     // Mounting replaces the old folder's index; the next packages() indexes this one's catalogue.
@@ -32,7 +32,7 @@ Result<void> GameContent::open(std::shared_ptr<const assets::ContentSource> cont
     if (!content) return fail(ErrorCode::InvalidArgument, "There is no content to open");
     folder_ = content->folder();
     database_.reset();
-    resolved_.clear();
+    resolved_.clear(); ++resolved_revision_;
     failed_graphs_.clear();
     rigs_.clear(); clip_sets_.clear(); flesh_.clear();
     if (auto mounted = packages_.mount(game_mount, folder_); !mounted) return mounted;
@@ -129,6 +129,7 @@ const GameContent::Resolved &GameContent::resolve(const AssetRef &ref, assets::A
     return resolved_.emplace(key, std::move(result)).first->second;
 }
 void GameContent::forget_resolved(assets::AssetType type) {
+    ++resolved_revision_;
     for (auto it = resolved_.begin(); it != resolved_.end();)
         if (std::get<2>(it->first) == type) it = resolved_.erase(it); else ++it;
     if (type == assets::AssetType::AnimGraph) failed_graphs_.clear();
@@ -295,16 +296,16 @@ void GameContent::add_references(const Scene &scene, std::set<assets::AssetId> &
                     if (map) used.insert(map->id);
                 }
     };
-    for (const auto &e : scene.snapshot().entities) {
-        if (const auto &m = e.components.mesh) {
+    scene.for_each([&](const EntityView &e) {
+        if (const auto *m = e.get<MeshComponent>()) {
             add(m->mesh_asset); add(m->texture); add(m->material);
             for (const auto &slot : m->material_slots) add(slot.material);
         }
-        if (const auto &v = e.components.environment) add(v->image);
-        if (const auto &p = e.components.emitter) add(p->effect);
-        if (const auto &a = e.components.animator) { add(a->clips); add(a->graph); }
-        for (const auto &k : e.components.colliders) add(k.model);
-    }
+        if (const auto *v = e.get<EnvironmentComponent>()) add(v->image);
+        if (const auto *p = e.get<ParticleEmitterComponent>()) add(p->effect);
+        if (const auto *a = e.get<AnimatorComponent>()) { add(a->clips); add(a->graph); }
+        for (const auto &k : e.colliders()) add(k.model);
+    });
 }
 std::shared_ptr<const physics::TriangleSoup> GameContent::collision_geometry(const AssetRef &ref, std::string &problem) const {
     problem.clear();
@@ -338,6 +339,7 @@ std::size_t GameContent::release_unused(const std::set<assets::AssetId> &used) {
         auto meta = database_->find(assets::AssetId{std::get<0>(it->first)});
         if (!meta) meta = database_->find(std::string_view(std::get<1>(it->first)));
         const bool keep = type == assets::AssetType::Material || (meta && used.contains(meta->id));
+        if (!keep) ++resolved_revision_;
         it = keep ? std::next(it) : resolved_.erase(it);
     }
     const auto freed = database_->unload_unused();

@@ -63,7 +63,8 @@ Register an executable with `gameengine_add_test_executable(<target> LABELS ... 
 LIBRARIES ...)` (`cmake/GameEngineTesting.cmake`). After each build the executable is asked for
 `--list`, and every case becomes its own CTest test named `<target>.<case>`. Each case therefore
 runs in a fresh process, which isolates process-global state such as Box3D's world table.
-Case names must be unique within an executable.
+Case names must be unique within an executable. Cases that assert a time are named after
+`SERIAL_CASES`; CTest runs them with nothing beside them (`RUN_SERIAL`).
 
 ## Current suites (665 CTest entries)
 
@@ -173,8 +174,8 @@ count from). The player's timed run starts the scene anew at Play, as the editor
 frames in both.
 The editor's log adds the drawing time of its large panels (`panel_hierarchy_ms_mean`, `panel_viewport_ms_mean`, which
 holds the frame it builds, `panel_picker_ms_mean` for Quick Open, and others) and `title_ms_mean`, the work between the
-update and the UI, which `cpu_frame_ms_mean` leaves out: the window's title asks whether the scene is dirty, and after an
-edit that compares the whole scene.
+update and the UI, which `cpu_frame_ms_mean` leaves out: the window's title asks whether the scene is dirty (until
+Milestone 12's slice 1a, that compared the whole scene after an edit).
 
 `engine_player --hidden --perf-run <seconds> --perf-log <file>` measures a game at 1920 x 1080 with vsync off and shows no
 window (`docs/PLAYER.md`, "Switches"); add `--perf-ticks 3600` to measure the whole of a tour that moves by ticks. `engine_editor --hidden --perf-run <seconds> --perf-edit` measures editing instead of
@@ -186,7 +187,7 @@ and the log has what a click's pick costs (`pick_ms_mean`).
 `tools/district/generate_district.py` writes large scenes to measure: up to 99,000 pieces on a 300 m street grid, as cubes
 or as 200 generated models (`--models Models`), with a horde (`--horde 500`) and a fixed 60 s camera tour (`--tour`); its
 docstring says the rest. Milestone 12's baseline on them, and the script that measured it
-(`tools/run_baseline.py`), are in `docs/evidence/m12-baseline/`. That folder also holds the JSON and the scene files that
+(`tools/run_baseline.py`; `M12_EVIDENCE=<folder>` sends its logs elsewhere), are in `docs/evidence/m12-baseline/`. That folder also holds the JSON and the scene files that
 `headless_tests.reference_json_unchanged` and `engine_core_tests` compare with, byte for byte: they are made again only
 when an output is changed on purpose, with the two tools beside them. The JSON is compared in MSVC builds only, as it was
 made with one. A `.scene` added to the repository needs a reference scene, or a line in `reference_scenes/not_compared.txt`

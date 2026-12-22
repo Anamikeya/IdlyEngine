@@ -63,7 +63,8 @@ A collider's **Shape** can also be **Mesh** or **Hull**, with a **Model** to bui
 triangles exactly, for floors, terrain and buildings; it only works on something that does not move (no Rigid Body, or a
 static one), and the Inspector refuses it on a body that moves. **Hull** wraps the model's points like shrink-wrap, with
 no hollows, and works on anything, so a crate or a rock can fall and roll. When one is selected the viewport draws its
-edges; with colliders shown, the others are drawn as boxes around them.
+edges; with colliders shown, the others are drawn as boxes around them. In a scene with over 2,000 colliders, only those
+within 50 m of the camera and those of the selection are drawn, and a line at the viewport's top left says so.
 
 ## Move around the viewport
 

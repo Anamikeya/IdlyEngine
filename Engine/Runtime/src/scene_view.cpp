@@ -66,6 +66,17 @@ std::array<double, 16> SceneView::attachment_correction(EntityId id, const std::
     std::set<EntityId> seen;
     for (auto record = records(id); record && seen.insert(record->id).second; record = record->parent ? records(record->parent) : std::nullopt)
         if (record->components.attach && record->parent) attachments.emplace_back(record->parent, record->components.attach->bone);
+    return correction_of(attachments);
+}
+std::array<double, 16> SceneView::attachment_correction(EntityId id) const {
+    std::vector<std::pair<EntityId, std::string>> attachments;
+    // A committed scene has no cycles, so the way up ends.
+    for (auto e = scene_.view(id); e; e = e->parent() ? scene_.view(e->parent()) : std::nullopt)
+        if (const auto *attach = e->get<AttachToBoneComponent>(); attach && e->parent()) attachments.emplace_back(e->parent(), attach->bone);
+    return correction_of(attachments);
+}
+std::array<double, 16> SceneView::correction_of(const std::vector<std::pair<EntityId, std::string>> &attachments) const {
+    if (attachments.empty()) return animation::identity;
     glm::dmat4 correction(1);
     for (auto it = attachments.rbegin(); it != attachments.rend(); ++it) {
         const auto joint = joint_model(it->first, it->second);
@@ -83,7 +94,7 @@ std::optional<WorldTransform> SceneView::drawn_world(EntityId id) const {
     auto world = drawing_.world ? drawing_.world(id) : std::nullopt;
     if (!world) world = scene_.world_transform(id);
     if (!world) return std::nullopt;
-    const auto correction = attachment_correction(id, [this](EntityId at) { return scene_.inspect(at); });
+    const auto correction = attachment_correction(id);
     if (correction == animation::identity) return world;
     return copy(glm::make_mat4(correction.data()) * glm::make_mat4(world->matrix.data()));
 }

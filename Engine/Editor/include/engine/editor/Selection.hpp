@@ -5,6 +5,7 @@
 #include <functional>
 #include <map>
 #include <span>
+#include <unordered_set>
 #include <vector>
 
 namespace engine::editor {
@@ -12,6 +13,7 @@ namespace engine::editor {
 // change. Selecting is not an edit: it joins no undo step and does not make the scene dirty.
 class SelectionSet {
     std::vector<EntityId> items_; // In the order they were selected.
+    std::unordered_set<EntityId> members_; // The same ones, for contains(): asked for every row and object drawn (Milestone 12).
     EntityId primary_ = 0;        // The last one selected; 0 when empty. Gizmos and the Inspector follow it.
     std::map<std::uint64_t, std::function<void()>> listeners_;
     std::uint64_t next_listener_ = 1;
@@ -27,7 +29,7 @@ public:
     const std::vector<EntityId> &items() const noexcept { return items_; }
     std::size_t size() const noexcept { return items_.size(); }
     bool empty() const noexcept { return items_.empty(); }
-    bool contains(EntityId id) const noexcept { return std::ranges::find(items_, id) != items_.end(); }
+    bool contains(EntityId id) const noexcept { return members_.contains(id); }
     // Counts real changes, for whoever polls instead of listening.
     std::uint64_t changes() const noexcept { return changes_; }
     // Replaces the selection with one entity; zero clears it.
@@ -37,10 +39,11 @@ public:
     // Replaces the selection. The last entity becomes the primary one; zeros and repeats are dropped.
     void set(std::span<const EntityId> ids) {
         std::vector<EntityId> unique;
-        for (const auto id : ids) if (id && std::ranges::find(unique, id) == unique.end()) unique.push_back(id);
+        std::unordered_set<EntityId> members;
+        for (const auto id : ids) if (id && members.insert(id).second) unique.push_back(id);
         const EntityId primary = unique.empty() ? 0 : unique.back();
         if (unique == items_ && primary == primary_) return;
-        items_ = std::move(unique); primary_ = primary;
+        items_ = std::move(unique); members_ = std::move(members); primary_ = primary;
         changed();
     }
     void clear() { set(std::span<const EntityId>{}); }
@@ -48,13 +51,12 @@ public:
     void toggle(EntityId id) {
         if (!id) return;
         if (contains(id)) { remove(id); return; }
-        items_.push_back(id); primary_ = id;
+        items_.push_back(id); members_.insert(id); primary_ = id;
         changed();
     }
     void remove(EntityId id) {
-        const auto at = std::ranges::find(items_, id);
-        if (at == items_.end()) return;
-        items_.erase(at);
+        if (!members_.erase(id)) return;
+        items_.erase(std::ranges::find(items_, id));
         if (primary_ == id) primary_ = items_.empty() ? 0 : items_.back();
         changed();
     }
@@ -64,7 +66,8 @@ public:
         for (const auto id : items_) if (keep(id)) kept.push_back(id);
         if (kept.size() == items_.size()) return;
         items_ = std::move(kept);
-        if (std::ranges::find(items_, primary_) == items_.end()) primary_ = items_.empty() ? 0 : items_.back();
+        members_ = std::unordered_set<EntityId>(items_.begin(), items_.end());
+        if (!contains(primary_)) primary_ = items_.empty() ? 0 : items_.back();
         changed();
     }
     // Calls `listener` after each change. Returns the token for unsubscribe().
@@ -76,7 +79,7 @@ public:
 };
 // The selection as Flecs tags on the entities of the scene being shown (Milestone 5, slice 7), for systems and queries
 // that work on the ECS. The SelectionSet stays the source of truth, since it keeps the order and the primary entity. The
-// session makes the tags match it before each frame, and the frame reads them to outline what is selected. They are not
+// session makes the tags match it before each frame, and the frame outlines the same entities. They are not
 // scene components, so nothing saves, copies or undoes them.
 struct SelectedTag {};
 struct PrimarySelectedTag {}; // On the primary entity as well as SelectedTag.

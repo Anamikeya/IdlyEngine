@@ -40,8 +40,9 @@ void walk_tree(std::vector<Node> top, Enter &&enter, Leave &&leave) {
 // Adds `id` and every ancestor of it to `into`: `up(id)` gives the parent, 0 at the root or for one not in the tree.
 // Each walk up stops at the first entity already in, whose ancestors are in too, so adding every entity of a chain
 // passes each link once. (The Scene Hierarchy's search keeps the rows that lead to a match this way.)
-template <class Up>
-void add_with_ancestors(std::set<EntityId> &into, EntityId id, Up &&up) {
+// `into` is a std::set or a std::unordered_set.
+template <class Set, class Up>
+void add_with_ancestors(Set &into, EntityId id, Up &&up) {
     if (!into.insert(id).second) return;
     for (EntityId p = up(id); p && into.insert(p).second; p = up(p)) {}
 }

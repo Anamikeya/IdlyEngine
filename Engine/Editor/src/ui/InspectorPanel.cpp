@@ -424,11 +424,13 @@ void EditorUI::inspector() {
             // The entity itself and its descendants would form a cycle. Found once, down from it: walking up from every
             // entity each frame took entities times depth, and froze the editor on a deep chain.
             const auto own_subtree = with_descendants(session.scene(), {primary.id});
-            for (const auto &e : session.scene().snapshot().entities) {
-                const bool own = own_subtree.contains(e.id);
-                ImGui::PushID(reinterpret_cast<void *>(static_cast<uintptr_t>(e.id)));
-                if (ImGui::Selectable(e.name.c_str(), primary.parent == e.id, own ? ImGuiSelectableFlags_Disabled : 0))
-                    report(session.reparent(primary.id, e.id), "Reparented (world transform kept)");
+            for (const auto id : session.scene().ids()) {
+                const auto entity = session.scene().view(id);
+                if (!entity) continue;
+                const bool own = own_subtree.contains(id);
+                ImGui::PushID(reinterpret_cast<void *>(static_cast<uintptr_t>(id)));
+                if (ImGui::Selectable(entity->name().c_str(), primary.parent == id, own ? ImGuiSelectableFlags_Disabled : 0))
+                    report(session.reparent(primary.id, id), "Reparented (world transform kept)");
                 ImGui::PopID();
             }
             ImGui::EndCombo();
@@ -997,10 +999,13 @@ void EditorUI::script_section() {
                         const std::string label = mixed ? "Multiple Values" : !v.id ? "(none)" : target ? target->name : "(missing: " + std::to_string(v.id) + ")";
                         if (ImGui::BeginCombo("##value", label.c_str(), ImGuiComboFlags_HeightLarge)) {
                             if (ImGui::Selectable("(none)", !mixed && !v.id)) apply(change, decl.name, ScriptValue(EntityLink{}), standard);
-                            for (const auto &e : session.scene().snapshot().entities) {
-                                ImGui::PushID(reinterpret_cast<void *>(static_cast<uintptr_t>(e.id)));
-                                if (ImGui::Selectable(e.name.c_str(), !mixed && e.id == v.id)) apply(change, decl.name, ScriptValue(EntityLink{e.id}), standard);
-                                mark("Details.Script.Entity." + e.name);
+                            for (const auto id : session.scene().ids()) {
+                                const auto entity = session.scene().view(id);
+                                if (!entity) continue;
+                                const std::string name = entity->name(); // A copy: choosing it changes the scene.
+                                ImGui::PushID(reinterpret_cast<void *>(static_cast<uintptr_t>(id)));
+                                if (ImGui::Selectable(name.c_str(), !mixed && id == v.id)) apply(change, decl.name, ScriptValue(EntityLink{id}), standard);
+                                mark("Details.Script.Entity." + name);
                                 ImGui::PopID();
                             }
                             ImGui::EndCombo();

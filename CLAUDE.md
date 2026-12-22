@@ -117,7 +117,8 @@ cmd /c "tools\msvc.cmd ctest --test-dir build-m8-windows-msvc-release -R editor_
 - One program by hand, from its `bin` folder (from the repo root some tests leave `*_tmp` folders behind):
   `.\scripting_tests.exe --list`, `.\scripting_tests.exe --run <case>`, or no arguments for every case.
 - Add a test program with `gameengine_add_test_executable(<name> LABELS ... SOURCES ... LIBRARIES ...)` in
-  `Tests/CMakeLists.txt`. Never remove or weaken an existing test.
+  `Tests/CMakeLists.txt`. Never remove or weaken an existing test. A case that asserts a time goes in its
+  `SERIAL_CASES ...` too: CTest then runs it with no other test beside it.
 
 Writing tests (`#include <engine/test/test.h>`):
 
@@ -208,6 +209,8 @@ before a report; PowerShell `Set-Content`/`>` rewrite them, so use the Edit and 
 - **Every scene change goes through `EditorSession::execute` (the `CommandBus`)** so it is one named undo step. Never
   write `Scene` components directly from editor or tool code. Several commands that belong together are one
   `execute(span, label)` transaction.
+- Code that runs every frame reads the scene with `Scene::view`, `for_each`, `ids` and `children_of`, not `snapshot()`
+  (it copies every entity), and keeps lists keyed on `structure_revision()` (Milestone 12).
 - `EditorSession` runs without a window, so editor behaviour is tested headless (`Tests/Editor/*`).
 - `engine_editor.exe` switches (`Engine/Editor/src/Main.cpp`):
   `--project <folder>`, `--scene <file>`, `--sample`, `--browser`, `--projects-dir <folder>`, `--config-dir <folder>`,

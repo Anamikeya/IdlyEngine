@@ -17,6 +17,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace engine::runtime {
@@ -51,6 +52,7 @@ public:
     // nothing is attached. `records` finds entities, so a frame can use its snapshot. In a frame's view, "scene" is where
     // the frame draws the entity and its parent, and the joint is as drawn.
     std::array<double, 16> attachment_correction(EntityId, const std::function<std::optional<EntityRecord>(EntityId)> &records) const;
+    std::array<double, 16> attachment_correction(EntityId) const; // The same, reading the scene itself.
     // Where the entity is drawn: its scene transform (in a frame's view, where the frame draws it), moved by the joint it
     // or an ancestor is attached to.
     std::optional<WorldTransform> drawn_world(EntityId) const;
@@ -77,6 +79,8 @@ public:
                                                       const std::function<void(const std::string &)> &problem) const;
 
 private:
+    // The parents whose joints things hang from, nearest first, as one matrix.
+    std::array<double, 16> correction_of(const std::vector<std::pair<EntityId, std::string>> &attachments) const;
     const Scene &scene_;
     const GameContent &content_;
     const animation::AnimationSystem &animation_;

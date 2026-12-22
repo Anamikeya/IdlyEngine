@@ -87,23 +87,26 @@ std::optional<int> error_line(std::string_view message) {
     return line;
 }
 
-// The components an entity has, by the names scene_entities filters on.
-std::vector<std::string_view> component_names(const Components &c) {
-    std::vector<std::string_view> names;
-    if (c.mesh) names.push_back("mesh");
-    if (c.camera) names.push_back("camera");
-    if (c.light) names.push_back("light");
-    if (c.body) names.push_back("body");
-    if (!c.colliders.empty()) names.push_back("collider");
-    if (c.environment) names.push_back("environment");
-    if (!c.behaviors.empty()) names.push_back("behavior");
-    if (c.emitter) names.push_back("emitter");
-    if (c.animator) names.push_back("animator");
-    if (c.attach) names.push_back("attach");
-    if (c.ragdoll) names.push_back("ragdoll");
-    if (c.script) names.push_back("script");
-    return names;
-}
+// The components by the names scene_entities filters on, in the order it lists them.
+struct ComponentName {
+    std::string_view name;
+    bool (*on)(const EntityView &);
+};
+template <class Component> bool has_component(const EntityView &e) { return e.get<Component>() != nullptr; }
+constexpr ComponentName component_table[] = {
+    {"mesh", has_component<MeshComponent>},
+    {"camera", has_component<CameraComponent>},
+    {"light", has_component<LightComponent>},
+    {"body", has_component<RigidBodyComponent>},
+    {"collider", [](const EntityView &e) { return !e.colliders().empty(); }},
+    {"environment", has_component<EnvironmentComponent>},
+    {"behavior", [](const EntityView &e) { return !e.behaviors().empty(); }},
+    {"emitter", has_component<ParticleEmitterComponent>},
+    {"animator", has_component<AnimatorComponent>},
+    {"attach", has_component<AttachToBoneComponent>},
+    {"ragdoll", has_component<RagdollComponent>},
+    {"script", has_component<ScriptComponent>},
+};
 
 std::string ref_text(const AssetRef &ref) {
     if (ref.empty()) return "-";
@@ -187,16 +190,16 @@ Json components_as_text(const EntityRecord &r) {
 }
 
 // Every asset reference an entity holds, to say which entities use an asset.
-bool references(const Components &c, std::uint64_t id) {
+bool references(const EntityView &e, std::uint64_t id) {
     const auto is = [&](const AssetRef &ref) { return ref.id == id; };
-    if (c.mesh && (is(c.mesh->mesh_asset) || is(c.mesh->texture) || is(c.mesh->material) ||
-                   std::ranges::any_of(c.mesh->material_slots, [&](const MaterialSlot &s) { return is(s.material); })))
+    if (const auto *mesh = e.get<MeshComponent>();
+        mesh && (is(mesh->mesh_asset) || is(mesh->texture) || is(mesh->material) || std::ranges::any_of(mesh->material_slots, [&](const MaterialSlot &s) { return is(s.material); })))
         return true;
-    if (c.emitter && is(c.emitter->effect)) return true;
-    if (c.animator && (is(c.animator->clips) || is(c.animator->graph))) return true;
-    if (c.environment && is(c.environment->image)) return true;
-    if (c.script && is(c.script->script)) return true;
-    if (std::ranges::any_of(c.colliders, [&](const ColliderComponent &k) { return is(k.model); })) return true;
+    if (const auto *emitter = e.get<ParticleEmitterComponent>(); emitter && is(emitter->effect)) return true;
+    if (const auto *animator = e.get<AnimatorComponent>(); animator && (is(animator->clips) || is(animator->graph))) return true;
+    if (const auto *environment = e.get<EnvironmentComponent>(); environment && is(environment->image)) return true;
+    if (const auto *script = e.get<ScriptComponent>(); script && is(script->script)) return true;
+    if (std::ranges::any_of(e.colliders(), [&](const ColliderComponent &k) { return is(k.model); })) return true;
     return false;
 }
 
@@ -616,18 +619,19 @@ struct Tools {
         const auto wanted = string_argument(arguments, "component");
         const auto cursor = std::size_t(integer_argument(arguments, "cursor", 0));
         const auto limit = std::size_t(integer_argument(arguments, "limit", 200));
-        const auto snapshot = s.scene().snapshot();
+        const auto *only = wanted.empty() ? nullptr : std::ranges::find(component_table, std::string_view(wanted), &ComponentName::name);
         Json page = Json::array();
         std::size_t matched = 0;
-        for (const auto &e : snapshot.entities) {
-            const auto names = component_names(e.components);
-            if (!contains_any_case(e.name, filter)) continue;
-            if (!wanted.empty() && std::ranges::find(names, std::string_view(wanted)) == names.end()) continue;
-            if (matched++ < cursor || page.size() >= limit) continue;
+        // The cursor counts matches, so the ones before it are counted but not read.
+        s.scene().for_each([&](const EntityView &e) {
+            if (!contains_any_case(e.name(), filter)) return;
+            if (only && (only == std::end(component_table) || !only->on(e))) return;
+            if (matched++ < cursor || page.size() >= limit) return;
             Json components = Json::array();
-            for (const auto name : names) components.push(name);
-            page.push(Json::object({{"id", std::uint64_t(e.id)}, {"name", e.name}, {"parent", std::uint64_t(e.parent)}, {"components", std::move(components)}}));
-        }
+            for (const auto &component : component_table)
+                if (component.on(e)) components.push(component.name);
+            page.push(Json::object({{"id", std::uint64_t(e.id())}, {"name", e.name()}, {"parent", std::uint64_t(e.parent())}, {"components", std::move(components)}}));
+        });
         const auto end = cursor + page.size();
         return ToolResult::json(Json::object({{"scene", s.play_state() == PlayState::Editing ? "editor" : "running"},
                                               {"total", std::uint64_t(matched)},
@@ -640,11 +644,11 @@ struct Tools {
         EntityId id = entity_id_argument(arguments, "id");
         const auto name = string_argument(arguments, "name");
         if (id == 0 && name.empty()) return ToolResult::error("entity_get needs an id or a name");
-        const auto snapshot = scene.snapshot();
         if (id == 0) {
             std::vector<EntityId> found;
-            for (const auto &e : snapshot.entities)
-                if (e.name == name) found.push_back(e.id);
+            scene.for_each([&](const EntityView &e) {
+                if (e.name() == name) found.push_back(e.id());
+            });
             if (found.empty()) return ToolResult::error("No entity is called \"" + name + "\"");
             if (found.size() > 1) {
                 std::string ids;
@@ -656,8 +660,8 @@ struct Tools {
         const auto record = scene.inspect(id);
         if (!record) return ToolResult::error("No entity has the id " + std::to_string(id));
         Json children = Json::array();
-        for (const auto &e : snapshot.entities)
-            if (e.parent == id) children.push(std::uint64_t(e.id));
+        if (const auto *under = scene.children_of(id))
+            for (const auto child : *under) children.push(std::uint64_t(child));
         Json world;
         if (const auto w = scene.world_transform(id)) world = Json::object({{"position", vec3(w->matrix[12], w->matrix[13], w->matrix[14])}});
         return ToolResult::json(Json::object({{"id", std::uint64_t(id)},
@@ -699,8 +703,9 @@ struct Tools {
         const auto meta = find_asset(text);
         if (!meta) return ToolResult::error("No asset " + text + " in the project; assets_list names them");
         Json used_by = Json::array();
-        for (const auto &e : s.scene().snapshot().entities)
-            if (references(e.components, meta->id.value)) used_by.push(std::uint64_t(e.id));
+        s.scene().for_each([&](const EntityView &e) {
+            if (references(e, meta->id.value)) used_by.push(std::uint64_t(e.id()));
+        });
         Json info = Json::object({{"id", assets::to_string(meta->id)},
                                   {"path", meta->path},
                                   {"type", lowered(assets::to_string(meta->type))},

@@ -878,15 +878,13 @@ std::string EditorUI::ragdoll_fields() const {
     const auto id = session.selection();
     const auto record = session.scene().inspect(id);
     const auto &ragdoll = record ? record->components.ragdoll : std::nullopt;
-    std::size_t with = 0;
-    for (const auto &e : session.scene().snapshot().entities) with += e.components.ragdoll.has_value();
     const auto plan = ragdoll ? session.ragdoll_plan(id) : std::nullopt;
     double top = -1e9;
     for (const auto &line : session.bone_lines(id)) top = std::max({top, line.from.y, line.to.y});
     char height[32] = "-";
     if (top > -1e9) std::snprintf(height, sizeof height, "%.3f", top);
     const auto d = session.physics_bridge().diagnostics();
-    return " ragdolls=" + std::to_string(with) + " ragdoll_trigger=" + (ragdoll ? std::to_string(int(ragdoll->trigger)) : std::string("-")) +
+    return " ragdolls=" + std::to_string(session.ragdolls().size()) + " ragdoll_trigger=" + (ragdoll ? std::to_string(int(ragdoll->trigger)) : std::string("-")) +
            " ragdoll_bones=" + (ragdoll ? std::to_string(ragdoll->bones.size()) : std::string("-")) +
            " ragdoll_bodies=" + (plan ? std::to_string(plan->bodies.size()) : std::string("-")) +
            " ragdolled=" + std::to_string(session.ragdolled_entities().size()) + " ragdoll_parts=" + std::to_string(d.ragdoll_parts) +

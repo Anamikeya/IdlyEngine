@@ -146,6 +146,13 @@ void CommandBus::merge(History &into, std::vector<Delta> deltas) {
             existing->after = std::move(delta.after);
     }
 }
+void CommandBus::tell(const std::vector<Delta> &deltas, bool backwards) const {
+    if (!listener_)
+        return;
+    const auto pointer = [](const std::optional<EntityRecord> &record) { return record ? &*record : nullptr; };
+    for (const auto &d : deltas)
+        listener_(d.id, pointer(backwards ? d.after : d.before), pointer(backwards ? d.before : d.after));
+}
 void CommandBus::record(History history) {
     redo_.clear();
     if (!history_limit_)
@@ -202,7 +209,9 @@ Result<Receipt> CommandBus::abort_transaction(const Context &ctx) {
     auto applied = scene_.commit(snapshot(staged, current.next_id));
     if (!applied)
         return applied.error();
-    return Receipt{++revision_, {}, history.deltas.size()};
+    ++revision_;
+    tell(history.deltas, true);
+    return Receipt{revision_, {}, history.deltas.size()};
 }
 Result<Receipt> CommandBus::execute(const Context &ctx, std::uint64_t expected,
                                     std::span<const Command> batch, std::string_view name) {
@@ -348,6 +357,8 @@ Result<Receipt> CommandBus::execute(const Context &ctx, std::uint64_t expected,
 Receipt CommandBus::finish(History history, Receipt receipt, std::size_t changed) {
     receipt.revision = ++revision_;
     receipt.changed_entities = changed;
+    if (history_limit_)
+        tell(history.deltas, false); // Before the deltas move into the history below.
     if (open_) {
         // Physics publishes through a history-free bus every tick, so nothing is kept where it cannot be used.
         if (history_limit_)
@@ -462,6 +473,7 @@ Result<Receipt> CommandBus::replay(const Context &ctx, std::uint64_t expected, b
     if (!applied)
         return applied.error();
     Receipt r{++revision_, {}, from.back().deltas.size()};
+    tell(from.back().deltas, is_undo);
     to.push_back(std::move(from.back()));
     from.pop_back();
     return r;

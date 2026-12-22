@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <stdexcept>
 
@@ -91,9 +92,12 @@ const char* cause_name(gameplay::DamageCause cause)
 std::unique_ptr<ScriptWorld> ScriptWorld::create(Scene& scene, commands::CommandBus& bus, physics::ScenePhysics& physics,
 	gameplay::Game* game, std::chrono::nanoseconds fixed_step, Setup setup)
 {
-	const auto snapshot = scene.snapshot();
-	const bool scripted = std::any_of(snapshot.entities.begin(), snapshot.entities.end(),
-		[](const EntityRecord& e) { return e.components.script && !e.components.script->script.empty(); });
+	bool scripted = false;
+	scene.for_each([&](const EntityView& e) {
+		const auto* script = e.get<ScriptComponent>();
+		scripted = script && !script->script.empty();
+		return !scripted;
+	});
 	if (!scripted) return nullptr;
 	auto world = std::unique_ptr<ScriptWorld>(new ScriptWorld(scene, bus, physics, game, std::chrono::duration<double>(fixed_step).count(), std::move(setup)));
 	world->attach_new();
@@ -111,13 +115,16 @@ ScriptWorld::~ScriptWorld() = default;
 
 void ScriptWorld::attach_new()
 {
-	for (const auto& e : scene_.snapshot().entities) {
-		if (!e.components.script || e.components.script->script.empty() || runtime_->has_instance(e.id)) continue;
-		const auto& component = *e.components.script;
+	// Listed first: attaching runs a script's file, which must not find the scene being read.
+	std::vector<std::pair<EntityId, ScriptComponent>> fresh;
+	scene_.for_each([&](const EntityView& e) {
+		if (const auto* script = e.get<ScriptComponent>(); script && !script->script.empty() && !runtime_->has_instance(e.id())) fresh.emplace_back(e.id(), *script);
+	});
+	for (const auto& [id, component] : fresh) {
 		std::string name = setup_.names ? setup_.names(component.script) : std::string();
 		if (name.empty()) name = "/Game/" + component.script.path;
 		// A script that cannot load is reported by the runtime; the entity simply runs nothing.
-		if (runtime_->attach(e.id, name, overrides_of(component, setup_.names))) waiting_.insert(e.id);
+		if (runtime_->attach(id, name, overrides_of(component, setup_.names))) waiting_.insert(id);
 	}
 }
 
@@ -292,9 +299,29 @@ std::string ScriptWorld::name(EntityId entity) const { return record(entity)->na
 
 EntityId ScriptWorld::find(std::string_view name) const
 {
-	for (const auto& e : scene_.snapshot().entities)
-		if (e.name == name && !destroyed_.contains(e.id)) return e.id;
-	return 0;
+	const auto standing = [this](EntityId id) { return !destroyed_.contains(id); };
+	const auto revision = scene_.structure_revision();
+	if (names_revision_ == revision) {
+		const auto found = by_name_.find(std::string(name));
+		if (found == by_name_.end()) return 0;
+		const auto first = std::ranges::find_if(found->second, standing);
+		return first == found->second.end() ? 0 : *first;
+	}
+	// The first look after a change goes through the names; from the second on an index of them answers, so neither a
+	// script that looks once a change nor one that looks every tick pays for the other.
+	if (searched_revision_ == revision) {
+		by_name_.clear();
+		scene_.for_each([&](const EntityView& e) { by_name_[e.name()].push_back(e.id()); });
+		names_revision_ = revision;
+		return find(name);
+	}
+	searched_revision_ = revision;
+	EntityId found = 0;
+	scene_.for_each([&](const EntityView& e) {
+		if (e.name() == name && standing(e.id())) found = e.id();
+		return found == 0;
+	});
+	return found;
 }
 
 EntityId ScriptWorld::parent(EntityId entity) const { return scene_.parent_of(entity).value(); }
@@ -302,8 +329,8 @@ EntityId ScriptWorld::parent(EntityId entity) const { return scene_.parent_of(en
 std::vector<EntityId> ScriptWorld::children(EntityId entity) const
 {
 	std::vector<EntityId> kids;
-	for (const auto& e : scene_.snapshot().entities)
-		if (e.parent == entity && !destroyed_.contains(e.id)) kids.push_back(e.id);
+	if (const auto* under = scene_.children_of(entity))
+		std::ranges::copy_if(*under, std::back_inserter(kids), [this](EntityId id) { return !destroyed_.contains(id); });
 	return kids;
 }
 

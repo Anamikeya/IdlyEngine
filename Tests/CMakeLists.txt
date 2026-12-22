@@ -219,7 +219,8 @@ if(TARGET engine_editor_session)
 	gameengine_add_test_executable(editor_ux_tests
 		LABELS editor unit
 		SOURCES Editor/editor_ux_tests.cpp
-		LIBRARIES engine_editor_session)
+		LIBRARIES engine_editor_session
+		SERIAL_CASES editing_twenty_thousand_pieces_meets_its_times)
 	target_compile_definitions(editor_ux_tests PRIVATE "GAMEENGINE_TEST_DOCS_DIR=\"${CMAKE_SOURCE_DIR}/docs\"")
 	gameengine_add_test_executable(editor_viewport_tests
 		LABELS editor unit
@@ -269,7 +270,8 @@ if(TARGET engine_editor_session)
 			TIMEOUT 180
 			LABELS editor integration
 			SOURCES Editor/editor_remote_tests.cpp
-			LIBRARIES engine_editor_session)
+			LIBRARIES engine_editor_session
+			SERIAL_CASES a_page_of_twenty_thousand_entities_meets_its_time)
 		target_include_directories(editor_remote_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Remote")
 		target_compile_definitions(editor_remote_tests PRIVATE "GAMEENGINE_TEST_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\""
 			"ENGINE_MCP_EXE=\"$<TARGET_FILE:engine_mcp>\"")

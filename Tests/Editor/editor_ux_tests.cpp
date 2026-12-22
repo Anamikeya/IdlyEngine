@@ -5,13 +5,17 @@
 #include <engine/editor/EditorCommands.hpp>
 #include <engine/editor/EditorPrefs.hpp>
 #include <engine/editor/EditorSession.hpp>
+#include <engine/editor/FuzzyMatch.hpp>
+#include <engine/editor/HierarchyRows.hpp>
 #include <engine/editor/PropertyMeta.hpp>
 
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <optional>
 #include <span>
 #include <sstream>
 #include <string>
@@ -552,6 +556,422 @@ ENGINE_TEST(dirty_follows_transactions_and_undo) {
 	ENGINE_CHECK(!s.dirty());
 }
 
+// ---- Dirty, kept entity by entity (Milestone 12, slice 1a) ----
+namespace {
+// What dirty() did before: the whole scene against a copy of it as saved.
+struct SavedCopy {
+	std::vector<EntityRecord> entities;
+	void save(const EditorSession& s) { entities = s.editor_scene().snapshot().entities; }
+	bool differs(const EditorSession& s) const { return s.editor_scene().snapshot().entities != entities; }
+};
+}
+ENGINE_TEST(moving_back_to_where_it_was_saved_is_clean) {
+	EditorSession s;
+	const auto id = make(s, "A");
+	s.mark_clean();
+	Transform away = *s.scene().local_transform(id), home = away;
+	away.position.x += 1;
+	ENGINE_REQUIRE(s.execute(commands::SetTransform{id, away}));
+	ENGINE_CHECK(s.dirty());
+	ENGINE_REQUIRE(s.execute(commands::SetTransform{id, home}));
+	ENGINE_CHECK(!s.dirty());
+	// Deleted and made again it has another ID, so it is another entity.
+	ENGINE_REQUIRE(s.execute(commands::DeleteEntity{id}));
+	ENGINE_CHECK(s.dirty());
+	ENGINE_REQUIRE(s.undo());
+	ENGINE_CHECK(!s.dirty());
+	// Made and deleted again: nothing is left of it.
+	const auto passing = make(s, "Passing");
+	ENGINE_CHECK(s.dirty());
+	ENGINE_REQUIRE(s.execute(commands::DeleteEntity{passing}));
+	ENGINE_CHECK(!s.dirty());
+}
+ENGINE_TEST(dirty_across_undo_past_a_save) {
+	EditorSession s;
+	const auto id = make(s, "A");
+	ENGINE_REQUIRE(s.execute(commands::RenameEntity{id, "B"}));
+	s.mark_clean();
+	ENGINE_REQUIRE(s.undo()); // Before the save now.
+	ENGINE_CHECK(s.dirty());
+	ENGINE_REQUIRE(s.undo()); // The entity itself is gone.
+	ENGINE_CHECK(s.dirty());
+	ENGINE_REQUIRE(s.redo());
+	ENGINE_CHECK(s.dirty());
+	ENGINE_REQUIRE(s.redo());
+	ENGINE_CHECK(!s.dirty());
+}
+ENGINE_TEST(dirty_after_save_load_new_scene_and_play) {
+	const auto folder = fresh_folder("dirty");
+	EditorSession s;
+	const auto id = make(s, "A");
+	ENGINE_CHECK(s.dirty());
+	ENGINE_REQUIRE(s.save(folder / "a.scene"));
+	ENGINE_CHECK(!s.dirty());
+	ENGINE_REQUIRE(s.execute(commands::RenameEntity{id, "B"}));
+	ENGINE_CHECK(s.dirty());
+	ENGINE_CHECK(!s.save(folder / "no such folder" / "b.scene")); // A save that failed leaves it dirty.
+	ENGINE_CHECK(s.dirty());
+	ENGINE_REQUIRE(s.load(folder / "a.scene"));
+	ENGINE_CHECK(!s.dirty());
+	// Play changes a copy; the editor's scene stays as clean, or as dirty, as it was.
+	ENGINE_REQUIRE(s.play());
+	ENGINE_REQUIRE(s.execute(commands::RenameEntity{id, "Runtime"}));
+	ENGINE_REQUIRE(s.create("Runtime only"));
+	ENGINE_CHECK(!s.dirty());
+	ENGINE_REQUIRE(s.stop());
+	ENGINE_CHECK(!s.dirty());
+	ENGINE_REQUIRE(s.execute(commands::RenameEntity{id, "C"}));
+	ENGINE_REQUIRE(s.play());
+	ENGINE_CHECK(s.dirty());
+	ENGINE_REQUIRE(s.stop());
+	ENGINE_CHECK(s.dirty());
+	ENGINE_REQUIRE(s.new_scene());
+	ENGINE_CHECK(!s.dirty());
+	ENGINE_REQUIRE(s.undo()); // Back to the scene before, which is not what the new document starts from.
+	ENGINE_CHECK(s.dirty());
+	std::filesystem::remove_all(folder);
+}
+ENGINE_TEST(dirty_agrees_with_comparing_whole_scenes) {
+	EditorSession s;
+	SavedCopy saved;
+	std::vector<EntityId> ids;
+	for (int i = 0; i < 12; ++i) ids.push_back(make(s, "E" + std::to_string(i), i % 3 ? ids.back() : 0));
+	s.mark_clean(); saved.save(s);
+	std::uint32_t seed = 12345;
+	const auto roll = [&](std::uint32_t n) { seed = seed * 1664525u + 1013904223u; return (seed >> 16) % n; };
+	int clean = 0, dirty = 0;
+	for (int step = 0; step < 1500; ++step) {
+		const auto alive = s.scene().ids();
+		const EntityId id = alive.empty() ? 0 : alive[roll(std::uint32_t(alive.size()))];
+		switch (roll(9)) {
+		case 0: case 1: { // Few places and names, so entities come back to how they were saved.
+			if (!id) break;
+			auto t = *s.scene().local_transform(id);
+			t.position.x = double(roll(2));
+			ENGINE_REQUIRE(s.execute(commands::SetTransform{id, t}));
+			break;
+		}
+		case 2: if (id) ENGINE_REQUIRE(s.execute(commands::RenameEntity{id, "N" + std::to_string(roll(2))})); break;
+		case 3: if (alive.size() < 20) ENGINE_REQUIRE(s.create("Made")); break;
+		case 4: if (id && roll(3) == 0) ENGINE_REQUIRE(s.execute(commands::DeleteEntity{id})); break;
+		case 5: case 6: if (s.can_undo()) ENGINE_REQUIRE(s.undo()); break;
+		case 7: if (s.can_redo()) ENGINE_REQUIRE(s.redo()); break;
+		default: { // A transaction of several, sometimes taken back.
+			if (!id) break;
+			ScopedTransaction t(s, "Several");
+			ENGINE_REQUIRE(s.execute(commands::RenameEntity{id, "T"}));
+			ENGINE_REQUIRE(s.create("In it"));
+			ENGINE_CHECK_EQ(s.dirty(), saved.differs(s));
+			if (roll(2)) t.cancel();
+		}
+		}
+		if (roll(40) == 0) { s.mark_clean(); saved.save(s); }
+		const bool expected = saved.differs(s);
+		ENGINE_CHECK_EQ(s.dirty(), expected);
+		++(expected ? dirty : clean);
+	}
+	ENGINE_CHECK(clean > 50);
+	ENGINE_CHECK(dirty > 50);
+}
+
+// ---- What a frame keeps between frames ----
+ENGINE_TEST(a_frame_from_kept_lists_equals_a_fresh_one) {
+	EditorSession s;
+	const auto same = [&](const char* when) {
+		EditorSession fresh; // Nothing kept: it makes every list anew.
+		ENGINE_REQUIRE(fresh.execute(commands::ReplaceScene{s.scene().snapshot()}));
+		fresh.selection_set().set(std::span<const EntityId>(s.selected().items()));
+		fresh.camera = s.camera;
+		const auto kept = s.frame(1.5), made = fresh.frame(1.5);
+		ENGINE_REQUIRE(kept);
+		ENGINE_REQUIRE(made);
+		const auto &a = *kept.value(), &b = *made.value();
+		bool equal = a.objects.size() == b.objects.size() && a.lights.size() == b.lights.size() && a.environment.ev100 == b.environment.ev100;
+		for (std::size_t i = 0; equal && i < a.objects.size(); ++i)
+			equal = a.objects[i].entity == b.objects[i].entity && a.objects[i].world.matrix == b.objects[i].world.matrix && a.objects[i].outline == b.objects[i].outline &&
+					a.objects[i].mesh.index == b.objects[i].mesh.index && a.objects[i].surface.roughness == b.objects[i].surface.roughness &&
+					a.objects[i].surface.linear_color.x == b.objects[i].surface.linear_color.x;
+		for (std::size_t i = 0; equal && i < a.lights.size(); ++i)
+			equal = a.lights[i].entity == b.lights[i].entity && a.lights[i].intensity == b.lights[i].intensity && a.lights[i].position.x == b.lights[i].position.x;
+		if (!equal) test::report_failure(__FILE__, __LINE__, std::string("a kept frame differs ") + when);
+		ENGINE_CHECK((s.markers() == fresh.markers()));
+		ENGINE_CHECK_EQ(s.environment_entity(), fresh.environment_entity());
+		ENGINE_CHECK(s.asset_problems() == fresh.asset_problems());
+	};
+	const auto root = make(s, "Root"), child = make(s, "Child", root), grandchild = make(s, "Grandchild", child), other = make(s, "Other");
+	same("at first");
+	auto t = *s.scene().local_transform(root);
+	t.position.x = 4;
+	ENGINE_REQUIRE(s.execute(commands::SetTransform{root, t}));
+	same("after a move");
+	const EntityId both[] = {other, root};
+	s.selection_set().set(std::span<const EntityId>(both));
+	same("with a group selected");
+	s.selection_set().toggle(child);
+	same("with a child selected under a selected one");
+	ENGINE_REQUIRE(s.execute(commands::SetParent{grandchild, other}));
+	same("after moving to another parent");
+	ENGINE_REQUIRE(s.execute(commands::SetMesh{other, MeshComponent{BuiltinMesh::Sphere, {0.5, 0, 0}, 0.25, 0}}));
+	same("after a mesh changed");
+	ENGINE_REQUIRE(s.execute(commands::SetLight{child, LightComponent{LightType::Point, {1, 1, 1}, 900, 5}}));
+	EnvironmentComponent dim;
+	dim.ev100 = 9;
+	ENGINE_REQUIRE(s.set_environment(dim));
+	same("with a light and an environment");
+	auto missing = MeshComponent{};
+	missing.mesh_asset = AssetRef{77, "models/gone.glb"};
+	ENGINE_REQUIRE(s.execute(commands::SetMesh{root, missing}));
+	same("with a model that is not there");
+	ENGINE_CHECK(!s.asset_problems().empty());
+	same("again, the problem said again");
+	ENGINE_REQUIRE(s.undo());
+	ENGINE_REQUIRE(s.execute(commands::DeleteEntity{root}));
+	same("after a delete");
+	ENGINE_REQUIRE(s.undo());
+	same("after undoing it");
+	s.set_hidden(other, true);
+	const auto hidden = s.frame(1.5);
+	ENGINE_REQUIRE(hidden);
+	ENGINE_CHECK(std::ranges::none_of(hidden.value()->objects, [&](const auto& o) { return o.entity == other; }));
+}
+
+ENGINE_TEST(a_frame_from_kept_lists_follows_the_asset_folder) {
+	// The models as resolved are kept until the asset folder's content may have changed: a frame after a rescan, a reload, a
+	// material draft or a trim is the one a session that kept nothing makes. Quick Open's list is kept until
+	// catalogue_revision() changes, so that has to change whenever the assets' names do.
+	const auto folder = fresh_folder("kept-assets");
+	const auto write = [&](const char* name, const std::string& text) { std::ofstream(folder / "Assets" / name, std::ios::binary) << text; };
+	const auto triangle = [](int size) { return "v 0 0 0\nv " + std::to_string(size) + " 0 0\nv 0 " + std::to_string(size) + " 0\nf 1 2 3\n"; };
+	const auto pixel = [](char red) { return std::string("P6\n1 1\n255\n") + red + "\x10\x20"; };
+	std::filesystem::create_directories(folder / "Assets");
+	write("here.obj", triangle(1));
+	EditorSession s;
+	ENGINE_REQUIRE(s.open_project(folder));
+	const auto id_of = [&](std::string_view path) {
+		for (const auto& meta : s.assets()) if (meta.path == path) return meta.id;
+		return assets::AssetId{};
+	};
+	// What is drawn, by value: handles count the reloads a session has seen, so they differ from a fresh session's.
+	const auto drawn = [](EditorSession& session) {
+		const auto frame = session.frame(1.5);
+		ENGINE_REQUIRE(frame);
+		std::ostringstream out;
+		const auto& held = session.resources();
+		const auto color = [&](const Vec3& c) { out << ' ' << c.x << ',' << c.y << ',' << c.z; };
+		const auto image = [&](renderer::TextureHandle handle) {
+			const auto data = held.find(handle);
+			out << (handle.index ? data ? " image " + std::to_string(int(data->pixels.at(0))) : " stale image" : " no image");
+		};
+		for (const auto& o : frame.value()->objects) {
+			out << o.entity;
+			if (o.mesh.index < renderer::ResourceRegistry::first_index) out << " built-in " << o.mesh.index;
+			else if (const auto mesh = held.find(o.mesh)) out << " model " << mesh->bounds.max[0];
+			else out << " stale model";
+			color(o.surface.linear_color);
+			image(o.surface.texture);
+			if (o.material.index < renderer::ResourceRegistry::first_index) out << " built-in material";
+			else if (const auto* material = held.find(o.material)) { color(material->base_color); image(material->base_color_map); }
+			else out << " stale material";
+			out << '\n';
+		}
+		for (const auto& problem : session.asset_problems()) out << problem << '\n';
+		return out.str();
+	};
+	std::optional<std::pair<assets::AssetId, assets::MaterialData>> draft;
+	std::string last;
+	const auto same = [&](const char* when, bool changed) {
+		EditorSession fresh;
+		ENGINE_REQUIRE(fresh.open_project(folder));
+		ENGINE_REQUIRE(fresh.execute(commands::ReplaceScene{s.scene().snapshot()}));
+		if (draft) ENGINE_REQUIRE(fresh.preview_material(draft->first, draft->second));
+		const auto structure = s.scene().structure_revision();
+		const auto kept = drawn(s), made = drawn(fresh);
+		if (kept != made) test::report_failure(__FILE__, __LINE__, std::string("a kept frame differs ") + when + ":\n" + kept + "from\n" + made);
+		if ((kept != last) != changed) test::report_failure(__FILE__, __LINE__, std::string("the frame ") + (changed ? "did not change " : "changed ") + when + ":\n" + kept);
+		ENGINE_CHECK_EQ(s.scene().structure_revision(), structure);
+		last = kept;
+	};
+	std::vector<std::string> names;
+	auto catalogue = s.catalogue_revision();
+	const auto listed = [&](const char* when) {
+		std::vector<std::string> now;
+		for (const auto& meta : s.assets()) now.push_back(meta.path);
+		ENGINE_CHECK(now != names); // The step is one that changes the list.
+		if (s.catalogue_revision() == catalogue) test::report_failure(__FILE__, __LINE__, std::string("the catalogue's revision is the same ") + when);
+		names = now;
+		catalogue = s.catalogue_revision();
+	};
+	const auto a = make(s, "Here"), b = make(s, "Late");
+	auto mesh = MeshComponent{};
+	mesh.mesh_asset = AssetRef{id_of("here.obj").value, "here.obj"};
+	ENGINE_REQUIRE(s.execute(commands::SetMesh{a, mesh}));
+	mesh.mesh_asset = AssetRef{77, "late.obj"};
+	mesh.texture = AssetRef{78, "skin.ppm"};
+	ENGINE_REQUIRE(s.execute(commands::SetMesh{b, mesh}));
+	same("with a model and an image missing", true);
+	ENGINE_CHECK_EQ(s.asset_problems().size(), std::size_t{2});
+	same("again", false);
+	// The scene is not touched from here to the trim: only the asset folder changes.
+	write("late.obj", triangle(2));
+	write("skin.ppm", pixel('\x40'));
+	ENGINE_REQUIRE(s.rescan_assets());
+	listed("after a rescan");
+	same("once the files are there and scanned", true);
+	ENGINE_CHECK(s.asset_problems().empty());
+	write("late.obj", triangle(3));
+	ENGINE_REQUIRE(s.reload_asset(id_of("late.obj")));
+	same("after the model was reloaded", true);
+	write("skin.ppm", pixel('\x50'));
+	ENGINE_REQUIRE(s.reload_asset(id_of("skin.ppm")));
+	same("after the image was reloaded", true);
+	std::filesystem::remove(folder / "Assets" / "late.obj");
+	ENGINE_REQUIRE(s.rescan_assets());
+	listed("after a file went");
+	same("with the model gone again", true);
+	write("late.obj", triangle(3));
+	ENGINE_REQUIRE(s.rescan_assets());
+	listed("after it came back");
+	same("with it back", true);
+	// A material, its drafts, and the image it uses.
+	assets::MaterialData look;
+	look.base_color = {0.25f, 0.5f, 0.75f, 1};
+	const auto material = s.create_material("Paint", look);
+	ENGINE_REQUIRE(material);
+	listed("after making a material");
+	ENGINE_REQUIRE(s.assign_material(a, material.value()));
+	same("with a material", true);
+	look.base_color = {1, 0, 0, 1};
+	draft.emplace(material.value(), look);
+	ENGINE_REQUIRE(s.preview_material(material.value(), look));
+	same("with a draft of it", true);
+	s.discard_material_draft(material.value());
+	draft.reset();
+	same("with the draft dropped", true);
+	look.base_color_map = assets::MaterialTexture{id_of("skin.ppm"), "skin.ppm"};
+	ENGINE_REQUIRE(s.save_material(material.value(), look));
+	same("with the material saved", true);
+	ENGINE_REQUIRE(s.undo());
+	same("with that undone", true);
+	// Trimming lets go of what nothing uses; what is used, or used again, still draws.
+	(void)s.release_unused_assets();
+	same("after a trim", false);
+	ENGINE_REQUIRE(s.execute(commands::SetMesh{b, MeshComponent{}}));
+	same("without the model", true);
+	(void)s.release_unused_assets();
+	ENGINE_REQUIRE(s.undo());
+	same("after a trim and an undo", true);
+	ENGINE_REQUIRE(s.rename_asset(id_of("late.obj"), "moved.obj"));
+	listed("after a rename");
+	same("after a rename", false);
+	std::filesystem::remove_all(folder);
+}
+
+// ---- The Scene Hierarchy's rows ----
+namespace {
+// The rows as text: "0 A", "1  B" and so on, folders in brackets, closed ones with a plus.
+std::vector<std::string> as_text(const HierarchyRows& rows, const EditorSession& s) {
+	std::vector<std::string> out;
+	for (const auto& row : rows.rows()) {
+		const std::string name = row.folder ? "[" + s.view_state().folders.find(row.id)->name + "]" : std::string(s.scene().view(row.id)->name());
+		out.push_back((row.place < 0 ? "-" : std::to_string(row.place)) + std::string(std::size_t(row.depth) + 1, ' ') + name + (row.open || row.leaf ? "" : " +"));
+	}
+	return out;
+}
+const HierarchyRow& row_named(const HierarchyRows& rows, EntityId id) { return rows.rows().at(rows.row_of(id)); }
+}
+ENGINE_TEST(hierarchy_rows_are_in_tree_order) {
+	EditorSession s;
+	const auto a = make(s, "A"), b = make(s, "B"), a1 = make(s, "A1", a), b1 = make(s, "B1", b), a11 = make(s, "A11", a1), a2 = make(s, "A2", a);
+	HierarchyRows rows;
+	const auto update = [&](const HierarchyFilter& filter = {}) { rows.update(s.scene(), s.view_state().folders, s.folders_revision(), filter); return as_text(rows, s); };
+	ENGINE_CHECK((update() == std::vector<std::string>{"0 A", "1  A1", "2   A11", "3  A2", "4 B", "5  B1"}));
+	// Closed: what is under it is not there, and the places count on without it.
+	rows.set_open(row_named(rows, a), false);
+	ENGINE_CHECK((update() == std::vector<std::string>{"0 A +", "1 B", "2  B1"}));
+	ENGINE_CHECK_EQ(rows.row_of(a11), rows.rows().size());
+	// Shift+click ranges over the rows there are, either way round; not when one has no row.
+	ENGINE_CHECK((rows.between(b1, a) == std::vector<EntityId>{a, b, b1}));
+	ENGINE_CHECK(rows.between(a11, b).empty());
+	// Selecting something inside opens what is above it, and only that.
+	rows.set_open(row_named(rows, b), false);
+	rows.reveal(s.scene(), s.view_state().folders, a11);
+	ENGINE_CHECK((update() == std::vector<std::string>{"0 A", "1  A1", "2   A11", "3  A2", "4 B +"}));
+	// Made again only when something it is made from changed: a move is not.
+	const auto builds = rows.builds();
+	auto t = *s.scene().local_transform(a2);
+	t.position.x = 3;
+	ENGINE_REQUIRE(s.execute(commands::SetTransform{a2, t}));
+	(void)update();
+	ENGINE_CHECK_EQ(rows.builds(), builds);
+	ENGINE_REQUIRE(s.execute(commands::RenameEntity{a2, "Z"}));
+	ENGINE_CHECK((update() == std::vector<std::string>{"0 A", "1  A1", "2   A11", "3  Z", "4 B +"}));
+	// The search: matches and what leads to them, open, and open afterwards.
+	ENGINE_CHECK((update({"b1"}) == std::vector<std::string>{"0 B", "1  B1"}));
+	ENGINE_CHECK((update() == std::vector<std::string>{"0 A", "1  A1", "2   A11", "3  Z", "4 B", "5  B1"}));
+	ENGINE_CHECK(update({"nothing like it"}).empty());
+	ENGINE_REQUIRE(s.execute(commands::SetMesh{a11, std::nullopt}));
+	ENGINE_REQUIRE(s.execute(commands::SetLight{a11, LightComponent{}}));
+	ENGINE_CHECK((update({"", false, true}) == std::vector<std::string>{"0 A", "1  A1", "2   A11"}));
+	ENGINE_REQUIRE(s.execute(commands::DeleteEntity{a}));
+	ENGINE_CHECK((update() == std::vector<std::string>{"0 B", "1  B1"}));
+}
+ENGINE_TEST(hierarchy_rows_with_folders) {
+	EditorSession s;
+	const auto a = make(s, "A"), b = make(s, "B"), a1 = make(s, "A1", a);
+	const auto outer = s.create_folder("Outer", 0);
+	ENGINE_REQUIRE(outer);
+	const auto inner = s.create_folder("Inner", outer.value());
+	ENGINE_REQUIRE(inner);
+	HierarchyRows rows;
+	const auto update = [&](const HierarchyFilter& filter = {}) { rows.update(s.scene(), s.view_state().folders, s.folders_revision(), filter); return as_text(rows, s); };
+	ENGINE_CHECK((update() == std::vector<std::string>{"- [Outer]", "-  [Inner]", "0 A", "1  A1", "2 B"}));
+	ENGINE_REQUIRE(s.file_entity(a, outer.value()));
+	ENGINE_CHECK((update() == std::vector<std::string>{"- [Outer]", "-  [Inner]", "0  A", "1   A1", "2 B"}));
+	ENGINE_CHECK((rows.contents(outer.value()) == std::vector<EntityId>{a}));
+	ENGINE_REQUIRE(s.undo());
+	ENGINE_CHECK((update() == std::vector<std::string>{"- [Outer]", "-  [Inner]", "0 A", "1  A1", "2 B"}));
+	ENGINE_REQUIRE(s.redo());
+	(void)update();
+	rows.set_open(rows.rows()[0], false);
+	ENGINE_CHECK((update() == std::vector<std::string>{"- [Outer] +", "0 B"}));
+	// A folder with nothing that matches is left out unless a folder is in it; the search opens the rest.
+	ENGINE_CHECK((update({"a1"}) == std::vector<std::string>{"- [Outer]", "0  A", "1   A1"}));
+	ENGINE_CHECK((update({"b"}) == std::vector<std::string>{"- [Outer]", "0 B"}));
+	// Selecting something in the viewport opens the folders it is filed in too, whichever of them are closed, and no other.
+	ENGINE_REQUIRE(s.file_entity(a, inner.value()));
+	const auto aside = s.create_folder("Aside", 0);
+	ENGINE_REQUIRE(aside);
+	const auto close = [&](std::uint64_t folder) {
+		(void)update();
+		const auto row = std::ranges::find_if(rows.rows(), [&](const HierarchyRow& r) { return r.folder && r.id == folder; });
+		ENGINE_REQUIRE(row != rows.rows().end());
+		rows.set_open(HierarchyRow(*row), false);
+	};
+	const std::vector<std::string> all_but_aside{"- [Outer]", "-  [Inner]", "0   A", "1    A1", "- [Aside] +", "2 B"};
+	close(aside.value());
+	close(inner.value());
+	close(outer.value());
+	ENGINE_CHECK((update() == std::vector<std::string>{"- [Outer] +", "- [Aside] +", "0 B"}));
+	rows.reveal(s.scene(), s.view_state().folders, b); // Not in a folder: nothing opens.
+	ENGINE_CHECK((update() == std::vector<std::string>{"- [Outer] +", "- [Aside] +", "0 B"}));
+	rows.reveal(s.scene(), s.view_state().folders, a); // The filed entity itself.
+	ENGINE_CHECK((update() == std::vector<std::string>(all_but_aside)));
+	ENGINE_CHECK((rows.between(a, b) == std::vector<EntityId>{a, a1, b}));
+	close(inner.value());
+	close(outer.value());
+	rows.reveal(s.scene(), s.view_state().folders, a1); // Something under it.
+	ENGINE_CHECK((update() == std::vector<std::string>(all_but_aside)));
+	// Only the inner one closed.
+	close(inner.value());
+	rows.reveal(s.scene(), s.view_state().folders, a1);
+	ENGINE_CHECK((update() == std::vector<std::string>(all_but_aside)));
+	// A view state file whose folders are each other's parents does not make it endless.
+	EditorFolders loop;
+	loop.folders = {{1, 2, "One"}, {2, 1, "Two"}};
+	loop.members = {{a, 1}};
+	rows.reveal(s.scene(), loop, a1);
+}
+
 // ---- Gizmo drags ----
 ENGINE_TEST(a_drag_is_live_and_one_named_step) {
 	EditorSession s;
@@ -681,6 +1101,108 @@ ENGINE_TEST(selection_set_keeps_a_primary_and_tells_listeners_of_real_changes) {
 	ENGINE_CHECK_EQ(told, 5);
 	ENGINE_CHECK_EQ(set.primary(), EntityId{0});
 	ENGINE_CHECK(set.empty());
+}
+ENGINE_TEST(a_large_selection_keeps_its_order_and_counts_changes) {
+	// contains() asks a hash set; it must say what the list holds after every kind of change.
+	SelectionSet set;
+	const auto agrees = [&] {
+		for (EntityId id = 0; id <= 5001; ++id)
+			if (set.contains(id) != (std::ranges::find(set.items(), id) != set.items().end())) return false;
+		return true;
+	};
+	std::vector<EntityId> ids;
+	for (EntityId id = 5000; id > 0; --id) ids.push_back(id);
+	set.set(std::span<const EntityId>(ids));
+	ENGINE_CHECK((set.items() == ids));
+	ENGINE_CHECK_EQ(set.primary(), EntityId{1});
+	ENGINE_CHECK_EQ(set.changes(), std::uint64_t{1});
+	set.set(std::span<const EntityId>(ids)); // The same: no change.
+	ENGINE_CHECK_EQ(set.changes(), std::uint64_t{1});
+	set.remove(2500);
+	set.remove(2500); // Gone already.
+	ENGINE_CHECK_EQ(set.changes(), std::uint64_t{2});
+	set.toggle(2500); // Back, at the end.
+	ENGINE_CHECK_EQ(set.items().back(), EntityId{2500});
+	ENGINE_CHECK_EQ(set.primary(), EntityId{2500});
+	set.retain([](EntityId id) { return id % 2 == 1; });
+	ENGINE_CHECK_EQ(set.size(), std::size_t{2500});
+	ENGINE_CHECK_EQ(set.primary(), EntityId{1}); // The last one kept.
+	ENGINE_CHECK_EQ(set.changes(), std::uint64_t{4});
+	ENGINE_CHECK(agrees());
+	set.clear();
+	ENGINE_CHECK(agrees());
+	ENGINE_CHECK_EQ(set.changes(), std::uint64_t{5});
+}
+ENGINE_TEST(the_selection_drops_entities_as_they_go) {
+	EditorSession s;
+	const auto a = make(s, "A"), b = make(s, "B"), c = make(s, "C");
+	s.select_all();
+	ENGINE_CHECK((s.selected().items() == std::vector<EntityId>{a, b, c}));
+	const auto changes = s.selected().changes();
+	ENGINE_REQUIRE(s.execute(commands::RenameEntity{a, "Z"})); // Nothing goes: nothing is told.
+	ENGINE_CHECK_EQ(s.selected().changes(), changes);
+	ENGINE_REQUIRE(s.execute(commands::DeleteEntity{c}));
+	ENGINE_CHECK((s.selected().items() == std::vector<EntityId>{a, b}));
+	ENGINE_CHECK_EQ(s.selection(), b);
+	ENGINE_CHECK_EQ(s.selected().changes(), changes + 1);
+	// An entity that does not exist, selected by a caller, is dropped with the next change.
+	const EntityId wrong[] = {a, 999};
+	s.selection_set().set(std::span<const EntityId>(wrong));
+	ENGINE_REQUIRE(s.execute(commands::RenameEntity{a, "Y"}));
+	ENGINE_CHECK((s.selected().items() == std::vector<EntityId>{a}));
+	// One made in Play goes with Stop.
+	ENGINE_REQUIRE(s.play());
+	const auto made = make(s, "Runtime");
+	ENGINE_CHECK_EQ(s.selection(), made);
+	ENGINE_REQUIRE(s.stop());
+	ENGINE_CHECK(s.selected().empty());
+}
+ENGINE_TEST(collider_outlines_of_a_large_scene_are_those_near_and_selected) {
+	const auto outlined = [](const physics::DebugGeometry& g) {
+		std::vector<EntityId> ids;
+		for (const auto& line : g.lines) ids.push_back(line.entity);
+		std::ranges::sort(ids);
+		ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+		return ids;
+	};
+	const auto fill = [](EditorSession& s, int count) { // A row of unit boxes along X, 1 m apart.
+		std::vector<commands::Command> batch;
+		for (int i = 0; i < count; ++i) {
+			Components parts;
+			parts.colliders.push_back(ColliderComponent{});
+			Transform at;
+			at.position = {double(i), 0, 0};
+			batch.emplace_back(commands::CreateEntity{"Box", at, 0, 0, std::move(parts)});
+			if (batch.size() == 200 || i + 1 == count) { ENGINE_REQUIRE(s.execute(std::span<const commands::Command>(batch), "Fill")); batch.clear(); }
+		}
+	};
+	{
+		EditorSession s;
+		fill(s, 2000); // As many as are all outlined, however far.
+		(void)s.frame(1.5);
+		const auto g = s.collider_lines(true, {0, 0, 0});
+		ENGINE_CHECK(!g.only_near);
+		ENGINE_CHECK_EQ(outlined(g).size(), std::size_t{2000});
+	}
+	EditorSession s;
+	fill(s, 2001);
+	const auto ids = s.scene().ids();
+	s.select(ids[1500]);
+	(void)s.frame(1.5);
+	const auto g = s.collider_lines(true, {1000, 0, 0});
+	ENGINE_CHECK(g.only_near);
+	const auto near_ones = outlined(g);
+	// 50 m either way, and the selected one 500 m off.
+	ENGINE_REQUIRE(near_ones.size() == 102);
+	ENGINE_CHECK_EQ(near_ones.front(), ids[950]);
+	ENGINE_CHECK_EQ(near_ones[100], ids[1050]);
+	ENGINE_CHECK_EQ(near_ones.back(), ids[1500]);
+	// Its box may be large: what counts is that it comes near, not where its middle is.
+	ENGINE_REQUIRE(s.execute(commands::SetTransform{ids[0], Transform{{0, 0, 0}, {0, 0, 0, 1}, {2000, 1, 1}}}));
+	(void)s.frame(1.5);
+	ENGINE_CHECK_EQ(outlined(s.collider_lines(true, {1000, 0, 0})).front(), ids[0]);
+	// Colliders off: only the selection's model shapes, of which there are none.
+	ENGINE_CHECK(s.collider_lines(false, {1000, 0, 0}).lines.empty());
 }
 ENGINE_TEST(selecting_is_not_an_edit) {
 	EditorSession s;
@@ -864,16 +1386,15 @@ ENGINE_TEST(live_drag_cost_on_ten_thousand_entities) {
 	ENGINE_REQUIRE(s.end_drag());
 	std::cout << "10000 entities: one live drag step and dirty check take " << per_step << " ms\n";
 }
-// The same on a district's worth of pieces (Milestone 12, slice 0): a name, a mesh, a static body and a box collider each,
-// with what selecting, starting and letting go cost, and what a click's pick costs. Printed, not asserted.
-ENGINE_TEST(live_drag_cost_on_twenty_thousand_pieces) {
-	EditorSession s;
+namespace {
+// A district's worth of pieces: a name, a mesh, a static body and a box collider each.
+void fill_pieces(EditorSession& s, int count) {
 	std::vector<commands::Command> batch;
 	const auto fill = [&] {
 		ENGINE_REQUIRE(s.execute(std::span<const commands::Command>(batch), "Fill"));
 		batch.clear();
 	};
-	for (int i = 0; i < 20000; ++i) {
+	for (int i = 0; i < count; ++i) {
 		Components parts;
 		parts.mesh = MeshComponent{};
 		parts.body = RigidBodyComponent{};
@@ -884,12 +1405,23 @@ ENGINE_TEST(live_drag_cost_on_twenty_thousand_pieces) {
 		batch.emplace_back(commands::CreateEntity{"Piece " + std::to_string(i), at, 0, 0, std::move(parts)});
 		if (batch.size() == commands::CommandBus::max_transaction) fill();
 	}
-	fill();
-	const auto ms = [](const auto& work) {
-		const auto start = std::chrono::steady_clock::now();
-		work();
-		return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-	};
+	if (!batch.empty()) fill();
+}
+template <class Work> double ms(const Work& work) {
+	const auto start = std::chrono::steady_clock::now();
+	work();
+	return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+}
+double median(std::vector<double> values) {
+	std::ranges::sort(values);
+	return values[values.size() / 2];
+}
+}
+// The same on a district's worth of pieces (Milestone 12, slice 0), with what selecting, starting and letting go cost,
+// and what a click's pick costs. Printed, not asserted: the case below asserts.
+ENGINE_TEST(live_drag_cost_on_twenty_thousand_pieces) {
+	EditorSession s;
+	fill_pieces(s, 20000);
 	const auto id = s.scene().snapshot().entities[10000].id;
 	const auto before = world_x(s, id);
 	const auto selected = ms([&] { s.select(id); });
@@ -908,4 +1440,88 @@ ENGINE_TEST(live_drag_cost_on_twenty_thousand_pieces) {
 	const auto picked = ms([&] { (void)s.pick(*frame.value(), 0.1, -0.2); });
 	std::cout << "20000 pieces: one live drag step and dirty check take " << (moving + checking) / steps << " ms (" << moving / steps << " and " << checking / steps
 			  << "); select " << selected << ", start " << begun << ", let go " << released << ", one frame's snapshot " << framed << ", one pick " << picked << " ms\n";
+}
+// Milestone 12, slice 1a's times at 20,000 entities on the reference PC (5800X): an edit step (a drag's move and the
+// dirty check of the window's title) under 4 ms, a pick within 2 ms. Medians; this case runs with no other beside it.
+ENGINE_TEST(editing_twenty_thousand_pieces_meets_its_times) {
+	EditorSession s;
+	fill_pieces(s, 20000);
+	const auto id = s.scene().ids()[10000];
+	const auto before = world_x(s, id);
+	s.mark_clean();
+	s.select(id);
+	ENGINE_REQUIRE(s.begin_drag("Move"));
+	std::vector<double> steps, picks, rows_kept, rows_made;
+	for (int i = 1; i <= 101; ++i) {
+		steps.push_back(ms([&] {
+			ENGINE_REQUIRE(s.update_drag(translation(i * 0.1, 0, 0)));
+			ENGINE_CHECK(s.dirty());
+		}));
+	}
+	ENGINE_REQUIRE(s.update_drag(translation(0, 0, 0)));
+	ENGINE_CHECK(!s.dirty()); // Back where it was saved.
+	ENGINE_REQUIRE(s.update_drag(translation(1, 0, 0)));
+	ENGINE_REQUIRE(s.end_drag());
+	ENGINE_CHECK_NEAR(world_x(s, id), before + 1, 1e-9);
+	const auto frame = s.frame(16.0 / 9);
+	ENGINE_REQUIRE(frame);
+	for (int i = 0; i < 21; ++i) picks.push_back(ms([&] { (void)s.pick(*frame.value(), i * 0.04, -0.2); }));
+	HierarchyRows rows;
+	for (int i = 0; i < 11; ++i) {
+		ENGINE_REQUIRE(s.execute(commands::RenameEntity{id, "Renamed " + std::to_string(i)}));
+		rows_made.push_back(ms([&] { (void)rows.update(s.scene(), s.view_state().folders, s.folders_revision(), {}); }));
+		rows_kept.push_back(ms([&] { (void)rows.update(s.scene(), s.view_state().folders, s.folders_revision(), {}); }));
+	}
+	ENGINE_CHECK_EQ(rows.rows().size(), std::size_t(20000));
+	// Quick Open's work on a frame where a letter was typed: the list ranked anew. The frames between keep the answer.
+	// Opened, or after an entity came or went, the names are read again.
+	FuzzyList list;
+	std::vector<double> opened;
+	for (int i = 0; i < 11; ++i) {
+		opened.push_back(ms([&] {
+			std::vector<std::string> names;
+			s.scene().for_each([&](const EntityView& e) { names.emplace_back(e.name()); });
+			list.assign(std::move(names));
+			(void)list.rank("");
+		}));
+	}
+	// Letter after letter, each timed by itself and the slowest one asserted. The names are those a generated district has
+	// (tools/district): category, kind, number. Then a harsher list, printed and not asserted (3.4 ms on the 5800X,
+	// over the 2 ms of the district's): every name begins with what is typed, so every letter ranks all 20,000.
+	struct Typing { std::string query; double median_ms = 0, most = 0; };
+	const auto type_out = [&](std::vector<std::string> names, std::string_view text) {
+		std::vector<std::vector<double>> took(text.size());
+		for (int i = 0; i < 15; ++i) {
+			list.assign(names);
+			(void)list.rank("");
+			for (std::size_t n = 1; n <= text.size(); ++n) took[n - 1].push_back(ms([&] { (void)list.rank(text.substr(0, n)); }));
+		}
+		Typing slowest;
+		for (std::size_t n = 1; n <= text.size(); ++n)
+			if (const double middle = median(took[n - 1]); middle > slowest.median_ms) slowest = {std::string(text.substr(0, n)), middle, std::ranges::max(took[n - 1])};
+		std::cout << "Quick Open ranks 20000 names, '" << names[41] << "' among them, while '" << text << "' is typed: the slowest letter gives '" << slowest.query << "', median "
+				  << slowest.median_ms << " ms, most " << slowest.most << " ms\n";
+		return slowest.median_ms;
+	};
+	std::vector<std::string> district, buildings;
+	for (int i = 0; i < 20000; ++i) {
+		const int kind = i * 7919 % 200, roll = kind % 10;
+		const auto digits = std::to_string(1000 + kind).substr(1);
+		const char* category = roll < 2 ? "building" : roll < 3 ? "wall" : roll < 8 ? "clutter" : "street";
+		district.push_back(category + ("_" + digits) + "_" + std::to_string(i + 1));
+		buildings.push_back("building_" + digits + "_" + std::to_string(i + 1));
+	}
+	double typed = 0;
+	for (const auto* text : {"building_041_9", "clutter_113_1", "street_04", "tt_1", "_1_12"}) typed = std::max(typed, type_out(district, text));
+	(void)type_out(buildings, "building_");
+	const double step = median(steps), pick = median(picks);
+	std::cout << "Quick Open reads and lists 20000 names in " << median(opened) << " ms\n";
+	std::cout << "20000 pieces, medians: an edit step (update_drag and dirty) " << step << " ms, a pick " << pick << " ms, the Hierarchy's rows made " << median(rows_made)
+			  << " and kept " << median(rows_kept) << " ms\n";
+#ifdef NDEBUG // An unoptimized build is not what the times are for.
+	ENGINE_CHECK(step < 4);
+	ENGINE_CHECK(pick <= 2);
+	ENGINE_CHECK(typed <= 2);
+	ENGINE_CHECK(median(opened) <= 2);
+#endif
 }

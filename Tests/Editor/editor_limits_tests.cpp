@@ -12,11 +12,13 @@
 #include "child_process.h"
 #endif
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <set>
 #include <sstream>
@@ -346,6 +348,136 @@ ENGINE_TEST(the_hidden_editor_draws_a_deep_chain_in_folders_nested_deep)
 	const auto frames = result.fields.find("frames_drawn");
 	ENGINE_REQUIRE(frames != result.fields.end());
 	ENGINE_CHECK(std::stoull(frames->second) > 1);
+	fs::remove_all(folder);
+}
+
+ENGINE_TEST(the_hidden_editor_draws_only_the_rows_in_sight)
+{
+	// Milestone 12, slice 1a: the Scene Hierarchy and Quick Open draw the rows in sight. RowAt.<n> is still a row's place in
+	// tree order, and Picker.Item.<n> its place in the ranked list, one under the other.
+	const auto folder = scratch("rows_in_sight");
+	write_file(folder / "Game.project", "ENGINE_PROJECT 1\nname \"Rows\"\nstart_scene \"rows.scene\"\n");
+	constexpr int count = 3000; // Every third one a root, the next two under it.
+	std::string text = "ENGINE_SCENE 8 3001 3000\n";
+	for (int id = 1; id <= count; ++id)
+		text += "ENTITY " + std::to_string(id) + " " + std::to_string(id % 3 == 1 ? 0 : id - 1) + " \"Piece " + std::to_string(id - 1) + "\" 0 1 0 0 0 0 1 1 1 1\n";
+	write_file(folder / "rows.scene", text + "COMPONENTS 0\n");
+	const auto map = folder / "map.txt";
+	const auto result = perf_run(folder, folder / "rows.scene", "1", {L"--perf-edit", L"--ui-map", map.wstring(), L"--run", L"Palette.QuickOpen"});
+	ENGINE_REQUIRE(result.run.started);
+	if (result.run.exit_code != 0) engine::test::report_failure(__FILE__, __LINE__, "The editor exited with " + std::to_string(result.run.exit_code) + ": " + result.run.err);
+	std::map<std::string, std::array<double, 4>> marks;
+	std::istringstream lines(read_file(map));
+	for (std::string line; std::getline(lines, line);) {
+		const auto tab = line.find('\t');
+		if (tab == std::string::npos) continue;
+		std::istringstream numbers(line.substr(tab + 1));
+		auto &r = marks[line.substr(0, tab)];
+		numbers >> r[0] >> r[1] >> r[2] >> r[3];
+	}
+	const auto check_rows = [&](const std::string &prefix, const std::function<void(int, const std::array<double, 4> &)> &each) {
+		int shown = 0;
+		double step = 0;
+		for (int n = 0; marks.contains(prefix + std::to_string(n)); ++n, ++shown) {
+			const auto &at = marks.at(prefix + std::to_string(n));
+			if (n > 0) {
+				const double down = at[1] - marks.at(prefix + std::to_string(n - 1))[1];
+				if (n == 1) step = down;
+				ENGINE_CHECK_NEAR(down, step, 0.01);
+			}
+			each(n, at);
+		}
+		std::printf("%s0 to %d in sight\n", prefix.c_str(), shown - 1);
+		ENGINE_CHECK(shown > 5);
+		ENGINE_CHECK(shown < 200);
+		ENGINE_CHECK(step > 5);
+		std::size_t all = 0;
+		for (const auto &[name, r] : marks) all += name.starts_with(prefix);
+		ENGINE_CHECK_EQ(all, std::size_t(shown)); // From the top down without a gap, and no other.
+	};
+	check_rows("RowAt.", [&](int n, const std::array<double, 4> &at) {
+		const auto named = marks.find("Row.Piece " + std::to_string(n));
+		ENGINE_REQUIRE(named != marks.end());
+		ENGINE_CHECK_NEAR(named->second[1], at[1], 0.01);
+	});
+	check_rows("Picker.Item.", [](int, const std::array<double, 4> &) {});
+	fs::remove_all(folder);
+}
+
+ENGINE_TEST(the_hidden_editor_scrolls_its_hierarchy_to_a_far_row_being_renamed)
+{
+	// Milestone 12, slice 1a: renaming asks for the keyboard on a row far out of sight, which the list has to draw for that;
+	// the panel then scrolls to it. RowAt.<n> is the row's place in the tree there too, not its place on the screen. The
+	// entity is a grandchild, so the rows are indented.
+	const auto folder = scratch("far_row");
+	write_file(folder / "Game.project", "ENGINE_PROJECT 1\nname \"Far\"\nstart_scene \"rows.scene\"\n");
+	std::string text = "ENGINE_SCENE 8 3001 3000\n"; // Every third one a root, the next two under it.
+	for (int id = 1; id <= 3000; ++id)
+		text += "ENTITY " + std::to_string(id) + " " + std::to_string(id % 3 == 1 ? 0 : id - 1) + " \"Piece " + std::to_string(id - 1) + "\" 0 1 0 0 0 0 1 1 1 1\n";
+	write_file(folder / "rows.scene", text + "COMPONENTS 0\n");
+	const auto map = folder / "map.txt";
+	const auto result = perf_run(folder, folder / "rows.scene", "1", {L"--perf-edit", L"--ui-map", map.wstring(), L"--select", L"Piece 2000", L"--run", L"Edit.Rename"});
+	ENGINE_REQUIRE(result.run.started);
+	if (result.run.exit_code != 0) engine::test::report_failure(__FILE__, __LINE__, "The editor exited with " + std::to_string(result.run.exit_code) + ": " + result.run.err);
+	std::map<int, double> rows; // Place in the tree: how far down the screen.
+	std::map<std::string, double> names;
+	bool field = false;
+	std::istringstream lines(read_file(map));
+	for (std::string line; std::getline(lines, line);) {
+		const auto tab = line.find('\t');
+		if (tab == std::string::npos) continue;
+		const auto name = line.substr(0, tab);
+		std::istringstream numbers(line.substr(tab + 1));
+		double left = 0, top = 0;
+		numbers >> left >> top;
+		if (name.starts_with("RowAt.")) rows[std::stoi(name.substr(6))] = top;
+		if (name.starts_with("Row.Piece ")) names[name.substr(4)] = top;
+		field = field || name == "Rename.Field";
+	}
+	ENGINE_CHECK(field);
+	ENGINE_REQUIRE(rows.contains(2000));
+	std::printf("%zu rows in sight, from RowAt.%d to RowAt.%d\n", rows.size(), rows.begin()->first, rows.rbegin()->first);
+	ENGINE_CHECK(rows.size() > 5);
+	ENGINE_CHECK(rows.size() < 200);
+	ENGINE_CHECK_EQ(rows.size(), names.size());
+	ENGINE_CHECK(rows.begin()->first > 1000); // Scrolled: the top is out of sight.
+	const int span = rows.rbegin()->first - rows.begin()->first + 1;
+	ENGINE_CHECK_EQ(std::size_t(span), rows.size()); // Without a gap.
+	double step = 0;
+	for (auto at = rows.begin(), next = std::next(at); next != rows.end(); ++at, ++next) {
+		const double down = next->second - at->second;
+		if (step == 0) step = down;
+		ENGINE_CHECK_NEAR(down, step, 0.01);
+	}
+	ENGINE_CHECK(step > 5);
+	for (const auto &[place, top] : rows) {
+		const auto named = names.find("Piece " + std::to_string(place));
+		ENGINE_REQUIRE(named != names.end());
+		ENGINE_CHECK_NEAR(named->second, top, 0.01);
+	}
+	fs::remove_all(folder);
+}
+
+ENGINE_TEST(the_hidden_editor_says_when_far_colliders_are_left_out)
+{
+	// Over 2,000 colliders, only those near the camera and the selection's are outlined, and the viewport says so.
+	const auto folder = scratch("colliders_note");
+	write_file(folder / "Game.project", "ENGINE_PROJECT 1\nname \"Note\"\nstart_scene \"many.scene\"\n");
+	for (const int count : {2000, 2001}) {
+		std::string text = "ENGINE_SCENE 8 " + std::to_string(count + 1) + " " + std::to_string(count) + "\n", components;
+		for (int id = 1; id <= count; ++id) {
+			text += "ENTITY " + std::to_string(id) + " 0 \"Box\" " + std::to_string(id * 2) + " 0 0 0 0 0 1 1 1 1\n";
+			components += "COLLIDER " + std::to_string(id) + " box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.6 0 0 0 1 18446744073709551615\n";
+		}
+		write_file(folder / "many.scene", text + "COMPONENTS " + std::to_string(count) + "\n" + components);
+		const auto map = folder / "map.txt";
+		const auto result = perf_run(folder, folder / "many.scene", "1", {L"--perf-edit", L"--ui-map", map.wstring()});
+		ENGINE_REQUIRE(result.run.started);
+		if (result.run.exit_code != 0) engine::test::report_failure(__FILE__, __LINE__, "The editor exited with " + std::to_string(result.run.exit_code) + ": " + result.run.err);
+		const auto marks = read_file(map);
+		ENGINE_CHECK(!marks.empty());
+		ENGINE_CHECK_EQ(marks.find("Viewport.CollidersNote\t") != std::string::npos, count > 2000);
+	}
 	fs::remove_all(folder);
 }
 

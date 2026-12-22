@@ -174,6 +174,83 @@ ENGINE_TEST(scene_entities_pages_and_filters)
 	ENGINE_CHECK(mentions(e.refused("scene_entities", "{\"component\":\"wheel\"}"), "must be one of"));
 }
 
+namespace {
+// What scene_entities answered before Milestone 12's slice 1a, from a copy of the scene: every match from the cursor on.
+struct PageBefore { std::vector<std::uint64_t> ids; std::size_t total = 0; };
+PageBefore page_before(const Scene &scene, const std::string &filter, bool cameras, std::size_t cursor, std::size_t limit)
+{
+	PageBefore page;
+	for (const auto &e : scene.snapshot().entities) {
+		if (e.name.find(filter) == std::string::npos || (cameras && !e.components.camera)) continue;
+		if (page.total++ < cursor || page.ids.size() >= limit) continue;
+		page.ids.push_back(e.id);
+	}
+	return page;
+}
+} // namespace
+
+ENGINE_TEST(scene_entities_cursor_keeps_its_meaning)
+{
+	Editor e;
+	for (int i = 0; i < 40; ++i) ENGINE_REQUIRE(e.s.create("paged_" + std::to_string(i % 7), 0, i % 5 ? Components{} : Components{{}, CameraComponent{}, {}}));
+	for (const std::string filter : {"", "paged_3", "paged_"})
+		for (const bool cameras : {false, true})
+			for (const std::size_t cursor : {0, 1, 7, 39, 40, 1000})
+				for (const std::size_t limit : {1, 6, 200}) {
+					const auto want = page_before(e.s.scene(), filter, cameras, cursor, limit);
+					const auto page = e.call("scene_entities", "{\"filter\":\"" + filter + "\",\"cursor\":" + std::to_string(cursor) + ",\"limit\":" + std::to_string(limit) +
+						(cameras ? ",\"component\":\"camera\"}" : "}"));
+					std::vector<std::uint64_t> ids;
+					for (const auto &entity : page.find("entities")->items()) ids.push_back(count(*entity.find("id")));
+					ENGINE_CHECK((ids == want.ids));
+					ENGINE_CHECK_EQ(count(*page.find("total")), std::uint64_t(want.total));
+					// The next cursor counts matches, not entities; none after the last page.
+					if (cursor + ids.size() < want.total) ENGINE_CHECK_EQ(count(*page.find("cursor")), std::uint64_t(cursor + ids.size()));
+					else ENGINE_CHECK(page.find("cursor")->is_null());
+				}
+}
+
+// Milestone 12, slice 1a: one page at 20,000 entities within 2 ms (5800X). The median; run with no other test beside it.
+ENGINE_TEST(a_page_of_twenty_thousand_entities_meets_its_time)
+{
+	Editor e(scratch("page_time"), nullptr);
+	SceneSnapshot scene;
+	for (int i = 0; i < 20000; ++i) {
+		EntityRecord piece;
+		piece.id = EntityId(i + 1);
+		piece.name = "Piece " + std::to_string(i);
+		piece.components.mesh = MeshComponent{};
+		piece.components.body = RigidBodyComponent{};
+		piece.components.body->kind = BodyKind::Static;
+		piece.components.colliders.push_back(ColliderComponent{});
+		scene.entities.push_back(std::move(piece));
+	}
+	scene.next_id = 20001;
+	ENGINE_REQUIRE(e.s.execute(commands::ReplaceScene{std::move(scene)}));
+	const auto median = [&](const std::string &arguments) {
+		auto args = remote::parse_json(arguments);
+		ENGINE_REQUIRE(args);
+		std::vector<double> took;
+		for (int i = 0; i < 21; ++i) {
+			const auto start = std::chrono::steady_clock::now();
+			const auto result = e.tools.call("scene_entities", args.value());
+			took.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+			ENGINE_REQUIRE(!result.is_error);
+		}
+		std::ranges::sort(took);
+		return took[took.size() / 2];
+	};
+	const double first = median("{}"), last = median("{\"cursor\":19800}"), filtered = median("{\"filter\":\"piece 1234\"}"), component = median("{\"component\":\"collider\"}");
+	std::printf("20000 entities, one scene_entities page, medians: first %.2f ms, last %.2f, by name %.2f, by component %.2f\n", first, last, filtered, component);
+#ifdef NDEBUG
+	ENGINE_CHECK(first <= 2);
+	ENGINE_CHECK(last <= 2);
+	ENGINE_CHECK(filtered <= 2);
+	ENGINE_CHECK(component <= 2);
+#endif
+	std::filesystem::remove_all(e.s.project());
+}
+
 // Milestone 12, fix F3: ids are unsigned 64-bit, but the tools read them as signed: an entity of id 2^63 or more could
 // not be got, set, moved, selected or deleted ("\"id\" must be an integer").
 ENGINE_TEST(tools_reach_entities_with_ids_past_int64)

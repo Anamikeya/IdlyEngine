@@ -1,0 +1,33 @@
+Quick Open ranks 20000 names, 'street_079_42' among them, while 'building_041_9' is typed: the slowest letter gives 'building_0', median 0.8492 ms, most 1.1882 ms
+Quick Open ranks 20000 names, 'street_079_42' among them, while 'clutter_113_1' is typed: the slowest letter gives 'clutter_1', median 1.626 ms, most 1.7844 ms
+Quick Open ranks 20000 names, 'street_079_42' among them, while 'street_04' is typed: the slowest letter gives 's', median 0.6538 ms, most 0.7823 ms
+Quick Open ranks 20000 names, 'street_079_42' among them, while 'tt_1' is typed: the slowest letter gives 'tt_1', median 1.5475 ms, most 1.6391 ms
+Quick Open ranks 20000 names, 'street_079_42' among them, while '_1_12' is typed: the slowest letter gives '_1', median 1.7099 ms, most 1.8619 ms
+Quick Open ranks 20000 names, 'building_079_42' among them, while 'building_' is typed: the slowest letter gives 'building_', median 3.5636 ms, most 5.0015 ms
+Quick Open reads and lists 20000 names in 0.5173 ms
+20000 pieces, medians: an edit step (update_drag and dirty) 0.0019 ms, a pick 0.7363 ms, the Hierarchy's rows made 1.2869 and kept 0 ms
+[PASS] editing_twenty_thousand_pieces_meets_its_times (5070.50 ms)
+20000 entities, one scene_entities page, medians: first 0.68 ms, last 0.67, by name 1.37, by component 0.86
+[PASS] a_page_of_twenty_thousand_entities_meets_its_time (250.44 ms)
+Quick Open ranks 20000 names, 'street_079_42' among them, while 'building_041_9' is typed: the slowest letter gives 'building_0', median 0.8382 ms, most 0.8667 ms
+Quick Open ranks 20000 names, 'street_079_42' among them, while 'clutter_113_1' is typed: the slowest letter gives 'clutter_1', median 1.627 ms, most 1.9454 ms
+Quick Open ranks 20000 names, 'street_079_42' among them, while 'street_04' is typed: the slowest letter gives 's', median 0.6242 ms, most 0.6823 ms
+Quick Open ranks 20000 names, 'street_079_42' among them, while 'tt_1' is typed: the slowest letter gives 'tt_1', median 1.53 ms, most 1.6789 ms
+Quick Open ranks 20000 names, 'street_079_42' among them, while '_1_12' is typed: the slowest letter gives '_1', median 1.7188 ms, most 1.7322 ms
+Quick Open ranks 20000 names, 'building_079_42' among them, while 'building_' is typed: the slowest letter gives 'building_', median 3.5497 ms, most 3.6788 ms
+Quick Open reads and lists 20000 names in 0.5235 ms
+20000 pieces, medians: an edit step (update_drag and dirty) 0.0019 ms, a pick 0.7396 ms, the Hierarchy's rows made 1.2946 and kept 0 ms
+[PASS] editing_twenty_thousand_pieces_meets_its_times (5206.22 ms)
+20000 entities, one scene_entities page, medians: first 0.67 ms, last 0.66, by name 1.37, by component 0.86
+[PASS] a_page_of_twenty_thousand_entities_meets_its_time (247.81 ms)
+Quick Open ranks 20000 names, 'street_079_42' among them, while 'building_041_9' is typed: the slowest letter gives 'building_0', median 0.8372 ms, most 0.8742 ms
+Quick Open ranks 20000 names, 'street_079_42' among them, while 'clutter_113_1' is typed: the slowest letter gives 'clutter_1', median 1.6237 ms, most 1.7114 ms
+Quick Open ranks 20000 names, 'street_079_42' among them, while 'street_04' is typed: the slowest letter gives 's', median 0.6341 ms, most 0.7143 ms
+Quick Open ranks 20000 names, 'street_079_42' among them, while 'tt_1' is typed: the slowest letter gives 'tt_1', median 1.5432 ms, most 1.5748 ms
+Quick Open ranks 20000 names, 'street_079_42' among them, while '_1_12' is typed: the slowest letter gives '_1', median 1.7261 ms, most 1.744 ms
+Quick Open ranks 20000 names, 'building_079_42' among them, while 'building_' is typed: the slowest letter gives 'building_', median 3.5545 ms, most 5.5925 ms
+Quick Open reads and lists 20000 names in 0.5131 ms
+20000 pieces, medians: an edit step (update_drag and dirty) 0.002 ms, a pick 0.7399 ms, the Hierarchy's rows made 1.3156 and kept 0.0001 ms
+[PASS] editing_twenty_thousand_pieces_meets_its_times (5228.33 ms)
+20000 entities, one scene_entities page, medians: first 0.68 ms, last 0.67, by name 1.37, by component 0.86
+[PASS] a_page_of_twenty_thousand_entities_meets_its_time (262.32 ms)

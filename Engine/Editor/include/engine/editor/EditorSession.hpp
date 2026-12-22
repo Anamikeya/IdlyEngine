@@ -33,6 +33,7 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -134,10 +135,30 @@ class EditorSession {
     runtime::FrameTiming frame_timing_;
     SelectionSet selection_;
     std::uint64_t frame_ = 0;
-    // Entities as last saved, loaded or started fresh; the document is dirty when the scene differs.
-    std::vector<EntityRecord> clean_;
-    mutable std::uint64_t dirty_revision_ = ~std::uint64_t(0);
-    mutable bool dirty_ = false;
+    // The entities that differ from how they were last saved, loaded or started fresh, as they were then (none: not
+    // there yet); the document is dirty while there are any. Kept by note_change, told by the bus (Milestone 12).
+    std::unordered_map<EntityId, std::optional<EntityRecord>> unsaved_;
+    void note_change(EntityId id, const EntityRecord *before, const EntityRecord *after);
+    // What reconcile() last looked at: the shown scene's structure and the selection.
+    std::pair<std::uint64_t, std::uint64_t> reconciled_{};
+    // Read from the shown scene once per structure revision, so a frame or a panel does not go through every entity
+    // (Milestone 12, slice 1a).
+    struct ShownLists {
+        std::uint64_t structure = 0;
+        std::vector<EntityId> markers, spawners, ragdolls; // Ascending. Markers: lights and cameras.
+        EntityId environment = 0;                          // The first one.
+    };
+    mutable ShownLists shown_;
+    const ShownLists &shown_lists() const;
+    // The shown scene's records as of its structure revision. Their transforms may be old: read those from the scene.
+    std::vector<EntityRecord> frame_records_;
+    std::uint64_t frame_records_revision_ = 0;
+    const std::vector<EntityRecord> &frame_records();
+    runtime::SceneLooks looks_;
+    // How each entity at or under a selected one is outlined, for a structure revision and a selection.
+    std::unordered_map<EntityId, renderer::Outline> outlines_;
+    std::pair<std::uint64_t, std::uint64_t> outlines_of_{};
+    const std::unordered_map<EntityId, renderer::Outline> &outlines();
     EntityId view_camera_ = 0;
     std::string view_camera_issue_;
     // Project assets: <project>/Assets, as the runtime resolves them (Milestone 7): the catalogue, what is drawn, package
@@ -216,6 +237,8 @@ class EditorSession {
     // A gizmo drag in progress: where each moved entity started.
     std::vector<std::pair<EntityId, WorldTransform>> drag_start_;
     EditorViewState view_state_;
+    std::uint64_t folders_revision_ = 1;
+    void set_folders(EditorFolders);
     std::filesystem::path document_; // The scene file last saved or loaded; empty for a new scene.
     std::string view_state_problem_;
     void store_view_state();
@@ -376,6 +399,22 @@ public:
     std::optional<Vec3> nearest_vertex(const renderer::FrameSnapshot &, double x, double y, double width, double height, double radius) const;
     // ---- Editor-only view state ----
     const EditorViewState &view_state() const { return view_state_; }
+    // Changes whenever the folders may have, for whoever keeps a list made from them.
+    std::uint64_t folders_revision() const { return folders_revision_; }
+    // Changes whenever assets() may name others: a scan, another project.
+    std::pair<std::uint64_t, std::uint64_t> catalogue_revision() const {
+        return {content_.resolved_revision(), content_.database() ? content_.database()->scans() : 0};
+    }
+    // The outlines of the shown scene's colliders, for the view (Milestone 12, slice 1a): all of them, or in a scene of
+    // more than max_outlined_colliders those of the selection and those within outline_distance of `eye`. `all` false: only
+    // the selection's mesh and hull colliders. The selection's are drawn edge by edge.
+    static constexpr std::size_t max_outlined_colliders = 2000;
+    static constexpr float outline_distance = 50;
+    physics::DebugGeometry collider_lines(bool all, const Vec3 &eye) const;
+    // The shown scene's lights and cameras, ascending: what the view draws a marker for.
+    const std::vector<EntityId> &markers() const { return shown_lists().markers; }
+    // Its entities with a Ragdoll component, ascending.
+    const std::vector<EntityId> &ragdolls() const { return shown_lists().ragdolls; }
     bool hidden(EntityId id) const { return view_state_.hidden.contains(id); }
     // Hides the selection and its children in the editor, and deselects them. Saved with the view state.
     void hide_selection();

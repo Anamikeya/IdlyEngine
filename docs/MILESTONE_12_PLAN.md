@@ -1047,3 +1047,40 @@ Found while measuring, for the slices they touch:
   player's timed run), not only at 20,000. The render pass arena is full on the tour at 20,000, and the command arena
   reaches 169 % with models.
 - The GPU's time in the target scene is 37.6 ms by Filament's count, so the CPU is not the only thing in the way.
+
+**Slice 1a, the editor's reads: done** (2026-12-22, on `045f11f`; `docs/evidence/m12-scale/slice1a/`). Undo, transactions,
+selection order and saves are as before.
+- **`dirty()`** keeps the entities that differ from the save, told by the `CommandBus` of each commit, undo, redo and
+  abort. A test runs 1,500 random edits and compares it with a comparison of whole scenes.
+- **Reads without snapshots:** `Scene::view`, `for_each`, `ids`, `find_by_name`, `with<>`. The frame's meshes, the markers,
+  horde guides, Hierarchy rows and Quick Open names are kept until the scene's structure changes, or the asset folder's
+  content where they name it; tests compare kept frames with fresh ones after changes to the scene and to the assets
+  (rescan, reload, material draft, trim).
+- **Hierarchy** (`HierarchyRows`), Quick Open and the Asset Browser's list draw the rows in sight. Closed rows are remembered
+  by entity. Selecting something in the viewport opens the folders it is filed in as well as what is above it. A hidden
+  editor is checked from the top and scrolled to row 2,000 (a rename there).
+- **Collider outlines:** over 2,000 colliders, those within 50 m of the camera and the selection's; the viewport says so.
+- **Lua `find`** uses an index from its second search after a change; **`scene_entities`** reads only its page.
+
+| Target at 20,000 entities | Before | Now | Where |
+|---|---|---|---|
+| Edit step, `update_drag` and `dirty()`, < 4 ms | 12.7 to 13.1 | **0.002 ms** (asserted) | 5800X / - |
+| Hierarchy draw, <= 1 ms | 65.5 | **0.12 ms** | 5800X / 3080, hidden editor |
+| Quick Open frame, <= 2 ms | 25.7 | **0.02 ms** at rest; **1.7 ms** to rank for the slowest letter typed over a district's names, 0.5 to read the names (both asserted) | 5800X / 3080; ranking 5800X / - |
+| One `scene_entities` page, <= 2 ms | not measured alone | **0.7 ms**; by name 1.4, by component 0.9 (asserted) | 5800X / - |
+| One pick, <= 2 ms | 0.75 | **0.74 ms** (asserted); 0.74 to 0.90 in the editor | 5800X / -; 5800X / 3080 |
+
+- An editing frame at 20,000 fell from 255 to **48 ms**, a drag frame from 269 to 49, with 200 models from 297 to 62
+  (5800X / 3080). What is left in it: physics sync 12.3 ms, extract 6.1, submitting 19.4, for slices 1b on.
+- **Beyond the means:** a frame after a change other than a move makes the Hierarchy's rows again, 1.3 ms on top of the draw
+  (5800X / -), so that one frame is over 1 ms.
+- **Quick Open over 2 ms:** when all 20,000 names begin with what is typed ("building_" over nothing but buildings), the
+  slowest letter takes **3.6 ms** to rank (median; printed, not asserted; 5800X / -). On a district's mix of names single
+  letters took up to 1.9 ms (2.5 in an earlier run). A typed letter's frame was not timed as a whole: ranking and drawing add to about 1.7 ms.
+- An `undo` over MCP takes 164 ms a round trip (359 before) and `entity_set` 47 (274 before); why undo costs more was not
+  looked into.
+- **Builds and tests** (`docs/evidence/m12-builds/slice1a/`): Windows and Android, all of the engine's code compiled again,
+  0 warnings; 1,063 of 1,063 tests, slice 0's 1,043 among them; the reference JSON is identical.
+- **Not done:** `Tests/RealInput/editor_ux_phase1.ps1` was not rerun (it needs the mouse and an idle desktop), so arrow
+  keys, clicks and drags in the clipped lists are not checked with real input, nor are Quick Open and the Asset Browser's
+  list scrolled. To be run when the desktop is idle. The APKs were built, not run.

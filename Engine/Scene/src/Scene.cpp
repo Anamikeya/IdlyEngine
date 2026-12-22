@@ -348,6 +348,46 @@ Scene::Scene() : structure_revision_(new_structure_revision()), revision_(new_st
     w.component<RagdollComponent>();
     w.component<ScriptComponent>();
 }
+const std::string &EntityView::name() const { return entity_.get<Name>().value; }
+EntityId EntityView::parent() const { return entity_.get<Parent>().value; }
+const Transform &EntityView::transform() const { return entity_.get<Transform>(); }
+std::span<const ColliderComponent> EntityView::colliders() const {
+    const auto *list = entity_.try_get<ColliderList>();
+    return list ? std::span<const ColliderComponent>(list->items) : std::span<const ColliderComponent>{};
+}
+std::span<const BehaviorComponent> EntityView::behaviors() const {
+    const auto *list = entity_.try_get<BehaviorList>();
+    return list ? std::span<const BehaviorComponent>(list->items) : std::span<const BehaviorComponent>{};
+}
+void Scene::require_owner() const {
+    if (!on_owner_thread())
+        throw std::logic_error("Scene read from non-owner thread");
+}
+std::vector<EntityId> Scene::ids() const {
+    require_owner();
+    std::vector<EntityId> out;
+    out.reserve(entities_.size());
+    for (const auto &entry : entities_)
+        out.push_back(entry.first);
+    return out;
+}
+EntityId Scene::find_by_name(std::string_view name) const {
+    EntityId found = 0;
+    for_each([&](const EntityView &e) {
+        if (e.name() != name)
+            return true;
+        found = e.id();
+        return false;
+    });
+    return found;
+}
+std::optional<EntityView> Scene::view(EntityId id) const {
+    require_owner();
+    const auto it = entities_.find(id);
+    if (it == entities_.end())
+        return std::nullopt;
+    return EntityView(world_.native().entity(it->second), id);
+}
 std::optional<EntityRecord> Scene::inspect(EntityId id) const {
     if (!on_owner_thread())
         throw std::logic_error("Scene inspected from non-owner thread");

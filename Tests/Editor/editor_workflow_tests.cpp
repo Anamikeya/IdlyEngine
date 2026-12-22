@@ -73,6 +73,75 @@ ENGINE_TEST(ranking_puts_the_best_first_and_drops_the_rest) {
 	ENGINE_CHECK_EQ(fuzzy_rank("zzz", texts).size(), std::size_t{0});
 	ENGINE_CHECK_EQ(fuzzy_rank("e", texts).size(), std::size_t{4}); // All but Undo.
 }
+namespace {
+// fuzzy_score as it was before Milestone 12's slice 1a: every place of every letter tried.
+std::optional<int> score_before(std::string_view query, std::string_view text) {
+	const auto lower = [](char c) { return char(std::tolower(static_cast<unsigned char>(c))); };
+	const auto starts_word = [&](std::size_t at) {
+		if (at == 0) return true;
+		const auto before = static_cast<unsigned char>(text[at - 1]), here = static_cast<unsigned char>(text[at]);
+		return !std::isalnum(before) || (std::islower(before) && std::isupper(here));
+	};
+	if (query.empty()) return 0;
+	if (query.size() > text.size()) return std::nullopt;
+	constexpr int none = -1000000;
+	std::vector<int> ended(text.size(), none), next(text.size(), none);
+	for (std::size_t i = 0; i < query.size(); ++i) {
+		std::ranges::fill(next, none);
+		int best_before = none;
+		for (std::size_t j = i; j < text.size(); ++j) {
+			if (j >= 2 && ended[j - 2] != none) best_before = std::max(best_before, ended[j - 2]);
+			if (best_before != none) best_before -= 1;
+			if (lower(query[i]) != lower(text[j])) continue;
+			int score = 1 + (starts_word(j) ? 10 : 0);
+			if (i == 0) score += j == 0 ? 6 : -int(std::min<std::size_t>(j, 3));
+			else {
+				const int previous = std::max(best_before, j >= 1 && ended[j - 1] != none ? ended[j - 1] + 8 : none);
+				if (previous == none) continue;
+				score += previous;
+			}
+			next[j] = score;
+		}
+		ended.swap(next);
+	}
+	const int best = *std::ranges::max_element(ended);
+	return best == none ? std::nullopt : std::optional(best);
+}
+} // namespace
+ENGINE_TEST(scores_are_what_trying_every_place_gives) {
+	std::uint32_t seed = 99;
+	const auto roll = [&](std::uint32_t n) { seed = seed * 1664525u + 1013904223u; return (seed >> 16) % n; };
+	const std::string letters = "aabbcABC_ 1/\xe9"; // Few, so that they repeat; one is outside ASCII.
+	const auto word = [&](std::uint32_t longest) {
+		std::string text(roll(longest + 1), ' ');
+		for (auto& c : text) c = letters[roll(std::uint32_t(letters.size()))];
+		return text;
+	};
+	int matched = 0;
+	for (int i = 0; i < 200000; ++i) {
+		const auto query = word(6), text = word(i % 50 ? 24 : 150); // Some longer than a name is.
+		const auto now = fuzzy_score(query, text), before = score_before(query, text);
+		if (now != before) test::report_failure(__FILE__, __LINE__, "\"" + query + "\" in \"" + text + "\" scores differently");
+		matched += now.has_value();
+	}
+	ENGINE_CHECK(matched > 10000);
+	ENGINE_CHECK(matched < 190000);
+}
+ENGINE_TEST(a_kept_list_ranks_as_a_fresh_one_while_typing) {
+	std::vector<std::string> texts;
+	for (int i = 0; i < 3000; ++i) texts.push_back("building_" + std::to_string(i % 97) + (i % 3 ? "_wall" : "_Window") + std::to_string(i));
+	FuzzyList list;
+	list.assign(texts);
+	// Typed, taken back, typed over, and typed past the last match and back.
+	for (const auto* typed : {"", "b", "bw", "bw1", "bw12", "bw1", "bw13", "wall7", "", "WIN", "win", "zzz", "zz", "", "building_96_window2999"}) {
+		ENGINE_CHECK((list.rank(typed) == fuzzy_rank(typed, texts)));
+		ENGINE_CHECK((list.rank(typed) == fuzzy_rank(typed, texts))); // The kept answer.
+	}
+	texts = {"Wall", "Other", "Small wall"};
+	(void)list.rank("wall");
+	list.assign(texts); // New texts under the same query.
+	ENGINE_CHECK((list.rank("wall") == fuzzy_rank("wall", texts)));
+}
 ENGINE_TEST(with_nothing_typed_the_given_order_stays) {
 	const std::vector<std::string> texts = {"Zebra", "Apple", "Mango"};
 	const auto ranked = fuzzy_rank("", texts);

@@ -68,8 +68,11 @@ public:
     // Resolves once and caches until forget_resolved(). An ID with nothing behind it falls back to the path, and a path
     // that moved to its redirector.
     const Resolved &resolve(const AssetRef &, assets::AssetType) const;
-    void forget_resolved() { resolved_.clear(); failed_graphs_.clear(); }
+    void forget_resolved() { resolved_.clear(); failed_graphs_.clear(); ++resolved_revision_; }
     void forget_resolved(assets::AssetType);
+    // Changes when what resolve() answered may be answered otherwise (forgotten, released, another folder), for a host
+    // that keeps answers (SceneLooks). Never 0.
+    std::uint64_t resolved_revision() const noexcept { return resolved_revision_; }
     std::optional<assets::AssetMetadata> asset_meta(const AssetRef &) const;
     // A draft while one is being edited, otherwise the saved file.
     std::optional<assets::MaterialData> material(assets::AssetId) const;
@@ -109,6 +112,7 @@ private:
     mutable std::optional<assets::AssetDatabase> database_;
     mutable renderer::ResourceRegistry resources_;
     mutable std::map<std::tuple<std::uint64_t, std::string, assets::AssetType>, Resolved> resolved_;
+    std::uint64_t resolved_revision_ = 1;
     // Animation graphs that did not read, by id: the revision tried and why. Not read again every frame until the asset
     // is reloaded (its revision changes) or the references are forgotten (a rescan).
     mutable std::map<std::uint64_t, std::pair<std::uint32_t, std::string>> failed_graphs_;

@@ -6,8 +6,10 @@
 #include <iosfwd>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -262,6 +264,27 @@ struct SceneSnapshot {
     std::vector<EntityRecord> entities;
     bool operator==(const SceneSnapshot &) const = default;
 };
+// One entity of a scene, read where it is instead of copied (Milestone 12, slice 1a): what Scene::for_each() and view()
+// give. Everything it returns is the scene's own, valid until the scene's next commit; owner thread only.
+class EntityView {
+    flecs::entity entity_;
+    EntityId id_ = 0;
+    friend class Scene;
+    EntityView(flecs::entity entity, EntityId id) : entity_(entity), id_(id) {}
+
+  public:
+    EntityId id() const noexcept { return id_; }
+    const std::string &name() const;
+    EntityId parent() const;
+    const Transform &transform() const;
+    // The component, or nullptr when the entity has none. Colliders and behaviors are lists: the two below.
+    template <class Component> const Component *get() const {
+        static_assert(!std::is_same_v<Component, ColliderComponent> && !std::is_same_v<Component, BehaviorComponent>, "colliders() or behaviors()");
+        return entity_.try_get<Component>();
+    }
+    std::span<const ColliderComponent> colliders() const;
+    std::span<const BehaviorComponent> behaviors() const;
+};
 class Scene final {
     ecs::World world_;
     std::map<EntityId, flecs::entity_t> entities_;
@@ -279,6 +302,7 @@ class Scene final {
     Result<void> commit_transforms(const std::map<EntityId, Transform> &moved);
     // The world transforms of what moves, and of everything under it, with `moved` as their new local transforms.
     Result<std::vector<std::pair<flecs::entity_t, WorldTransform>>> moved_worlds(const std::map<EntityId, Transform> &moved) const;
+    void require_owner() const; // Throws on any other thread, as snapshot() does.
 
   public:
     static constexpr std::size_t max_entities = 100000;
@@ -297,6 +321,45 @@ class Scene final {
     // An entity's local transform or parent, without copying the rest of it; nullopt when there is no such entity.
     std::optional<Transform> local_transform(EntityId) const;
     std::optional<EntityId> parent_of(EntityId) const;
+    // ---- Reads without a snapshot (Milestone 12, slice 1a). A snapshot copies every record; at 20,000 entities that
+    // is over 10 ms, so whoever wants only a part of the scene reads it through these. ----
+    bool contains(EntityId id) const noexcept {
+        return entities_.contains(id);
+    }
+    // Every entity's ID, ascending: a snapshot's order.
+    std::vector<EntityId> ids() const;
+    // The first entity by ID with this name; 0 when there is none. Looks at every name.
+    EntityId find_by_name(std::string_view name) const;
+    std::optional<EntityView> view(EntityId) const;
+    // Calls `read(const EntityView &)` for every entity, ascending by ID. When it returns a bool, false ends the pass.
+    // It must not change the scene.
+    template <class Read> void for_each(Read &&read) const {
+        require_owner();
+        for (const auto &[id, native] : entities_) {
+            const EntityView entity(world_.native().entity(native), id);
+            if constexpr (std::is_same_v<std::invoke_result_t<Read &, const EntityView &>, bool>) {
+                if (!read(entity))
+                    return;
+            } else
+                read(entity);
+        }
+    }
+    // The entities with a component (ColliderComponent, BehaviorComponent: with at least one), ascending.
+    template <class Component> std::vector<EntityId> with() const {
+        std::vector<EntityId> out;
+        for_each([&](const EntityView &e) {
+            bool has;
+            if constexpr (std::is_same_v<Component, ColliderComponent>)
+                has = !e.colliders().empty();
+            else if constexpr (std::is_same_v<Component, BehaviorComponent>)
+                has = !e.behaviors().empty();
+            else
+                has = e.template get<Component>() != nullptr;
+            if (has)
+                out.push_back(e.id());
+        });
+        return out;
+    }
     // Changes when an entity is created, removed, renamed or reparented or a component changes, and not when only
     // transforms do. No two scenes share a value, so a system mirroring components may skip its scan while it stands.
     std::uint64_t structure_revision() const noexcept {

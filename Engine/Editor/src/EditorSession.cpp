@@ -219,6 +219,7 @@ std::size_t apply_selection_tags(Scene &scene, const SelectionSet &selection) {
     return changed;
 }
 EditorSession::EditorSession() : edit_physics_(make_physics(false)) {
+    bus_.on_change([this](EntityId id, const EntityRecord *before, const EntityRecord *after) { note_change(id, before, after); });
 #ifdef _WIN32
     elevated = remote::process_elevated();
 #endif
@@ -236,11 +237,16 @@ EditorSession::EditorSession() : edit_physics_(make_physics(false)) {
 }
 EditorSession::~EditorSession() = default;
 const Scene &EditorSession::scene() const { return play_ ? play_->scene() : scene_; }
-void EditorSession::reconcile() { selection_.retain([this](EntityId id) { return scene().inspect(id).has_value(); }); }
-void EditorSession::select(EntityId id) { selection_.set(scene().inspect(id) ? id : 0); }
+void EditorSession::reconcile() {
+    // Nothing to drop while no entity came or went and the selection is the one last looked at.
+    const auto now = std::pair(scene().structure_revision(), selection_.changes());
+    if (reconciled_ == now) return;
+    selection_.retain([this](EntityId id) { return scene().contains(id); });
+    reconciled_ = {now.first, selection_.changes()};
+}
+void EditorSession::select(EntityId id) { selection_.set(scene().contains(id) ? id : 0); }
 void EditorSession::select_all() {
-    std::vector<EntityId> ids;
-    for (const auto &e : scene().snapshot().entities) ids.push_back(e.id);
+    const auto ids = scene().ids();
     selection_.set(std::span<const EntityId>(ids));
 }
 std::vector<EntityId> EditorSession::selection_roots() const {
@@ -317,7 +323,7 @@ Result<void> EditorSession::end_transaction() {
     if (std::exchange(transaction_cancelled_, false)) {
         auto restored = bus_.abort_transaction(context_);
         if (const auto document = std::exchange(pending_document_, std::nullopt)) document_ = document->before;
-        if (folders_before) { view_state_.folders = *folders_before; store_view_state(); }
+        if (folders_before) { set_folders(*folders_before); store_view_state(); }
         reconcile();
         if (!restored) return restored.error();
         return {};
@@ -410,7 +416,7 @@ Result<commands::Receipt> EditorSession::undo() {
     }
     if (step.events)
         if (auto saved = content_.database()->set_clip_events(step.events->id, step.events->before); !saved) return saved.error();
-    if (step.folders) { view_state_.folders = step.folders->before; store_view_state(); }
+    if (step.folders) { set_folders(step.folders->before); store_view_state(); }
     if (step.document) document_ = step.document->before;
     redo_steps_.push_back(std::move(step));
     undo_steps_.pop_back();
@@ -438,7 +444,7 @@ Result<commands::Receipt> EditorSession::redo() {
     }
     if (step.events)
         if (auto saved = content_.database()->set_clip_events(step.events->id, step.events->after); !saved) return saved.error();
-    if (step.folders) { view_state_.folders = step.folders->after; store_view_state(); }
+    if (step.folders) { set_folders(step.folders->after); store_view_state(); }
     if (step.document) document_ = step.document->after;
     undo_steps_.push_back(std::move(step));
     redo_steps_.pop_back();
@@ -453,19 +459,63 @@ Result<void> EditorSession::new_scene() {
     if (!r) { pending_document_.reset(); return r.error(); }
     selection_.clear();
     poses_.clear();
-    clean_.clear(); dirty_revision_ = ~std::uint64_t(0);
+    mark_clean();
     document_.clear();
     view_state_ = {};
+    ++folders_revision_;
     return {};
 }
-bool EditorSession::dirty() const {
-    if (dirty_revision_ != bus_.revision()) {
-        dirty_ = scene_.snapshot().entities != clean_;
-        dirty_revision_ = bus_.revision();
-    }
-    return dirty_;
+// Kept up by every change the bus commits, so dirty() compares nothing: `unsaved_` holds, for each entity that is not as
+// it was saved, how it was saved. An entity put back as it was, by moving it or by undo, leaves it again.
+void EditorSession::note_change(EntityId id, const EntityRecord *before, const EntityRecord *after) {
+    auto it = unsaved_.find(id);
+    // Its first change since the save: as it was before the change is as it was saved.
+    if (it == unsaved_.end()) it = unsaved_.emplace(id, before ? std::optional<EntityRecord>(*before) : std::nullopt).first;
+    const auto &saved = it->second;
+    if (after ? saved && *saved == *after : !saved) unsaved_.erase(it);
 }
-void EditorSession::mark_clean() { clean_ = scene_.snapshot().entities; dirty_revision_ = ~std::uint64_t(0); }
+bool EditorSession::dirty() const { return !unsaved_.empty(); }
+void EditorSession::mark_clean() { unsaved_.clear(); }
+void EditorSession::set_folders(EditorFolders folders) {
+    view_state_.folders = std::move(folders);
+    ++folders_revision_;
+}
+const EditorSession::ShownLists &EditorSession::shown_lists() const {
+    const auto &shown = scene();
+    if (shown_.structure == shown.structure_revision()) return shown_;
+    shown_ = {};
+    shown_.structure = shown.structure_revision();
+    shown.for_each([&](const EntityView &e) {
+        if (e.get<LightComponent>() || e.get<CameraComponent>()) shown_.markers.push_back(e.id());
+        if (std::ranges::any_of(e.behaviors(), [](const BehaviorComponent &b) { return b.type == "horde_spawner"; })) shown_.spawners.push_back(e.id());
+        if (e.get<RagdollComponent>()) shown_.ragdolls.push_back(e.id());
+        if (!shown_.environment && e.get<EnvironmentComponent>()) shown_.environment = e.id();
+    });
+    return shown_;
+}
+physics::DebugGeometry EditorSession::collider_lines(bool all, const Vec3 &eye) const {
+    const auto &selected = selection_.items();
+    if (!all && selected.empty()) return {};
+    physics::DebugGeometryOptions options;
+    options.detailed = selected;
+    if (all) {
+        options.all_up_to = max_outlined_colliders;
+        options.eye = {float(eye.x), float(eye.y), float(eye.z)};
+        options.near_distance = outline_distance;
+    } else {
+        options.only = selected;
+        options.model_shapes_only = true;
+    }
+    return physics_bridge().debug_geometry(options);
+}
+const std::vector<EntityRecord> &EditorSession::frame_records() {
+    const auto revision = scene().structure_revision();
+    if (frame_records_revision_ != revision) {
+        frame_records_ = scene().snapshot().entities;
+        frame_records_revision_ = revision;
+    }
+    return frame_records_;
+}
 Result<void> EditorSession::reset_history() {
     if (auto allowed = editing_only("Clearing the history"); !allowed) return allowed;
     if (in_transaction()) return fail(ErrorCode::InvalidState, "Finish the drag before clearing the history");
@@ -685,10 +735,10 @@ Result<void> EditorSession::update_drag(const WorldTransform &delta) {
     std::vector<commands::Command> moves;
     // Worked out before anything is applied, so one entity that cannot follow leaves them all where they were.
     for (const auto &[id, start] : drag_start_) {
-        const auto record = scene().inspect(id);
-        if (!record) continue;
-        auto local = local_from_world(record->parent, copy(change * glm::make_mat4(start.matrix.data())),
-                                      record->components.attach ? &record->components.attach->bone : nullptr);
+        const auto entity = scene().view(id);
+        if (!entity) continue;
+        const auto *attach = entity->get<AttachToBoneComponent>();
+        auto local = local_from_world(entity->parent(), copy(change * glm::make_mat4(start.matrix.data())), attach ? &attach->bone : nullptr);
         if (!local) return local.error();
         moves.emplace_back(commands::SetTransform{id, local.value()});
     }
@@ -888,13 +938,13 @@ Result<void> EditorSession::commit_folders(EditorFolders next, std::string name)
     if (next == view_state_.folders) return {};
     if (in_transaction()) {
         if (!transaction_folders_) transaction_folders_ = view_state_.folders;
-        view_state_.folders = std::move(next);
+        set_folders(std::move(next));
         return {};
     }
     undo_steps_.push_back({std::move(name), std::nullopt, FolderEdit{view_state_.folders, next}, false});
     redo_steps_.clear();
     bus_.discard_redo();
-    view_state_.folders = std::move(next);
+    set_folders(std::move(next));
     store_view_state();
     return {};
 }
@@ -963,8 +1013,10 @@ Result<std::string> EditorSession::copy_selection() const {
     if (roots.empty()) return fail(ErrorCode::InvalidState, "Nothing is selected");
     const auto all = selection_subtrees();
     SceneSnapshot copied;
-    for (const auto &e : scene().snapshot().entities) {
-        if (!all.contains(e.id)) continue;
+    for (const auto id : all) { // Ascending, as a scene lists them.
+        const auto record = scene().inspect(id);
+        if (!record) continue;
+        const auto &e = *record;
         auto entity = e;
         if (std::ranges::find(roots, e.id) != roots.end()) {
             // Without its parent, a root takes its place in the world as its own transform.
@@ -1037,7 +1089,9 @@ Result<EntityId> EditorSession::group_selection() {
 }
 std::vector<commands::Command> EditorSession::reference_edits(const std::function<bool(AssetRef &)> &fix) const {
     std::vector<commands::Command> edits;
-    for (const auto &e : scene_.snapshot().entities) {
+    // One record at a time: a reference is in any component.
+    for (const auto id : scene_.ids()) {
+        const auto e = *scene_.inspect(id);
         if (auto mesh = e.components.mesh) {
             bool changed = fix(mesh->mesh_asset);
             changed |= fix(mesh->texture);
@@ -1311,6 +1365,7 @@ void EditorSession::store_view_state() {
 }
 void EditorSession::load_view_state() {
     view_state_ = {};
+    ++folders_revision_;
     auto file = document_;
     file += ".editor";
     std::error_code error;
@@ -1339,16 +1394,42 @@ std::optional<std::pair<Vec3, Vec3>> EditorSession::local_bounds(EntityId id) co
 void EditorSession::focus() {
     if (const auto goal = focus_goal()) { camera.target = goal->target; camera.distance = goal->distance; }
 }
+const std::unordered_map<EntityId, renderer::Outline> &EditorSession::outlines() {
+    const auto &shown = scene();
+    const auto now = std::pair(shown.structure_revision(), selection_.changes());
+    if (outlines_of_ == now) return outlines_;
+    outlines_of_ = now;
+    outlines_.clear();
+    // Down from each selected entity, stopping where another selected one takes over.
+    std::vector<std::pair<EntityId, int>> pending;
+    for (const auto id : selection_.items()) {
+        if (!shown.contains(id)) continue;
+        const auto outline = id == selection_.primary() ? renderer::Outline::Primary : renderer::Outline::Selected;
+        pending.assign(1, {id, 0});
+        while (!pending.empty()) {
+            const auto [at, depth] = pending.back();
+            pending.pop_back();
+            outlines_[at] = outline;
+            const auto *kids = depth < 255 ? shown.children_of(at) : nullptr;
+            if (kids)
+                for (const auto kid : *kids)
+                    if (!selection_.contains(kid)) pending.emplace_back(kid, depth + 1);
+        }
+    }
+    return outlines_;
+}
 Result<renderer::Frame> EditorSession::frame(double aspect) {
     using runtime::FramePart;
     runtime::FrameTimer timer(frame_timing_);
     sync_physics();
     timer.to(FramePart::Physics);
     const auto &shown = scene();
-    // The selection as Flecs tags on what is shown; the outlines below are read back from them (slice 7).
+    // The selection as Flecs tags on what is shown, for systems and queries; the outlines below come from outlines(),
+    // which reads the selection itself.
     Scene &tagged = play_ ? play_->scene() : scene_;
     apply_selection_tags(tagged, selection_);
-    const auto entities = shown.snapshot().entities;
+    // Components only: where things are comes from the scene itself, so a move does not copy the scene again.
+    const auto &entities = frame_records();
     timer.to(FramePart::Snapshot);
     asset_problems_.clear();
     const auto problem = [this](const std::string &text) {
@@ -1360,28 +1441,19 @@ Result<renderer::Frame> EditorSession::frame(double aspect) {
     animated.set_animators(animators);
     (play_ ? play_graph_issues_ : edit_graph_issues_).update(animated, animators, entities, problem);
     timer.to(FramePart::Animators);
-    // The nearest tagged entity at or above a model decides its outline, so a selected group outlines its members.
-    std::map<EntityId, EntityId> parents;
-    for (const auto &e : entities) parents.emplace(e.id, e.parent);
-    auto &tags = tagged.ecs().native();
+    // The nearest selected entity at or above a model decides its outline, so a selected group outlines its members.
+    const auto &outlined = outlines();
     const auto outline_of = [&](EntityId id) {
-        if (!view_flags.outlines || selection_.empty()) return renderer::Outline::None;
-        for (int depth = 0; id && depth < 256; ++depth) {
-            if (const auto native = shown.native(id)) {
-                const flecs::entity e(tags, native);
-                if (e.has<PrimarySelectedTag>()) return renderer::Outline::Primary;
-                if (e.has<SelectedTag>()) return renderer::Outline::Selected;
-            }
-            const auto found = parents.find(id);
-            id = found == parents.end() ? 0 : found->second;
-        }
-        return renderer::Outline::None;
+        if (!view_flags.outlines || outlined.empty()) return renderer::Outline::None;
+        const auto found = outlined.find(id);
+        return found == outlined.end() ? renderer::Outline::None : found->second;
     };
     // A sky has no meaning in a parallel view, where every pixel would look the same way.
     const bool editor_view = !play_ || ejected_;
     runtime::ScenePartsOptions options;
     options.shown = [this](EntityId id) { return play_ || !hidden(id); };
     options.outline = outline_of;
+    options.looks = &looks_;
     options.skybox = view_flags.skybox && !(camera.orthographic && editor_view);
     options.shadows = view_flags.shadows;
     options.ambient_occlusion = view_flags.ambient_occlusion;
@@ -1982,12 +2054,11 @@ std::size_t EditorSession::mesh_part_count(const MeshComponent &mesh) {
     return data && !data->submeshes.empty() ? data->submeshes.size() : 1;
 }
 EnvironmentComponent EditorSession::environment() const {
-    for (const auto &e : scene().snapshot().entities) if (e.components.environment) return *e.components.environment;
+    if (const auto id = environment_entity()) return *scene().view(id)->get<EnvironmentComponent>();
     return {};
 }
 EntityId EditorSession::environment_entity() const {
-    for (const auto &e : scene().snapshot().entities) if (e.components.environment) return e.id;
-    return 0;
+    return shown_lists().environment;
 }
 Result<commands::Receipt> EditorSession::set_environment(const EnvironmentComponent &environment) {
     if (const auto id = environment_entity()) return execute(commands::SetEnvironment{id, environment});
@@ -2079,20 +2150,19 @@ std::string to_utf8(const std::filesystem::path &path) {
 runtime::HordeDrawStats EditorSession::horde_drawn() const { return play_ ? play_->horde_drawing().stats() : runtime::HordeDrawStats{}; }
 std::vector<EditorSession::HordeGuide> EditorSession::horde_guides() const {
     std::vector<HordeGuide> guides;
-    const auto snapshot = scene().snapshot();
-    for (const auto &record : snapshot.entities) {
-        const auto behavior = std::ranges::find_if(record.components.behaviors, [](const BehaviorComponent &b) { return b.type == "horde_spawner"; });
-        if (behavior == record.components.behaviors.end()) continue;
+    for (const auto spawner : shown_lists().spawners) {
+        const auto behaviors = scene().view(spawner)->behaviors();
+        const auto behavior = std::ranges::find_if(behaviors, [](const BehaviorComponent &b) { return b.type == "horde_spawner"; });
         const auto value = [&](std::string_view key, double fallback) {
             for (const auto &[k, v] : behavior->values)
                 if (k == key) return v;
             return fallback;
         };
-        const auto world = drawn_world(record.id);
+        const auto world = drawn_world(spawner);
         if (!world) continue;
         const auto at = [](const WorldTransform &w) { return physics::Vec3{float(w.matrix[12]), float(w.matrix[13]) + 0.05f, float(w.matrix[14])}; };
         HordeGuide guide;
-        guide.spawner = record.id;
+        guide.spawner = spawner;
         const auto centre = at(*world);
         const auto circle = [&](physics::Vec3 c, float radius) {
             constexpr int segments = 24;
@@ -2104,9 +2174,9 @@ std::vector<EditorSession::HordeGuide> EditorSession::horde_guides() const {
         };
         const float scatter = std::max(float(value("scatter", 1.5)), 0.25f); // Drawn at least this big, to be seen.
         std::vector<physics::Vec3> points;
-        for (const auto &child : snapshot.entities)
-            if (child.parent == record.id)
-                if (const auto w = drawn_world(child.id)) points.push_back(at(*w));
+        if (const auto *children = scene().children_of(spawner))
+            for (const auto child : *children)
+                if (const auto w = drawn_world(child)) points.push_back(at(*w));
         const float ax = float(std::max(value("area_x", 0), 0.0)), az = float(std::max(value("area_z", 0), 0.0));
         std::string where;
         if (!points.empty()) {
@@ -2411,18 +2481,20 @@ std::optional<WorldTransform> EditorSession::drawn_world(EntityId id) const { re
 std::optional<WorldTransform> EditorSession::joint_world(EntityId id, std::string_view joint) const { return view().joint_world(id, joint); }
 std::vector<EditorSession::BoneLine> EditorSession::bone_lines(EntityId only) const {
     std::vector<BoneLine> lines;
-    for (const auto &e : scene().snapshot().entities) {
-        if ((only && e.id != only) || !e.components.mesh || (!play_ && hidden(e.id))) continue;
-        const auto data = model(e.components.mesh->mesh_asset);
+    for (const auto id : only ? std::vector<EntityId>{only} : scene().with<MeshComponent>()) {
+        const auto e = scene().view(id);
+        const auto *mesh = e ? e->get<MeshComponent>() : nullptr;
+        if (!mesh || (!play_ && hidden(id))) continue;
+        const auto data = model(mesh->mesh_asset);
         if (!data || data->skin.empty()) continue;
-        renderer::Pose joints = shown_pose(e.id);
+        renderer::Pose joints = shown_pose(id);
         if (!joints || joints->size() != data->skin.joints.size()) {
             std::string why;
             const auto skeleton = rig_for(data, why);
             if (!skeleton) continue;
             joints = skeleton->rest_pose();
         }
-        const auto world = drawn_world(e.id);
+        const auto world = drawn_world(id);
         if (!world) continue;
         const auto m = glm::make_mat4(world->matrix.data());
         const auto at = [&](std::size_t j) {
@@ -2431,7 +2503,7 @@ std::vector<EditorSession::BoneLine> EditorSession::bone_lines(EntityId only) co
             return Vec3{v.x, v.y, v.z};
         };
         for (std::size_t j = 0; j < data->skin.joints.size(); ++j)
-            if (const int parent = data->skin.joints[j].parent; parent >= 0) lines.push_back({e.id, at(static_cast<std::size_t>(parent)), at(j)});
+            if (const int parent = data->skin.joints[j].parent; parent >= 0) lines.push_back({id, at(static_cast<std::size_t>(parent)), at(j)});
     }
     return lines;
 }
@@ -2511,13 +2583,13 @@ bool EditorSession::ragdolled(EntityId id) const { return play_ && play_->ragdol
 std::vector<EntityId> EditorSession::ragdolled_entities() const { return play_ ? play_->ragdolled_entities() : std::vector<EntityId>{}; }
 std::vector<physics::DebugLine> EditorSession::ragdoll_lines(EntityId only) const {
     std::vector<physics::DebugLine> lines;
-    for (const auto &e : scene().snapshot().entities) {
-        if ((only && e.id != only) || !e.components.ragdoll || (!play_ && hidden(e.id))) continue;
+    for (const auto id : shown_lists().ragdolls) {
+        if ((only && id != only) || (!play_ && hidden(id))) continue;
         std::string why;
-        const auto build = ragdoll_build(e.id, why);
+        const auto build = ragdoll_build(id, why);
         if (!build) continue;
         const std::size_t n = build->model->skin.joints.size();
-        renderer::Pose joints = shown_pose(e.id);
+        renderer::Pose joints = shown_pose(id);
         if (!joints || joints->size() != n) {
             const auto skeleton = rig_for(build->model, why);
             if (!skeleton) continue;
@@ -2526,8 +2598,8 @@ std::vector<physics::DebugLine> EditorSession::ragdoll_lines(EntityId only) cons
         const glm::dmat4 world = glm::make_mat4(build->world.data());
         for (const auto &body : build->plan.bodies) {
             const auto at = rigid(world * widen((*joints)[std::size_t(body.joint)])).pose;
-            physics::append_shape_lines(lines, body.capsule, at, e.id, physics::DebugCategory::Ragdoll, 12);
-            for (const auto &more : body.more) physics::append_shape_lines(lines, more, at, e.id, physics::DebugCategory::Ragdoll, 12);
+            physics::append_shape_lines(lines, body.capsule, at, id, physics::DebugCategory::Ragdoll, 12);
+            for (const auto &more : body.more) physics::append_shape_lines(lines, more, at, id, physics::DebugCategory::Ragdoll, 12);
         }
     }
     return lines;

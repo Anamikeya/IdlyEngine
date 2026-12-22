@@ -10,7 +10,9 @@
 #include <engine/editor/EditorPrefs.hpp>
 #include <engine/editor/EditorSession.hpp>
 #include <engine/editor/Feedback.hpp>
+#include <engine/editor/FuzzyMatch.hpp>
 #include <engine/editor/GizmoEntry.hpp>
+#include <engine/editor/HierarchyRows.hpp>
 #include <engine/editor/RecentProjects.hpp>
 #include <engine/editor/RemoteTools.hpp>
 #include <engine/runtime/project_templates.h>
@@ -272,11 +274,9 @@ struct EditorUI {
     // empty area below the tree to move it to the root; both keep the world transform. Right-click for actions.
     static constexpr const char *entity_payload = "ENGINE_ENTITY";
     static constexpr const char *asset_payload = "ENGINE_ASSET";
-    std::map<EntityId, EntityRecord> records;
-    std::map<EntityId, std::vector<EntityId>> children;
+    HierarchyRows tree_rows; // Every row, drawn or not; the panel draws those in sight.
     EntityId revealed = 0; // Selection whose ancestors were last opened, so viewport picks show up in the tree.
     static constexpr const char *folder_payload = "ENGINE_FOLDER";
-    std::vector<EntityId> visible_rows, shown_rows; // Rows of the tree in draw order, this frame and last: Shift+click ranges over them.
     EntityId selection_anchor = 0, click_row_on_release = 0;
     std::uint64_t selected_folder = 0;
     std::array<char, 128> outliner_search{};
@@ -287,18 +287,11 @@ struct EditorUI {
     std::array<char, 257> rename_text{};
     void click_row(EntityId id);
     void drop_onto(EntityId parent);
-    bool entity_shown(const EntityRecord &e) const;
-    // A row of the tree: an entity, or a folder of the editor's view (`folder` true, `id` the folder's).
-    struct HierarchyNode {
-        std::uint64_t id = 0;
-        bool folder = false;
-    };
-    std::set<std::uint64_t> drawn_folders; // This frame's: each folder is drawn once.
-    bool folder_row(const SceneFolder folder, const std::set<EntityId> &passes, std::vector<HierarchyNode> &inside);
+    std::optional<HierarchyRow> menu_row; // The row whose context menu is open: drawn though out of sight, or the menu would close.
+    void folder_row(const HierarchyRow row, const SceneFolder folder);
     void duplicate_selection();
     void delete_selection();
-    // `passes`: when filtering, the rows to show. Empty: all of them.
-    bool entity_row(EntityId id, const std::set<EntityId> &open_path, const std::set<EntityId> &passes, std::vector<HierarchyNode> &inside);
+    void entity_row(const HierarchyRow row);
     void hierarchy();
     // ---- Details panel, generated from the property tables ----
     std::vector<EntityRecord> details_targets; // This frame's, the primary one last.
@@ -383,7 +376,7 @@ struct EditorUI {
     std::optional<ImVec2> project(glm::dvec3 p, ImVec2 origin, ImVec2 size) const;
     // Collider wireframes from the physics bridge, drawn over the image without depth testing (contract C-4a).
     // An edge with an end behind the camera is skipped rather than clipped.
-    void collider_outlines(ImVec2 origin, ImVec2 size);
+    bool collider_outlines(ImVec2 origin, ImVec2 size); // Whether far colliders were left out.
     // Lights and cameras have no mesh, so they get clickable screen-space markers. Returns the hovered one.
     EntityId markers(ImVec2 origin, ImVec2 size);
     // A box around each selected entity, so a multi-selection shows without a gizmo on each.
@@ -459,6 +452,14 @@ struct EditorUI {
     std::vector<std::string> recent_commands;
     void open_picker(Picker kind);
     void remember_recent(const std::string &id);
+    // Quick Open's list, made again when an entity comes, goes or is renamed or the asset catalogue changes: the entities,
+    // then the assets, and their names ranked for what is typed.
+    struct QuickOpenItem { EntityId entity = 0; assets::AssetId asset; assets::AssetType type = assets::AssetType::Unknown; };
+    std::vector<QuickOpenItem> quick_items;
+    FuzzyList quick_names;
+    std::uint64_t quick_structure = 0;
+    std::pair<std::uint64_t, std::uint64_t> quick_catalogue{};
+    void refresh_quick_open();
     void picker_window();
     ConsoleRegistry console;
     ConsoleHistory console_history;

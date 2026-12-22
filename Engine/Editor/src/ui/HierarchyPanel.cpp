@@ -1,16 +1,10 @@
 #include "EditorUI.hpp"
-#include <engine/editor/TreeWalk.hpp>
 #include <algorithm>
-#include <cctype>
 #include <cfloat>
 #include <cstring>
 
 namespace engine::editor {
 namespace {
-bool has_text(std::string_view text, std::string_view wanted) {
-    if (wanted.empty()) return true;
-    return !std::ranges::search(text, wanted, [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); }).empty();
-}
 // A small toggle at the row's right edge, drawn rather than a character, because the font has no icons.
 bool row_icon(const char *id, float right_offset, bool active, bool eye, const char *tooltip) {
     const float size = ImGui::GetFrameHeight() * 0.8f;
@@ -43,13 +37,6 @@ bool row_icon(const char *id, float right_offset, bool active, bool eye, const c
     }
     return clicked;
 }
-}
-bool EditorUI::entity_shown(const EntityRecord &e) const {
-    const auto &c = e.components;
-    const bool any_type = outliner_show_mesh || outliner_show_light || outliner_show_camera || outliner_show_physics;
-    const bool type_fits = !any_type || (outliner_show_mesh && c.mesh) || (outliner_show_light && c.light) || (outliner_show_camera && c.camera) ||
-                           (outliner_show_physics && (c.body || !c.colliders.empty()));
-    return type_fits && has_text(e.name, std::string_view(outliner_search.data()));
 }
 void EditorUI::drop_onto(EntityId parent) {
     if (!ImGui::BeginDragDropTarget()) return;
@@ -84,9 +71,7 @@ void EditorUI::click_row(EntityId id) {
     selected_folder = 0;
     if (io.KeyCtrl) session.selection_set().toggle(id);
     else if (io.KeyShift && selection_anchor && selection_anchor != id) {
-        const auto from = std::ranges::find(shown_rows, selection_anchor), to = std::ranges::find(shown_rows, id);
-        if (from != shown_rows.end() && to != shown_rows.end()) {
-            std::vector<EntityId> range = from < to ? std::vector<EntityId>(from, to + 1) : std::vector<EntityId>(to, from + 1);
+        if (auto range = tree_rows.between(selection_anchor, id); !range.empty()) {
             // The clicked row last: it becomes the primary one.
             std::erase(range, id);
             range.push_back(id);
@@ -97,25 +82,25 @@ void EditorUI::click_row(EntityId id) {
     else session.select(id);
     selection_anchor = id;
 }
-// One entity's row. Returns true when the row is open with entities under it: `inside` then holds them, and the tree
-// level its row pushed is popped by the walk after them (`hierarchy`).
-bool EditorUI::entity_row(EntityId id, const std::set<EntityId> &open_path, const std::set<EntityId> &passes, std::vector<HierarchyNode> &inside) {
-    if (!passes.empty() && !passes.contains(id)) return false;
-    visible_rows.push_back(id);
-    const auto &e = records.at(id);
-    const auto kids = children.find(id);
-    const bool leaf = kids == children.end();
+// One entity's row. What is under it is in the rows after it, so nothing is pushed onto the tree.
+void EditorUI::entity_row(const HierarchyRow row) {
+    const EntityId id = row.id;
+    const auto found = session.scene().inspect(id);
+    // Gone since the rows were listed: a row above it deleted it this frame.
+    if (!found) { ImGui::Dummy({1, ImGui::GetTextLineHeight()}); return; }
+    const auto &e = *found;
     const bool renaming = rename_entity == id;
-    ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_AllowOverlap;
-    if (leaf) flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+    ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_AllowOverlap;
+    if (row.leaf) flags |= ImGuiTreeNodeFlags_Leaf;
+    else ImGui::SetNextItemOpen(row.open);
     if (session.selected().contains(id)) flags |= ImGuiTreeNodeFlags_Selected;
-    if (open_path.contains(id) || !passes.empty()) ImGui::SetNextItemOpen(true);
     const bool hidden_row = !playing() && session.hidden(id);
     if (hidden_row) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
     const bool open = ImGui::TreeNodeEx(reinterpret_cast<void *>(static_cast<uintptr_t>(id)), flags, "%s", renaming ? "" : e.name.c_str());
     if (hidden_row) ImGui::PopStyleColor();
+    if (!row.leaf && open != row.open) tree_rows.set_open(row, open);
     mark("Row." + e.name);
-    mark("RowAt." + std::to_string(visible_rows.size() - 1)); // Names repeat; a row's place in the tree does not.
+    mark("RowAt." + std::to_string(row.place)); // Names repeat; a row's place in the tree does not.
     if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen()) {
         // A row already in a multi-selection may be the start of a drag of all of it, so a plain click waits for the release.
         if (session.selected().contains(id) && session.selected().size() > 1 && !ImGui::GetIO().KeyCtrl && !ImGui::GetIO().KeyShift) click_row_on_release = id;
@@ -133,6 +118,7 @@ bool EditorUI::entity_row(EntityId id, const std::set<EntityId> &open_path, cons
     }
     drop_onto(id);
     if (ImGui::BeginPopupContextItem()) {
+        menu_row = row;
         selected_folder = 0;
         if (!session.selected().contains(id)) session.select(id);
         if (ImGui::BeginMenu("Create child")) {
@@ -153,7 +139,10 @@ bool EditorUI::entity_row(EntityId id, const std::set<EntityId> &open_path, cons
         ImGui::SameLine();
         if (rename_focus) { ImGui::SetKeyboardFocusHere(); rename_focus = false; }
         ImGui::SetNextItemWidth(-px(44));
+        // As tall as the other rows: the list draws only what is in sight, which takes rows of one height.
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {ImGui::GetStyle().FramePadding.x, 0});
         const bool entered = ImGui::InputText("##rename", rename_text.data(), rename_text.size(), ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+        ImGui::PopStyleVar();
         mark("Rename.Field");
         const bool left = ImGui::IsItemDeactivated();
         if (entered || (left && !ImGui::IsKeyPressed(ImGuiKey_Escape, false))) {
@@ -181,30 +170,19 @@ bool EditorUI::entity_row(EntityId id, const std::set<EntityId> &open_path, cons
         mark("Lock." + e.name);
         ImGui::PopID();
     }
-    if (!open || leaf) return false;
-    for (const auto child : kids->second) inside.push_back({child, false});
-    return true;
 }
-// One folder's row, as `entity_row`: true when open, with the folders and then the entities in it in `inside`. A copy of
-// the folder, because renaming it here replaces the session's folder list. A folder already drawn this frame is not
-// drawn again, so a view state file that names a folder twice, or its own parent, cannot make the walk endless.
-bool EditorUI::folder_row(const SceneFolder folder, const std::set<EntityId> &passes, std::vector<HierarchyNode> &inside) {
-    if (!drawn_folders.insert(folder.id).second) return false;
-    const auto &folders = session.view_state().folders;
-    std::vector<EntityId> contents;
-    for (const auto &[entity, in_folder] : folders.members)
-        if (in_folder == folder.id && records.contains(entity) && !records.at(entity).parent && (passes.empty() || passes.contains(entity))) contents.push_back(entity);
-    std::vector<std::uint64_t> inner;
-    for (const auto &other : folders.folders) if (other.parent == folder.id) inner.push_back(other.id);
-    if (!passes.empty() && contents.empty() && inner.empty()) return false;
+// One folder's row, as `entity_row`. A copy of the folder, because renaming it here replaces the session's folder list.
+void EditorUI::folder_row(const HierarchyRow row, const SceneFolder folder) {
+    const auto &contents = tree_rows.contents(folder.id);
     const bool renaming = rename_folder_id == folder.id;
-    ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_AllowOverlap;
+    ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_AllowOverlap;
     if (selected_folder == folder.id) flags |= ImGuiTreeNodeFlags_Selected;
-    if (!passes.empty()) ImGui::SetNextItemOpen(true);
+    ImGui::SetNextItemOpen(row.open);
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.8f, 0.45f, 1));
     const auto node_id = reinterpret_cast<void *>(static_cast<uintptr_t>(folder.id + 0x4000000000000000ull));
     const bool open = ImGui::TreeNodeEx(node_id, flags, "%s", renaming ? "" : folder.name.c_str());
     ImGui::PopStyleColor();
+    if (open != row.open) tree_rows.set_open(row, open);
     mark("Folder." + folder.name);
     if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen()) { selected_folder = folder.id; session.select(0); }
     if (ImGui::BeginDragDropSource()) {
@@ -229,6 +207,7 @@ bool EditorUI::folder_row(const SceneFolder folder, const std::set<EntityId> &pa
         ImGui::EndDragDropTarget();
     }
     if (ImGui::BeginPopupContextItem()) {
+        menu_row = row;
         selected_folder = folder.id;
         for (const auto *command : {"Outliner.NewFolder", "Edit.Rename", "Edit.Delete"}) command_item(command);
         ImGui::EndPopup();
@@ -237,7 +216,10 @@ bool EditorUI::folder_row(const SceneFolder folder, const std::set<EntityId> &pa
         ImGui::SameLine();
         if (rename_focus) { ImGui::SetKeyboardFocusHere(); rename_focus = false; }
         ImGui::SetNextItemWidth(-px(44));
+        // As tall as the other rows: the list draws only what is in sight, which takes rows of one height.
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {ImGui::GetStyle().FramePadding.x, 0});
         const bool entered = ImGui::InputText("##rename", rename_text.data(), rename_text.size(), ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+        ImGui::PopStyleVar();
         mark("Rename.Field");
         const bool left = ImGui::IsItemDeactivated();
         if (entered || (left && !ImGui::IsKeyPressed(ImGuiKey_Escape, false))) {
@@ -255,18 +237,10 @@ bool EditorUI::folder_row(const SceneFolder folder, const std::set<EntityId> &pa
         if (row_icon("##lock", icon + px(2), all_locked, false, "Lock or unlock what is in this folder")) for (const auto entity : contents) session.set_locked(entity, !all_locked);
         ImGui::PopID();
     }
-    if (!open) return false;
-    for (const auto other : inner) inside.push_back({other, true});
-    for (const auto entity : contents) inside.push_back({entity, false});
-    return true;
 }
 void EditorUI::hierarchy() {
     if (!show_hierarchy) return;
     if (!begin_panel("Scene Hierarchy", "Scene Hierarchy", context::outliner, &show_hierarchy)) { ImGui::End(); return; }
-    shown_rows = std::exchange(visible_rows, {});
-    records.clear(); children.clear();
-    for (auto &e : session.scene().snapshot().entities) { children[e.parent].push_back(e.id); records.emplace(e.id, std::move(e)); }
-    children.erase(EntityId{0});
     // ---- Search and filter ----
     ImGui::SetNextItemWidth(-FLT_MIN);
     ImGui::InputTextWithHint("##search", "Search entities", outliner_search.data(), outliner_search.size());
@@ -279,47 +253,47 @@ void EditorUI::hierarchy() {
         ImGui::SameLine();
     };
     chip("Mesh", outliner_show_mesh); chip("Light", outliner_show_light); chip("Camera", outliner_show_camera); chip("Physics", outliner_show_physics);
-    ImGui::TextDisabled("%zu", records.size());
+    ImGui::TextDisabled("%zu", session.scene().size());
     ImGui::SetItemTooltip("Entities in the scene. Drag a row to reparent it, Ctrl or Shift selects several, right-click for actions.");
-    // ---- What passes: matches and the ancestors that lead to them ----
-    std::set<EntityId> passes;
-    const bool filtering = outliner_search[0] || outliner_show_mesh || outliner_show_light || outliner_show_camera || outliner_show_physics;
-    if (filtering) {
-        // Each walk up ends at the first ancestor already in, so a deep chain is walked once.
-        const auto up = [&](EntityId at) {
-            const EntityId parent = records.at(at).parent;
-            return records.contains(parent) ? parent : EntityId(0);
-        };
-        for (const auto &[id, e] : records)
-            if (entity_shown(e)) add_with_ancestors(passes, id, up);
-        if (passes.empty()) ImGui::TextDisabled("Nothing matches.");
-    }
-    std::set<EntityId> open_path;
+    // ---- The rows: made again only when the scene, the folders, the filter or what is open changed ----
+    const auto &scene = session.scene();
     if (session.selection() != revealed) {
         revealed = session.selection();
-        if (records.contains(revealed))
-            for (EntityId p = records.at(revealed).parent; p && records.contains(p); p = records.at(p).parent) open_path.insert(p);
+        tree_rows.reveal(scene, session.view_state().folders, revealed);
     }
+    const HierarchyFilter filter{outliner_search.data(), outliner_show_mesh, outliner_show_light, outliner_show_camera, outliner_show_physics};
+    const auto &rows = tree_rows.update(scene, session.view_state().folders, session.folders_revision(), filter);
+    if (filter.on() && rows.empty()) ImGui::TextDisabled("Nothing matches.");
     ImGui::BeginChild("##tree");
-    const auto &folders = session.view_state().folders;
-    if (!filtering || !passes.empty()) {
-        std::vector<HierarchyNode> top;
-        for (const auto &folder : folders.folders) if (!folder.parent) top.push_back({folder.id, true});
-        for (const auto &[id, e] : records) {
-            if (e.parent) continue;
-            // Filed in a folder that still exists: drawn there.
-            const auto in_folder = session.folder_of(id);
-            if (in_folder && folders.find(in_folder)) continue;
-            top.push_back({id, false});
-        }
-        // Rows in tree order without recursion: a parent chain of any depth draws (it overflowed the stack at about 600).
-        drawn_folders.clear();
-        walk_tree(std::move(top), [&](const HierarchyNode &node, std::vector<HierarchyNode> &inside) {
-            if (!node.folder) return entity_row(node.id, open_path, passes, inside);
-            const auto *folder = session.view_state().folders.find(node.id);
-            return folder && folder_row(*folder, passes, inside);
-        }, [](const HierarchyNode &) { ImGui::TreePop(); });
+    // Only the rows in sight are drawn, and those something still needs: the one being renamed, dragged or clicked, and the
+    // one whose menu is open.
+    ImGuiListClipper clipper;
+    clipper.Begin(int(rows.size()), ImGui::GetTextLineHeightWithSpacing());
+    const auto keep = [&](std::uint64_t id, bool folder) {
+        if (!id) return;
+        std::size_t at = rows.size();
+        if (!folder) at = tree_rows.row_of(id);
+        else if (const auto found = std::ranges::find_if(rows, [&](const HierarchyRow &row) { return row.folder && row.id == id; }); found != rows.end()) at = std::size_t(found - rows.begin());
+        if (at < rows.size()) clipper.IncludeItemByIndex(int(at));
+    };
+    keep(rename_entity, false);
+    keep(rename_folder_id, true);
+    keep(click_row_on_release, false);
+    if (const auto open_menu = std::exchange(menu_row, std::nullopt)) keep(open_menu->id, open_menu->folder);
+    if (const auto *payload = ImGui::GetDragDropPayload(); payload && (payload->IsDataType(entity_payload) || payload->IsDataType(folder_payload))) {
+        std::uint64_t dragged = 0; std::memcpy(&dragged, payload->Data, sizeof dragged);
+        keep(dragged, payload->IsDataType(folder_payload));
     }
+    while (clipper.Step())
+        for (int at = clipper.DisplayStart; at < clipper.DisplayEnd; ++at) {
+            const HierarchyRow row = rows[std::size_t(at)];
+            const float indent = float(row.depth) * ImGui::GetStyle().IndentSpacing;
+            if (row.depth) ImGui::Indent(indent);
+            if (!row.folder) entity_row(row);
+            else if (const auto *folder = session.view_state().folders.find(row.id)) folder_row(row, *folder);
+            else ImGui::Dummy({1, ImGui::GetTextLineHeight()}); // Deleted by a row above it.
+            if (row.depth) ImGui::Unindent(indent);
+        }
     // The rest of the panel is a drop zone for moving entities back to the root.
     const auto room = ImGui::GetContentRegionAvail();
     ImGui::InvisibleButton("##hierarchy-root", {std::max(room.x, 1.f), std::max(room.y, px(24))});

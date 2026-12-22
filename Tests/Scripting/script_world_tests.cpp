@@ -196,6 +196,39 @@ return S
 	ENGINE_CHECK(ScriptWorld::create(empty.scene, empty.bus, *empty.physics, nullptr, fixed_step, {}) == nullptr);
 }
 
+// Milestone 12, slice 1a: find() and children() read an index and the scene's own lists instead of a copy of the scene.
+// What they answer is as before: the first by ID, without what a script has destroyed in the same tick.
+ENGINE_TEST(find_and_children_answer_by_id_without_the_destroyed)
+{
+	World w;
+	w.script("Look", R"lua(local S = {}
+local function names(list)
+	local text = ""
+	for _, e in ipairs(list) do text = text .. e.name .. " " end
+	return text
+end
+function S:tick()
+	local a, b = engine.find("Twin"), engine.find("Twin")
+	print(engine.ticks(), a and a.position.x, b and b.position.x, engine.find("Nobody"), names(self.entity:children()))
+	if a then a:destroy() end
+	local after = engine.find("Twin")
+	print("after", after and after.position.x, names(self.entity:children()))
+end
+return S
+)lua");
+	const auto root = w.add("Root", {}, World::scripted("Look"));
+	w.add("Twin", at(1, 0, 0), {}, root);
+	w.add("Other", at(5, 0, 0), {}, root);
+	w.add("Twin", at(2, 0, 0), {}, root);
+	w.begin();
+	w.ticks(3);
+	const auto lines = w.lines();
+	ENGINE_CHECK((lines == std::vector<std::string>{"1\t1.0\t1.0\tnil\tTwin Other Twin ", "after\t2.0\tOther Twin ", "2\t2.0\t2.0\tnil\tOther Twin ", "after\tnil\tOther ",
+		"3\tnil\tnil\tnil\tOther ", "after\tnil\tOther "}));
+	for (const auto& line : lines) std::printf("%s\n", line.c_str());
+	ENGINE_CHECK(w.errors().empty());
+}
+
 ENGINE_TEST(scripts_move_entities_and_see_their_own_changes_at_once)
 {
 	World w;
