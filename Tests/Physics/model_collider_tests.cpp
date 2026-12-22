@@ -73,7 +73,8 @@ std::shared_ptr<const TriangleSoup> round_model(int count, float radius)
 	const double golden = 3.14159265358979323846 * (3.0 - std::sqrt(5.0));
 	for (int i = 0; i < count; ++i) {
 		const double y = 1.0 - 2.0 * (double(i) + 0.5) / double(count), r = std::sqrt(1.0 - y * y), a = golden * double(i);
-		points.push_back({float(radius * r * std::cos(a)), float(radius * y), float(radius * r * std::sin(a))});
+		const double size = double(radius);
+		points.push_back({float(size * r * std::cos(a)), float(size * y), float(size * r * std::sin(a))});
 	}
 	std::vector<std::uint32_t> indices{0, 1, 2};
 	return make_triangle_soup(std::move(points), std::move(indices));
@@ -300,7 +301,7 @@ ENGINE_TEST(a_hull_with_more_edges_than_box3d_takes_is_made_with_fewer_corners)
 	ENGINE_CHECK(w.issue(dropped).empty());
 	ENGINE_REQUIRE(w.physics.body_state(dropped).has_value());
 	// Fell from 2 m and lies on the floor: a hull of a 0.5 m ball, its corners on the sphere.
-	ENGINE_CHECK(w.position(dropped).y > 0.4 && w.position(dropped).y < 0.51);
+	ENGINE_CHECK(double(w.position(dropped).y) > 0.4 && double(w.position(dropped).y) < 0.51);
 	// The flat one has no body, and says why, in issues() as in diagnostics().
 	ENGINE_CHECK(!w.physics.body_state(flat).has_value());
 	ENGINE_CHECK(w.issue(flat).find("cannot make a convex hull") != std::string::npos);

@@ -972,9 +972,10 @@ struct Game::Impl {
 		}
 		// The flow field covers the level, so its size sets the cost of a tick: over horde_slow_level_cells a level is a
 		// content problem, and over horde_max_level_cells it is also cut down to what lies near the horde.
-		const double cell = horde::Settings{}.cell;
+		const double cell = double(horde::Settings{}.cell);
 		const auto cells = [cell](const horde::Box& b) {
-			return std::ceil((double(b.max.x) - b.min.x + 2) / cell) * std::ceil((double(b.max.z) - b.min.z + 2) / cell);
+			return std::ceil((double(b.max.x) - double(b.min.x) + 2) / cell) *
+				std::ceil((double(b.max.z) - double(b.min.z) + 2) / cell);
 		};
 		const auto metres = [](const horde::Box& b) {
 			return std::to_string(std::lround(b.max.x - b.min.x)) + " x " + std::to_string(std::lround(b.max.z - b.min.z)) + " m";

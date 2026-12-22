@@ -134,6 +134,9 @@ if(GAMEENGINE_WITH_SCRIPTING)
 	include("${CMAKE_CURRENT_LIST_DIR}/thirdparty/lua_budget/lua_budget.cmake")
 	gameengine_patch_lua_budget(_lua_sources "${_lua_dir}")
 	set_source_files_properties(${_lua_sources} PROPERTIES LANGUAGE CXX)
+	# Lua's os.tmpname calls tmpnam, which the NDK marks deprecated. The source is Lua's own, so only the warning goes.
+	set_source_files_properties("${_lua_dir}/loslib.c" PROPERTIES
+		COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wno-deprecated-declarations>")
 	add_library(gameengine_lua STATIC EXCLUDE_FROM_ALL ${_lua_sources})
 	target_include_directories(gameengine_lua SYSTEM PUBLIC "${_lua_dir}" "${CMAKE_CURRENT_LIST_DIR}/thirdparty/lua_budget")
 	target_include_directories(gameengine_lua PRIVATE "${CMAKE_CURRENT_LIST_DIR}/thirdparty")
