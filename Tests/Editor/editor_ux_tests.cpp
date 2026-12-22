@@ -864,3 +864,48 @@ ENGINE_TEST(live_drag_cost_on_ten_thousand_entities) {
 	ENGINE_REQUIRE(s.end_drag());
 	std::cout << "10000 entities: one live drag step and dirty check take " << per_step << " ms\n";
 }
+// The same on a district's worth of pieces (Milestone 12, slice 0): a name, a mesh, a static body and a box collider each,
+// with what selecting, starting and letting go cost, and what a click's pick costs. Printed, not asserted.
+ENGINE_TEST(live_drag_cost_on_twenty_thousand_pieces) {
+	EditorSession s;
+	std::vector<commands::Command> batch;
+	const auto fill = [&] {
+		ENGINE_REQUIRE(s.execute(std::span<const commands::Command>(batch), "Fill"));
+		batch.clear();
+	};
+	for (int i = 0; i < 20000; ++i) {
+		Components parts;
+		parts.mesh = MeshComponent{};
+		parts.body = RigidBodyComponent{};
+		parts.body->kind = BodyKind::Static;
+		parts.colliders.push_back(ColliderComponent{});
+		Transform at;
+		at.position = {double(i % 150) * 2, 0, double(i / 150) * 2};
+		batch.emplace_back(commands::CreateEntity{"Piece " + std::to_string(i), at, 0, 0, std::move(parts)});
+		if (batch.size() == commands::CommandBus::max_transaction) fill();
+	}
+	fill();
+	const auto ms = [](const auto& work) {
+		const auto start = std::chrono::steady_clock::now();
+		work();
+		return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+	};
+	const auto id = s.scene().snapshot().entities[10000].id;
+	const auto before = world_x(s, id);
+	const auto selected = ms([&] { s.select(id); });
+	const auto begun = ms([&] { ENGINE_REQUIRE(s.begin_drag("Move")); });
+	constexpr int steps = 20;
+	double moving = 0, checking = 0;
+	for (int i = 1; i <= steps; ++i) {
+		moving += ms([&] { ENGINE_REQUIRE(s.update_drag(translation(i * 0.1, 0, 0))); });
+		checking += ms([&] { (void)s.dirty(); });
+	}
+	const auto released = ms([&] { ENGINE_REQUIRE(s.end_drag()); });
+	ENGINE_CHECK_NEAR(world_x(s, id), before + steps * 0.1, 1e-9);
+	const auto frame = s.frame(16.0 / 9);
+	ENGINE_REQUIRE(frame);
+	const auto framed = ms([&] { (void)s.frame(16.0 / 9); });
+	const auto picked = ms([&] { (void)s.pick(*frame.value(), 0.1, -0.2); });
+	std::cout << "20000 pieces: one live drag step and dirty check take " << (moving + checking) / steps << " ms (" << moving / steps << " and " << checking / steps
+			  << "); select " << selected << ", start " << begun << ", let go " << released << ", one frame's snapshot " << framed << ", one pick " << picked << " ms\n";
+}

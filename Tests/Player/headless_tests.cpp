@@ -5,6 +5,7 @@
 #include "engine/test/test.h"
 
 #include <engine/assets/asset_database.h>
+#include <engine/assets/content_pack.h>
 #include <engine/player/headless.h>
 #include <engine/player/player_game.h>
 #include <engine/scene/Scene.hpp>
@@ -608,3 +609,50 @@ ENGINE_TEST(the_state_lists_animators_with_their_graph_and_repeats_byte_for_byte
 	ENGINE_CHECK(!contains(first, "content_problems\":[\""));
 	fs::remove_all(project);
 }
+
+#if defined(GAMEENGINE_REFERENCE_JSON_DIR)
+ENGINE_TEST(reference_json_unchanged)
+{
+	// The Physics Shooter, the horde arena and Third Person, idle and with input, give the JSON they gave before
+	// Milestone 12 changed anything (docs/evidence/m12-baseline/reference_json, recorded by record_references.py).
+	const fs::path folder = GAMEENGINE_REFERENCE_JSON_DIR, root = fs::path(GAMEENGINE_TESTS_DIR).parent_path();
+	std::istringstream cases(file_text(folder / "cases.txt"));
+	int compared = 0;
+	for (std::string line; std::getline(cases, line);) {
+		if (line.empty() || line[0] == '#') continue;
+		std::istringstream fields(line);
+		std::string name, project, input;
+		HeadlessOptions options;
+		std::string scene;
+		fields >> name >> project >> scene >> options.ticks >> options.state_every >> input;
+		ENGINE_REQUIRE(static_cast<bool>(fields));
+		auto files = open_game_folder(root / project);
+		ENGINE_REQUIRE(static_cast<bool>(files));
+		files.value().settings.start_scene = scene; // As --scene does.
+		auto game = PlayerGame::open(std::move(files.value()));
+		ENGINE_REQUIRE(static_cast<bool>(game));
+		if (input != "-") {
+			auto parsed = InputScript::parse(file_text(root / input), options.ticks, game.value()->input_bindings(), game.value()->touch_layout());
+			ENGINE_REQUIRE(static_cast<bool>(parsed));
+			options.input = std::move(parsed.value());
+		}
+		std::ostringstream state;
+		ENGINE_REQUIRE(static_cast<bool>(run_headless(*game.value(), options, state)));
+		const std::string made = state.str(), reference = file_text(folder / (name + ".json"));
+		ENGINE_REQUIRE(!reference.empty());
+		const auto hash = [](const std::string& text) {
+			return assets::to_hex(assets::sha256({reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}));
+		};
+		// The stored file is what was recorded (its hash is listed beside it), and the run gives the same bytes.
+		ENGINE_CHECK(contains(file_text(folder / "SHA256SUMS"), hash(reference) + "  " + name + ".json"));
+		if (hash(made) != hash(reference)) {
+			const auto at = std::size_t(std::ranges::mismatch(made, reference).in1 - made.begin());
+			const auto from = at < 60 ? 0 : at - 60;
+			engine::test::report_failure(__FILE__, __LINE__, name + ": differs from its reference at byte " + std::to_string(at) + ": ..." +
+				made.substr(from, 160) + "... instead of ..." + reference.substr(from, 160) + "...");
+		}
+		++compared;
+	}
+	ENGINE_CHECK_EQ(compared, 6);
+}
+#endif

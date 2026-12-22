@@ -6,6 +6,7 @@
 #include <cmath>
 #include <numbers>
 #include <sstream>
+#include <utility>
 
 namespace engine::player {
 namespace fs = std::filesystem;
@@ -130,6 +131,7 @@ Result<std::unique_ptr<PlayerGame>> PlayerGame::open(GameFiles files) {
 }
 
 Result<void> PlayerGame::new_run(bool waiting, bool from_start) {
+    const auto began = std::chrono::steady_clock::now();
     // Copies, as the run that started from them is about to go.
     const SceneSnapshot scene = from_start ? start_ : playing_;
     const std::string name = from_start ? files_.settings.start_scene : playing_name_;
@@ -143,7 +145,8 @@ Result<void> PlayerGame::new_run(bool waiting, bool from_start) {
         run_->stop_scripts();
         collect();
     }
-    run_ = std::move(started.value());
+    // The old run goes when this returns, so freeing it is not counted as starting the new one.
+    const auto before = std::exchange(run_, std::move(started.value()));
     physics_issues_revision_.reset();
     graph_issues_.clear(); // A new run's animation system binds afresh.
     playing_ = scene;
@@ -157,6 +160,13 @@ Result<void> PlayerGame::new_run(bool waiting, bool from_start) {
     if (waiting) run_->pause();
     else if (auto *g = run_->game()) g->start();
     collect();
+    run_start_time_ = std::chrono::steady_clock::now() - began;
+    return {};
+}
+
+Result<void> PlayerGame::play_afresh() {
+    if (auto started = new_run(false, true); !started) return started;
+    screen_ = Screen::Playing;
     return {};
 }
 
@@ -265,7 +275,10 @@ void PlayerGame::update(std::chrono::nanoseconds elapsed) {
 }
 
 Result<renderer::Frame> PlayerGame::frame(double aspect) {
+    using runtime::FramePart;
+    runtime::FrameTimer timer(frame_timing_);
     const auto entities = run_->scene().snapshot().entities;
+    timer.to(FramePart::Snapshot);
     current_.clear();
     const auto problem = [this](const std::string &text) { current_.insert(text); };
     const auto view = run_->view();
@@ -273,6 +286,7 @@ Result<renderer::Frame> PlayerGame::frame(double aspect) {
     const auto animators = view.animator_inputs(entities, [](const EntityRecord &) { return true; }, problem);
     run_->animation().set_animators(animators);
     graph_issues_.update(run_->animation(), animators, entities, problem);
+    timer.to(FramePart::Animators);
     runtime::ScenePartsOptions options = limits_;
     options.shown = nullptr;
     options.outline = nullptr;
@@ -283,6 +297,7 @@ Result<renderer::Frame> PlayerGame::frame(double aspect) {
     const auto shown = interpolate_ ? run_->frame_view() : view;
     auto parts = runtime::scene_parts(shown, entities, options, problem);
     if (const auto *g = run_->game()) run_->horde_drawing().add(parts, shown, *g, problem, interpolate_ ? run_->interpolation_alpha() : 1.0);
+    timer.to(FramePart::Parts);
     run_->particles().set_emitters(shown.emitter_inputs(entities, [](EntityId) { return true; }, problem));
     auto particles = runtime::particle_parts(run_->particles(), content_, problem);
     // A model the scene no longer uses gives its memory back now and then.
@@ -291,6 +306,7 @@ Result<renderer::Frame> PlayerGame::frame(double aspect) {
         content_.add_references(run_->scene(), used);
         content_.release_unused(used);
     }
+    timer.to(FramePart::Particles);
     // Each run and each scene loaded is a scene of its own to the renderer, which keeps nothing of the last.
     const renderer::FrameStamp stamp{sessions_, run_->bus().revision(), frames_};
     Result<renderer::Frame> drawn = fail(ErrorCode::NotFound, "no camera");
@@ -312,6 +328,7 @@ Result<renderer::Frame> PlayerGame::frame(double aspect) {
         eye.matrix = {1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 4, 10, 1};
         drawn = renderer::extract_frame(run_->scene(), stamp, lens, eye, parts.meshes, parts.lights, parts.environment, false, 1, std::move(particles));
     }
+    timer.to(FramePart::Extract);
     // Entities physics could not give a body (a hull Box3D refuses, a mesh collider on a moving body...), as the editor
     // lists them: otherwise such an object just hangs in the air with nothing said.
     // The list is rebuilt only when physics says it changed, and at most max_physics_problems are named: a district

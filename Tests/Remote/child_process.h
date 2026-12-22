@@ -1,7 +1,8 @@
 #pragma once
 // Runs a console program as a child over pipes, for the MCP relay's tests (Milestone 10, slice 2): its stdin given whole
 // and then closed, its stdout and stderr kept apart. CREATE_NO_WINDOW: no console window opens on the user's desktop.
-// While it runs, `pump` is called every few milliseconds on the calling thread (the editor's end of the pipe, in-process).
+// While it runs, `pump` is called every few milliseconds on the calling thread (the editor's end of the pipe, in-process);
+// `pid`, when given, holds the child's process id by then.
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -31,7 +32,7 @@ struct ChildRun {
 };
 
 inline ChildRun run_child(const std::wstring& program, const std::vector<std::wstring>& arguments, const std::string& input,
-	const std::function<void()>& pump = {}, int timeout_ms = 60000)
+	const std::function<void()>& pump = {}, int timeout_ms = 60000, std::uint32_t* pid = nullptr)
 {
 	ChildRun run;
 	SECURITY_ATTRIBUTES inherit{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
@@ -61,6 +62,7 @@ inline ChildRun run_child(const std::wstring& program, const std::vector<std::ws
 		return run;
 	}
 	run.pid = process.dwProcessId;
+	if (pid) *pid = run.pid;
 	const auto drain = [](HANDLE from, std::string& into) {
 		char buffer[4096];
 		DWORD count = 0;

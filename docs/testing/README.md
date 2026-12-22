@@ -163,6 +163,35 @@ share of a frame, physics, gameplay, animation and particle times, and what was 
 cannot write (its folder does not exist) stops it at once with exit 1 and says which (Milestone 12, fix F3); before,
 the run went on, wrote nothing and exited 0. The player's `--perf-log` and `--game-log` are checked the same way.
 
+Since Milestone 12 (slice 0) a perf log, the editor's or the player's, also holds: `frame_ms_p95`; the counted frames'
+CPU time by part (`counted_update_ms_mean`, `counted_ui_and_snapshot_ms_mean`, `counted_render_submit_ms_mean`: the
+first 11 frames of Play are left out, so these add up to `cpu_frame_ms_mean`, which the older `update_ms_mean`,
+`ui_and_snapshot_ms_mean` and `render_submit_ms_mean` do not); where building a frame went (`session_frame_*_ms_mean`:
+physics, snapshot, animators, parts, particles, extract, cleanup, which is freeing the frame's data, and their sum); and the start of Play (`play_start_ms`, starting
+the run; `play_first_frame_ms`, until its first frame was drawn; `play_counted_from_ms`, until the frame the frame times
+count from). The player's timed run starts the scene anew at Play, as the editor's does, so these are a new run's first
+frames in both.
+The editor's log adds the drawing time of its large panels (`panel_hierarchy_ms_mean`, `panel_viewport_ms_mean`, which
+holds the frame it builds, `panel_picker_ms_mean` for Quick Open, and others) and `title_ms_mean`, the work between the
+update and the UI, which `cpu_frame_ms_mean` leaves out: the window's title asks whether the scene is dirty, and after an
+edit that compares the whole scene.
+
+`engine_player --hidden --perf-run <seconds> --perf-log <file>` measures a game at 1920 x 1080 with vsync off and shows no
+window (`docs/PLAYER.md`, "Switches"); add `--perf-ticks 3600` to measure the whole of a tour that moves by ticks. `engine_editor --hidden --perf-run <seconds> --perf-edit` measures editing instead of
+Play: `--perf-drag <entity name>` drags that entity every frame as the gizmo does (`drag_update_ms_mean`, and
+`select_ms`, `drag_begin_ms`, `drag_release_ms`), `--run <command id>` runs a command first, such as `Palette.QuickOpen`
+(the run stops with exit 1 if it cannot),
+and the log has what a click's pick costs (`pick_ms_mean`).
+
+`tools/district/generate_district.py` writes large scenes to measure: up to 99,000 pieces on a 300 m street grid, as cubes
+or as 200 generated models (`--models Models`), with a horde (`--horde 500`) and a fixed 60 s camera tour (`--tour`); its
+docstring says the rest. Milestone 12's baseline on them, and the script that measured it
+(`tools/run_baseline.py`), are in `docs/evidence/m12-baseline/`. That folder also holds the JSON and the scene files that
+`headless_tests.reference_json_unchanged` and `engine_core_tests` compare with, byte for byte: they are made again only
+when an output is changed on purpose, with the two tools beside them. The JSON is compared in MSVC builds only, as it was
+made with one. A `.scene` added to the repository needs a reference scene, or a line in `reference_scenes/not_compared.txt`
+saying why it has none.
+
 `Tests/Performance/milestone6_performance.ps1` (Milestone 6, slice 6) measures what scripts cost in the Release editor
 the same way: the sample, its scripting performance scene (`script_stress.scene`: 500 cubes over the arena, each moved by
 `Mover.lua`, 502 scripts with the vault's two) and that scene with the movers' scripts taken out, each played twice. The

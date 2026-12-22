@@ -313,11 +313,24 @@ void EditorUI::draw() {
     }
     main_menu();
     // Before the viewport: it extracts the frame, whose handles must be those of the latest import or reload.
-    docking(); toolbar(); hierarchy(); lighting(); material_editor(); effect_editor(); animation_panel(); horde_panel(); inspector(); assets(); script_editor(); viewport();
+    // Each panel's time, for the perf log (Milestone 12, slice 0); the viewport's holds the frame it extracts.
+    const auto timed = [this](std::string_view panel, auto &&draw_panel) {
+        const auto began = std::chrono::steady_clock::now();
+        draw_panel();
+        panel_time[panel] += std::chrono::steady_clock::now() - began;
+    };
+    ++frames_timed;
+    docking(); toolbar();
+    timed("hierarchy", [this] { hierarchy(); });
+    lighting(); material_editor(); effect_editor(); animation_panel(); horde_panel();
+    timed("inspector", [this] { inspector(); });
+    timed("asset_browser", [this] { assets(); });
+    script_editor();
+    timed("viewport", [this] { viewport(); });
     console_panel();
     message_log_panel();
-    picker_window();
-    history_panel();
+    timed("picker", [this] { picker_window(); }); // Quick Open and the command palette.
+    timed("history", [this] { history_panel(); });
     shortcuts_panel();
     project_settings_panel();
     confirm();

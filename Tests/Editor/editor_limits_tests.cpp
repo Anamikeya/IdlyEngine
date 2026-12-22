@@ -249,15 +249,16 @@ struct PerfRun {
 	engine::test::ChildRun run;
 	std::map<std::string, std::string> fields;
 };
-PerfRun perf_run(const fs::path &folder, const fs::path &scene, const char *seconds)
+PerfRun perf_run(const fs::path &folder, const fs::path &scene, const char *seconds, const std::vector<std::wstring> &more = {})
 {
 	const auto config = folder / "cfg";
 	fs::create_directories(config);
 	const auto log = folder / "perf.txt";
 	PerfRun result;
-	result.run = engine::test::run_child(fs::path(ENGINE_EDITOR_EXE).wstring(),
-		{L"--hidden", L"--config-dir", config.wstring(), L"--scene", scene.wstring(), L"--perf-log", log.wstring(), L"--perf-run",
-			std::wstring(seconds, seconds + std::char_traits<char>::length(seconds))}, {}, {}, 240000);
+	std::vector<std::wstring> arguments{L"--hidden", L"--config-dir", config.wstring(), L"--scene", scene.wstring(), L"--perf-log", log.wstring(), L"--perf-run",
+		std::wstring(seconds, seconds + std::char_traits<char>::length(seconds))};
+	arguments.insert(arguments.end(), more.begin(), more.end());
+	result.run = engine::test::run_child(fs::path(ENGINE_EDITOR_EXE).wstring(), arguments, {}, {}, 240000);
 	std::istringstream lines(read_file(log));
 	for (std::string line; std::getline(lines, line);) {
 		if (!line.empty() && line.back() == '\r') line.pop_back(); // The log is a text-mode stream: CRLF.
@@ -284,6 +285,43 @@ ENGINE_TEST(the_hidden_editor_draws_a_hierarchy_5000_deep)
 	const auto frames = result.fields.find("frames_drawn");
 	ENGINE_REQUIRE(frames != result.fields.end());
 	ENGINE_CHECK(std::stoull(frames->second) > 1);
+	fs::remove_all(folder);
+}
+
+ENGINE_TEST(a_timed_editing_run_drags_and_times_the_panels)
+{
+	// Milestone 12, slice 0: --perf-edit stays in editing, with Quick Open open and an entity dragged every frame, and the
+	// log says where the time went. The scene file is left alone; a Play run has the start of Play instead.
+	const auto folder = scratch("perf_edit");
+	write_file(folder / "Game.project", "ENGINE_PROJECT 1\nname \"Edit\"\nstart_scene \"chain.scene\"\n");
+	const auto text = chain_scene(50);
+	write_file(folder / "chain.scene", text);
+	const auto edited = perf_run(folder, folder / "chain.scene", "1", {L"--perf-edit", L"--perf-drag", L"Link 1", L"--run", L"Palette.QuickOpen"});
+	ENGINE_REQUIRE(edited.run.started);
+	if (edited.run.exit_code != 0) engine::test::report_failure(__FILE__, __LINE__, "The editor exited with " + std::to_string(edited.run.exit_code) + ": " + edited.run.err);
+	for (const char *key : {"session_frame_physics_ms_mean", "session_frame_extract_ms_mean", "session_frame_ms_mean", "panel_hierarchy_ms_mean", "panel_viewport_ms_mean",
+			"panel_picker_ms_mean", "panel_asset_browser_ms_mean", "title_ms_mean", "drag_updates", "drag_update_ms_mean", "drag_begin_ms", "drag_release_ms", "select_ms", "pick_ms_mean"})
+		if (!edited.fields.contains(key)) engine::test::report_failure(__FILE__, __LINE__, std::string("the perf log has no ") + key);
+	ENGINE_CHECK(!edited.fields.contains("play_start_ms"));
+	ENGINE_REQUIRE(edited.fields.contains("ticks"));
+	ENGINE_CHECK_EQ(edited.fields.at("ticks"), std::string("0"));
+	ENGINE_CHECK_EQ(read_file(folder / "chain.scene"), text);
+	const auto played = perf_run(folder, folder / "chain.scene", "1");
+	ENGINE_REQUIRE(played.run.started);
+	ENGINE_CHECK(played.fields.contains("play_start_ms"));
+	ENGINE_CHECK(played.fields.contains("play_first_frame_ms"));
+	ENGINE_CHECK(!played.fields.contains("drag_updates"));
+	// Quick Open was open: drawing it takes many times what looking at whether it is open does, as the Play run did.
+	ENGINE_REQUIRE(edited.fields.contains("panel_picker_ms_mean") && played.fields.contains("panel_picker_ms_mean"));
+	const double picker_open = std::stod(edited.fields.at("panel_picker_ms_mean")), picker_closed = std::stod(played.fields.at("panel_picker_ms_mean"));
+	if (!(picker_open > 5 * picker_closed))
+		engine::test::report_failure(__FILE__, __LINE__, "Quick Open does not seem open: " + std::to_string(picker_open) + " ms a frame against " + std::to_string(picker_closed) + " closed");
+	// A command that cannot run stops the run instead of leaving a log of something else.
+	const auto mistaken = perf_run(folder, folder / "chain.scene", "1", {L"--perf-edit", L"--run", L"Palette.NoSuchThing"});
+	ENGINE_CHECK_EQ(mistaken.run.exit_code, DWORD(1));
+	ENGINE_CHECK(mistaken.run.err.find("Palette.NoSuchThing") != std::string::npos);
+	const auto refused = perf_run(folder, folder / "chain.scene", "1", {L"--perf-drag", L"Link 1"});
+	ENGINE_CHECK_EQ(refused.run.exit_code, DWORD(1));
 	fs::remove_all(folder);
 }
 

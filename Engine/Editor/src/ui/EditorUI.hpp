@@ -24,6 +24,7 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <functional>
@@ -104,6 +105,9 @@ struct EditorUI {
     void pump_mcp();
     std::filesystem::path config_folder; // Empty: nothing is read or saved, as in test runs.
     UiMap ui_map;
+    // Drawing time by panel, added up over `frames_timed` frames (Milestone 12, slice 0): --perf-log's panel_ lines.
+    std::map<std::string_view, std::chrono::nanoseconds> panel_time;
+    std::uint64_t frames_timed = 0;
     std::string_view hovered_context, focused_context; // Of the panels drawn this frame.
     bool show_history = false, show_shortcuts = false;
     // Edit > Project Settings (Milestone 7): what is being edited, for which project, and what saving said.

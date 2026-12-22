@@ -2,8 +2,8 @@
 
 Branch `milestone-12`, worktree `D:\AI\GameEngine-Integration`, from `milestone-11`'s tip `7469abc` (Milestone 11 is
 not merged into `main` yet; that merge waits for the user's approval).
-**Status: plan, waiting for the user's approval.** No engine code has been changed. Nothing is committed, merged or
-pushed. Section 7 lists the decisions that are the user's; each has a recommended option.
+**Status: section 11 says what is done.** The audit below was made at `7469abc`, before any engine code was changed.
+Nothing is merged or pushed. Section 7 lists the decisions that are the user's; each has a recommended option.
 
 ## Why and the target
 
@@ -1008,4 +1008,42 @@ Also left out:
 
 ## 11. Progress
 
-Nothing started. Waiting for the user's approval of this plan and the decisions in section 7.
+Before slice 0, the limits found while planning were fixed on this branch (F1 to F5 and `afa0733`;
+`docs/evidence/m12-limits/`).
+
+**Slice 0, measuring: done** (2026-12-22, on `afa0733`; `docs/evidence/m12-baseline/`, its `BASELINE.md` first). It changes
+nothing a game does: it measures.
+- **Generator** (`tools/district/`): `--mode instances`, `--horde`, `--models`, `--tour`, `district.json`, the renderables to
+  expect printed. Cars keep out of the 6 m lanes, checked for every piece as it is written.
+- **Hidden 1080p run:** `engine_player --hidden --perf-run` draws at 1920x1080 with vsync off in a window never shown or
+  focused.
+  `--perf-ticks 3600` ends it after the whole tour instead of a time, so slow and fast builds draw the same way. A timed
+  run starts the scene anew at Play, so its first frames are timed too.
+- **Perf log:** p95; the counted frames' time by part; `EditorSession::frame` and the player's frame split; the start of
+  Play; the editor's panels. `engine_editor --perf-run --perf-edit [--perf-drag <entity>]` measures editing, which
+  criterion 9 needs.
+- **References:** the JSON of the three games and the writer's output of all 11 `.scene` files, with
+  `headless_tests.reference_json_unchanged` and `repo_scenes_round_trip_byte_for_byte` comparing them from now on. They
+  were made at `afa0733`, not `7469abc`; how far the two are known to be equal is in `references.txt`.
+- **Baseline at 1080p, vsync off, entity form (5800X / 3080), fps standing and on the tour:** 1,000 pieces 390 and 406;
+  5,000 64 and 71; 10,000 23 and 22; 20,000 7.9 and 7.6. From 200 models on the tour 6.6, and with 500 agents too **6.5
+  (p95 170 ms against criterion 7's 16.7)**. At 20,000 pieces the tour's 3,600 ticks take 95 to 112 s and not 60, so
+  criterion 7's "all 3,600 ticks" is missed as well.
+- **Start of Play (5800X / 3080, player):** 12, 90, 155 and 309 ms at the four sizes to start the run; 18, 125, 249 and
+  542 ms until its first frame; 47, 300, 763 and 1,797 ms until frame times count.
+- **Before slice 1a, at 20,000 pieces:** an editing frame 255 ms (5800X / 3080), Quick Open 25.7 ms a frame, a
+  `scene_entities` page 267 ms a round trip, a pick 0.75 ms, the Asset Browser with 200 models 0.15 ms, a live drag step 12.7
+  to 13.1 ms (5800X / -).
+- **Builds and tests** (`docs/evidence/m12-builds/slice0/`): Windows and Android, all of the engine's code compiled again, 0
+  warnings; 1,043 of 1,043 tests; the references recorded again are identical.
+
+Found while measuring, for the slices they touch:
+- Slice 1a's bound for a pick (at most 2 ms) is met already.
+- Criterion 9: the CPU frame leaves out the window title's `dirty()` (18 ms a drag frame at 20,000). Count
+  `title_ms_mean` with it.
+- Slice 2b: with 200 kinds nearly every set has under 128 pieces, so it is one tile as large as the district, and culling
+  by tile box does little; the per-instance culling has to.
+- Slice 2b: Filament's handle arena is full from 10,000 renderables once a run has started anew (the editor's Play, the
+  player's timed run), not only at 20,000. The render pass arena is full on the tour at 20,000, and the command arena
+  reaches 169 % with models.
+- The GPU's time in the target scene is 37.6 ms by Filament's count, so the CPU is not the only thing in the way.

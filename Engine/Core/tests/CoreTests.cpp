@@ -4,10 +4,13 @@
 #include <cstdio>
 #include <cstring>
 #include <engine/core/Application.hpp>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
@@ -1481,6 +1484,57 @@ void format_v8_animgraph() {
     check(!refused && refused.error().message.find("no ANIMATOR") != std::string::npos, "A graph without an animator says so");
 }
 
+#if defined(ENGINE_CORE_REPOSITORY)
+// Milestone 12: a scene that uses nothing new is written byte for byte as before the milestone. The references are what
+// the writer gave for every .scene in the repository then (docs/evidence/m12-baseline/reference_scenes), named by their
+// path with "__" for "/". A scene changed on purpose needs its reference made again
+// (m12-baseline/tools/write_scenes.cpp). A scene added since has no output from before: it is named in not_compared.txt
+// there, "<path> <why>" a line, or the test fails.
+void repo_scenes_round_trip_byte_for_byte() {
+    namespace fs = std::filesystem;
+    const fs::path root = ENGINE_CORE_REPOSITORY, folder = root / "docs/evidence/m12-baseline/reference_scenes";
+    const auto read_file = [](const fs::path &file) {
+        std::ifstream in(file, std::ios::binary);
+        std::ostringstream text;
+        text << in.rdbuf();
+        return text.str();
+    };
+    const auto rewritten = [](const std::string &text, const std::string &name) {
+        std::istringstream in(text);
+        const auto scene = read_scene(in);
+        if (!scene) throw std::runtime_error(name + " is not read: " + scene.error().message);
+        std::ostringstream out;
+        ok(write_scene(out, scene.value()));
+        return out.str();
+    };
+    if (!fs::is_directory(folder)) throw std::runtime_error("The references of the repository's scenes are missing: " + folder.string());
+    std::set<std::string> compared;
+    for (const auto &entry : fs::directory_iterator(folder)) {
+        std::string name = entry.path().filename().string();
+        if (!name.ends_with(".scene.txt")) continue;
+        const std::string reference = read_file(entry.path());
+        if (rewritten(reference, name) != reference) throw std::runtime_error(name + ": read and written again, it is not the same bytes");
+        name.resize(name.size() - 4);
+        for (std::size_t at; (at = name.find("__")) != std::string::npos;) name.replace(at, 2, "/");
+        const std::string authored = read_file(root / name);
+        if (authored.empty()) throw std::runtime_error(name + " is not in the repository: remove its reference with it");
+        if (rewritten(authored, name) != reference) throw std::runtime_error(name + " is written differently than before Milestone 12");
+        compared.insert(name);
+    }
+    check(compared.size() >= 11, "The references of the repository's scenes are incomplete");
+    std::istringstream excepted(read_file(folder / "not_compared.txt"));
+    for (std::string line; std::getline(excepted, line);)
+        if (!line.empty() && line[0] != '#') compared.insert(line.substr(0, line.find(' ')));
+    // Every folder of the repository that holds content; the root itself has only what runs leave behind.
+    for (const char *part : {"Engine", "Games", "Samples", "Templates", "Tests", "docs", "tools"})
+        for (const auto &entry : fs::recursive_directory_iterator(root / part)) {
+            if (entry.path().extension() != ".scene") continue;
+            const auto name = entry.path().lexically_relative(root).generic_string();
+            if (!compared.contains(name)) throw std::runtime_error(name + " has no reference in " + folder.string() + ": add one, or name it in not_compared.txt there");
+        }
+}
+#endif
+
 } // namespace
 // Run by name only, each a CTest test of its own (Engine/Core/CMakeLists.txt): too slow for the acceptance run's minute.
 const std::pair<const char *, std::function<void()>> slow_tests[] = {{"scene_file_size_limit", scene_file_size_limit}};
@@ -1516,6 +1570,9 @@ int main(int argc, char **argv) {
         {"transform_validation", transform_validation},
         {"in_place_matches_whole_scene", in_place_matches_whole_scene},
         {"serialization_roundtrip", serialization_roundtrip},
+#if defined(ENGINE_CORE_REPOSITORY)
+        {"repo_scenes_round_trip_byte_for_byte", repo_scenes_round_trip_byte_for_byte},
+#endif
         {"components", components},
         {"duplication", duplication},
         {"physics_components", physics_components},

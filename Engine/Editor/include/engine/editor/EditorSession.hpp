@@ -11,6 +11,7 @@
 #include <engine/renderer/RenderSnapshot.hpp>
 #include <engine/renderer/ResourceRegistry.hpp>
 #include <engine/runtime/frame_parts.h>
+#include <engine/runtime/frame_timing.h>
 #include <engine/runtime/game_content.h>
 #include <engine/runtime/play_session.h>
 #include <engine/runtime/project_settings.h>
@@ -130,6 +131,7 @@ class EditorSession {
     std::string physics_error_; // Last runtime physics failure; Play is paused when one occurs.
     std::uint64_t play_sessions_ = 0;
     SimulationTiming timing_;
+    runtime::FrameTiming frame_timing_;
     SelectionSet selection_;
     std::uint64_t frame_ = 0;
     // Entities as last saved, loaded or started fresh; the document is dirty when the scene differs.
@@ -402,6 +404,9 @@ public:
     // Edit mode views through the editor camera. Play mode views through the first primary camera component
     // (by entity ID) and falls back to the editor camera when there is none or it cannot be used.
     Result<renderer::Frame> frame(double aspect);
+    // Where the time of the frames built since the last reset went (Milestone 12, slice 0), for the perf log.
+    const runtime::FrameTiming &frame_timing() const { return frame_timing_; }
+    void reset_frame_timing() { frame_timing_ = {}; }
     // Camera entity the last frame() looked through (0 = editor camera), and why a scene camera was skipped.
     EntityId view_camera() const { return view_camera_; }
     const std::string &view_camera_issue() const { return view_camera_issue_; }

@@ -120,10 +120,19 @@ if(TARGET engine::package)
 endif()
 # The standalone player without its window (Milestone 7): its settings, its log, packs, and the screens and run.
 if(TARGET engine_player_core)
+	set(player_test_sources Player/player_tests.cpp)
+	if(TARGET engine_player)
+		list(APPEND player_test_sources Player/hidden_perf_run_tests.cpp) # Starts engine_player.exe --hidden (Milestone 12).
+	endif()
 	gameengine_add_test_executable(player_tests
 		LABELS player integration
-		SOURCES Player/player_tests.cpp
+		SOURCES ${player_test_sources}
 		LIBRARIES engine_player_core engine_play_hud engine::package)
+	if(TARGET engine_player)
+		target_include_directories(player_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Remote")
+		target_compile_definitions(player_tests PRIVATE "ENGINE_PLAYER_EXE=\"$<TARGET_FILE:engine_player>\"")
+		add_dependencies(player_tests engine_player)
+	endif()
 	target_compile_definitions(player_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
 	# The headless runner in-process (Milestone 10, slice 1): the sample twice with recorded input, the input format.
 	gameengine_add_test_executable(headless_tests
@@ -132,6 +141,11 @@ if(TARGET engine_player_core)
 		LIBRARIES engine_player_core)
 	target_compile_definitions(headless_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"" "GAMEENGINE_TESTS_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\""
 		"GAMEENGINE_DOCS_DIR=\"${CMAKE_SOURCE_DIR}/docs\"")
+	if(MSVC)
+		# Milestone 12: the three games' JSON against what an MSVC build gave before the milestone's changes. Only there:
+		# another compiler and C library may round physics and trigonometry differently in the last digit.
+		target_compile_definitions(headless_tests PRIVATE "GAMEENGINE_REFERENCE_JSON_DIR=\"${CMAKE_SOURCE_DIR}/docs/evidence/m12-baseline/reference_json\"")
+	endif()
 	# engine_player --headless from a command line: the same JSON twice, from a file and from stdout, with and without
 	# --capture (a window that is never shown), the PNG's header, and errors on stderr with a non-zero exit code.
 	if(TARGET engine_player)

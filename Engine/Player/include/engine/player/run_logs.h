@@ -3,6 +3,7 @@
 // D6): the game's state as text (--game-log) and its timings (--perf-log). Measured where it runs, never estimated.
 #include <engine/gameplay/game.h>
 #include <engine/renderer/DesktopRenderer.hpp> // RendererStats only: no Filament here.
+#include <engine/runtime/frame_timing.h>
 #include <engine/runtime/play_session.h>
 #include <engine/scene/Scene.hpp>
 #include <engine/scripting/script_types.h>
@@ -11,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <ostream>
 #include <span>
 #include <string>
@@ -62,13 +64,22 @@ struct PerformanceLog {
     // Each drawn frame's CPU time, every loop since the frame before it (update, UI and snapshot, render call), and the
     // part of it scripts took.
     std::vector<float> cpu_frame_ms, script_frame_ms;
+    // The same counted frames' CPU time by part (Milestone 12, slice 0): unlike the totals above, these leave out the
+    // start of Play, so they add up to the CPU frame.
+    double counted_update_ms = 0, counted_build_ms = 0, counted_render_ms = 0;
+    // A timed run's start of Play (Milestone 12, slice 0): how long starting the run took, set by the host with a fresh
+    // log; then, from the moment the log began, the first frame drawn and the one the frame times count from.
+    static constexpr std::uint64_t uncounted_frames = 11;
+    std::optional<std::chrono::nanoseconds> play_start;
+    double first_frame_ms = 0, counted_from_ms = 0;
     // Filament may skip a frame when the GPU is behind, so only frames it drew count. `update` is the update this loop
     // (ticks, particles, animation), `scripts` the part of it running scripts, `build` the UI and the frame snapshot,
     // `took` the render call.
     void rendered(bool drawn, std::chrono::nanoseconds took, std::chrono::nanoseconds update, std::chrono::nanoseconds scripts,
                   std::chrono::nanoseconds build, const renderer::RendererStats &stats, int body_count, std::size_t animators);
     // False when the file could not be written (its folder does not exist, say).
-    bool write(const std::filesystem::path &path, const runtime::SimulationTiming &timing, std::size_t script_instances);
+    // `built` is where building the run's frames went, left out when null.
+    bool write(const std::filesystem::path &path, const runtime::SimulationTiming &timing, std::size_t script_instances, const runtime::FrameTiming *built = nullptr);
 };
 
 } // namespace engine::player

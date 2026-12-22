@@ -1340,12 +1340,16 @@ void EditorSession::focus() {
     if (const auto goal = focus_goal()) { camera.target = goal->target; camera.distance = goal->distance; }
 }
 Result<renderer::Frame> EditorSession::frame(double aspect) {
+    using runtime::FramePart;
+    runtime::FrameTimer timer(frame_timing_);
     sync_physics();
+    timer.to(FramePart::Physics);
     const auto &shown = scene();
     // The selection as Flecs tags on what is shown; the outlines below are read back from them (slice 7).
     Scene &tagged = play_ ? play_->scene() : scene_;
     apply_selection_tags(tagged, selection_);
     const auto entities = shown.snapshot().entities;
+    timer.to(FramePart::Snapshot);
     asset_problems_.clear();
     const auto problem = [this](const std::string &text) {
         if (std::find(asset_problems_.begin(), asset_problems_.end(), text) == asset_problems_.end()) asset_problems_.push_back(text);
@@ -1355,6 +1359,7 @@ Result<renderer::Frame> EditorSession::frame(double aspect) {
     const auto animators = animator_inputs(entities, problem);
     animated.set_animators(animators);
     (play_ ? play_graph_issues_ : edit_graph_issues_).update(animated, animators, entities, problem);
+    timer.to(FramePart::Animators);
     // The nearest tagged entity at or above a model decides its outline, so a selected group outlines its members.
     std::map<EntityId, EntityId> parents;
     for (const auto &e : entities) parents.emplace(e.id, e.parent);
@@ -1393,12 +1398,14 @@ Result<renderer::Frame> EditorSession::frame(double aspect) {
         play_->horde_drawing().options = horde_draw_options;
         play_->horde_drawing().add(parts, drawn, *play_->game(), problem, play_->interpolation_alpha());
     }
+    timer.to(FramePart::Parts);
     if (++frames_since_trim_ >= 240) { frames_since_trim_ = 0; release_unused_assets(); }
     // Particles: the shown scene's emitters, then what its particle system holds, ready to draw.
     auto &particles = shown_particles();
     if (play_ || view_flags.effects) particles.set_emitters(emitter_inputs(entities, problem));
     else particles.set_emitters({});
     auto particle_batches = runtime::particle_parts(particles, content_, problem);
+    timer.to(FramePart::Particles);
 
     // Each play session is a distinct scene identity, so the renderer never reuses editor objects for it.
     const renderer::FrameStamp stamp{scene_identity(), scene_revision(), ++frame_};
@@ -1410,6 +1417,7 @@ Result<renderer::Frame> EditorSession::frame(double aspect) {
             const auto eye = play_->drawn_world(primary->id);
             auto through_camera = eye ? renderer::extract_frame(shown, stamp, lens, *eye, parts.meshes, parts.lights, parts.environment, false, grid_spacing, particle_batches)
                                       : renderer::extract_frame(shown, stamp, lens, parts.meshes, parts.lights, parts.environment, false, grid_spacing, particle_batches);
+            timer.to(FramePart::Extract);
             if (through_camera) { view_camera_ = primary->id; return through_camera; }
             view_camera_issue_ = "Camera '" + primary->name + "' cannot be used: " + through_camera.error().message;
         }
@@ -1424,8 +1432,10 @@ Result<renderer::Frame> EditorSession::frame(double aspect) {
         eye.distance += stand_back;
         lens.far_plane = eye.distance + 2 * stand_back;
     }
-    return renderer::extract_frame(shown, stamp, lens, eye.world(), parts.meshes, parts.lights, parts.environment, editor_view && view_flags.grid, grid_spacing,
-                                   std::move(particle_batches));
+    auto drawn_frame = renderer::extract_frame(shown, stamp, lens, eye.world(), parts.meshes, parts.lights, parts.environment, editor_view && view_flags.grid,
+                                               grid_spacing, std::move(particle_batches));
+    timer.to(FramePart::Extract);
+    return drawn_frame;
 }
 effects::ParticleSystem &EditorSession::shown_particles() { return play_ ? play_->particles() : edit_particles_; }
 const effects::ParticleSystem &EditorSession::shown_particles() const { return play_ ? play_->particles() : edit_particles_; }

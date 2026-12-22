@@ -368,6 +368,27 @@ ENGINE_TEST(play_pause_settings_restart_and_the_start_screen)
 	ENGINE_CHECK(g.quit());
 }
 
+ENGINE_TEST(a_timed_run_plays_a_run_of_its_own_from_the_start)
+{
+	// Milestone 12, slice 0: Play resumes the run behind the start screen, whose first frames were drawn there. A timed
+	// run starts anew, so the renderer meets a scene it has not drawn and the start can be timed.
+	auto game = open_sample();
+	auto& g = *game;
+	const auto waiting = g.frame(16.0 / 9);
+	ENGINE_REQUIRE(static_cast<bool>(waiting));
+	ENGINE_REQUIRE(static_cast<bool>(g.play_afresh()));
+	ENGINE_CHECK(g.screen() == Screen::Playing);
+	ENGINE_CHECK(g.game()->phase() == gameplay::GamePhase::Playing);
+	ENGINE_CHECK_EQ(g.runs(), std::uint64_t{2});
+	ENGINE_CHECK_EQ(g.run().ticks(), std::uint64_t{0});
+	ENGINE_CHECK(g.run_start_time().count() > 0);
+	const auto played = g.frame(16.0 / 9);
+	ENGINE_REQUIRE(static_cast<bool>(played));
+	ENGINE_CHECK(played.value()->stamp.scene != waiting.value()->stamp.scene);
+	play(g, 60);
+	ENGINE_CHECK_EQ(g.run().ticks(), std::uint64_t{60});
+}
+
 ENGINE_TEST(a_game_won_or_lost_ends_on_its_own_screen)
 {
 	auto game = open_sample();
@@ -540,4 +561,56 @@ ENGINE_TEST(a_script_error_line_is_flattened_and_capped)
 	const std::string prefix = "Gate:1: ";
 	const std::string accented = script_error_line(script_error("Gate", 1, std::string(max_script_error_text - prefix.size() - 1, 'x') + "\xc3\xa9"));
 	ENGINE_CHECK_EQ(accented.size(), std::string("script_error=").size() + max_script_error_text - 1);
+}
+
+ENGINE_TEST(the_perf_log_splits_the_counted_frames_and_times_the_start)
+{
+	// Milestone 12, slice 0. The first 11 frames after the log begins are slow, as the start of Play is: the means of the
+	// counted frames leave them out, and the older totals hold them.
+	using namespace std::chrono_literals;
+	PerformanceLog log;
+	log.play_start = 40ms;
+	const renderer::RendererStats stats;
+	for (int i = 0; i < 11; ++i) log.rendered(true, 90ms, 50ms, 0ms, 70ms, stats, 0, 0);
+	for (int i = 0; i < 100; ++i) {
+		log.rendered(false, 1ms, 1ms, 0ms, 1ms, stats, 0, 0); // Skipped by the renderer: its time is the next frame's.
+		log.rendered(true, 3ms, 1ms, 0ms, 4ms, stats, 0, 0);
+	}
+	runtime::FrameTiming built;
+	built.frames = 4;
+	built.parts[std::size_t(runtime::FramePart::Snapshot)] = 8ms;
+	built.parts[std::size_t(runtime::FramePart::Extract)] = 4ms;
+	built.parts[std::size_t(runtime::FramePart::Cleanup)] = 2ms;
+	const auto folder = fresh_folder("perf-log");
+	ENGINE_REQUIRE(log.write(folder / "perf.txt", runtime::SimulationTiming{}, 0, &built));
+	std::istringstream lines(file_text(folder / "perf.txt"));
+	const auto value = [&](const std::string& key) {
+		lines.clear();
+		lines.seekg(0);
+		for (std::string name, rest; lines >> name && std::getline(lines, rest);)
+			if (name == key) return std::stod(rest);
+		engine::test::report_failure(__FILE__, __LINE__, "no " + key);
+		return -1.0;
+	};
+	ENGINE_CHECK_NEAR(value("counted_frames"), 100, 0);
+	ENGINE_CHECK_NEAR(value("counted_update_ms_mean"), 2, 1e-4);
+	ENGINE_CHECK_NEAR(value("counted_ui_and_snapshot_ms_mean"), 5, 1e-4);
+	ENGINE_CHECK_NEAR(value("counted_render_submit_ms_mean"), 4, 1e-4);
+	ENGINE_CHECK_NEAR(value("cpu_frame_ms_mean"), 11, 1e-3);
+	ENGINE_CHECK(value("ui_and_snapshot_ms_mean") > 5); // Every loop, the start included, as before.
+	ENGINE_CHECK_NEAR(value("session_frame_snapshot_ms_mean"), 2, 1e-4);
+	ENGINE_CHECK_NEAR(value("session_frame_extract_ms_mean"), 1, 1e-4);
+	ENGINE_CHECK_NEAR(value("session_frame_cleanup_ms_mean"), 0.5, 1e-4);
+	ENGINE_CHECK_NEAR(value("session_frame_ms_mean"), 3.5, 1e-4);
+	ENGINE_CHECK_NEAR(value("play_start_ms"), 40, 1e-4);
+	ENGINE_CHECK(value("play_first_frame_ms") >= 40);
+	ENGINE_CHECK(value("play_counted_from_ms") >= value("play_first_frame_ms"));
+	ENGINE_CHECK(value("frame_ms_p95") <= value("frame_ms_p99"));
+
+	// A log with no run timed and nothing built has none of the lines.
+	ENGINE_REQUIRE(PerformanceLog{}.write(folder / "plain.txt", runtime::SimulationTiming{}, 0));
+	const auto plain = file_text(folder / "plain.txt");
+	ENGINE_CHECK(!contains(plain, "play_start_ms"));
+	ENGINE_CHECK(!contains(plain, "session_frame"));
+	fs::remove_all(folder);
 }

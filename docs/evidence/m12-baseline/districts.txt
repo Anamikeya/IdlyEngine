@@ -1,0 +1,57 @@
+cubes_1000: generate_district.py --pieces 1000
+<scratch>\cubes_1000\district.scene: 1007 entities, 2009 component records
+renderables expected: 1,001 as entities (one a piece, and the ground); as instance sets 200 (a set is split only into tiles that keep 64; and the ground), times the levels of detail in use
+  for comparison, fixed tiles: 971 at 32 m, 918 at 64 m
+
+cubes_5000: generate_district.py --pieces 5000
+<scratch>\cubes_5000\district.scene: 5007 entities, 10009 component records
+renderables expected: 5,001 as entities (one a piece, and the ground); as instance sets 201 (a set is split only into tiles that keep 64; and the ground), times the levels of detail in use
+  for comparison, fixed tiles: 4,342 at 32 m, 3,296 at 64 m
+
+cubes_10000: generate_district.py --pieces 10000
+<scratch>\cubes_10000\district.scene: 10007 entities, 20009 component records
+renderables expected: 10,001 as entities (one a piece, and the ground); as instance sets 201 (a set is split only into tiles that keep 64; and the ground), times the levels of detail in use
+  for comparison, fixed tiles: 7,573 at 32 m, 4,750 at 64 m
+
+cubes_20000: generate_district.py --pieces 20000
+<scratch>\cubes_20000\district.scene: 20007 entities, 40009 component records
+renderables expected: 20,001 as entities (one a piece, and the ground); as instance sets 201 (a set is split only into tiles that keep 64; and the ground), times the levels of detail in use
+  for comparison, fixed tiles: 11,927 at 32 m, 5,970 at 64 m
+
+cubes_1000_tour: generate_district.py --pieces 1000 --tour
+<scratch>\cubes_1000_tour\district.scene: 1008 entities, 2011 component records
+renderables expected: 1,001 as entities (one a piece, and the ground); as instance sets 200 (a set is split only into tiles that keep 64; and the ground), times the levels of detail in use
+  for comparison, fixed tiles: 971 at 32 m, 918 at 64 m
+
+cubes_5000_tour: generate_district.py --pieces 5000 --tour
+<scratch>\cubes_5000_tour\district.scene: 5008 entities, 10011 component records
+renderables expected: 5,001 as entities (one a piece, and the ground); as instance sets 201 (a set is split only into tiles that keep 64; and the ground), times the levels of detail in use
+  for comparison, fixed tiles: 4,342 at 32 m, 3,296 at 64 m
+
+cubes_10000_tour: generate_district.py --pieces 10000 --tour
+<scratch>\cubes_10000_tour\district.scene: 10008 entities, 20011 component records
+renderables expected: 10,001 as entities (one a piece, and the ground); as instance sets 201 (a set is split only into tiles that keep 64; and the ground), times the levels of detail in use
+  for comparison, fixed tiles: 7,573 at 32 m, 4,750 at 64 m
+
+cubes_20000_tour: generate_district.py --pieces 20000 --tour
+<scratch>\cubes_20000_tour\district.scene: 20008 entities, 40011 component records
+renderables expected: 20,001 as entities (one a piece, and the ground); as instance sets 201 (a set is split only into tiles that keep 64; and the ground), times the levels of detail in use
+  for comparison, fixed tiles: 11,927 at 32 m, 5,970 at 64 m
+
+models_20000: generate_district.py --pieces 20000 --models Models
+<scratch>\models_20000\district.scene: 20007 entities, 40009 component records
+200 models, 90,784 triangles; 9,128,352 placed
+renderables expected: 20,001 as entities (one a piece, and the ground); as instance sets 201 (a set is split only into tiles that keep 64; and the ground), times the levels of detail in use
+  for comparison, fixed tiles: 11,927 at 32 m, 5,970 at 64 m
+
+models_20000_tour: generate_district.py --pieces 20000 --models Models --tour
+<scratch>\models_20000_tour\district.scene: 20008 entities, 40011 component records
+200 models, 90,784 triangles; 9,128,352 placed
+renderables expected: 20,001 as entities (one a piece, and the ground); as instance sets 201 (a set is split only into tiles that keep 64; and the ground), times the levels of detail in use
+  for comparison, fixed tiles: 11,927 at 32 m, 5,970 at 64 m
+
+models_20000_tour_horde: generate_district.py --pieces 20000 --models Models --tour --horde 500
+<scratch>\models_20000_tour_horde\district.scene: 20018 entities, 40041 component records
+200 models, 90,784 triangles; 9,128,352 placed
+renderables expected: 20,001 as entities (one a piece, and the ground); as instance sets 201 (a set is split only into tiles that keep 64; and the ground), times the levels of detail in use
+  for comparison, fixed tiles: 11,927 at 32 m, 5,970 at 64 m
