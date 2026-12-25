@@ -721,6 +721,9 @@ This is done only if the criterion of decision 7 holds after slices 2 and 3.
 
 ## 3. Slices
 
+**Changed on 2026-12-26:** the user postponed slices 5 (placement import) and 7 (input fuzzing) until after this milestone, and
+the checkpoint decided against slice 8 on the PC (section 11).
+
 Each slice is one commit on `milestone-12` (slices 1 and 2 are split into lettered commits). Each is built in
 `build-m8-windows-msvc-release` with no warnings, with its tests and the full suite passing, and with section 11 of this
 plan updated. The rules in section 5 are checked by every slice.
@@ -738,10 +741,10 @@ plan updated. The rules in section 5 are checked by every slice.
 | 3 | Levels of detail: meshoptimizer target, importer levels, renderer switching | `cmake/GameEngineDependencies.cmake`, `gltf_importer.cpp`, `importers.cpp` (`.meta`), `DesktopRenderer.cpp` | `asset_tests` (levels made, deterministic, error bound), `engine_renderer_tests` (level chosen by size, hysteresis), `headless_tests` (JSON identical with levels on and off) | `m12-lod/` | Triangles drawn on the tour drop at least 3 times (5800X / 3080); no visible pop: hidden captures one frame before and after each level switch at a threshold differ by a mean of at most 2/255 per channel, with at most 0.5 % of pixels differing by more than 16/255 |
 | — | **Checkpoint, drawing only**: measure 20,000 pieces from 200 meshes at 1080p on the tour, no horde (the horde is still on today's path, 1.6, and slice 4's tile bodies do not exist yet); decide slice 8 by decision 7's criterion | — | — | `m12-checkpoint/` | Numbers recorded (5800X / 3080) and the go or no-go stated; if the drawing alone misses decision 10's target, that is reported and another target proposed |
 | 4 | Collision for instance sets; hull cache | `scene_physics.cpp`, `physics_world.cpp` | `physics_scene_tests` (tile bodies, one-instance change, `collide` kinds), `character_mover_tests` (blocked by an instance), `gameplay_tests` (player stopped) | `m12-collision/` | The player cannot walk into a building on the district; Play start at 20,000 < 300 ms (5800X / -; criterion 10) |
-| 5 | Placement import: parser, editor command, MCP tool, CLI switch, Houdini guide | `Engine/Assets/src/placements.cpp` (new), `EditorSession.cpp`, `RemoteTools.cpp`, `Main.cpp`, `EditorCommands.cpp`, `docs/HOUDINI_EXPORT.md` | `asset_tests` (every refusal with its line), `editor_import_tests` (new: one undo step, scene unchanged on a bad line), `remote_tests`, a CLI case with no window | `m12-import/` | 20,000 placements in one undo step under 1 s (5800X / -); a placement with a 90° rotation about Y lands with the expected world matrix; checked against a real Houdini export sample or the user's confirmation of its conventions |
+| 5 | **Postponed.** Placement import: parser, editor command, MCP tool, CLI switch, Houdini guide | `Engine/Assets/src/placements.cpp` (new), `EditorSession.cpp`, `RemoteTools.cpp`, `Main.cpp`, `EditorCommands.cpp`, `docs/HOUDINI_EXPORT.md` | `asset_tests` (every refusal with its line), `editor_import_tests` (new: one undo step, scene unchanged on a bad line), `remote_tests`, a CLI case with no window | `m12-import/` | 20,000 placements in one undo step under 1 s (5800X / -); a placement with a 90° rotation about Y lands with the expected world matrix; checked against a real Houdini export sample or the user's confirmation of its conventions |
 | 6 | Horde navigation: opt-in tiles, rasterized footprints, ORCA | `Engine/Horde/src/horde.cpp`, new `flow_tiles.cpp`, `orca.cpp`, `game.cpp` (`parse_horde`) | `horde_tests` (tiles agree with the full-grid field on small levels, no agent in a wall, flat cost per agent, determinism), `gameplay_tests` (opt-in only) | `m12-nav/` | 500 agents reach the player (criterion 16's definition); the horde arena's JSON identical; then the **full target re-judged**: 20,000 pieces, 200 meshes, 500 agents at 1080p on the tour (5800X / 3080), and a miss reported with another target proposed |
-| 7 | Input fuzzing | `tools/fuzz/`, `Engine/Player/src/headless.cpp` (opt-in `--state-horde`) | `fuzz_tests.district_smoke`, `headless_tests` (state unchanged without the switch) | `m12-fuzz/` | 200 seeds on the district; failures replay; findings reported and fixed or listed |
-| 8 | Occlusion culling (optional) | `Engine/Renderer/src/occlusion.cpp` (new) | `engine_renderer_tests` (hidden behind a wall not drawn; nothing visible culled, capture compare) | `m12-occlusion/` | Criterion of decision 7 met, or slice skipped with numbers |
+| 7 | **Postponed.** Input fuzzing | `tools/fuzz/`, `Engine/Player/src/headless.cpp` (opt-in `--state-horde`) | `fuzz_tests.district_smoke`, `headless_tests` (state unchanged without the switch) | `m12-fuzz/` | 200 seeds on the district; failures replay; findings reported and fixed or listed |
+| 8 | **Not built (checkpoint).** Occlusion culling (optional) | `Engine/Renderer/src/occlusion.cpp` (new) | `engine_renderer_tests` (hidden behind a wall not drawn; nothing visible culled, capture compare) | `m12-occlusion/` | Criterion of decision 7 met, or slice skipped with numbers |
 | 9 | Docs, phone, builds, report | `docs/EDITOR_GUIDE.md`, `MCP.md`, `architecture/006-scene-format.md`, `PLAYER.md`, `HOUDINI_EXPORT.md`, `SCRIPTING.md` only if bindings change, `Engine/Android/CMakeLists.txt` (`district_apk`), `docs/MILESTONE_12_REPORT.md` | full suite; Android build; device tests if paired | `m12-phone/`, `m12-builds/` | `MILESTONE_12_REPORT.md` written in the brief's shape: verdict; what was built by slice and commit; decisions the user took; the acceptance table with a result and an `m12-*` evidence folder for each criterion; deviations (at least the two in 1.1 and 1.9); what was not verified and why; known issues; decisions left for the user; build and test results; with measured, reasoned and not checked said plainly |
 
 ## 4. Tests
@@ -940,6 +943,9 @@ folder.
 
 ## 8. Acceptance
 
+**Changed on 2026-12-26 with slices 5 and 7 postponed by the user:** criteria 15 and 17 are not judged in this milestone, nor are the
+fuzzing parts of 5 and 14, nor the Houdini export guide of 20. The report lists them as postponed, not as met.
+
 All PC numbers are on 5800X / 3080, from the Release build in `build-m8-windows-msvc-release`.
 
 | # | Criterion | How it is measured |
@@ -984,7 +990,9 @@ except where said.
 8. **The automated `district_apk` tour.** The phone is then measured by hand on a packed district, if paired.
    Criterion 19 still holds if the user plays the tour.
 
-Not cut: slices 1a-1c, 2a-2c, 3, 4, 5, the tile field of 6, the fuzzer of 7, and 9, **except the parts named above**
+(Slices 5 and 7 were postponed by the user on 2026-12-26.)
+
+Not cut when this was approved: slices 1a-1c, 2a-2c, 3, 4, 5, the tile field of 6, the fuzzer of 7, and 9, **except the parts named above**
 (items 2, 5 and 7 take parts of 2c, 3 and 1a).
 
 ## 10. Out of scope
@@ -1404,3 +1412,13 @@ imported; entities and instance sets are drawn in them by size on the screen, sh
 - **Builds and tests** (`docs/evidence/m12-builds/slice3/`): Windows and Android, all of the engine's code compiled again and meshoptimizer by itself, 0 warnings;
   1,146 of 1,146 tests, slice 2c's 1,126 among them; the reference JSON is identical. The APKs were built, not run. Of ten earlier full runs six failed one to three cases,
   timed ones in code this slice does not touch (20,000 pieces in the editor, 1,000 agents of a horde, the hidden timed run), while other programs kept the PC busy.
+
+**Checkpoint, drawing only: done** (2026-12-26, on `fc5acb8`; `docs/evidence/m12-checkpoint/`). 20,000 pieces of 200 models as instance
+sets, no horde, pieces without collision, the whole tour at 1080p (5800X / 3080), from slice 3's two undisturbed pairs of runs:
+- **Without levels:** 279 and 276 fps, p95 6.5 and 6.6 ms. **With levels:** 264 and 263 fps, p95 7.3 ms both times. Decision 10's
+  target (p95 at or under 16.7 ms, mean at or over 60) is met by the drawing alone.
+- **Slice 8, occlusion culling: no-go on the PC.** Decision 7 needs a missed target first. How many instances are hidden was not
+  counted. The phone was not connected; if it misses its budget, the question is open again there.
+
+**Postponed by the user on 2026-12-26:** slice 5 (placement import) and slice 7 (input fuzzing). What is left: slice 4, slice 6 with the
+full target judged again, and slice 9.
