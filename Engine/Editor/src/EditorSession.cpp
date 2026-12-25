@@ -713,8 +713,13 @@ Result<void> EditorSession::delete_selection() {
     const auto roots = selection_roots();
     if (roots.empty()) return fail(ErrorCode::InvalidState, "Nothing is selected");
     ScopedTransaction transaction(*this, many("Delete", roots.size(), scene().inspect(roots.front())->name));
-    for (const auto id : roots)
-        if (auto deleted = execute(commands::DeleteEntity{id}); !deleted) { transaction.cancel(); return deleted.error(); }
+    // Many to a commit: the selection drops what went after each, which looks at all that is selected.
+    std::vector<commands::Command> deletes;
+    for (const auto id : roots) deletes.emplace_back(commands::DeleteEntity{id});
+    for (std::size_t at = 0; at < deletes.size(); at += commands::CommandBus::max_transaction) {
+        const auto count = std::min(deletes.size() - at, commands::CommandBus::max_transaction);
+        if (auto deleted = execute(std::span<const commands::Command>(deletes).subspan(at, count), "Delete Entity"); !deleted) { transaction.cancel(); return deleted.error(); }
+    }
     return {};
 }
 Result<void> EditorSession::begin_drag(std::string_view verb, bool duplicate) {

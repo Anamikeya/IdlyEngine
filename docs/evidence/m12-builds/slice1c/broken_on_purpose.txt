@@ -1,0 +1,76 @@
+nothing (the code as it is)
+    all pass
+what is left under a removed entity is not looked for
+    FAIL structural_commits_match_whole_scenes
+a world that comes out where it was is not told
+    FAIL transform_watch
+    FAIL bodies_follow_a_moved_scaled_or_changed_parent
+no world transform is told
+    FAIL structural_commits_match_whole_scenes
+    FAIL transform_watch
+    FAIL bodies_follow_a_moved_scaled_or_changed_parent
+    FAIL following_random_edits_gives_what_a_fresh_bridge_builds
+    FAIL following_random_edits_while_simulating_gives_what_a_fresh_bridge_builds
+children that come are not put in order
+    FAIL structural_commits_match_whole_scenes
+    FAIL following_random_edits_gives_what_a_fresh_bridge_builds
+    FAIL following_random_edits_while_simulating_gives_what_a_fresh_bridge_builds
+    FAIL dirty_agrees_with_comparing_whole_scenes
+a cycle is refused before an overflow
+    FAIL structural_commits_match_whole_scenes
+a removed entity's transform is not told
+    FAIL structural_commits_match_whole_scenes
+    FAIL transform_watch
+the structure revision stays
+    FAIL structural_commits_match_whole_scenes
+    FAIL transform_watch
+    FAIL following_random_edits_gives_what_a_fresh_bridge_builds
+    FAIL following_random_edits_while_simulating_gives_what_a_fresh_bridge_builds
+    FAIL a_frame_from_kept_lists_equals_a_fresh_one
+    FAIL deleting_more_than_a_batch_holds_is_one_step
+    FAIL multi_duplicate_and_delete_are_one_step
+a subtree does not follow a new parent
+    FAIL hierarchy_and_cycles
+    FAIL structural_commits_match_whole_scenes
+    FAIL transform_watch
+    FAIL bodies_follow_a_moved_scaled_or_changed_parent
+    FAIL following_random_edits_gives_what_a_fresh_bridge_builds
+    FAIL following_random_edits_while_simulating_gives_what_a_fresh_bridge_builds
+    FAIL a_frame_from_kept_lists_equals_a_fresh_one
+    FAIL dirty_agrees_with_comparing_whole_scenes
+a copy made is copied again
+    FAIL structural_commits_match_whole_scenes
+the open transaction's index outlives it
+    FAIL engine_core_tests (ended with 0xc0000005)
+    FAIL following_random_edits_gives_what_a_fresh_bridge_builds (ended with 0xc0000005)
+    FAIL following_random_edits_while_simulating_gives_what_a_fresh_bridge_builds (ended with 0xc0000005)
+    FAIL dirty_agrees_with_comparing_whole_scenes (ended with 0xc0000005)
+    FAIL deleting_more_than_a_batch_holds_is_one_step (ended with 0xc0000005)
+    FAIL multi_duplicate_and_delete_are_one_step (ended with 0xc0000005)
+a transaction's first state is not kept
+    FAIL in_place_matches_whole_scene
+    FAIL replace_scene_in_a_batch
+    FAIL dirty_agrees_with_comparing_whole_scenes
+the listener is not told of what is taken back
+    FAIL change_listener
+    FAIL a_cancelled_drag_leaves_no_trace
+    FAIL dirty_agrees_with_comparing_whole_scenes
+undo does not look at what is there
+    FAIL structural_commits_match_whole_scenes
+a transaction's changes are not sorted
+    FAIL structural_commits_match_whole_scenes
+    FAIL replace_scene_in_a_batch
+    FAIL transform_watch
+    FAIL following_random_edits_gives_what_a_fresh_bridge_builds
+    FAIL following_random_edits_while_simulating_gives_what_a_fresh_bridge_builds
+    FAIL dirty_agrees_with_comparing_whole_scenes
+a replaced scene may take the next ID back
+    FAIL replace_scene_in_a_batch
+a replaced scene keeps what was there
+    FAIL structural_commits_match_whole_scenes
+    FAIL replace_scene_in_a_batch
+every batch of deletes is the first one
+    FAIL deleting_more_than_a_batch_holds_is_one_step
+one is left out between batches of deletes
+    FAIL deleting_more_than_a_batch_holds_is_one_step
+18 of 18 caught; unbroken: passes

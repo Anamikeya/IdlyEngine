@@ -4,6 +4,7 @@
 #include <functional>
 #include <span>
 #include <string_view>
+#include <unordered_map>
 #include <variant>
 namespace engine::commands {
 enum class Capability : std::uint32_t { Inspect = 1, Edit = 2 };
@@ -20,6 +21,13 @@ struct CreateEntity {
     EntityId parent = 0;
     EntityId requested_id = 0;
     Components components;
+};
+// Makes many entities as one command, each as a CreateEntity in this order would (Milestone 12, slice 1c): an import of
+// 20,000 pieces is one batch, one commit and one undo step. A parent may be one made earlier in it, or later in the
+// batch: count the IDs up from Scene::next_id() and name them in requested_id. At least one; Receipt::created lists all.
+// An error of one of them names its place in the list, and as every refusal, changes nothing.
+struct CreateEntities {
+    std::vector<CreateEntity> entities;
 };
 struct DeleteEntity {
     EntityId id;
@@ -101,7 +109,7 @@ struct SetScript {
 using Command = std::variant<CreateEntity, DeleteEntity, RenameEntity, SetTransform, SetParent,
                              ReplaceScene, SetMesh, SetCamera, SetLight, DuplicateEntity,
                              SetRigidBody, SetColliders, SetEnvironment, SetBehaviors, SetParticleEmitter,
-                             SetAnimator, SetAttachToBone, SetRagdoll, SetScript>;
+                             SetAnimator, SetAttachToBone, SetRagdoll, SetScript, CreateEntities>;
 struct CommandDescriptor {
     std::string_view name;
     Capability permission;
@@ -134,19 +142,28 @@ class CommandBus final {
     std::deque<History> undo_, redo_;
     std::size_t history_limit_;
     std::optional<History> open_; // Open transaction: what every execute since begin_transaction() changed.
+    std::unordered_map<EntityId, std::size_t> open_at_; // Where an entity's delta is in open_.
     std::uint64_t recorded_ = 0, dropped_ = 0;
-    bool executing_ = false;
+    bool executing_ = false, whole_scenes_ = false;
     ChangeListener listener_;
     void tell(const std::vector<Delta> &, bool backwards) const;
     void record(History);
-    static void merge(History &into, std::vector<Delta> deltas);
+    void merge_into_open(std::vector<Delta> deltas);
+    History close_transaction();
     Result<void> authorize(const Context &, Capability) const;
     Result<Receipt> replay(const Context &, std::uint64_t, bool undo);
+    // Puts what a step changed back (or forward again), in one commit of only that.
+    Result<void> restore(const std::vector<Delta> &, bool backwards);
     // A batch that keeps every entity, ID and parent runs in place: only what it names is read, checked and
     // committed, so it costs what it changes rather than what the scene holds. The outcome is the whole-scene path's.
     // Moves alone (SetTransform) copy no record unless the bus keeps history.
     Result<Receipt> execute_in_place(std::span<const Command>, std::string_view name);
     Result<Receipt> execute_moves(std::span<const Command>, std::string_view name);
+    // Any other batch without a ReplaceScene (Milestone 12, slice 1c): entities made, copied, removed and put under
+    // others, mixed with changes in place. It copies the entities the batch names and commits those.
+    Result<Receipt> execute_structural(std::span<const Command>, std::string_view name);
+    // The way of every batch once, now of ReplaceScene alone: copies the scene, changes the copy, commits all of it.
+    Result<Receipt> execute_whole_scene(std::span<const Command>, std::string_view name);
     // A committed change: the next revision, and the step for undo.
     Receipt finish(History history, Receipt receipt, std::size_t changed);
 
@@ -154,7 +171,12 @@ class CommandBus final {
     explicit CommandBus(Scene &scene, std::size_t history_limit = 128);
     CommandBus(const CommandBus &) = delete;
     CommandBus &operator=(const CommandBus &) = delete;
-    static constexpr std::size_t max_transaction = 256;
+    static constexpr std::size_t max_transaction = 256; // Commands in one batch; CreateEntities is one, however many it makes.
+    // For tests: from now on every execute, undo, redo and abort copies and commits the whole scene, which is what the
+    // incremental paths are compared with. The outcome is the same; only the cost and Scene::structure_revision() differ.
+    void commit_whole_scenes(bool on) noexcept {
+        whole_scenes_ = on;
+    }
     std::uint64_t revision() const noexcept {
         return revision_;
     }

@@ -639,11 +639,12 @@ ENGINE_TEST(dirty_agrees_with_comparing_whole_scenes) {
 	s.mark_clean(); saved.save(s);
 	std::uint32_t seed = 12345;
 	const auto roll = [&](std::uint32_t n) { seed = seed * 1664525u + 1013904223u; return (seed >> 16) % n; };
-	int clean = 0, dirty = 0;
-	for (int step = 0; step < 1500; ++step) {
+	int clean = 0, dirty = 0, refused = 0;
+	for (int step = 0; step < 4000; ++step) {
 		const auto alive = s.scene().ids();
 		const EntityId id = alive.empty() ? 0 : alive[roll(std::uint32_t(alive.size()))];
-		switch (roll(9)) {
+		const EntityId to = alive.empty() || roll(3) == 0 ? 0 : alive[roll(std::uint32_t(alive.size()))];
+		switch (roll(13)) {
 		case 0: case 1: { // Few places and names, so entities come back to how they were saved.
 			if (!id) break;
 			auto t = *s.scene().local_transform(id);
@@ -656,11 +657,28 @@ ENGINE_TEST(dirty_agrees_with_comparing_whole_scenes) {
 		case 4: if (id && roll(3) == 0) ENGINE_REQUIRE(s.execute(commands::DeleteEntity{id})); break;
 		case 5: case 6: if (s.can_undo()) ENGINE_REQUIRE(s.undo()); break;
 		case 7: if (s.can_redo()) ENGINE_REQUIRE(s.redo()); break;
+		// Milestone 12, slice 1c: another parent (refused in a cycle, which changes nothing), a copied subtree, several made
+		// at once, and a batch of all kinds.
+		case 8: if (id) refused += !s.execute(commands::SetParent{id, to}); break;
+		case 9: if (id && alive.size() < 20) ENGINE_REQUIRE(s.duplicate(id)); break;
+		case 10:
+			if (alive.size() < 20) ENGINE_REQUIRE(s.execute(commands::CreateEntities{{{"One", {}, to}, {"Two", {}, s.scene().next_id()}, {"Three"}}}));
+			break;
+		case 11: {
+			if (!id) break;
+			const commands::Command batch[] = {commands::SetParent{id, to}, commands::RenameEntity{id, "N0"}, commands::CreateEntity{"In a batch", {}, id},
+				commands::DeleteEntity{alive[roll(std::uint32_t(alive.size()))]}};
+			refused += !s.execute(std::span<const commands::Command>(batch), "Batch"); // Refused when the deleted one was above.
+			break;
+		}
 		default: { // A transaction of several, sometimes taken back.
 			if (!id) break;
 			ScopedTransaction t(s, "Several");
 			ENGINE_REQUIRE(s.execute(commands::RenameEntity{id, "T"}));
 			ENGINE_REQUIRE(s.create("In it"));
+			ENGINE_CHECK_EQ(s.dirty(), saved.differs(s));
+			refused += !s.execute(commands::SetParent{id, to});
+			if (roll(2)) ENGINE_REQUIRE(s.execute(commands::DeleteEntity{id}));
 			ENGINE_CHECK_EQ(s.dirty(), saved.differs(s));
 			if (roll(2)) t.cancel();
 		}
@@ -672,6 +690,7 @@ ENGINE_TEST(dirty_agrees_with_comparing_whole_scenes) {
 	}
 	ENGINE_CHECK(clean > 50);
 	ENGINE_CHECK(dirty > 50);
+	ENGINE_CHECK(refused > 50);
 }
 
 // ---- What a frame keeps between frames ----
@@ -1259,6 +1278,35 @@ ENGINE_TEST(multi_duplicate_and_delete_are_one_step) {
 	ENGINE_REQUIRE(s.undo());
 	ENGINE_CHECK_EQ(s.scene().size(), std::size_t{3});
 }
+ENGINE_TEST(deleting_more_than_a_batch_holds_is_one_step) {
+	// Around the 256 commands of a batch, and past two of them.
+	for (const std::size_t count : {std::size_t{256}, std::size_t{257}, std::size_t{600}}) {
+		EditorSession s;
+		commands::CreateEntities pieces; // One step: the history holds only 128.
+		for (std::size_t i = 0; i < count; ++i) pieces.entities.push_back({"Piece " + std::to_string(i)});
+		ENGINE_REQUIRE(s.execute(pieces));
+		const auto all = s.scene().ids();
+		ENGINE_REQUIRE(all.size() == count);
+		make(s, "Child", all.back()); // Goes with the last one.
+		const auto before = s.scene().snapshot();
+		const auto steps = s.history_position();
+		s.select_all();
+		ENGINE_REQUIRE(s.delete_selection());
+		ENGINE_CHECK_EQ(s.scene().size(), std::size_t{0});
+		ENGINE_CHECK_EQ(s.history_position(), steps + 1);
+		ENGINE_CHECK_EQ(std::string(s.history_names().back()), "Delete " + std::to_string(count) + " Entities");
+		ENGINE_CHECK(s.selected().empty());
+		ENGINE_REQUIRE(s.undo());
+		const auto after = s.scene().snapshot();
+		ENGINE_CHECK(after == before);
+		// All but one: what is not selected stays.
+		std::vector<EntityId> most(all.begin() + 1, all.end());
+		s.selection_set().set(std::span<const EntityId>(most));
+		ENGINE_REQUIRE(s.delete_selection());
+		const auto left = s.scene().ids();
+		ENGINE_CHECK((left == std::vector<EntityId>{all.front()}));
+	}
+}
 ENGINE_TEST(deleting_a_parent_and_its_child_together_works) {
 	EditorSession s;
 	const auto a = make(s, "A");
@@ -1523,5 +1571,118 @@ ENGINE_TEST(editing_twenty_thousand_pieces_meets_its_times) {
 	ENGINE_CHECK(pick <= 2);
 	ENGINE_CHECK(typed <= 2);
 	ENGINE_CHECK(median(opened) <= 2);
+#endif
+}
+// Milestone 12, slice 1c's times at 20,000 entities on the reference PC (5800X): one create, delete, duplicate, reparent,
+// Esc on a drag, and undo or redo of one move, each under 2 ms as the editor does it; and an import of 20,000 pieces as one
+// step under 1 s. Medians, asserted; then the same edits on a bus made to commit whole scenes, as all did before, printed.
+ENGINE_TEST(structural_edits_of_twenty_thousand_pieces_meet_their_times) {
+	const auto bulk = [](EntityId first) {
+		commands::CreateEntities all;
+		for (int i = 0; i < 20000; ++i) {
+			Components parts;
+			parts.mesh = MeshComponent{};
+			parts.mesh->mesh_asset = AssetRef{0x1000 + std::uint64_t(i % 200), "Models/district/piece_" + std::to_string(i % 200) + ".glb"};
+			parts.body = RigidBodyComponent{};
+			parts.body->kind = BodyKind::Static;
+			parts.colliders.push_back(ColliderComponent{});
+			Transform at;
+			at.position = {double(i % 150) * 2, 0, double(i / 150) * 2};
+			all.entities.push_back({"Piece " + std::to_string(i), at, i ? first : 0, first + EntityId(i), std::move(parts)});
+		}
+		return all;
+	};
+	std::vector<double> imported, taken_away, brought_back;
+	for (int i = 0; i < 5; ++i) {
+		EditorSession s;
+		auto all = bulk(s.scene().next_id());
+		imported.push_back(ms([&] { ENGINE_REQUIRE(s.execute(std::move(all), "Import")); }));
+		ENGINE_CHECK_EQ(s.scene().size(), std::size_t(20000));
+		taken_away.push_back(ms([&] { ENGINE_REQUIRE(s.undo()); }));
+		ENGINE_CHECK_EQ(s.scene().size(), std::size_t(0));
+		brought_back.push_back(ms([&] { ENGINE_REQUIRE(s.redo()); }));
+	}
+	// As one transaction of batches of 256, which is what an import had to be.
+	const auto batched = ms([&] {
+		EditorSession s;
+		ScopedTransaction whole(s, "Import");
+		fill_pieces(s, 20000);
+	});
+	std::cout << "20000 pieces in one step, medians: made " << median(imported) << " ms, undone " << median(taken_away) << ", redone " << median(brought_back)
+			  << "; made in batches of 256 in one transaction " << batched << " ms\n";
+
+	EditorSession s;
+	fill_pieces(s, 20000); // All at the root: the longest list of children there can be.
+	const auto pieces = s.scene().ids();
+	std::map<std::string, std::vector<double>> took;
+	const auto timed = [&](const char* what, const auto& work) { took[what].push_back(ms(work)); };
+	for (std::size_t i = 0; i < 41; ++i) {
+		const EntityId id = pieces[1000 + i * 400], other = pieces[1200 + i * 400];
+		auto t = *s.scene().local_transform(id);
+		t.position.y += 1;
+		ENGINE_REQUIRE(s.execute(commands::SetTransform{id, t}));
+		timed("undo of a move", [&] { ENGINE_REQUIRE(s.undo()); });
+		timed("redo of a move", [&] { ENGINE_REQUIRE(s.redo()); });
+		timed("create", [&] { ENGINE_REQUIRE(s.create("Made")); });
+		timed("duplicate", [&] { ENGINE_REQUIRE(s.duplicate(id)); });
+		timed("reparent", [&] { ENGINE_REQUIRE(s.reparent(id, other)); });
+		s.select(id);
+		timed("delete", [&] { ENGINE_REQUIRE(s.delete_selection()); });
+		timed("undo of a delete", [&] { ENGINE_REQUIRE(s.undo()); });
+		s.select(id);
+		ENGINE_REQUIRE(s.begin_drag("Move"));
+		ENGINE_REQUIRE(s.update_drag(translation(1, 0, 0)));
+		timed("Esc on a drag", [&] { ENGINE_REQUIRE(s.cancel_drag()); });
+	}
+	std::cout << "20000 pieces, one edit in the editor, median (most):";
+	for (const auto& [what, times] : took) std::cout << ' ' << what << ' ' << median(times) << " (" << std::ranges::max(times) << ") ms;";
+	std::cout << '\n';
+
+	// What an edit leaves for the next frame: after a move nothing; after a change of the scene's structure the frame's own
+	// copy of the records, its bindings and the rows of the Hierarchy are made again (for slice 2 on).
+	const auto parts_after = [&](const char* what, const auto& edit) {
+		s.reset_frame_timing();
+		for (int i = 0; i < 11; ++i) {
+			edit(i);
+			ENGINE_REQUIRE(s.frame(16.0 / 9));
+		}
+		std::cout << "20000 pieces, building a frame after " << what << ", means:";
+		double all = 0;
+		for (std::size_t i = 0; i < runtime::frame_part_names.size(); ++i) {
+			const double took_ms = std::chrono::duration<double, std::milli>(s.frame_timing().parts[i]).count() / 11;
+			all += took_ms;
+			std::cout << ' ' << runtime::frame_part_names[i] << ' ' << took_ms;
+		}
+		std::cout << ", together " << all << " ms\n";
+	};
+	ENGINE_REQUIRE(s.frame(16.0 / 9));
+	parts_after("nothing", [](int) {});
+	parts_after("undo or redo of a move", [&](int i) {
+		if (i == 0) {
+			ENGINE_REQUIRE(s.execute(commands::SetTransform{pieces[9], Transform{}}));
+			s.reset_frame_timing();
+		}
+		ENGINE_REQUIRE(i % 2 ? s.redo() : s.undo());
+	});
+	parts_after("a rename", [&](int i) { ENGINE_REQUIRE(s.execute(commands::RenameEntity{pieces[9], "Renamed " + std::to_string(i)})); });
+
+	Scene scene;
+	commands::CommandBus bus(scene);
+	const commands::Context context{"test", 3};
+	ENGINE_REQUIRE(static_cast<bool>(bus.execute(context, 0, commands::ReplaceScene{s.scene().snapshot()})));
+	bus.commit_whole_scenes(true);
+	const auto run = [&](commands::Command c) { ENGINE_REQUIRE(static_cast<bool>(bus.execute(context, bus.revision(), std::move(c)))); };
+	const auto once = [&](const char* what, const auto& work) { std::cout << ' ' << what << ' ' << ms(work) << " ms;"; };
+	std::cout << "the same committing whole scenes, once each:";
+	once("create", [&] { run(commands::CreateEntity{"Made"}); });
+	once("duplicate", [&] { run(commands::DuplicateEntity{pieces[5], ""}); });
+	once("reparent", [&] { run(commands::SetParent{pieces[5], pieces[6]}); });
+	once("delete", [&] { run(commands::DeleteEntity{pieces[7]}); });
+	once("undo", [&] { ENGINE_REQUIRE(static_cast<bool>(bus.undo(context, bus.revision()))); });
+	std::cout << '\n';
+#ifdef NDEBUG // An unoptimized build is not what the times are for.
+	ENGINE_CHECK(median(imported) < 1000);
+	for (const auto& [what, times] : took)
+		if (const double middle = median(times); middle >= 2) test::report_failure(__FILE__, __LINE__, what + " takes " + std::to_string(middle) + " ms");
 #endif
 }

@@ -221,7 +221,7 @@ if(TARGET engine_editor_session)
 		LABELS editor unit
 		SOURCES Editor/editor_ux_tests.cpp
 		LIBRARIES engine_editor_session
-		SERIAL_CASES editing_twenty_thousand_pieces_meets_its_times)
+		SERIAL_CASES editing_twenty_thousand_pieces_meets_its_times structural_edits_of_twenty_thousand_pieces_meet_their_times)
 	target_compile_definitions(editor_ux_tests PRIVATE "GAMEENGINE_TEST_DOCS_DIR=\"${CMAKE_SOURCE_DIR}/docs\"")
 	gameengine_add_test_executable(editor_viewport_tests
 		LABELS editor unit

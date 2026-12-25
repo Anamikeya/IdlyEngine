@@ -10,6 +10,9 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <map>
+#include <memory>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -49,7 +52,7 @@ void creation_and_flecs() {
         ++count;
     });
     check(count == 1, "Entity not stored in Flecs");
-    check(registry().size() == 19, "Registry incomplete");
+    check(registry().size() == 20, "Registry incomplete");
     check(describe(Command{DeleteEntity{id}}).name == "entity.delete", "Typed registry mismatch");
     check(describe(Command{SetScript{id, std::nullopt}}).name == "component.script.set", "Typed registry mismatch for scripts");
 }
@@ -131,13 +134,14 @@ void delete_restore_and_ids() {
           ErrorCode::InvalidArgument);
 }
 // Milestone 6, slice 6: a batch that keeps every entity, ID and parent runs in place, reading, checking and committing
-// only what it names. The same batch with a SetParent to the same parent at its end takes the whole-scene path. Both
-// must give the same scene, world transforms to the bit, receipts, errors and undo history, with and without history;
-// and only a change of more than transforms moves the structure revision.
+// only what it names. The same batch on a bus that commits whole scenes (with a SetParent to the same parent at its
+// end, which chose that way by itself before Milestone 12) must give the same scene, world transforms to the bit,
+// receipts, errors and undo history, with and without history; and only a change of more than transforms moves the structure revision.
 void in_place_matches_whole_scene() {
     for (const std::size_t history : {std::size_t{128}, std::size_t{0}}) {
         Scene fast_scene, full_scene;
         CommandBus fast(fast_scene, history), full(full_scene, history);
+        full.commit_whole_scenes(true);
         // Rotated and scaled roots, children, grandchildren and great-grandchildren.
         std::vector<EntityId> ids;
         const double h = std::sqrt(0.5);
@@ -266,6 +270,339 @@ void in_place_matches_whole_scene() {
             error(fast.undo(owner, fast.revision()), ErrorCode::InvalidState);
         }
     }
+}
+// Milestone 12, slice 1c: every command, alone and in mixed batches, with undo, redo and transactions ended or taken back,
+// commits what it changes and gives what committing the whole scene gives: the scene, world transforms to the bit, lists of
+// children, receipts, errors with their operation, revisions and undo history, what the listener is told and what a watch
+// gathers. Two scenes take the same random edits, one whole; hundreds of the batches are refused.
+void structural_matches_whole_scene(std::size_t history, std::uint64_t seed) {
+    struct Side {
+        Scene scene;
+        CommandBus bus, outside; // `outside` changes the scene past the other's history, as physics does.
+        std::shared_ptr<TransformWatch> worlds = scene.watch(TransformWatch::What::Worlds), locals = scene.watch(TransformWatch::What::Locals);
+        struct Told {
+            EntityId id;
+            std::optional<EntityRecord> before, after;
+            bool operator==(const Told &) const = default;
+        };
+        std::vector<Told> told;
+        explicit Side(std::size_t limit) : bus(scene, limit), outside(scene, 0) {
+            bus.on_change([this](EntityId id, const EntityRecord *before, const EntityRecord *after) {
+                told.push_back({id, before ? std::optional(*before) : std::nullopt, after ? std::optional(*after) : std::nullopt});
+            });
+        }
+    };
+    Side fast(history), full(history);
+    full.bus.commit_whole_scenes(true);
+    full.outside.commit_whole_scenes(true);
+    const auto roll = [&](std::uint64_t n) {
+        seed = seed * 6364136223846793005ull + 1442695040888963407ull;
+        return (seed >> 33) % n;
+    };
+    const auto number = [&] { return double(roll(2001)) / 100 - 10; };
+    const auto somewhere = [&] {
+        Transform t;
+        if (roll(5) == 0)
+            return t;
+        t.position = {number(), number(), number()};
+        if (roll(2)) {
+            const double x = number(), y = number(), z = number(), w = 11 + number(), length = std::sqrt(x * x + y * y + z * z + w * w);
+            t.rotation = {x / length, y / length, z / length, w / length};
+        }
+        t.scale = {1 + roll(3) * 0.5, 1, 1 + roll(3) * 0.25};
+        if (roll(60) == 0)
+            t.scale = {1e160, 1e160, 1e160}; // Overflows under another such, or lets what is put under it overflow.
+        if (roll(60) == 0)
+            t.scale.y = 0;
+        return t;
+    };
+    std::vector<EntityId> ids;
+    EntityId next = 1;
+    // An entity: mostly one there is, else one this batch may have made or removed, or none at all.
+    const auto any = [&]() -> EntityId { return !ids.empty() && roll(12) ? ids[roll(ids.size())] : next + roll(4) - (next > 2 ? 2 : 0); };
+    const auto parent = [&]() -> EntityId { return roll(3) ? any() : 0; };
+    const auto parts = [&] {
+        Components c;
+        if (roll(2))
+            c.mesh = MeshComponent{};
+        if (roll(4) == 0)
+            c.colliders.assign(1 + roll(2), ColliderComponent{});
+        if (roll(4) == 0)
+            c.behaviors = {BehaviorComponent{"mover", {{"speed", number()}}}};
+        if (roll(4) == 0)
+            c.script = ScriptComponent{AssetRef{5, "a.lua"}, {{"target", EntityLink{any()}}, {"speed", number()}}};
+        if (roll(40) == 0)
+            c.mesh = MeshComponent{BuiltinMesh::Cube, {2, 0, 0}};
+        return c;
+    };
+    const auto name = [&] { return roll(40) ? "N" + std::to_string(roll(5)) : std::string(); };
+    const auto created = [&] {
+        const EntityId wanted = roll(8) ? 0 : next + roll(6) - (next > 1 && roll(3) == 0 ? 1 : 0);
+        return CreateEntity{name(), somewhere(), parent(), wanted, parts()};
+    };
+    const auto command = [&]() -> Command {
+        switch (roll(14)) {
+        case 0: case 1: return created();
+        case 2: {
+            CreateEntities many;
+            for (auto n = roll(5); n; --n)
+                many.entities.push_back(created());
+            // Each under the one before it, by the IDs they will get.
+            if (many.entities.size() > 1 && roll(2))
+                for (std::size_t i = 0; i < many.entities.size(); ++i) {
+                    many.entities[i].requested_id = next + 10 + i;
+                    many.entities[i].parent = i ? next + 9 + i : 0;
+                }
+            return many;
+        }
+        case 3: return DeleteEntity{any()};
+        case 4: case 5: case 6: return SetParent{any(), parent()};
+        case 7: return DuplicateEntity{any(), roll(2) ? name() : std::string()};
+        case 8: return RenameEntity{any(), name()};
+        case 9: return SetColliders{any(), std::vector<ColliderComponent>(roll(3))};
+        case 10: return SetScript{any(), parts().script};
+        case 11: return SetLight{any(), roll(2) ? std::optional(LightComponent{}) : std::nullopt};
+        default: return SetTransform{any(), somewhere()};
+        }
+    };
+    std::map<ErrorCode, int> refused;
+    int accepted = 0, undone = 0, taken_back = 0;
+    auto shape = fast.scene.snapshot(); // The scene without its transforms, and its structure revision then.
+    auto structure = fast.scene.structure_revision();
+    const auto same = [&](const char *what) {
+        const auto a = fast.scene.snapshot(), b = full.scene.snapshot();
+        check(a == b && fast.scene.next_id() == a.next_id, what);
+        const std::vector<EntityId> nobody;
+        const auto kids = [&](const Scene &s, EntityId id) { const auto *list = s.children_of(id); return list ? *list : nobody; };
+        check((fast.scene.children_of(0) == nullptr) == (full.scene.children_of(0) == nullptr) && kids(fast.scene, 0) == kids(full.scene, 0), what);
+        for (EntityId id = 1; id < a.next_id; ++id)
+            check((fast.scene.children_of(id) == nullptr) == (full.scene.children_of(id) == nullptr) && kids(fast.scene, id) == kids(full.scene, id), what);
+        for (const auto &e : a.entities)
+            check(std::memcmp(fast.scene.world_transform(e.id)->matrix.data(), full.scene.world_transform(e.id)->matrix.data(), sizeof(double) * 16) == 0, what);
+        check(fast.bus.revision() == full.bus.revision() && fast.bus.undo_size() == full.bus.undo_size() && fast.bus.redo_size() == full.bus.redo_size() &&
+                  fast.bus.recorded() == full.bus.recorded() && fast.bus.latest_name() == full.bus.latest_name(), what);
+        auto now = a;
+        for (auto &e : now.entities)
+            e.transform = {};
+        check((now.entities == shape.entities) == (fast.scene.structure_revision() == structure), "The structure revision changes with anything but transforms, and only then");
+        shape = std::move(now);
+        structure = fast.scene.structure_revision();
+        check(fast.told == full.told, "The listener is told alike");
+        check(fast.locals->locals == full.locals->locals, "The local transforms a watch gathers are alike");
+        // Under what moved, one that came out where it was is listed as well, and one gone since may be.
+        for (const EntityId id : full.worlds->worlds)
+            check(fast.worlds->worlds.contains(id), "A world transform that changed was not told");
+        fast.told.clear();
+        full.told.clear();
+        if (roll(3) == 0)
+            for (auto *side : {&fast, &full}) {
+                side->locals->locals.clear();
+                side->worlds->worlds.clear();
+            }
+        ids = fast.scene.ids();
+        next = fast.scene.next_id();
+    };
+    const auto alike = [&](const Result<Receipt> &a, const Result<Receipt> &b, const char *what) {
+        check(bool(a) == bool(b), what);
+        if (a)
+            check(a.value().revision == b.value().revision && a.value().created == b.value().created && a.value().changed_entities == b.value().changed_entities, what);
+        else {
+            check(a.error().code == b.error().code && a.error().message == b.error().message && a.error().operation == b.error().operation, what);
+            ++refused[a.error().code];
+        }
+        same(what);
+        return bool(a);
+    };
+    const auto batch = [&](std::size_t most) {
+        std::vector<Command> commands;
+        for (auto n = 1 + roll(most); n; --n)
+            commands.push_back(command());
+        const auto run = [&](Side &side) { return side.bus.execute(owner, side.bus.revision(), commands, "Batch"); };
+        accepted += alike(run(fast), run(full), "A batch gives what the whole scene's way gives");
+    };
+    for (int step = 0; step < 2500; ++step) {
+        switch (roll(10)) {
+        case 0: case 1:
+            undone += alike(fast.bus.undo(owner, fast.bus.revision()), full.bus.undo(owner, full.bus.revision()), "Undo gives what the whole scene's way gives");
+            break;
+        case 2:
+            alike(fast.bus.redo(owner, fast.bus.revision()), full.bus.redo(owner, full.bus.revision()), "Redo gives what the whole scene's way gives");
+            break;
+        case 3: case 4: {
+            ok(fast.bus.begin_transaction("Several"));
+            ok(full.bus.begin_transaction("Several"));
+            for (auto n = roll(5); n; --n)
+                batch(3);
+            if (roll(2)) {
+                taken_back += alike(fast.bus.abort_transaction(owner), full.bus.abort_transaction(owner), "A transaction taken back gives what the whole scene's way gives");
+                if (!fast.bus.in_transaction())
+                    break;
+            }
+            ok(fast.bus.end_transaction());
+            ok(full.bus.end_transaction());
+            same("A transaction ended");
+            break;
+        }
+        case 5:
+            if (roll(8) == 0) { // Past the history: some undo after it is refused, or finds a parent gone.
+                const Command c = command();
+                const auto a = fast.outside.execute(owner, fast.outside.revision(), c), b = full.outside.execute(owner, full.outside.revision(), c);
+                alike(a, b, "A change from another bus");
+            } else if (roll(20) == 0) {
+                const auto snapshot = SceneSnapshot{fast.scene.next_id() + 1, {{fast.scene.next_id(), "Replaced", 0, somewhere()}}};
+                const std::vector<Command> commands{command(), ReplaceScene{snapshot}, command()};
+                alike(fast.bus.execute(owner, fast.bus.revision(), commands), full.bus.execute(owner, full.bus.revision(), commands), "A replaced scene in a batch");
+            }
+            break;
+        default:
+            if (ids.size() > 60) {
+                const EntityId id = ids[roll(8)];
+                accepted += alike(fast.bus.execute(owner, fast.bus.revision(), DeleteEntity{id}), full.bus.execute(owner, full.bus.revision(), DeleteEntity{id}), "A delete");
+            }
+            else
+                batch(roll(2) ? 1 : 6);
+        }
+    }
+    check(accepted > 500 && refused[ErrorCode::InvalidArgument] > 100 && refused[ErrorCode::NotFound] > 100 && refused[ErrorCode::Cycle] > 20, "Too few batches of a kind to compare");
+    check(!history || (undone > 100 && taken_back > 100 && refused[ErrorCode::Conflict] > 0), "Too little undone to compare");
+}
+void structural_commits_match_whole_scenes() {
+    for (const std::uint64_t seed : {1u, 2u, 3u})
+        structural_matches_whole_scene(128, seed);
+    structural_matches_whole_scene(0, 4);
+    // What the random edits seldom meet. Each on a scene committed in parts and on one committed whole.
+    for (const bool whole : {false, true}) {
+        Scene s;
+        CommandBus b(s), other(s, 0);
+        b.commit_whole_scenes(whole);
+        const auto run = [&](std::vector<Command> batch) { return b.execute(owner, b.revision(), batch); };
+        const auto top = create(b, "Top"), under = create(b, "Under", top), below = create(b, "Below", under), beside = create(b, "Beside");
+        const auto before = s.snapshot();
+        // Put back under a parent the batch removed: its record is as it was, and its parent is gone.
+        auto refused = run({SetParent{under, 0}, DeleteEntity{top}, SetParent{under, top}});
+        error(refused, ErrorCode::NotFound);
+        check(refused.error().message == "Parent entity does not exist" && refused.error().operation == 2, "Named as the scene's refusal");
+        // A cycle made and undone within a batch is none, and one copied or deleted on the way ends.
+        ok(run({SetParent{top, below}, SetParent{top, 0}}));
+        check(s.snapshot() == before, "A cycle there and back changed something");
+        error(run({SetParent{top, below}}), ErrorCode::Cycle);
+        error(run({SetParent{top, below}, DuplicateEntity{under, "Copy"}}), ErrorCode::Cycle);
+        ok(run({SetParent{top, below}, DeleteEntity{under}}));
+        check(s.size() == 1 && s.contains(beside), "Everything on the cycle goes");
+        ok(b.undo(owner, b.revision()));
+        check(s.snapshot() == before, "And comes back");
+        // An overflow is found before a cycle elsewhere.
+        Transform huge;
+        huge.scale = {1e200, 1e200, 1e200};
+        refused = run({SetParent{top, below}, SetTransform{beside, huge}, CreateEntity{"Far", huge, beside}});
+        error(refused, ErrorCode::InvalidArgument);
+        check(refused.error().message == "World transform overflow", "Overflow before a cycle");
+        // Made and removed in one batch: nothing changed but the next ID, which is still a step.
+        const auto next = s.next_id();
+        const auto steps = b.undo_size();
+        auto made = run({CreateEntity{"Brief"}, DeleteEntity{next}});
+        ok(made);
+        check(made.value().changed_entities == 0 && s.next_id() == next + 1 && b.undo_size() == steps + 1, "Made and removed at once");
+        ok(b.undo(owner, b.revision()));
+        // An undo that would leave another bus's entity without its parent is refused, and changes nothing.
+        const auto parent = create(b, "Parent");
+        ok(other.execute(owner, other.revision(), CreateEntity{"Guest", {}, parent}));
+        const auto with_guest = s.snapshot();
+        error(b.undo(owner, b.revision()), ErrorCode::NotFound);
+        check(s.snapshot() == with_guest, "A refused undo changed the scene");
+        // As is one that brings back what stood under an entity gone since.
+        ok(other.execute(owner, other.revision(), DeleteEntity{parent}));
+        error(b.undo(owner, b.revision()), ErrorCode::Conflict);
+    }
+}
+// A scene replaced in the middle of a batch, against results written out here: every other comparison of it has the same
+// code on both sides.
+void replace_scene_in_a_batch() {
+    Scene s;
+    CommandBus b(s);
+    std::map<EntityId, int> told; // 1: made, 2: changed, 3: removed.
+    const auto at = [](double x) { Transform t; t.position.x = x; return t; };
+    const auto gone = create(b, "Gone"), kept = create(b, "Kept"), child = create(b, "Child", kept);
+    check(gone == 1 && kept == 2 && child == 3, "The IDs this test counts on");
+    b.on_change([&](EntityId id, const EntityRecord *was, const EntityRecord *now) { told[id] = !was ? 1 : now ? 2 : 3; });
+    const auto before = s.snapshot();
+    const auto revision = b.revision();
+    const auto structure = s.structure_revision();
+    const SceneSnapshot other{10, {{2, "Kept", 0, at(5)}, {7, "New", 2, at(1)}}};
+    const std::vector<Command> batch{CreateEntity{"Before"}, ReplaceScene{other}, CreateEntity{"After", at(1), 7}, DuplicateEntity{2, "Copy"}, DeleteEntity{7}};
+    auto done = b.execute(owner, revision, batch);
+    ok(done);
+    // 4 went with the scene it was made in, 10 with its parent; the copies are of 2, 7 and 10.
+    const SceneSnapshot expected{14, {{2, "Kept", 0, at(5)}, {11, "Copy", 0, at(5)}, {12, "New", 11, at(1)}, {13, "After", 12, at(1)}}};
+    check(s.snapshot() == expected, "What the batch leaves");
+    check(done.value().created == std::vector<EntityId>{4, 10, 11, 12, 13} && done.value().changed_entities == 6 && done.value().revision == revision + 1, "Its receipt");
+    check(s.world_transform(13)->matrix[12] == 7 && *s.children_of(0) == std::vector<EntityId>{2, 11} && !s.children_of(2) && *s.children_of(11) == std::vector<EntityId>{12}, "Worlds and children");
+    check(told == std::map<EntityId, int>{{1, 3}, {2, 2}, {3, 3}, {11, 1}, {12, 1}, {13, 1}}, "The listener hears of what differs, once each");
+    check(b.undo_size() == 4 && b.latest_name() == "Create Entity" && s.structure_revision() != structure, "One step");
+    ok(b.undo(owner, b.revision()));
+    check(s.snapshot() == SceneSnapshot{14, before.entities}, "Undo brings the old scene back; the next ID stays");
+    ok(b.redo(owner, b.revision()));
+    check(s.snapshot() == expected, "Redo replaces it again");
+    // Refusals name their command, or the last one when it is the outcome that is wrong, and change nothing.
+    const auto refused = [&](std::vector<Command> commands, ErrorCode code, std::size_t operation) {
+        const auto was = b.revision();
+        auto r = b.execute(owner, was, commands);
+        error(r, code);
+        check(r.error().operation == operation && s.snapshot() == expected && b.revision() == was, "A refused batch with a replaced scene");
+    };
+    refused({RenameEntity{2, "Else"}, ReplaceScene{{3, {{1, "Lost", 2}}}}, CreateEntity{"After"}}, ErrorCode::NotFound, 1);
+    refused({RenameEntity{11, "Else"}, ReplaceScene{other}, RenameEntity{11, "Not there now"}}, ErrorCode::NotFound, 2);
+    refused({ReplaceScene{other}, CreateEntity{"Recycled", {}, 0, 13}}, ErrorCode::InvalidArgument, 1);
+    refused({ReplaceScene{other}, SetParent{2, 7}, CreateEntity{"After"}}, ErrorCode::Cycle, 2);
+    // In a transaction taken back.
+    ok(b.begin_transaction("Several"));
+    ok(b.execute(owner, b.revision(), RenameEntity{12, "Renamed"}));
+    ok(b.execute(owner, b.revision(), ReplaceScene{SceneSnapshot{}}));
+    check(s.size() == 0 && s.next_id() == 14, "An empty scene keeps the next ID");
+    ok(b.abort_transaction(owner));
+    check(s.snapshot() == expected, "Taken back");
+}
+// Milestone 12, slice 1c: a bulk create is one command, one commit and one undo step.
+void bulk_create() {
+    Scene s;
+    CommandBus b(s);
+    const auto group = create(b, "Group");
+    CreateEntities many;
+    const EntityId first = s.next_id();
+    for (EntityId i = 0; i < 1000; ++i) {
+        CreateEntity one{"Piece " + std::to_string(i), {}, i % 10 ? first + i - i % 10 : group, first + i};
+        one.transform.position.x = double(i % 10);
+        many.entities.push_back(std::move(one));
+    }
+    const auto before = s.snapshot();
+    const auto revision = b.revision();
+    auto made = b.execute(owner, revision, many);
+    ok(made);
+    check(made.value().created.size() == 1000 && made.value().created.front() == first && made.value().created.back() == first + 999, "All are listed, in order");
+    check(made.value().changed_entities == 1000 && b.revision() == revision + 1 && b.undo_size() == 2 && b.latest_name() == "Create Entities", "One commit, one step");
+    check(s.children_of(group)->size() == 100 && s.children_of(first)->size() == 9 && s.world_transform(first + 9)->matrix[12] == 9, "Each under its parent");
+    ok(b.undo(owner, b.revision()));
+    check(s.snapshot().entities == before.entities && !s.children_of(group), "One undo takes all away");
+    ok(b.redo(owner, b.revision()));
+    check(s.size() == 1001 && s.inspect(first + 999)->name == "Piece 999", "And one redo brings them back");
+    // In a batch: a parent made after its children, by its ID.
+    const EntityId next = s.next_id();
+    const std::vector<Command> batch{CreateEntities{{{"One", {}, next + 1}}}, CreateEntity{"Its parent"}};
+    ok(b.execute(owner, b.revision(), batch));
+    check(s.parent_of(next) == next + 1, "A parent may come later in the batch");
+    // Refused whole, naming which.
+    const auto kept = s.snapshot();
+    error(b.execute(owner, b.revision(), CreateEntities{}), ErrorCode::InvalidArgument);
+    auto recycled = b.execute(owner, b.revision(), CreateEntities{{{"A"}, {"B", {}, 0, 1}, {"C"}}});
+    error(recycled, ErrorCode::InvalidArgument);
+    check(recycled.error().message == "Entity 2 of 3: Requested ID is recycled or exhausted", "The refused one is named");
+    error(b.execute(owner, b.revision(), CreateEntities{{{"A"}, {"B", {}, 9999999}}}), ErrorCode::NotFound);
+    CreateEntities too_many;
+    too_many.entities.assign(Scene::max_entities - s.size() + 1, CreateEntity{"Too many"});
+    auto over = b.execute(owner, b.revision(), std::move(too_many));
+    error(over, ErrorCode::InvalidArgument);
+    check(over.error().message.ends_with("Scene entity limit exceeded"), "Too many entities refused");
+    check(s.snapshot() == kept, "A refused bulk create changed the scene");
 }
 void transform_validation() {
     Scene s;
@@ -1158,7 +1495,7 @@ void transform_watch() {
     check(worlds->worlds == Ids{alone} && locals->locals.size() == 1 && locals->locals.at(alone) == Transform{}, "A move beside a rename was missed");
     worlds->worlds.clear();
     locals->locals.clear();
-    // The whole-scene way: undo, a new entity, one removed and one put under another.
+    // Undo, a new entity, one removed and one put under another.
     ok(bus.undo(owner, bus.revision()));
     check(worlds->worlds == Ids{alone} && locals->locals.at(alone) == at(5), "An undone move was missed");
     const auto born = create(bus, "Born", top);
@@ -1169,6 +1506,57 @@ void transform_watch() {
     check(worlds->worlds == Ids{alone} && locals->locals.empty(), "A new parent moves the world transform alone");
     ok(bus.execute(owner, bus.revision(), DeleteEntity{born}));
     check(locals->locals.size() == 1 && locals->locals.at(born) == Transform{}, "A removed entity was missed");
+    const auto clear = [&] {
+        worlds->worlds.clear();
+        locals->locals.clear();
+    };
+    clear();
+    // Slice 1c's ways: each tells as the change it undoes, repeats or takes back does. A move alone stays one.
+    ok(bus.undo(owner, bus.revision()));
+    check(worlds->worlds == Ids{born} && locals->locals.size() == 1 && !locals->locals.at(born), "An entity brought back was missed");
+    clear();
+    ok(bus.redo(owner, bus.revision()));
+    check(worlds->worlds.empty() && locals->locals.at(born) == Transform{}, "An entity removed again was missed");
+    ok(bus.undo(owner, bus.revision()));
+    clear();
+    ok(bus.undo(owner, bus.revision())); // The new parent.
+    check(worlds->worlds == Ids{alone} && locals->locals.empty(), "A parent put back was missed");
+    ok(bus.execute(owner, bus.revision(), SetTransform{top, at(7)}));
+    clear();
+    const auto structure = scene.structure_revision(), revision = scene.revision();
+    ok(bus.undo(owner, bus.revision()));
+    check(worlds->worlds == Ids{top, under, born} && locals->locals.size() == 1 && locals->locals.at(top) == at(7), "An undone move is its subtree's");
+    check(scene.structure_revision() == structure && scene.revision() != revision, "An undone move changed the scene's structure, or not its revision");
+    ok(bus.redo(owner, bus.revision()));
+    check(scene.structure_revision() == structure, "A move made again changed the scene's structure");
+    clear();
+    ok(bus.begin_transaction("Taken back"));
+    const auto brief = create(bus, "Brief", under);
+    ok(bus.execute(owner, bus.revision(), SetTransform{under, at(3)}));
+    ok(bus.execute(owner, bus.revision(), DeleteEntity{born}));
+    clear();
+    const auto in_it = scene.structure_revision();
+    ok(bus.abort_transaction(owner));
+    check(worlds->worlds == Ids{under, born} && locals->locals.size() == 3 && locals->locals.at(under) == at(3) && !locals->locals.at(born) &&
+              locals->locals.at(brief) == Transform{}, "What was taken back was missed");
+    check(scene.structure_revision() != in_it && !scene.contains(brief), "Entities that came and went kept the structure revision");
+    clear();
+    const EntityId next = scene.next_id();
+    ok(bus.execute(owner, bus.revision(), CreateEntities{{{"One", at(1), top}, {"Two", at(1), next}}}));
+    check(worlds->worlds == Ids{next, next + 1} && locals->locals.size() == 2, "Entities made together were missed");
+    clear();
+    // Counter-moves that leave the lower one where it was, to the bit: a reader may care for the parent's scale, so it is
+    // told of it when they are undone as when they were made (physics needs it).
+    Transform twice, half;
+    twice.scale = {1, 2, 1};
+    half.scale = {1, 0.5, 1};
+    const Command counter[] = {SetTransform{next, twice}, SetTransform{next + 1, half}};
+    ok(bus.execute(owner, bus.revision(), SetTransform{next + 1, Transform{}}));
+    ok(bus.execute(owner, bus.revision(), SetTransform{next, Transform{}}));
+    ok(bus.execute(owner, bus.revision(), counter));
+    clear();
+    ok(bus.undo(owner, bus.revision()));
+    check(worlds->worlds == Ids{next, next + 1} && locals->locals.size() == 2, "What stayed where it was under a move undone was missed");
     // Another scene is not this one, and a watch may outlive its scene.
     std::shared_ptr<TransformWatch> kept;
     {
@@ -1710,6 +2098,9 @@ int main(int argc, char **argv) {
         {"delete_restore_and_ids", delete_restore_and_ids},
         {"transform_validation", transform_validation},
         {"in_place_matches_whole_scene", in_place_matches_whole_scene},
+        {"structural_commits_match_whole_scenes", structural_commits_match_whole_scenes},
+        {"replace_scene_in_a_batch", replace_scene_in_a_batch},
+        {"bulk_create", bulk_create},
         {"serialization_roundtrip", serialization_roundtrip},
 #if defined(ENGINE_CORE_REPOSITORY)
         {"repo_scenes_round_trip_byte_for_byte", repo_scenes_round_trip_byte_for_byte},

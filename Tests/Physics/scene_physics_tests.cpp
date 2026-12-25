@@ -1240,13 +1240,44 @@ ENGINE_TEST(following_random_edits_gives_what_a_fresh_bridge_builds)
 		f.create("start", random_transform(), 0, physical(random_body(), random_colliders()));
 	}
 	int accepted = 0;
-	for (int step = 0; step < 600; ++step) {
+	for (int step = 0; step < 900; ++step) {
 		const auto ids = f.scene.ids();
 		const EntityId id = ids.empty() ? 0 : ids[roll(ids.size())];
 		const EntityId to = ids.empty() || roll(4) == 0 ? 0 : ids[roll(ids.size())];
 		const auto run = [&](commands::Command c) { accepted += static_cast<bool>(f.editor.execute(f.editor_ctx, f.editor.revision(), std::move(c))); };
 		// A refused edit (a cycle, say) changes nothing, which is checked as well.
-		switch (roll(12)) {
+		switch (roll(16)) {
+		case 12: // Milestone 12, slice 1c: a copied subtree, several made at once, and structural changes in one batch or given up.
+			if (ids.size() < 40) run(commands::DuplicateEntity{id, ""});
+			break;
+		case 13:
+			if (ids.size() < 40) {
+				run(commands::CreateEntities{{{"one", random_transform(), to, 0, physical(random_body(), random_colliders())},
+					{"two", random_transform(), f.scene.next_id(), 0, physical(random_body(), random_colliders())}}});
+			}
+			break;
+		case 14: {
+			const commands::Command batch[] = {commands::SetParent{id, to}, commands::SetTransform{id, random_transform()},
+				commands::DeleteEntity{ids[roll(ids.size())]}, commands::CreateEntity{"made", random_transform(), id, 0, physical(random_body(), random_colliders())}};
+			accepted += static_cast<bool>(f.editor.execute(f.editor_ctx, f.editor.revision(), std::span<const commands::Command>(batch)));
+			break;
+		}
+		case 15:
+			ENGINE_REQUIRE(static_cast<bool>(f.editor.begin_transaction("Given up")));
+			for (auto n = roll(5); n > 0; --n) {
+				const auto now = f.scene.ids();
+				const EntityId one = now[roll(now.size())];
+				switch (roll(4)) {
+				case 0: run(commands::DeleteEntity{one}); break;
+				case 1: run(commands::SetParent{one, now[roll(now.size())]}); break;
+				case 2: run(commands::CreateEntity{"made", random_transform(), one, 0, physical(random_body(), random_colliders())}); break;
+				default: run(commands::SetTransform{one, random_transform()}); break;
+				}
+				if (f.scene.ids().empty()) break;
+				if (roll(3) == 0) ENGINE_REQUIRE(static_cast<bool>(f.physics.sync(f.scene)));
+			}
+			ENGINE_REQUIRE(static_cast<bool>(f.editor.abort_transaction(f.editor_ctx)));
+			break;
 		case 0:
 			if (ids.size() < 40) run(commands::CreateEntity{"made", random_transform(), to, 0, physical(random_body(), random_colliders())});
 			break;
@@ -1354,9 +1385,21 @@ ENGINE_TEST(following_random_edits_while_simulating_gives_what_a_fresh_bridge_bu
 			const EntityId id = pieces[roll(pieces.size())];
 			// Refused is a mesh collider on a body that moves; it changes nothing.
 			const auto run = [&](commands::Command c) { (void)f.editor.execute(f.editor_ctx, f.editor.revision(), std::move(c)); };
-			const auto pick = roll(16);
-			only_moves = only_moves && pick >= 7;
+			const auto pick = roll(18);
+			only_moves = only_moves && pick >= 7 && pick < 16;
 			switch (pick) {
+			case 16: // Milestone 12, slice 1c.
+				if (pieces.size() < 24) run(commands::DuplicateEntity{id, ""});
+				break;
+			case 17: // Several structural changes given up, sometimes after a tick that saw them.
+				f.ticks(2);
+				ENGINE_REQUIRE(static_cast<bool>(f.editor.begin_transaction("Given up")));
+				run(commands::CreateEntity{"brief", near_home(), groups[roll(3)], 0, physical(random_body(), random_colliders())});
+				run(commands::SetParent{id, roll(2) ? groups[roll(3)] : 0});
+				run(commands::DeleteEntity{pieces[roll(pieces.size())]});
+				if (roll(2)) f.tick();
+				ENGINE_REQUIRE(static_cast<bool>(f.editor.abort_transaction(f.editor_ctx)));
+				break;
 			case 0:
 				if (pieces.size() < 24) run(commands::CreateEntity{"made", near_home(), roll(2) ? groups[roll(3)] : 0, 0, physical(random_body(), random_colliders())});
 				break;

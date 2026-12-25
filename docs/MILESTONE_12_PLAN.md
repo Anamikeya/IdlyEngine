@@ -1127,3 +1127,47 @@ of the three games is identical, and that of three districts too (5,000 and 20,0
 - **Test discovery:** `SERIAL_CASES` with more than one case was refused (`DiscoverTests.cmake`); fixed.
 - **Builds and tests** (`docs/evidence/m12-builds/slice1b/`): Windows and Android, all of the engine's code compiled again,
   0 warnings; 1,074 of 1,074 tests, slice 1a's 1,063 among them. The APKs were built, not run.
+
+**Slice 1c, a change costs what it changes: done** (2026-12-22, on `7ece0ae`; `docs/evidence/m12-scale/slice1c/`). Undo
+steps, transactions, receipts, errors, saves and the headless JSON are as before.
+- **`Scene::commit_structure`** commits entities that come, go or take another parent, with any other change beside them: it
+  checks and writes what the batch names, what lies under it and the lists of children it touches. Create, delete, duplicate,
+  reparent and mixed batches run through it, and so do undo, redo and Esc. Only `ReplaceScene` still commits the whole scene.
+- **`CreateEntities`**, a command (the 20th): many entities, one command, one commit, one undo step. `Scene::next_id()` is
+  public, so an import can name its parents. A refused one is named by its place in the list. Batches still hold at most 256
+  commands. No MCP tool makes many yet; slice 5's import will use it.
+- **An open transaction** finds an entity's earlier change by its ID instead of looking through all.
+- **Undo or redo of a move no longer counts as a change of the scene's structure**, so what is kept between frames stays
+  kept, as after the move itself. This is the one difference to be seen from outside, and it was wanted.
+- **Delete Selection** deletes in batches of 256 instead of one at a time, in the same single step.
+- **Checked** against the whole-scene way (`CommandBus::commit_whole_scenes`, for tests): four runs of 2,500 random steps with
+  mixed batches, hundreds of them refused, undo, redo, transactions ended and taken back, and changes from a second bus;
+  scenes, world matrices to the bit, children, receipts, errors with their operation, revisions, the listener and the watches.
+  And against the code of `7ece0ae` itself, 60,378 steps, 1,453 of them with a `ReplaceScene`: identical
+  (`slice1c/tools/compare_trace.py`, `slice1c/trace.txt`). `transform_watch`, the random `dirty()` comparison and both random
+  physics comparisons now go through every new path. 18 parts broken on purpose, one at a time, each make a test fail
+  (`slice1c/tools/break_on_purpose.py`, `m12-builds/slice1c/broken_on_purpose.txt`).
+- **From the review:** tests for a scene replaced in the middle of a batch, whose code had only been compared with itself, and
+  for deleting 256, 257 and 600 selected objects; the trace with `ReplaceScene`, and scripts that repeat it and the breakages;
+  the MCP runs made again under equal load; decision record 001 and `docs/testing/README.md` brought up to date.
+
+| Target at 20,000 entities (5800X / -) | Before | Now |
+|---|---|---|
+| Import as one step, < 1 s | 4,970 ms | **103 to 104 ms** (asserted); undone in 23 to 24, redone in 62 to 65 |
+| Undo or redo of one move, < 2 ms | 62 to 64 (undo) | **0.003 / 0.002 ms** (asserted) |
+| One create / delete / duplicate / reparent, each < 2 ms | 102 to 123 / 104 to 110 / 104 to 123 / 102 to 112 | **0.03 / 0.02 / 0.10 / 0.08 ms** (asserted); the worst single one 1.0 |
+| Esc on a drag, < 2 ms | 76 (audit) | **0.004 ms** (asserted) |
+
+"Now" is through `EditorSession`, the highest of three runs' medians of 41 with all 20,000 at the root; "before" is the
+whole-scene way in the same test, once each in three runs, but for the audit's rows (the import and Esc).
+- **An MCP undo** of a move takes a round trip of 37 ms, as `entity_set` does; 105 and 109 before (medians of 11). Undos back
+  to back, as slice 1a took its 164: 128 before (101 to 147), now 36 and 37 (medians of 15). Two runs of each editor in
+  turns, other programs using 8 to 12 % of the CPU (5800X / 3080). It had cost more for two reasons: it copied the scene
+  (about 70 ms), and it made the next frame build its lists again (about 28 ms).
+- **What is left:** that second cost stays where the structure did change (create, delete, reparent, a name, a component, their
+  undo and redo). The edit takes a frame's 36 to 38 ms, but the frame after it 63 to 65: it copies all records again (13.6 ms),
+  makes the mesh bindings (5.4 more) and compares every component in physics (4.6); with the Hierarchy's rows (1.3, slice 1a)
+  about 3 ms were not attributed. For slice 2 on.
+- **Builds and tests** (`docs/evidence/m12-builds/slice1c/`): Windows and Android, all of the engine's code compiled again,
+  0 warnings; 1,076 of 1,076 tests on that build, slice 1b's 1,074 among them. `creation_and_flecs` counts 20 commands
+  instead of 19. The APKs were built, not run.

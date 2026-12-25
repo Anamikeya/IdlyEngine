@@ -94,6 +94,9 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
   `DuplicateEntity`...) [M3]; `SetEnvironment`, `SetBehaviors` [M4]; `component.script.set` (19 commands) [M6].
 - Transactions (begin, end, abort, `ScopedTransaction`), live gizmo drags as one undo step, Undo History panel [UX].
 - Batches that keep every entity and parent run in place instead of copying the scene [M6].
+- Creating, deleting, duplicating, reparenting, undo, redo and taking a transaction back also commit only what they change;
+  only `ReplaceScene` commits the whole scene [M12].
+- `CreateEntities` (20 commands): many entities as one command, one commit and one undo step [M12].
 - `CommandBus::clear_history` [M11].
 - Entity ids are never reused; the next id only grows.
 

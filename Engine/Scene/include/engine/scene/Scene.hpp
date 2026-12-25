@@ -297,8 +297,8 @@ class TransformWatch {
 
   public:
     enum class What { Worlds, Locals }; // Which of the two below is gathered.
-    // Worlds: every entity whose world transform changed, and every new one. A commit that only moves lists everything
-    // under what moved, also an entity whose own move kept it where it was.
+    // Worlds: every entity whose world transform changed, and every new one. Every commit but the replacing of a whole
+    // scene lists everything under what moved, also an entity whose own move kept it where it was.
     std::unordered_set<EntityId> worlds;
     // Locals: every entity whose local transform changed, with what it was before the first change; empty for an entity
     // that was not there then. An entity removed since is listed too, with what it was.
@@ -310,7 +310,9 @@ class TransformWatch {
 class Scene final {
     ecs::World world_;
     std::map<EntityId, flecs::entity_t> entities_;
-    std::map<EntityId, std::vector<EntityId>> children_; // Ascending; rebuilt by commit(), kept by the in-place commits.
+    // Ascending; rebuilt by commit(), kept by commit_in_place() and commit_transforms(), and by commit_structure() for
+    // the parents it touches.
+    std::map<EntityId, std::vector<EntityId>> children_;
     EntityId next_id_ = 1;
     std::uint64_t structure_revision_ = 0;
     std::uint64_t revision_ = 0;
@@ -328,6 +330,19 @@ class Scene final {
     // commit() of the whole scene with those changes.
     Result<void> commit_in_place(const std::map<EntityId, EntityRecord> &changed);
     Result<void> commit_transforms(const std::map<EntityId, Transform> &moved);
+    // The bus's path for any other change (Milestone 12, slice 1c): entities that come or go, take another parent, and
+    // what the two above do, in one commit. It checks and writes only what `changes` names, what lies under it and the
+    // lists of children it touches; refusals, their order and the outcome are those of commit() with the whole scene. One
+    // difference in what is counted: transforms alone keep the structure revision here, as they do in place.
+    struct Change {
+        EntityId id = 0;
+        const EntityRecord *now = nullptr; // As it is to be; null: removed.
+    };
+    Result<void> commit_structure(std::span<const Change> changes, EntityId next_id); // Ascending by ID, each once.
+    // Writes a new entity, or what differs in one that is there. True when more than its transform did.
+    bool write(const EntityRecord &);
+    // Whether the entity is there and is exactly this, without copying it.
+    bool holds(const EntityRecord &) const;
     // The world transforms of what moves, and of everything under it, with `moved` as their new local transforms.
     struct MovedWorld {
         EntityId id = 0;
@@ -339,6 +354,11 @@ class Scene final {
 
   public:
     static constexpr std::size_t max_entities = 100000;
+    // The ID the next new entity gets. A bulk create counts up from it to name its entities, so that later ones can have
+    // earlier ones for parents (commands::CreateEntities).
+    EntityId next_id() const noexcept {
+        return next_id_;
+    }
     Scene();
     Scene(const Scene &) = delete;
     Scene &operator=(const Scene &) = delete;
