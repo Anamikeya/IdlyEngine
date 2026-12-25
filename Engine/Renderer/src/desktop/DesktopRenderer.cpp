@@ -327,6 +327,7 @@ struct DesktopRenderer::Impl {
         SetPass pass = SetPass::Camera;
         std::size_t tile = 0;
         std::uint32_t base = 0, count = 0; // Its places in `slots`, and how many of them hold something to draw.
+        std::vector<std::uint32_t> only;   // A mask of placements outlined by themselves: these, by index. Else empty.
         std::vector<MaterialInstance *> parts;
     };
     struct SetRecord {
@@ -343,6 +344,8 @@ struct DesktopRenderer::Impl {
         std::vector<Parameters> applied; // By part.
         std::vector<SetBatch> batches;
         Outline outline = Outline::None;
+        std::shared_ptr<const InstanceMarks> marks;
+        std::vector<char> hidden; // By index, 1 for a hidden placement; empty when none is.
         bool stale = true;     // What it draws has to be worked out again.
         bool made = false;
     };
@@ -732,7 +735,9 @@ struct DesktopRenderer::Impl {
     }
     // The viewport's views: the outline's mask first when anything is outlined, then the scene, then the outline over it.
     void draw_viewport() {
-        const bool outlined = !masks.empty() || std::ranges::any_of(sets, [](const auto &entry) { return entry.second.outline != Outline::None; });
+        const bool outlined = !masks.empty() || std::ranges::any_of(sets, [](const auto &entry) {
+            return entry.second.outline != Outline::None || (entry.second.marks && !entry.second.marks->selected.empty());
+        });
         if (outlined) renderer->render(mask_view);
         renderer->render(view);
         if (outlined) renderer->render(outline_view);
@@ -1193,19 +1198,20 @@ struct DesktopRenderer::Impl {
         if (pass == SetPass::Mask) return mask_instanced_material;
         return pbr_instanced[size_t(pass == SetPass::Shadow && mode == AlphaMode::Opaque ? AlphaMode::Blend : mode)];
     }
-    void add_batch(SetRecord &set, const GpuMesh &gpu, SetPass pass, std::size_t at) {
+    void add_batch(SetRecord &set, const GpuMesh &gpu, SetPass pass, std::size_t at, Outline outline, std::vector<std::uint32_t> only = {}) {
         const auto &tile = set.tiles.tiles[at];
         stream(gpu.parts.size() * 512 + 1024);
         SetBatch batch;
         batch.entity = utils::EntityManager::get().create();
         batch.pass = pass;
         batch.tile = at;
-        batch.count = tile.count; // As it is built, until its list is made.
+        batch.count = only.empty() ? tile.count : std::uint32_t(only.size()); // As it is built, until its list is made.
+        batch.only = std::move(only);
         RenderableManager::Builder builder(gpu.parts.size());
-        builder.boundingBox(set_box(tile)).culling(pass != SetPass::Mask).castShadows(pass == SetPass::Shadow).receiveShadows(pass == SetPass::Camera).instances(tile.count);
+        builder.boundingBox(set_box(tile)).culling(pass != SetPass::Mask).castShadows(pass == SetPass::Shadow).receiveShadows(pass == SetPass::Camera).instances(batch.count);
         for (std::size_t i = 0; i < gpu.parts.size(); ++i) {
             auto *instance = set_material(pass, set.applied[i].alpha_mode)->createInstance();
-            if (pass == SetPass::Mask) instance->setParameter("value", set.outline == Outline::Primary ? 1.0f : 0.5f);
+            if (pass == SetPass::Mask) instance->setParameter("value", outline == Outline::Primary ? 1.0f : 0.5f);
             else apply_to_set(*instance, pass, set.applied[i], nullptr);
             instance->setParameter("placements", set.placed, exact_sampler());
             batch.parts.push_back(instance);
@@ -1218,6 +1224,18 @@ struct DesktopRenderer::Impl {
         set.batches.push_back(std::move(batch));
         slots_moved = true;
         set.stale = true;
+    }
+    // The masks of placements outlined by themselves: a batch for each tile that has some, and one for the primary one.
+    void add_marked(SetRecord &set, const GpuMesh &gpu) {
+        if (!set.marks || set.outline != Outline::None) return; // The whole set's outline takes them in.
+        std::map<std::pair<std::size_t, bool>, std::vector<std::uint32_t>> batches;
+        for (const auto index : set.marks->selected) {
+            if (!set.hidden.empty() && set.hidden[index]) continue;
+            const auto place = set.tiles.place[index];
+            const auto tile = std::ranges::find_if(set.tiles.tiles, [&](const InstanceTile &t) { return place >= t.first && place < t.first + t.count; });
+            batches[{std::size_t(tile - set.tiles.tiles.begin()), index == set.marks->primary}].push_back(index);
+        }
+        for (auto &[at, only] : batches) add_batch(set, gpu, SetPass::Mask, at.first, at.second ? Outline::Primary : Outline::Selected, std::move(only));
     }
     // Brings a set in line with the frame. One that has not changed costs a comparison of its parameters and its matrix.
     void sync_set(const FrameSnapshot &frame, const RenderObject &object, const GpuMesh &gpu, const ResourceRegistry &registry, std::set<uint32_t> &used_textures) {
@@ -1281,6 +1299,16 @@ struct DesktopRenderer::Impl {
                 if (grown.contains(batch.tile)) rm.setAxisAlignedBoundingBox(rm.getInstance(batch.entity), set_box(set.tiles.tiles[batch.tile]));
             set.stale = true;
         }
+        // What the editor marks of single placements. Hidden ones are left out of the lists; outlined ones have their own masks.
+        const bool marked = wanted.marks != set.marks && !(wanted.marks && set.marks && *wanted.marks == *set.marks);
+        const bool other_hidden = anew || (marked && !std::ranges::equal(wanted.marks ? wanted.marks->hidden : std::vector<std::uint32_t>{},
+                                                                         set.marks ? set.marks->hidden : std::vector<std::uint32_t>{}));
+        set.marks = wanted.marks;
+        if (other_hidden) {
+            set.hidden.assign(set.marks && !set.marks->hidden.empty() ? set.placements.size() : 0, 0);
+            if (!set.hidden.empty()) for (const auto index : set.marks->hidden) set.hidden[index] = 1;
+            set.stale = true;
+        }
         if (anew || other_modes || casts != set.shadows || (object.outline != Outline::None) != (set.outline != Outline::None)) {
             // Other batches than it has: a blend mode is a Filament material of its own, shadows and outlines renderables.
             for (const auto &batch : set.batches) remove(batch);
@@ -1292,10 +1320,11 @@ struct DesktopRenderer::Impl {
             set.world = object.world;
             slots_moved = true;
             for (std::size_t tile = 0; tile < set.tiles.tiles.size(); ++tile) {
-                add_batch(set, gpu, SetPass::Camera, tile);
-                if (set.shadows) add_batch(set, gpu, SetPass::Shadow, tile);
-                if (set.outline != Outline::None) add_batch(set, gpu, SetPass::Mask, tile);
+                add_batch(set, gpu, SetPass::Camera, tile, Outline::None);
+                if (set.shadows) add_batch(set, gpu, SetPass::Shadow, tile, Outline::None);
+                if (set.outline != Outline::None) add_batch(set, gpu, SetPass::Mask, tile, set.outline);
             }
+            add_marked(set, gpu);
             return;
         }
         for (std::size_t i = 0; i < looks.size(); ++i) {
@@ -1308,6 +1337,15 @@ struct DesktopRenderer::Impl {
             set.outline = object.outline;
             for (const auto &batch : set.batches)
                 if (batch.pass == SetPass::Mask) for (auto *part : batch.parts) part->setParameter("value", set.outline == Outline::Primary ? 1.0f : 0.5f);
+        }
+        if (marked) {
+            // Only the masks are made again: the batches the set is drawn with stay.
+            std::erase_if(set.batches, [&](const SetBatch &batch) {
+                if (batch.only.empty()) return false;
+                remove(batch);
+                return true;
+            });
+            add_marked(set, gpu);
         }
         if (object.world.matrix != set.world.matrix) {
             set.world = object.world;
@@ -1345,7 +1383,11 @@ struct DesktopRenderer::Impl {
                 std::size_t mask_base = 0;
                 for (auto &batch : set.batches) {
                     // A mask draws what the camera's batch of its tile draws, which comes just before it.
-                    if (batch.pass == SetPass::Mask) batch.base = std::uint32_t(mask_base);
+                    // One of single placements has places of its own.
+                    if (!batch.only.empty()) {
+                        batch.base = std::uint32_t(total);
+                        total += batch.only.size();
+                    } else if (batch.pass == SetPass::Mask) batch.base = std::uint32_t(mask_base);
                     else {
                         if (batch.pass == SetPass::Camera) mask_base = total;
                         batch.base = std::uint32_t(total);
@@ -1385,7 +1427,19 @@ struct DesktopRenderer::Impl {
             here.clear();
             for (const auto &volume : set_shadow_volumes) here.push_back(in_space_of(volume, set.world));
             std::uint32_t drawn = 0;
+            const auto list = [&](const SetBatch &batch, std::uint32_t at, std::uint32_t index) {
+                auto &slot = slot_values[batch.base + at];
+                if (slot == float(index)) return;
+                slot = float(index);
+                const std::size_t row = (batch.base + at) / slots_a_row;
+                first_row = std::min(first_row, row);
+                last_row = std::max(last_row, row);
+            };
             for (auto &batch : set.batches) {
+                if (!batch.only.empty()) {
+                    for (std::uint32_t i = 0; i < batch.only.size(); ++i) list(batch, i, batch.only[i]);
+                    continue;
+                }
                 if (batch.pass == SetPass::Mask) {
                     // The camera's batch of this tile was just listed.
                     if (batch.count != drawn) rm.setInstanceCount(rm.getInstance(batch.entity), drawn);
@@ -1396,6 +1450,7 @@ struct DesktopRenderer::Impl {
                 const auto &tile = set.tiles.tiles[batch.tile];
                 if (batch.pass == SetPass::Camera) cull_tile(set.tiles, tile, {&seen, 1}, visible);
                 else cull_tile(set.tiles, tile, here, visible);
+                if (!set.hidden.empty()) std::erase_if(visible, [&](std::uint32_t place) { return set.hidden[set.tiles.order[place]] != 0; });
                 if (set.blended && batch.pass == SetPass::Camera) {
                     // Furthest from the near plane first, as Filament sorts blended entities.
                     const auto &near_plane = seen.planes[4];
@@ -1406,15 +1461,7 @@ struct DesktopRenderer::Impl {
                     std::ranges::stable_sort(visible, std::greater{}, distance);
                 }
                 const auto count = std::uint32_t(visible.size());
-                for (std::uint32_t i = 0; i < count; ++i) {
-                    auto &slot = slot_values[batch.base + i];
-                    const auto index = float(set.tiles.order[visible[i]]);
-                    if (slot == index) continue;
-                    slot = index;
-                    const std::size_t row = (batch.base + i) / slots_a_row;
-                    first_row = std::min(first_row, row);
-                    last_row = std::max(last_row, row);
-                }
+                for (std::uint32_t i = 0; i < count; ++i) list(batch, i, set.tiles.order[visible[i]]);
                 if (batch.count != count) rm.setInstanceCount(rm.getInstance(batch.entity), count);
                 batch.count = count;
                 if (batch.pass == SetPass::Camera) drawn = count;

@@ -158,7 +158,14 @@ void EditorUI::bind_commands() {
         const auto *text = ImGui::GetClipboardText();
         report(session.paste(text ? text : ""), "Pasted");
     });
-    bind("Edit.Group", [this] { report(session.group_selection(), "Grouped"); }, selected);
+    bind("Edit.Group", [this] { report(session.group_selection(), "Grouped"); }, [this] { return session.selection() != 0 && session.selected().instances().empty(); });
+    bind("Edit.BreakOutInstances", [this] { report(session.break_out_instances(), "Instances are entities now"); }, [this] { return !session.selected().instances().empty(); });
+    bind("Edit.GatherInstances", [this] { report(session.gather_into_set(), "Gathered into an instance set"); }, [this] {
+        // At least one that is not a set yet; what else it takes is said when it refuses.
+        if (playing() || !session.selected().instances().empty()) return false;
+        const auto &items = session.selected().items();
+        return std::ranges::any_of(items, [this](EntityId id) { const auto e = session.scene().view(id); return e && e->get<MeshComponent>() && !e->get<InstancesComponent>(); });
+    });
     bind("Edit.Rename", [this] {
         if (const auto record = session.scene().inspect(session.selection())) {
             std::snprintf(rename_text.data(), rename_text.size(), "%s", record->name.c_str());
@@ -254,7 +261,7 @@ void EditorUI::bind_commands() {
     bind("Edit.Deselect", [this] { session.select(0); }, selected);
     bind("Edit.SnapToFloor", [this] { report(session.snap_selection_to_floor(*frame), "Snapped to the floor"); }, [this] { return session.selection() != 0 && frame != nullptr; });
     bind("Edit.Hide", [this] { session.hide_selection(); log("Hidden in the editor. Ctrl+H shows everything again."); }, [this] { return session.selection() != 0 && !playing(); });
-    bind("Edit.UnhideAll", [this] { session.unhide_all(); log("Everything is shown again"); }, [this] { return !session.view_state().hidden.empty() && !playing(); });
+    bind("Edit.UnhideAll", [this] { session.unhide_all(); log("Everything is shown again"); }, [this] { return session.anything_hidden() && !playing(); });
     // ---- Create ----
     bind("Create.Cube", [this] { spawn("Cube", {MeshComponent{BuiltinMesh::Cube}, {}, {}}); });
     bind("Create.Sphere", [this] { spawn("Sphere", {MeshComponent{BuiltinMesh::Sphere}, {}, {}}); });
@@ -484,6 +491,8 @@ void EditorUI::main_menu() {
         command_item("Edit.Redo", redo_label.c_str());
         ImGui::Separator();
         for (const auto *id : {"Edit.Copy", "Edit.Paste", "Edit.Duplicate", "Edit.Delete", "Edit.Rename", "Edit.Group", "Edit.MoveToRoot", "Edit.SnapToFloor"}) command_item(id);
+        ImGui::Separator();
+        for (const auto *id : {"Edit.BreakOutInstances", "Edit.GatherInstances"}) command_item(id);
         ImGui::Separator();
         for (const auto *id : {"Edit.SelectAll", "Edit.Deselect"}) command_item(id);
         ImGui::Separator();

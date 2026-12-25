@@ -1,0 +1,289 @@
+[1/289] Building CXX object Engine\Gameplay\CMakeFiles\engine_touch.dir\src\touch_fingers.cpp.obj
+[2/289] Building CXX object Engine\Assets\CMakeFiles\engine_assets.dir\src\skeleton.cpp.obj
+[3/289] Building CXX object Engine\Core\CMakeFiles\engine_core.dir\__\ECS\src\World.cpp.obj
+[4/289] Linking CXX static library lib\engine_touch.lib
+[5/289] Building CXX object Engine\Physics\CMakeFiles\engine_physics.dir\src\ragdoll.cpp.obj
+[6/289] Building CXX object Engine\Core\CMakeFiles\engine_core.dir\__\Scene\src\InstanceList.cpp.obj
+[7/289] Building CXX object Engine\Physics\CMakeFiles\engine_physics.dir\src\physics_world.cpp.obj
+[8/289] Building CXX object Engine\Assets\CMakeFiles\engine_assets.dir\src\importers.cpp.obj
+[9/289] Linking CXX static library lib\engine_physics.lib
+[10/289] Building CXX object Engine\Core\CMakeFiles\engine_core.dir\src\Application.cpp.obj
+[11/289] Building CXX object Engine\Assets\CMakeFiles\engine_assets.dir\src\virtual_paths.cpp.obj
+[12/289] Building CXX object Engine\Assets\CMakeFiles\engine_assets.dir\src\gltf_importer.cpp.obj
+[13/289] Building CXX object Engine\Assets\CMakeFiles\engine_assets.dir\src\animgraph.cpp.obj
+[14/289] Building CXX object Engine\Assets\CMakeFiles\engine_assets.dir\src\content_source.cpp.obj
+[15/289] Building CXX object Engine\Core\CMakeFiles\engine_core.dir\__\Commands\src\CommandBus.cpp.obj
+[16/289] Building CXX object Engine\Horde\CMakeFiles\engine_horde.dir\src\horde.cpp.obj
+[17/289] Building CXX object Engine\Core\CMakeFiles\engine_core.dir\__\Scene\src\Serialization.cpp.obj
+[18/289] Building CXX object Engine\Physics\CMakeFiles\engine_physics_scene.dir\src\scene_physics.cpp.obj
+[19/289] Building CXX object Engine\Gameplay\CMakeFiles\engine_gameplay.dir\src\input.cpp.obj
+[20/289] Linking CXX static library lib\engine_horde.lib
+[21/289] Building CXX object Engine\Core\CMakeFiles\engine_core.dir\__\Scene\src\Scene.cpp.obj
+[22/289] Building CXX object Engine\Assets\CMakeFiles\engine_assets.dir\src\asset_database.cpp.obj
+[23/289] Building CXX object Engine\Gameplay\CMakeFiles\engine_gameplay.dir\src\touch_controls.cpp.obj
+[24/289] Building CXX object Engine\Assets\CMakeFiles\engine_assets.dir\src\content_pack.cpp.obj
+[25/289] Building CXX object Engine\Gameplay\CMakeFiles\engine_gameplay.dir\src\third_person_camera.cpp.obj
+[26/289] Building CXX object Engine\Gameplay\CMakeFiles\engine_gameplay.dir\src\character_mover.cpp.obj
+[27/289] Building CXX object Engine\Scripting\CMakeFiles\engine_scripting.dir\src\scene_values.cpp.obj
+[28/289] Building CXX object Engine\Core\CMakeFiles\engine_core.dir\src\Diagnostics.cpp.obj
+[29/289] Building CXX object Engine\Remote\CMakeFiles\engine_remote.dir\src\png_writer.cpp.obj
+[30/289] Building CXX object Engine\Effects\CMakeFiles\engine_effects.dir\src\particles.cpp.obj
+[31/289] Building CXX object Engine\Scripting\CMakeFiles\engine_scripting.dir\src\script_loader.cpp.obj
+[32/289] Building CXX object Engine\Remote\CMakeFiles\engine_remote.dir\src\jsonrpc.cpp.obj
+[33/289] Building CXX object Engine\Remote\CMakeFiles\engine_remote.dir\src\json_writer.cpp.obj
+[34/289] Building CXX object Engine\Remote\CMakeFiles\engine_remote.dir\src\json_reader.cpp.obj
+[35/289] Building CXX object Engine\Renderer\CMakeFiles\engine_renderer.dir\src\InstanceTiles.cpp.obj
+[36/289] Building CXX object Engine\Renderer\CMakeFiles\engine_renderer.dir\src\RenderSnapshot.cpp.obj
+[37/289] Linking CXX static library lib\engine_core.lib
+[38/289] Building CXX object Engine\Remote\CMakeFiles\engine_remote.dir\src\tools.cpp.obj
+[39/289] Linking CXX static library lib\engine_assets.lib
+[40/289] Generating materials/grid.filamat
+[41/289] Linking CXX static library lib\engine_physics_scene.lib
+[42/289] Linking CXX static library lib\engine_effects.lib
+[43/289] Building CXX object Engine\Animation\CMakeFiles\engine_animation.dir\src\animation.cpp.obj
+[44/289] Generating materials/crowd.filamat
+[45/289] Linking CXX static library lib\engine_renderer.lib
+[46/289] Building CXX object Engine\Gameplay\CMakeFiles\engine_gameplay.dir\src\game.cpp.obj
+[47/289] Generating materials/particle_add.filamat
+[48/289] Generating materials/particle_transparent.filamat
+[49/289] Linking CXX static library lib\engine_animation.lib
+[50/289] Linking CXX static library lib\engine_gameplay.lib
+[51/289] Building CXX object Engine\Remote\CMakeFiles\engine_remote.dir\src\pipe.cpp.obj
+[52/289] Building CXX object Engine\Runtime\CMakeFiles\engine_runtime.dir\src\vertex_animation.cpp.obj
+[53/289] Generating materials/pbr_instanced_masked.filamat
+[54/289] Generating materials/pbr_instanced_transparent.filamat
+[55/289] Generating materials/pbr_instanced_opaque.filamat
+[56/289] Linking CXX static library lib\engine_remote.lib
+[57/289] Generating materials/pbr_masked.filamat
+[58/289] Generating materials/pbr_opaque.filamat
+[59/289] Generating materials/selection_mask.filamat
+[60/289] Generating materials/pbr_transparent.filamat
+[61/289] Generating materials/ui.filamat
+[62/289] Generating materials/selection_outline.filamat
+[63/289] Generating materials/selection_mask_instanced.filamat
+[64/289] Building CXX object Engine\Scripting\CMakeFiles\engine_script_world.dir\src\script_world.cpp.obj
+[65/289] Building CXX object Engine\Runtime\CMakeFiles\engine_runtime.dir\src\project_templates.cpp.obj
+[66/289] Building CXX object Engine\Runtime\CMakeFiles\engine_runtime.dir\src\transform_history.cpp.obj
+[67/289] Building CXX object Engine\Runtime\CMakeFiles\engine_runtime.dir\src\horde_parts.cpp.obj
+[68/289] Building CXX object Engine\Runtime\CMakeFiles\engine_runtime.dir\src\project_settings.cpp.obj
+[69/289] Building CXX object Engine\Runtime\CMakeFiles\engine_runtime.dir\src\game_content.cpp.obj
+[70/289] Building CXX object Engine\Runtime\CMakeFiles\engine_runtime.dir\src\frame_parts.cpp.obj
+[71/289] Building CXX object Engine\Player\CMakeFiles\engine_player_core.dir\src\log_file.cpp.obj
+[72/289] Generating ../../bin/materials/crowd.filamat
+[73/289] Generating ../../bin/materials/particle_transparent.filamat
+[74/289] Generating ../../bin/materials/grid.filamat
+[75/289] Generating ../../bin/materials/particle_add.filamat
+[76/289] Building CXX object Engine\Runtime\CMakeFiles\engine_runtime.dir\src\scene_view.cpp.obj
+[77/289] Generating ../../bin/materials/pbr_instanced_masked.filamat
+[78/289] Generating ../../bin/materials/pbr_instanced_opaque.filamat
+[79/289] Generating ../../bin/materials/pbr_instanced_transparent.filamat
+[80/289] Generating ../../bin/materials/pbr_opaque.filamat
+[81/289] Generating ../../bin/materials/pbr_masked.filamat
+[82/289] Generating ../../bin/materials/pbr_transparent.filamat
+[83/289] Generating ../../bin/materials/selection_mask.filamat
+[84/289] Generating ../../bin/materials/selection_outline.filamat
+[85/289] Generating ../../bin/materials/selection_mask_instanced.filamat
+[86/289] Building CXX object Engine\Runtime\CMakeFiles\engine_runtime.dir\src\play_session.cpp.obj
+[87/289] Generating ../../bin/materials/ui.filamat
+[88/289] Building CXX object Engine\Player\CMakeFiles\engine_player_core.dir\src\user_settings.cpp.obj
+[89/289] Building CXX object Engine\Editor\CMakeFiles\engine_desktop_renderer.dir\__\Renderer\src\desktop\WglPlatform.cpp.obj
+[90/289] Building CXX object Engine\Editor\CMakeFiles\engine_desktop_renderer.dir\__\Renderer\src\desktop\ImGuiRenderer.cpp.obj
+[91/289] Building CXX object Engine\Player\CMakeFiles\engine_play_hud.dir\src\ui_map.cpp.obj
+[92/289] Building CXX object Engine\Networking\CMakeFiles\engine_networking.dir\src\types.cpp.obj
+[93/289] Building CXX object Engine\Networking\CMakeFiles\engine_networking.dir\src\byte_stream.cpp.obj
+[94/289] Building CXX object Engine\Player\CMakeFiles\engine_play_hud.dir\src\game_hud.cpp.obj
+[95/289] Building CXX object Engine\Networking\CMakeFiles\engine_networking.dir\src\loopback_transport.cpp.obj
+[96/289] Building CXX object Engine\Player\CMakeFiles\engine_player_core.dir\src\headless.cpp.obj
+[97/289] Building CXX object Engine\Player\CMakeFiles\engine_player_core.dir\src\run_logs.cpp.obj
+[98/289] Building CXX object Engine\Networking\CMakeFiles\engine_networking.dir\src\connection_manager.cpp.obj
+[99/289] Building CXX object Engine\Player\CMakeFiles\engine_player_core.dir\src\input_script.cpp.obj
+[100/289] Building CXX object Engine\Editor\CMakeFiles\engine_editor_session.dir\src\FuzzyMatch.cpp.obj
+[101/289] Building CXX object Engine\Player\CMakeFiles\engine_player_core.dir\src\player_game.cpp.obj
+[102/289] Building CXX object Engine\Networking\CMakeFiles\engine_networking.dir\src\replication.cpp.obj
+[103/289] Building CXX object Engine\Editor\CMakeFiles\engine_editor_session.dir\src\Feedback.cpp.obj
+[104/289] Building CXX object Engine\Editor\CMakeFiles\engine_editor_session.dir\src\EditorCommands.cpp.obj
+[105/289] Building CXX object Engine\Networking\CMakeFiles\engine_networking.dir\src\lan_beacon.cpp.obj
+[106/289] Building CXX object Engine\Editor\CMakeFiles\engine_editor_session.dir\src\EditorPrefs.cpp.obj
+[107/289] Building CXX object Engine\Editor\CMakeFiles\engine_editor_session.dir\src\ConsoleRegistry.cpp.obj
+[108/289] Building CXX object Engine\Editor\CMakeFiles\engine_editor_session.dir\src\CameraController.cpp.obj
+[109/289] Building CXX object Engine\Package\CMakeFiles\engine_package.dir\src\cook.cpp.obj
+[110/289] Building CXX object Engine\Editor\CMakeFiles\engine_desktop_renderer.dir\__\Renderer\src\desktop\DesktopRenderer.cpp.obj
+[111/289] Linking CXX static library lib\engine_networking.lib
+[112/289] Building CXX object Engine\Package\CMakeFiles\engine_package.dir\src\package.cpp.obj
+[113/289] Building CXX object Engine\Editor\CMakeFiles\engine_editor_session.dir\src\GizmoEntry.cpp.obj
+[114/289] Building CXX object Engine\Editor\CMakeFiles\engine_editor_session.dir\src\RecentProjects.cpp.obj
+[115/289] Linking CXX static library lib\engine_desktop_renderer.lib
+[116/289] Building CXX object Engine\Editor\CMakeFiles\engine_editor_session.dir\src\PropertyTables.cpp.obj
+[117/289] Building CXX object Engine\Networking\CMakeFiles\engine_networking_gns.dir\src\gns_transport.cpp.obj
+[118/289] Building CXX object Engine\OnlineServices\CMakeFiles\engine_online_services.dir\src\null_online_service.cpp.obj
+[119/289] Building CXX object Games\DeadSignal\CMakeFiles\dead_signal_net.dir\src\net\session.cpp.obj
+[120/289] Building CXX object Games\DeadSignal\CMakeFiles\dead_signal_sim.dir\src\sim\dead_signal_sim.cpp.obj
+[121/289] Building CXX object Games\DeadSignal\CMakeFiles\dead_signal_net.dir\src\net\bot.cpp.obj
+[122/289] Linking CXX static library lib\engine_networking_gns.lib
+[123/289] Linking CXX static library lib\engine_online_services.lib
+[124/289] Building CXX object Engine\Remote\CMakeFiles\engine_mcp.dir\src\mcp_main.cpp.obj
+[125/289] Building CXX object Tests\CMakeFiles\engine_test_framework.dir\Framework\src\test_main.cpp.obj
+[126/289] Building CXX object Engine\Player\CMakeFiles\engine_player.dir\src\main.cpp.obj
+[127/289] Building CXX object Games\DeadSignal\CMakeFiles\dead_signal_sim.dir\src\sim\arena_from_scene.cpp.obj
+[128/289] Linking CXX static library lib\engine_test_framework.lib
+[129/289] Building CXX object Engine\Scripting\CMakeFiles\engine_scripting.dir\src\script_runtime.cpp.obj
+[130/289] Linking CXX static library lib\dead_signal_sim.lib
+[131/289] Building CXX object Engine\Editor\CMakeFiles\engine_editor_session.dir\src\HierarchyRows.cpp.obj
+[132/289] Linking CXX executable bin\engine_mcp.exe
+[133/289] Linking CXX static library lib\dead_signal_net.lib
+[134/289] Linking CXX static library lib\engine_scripting.lib
+[135/289] Building CXX object Engine\Core\CMakeFiles\engine_headless.dir\examples\Headless.cpp.obj
+[136/289] Building CXX object Engine\Editor\CMakeFiles\engine_editor_session.dir\src\McpServer.cpp.obj
+[137/289] Building CXX object Tests\CMakeFiles\physics_tests.dir\Physics\physics_world_tests.cpp.obj
+[138/289] Building CXX object Engine\Renderer\CMakeFiles\engine_renderer_tests.dir\tests\RenderSnapshotTests.cpp.obj
+[139/289] Building CXX object Engine\Renderer\CMakeFiles\engine_renderer_tests.dir\tests\InstanceTilesTests.cpp.obj
+[140/289] Linking CXX static library lib\engine_script_world.lib
+[141/289] Building CXX object Games\DeadSignal\CMakeFiles\dead_signal_game.dir\src\game\app.cpp.obj
+[142/289] Building CXX object Tests\CMakeFiles\physics_tests.dir\Physics\joint_tests.cpp.obj
+[143/289] Linking CXX static library lib\engine_runtime.lib
+[144/289] Building CXX object Games\DeadSignal\CMakeFiles\dead_signal_game.dir\src\game\arena_view.cpp.obj
+[145/289] Linking CXX static library lib\engine_player_core.lib
+[146/289] Linking CXX static library lib\engine_package.lib
+[147/289] Building CXX object Tests\CMakeFiles\animation_tests.dir\Animation\ozz_smoke_tests.cpp.obj
+[148/289] Linking CXX static library lib\engine_play_hud.lib
+[149/289] Building CXX object Tests\CMakeFiles\physics_scene_tests.dir\Physics\model_collider_tests.cpp.obj
+[150/289] Building CXX object Tests\CMakeFiles\physics_scene_tests.dir\Physics\ragdoll_scene_tests.cpp.obj
+[151/289] Building CXX object Games\DeadSignal\CMakeFiles\dead_signal.dir\src\windows\main.cpp.obj
+[152/289] Building CXX object Tests\CMakeFiles\input_tests.dir\Gameplay\input_tests.cpp.obj
+[153/289] Building CXX object Tests\CMakeFiles\touch_controls_tests.dir\Gameplay\touch_controls_tests.cpp.obj
+[154/289] Linking CXX static library lib\dead_signal_game.lib
+[155/289] Building CXX object Tests\CMakeFiles\physics_scene_tests.dir\Physics\scene_physics_tests.cpp.obj
+[156/289] Building CXX object Engine\Core\CMakeFiles\engine_core_tests.dir\tests\CoreTests.cpp.obj
+[157/289] Building CXX object Tests\CMakeFiles\character_mover_tests.dir\Gameplay\character_mover_tests.cpp.obj
+[158/289] Building CXX object Engine\Editor\CMakeFiles\engine_editor_session.dir\src\EditorSession.cpp.obj
+[159/289] Building CXX object Tests\CMakeFiles\third_person_camera_tests.dir\Gameplay\third_person_camera_tests.cpp.obj
+[160/289] Building CXX object Tests\CMakeFiles\animation_tests.dir\Animation\animation_tests.cpp.obj
+[161/289] Building CXX object Tests\CMakeFiles\gameplay_tests.dir\Gameplay\scripted_behavior_tests.cpp.obj
+[162/289] Building CXX object Tests\CMakeFiles\gameplay_tests.dir\Gameplay\gameplay_tests.cpp.obj
+[163/289] Linking CXX executable bin\engine_player.exe
+[164/289] Building CXX object Engine\Editor\CMakeFiles\engine_editor_tests.dir\tests\EditorTests.cpp.obj
+[165/289] Building CXX object Tests\CMakeFiles\scripting_tests.dir\Scripting\lua_smoke_tests.cpp.obj
+[166/289] Building CXX object Tests\CMakeFiles\scripting_tests.dir\Scripting\script_runtime_tests.cpp.obj
+[167/289] Building CXX object Tests\CMakeFiles\script_stub_tests.dir\Scripting\script_stub_tests.cpp.obj
+[168/289] Building CXX object Engine\Editor\CMakeFiles\engine_editor_session.dir\src\RemoteTools.cpp.obj
+[169/289] Building CXX object Tests\CMakeFiles\networking_tests.dir\Networking\serialization_tests.cpp.obj
+[170/289] Building CXX object Tests\CMakeFiles\remote_tests.dir\Remote\remote_tests.cpp.obj
+[171/289] Building CXX object Tests\CMakeFiles\effects_tests.dir\Effects\particle_tests.cpp.obj
+[172/289] Building CXX object Tests\CMakeFiles\runtime_tests.dir\Runtime\vertex_animation_tests.cpp.obj
+[173/289] Linking CXX static library lib\engine_editor_session.lib
+[174/289] Building CXX object Tests\CMakeFiles\horde_tests.dir\Horde\horde_tests.cpp.obj
+[175/289] Building CXX object Tests\CMakeFiles\script_benchmark.dir\Performance\script_benchmark.cpp.obj
+[176/289] Building CXX object Tests\CMakeFiles\script_world_tests.dir\Scripting\script_world_tests.cpp.obj
+[177/289] Building CXX object Tests\CMakeFiles\remote_tests.dir\Remote\remote_mcp_tests.cpp.obj
+[178/289] Building CXX object Tests\CMakeFiles\runtime_tests.dir\Runtime\runtime_tests.cpp.obj
+[179/289] Building CXX object Tests\CMakeFiles\runtime_tests.dir\Runtime\graph_feed_tests.cpp.obj
+[180/289] Building CXX object Tests\CMakeFiles\runtime_tests.dir\Runtime\interpolation_tests.cpp.obj
+[181/289] Building CXX object Tests\CMakeFiles\headless_tests.dir\Player\headless_tests.cpp.obj
+[182/289] Building CXX object Engine\Editor\CMakeFiles\engine_editor.dir\src\ui\HierarchyPanel.cpp.obj
+[183/289] Building CXX object Engine\Editor\CMakeFiles\engine_editor.dir\src\ui\LightingPanel.cpp.obj
+[184/289] Building CXX object Engine\Editor\CMakeFiles\engine_editor.dir\src\ui\MaterialPanel.cpp.obj
+[185/289] Building CXX object Engine\Editor\CMakeFiles\engine_editor.dir\src\ui\EditorUI.cpp.obj
+[186/289] Building CXX object Engine\Editor\CMakeFiles\engine_editor.dir\src\ui\FileDialog.cpp.obj
+[187/289] Building CXX object Engine\Editor\CMakeFiles\engine_editor.dir\src\ui\EffectPanel.cpp.obj
+[188/289] Building CXX object Engine\Editor\CMakeFiles\engine_editor.dir\src\ui\HordePanel.cpp.obj
+[189/289] Building CXX object Engine\Editor\CMakeFiles\engine_editor.dir\src\ui\AnimationPanel.cpp.obj
+[190/289] Building CXX object Engine\Editor\CMakeFiles\engine_editor.dir\src\RenderTest.cpp.obj
+[191/289] Building CXX object Engine\Editor\CMakeFiles\engine_editor.dir\src\ui\ScriptPanel.cpp.obj
+[192/289] Building CXX object Engine\Editor\CMakeFiles\engine_editor.dir\src\Main.cpp.obj
+[193/289] Building CXX object Tests\CMakeFiles\networking_tests.dir\Networking\loopback_transport_tests.cpp.obj
+[194/289] Building CXX object Engine\Editor\CMakeFiles\engine_editor.dir\src\ui\ViewportPanel.cpp.obj
+[195/289] Building CXX object Engine\Editor\CMakeFiles\engine_editor.dir\src\ui\AssetPanel.cpp.obj
+[196/289] Building CXX object Tests\CMakeFiles\networking_tests.dir\Networking\connection_manager_tests.cpp.obj
+[197/289] Building CXX object Engine\Editor\CMakeFiles\engine_editor.dir\src\ui\WorkflowPanels.cpp.obj
+[198/289] Building CXX object Tests\CMakeFiles\player_tests.dir\Player\hidden_perf_run_tests.cpp.obj
+[199/289] Building CXX object Engine\Editor\CMakeFiles\engine_editor.dir\src\ui\ProjectPanel.cpp.obj
+[200/289] Building CXX object Engine\Editor\CMakeFiles\engine_editor.dir\src\ui\FeedbackPanels.cpp.obj
+[201/289] Building CXX object Tests\CMakeFiles\dead_signal_tests.dir\DeadSignal\session_tests.cpp.obj
+[202/289] Building CXX object Tests\CMakeFiles\package_tests.dir\Package\package_folder_tests.cpp.obj
+[203/289] Building CXX object Engine\Editor\CMakeFiles\engine_editor.dir\src\ui\CommandUI.cpp.obj
+[204/289] Building CXX object Tests\CMakeFiles\networking_tests.dir\Networking\replication_tests.cpp.obj
+[205/289] Building CXX object Tests\CMakeFiles\networking_gns_tests.dir\Networking\replication_gns_tests.cpp.obj
+[206/289] Building CXX object Tests\CMakeFiles\networking_gns_tests.dir\Networking\gns_transport_tests.cpp.obj
+[207/289] Building CXX object Engine\Editor\CMakeFiles\engine_editor.dir\src\ui\PackagePanel.cpp.obj
+[208/289] Building CXX object Tests\CMakeFiles\package_tests.dir\Package\package_tests.cpp.obj
+[209/289] Building CXX object Tests\CMakeFiles\dead_signal_tests.dir\DeadSignal\sim_tests.cpp.obj
+[210/289] Building CXX object Engine\Editor\CMakeFiles\engine_editor.dir\src\ui\InspectorPanel.cpp.obj
+[211/289] Building CXX object Tests\CMakeFiles\player_tests.dir\Player\player_tests.cpp.obj
+[212/289] Building CXX object Engine\Editor\CMakeFiles\engine_editor.dir\src\ui\LauncherPanel.cpp.obj
+[213/289] Building CXX object Tests\CMakeFiles\editor_viewport_tests.dir\Editor\editor_viewport_tests.cpp.obj
+[214/289] Linking CXX executable bin\engine_editor.exe
+[215/289] Building CXX object Tests\CMakeFiles\editor_panels_tests.dir\Editor\editor_panels_tests.cpp.obj
+[216/289] Building CXX object Tests\CMakeFiles\editor_effects_tests.dir\Editor\editor_effects_tests.cpp.obj
+[217/289] Building CXX object Tests\CMakeFiles\editor_feedback_tests.dir\Editor\editor_feedback_tests.cpp.obj
+[218/289] Building CXX object Tests\CMakeFiles\online_services_tests.dir\OnlineServices\null_online_service_tests.cpp.obj
+[219/289] Building CXX object Tests\CMakeFiles\editor_workflow_tests.dir\Editor\editor_workflow_tests.cpp.obj
+[220/289] Building CXX object Tests\CMakeFiles\editor_asset_path_tests.dir\Editor\editor_asset_path_tests.cpp.obj
+[221/289] Building CXX object Tests\CMakeFiles\editor_instances_tests.dir\Editor\editor_instances_tests.cpp.obj
+[222/289] Building CXX object Tests\CMakeFiles\editor_ragdoll_tests.dir\Editor\editor_ragdoll_tests.cpp.obj
+[223/289] Building CXX object Tests\CMakeFiles\editor_script_tests.dir\Editor\editor_script_tests.cpp.obj
+[224/289] Building CXX object Tests\CMakeFiles\editor_scene_file_tests.dir\Editor\editor_scene_file_tests.cpp.obj
+[225/289] Building CXX object Tests\CMakeFiles\editor_shooter_tests.dir\Editor\editor_shooter_tests.cpp.obj
+[226/289] Building CXX object Tests\CMakeFiles\editor_ux_tests.dir\Editor\editor_ux_tests.cpp.obj
+[227/289] Building CXX object Tests\CMakeFiles\play_parity_tests.dir\Integration\play_parity_tests.cpp.obj
+[228/289] Building CXX object Tests\CMakeFiles\editor_animation_tests.dir\Editor\editor_animation_tests.cpp.obj
+[229/289] Building CXX object Tests\CMakeFiles\instanced_drawing_tests.dir\Renderer\instanced_drawing_tests.cpp.obj
+[230/289] Linking CXX executable bin\engine_headless.exe
+[231/289] Linking CXX executable bin\engine_renderer_tests.exe
+[232/289] Linking CXX executable bin\engine_core_tests.exe
+[233/289] Building CXX object Tests\CMakeFiles\project_template_tests.dir\Editor\project_template_tests.cpp.obj
+[234/289] Building CXX object Tests\CMakeFiles\asset_tests.dir\Assets\virtual_path_tests.cpp.obj
+[235/289] Building CXX object Tests\CMakeFiles\editor_dependency_smoke.dir\Editor\editor_dependency_smoke.cpp.obj
+[236/289] Building CXX object Tests\CMakeFiles\editor_package_tests.dir\Editor\editor_package_tests.cpp.obj
+[237/289] Linking CXX executable bin\physics_tests.exe
+[238/289] Linking CXX executable bin\engine_editor_tests.exe
+[239/289] Linking CXX executable bin\input_tests.exe
+[240/289] Linking CXX executable bin\physics_scene_tests.exe
+[241/289] Linking CXX executable bin\touch_controls_tests.exe
+[242/289] Linking CXX executable bin\gameplay_tests.exe
+[243/289] Linking CXX executable bin\animation_tests.exe
+[244/289] Linking CXX executable bin\character_mover_tests.exe
+[245/289] Linking CXX executable bin\third_person_camera_tests.exe
+[246/289] Linking CXX executable bin\dead_signal.exe
+[247/289] Linking CXX executable bin\scripting_tests.exe
+[248/289] Building CXX object Tests\CMakeFiles\asset_tests.dir\Assets\content_pack_tests.cpp.obj
+[249/289] Linking CXX executable bin\script_stub_tests.exe
+[250/289] Linking CXX executable bin\script_benchmark.exe
+[251/289] Building CXX object Tests\CMakeFiles\asset_tests.dir\Assets\skin_tests.cpp.obj
+[252/289] Linking CXX executable bin\script_world_tests.exe
+[253/289] Linking CXX executable bin\effects_tests.exe
+[254/289] Linking CXX executable bin\horde_tests.exe
+[255/289] Linking CXX executable bin\networking_tests.exe
+[256/289] Linking CXX executable bin\remote_tests.exe
+[257/289] Linking CXX executable bin\dead_signal_tests.exe
+[258/289] Linking CXX executable bin\networking_gns_tests.exe
+[259/289] Linking CXX executable bin\runtime_tests.exe
+[260/289] Linking CXX executable bin\package_tests.exe
+[261/289] Linking CXX executable bin\player_tests.exe
+[262/289] Building CXX object Tests\CMakeFiles\systems_smoke_tests.dir\Integration\systems_smoke_tests.cpp.obj
+[263/289] Linking CXX executable bin\headless_tests.exe
+[264/289] Building CXX object Tests\CMakeFiles\asset_tests.dir\Assets\asset_tests.cpp.obj
+[265/289] Linking CXX executable bin\editor_ux_tests.exe
+[266/289] Linking CXX executable bin\editor_viewport_tests.exe
+[267/289] Linking CXX executable bin\editor_instances_tests.exe
+[268/289] Linking CXX executable bin\editor_workflow_tests.exe
+[269/289] Linking CXX executable bin\editor_feedback_tests.exe
+[270/289] Linking CXX executable bin\editor_panels_tests.exe
+[271/289] Linking CXX executable bin\editor_effects_tests.exe
+[272/289] Linking CXX executable bin\editor_animation_tests.exe
+[273/289] Linking CXX executable bin\editor_ragdoll_tests.exe
+[274/289] Linking CXX executable bin\editor_asset_path_tests.exe
+[275/289] Linking CXX executable bin\editor_script_tests.exe
+[276/289] Linking CXX executable bin\editor_scene_file_tests.exe
+[277/289] Linking CXX executable bin\editor_package_tests.exe
+[278/289] Linking CXX executable bin\online_services_tests.exe
+[279/289] Linking CXX executable bin\editor_shooter_tests.exe
+[280/289] Linking CXX executable bin\editor_dependency_smoke.exe
+[281/289] Linking CXX executable bin\asset_tests.exe
+[282/289] Linking CXX executable bin\project_template_tests.exe
+[283/289] Linking CXX executable bin\systems_smoke_tests.exe
+[284/289] Linking CXX executable bin\instanced_drawing_tests.exe
+[285/289] Building CXX object Tests\CMakeFiles\editor_limits_tests.dir\Editor\editor_limits_tests.cpp.obj
+[286/289] Linking CXX executable bin\play_parity_tests.exe
+[287/289] Linking CXX executable bin\editor_limits_tests.exe
+[288/289] Building CXX object Tests\CMakeFiles\editor_remote_tests.dir\Editor\editor_remote_tests.cpp.obj
+[289/289] Linking CXX executable bin\editor_remote_tests.exe

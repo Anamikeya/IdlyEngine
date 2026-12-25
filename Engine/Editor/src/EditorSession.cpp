@@ -14,6 +14,8 @@
 #include <numbers>
 #include <fstream>
 #include <limits>
+#include <numeric>
+#include <ranges>
 #include <set>
 #include <sstream>
 #include <tuple>
@@ -41,6 +43,11 @@ WorldTransform copy(const glm::dmat4 &m) {
     return result;
 }
 glm::dvec3 vector(Vec3 v) { return {v.x, v.y, v.z}; }
+Result<Transform> transform_of(const glm::dmat4 &local); // Refuses shear, which a transform cannot hold.
+glm::dmat4 matrix_of(const Transform &t) {
+    const auto turned = glm::translate(glm::dmat4(1), vector(t.position)) * glm::mat4_cast(glm::dquat(t.rotation.w, t.rotation.x, t.rotation.y, t.rotation.z));
+    return glm::scale(turned, vector(t.scale));
+}
 double linear(double c) { return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); }
 Vec3 linear(const Vec3 &srgb) { return {linear(srgb.x), linear(srgb.y), linear(srgb.z)}; }
 renderer::MeshHandle mesh_handle(BuiltinMesh mesh) {
@@ -141,6 +148,11 @@ std::string write_view_state(const EditorViewState &state) {
     out << "EDITORVIEW 1\n";
     for (const auto id : state.hidden) out << "HIDDEN " << id << '\n';
     for (const auto id : state.locked) out << "LOCKED " << id << '\n';
+    for (const auto &[id, indices] : state.hidden_instances) {
+        out << "HIDDENINSTANCES " << id << ' ' << indices.size();
+        for (const auto index : indices) out << ' ' << index;
+        out << '\n';
+    }
     for (std::size_t slot = 0; slot < state.bookmarks.size(); ++slot)
         if (const auto &b = state.bookmarks[slot])
             out << "BOOKMARK " << slot << ' ' << b->target.x << ' ' << b->target.y << ' ' << b->target.z << ' ' << b->yaw << ' ' << b->pitch << ' ' << b->distance << ' ' << (b->orthographic ? 1 : 0) << '\n';
@@ -160,6 +172,16 @@ Result<EditorViewState> read_view_state(std::string_view text) {
             EntityId id = 0;
             if (!(in >> id) || !id) return fail(ErrorCode::ParseError, "Bad " + word + " record");
             (word == "HIDDEN" ? state.hidden : state.locked).insert(id);
+        } else if (word == "HIDDENINSTANCES") {
+            EntityId id = 0;
+            std::size_t count = 0;
+            if (!(in >> id >> count) || !id || !count || count > max_instances_per_set) return fail(ErrorCode::ParseError, "Bad HIDDENINSTANCES record");
+            auto &indices = state.hidden_instances[id];
+            for (std::size_t i = 0; i < count; ++i) {
+                std::uint32_t index = 0;
+                if (!(in >> index) || index >= max_instances_per_set) return fail(ErrorCode::ParseError, "Bad HIDDENINSTANCES record");
+                indices.insert(index);
+            }
         } else if (word == "BOOKMARK") {
             std::size_t slot = 0;
             CameraBookmark b;
@@ -242,6 +264,14 @@ void EditorSession::reconcile() {
     const auto now = std::pair(scene().structure_revision(), selection_.changes());
     if (reconciled_ == now) return;
     selection_.retain([this](EntityId id) { return scene().contains(id); });
+    // Their indices followed the edit already; this holds whatever else changed the scene.
+    const auto sets = selection_.instances();
+    for (const auto &[id, indices] : sets) {
+        const auto entity = scene().view(id);
+        const auto *set = entity ? entity->get<InstancesComponent>() : nullptr;
+        const std::size_t size = set ? set->placements.size() : 0;
+        selection_.renumber(id, [size](std::uint32_t index) { return index < size ? std::optional(index) : std::nullopt; });
+    }
     reconciled_ = {now.first, selection_.changes()};
 }
 void EditorSession::select(EntityId id) { selection_.set(scene().contains(id) ? id : 0); }
@@ -255,19 +285,299 @@ std::vector<EntityId> EditorSession::selection_roots() const {
     // through once however many selected entities lie below it (select all on a deep chain).
     std::map<EntityId, bool> under_selection;
     for (const auto id : selection_.items()) {
+        if (!selection_.wholly(id)) continue;
         const auto parent = scene().parent_of(id);
         if (!parent) continue;
         bool covered = false;
         std::vector<EntityId> passed;
         for (EntityId p = *parent; p; p = scene().parent_of(p).value_or(0)) {
             if (const auto known = under_selection.find(p); known != under_selection.end()) { covered = known->second; break; }
-            if (selection_.contains(p)) { covered = true; break; }
+            if (selection_.wholly(p)) { covered = true; break; }
             passed.push_back(p);
         }
         for (const auto p : passed) under_selection[p] = covered;
         if (!covered) roots.push_back(id);
     }
     return roots;
+}
+// ---- Placements of instance sets: what is kept of their indices ----
+std::vector<EditorSession::InstanceEdit> EditorSession::instance_edits(std::span<const commands::Command> batch) const {
+    std::vector<InstanceEdit> edits;
+    // Each set as the commands before this one leave it. One made by the batch itself has nothing selected or hidden yet.
+    std::map<EntityId, InstanceList> now;
+    const auto placements = [&](EntityId id) -> InstanceList & {
+        const auto [found, fresh] = now.try_emplace(id);
+        if (fresh)
+            if (const auto entity = scene().view(id))
+                if (const auto *set = entity->get<InstancesComponent>()) found->second = set->placements;
+        return found->second;
+    };
+    for (const auto &command : batch) {
+        if (const auto *added = std::get_if<commands::AddInstances>(&command)) {
+            auto &list = placements(added->id);
+            InstanceEdit edit;
+            edit.kind = InstanceEdit::Kind::Added;
+            edit.id = added->id;
+            edit.first = std::uint32_t(list.size());
+            edits.push_back(std::move(edit));
+            // One more command may follow in the batch, and then it has to know the size.
+            if (batch.size() > 1) list.append(added->transforms);
+        } else if (const auto *removed = std::get_if<commands::RemoveInstances>(&command)) {
+            InstanceEdit edit;
+            edit.id = removed->id;
+            edit.removed = removed->indices;
+            std::ranges::sort(edit.removed);
+            // The command refuses what is not in the set, and then nothing of the batch happens.
+            auto &list = placements(removed->id);
+            const bool good = !edit.removed.empty() && edit.removed.back() < list.size() && std::ranges::adjacent_find(edit.removed) == edit.removed.end();
+            if (batch.size() > 1 && good) list.remove(edit.removed);
+            edits.push_back(std::move(edit));
+        } else if (const auto *set = std::get_if<commands::SetInstances>(&command)) {
+            auto &list = placements(set->id);
+            auto next = set->instances ? set->instances->placements : InstanceList{};
+            if (list == next) continue; // Its own fields, or nothing: every index stays.
+            InstanceEdit edit;
+            edit.kind = InstanceEdit::Kind::Replaced;
+            edit.id = set->id;
+            edits.push_back(std::move(edit));
+            list = std::move(next);
+        } else if (std::holds_alternative<commands::ReplaceScene>(command)) {
+            InstanceEdit edit;
+            edit.kind = InstanceEdit::Kind::Scene;
+            edits.push_back(std::move(edit));
+        }
+    }
+    return edits;
+}
+void EditorSession::follow_instances(InstanceEdit &edit, bool forward) {
+    using Kind = InstanceEdit::Kind;
+    const auto none = [](std::uint32_t) { return std::optional<std::uint32_t>(); };
+    if (edit.kind == Kind::Scene) {
+        const auto sets = selection_.instances();
+        for (const auto &entry : sets) selection_.renumber(entry.first, none);
+        if (play_) return;
+        std::swap(view_state_.hidden_instances, edit.hidden);
+        filed_instances_.all_renumbered = true;
+        ++hides_revision_;
+        return;
+    }
+    // Where a placement that is there on both sides goes; none for one that is not there afterwards.
+    const auto now = [&](std::uint32_t index) -> std::optional<std::uint32_t> {
+        switch (edit.kind) {
+        case Kind::Added: return !forward && index >= edit.first ? std::nullopt : std::optional(index);
+        case Kind::Removed: {
+            const auto &gone = edit.removed;
+            if (forward) {
+                const auto at = std::ranges::lower_bound(gone, index);
+                if (at != gone.end() && *at == index) return std::nullopt;
+                return index - std::uint32_t(at - gone.begin());
+            }
+            // Back up by the removed ones before it: the n-th of them (from 0) is, when `gone[n] - n` is not above it.
+            std::size_t low = 0, high = gone.size();
+            while (low < high) {
+                const auto middle = (low + high) / 2;
+                if (gone[middle] - middle <= index) low = middle + 1; else high = middle;
+            }
+            return index + std::uint32_t(low);
+        }
+        default: return std::nullopt;
+        }
+    };
+    selection_.renumber(edit.id, now);
+    if (play_) return; // Hiding is of the edited scene, which a run leaves alone.
+    // Undoing an addition takes indices away too, which later placements get. That is another numbering than the file's only
+    // when the file has some of them, so when they were saved.
+    const auto saved_size = [&]() -> std::size_t {
+        const auto found = unsaved_.find(edit.id); // One that is not here is as it was saved.
+        if (found == unsaved_.end() || !found->second || !found->second->components.instances) return 0;
+        return found->second->components.instances->placements.size();
+    };
+    if (edit.kind != Kind::Added || (!forward && edit.first < saved_size())) filed_instances_.renumbered.insert(edit.id);
+    auto &all = view_state_.hidden_instances;
+    std::set<std::uint32_t> next, gone;
+    if (const auto found = all.find(edit.id); found != all.end())
+        for (const auto index : found->second) {
+            if (const auto at = now(index)) next.insert(*at);
+            else gone.insert(index);
+        }
+    // Those that come back are hidden again if they were.
+    if (const auto back = edit.hidden.find(edit.id); back != edit.hidden.end()) next.insert(back->second.begin(), back->second.end());
+    edit.hidden.clear();
+    if (!gone.empty()) edit.hidden[edit.id] = std::move(gone);
+    const auto was = all.find(edit.id);
+    if (was == all.end() ? next.empty() : was->second == next) return;
+    if (next.empty()) all.erase(edit.id); else all[edit.id] = std::move(next);
+    ++hides_revision_;
+}
+void EditorSession::follow_batch(std::vector<InstanceEdit> edits, std::uint64_t recorded_before) {
+    if (edits.empty()) return;
+    for (auto &edit : edits) follow_instances(edit, true);
+    if (play_) {
+        // An addition moves no index; what it added goes with the run.
+        for (const auto &edit : edits) if (edit.kind != InstanceEdit::Kind::Added) play_renumbered_.insert(edit.id);
+        return;
+    }
+    if (bus_.in_transaction()) std::ranges::move(edits, std::back_inserter(transaction_instances_));
+    else if (bus_.recorded() != recorded_before) undo_steps_.back().instances = std::move(edits);
+}
+void EditorSession::leave_play_instances() {
+    ++hides_revision_; // Another scene is shown.
+    const auto sets = selection_.instances();
+    for (const auto &entry : sets)
+        if (!run_numbers_as_scene(entry.first)) selection_.renumber(entry.first, [](std::uint32_t) { return std::optional<std::uint32_t>(); });
+    play_renumbered_.clear();
+    reconciled_ = {~std::uint64_t{0}, ~std::uint64_t{0}}; // The next scene may have the same revision: look at it all the same.
+}
+template<class Session, class Visit> void EditorSession::visit_own_instance_edits(Session &session, Visit visit) {
+    // Back from now, and forward from now, each until another scene was put in place of this one.
+    const auto until_scene = [&](auto &&edits) {
+        for (auto &edit : edits) {
+            if (edit.kind == InstanceEdit::Kind::Scene) return false;
+            visit(edit);
+        }
+        return true;
+    };
+    bool own = until_scene(std::views::reverse(session.transaction_instances_));
+    for (auto step = session.undo_steps_.rbegin(); own && step != session.undo_steps_.rend(); ++step) own = until_scene(std::views::reverse(step->instances));
+    own = true;
+    for (auto step = session.redo_steps_.rbegin(); own && step != session.redo_steps_.rend(); ++step) own = until_scene(step->instances);
+}
+bool EditorSession::anything_hidden() const {
+    bool some = !view_state_.hidden.empty() || !view_state_.hidden_instances.empty();
+    if (!some) visit_own_instance_edits(*this, [&](const InstanceEdit &edit) { some |= !edit.hidden.empty(); });
+    return some;
+}
+void EditorSession::update_instance_marks() {
+    const std::tuple now(scene().structure_revision(), selection_.changes(), hides_revision_, view_flags.outlines);
+    if (now == instance_marks_of_) return;
+    instance_marks_of_ = now;
+    if (instance_marks_.empty() && selection_.instances().empty() && view_state_.hidden_instances.empty()) return;
+    std::unordered_map<EntityId, std::shared_ptr<const renderer::InstanceMarks>> next;
+    const auto mark = [&](EntityId id) {
+        if (next.contains(id)) return;
+        const auto entity = scene().view(id);
+        const auto *set = entity ? entity->get<InstancesComponent>() : nullptr;
+        if (!set) return;
+        const auto size = set->placements.size();
+        renderer::InstanceMarks marks;
+        if (const auto *hidden = play_ ? nullptr : hidden_instances(id)) marks.hidden.assign(hidden->begin(), hidden->lower_bound(std::uint32_t(size)));
+        if (const auto *selected = view_flags.outlines ? selection_.instances(id) : nullptr) {
+            marks.selected = *selected;
+            std::ranges::sort(marks.selected);
+            if (id == selection_.primary()) marks.primary = selected->back();
+        }
+        if (marks == renderer::InstanceMarks{}) return;
+        const auto was = instance_marks_.find(id);
+        next[id] = was != instance_marks_.end() && *was->second == marks ? was->second : std::make_shared<const renderer::InstanceMarks>(std::move(marks));
+    };
+    for (const auto &entry : selection_.instances()) mark(entry.first);
+    for (const auto &entry : view_state_.hidden_instances) mark(entry.first);
+    instance_marks_ = std::move(next);
+}
+const EditorSession::PlacedTiles &EditorSession::placed_tiles(const renderer::RenderObject &object) const {
+    const auto &wanted = object.instances->placements;
+    std::array<double, 3> center{}, half{0.5, 0.5, 0.5};
+    if (const auto data = content_.resources().find(object.mesh)) {
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            center[axis] = (double(data->bounds.min[axis]) + data->bounds.max[axis]) / 2;
+            half[axis] = (double(data->bounds.max[axis]) - data->bounds.min[axis]) / 2;
+        }
+    } else if (object.mesh == renderer::builtin_plane) half[1] = 0;
+    // Those of sets that are gone go when a new one comes.
+    if (!placed_tiles_.contains(object.entity)) std::erase_if(placed_tiles_, [this](const auto &entry) { return !scene().contains(entry.first); });
+    auto &placed = placed_tiles_[object.entity];
+    if (placed.mesh == object.mesh && placed.center == center && placed.half == half && !placed.tiles.tiles.empty()) {
+        std::vector<std::uint32_t> changed;
+        if (wanted.changes_since(placed.placements, changed)) {
+            placed.moved += changed.size();
+            if (placed.moved <= std::max<std::size_t>(wanted.size() / 4, 64)) {
+                // The tiles stay, their boxes grow around what moved.
+                for (const auto index : changed) {
+                    const auto place = placed.tiles.place[index];
+                    const auto box = renderer::placed_box(wanted[index], center, half);
+                    placed.tiles.boxes[place] = box;
+                    const auto tile = std::ranges::find_if(placed.tiles.tiles, [&](const renderer::InstanceTile &t) { return place >= t.first && place < t.first + t.count; });
+                    tile->box = renderer::box_around(tile->box, box);
+                }
+                placed.placements = wanted;
+                return placed;
+            }
+        }
+    }
+    placed = {object.mesh, wanted, center, half, renderer::tile_instances(wanted, center, half), 0};
+    return placed;
+}
+void EditorSession::select_instance(EntityId id, std::uint32_t index) { click({id, index}, false); }
+void EditorSession::click(const Picked &picked, bool toggle) {
+    const auto entity = scene().view(picked.entity);
+    if (!entity) {
+        if (!toggle) selection_.clear(); // A Ctrl+click beside everything keeps what is selected.
+        return;
+    }
+    const auto *set = entity->get<InstancesComponent>();
+    if (picked.instance && set && *picked.instance < set->placements.size()) {
+        const auto index = *picked.instance;
+        if (toggle) selection_.toggle_instance(picked.entity, index);
+        else selection_.set_instances(picked.entity, std::span(&index, 1));
+    } else if (toggle) selection_.toggle(picked.entity);
+    else selection_.set(picked.entity);
+}
+std::vector<std::pair<EntityId, std::vector<std::uint32_t>>> EditorSession::selected_instances() const {
+    std::vector<std::pair<EntityId, std::vector<std::uint32_t>>> all;
+    for (const auto id : selection_.items()) {
+        const auto *indices = selection_.instances(id);
+        if (!indices) continue;
+        bool covered = false;
+        for (EntityId p = scene().parent_of(id).value_or(0); p && !covered; p = scene().parent_of(p).value_or(0)) covered = selection_.wholly(p);
+        if (!covered) all.emplace_back(id, *indices);
+    }
+    return all;
+}
+std::vector<EditorSession::SelectedPlacement> EditorSession::selected_placements(std::span<const EntityId> sets) const {
+    std::vector<SelectedPlacement> all;
+    for (const auto id : sets) {
+        const auto *indices = selection_.instances(id);
+        const auto entity = indices ? scene().view(id) : std::nullopt;
+        const auto *set = entity ? entity->get<InstancesComponent>() : nullptr;
+        if (!set) continue;
+        for (const auto index : *indices) if (index < set->placements.size()) all.push_back({id, index, set->placements[index]});
+    }
+    return all;
+}
+std::vector<commands::Command> merge_instance_edits(std::vector<commands::Command> edits) {
+    std::vector<commands::Command> merged;
+    for (auto &edit : edits) {
+        auto *next = std::get_if<commands::SetInstanceTransforms>(&edit);
+        auto *last = merged.empty() ? nullptr : std::get_if<commands::SetInstanceTransforms>(&merged.back());
+        if (!next || !last || last->id != next->id) { merged.push_back(std::move(edit)); continue; }
+        last->indices.insert(last->indices.end(), next->indices.begin(), next->indices.end());
+        last->transforms.insert(last->transforms.end(), next->transforms.begin(), next->transforms.end());
+    }
+    return merged;
+}
+std::optional<WorldTransform> EditorSession::instance_world(EntityId id, std::uint32_t index) const {
+    const auto entity = scene().view(id);
+    const auto *set = entity ? entity->get<InstancesComponent>() : nullptr;
+    const auto world = drawn_world(id);
+    if (!set || !world || index >= set->placements.size()) return std::nullopt;
+    return copy(glm::make_mat4(world->matrix.data()) * matrix_of(set->placements[index]));
+}
+std::optional<WorldTransform> EditorSession::selection_world() const {
+    const auto id = selection_.primary();
+    if (!id) return std::nullopt;
+    const auto index = selection_.primary_instance();
+    return index ? instance_world(id, *index) : drawn_world(id);
+}
+const std::set<std::uint32_t> *EditorSession::hidden_instances(EntityId id) const {
+    const auto found = view_state_.hidden_instances.find(id);
+    return found == view_state_.hidden_instances.end() ? nullptr : &found->second;
+}
+void EditorSession::unhide_instances(EntityId id) {
+    view_state_.hidden_instances.erase(id);
+    filed_instances_.hidden.erase(id);
+    visit_own_instance_edits(*this, [&](InstanceEdit &edit) { edit.hidden.erase(id); });
+    ++hides_revision_;
+    store_view_state();
 }
 void EditorSession::sync_history() {
     if (bus_.recorded() == bus_recorded_) return;
@@ -312,6 +622,7 @@ Result<void> EditorSession::begin_transaction(std::string name) {
         transaction_cancelled_ = false;
         transaction_name_ = name;
         transaction_folders_.reset();
+        transaction_instances_.clear();
         if (auto begun = bus_.begin_transaction(std::move(name)); !begun) { --transaction_depth_; return begun; }
     }
     return {};
@@ -320,9 +631,11 @@ Result<void> EditorSession::end_transaction() {
     if (!transaction_depth_) return fail(ErrorCode::InvalidState, "No transaction is open");
     if (--transaction_depth_ || !bus_.in_transaction()) return {};
     const auto folders_before = std::exchange(transaction_folders_, std::nullopt);
+    auto instances = std::exchange(transaction_instances_, {});
     if (std::exchange(transaction_cancelled_, false)) {
         auto restored = bus_.abort_transaction(context_);
-        if (const auto document = std::exchange(pending_document_, std::nullopt)) document_ = document->before;
+        if (restored) for (auto it = instances.rbegin(); it != instances.rend(); ++it) follow_instances(*it, false);
+        if (auto document = std::exchange(pending_document_, std::nullopt)) { document_ = document->before; filed_instances_ = std::move(document->filed); }
         if (folders_before) { set_folders(*folders_before); store_view_state(); }
         reconcile();
         if (!restored) return restored.error();
@@ -331,6 +644,7 @@ Result<void> EditorSession::end_transaction() {
     const auto recorded = bus_.recorded();
     auto ended = bus_.end_transaction();
     sync_history();
+    if (bus_.recorded() != recorded) undo_steps_.back().instances = std::move(instances);
     pending_document_.reset(); // Filed with the step just recorded, or there was none.
     reconcile();
     if (folders_before && *folders_before != view_state_.folders) {
@@ -365,12 +679,17 @@ Result<commands::Receipt> EditorSession::execute(commands::Command cmd, std::str
     if (play_) {
         if (std::holds_alternative<commands::ReplaceScene>(cmd))
             return fail(ErrorCode::InvalidState, "Replacing the scene is unavailable in Play mode; press Stop first");
+        auto edits = instance_edits({&cmd, 1});
         auto result = play_->bus().execute(context_, play_->bus().revision(), std::move(cmd));
+        if (result) follow_batch(std::move(edits), 0);
         reconcile();
         return result;
     }
+    auto edits = instance_edits({&cmd, 1});
+    const auto recorded = bus_.recorded();
     auto result = bus_.execute(context_, bus_.revision(), std::move(cmd), label);
     sync_history();
+    if (result) follow_batch(std::move(edits), recorded);
     reconcile();
     return result;
 }
@@ -378,12 +697,17 @@ Result<commands::Receipt> EditorSession::execute(std::span<const commands::Comma
     if (play_) {
         if (std::ranges::any_of(batch, [](const commands::Command &c) { return std::holds_alternative<commands::ReplaceScene>(c); }))
             return fail(ErrorCode::InvalidState, "Replacing the scene is unavailable in Play mode; press Stop first");
+        auto edits = instance_edits(batch);
         auto result = play_->bus().execute(context_, play_->bus().revision(), batch);
+        if (result) follow_batch(std::move(edits), 0);
         reconcile();
         return result;
     }
+    auto edits = instance_edits(batch);
+    const auto recorded = bus_.recorded();
     auto result = bus_.execute(context_, bus_.revision(), batch, label);
     sync_history();
+    if (result) follow_batch(std::move(edits), recorded);
     reconcile();
     return result;
 }
@@ -402,6 +726,7 @@ Result<commands::Receipt> EditorSession::undo() {
     commands::Receipt receipt{bus_.revision(), {}, 0};
     if (step.scene) {
         auto r = bus_.undo(context_, bus_.revision());
+        if (r) for (auto it = step.instances.rbegin(); it != step.instances.rend(); ++it) follow_instances(*it, false);
         reconcile();
         if (!r) return r;
         receipt = r.value();
@@ -417,7 +742,7 @@ Result<commands::Receipt> EditorSession::undo() {
     if (step.events)
         if (auto saved = content_.database()->set_clip_events(step.events->id, step.events->before); !saved) return saved.error();
     if (step.folders) { set_folders(step.folders->before); store_view_state(); }
-    if (step.document) document_ = step.document->before;
+    if (step.document) { document_ = step.document->before; std::swap(filed_instances_, step.document->filed); }
     redo_steps_.push_back(std::move(step));
     undo_steps_.pop_back();
     return receipt;
@@ -430,6 +755,7 @@ Result<commands::Receipt> EditorSession::redo() {
     commands::Receipt receipt{bus_.revision(), {}, 0};
     if (step.scene) {
         auto r = bus_.redo(context_, bus_.revision());
+        if (r) for (auto &edit : step.instances) follow_instances(edit, true);
         reconcile();
         if (!r) return r;
         receipt = r.value();
@@ -445,7 +771,7 @@ Result<commands::Receipt> EditorSession::redo() {
     if (step.events)
         if (auto saved = content_.database()->set_clip_events(step.events->id, step.events->after); !saved) return saved.error();
     if (step.folders) { set_folders(step.folders->after); store_view_state(); }
-    if (step.document) document_ = step.document->after;
+    if (step.document) { document_ = step.document->after; std::swap(filed_instances_, step.document->filed); }
     undo_steps_.push_back(std::move(step));
     redo_steps_.pop_back();
     return receipt;
@@ -453,7 +779,7 @@ Result<commands::Receipt> EditorSession::redo() {
 Result<void> EditorSession::new_scene() {
     if (auto allowed = editing_only("New Scene"); !allowed) return allowed;
     // next_id is kept by ReplaceScene, so stable IDs are never recycled within a session.
-    pending_document_ = DocumentEdit{document_, {}};
+    pending_document_ = DocumentEdit{document_, {}, filed_instances_};
     auto r = execute(commands::ReplaceScene{SceneSnapshot{}}, "New Scene");
     if (!in_transaction()) pending_document_.reset(); // Filed with the step, or nothing was recorded.
     if (!r) { pending_document_.reset(); return r.error(); }
@@ -462,7 +788,9 @@ Result<void> EditorSession::new_scene() {
     mark_clean();
     document_.clear();
     view_state_ = {};
+    filed_instances_ = {};
     ++folders_revision_;
+    ++hides_revision_;
     return {};
 }
 // Kept up by every change the bus commits, so dirty() compares nothing: `unsaved_` holds, for each entity that is not as
@@ -605,6 +933,8 @@ Result<void> EditorSession::save(const std::filesystem::path &path) {
     // Only once the file is there: a save that failed leaves the scene named as it was (Milestone 12, fix F3).
     document_ = path;
     mark_clean();
+    filed_instances_.renumbered.clear(); // The file numbers every set as it is now.
+    filed_instances_.all_renumbered = false;
     store_view_state();
     return {};
 }
@@ -625,7 +955,7 @@ Result<void> EditorSession::load(const std::filesystem::path &path) {
     if (!stream) return fail(ErrorCode::NotFound, "Cannot open scene file");
     auto snapshot = read_scene_file(stream, path);
     if (!snapshot) return snapshot.error();
-    pending_document_ = DocumentEdit{document_, path};
+    pending_document_ = DocumentEdit{document_, path, filed_instances_};
     auto r = execute(commands::ReplaceScene{std::move(snapshot.value())}, "Load Scene");
     if (!in_transaction()) pending_document_.reset(); // Filed with the step, or nothing was recorded.
     if (!r) { pending_document_.reset(); return r.error(); }
@@ -645,6 +975,10 @@ Result<Transform> EditorSession::local_from_world(EntityId parent, const WorldTr
             if (const auto joint = view().joint_model(parent, *bone)) frame *= glm::dmat4(glm::make_mat4(joint->data()));
         local = glm::inverse(frame) * local;
     }
+    return transform_of(local);
+}
+namespace {
+Result<Transform> transform_of(const glm::dmat4 &local) {
     glm::dvec3 scale, position, skew;
     glm::dvec4 perspective;
     glm::dquat rotation;
@@ -655,6 +989,7 @@ Result<Transform> EditorSession::local_from_world(EntityId parent, const WorldTr
         if (!std::isfinite(local[c][r]) || std::abs(local[c][r] - recomposed[c][r]) > 1e-5 * std::max(1.0, std::abs(local[c][r])))
             return fail(ErrorCode::InvalidArgument, "World edit introduces shear; use local inspector or uniform parent scale");
     return Transform{{position.x, position.y, position.z}, {rotation.x, rotation.y, rotation.z, rotation.w}, {scale.x, scale.y, scale.z}};
+}
 }
 Result<void> EditorSession::set_world(EntityId id, const WorldTransform &world) {
     const auto record = scene().inspect(id);
@@ -696,25 +1031,51 @@ std::string many(std::string_view verb, std::size_t count, const std::string &si
     return std::string(verb) + ' ' + (count == 1 ? single : std::to_string(count) + " Entities");
 }
 }
+std::string EditorSession::selection_step(std::string_view verb) const {
+    const auto roots = selection_roots();
+    const auto placed = selected_instances();
+    if (placed.empty()) return roots.empty() ? std::string(verb) : many(verb, roots.size(), scene().inspect(roots.front())->name);
+    std::size_t count = 0;
+    for (const auto &set : placed) count += set.second.size();
+    if (!roots.empty()) return std::string(verb) + ' ' + std::to_string(count + roots.size()) + " Objects";
+    const auto what = std::string(verb) + (count == 1 ? " Instance" : ' ' + std::to_string(count) + " Instances");
+    return placed.size() == 1 ? what + " of " + scene().inspect(placed.front().first)->name : what;
+}
 Result<void> EditorSession::duplicate_selection() {
     const auto roots = selection_roots();
-    if (roots.empty()) return fail(ErrorCode::InvalidState, "Nothing is selected");
-    ScopedTransaction transaction(*this, many("Duplicate", roots.size(), scene().inspect(roots.front())->name));
+    const auto placed = selected_instances();
+    if (roots.empty() && placed.empty()) return fail(ErrorCode::InvalidState, "Nothing is selected");
+    ScopedTransaction transaction(*this, selection_step("Duplicate"));
     std::vector<EntityId> copies;
     for (const auto id : roots) {
         auto copied = duplicate(id);
         if (!copied) { transaction.cancel(); return copied.error(); }
         copies.push_back(copied.value().created.front());
     }
+    // Copies of placements go at the end of their set, where they stand.
+    std::vector<std::pair<EntityId, std::vector<std::uint32_t>>> added;
+    for (const auto &[id, indices] : placed) {
+        const auto entity = scene().view(id);
+        const auto &placements = entity->get<InstancesComponent>()->placements;
+        std::vector<Transform> transforms;
+        for (const auto index : indices) transforms.push_back(placements[index]);
+        std::vector<std::uint32_t> made(indices.size());
+        std::iota(made.begin(), made.end(), std::uint32_t(placements.size()));
+        if (auto copied = execute(commands::AddInstances{id, std::move(transforms)}); !copied) { transaction.cancel(); return copied.error(); }
+        added.emplace_back(id, std::move(made));
+    }
     selection_.set(std::span<const EntityId>(copies));
+    for (const auto &[id, indices] : added) selection_.set_instances(id, indices, true);
     return {};
 }
 Result<void> EditorSession::delete_selection() {
     const auto roots = selection_roots();
-    if (roots.empty()) return fail(ErrorCode::InvalidState, "Nothing is selected");
-    ScopedTransaction transaction(*this, many("Delete", roots.size(), scene().inspect(roots.front())->name));
+    const auto placed = selected_instances();
+    if (roots.empty() && placed.empty()) return fail(ErrorCode::InvalidState, "Nothing is selected");
+    ScopedTransaction transaction(*this, selection_step("Delete"));
     // Many to a commit: the selection drops what went after each, which looks at all that is selected.
     std::vector<commands::Command> deletes;
+    for (const auto &[id, indices] : placed) deletes.emplace_back(commands::RemoveInstances{id, indices});
     for (const auto id : roots) deletes.emplace_back(commands::DeleteEntity{id});
     for (std::size_t at = 0; at < deletes.size(); at += commands::CommandBus::max_transaction) {
         const auto count = std::min(deletes.size() - at, commands::CommandBus::max_transaction);
@@ -722,16 +1083,125 @@ Result<void> EditorSession::delete_selection() {
     }
     return {};
 }
+// ---- Between an instance set and entities ----
+namespace {
+// What stands for a set's collision on an entity with the same mesh.
+std::vector<ColliderComponent> colliders_of(InstanceCollision collide, const MeshComponent &mesh, const std::optional<ColliderComponent> &model_box) {
+    if (collide == InstanceCollision::None) return {};
+    ColliderComponent c;
+    if (!mesh.mesh_asset.empty()) {
+        if (collide == InstanceCollision::Box) return {model_box.value_or(c)};
+        c.shape = collide == InstanceCollision::Hull ? ColliderShape::Hull : ColliderShape::Mesh;
+        c.model = mesh.mesh_asset;
+    } else if (mesh.mesh == BuiltinMesh::Plane) { // Flat: a little under it, as a new floor has.
+        c.half_extents = {0.5, 0.05, 0.5};
+        c.center = {0, -0.05, 0};
+    } else if (mesh.mesh == BuiltinMesh::Sphere && collide != InstanceCollision::Box) c.shape = ColliderShape::Sphere;
+    return {c};
+}
+}
+Result<void> EditorSession::break_out_instances() {
+    const auto placed = selected_instances();
+    if (placed.empty()) return fail(ErrorCode::InvalidState, "No instance is selected");
+    std::vector<commands::Command> batch;
+    commands::CreateEntities made;
+    for (const auto &[id, indices] : placed) {
+        const auto record = *scene().inspect(id);
+        const auto &set = *record.components.instances;
+        Components components;
+        components.mesh = record.components.mesh;
+        components.attach = record.components.attach;
+        components.colliders = colliders_of(set.collide, *record.components.mesh, model_collider(record.components.mesh->mesh_asset));
+        const auto place = matrix_of(record.transform);
+        for (const auto index : indices) {
+            const auto local = transform_of(place * matrix_of(set.placements[index]));
+            if (!local) return fail(ErrorCode::InvalidArgument, "Instance " + std::to_string(index) + " of " + record.name + " cannot be an entity: the set's scale shears it");
+            made.entities.push_back({record.name, local.value(), record.parent, 0, components});
+        }
+        batch.emplace_back(commands::RemoveInstances{id, indices});
+    }
+    if (batch.size() >= commands::CommandBus::max_transaction) return fail(ErrorCode::InvalidArgument, "Instances of too many sets are selected");
+    batch.insert(batch.begin(), std::move(made));
+    const auto done = execute(std::span<const commands::Command>(batch), selection_step("Break Out"));
+    if (!done) return done.error();
+    selection_.set(std::span<const EntityId>(done.value().created));
+    return {};
+}
+Result<EntityId> EditorSession::gather_into_set() {
+    if (auto allowed = editing_only("Gathering entities into an instance set"); !allowed) return allowed.error();
+    if (!selection_.instances().empty()) return fail(ErrorCode::InvalidState, "Select whole entities, not instances of a set");
+    std::optional<EntityRecord> target;
+    std::vector<EntityRecord> parts;
+    for (const auto id : selection_.items()) {
+        auto record = *scene().inspect(id);
+        if (!record.components.instances) { parts.push_back(std::move(record)); continue; }
+        if (target) return fail(ErrorCode::InvalidArgument, "Select at most one instance set to gather into");
+        target = std::move(record);
+    }
+    if (parts.empty()) return fail(ErrorCode::InvalidState, "Select the entities to gather into an instance set");
+    const auto &mesh = target ? target->components.mesh : parts.front().components.mesh;
+    if (!mesh) return fail(ErrorCode::InvalidArgument, parts.front().name + " has no Mesh Renderer to place");
+    const auto model_box = model_collider(mesh->mesh_asset);
+    InstancesComponent set;
+    if (target) set.collide = target->components.instances->collide;
+    else
+        for (const auto collide : {InstanceCollision::Mesh, InstanceCollision::Hull, InstanceCollision::Box, InstanceCollision::None})
+            if (parts.front().components.colliders == colliders_of(collide, *mesh, model_box)) set.collide = collide;
+    const auto colliders = colliders_of(set.collide, *mesh, model_box);
+    const bool together = !target && std::ranges::all_of(parts, [&](const EntityRecord &e) { return e.parent == parts.front().parent; });
+    const auto into = target ? glm::inverse(glm::make_mat4(drawn_world(target->id)->matrix.data())) : glm::dmat4(1);
+    std::vector<Transform> placements;
+    for (const auto &e : parts) {
+        Components wanted;
+        wanted.mesh = mesh;
+        wanted.colliders = colliders;
+        if (e.components.mesh != mesh) return fail(ErrorCode::InvalidArgument, e.name + " has another Mesh Renderer: one set draws one mesh with one look");
+        if (const auto *kids = scene().children_of(e.id); kids && !kids->empty()) return fail(ErrorCode::InvalidArgument, e.name + " has children, which an instance cannot have");
+        if (e.components != wanted) return fail(ErrorCode::InvalidArgument, e.name + " has components or colliders an instance would lose");
+        if (together) { placements.push_back(e.transform); continue; }
+        const auto local = transform_of(into * glm::make_mat4(drawn_world(e.id)->matrix.data()));
+        if (!local) return fail(ErrorCode::InvalidArgument, e.name + " cannot stand as it does in the set: " + local.error().message);
+        placements.push_back(local.value());
+    }
+    ScopedTransaction transaction(*this, "Gather " + std::to_string(parts.size()) + (parts.size() == 1 ? " Entity" : " Entities") + " into Instance Set");
+    EntityId id = target ? target->id : 0;
+    if (target) {
+        if (auto added = execute(commands::AddInstances{id, std::move(placements)}); !added) { transaction.cancel(); return added.error(); }
+    } else {
+        Components components;
+        components.mesh = mesh;
+        set.placements = InstanceList(placements);
+        components.instances = std::move(set);
+        auto made = execute(commands::CreateEntity{parts.front().name, {}, together ? parts.front().parent : 0, 0, std::move(components)});
+        if (!made) { transaction.cancel(); return made.error(); }
+        id = made.value().created.front();
+    }
+    std::vector<commands::Command> deletes;
+    for (const auto &e : parts) deletes.emplace_back(commands::DeleteEntity{e.id});
+    for (std::size_t at = 0; at < deletes.size(); at += commands::CommandBus::max_transaction) {
+        const auto count = std::min(deletes.size() - at, commands::CommandBus::max_transaction);
+        if (auto deleted = execute(std::span<const commands::Command>(deletes).subspan(at, count), {}); !deleted) { transaction.cancel(); return deleted.error(); }
+    }
+    selection_.set(id);
+    return id;
+}
 Result<void> EditorSession::begin_drag(std::string_view verb, bool duplicate) {
     if (dragging()) return fail(ErrorCode::InvalidState, "A drag is already in progress");
-    const auto roots = selection_roots();
-    if (roots.empty()) return fail(ErrorCode::InvalidState, "Nothing is selected");
-    const auto name = many(verb, roots.size(), scene().inspect(roots.front())->name);
+    if (selection_roots().empty() && selected_instances().empty()) return fail(ErrorCode::InvalidState, "Nothing is selected");
+    const auto name = selection_step(verb);
     if (auto begun = begin_transaction(duplicate ? "Duplicate and " + name : name); !begun) return begun;
     if (duplicate) {
         if (auto copied = duplicate_selection(); !copied) { cancel_transaction(); (void)end_transaction(); return copied; }
     }
-    for (const auto id : selection_roots()) drag_start_.emplace_back(id, *drawn_world(id));
+    for (const auto id : selection_roots()) drag_start_.push_back({id, {}, {*drawn_world(id)}});
+    for (auto &[id, indices] : selected_instances()) {
+        const auto set = glm::make_mat4(drawn_world(id)->matrix.data());
+        const auto entity = scene().view(id);
+        const auto &placements = entity->get<InstancesComponent>()->placements;
+        DragStart start{id, std::move(indices), {}};
+        for (const auto index : start.instances) start.starts.push_back(copy(set * matrix_of(placements[index])));
+        drag_start_.push_back(std::move(start));
+    }
     return {};
 }
 Result<void> EditorSession::update_drag(const WorldTransform &delta) {
@@ -739,9 +1209,21 @@ Result<void> EditorSession::update_drag(const WorldTransform &delta) {
     const auto change = glm::make_mat4(delta.matrix.data());
     std::vector<commands::Command> moves;
     // Worked out before anything is applied, so one entity that cannot follow leaves them all where they were.
-    for (const auto &[id, start] : drag_start_) {
+    for (const auto &[id, instances, starts] : drag_start_) {
         const auto entity = scene().view(id);
         if (!entity) continue;
+        if (!instances.empty()) {
+            const auto from_world = glm::inverse(glm::make_mat4(drawn_world(id)->matrix.data()));
+            commands::SetInstanceTransforms edit{id, instances, {}};
+            for (const auto &start : starts) {
+                auto local = transform_of(from_world * change * glm::make_mat4(start.matrix.data()));
+                if (!local) return local.error();
+                edit.transforms.push_back(local.value());
+            }
+            moves.emplace_back(std::move(edit));
+            continue;
+        }
+        const auto &start = starts.front();
         const auto *attach = entity->get<AttachToBoneComponent>();
         auto local = local_from_world(entity->parent(), copy(change * glm::make_mat4(start.matrix.data())), attach ? &attach->bone : nullptr);
         if (!local) return local.error();
@@ -771,7 +1253,9 @@ Result<void> EditorSession::cancel_drag() {
     return end_transaction();
 }
 std::set<EntityId> EditorSession::selection_subtrees() const {
-    return with_descendants(scene(), std::set<EntityId>(selection_.items().begin(), selection_.items().end()));
+    std::set<EntityId> whole;
+    for (const auto id : selection_.items()) if (selection_.wholly(id)) whole.insert(id);
+    return with_descendants(scene(), std::move(whole));
 }
 namespace {
 // World-space box around a local box.
@@ -792,7 +1276,19 @@ std::optional<OrbitCamera> EditorSession::focus_goal() const {
         const auto w = drawn_world(id);
         if (!w) continue;
         const auto m = glm::make_mat4(w->matrix.data());
-        if (const auto bounds = local_bounds(id)) {
+        if (const auto *indices = selection_.instances(id)) {
+            const auto bounds = local_bounds(id);
+            const auto entity = scene().view(id);
+            const auto *set = entity ? entity->get<InstancesComponent>() : nullptr;
+            for (const auto index : *indices) {
+                if (!bounds || !set || index >= set->placements.size()) continue;
+                const auto [low, high] = world_box(m * matrix_of(set->placements[index]), bounds->first, bounds->second);
+                lo = glm::min(lo, low); hi = glm::max(hi, high);
+                boxed = true;
+            }
+            continue;
+        }
+        if (const auto bounds = drawn_bounds(id)) {
             const auto [low, high] = world_box(m, bounds->first, bounds->second);
             lo = glm::min(lo, low); hi = glm::max(hi, high);
             boxed = true;
@@ -811,10 +1307,10 @@ std::optional<Vec3> EditorSession::selection_center() const {
     if (!goal) return std::nullopt;
     return goal->target;
 }
-std::pair<EntityId, std::optional<double>> EditorSession::cast_ray(const renderer::FrameSnapshot &frame, const Vec3 &from, const Vec3 &direction, double limit, const std::set<EntityId> &exclude) const {
+EditorSession::RayHit EditorSession::cast_ray(const renderer::FrameSnapshot &frame, const Vec3 &from, const Vec3 &direction, double limit, const std::set<EntityId> &exclude, bool skip_selected) const {
     const glm::dvec4 a(from.x, from.y, from.z, 1), d(direction.x, direction.y, direction.z, 0);
     double nearest = limit;
-    EntityId entity = 0;
+    RayHit found;
     for (const auto &object : frame.objects) {
         // Debris and the like cannot be picked, and do not hide what is behind them.
         if (exclude.contains(object.entity) || object.entity >= renderer::runtime_object_base) continue;
@@ -823,12 +1319,35 @@ std::pair<EntityId, std::optional<double>> EditorSession::cast_ray(const rendere
         const glm::dvec3 origin(inverse * a), ray(inverse * d);
         // Models are tested by their bounding box.
         const auto data = content_.resources().find(object.mesh);
+        if (object.instances) {
+            // In the set's space: its tiles' boxes, then those of the placements in a tile that is hit, then the placement.
+            const auto &placed = placed_tiles(object);
+            const auto *except = skip_selected ? selection_.instances(object.entity) : nullptr;
+            const auto *marks = object.instances->marks.get();
+            const auto enters = [&](const renderer::InstanceBox &box) {
+                const glm::dvec3 middle = vector(box.center), half = vector(box.half);
+                return box_hit(middle - half, middle + half, origin, ray, nearest) >= 0;
+            };
+            for (const auto &tile : placed.tiles.tiles) {
+                if (!enters(tile.box)) continue;
+                for (auto at = tile.first; at < tile.first + tile.count; ++at) {
+                    if (!enters(placed.tiles.boxes[at])) continue;
+                    const auto index = placed.tiles.order[at];
+                    if (marks && std::ranges::binary_search(marks->hidden, index)) continue;
+                    if (except && std::ranges::find(*except, index) != except->end()) continue;
+                    const auto to_mesh = glm::inverse(matrix_of(placed.placements[index]));
+                    const glm::dvec3 o(to_mesh * glm::dvec4(origin, 1)), r(to_mesh * glm::dvec4(ray, 0));
+                    const double t = data ? box_hit(vector(data->bounds.min), vector(data->bounds.max), o, r, nearest) : hit(object.mesh, o, r, nearest);
+                    if (t >= 0 && t < nearest) { nearest = t; found = {object.entity, index, t}; }
+                }
+            }
+            continue;
+        }
         const auto box = data ? model_box(object, *data) : assets::Bounds{};
         const double t = data ? box_hit(vector(box.min), vector(box.max), origin, ray, nearest) : hit(object.mesh, origin, ray, nearest);
-        if (t >= 0 && t < nearest) { nearest = t; entity = object.entity; }
+        if (t >= 0 && t < nearest) { nearest = t; found = {object.entity, std::nullopt, t}; }
     }
-    if (!entity) return {0, std::nullopt};
-    return {entity, nearest};
+    return found;
 }
 std::optional<Vec3> EditorSession::ray_hit(const renderer::FrameSnapshot &frame, double x, double y) const {
     const auto inv = glm::inverse(glm::make_mat4(frame.camera.projection.matrix.data()) * glm::make_mat4(frame.camera.view.matrix.data()));
@@ -837,33 +1356,61 @@ std::optional<Vec3> EditorSession::ray_hit(const renderer::FrameSnapshot &frame,
     const auto segment = glm::dvec3(b - a);
     const double length = glm::length(segment);
     const auto direction = segment / length;
-    const auto [entity, t] = cast_ray(frame, {a.x, a.y, a.z}, {direction.x, direction.y, direction.z}, length, {});
-    if (entity) { const auto p = glm::dvec3(a) + direction * *t; return Vec3{p.x, p.y, p.z}; }
+    const auto found = cast_ray(frame, {a.x, a.y, a.z}, {direction.x, direction.y, direction.z}, length, {});
+    if (found.entity) { const auto p = glm::dvec3(a) + direction * found.distance; return Vec3{p.x, p.y, p.z}; }
     if (direction.y >= -1e-9 || a.y <= 0) return std::nullopt;
     const auto p = glm::dvec3(a) + direction * (-a.y / direction.y);
     return Vec3{p.x, 0, p.z};
 }
 Result<void> EditorSession::snap_selection_to_floor(const renderer::FrameSnapshot &frame) {
     const auto roots = selection_roots();
-    if (roots.empty()) return fail(ErrorCode::InvalidState, "Nothing is selected");
+    const auto placed = selected_instances();
+    if (roots.empty() && placed.empty()) return fail(ErrorCode::InvalidState, "Nothing is selected");
     const auto exclude = selection_subtrees();
-    ScopedTransaction transaction(*this, many("Snap", roots.size(), scene().inspect(roots.front())->name) + " to Floor");
+    ScopedTransaction transaction(*this, selection_step("Snap") + " to Floor");
     bool moved = false;
+    // How far something with this box goes up or down; 0 when it stays.
+    const auto drop = [&](const glm::dvec3 &lo, const glm::dvec3 &hi) -> double {
+        const auto middle = (lo + hi) / 2.0;
+        const auto below = cast_ray(frame, {middle.x, middle.y, middle.z}, {0, -1, 0}, 100000, exclude, true);
+        double surface = 0;
+        if (below.entity) surface = middle.y - below.distance;
+        else if (lo.y <= 0) return 0; // Nothing below, and already at or under the ground plane.
+        return std::abs(surface - lo.y) < 1e-9 ? 0 : surface - lo.y;
+    };
+    for (const auto &[id, indices] : placed) {
+        const auto set = glm::make_mat4(drawn_world(id)->matrix.data());
+        const auto bounds = local_bounds(id);
+        if (!bounds) continue;
+        const auto entity = scene().view(id);
+        const auto &placements = entity->get<InstancesComponent>()->placements;
+        commands::SetInstanceTransforms edit{id, {}, {}};
+        for (const auto index : indices) {
+            auto world = set * matrix_of(placements[index]);
+            const auto [lo, hi] = world_box(world, bounds->first, bounds->second);
+            const double by = drop(lo, hi);
+            if (by == 0) continue;
+            world[3].y += by;
+            auto local = transform_of(glm::inverse(set) * world);
+            if (!local) { transaction.cancel(); return local.error(); }
+            edit.indices.push_back(index);
+            edit.transforms.push_back(local.value());
+        }
+        if (edit.indices.empty()) continue;
+        if (auto done = execute(std::move(edit)); !done) { transaction.cancel(); return done.error(); }
+        moved = true;
+    }
     for (const auto id : roots) {
         const auto w = drawn_world(id);
         const auto m = glm::make_mat4(w->matrix.data());
         glm::dvec3 lo(m[3]), hi(m[3]);
-        if (const auto bounds = local_bounds(id)) std::tie(lo, hi) = world_box(m, bounds->first, bounds->second);
-        const auto middle = (lo + hi) / 2.0;
-        const auto [entity, t] = cast_ray(frame, {middle.x, middle.y, middle.z}, {0, -1, 0}, 100000, exclude);
-        double surface = 0;
-        if (entity) surface = middle.y - *t;
-        else if (lo.y <= 0) continue; // Nothing below, and already at or under the ground plane.
-        if (std::abs(surface - lo.y) < 1e-9) continue;
-        auto placed = glm::make_mat4(w->matrix.data());
-        placed[3].y += surface - lo.y;
+        if (const auto bounds = drawn_bounds(id)) std::tie(lo, hi) = world_box(m, bounds->first, bounds->second);
+        const double by = drop(lo, hi);
+        if (by == 0) continue;
+        auto stands = m;
+        stands[3].y += by;
         const auto record = scene().inspect(id);
-        auto local = local_from_world(record->parent, copy(placed), record->components.attach ? &record->components.attach->bone : nullptr);
+        auto local = local_from_world(record->parent, copy(stands), record->components.attach ? &record->components.attach->bone : nullptr);
         if (!local) { transaction.cancel(); return local.error(); }
         if (auto done = execute(commands::SetTransform{id, local.value()}); !done) { transaction.cancel(); return done.error(); }
         moved = true;
@@ -886,34 +1433,54 @@ std::optional<Vec3> EditorSession::nearest_vertex(const renderer::FrameSnapshot 
     };
     for (const auto &object : frame.objects) {
         if (exclude.contains(object.entity) || object.entity >= renderer::runtime_object_base) continue;
-        const auto world = glm::make_mat4(object.world.matrix.data());
-        if (const auto data = content_.resources().find(object.mesh)) {
-            // A model far from the cursor is passed over by its box, so one with many vertices costs nothing unless near.
-            // A skinned model's box and vertices are where its pose, or its rest pose, puts them.
-            auto palette = posed_palette(object, *data);
-            const assets::Bounds box = palette.empty() ? data->bounds : assets::skinned_bounds(data->skin, palette);
-            if (palette.empty() && !data->skin.empty()) palette = assets::skinning_palette(data->skin, assets::rest_pose(data->skin));
+        const auto stands = glm::make_mat4(object.world.matrix.data());
+        const auto data = content_.resources().find(object.mesh);
+        // A skinned model's box and vertices are where its pose, or its rest pose, puts them. A set draws it as it rests.
+        auto palette = data && !object.instances ? posed_palette(object, *data) : std::vector<assets::Matrix4>{};
+        const assets::Bounds box = !data ? assets::Bounds{} : palette.empty() ? data->bounds : assets::skinned_bounds(data->skin, palette);
+        if (data && palette.empty() && !data->skin.empty()) palette = assets::skinning_palette(data->skin, assets::rest_pose(data->skin));
+        const auto near_cursor = [&](const glm::dmat4 &world, const glm::dvec3 &low, const glm::dvec3 &high) {
             double min_x = std::numeric_limits<double>::max(), max_x = std::numeric_limits<double>::lowest(), min_y = min_x, max_y = max_x;
-            bool behind = false;
-            const auto low = vector(box.min), high = vector(box.max);
             for (int i = 0; i < 8; ++i) {
                 const auto clip = clip_from_world * world * glm::dvec4(i & 1 ? high.x : low.x, i & 2 ? high.y : low.y, i & 4 ? high.z : low.z, 1);
-                if (clip.w <= 1e-6) { behind = true; break; }
+                if (clip.w <= 1e-6) return true; // Partly behind the eye: it may be anywhere.
                 const double sx = (clip.x / clip.w + 1) / 2 * width, sy = (1 - clip.y / clip.w) / 2 * height;
                 min_x = std::min(min_x, sx); max_x = std::max(max_x, sx); min_y = std::min(min_y, sy); max_y = std::max(max_y, sy);
             }
-            if (!behind && (x < min_x - radius || x > max_x + radius || y < min_y - radius || y > max_y + radius)) continue;
+            return x >= min_x - radius && x <= max_x + radius && y >= min_y - radius && y <= max_y + radius;
+        };
+        const auto vertices_at = [&](const glm::dmat4 &world) {
+          if (data) {
+            // A model far from the cursor is passed over by its box, so one with many vertices costs nothing unless near.
+            if (!near_cursor(world, vector(box.min), vector(box.max))) return;
             if (palette.empty()) {
                 for (const auto &vertex : data->vertices) consider(world, vector(vertex.position));
             } else {
                 for (std::size_t i = 0; i < data->vertices.size(); ++i) consider(world, vector(assets::skinned_position(data->skin, palette, data->vertices[i], i)));
             }
-        } else if (object.mesh == renderer::builtin_plane) {
+          } else if (object.mesh == renderer::builtin_plane) {
             for (const double sx : {-0.5, 0.5}) for (const double sz : {-0.5, 0.5}) consider(world, {sx, 0, sz});
-        } else if (object.mesh == renderer::builtin_sphere) {
+          } else if (object.mesh == renderer::builtin_sphere) {
             for (const auto &p : {glm::dvec3(0.5, 0, 0), glm::dvec3(-0.5, 0, 0), glm::dvec3(0, 0.5, 0), glm::dvec3(0, -0.5, 0), glm::dvec3(0, 0, 0.5), glm::dvec3(0, 0, -0.5)}) consider(world, p);
-        } else {
+          } else {
             for (int i = 0; i < 8; ++i) consider(world, {i & 1 ? 0.5 : -0.5, i & 2 ? 0.5 : -0.5, i & 4 ? 0.5 : -0.5});
+          }
+        };
+        if (!object.instances) { vertices_at(stands); continue; }
+        // Of a set, the placements whose box in a tile near the cursor is near it too.
+        const auto &placed = placed_tiles(object);
+        const auto *except = selection_.instances(object.entity);
+        const auto *marks = object.instances->marks.get();
+        const auto near_box = [&](const renderer::InstanceBox &b) { return near_cursor(stands, vector(b.center) - vector(b.half), vector(b.center) + vector(b.half)); };
+        for (const auto &tile : placed.tiles.tiles) {
+            if (!near_box(tile.box)) continue;
+            for (auto at = tile.first; at < tile.first + tile.count; ++at) {
+                if (!near_box(placed.tiles.boxes[at])) continue;
+                const auto index = placed.tiles.order[at];
+                if (marks && std::ranges::binary_search(marks->hidden, index)) continue;
+                if (except && std::ranges::find(*except, index) != except->end()) continue;
+                vertices_at(stands * matrix_of(placed.placements[index]));
+            }
         }
     }
     return best;
@@ -921,11 +1488,23 @@ std::optional<Vec3> EditorSession::nearest_vertex(const renderer::FrameSnapshot 
 void EditorSession::hide_selection() {
     const auto all = selection_subtrees();
     view_state_.hidden.insert(all.begin(), all.end());
+    for (const auto &[id, indices] : selection_.instances()) {
+        // Those of a run that numbered them anew, or added them, are not the scene's.
+        const auto entity = !play_ || run_numbers_as_scene(id) ? scene_.view(id) : std::nullopt;
+        const auto *set = entity ? entity->get<InstancesComponent>() : nullptr;
+        for (const auto index : indices) if (set && index < set->placements.size()) view_state_.hidden_instances[id].insert(index);
+    }
+    ++hides_revision_;
     selection_.clear();
     store_view_state();
 }
 void EditorSession::unhide_all() {
     view_state_.hidden.clear();
+    view_state_.hidden_instances.clear();
+    filed_instances_.hidden.clear();
+    // Those an undo or redo would bring back come back shown, as an entity does.
+    visit_own_instance_edits(*this, [](InstanceEdit &edit) { edit.hidden.clear(); });
+    ++hides_revision_;
     store_view_state();
 }
 void EditorSession::set_flag_on_subtree(std::set<EntityId> &flags, EntityId id, bool on) {
@@ -1015,15 +1594,24 @@ std::uint64_t EditorSession::folder_of(EntityId id) const {
 }
 Result<std::string> EditorSession::copy_selection() const {
     const auto roots = selection_roots();
-    if (roots.empty()) return fail(ErrorCode::InvalidState, "Nothing is selected");
-    const auto all = selection_subtrees();
+    const auto placed = selected_instances();
+    if (roots.empty() && placed.empty()) return fail(ErrorCode::InvalidState, "Nothing is selected");
+    auto all = selection_subtrees();
+    // Of a set with placements selected, a set of only those, without its children.
+    for (const auto &set : placed) all.insert(set.first);
     SceneSnapshot copied;
     for (const auto id : all) { // Ascending, as a scene lists them.
         const auto record = scene().inspect(id);
         if (!record) continue;
         const auto &e = *record;
         auto entity = e;
-        if (std::ranges::find(roots, e.id) != roots.end()) {
+        const auto part = std::ranges::find(placed, e.id, [](const auto &set) { return set.first; });
+        if (part != placed.end()) {
+            std::vector<Transform> kept;
+            for (const auto index : part->second) kept.push_back(e.components.instances->placements[index]);
+            entity.components.instances->placements = InstanceList(kept);
+        }
+        if (part != placed.end() || std::ranges::find(roots, e.id) != roots.end()) {
             // Without its parent, a root takes its place in the world as its own transform.
             entity.parent = 0;
             if (const auto local = local_from_world(0, *drawn_world(e.id))) entity.transform = local.value();
@@ -1077,6 +1665,7 @@ Result<void> EditorSession::paste(std::string_view text) {
 }
 Result<EntityId> EditorSession::group_selection() {
     const auto roots = selection_roots();
+    if (!selection_.instances().empty()) return fail(ErrorCode::InvalidState, "Instances cannot be grouped: they belong to their set. Break them out to entities first");
     if (roots.empty()) return fail(ErrorCode::InvalidState, "Nothing is selected");
     const auto center = selection_center();
     Transform t;
@@ -1365,20 +1954,40 @@ void EditorSession::store_view_state() {
     auto file = document_;
     file += ".editor";
     std::error_code error;
-    if (view_state_.empty()) { std::filesystem::remove(file, error); return; }
-    if (auto written = write_text_file(file, write_view_state(view_state_)); !written) view_state_problem_ = written.error().message;
+    // Hidden placements as the file on disk numbers them (FiledInstances).
+    HiddenInstances filed;
+    const auto as_filed = [this](EntityId id) { return unsaved_.contains(id) && (filed_instances_.all_renumbered || filed_instances_.renumbered.contains(id)); };
+    for (const auto &entry : view_state_.hidden_instances) if (!as_filed(entry.first)) filed.insert(entry);
+    for (const auto &entry : filed_instances_.hidden) if (as_filed(entry.first)) filed.insert(entry);
+    filed_instances_.hidden = filed;
+    auto state = view_state_;
+    state.hidden_instances = std::move(filed);
+    if (state.empty()) { std::filesystem::remove(file, error); return; }
+    if (auto written = write_text_file(file, write_view_state(state)); !written) view_state_problem_ = written.error().message;
 }
 void EditorSession::load_view_state() {
     view_state_ = {};
+    filed_instances_ = {};
     ++folders_revision_;
+    ++hides_revision_;
     auto file = document_;
     file += ".editor";
     std::error_code error;
     if (!std::filesystem::exists(file, error)) return;
     const auto text = read_text_file(file);
     auto state = text ? read_view_state(text.value()) : Result<EditorViewState>(text.error());
-    if (state) view_state_ = std::move(state.value());
-    else view_state_problem_ = file.generic_string() + " was ignored: " + state.error().message;
+    if (state) {
+        view_state_ = std::move(state.value());
+        // The scene may have been written by something else since: what its sets do not have cannot be hidden.
+        std::erase_if(view_state_.hidden_instances, [this](auto &entry) {
+            const auto entity = scene_.view(entry.first);
+            const auto *set = entity ? entity->template get<InstancesComponent>() : nullptr;
+            const std::size_t size = set ? set->placements.size() : 0;
+            entry.second.erase(entry.second.lower_bound(std::uint32_t(size)), entry.second.end());
+            return entry.second.empty();
+        });
+        filed_instances_.hidden = view_state_.hidden_instances;
+    } else view_state_problem_ = file.generic_string() + " was ignored: " + state.error().message;
 }
 std::optional<std::pair<Vec3, Vec3>> EditorSession::local_bounds(EntityId id) const {
     const auto record = scene().inspect(id);
@@ -1396,6 +2005,19 @@ std::optional<std::pair<Vec3, Vec3>> EditorSession::local_bounds(EntityId id) co
     if (mesh.mesh == BuiltinMesh::Plane) return std::pair<Vec3, Vec3>{{-0.5, 0, -0.5}, {0.5, 0, 0.5}};
     return std::pair<Vec3, Vec3>{{-0.5, -0.5, -0.5}, {0.5, 0.5, 0.5}};
 }
+std::optional<std::pair<Vec3, Vec3>> EditorSession::drawn_bounds(EntityId id) const {
+    const auto mesh = local_bounds(id);
+    const auto entity = scene().view(id);
+    const auto *set = entity ? entity->get<InstancesComponent>() : nullptr;
+    if (!mesh || !set) return mesh;
+    if (set->placements.empty()) return std::nullopt;
+    glm::dvec3 lo(std::numeric_limits<double>::max()), hi(std::numeric_limits<double>::lowest());
+    set->placements.for_each([&](std::size_t, const Transform &t) {
+        const auto [low, high] = world_box(matrix_of(t), mesh->first, mesh->second);
+        lo = glm::min(lo, low); hi = glm::max(hi, high);
+    });
+    return std::pair<Vec3, Vec3>{{lo.x, lo.y, lo.z}, {hi.x, hi.y, hi.z}};
+}
 void EditorSession::focus() {
     if (const auto goal = focus_goal()) { camera.target = goal->target; camera.distance = goal->distance; }
 }
@@ -1408,7 +2030,7 @@ const std::unordered_map<EntityId, renderer::Outline> &EditorSession::outlines()
     // Down from each selected entity, stopping where another selected one takes over.
     std::vector<std::pair<EntityId, int>> pending;
     for (const auto id : selection_.items()) {
-        if (!shown.contains(id)) continue;
+        if (!shown.contains(id) || !selection_.wholly(id)) continue; // Placements are outlined one by one (instance_marks_).
         const auto outline = id == selection_.primary() ? renderer::Outline::Primary : renderer::Outline::Selected;
         pending.assign(1, {id, 0});
         while (!pending.empty()) {
@@ -1418,7 +2040,7 @@ const std::unordered_map<EntityId, renderer::Outline> &EditorSession::outlines()
             const auto *kids = depth < 255 ? shown.children_of(at) : nullptr;
             if (kids)
                 for (const auto kid : *kids)
-                    if (!selection_.contains(kid)) pending.emplace_back(kid, depth + 1);
+                    if (!selection_.wholly(kid)) pending.emplace_back(kid, depth + 1);
         }
     }
     return outlines_;
@@ -1458,6 +2080,12 @@ Result<renderer::Frame> EditorSession::frame(double aspect) {
     runtime::ScenePartsOptions options;
     options.shown = [this](EntityId id) { return play_ || !hidden(id); };
     options.outline = outline_of;
+    update_instance_marks();
+    if (!instance_marks_.empty())
+        options.instance_marks = [this](EntityId id) {
+            const auto found = instance_marks_.find(id);
+            return found == instance_marks_.end() ? nullptr : found->second;
+        };
     options.looks = &looks_;
     options.skybox = view_flags.skybox && !(camera.orthographic && editor_view);
     options.shadows = view_flags.shadows;
@@ -1541,6 +2169,8 @@ Result<void> EditorSession::play() {
         play_->resume();
         return {};
     }
+    play_renumbered_.clear();
+    play_other_scene_ = false;
     return start_play(scene_.snapshot(), scene_name());
 }
 Result<void> EditorSession::start_play(const SceneSnapshot &snapshot, const std::string &name) {
@@ -1574,6 +2204,7 @@ Result<void> EditorSession::start_play(const SceneSnapshot &snapshot, const std:
     collect_script_messages();
     physics_error_.clear();
     ++play_sessions_;
+    ++hides_revision_; // Another scene is shown.
     reconcile();
     return {};
 }
@@ -1613,6 +2244,7 @@ Result<void> EditorSession::stop() {
     physics_error_.clear();
     transaction_depth_ = 0; drag_start_.clear(); // A runtime transaction has nothing to finish.
     ejected_ = simulating_ = false;
+    leave_play_instances();
     reconcile();
     return {};
 }
@@ -1624,6 +2256,7 @@ Result<void> EditorSession::restart() {
     physics_error_.clear();
     transaction_depth_ = 0; drag_start_.clear();
     ejected_ = simulating_ = false;
+    leave_play_instances();
     // The scene the run started from: a level a script loaded starts again, not the first one.
     const auto snapshot = std::move(play_start_);
     const auto name = std::move(play_start_name_);
@@ -1697,6 +2330,9 @@ void EditorSession::load_play_scene(const std::string &name) {
     play_graph_issues_.clear();
     play_start_ = std::move(snapshot.value());
     play_start_name_ = name;
+    play_other_scene_ = true;
+    leave_play_instances();
+    play_other_scene_ = name != scene_name(); // For Stop, and for Restart, which starts this one again.
     // A new scene: new scripts to watch, and a new identity, so the renderer keeps nothing of the last one.
     script_times_.clear();
     script_watch_ = {};
@@ -1710,7 +2346,8 @@ void EditorSession::sync_physics() {
     if (!play_) (void)edit_physics_->sync(scene_); // Only fails off the owner thread.
 }
 const physics::ScenePhysics &EditorSession::physics_bridge() const { return play_ ? play_->physics() : *edit_physics_; }
-EntityId EditorSession::pick(const renderer::FrameSnapshot &frame, double x, double y) const {
+EntityId EditorSession::pick(const renderer::FrameSnapshot &frame, double x, double y) const { return pick_object(frame, x, y).entity; }
+EditorSession::Picked EditorSession::pick_object(const renderer::FrameSnapshot &frame, double x, double y) const {
     const auto inv = glm::inverse(glm::make_mat4(frame.camera.projection.matrix.data()) * glm::make_mat4(frame.camera.view.matrix.data()));
     auto a = inv * glm::dvec4(x, y, -1, 1), b = inv * glm::dvec4(x, y, 1, 1);
     a /= a.w; b /= b.w;
@@ -1718,7 +2355,8 @@ EntityId EditorSession::pick(const renderer::FrameSnapshot &frame, double x, dou
     const double length = glm::length(segment);
     const auto direction = segment / length;
     // A locked entity cannot be picked, and what is behind it can.
-    return cast_ray(frame, {a.x, a.y, a.z}, {direction.x, direction.y, direction.z}, length, play_ ? std::set<EntityId>{} : view_state_.locked).first;
+    const auto found = cast_ray(frame, {a.x, a.y, a.z}, {direction.x, direction.y, direction.z}, length, play_ ? std::set<EntityId>{} : view_state_.locked);
+    return {found.entity, found.instance};
 }
 Result<ImportedAsset> EditorSession::finish_import(const assets::PreparedImport &prepared) {
     if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");

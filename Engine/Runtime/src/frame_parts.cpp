@@ -71,7 +71,7 @@ SceneParts scene_parts(const SceneView &view, const std::vector<EntityRecord> &e
                 looks.meshes.push_back(look_of(*c.mesh, entities[i].id, note));
                 // The placements are shared with the scene's, so this costs nothing of the set's size.
                 if (c.instances)
-                    looks.meshes.back().instances = std::make_shared<const renderer::InstanceSet>(renderer::InstanceSet{c.instances->placements, c.instances->cast_shadows});
+                    looks.meshes.back().instances = std::make_shared<const renderer::InstanceSet>(renderer::InstanceSet{c.instances->placements, c.instances->cast_shadows, nullptr});
             }
             if (c.light) looks.lights.push_back(i);
             looks.attached = looks.attached || c.attach.has_value();
@@ -105,6 +105,9 @@ SceneParts scene_parts(const SceneView &view, const std::vector<EntityRecord> &e
         binding.pose = view.shown_pose(binding.entity);
         binding.world = placed_on_joint(binding.entity);
         binding.outline = options.outline ? options.outline(binding.entity) : renderer::Outline::None;
+        if (binding.instances && options.instance_marks)
+            if (auto marks = options.instance_marks(binding.entity))
+                binding.instances = std::make_shared<const renderer::InstanceSet>(renderer::InstanceSet{binding.instances->placements, binding.instances->cast_shadows, std::move(marks)});
     }
     for (const auto at : looks.lights) {
         const auto &e = entities[at];

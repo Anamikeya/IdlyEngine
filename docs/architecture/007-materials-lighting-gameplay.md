@@ -48,6 +48,11 @@ writes the 256-placement rows it touched. A picture of a set is that of the same
 - A skinned model stands as it rests. An animator, ragdoll or attachment on the set's entity does not pose it.
 - One set lights as one renderable a tile: Filament's 255 lights and 60 punctual shadow maps count as before.
 
+The editor marks single placements of a set (`InstanceMarks`, slice 2c). Hidden ones are left out of both lists, so they
+neither show nor shade. Each tile with selected ones gets one more renderable in the outline's mask, which lists only those, and
+the primary one has its own; an outline of the whole set goes before them. The game never has marks, and a set without any is
+drawn as before. A change of marks makes only the masks again.
+
 **gltfio's `AssetLoader` stays unused** (M3 plan, D4): it would own an entity tree outside Flecs. The importer reads the
 same files with cgltf and produces plain CPU data.
 

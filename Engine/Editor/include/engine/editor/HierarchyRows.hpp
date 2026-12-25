@@ -21,6 +21,8 @@ struct HierarchyRow {
     int place = -1;       // An entity row's place among the entity rows (RowAt.<n>); -1 for a folder.
     bool operator==(const HierarchyRow &) const = default;
 };
+// What a row says: the entity's name, and of an instance set how many it places: "Building_07: 412 instances".
+std::string row_label(const EntityRecord &);
 struct HierarchyFilter {
     std::string text; // In the name, in any case.
     bool mesh = false, light = false, camera = false, physics = false; // Any of the kinds that are on; none: every kind.

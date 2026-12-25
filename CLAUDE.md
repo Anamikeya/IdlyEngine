@@ -213,10 +213,12 @@ before a report; PowerShell `Set-Content`/`>` rewrite them, so use the Edit and 
   `execute(span, label)` transaction.
 - Code that runs every frame reads the scene with `Scene::view`, `for_each`, `ids` and `children_of`, not `snapshot()`
   (it copies every entity), and keeps lists keyed on `structure_revision()` (Milestone 12).
+- An instance set with only some placements selected is in `selected()` too: code that acts on whole entities asks
+  `selected().wholly(id)` or `selection_roots()`, and `selected_instances()` for the placements (Milestone 12, slice 2c).
 - `EditorSession` runs without a window, so editor behaviour is tested headless (`Tests/Editor/*`).
 - `engine_editor.exe` switches (`Engine/Editor/src/Main.cpp`):
   `--project <folder>`, `--scene <file>`, `--sample`, `--browser`, `--projects-dir <folder>`, `--config-dir <folder>`,
-  `--screenshot <file.ppm>` (with `--screenshot-frame <n>`, `--select <entity name>`, `--panel <panel title>`,
+  `--screenshot <file.ppm>` (with `--screenshot-frame <n>`, `--select <entity name>` and `--select-instance <index>` of a set, `--panel <panel title>`,
   `--run <command id>` repeatable, e.g. `Window.Horde`), `--game-log <file>`, `--perf-log <file>`,
   `--perf-run <seconds>` (needs `--scene` and `--perf-log`), `--ui-map <file>`, `--dump-shortcuts <file>`,
   `--package <project> <folder>` (no window), `--smoke`, `--render-test <folder>`, `--horde-skinned <n>`,

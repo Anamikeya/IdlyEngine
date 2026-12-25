@@ -1,0 +1,190 @@
+Thirteen parts broken on purpose, one at a time, and what failed. "... n more": further failures of the same run. A run
+without a line of cases ended early, before the later cases; most likely a test read
+a placement by an index that was no longer there (reasoned, not looked into).
+
+== Undo does not tell the marks
+Editor\editor_instances_tests.cpp(413): failure: CHECK((hidden(s, set) == Hidden{1, 4, 8}))
+Editor\editor_instances_tests.cpp(415): failure: CHECK((hidden(s, set) == Hidden{1, 5}))
+Editor\editor_instances_tests.cpp(424): failure: CHECK((selected(s, set) == Indices{9, 3}))
+Editor\editor_instances_tests.cpp(426): failure: CHECK((selected(s, set) == Indices{7, 2}))
+Editor\editor_instances_tests.cpp(436): failure: CHECK((hidden(s, set) == Hidden{1}))
+Editor\editor_instances_tests.cpp(447): failure: CHECK((hidden(s, set) == Hidden{1, 5}))
+... 116 more
+[FAIL] deleting_remaps_what_is_selected_and_hidden (2.02 ms)
+[FAIL] hidden_instances_follow_where_the_revision_stays (2.01 ms)
+[FAIL] hidden_instances_go_with_their_scene (10.73 ms)
+[FAIL] hidden_instances_in_the_file_go_by_the_scene_in_the_file (24.99 ms)
+
+== Redo does not tell the marks
+Editor\editor_instances_tests.cpp(415): failure: CHECK((hidden(s, set) == Hidden{1, 5}))
+Editor\editor_instances_tests.cpp(426): failure: CHECK((selected(s, set) == Indices{7, 2}))
+Editor\editor_instances_tests.cpp(440): failure: CHECK((hidden(s, set) == Hidden{1, 5}))
+Editor\editor_instances_tests.cpp(447): failure: CHECK((hidden(s, set) == Hidden{1, 5}))
+Editor\editor_instances_tests.cpp(650): failure: CHECK((hidden(s, set) == Hidden{5}))
+Editor\editor_instances_tests.cpp(654): failure: CHECK((hidden(s, set) == Hidden{5}))
+... 75 more
+[FAIL] deleting_remaps_what_is_selected_and_hidden (2.23 ms)
+[FAIL] hidden_instances_follow_where_the_revision_stays (2.01 ms)
+[FAIL] hidden_instances_go_with_their_scene (10.95 ms)
+[FAIL] hidden_instances_in_the_file_go_by_the_scene_in_the_file (24.34 ms)
+
+== A transaction given up does not tell the marks
+Editor\editor_instances_tests.cpp(476): failure: CHECK(xs(hidden(s, set)) == wanted)
+Editor\editor_instances_tests.cpp(476): failure: CHECK(xs(hidden(s, set)) == wanted)
+Editor\editor_instances_tests.cpp(476): failure: CHECK(xs(hidden(s, set)) == wanted)
+Editor\editor_instances_tests.cpp(476): failure: CHECK(xs(hidden(s, set)) == wanted)
+Editor\editor_instances_tests.cpp(476): failure: CHECK(xs(hidden(s, set)) == wanted)
+Editor\editor_instances_tests.cpp(476): failure: CHECK(xs(hidden(s, set)) == wanted)
+... 161 more
+[FAIL] marks_follow_their_placements_through_random_edits (8.51 ms)
+26 cases, 1 failed
+
+== What was hidden of removed placements is forgotten
+Editor\editor_instances_tests.cpp(413): failure: CHECK((hidden(s, set) == Hidden{1, 4, 8}))
+Editor\editor_instances_tests.cpp(440): failure: CHECK((hidden(s, set) == Hidden{1, 5}))
+Editor\editor_instances_tests.cpp(447): failure: CHECK((hidden(s, set) == Hidden{1, 5}))
+Editor\editor_instances_tests.cpp(476): failure: CHECK(xs(hidden(s, set)) == wanted)
+Editor\editor_instances_tests.cpp(476): failure: CHECK(xs(hidden(s, set)) == wanted)
+Editor\editor_instances_tests.cpp(476): failure: CHECK(xs(hidden(s, set)) == wanted)
+... 167 more
+[FAIL] deleting_remaps_what_is_selected_and_hidden (1.90 ms)
+[FAIL] hidden_instances_follow_where_the_revision_stays (2.17 ms)
+[FAIL] marks_follow_their_placements_through_random_edits (7.91 ms)
+[FAIL] other_placements_in_a_sets_place_drop_its_marks (2.09 ms)
+26 cases, 4 failed
+
+== The view state writes the hidden ones as numbered now, whatever the file has
+Editor\editor_instances_tests.cpp(600): failure: CHECK(hidden(other, set) == wanted)
+Editor\editor_instances_tests.cpp(600): failure: CHECK(hidden(other, set) == wanted)
+[FAIL] hidden_instances_in_the_file_go_by_the_scene_in_the_file (24.41 ms)
+26 cases, 1 failed
+
+== Rays hit hidden placements
+Editor\editor_instances_tests.cpp(207): failure: CHECK(s.pick_object(*f, 0, 0).instance == 1 - front)
+[FAIL] hidden_and_locked_instances_are_not_picked (1.95 ms)
+26 cases, 1 failed
+
+== A moved placement does not grow the box of its tile for rays
+Editor\editor_instances_tests.cpp(170): failure: CHECK_EQ(hit.entity, wanted ? set : EntityId(0)) (0 vs 2)
+Editor\editor_instances_tests.cpp(171): failure: CHECK(hit.instance == index.at(wanted))
+Editor\editor_instances_tests.cpp(171): failure: CHECK(hit.instance == index.at(wanted))
+[FAIL] picking_matches_the_same_pieces_as_entities (81.74 ms)
+26 cases, 1 failed
+
+== A set with no selected placement left is selected wholly
+Editor\editor_instances_tests.cpp(410): failure: CHECK(s.selected().empty())
+Editor\editor_instances_tests.cpp(383): failure: CHECK(s.selected().empty())
+Editor\editor_instances_tests.cpp(397): failure: CHECK(s.selected().empty())
+Editor\editor_instances_tests.cpp(871): failure: CHECK(s.selected().empty())
+Editor\editor_instances_tests.cpp(542): failure: CHECK(s.selected().empty())
+[FAIL] deleting_remaps_what_is_selected_and_hidden (2.02 ms)
+[FAIL] duplicating_instances_adds_and_selects_copies_in_one_step (2.13 ms)
+[FAIL] edits_in_play_leave_the_scenes_marks_alone (5.97 ms)
+[FAIL] other_placements_in_a_sets_place_drop_its_marks (2.21 ms)
+26 cases, 4 failed
+
+== Stop keeps the selected placements of a run that numbered them anew
+Editor\editor_instances_tests.cpp(871): failure: CHECK(s.selected().empty())
+[FAIL] edits_in_play_leave_the_scenes_marks_alone (6.80 ms)
+26 cases, 1 failed
+
+== A drag moves by the set's space, not the world's
+Editor\editor_instances_tests.cpp(362): failure: CHECK(!s.update_drag(turn))
+Editor\editor_instances_tests.cpp(363): failure: CHECK(placements(s, set) == before)
+Editor\editor_instances_tests.cpp(313): failure: CHECK_NEAR(x_of(s, set, 1), x1 + 1, 1e-9) (11.5737 vs 11.1802)
+Editor\editor_instances_tests.cpp(314): failure: CHECK_NEAR(x_of(s, set, 3), x3 + 1, 1e-9) (19.9341 vs 19.5407)
+Editor\editor_instances_tests.cpp(315): failure: CHECK_NEAR(y_of(s, set, 3), y3 + 2, 1e-9) (6 vs 4)
+Editor\editor_instances_tests.cpp(321): failure: CHECK_NEAR(x_of(s, set, 1), x1 + 1, 1e-9) (11.5737 vs 11.1802)
+[FAIL] a_drag_that_would_shear_an_instance_is_refused_whole (2.06 ms)
+[FAIL] dragging_instances_is_one_step_and_moves_only_them (2.05 ms)
+26 cases, 2 failed
+
+== Hidden placements still shade
+Renderer\instanced_drawing_tests.cpp(474): failure: hidden: 18872 pixels differ, by at most 117, a block by at most 107.406250
+Renderer\instanced_drawing_tests.cpp(474): failure: hidden_and_selected: 18360 pixels differ, by at most 117, a block by at most 107.312500
+Renderer\instanced_drawing_tests.cpp(474): failure: made_marked: 18368 pixels differ, by at most 116, a block by at most 107.343750
+[FAIL] marked_placements_are_left_out_or_outlined_one_by_one (456.29 ms)
+12 cases, 1 failed
+
+== A change of the marks alone makes no new outlines
+Renderer\instanced_drawing_tests.cpp(474): failure: hidden_and_selected: 6239 pixels differ, by at most 189, a block by at most 73.812500
+Renderer\instanced_drawing_tests.cpp(474): failure: selected: 7719 pixels differ, by at most 191, a block by at most 55.375000
+Renderer\instanced_drawing_tests.cpp(474): failure: one_selected: 297 pixels differ, by at most 159, a block by at most 33.453125
+[FAIL] marked_placements_are_left_out_or_outlined_one_by_one (456.72 ms)
+12 cases, 1 failed
+
+== The primary placement is outlined as the others
+Renderer\instanced_drawing_tests.cpp(474): failure: hidden_and_selected: 87 pixels differ, by at most 80, a block by at most 11.468750
+Renderer\instanced_drawing_tests.cpp(474): failure: selected: 84 pixels differ, by at most 80, a block by at most 11.375000
+Renderer\instanced_drawing_tests.cpp(474): failure: one_selected: 297 pixels differ, by at most 80, a block by at most 24.562500
+Renderer\instanced_drawing_tests.cpp(474): failure: made_marked: 77 pixels differ, by at most 80, a block by at most 11.359375
+[FAIL] marked_placements_are_left_out_or_outlined_one_by_one (438.71 ms)
+12 cases, 1 failed
+
+After the review: 13 more, of what it led to, on editor_instances_tests, editor_script_tests and the MCP case.
+
+== Undoing a saved addition is no other numbering
+Editor\editor_instances_tests.cpp(646): failure: CHECK(hidden(other, set) == wanted)
+Editor\editor_instances_tests.cpp(646): failure: CHECK(hidden(other, set) == wanted)
+[FAIL] undoing_a_saved_addition_keeps_the_hidden_instances_of_the_file (27.31 ms)
+
+== Undoing any addition is another numbering
+Editor\editor_instances_tests.cpp(646): failure: CHECK(hidden(other, set) == wanted)
+[FAIL] undoing_a_saved_addition_keeps_the_hidden_instances_of_the_file (19.56 ms)
+
+== Unhide All leaves the marks kept with steps
+Editor\editor_instances_tests.cpp(689): failure: CHECK(!s.anything_hidden())
+Editor\editor_instances_tests.cpp(691): failure: CHECK(hidden(s, set).empty())
+Editor\editor_instances_tests.cpp(696): failure: CHECK(!s.anything_hidden())
+Editor\editor_instances_tests.cpp(698): failure: CHECK(hidden(s, set).empty())
+... 1 more
+[FAIL] what_was_unhidden_comes_back_shown (2.30 ms)
+
+== Show leaves the marks kept with steps
+Editor\editor_instances_tests.cpp(707): failure: CHECK(hidden(s, set).empty())
+[FAIL] what_was_unhidden_comes_back_shown (2.06 ms)
+
+== Unhide All reaches into another scene's steps
+Editor\editor_instances_tests.cpp(720): failure: CHECK(!s.anything_hidden())
+Editor\editor_instances_tests.cpp(723): failure: CHECK((hidden(s, set) == Hidden{4}))
+[FAIL] what_was_unhidden_comes_back_shown (2.18 ms)
+
+== An edit of one set in Play drops the selection of all
+Editor\editor_instances_tests.cpp(987): failure: CHECK((selected(s, a) == Indices{1}))
+Editor\editor_instances_tests.cpp(989): failure: CHECK((selected(s, c) == Indices{3}))
+Editor\editor_instances_tests.cpp(996): failure: CHECK((selected(s, a) == Indices{1}))
+Editor\editor_instances_tests.cpp(1000): failure: CHECK((selected(s, a) == Indices{1}))
+[FAIL] stop_drops_only_the_selection_of_sets_the_run_renumbered (9.33 ms)
+
+== Restart does not forget what the run renumbered
+Editor\editor_instances_tests.cpp(999): failure: CHECK((selected(s, b) == Indices{4}))
+[FAIL] stop_drops_only_the_selection_of_sets_the_run_renumbered (10.07 ms)
+
+== A level a script loaded counts as the open scene
+Editor\editor_script_tests.cpp(526): failure: CHECK(s.hidden_instances(set) == nullptr)
+Editor\editor_script_tests.cpp(529): failure: CHECK(s.selected().empty())
+[FAIL] instances_selected_in_a_level_a_script_loaded_are_not_the_open_scenes (36.55 ms)
+
+== Hiding in Play goes by the run's numbering
+Editor\editor_instances_tests.cpp(1011): failure: CHECK(s.hidden_instances(b) == nullptr)
+[FAIL] stop_drops_only_the_selection_of_sets_the_run_renumbered (9.74 ms)
+Editor\editor_script_tests.cpp(526): failure: CHECK(s.hidden_instances(set) == nullptr)
+[FAIL] instances_selected_in_a_level_a_script_loaded_are_not_the_open_scenes (39.03 ms)
+
+== Ctrl+click on a piece of a whole set leaves only the piece
+Editor\editor_instances_tests.cpp(256): failure: CHECK(!s.selected().contains(a))
+Editor\editor_instances_tests.cpp(259): failure: CHECK((selected(s, a) == Indices{2}))
+[FAIL] clicks_select_instances_and_ctrl_adds_and_takes_them (1.97 ms)
+
+== Only the primary set's selected placements are edited
+Editor\editor_instances_tests.cpp(1024): failure: REQUIRE(placed.size() == 3)
+[FAIL] placements_of_several_sets_are_edited_together (2.18 ms)
+
+== camera_focus gives back whole entities only
+Editor\editor_remote_tests.cpp(2323): failure: CHECK(!e.s.selected().wholly(set))
+Editor\editor_remote_tests.cpp(2326): failure: REQUIRE(now != nullptr)
+[FAIL] selected_instances_are_in_the_status_and_survive_camera_focus (12.28 ms)
+
+== editor_status does not tell instances
+Editor\editor_remote_tests.cpp(2313): failure: REQUIRE(some && some->size() == 1)
+[FAIL] selected_instances_are_in_the_status_and_survive_camera_focus (12.20 ms)

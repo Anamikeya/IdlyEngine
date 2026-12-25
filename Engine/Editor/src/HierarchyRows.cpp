@@ -5,6 +5,11 @@
 #include <string_view>
 
 namespace engine::editor {
+std::string row_label(const EntityRecord &e) {
+    if (!e.components.instances) return e.name;
+    const auto count = e.components.instances->placements.size();
+    return e.name + ": " + std::to_string(count) + (count == 1 ? " instance" : " instances");
+}
 namespace {
 bool has_text(std::string_view text, std::string_view wanted) {
     if (wanted.empty()) return true;

@@ -98,9 +98,8 @@ void EditorUI::viewport() {
     if (!game && !game_input.captured && hovered && session.scripts_take_input() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
         game_input.capture(window);
     } else if (camera_control.clicked() && !game) {
-        const auto hit = marker ? marker : session.pick(*frame, (io.MousePos.x-origin.x) / size.x * 2-1, 1-(io.MousePos.y-origin.y) / size.y * 2);
-        if (!io.KeyCtrl) session.select(hit);
-        else session.selection_set().toggle(hit);
+        const auto hit = marker ? EditorSession::Picked{marker, std::nullopt} : session.pick_object(*frame, (io.MousePos.x-origin.x) / size.x * 2-1, 1-(io.MousePos.y-origin.y) / size.y * 2);
+        session.click(hit, io.KeyCtrl);
     }
     auto *draw = ImGui::GetWindowDrawList();
     const float margin = px(12), line = ImGui::GetTextLineHeightWithSpacing();
@@ -304,8 +303,8 @@ void EditorUI::viewport_overlay(ImVec2 origin, ImVec2 size) {
 }
 void EditorUI::gizmo(ImVec2 origin, ImVec2 size) {
     const auto &io = ImGui::GetIO();
-    // Where the selection is drawn: on its joint, when it is attached to one.
-    const auto world = session.drawn_world(session.selection());
+    // Where the selection is drawn: on its joint, when it is attached to one, and an instance where its set places it.
+    const auto world = session.selection_world();
     if (!world || possessed() || game_view) {
         if (gizmo_active && session.dragging()) (void)session.end_drag();
         if (gizmo_active) ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;

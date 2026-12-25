@@ -44,7 +44,7 @@ void EditorUI::drop_onto(EntityId parent) {
         EntityId dragged = 0; std::memcpy(&dragged, payload->Data, sizeof dragged);
         const char *done = parent ? "Reparented (world transform kept)" : "Moved to root (world transform kept)";
         if (dragged == parent) {}
-        else if (session.selected().contains(dragged) && session.selected().size() > 1) {
+        else if (session.selected().wholly(dragged) && session.selected().size() > 1) {
             // Dragging one row of a multi-selection moves all of it, or nothing if one of them cannot go there.
             const auto roots = session.selection_roots();
             ScopedTransaction transaction(session, "Reparent " + std::to_string(roots.size()) + " Entities");
@@ -96,14 +96,14 @@ void EditorUI::entity_row(const HierarchyRow row) {
     if (session.selected().contains(id)) flags |= ImGuiTreeNodeFlags_Selected;
     const bool hidden_row = !playing() && session.hidden(id);
     if (hidden_row) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-    const bool open = ImGui::TreeNodeEx(reinterpret_cast<void *>(static_cast<uintptr_t>(id)), flags, "%s", renaming ? "" : e.name.c_str());
+    const bool open = ImGui::TreeNodeEx(reinterpret_cast<void *>(static_cast<uintptr_t>(id)), flags, "%s", renaming ? "" : row_label(e).c_str());
     if (hidden_row) ImGui::PopStyleColor();
     if (!row.leaf && open != row.open) tree_rows.set_open(row, open);
     mark("Row." + e.name);
     mark("RowAt." + std::to_string(row.place)); // Names repeat; a row's place in the tree does not.
     if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen()) {
         // A row already in a multi-selection may be the start of a drag of all of it, so a plain click waits for the release.
-        if (session.selected().contains(id) && session.selected().size() > 1 && !ImGui::GetIO().KeyCtrl && !ImGui::GetIO().KeyShift) click_row_on_release = id;
+        if (session.selected().wholly(id) && session.selected().size() > 1 && !ImGui::GetIO().KeyCtrl && !ImGui::GetIO().KeyShift) click_row_on_release = id;
         else click_row(id);
     }
     if (click_row_on_release == id && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
@@ -120,7 +120,7 @@ void EditorUI::entity_row(const HierarchyRow row) {
     if (ImGui::BeginPopupContextItem()) {
         menu_row = row;
         selected_folder = 0;
-        if (!session.selected().contains(id)) session.select(id);
+        if (!session.selected().wholly(id)) session.select(id); // The row is the whole set, not some of its instances.
         if (ImGui::BeginMenu("Create child")) {
             command_item("Create.ChildEmpty", "Empty");
             command_item("Create.ChildCube", "Cube");
@@ -130,7 +130,7 @@ void EditorUI::entity_row(const HierarchyRow row) {
         }
         for (const auto *command : {"Edit.Rename", "Edit.Duplicate", "Edit.Copy", "Edit.Paste", "Edit.Group", "Edit.MoveToRoot", "Viewport.FocusSelected", "Assets.FindInBrowser"}) command_item(command);
         ImGui::Separator();
-        for (const auto *command : {"Edit.Hide", "Edit.UnhideAll"}) command_item(command);
+        for (const auto *command : {"Edit.GatherInstances", "Edit.Hide", "Edit.UnhideAll"}) command_item(command);
         ImGui::Separator();
         command_item("Edit.Delete");
         ImGui::EndPopup();
@@ -193,7 +193,7 @@ void EditorUI::folder_row(const HierarchyRow row, const SceneFolder folder) {
     if (ImGui::BeginDragDropTarget()) {
         if (const auto *payload = ImGui::AcceptDragDropPayload(entity_payload)) {
             EntityId dragged = 0; std::memcpy(&dragged, payload->Data, sizeof dragged);
-            const auto moving = session.selected().contains(dragged) ? session.selection_roots() : std::vector<EntityId>{dragged};
+            const auto moving = session.selected().wholly(dragged) ? session.selection_roots() : std::vector<EntityId>{dragged};
             ScopedTransaction transaction(session, moving.size() == 1 ? "Move to Folder " + folder.name : "Move " + std::to_string(moving.size()) + " Entities to Folder " + folder.name);
             for (const auto entity : moving) {
                 const auto filed = session.file_entity(entity, folder.id);

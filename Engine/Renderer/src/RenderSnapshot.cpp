@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
 #include <glm/glm.hpp>
 #include <glm/ext/matrix_clip_space.hpp>
 #include <glm/gtc/type_ptr.hpp>
@@ -201,6 +202,10 @@ Result<Frame> extract_frame(const Scene &scene, FrameStamp stamp, const Perspect
             const auto &placements = binding.instances->placements;
             if (binding.crowd || placements.size() > max_instances_per_set || placements.first_invalid())
                 return fail(ErrorCode::InvalidArgument, "An instance set needs valid placements, at most 65536, and is not a crowd");
+            if (const auto &marks = binding.instances->marks)
+                for (const auto *list : {&marks->hidden, &marks->selected})
+                    if (!list->empty() && (list->back() >= placements.size() || std::adjacent_find(list->begin(), list->end(), std::greater_equal<>{}) != list->end()))
+                        return fail(ErrorCode::InvalidArgument, "Marked instances are listed ascending, each once, and are in the set");
         }
         if (binding.visible)
             frame.objects.push_back({binding.entity, binding.mesh, binding.material, *transform, binding.surface, binding.parts, binding.pose, binding.outline, binding.crowd, binding.instances});

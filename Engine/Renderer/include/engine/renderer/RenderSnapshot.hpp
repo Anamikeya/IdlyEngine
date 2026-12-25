@@ -88,9 +88,17 @@ inline constexpr std::size_t max_crowd_instances = 4096;
 // One object of the frame, however many placements: they are shared with the scene, never copied, and a set whose list is
 // the one last drawn costs the renderer no upload. Placements are relative to the binding's transform. A skinned mesh is
 // drawn as it rests; the binding's pose is not used.
+// What the editor says of single placements of a set (slice 2c), by index, each list ascending and within the set.
+struct InstanceMarks {
+    std::vector<std::uint32_t> hidden;    // Not drawn, and they shade nothing.
+    std::vector<std::uint32_t> selected;  // Outlined, each alone. An outline of the whole binding goes before these.
+    std::optional<std::uint32_t> primary; // The selected one outlined as Outline::Primary.
+    bool operator==(const InstanceMarks &) const = default;
+};
 struct InstanceSet {
     InstanceList placements;
     bool cast_shadows = true;
+    std::shared_ptr<const InstanceMarks> marks; // Null: none.
 };
 // A selection outline: the editor's highlight, drawn around the object's silhouette and never across it (slice 7).
 enum class Outline : std::uint8_t { None, Selected, Primary };

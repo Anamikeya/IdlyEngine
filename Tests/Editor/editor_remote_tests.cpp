@@ -2286,3 +2286,54 @@ ENGINE_TEST(a_stale_instance_revision_is_refused_and_indices_stay_true_through_u
 	}
 	std::filesystem::remove_all(folder);
 }
+
+// Milestone 12, slice 2c: instances the user selected by themselves are told apart from a whole set, and framing over MCP
+// gives them back, or the user's next Delete would take the set.
+ENGINE_TEST(selected_instances_are_in_the_status_and_survive_camera_focus)
+{
+	Editor e;
+	const auto other = e.s.scene().snapshot().entities.front().id;
+	Components c;
+	c.mesh = MeshComponent{};
+	std::vector<Transform> places(150);
+	for (std::size_t i = 0; i < places.size(); ++i) places[i].position.x = double(i) * 3;
+	c.instances = InstancesComponent{InstanceCollision::None, true, InstanceList(places)};
+	const auto created = e.s.execute(commands::CreateEntity{"Posts", {}, 0, 0, c});
+	ENGINE_REQUIRE(created);
+	const auto set = created.value().created.front();
+	e.s.select(set);
+	const auto whole = e.call("editor_status");
+	ENGINE_CHECK(whole.find("selected_instances") == nullptr);
+	e.s.select(other);
+	e.s.click({set, 7}, true);
+	e.s.click({set, 2}, true);
+	const auto kept = e.s.selected().items();
+	const auto status = e.call("editor_status");
+	const auto *some = status.find("selected_instances");
+	ENGINE_REQUIRE(some && some->size() == 1);
+	ENGINE_CHECK_EQ(count(*(*some)[0].find("id")), std::uint64_t(set));
+	ENGINE_CHECK_EQ(count(*(*some)[0].find("count")), std::uint64_t(2));
+	const auto *indices = (*some)[0].find("indices");
+	ENGINE_REQUIRE(indices && indices->size() == 2);
+	ENGINE_CHECK_EQ(count((*indices)[0]), std::uint64_t(7));
+	ENGINE_CHECK_EQ(count((*indices)[1]), std::uint64_t(2));
+	for (const auto id : {other, set}) {
+		e.call("camera_focus", "{\"ids\":[" + std::to_string(id) + "]}");
+		ENGINE_CHECK((e.s.selected().items() == kept));
+		ENGINE_CHECK(!e.s.selected().wholly(set));
+		ENGINE_CHECK(e.s.selected().wholly(other));
+		const auto *now = e.s.selected().instances(set);
+		ENGINE_REQUIRE(now != nullptr);
+		ENGINE_CHECK((*now == std::vector<std::uint32_t>{7, 2}));
+		ENGINE_CHECK(e.s.selected().primary_instance() == 2u);
+	}
+	// Of many the first 100 are listed, and all are counted.
+	std::vector<std::uint32_t> all(150);
+	for (std::uint32_t i = 0; i < 150; ++i) all[i] = i;
+	e.s.selection_set().set_instances(set, all);
+	const auto many = e.call("editor_status");
+	const auto *listed = many.find("selected_instances");
+	ENGINE_REQUIRE(listed && listed->size() == 1);
+	ENGINE_CHECK_EQ(count(*(*listed)[0].find("count")), std::uint64_t(150));
+	ENGINE_CHECK_EQ((*listed)[0].find("indices")->size(), std::size_t(100));
+}

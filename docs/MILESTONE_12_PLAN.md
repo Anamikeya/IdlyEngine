@@ -1309,3 +1309,48 @@ Mean fps, hidden player, 1920x1080, vsync off, one build; CPU and GPU are ms a f
 - **Not checked:** drawing on the phone, which was not connected. The materials compile for mobile and the APKs build.
 - **Builds and tests** (`docs/evidence/m12-builds/slice2b/`): Windows and Android, all of the engine's code compiled again,
   0 warnings; 1,092 of 1,092 tests, slice 2a's 1,080 among them; the reference JSON is identical.
+
+**Slice 2c, instances in the editor: done** (2026-12-25, on `2f94581`; `docs/evidence/m12-instances/slice2c/`). A click selects one
+instance, Ctrl+click adds or takes one (of a wholly selected set it takes the set away), the Hierarchy's row ("Building_07: 412 instances") the whole set. Gizmo, Alt+drag, `V`, `End`, `F`,
+duplicate, copy, delete and hide work on selected instances, across sets and together with entities; each edit is one undo step.
+- **Selection:** the set's entity is in the selection either way, so panels show it; `SelectionSet::wholly()` tells the two apart, and
+  what acts on entities asks for that. A set whose last selected instance goes is deselected, never selected wholly.
+- **Indices follow the commands** (2a's warning): `EditorSession` reads from each batch what it does to a set's numbering, files that
+  with the undo step, and applies it on do, undo, redo and a transaction given up. What was hidden of a removed instance is kept
+  with the step, so it comes back hidden. 400 random edits agree with the placements themselves.
+- **Hide is a view state,** no undo step, as for entities. `<scene>.editor` keeps it by the **saved** scene's numbering
+  (`HIDDENINSTANCES`): with unsaved removals the indices would name others in the scene on disk. An older editor ignores a view file
+  with that record and says so. Play shows everything and leaves the marks alone; a run that renumbered a set drops that set's selection,
+  and one that ends in another level all of them. Unhide All and Show also clear the marks kept with the open scene's undo and redo steps.
+- **Rays** test the placements through the tiles 2b cuts, and hit what entities in their place would. A model is hit by its box, as before.
+- **Drawn:** hidden instances are out of the camera's and the shadows' lists; selected ones have mask renderables of their own, one for each
+  tile with some and one for the primary. The game's sets have no marks and draw as before.
+- **Inspector:** "Instance Set" (the set's fields, its count, Show for hidden ones, Remove, Add Component) and, first, "Instance": the
+  selected placements of every selected set together, one command a set (`selected_placements`, `merge_instance_edits`).
+- **Convert, 2.1's and the cut list's 2, is in:** `Edit.BreakOutInstances` and `Edit.GatherInstances`. Gathering refuses what an instance would
+  lose (children, other components, another look or collider). A set that casts no shadows gives entities that do: they have no such field.
+- **Refused:** a turn that would shear an instance under a stretched set, as for entities; Group and Move to Root for instances.
+- **For measuring:** `--perf-drag-instance <index>` and `--select-instance <index>`. MCP's `editor_status` adds `selected_instances`.
+
+| Target | Measured (5800X / 3080) |
+|---|---|
+| 8: gizmo step under 4 ms, asserted (5800X / -) | **0.012 ms** in one set of 20,000, **0.009** in 200 sets of 100 (medians of 101, the dirty check in it) |
+| 9: mean CPU frame during a drag at most 16.7 ms | **1.7 ms** (200 sets of cubes), **2.5** (200 models), **1.5** to **1.6** (one set of 20,000), three runs each; p99 at most 4.1. Idle 1.4, 2.2, 1.0. Taken after the review |
+| 12: each action one undo step, indices right after a delete, sets survive save, load and pack | **holds** (`editor_instances_tests`, `package_tests`) |
+
+- **Picks** take 0.25 ms at 200 sets (median; the first after a load 2.2 ms at most, to cut the tiles), 0.3 to 0.4 in the hidden editor.
+- **Still 2b's cost:** adding or removing an instance cuts its set anew, 4.7 and 4.3 ms in the next frame for 20,000, about 14 for 65,000
+  (median). Duplicating while painting has to collect a stroke, as 2b says.
+- **After the review:** seven points, all valid, all fixed. Undoing an *addition* that was saved is a renumbering too (the view file could hide
+  another placement, or lose one); unhidden instances came back hidden by undo or redo; an edit of one set in Play dropped the selection of
+  all, also in a restarted run; the Inspector's Instance edited only the last set's; Ctrl+click on a piece of a whole set left only that
+  piece selected; `selected_instances` and `camera_focus`'s restore had no test; a paragraph split a list in document 007.
+- **Tests:** `editor_instances_tests` (new, 30 cases, one serial), one case each in `instanced_drawing_tests`, `package_tests`,
+  `editor_script_tests` and `editor_remote_tests`, marks in `engine_renderer_tests`. Twenty-six parts broken on purpose each fail at least one.
+- **Not checked:** real mouse and keys. The panels were only seen in two screenshots of the hidden editor, with instances of several sets selected not at all. A real-input script should cover: click
+  and Ctrl+click on instances, a click between them, the row's click and its context menu with an instance selected; a gizmo drag, Alt+drag,
+  Esc, a typed distance and `V`; `Ctrl+D`, `Delete`, `H`, `Ctrl+H`, `Ctrl+C`/`Ctrl+V`, `F`, `End` and `Ctrl+Z` after each; the Inspector's
+  Instance fields (one undo step a drag), Select whole set, Show, Remove and Add Component; both Edit menu commands.
+  `--game-log` has `instances=` and `primary_instance=` for it.
+- **Builds and tests** (`docs/evidence/m12-builds/slice2c/`): Windows and Android, all of the engine's code compiled again,
+  0 warnings; 1,126 of 1,126 tests, slice 2b's 1,092 among them; the reference JSON is identical. The APKs were built, not run.

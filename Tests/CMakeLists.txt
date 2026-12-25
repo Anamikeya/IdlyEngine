@@ -229,6 +229,11 @@ if(TARGET engine_editor_session)
 		SOURCES Editor/editor_viewport_tests.cpp
 		LIBRARIES engine_editor_session)
 	target_compile_definitions(editor_viewport_tests PRIVATE "GAMEENGINE_TEST_ASSETS_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/Assets\"")
+	gameengine_add_test_executable(editor_instances_tests
+		LABELS editor unit
+		SOURCES Editor/editor_instances_tests.cpp
+		LIBRARIES engine_editor_session
+		SERIAL_CASES an_instance_of_twenty_thousand_is_dragged_within_its_time)
 	gameengine_add_test_executable(editor_workflow_tests
 		LABELS editor unit
 		SOURCES Editor/editor_workflow_tests.cpp

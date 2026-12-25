@@ -543,7 +543,7 @@ struct Tools {
         Json ready = Json::array();
         for (const auto &tool : remote::tool_table())
             if (tool.ready) ready.push(tool.name);
-        return ToolResult::json(Json::object({
+        Json status = Json::object({
             {"editor", "engine_editor"},
             {"project", remote::absolute_utf8(s.project())},
             {"scene", s.scene_name()},
@@ -556,7 +556,18 @@ struct Tools {
             {"history", Json::object({{"applied", std::uint64_t(s.history_position())}, {"steps", std::uint64_t(names.size())}, {"latest", std::move(history)}})},
             {"busy", host.busy()},
             {"tools_ready", std::move(ready)},
-        }));
+        });
+        // Instances selected by themselves: `selection` names their sets, which are then not selected as wholes.
+        if (const auto &sets = s.selected().instances(); !sets.empty()) {
+            Json some = Json::array();
+            for (const auto &[id, indices] : sets) {
+                Json first = Json::array();
+                for (std::size_t i = 0; i < std::min<std::size_t>(indices.size(), 100); ++i) first.push(std::uint64_t(indices[i]));
+                some.push(Json::object({{"id", std::uint64_t(id)}, {"count", std::uint64_t(indices.size())}, {"indices", std::move(first)}}));
+            }
+            status.set("selected_instances", std::move(some));
+        }
+        return ToolResult::json(status);
     }
 
     ToolResult log_read(const Json &arguments) const {
@@ -1681,16 +1692,12 @@ struct Tools {
             ids.push_back(id);
         }
         // focus() frames the selection: the entities are selected for it, and the selection put back after.
-        const auto kept = s.selected().items();
-        const auto primary = s.selection();
+        const auto kept = s.selected();
         // The schema asks for at least one id, so there is always something to frame (an entity with no bounds by its
         // position).
         s.selection_set().set(std::span<const EntityId>(ids));
         s.focus();
-        std::vector<EntityId> back = kept;
-        std::erase(back, primary);
-        if (primary) back.push_back(primary);
-        s.selection_set().set(std::span<const EntityId>(back));
+        s.selection_set().restore(kept);
         host.log(Severity::Info, "MCP: Framed " + std::to_string(ids.size()) + (ids.size() == 1 ? " entity" : " entities") + " in the view");
         return ToolResult::json(Json::object({{"target", vec3(s.camera.target.x, s.camera.target.y, s.camera.target.z)}, {"distance", s.camera.distance}}));
     }

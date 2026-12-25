@@ -24,6 +24,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <random>
 #include <string>
@@ -426,6 +427,85 @@ ENGINE_TEST(a_selected_set_is_outlined_as_its_pieces_are)
 	const auto again = stage.picture();
 	ENGINE_CHECK(compare(plain, selected).pixels > 500);
 	ENGINE_CHECK(same(compare(plain, again)));
+}
+
+// Milestone 12, slice 2c: what the editor marks of single placements.
+ENGINE_TEST(marked_placements_are_left_out_or_outlined_one_by_one)
+{
+	Stage stage;
+	const auto placements = scattered(700, 21, 20, true); // Several tiles, the mirrored ones apart.
+	auto set = set_of(cubes(), placements);
+	const auto marked = [&](const InstanceMarks& marks) {
+		auto out = set;
+		out.instances = std::make_shared<const InstanceSet>(InstanceSet{set.instances->placements, true, std::make_shared<const InstanceMarks>(marks)});
+		return out;
+	};
+	InstanceMarks marks;
+	for (std::uint32_t i = 0; i < 700; ++i) {
+		if (i % 3 == 0) marks.hidden.push_back(i);
+		if (i % 7 == 0) marks.selected.push_back(i); // Some of the hidden ones too: those get no outline.
+	}
+	marks.primary = 350;
+	// The picture entities give: the hidden ones gone, and an outline each on the selected.
+	const auto as_entities = [&](const InstanceMarks& m) {
+		std::vector<RenderObject> out;
+		auto all = entities_of(set);
+		for (std::uint32_t i = 0; i < all.size(); ++i) {
+			if (std::ranges::binary_search(m.hidden, i)) continue;
+			if (std::ranges::binary_search(m.selected, i)) all[i].outline = m.primary == i ? Outline::Primary : Outline::Selected;
+			out.push_back(all[i]);
+		}
+		return out;
+	};
+	const auto rest = stage.frame.objects;
+	const auto wants = [&](const std::string& name, const RenderObject& object, const InstanceMarks& m, bool same_set) {
+		if (!same_set) { stage.frame.objects = rest; stage.draw(2); }
+		stage.frame.objects = rest;
+		stage.frame.objects.push_back(object);
+		const auto drawn = stage.picture();
+		return [&stage, &rest, name, drawn, pieces = as_entities(m)] {
+			stage.frame.objects = rest;
+			for (const auto& piece : pieces) stage.frame.objects.push_back(piece);
+			const auto wanted = stage.picture();
+			keep(name + "_set", drawn);
+			keep(name + "_entities", wanted);
+			const auto found = compare(drawn, wanted);
+			printf("%s: %s\n", name.c_str(), text(found).c_str());
+			if (!same(found)) engine::test::report_failure(__FILE__, __LINE__, name + ": " + text(found));
+			return wanted;
+		};
+	};
+	// One set all along, whose marks come, change and go: only what changed is made again.
+	const InstanceMarks none, only_hidden{marks.hidden, {}, {}}, only_selected{{}, marks.selected, marks.primary}, one{{}, {350}, 350};
+	std::vector<std::function<Pixels()>> checks;
+	checks.push_back(wants("no_marks", set, none, false));
+	checks.push_back(wants("hidden", marked(only_hidden), only_hidden, true));
+	checks.push_back(wants("hidden_and_selected", marked(marks), marks, true));
+	checks.push_back(wants("selected", marked(only_selected), only_selected, true));
+	checks.push_back(wants("one_selected", marked(one), one, true));
+	const auto uploads = stage.renderer.stats().instance_uploads;
+	stage.draw(3);
+	ENGINE_CHECK_EQ(stage.renderer.stats().instance_uploads, uploads); // Nothing changed, nothing is written.
+	checks.push_back(wants("unmarked", set, none, true));
+	// And a set first drawn with its marks.
+	checks.push_back(wants("made_marked", marked(marks), marks, false));
+	std::vector<Pixels> wanted;
+	for (const auto& check : checks) wanted.push_back(check());
+	// They are different pictures.
+	ENGINE_CHECK(compare(wanted[0], wanted[1]).pixels > 2000);
+	ENGINE_CHECK(compare(wanted[0], wanted[3]).pixels > 1000);
+	ENGINE_CHECK(compare(wanted[3], wanted[4]).pixels > 1000);
+	// The outline of the whole set goes before those of single placements.
+	auto whole = marked(only_selected);
+	whole.outline = Outline::Primary;
+	auto plain = set;
+	plain.outline = Outline::Primary;
+	stage.frame.objects = rest;
+	stage.frame.objects.push_back(whole);
+	const auto first = stage.picture();
+	stage.frame.objects.back() = plain;
+	const auto found = compare(first, stage.picture());
+	if (!same(found)) engine::test::report_failure(__FILE__, __LINE__, "whole outline: " + text(found));
 }
 
 ENGINE_TEST(a_set_casts_shadows_only_when_asked)

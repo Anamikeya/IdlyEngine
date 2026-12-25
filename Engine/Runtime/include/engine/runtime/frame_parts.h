@@ -8,6 +8,7 @@
 #include <engine/runtime/scene_view.h>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -37,6 +38,8 @@ struct ScenePartsOptions {
     std::function<bool(EntityId)> shown;
     // How a model is outlined; empty outlines none.
     std::function<renderer::Outline(EntityId)> outline;
+    // Which placements of an entity's instance set are hidden or outlined by themselves; empty, or null for an entity: none.
+    std::function<std::shared_ptr<const renderer::InstanceMarks>(EntityId)> instance_marks;
     // The view's switches over what the scene's environment asks for.
     bool skybox = true, shadows = true, ambient_occlusion = true, bloom = true;
     // The most this view affords, under what the scene asks for (a phone): the best shadows it draws, and how far from

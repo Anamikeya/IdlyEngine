@@ -312,6 +312,16 @@ void instance_sets() {
     frame = f.extract(std::vector{binding});
     ok(frame);
     check(frame.value()->objects[0].instances != nullptr, "An empty set stays a set");
+    // Marks name placements of the set, ascending, each once (Milestone 12, slice 2c).
+    const auto marked = [&](InstanceMarks marks) {
+        binding.instances = std::make_shared<const InstanceSet>(InstanceSet{InstanceList(placed), true, std::make_shared<const InstanceMarks>(std::move(marks))});
+        return f.extract(std::vector{binding});
+    };
+    ok(marked({{0, 299}, {5, 7}, 7}));
+    error(marked({{300}, {}, {}}), ErrorCode::InvalidArgument);
+    error(marked({{}, {300}, {}}), ErrorCode::InvalidArgument);
+    error(marked({{5, 5}, {}, {}}), ErrorCode::InvalidArgument);
+    error(marked({{}, {6, 5}, {}}), ErrorCode::InvalidArgument);
     auto bad = placed;
     bad[7].position.y = std::numeric_limits<double>::infinity();
     binding.instances = std::make_shared<const InstanceSet>(InstanceSet{InstanceList(bad), true});

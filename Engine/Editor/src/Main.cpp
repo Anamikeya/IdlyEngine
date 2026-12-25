@@ -180,7 +180,13 @@ struct StateLog {
         out << "state=" << state << " tick=" << session.runtime_ticks() << " entities=" << session.scene().size() << " revision=" << session.commands().revision() << " dirty=" << (session.dirty() ? 1 : 0)
             << " selected=" << session.selected().size() << " history=" << session.history_position() << '/' << session.history_names().size() << ui_fields
             << " camera=" << session.camera.target.x << ',' << session.camera.target.y << ',' << session.camera.target.z;
-        if (const auto w = session.drawn_world(session.selection())) out << " primary=" << w->matrix[12] << ',' << w->matrix[13] << ',' << w->matrix[14];
+        if (const auto w = session.selection_world()) out << " primary=" << w->matrix[12] << ',' << w->matrix[13] << ',' << w->matrix[14];
+        if (const auto &sets = session.selected().instances(); !sets.empty()) { // Milestone 12: placements selected by themselves.
+            std::size_t count = 0;
+            for (const auto &set : sets) count += set.second.size();
+            out << " instances=" << count;
+            if (const auto index = session.selected().primary_instance()) out << " primary_instance=" << *index;
+        }
         // Slice 7: who is selected, the Flecs tags mirroring it, and the redirectors in the asset folder.
         if (const auto record = session.scene().inspect(session.selection())) {
             std::string name = record->name;
@@ -255,6 +261,8 @@ int main(int argc, char **argv) {
         double perf_run_seconds = 0; // --perf-run: plays the scene, untouched, for this long, then quits.
         bool perf_edit = false; // --perf-edit: the timed run stays in editing instead of starting Play (Milestone 12).
         std::string perf_drag;  // --perf-drag: with --perf-edit, the entity dragged a little every frame, as a gizmo drag does.
+        std::optional<std::uint32_t> select_instance;
+        std::optional<std::uint32_t> perf_drag_instance; // --perf-drag-instance: that entity is an instance set, and this one of its instances is dragged.
         std::filesystem::path project = std::filesystem::current_path(), render_test_output, perf_log, game_log, start_scene, config_folder, ui_map_file, shortcuts_file, screenshot_file, projects_folder;
         std::filesystem::path package_project, package_folder, mcp_folder;
         for (int i = 1; i < argc; ++i) {
@@ -270,6 +278,7 @@ int main(int argc, char **argv) {
             }
             else if (arg == "--perf-edit") perf_edit = true;
             else if (arg == "--perf-drag" && i + 1 < argc) perf_drag = argv[++i];
+            else if (arg == "--perf-drag-instance" && i + 1 < argc) perf_drag_instance = std::uint32_t(std::strtoul(argv[++i], nullptr, 10));
             else if (arg == "--game-log" && i + 1 < argc) game_log = utf8_path(argv[++i]);
             else if (arg == "--scene" && i + 1 < argc) start_scene = utf8_path(argv[++i]);
             else if (arg == "--config-dir" && i + 1 < argc) config_folder = utf8_path(argv[++i]);
@@ -284,15 +293,17 @@ int main(int argc, char **argv) {
             else if (arg == "--mcp-dir" && i + 1 < argc) mcp_folder = utf8_path(argv[++i]); // Where the MCP discovery file goes; tests use their own.
             else if (arg == "--hidden") hidden = true; // Tests: a window never shown or focused, no settings, no dialogs.
             else if (arg == "--select" && i + 1 < argc) select_name = argv[++i];
+            else if (arg == "--select-instance" && i + 1 < argc) select_instance = std::uint32_t(std::strtoul(argv[++i], nullptr, 10)); // Of the set --select names.
             else if (arg == "--panel" && i + 1 < argc) front_panel = argv[++i];
             else if (arg == "--run" && i + 1 < argc) run_commands.emplace_back(argv[++i]);
             else if (arg == "--package" && i + 2 < argc) { package_project = utf8_path(argv[++i]); package_folder = utf8_path(argv[++i]); }
-            else throw std::runtime_error("Usage: engine_editor [--project <folder>] [--scene <file>] [--sample] [--smoke] [--render-test <folder>] [--perf-log <file>] [--perf-run <seconds> [--perf-edit [--perf-drag <entity name>] [--run <command id>]...]] [--game-log <file>] [--config-dir <folder>] [--ui-map <file>] [--dump-shortcuts <file>] [--screenshot <file.ppm> [--select <entity name>] [--panel <panel title>] [--run <command id>]...] [--browser] [--projects-dir <folder>] [--mcp] [--mcp-dir <folder>] [--hidden] [--package <project> <folder>]");
+            else throw std::runtime_error("Usage: engine_editor [--project <folder>] [--scene <file>] [--sample] [--smoke] [--render-test <folder>] [--perf-log <file>] [--perf-run <seconds> [--perf-edit [--perf-drag <entity name> [--perf-drag-instance <index>]] [--run <command id>]...]] [--game-log <file>] [--config-dir <folder>] [--ui-map <file>] [--dump-shortcuts <file>] [--screenshot <file.ppm> [--select <entity name> [--select-instance <index>]] [--panel <panel title>] [--run <command id>]...] [--browser] [--projects-dir <folder>] [--mcp] [--mcp-dir <folder>] [--hidden] [--package <project> <folder>]");
         }
         if (!package_project.empty()) return package_from_command_line(package_project, package_folder);
         if (perf_run_seconds > 0 && (start_scene.empty() || perf_log.empty())) throw std::runtime_error("--perf-run needs --scene and --perf-log");
         if (perf_edit && !(perf_run_seconds > 0)) throw std::runtime_error("--perf-edit needs --perf-run");
         if (!perf_drag.empty() && !perf_edit) throw std::runtime_error("--perf-drag needs --perf-edit");
+        if (perf_drag_instance && perf_drag.empty()) throw std::runtime_error("--perf-drag-instance needs --perf-drag");
         // The logs are tried before anything starts, so a run whose numbers could not be kept fails at once, saying why,
         // instead of running and exiting 0 with nothing written (Milestone 12, fix F3).
         // A file the try made is removed again, so a run that stops before writing it leaves none behind, as before.
@@ -418,7 +429,11 @@ int main(int argc, char **argv) {
                         const auto entities = session.scene().snapshot().entities;
                         const auto found = std::ranges::find(entities, perf_drag, &EntityRecord::name);
                         if (found == entities.end()) throw std::runtime_error("--perf-drag: the scene has no entity named " + perf_drag);
-                        edit_ms.emplace_back("select_ms", timed_ms([&] { session.select(found->id); }));
+                        edit_ms.emplace_back("select_ms", timed_ms([&] {
+                            if (perf_drag_instance) session.select_instance(found->id, *perf_drag_instance);
+                            else session.select(found->id);
+                        }));
+                        if (perf_drag_instance && !session.selected().primary_instance()) throw std::runtime_error("--perf-drag-instance: " + perf_drag + " has no such instance");
                         edit_ms.emplace_back("drag_begin_ms", timed_ms([&] {
                             if (const auto begun = session.begin_drag("Move"); !begun) throw std::runtime_error("--perf-drag could not start: " + begun.error().message);
                         }));
@@ -479,7 +494,11 @@ int main(int argc, char **argv) {
             if ((!screenshot_file.empty() || perf_edit) && drawn && rendered == 60 && !perf_run_start) {
                 if (!select_name.empty())
                     for (const auto &entity : session.scene().snapshot().entities)
-                        if (entity.name == select_name) { session.select(entity.id); break; }
+                        if (entity.name == select_name) {
+                            if (select_instance) session.select_instance(entity.id, *select_instance);
+                            else session.select(entity.id);
+                            break;
+                        }
                 for (const auto &id : run_commands)
                     if (!ui.registry.run(id)) {
                         // A timed run without it would measure something else.

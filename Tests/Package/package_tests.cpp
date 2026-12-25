@@ -172,6 +172,56 @@ ENGINE_TEST(the_cooked_pack_plays_the_sample_and_the_same_project_gives_the_same
 	fs::remove_all(folder);
 }
 
+// Milestone 12: a set's placements, its model and material come out of the pack as they went in.
+ENGINE_TEST(an_instance_set_survives_the_pack)
+{
+	const auto project = copy_sample("instances");
+	auto snapshot = read_snapshot(project / "physics_shooter.scene");
+	EntityRecord set;
+	set.id = snapshot.next_id++;
+	set.name = "Bottles";
+	set.components.mesh = MeshComponent{};
+	const auto bottle = std::find_if(snapshot.entities.begin(), snapshot.entities.end(), [](const EntityRecord& e) { return e.components.mesh && e.components.mesh->mesh_asset.path == "models/WaterBottle.glb"; });
+	ENGINE_REQUIRE(bottle != snapshot.entities.end());
+	set.components.mesh = bottle->components.mesh;
+	std::vector<Transform> placed;
+	for (int i = 0; i < 300; ++i) {
+		Transform t;
+		t.position = {i * 0.1, 1.0 / (i + 1), -i / 3.0};
+		t.scale = {i % 2 ? 1.0 : -1.0, 1, 1.5};
+		placed.push_back(t);
+	}
+	set.components.instances = InstancesComponent{InstanceCollision::Hull, false, InstanceList(placed)};
+	snapshot.entities.push_back(set);
+	write_snapshot(project / "physics_shooter.scene", snapshot);
+	const auto plan = plan_cook(project, settings_of(project));
+	ENGINE_REQUIRE(plan.ok());
+	ENGINE_REQUIRE(static_cast<bool>(write_cooked_pack(plan, project / "game.pak")));
+	const auto pack = assets::ContentPack::open(project / "game.pak");
+	ENGINE_REQUIRE(static_cast<bool>(pack));
+	const std::shared_ptr<const assets::ContentSource> source = pack.value();
+	const auto bytes = source->read("physics_shooter.scene", 64 << 20);
+	ENGINE_REQUIRE(static_cast<bool>(bytes));
+	std::istringstream text(std::string(bytes.value().begin(), bytes.value().end()));
+	const auto read = read_scene(text);
+	ENGINE_REQUIRE(static_cast<bool>(read));
+	ENGINE_CHECK(read.value() == snapshot);
+	// And a game draws it from there, as one object with every placement.
+	runtime::GameContent content;
+	ENGINE_REQUIRE(content.open(assets::sub_content(source, std::string(packed_assets_folder))));
+	auto started = runtime::PlaySession::start(read.value(), content);
+	ENGINE_REQUIRE(static_cast<bool>(started));
+	std::vector<std::string> problems;
+	const auto parts = runtime::scene_parts(started.value()->view(), started.value()->scene().snapshot().entities, {}, [&](const std::string& p) { problems.push_back(p); });
+	const auto drawn = std::find_if(parts.meshes.begin(), parts.meshes.end(), [&](const auto& m) { return m.entity == set.id; });
+	ENGINE_REQUIRE(drawn != parts.meshes.end() && drawn->instances);
+	ENGINE_CHECK(drawn->instances->placements == InstanceList(placed));
+	ENGINE_CHECK(!drawn->instances->cast_shadows && !drawn->instances->marks);
+	ENGINE_CHECK(problems.empty());
+	started.value().reset();
+	fs::remove_all(project);
+}
+
 ENGINE_TEST(a_reference_to_nothing_is_named_with_where_it_is)
 {
 	const auto project = copy_sample("missing");

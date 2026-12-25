@@ -144,6 +144,28 @@ does not start the history again.
 the model's silhouette only. No box is drawn, and no edge inside it. It shows even where something else hides the model, and selecting a
 group outlines its members. The game's own view shows no outline.
 
+### Instance sets
+
+An instance set is one object that places its mesh many times, for a level's many equal pieces. The Scene Hierarchy has one row for
+it, with the count: `Building_07: 412 instances`. Clicking a piece in the viewport selects that instance alone, and Ctrl+click adds or
+takes one; clicking the row selects the whole set, and Ctrl+click on a piece of it then takes the whole set away. The gizmo, `F`, `End`, `V`, `Ctrl+D`, `Ctrl+C`, `Delete` and `H` then do to the
+selected instances what they do to objects, each one undo step. Copying some and pasting makes a new set of only those.
+
+In the Inspector, **Instance** holds the selected instances' places in their sets, those of every selected set together, and
+everything under it is the whole sets': **Select whole set** goes there. **Instance Set** has what its pieces collide with (used from Milestone 12's slice 4 on), whether they cast
+shadows, how many there are and how many are hidden, with **Show** to bring those back. **Add Component > Instance Set** turns an
+object with a mesh into a set of one.
+
+- **Edit > Break Out Instances** turns the selected instances into objects of their own, where they stand. An object always casts
+  shadows, so one from a set that casts none gains one.
+- **Edit > Gather into Instance Set** puts the selected objects into one set: into the set selected with them, or a new one. They need
+  the same Mesh Renderer, no children, and nothing else but the collider a set gives (its box, its hull or its triangles).
+
+**Unhide All** and **Show** also reach hidden instances that an undo or a redo would bring back: they come back shown. After Play,
+instances stay selected, except those of a set the game numbered anew and any chosen in another level it had loaded.
+
+An instance has no name and no parent of its own, so `F2` renames the set, and **Group** and **Move to Root** need whole objects.
+
 ## Arrange the scene
 
 In the Scene Hierarchy:
@@ -465,7 +487,7 @@ writes there.
 |---|---|
 | A scene | The `.scene` file named in the toolbar's **Scene file** field |
 | Assets, materials and effects | `Assets\` in the project folder |
-| Hidden objects and bookmarks | `<scene file>.editor`, beside the scene |
+| Hidden objects and instances, and bookmarks | `<scene file>.editor`, beside the scene. Hidden instances are kept as the saved scene counts them: hide some after deleting others, or after undoing an addition you had saved, and they are written when you save |
 | Keys, layout and editor settings | `keymap.ini`, `layout.ini` and `editor.ini` in `%APPDATA%\GameEngine\` |
 
 **Opening things:** `Ctrl+O` picks a scene file. **Project... > Open Project...** only loads a scene by itself if the folder has a

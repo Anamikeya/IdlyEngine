@@ -8,6 +8,7 @@
 #include <engine/gameplay/game.h>
 #include <engine/package/package.h>
 #include <engine/physics/scene_physics.h>
+#include <engine/renderer/InstanceTiles.hpp>
 #include <engine/renderer/RenderSnapshot.hpp>
 #include <engine/renderer/ResourceRegistry.hpp>
 #include <engine/runtime/frame_parts.h>
@@ -62,8 +63,11 @@ struct EditorFolders {
         return nullptr;
     }
 };
+// Placements of instance sets, by the set's entity and index; no set with none.
+using HiddenInstances = std::map<EntityId, std::set<std::uint32_t>>;
 struct EditorViewState {
     std::set<EntityId> hidden, locked; // Locked: cannot be picked in the viewport.
+    HiddenInstances hidden_instances;  // Kept right through every edit, undo and redo of a set (Milestone 12, slice 2c).
     std::array<std::optional<CameraBookmark>, 10> bookmarks;
     EditorFolders folders;
     bool operator==(const EditorViewState &) const = default;
@@ -196,9 +200,57 @@ class EditorSession {
     struct EffectEdit { assets::AssetId id; assets::EffectData before, after; };
     struct EventsEdit { assets::AssetId id; std::vector<assets::ClipEvent> before, after; };
     struct FolderEdit { EditorFolders before, after; };
+    // ---- Indices the editor keeps of instance sets' placements: the selection's and the hidden ones (Milestone 12, slice 2c) ----
+    // What an edit did to the numbering of a set, so they can follow it, and its undo and redo. Taken from the commands
+    // themselves: Scene::instance_revision() says that indices moved, not always, and never how. `hidden` keeps which of the
+    // placements that are not there now were hidden: they are hidden again when they come back.
+    struct InstanceEdit {
+        enum class Kind { Removed, Added, Replaced, Scene } kind = Kind::Removed; // Scene: every set, by ReplaceScene.
+        EntityId id = 0;
+        std::vector<std::uint32_t> removed; // Removed: ascending.
+        std::uint32_t first = 0;            // Added: the first new index; the rest follow it.
+        HiddenInstances hidden;
+    };
+    std::vector<InstanceEdit> instance_edits(std::span<const commands::Command>) const;
+    void follow_instances(InstanceEdit &, bool forward);
+    // After a batch was executed: follows its edits, and files them with the undo step it made or the open transaction.
+    void follow_batch(std::vector<InstanceEdit> edits, std::uint64_t recorded_before);
+    std::vector<InstanceEdit> transaction_instances_; // Of the open transaction.
+    // Calls visit(edit) for each edit kept with an undo or redo step, or with the open transaction, that was made in the open
+    // scene: beyond a step that opened another one the hidden placements are that other scene's.
+    template<class Session, class Visit> static void visit_own_instance_edits(Session &, Visit);
+    // Sets whose placements the run numbered anew, and whether it is in another scene than the open one: what is selected of
+    // those means nothing after it.
+    std::set<EntityId> play_renumbered_;
+    bool play_other_scene_ = false;
+    bool run_numbers_as_scene(EntityId set) const { return !play_other_scene_ && !play_renumbered_.contains(set); }
+    void leave_play_instances();
+    std::uint64_t hides_revision_ = 1; // Changes with view_state_.hidden_instances.
+    // Which placements are hidden in the scene file's view state. It goes by the scene as saved: while a set is numbered
+    // otherwise than in the file, its hidden placements are not written, or they would be others if the scene is not saved.
+    struct FiledInstances {
+        HiddenInstances hidden;
+        std::set<EntityId> renumbered; // Sets numbered anew since the file was written or read.
+        bool all_renumbered = false;
+    };
+    FiledInstances filed_instances_;
+    // What frames mark of single placements, for a structure, a selection, the hidden ones and whether outlines are shown.
+    std::unordered_map<EntityId, std::shared_ptr<const renderer::InstanceMarks>> instance_marks_;
+    std::tuple<std::uint64_t, std::uint64_t, std::uint64_t, bool> instance_marks_of_{};
+    void update_instance_marks();
+    // An instance set cut into tiles as the renderer cuts it, for rays and the cursor: kept while the set is drawn.
+    struct PlacedTiles {
+        renderer::MeshHandle mesh;
+        InstanceList placements;
+        std::array<double, 3> center{}, half{}; // The mesh's box.
+        renderer::InstanceTiles tiles;
+        std::size_t moved = 0; // Placements changed since it was cut.
+    };
+    mutable std::unordered_map<EntityId, PlacedTiles> placed_tiles_;
+    const PlacedTiles &placed_tiles(const renderer::RenderObject &) const;
     // Loading a scene or starting a new one changes which file the scene is: undoing it must point back at the old one,
     // or a save after the undo would write the old scene over the file that was opened.
-    struct DocumentEdit { std::filesystem::path before, after; };
+    struct DocumentEdit { std::filesystem::path before, after; FiledInstances filed; }; // `filed`: the other document's.
     // `scene`: the command bus holds a matching step. A transaction can change the scene and folders together.
     struct HistoryStep {
         std::string name;
@@ -208,6 +260,7 @@ class EditorSession {
         std::optional<EffectEdit> effect;
         std::optional<EventsEdit> events;
         std::optional<DocumentEdit> document;
+        std::vector<InstanceEdit> instances; // In the order they were made.
     };
     std::vector<HistoryStep> undo_steps_, redo_steps_;
     // The document change of the scene step being made (load, new_scene), filed with that step when it is recorded:
@@ -234,8 +287,13 @@ class EditorSession {
     // A worker decoding an asset for its thumbnail.
     struct ThumbnailJob { assets::AssetId id; assets::AssetType type; std::future<std::shared_ptr<const assets::PreparedImport>> result; };
     std::vector<ThumbnailJob> thumbnail_jobs_;
-    // A gizmo drag in progress: where each moved entity started.
-    std::vector<std::pair<EntityId, WorldTransform>> drag_start_;
+    // A gizmo drag in progress: where each moved entity started, or the moved placements of a set, by index.
+    struct DragStart {
+        EntityId id = 0;
+        std::vector<std::uint32_t> instances; // Empty: the entity itself, with one start.
+        std::vector<WorldTransform> starts;
+    };
+    std::vector<DragStart> drag_start_;
     EditorViewState view_state_;
     std::uint64_t folders_revision_ = 1;
     void set_folders(EditorFolders);
@@ -244,8 +302,12 @@ class EditorSession {
     void store_view_state();
     void load_view_state();
     std::set<EntityId> selection_subtrees() const;
-    // Nearest hit along a world ray, skipping `exclude`. 0 and an empty distance when nothing is hit.
-    std::pair<EntityId, std::optional<double>> cast_ray(const renderer::FrameSnapshot &, const Vec3 &origin, const Vec3 &direction, double limit, const std::set<EntityId> &exclude) const;
+    // Nearest hit along a world ray, skipping `exclude` and, with `skip_selected`, placements selected by themselves.
+    // Entity 0 when nothing is hit.
+    struct RayHit { EntityId entity = 0; std::optional<std::uint32_t> instance; double distance = 0; };
+    RayHit cast_ray(const renderer::FrameSnapshot &, const Vec3 &origin, const Vec3 &direction, double limit, const std::set<EntityId> &exclude, bool skip_selected = false) const;
+    // "Move Lamp", "Move Instance of Lamps", "Move 3 Instances of Lamps", "Move 5 Objects".
+    std::string selection_step(std::string_view verb) const;
     void sync_history();
     // The run's warnings not yet taken, into warnings_.
     void collect_play_warnings();
@@ -298,8 +360,33 @@ public:
     SelectionSet &selection_set() { return selection_; }
     void select(EntityId id);
     void select_all();
-    // The selected entities with no selected ancestor: moving, copying or deleting these covers the rest.
+    // The selected entities with no selected ancestor: moving, copying or deleting these covers the rest. Sets of which only
+    // placements are selected are not among them.
     std::vector<EntityId> selection_roots() const;
+    // ---- Placements of an instance set, selected by themselves (Milestone 12, slice 2c; SelectionSet) ----
+    // What duplicates, moves, hides or deletes the selection does it to them too, each action one undo step. The entity is
+    // the set's; indices follow every edit of the set, its undo and its redo.
+    void select_instance(EntityId set, std::uint32_t index);
+    // Those of sets with nothing selected above them, whose entities would take them along. In the order they were selected.
+    std::vector<std::pair<EntityId, std::vector<std::uint32_t>>> selected_instances() const;
+    // Those of these sets, each with its place in its set, in the order given: what the Inspector's Instance section edits.
+    struct SelectedPlacement { EntityId set = 0; std::uint32_t index = 0; Transform placement; };
+    std::vector<SelectedPlacement> selected_placements(std::span<const EntityId> sets) const;
+    // Where the primary selected thing is drawn, entity or placement: where the gizmo stands. Empty with nothing selected.
+    std::optional<WorldTransform> selection_world() const;
+    std::optional<WorldTransform> instance_world(EntityId set, std::uint32_t index) const;
+    // The hidden placements of a set, or null when none is hidden.
+    const std::set<std::uint32_t> *hidden_instances(EntityId set) const;
+    // Shows them again, also those an undo or redo brings back.
+    void unhide_instances(EntityId set);
+    // Whether Unhide All has something to show: hidden entities or placements, those an undo or redo brings back included.
+    bool anything_hidden() const;
+    // Turns the selected placements into entities beside their set, which look and stand the same, and selects them. One
+    // undo step. Refused where the set's scale would shear one: an entity cannot stand so.
+    Result<void> break_out_instances();
+    // Puts the selected entities into one instance set: the selected set when there is one, else a new one, selected after.
+    // They must have the same Mesh Renderer, no children, and nothing else but what the set keeps (its collision).
+    Result<EntityId> gather_into_set();
     // `label` names the undo step; empty uses the command's own label. Ignored inside a transaction.
     Result<commands::Receipt> execute(commands::Command, std::string_view label = {});
     // All or nothing, at most commands::CommandBus::max_transaction commands.
@@ -436,8 +523,10 @@ public:
     std::optional<OrbitCamera> bookmark(std::size_t slot) const;
     // A view state file that could not be read since the last call, for the host to report.
     std::string take_view_state_problem() { return std::exchange(view_state_problem_, {}); }
-    // The box the entity draws, in its local space; empty when it draws nothing.
+    // The box of the entity's mesh, in its local space; empty when it has none.
     std::optional<std::pair<Vec3, Vec3>> local_bounds(EntityId) const;
+    // The box around all it draws, in the same space: an instance set's around its placements, else local_bounds().
+    std::optional<std::pair<Vec3, Vec3>> drawn_bounds(EntityId) const;
     // Extracts the shown scene: mesh components become lit meshes, light components scene lights. An asset that
     // cannot be resolved draws as a magenta cube and is listed in asset_problems(); nothing else changes.
     // Edit mode views through the editor camera. Play mode views through the first primary camera component
@@ -451,6 +540,11 @@ public:
     const std::string &view_camera_issue() const { return view_camera_issue_; }
     // Ray versus the rendered shapes (box, sphere, plane) in their local space; nearest hit, zero is empty space.
     EntityId pick(const renderer::FrameSnapshot &, double ndc_x, double ndc_y) const;
+    // The same with the placement hit, when the entity is an instance set.
+    struct Picked { EntityId entity = 0; std::optional<std::uint32_t> instance; };
+    Picked pick_object(const renderer::FrameSnapshot &, double ndc_x, double ndc_y) const;
+    // A click on what pick_object found: selects it alone, or with `toggle` (Ctrl) adds it or takes it away.
+    void click(const Picked &, bool toggle);
 
     // ---- Play mode ----
     PlayState play_state() const;
@@ -929,6 +1023,8 @@ private:
     std::chrono::nanoseconds script_watch_{0};
     std::size_t script_errors_seen_ = 0;
 };
+// Consecutive SetInstanceTransforms of one set as one command; the rest as it is, in order.
+std::vector<commands::Command> merge_instance_edits(std::vector<commands::Command> edits);
 // Keeps a transaction open for a scope. Nested guards join the outer one.
 class ScopedTransaction {
     EditorSession &session_;

@@ -284,8 +284,8 @@ void EditorUI::report_scripts() {
     for (const auto &line : session.take_script_output())
         log(line.warning ? Severity::Warning : Severity::Info, line.text, link_to(line.script, line.line));
 }
-void EditorUI::duplicate_selection() { if (session.selection()) report(session.duplicate_selection(), "Duplicated entity subtree"); }
-void EditorUI::delete_selection() { if (session.selection()) report(session.delete_selection(), "Deleted entity subtree"); }
+void EditorUI::duplicate_selection() { if (session.selection()) report(session.duplicate_selection(), session.selected().instances().empty() ? "Duplicated entity subtree" : "Duplicated"); }
+void EditorUI::delete_selection() { if (session.selection()) report(session.delete_selection(), session.selected().instances().empty() ? "Deleted entity subtree" : "Deleted"); }
 void EditorUI::draw() {
     ui_map.begin_frame();
     if (launcher_open) {
