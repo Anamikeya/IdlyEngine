@@ -87,7 +87,7 @@ Result<SceneSnapshot> read_game_scene(const assets::ContentSource &root, std::st
     std::istringstream text(std::string(bytes.value().begin(), bytes.value().end()));
     auto scene = read_scene(text);
     if (!scene) return fail(scene.error().code, "The scene " + std::string(path) + " is not valid: " + scene.error().message);
-    return scene.value();
+    return scene;
 }
 
 std::string_view to_string(Screen screen) {

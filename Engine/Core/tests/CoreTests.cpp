@@ -1,7 +1,10 @@
 ﻿#include <algorithm>
 #include <array>
+#include <bit>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <engine/core/Application.hpp>
 #include <filesystem>
@@ -10,9 +13,11 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <locale>
 #include <map>
 #include <memory>
 #include <optional>
+#include <random>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -1112,6 +1117,42 @@ void scene_file_size_limit() {
               ("The size is named, not the record: " + read.error().message).c_str());
         check(source.given >= max_scene_file_bytes - (1 << 16) && source.given <= max_scene_file_bytes + (1 << 16), "The reader stops at the limit");
     }
+    // The last byte that fits and the first that does not, as spaces and as something else.
+    {
+        const std::string scene = "ENGINE_SCENE 8 1 0 COMPONENTS 0";
+        struct Padded : EndlessSpaces {
+            std::size_t left;
+            std::string last;
+            Padded(const std::string &text, std::size_t count, std::string end) : EndlessSpaces(text), left(count), last(std::move(end)) {}
+            int_type underflow() override {
+                if (!prefix_given) return EndlessSpaces::underflow();
+                if (!left) {
+                    if (last.empty()) return traits_type::eof();
+                    prefix = std::exchange(last, {});
+                    setg(prefix.data(), prefix.data(), prefix.data() + prefix.size());
+                    return traits_type::to_int_type(*gptr());
+                }
+                const auto count = std::min(left, spaces.size());
+                left -= count;
+                setg(spaces.data(), spaces.data(), spaces.data() + count);
+                return traits_type::to_int_type(*gptr());
+            }
+        };
+        const auto padded = [](const std::string &scene, std::size_t bytes, const std::string &end) {
+            Padded source(scene, bytes - scene.size() - end.size(), end);
+            std::istream in(&source);
+            const auto read = read_scene(in);
+            return read ? std::string("read") : read.error().message;
+        };
+        const std::string trailing = "Trailing scene content or input limit exceeded";
+        check(padded(scene, max_scene_file_bytes, "") == "read", "A scene file of just the limit is read");
+        check(padded(scene, max_scene_file_bytes + 1, "").find("over 256 MiB") != std::string::npos, "One byte more is refused for the size");
+        check(padded(scene, max_scene_file_bytes, "x") == trailing, "What trails in the last byte is refused");
+        check(padded(scene, max_scene_file_bytes + 1, "x") == trailing, "What trails right past the limit is not taken for the end");
+        const std::string cut = "ENGINE_SCENE 8 1 0 COMPONENTS";
+        check(padded(cut, max_scene_file_bytes, "00") == "read", "A number that ends with the limit is read");
+        check(padded(cut, max_scene_file_bytes + 1, "00").find("over 256 MiB") != std::string::npos, "One the limit cuts in two is refused for the size");
+    }
     // A scene that writes out longer than the limit (64 colliders an entity, numbers of 17 digits: about 26 KB an
     // entity) is refused and nothing reaches the stream; a few entities fewer write and read back.
     SceneSnapshot big;
@@ -1187,6 +1228,13 @@ void count_limits_are_named() {
     for (int i = 0; i < 33; ++i) values_33 += " k" + std::to_string(i) + " 1";
     const std::string values = refusal(values_33 + "\n");
     check(values == "BEHAVIOR record with 33 values: at most 32", values.c_str());
+    const auto bones = [&](std::size_t count) {
+        std::string text = many(count, "RAGBONE 1 \"b#\" 0 0 0 -1 -1");
+        const std::string first = "COMPONENTS " + std::to_string(count + 1) + "\nRAGDOLL 1 0 1000 30 20 0\n";
+        return refusal(first + text.substr(text.find('\n') + 1));
+    };
+    check(bones(257) == "Too many RAGBONE records for one entity: at most 256", bones(257).c_str());
+    check(bones(256) == "accepted", bones(256).c_str());
     // Kinds an entity has once are still duplicates.
     const std::string twice = refusal("COMPONENTS 2\nCAMERA 1 60 0.1 100 1\nCAMERA 1 60 0.1 100 1\n");
     check(twice == "Duplicate CAMERA record for one entity", twice.c_str());
@@ -2013,6 +2061,255 @@ void format_v8_animgraph() {
     check(!refused && refused.error().message.find("no ANIMATOR") != std::string::npos, "A graph without an animator says so");
 }
 
+// ---- Milestone 12, slice 1d: the reader and writer without a stream's cost for each number ----
+// A scene of one entity whose behaviors hold these numbers: any finite one may be there.
+SceneSnapshot scene_of_numbers(const std::vector<double> &numbers) {
+    SceneSnapshot s;
+    s.next_id = 1;
+    for (std::size_t i = 0; i < numbers.size(); ++i) {
+        const std::size_t slot = i % (max_behaviors_per_entity * max_behavior_values);
+        if (slot == 0)
+            s.entities.push_back({s.next_id++, "Numbers", 0, {}, {}});
+        auto &behaviors = s.entities.back().components.behaviors;
+        if (slot % max_behavior_values == 0)
+            behaviors.push_back({"b" + std::to_string(behaviors.size()), {}});
+        behaviors.back().values.emplace_back("k" + std::to_string(slot % max_behavior_values), numbers[i]);
+    }
+    return s;
+}
+bool same_bits(double a, double b) { return std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b); }
+// The bytes are an ostream's in the classic locale with 17 digits, which is how they were written before: for the edges
+// of a double's range, whole numbers around what an integer and 17 digits hold, short decimals and any bits at all. Each
+// reads back to the bit, but for the smallest where the platform's from_chars refuses them, as it did before.
+void numbers_are_written_as_an_ostream_writes_them() {
+    using Limits = std::numeric_limits<double>;
+    std::vector<double> numbers{0.0, 0.1, 0.65, 1.0 / 3, 2.0 / 3, 1e-4, 1e-5, 9.9999999999999991e-5, 123456.789, 0.5, 1.5e300,
+                                Limits::max(), Limits::min(), Limits::denorm_min(), Limits::min() - Limits::denorm_min(), Limits::epsilon(),
+                                4503599627370496.5, 9223372036854775807.0, 18446744073709551615.0, double(std::numeric_limits<float>::max())};
+    for (int e = Limits::min_exponent10 - 15; e <= Limits::max_exponent10; ++e)
+        numbers.push_back(std::strtod(("1e" + std::to_string(e)).c_str(), nullptr));
+    for (int e = Limits::min_exponent - Limits::digits; e < Limits::max_exponent; ++e) {
+        const double power = std::ldexp(1.0, e);
+        for (const double near_it : {std::nextafter(power, 0.0), power, std::nextafter(power, Limits::infinity())})
+            numbers.push_back(near_it);
+    }
+    std::mt19937_64 random(12);
+    for (int i = 0; i < 40000; ++i) {
+        const double any = std::bit_cast<double>(random());
+        if (std::isfinite(any))
+            numbers.push_back(any);
+        numbers.push_back(double(random() % 2000000) / 1000.0);
+        numbers.push_back(double(random() >> (random() % 64)));
+    }
+    for (std::size_t i = 0, count = numbers.size(); i < count; ++i)
+        numbers.push_back(-numbers[i]);
+    std::erase_if(numbers, [](double v) { return !std::isfinite(v); });
+    const auto scene = scene_of_numbers(numbers);
+    std::ostringstream out, expected;
+    ok(write_scene(out, scene));
+    expected.imbue(std::locale::classic());
+    expected << std::setprecision(Limits::max_digits10);
+    expected << "ENGINE_SCENE 8 " << scene.next_id << ' ' << scene.entities.size() << '\n';
+    std::size_t records = 0;
+    for (const auto &e : scene.entities) {
+        expected << "ENTITY " << e.id << " 0 \"Numbers\" 0 0 0 0 0 0 1 1 1 1\n";
+        records += e.components.behaviors.size();
+    }
+    expected << "COMPONENTS " << records << '\n';
+    for (const auto &e : scene.entities)
+        for (const auto &b : e.components.behaviors) {
+            expected << "BEHAVIOR " << e.id << ' ' << b.type << ' ' << b.values.size();
+            for (const auto &[key, value] : b.values)
+                expected << ' ' << key << ' ' << value;
+            expected << '\n';
+        }
+    check(out.view() == expected.view(), "A number is written otherwise than an ostream writes it");
+    // Whether this library's from_chars takes a subnormal at all: MSVC's does. A phone's was not looked at.
+    double smallest = 0;
+    const std::string_view text = "4.9406564584124654e-324";
+    const bool subnormals = std::from_chars(text.data(), text.data() + text.size(), smallest).ec == std::errc{};
+#if defined(_MSC_VER)
+    check(subnormals, "from_chars refuses a subnormal");
+#endif
+    if (!subnormals)
+        std::erase_if(numbers, [](double v) { return v != 0 && std::abs(v) < Limits::min(); });
+    std::stringstream again;
+    ok(write_scene(again, scene_of_numbers(numbers)));
+    const auto back = read_scene(again);
+    ok(back);
+    std::size_t at = 0;
+    for (const auto &e : back.value().entities)
+        for (const auto &b : e.components.behaviors)
+            for (const auto &entry : b.values)
+                check(same_bits(entry.second, numbers.at(at++)), "A number is read back otherwise than it was");
+    check(at == numbers.size(), "Every number is read back");
+}
+// What a number may look like and what it is worth are std::from_chars's to say, also where the reader takes a shorter way.
+void numbers_are_read_as_from_chars_reads_them() {
+    std::vector<std::string> texts{"0", "-0", "00", "007.50", "1.", "-1.", ".5", "-.5", ".", "-", "-.", "+1", "--1", "1-", "1,5", "1.2.3", "1..2", "0x10", "1e5",
+                                   "1E-5", "1e", "1e+", "e5", "inf", "-inf", "nan", "infinity", "1f", "0.1", "0.65000000000000002", "9007199254740991",
+                                   "9007199254740992", "9007199254740993", "9007199254740.993", "0.9007199254740993", "999999999999999999", "9999999999999999999",
+                                   "99999999999999999999999", "0.000000000000000001", "0.0000000000000000001", "0.00000000000000000000000000001", "1e400", "-1e400",
+                                   "1e-400", "2.2250738585072011e-308", "4.9406564584124654e-324", "1.7976931348623157e308", "1.7976931348623159e308",
+                                   std::string(64, '1'), std::string(65, '1'), "0." + std::string(62, '3'), "\xd9\xa1", "1\xc2\xa0"};
+    std::mt19937_64 random(34);
+    const auto below = [&](std::uint64_t n) { return random() % n; };
+    for (int i = 0; i < 60000; ++i) {
+        std::string text = below(3) ? "" : "-";
+        for (std::uint64_t n = below(12); n; --n) text += char('0' + below(10));
+        if (below(4)) text += '.';
+        for (std::uint64_t n = below(12); n; --n) text += char('0' + below(10));
+        if (!below(20)) text.insert(below(text.size() + 1), 1, "+-.e,x"[below(6)]);
+        if (!text.empty()) texts.push_back(std::move(text));
+    }
+    std::size_t taken = 0;
+    for (const auto &text : texts) {
+        std::istringstream in("ENGINE_SCENE 8 2 1 ENTITY 1 0 \"E\" 0 0 0 0 0 0 1 1 1 1 COMPONENTS 1 BEHAVIOR 1 b 1 k " + text);
+        const auto read = read_scene(in);
+        double value = 0;
+        const auto [end, failure] = std::from_chars(text.data(), text.data() + text.size(), value);
+        const bool number = text.size() <= 64 && failure == std::errc{} && end == text.data() + text.size();
+        check(static_cast<bool>(read) == (number && std::isfinite(value)), ("Taken or refused otherwise than from_chars does: " + text).c_str());
+        if (!number) check(read.error().message == "Malformed BEHAVIOR record", read.error().message.c_str());
+        if (!read) continue;
+        ++taken;
+        check(same_bits(read.value().entities[0].components.behaviors[0].values[0].second, value), ("Read otherwise than from_chars reads it: " + text).c_str());
+    }
+    check(taken > 50000, "Most of the texts are numbers");
+}
+// Gives its text a few bytes at a time, and then ends or breaks.
+struct Trickle : std::streambuf {
+    std::string text;
+    std::size_t step, at = 0;
+    bool breaks;
+    Trickle(std::string what, std::size_t bytes, bool broken = false) : text(std::move(what)), step(bytes), breaks(broken) {}
+    int_type underflow() override {
+        if (at == text.size()) {
+            if (breaks) throw std::runtime_error("the disk is gone");
+            return traits_type::eof();
+        }
+        const auto count = std::min(step, text.size() - at);
+        setg(text.data() + at, text.data() + at, text.data() + at + count);
+        at += count;
+        return traits_type::to_int_type(*gptr());
+    }
+};
+// The reader looks at 64 KiB at a time: whatever lies across the seam, or however little the stream gives at once, reads
+// the same. A stream that breaks is refused even when all of the scene came through; the global locale changes nothing.
+void reading_in_pieces() {
+    SceneSnapshot scene;
+    scene.next_id = 1202;
+    for (EntityId id = 1; id <= 1201; ++id) {
+        EntityRecord e{id, "Piece \"" + std::to_string(id) + "\" \\ \xc3\xa9", id > 1 ? id / 2 : 0, {}, {}};
+        e.transform.position = {double(id) / 7, -double(id), 1e-300 * double(id)};
+        e.components.mesh = MeshComponent{};
+        e.components.mesh->material = AssetRef{0xfedcba9876543210ull + id, "materials/\"a\" b.material"};
+        e.components.script = ScriptComponent{};
+        e.components.script->properties = {{"text", std::string("one \"two\" \\three")}, {"at", Vec3{0.1, 2, -0.0}}};
+        scene.entities.push_back(std::move(e));
+    }
+    std::ostringstream out;
+    ok(write_scene(out, scene));
+    const std::string text = out.str();
+    check(text.size() > 3 * (1 << 16), "The scene is longer than a few windows");
+    const auto read_with = [&](std::size_t padding, std::size_t step) {
+        Trickle source(std::string(padding, '\n') + text, step);
+        std::istream in(&source);
+        const auto read = read_scene(in);
+        ok(read);
+        check(read.value() == scene, "A scene read in pieces is the same scene");
+    };
+    for (std::size_t padding = 0; padding < 400; ++padding) read_with(padding, text.size() + padding); // Every place of a record at a seam.
+    for (const std::size_t step : {std::size_t(1), std::size_t(7), std::size_t(1000), std::size_t(65535), std::size_t(65536), std::size_t(65537)}) read_with(3, step);
+    // Cut short anywhere it is refused, never a crash or half a scene.
+    for (std::size_t length = 0; length + 20 < text.size(); length += 997) {
+        std::istringstream in(text.substr(0, length));
+        error(read_scene(in), ErrorCode::ParseError);
+    }
+    for (const std::size_t step : {std::size_t(100), text.size()}) {
+        Trickle source(text, step, true);
+        std::istream in(&source);
+        error(read_scene(in), ErrorCode::ParseError);
+    }
+    // Breaking just behind a window that holds the whole scene: only the break is left to refuse it for.
+    std::string window = "ENGINE_SCENE 8 1 0 COMPONENTS 0";
+    window.resize(1 << 16, ' ');
+    for (const bool breaks : {false, true}) {
+        Trickle source(window, window.size(), breaks);
+        std::istream in(&source);
+        check(static_cast<bool>(read_scene(in)) != breaks, "A scene is read when its stream ends and refused when it breaks");
+    }
+    std::istringstream throwing("ENGINE_SCENE 8 2 1");
+    throwing.exceptions(std::ios::failbit | std::ios::eofbit);
+    const auto thrown = read_scene(throwing);
+    check(!thrown && thrown.error().message == "Scene input stream threw an I/O failure", "A stream that throws is refused in the reader's words");
+    struct Comma : std::numpunct<char> {
+        char do_decimal_point() const override { return ','; }
+        char do_thousands_sep() const override { return '.'; }
+        std::string do_grouping() const override { return "\3"; }
+    };
+    const std::locale comma(std::locale::classic(), new Comma), before = std::locale::global(comma);
+    std::stringstream elsewhere; // Made with the global locale.
+    const auto written = write_scene(elsewhere, scene);
+    const bool same = elsewhere.view() == text;
+    const auto read = read_scene(elsewhere);
+    std::locale::global(before);
+    ok(written);
+    ok(read);
+    check(same && read.value() == scene, "The locale changes neither the file nor what is read");
+}
+// The reader's refusals, by their words. The rest are elsewhere: too many of a kind for one entity, or of a behavior's
+// values, in count_limits_are_named; the file's size in scene_file_size_limit; a stream that throws in reading_in_pieces.
+void refusals_keep_their_words() {
+    const std::string entity = "ENTITY 1 0 \"A\" 0 0 0 0 0 0 1 1 1 1 ", head = "ENGINE_SCENE 8 2 1 " + entity + "COMPONENTS ";
+    const std::string old = "ENGINE_SCENE 3 2 1 " + entity + "COMPONENTS ";
+    const std::pair<std::string, std::string> cases[] = {
+        {"", "Invalid scene header or unsupported schema version"},
+        {"ENGINE_SCENES 8 1 0", "Invalid scene header or unsupported schema version"},
+        {"ENGINE_SCENE 9 1 0 COMPONENTS 0", "Invalid scene header or unsupported schema version"},
+        {"ENGINE_SCENE 8 1 100001", "Scene entity limit exceeded"},
+        {"ENGINE_SCENE 8 2 1 ENTITY 1 0 \"A\" 0 0", "Malformed entity record or input limit exceeded"},
+        {"ENGINE_SCENE 8 2 1 ENTITY 1 0 \"" + std::string(257, 'x') + "\" 0 0 0 0 0 0 1 1 1 1", "Malformed entity record or input limit exceeded"},
+        {"ENGINE_SCENE 8 2 1 " + entity, "Missing or malformed COMPONENTS section"},
+        {head + "99999", "Too many component records"},
+        {head + "1", "Malformed component record"},
+        {head + "1 A_KIND_WITH_A_LONG_NAME 1", "Malformed component record"},
+        {head + "1 INSTANCES 1", "Unsupported component kind 'INSTANCES'"},
+        {old + "1 BODY 1", "Unsupported component kind 'BODY'"},
+        {head + "1 MESH 2", "MESH record names a missing entity"},
+        {head + "1 LIGHT x", "LIGHT record names a missing entity"},
+        {head + "1 MESH 1 cone", "Malformed MESH record"},
+        {head + "1 CAMERA 1 60 0.1 100 2", "Malformed CAMERA record"},
+        {head + "1 LIGHT 1 sun 1 1 1 1 1 1 1 0", "Malformed LIGHT record"},
+        {head + "1 BODY 1 static 0 0 0 0 0 0 0 0 1 1 0", "Malformed BODY record"},
+        {head + "1 COLLIDER 1 box 0 0 0 0 0 0 1 1 1 1 1 1 1 1 1 0 0 -1 1", "Malformed COLLIDER record"},
+        {head + "1 MATSLOT 1 0 12 \"a\"", "Malformed MATSLOT record"},
+        {head + "1 ENVIRONMENT 1 sky", "Malformed ENVIRONMENT record"},
+        {head + "1 BEHAVIOR 1 b 1 k", "Malformed BEHAVIOR record"},
+        {head + "1 EMITTER 1 - 1 2 1", "Malformed EMITTER record"},
+        {head + "1 ANIMATOR 1 - Idle 1 1 0 1", "Malformed ANIMATOR record"},
+        {head + "1 ANIMGRAPH 1 -", "Malformed ANIMGRAPH record"},
+        {head + "1 ANIMGRAPH 1 00000000000000ab \"a\"", "ANIMGRAPH record on an entity with no ANIMATOR"},
+        {head + "1 ATTACH 1 \"hand", "Malformed ATTACH record"},
+        {head + "1 RAGDOLL 1 3 1000 30 20 0", "Malformed RAGDOLL record"},
+        {head + "1 RAGBONE 1 \"hand\" 0 0 0 -1 -1", "RAGBONE record before its entity's RAGDOLL"},
+        {head + "2 RAGDOLL 1 0 1000 30 20 0 RAGBONE 1 \"hand\" 3 0 0 -1 -1", "Malformed RAGBONE record"},
+        {head + "1 SCRIPT 1 - 1 speed q 1", "Malformed SCRIPT record"},
+        {head + "2 MESH 1 cube 1 1 1 0.5 0 - - - 1 1 MESH 1 cube 1 1 1 0.5 0 - - - 1 1", "Duplicate MESH record for one entity"},
+        {head + "2 ATTACH 1 \"a\" ATTACH 1 \"b\"", "Duplicate ATTACH record for one entity"},
+        {head + "0 more", "Trailing scene content or input limit exceeded"},
+        {"ENGINE_SCENE 8 3 2 " + entity + entity + "COMPONENTS 0", "IDs must be sorted, unique, nonzero and below next_id"},
+        {"ENGINE_SCENE 8 2 1 ENTITY 1 5 \"A\" 0 0 0 0 0 0 1 1 1 1 COMPONENTS 0", "Parent entity does not exist"},
+        {"ENGINE_SCENE 8 2 1 ENTITY 1 1 \"A\" 0 0 0 0 0 0 1 1 1 1 COMPONENTS 0", "Transform hierarchy contains a cycle"},
+    };
+    for (const auto &[text, words] : cases) {
+        std::istringstream in(text);
+        const auto read = read_scene(in);
+        check(!read, ("Accepted: " + text).c_str());
+        check(read.error().message == words, (text + ": " + read.error().message + ", and not: " + words).c_str());
+    }
+}
+
 #if defined(ENGINE_CORE_REPOSITORY)
 // Milestone 12: a scene that uses nothing new is written byte for byte as before the milestone. The references are what
 // the writer gave for every .scene in the repository then (docs/evidence/m12-baseline/reference_scenes), named by their
@@ -2111,6 +2408,10 @@ int main(int argc, char **argv) {
         {"mesh_and_hull_colliders", mesh_and_hull_colliders},
         {"asset_references", asset_references},
         {"malformed_serialization", malformed_serialization},
+        {"numbers_are_written_as_an_ostream_writes_them", numbers_are_written_as_an_ostream_writes_them},
+        {"numbers_are_read_as_from_chars_reads_them", numbers_are_read_as_from_chars_reads_them},
+        {"reading_in_pieces", reading_in_pieces},
+        {"refusals_keep_their_words", refusals_keep_their_words},
         {"count_limits_are_named", count_limits_are_named},
         {"history_bound_and_noop", history_bound_and_noop},
         {"clear_history", clear_history},

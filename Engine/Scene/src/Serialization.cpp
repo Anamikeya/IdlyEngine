@@ -1,34 +1,96 @@
 ﻿#include <algorithm>
 #include <array>
 #include <charconv>
+#include <cmath>
+#include <concepts>
 #include <engine/scene/Scene.hpp>
-#include <iomanip>
 #include <istream>
 #include <limits>
-#include <locale>
+#include <map>
 #include <ostream>
-#include <set>
-#include <streambuf>
 #include <string>
+#include <string_view>
 #include <type_traits>
+#include <vector>
 namespace engine {
 namespace {
+bool is_space(int c) {
+    return c == ' ' || (c >= '\t' && c <= '\r'); // Tab, line feed, \v, \f and \r, whatever the locale.
+}
+// 10^0 to 10^22: the powers of ten a double holds exactly.
+constexpr double exact_powers[] = {1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,  1e8,  1e9,  1e10, 1e11,
+                                   1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22};
+// Digits, perhaps with a minus sign and a point, that make a whole number up to 2^53 over a power of ten: both are
+// exact, so one division gives the nearest double, the one std::from_chars gives. False for any other text, which
+// from_chars then judges.
+bool short_decimal(std::string_view text, double &value) {
+    const bool negative = !text.empty() && text.front() == '-';
+    if (negative)
+        text.remove_prefix(1);
+    std::uint64_t digits = 0;
+    std::size_t count = 0, after_point = 0;
+    bool point = false;
+    for (const char c : text) {
+        if (c >= '0' && c <= '9') {
+            if (++count > 18)
+                return false;
+            digits = digits * 10 + static_cast<std::uint64_t>(c - '0');
+            if (point)
+                ++after_point;
+        } else if (c == '.' && !point && count)
+            point = true;
+        else
+            return false;
+    }
+    if (!count || digits > (std::uint64_t(1) << 53))
+        return false;
+    const double magnitude = static_cast<double>(digits) / exact_powers[after_point];
+    value = negative ? -magnitude : magnitude;
+    return true;
+}
+// Reads the stream a window at a time; a token is looked at where it lies in the window.
 class Reader {
     std::istream &in_;
-    std::size_t bytes_ = 0;
+    std::array<char, 1 << 16> window_{};
+    std::size_t at_ = 0, end_ = 0; // Read and not yet taken: window_[at_, end_).
+    std::size_t read_ = 0;         // Bytes read from the stream, at most byte_limit.
     static constexpr std::size_t byte_limit = max_scene_file_bytes;
+    static constexpr int none = std::char_traits<char>::eof();
     bool exhausted_ = false;
-    static bool space(int c) {
-        return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
+
+    // With the window all taken: reads on, keeping its bytes from `keep`, which it moves to the front, and gives the next
+    // byte, or `none` at the end. At the limit it reads nothing and gives the byte that would follow, leaving at_ == end_.
+    int more(std::size_t &keep) {
+        if (read_ == byte_limit)
+            return in_.peek();
+        const std::size_t kept = end_ - keep;
+        std::copy_n(window_.data() + keep, kept, window_.data()); // Forward, so the two may overlap.
+        keep = 0;
+        at_ = end_ = kept;
+        in_.read(window_.data() + end_, static_cast<std::streamsize>(std::min(window_.size() - end_, byte_limit - read_)));
+        const auto count = static_cast<std::size_t>(in_.gcount());
+        end_ += count;
+        read_ += count;
+        return count ? std::char_traits<char>::to_int_type(window_[at_]) : none;
+    }
+    int more() {
+        std::size_t nothing = end_;
+        return more(nothing);
+    }
+    // The stream broke, and all it gave before that is taken.
+    bool bad() const {
+        return at_ == end_ && in_.bad();
     }
     bool take(char &c) {
-        if (bytes_ >= byte_limit) {
-            exhausted_ = true;
-            return false;
+        if (at_ == end_) {
+            if (read_ == byte_limit) {
+                exhausted_ = true;
+                return false;
+            }
+            if (more() == none)
+                return false;
         }
-        if (!in_.get(c))
-            return false;
-        ++bytes_;
+        c = window_[at_++];
         return true;
     }
 
@@ -39,28 +101,58 @@ class Reader {
         return exhausted_;
     }
     bool whitespace() {
-        char c = 0;
-        while (space(in_.peek()))
-            if (!take(c))
-                return false;
-        return !in_.bad() && !exhausted_;
+        for (;;) {
+            while (at_ < end_ && is_space(window_[at_]))
+                ++at_;
+            if (at_ < end_)
+                return true;
+            const int next = more();
+            if (at_ < end_)
+                continue;
+            if (is_space(next))
+                exhausted_ = true;
+            return !in_.bad() && !exhausted_;
+        }
     }
-    bool token(std::string &value, std::size_t limit = 64) {
-        value.clear();
+    // `value` is good until the next read. `limit` is far under the window's size.
+    bool token(std::string_view &value, std::size_t limit = 64) {
         if (!whitespace())
             return false;
-        char c = 0;
-        while (in_.peek() != std::char_traits<char>::eof() && !space(in_.peek())) {
-            if (value.size() >= limit || !take(c))
-                return false;
-            value += c;
+        std::size_t start = at_;
+        for (;;) {
+            const std::size_t stop = std::min(end_, start + limit);
+            while (at_ < stop && !is_space(window_[at_]))
+                ++at_;
+            if (at_ < end_) {
+                if (!is_space(window_[at_]))
+                    return false; // Longer than `limit`.
+                break;
+            }
+            const int next = more(start);
+            if (at_ < end_)
+                continue;
+            if (next == none || is_space(next))
+                break;
+            exhausted_ = at_ - start < limit;
+            return false;
         }
-        return !value.empty() && !in_.bad();
+        value = std::string_view(window_.data() + start, at_ - start);
+        return !value.empty() && !bad();
+    }
+    bool token(std::string &value, std::size_t limit) {
+        std::string_view text;
+        if (!token(text, limit))
+            return false;
+        value = text;
+        return true;
     }
     template <class T> bool number(T &value) {
-        std::string text;
+        std::string_view text;
         if (!token(text))
             return false;
+        if constexpr (std::is_same_v<T, double>)
+            if (short_decimal(text, value))
+                return true;
         const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
         return result.ec == std::errc{} && result.ptr == text.data() + text.size();
     }
@@ -83,7 +175,7 @@ class Reader {
     }
     // "-", or 16 hex digits and a quoted path.
     bool asset_ref(AssetRef &ref) {
-        std::string text;
+        std::string_view text;
         if (!token(text, 16))
             return false;
         if (text == "-")
@@ -93,54 +185,123 @@ class Reader {
                name(ref.path, max_asset_path_bytes);
     }
     bool end() {
-        return whitespace() && in_.peek() == std::char_traits<char>::eof() && !in_.bad();
+        return whitespace() && at_ == end_ && (read_ < byte_limit || in_.peek() == none);
     }
 };
+struct Quoted {
+    std::string_view text;
+};
 // The text of a scene as write_scene makes it, kept in memory until it is whole and known to fit in
-// max_scene_file_bytes; nothing goes to the caller's stream before that. Filled through a put area of its own, so
-// formatting a number costs no more than writing to a file.
-class LimitedText : public std::streambuf {
+// max_scene_file_bytes; nothing goes to the caller's stream before that. Its bytes are those an ostream gives in the
+// classic locale with max_digits10 digits, as write_scene had them until Milestone 12 (CoreTests compares the two).
+class SceneText {
     std::string text_;
     std::array<char, 1 << 16> buffer_{};
+    std::size_t used_ = 0;
     bool over_ = false;
-    bool drain() {
-        const auto count = static_cast<std::size_t>(pptr() - pbase());
-        setp(buffer_.data(), buffer_.data() + buffer_.size());
-        if (over_ || text_.size() + count > max_scene_file_bytes) {
-            over_ = true;
-            return false;
-        }
-        text_.append(buffer_.data(), count);
-        return true;
+    void drain() {
+        over_ = over_ || text_.size() + used_ > max_scene_file_bytes;
+        if (!over_)
+            text_.append(buffer_.data(), used_);
+        used_ = 0;
     }
-
-  protected:
-    int_type overflow(int_type c) override {
-        if (!drain())
-            return traits_type::eof();
-        if (!traits_type::eq_int_type(c, traits_type::eof())) {
-            *pptr() = traits_type::to_char_type(c);
-            pbump(1);
-        }
-        return traits_type::not_eof(c);
-    }
-    int sync() override {
-        return drain() ? 0 : -1;
+    template <class... Format> SceneText &number(Format... format) {
+        constexpr std::size_t longest = 32; // "-2.2250738585072014e-308" has 24.
+        if (buffer_.size() - used_ < longest)
+            drain();
+        const auto result = std::to_chars(buffer_.data() + used_, buffer_.data() + buffer_.size(), format...);
+        used_ = static_cast<std::size_t>(result.ptr - buffer_.data());
+        return *this;
     }
 
   public:
-    LimitedText() {
-        setp(buffer_.data(), buffer_.data() + buffer_.size());
+    SceneText &operator<<(char c) {
+        if (used_ == buffer_.size())
+            drain();
+        buffer_[used_++] = c;
+        return *this;
     }
-    // False when the text went past max_scene_file_bytes.
+    SceneText &operator<<(std::string_view text) {
+        while (!text.empty()) {
+            if (used_ == buffer_.size())
+                drain();
+            const std::size_t count = std::min(text.size(), buffer_.size() - used_);
+            std::copy_n(text.data(), count, buffer_.data() + used_);
+            used_ += count;
+            text.remove_prefix(count);
+        }
+        return *this;
+    }
+    SceneText &operator<<(const char *text) {
+        return *this << std::string_view(text);
+    }
+    // As std::quoted writes it.
+    SceneText &operator<<(Quoted quoted) {
+        *this << '"';
+        for (const char c : quoted.text) {
+            if (c == '"' || c == '\\')
+                *this << '\\';
+            *this << c;
+        }
+        return *this << '"';
+    }
+    SceneText &operator<<(bool) = delete; // Flags are written as 0 or 1.
+    template <std::integral T> SceneText &operator<<(T value) {
+        return number(value);
+    }
+    SceneText &operator<<(double value) {
+        // Most numbers of a scene are whole: under 2^53, 17 digits write them as an integer is written, but for -0.
+        if (std::abs(value) < 9007199254740992.0) {
+            const auto whole = static_cast<std::int64_t>(value);
+            if (static_cast<double>(whole) == value && (whole != 0 || !std::signbit(value)))
+                return number(whole);
+        }
+        return number(value, std::chars_format::general, int(std::numeric_limits<double>::max_digits10));
+    }
+    // True once the text went past max_scene_file_bytes: what comes after is dropped.
+    bool over() const {
+        return over_;
+    }
+    // The last of it; false when the text went past max_scene_file_bytes.
     bool finish() {
-        return drain();
+        drain();
+        return !over_;
     }
     const std::string &text() const {
         return text_;
     }
 };
-void write_ref(std::ostream &out, const AssetRef &ref) {
+// Where each entity of a scene being read is, by its ID. Of two with one ID the first counts, until Scene::validate
+// refuses them.
+class EntityIndex {
+    std::vector<std::pair<EntityId, std::size_t>> entries_; // By ID.
+    std::size_t last_ = 0;
+
+  public:
+    static constexpr std::size_t missing = static_cast<std::size_t>(-1);
+    explicit EntityIndex(const std::vector<EntityRecord> &entities) {
+        entries_.reserve(entities.size());
+        for (std::size_t i = 0; i < entities.size(); ++i)
+            entries_.emplace_back(entities[i].id, i);
+        std::sort(entries_.begin(), entries_.end());
+        entries_.erase(std::unique(entries_.begin(), entries_.end(), [](const auto &a, const auto &b) { return a.first == b.first; }),
+                       entries_.end());
+    }
+    // Records mostly come in the order of their entities, so the last one found and the one after it are tried first.
+    std::size_t find(EntityId id) {
+        for (std::size_t i = last_; i < entries_.size() && i < last_ + 2; ++i)
+            if (entries_[i].first == id) {
+                last_ = i;
+                return entries_[i].second;
+            }
+        const auto it = std::lower_bound(entries_.begin(), entries_.end(), id, [](const auto &entry, EntityId value) { return entry.first < value; });
+        if (it == entries_.end() || it->first != id)
+            return missing;
+        last_ = static_cast<std::size_t>(it - entries_.begin());
+        return it->second;
+    }
+};
+void write_ref(SceneText &out, const AssetRef &ref) {
     if (ref.empty()) {
         out << '-';
         return;
@@ -148,10 +309,10 @@ void write_ref(std::ostream &out, const AssetRef &ref) {
     static constexpr char digits[] = "0123456789abcdef";
     for (int shift = 60; shift >= 0; shift -= 4)
         out << digits[(ref.id >> shift) & 15];
-    out << ' ' << std::quoted(ref.path);
+    out << ' ' << Quoted{ref.path};
 }
 // A script property's value: a type letter, then the value. n 1.5, b 1, t "text", v x y z, c r g b a, e 12, a <ref>.
-void write_script_value(std::ostream &out, const ScriptValue &value) {
+void write_script_value(SceneText &out, const ScriptValue &value) {
     std::visit(
         [&](const auto &v) {
             using T = std::decay_t<decltype(v)>;
@@ -160,7 +321,7 @@ void write_script_value(std::ostream &out, const ScriptValue &value) {
             else if constexpr (std::is_same_v<T, bool>)
                 out << "b " << (v ? 1 : 0);
             else if constexpr (std::is_same_v<T, std::string>)
-                out << "t " << std::quoted(v);
+                out << "t " << Quoted{v};
             else if constexpr (std::is_same_v<T, Vec3>)
                 out << "v " << v.x << ' ' << v.y << ' ' << v.z;
             else if constexpr (std::is_same_v<T, ScriptColor>)
@@ -175,7 +336,7 @@ void write_script_value(std::ostream &out, const ScriptValue &value) {
         value);
 }
 bool read_script_value(Reader &reader, ScriptValue &value) {
-    std::string tag;
+    std::string_view tag;
     if (!reader.token(tag, 1))
         return false;
     switch (tag[0]) {
@@ -245,7 +406,7 @@ const char *mesh_token(BuiltinMesh mesh) {
 const char *body_token(BodyKind kind) {
     return kind == BodyKind::Static ? "static" : kind == BodyKind::Kinematic ? "kinematic" : "dynamic";
 }
-bool parse_body(const std::string &token, BodyKind &kind) {
+bool parse_body(std::string_view token, BodyKind &kind) {
     for (auto candidate : {BodyKind::Static, BodyKind::Kinematic, BodyKind::Dynamic})
         if (token == body_token(candidate)) {
             kind = candidate;
@@ -262,7 +423,7 @@ const char *shape_token(ColliderShape shape) {
 }
 // Mesh and hull colliders carry their model's reference after the other fields (Milestone 10).
 bool shaped_by_model(ColliderShape shape) { return shape == ColliderShape::Mesh || shape == ColliderShape::Hull; }
-bool parse_shape(const std::string &token, ColliderShape &shape) {
+bool parse_shape(std::string_view token, ColliderShape &shape) {
     for (auto candidate : {ColliderShape::Sphere, ColliderShape::Box, ColliderShape::Capsule, ColliderShape::Mesh, ColliderShape::Hull})
         if (token == shape_token(candidate)) {
             shape = candidate;
@@ -276,7 +437,7 @@ const char *light_token(LightType type) {
 const char *source_token(EnvironmentSource source) {
     return source == EnvironmentSource::None ? "none" : source == EnvironmentSource::Image ? "image" : "procedural";
 }
-bool parse_source(const std::string &token, EnvironmentSource &source) {
+bool parse_source(std::string_view token, EnvironmentSource &source) {
     for (auto candidate : {EnvironmentSource::None, EnvironmentSource::Procedural, EnvironmentSource::Image})
         if (token == source_token(candidate)) {
             source = candidate;
@@ -298,7 +459,7 @@ const char *tone_token(ToneMapping tone) {
         return "aces";
     }
 }
-bool parse_tone(const std::string &token, ToneMapping &tone) {
+bool parse_tone(std::string_view token, ToneMapping &tone) {
     for (auto candidate : {ToneMapping::Aces, ToneMapping::Filmic, ToneMapping::Agx, ToneMapping::PbrNeutral, ToneMapping::Linear})
         if (token == tone_token(candidate)) {
             tone = candidate;
@@ -309,7 +470,7 @@ bool parse_tone(const std::string &token, ToneMapping &tone) {
 const char *quality_token(ShadowQuality quality) {
     return quality == ShadowQuality::Off ? "off" : quality == ShadowQuality::Low ? "low" : quality == ShadowQuality::High ? "high" : "medium";
 }
-bool parse_quality(const std::string &token, ShadowQuality &quality) {
+bool parse_quality(std::string_view token, ShadowQuality &quality) {
     for (auto candidate : {ShadowQuality::Off, ShadowQuality::Low, ShadowQuality::Medium, ShadowQuality::High})
         if (token == quality_token(candidate)) {
             quality = candidate;
@@ -317,7 +478,7 @@ bool parse_quality(const std::string &token, ShadowQuality &quality) {
         }
     return false;
 }
-bool parse_mesh(const std::string &token, BuiltinMesh &mesh) {
+bool parse_mesh(std::string_view token, BuiltinMesh &mesh) {
     for (auto candidate : {BuiltinMesh::Cube, BuiltinMesh::Sphere, BuiltinMesh::Plane})
         if (token == mesh_token(candidate)) {
             mesh = candidate;
@@ -332,16 +493,12 @@ Result<void> write_scene(std::ostream &destination, const SceneSnapshot &s) {
         return valid.error();
     try {
         // Written into memory first, so a scene too long to be read again is refused with nothing written.
-        LimitedText text;
-        std::ostream out(&text);
-        out.imbue(std::locale::classic());
-        out << std::dec << std::defaultfloat << std::noshowpos
-            << std::setprecision(std::numeric_limits<double>::max_digits10);
+        SceneText out;
         out << "ENGINE_SCENE " << scene_format_version << ' ' << s.next_id << ' '
             << s.entities.size() << '\n';
         for (const auto &e : s.entities) {
             const auto &t = e.transform;
-            out << "ENTITY " << e.id << ' ' << e.parent << ' ' << std::quoted(e.name) << ' '
+            out << "ENTITY " << e.id << ' ' << e.parent << ' ' << Quoted{e.name} << ' '
                 << t.position.x << ' ' << t.position.y << ' ' << t.position.z << ' ' << t.rotation.x
                 << ' ' << t.rotation.y << ' ' << t.rotation.z << ' ' << t.rotation.w << ' '
                 << t.scale.x << ' ' << t.scale.y << ' ' << t.scale.z << '\n';
@@ -360,6 +517,8 @@ Result<void> write_scene(std::ostream &destination, const SceneSnapshot &s) {
                           (e.components.mesh ? e.components.mesh->material_slots.size() : 0);
         out << "COMPONENTS " << components << '\n';
         for (const auto &e : s.entities) {
+            if (out.over())
+                break;
             if (const auto &m = e.components.mesh)
             {
                 out << "MESH " << e.id << ' ' << mesh_token(m->mesh) << ' ' << m->color.x << ' '
@@ -430,7 +589,7 @@ Result<void> write_scene(std::ostream &destination, const SceneSnapshot &s) {
             if (const auto &a = e.components.animator) {
                 out << "ANIMATOR " << e.id << ' ';
                 write_ref(out, a->clips);
-                out << ' ' << std::quoted(a->clip) << ' ' << a->speed << ' ' << (a->loop ? 1 : 0) << ' ' << a->start_time << ' '
+                out << ' ' << Quoted{a->clip} << ' ' << a->speed << ' ' << (a->loop ? 1 : 0) << ' ' << a->start_time << ' '
                     << (a->preview ? 1 : 0) << '\n';
                 // Only with a graph, so a scene without one is written as before (Milestone 11).
                 if (!a->graph.empty()) {
@@ -440,12 +599,12 @@ Result<void> write_scene(std::ostream &destination, const SceneSnapshot &s) {
                 }
             }
             if (const auto &b = e.components.attach)
-                out << "ATTACH " << e.id << ' ' << std::quoted(b->bone) << '\n';
+                out << "ATTACH " << e.id << ' ' << Quoted{b->bone} << '\n';
             if (const auto &r = e.components.ragdoll) {
                 out << "RAGDOLL " << e.id << ' ' << static_cast<int>(r->trigger) << ' ' << r->density << ' ' << r->swing_degrees << ' '
                     << r->twist_degrees << ' ' << r->joint_friction << '\n';
                 for (const auto &b : r->bones)
-                    out << "RAGBONE " << e.id << ' ' << std::quoted(b.bone) << ' ' << static_cast<int>(b.body) << ' ' << b.radius << ' '
+                    out << "RAGBONE " << e.id << ' ' << Quoted{b.bone} << ' ' << static_cast<int>(b.body) << ' ' << b.radius << ' '
                         << b.density << ' ' << b.swing_degrees << ' ' << b.twist_degrees << '\n';
             }
             if (const auto &sc = e.components.script) {
@@ -459,12 +618,12 @@ Result<void> write_scene(std::ostream &destination, const SceneSnapshot &s) {
                 out << '\n';
             }
         }
-        if (!text.finish() || !out)
+        if (!out.finish())
             return fail(ErrorCode::InvalidArgument,
                         "The scene is too big to save: written out it would be over " +
                             std::to_string(max_scene_file_bytes >> 20) +
                             " MiB, the most a scene file can have and still be opened; nothing was written");
-        destination.write(text.text().data(), static_cast<std::streamsize>(text.text().size()));
+        destination.write(out.text().data(), static_cast<std::streamsize>(out.text().size()));
         if (!destination)
             return fail(ErrorCode::ParseError, "Scene output stream failed");
         return {};
@@ -475,7 +634,7 @@ Result<void> write_scene(std::ostream &destination, const SceneSnapshot &s) {
 namespace {
 Result<SceneSnapshot> read_records(Reader &reader) {
     try {
-        std::string word;
+        std::string_view word; // Good until the next read.
         unsigned version = 0;
         std::size_t count = 0;
         SceneSnapshot s;
@@ -518,17 +677,15 @@ Result<SceneSnapshot> read_records(Reader &reader) {
                                                           : 0;
             if (components > per_entity * s.entities.size())
                 return fail(ErrorCode::ParseError, "Too many component records");
-            std::map<EntityId, std::size_t> index;
-            std::set<EntityId> mesh_seen;
+            EntityIndex index(s.entities);
+            std::vector<bool> mesh_seen(s.entities.size());
             // Graphs by entity, given to the animators once every record is read: records come in any order.
             std::map<EntityId, AssetRef> graphs;
-            for (std::size_t i = 0; i < s.entities.size(); ++i)
-                index.emplace(s.entities[i].id, i);
             for (std::size_t i = 0; i < components; ++i) {
                 EntityId id = 0;
                 if (!reader.token(word, 16))
                     return fail(ErrorCode::ParseError, "Malformed component record");
-                const std::string kind = word;
+                const std::string kind(word);
                 const bool physics = kind == "BODY" || kind == "COLLIDER";
                 const bool v6_only = kind == "MATSLOT" || kind == "ENVIRONMENT" || kind == "BEHAVIOR";
                 const bool v7_only = kind == "EMITTER" || kind == "ANIMATOR" || kind == "ATTACH" || kind == "RAGDOLL" || kind == "RAGBONE";
@@ -536,13 +693,15 @@ Result<SceneSnapshot> read_records(Reader &reader) {
                 if ((kind != "MESH" && kind != "CAMERA" && kind != "LIGHT" && !physics && !v6_only && !v7_only && !v8_only) ||
                     (physics && version < 4) || (v6_only && version < 6) || (v7_only && version < 7) || (v8_only && version < 8))
                     return fail(ErrorCode::ParseError, "Unsupported component kind '" + kind + "'");
-                if (!reader.number(id) || !index.contains(id))
+                const std::size_t entity = reader.number(id) ? index.find(id) : EntityIndex::missing;
+                if (entity == EntityIndex::missing)
                     return fail(ErrorCode::ParseError, kind + " record names a missing entity");
-                auto &c = s.entities[index.at(id)].components;
+                auto &c = s.entities[entity].components;
                 bool parsed = false, duplicate = false;
                 if (kind == "MESH") {
                     MeshComponent m;
-                    duplicate = !mesh_seen.insert(id).second;
+                    duplicate = mesh_seen[entity];
+                    mesh_seen[entity] = true;
                     parsed = reader.token(word, 16) && parse_mesh(word, m.mesh) &&
                              reader.number(m.color.x) && reader.number(m.color.y) &&
                              reader.number(m.color.z) && reader.number(m.roughness) &&
@@ -552,7 +711,7 @@ Result<SceneSnapshot> read_records(Reader &reader) {
                     // Slots may already have been read: records come in any order.
                     if (c.mesh)
                         m.material_slots = std::move(c.mesh->material_slots);
-                    c.mesh = m;
+                    c.mesh = std::move(m);
                 } else if (kind == "CAMERA") {
                     CameraComponent cam;
                     int primary = -1;
@@ -596,7 +755,7 @@ Result<SceneSnapshot> read_records(Reader &reader) {
                              (!shaped_by_model(k.shape) || reader.asset_ref(k.model));
                     k.sensor = sensor == 1;
                     k.events = events == 1;
-                    c.colliders.push_back(k);
+                    c.colliders.push_back(std::move(k));
                 } else if (kind == "MATSLOT") {
                     MaterialSlot slot;
                     parsed = reader.number(slot.slot) && reader.asset_ref(slot.material);
@@ -607,25 +766,24 @@ Result<SceneSnapshot> read_records(Reader &reader) {
                     duplicate = slots.size() >= max_material_slots;
                     slots.insert(std::upper_bound(slots.begin(), slots.end(), slot.slot,
                                                   [](std::uint32_t value, const MaterialSlot &item) { return value < item.slot; }),
-                                 slot);
+                                 std::move(slot));
                 } else if (kind == "ENVIRONMENT") {
                     EnvironmentComponent v;
                     int skybox = -1, occlusion = -1, bloom = -1;
-                    std::string tone, quality;
                     duplicate = c.environment.has_value();
                     parsed = reader.token(word, 16) && parse_source(word, v.source) && reader.asset_ref(v.image) &&
                              reader.number(v.sky_color.x) && reader.number(v.sky_color.y) && reader.number(v.sky_color.z) &&
                              reader.number(v.horizon_color.x) && reader.number(v.horizon_color.y) && reader.number(v.horizon_color.z) &&
                              reader.number(v.ground_color.x) && reader.number(v.ground_color.y) && reader.number(v.ground_color.z) &&
                              reader.number(v.intensity) && reader.number(v.rotation_degrees) && reader.number(skybox) &&
-                             reader.number(v.ev100) && reader.token(tone, 16) && parse_tone(tone, v.tone_mapping) &&
-                             reader.token(quality, 16) && parse_quality(quality, v.shadow_quality) &&
+                             reader.number(v.ev100) && reader.token(word, 16) && parse_tone(word, v.tone_mapping) &&
+                             reader.token(word, 16) && parse_quality(word, v.shadow_quality) &&
                              reader.number(v.shadow_distance) && reader.number(occlusion) && reader.number(bloom) &&
                              (skybox == 0 || skybox == 1) && (occlusion == 0 || occlusion == 1) && (bloom == 0 || bloom == 1);
                     v.show_skybox = skybox == 1;
                     v.ambient_occlusion = occlusion == 1;
                     v.bloom = bloom == 1;
-                    c.environment = v;
+                    c.environment = std::move(v);
                 } else if (kind == "BEHAVIOR") {
                     BehaviorComponent b;
                     std::size_t values = 0;
@@ -648,7 +806,7 @@ Result<SceneSnapshot> read_records(Reader &reader) {
                              reader.number(p.rate_scale) && (autoplay == 0 || autoplay == 1) && (loop == 0 || loop == 1);
                     p.auto_play = autoplay == 1;
                     p.loop = loop == 1;
-                    c.emitter = p;
+                    c.emitter = std::move(p);
                 } else if (kind == "ANIMATOR") {
                     AnimatorComponent a;
                     int loop = -1, preview = -1;
@@ -658,7 +816,7 @@ Result<SceneSnapshot> read_records(Reader &reader) {
                              (preview == 0 || preview == 1);
                     a.loop = loop == 1;
                     a.preview = preview == 1;
-                    c.animator = a;
+                    c.animator = std::move(a);
                 } else if (kind == "ANIMGRAPH") {
                     // An animator's graph: written only when there is one, so "-" is refused.
                     AssetRef graph;
@@ -670,7 +828,7 @@ Result<SceneSnapshot> read_records(Reader &reader) {
                     AttachToBoneComponent b;
                     duplicate = c.attach.has_value();
                     parsed = reader.name(b.bone, max_clip_name_bytes);
-                    c.attach = b;
+                    c.attach = std::move(b);
                 } else if (kind == "RAGDOLL") {
                     RagdollComponent r;
                     int trigger = -1;
@@ -679,7 +837,7 @@ Result<SceneSnapshot> read_records(Reader &reader) {
                              reader.number(r.swing_degrees) && reader.number(r.twist_degrees) && reader.number(r.joint_friction);
                     r.trigger = static_cast<RagdollTrigger>(trigger);
                     if (!duplicate)
-                        c.ragdoll = r;
+                        c.ragdoll = std::move(r);
                 } else if (kind == "RAGBONE") {
                     // Settings for a bone of the RAGDOLL before it.
                     if (!c.ragdoll)
@@ -707,12 +865,13 @@ Result<SceneSnapshot> read_records(Reader &reader) {
                 } else {
                     LightComponent l;
                     int shadows = 0;
+                    std::string type;
                     duplicate = c.light.has_value();
-                    parsed = reader.token(word, 16) && (word == "directional" || word == "point" || (version >= 6 && word == "spot")) &&
+                    parsed = reader.token(type, 16) && (type == "directional" || type == "point" || (version >= 6 && type == "spot")) &&
                              reader.number(l.color.x) && reader.number(l.color.y) &&
                              reader.number(l.color.z) && reader.number(l.intensity) &&
                              reader.number(l.range);
-                    l.type = word == "point" ? LightType::Point : word == "spot" ? LightType::Spot : LightType::Directional;
+                    l.type = type == "point" ? LightType::Point : type == "spot" ? LightType::Spot : LightType::Directional;
                     if (parsed && version >= 6)
                         parsed = reader.number(l.inner_cone_degrees) && reader.number(l.outer_cone_degrees) &&
                                  reader.number(shadows) && (shadows == 0 || shadows == 1);
@@ -733,7 +892,7 @@ Result<SceneSnapshot> read_records(Reader &reader) {
                     return fail(ErrorCode::ParseError, "Malformed " + kind + " record");
             }
             for (auto &[id, graph] : graphs) {
-                auto &animator = s.entities[index.at(id)].components.animator;
+                auto &animator = s.entities[index.find(id)].components.animator;
                 if (!animator)
                     return fail(ErrorCode::ParseError, "ANIMGRAPH record on an entity with no ANIMATOR");
                 animator->graph = std::move(graph);

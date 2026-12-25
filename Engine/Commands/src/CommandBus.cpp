@@ -57,6 +57,14 @@ SceneSnapshot snapshot(const Records &r, EntityId next) {
     }
     return s;
 }
+SceneSnapshot snapshot(Records &&r, EntityId next) {
+    SceneSnapshot s;
+    s.next_id = next;
+    s.entities.reserve(r.size());
+    for (auto &entry : r)
+        s.entities.push_back(std::move(entry.second));
+    return s;
+}
 std::optional<EntityRecord> get(const Records &r, EntityId id) {
     auto i = r.find(id);
     if (i == r.end())
@@ -133,6 +141,7 @@ class WholeScene {
         };
     }
     const Records &all() const { return records_; }
+    Records take() { return std::move(records_); }
 };
 class PartOfScene {
     const Scene &scene_;
@@ -428,13 +437,6 @@ Result<Receipt> CommandBus::execute_whole_scene(std::span<const Command> batch, 
         if (auto done = run(scene, batch[index], next, receipt); !done)
             return at(done, index);
     const auto &staged = scene.all();
-    auto after = snapshot(staged, next);
-    auto valid = Scene::validate(after);
-    if (!valid) {
-        auto err = valid.error();
-        err.operation = batch.size() - 1;
-        return err;
-    }
     History history{std::string(name.empty() ? describe(batch.front()).label : name), {}};
     for (const auto &[id, e] : original) {
         auto dest = get(staged, id);
@@ -444,13 +446,13 @@ Result<Receipt> CommandBus::execute_whole_scene(std::span<const Command> batch, 
     for (const auto &[id, e] : staged)
         if (!original.contains(id))
             history.deltas.push_back({id, std::nullopt, e});
-    if (history.deltas.empty() && after.next_id == before.next_id) {
+    if (history.deltas.empty() && next == before.next_id) {
         receipt.revision = revision_;
         return receipt;
     }
-    auto applied = scene_.commit(after);
-    if (!applied)
-        return applied.error();
+    // The commit checks the whole scene before it changes anything.
+    if (auto applied = scene_.commit(snapshot(scene.take(), next)); !applied)
+        return at(applied, batch.size() - 1);
     const std::size_t changed = history.deltas.size();
     return finish(std::move(history), std::move(receipt), changed);
 }

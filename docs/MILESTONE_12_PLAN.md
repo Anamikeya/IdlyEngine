@@ -1171,3 +1171,39 @@ whole-scene way in the same test, once each in three runs, but for the audit's r
 - **Builds and tests** (`docs/evidence/m12-builds/slice1c/`): Windows and Android, all of the engine's code compiled again,
   0 warnings; 1,076 of 1,076 tests on that build, slice 1b's 1,074 among them. `creation_and_flecs` counts 20 commands
   instead of 19. The APKs were built, not run.
+
+**Slice 1d, reading and writing scenes: done** (2026-12-25, on `8037806`; `docs/evidence/m12-scale/slice1d/`). The bytes of a
+saved scene, what is read and every refusal are as before, but for the words of a refusal on a stream that throws while it is
+read, which the engine never makes (`slice1d/README.txt`).
+- **Writer:** numbers go through `std::to_chars` at 17 digits into memory, whole ones as integers. The 256 MiB limit is as F3
+  made it.
+- **Reader:** 64 KiB of the stream at a time, tokens looked at where they lie, instead of the whole file as one `string_view`
+  (2.2): it needs no memory for the file, and refuses a file that is not a scene without reading it all. Numbers still go
+  through `std::from_chars`; short decimals take one exact division, which gives the same value. Nothing depends on the locale.
+- **The whole-scene check** (`matrices` in `Scene.cpp`) uses places in the scene instead of maps, and `ReplaceScene` no longer
+  copies and checks the scene once more than it has to. This goes beyond the `Serialization.cpp` of section 3: with only the
+  reader and writer changed, opening took 226 ms, and 254 to 256 turned and scaled, over the target (`timed_tests.txt`).
+- **Checked** against the code of `8037806` itself, 156,597 results: every `.scene` in the repository, 4,000 random scenes with
+  every component and numbers of any bits (2,547 valid and written; the refusals of the other 1,453 match), 150,000 damaged
+  texts and files around 256 MiB: identical, messages included (`slice1d/trace.txt`); slice 1c's trace of commits is
+  identical too. In `engine_core_tests`: numbers against an `ostream` and against `from_chars`, scenes read in pieces, cut short, from a breaking stream and under a locale with a comma, and the words
+  of the reader's refusals. 17 parts broken on purpose each make a test fail.
+
+| Criterion 10 at 20,000 entities (5800X / -) | Before | Now |
+|---|---|---|
+| Open, <= 250 ms: the audit's pieces | 566 to 572 | **185 to 188 ms** (asserted) |
+| Open: turned and scaled, numbers of 17 digits | 751 to 752 | **211 to 215 ms** (asserted) |
+| Save, <= 200 ms: the audit's pieces | 459 to 466 | **53 to 55 ms** (asserted) |
+| Save: turned and scaled | 502 to 505 | **68 to 69 ms** (asserted) |
+
+Medians of 9, before in three runs and now in six, through `EditorSession` with the file. Of the open, reading takes 58 ms (85
+turned), the `ReplaceScene` about 115. The test asserts one round of them; a miss fails.
+- **Three earlier runs missed**, not counted above (nor is the one that passed beside them, 189 and 218 ms): opens of 298 and 355 ms with the final engine code, and of 411 ms before
+  the last change to `ReplaceScene`. In those rounds every part was slower, including the scene copy, which this slice does not
+  touch; cause not identified, other load suspected. The test can fail that way again, and prints the copy's time to tell.
+- **Over MCP** (5800X / 3080) `scene_open` takes a round trip of 187 ms and `scene_save` 94 on the generated district, up to a
+  frame of 36 ms in each. The editor before this slice was not measured this way again.
+- **Not verified:** how the phone's `from_chars` reads subnormal numbers. The reader used it before too, so nothing changes; the
+  new test leaves subnormals out of reading back where the library refuses them.
+- **Builds and tests** (`docs/evidence/m12-builds/slice1d/`): Windows and Android, all of the engine's code compiled again,
+  0 warnings; 1,077 of 1,077 tests, slice 1c's 1,076 among them; the reference JSON is identical. The APKs were built, not run.

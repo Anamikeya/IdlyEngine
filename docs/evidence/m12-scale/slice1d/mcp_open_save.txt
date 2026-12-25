@@ -1,0 +1,7 @@
+engine_editor.exe 8cbbf9b0bb904fe5, other programs' CPU use before 11 %
+20007 entities; round trips in ms, median (least to most) of 11
+editor_status                        35.6 (34.8 to 43.2)
+scene_open                          187.3 (171.6 to 199.3)
+scene_save                           93.5 (92.3 to 100.8)
+district.scene 5572049 bytes, as saved 7887823
+other programs' CPU use after 9 %

@@ -6,7 +6,9 @@ current version, `engine::scene_format_version` (8). The reader accepts versions
 ## Version 8
 
 Line-based UTF-8 text, tokens separated by whitespace, numbers in the classic C locale. Doubles are written with
-`max_digits10`, so a save/load round trip is exact.
+`max_digits10` (17 digits, as `%.17g`), so a save/load round trip is exact. Numbers are read and written with
+`std::from_chars` and `std::to_chars` and short cuts that give the same values and bytes, whatever the locale (Milestone 12;
+`engine_core_tests` compares them with `from_chars` and an `ostream`).
 
 ```
 ENGINE_SCENE 8 <next_id> <entity_count>

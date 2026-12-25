@@ -288,13 +288,12 @@ Result<WorldTransform> world_matrix(const WorldTransform *parent, const Transfor
             return fail(ErrorCode::InvalidArgument, "World transform overflow");
     return value;
 }
-Result<std::map<EntityId, WorldTransform>> matrices(const SceneSnapshot &s) {
+// Each entity's world matrix, in the scene's order, once the whole scene is checked.
+Result<std::vector<WorldTransform>> matrices(const SceneSnapshot &s) {
     if (s.entities.size() > Scene::max_entities)
         return fail(ErrorCode::InvalidArgument, "Scene entity limit exceeded");
     if (s.next_id == 0)
         return fail(ErrorCode::InvalidArgument, "next_id must be nonzero");
-    std::map<EntityId, const EntityRecord *> records;
-    std::map<EntityId, std::vector<EntityId>> children;
     EntityId previous = 0;
     for (const auto &e : s.entities) {
         if (e.id <= previous || e.id >= s.next_id)
@@ -303,25 +302,46 @@ Result<std::map<EntityId, WorldTransform>> matrices(const SceneSnapshot &s) {
         previous = e.id;
         if (auto checked = check_entity(e); !checked)
             return checked.error();
-        records.emplace(e.id, &e);
-        children[e.parent].push_back(e.id);
     }
-    for (const auto &e : s.entities)
-        if (e.parent && !records.contains(e.parent))
+    constexpr std::size_t root = static_cast<std::size_t>(-1);
+    std::vector<std::size_t> parents(s.entities.size(), root); // Places in the scene, not IDs.
+    for (std::size_t i = 0; i < s.entities.size(); ++i) {
+        const EntityId parent = s.entities[i].parent;
+        if (!parent)
+            continue;
+        const auto it = std::ranges::lower_bound(s.entities, parent, {}, &EntityRecord::id);
+        if (it == s.entities.end() || it->id != parent)
             return fail(ErrorCode::NotFound, "Parent entity does not exist");
-    std::vector<EntityId> queue = children[0];
-    std::map<EntityId, WorldTransform> out;
-    for (std::size_t i = 0; i < queue.size(); ++i) {
-        const auto &e = *records.at(queue[i]);
-        auto world = world_matrix(e.parent ? &out.at(e.parent) : nullptr, e.transform);
-        if (!world)
-            return world.error();
-        out.emplace(e.id, world.value());
-        const auto it = children.find(e.id);
-        if (it != children.end())
-            queue.insert(queue.end(), it->second.begin(), it->second.end());
+        parents[i] = static_cast<std::size_t>(it - s.entities.begin());
     }
-    if (out.size() != s.entities.size())
+    // Up from each entity to one whose world is known, or the root, then down again. A walk that meets itself is a cycle;
+    // what hangs in one has no world, and an overflow anywhere else is told before it.
+    enum class State : std::uint8_t { New, Walked, Done, Cyclic };
+    std::vector<State> states(s.entities.size(), State::New);
+    std::vector<WorldTransform> out(s.entities.size());
+    std::vector<std::size_t> path;
+    bool cycle = false;
+    for (std::size_t i = 0; i < s.entities.size(); ++i) {
+        path.clear();
+        std::size_t at = i;
+        for (; at != root && states[at] == State::New; at = parents[at]) {
+            states[at] = State::Walked;
+            path.push_back(at);
+        }
+        const bool rooted = at == root || states[at] == State::Done;
+        cycle = cycle || !rooted;
+        for (auto down = path.rbegin(); down != path.rend(); ++down) {
+            states[*down] = rooted ? State::Done : State::Cyclic;
+            if (!rooted)
+                continue;
+            const std::size_t parent = parents[*down];
+            auto world = world_matrix(parent == root ? nullptr : &out[parent], s.entities[*down].transform);
+            if (!world)
+                return world.error();
+            out[*down] = world.value();
+        }
+    }
+    if (cycle)
         return fail(ErrorCode::Cycle, "Transform hierarchy contains a cycle");
     return out;
 }
@@ -801,21 +821,19 @@ Result<void> Scene::commit(const SceneSnapshot &s) {
     auto &w = world_.native();
     // Only the owner thread can observe this commit. Native observers must not emit external
     // effects.
-    std::map<EntityId, const EntityRecord *> desired;
-    for (const auto &e : s.entities)
-        desired.emplace(e.id, &e);
     for (auto it = entities_.begin(); it != entities_.end();) {
-        if (!desired.contains(it->first)) {
+        if (!std::ranges::binary_search(s.entities, it->first, {}, &EntityRecord::id)) { // matrices() found them sorted.
             note_local(it->first, w.entity(it->second).get<Transform>());
             w.entity(it->second).destruct();
             it = entities_.erase(it);
         } else
             ++it;
     }
-    for (const auto &record : s.entities) {
+    for (std::size_t i = 0; i < s.entities.size(); ++i) {
+        const auto &record = s.entities[i];
         write(record);
         auto e = w.entity(entities_.at(record.id));
-        const auto &desired_transform = transforms.value().at(record.id);
+        const auto &desired_transform = transforms.value()[i];
         if (!e.has<WorldTransform>() || e.get<WorldTransform>().matrix != desired_transform.matrix) {
             note_world(record.id);
             e.set<WorldTransform>(desired_transform);

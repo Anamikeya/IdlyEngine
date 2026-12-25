@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -1685,4 +1686,76 @@ ENGINE_TEST(structural_edits_of_twenty_thousand_pieces_meet_their_times) {
 	for (const auto& [what, times] : took)
 		if (const double middle = median(times); middle >= 2) test::report_failure(__FILE__, __LINE__, what + " takes " + std::to_string(middle) + " ms");
 #endif
+}
+// Milestone 12, criterion 10 at 20,000 entities on the reference PC (5800X): opening a scene file at or under 250 ms and
+// saving it at or under 200 ms, as the editor does them, file and all. Two scenes: the audit's pieces, and the same turned
+// and scaled, whose numbers nearly all take 17 digits. Medians of 9 in one round, asserted: a miss fails, whatever else the
+// machine does. What the parts cost is printed; the scene's copy tells a slow machine (17 to 19 ms there) from a slow reader.
+ENGINE_TEST(opening_and_saving_twenty_thousand_pieces_meets_its_times) {
+	const auto folder = fresh_folder("open-save");
+	for (const bool turned : {false, true}) {
+		SceneSnapshot scene;
+		scene.next_id = 20001;
+		for (int i = 0; i < 20000; ++i) {
+			EntityRecord e{EntityId(i + 1), "Piece_" + std::to_string(i), 0, {}, {}};
+			e.transform.position = {double(i % 141) * 2.1, 0, double(i / 141) * 2.1};
+			auto& parts = e.components;
+			parts.mesh = MeshComponent{};
+			parts.mesh->mesh_asset = AssetRef{0x1000 + std::uint64_t(i % 200), "Models/district/piece_" + std::to_string(i % 200) + ".glb"};
+			parts.mesh->material = AssetRef{0x9000 + std::uint64_t(i % 20), "Materials/district_" + std::to_string(i % 20) + ".material"};
+			parts.body = RigidBodyComponent{};
+			parts.body->kind = BodyKind::Static;
+			ColliderComponent box;
+			box.half_extents = {double(2 + i % 7), double(3 + i % 11), double(2 + i % 5)};
+			if (turned) {
+				const double half = 0.1 + i * 0.00015;
+				e.transform.position.y = std::sin(i * 0.7);
+				e.transform.rotation = {0, std::sin(half), 0, std::cos(half)};
+				e.transform.scale = {1 + i / 30001.0, 1 + i / 30011.0, 1 + i / 30013.0};
+				parts.mesh->color = {i / 20011.0, i / 20021.0, i / 20023.0};
+				box.center = {i / 7001.0, i / 7013.0, i / 7019.0};
+				box.half_extents = {1 + i / 7027.0, 1 + i / 7039.0, 1 + i / 7043.0};
+			}
+			parts.colliders.push_back(std::move(box));
+			scene.entities.push_back(std::move(e));
+		}
+		const auto file = folder / (turned ? "turned.scene" : "plain.scene");
+		std::vector<double> opened, saved, read, replaced, copied, written;
+		for (int i = 0; i < 9; ++i) {
+			std::ostringstream out;
+			written.push_back(ms([&] { ENGINE_REQUIRE(static_cast<bool>(write_scene(out, scene))); }));
+			if (i == 0) std::ofstream(file, std::ios::binary) << out.view();
+			std::istringstream in(out.str());
+			std::optional<Result<SceneSnapshot>> back;
+			read.push_back(ms([&] { back.emplace(read_scene(in)); }));
+			ENGINE_REQUIRE(static_cast<bool>(*back));
+			ENGINE_CHECK(back->value() == scene);
+			Scene target;
+			commands::CommandBus bus(target);
+			replaced.push_back(ms([&] {
+				ENGINE_REQUIRE(static_cast<bool>(bus.execute({"test", 3}, 0, commands::ReplaceScene{std::move(back->value())})));
+			}));
+			copied.push_back(ms([&] { ENGINE_CHECK_EQ(target.snapshot().entities.size(), std::size_t(20000)); }));
+
+			EditorSession s;
+			opened.push_back(ms([&] { ENGINE_REQUIRE(s.load(file)); }));
+			ENGINE_CHECK_EQ(s.scene().size(), std::size_t(20000));
+			const auto to = folder / "saved.scene";
+			saved.push_back(ms([&] { ENGINE_REQUIRE(s.save(to)); }));
+			std::ifstream stream(to, std::ios::binary);
+			std::ostringstream bytes;
+			bytes << stream.rdbuf();
+			ENGINE_CHECK(bytes.view() == out.view());
+		}
+		std::cout << "20000 pieces" << (turned ? ", turned and scaled" : "") << " (" << std::filesystem::file_size(file) << " bytes), median (most): open "
+				  << median(opened) << " (" << std::ranges::max(opened) << ") ms, save " << median(saved) << " (" << std::ranges::max(saved)
+				  << ") ms; of these, medians: read " << median(read) << ", replace the scene " << median(replaced) << "; copy the scene " << median(copied)
+				  << ", write " << median(written) << " ms\n";
+#ifdef NDEBUG // An unoptimized build is not what the times are for.
+		ENGINE_CHECK(median(opened) <= 250);
+		ENGINE_CHECK(median(saved) <= 200);
+#endif
+	}
+	std::error_code ignored;
+	std::filesystem::remove_all(folder, ignored);
 }
