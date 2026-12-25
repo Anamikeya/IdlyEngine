@@ -215,6 +215,13 @@ PropertyTable<RagdollBone> make_ragdoll_bone() {
         field<T>("twist_degrees", "Twist (deg)", "Ragdoll Bone", "How far it may turn about itself, either way. -1 is the ragdoll's.", PropertyType::Number, &T::twist_degrees, {-1, 178, 0.5, "%.1f"}),
     }};
 }
+PropertyTable<InstancesComponent> make_instances() {
+    using T = InstancesComponent;
+    return {"Instance Set", {
+        choice<T>("collide", "Collides as", "Instances", "What each placement of the mesh collides with in Play: nothing, its box, its convex hull or its triangles. Mesh needs scales above 0.", &T::collide, 0, {"None", "Box", "Hull", "Mesh"}),
+        field<T>("cast_shadows", "Cast shadows", "Instances", "Whether the placements cast shadows.", PropertyType::Bool, &T::cast_shadows),
+    }};
+}
 }
 std::string property_to_text(const PropertyValue &value) {
     std::ostringstream out;
@@ -267,4 +274,5 @@ const PropertyTable<AnimatorComponent> &animator_properties() { static const aut
 const PropertyTable<AttachToBoneComponent> &attach_properties() { static const auto table = make_attach(); return table; }
 const PropertyTable<RagdollComponent> &ragdoll_properties() { static const auto table = make_ragdoll(); return table; }
 const PropertyTable<RagdollBone> &ragdoll_bone_properties() { static const auto table = make_ragdoll_bone(); return table; }
+const PropertyTable<InstancesComponent> &instances_properties() { static const auto table = make_instances(); return table; }
 } // namespace engine::editor

@@ -297,9 +297,9 @@ ENGINE_TEST(line_reader_splits_a_stream_into_messages)
 ENGINE_TEST(tool_table_has_every_tool_of_the_plan_once)
 {
 	const std::set<std::string> planned{"editor_status", "log_read", "commands_list", "command_run", "scene_entities", "entity_get", "entity_create",
-		"entity_set", "entity_delete", "entity_reparent", "select", "undo", "redo", "scene_open", "scene_save", "assets_list", "asset_info",
+		"entity_set", "entity_delete", "entity_reparent", "instances_get", "instances_set", "select", "undo", "redo", "scene_open", "scene_save", "assets_list", "asset_info",
 		"asset_assign", "material_create", "material_set", "script_read", "script_check", "script_write", "play", "stop", "pause", "step",
-		"game_input", "game_state", "viewport_capture", "camera_focus"};
+		"game_input", "game_state", "viewport_capture", "camera_focus"}; // instances_get and instances_set: Milestone 12, slice 2a.
 	std::set<std::string> listed, ready;
 	for (const auto& tool : tool_table()) {
 		ENGINE_CHECK(listed.insert(std::string(tool.name)).second);
@@ -311,7 +311,7 @@ ENGINE_TEST(tool_table_has_every_tool_of_the_plan_once)
 	// Slice 2 ran the read tools, slice 3 the rest: every tool runs now.
 	ENGINE_CHECK((ready == planned));
 	// The tools that only read say so to the client; the changes are those of the plan.
-	const std::set<std::string> reads{"editor_status", "log_read", "commands_list", "scene_entities", "entity_get", "assets_list", "asset_info",
+	const std::set<std::string> reads{"editor_status", "log_read", "commands_list", "scene_entities", "entity_get", "instances_get", "assets_list", "asset_info",
 		"script_read", "script_check", "game_state", "viewport_capture"};
 	for (const auto& tool : tool_table()) ENGINE_CHECK(tool.changes == !reads.contains(std::string(tool.name)));
 	ENGINE_CHECK(find_tool("nope") == nullptr);
@@ -373,11 +373,37 @@ ENGINE_TEST(tool_arguments_are_checked_against_the_schema)
 	ENGINE_CHECK(!not_object);
 }
 
+// Milestone 12, slice 2a: the objects in an argument's list are checked too, member by member, and the refusal says where.
+ENGINE_TEST(objects_inside_arguments_are_checked_against_the_schema)
+{
+	const auto& set = *find_tool("instances_set");
+	ENGINE_CHECK(check_arguments(set, parsed("{\"id\":1,\"instance_revision\":5,\"set\":[{\"index\":0,\"position\":[1,2,3]},{\"index\":65535,\"rotation\":[0,0,0,1]}],"
+	                                          "\"remove\":[1,2],\"add\":[{\"position\":[0,0,0],\"rotation\":[0,90,0],\"scale\":[1,1,1]}]}")));
+	const auto refused = [&](std::string_view arguments, std::string_view why) {
+		const auto checked = check_arguments(set, parsed(arguments));
+		ENGINE_REQUIRE(!checked);
+		if (!mentions(checked.error().message, why)) engine::test::report_failure(__FILE__, __LINE__, checked.error().message);
+	};
+	refused("{\"id\":1,\"add\":[{\"scale\":[1,1,1]}]}", "\"add\"[0] needs \"position\"");
+	refused("{\"id\":1,\"set\":[{\"position\":[1,1,1]}]}", "\"set\"[0] needs \"index\"");
+	refused("{\"id\":1,\"add\":[{\"position\":[1,1,1]},{\"position\":[1,1,1],\"size\":2}]}", "\"add\"[1] has no \"size\"");
+	refused("{\"id\":1,\"add\":[{\"position\":[1,1]}]}", "\"add\"[0].position needs at least 3 items");
+	refused("{\"id\":1,\"add\":[{\"position\":[1,1,\"1\"]}]}", "\"add\"[0].position[2] must be a number");
+	refused("{\"id\":1,\"add\":[{\"position\":[1,1,1],\"rotation\":[1,2,3,4,5]}]}", "takes at most 4 items");
+	refused("{\"id\":1,\"add\":[7]}", "\"add\"[0] must be an object");
+	refused("{\"id\":1,\"add\":[]}", "needs at least 1 items");
+	refused("{\"id\":1,\"remove\":[65536]}", "\"remove\"[0] must be at most 65535");
+	refused("{\"id\":1,\"set\":[{\"index\":-1}]}", "\"set\"[0].index must be at least 0");
+	refused("{\"id\":1,\"set\":[{\"index\":0.5}]}", "\"set\"[0].index must be an integer");
+	// An object whose members the schema does not name takes any, as before.
+	ENGINE_CHECK(check_arguments(*find_tool("game_input"), parsed("{\"axes\":{\"anything\":0.5}}")));
+}
+
 // Milestone 11 slice 4: the script tools take animation graphs too. script_check gains an optional `model` (a string);
-// the other arguments and the tool count stay as they were.
+// the other arguments stay as they were (31 tools then; Milestone 12's slice 2a added instances_get and instances_set).
 ENGINE_TEST(script_check_takes_an_optional_model_for_animation_graphs)
 {
-	ENGINE_CHECK_EQ(tool_table().size(), std::size_t{31});
+	ENGINE_CHECK_EQ(tool_table().size(), std::size_t{33});
 	const auto& check = *find_tool("script_check");
 	auto schema = parse_json(check.input_schema);
 	ENGINE_REQUIRE(schema);

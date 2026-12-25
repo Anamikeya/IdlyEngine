@@ -2106,3 +2106,183 @@ ENGINE_TEST(script_tools_read_check_and_write_animation_graphs_and_play_shows_th
 	}
 	std::filesystem::remove_all(folder);
 }
+
+// Milestone 12, slice 2a: instance sets through the tools.
+namespace {
+const Json &component_of(const Json &entity, std::string_view kind)
+{
+	for (const auto &c : entity.find("components")->items())
+		if (c.find("component")->as_string() == kind) return c;
+	static const Json none;
+	return none;
+}
+Json placement(double x, double y = 0, double z = 0) { return Json::object({{"position", Json::array({x, y, z})}}); }
+// The x of every placement, as instances_get gives them page by page.
+std::vector<double> xs(Editor &e, EntityId id, int limit = 1000)
+{
+	std::vector<double> all;
+	Json cursor(0);
+	while (!cursor.is_null()) {
+		const auto page = e.call("instances_get", "{\"id\":" + std::to_string(id) + ",\"limit\":" + std::to_string(limit) + ",\"cursor\":" + remote::to_json(cursor) + "}");
+		for (const auto &item : page.find("instances")->items()) {
+			ENGINE_CHECK_EQ(count(*item.find("index")), std::uint64_t(all.size()));
+			all.push_back((*item.find("position"))[0].as_number());
+		}
+		cursor = *page.find("cursor");
+	}
+	return all;
+}
+} // namespace
+
+ENGINE_TEST(instance_sets_are_made_read_and_edited_as_one_undo_step_each)
+{
+	const auto folder = scratch("instances");
+	{
+		Editor e(folder, nullptr);
+		// A set is a component of an entity with a mesh; made empty, by the Inspector's text.
+		const auto made = one_step(e, "entity_create",
+			Json::object({{"name", "Rocks"}, {"position", Json::array({10.0, 0.0, 0.0})}, {"components", Json::array({"COMPONENT Instance Set\ncollide choice 1\n"})}}), "MCP: Create Rocks");
+		const auto id = EntityId(count(*made.find("id")));
+		const std::uint64_t key = id;
+		ENGINE_CHECK(mentions(e.refused("entity_create", "{\"name\":\"Bare\",\"mesh\":\"none\",\"components\":[\"COMPONENT Instance Set\\n\"]}"), "needs a mesh"));
+		const auto get = [&] { return component_of(e.call("entity_get", "{\"id\":" + std::to_string(id) + "}"), "instances"); };
+		auto entry = get();
+		ENGINE_CHECK(entry.find("text")->as_string() == "COMPONENT Instance Set\ncollide choice 1\ncast_shadows bool 1\n");
+		ENGINE_CHECK_EQ(count(*entry.find("count")), std::uint64_t{0});
+		ENGINE_CHECK(entry.find("bounds")->is_null());
+		// Added without a revision: nothing kept can land wrong. Euler degrees, a quaternion, and what is not given.
+		const auto added = one_step(e, "instances_set",
+			Json::object({{"id", key}, {"add", Json::array({placement(0),
+				Json::object({{"position", Json::array({1.0, 2.0, 3.0})}, {"rotation", Json::array({0.0, 90.0, 0.0})}, {"scale", Json::array({4.0, 1.0, 1.0})}}),
+				Json::object({{"position", Json::array({2.0, 0.0, 0.0})}, {"rotation", Json::array({0.0, 0.0, 1.0, 0.0})}}), placement(3)})}}),
+			"MCP: Edit Instances of Rocks");
+		ENGINE_CHECK_EQ(count(*added.find("count")), std::uint64_t{4});
+		ENGINE_CHECK_EQ(count(*added.find("first_added")), std::uint64_t{0});
+		const auto page = e.call("instances_get", "{\"id\":" + std::to_string(id) + "}");
+		ENGINE_CHECK_EQ(count(*page.find("total")), std::uint64_t{4});
+		ENGINE_CHECK_NEAR((*(*page.find("instances"))[1].find("rotation"))[1].as_number(), std::sqrt(0.5), 1e-12);
+		ENGINE_CHECK_NEAR((*(*page.find("instances"))[2].find("rotation"))[2].as_number(), 1.0, 1e-12);
+		ENGINE_CHECK_NEAR((*(*page.find("instances"))[3].find("scale"))[2].as_number(), 1.0, 1e-12);
+		// Bounds in the world: the entity is at x 10; the turned one's length of 4 lies along z.
+		entry = get();
+		ENGINE_CHECK_EQ(count(*entry.find("count")), std::uint64_t{4});
+		const Json low = *entry.find("bounds")->find("min"), high = *entry.find("bounds")->find("max");
+		ENGINE_CHECK_NEAR(low[0].as_number(), 9.5, 1e-9);
+		ENGINE_CHECK_NEAR(high[0].as_number(), 13.5, 1e-9);
+		ENGINE_CHECK_NEAR(high[1].as_number(), 2.5, 1e-9);
+		ENGINE_CHECK_NEAR(low[2].as_number(), -0.5, 1e-9);
+		ENGINE_CHECK_NEAR(high[2].as_number(), 5.0, 1e-9);
+		// Changed, removed and added in one call and one step, every index as it was read.
+		const auto revision = count(*page.find("instance_revision"));
+		ENGINE_CHECK_EQ(count(*entry.find("instance_revision")), revision);
+		const auto edited = one_step(e, "instances_set",
+			Json::object({{"id", key}, {"instance_revision", revision}, {"set", Json::array({Json::object({{"index", 3}, {"position", Json::array({30.0, 0.0, 0.0})}})})},
+				{"remove", Json::array({2, 0})}, {"add", Json::array({placement(40)})}}),
+			"MCP: Edit Instances of Rocks");
+		ENGINE_CHECK((xs(e, id) == std::vector<double>{1, 30, 40}));
+		ENGINE_CHECK_EQ(count(*edited.find("first_added")), std::uint64_t{2});
+		// What is not given of a placement stays.
+		const auto now = count(*e.call("instances_get", "{\"id\":" + std::to_string(id) + "}").find("instance_revision"));
+		e.call("instances_set", args(Json::object({{"id", key}, {"instance_revision", now}, {"set", Json::array({Json::object({{"index", 0}, {"position", Json::array({5.0, 5.0, 5.0})}})})}})));
+		const auto kept = e.s.scene().inspect(id)->components.instances->placements[0];
+		ENGINE_CHECK_NEAR(kept.scale.x, 4.0, 1e-12);
+		ENGINE_CHECK_NEAR(kept.rotation.y, std::sqrt(0.5), 1e-12);
+		// The set's own fields through entity_set, which leaves the placements, and what entity_get gives reads back as no change.
+		one_step(e, "entity_set", Json::object({{"id", key}, {"component", "COMPONENT Instance Set\ncollide choice 2\ncast_shadows bool 0\n"}}), "MCP: Edit Rocks");
+		{
+			const auto record = e.s.scene().inspect(id);
+			ENGINE_CHECK(record->components.instances->collide == InstanceCollision::Hull);
+			ENGINE_CHECK(!record->components.instances->cast_shadows);
+			ENGINE_CHECK_EQ(record->components.instances->placements.size(), std::size_t{3});
+		}
+		// Found by the component, saved and opened as it was, and dirty in between.
+		ENGINE_CHECK_EQ(count(*e.call("scene_entities", "{\"component\":\"instances\"}").find("total")), std::uint64_t{1});
+		const auto file = folder / "rocks.scene";
+		ENGINE_REQUIRE(e.s.save(file));
+		const auto saved = e.s.scene().snapshot().entities;
+		ENGINE_CHECK(!e.s.dirty());
+		e.call("instances_set", args(Json::object({{"id", key}, {"add", Json::array({placement(7)})}})));
+		ENGINE_CHECK(e.s.dirty());
+		e.call("undo");
+		ENGINE_CHECK(!e.s.dirty());
+		ENGINE_REQUIRE(e.s.load(file));
+		ENGINE_CHECK((e.s.scene().snapshot().entities == saved));
+		// Taken away as any component.
+		one_step(e, "entity_set", Json::object({{"id", key}, {"remove", "instances"}}), "MCP: Edit Rocks");
+		ENGINE_CHECK(!e.s.scene().inspect(id)->components.instances);
+		ENGINE_CHECK(mentions(e.refused("instances_get", "{\"id\":" + std::to_string(id) + "}"), "has no instance set"));
+		ENGINE_CHECK(mentions(e.refused("instances_set", args(Json::object({{"id", key}, {"add", Json::array({placement(7)})}}))), "has no instance set"));
+	}
+	std::filesystem::remove_all(folder);
+}
+
+ENGINE_TEST(a_stale_instance_revision_is_refused_and_indices_stay_true_through_undo)
+{
+	const auto folder = scratch("instances_stale");
+	{
+		Editor e(folder, nullptr);
+		Components parts;
+		parts.mesh = MeshComponent{};
+		std::vector<Transform> row(450);
+		for (std::size_t i = 0; i < row.size(); ++i) row[i].position.x = double(i);
+		parts.instances = InstancesComponent{InstanceCollision::None, true, InstanceList(row)};
+		ENGINE_REQUIRE(e.s.create("Row", 0, parts));
+		const auto id = e.find("Row");
+		const std::uint64_t key = id;
+		const auto revision = [&] { return count(*e.call("instances_get", "{\"id\":" + std::to_string(id) + ",\"limit\":1}").find("instance_revision")); };
+		const auto edit = [&](std::uint64_t at, const char *what, Json list) { return args(Json::object({{"id", key}, {"instance_revision", at}, {what, std::move(list)}})); };
+		const auto all = xs(e, id, 200); // Three pages.
+		ENGINE_CHECK_EQ(all.size(), std::size_t{450});
+		ENGINE_CHECK(e.call("instances_get", "{\"id\":" + std::to_string(id) + ",\"cursor\":9000}").find("instances")->size() == 0);
+		const auto refused = [&](const std::string &arguments, std::string_view why) {
+			const auto before = e.s.editor_scene().snapshot().entities;
+			const auto position = e.s.history_position();
+			const auto said = e.refused("instances_set", arguments);
+			if (!mentions(said, why)) engine::test::report_failure(__FILE__, __LINE__, said);
+			ENGINE_CHECK((e.s.editor_scene().snapshot().entities == before));
+			ENGINE_CHECK_EQ(e.s.history_position(), position);
+		};
+		const auto first = revision();
+		// A removal moves indices: what was read before it is refused, by set and by remove.
+		e.call("instances_set", edit(first, "remove", Json::array({0, 449, 200})));
+		const auto second = revision();
+		ENGINE_CHECK(second != first);
+		refused(edit(first, "remove", Json::array({5})), "numbered anew");
+		refused(edit(first, "set", Json::array({Json::object({{"index", 5}, {"position", Json::array({0.0, 0.0, 0.0})}})})), "Nothing was changed");
+		refused(edit(first, "add", Json::array({placement(1)})), "numbered anew"); // Given, it is held to.
+		ENGINE_CHECK_NEAR(xs(e, id)[0], 1.0, 0);
+		// Undo and redo move them again, so neither revision of before holds; what undo gives is as it was, index by index.
+		e.call("undo");
+		ENGINE_CHECK((xs(e, id) == all));
+		const auto third = revision();
+		ENGINE_CHECK(third != first && third != second);
+		refused(edit(second, "remove", Json::array({5})), "numbered anew");
+		e.call("redo");
+		refused(edit(third, "remove", Json::array({5})), "numbered anew");
+		refused(edit(second, "remove", Json::array({5})), "numbered anew");
+		// Changing, adding, moving the entity and its fields leave them where they are.
+		const auto stays = revision();
+		e.call("instances_set", edit(stays, "set", Json::array({Json::object({{"index", 5}, {"position", Json::array({0.0, 9.0, 0.0})}})})));
+		e.call("instances_set", edit(stays, "add", Json::array({placement(1000)})));
+		e.call("entity_set", "{\"id\":" + std::to_string(id) + ",\"position\":[1,2,3],\"component\":\"COMPONENT Instance Set\\ncast_shadows bool 0\\n\"}");
+		ENGINE_CHECK_EQ(revision(), stays);
+		// The running game's set is another: an index read while editing is not for it, nor the other way.
+		e.call("play");
+		refused(edit(stays, "remove", Json::array({5})), "numbered anew");
+		e.call("stop");
+		ENGINE_CHECK_EQ(revision(), stays);
+		// The other refusals.
+		refused("{\"id\":" + std::to_string(id) + "}", "needs \"set\", \"remove\" or \"add\"");
+		refused("{\"id\":" + std::to_string(id) + ",\"remove\":[1]}", "needs the \"instance_revision\"");
+		refused("{\"id\":" + std::to_string(id) + ",\"set\":[{\"index\":1}]}", "needs the \"instance_revision\"");
+		refused(edit(stays, "remove", Json::array({1, 448})), "Instance 448 does not exist: the set has 448");
+		refused(edit(stays, "remove", Json::array({1, 1})), "named twice");
+		refused(edit(stays, "set", Json::array({Json::object({{"index", 448}})})), "does not exist");
+		refused(edit(stays, "add", Json::array({Json::object({{"position", Json::array({0.0, 0.0, 0.0})}, {"scale", Json::array({0.0, 1.0, 1.0})}})})), "Instance 448: Scale must be invertible");
+		refused(edit(stays, "add", Json::array({Json::object({{"position", Json::array({0.0, 0.0, 0.0})}, {"rotation", Json::array({1.0, 1.0, 0.0, 0.0})}})})), "unit length");
+		// All of a call or none of it: a good change beside a bad removal.
+		refused(args(Json::object({{"id", key}, {"instance_revision", stays}, {"set", Json::array({Json::object({{"index", 0}, {"position", Json::array({77.0, 0.0, 0.0})}})})},
+			{"remove", Json::array({9999})}})), "does not exist");
+	}
+	std::filesystem::remove_all(folder);
+}

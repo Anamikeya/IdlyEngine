@@ -12,12 +12,15 @@
 #include <engine/remote/png.h>
 
 #include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
 #include <cctype>
 #include <charconv>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <set>
 #include <span>
@@ -106,6 +109,7 @@ constexpr ComponentName component_table[] = {
     {"attach", has_component<AttachToBoneComponent>},
     {"ragdoll", has_component<RagdollComponent>},
     {"script", has_component<ScriptComponent>},
+    {"instances", has_component<InstancesComponent>},
 };
 
 std::string ref_text(const AssetRef &ref) {
@@ -186,6 +190,7 @@ Json components_as_text(const EntityRecord &r) {
         for (const auto &p : c.script->properties) text += p.name + ' ' + script_value_text(p.value) + '\n';
         list.push(component("script", std::move(text)));
     }
+    if (c.instances) list.push(component("instances", component_to_text(instances_properties(), *c.instances))); // Tools::entity_get adds the rest.
     return list;
 }
 
@@ -399,6 +404,7 @@ Result<std::optional<ScriptEdit>> apply_component_text(std::string_view text, st
         else if (name == emitter_properties().name) { if (!c.emitter) c.emitter.emplace(); applied = apply(emitter_properties(), *c.emitter); }
         else if (name == animator_properties().name) { if (!c.animator) c.animator.emplace(); applied = apply(animator_properties(), *c.animator); }
         else if (name == attach_properties().name) { if (!c.attach) c.attach.emplace(); applied = apply(attach_properties(), *c.attach); }
+        else if (name == instances_properties().name) { if (!c.instances) c.instances.emplace(); applied = apply(instances_properties(), *c.instances); }
         else if (name == ragdoll_properties().name) { if (!c.ragdoll) c.ragdoll.emplace(); applied = apply(ragdoll_properties(), *c.ragdoll); ragdoll_bone = 0; }
         else if (name == ragdoll_bone_properties().name) {
             // In the order entity_get gives them, after their Ragdoll.
@@ -437,6 +443,7 @@ std::vector<commands::Command> commands_between(const EntityRecord &before, cons
     if (b.attach != a.attach) out.emplace_back(commands::SetAttachToBone{id, a.attach});
     if (b.ragdoll != a.ragdoll) out.emplace_back(commands::SetRagdoll{id, a.ragdoll});
     if (b.script != a.script) out.emplace_back(commands::SetScript{id, a.script});
+    if (b.instances != a.instances) out.emplace_back(commands::SetInstances{id, a.instances});
     return out;
 }
 
@@ -639,6 +646,27 @@ struct Tools {
                                               {"entities", std::move(page)}}));
     }
 
+    // The box around everything a set places, in the world: its mesh's at each placement. Null for an empty set.
+    Json instance_bounds(EntityId id, const InstancesComponent &set) const {
+        const auto world = s.scene().world_transform(id);
+        const auto mesh = s.local_bounds(id);
+        if (!world || !mesh || set.placements.empty()) return {};
+        const auto to_world = glm::make_mat4(world->matrix.data());
+        const glm::dvec3 low(mesh->first.x, mesh->first.y, mesh->first.z), high(mesh->second.x, mesh->second.y, mesh->second.z);
+        const auto middle = (low + high) / 2.0, half = (high - low) / 2.0;
+        glm::dvec3 lo(std::numeric_limits<double>::max()), hi(std::numeric_limits<double>::lowest());
+        set.placements.for_each([&](std::size_t, const Transform &t) {
+            const auto turned = to_world * glm::translate(glm::dmat4(1), glm::dvec3(t.position.x, t.position.y, t.position.z)) *
+                                glm::mat4_cast(glm::dquat(t.rotation.w, t.rotation.x, t.rotation.y, t.rotation.z));
+            const auto m = glm::scale(turned, glm::dvec3(t.scale.x, t.scale.y, t.scale.z));
+            const glm::dvec3 at(m * glm::dvec4(middle, 1));
+            const auto reach = glm::abs(glm::dvec3(m[0])) * half.x + glm::abs(glm::dvec3(m[1])) * half.y + glm::abs(glm::dvec3(m[2])) * half.z;
+            lo = glm::min(lo, at - reach);
+            hi = glm::max(hi, at + reach);
+        });
+        return Json::object({{"min", vec3(lo.x, lo.y, lo.z)}, {"max", vec3(hi.x, hi.y, hi.z)}});
+    }
+
     ToolResult entity_get(const Json &arguments) const {
         const auto &scene = s.scene();
         EntityId id = entity_id_argument(arguments, "id");
@@ -664,13 +692,45 @@ struct Tools {
             for (const auto child : *under) children.push(std::uint64_t(child));
         Json world;
         if (const auto w = scene.world_transform(id)) world = Json::object({{"position", vec3(w->matrix[12], w->matrix[13], w->matrix[14])}});
+        Json components = components_as_text(*record);
+        if (const auto &set = record->components.instances) {
+            Json &entry = components[components.size() - 1]; // components_as_text lists it last.
+            entry.set("count", std::uint64_t(set->placements.size()));
+            entry.set("instance_revision", scene.instance_revision(id));
+            entry.set("bounds", instance_bounds(id, *set));
+        }
         return ToolResult::json(Json::object({{"id", std::uint64_t(id)},
                                               {"name", record->name},
                                               {"parent", std::uint64_t(record->parent)},
                                               {"children", std::move(children)},
                                               {"selected", s.selected().contains(id)},
                                               {"world", std::move(world)},
-                                              {"components", components_as_text(*record)}}));
+                                              {"components", std::move(components)}}));
+    }
+
+    ToolResult instances_get(const Json &arguments) const {
+        const auto id = entity_id_argument(arguments, "id");
+        const auto entity = s.scene().view(id);
+        if (!entity) return ToolResult::error("No entity has the id " + std::to_string(id));
+        const auto *set = entity->get<InstancesComponent>();
+        if (!set) return ToolResult::error(entity->name() + no_instance_set);
+        const auto total = set->placements.size();
+        const auto cursor = std::size_t(integer_argument(arguments, "cursor", 0));
+        const auto end = cursor + std::min(std::size_t(integer_argument(arguments, "limit", 200)), total - std::min(cursor, total));
+        Json page = Json::array();
+        for (auto i = cursor; i < end; ++i) {
+            const auto &t = set->placements[i];
+            page.push(Json::object({{"index", std::uint64_t(i)},
+                                    {"position", vec3(t.position.x, t.position.y, t.position.z)},
+                                    {"rotation", Json::array({t.rotation.x, t.rotation.y, t.rotation.z, t.rotation.w})},
+                                    {"scale", vec3(t.scale.x, t.scale.y, t.scale.z)}}));
+        }
+        return ToolResult::json(Json::object({{"id", std::uint64_t(id)},
+                                              {"name", entity->name()},
+                                              {"instance_revision", s.scene().instance_revision(id)},
+                                              {"total", std::uint64_t(total)},
+                                              {"cursor", end < total ? Json(std::uint64_t(end)) : Json()},
+                                              {"instances", std::move(page)}}));
     }
 
     ToolResult assets_list(const Json &arguments) const {
@@ -809,6 +869,21 @@ struct Tools {
         return id;
     }
 
+    static constexpr const char *no_instance_set = " has no instance set; entity_set makes one with the component \"COMPONENT Instance Set\"";
+
+    static Quaternion euler_argument(const Json &degrees) {
+        const auto q = glm::dquat(glm::radians(glm::dvec3(degrees[0].as_number(), degrees[1].as_number(), degrees[2].as_number())));
+        return {q.x, q.y, q.z, q.w};
+    }
+
+    // What an item of instances_set gives of a placement, over `t`.
+    static void read_placement(const Json &item, Transform &t) {
+        if (const Json *p = item.find("position")) t.position = vec3_argument(*p);
+        if (const Json *r = item.find("rotation"))
+            t.rotation = r->size() == 3 ? euler_argument(*r) : Quaternion{(*r)[0].as_number(), (*r)[1].as_number(), (*r)[2].as_number(), (*r)[3].as_number()};
+        if (const Json *scale = item.find("scale")) t.scale = vec3_argument(*scale);
+    }
+
     static Vec3 vec3_argument(const Json &value) { return {value[0].as_number(), value[1].as_number(), value[2].as_number()}; }
 
     // A SCRIPT block applied to `c` as the Inspector would (assign_script, set_script_property), but checked strictly:
@@ -898,10 +973,7 @@ struct Tools {
                 if (after.name.empty()) return fail(ErrorCode::InvalidArgument, "A name cannot be empty");
             }
             if (const Json *p = arguments.find("position")) after.transform.position = vec3_argument(*p);
-            if (const Json *r = arguments.find("rotation")) {
-                const auto q = glm::dquat(glm::radians(glm::dvec3(r->items()[0].as_number(), r->items()[1].as_number(), r->items()[2].as_number())));
-                after.transform.rotation = {q.x, q.y, q.z, q.w};
-            }
+            if (const Json *r = arguments.find("rotation")) after.transform.rotation = euler_argument(*r);
             if (const Json *scale = arguments.find("scale")) after.transform.scale = vec3_argument(*scale);
             if (arguments.find("remove")) {
                 auto &c = after.components;
@@ -917,6 +989,7 @@ struct Tools {
                 else if (kind == "attach") { if (!c.attach) return missing(); c.attach.reset(); }
                 else if (kind == "ragdoll") { if (!c.ragdoll) return missing(); c.ragdoll.reset(); }
                 else if (kind == "script") { if (!c.script) return missing(); c.script.reset(); }
+                else if (kind == "instances") { if (!c.instances) return missing(); c.instances.reset(); }
                 else if (kind == "collider") { if (index >= c.colliders.size()) return missing(); c.colliders.erase(c.colliders.begin() + std::ptrdiff_t(index)); }
                 else if (kind == "behavior") { if (index >= c.behaviors.size()) return missing(); c.behaviors.erase(c.behaviors.begin() + std::ptrdiff_t(index)); }
             }
@@ -928,6 +1001,52 @@ struct Tools {
             if (const auto edits = commands_between(record, after); !edits.empty())
                 if (auto done = s.execute(edits, "Edit " + name); !done) return done.error();
             return Json::object({{"id", std::uint64_t(id.value())}});
+        });
+    }
+
+    ToolResult instances_set(const Json &arguments) {
+        auto id = existing(arguments, "id");
+        if (!id) return ToolResult::error(id.error().message);
+        const auto entity = s.scene().view(id.value());
+        const auto name = entity->name();
+        const auto *set = entity->get<InstancesComponent>();
+        if (!set) return ToolResult::error(name + no_instance_set);
+        const Json *changes = arguments.find("set"), *removes = arguments.find("remove"), *adds = arguments.find("add"), *revision = arguments.find("instance_revision");
+        if (!changes && !removes && !adds) return ToolResult::error("instances_set needs \"set\", \"remove\" or \"add\"");
+        if ((changes || removes) && !revision) return ToolResult::error("instances_set needs the \"instance_revision\" the indices were read with");
+        if (const auto now = s.scene().instance_revision(id.value()); revision && std::uint64_t(*revision->as_integer()) != now)
+            return ToolResult::error("The instances of " + name + " were numbered anew since instance_revision " + std::to_string(*revision->as_integer()) + " (it is " + std::to_string(now) +
+                                     " now), so an index may mean another placement. Nothing was changed; read them again with instances_get");
+        // The indices are all those the caller read: changes first, then removals, and what is added goes after both.
+        std::vector<commands::Command> edits;
+        if (changes) {
+            commands::SetInstanceTransforms edit{id.value(), {}, {}};
+            for (const auto &item : changes->items()) {
+                const auto index = std::uint32_t(integer_argument(item, "index", 0));
+                Transform t = index < set->placements.size() ? set->placements[index] : Transform{}; // The command refuses one past the end.
+                read_placement(item, t);
+                edit.indices.push_back(index);
+                edit.transforms.push_back(t);
+            }
+            edits.emplace_back(std::move(edit));
+        }
+        if (removes) {
+            commands::RemoveInstances edit{id.value(), {}};
+            for (const auto &item : removes->items()) edit.indices.push_back(std::uint32_t(item.as_integer().value_or(0)));
+            edits.emplace_back(std::move(edit));
+        }
+        if (adds) {
+            commands::AddInstances edit{id.value(), {}};
+            for (const auto &item : adds->items()) read_placement(item, edit.transforms.emplace_back());
+            edits.emplace_back(std::move(edit));
+        }
+        const auto what = "Edit Instances of " + name;
+        return change(what, LogLink::entity(id.value(), name), [&]() -> Result<Json> {
+            if (auto done = s.execute(edits, what); !done) return done.error();
+            const auto count = s.scene().view(id.value())->get<InstancesComponent>()->placements.size();
+            Json result = Json::object({{"id", std::uint64_t(id.value())}, {"count", std::uint64_t(count)}, {"instance_revision", s.scene().instance_revision(id.value())}});
+            if (adds) result.set("first_added", std::uint64_t(count - adds->size()));
+            return result;
         });
     }
 
@@ -1609,6 +1728,8 @@ ToolResult RemoteTools::dispatch(std::string_view name, const Json &args) {
     if (name == "entity_get") return tools.entity_get(args);
     if (name == "entity_create") return tools.entity_create(args);
     if (name == "entity_set") return tools.entity_set(args);
+    if (name == "instances_get") return tools.instances_get(args);
+    if (name == "instances_set") return tools.instances_set(args);
     if (name == "entity_delete") return tools.entity_delete(args);
     if (name == "entity_reparent") return tools.entity_reparent(args);
     if (name == "select") return tools.select(args);

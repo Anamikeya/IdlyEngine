@@ -15,7 +15,7 @@ ENGINE_SCENE 8 <next_id> <entity_count>
 ENTITY <id> <parent> "<name>" <px> <py> <pz> <qx> <qy> <qz> <qw> <sx> <sy> <sz>
 ...                                    (exactly entity_count ENTITY lines)
 COMPONENTS <component_count>
-<KIND> <entity> <fields...>            (exactly component_count lines)
+<KIND> <entity> <fields...>            (exactly component_count records)
 ```
 
 - `next_id`: the next stable entity ID the scene will allocate. IDs are never recycled: `next_id` only grows, also
@@ -24,11 +24,12 @@ COMPONENTS <component_count>
   scene keeps its `next_id`; it is not compacted on save.
 - `ENTITY`: stable ID, parent ID (0 = root), quoted name (`\"` and `\\` escapes, at most 256 bytes, no control
   characters), local translation, rotation quaternion (x, y, z, w) and scale.
-- `COMPONENTS`: at most one `MESH`, `CAMERA`, `LIGHT`, `BODY`, `ENVIRONMENT`, `EMITTER`, `ANIMATOR`, `ANIMGRAPH`, `ATTACH`, `RAGDOLL` and `SCRIPT`
+- `COMPONENTS`: at most one `MESH`, `CAMERA`, `LIGHT`, `BODY`, `ENVIRONMENT`, `EMITTER`, `ANIMATOR`, `ANIMGRAPH`, `ATTACH`, `RAGDOLL`, `SCRIPT` and `INSTANCES`
   per entity, and up to 64 `COLLIDER`, 64 `MATSLOT`, 16 `BEHAVIOR` and 256 `RAGBONE` records per entity. The writer sorts them by
   entity, then `MESH` with its `MATSLOT`s, `CAMERA`, `LIGHT`, `BODY`, `COLLIDER`, `ENVIRONMENT`, `BEHAVIOR`, `EMITTER`, `ANIMATOR`
-  with its `ANIMGRAPH`, `ATTACH`, `RAGDOLL` with its `RAGBONE`s, `SCRIPT`; the reader accepts any order, keeping colliders, behaviors and ragdoll bones in file
+  with its `ANIMGRAPH`, `ATTACH`, `RAGDOLL` with its `RAGBONE`s, `SCRIPT`, `INSTANCES`; the reader accepts any order, keeping colliders, behaviors and ragdoll bones in file
   order and slots sorted, except that a `RAGBONE` must come after its entity's `RAGDOLL`.
+  An `INSTANCES` record is one record, however many `I` lines it has: they are part of it and not counted here.
 
 ### Component records
 
@@ -51,6 +52,7 @@ Colors are sRGB in [0, 1], as picked in the editor. Renderers convert them to li
 | `RAGDOLL <entity> <trigger> <density> <swing> <twist> <friction>` | `trigger`: `0` on death, `1` on demand, `2` never; density in [1, 100000] kg/m³; swing in [0, 180] and twist in [0, 178] degrees; friction in [0, 10] | Turns the entity's skinned model into jointed bodies that fall from its pose. The bodies are generated from the skeleton when it falls and live in the run's physics, never in a scene: a capsule per long enough bone, sized from the skin, and ball joints that let each bone swing up to `swing` from its rest direction and turn up to `twist` about itself. `friction` is how much the joints resist turning, as a fraction of each part's own weight |
 | `RAGBONE <entity> "<bone>" <body> <radius> <density> <swing> <twist>` | joint name quoted, 1 to 256 bytes, each at most once per entity; `body`: `0` as generated, `1` a body of its own, `2` none; radius in [0, 100] m, `0` sized from the skin; density in [0, 100000], `0` the ragdoll's; swing `-1` or [0, 180], twist `-1` or [0, 178], `-1` the ragdoll's | Settings for one bone of the entity's `RAGDOLL`, over what is generated for it. With `body` none the bone has neither a body nor a capsule and only follows its parent |
 | `SCRIPT <entity> <script> <count> [<name> <type> <value>]...` | `script`: asset reference to a `.lua` file, or `-`; at most 64 values, each name 1 to 64 letters, digits or `_` not starting with a digit, at most once; `type` and value: `n` a finite number, `b` `0` or `1`, `t` quoted text of at most 4096 bytes without control characters, `v` three finite numbers, `c` four in [0, 1] (an sRGB color with linear alpha), `e` an entity ID (`0` none), `a` an asset reference | Runs a Lua script on the entity in Play and Simulate (Milestone 6). The values are those that differ from the defaults the script declares; the others come from the script, so changing a default there reaches every entity that kept it. A value for a property the script no longer declares is kept, so nothing is lost by renaming one. An entity value may name an entity that no longer exists; duplicating a subtree points the values naming its entities at their copies |
+| `INSTANCES <entity> <collide> <shadows> <count>`, then `count` lines `I <px> <py> <pz> <qx> <qy> <qz> <qw> <sx> <sy> <sz>` | `collide`: `none`, `box`, `hull` or `mesh`; `shadows`: `0` or `1`; `count`: 0 to 65,536, and at most 200,000 in all sets of a scene; each `I` line as an `ENTITY`'s translation, rotation and scale, with every scale above 0 when `collide` is `mesh`. Needs a `MESH` on the entity, before or after it | An instance set (Milestone 12, slice 2a): the entity's mesh placed `count` times, relative to the entity, without an entity each. A placement is addressed by its index, the order of the lines; it has no ID or name. `collide` is what each placement collides with, `shadows` whether they cast shadows. Slice 2a holds and edits them; they are drawn from slice 2b on and collide from slice 4 on |
 
 An asset reference is `-` (none), or the 16 hex digit asset ID followed by the quoted path inside the project's
 `Assets` folder (at most 1024 bytes, no control characters): `MESH 1 cube 1 1 1 0.65 0 6a1f0c3e9b2d4a01 "models/helmet.glb" - - 1 1`.
@@ -217,6 +219,10 @@ graph, so a scene without one is byte for byte what Milestone 10 wrote and every
 reader refuses a scene with one (`Unsupported component kind 'ANIMGRAPH'`) rather than misreading it. `ANIMATOR` lines
 are unchanged. The per-entity record cap grew by one with it.
 
+Milestone 12 (slice 2a) added the `INSTANCES` record in the same way, still version 8: a scene without an instance set is
+byte for byte what it was, and an older reader refuses one that has it with `Unsupported component kind 'INSTANCES'`. It
+gets as far as that name because the `I` lines are not counted in `COMPONENTS`. The per-entity record cap grew by one again.
+
 - **Version 7** (Milestone 5): no `SCRIPT` record.
 - **Version 6** (Milestone 4): no `EMITTER`, `ANIMATOR`, `ATTACH`, `RAGDOLL` or `RAGBONE` record.
 - **Version 5** (Milestone 3 slice S5): `MESH` has no material or UV scale, `LIGHT` no cones or shadows, `BODY` no rotation
@@ -243,6 +249,12 @@ Loading is all-or-nothing: a file that fails any check leaves the open scene unt
   written, so the editor never saves a file it cannot open (numbers are written with 17 significant digits, so a
   saved file can be longer than the one read).
 - At most `Scene::max_entities` (100,000) entities.
+- At most `max_instances_per_set` (65,536) instances in a set and `max_instances_per_scene` (200,000) in a scene. The reader
+  refuses by the count in the record's first line, before it reads or keeps a placement: "INSTANCES record with 65537
+  instances: at most 65536". Memory grows as the lines come, never from the count. A bad line is named: "Malformed I line 3
+  of 412 in the INSTANCES record of entity 7"; a placement with bad values by its index, from 0: "Instance 2: Scale must be
+  invertible". So is one whose world transform (the entity's times its own) is not finite, as an entity's is refused:
+  "Instance 2: World transform overflow".
 - Component records must name an existing entity, use a known kind and enumerator, have every field, and not
   repeat a kind for one entity. Kinds an entity may have several of are refused by count, with the limit:
   "Too many MATSLOT records for one entity: at most 64" (COLLIDER 64, MATSLOT 64, BEHAVIOR 16, RAGBONE 256), and a
@@ -254,5 +266,5 @@ Loading is all-or-nothing: a file that fails any check leaves the open scene unt
   scene it could not save.
 
 Tests: `Engine/Core/tests/CoreTests.cpp` (`serialization_roundtrip`, `components`, `malformed_serialization`,
-`bounded_parser_and_stream_flags`, `physics_components`, `asset_references`, `format_v6` to `format_v8_scripts`, `format_v8_animgraph`) and the editor's `persistence`,
+`bounded_parser_and_stream_flags`, `physics_components`, `asset_references`, `format_v6` to `format_v8_scripts`, `format_v8_animgraph`, `format_v8_instances`, `refusals_keep_their_words`) and the editor's `persistence`,
 `documents`, `components_and_rendering`, `physics_play`, `asset_workflow` and `acceptance_workflow` groups.

@@ -4,13 +4,14 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <string>
 #include <type_traits>
 namespace engine::commands {
 namespace {
-constexpr std::array<CommandDescriptor, 20> descriptors{
+constexpr std::array<CommandDescriptor, 24> descriptors{
     {{"entity.create", Capability::Edit, "name, transform, parent, optional new stable ID, components", "Create Entity"},
      {"entity.delete", Capability::Edit, "stable ID; deletes subtree", "Delete Entity"},
      {"entity.rename", Capability::Edit, "stable ID, name", "Rename Entity"},
@@ -30,7 +31,11 @@ constexpr std::array<CommandDescriptor, 20> descriptors{
      {"component.attach.set", Capability::Edit, "stable ID, joint name of the parent's model, or none to remove", "Change Attach To Bone"},
      {"component.ragdoll.set", Capability::Edit, "stable ID, ragdoll trigger, density, joint limits and friction, and settings per bone, or none to remove", "Change Ragdoll"},
      {"component.script.set", Capability::Edit, "stable ID, script asset and the property values that differ from its defaults, or none to remove", "Change Script"},
-     {"entity.create_many", Capability::Edit, "a list of entity.create, at least one, made in its order", "Create Entities"}}};
+     {"entity.create_many", Capability::Edit, "a list of entity.create, at least one, made in its order", "Create Entities"},
+     {"component.instances.set", Capability::Edit, "stable ID, instance set (collision, shadows, placements), or none to remove; needs a mesh", "Change Instance Set"},
+     {"instances.add", Capability::Edit, "stable ID of a set, finite TRS each, at least one; appended", "Add Instances"},
+     {"instances.remove", Capability::Edit, "stable ID of a set, indices, each once; later indices move down", "Remove Instances"},
+     {"instances.set", Capability::Edit, "stable ID of a set, indices, each once, and a finite TRS for each", "Change Instances"}}};
 struct Guard {
     bool &busy;
     explicit Guard(bool &b) : busy(b) {
@@ -80,8 +85,56 @@ constexpr bool in_place_command = !std::is_same_v<T, CreateEntity> && !std::is_s
 bool in_place(const Command &c) noexcept {
     return std::visit([](const auto &cmd) { return in_place_command<std::decay_t<decltype(cmd)>>; }, c);
 }
+// The places in `indices` by ascending index, once it is known that the set has each of them and none is named twice.
+Result<std::vector<std::size_t>> ascending(const std::vector<std::uint32_t> &indices, std::size_t size) {
+    if (indices.empty())
+        return fail(ErrorCode::InvalidArgument, "Changing instances needs at least one index");
+    std::vector<std::size_t> order(indices.size());
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    std::ranges::sort(order, {}, [&](std::size_t place) { return indices[place]; });
+    if (const auto last = indices[order.back()]; last >= size)
+        return fail(ErrorCode::NotFound, "Instance " + std::to_string(last) + " does not exist: the set has " + std::to_string(size) + ", counted from 0");
+    const auto twice = std::ranges::adjacent_find(order, {}, [&](std::size_t place) { return indices[place]; });
+    if (twice != order.end())
+        return fail(ErrorCode::InvalidArgument, "Instance " + std::to_string(indices[*twice]) + " is named twice");
+    return order;
+}
+// A command on the placements of a set. What they hold is checked when the batch is committed, as every transform is.
+template <class T> Result<void> change_placements(EntityRecord &e, const T &cmd) {
+    if (!e.components.instances)
+        return fail(ErrorCode::NotFound, "Entity has no instance set");
+    auto &placements = e.components.instances->placements;
+    if constexpr (std::is_same_v<T, AddInstances>) {
+        if (cmd.transforms.empty())
+            return fail(ErrorCode::InvalidArgument, "Adding instances needs at least one");
+        if (cmd.transforms.size() > max_instances_per_set - std::min(placements.size(), max_instances_per_set))
+            return fail(ErrorCode::InvalidArgument, "An instance set holds at most " + std::to_string(max_instances_per_set) + " instances, and this one would have " +
+                                                        std::to_string(placements.size() + cmd.transforms.size()));
+        placements.append(cmd.transforms);
+    } else {
+        if constexpr (std::is_same_v<T, SetInstanceTransforms>)
+            if (cmd.indices.size() != cmd.transforms.size())
+                return fail(ErrorCode::InvalidArgument, "Changing instances needs one transform for each index");
+        const auto order = ascending(cmd.indices, placements.size());
+        if (!order)
+            return order.error();
+        std::vector<std::uint32_t> indices;
+        indices.reserve(order.value().size());
+        for (const auto place : order.value())
+            indices.push_back(cmd.indices[place]);
+        if constexpr (std::is_same_v<T, SetInstanceTransforms>) {
+            std::vector<Transform> values;
+            values.reserve(order.value().size());
+            for (const auto place : order.value())
+                values.push_back(cmd.transforms[place]);
+            placements.set(indices, values);
+        } else
+            placements.remove(indices);
+    }
+    return {};
+}
 // What a command of one entity changes in its record.
-template <class T> void change(EntityRecord &e, const T &cmd) {
+template <class T> Result<void> change(EntityRecord &e, const T &cmd) {
     if constexpr (std::is_same_v<T, RenameEntity>)
         e.name = cmd.name;
     else if constexpr (std::is_same_v<T, SetTransform>)
@@ -112,8 +165,19 @@ template <class T> void change(EntityRecord &e, const T &cmd) {
         e.components.ragdoll = cmd.ragdoll;
     else if constexpr (std::is_same_v<T, SetScript>)
         e.components.script = cmd.script;
+    else if constexpr (std::is_same_v<T, SetInstances>) {
+        const auto was = std::move(e.components.instances);
+        e.components.instances = cmd.instances;
+        // A list from elsewhere may have grown from the same one as the set's own, so its numbering says nothing here.
+        if (auto &now = e.components.instances; now && !(was && now->placements == was->placements))
+            now->placements = now->placements.renumbered();
+        else if (now)
+            now->placements = was->placements;
+    } else if constexpr (std::is_same_v<T, AddInstances> || std::is_same_v<T, RemoveInstances> || std::is_same_v<T, SetInstanceTransforms>)
+        return change_placements(e, cmd);
     else
         static_assert(!sizeof(T), "not a command of one entity");
+    return {};
 }
 // What the commands of a batch work on, one after another: the whole scene as a copy, or the scene as it is with a copy
 // of only what the batch names. Both answer alike, so a command does not know which it has.
@@ -125,11 +189,20 @@ class WholeScene {
     std::size_t size() const { return records_.size(); }
     bool contains(EntityId id) const { return records_.contains(id); }
     std::optional<EntityRecord> copy(EntityId id) const { return get(records_, id); }
-    // Changes an entity it has.
-    template <class Change> void edit(EntityId id, const Change &apply) { apply(records_.at(id)); }
+    // Changes an entity it has. `apply` gives a Result: once it refuses, the batch is over and the copy with it.
+    template <class Change> Result<void> edit(EntityId id, const Change &apply) { return apply(records_.at(id)); }
     void add(EntityRecord e) { records_.emplace(e.id, std::move(e)); }
     void erase(EntityId id) { records_.erase(id); }
-    void replace(const SceneSnapshot &s) { records_ = records(s); }
+    void replace(const SceneSnapshot &s) {
+        auto now = records(s);
+        // As for SetInstances: a list of a scene from elsewhere may have grown from the same one as the set's own. Renumbered
+        // here, and so in the history too, it is told from the set's own when the replacement is undone and redone as well.
+        // Where the placements are the same, the scene sees that and keeps the revision.
+        for (auto &entry : now)
+            if (auto &set = entry.second.components.instances)
+                set->placements = set->placements.renumbered();
+        records_ = std::move(now);
+    }
     // Every entity's children as they are now, ascending.
     auto children() const {
         std::map<EntityId, std::vector<EntityId>> all;
@@ -160,18 +233,20 @@ class PartOfScene {
         const auto found = touched_.find(id);
         return found == touched_.end() ? scene_.inspect(id) : found->second;
     }
-    template <class Change> void edit(EntityId id, const Change &apply) {
+    template <class Change> Result<void> edit(EntityId id, const Change &apply) {
         auto found = touched_.find(id);
         if (found == touched_.end()) {
             found = touched_.emplace(id, scene_.inspect(id)).first;
             under_[found->second->parent].insert(id);
         }
         const EntityId was = found->second->parent;
-        apply(*found->second);
+        if (auto applied = apply(*found->second); !applied)
+            return applied;
         if (const EntityId now = found->second->parent; now != was) {
             under_[was].erase(id);
             under_[now].insert(id);
         }
+        return {};
     }
     void add(EntityRecord e) {
         const EntityId id = e.id;
@@ -274,15 +349,19 @@ template <class Staged> Result<void> run(Staged &staged, const Command &command,
                         staged.add(std::move(copy));
                     }
                     // A script property naming an entity of the subtree now names its copy, as the parents do.
-                    for (const auto &entry : copy_of)
-                        staged.edit(entry.second, [&](EntityRecord &copy) {
+                    for (const auto &entry : copy_of) {
+                        auto linked = staged.edit(entry.second, [&](EntityRecord &copy) -> Result<void> {
                             if (!copy.components.script)
-                                return;
+                                return {};
                             for (auto &property : copy.components.script->properties)
                                 if (auto *link = std::get_if<EntityLink>(&property.value))
                                     if (const auto copied = copy_of.find(link->id); copied != copy_of.end())
                                         link->id = copied->second;
+                            return {};
                         });
+                        if (!linked)
+                            return linked;
+                    }
                 } else if constexpr (std::is_same_v<T, DeleteEntity>) {
                     const auto children = staged.children();
                     std::vector<EntityId> remove{cmd.id};
@@ -297,7 +376,7 @@ template <class Staged> Result<void> run(Staged &staged, const Command &command,
                         staged.erase(id);
                     }
                 } else
-                    staged.edit(cmd.id, [&](EntityRecord &e) { change(e, cmd); });
+                    return staged.edit(cmd.id, [&](EntityRecord &e) { return change(e, cmd); });
                 return {};
             }
         },
@@ -521,12 +600,16 @@ Result<Receipt> CommandBus::execute_in_place(std::span<const Command> batch, std
             original.emplace(id, *record);
             it = staged.emplace(id, std::move(*record)).first;
         }
-        std::visit(
-            [&](const auto &cmd) {
+        auto done = std::visit(
+            [&](const auto &cmd) -> Result<void> {
                 if constexpr (in_place_command<std::decay_t<decltype(cmd)>>)
-                    change(it->second, cmd);
+                    return change(it->second, cmd);
+                else
+                    return {};
             },
             batch[index]);
+        if (!done)
+            return at(done, index);
     }
     History history{std::string(name.empty() ? describe(batch.front()).label : name), {}};
     std::map<EntityId, EntityRecord> changed;

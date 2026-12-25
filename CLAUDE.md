@@ -166,6 +166,8 @@ ENVIRONMENT, EMITTER, ANIMATOR, ATTACH, RAGDOLL, RAGBONE   see the writer for th
 ANIMGRAPH <id> <graph ref>                              an animator's .animgraph; only with a graph, needs the ANIMATOR (M11)
 BEHAVIOR <id> <type> <n> <key value>...                 built-in game rules (Engine/Gameplay/src/game.cpp)
 SCRIPT <id> <script ref> <n> <name value>...            values: n 1.5 | b 1 | t "text" | v x y z | c r g b a | e <entity id> | a <ref>
+INSTANCES <id> <none|box|hull|mesh> <shadows 0|1> <n>    then n lines I <px py pz> <qx qy qz qw> <sx sy sz>: the entity's MESH placed n times;
+                                                        one record in COMPONENTS, its I lines not counted (M12)
 ```
 
 An asset ref is `-` (none) or `<16 hex digit id> "<path>"`, e.g. `8167b41c20f16e69 "materials/glass.material"`.

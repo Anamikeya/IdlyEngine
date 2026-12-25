@@ -434,6 +434,26 @@ bool parse_shape(std::string_view token, ColliderShape &shape) {
 const char *light_token(LightType type) {
     return type == LightType::Point ? "point" : type == LightType::Spot ? "spot" : "directional";
 }
+const char *collision_token(InstanceCollision collide) {
+    return collide == InstanceCollision::Box ? "box" : collide == InstanceCollision::Hull ? "hull" : collide == InstanceCollision::Mesh ? "mesh" : "none";
+}
+bool parse_collision(std::string_view token, InstanceCollision &collide) {
+    for (auto candidate : {InstanceCollision::None, InstanceCollision::Box, InstanceCollision::Hull, InstanceCollision::Mesh})
+        if (token == collision_token(candidate)) {
+            collide = candidate;
+            return true;
+        }
+    return false;
+}
+void write_transform(SceneText &out, const Transform &t) {
+    out << t.position.x << ' ' << t.position.y << ' ' << t.position.z << ' ' << t.rotation.x << ' ' << t.rotation.y << ' '
+        << t.rotation.z << ' ' << t.rotation.w << ' ' << t.scale.x << ' ' << t.scale.y << ' ' << t.scale.z;
+}
+bool read_transform(Reader &reader, Transform &t) {
+    return reader.number(t.position.x) && reader.number(t.position.y) && reader.number(t.position.z) && reader.number(t.rotation.x) &&
+           reader.number(t.rotation.y) && reader.number(t.rotation.z) && reader.number(t.rotation.w) && reader.number(t.scale.x) &&
+           reader.number(t.scale.y) && reader.number(t.scale.z);
+}
 const char *source_token(EnvironmentSource source) {
     return source == EnvironmentSource::None ? "none" : source == EnvironmentSource::Image ? "image" : "procedural";
 }
@@ -497,11 +517,9 @@ Result<void> write_scene(std::ostream &destination, const SceneSnapshot &s) {
         out << "ENGINE_SCENE " << scene_format_version << ' ' << s.next_id << ' '
             << s.entities.size() << '\n';
         for (const auto &e : s.entities) {
-            const auto &t = e.transform;
-            out << "ENTITY " << e.id << ' ' << e.parent << ' ' << Quoted{e.name} << ' '
-                << t.position.x << ' ' << t.position.y << ' ' << t.position.z << ' ' << t.rotation.x
-                << ' ' << t.rotation.y << ' ' << t.rotation.z << ' ' << t.rotation.w << ' '
-                << t.scale.x << ' ' << t.scale.y << ' ' << t.scale.z << '\n';
+            out << "ENTITY " << e.id << ' ' << e.parent << ' ' << Quoted{e.name} << ' ';
+            write_transform(out, e.transform);
+            out << '\n';
         }
         // docs/architecture/006-scene-format.md. Sorted by entity, then MESH, CAMERA, LIGHT, BODY,
         // COLLIDER (colliders in list order).
@@ -514,6 +532,7 @@ Result<void> write_scene(std::ostream &destination, const SceneSnapshot &s) {
                           e.components.animator.has_value() + (e.components.animator && !e.components.animator->graph.empty()) +
                           e.components.attach.has_value() +
                           (e.components.ragdoll ? 1 + e.components.ragdoll->bones.size() : 0) + e.components.script.has_value() +
+                          e.components.instances.has_value() +
                           (e.components.mesh ? e.components.mesh->material_slots.size() : 0);
         out << "COMPONENTS " << components << '\n';
         for (const auto &e : s.entities) {
@@ -617,6 +636,16 @@ Result<void> write_scene(std::ostream &destination, const SceneSnapshot &s) {
                 }
                 out << '\n';
             }
+            // One record, whatever it places: its I lines are not counted in COMPONENTS (Milestone 12).
+            if (const auto &set = e.components.instances) {
+                out << "INSTANCES " << e.id << ' ' << collision_token(set->collide) << ' ' << (set->cast_shadows ? 1 : 0) << ' '
+                    << set->placements.size() << '\n';
+                set->placements.for_each([&](std::size_t, const Transform &placement) {
+                    out << "I ";
+                    write_transform(out, placement);
+                    out << '\n';
+                });
+            }
         }
         if (!out.finish())
             return fail(ErrorCode::InvalidArgument,
@@ -648,13 +677,8 @@ Result<SceneSnapshot> read_records(Reader &reader) {
         s.entities.reserve(count);
         for (std::size_t i = 0; i < count; ++i) {
             EntityRecord e;
-            auto &t = e.transform;
             if (!reader.token(word, 6) || word != "ENTITY" || !reader.number(e.id) ||
-                !reader.number(e.parent) || !reader.name(e.name) || !reader.number(t.position.x) ||
-                !reader.number(t.position.y) || !reader.number(t.position.z) ||
-                !reader.number(t.rotation.x) || !reader.number(t.rotation.y) ||
-                !reader.number(t.rotation.z) || !reader.number(t.rotation.w) ||
-                !reader.number(t.scale.x) || !reader.number(t.scale.y) || !reader.number(t.scale.z))
+                !reader.number(e.parent) || !reader.name(e.name) || !read_transform(reader, e.transform))
                 return fail(ErrorCode::ParseError,
                             "Malformed entity record or input limit exceeded");
             s.entities.push_back(std::move(e));
@@ -668,8 +692,9 @@ Result<SceneSnapshot> read_records(Reader &reader) {
             // ENVIRONMENT and up to max_material_slots MATSLOT and max_behaviors_per_entity BEHAVIOR records;
             // version 7 adds one EMITTER, ANIMATOR, ATTACH and RAGDOLL, and up to max_ragdoll_bones RAGBONE records;
             // version 8 adds one SCRIPT, and later one ANIMGRAPH (Milestone 11, the version kept: a file without one is
-            // unchanged, and an older reader refuses one with it by the record's name).
-            const std::size_t per_entity = version >= 8   ? 11 + max_colliders_per_entity + max_material_slots + max_behaviors_per_entity + max_ragdoll_bones
+            // unchanged, and an older reader refuses one with it by the record's name) and one INSTANCES (Milestone 12, the
+            // same way; its I lines are part of it and not counted).
+            const std::size_t per_entity = version >= 8   ? 12 + max_colliders_per_entity + max_material_slots + max_behaviors_per_entity + max_ragdoll_bones
                                            : version >= 7 ? 9 + max_colliders_per_entity + max_material_slots + max_behaviors_per_entity + max_ragdoll_bones
                                            : version >= 6 ? 5 + max_colliders_per_entity + max_material_slots + max_behaviors_per_entity
                                            : version >= 4 ? 4 + max_colliders_per_entity
@@ -681,6 +706,7 @@ Result<SceneSnapshot> read_records(Reader &reader) {
             std::vector<bool> mesh_seen(s.entities.size());
             // Graphs by entity, given to the animators once every record is read: records come in any order.
             std::map<EntityId, AssetRef> graphs;
+            std::size_t instances = 0; // Placements announced by the INSTANCES records so far.
             for (std::size_t i = 0; i < components; ++i) {
                 EntityId id = 0;
                 if (!reader.token(word, 16))
@@ -689,7 +715,9 @@ Result<SceneSnapshot> read_records(Reader &reader) {
                 const bool physics = kind == "BODY" || kind == "COLLIDER";
                 const bool v6_only = kind == "MATSLOT" || kind == "ENVIRONMENT" || kind == "BEHAVIOR";
                 const bool v7_only = kind == "EMITTER" || kind == "ANIMATOR" || kind == "ATTACH" || kind == "RAGDOLL" || kind == "RAGBONE";
-                const bool v8_only = kind == "SCRIPT" || kind == "ANIMGRAPH";
+                const bool v8_only = kind == "SCRIPT" || kind == "ANIMGRAPH" || kind == "INSTANCES";
+                if (kind == "I" && version >= 8)
+                    return fail(ErrorCode::ParseError, "I line outside an INSTANCES record, or more of them than it counts");
                 if ((kind != "MESH" && kind != "CAMERA" && kind != "LIGHT" && !physics && !v6_only && !v7_only && !v8_only) ||
                     (physics && version < 4) || (v6_only && version < 6) || (v7_only && version < 7) || (v8_only && version < 8))
                     return fail(ErrorCode::ParseError, "Unsupported component kind '" + kind + "'");
@@ -862,6 +890,35 @@ Result<SceneSnapshot> read_records(Reader &reader) {
                     }
                     if (!duplicate)
                         c.script = std::move(sc);
+                } else if (kind == "INSTANCES") {
+                    // Refused by its first line, before anything is kept of the placements.
+                    if (c.instances)
+                        return fail(ErrorCode::ParseError, "Duplicate INSTANCES record for one entity");
+                    InstancesComponent set;
+                    int shadows = -1;
+                    std::size_t placements = 0;
+                    if (!reader.token(word, 16) || !parse_collision(word, set.collide) || !reader.number(shadows) || (shadows != 0 && shadows != 1) ||
+                        !reader.number(placements))
+                        return fail(ErrorCode::ParseError, "Malformed INSTANCES record");
+                    if (placements > max_instances_per_set)
+                        return fail(ErrorCode::ParseError, "INSTANCES record with " + std::to_string(placements) + " instances: at most " +
+                                                               std::to_string(max_instances_per_set));
+                    if (instances += placements; instances > max_instances_per_scene)
+                        return fail(ErrorCode::ParseError, "INSTANCES records with " + std::to_string(instances) + " instances together: at most " +
+                                                               std::to_string(max_instances_per_scene) + " in a scene");
+                    set.cast_shadows = shadows == 1;
+                    // Grows as the lines come: a count that lies about them makes no room.
+                    std::vector<Transform> read;
+                    for (std::size_t v = 0; v < placements; ++v) {
+                        Transform placement;
+                        if (!reader.token(word, 1) || word != "I" || !read_transform(reader, placement))
+                            return fail(ErrorCode::ParseError, "Malformed I line " + std::to_string(v + 1) + " of " + std::to_string(placements) +
+                                                                   " in the INSTANCES record of entity " + std::to_string(id));
+                        read.push_back(placement);
+                    }
+                    set.placements = InstanceList(read);
+                    c.instances = std::move(set);
+                    parsed = true;
                 } else {
                     LightComponent l;
                     int shadows = 0;

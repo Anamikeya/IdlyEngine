@@ -1207,3 +1207,38 @@ turned), the `ReplaceScene` about 115. The test asserts one round of them; a mis
   new test leaves subnormals out of reading back where the library refuses them.
 - **Builds and tests** (`docs/evidence/m12-builds/slice1d/`): Windows and Android, all of the engine's code compiled again,
   0 warnings; 1,077 of 1,077 tests, slice 1c's 1,076 among them; the reference JSON is identical. The APKs were built, not run.
+
+**Slice 2a, instance sets as data: done** (2026-12-25, on `72661ee`; `docs/evidence/m12-instances/slice2a/`). A set can be saved,
+opened, edited and undone, and reached over MCP. It is **not drawn yet**: until slice 2b the mesh shows once, at the entity.
+- **Format** as 2.1 has it, version 8. The counts (65,536 a set, 200,000 a scene) are refused from the record's first line,
+  before a placement is read, and memory grows with the lines, not from the count. A set of 0 is allowed: `RemoveInstances`
+  can leave one, and MCP makes one.
+- **Placements lie in shared blocks** of at most 128 (`InstanceList`), which records, snapshots, Play and undo steps share.
+  An undo step keeps both versions of the blocks its edit touched, not only the instances themselves: about 20 KB for
+  one instance, instead of 10 MB for two copies of a full set, plus the table of blocks (8 to 12 KB, reasoned).
+- **Commands:** `SetInstances` (2.1's `SetComponent`), `AddInstances`, `RemoveInstances`, `SetInstanceTransforms`; all in
+  place. An edit of a set changes `structure_revision`, as any component does, and tells no `TransformWatch`.
+- **`instance_revision`** is the scene's (`Scene::instance_revision`), not saved. It is new whenever an index that an instance
+  had under it may mean another or none: a removal, its redo, undo of an addition, undo of a removal, other
+  placements put in the set's place (undone and redone too). It **stays** when an addition is redone and when the removal that
+  emptied a set is undone, so slice 2c must remap selection and hide from the change itself, not by watching the revision.
+- **An instance that would overflow in the world is refused**, as an entity in its place is ("Instance 3: World transform
+  overflow"), also when the set or what is above it moves, so slice 2b gets finite matrices only.
+- **MCP:** `instances_get` and `instances_set` (33 tools), `COMPONENT Instance Set` for the set's own fields. Arguments that are
+  objects inside a list are now checked member by member against the schema, which `instances_set` needed.
+- **Left for later slices:** the Inspector has no section for a set, and the remap of selection and hide is slice 2c's.
+
+| Target: round trip and undo exact | Measured (5800X / -) |
+|---|---|
+| Round trip | **exact**: 200,000 generated instances in 200 sets, and every collision kind and block edge in `format_v8_instances` |
+| Undo and redo | **exact**: 600 single edits of a set of 65,536, and random batches against whole-scene commits |
+| One edit of a set of 65,536, medians | 0.013 to 0.018 ms, undo and redo 0.002 to 0.004 |
+| 200 edits kept in the history | 3.6 to 6.0 MB more in the process |
+| 200,000 instances (16.2 MB) | read 74 ms, checked and committed 0.9, written 115 |
+
+- **Old scenes are as they were:** slice 1d's trace against `72661ee` gives the same 156,597 lines but 33, which are damaged texts
+  naming an `INSTANCES` record; the reference JSON is identical. Milestone 10's player refuses a scene with a set:
+  "Unsupported component kind 'INSTANCES'". 25 parts broken on purpose each make a test fail.
+- **Builds and tests** (`docs/evidence/m12-builds/slice2a/`): Windows and Android, all of the engine's code compiled again,
+  0 warnings; 1,080 of 1,080 tests, slice 1d's 1,077 among them. `creation_and_flecs` counts 24 commands instead of 20, and
+  `remote_tests` 33 tools instead of 31. The APKs were built, not run.

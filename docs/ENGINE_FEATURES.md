@@ -81,10 +81,15 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
 
 - `engine::ecs::World`, an owner-thread wrapper over flecs; `EntityRecord` components mirrored into flecs [M2, M3].
 - Components: mesh renderer, camera, light [M3]; rigid body and colliders [M3]; environment, behaviors, material
-  slots [M4]; emitter, animator, attach to bone, ragdoll [M5]; script [M6]; animation graph on an animator [M11].
+  slots [M4]; emitter, animator, attach to bone, ragdoll [M5]; script [M6]; animation graph on an animator [M11];
+  instance set [M12].
+- Instance sets: an entity's mesh placed up to 65,536 times (200,000 a scene) without an entity each, addressed by index;
+  copies and undo steps share the placements that did not change. Data, commands and MCP tools only so far: drawing comes in
+  Milestone 12's slice 2b, editing in the viewport in 2c, collision in slice 4 [M12].
 - Selection held as flecs tags `SelectedTag` and `PrimarySelectedTag`, never saved or undone [M5].
 - The `.scene` text format: version 1 [M2], 2-5 [M3], 6 [M4], 7 [M5], 8 [M6]; every older version still loads.
-  `ANIMGRAPH` records came in M11 without a version bump; scenes without a graph save byte-identical.
+  `ANIMGRAPH` records came in M11 and `INSTANCES` records in M12 without a version bump; scenes without a graph or an
+  instance set save byte-identical.
   Documented in `docs/architecture/006-scene-format.md`.
 
 ### Commands and undo (`Engine/Commands`)
@@ -97,6 +102,8 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
 - Creating, deleting, duplicating, reparenting, undo, redo and taking a transaction back also commit only what they change;
   only `ReplaceScene` commits the whole scene [M12].
 - `CreateEntities` (20 commands): many entities as one command, one commit and one undo step [M12].
+- `SetInstances`, `AddInstances`, `RemoveInstances` and `SetInstanceTransforms` (24 commands) edit instance sets in place; an
+  undo step holds the blocks of at most 128 placements it changed, not the set [M12].
 - `CommandBus::clear_history` [M11].
 - Entity ids are never reused; the next id only grows.
 
@@ -277,7 +284,7 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
 
 ### Remote control for AI agents (`Engine/Remote`)
 
-- JSON writer and strict reader, PNG encoding, JSON-RPC 2.0, a table of 31 MCP tools with input schemas [M10].
+- JSON writer and strict reader, PNG encoding, JSON-RPC 2.0, a table of 33 MCP tools with input schemas [M10; the two for instance sets M12].
 - `engine_mcp.exe` relay: stdio to the editor's named pipe `\\.\pipe\GameEngine.Editor.<pid>`, current user only,
   no remote clients, one client; discovery files in `%LOCALAPPDATA%\GameEngine\mcp` [M10].
 - Tools for the editor, scene, assets, scripts, Play and the view; each change one undo step `MCP: <what>`; changes

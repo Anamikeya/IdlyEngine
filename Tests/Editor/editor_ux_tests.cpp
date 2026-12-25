@@ -640,12 +640,34 @@ ENGINE_TEST(dirty_agrees_with_comparing_whole_scenes) {
 	s.mark_clean(); saved.save(s);
 	std::uint32_t seed = 12345;
 	const auto roll = [&](std::uint32_t n) { seed = seed * 1664525u + 1013904223u; return (seed >> 16) % n; };
-	int clean = 0, dirty = 0, refused = 0;
+	int clean = 0, dirty = 0, refused = 0, placed = 0;
 	for (int step = 0; step < 4000; ++step) {
 		const auto alive = s.scene().ids();
 		const EntityId id = alive.empty() ? 0 : alive[roll(std::uint32_t(alive.size()))];
 		const EntityId to = alive.empty() || roll(3) == 0 ? 0 : alive[roll(std::uint32_t(alive.size()))];
-		switch (roll(13)) {
+		switch (roll(16)) {
+		// Milestone 12, slice 2a: an instance set made, removed, and its placements added, changed and removed.
+		case 13: case 14: case 15: {
+			const auto with = s.scene().with<InstancesComponent>();
+			if (with.empty() || roll(8) == 0) {
+				if (!id) break;
+				if (roll(3) == 0) ENGINE_REQUIRE(s.execute(commands::SetInstances{id, std::nullopt}));
+				else {
+					const commands::Command batch[] = {commands::SetMesh{id, MeshComponent{}}, commands::SetInstances{id, InstancesComponent{}}};
+					ENGINE_REQUIRE(s.execute(std::span<const commands::Command>(batch), "Make a set"));
+				}
+				break;
+			}
+			const auto set = with[roll(std::uint32_t(with.size()))];
+			const auto many = std::uint32_t(s.scene().view(set)->get<InstancesComponent>()->placements.size());
+			Transform t; // Few places here too.
+			t.position.x = double(roll(2));
+			if (many < 2 || (many < 6 && roll(3) == 0)) ENGINE_REQUIRE(s.execute(commands::AddInstances{set, {t}}));
+			else if (roll(2)) ENGINE_REQUIRE(s.execute(commands::SetInstanceTransforms{set, {roll(many)}, {t}}));
+			else ENGINE_REQUIRE(s.execute(commands::RemoveInstances{set, {roll(many)}}));
+			++placed;
+			break;
+		}
 		case 0: case 1: { // Few places and names, so entities come back to how they were saved.
 			if (!id) break;
 			auto t = *s.scene().local_transform(id);
@@ -692,6 +714,7 @@ ENGINE_TEST(dirty_agrees_with_comparing_whole_scenes) {
 	ENGINE_CHECK(clean > 50);
 	ENGINE_CHECK(dirty > 50);
 	ENGINE_CHECK(refused > 50);
+	ENGINE_CHECK(placed > 100);
 }
 
 // ---- What a frame keeps between frames ----

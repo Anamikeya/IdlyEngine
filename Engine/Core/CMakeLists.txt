@@ -31,6 +31,7 @@ add_library(engine_core STATIC
     src/Application.cpp src/Diagnostics.cpp
     "${ENGINE_MODULE_ROOT}/ECS/src/World.cpp"
     "${ENGINE_MODULE_ROOT}/Scene/src/Scene.cpp"
+    "${ENGINE_MODULE_ROOT}/Scene/src/InstanceList.cpp"
     "${ENGINE_MODULE_ROOT}/Scene/src/Serialization.cpp"
     "${ENGINE_MODULE_ROOT}/Commands/src/CommandBus.cpp"
 )

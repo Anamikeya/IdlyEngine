@@ -106,10 +106,35 @@ struct SetScript {
     EntityId id;
     std::optional<ScriptComponent> script;
 };
+// ---- Instance sets (Milestone 12, slice 2a) ----
+// The set as a whole: adds one, changes its own fields, or removes it. The three below edit its placements; they run in
+// place and undo keeps only what they changed (InstanceList). The entity needs a mesh.
+struct SetInstances {
+    EntityId id;
+    std::optional<InstancesComponent> instances;
+};
+// At the end of the set of entity `id`; no index moves. At least one.
+struct AddInstances {
+    EntityId id;
+    std::vector<Transform> transforms;
+};
+// `indices`: at least one, in any order, each once. The set closes up: every later index moves down by the number of
+// removed ones before it. One left with none stays, empty.
+struct RemoveInstances {
+    EntityId id;
+    std::vector<std::uint32_t> indices;
+};
+// The transform of each index named, in the order they are named; no index moves.
+struct SetInstanceTransforms {
+    EntityId id;
+    std::vector<std::uint32_t> indices;
+    std::vector<Transform> transforms;
+};
 using Command = std::variant<CreateEntity, DeleteEntity, RenameEntity, SetTransform, SetParent,
                              ReplaceScene, SetMesh, SetCamera, SetLight, DuplicateEntity,
                              SetRigidBody, SetColliders, SetEnvironment, SetBehaviors, SetParticleEmitter,
-                             SetAnimator, SetAttachToBone, SetRagdoll, SetScript, CreateEntities>;
+                             SetAnimator, SetAttachToBone, SetRagdoll, SetScript, CreateEntities,
+                             SetInstances, AddInstances, RemoveInstances, SetInstanceTransforms>;
 struct CommandDescriptor {
     std::string_view name;
     Capability permission;

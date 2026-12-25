@@ -117,9 +117,11 @@ sentence saying why; an unknown tool or a broken message is a JSON-RPC error.
 | | `commands_list` | The editor's commands: id, label, category, shortcut, whether each can run now, toggles that are on, and whether `command_run` takes it (`"allowed"` or `"refused: <why>"`); `filter` by text |
 | | `command_run` | Runs a command by `id` as its menu item would, as one undo step `MCP: <label>`. In Play, what it changes in the scene is the running game's, but what it changes in files stays, and the result says so. Refused: every `File.*` command (quitting, dialogs, unsaved-changes prompts: `scene_open` and `scene_save` do files), `Play.*` (the play tools do it without taking the mouse), commands whose label ends in "...", the keymap and layout (`Window.KeyboardShortcuts`, `Window.SaveLayout`, `Window.ResetLayout`), the clipboard and typing (`Edit.Copy`, `Edit.Paste`, `Edit.Rename`, `Asset.Rename`), commands that move the keyboard to a field or panel (`Outliner.NewFolder`, `Assets.ToggleDrawer`, `Assets.EditAsset`, `Asset.Edit`), the user's favorites (`Asset.ToggleFavorite`), `Edit.Undo`/`Edit.Redo` (the `undo`/`redo` tools), `Edit.AllowMcp`, `Script.Save`, `Script.OpenExternal`, `Assets.FixUpRedirectors`, the palette, console, help and the camera's held keys |
 | Scene | `scene_entities` | The shown scene's entities in scene order, 200 at most a page from `cursor`: id, name, parent, components; `filter` by name, `component` by kind |
-| | `entity_get` | One entity by `id` or unique `name`: parent, children, world position, and each component as the Inspector's text (`COMPONENT Mesh Renderer`, then one `property value` a line; behaviors as `BEHAVIOR <type>`, scripts as `SCRIPT <ref>` with the scene file's value syntax) |
+| | `entity_get` | One entity by `id` or unique `name`: parent, children, world position, and each component as the Inspector's text (`COMPONENT Mesh Renderer`, then one `property value` a line; behaviors as `BEHAVIOR <type>`, scripts as `SCRIPT <ref>` with the scene file's value syntax). An instance set's entry also has its `count`, `instance_revision` and `bounds` (the box in the world round everything it places; `null` when empty) |
 | | `entity_create` | A new entity `name`, under `parent`, at `position`, with a built-in `mesh` (`cube` by default, or `sphere`, `plane`, `none`) and `components` as text (each Collider text adds a collider, in order); selected. Every text is checked before the entity is made. One step `MCP: Create <name>` |
 | | `entity_set` | One entity's `name`, `position`, `rotation` (Euler degrees) and `scale`, a `component` as text (below), or `remove` a component (`index` says which collider or behavior). All of it is checked first and applied as one batch. One step `MCP: Edit <name>` |
+| | `instances_get` | The placements of `id`'s instance set, 200 (at most 1,000 with `limit`) a page from `cursor`: `index`, `position`, `rotation` (a quaternion x, y, z, w) and `scale`, relative to the entity; with the set's `total` and `instance_revision` (below) |
+| | `instances_set` | Changes placements of `id`'s instance set: `set` some by `index` (what is not given of one stays), `remove` some by index, `add` some at the end (`rotation` is a quaternion or three Euler degrees). `set` and `remove` need the `instance_revision` the indices were read with. All of it or nothing; the result has the new `count`, `instance_revision` and `first_added`. One step `MCP: Edit Instances of <name>` |
 | | `entity_delete` | Entities `ids` and their children. One step `MCP: Delete <name>` or `MCP: Delete <n> Entities` |
 | | `entity_reparent` | Moves `id` under `parent` (0: the root), keeping its place in the world. One step `MCP: Move <name> under <parent>` |
 | | `select` | Selects `ids` (the first is the primary one; `[]` clears). Not an undo step |
@@ -149,7 +151,8 @@ component, change a line and send it back. Several blocks may follow one another
 
 ```text
 COMPONENT Light            the Inspector's name: Transform, Mesh Renderer, Camera, Light, Rigid Body, Collider,
-type choice 1              Environment, Particle Emitter, Animator, Attach To Bone, Ragdoll, Ragdoll Bone
+type choice 1              Environment, Particle Emitter, Animator, Attach To Bone, Ragdoll, Ragdoll Bone,
+                           Instance Set
 intensity number 1500      <property> <kind> <value>; kinds: bool, number, vector, rotation, choice, asset, bits, text
 BEHAVIOR pickup            a behavior by type (added if the entity has none of it); <key> <number> lines
 ammo 25
@@ -169,6 +172,27 @@ same text is the next collider); in `entity_create` each Collider block adds one
 (an entity has each type once). Ragdoll Bone blocks follow their Ragdoll, one for each bone in order. An Animator's
 `graph` is its animation graph (Milestone 11): `graph asset <decimal id> <path>` as `entity_get` writes it, or
 `graph asset 0 ` for none.
+
+### Instance sets
+
+An instance set (Milestone 12) places its entity's mesh many times without an entity each. `COMPONENT Instance Set` in
+`entity_create` or `entity_set` makes an empty one on an entity with a mesh, and changes its own two fields, `collide`
+(`choice` 0 none, 1 box, 2 hull, 3 mesh) and `cast_shadows`; its placements are read and changed with `instances_get` and
+`instances_set`, at most 65,536 a set and 200,000 a scene. A placement so far out, or so large, that its numbers in the world
+would overflow is refused, "Instance 3: World transform overflow", as is moving or scaling the set, or what is above it, so
+that one would.
+
+A placement has no ID, only its index, and removing one moves the later ones down. So each set has an
+`instance_revision`: while it stays the same, every index means the placement it did. Adding and changing placements keep
+it, and so do the redo of an addition and the undo of a removal that emptied the set: no index that was in use under it
+means another placement then. A removal gives a new one, and so do the undo of an addition, any other undo of a removal, the
+redo of a removal, and other placements put in the set's place. So the same revision says that indices hold, not that nothing
+changed: read the placements again after an undo or redo. `instances_set` refuses a call whose revision is not the set's,
+with nothing changed: read the set again. In one call every index is as it was read, so
+`"set"` index 9 and `"remove"` index 2 name what `instances_get` showed there. A revision counts only in the editor that gave
+it, while it runs, and the running game's set has another than the edited scene's. It is not in the scene file.
+
+Until Milestone 12's slice 2b the placements are not drawn: the viewport shows the mesh once, at the entity.
 
 ## Safety
 

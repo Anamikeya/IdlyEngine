@@ -1,0 +1,65 @@
+== with
+207 entities, 20000 instances, 1.7 MB: round trip exact; read 8.0 ms, check and commit 1.0, write 12.0 (medians of 5)
+207 entities, 200000 instances, 16.2 MB: round trip exact; read 73.7 ms, check and commit 0.8, write 112.1 (medians of 5)
+one set of 65536 instances (5.0 MB as a list of transforms); medians and most of 200 single steps, each its own undo step:
+  change     edit 0.017 ms (most 0.046), undo 0.004, redo 0.004; the process holds 6.2 MB more after the 200 (201 steps kept)
+  remove     edit 0.018 ms (most 0.062), undo 0.002, redo 0.002; the process holds 5.4 MB more after the 200 (401 steps kept)
+  add        edit 0.013 ms (most 0.073), undo 0.002, redo 0.002; the process holds 2.5 MB more after the 200 (601 steps kept)
+  move set   edit 0.002 ms (most 0.046), undo 0.002, redo 0.002; the process holds 0.7 MB more after the 200 (801 steps kept)
+  all 65536 changed at once: 6.3 ms, undo 0.006 ms
+2000 entities moved in one tick, medians of 300: 1.432 and 1.466 ms in a scene without a set, 1.464 beside the set of 65536
+
+== without
+207 entities, 20000 instances, 1.7 MB: round trip exact; read 8.0 ms, check and commit 0.9, write 12.0 (medians of 5)
+207 entities, 200000 instances, 16.2 MB: round trip exact; read 73.3 ms, check and commit 1.0, write 112.6 (medians of 5)
+one set of 65536 instances (5.0 MB as a list of transforms); medians and most of 200 single steps, each its own undo step:
+  change     edit 0.025 ms (most 0.162), undo 0.006, redo 0.004; the process holds 5.6 MB more after the 200 (201 steps kept)
+  remove     edit 0.017 ms (most 0.062), undo 0.002, redo 0.002; the process holds 5.8 MB more after the 200 (401 steps kept)
+  add        edit 0.013 ms (most 0.061), undo 0.002, redo 0.002; the process holds 3.6 MB more after the 200 (601 steps kept)
+  move set   edit 0.001 ms (most 0.051), undo 0.002, redo 0.002; the process holds 0.5 MB more after the 200 (801 steps kept)
+  all 65536 changed at once: 6.5 ms, undo 0.007 ms
+2000 entities moved in one tick, medians of 300: 1.443 and 1.446 ms in a scene without a set, 1.433 beside the set of 65536
+
+== with
+207 entities, 20000 instances, 1.7 MB: round trip exact; read 7.9 ms, check and commit 1.0, write 12.1 (medians of 5)
+207 entities, 200000 instances, 16.2 MB: round trip exact; read 73.9 ms, check and commit 0.8, write 113.0 (medians of 5)
+one set of 65536 instances (5.0 MB as a list of transforms); medians and most of 200 single steps, each its own undo step:
+  change     edit 0.017 ms (most 0.043), undo 0.004, redo 0.004; the process holds 5.4 MB more after the 200 (201 steps kept)
+  remove     edit 0.018 ms (most 0.059), undo 0.002, redo 0.002; the process holds 4.7 MB more after the 200 (401 steps kept)
+  add        edit 0.013 ms (most 0.074), undo 0.002, redo 0.002; the process holds 3.5 MB more after the 200 (601 steps kept)
+  move set   edit 0.002 ms (most 0.076), undo 0.003, redo 0.002; the process holds 0.5 MB more after the 200 (801 steps kept)
+  all 65536 changed at once: 6.3 ms, undo 0.007 ms
+2000 entities moved in one tick, medians of 300: 1.416 and 1.459 ms in a scene without a set, 1.417 beside the set of 65536
+
+== without
+207 entities, 20000 instances, 1.7 MB: round trip exact; read 8.1 ms, check and commit 1.0, write 12.0 (medians of 5)
+207 entities, 200000 instances, 16.2 MB: round trip exact; read 73.0 ms, check and commit 0.8, write 113.4 (medians of 5)
+one set of 65536 instances (5.0 MB as a list of transforms); medians and most of 200 single steps, each its own undo step:
+  change     edit 0.017 ms (most 0.048), undo 0.004, redo 0.003; the process holds 6.0 MB more after the 200 (201 steps kept)
+  remove     edit 0.018 ms (most 0.066), undo 0.002, redo 0.002; the process holds 5.1 MB more after the 200 (401 steps kept)
+  add        edit 0.012 ms (most 0.057), undo 0.002, redo 0.002; the process holds 3.2 MB more after the 200 (601 steps kept)
+  move set   edit 0.001 ms (most 0.044), undo 0.002, redo 0.002; the process holds 0.9 MB more after the 200 (801 steps kept)
+  all 65536 changed at once: 6.1 ms, undo 0.005 ms
+2000 entities moved in one tick, medians of 300: 1.446 and 1.438 ms in a scene without a set, 1.451 beside the set of 65536
+
+== with
+207 entities, 20000 instances, 1.7 MB: round trip exact; read 8.0 ms, check and commit 0.9, write 12.3 (medians of 5)
+207 entities, 200000 instances, 16.2 MB: round trip exact; read 73.7 ms, check and commit 1.0, write 113.2 (medians of 5)
+one set of 65536 instances (5.0 MB as a list of transforms); medians and most of 200 single steps, each its own undo step:
+  change     edit 0.017 ms (most 0.045), undo 0.004, redo 0.004; the process holds 5.3 MB more after the 200 (201 steps kept)
+  remove     edit 0.018 ms (most 0.050), undo 0.002, redo 0.002; the process holds 5.0 MB more after the 200 (401 steps kept)
+  add        edit 0.014 ms (most 0.071), undo 0.002, redo 0.002; the process holds 3.7 MB more after the 200 (601 steps kept)
+  move set   edit 0.002 ms (most 0.050), undo 0.002, redo 0.002; the process holds 0.5 MB more after the 200 (801 steps kept)
+  all 65536 changed at once: 6.2 ms, undo 0.006 ms
+2000 entities moved in one tick, medians of 300: 1.416 and 1.412 ms in a scene without a set, 1.429 beside the set of 65536
+
+== without
+207 entities, 20000 instances, 1.7 MB: round trip exact; read 7.9 ms, check and commit 0.9, write 12.5 (medians of 5)
+207 entities, 200000 instances, 16.2 MB: round trip exact; read 73.6 ms, check and commit 0.8, write 112.4 (medians of 5)
+one set of 65536 instances (5.0 MB as a list of transforms); medians and most of 200 single steps, each its own undo step:
+  change     edit 0.017 ms (most 0.042), undo 0.004, redo 0.003; the process holds 5.6 MB more after the 200 (201 steps kept)
+  remove     edit 0.017 ms (most 0.053), undo 0.002, redo 0.002; the process holds 5.1 MB more after the 200 (401 steps kept)
+  add        edit 0.013 ms (most 0.070), undo 0.002, redo 0.001; the process holds 3.9 MB more after the 200 (601 steps kept)
+  move set   edit 0.001 ms (most 0.044), undo 0.002, redo 0.002; the process holds 0.0 MB more after the 200 (801 steps kept)
+  all 65536 changed at once: 6.2 ms, undo 0.006 ms
+2000 entities moved in one tick, medians of 300: 1.440 and 1.460 ms in a scene without a set, 1.408 beside the set of 65536

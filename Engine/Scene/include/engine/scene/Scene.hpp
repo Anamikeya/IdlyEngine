@@ -238,6 +238,83 @@ struct ScriptComponent {
     }
     bool operator==(const ScriptComponent &) const = default;
 };
+// The placements of an instance set, in order (Milestone 12, slice 2a): a value, as a vector of Transform is, whose copies
+// share what they hold. The placements lie in blocks of at most block_size that nothing writes to once they are made; a
+// change makes new blocks where it changes something and keeps the others. So copying a record, a scene or an undo step
+// costs nothing of the set's size, an undo step keeps alive only the blocks its edit replaced, comparing two lists looks
+// only into blocks they do not share, and whether the placements are valid is asked of a block once, when it is made.
+class InstanceList {
+    struct Block {
+        std::vector<Transform> items;             // Never empty.
+        std::size_t invalid = 0, mirrored = 0;    // The first a scene refuses, and the first with a scale not above 0; items.size(): none.
+        double reach = 0;                         // The largest number of any position or scale, without its sign.
+    };
+    struct Part {
+        std::shared_ptr<const Block> block;
+        std::size_t end = 0; // The index after its last.
+    };
+    std::shared_ptr<const std::vector<Part>> parts_; // Null: empty.
+    std::uint64_t numbering_ = 0;
+    static std::shared_ptr<const Block> make_block(std::vector<Transform>);
+    static void push(std::vector<Part> &, std::shared_ptr<const Block>);
+    void take(std::vector<Part>);
+    std::optional<std::size_t> first(std::size_t Block::*) const noexcept;
+
+  public:
+    static constexpr std::size_t block_size = 128;
+    InstanceList() = default;
+    explicit InstanceList(std::span<const Transform> placements);
+    std::size_t size() const noexcept {
+        return parts_ ? parts_->back().end : 0;
+    }
+    bool empty() const noexcept {
+        return !parts_;
+    }
+    const Transform &operator[](std::size_t index) const; // Below size(). Good until the list changes or goes.
+    // Calls `read(std::size_t index, const Transform &)` for each, in order: faster than by index.
+    template <class Read> void for_each(Read &&read) const {
+        std::size_t index = 0;
+        if (parts_)
+            for (const auto &part : *parts_)
+                for (const auto &placement : part.block->items)
+                    read(index++, placement);
+    }
+    void append(std::span<const Transform>);
+    // `ascending`: indices below size(), each once. Those after a removed one move down.
+    void remove(std::span<const std::uint32_t> ascending);
+    void set(std::span<const std::uint32_t> ascending, std::span<const Transform> values); // One value for each index.
+    // Kept by append() and set(), which move no index, and new after a removal: with it Scene knows whether an index still
+    // means the placement it did (Scene::instance_revision). Not content: neither compared nor saved.
+    std::uint64_t numbering() const noexcept {
+        return numbering_;
+    }
+    InstanceList renumbered() const; // The same placements, numbered anew.
+    // The first a scene refuses (a number that is not finite, a rotation not of unit length, a scale of 0).
+    std::optional<std::size_t> first_invalid() const noexcept {
+        return first(&Block::invalid);
+    }
+    // The first with a scale that is not above 0 on every axis.
+    std::optional<std::size_t> first_mirrored() const noexcept {
+        return first(&Block::mirrored);
+    }
+    // No position or scale has a number further from 0.
+    double reach() const noexcept;
+    // How many of its placements lie in blocks the other list holds too: what the two keep in memory once.
+    std::size_t shared_with(const InstanceList &) const;
+    bool operator==(const InstanceList &) const; // By placements, however they are cut into blocks.
+};
+inline constexpr std::size_t max_instances_per_set = 65536, max_instances_per_scene = 200000;
+// What an instance set collides with, per placement: nothing, the mesh's box, its convex hull or its triangles.
+enum class InstanceCollision : std::uint8_t { None = 0, Box = 1, Hull = 2, Mesh = 3 };
+// The entity's MeshComponent, which it needs, placed many times without an entity each (Milestone 12, decision 1). The
+// placements are relative to the entity and are addressed by their index. Edited by commands::AddInstances,
+// RemoveInstances and SetInstanceTransforms.
+struct InstancesComponent {
+    InstanceCollision collide = InstanceCollision::None; // Mesh needs scales above 0.
+    bool cast_shadows = true;
+    InstanceList placements;
+    bool operator==(const InstancesComponent &) const = default;
+};
 struct Components {
     std::optional<MeshComponent> mesh;
     std::optional<CameraComponent> camera;
@@ -251,6 +328,7 @@ struct Components {
     std::optional<AttachToBoneComponent> attach;
     std::optional<RagdollComponent> ragdoll;
     std::optional<ScriptComponent> script;
+    std::optional<InstancesComponent> instances;
     bool operator==(const Components &) const = default;
 };
 struct EntityRecord {
@@ -317,6 +395,7 @@ class Scene final {
     std::uint64_t structure_revision_ = 0;
     std::uint64_t revision_ = 0;
     std::uint64_t identity_ = 0; // No two scenes share it.
+    std::size_t instances_ = 0;  // Placements in all instance sets, at most max_instances_per_scene.
     mutable std::vector<std::weak_ptr<TransformWatch>> watches_;
     friend class commands::CommandBus;
     friend class TransformWatch;
@@ -341,6 +420,8 @@ class Scene final {
     Result<void> commit_structure(std::span<const Change> changes, EntityId next_id); // Ascending by ID, each once.
     // Writes a new entity, or what differs in one that is there. True when more than its transform did.
     bool write(const EntityRecord &);
+    // The scene's placements with `now` (null: removed) in place of what the entity is, added to `count`.
+    void count_instances(EntityId, const EntityRecord *now, std::size_t &count) const;
     // Whether the entity is there and is exactly this, without copying it.
     bool holds(const EntityRecord &) const;
     // The world transforms of what moves, and of everything under it, with `moved` as their new local transforms.
@@ -350,6 +431,9 @@ class Scene final {
         WorldTransform world;
     };
     Result<std::vector<MovedWorld>> moved_worlds(const std::map<EntityId, Transform> &moved) const;
+    // Refuses an instance set that would have a placement without a finite world matrix, among the sets that move
+    // (`worlds`) and those `changes` names (ascending by ID); the others are as they were checked.
+    Result<void> check_placed(std::span<const MovedWorld> worlds, std::span<const Change> changes) const;
     void require_owner() const; // Throws on any other thread, as snapshot() does.
 
   public:
@@ -421,6 +505,18 @@ class Scene final {
     // Changes with every committed change, transforms included. Like the structure revision, no two scenes share a value.
     std::uint64_t revision() const noexcept {
         return revision_;
+    }
+    // Which numbering of an instance set's placements holds: it changes whenever an index that a placement had under it may
+    // have come to mean another placement or none. So a removal gives a new one, and so do undoing a removal, undoing
+    // an addition, redoing a removal, and other placements in the set's place (SetInstances, ReplaceScene, their undo and
+    // redo). It stays when placements are added or changed, when an addition is redone, and when an empty set gets
+    // placements, by undo of the removal that emptied it too. Whoever kept indices compares it before using them; it does
+    // not tell that a set changed (revision() does). 0: no such entity, or no set. No two sets share a value. Not content:
+    // neither saved nor compared.
+    std::uint64_t instance_revision(EntityId) const;
+    // Placements in all of the scene's instance sets.
+    std::size_t instance_count() const noexcept {
+        return instances_;
     }
     // From now on the watch gathers what commits do to transforms. Owner thread only, as commits are.
     std::shared_ptr<TransformWatch> watch(TransformWatch::What) const;

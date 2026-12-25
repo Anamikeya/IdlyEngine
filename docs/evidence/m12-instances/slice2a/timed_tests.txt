@@ -1,0 +1,14 @@
+20000 pieces, medians: an edit step (update_drag and dirty) 0.0021 ms, a pick 0.7361 ms, the Hierarchy's rows made 1.2904 and kept 0 ms
+[PASS] editing_twenty_thousand_pieces_meets_its_times (1152.11 ms)
+20000 pieces (8765201 bytes), median (most): open 192.558 (208.123) ms, save 54.9355 (65.0139) ms; of these, medians: read 58.494, replace the scene 118.951; copy the scene 18.2496, write 36.1999 ms
+20000 pieces, turned and scaled (12917656 bytes), median (most): open 215.159 (227.195) ms, save 69.5874 (75.6517) ms; of these, medians: read 84.7155, replace the scene 115.675; copy the scene 17.6568, write 50.6488 ms
+[PASS] opening_and_saving_twenty_thousand_pieces_meets_its_times (10990.20 ms)
+20000 pieces in one step, medians: made 103.972 ms, undone 24.6067, redone 64.7672; made in batches of 256 in one transaction 114.626 ms
+20000 pieces, one edit in the editor, median (most): Esc on a drag 0.0025 (0.003) ms; create 0.0169 (0.4936) ms; delete 0.0105 (0.2776) ms; duplicate 0.0169 (0.3553) ms; redo of a move 0.002 (0.0028) ms; reparent 0.0511 (0.1483) ms; undo of a delete 0.005 (0.0088) ms; undo of a move 0.0027 (0.0081) ms;
+20000 pieces, building a frame after nothing, means: physics 0.00136364 snapshot 0.0112455 animators 0.0778545 parts 1.16566 particles 0.0715 extract 5.88013 cleanup 0.201582, together 7.40934 ms
+20000 pieces, building a frame after undo or redo of a move, means: physics 0.0071 snapshot 0.00939091 animators 0.0749182 parts 1.22312 particles 0.0715273 extract 5.96815 cleanup 0.208945, together 7.56315 ms
+20000 pieces, building a frame after a rename, means: physics 4.89667 snapshot 14.919 animators 0.0914091 parts 6.93144 particles 0.0804909 extract 6.0973 cleanup 0.221155, together 33.2374 ms
+the same committing whole scenes, once each: create 75.0915 ms; duplicate 75.8218 ms; reparent 74.2388 ms; delete 76.4213 ms; undo 51.37 ms;
+[PASS] structural_edits_of_twenty_thousand_pieces_meet_their_times (2485.87 ms)
+20000 entities, one scene_entities page, medians: first 0.76 ms, last 0.73, by name 1.43, by component 0.94
+[PASS] a_page_of_twenty_thousand_entities_meets_its_time (229.34 ms)

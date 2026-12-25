@@ -97,4 +97,5 @@ const PropertyTable<AnimatorComponent> &animator_properties();
 const PropertyTable<AttachToBoneComponent> &attach_properties();
 const PropertyTable<RagdollComponent> &ragdoll_properties();
 const PropertyTable<RagdollBone> &ragdoll_bone_properties();
+const PropertyTable<InstancesComponent> &instances_properties(); // The set's own fields, not its placements.
 } // namespace engine::editor

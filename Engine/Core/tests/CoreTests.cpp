@@ -57,7 +57,7 @@ void creation_and_flecs() {
         ++count;
     });
     check(count == 1, "Entity not stored in Flecs");
-    check(registry().size() == 20, "Registry incomplete");
+    check(registry().size() == 24, "Registry incomplete");
     check(describe(Command{DeleteEntity{id}}).name == "entity.delete", "Typed registry mismatch");
     check(describe(Command{SetScript{id, std::nullopt}}).name == "component.script.set", "Typed registry mismatch for scripts");
 }
@@ -321,11 +321,25 @@ void structural_matches_whole_scene(std::size_t history, std::uint64_t seed) {
             t.scale.y = 0;
         return t;
     };
-    std::vector<EntityId> ids;
+    std::vector<EntityId> ids, sets; // `sets`: those with an instance set.
     EntityId next = 1;
     // An entity: mostly one there is, else one this batch may have made or removed, or none at all.
     const auto any = [&]() -> EntityId { return !ids.empty() && roll(12) ? ids[roll(ids.size())] : next + roll(4) - (next > 2 ? 2 : 0); };
     const auto parent = [&]() -> EntityId { return roll(3) ? any() : 0; };
+    const auto any_set = [&] { return !sets.empty() && roll(12) ? sets[roll(sets.size())] : any(); };
+    const auto placements = [&](std::size_t n) {
+        std::vector<Transform> made(n);
+        for (auto &t : made)
+            t = roll(200) ? Transform{{number(), roll(40) ? number() : 1e160, number()}, {}, {1, 2, 1}} : somewhere(); // 1e160 overflows as such a scale does.
+        return made;
+    };
+    const auto indices = [&] {
+        std::vector<std::uint32_t> some(roll(12) ? 1 + roll(3) : roll(60));
+        const auto below = roll(3) ? 3 : 150;
+        for (auto &i : some)
+            i = std::uint32_t(roll(below));
+        return some;
+    };
     const auto parts = [&] {
         Components c;
         if (roll(2))
@@ -338,6 +352,8 @@ void structural_matches_whole_scene(std::size_t history, std::uint64_t seed) {
             c.script = ScriptComponent{AssetRef{5, "a.lua"}, {{"target", EntityLink{any()}}, {"speed", number()}}};
         if (roll(40) == 0)
             c.mesh = MeshComponent{BuiltinMesh::Cube, {2, 0, 0}};
+        if (roll(c.mesh ? 3 : 40) == 0) // Refused without a mesh.
+            c.instances = InstancesComponent{InstanceCollision(roll(4)), roll(2) != 0, InstanceList(placements(roll(5) ? roll(6) : 100 + roll(200)))};
         return c;
     };
     const auto name = [&] { return roll(40) ? "N" + std::to_string(roll(5)) : std::string(); };
@@ -346,7 +362,7 @@ void structural_matches_whole_scene(std::size_t history, std::uint64_t seed) {
         return CreateEntity{name(), somewhere(), parent(), wanted, parts()};
     };
     const auto command = [&]() -> Command {
-        switch (roll(14)) {
+        switch (roll(20)) {
         case 0: case 1: return created();
         case 2: {
             CreateEntities many;
@@ -367,16 +383,37 @@ void structural_matches_whole_scene(std::size_t history, std::uint64_t seed) {
         case 9: return SetColliders{any(), std::vector<ColliderComponent>(roll(3))};
         case 10: return SetScript{any(), parts().script};
         case 11: return SetLight{any(), roll(2) ? std::optional(LightComponent{}) : std::nullopt};
+        case 14: return SetInstances{any(), parts().instances};
+        case 15: case 16: return AddInstances{any_set(), placements(roll(12) ? 1 + roll(3) : roll(300))};
+        case 17: return RemoveInstances{any_set(), indices()};
+        case 18: {
+            auto some = indices();
+            const auto n = roll(20) ? some.size() : some.size() + 1;
+            return SetInstanceTransforms{any_set(), std::move(some), placements(n)};
+        }
+        case 19: return SetTransform{any_set(), roll(4) ? somewhere() : Transform{{}, {}, {1e160, 1e160, 1e160}}};
         default: return SetTransform{any(), somewhere()};
         }
     };
     std::map<ErrorCode, int> refused;
-    int accepted = 0, undone = 0, taken_back = 0;
+    int accepted = 0, undone = 0, taken_back = 0, placed_too_far = 0;
+    std::size_t most_instances = 0;
+    std::map<EntityId, std::pair<std::uint64_t, std::uint64_t>> numbered; // Each set's instance revision in the two scenes.
     auto shape = fast.scene.snapshot(); // The scene without its transforms, and its structure revision then.
     auto structure = fast.scene.structure_revision();
     const auto same = [&](const char *what) {
         const auto a = fast.scene.snapshot(), b = full.scene.snapshot();
         check(a == b && fast.scene.next_id() == a.next_id, what);
+        std::size_t instances = 0;
+        for (const auto &e : a.entities) {
+            instances += e.components.instances ? e.components.instances->placements.size() : 0;
+            check((fast.scene.instance_revision(e.id) != 0) == e.components.instances.has_value() && (full.scene.instance_revision(e.id) != 0) == e.components.instances.has_value(), what);
+            const std::pair revisions{fast.scene.instance_revision(e.id), full.scene.instance_revision(e.id)};
+            const auto was = std::exchange(numbered[e.id], revisions);
+            check((was.first == revisions.first) == (was.second == revisions.second), "One way numbers a set anew and the other does not");
+        }
+        most_instances = std::max(most_instances, instances);
+        check(fast.scene.instance_count() == instances && full.scene.instance_count() == instances, "The scene counts its instances");
         const std::vector<EntityId> nobody;
         const auto kids = [&](const Scene &s, EntityId id) { const auto *list = s.children_of(id); return list ? *list : nobody; };
         check((fast.scene.children_of(0) == nullptr) == (full.scene.children_of(0) == nullptr) && kids(fast.scene, 0) == kids(full.scene, 0), what);
@@ -405,6 +442,7 @@ void structural_matches_whole_scene(std::size_t history, std::uint64_t seed) {
                 side->worlds->worlds.clear();
             }
         ids = fast.scene.ids();
+        sets = fast.scene.with<InstancesComponent>();
         next = fast.scene.next_id();
     };
     const auto alike = [&](const Result<Receipt> &a, const Result<Receipt> &b, const char *what) {
@@ -414,6 +452,7 @@ void structural_matches_whole_scene(std::size_t history, std::uint64_t seed) {
         else {
             check(a.error().code == b.error().code && a.error().message == b.error().message && a.error().operation == b.error().operation, what);
             ++refused[a.error().code];
+            placed_too_far += a.error().message.starts_with("Instance ") && a.error().message.ends_with("World transform overflow");
         }
         same(what);
         return bool(a);
@@ -425,7 +464,7 @@ void structural_matches_whole_scene(std::size_t history, std::uint64_t seed) {
         const auto run = [&](Side &side) { return side.bus.execute(owner, side.bus.revision(), commands, "Batch"); };
         accepted += alike(run(fast), run(full), "A batch gives what the whole scene's way gives");
     };
-    for (int step = 0; step < 2500; ++step) {
+    for (int step = 0; step < 4000; ++step) {
         switch (roll(10)) {
         case 0: case 1:
             undone += alike(fast.bus.undo(owner, fast.bus.revision()), full.bus.undo(owner, full.bus.revision()), "Undo gives what the whole scene's way gives");
@@ -469,6 +508,7 @@ void structural_matches_whole_scene(std::size_t history, std::uint64_t seed) {
         }
     }
     check(accepted > 500 && refused[ErrorCode::InvalidArgument] > 100 && refused[ErrorCode::NotFound] > 100 && refused[ErrorCode::Cycle] > 20, "Too few batches of a kind to compare");
+    check(most_instances > 300 && placed_too_far > 3, ("Too few instances to compare: " + std::to_string(most_instances) + ", " + std::to_string(placed_too_far)).c_str());
     check(!history || (undone > 100 && taken_back > 100 && refused[ErrorCode::Conflict] > 0), "Too little undone to compare");
 }
 void structural_commits_match_whole_scenes() {
@@ -2274,7 +2314,26 @@ void refusals_keep_their_words() {
         {head + "99999", "Too many component records"},
         {head + "1", "Malformed component record"},
         {head + "1 A_KIND_WITH_A_LONG_NAME 1", "Malformed component record"},
-        {head + "1 INSTANCES 1", "Unsupported component kind 'INSTANCES'"},
+        {head + "1 WHEELS 1", "Unsupported component kind 'WHEELS'"},
+        {"ENGINE_SCENE 7 2 1 " + entity + "COMPONENTS 1 INSTANCES 1 none 1 0", "Unsupported component kind 'INSTANCES'"},
+        {head + "1 INSTANCES 2 none 1 0", "INSTANCES record names a missing entity"},
+        {head + "1 INSTANCES 1", "Malformed INSTANCES record"},
+        {head + "1 INSTANCES 1 sphere 1 0", "Malformed INSTANCES record"},
+        {head + "1 INSTANCES 1 box 2 0", "Malformed INSTANCES record"},
+        {head + "1 INSTANCES 1 box 1 -1", "Malformed INSTANCES record"},
+        {head + "1 INSTANCES 1 box 1 65537", "INSTANCES record with 65537 instances: at most 65536"},
+        {head + "1 INSTANCES 1 box 1 18446744073709551615", "INSTANCES record with 18446744073709551615 instances: at most 65536"},
+        {head + "1 INSTANCES 1 box 1 65536", "Malformed I line 1 of 65536 in the INSTANCES record of entity 1"},
+        {head + "1 INSTANCES 1 none 1 2 I 0 0 0 0 0 0 1 1 1 1 I 0 0 0 0 0 0 1 1 1", "Malformed I line 2 of 2 in the INSTANCES record of entity 1"},
+        {head + "2 INSTANCES 1 none 1 1 MESH 1 cube 1 1 1 0.5 0 - - - 1 1", "Malformed I line 1 of 1 in the INSTANCES record of entity 1"},
+        {head + "2 INSTANCES 1 none 1 0 I 0 0 0 0 0 0 1 1 1 1", "I line outside an INSTANCES record, or more of them than it counts"},
+        {head + "2 INSTANCES 1 none 1 0 INSTANCES 1 none 1 1", "Duplicate INSTANCES record for one entity"},
+        {head + "1 INSTANCES 1 none 1 0", "An instance set needs a mesh on its entity: the one it places"},
+        {head + "2 MESH 1 cube 1 1 1 0.5 0 - - - 1 1 INSTANCES 1 none 1 2 I 0 0 0 0 0 0 1 1 1 1 I 0 0 0 0 0 0 1.1 1 1 1",
+         "Instance 1: Quaternion must have unit length"},
+        {head + "2 MESH 1 cube 1 1 1 0.5 0 - - - 1 1 INSTANCES 1 none 1 1 I 0 0 0 0 0 0 1 1 0 1", "Instance 0: Scale must be invertible"},
+        {head + "2 MESH 1 cube 1 1 1 0.5 0 - - - 1 1 INSTANCES 1 mesh 1 1 I 0 0 0 0 0 0 1 1 -1 1",
+         "Instance 0: a set that collides as its mesh needs scales above 0"},
         {old + "1 BODY 1", "Unsupported component kind 'BODY'"},
         {head + "1 MESH 2", "MESH record names a missing entity"},
         {head + "1 LIGHT x", "LIGHT record names a missing entity"},
@@ -2308,6 +2367,501 @@ void refusals_keep_their_words() {
         check(!read, ("Accepted: " + text).c_str());
         check(read.error().message == words, (text + ": " + read.error().message + ", and not: " + words).c_str());
     }
+}
+
+
+// ---- Milestone 12, slice 2a: instance sets ----
+// A placement told from any other by its scale.x.
+Transform placed(double tag, double x = 0) {
+    Transform t;
+    t.position.x = x;
+    t.scale.x = tag;
+    return t;
+}
+std::vector<Transform> placed_row(std::size_t count, double first = 1) {
+    std::vector<Transform> row;
+    for (std::size_t i = 0; i < count; ++i)
+        row.push_back(placed(first + double(i), double(i)));
+    return row;
+}
+std::vector<Transform> listed(const InstanceList &list) {
+    std::vector<Transform> all;
+    list.for_each([&](std::size_t index, const Transform &t) {
+        check(index == all.size() && list[index] == t, "An index and the pass over all differ");
+        all.push_back(t);
+    });
+    check(all.size() == list.size() && list.empty() == all.empty(), "A list miscounts itself");
+    return all;
+}
+// The list against a plain vector, along random edits, with copies kept from before that must not change.
+void instance_lists() {
+    std::mt19937_64 random(12);
+    const auto roll = [&](std::size_t n) { return std::size_t(random() % n); };
+    InstanceList list;
+    std::vector<Transform> plain;
+    std::vector<std::pair<InstanceList, std::vector<Transform>>> kept;
+    double tag = 1;
+    for (int step = 0; step < 3000; ++step) {
+        const auto before = list;
+        std::vector<std::uint32_t> some;
+        for (std::size_t i = roll(20) ? roll(8) : roll(700); i && !plain.empty(); --i)
+            some.push_back(std::uint32_t(roll(plain.size())));
+        std::ranges::sort(some);
+        some.erase(std::unique(some.begin(), some.end()), some.end());
+        switch (roll(plain.size() > 1500 ? 4 : 3)) {
+        case 0: {
+            const auto more = placed_row(roll(10) ? roll(5) : roll(600), tag);
+            tag += double(more.size());
+            list.append(more);
+            plain.insert(plain.end(), more.begin(), more.end());
+            check(before.empty() || list.numbering() == before.numbering(), "Adding moved an index");
+            break;
+        }
+        case 1: {
+            std::vector<Transform> values;
+            for (const auto i : some) {
+                values.push_back(placed(plain[i].scale.x, double(step)));
+                plain[i] = values.back();
+            }
+            list.set(some, values);
+            check(list.numbering() == before.numbering(), "Changing moved an index");
+            // Only the blocks with a changed placement are new.
+            check(list.shared_with(before) + some.size() * InstanceList::block_size >= list.size(), "A change made blocks it did not touch");
+            break;
+        }
+        default:
+            list.remove(some);
+            for (auto i = some.rbegin(); i != some.rend(); ++i)
+                plain.erase(plain.begin() + *i);
+            check(some.empty() || list.numbering() != before.numbering(), "Removing kept the numbering");
+            check(list.shared_with(before) + (2 * some.size() + 2) * InstanceList::block_size >= list.size(), "A removal made blocks far from it");
+        }
+        check(listed(list) == plain, "The list and a vector part ways");
+        check(list == InstanceList(plain) && InstanceList(plain) == list, "A list cut otherwise is another");
+        if (!plain.empty()) {
+            auto other = plain;
+            other[roll(other.size())].position.y = 1;
+            check(!(list == InstanceList(other)) && !(InstanceList(other) == list), "One placement's difference is missed");
+        }
+        if (roll(100) == 0)
+            kept.emplace_back(list, plain);
+    }
+    for (const auto &[copy, was] : kept)
+        check(listed(copy) == was, "A copy changed with the list it came from");
+    check(kept.size() > 10, "Too few copies kept");
+    // The checks a scene asks of it: the first of either kind, by index.
+    auto row = placed_row(1000);
+    list = InstanceList(row);
+    check(!list.first_invalid() && !list.first_mirrored(), "Good placements are refused");
+    row[700].scale.y = -1;
+    row[900].scale.y = 0;
+    list = InstanceList(row);
+    check(list.first_invalid() == 900u && list.first_mirrored() == 700u, "The first bad placement is another");
+    const std::uint32_t bad[] = {700, 900};
+    list.remove(bad);
+    check(!list.first_invalid() && !list.first_mirrored(), "A bad placement outlives its removal");
+    // What stays small stays in few blocks: thousands of single removals leave no crumbs.
+    list = InstanceList(placed_row(12800));
+    while (list.size() > 400) {
+        const std::uint32_t one = std::uint32_t(roll(list.size()));
+        list.remove(std::span(&one, 1));
+    }
+    // A block's size is what a change of its first placement does not share.
+    std::size_t before = InstanceList::block_size;
+    for (std::uint32_t at = 0; at < list.size();) {
+        auto touched = list;
+        const Transform changed = placed(1, 1);
+        touched.set(std::span(&at, 1), std::span(&changed, 1));
+        const std::size_t size = list.size() - touched.shared_with(list);
+        check(size > 0 && before + size > InstanceList::block_size, "Two neighbouring blocks would fit in one");
+        before = size;
+        at += std::uint32_t(size);
+    }
+}
+EntityId make_set(CommandBus &bus, std::vector<Transform> placements, InstanceCollision collide = InstanceCollision::None) {
+    Components c;
+    c.mesh = MeshComponent{};
+    c.instances = InstancesComponent{collide, true, InstanceList(placements)};
+    auto made = bus.execute(owner, bus.revision(), CreateEntity{"Set", {}, 0, 0, std::move(c)});
+    ok(made);
+    return made.value().created.front();
+}
+void format_v8_instances() {
+    Scene scene;
+    CommandBus b(scene);
+    auto row = placed_row(2);
+    row[0] = {};
+    row[1].position = {0.1, -2, -0.0};
+    row[1].rotation = {0, std::sqrt(0.5), 0, std::sqrt(0.5)};
+    const auto id = make_set(b, row, InstanceCollision::Hull);
+    std::ostringstream out;
+    ok(write_scene(out, scene.snapshot()));
+    const std::string text = out.str();
+    check(text == "ENGINE_SCENE 8 2 1\nENTITY 1 0 \"Set\" 0 0 0 0 0 0 1 1 1 1\nCOMPONENTS 2\n"
+                  "MESH 1 cube 0.53000000000000003 0.78000000000000003 0.95999999999999996 0.65000000000000002 0 - - - 1 1\n"
+                  "INSTANCES 1 hull 1 2\nI 0 0 0 0 0 0 1 1 1 1\nI 0.10000000000000001 -2 -0 0 0.70710678118654757 0 0.70710678118654757 2 1 1\n",
+          text.c_str());
+    std::istringstream in(text);
+    auto parsed = read_scene(in);
+    ok(parsed);
+    check(parsed.value() == scene.snapshot(), "A set round trips");
+    std::ostringstream again;
+    ok(write_scene(again, parsed.value()));
+    check(again.str() == text, "The same text twice");
+    // An empty set is one, and every kind of collision reads back.
+    for (const auto collide : {InstanceCollision::None, InstanceCollision::Box, InstanceCollision::Hull, InstanceCollision::Mesh})
+        for (const std::size_t count : {std::size_t(0), std::size_t(1), InstanceList::block_size, 3 * InstanceList::block_size + 1}) {
+            ok(b.execute(owner, b.revision(), SetInstances{id, InstancesComponent{collide, false, InstanceList(placed_row(count))}}));
+            std::stringstream file;
+            ok(write_scene(file, scene.snapshot()));
+            const auto back = read_scene(file);
+            ok(back);
+            check(back.value() == scene.snapshot() && back.value().entities[0].components.instances->placements.size() == count, "A set reads back as another");
+        }
+    // Without it the text has no trace of a set: what an older engine wrote.
+    ok(b.execute(owner, b.revision(), SetInstances{id, std::nullopt}));
+    std::ostringstream none;
+    ok(write_scene(none, scene.snapshot()));
+    check(none.str().find("INSTANCES") == std::string::npos && none.str().find("COMPONENTS 1\n") != std::string::npos, "A scene without a set says something of one");
+    // Records come in any order, and the I lines are not counted: more of them than an entity may have records.
+    std::string early = "ENGINE_SCENE 8 2 1 ENTITY 1 0 \"A\" 0 0 0 0 0 0 1 1 1 1 COMPONENTS 2 INSTANCES 1 box 0 1000";
+    for (int i = 0; i < 1000; ++i)
+        early += " I 1 2 3 0 0 0 1 1 1 1";
+    std::istringstream first(early + " MESH 1 cube 1 1 1 0.5 0 - - - 1 1");
+    const auto read = read_scene(first);
+    ok(read);
+    check(read.value().entities[0].components.instances->placements.size() == 1000 && !read.value().entities[0].components.instances->cast_shadows, "A set before its mesh is lost");
+    // The scene's limit counts what the records announce, so the last one is refused before a line of it is read.
+    std::string many = "ENGINE_SCENE 8 5 4";
+    for (int i = 1; i <= 4; ++i)
+        many += " ENTITY " + std::to_string(i) + " 0 \"A\" 0 0 0 0 0 0 1 1 1 1";
+    many += " COMPONENTS 4";
+    std::string lines;
+    for (std::size_t i = 0; i < max_instances_per_set; ++i)
+        lines += " I 0 0 0 0 0 0 1 1 1 1";
+    for (int i = 1; i <= 3; ++i)
+        many += " INSTANCES " + std::to_string(i) + " none 1 65536" + lines;
+    std::istringstream over(many + " INSTANCES 4 none 1 3393");
+    const auto refused = read_scene(over);
+    check(!refused && refused.error().message == "INSTANCES records with 200001 instances together: at most 200000 in a scene", refused ? "Too many read" : refused.error().message.c_str());
+}
+void instance_commands() {
+    Scene scene;
+    CommandBus bus(scene);
+    const auto id = make_set(bus, placed_row(300));
+    const auto plain = create(bus, "Plain");
+    const auto set = [&]() -> const InstancesComponent & { return *scene.view(id)->get<InstancesComponent>(); };
+    const auto run = [&](std::vector<Command> batch) { return bus.execute(owner, bus.revision(), batch); };
+    const auto refused = [&](std::vector<Command> batch, ErrorCode code, std::string_view words, std::size_t operation = 0) {
+        const auto before = scene.snapshot();
+        const auto revision = scene.revision();
+        const auto steps = bus.undo_size();
+        const auto result = run(std::move(batch));
+        error(result, code);
+        check(result.error().message == words && result.error().operation == operation, (result.error().message + ", and not: " + std::string(words)).c_str());
+        check(scene.snapshot() == before && scene.revision() == revision && bus.undo_size() == steps, "A refused edit left something");
+    };
+    // Each edit is one step in place: no index moves but by a removal, and undo and redo are exact.
+    const auto start = scene.snapshot();
+    const auto structure = scene.structure_revision(), numbered = scene.instance_revision(id);
+    check(numbered && !scene.instance_revision(plain) && !scene.instance_revision(999), "Only a set has a revision");
+    ok(run({SetInstanceTransforms{id, {299, 7}, {placed(300, 50), placed(8, 60)}}}));
+    check(set().placements[299].position.x == 50 && set().placements[7].position.x == 60 && set().placements[8].position.x == 8, "Values go to the indices they are named with");
+    check(scene.structure_revision() != structure, "A change of a component is one of the structure");
+    const auto changed = scene.snapshot();
+    ok(run({AddInstances{id, placed_row(2, 1000)}}));
+    check(set().placements.size() == 302 && set().placements[301].scale.x == 1001 && scene.instance_count() == 302, "Added at the end");
+    check(scene.instance_revision(id) == numbered, "Changing and adding move no index");
+    const auto added = scene.snapshot();
+    ok(run({RemoveInstances{id, {301, 0, 5}}}));
+    check(set().placements.size() == 299 && set().placements[0].scale.x == 2 && set().placements[4].scale.x == 7 && set().placements[298].scale.x == 1000, "The later ones move down");
+    const auto removed = scene.snapshot();
+    const auto after_removal = scene.instance_revision(id);
+    check(after_removal != numbered, "A removal moves indices");
+    ok(run({SetInstances{id, InstancesComponent{InstanceCollision::Box, false, set().placements}}}));
+    check(scene.instance_revision(id) == after_removal && set().collide == InstanceCollision::Box, "The set's own fields move no index");
+    check(bus.latest_name() == "Change Instance Set" && bus.undo_size() == 6, "One step each");
+    ok(bus.undo(owner, bus.revision()));
+    check(scene.snapshot() == removed, "Undo of the set's fields");
+    ok(bus.undo(owner, bus.revision()));
+    check(scene.snapshot() == added && scene.instance_count() == 302, "Undo of a removal puts each where it was");
+    const auto brought_back = scene.instance_revision(id);
+    check(brought_back != after_removal && brought_back != numbered, "Indices move back with it");
+    ok(bus.undo(owner, bus.revision()));
+    check(scene.snapshot() == changed, "Undo of an addition");
+    check(scene.instance_revision(id) != brought_back, "An index past the end may come to mean another");
+    ok(bus.undo(owner, bus.revision()));
+    check(scene.snapshot() == start, "Undo of a change");
+    for (const auto *then : {&changed, &added, &removed}) {
+        ok(bus.redo(owner, bus.revision()));
+        check(scene.snapshot() == *then, "Redo gives what the edit gave");
+    }
+    // What changes nothing is no step.
+    const auto steps = bus.undo_size();
+    ok(run({SetInstanceTransforms{id, {3}, {set().placements[3]}}}));
+    ok(run({SetInstances{id, InstancesComponent{set().collide, set().cast_shadows, InstanceList(listed(set().placements))}}}));
+    check(bus.undo_size() == steps && scene.snapshot() == removed, "Nothing changed, and a step for it");
+    // Refusals: at the command, or of the placement by its index once all are made.
+    refused({AddInstances{plain, placed_row(1)}}, ErrorCode::NotFound, "Entity has no instance set");
+    refused({RenameEntity{id, "X"}, RemoveInstances{plain, {0}}}, ErrorCode::NotFound, "Entity has no instance set", 1);
+    refused({AddInstances{77, placed_row(1)}}, ErrorCode::NotFound, "Entity does not exist");
+    refused({AddInstances{id, {}}}, ErrorCode::InvalidArgument, "Adding instances needs at least one");
+    refused({RemoveInstances{id, {}}}, ErrorCode::InvalidArgument, "Changing instances needs at least one index");
+    refused({RemoveInstances{id, {5, 299}}}, ErrorCode::NotFound, "Instance 299 does not exist: the set has 299, counted from 0");
+    refused({RemoveInstances{id, {5, 6, 5}}}, ErrorCode::InvalidArgument, "Instance 5 is named twice");
+    refused({SetInstanceTransforms{id, {5, 6}, {placed(1)}}}, ErrorCode::InvalidArgument, "Changing instances needs one transform for each index");
+    refused({SetInstanceTransforms{id, {5}, {placed(0)}}}, ErrorCode::InvalidArgument, "Instance 5: Scale must be invertible");
+    refused({SetMesh{id, std::nullopt}}, ErrorCode::InvalidArgument, "An instance set needs a mesh on its entity: the one it places");
+    refused({SetInstances{plain, InstancesComponent{}}}, ErrorCode::InvalidArgument, "An instance set needs a mesh on its entity: the one it places");
+    refused({SetInstances{id, InstancesComponent{InstanceCollision(4)}}}, ErrorCode::InvalidArgument, "Unknown instance collision");
+    ok(run({SetInstanceTransforms{id, {200}, {placed(-1)}}}));
+    refused({SetInstances{id, InstancesComponent{InstanceCollision::Mesh, true, set().placements}}}, ErrorCode::InvalidArgument,
+            "Instance 200: a set that collides as its mesh needs scales above 0");
+    // Later commands of a batch see what the earlier ones did.
+    ok(run({RemoveInstances{id, {200}}, AddInstances{id, {placed(5000)}}, SetInstanceTransforms{id, {298}, {placed(5000, 9)}}}));
+    check(set().placements.size() == 299 && set().placements[298] == placed(5000, 9), "A batch works on its own result");
+    // The limits, of a set and of a scene, refused with nothing copied into the scene.
+    refused({AddInstances{id, placed_row(max_instances_per_set - 298)}}, ErrorCode::InvalidArgument, "An instance set holds at most 65536 instances, and this one would have 65537");
+    refused({SetInstances{id, InstancesComponent{InstanceCollision::None, true, InstanceList(placed_row(max_instances_per_set + 1))}}}, ErrorCode::InvalidArgument,
+            "An instance set holds at most 65536 instances, and this one would have 65537");
+    ok(run({AddInstances{id, placed_row(max_instances_per_set - 299)}}));
+    ok(run({DuplicateEntity{id, {}}, DuplicateEntity{id, {}}}));
+    check(scene.instance_count() == 3 * max_instances_per_set, "Copies count");
+    refused({DuplicateEntity{id, {}}}, ErrorCode::InvalidArgument, "A scene holds at most 200000 instances in all its sets, and this one would have 262144");
+    const auto rest = make_set(bus, placed_row(max_instances_per_scene - 3 * max_instances_per_set));
+    check(scene.instance_count() == max_instances_per_scene, "A full scene");
+    refused({AddInstances{rest, placed_row(1)}}, ErrorCode::InvalidArgument, "A scene holds at most 200000 instances in all its sets, and this one would have 200001");
+    refused({SetParent{rest, id}, AddInstances{rest, placed_row(1)}}, ErrorCode::InvalidArgument, "A scene holds at most 200000 instances in all its sets, and this one would have 200001", 1);
+    ok(run({RemoveInstances{id, {0}}, AddInstances{rest, placed_row(1)}}));
+    auto full = scene.snapshot();
+    full.entities.back().components.instances->placements.append(placed_row(1));
+    error(Scene::validate(full), ErrorCode::InvalidArgument);
+    ok(run({DeleteEntity{rest}}));
+    check(scene.instance_count() == 3 * max_instances_per_set - 1, "What is deleted is not counted");
+    ok(run({ReplaceScene{start}}));
+    check(scene.instance_count() == 300, "A replaced scene is counted anew");
+    // A scene put back whose list grew from the same one as the set's own: index 300 is another placement there, though the
+    // numbering is the same and the list no shorter.
+    ok(run({AddInstances{id, placed_row(1, 7000)}}));
+    const auto one_way = scene.snapshot();
+    ok(bus.undo(owner, bus.revision()));
+    ok(run({AddInstances{id, placed_row(1, 8000)}}));
+    const auto other_way = scene.instance_revision(id);
+    check(one_way.entities.front().components.instances->placements.numbering() == set().placements.numbering(), "Two lists grown from one");
+    ok(run({ReplaceScene{one_way}}));
+    check(set().placements[300].scale.x == 7000 && scene.instance_revision(id) != other_way, "An index of the other list passes for one of this");
+    // The same as it is undone and redone.
+    const auto replaced = scene.instance_revision(id);
+    ok(bus.undo(owner, bus.revision()));
+    const auto undone = scene.instance_revision(id);
+    check(set().placements[300].scale.x == 8000 && undone != replaced && undone != other_way, "Undoing it, too");
+    ok(bus.redo(owner, bus.revision()));
+    check(set().placements[300].scale.x == 7000 && scene.instance_revision(id) != undone && scene.instance_revision(id) != replaced, "And redoing it");
+    // Also where the set is gone by the time its scene is put back.
+    ok(bus.undo(owner, bus.revision()));
+    const auto again = scene.instance_revision(id);
+    ok(run({SetInstances{id, std::nullopt}, ReplaceScene{one_way}}));
+    check(set().placements[300].scale.x == 7000 && scene.instance_revision(id) != again, "A set gone and put back in one step");
+    // The same placements put back, other entities changed: every index holds.
+    const auto kept = scene.instance_revision(id);
+    auto renamed = scene.snapshot();
+    renamed.entities.front().name = "Renamed";
+    renamed.entities.front().components.instances->placements = InstanceList(listed(set().placements));
+    ok(run({ReplaceScene{renamed}}));
+    check(scene.instance_revision(id) == kept && scene.view(id)->name() == "Renamed", "The same placements are numbered anew");
+}
+// When a revision stays though something happened: no index a placement had under it means another then (Scene.hpp).
+void instance_revision_stays_when_no_index_moves() {
+    Scene scene;
+    CommandBus bus(scene);
+    const auto id = make_set(bus, placed_row(3));
+    const auto now = [&] { return scene.instance_revision(id); };
+    const auto run = [&](Command command) { ok(bus.execute(owner, bus.revision(), command)); };
+    const auto undo = [&] { ok(bus.undo(owner, bus.revision())); };
+    const auto redo = [&] { ok(bus.redo(owner, bus.revision())); };
+    const auto first = now();
+    run(AddInstances{id, placed_row(2, 50)});
+    check(now() == first, "An addition");
+    undo();
+    const auto taken = now();
+    check(taken != first, "Undo of an addition: index 3 means none");
+    redo();
+    check(now() == taken, "Redo of an addition");
+    run(RemoveInstances{id, {0, 1, 2, 3, 4}});
+    const auto none = now();
+    check(none != taken, "A removal of all");
+    undo();
+    check(now() == none, "Undo of a removal of all: no index was had while it was empty");
+    redo();
+    const auto empty = now();
+    check(empty != none, "Redo of a removal");
+    run(AddInstances{id, placed_row(1)});
+    check(now() == empty, "An addition to an empty set");
+}
+// A placement is refused where an entity in its place under the set is, whatever brings it there.
+void instance_placements_do_not_overflow() {
+    Scene scene;
+    CommandBus bus(scene);
+    const auto top = create(bus, "Top");
+    const auto id = make_set(bus, placed_row(200));
+    const auto far = create(bus, "Large", 0, placed(1e200));
+    ok(bus.execute(owner, bus.revision(), SetParent{id, top}));
+    const auto refused = [&](std::vector<Command> batch, std::string_view words) {
+        const auto before = scene.snapshot();
+        const auto result = bus.execute(owner, bus.revision(), batch);
+        error(result, ErrorCode::InvalidArgument);
+        check(result.error().message == words, result.error().message.c_str());
+        check(scene.snapshot() == before, "A refused change left something");
+    };
+    // 1e300 alone is a number like any other, as it is for an entity.
+    ok(bus.execute(owner, bus.revision(), SetInstanceTransforms{id, {150}, {placed(1e300)}}));
+    const std::string words = "Instance 150: World transform overflow";
+    refused({SetTransform{id, placed(1e200)}}, words);                                          // The set moves.
+    refused({SetTransform{top, placed(1e200)}}, words);                                         // What is above it does.
+    refused({RenameEntity{top, "T"}, SetTransform{top, placed(1e200)}}, words);                 // With another change.
+    refused({SetParent{id, far}}, words);                                                       // It goes elsewhere.
+    refused({SetParent{top, far}}, words);                                                      // What is above it goes.
+    refused({DuplicateEntity{top, {}}, SetTransform{scene.next_id(), placed(1e200)}}, words);   // A copy of it.
+    auto whole = scene.snapshot();
+    whole.entities.front().transform = placed(1e200);
+    refused({ReplaceScene{whole}}, words);
+    // As the entity would be.
+    refused({SetTransform{id, placed(1e200)}, CreateEntity{"Placed", placed(1e300), id, 0, {}}, RemoveInstances{id, {150}}}, "World transform overflow");
+    ok(bus.execute(owner, bus.revision(), RemoveInstances{id, {150}}));
+    ok(bus.execute(owner, bus.revision(), SetTransform{top, placed(1e200)}));
+    refused({AddInstances{id, {placed(2), placed(1e300)}}}, "Instance 200: World transform overflow"); // The set stays, its placements change.
+    // Large, and in range: each number is looked at, and none is refused.
+    ok(bus.execute(owner, bus.revision(), AddInstances{id, {placed(1e107)}}));
+    ok(bus.undo(owner, bus.revision()));
+    ok(bus.undo(owner, bus.revision()));
+    ok(bus.undo(owner, bus.revision()));
+    check(scene.view(id)->get<InstancesComponent>()->placements[150].scale.x == 1e300, "Undone to where it was");
+}
+// An index kept with its revision never lands on another placement: along random edits, undo, redo, transactions, scenes
+// put back and a second bus, whenever the revision is what it was, every placement there was still has its index.
+void instance_revisions_keep_their_word() {
+    std::mt19937_64 random(5);
+    const auto roll = [&](std::size_t n) { return std::size_t(random() % n); };
+    Scene scene;
+    CommandBus bus(scene), other(scene);
+    const auto id = make_set(bus, placed_row(3));
+    double tag = 100;
+    const auto tags = [&] {
+        std::vector<double> all;
+        if (const auto *set = scene.view(id)->get<InstancesComponent>())
+            set->placements.for_each([&](std::size_t, const Transform &t) { all.push_back(t.scale.x); });
+        return all;
+    };
+    std::map<std::uint64_t, std::vector<double>> meant; // By revision: the most placements it was seen with.
+    std::vector<SceneSnapshot> old{scene.snapshot()};
+    std::vector<InstanceList> lists;
+    int kept = 0, forked = 0;
+    for (int step = 0; step < 4000; ++step) {
+        auto &one = roll(12) ? bus : other;
+        const auto count = scene.view(id)->get<InstancesComponent>() ? scene.view(id)->get<InstancesComponent>()->placements.size() : 0;
+        const auto before = scene.instance_revision(id);
+        switch (roll(12)) {
+        case 0: case 1: case 2: (void)one.execute(owner, one.revision(), AddInstances{id, placed_row(1 + roll(3), tag += 10)}); break;
+        case 3: case 4:
+            if (count) {
+                const auto index = std::uint32_t(roll(count));
+                auto moved = scene.view(id)->get<InstancesComponent>()->placements[index];
+                moved.position.y = double(step);
+                ok(one.execute(owner, one.revision(), SetInstanceTransforms{id, {index}, {moved}}));
+                check(scene.instance_revision(id) == before, "Moving an instance moved an index");
+            }
+            break;
+        case 5:
+            if (count)
+                ok(one.execute(owner, one.revision(), RemoveInstances{id, {std::uint32_t(roll(count))}}));
+            break;
+        case 6: case 7: (void)one.undo(owner, one.revision()); break;
+        case 8: (void)one.redo(owner, one.revision()); break;
+        case 9:
+            if (!one.in_transaction())
+                ok(one.begin_transaction("Several"));
+            else if (roll(2))
+                ok(one.end_transaction());
+            else
+                (void)one.abort_transaction(owner);
+            break;
+        case 10:
+            // A list kept from before, or one grown from it elsewhere: its numbering is the set's own of long ago.
+            if (const auto *set = scene.view(id)->get<InstancesComponent>())
+                lists.push_back(set->placements);
+            if (!lists.empty()) {
+                auto list = lists[roll(lists.size())];
+                if (roll(2))
+                    list.append(placed_row(1, tag += 10));
+                ok(one.execute(owner, one.revision(), SetInstances{id, InstancesComponent{{}, roll(2) != 0, list}}));
+            }
+            break;
+        default:
+            if (roll(4) == 0)
+                ok(one.execute(owner, one.revision(), SetInstances{id, std::nullopt}));
+            else if (roll(4) == 0)
+                old.push_back(scene.snapshot());
+            else if (roll(4) == 0)
+                ok(one.execute(owner, one.revision(), ReplaceScene{old[roll(old.size())]}));
+            else if (count && !one.in_transaction()) {
+                // A scene whose list grew from the set's own another way, put back, and for the steps that follow to undo.
+                ok(one.execute(owner, one.revision(), AddInstances{id, placed_row(1, tag += 10)}));
+                old.push_back(scene.snapshot());
+                ok(one.undo(owner, one.revision()));
+                ok(one.execute(owner, one.revision(), AddInstances{id, placed_row(1 + roll(2), tag += 10)}));
+                ok(one.execute(owner, one.revision(), ReplaceScene{old.back()}));
+                ++forked;
+            }
+        }
+        const auto revision = scene.instance_revision(id);
+        const auto now = tags();
+        check((revision == 0) == (scene.view(id)->get<InstancesComponent>() == nullptr), "A revision without a set, or none with one");
+        if (!revision)
+            continue;
+        auto &was = meant[revision];
+        check(now.size() >= was.size() && std::equal(was.begin(), was.end(), now.begin()), "An index means another placement under the same revision");
+        kept += !was.empty();
+        was = now;
+    }
+    check(kept > 1000 && meant.size() > 300 && forked > 50, "Too little to compare");
+}
+// What an edit of a big set costs is what it changes: the step holds the blocks it touched, twice, and shares the rest with
+// the scene; nothing that follows transforms or the listener is told of anything but the set.
+void instance_edits_share_the_rest() {
+    Scene scene;
+    CommandBus bus(scene);
+    const auto id = make_set(bus, placed_row(max_instances_per_set));
+    const auto child = create(bus, "Child", id);
+    const auto worlds = scene.watch(TransformWatch::What::Worlds), locals = scene.watch(TransformWatch::What::Locals);
+    std::vector<EntityId> told;
+    std::size_t alone = 0; // Placements of `before` that `after` does not hold as well.
+    bus.on_change([&](EntityId changed, const EntityRecord *before, const EntityRecord *after) {
+        told.push_back(changed);
+        const auto &was = before->components.instances->placements, &now = after->components.instances->placements;
+        alone = std::max(was.size() - was.shared_with(now), now.size() - now.shared_with(was));
+    });
+    const auto edited = [&](Command command, std::size_t blocks, const char *what) {
+        for (int pass = 0; pass < 3; ++pass) { // The edit, its undo and its redo.
+            told.clear();
+            ok(pass == 0 ? bus.execute(owner, bus.revision(), command) : pass == 1 ? bus.undo(owner, bus.revision()) : bus.redo(owner, bus.revision()));
+            check(told == std::vector<EntityId>{id} && alone > 0 && alone <= blocks * InstanceList::block_size, what);
+        }
+    };
+    edited(SetInstanceTransforms{id, {40000}, {placed(1, -1)}}, 1, "A changed placement costs its block");
+    edited(SetInstanceTransforms{id, {0, 65535}, {placed(1, -1), placed(2, -1)}}, 2, "Two far apart cost two");
+    edited(RemoveInstances{id, {0}}, 1, "Removing the first costs its block, though every index moves");
+    edited(AddInstances{id, {placed(9)}}, 1, "An added placement costs the last block");
+    // A drag: one step, whatever number of moves, holding what it was and what it became.
+    ok(bus.begin_transaction("Drag"));
+    for (int i = 0; i < 50; ++i)
+        ok(bus.execute(owner, bus.revision(), SetInstanceTransforms{id, {500}, {placed(1, i)}}));
+    ok(bus.end_transaction());
+    ok(bus.undo(owner, bus.revision()));
+    check(alone == InstanceList::block_size, "A drag costs one block");
+    check(worlds->worlds.empty() && locals->locals.empty(), "A placement is no entity's transform");
+    // The set itself moves as any entity: it and what is under it.
+    ok(bus.execute(owner, bus.revision(), SetTransform{id, placed(1, 3)}));
+    check(worlds->worlds == std::unordered_set<EntityId>{id, child} && locals->locals.size() == 1 && alone == 0, "A set that moves is told as an entity that moves");
 }
 
 #if defined(ENGINE_CORE_REPOSITORY)
@@ -2413,6 +2967,13 @@ int main(int argc, char **argv) {
         {"reading_in_pieces", reading_in_pieces},
         {"refusals_keep_their_words", refusals_keep_their_words},
         {"count_limits_are_named", count_limits_are_named},
+        {"instance_lists", instance_lists},
+        {"format_v8_instances", format_v8_instances},
+        {"instance_commands", instance_commands},
+        {"instance_revisions_keep_their_word", instance_revisions_keep_their_word},
+        {"instance_revision_stays_when_no_index_moves", instance_revision_stays_when_no_index_moves},
+        {"instance_placements_do_not_overflow", instance_placements_do_not_overflow},
+        {"instance_edits_share_the_rest", instance_edits_share_the_rest},
         {"history_bound_and_noop", history_bound_and_noop},
         {"clear_history", clear_history},
         {"thread_boundary", thread_boundary},

@@ -46,14 +46,15 @@ constexpr std::array tools{
              "and which components each has. Filter by name and by component.",
              R"({"type":"object","properties":{)"
              R"("filter":{"type":"string","description":"Only entities whose name contains this text (any case)."},)"
-             R"("component":{"type":"string","enum":["mesh","camera","light","body","collider","environment","behavior","emitter","animator","attach","ragdoll","script"],"description":"Only entities with this component."},)"
+             R"("component":{"type":"string","enum":["mesh","camera","light","body","collider","environment","behavior","emitter","animator","attach","ragdoll","script","instances"],"description":"Only entities with this component."},)"
              R"("cursor":{"type":"integer","minimum":0,"description":"Where the page starts: the cursor a previous call returned (default 0)."},)"
              R"("limit":{"type":"integer","minimum":1,"maximum":200,"description":"At most this many entities (default and most 200)."})"
              R"(},"additionalProperties":false})",
              false, true},
     ToolSpec{"entity_get", "Scene",
              "One entity in full: name, parent, children, where it is in the world, and each component as the Inspector's "
-             "text (\"COMPONENT Mesh\" then one \"property value\" a line), which entity_set accepts back.",
+             "text (\"COMPONENT Mesh\" then one \"property value\" a line), which entity_set accepts back. An instance set also gives "
+             "its count, its bounds in the world and its instance_revision; instances_get gives its placements.",
              R"({"type":"object","properties":{)"
              R"("id":{"type":"integer","minimum":1,"maximum":18446744073709551615,"description":"The entity's id."},)"
              R"("name":{"type":"string","description":"Its name, when it is the only one with that name; give id or name."})"
@@ -80,7 +81,7 @@ constexpr std::array tools{
              R"("rotation":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"Local rotation as Euler angles in degrees, x, y, z."},)"
              R"("scale":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"Local scale x, y, z."},)"
              R"("component":{"type":"string","description":"One component as entity_get gives it: \"COMPONENT <name>\" then \"<property> <value>\" lines, \"BEHAVIOR <type>\" then \"<key> <number>\" lines, or \"SCRIPT <ref>\" then \"<property> <value>\" lines."},)"
-             R"("remove":{"type":"string","enum":["mesh","camera","light","body","collider","environment","behavior","emitter","animator","attach","ragdoll","script"],"description":"Removes this component."},)"
+             R"("remove":{"type":"string","enum":["mesh","camera","light","body","collider","environment","behavior","emitter","animator","attach","ragdoll","script","instances"],"description":"Removes this component."},)"
              R"("index":{"type":"integer","minimum":0,"description":"Which collider a Collider in \"component\" changes (a further Collider block the next one; the count adds one), or which collider or behavior \"remove\" removes, counting from 0 (default 0). A BEHAVIOR text goes to the behavior of its type."})"
              R"(},"required":["id"],"additionalProperties":false})",
              true, true},
@@ -96,6 +97,38 @@ constexpr std::array tools{
              R"("id":{"type":"integer","minimum":1,"maximum":18446744073709551615,"description":"The entity's id."},)"
              R"("parent":{"type":"integer","minimum":0,"maximum":18446744073709551615,"description":"The new parent's id; 0 for the root."})"
              R"(},"required":["id","parent"],"additionalProperties":false})",
+             true, true},
+    ToolSpec{"instances_get", "Scene",
+             "The placements of an entity's instance set (its mesh drawn many times without an entity each), a page at a time: "
+             "index, position, rotation (a quaternion) and scale, relative to the entity. Also the set's instance_revision, "
+             "which instances_set needs: while it stands, every index still means the same placement.",
+             R"({"type":"object","properties":{)"
+             R"("id":{"type":"integer","minimum":1,"maximum":18446744073709551615,"description":"The entity's id."},)"
+             R"("cursor":{"type":"integer","minimum":0,"description":"The index the page starts at: the cursor a previous call returned (default 0)."},)"
+             R"("limit":{"type":"integer","minimum":1,"maximum":1000,"description":"At most this many placements (default 200)."})"
+             R"(},"required":["id"],"additionalProperties":false})",
+             false, true},
+    ToolSpec{"instances_set", "Scene",
+             "Changes the placements of an entity's instance set in one undo step: changes some, removes some, then adds some at "
+             "the end. Every index is the one instances_get gave; removing moves the later ones down after the call. Refused, "
+             "with nothing changed, when instance_revision is no longer the set's: read the set again then. A set is made with "
+             "entity_set and the component \"COMPONENT Instance Set\".",
+             R"({"type":"object","properties":{)"
+             R"("id":{"type":"integer","minimum":1,"maximum":18446744073709551615,"description":"The entity's id."},)"
+             R"("instance_revision":{"type":"integer","minimum":1,"description":"The set's instance_revision as instances_get, entity_get or the last instances_set gave it. Needed with \"set\" and \"remove\"."},)"
+             R"("set":{"type":"array","minItems":1,"maxItems":65536,"items":{"type":"object","properties":{)"
+             R"("index":{"type":"integer","minimum":0,"maximum":65535},)"
+             R"("position":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},)"
+             R"("rotation":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":4},)"
+             R"("scale":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3})"
+             R"(},"required":["index"],"additionalProperties":false},"description":"Placements to change, each index once; what is not given stays. rotation is a quaternion x, y, z, w, or Euler angles in degrees x, y, z."},)"
+             R"("remove":{"type":"array","minItems":1,"maxItems":65536,"items":{"type":"integer","minimum":0,"maximum":65535},"description":"Indices to remove, each once."},)"
+             R"("add":{"type":"array","minItems":1,"maxItems":65536,"items":{"type":"object","properties":{)"
+             R"("position":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},)"
+             R"("rotation":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":4},)"
+             R"("scale":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3})"
+             R"(},"required":["position"],"additionalProperties":false},"description":"Placements to add at the end, relative to the entity; no rotation and a scale of 1 unless given."})"
+             R"(},"required":["id"],"additionalProperties":false})",
              true, true},
     ToolSpec{"select", "Scene",
              "Selects entities in the editor (an empty list clears the selection). Not an undo step.",
@@ -255,7 +288,24 @@ bool of_type(const Json &value, std::string_view type) {
     return false;
 }
 
-// One value against a property schema: type, enum, minimum and maximum, items, minItems and maxItems.
+Result<void> check_value(const std::string &where, const Json &value, const Json &schema);
+
+// An object against its schema: no member it does not name, each one it names checked, and all it requires there.
+Result<void> check_members(const std::string &where, const Json &value, const Json &schema) {
+    const Json &properties = *schema.find("properties");
+    for (std::size_t i = 0; i < value.size(); ++i) {
+        const Json *property = properties.find(value.key(i));
+        if (!property) return fail(ErrorCode::InvalidArgument, where + " has no \"" + value.key(i) + "\"");
+        if (auto checked = check_value(where + "." + value.key(i), value[i], *property); !checked) return checked;
+    }
+    if (const Json *required = schema.find("required"))
+        for (const auto &name : required->items())
+            if (!value.find(name.as_string())) return fail(ErrorCode::InvalidArgument, where + " needs \"" + name.as_string() + "\"");
+    return {};
+}
+
+// One value against a property schema: type, enum, minimum and maximum, items, minItems and maxItems, and the members of
+// an object whose schema names them.
 Result<void> check_value(const std::string &where, const Json &value, const Json &schema) {
     const Json *type = schema.find("type");
     if (type && type->is_string() && !of_type(value, type->as_string()))
@@ -293,6 +343,7 @@ Result<void> check_value(const std::string &where, const Json &value, const Json
             for (std::size_t i = 0; i < value.size(); ++i)
                 if (auto checked = check_value(where + "[" + std::to_string(i) + "]", value[i], *items); !checked) return checked;
     }
+    if (value.is_object() && schema.find("properties")) return check_members(where, value, schema);
     return {};
 }
 
