@@ -12,6 +12,7 @@ add_library(engine_assets STATIC
 	src/virtual_paths.cpp
 	src/skeleton.cpp
 	src/gltf_importer.cpp
+	src/mesh_levels.cpp
 	src/asset_database.cpp
 	src/content_source.cpp
 	src/content_pack.cpp

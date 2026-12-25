@@ -6,6 +6,7 @@
 
 #include <engine/assets/asset_database.h>
 #include <engine/assets/content_pack.h>
+#include <engine/assets/importers.h>
 #include <engine/player/headless.h>
 #include <engine/player/player_game.h>
 #include <engine/scene/Scene.hpp>
@@ -14,6 +15,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -611,7 +613,9 @@ ENGINE_TEST(the_state_lists_animators_with_their_graph_and_repeats_byte_for_byte
 }
 
 #if defined(GAMEENGINE_REFERENCE_JSON_DIR)
-ENGINE_TEST(reference_json_unchanged)
+namespace {
+// Plays the recorded cases and compares each with its reference; `place` says where a case's project is played from.
+void play_the_references(const std::function<fs::path(const fs::path&)>& place)
 {
 	// The Physics Shooter, the horde arena and Third Person, idle and with input, give the JSON they gave before
 	// Milestone 12 changed anything (docs/evidence/m12-baseline/reference_json, recorded by record_references.py).
@@ -626,7 +630,7 @@ ENGINE_TEST(reference_json_unchanged)
 		std::string scene;
 		fields >> name >> project >> scene >> options.ticks >> options.state_every >> input;
 		ENGINE_REQUIRE(static_cast<bool>(fields));
-		auto files = open_game_folder(root / project);
+		auto files = open_game_folder(place(root / project));
 		ENGINE_REQUIRE(static_cast<bool>(files));
 		files.value().settings.start_scene = scene; // As --scene does.
 		auto game = PlayerGame::open(std::move(files.value()));
@@ -654,5 +658,49 @@ ENGINE_TEST(reference_json_unchanged)
 		++compared;
 	}
 	ENGINE_CHECK_EQ(compared, 6);
+}
+} // namespace
+
+ENGINE_TEST(reference_json_unchanged)
+{
+	play_the_references([](const fs::path& project) { return project; });
+}
+
+// Milestone 12, slice 3: levels of detail are for drawing. The same games, with levels asked for in every model's .meta,
+// give the same bytes.
+ENGINE_TEST(levels_of_detail_do_not_change_the_json)
+{
+	const fs::path copies = fs::temp_directory_path() / "engine_headless_levels_of_detail";
+	fs::remove_all(copies);
+	std::size_t models = 0;
+	play_the_references([&](const fs::path& project) {
+		const fs::path copy = copies / assets::to_hex(assets::sha256({reinterpret_cast<const std::uint8_t*>(project.string().data()), project.string().size()})).substr(0, 8);
+		if (fs::exists(copy)) return copy;
+		fs::create_directories(copies);
+		fs::copy(project, copy, fs::copy_options::recursive);
+		for (const auto& entry : fs::recursive_directory_iterator(copy)) {
+			const auto extension = entry.path().extension();
+			if (extension != ".glb" && extension != ".obj") continue;
+			auto meta = assets::parse_meta(file_text(entry.path().string() + ".meta"));
+			ENGINE_REQUIRE(static_cast<bool>(meta));
+			ENGINE_CHECK_EQ(meta.value().settings.lod_count, 1u); // None of them asks by itself.
+			meta.value().settings.lod_count = 4;
+			meta.value().settings.lod_error = 0.05f;
+			std::ofstream(entry.path().string() + ".meta", std::ios::binary) << assets::write_meta(meta.value());
+		}
+		auto database = assets::AssetDatabase::open(copy / "Assets");
+		ENGINE_REQUIRE(static_cast<bool>(database));
+		ENGINE_REQUIRE(static_cast<bool>(database.value().scan()));
+		for (const auto& asset : database.value().assets()) {
+			if (asset.type != assets::AssetType::Mesh) continue;
+			const auto mesh = database.value().load_mesh(asset.id);
+			ENGINE_REQUIRE(static_cast<bool>(mesh));
+			ENGINE_CHECK(!mesh.value().data->levels.empty()); // They are made, so the comparison means something.
+			++models;
+		}
+		return copy;
+	});
+	ENGINE_CHECK_EQ(models, std::size_t(4)); // The mannequin, the bottle; the mannequin and the rock.
+	fs::remove_all(copies);
 }
 #endif

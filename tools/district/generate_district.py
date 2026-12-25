@@ -3,6 +3,7 @@
 
     python -I generate_district.py --pieces 20000 --seed 1 --out <project folder>
         [--mode entities|instances] [--models <folder>] [--horde <agents>] [--tour] [--kinds 200]
+        [--lod-count 3] [--lod-ratio 0.25] [--lod-error 0.05]
 
 The district is 300 m by 300 m, centred on the origin, Y up, metres (the engine's axes). Six by six city blocks of
 38 m, with 12 m streets between them and around the edge. Every piece is an entity with a built-in cube mesh (scaled
@@ -17,7 +18,9 @@ same built-in cube. The middle 6 m of every street is checked to be clear before
 them: buildings, walls and clutter are boxes with a gable roof, cars have a cabin and wheels. Each has two materials
 (the kind's colour, and a roof or trim), its pivot on the ground at its middle, and more triangles than its shape needs,
 so levels of detail have something to take away. A piece is its kind's model scaled to the piece's size; the pieces
-stand where the cubes stand.
+stand where the cubes stand. Each .meta asks for levels of detail (Milestone 12, slice 3): --lod-count of them, the model
+itself among them (3; 1 for none), each with --lod-ratio of the triangles of the one before and straying from the model by
+at most --lod-error of its longest side. Only the .meta files differ by these three.
 
 --mode entities (the default) writes one entity a piece. --mode instances writes one entity a kind with an INSTANCES
 record (docs/MILESTONE_12_PLAN.md 2.1) holding the same pieces; an engine without that record (before Milestone 12's
@@ -576,6 +579,9 @@ def main():
     parser.add_argument("--kinds", type=int, default=200, help="kinds of piece (size range and colour), default 200")
     parser.add_argument("--mode", choices=("entities", "instances"), default="entities", help="an entity a piece, or an instance set a kind")
     parser.add_argument("--models", metavar="FOLDER", help="write a model a kind into this folder of Assets and place those, not cubes")
+    parser.add_argument("--lod-count", type=int, default=3, metavar="N", help="levels of detail of each model, itself among them, 1 to 4")
+    parser.add_argument("--lod-ratio", type=float, default=0.25, metavar="R", help="the share of triangles each level keeps of the one before")
+    parser.add_argument("--lod-error", type=float, default=0.05, metavar="E", help="how far a level may stray, a share of the model's longest side")
     parser.add_argument("--horde", type=int, default=0, metavar="N", help="walking agents spawned in the streets, 0 to 4,096")
     parser.add_argument("--tour", action="store_true", help="add the fixed 60 s camera tour")
     parser.add_argument("--out", type=pathlib.Path, required=True, help="the project folder to write")
@@ -587,6 +593,8 @@ def main():
         parser.error("--kinds must be 1 to 1,000")
     if not 0 <= args.horde <= 4096:
         parser.error("--horde must be 0 to 4,096 (what a horde holds)")
+    if not 1 <= args.lod_count <= 4 or not 0 < args.lod_ratio < 1 or not 0 < args.lod_error <= 1:
+        parser.error("--lod-count is 1 to 4, --lod-ratio above 0 and below 1, --lod-error above 0 and at most 1")
     folder = args.models
     if folder is not None:
         folder = folder.replace("\\", "/").strip("/")
@@ -598,11 +606,12 @@ def main():
     project = ["ENGINE_PROJECT 1", f'name "District {args.pieces}"', 'version "1.0"', f'start_scene "{SCENE_FILE}"',
                "window 1920 1080", "fullscreen 0", "vsync 0"]
     write_text(out / "Game.project", "\n".join(project) + "\n")
+    levels = f"lod.count = {args.lod_count}\nlod.ratio = {args.lod_ratio:g}\nlod.error = {args.lod_error:g}\n" if args.lod_count > 1 else ""
     for path, _, data, _ in models or ():
         file = out / "Assets" / path
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(data)
-        write_text(file.with_name(file.name + ".meta"), f"version = 1\nid = {asset_id(path)}\n")
+        write_text(file.with_name(file.name + ".meta"), f"version = 1\nid = {asset_id(path)}\n{levels}")
     if args.tour:
         path = "Scripts/DistrictTour.lua"
         write_text(out / "Assets" / path, TOUR)
@@ -616,7 +625,7 @@ def main():
     expected = expectations(placed, models)
     about = {"rectangle": {"min_x": -SIZE / 2, "min_z": -SIZE / 2, "max_x": SIZE / 2, "max_z": SIZE / 2}, "blocks": BLOCKS, "street": STREET,
              "clear_lane": LANE, "pieces": args.pieces, "seed": args.seed, "kinds": args.kinds, "mode": args.mode, "models": folder,
-             "horde": args.horde, "tour_ticks": 3600 if args.tour else 0, "expected": expected}
+             "lod_count": args.lod_count if folder else 1, "horde": args.horde, "tour_ticks": 3600 if args.tour else 0, "expected": expected}
     write_text(out / "district.json", json.dumps(about, indent=2) + "\n")
     print(f"{out / SCENE_FILE}: {len(scene.entities)} entities, {len(scene.components)} component records")
     if models:

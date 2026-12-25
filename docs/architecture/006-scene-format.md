@@ -60,6 +60,11 @@ A host resolves the ID first and the path if the ID is unknown, so a renamed ass
 `.meta` both keep working. Scene files never embed asset data; a reference that resolves to nothing, or to a file
 that fails to import, loads and saves unchanged and renders as a magenta placeholder cube.
 
+A model's `.meta` may ask for levels of detail (Milestone 12, slice 3): `lod.count = 3` (1 to 4, the model itself among
+them; 1, none, when absent), `lod.ratio = 0.5` (the share of triangles each level aims to keep of the one before) and
+`lod.error = 0.01` (how far a vertex of the model may be from a level, as a share of the model's longest side). They are
+made when the model is loaded, change only how it is drawn (document 007), and no scene names them.
+
 An entity with `COLLIDER` records but no `BODY` is a static collider.
 
 When a scene has no `LIGHT` records, the editor viewport uses its own two editor lights; as soon as one light

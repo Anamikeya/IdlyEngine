@@ -1,5 +1,6 @@
 #include <engine/player/run_logs.h>
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <string>
 
@@ -119,6 +120,12 @@ void PerformanceLog::rendered(bool drawn, std::chrono::nanoseconds took, std::ch
     instances_drawn_total += double(stats.instances_drawn);
     instances_casting_total += double(stats.instances_casting);
     instance_draws_total += double(stats.instance_draws);
+    object_triangles_total += double(stats.object_triangles);
+    object_triangles_full_total += double(stats.object_triangles_full);
+    instance_triangles_total += double(stats.instance_triangles);
+    instance_triangles_full_total += double(stats.instance_triangles_full);
+    instance_shadow_triangles_total += double(stats.instance_shadow_triangles);
+    instance_shadow_triangles_full_total += double(stats.instance_shadow_triangles_full);
     last = stats; bodies = body_count;
 }
 
@@ -175,6 +182,12 @@ bool PerformanceLog::write(const std::filesystem::path &path, const runtime::Sim
     out << "renderables_peak " << renderables_peak << "\ninstance_sets " << last.instance_sets << "\ninstances " << last.instances << "\ninstance_renderables_peak "
         << instance_renderables_peak << "\ninstances_drawn_mean " << instances_drawn_total / drawn << "\ninstances_casting_mean " << instances_casting_total / drawn
         << "\ninstance_draws_mean " << instance_draws_total / drawn << "\ninstance_uploads " << last.instance_uploads << '\n';
+    // Slice 3: triangles in the levels of detail drawn, and what full detail would take; means in whole triangles.
+    const auto whole = [&](double total) { return std::llround(total / drawn); };
+    out << "object_triangles_mean " << whole(object_triangles_total) << "\nobject_triangles_full_mean " << whole(object_triangles_full_total) << "\ninstance_triangles_mean "
+        << whole(instance_triangles_total) << "\ninstance_triangles_full_mean " << whole(instance_triangles_full_total) << "\ninstance_shadow_triangles_mean "
+        << whole(instance_shadow_triangles_total) << "\ninstance_shadow_triangles_full_mean " << whole(instance_shadow_triangles_full_total) << "\nlevel_switches "
+        << last.level_switches << '\n';
     if (built && built->frames) {
         double sum = 0;
         for (std::size_t i = 0; i < built->parts.size(); ++i) {

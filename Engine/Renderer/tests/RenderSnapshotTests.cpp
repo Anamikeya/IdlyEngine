@@ -14,6 +14,11 @@ void tiles_of_a_set();
 void culling_keeps_what_is_seen();
 void changes_of_a_list();
 void set_materials_are_precise();
+// LevelsOfDetailTests.cpp.
+void level_by_size();
+void level_hysteresis_band();
+void level_views();
+void level_views_in_a_set();
 
 using namespace engine;
 using namespace engine::commands;
@@ -347,6 +352,10 @@ int main() {
         {"culling of instances", culling_keeps_what_is_seen},
         {"changes of a placement list", changes_of_a_list},
         {"precision of the set materials", set_materials_are_precise},
+        {"level of detail by size", level_by_size},
+        {"hysteresis of levels", level_hysteresis_band},
+        {"sizes on the screen", level_views},
+        {"sizes on the screen in a set", level_views_in_a_set},
     };
     int failures = 0;
     for (const auto &[name, run] : tests) {

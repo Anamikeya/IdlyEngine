@@ -1094,7 +1094,11 @@ Result<MeshData> import_glb(std::span<const std::uint8_t> bytes, const ImportSet
 	if (const cgltf_result valid = cgltf_validate(data.get()); valid != cgltf_result_success) {
 		return fail(ErrorCode::ParseError, std::string("Invalid GLB: ") + describe(valid));
 	}
-	return GlbImporter(*data, settings, limits).run();
+	auto mesh = GlbImporter(*data, settings, limits).run();
+	if (mesh) {
+		make_mesh_levels(mesh.value(), settings);
+	}
+	return mesh;
 }
 
 Result<EnvironmentData> import_hdr(std::span<const std::uint8_t> bytes, const ImportLimits& limits)

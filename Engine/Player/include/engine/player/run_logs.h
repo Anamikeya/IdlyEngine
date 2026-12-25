@@ -57,6 +57,9 @@ struct PerformanceLog {
     // sets drawn for the camera and into shadow maps, and the draws they took before Filament's own culling.
     std::size_t renderables_peak = 0, instance_renderables_peak = 0;
     double instances_drawn_total = 0, instances_casting_total = 0, instance_draws_total = 0;
+    // Milestone 12, slice 3: triangles over the drawn frames, as RendererStats counts them, and in full detail.
+    double object_triangles_total = 0, instance_triangles_total = 0, instance_shadow_triangles_total = 0;
+    double object_triangles_full_total = 0, instance_triangles_full_total = 0, instance_shadow_triangles_full_total = 0;
     // Frames over 100 ms, a hitch anyone would see, and when the first 16 of them ended, in seconds since the log began.
     std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
     std::size_t slow_frames = 0;

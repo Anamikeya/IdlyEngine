@@ -460,6 +460,9 @@ Result<std::size_t> AssetDatabase::scan()
 			if (entry.state == AssetState::Missing) {
 				entry.state = entry.cached() ? AssetState::Loaded : AssetState::Unloaded;
 			}
+		} else if (previous != db.by_id.end() && previous->second.meta.settings != meta.settings) {
+			// Imported another way from now on: a renderer that has the asset must take it again.
+			entry.revision = previous->second.revision + 1;
 		}
 		entry.meta = meta;
 		paths.emplace(meta.path, meta.id);

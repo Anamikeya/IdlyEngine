@@ -355,7 +355,8 @@ if(WIN32 AND TARGET engine_desktop_renderer)
 		SOURCES Renderer/instanced_drawing_tests.cpp
 		LIBRARIES engine_desktop_renderer engine::assets gameengine_imgui_core)
 	target_include_directories(instanced_drawing_tests SYSTEM PRIVATE "${ENGINE_DEPENDENCY_ROOT}/glm")
-	target_compile_definitions(instanced_drawing_tests PRIVATE "GAMEENGINE_TEST_MATERIALS_DIR=\"${CMAKE_BINARY_DIR}/Engine/Editor/materials\"")
+	target_compile_definitions(instanced_drawing_tests PRIVATE "GAMEENGINE_TEST_MATERIALS_DIR=\"${CMAKE_BINARY_DIR}/Engine/Editor/materials\""
+		"GAMEENGINE_TEST_MODELS_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/Renderer/models\"")
 endif()
 
 if(TARGET engine::online_services)
@@ -369,7 +370,9 @@ if(TARGET engine::assets)
 	gameengine_add_test_executable(asset_tests
 		LABELS assets unit
 		SOURCES Assets/asset_tests.cpp Assets/skin_tests.cpp Assets/virtual_path_tests.cpp Assets/content_pack_tests.cpp
-		LIBRARIES engine::assets)
+			Assets/mesh_level_tests.cpp
+		LIBRARIES engine::assets
+		SERIAL_CASES levels_of_long_slanting_triangles_are_made_in_time)
 	# Fixtures are read in place from the source tree; mutating cases copy them to the working directory.
 	target_compile_definitions(asset_tests PRIVATE "GAMEENGINE_TEST_ASSETS_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/Assets\""
 		"GAMEENGINE_TEST_RESOURCES_DIR=\"${GAMEENGINE_RESOURCES_DIR}\"" "GAMEENGINE_TEST_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")

@@ -47,11 +47,18 @@ enum class AssetType : std::uint8_t {
 // By file extension, case-insensitive.
 [[nodiscard]] AssetType asset_type_for(std::string_view path) noexcept;
 
+// The most levels of detail a model may have, the model itself among them.
+inline constexpr std::uint32_t max_mesh_levels = 4;
+
 struct ImportSettings {
 	// Uniform factor applied to OBJ positions (e.g. 0.01 for centimetre exports). Finite and > 0.
 	float mesh_scale = 1.0f;
 	// Texture colour data is sRGB-encoded. Set false for data textures (normal maps, masks).
 	bool texture_srgb = true;
+	// Levels of detail of a model (Milestone 12, slice 3; make_mesh_levels). 1 level is the model alone, the default.
+	std::uint32_t lod_count = 1; // 1 to max_mesh_levels, the model itself among them.
+	float lod_ratio = 0.5f;      // The share of the level before's triangles each aims for; above 0, below 1.
+	float lod_error = 0.01f;     // The most a level may stray from the model, as a share of its longest side; above 0, at most 1.
 
 	friend bool operator==(const ImportSettings&, const ImportSettings&) = default;
 };
@@ -139,6 +146,25 @@ struct SubMesh {
 	MeshMaterial material;
 };
 
+struct IndexRange {
+	std::uint32_t first_index = 0;
+	std::uint32_t index_count = 0;
+
+	friend bool operator==(const IndexRange&, const IndexRange&) = default;
+};
+
+// A coarser version of a model for drawing it small: other triangles over the model's own vertices. Only what draws
+// reads it; collision, picking and everything else use the model.
+struct MeshLevel {
+	std::vector<std::uint32_t> indices; // Into MeshData::vertices.
+	std::vector<IndexRange> parts;      // Of `indices`: one for each of MeshData::submeshes, or one when it has none.
+	// How far it strays from the model, as a share of the longest side of its vertices' box: the furthest a vertex of the
+	// model is from the level's surface, measured (a millionth when it is less).
+	float error = 0;
+
+	friend bool operator==(const MeshLevel&, const MeshLevel&) = default;
+};
+
 struct TextureData;
 
 // Column-major 4x4, as glTF and the renderer store them.
@@ -224,6 +250,9 @@ struct MeshData {
 	// GLB models: the parts and their embedded images. Empty for sources without materials (OBJ).
 	std::vector<SubMesh> submeshes;
 	std::vector<std::shared_ptr<const TextureData>> images;
+	// Levels of detail after the model itself, ever coarser, each with an error no smaller than the one before. Empty
+	// unless ImportSettings::lod_count asks for them.
+	std::vector<MeshLevel> levels;
 	// GLB models with skins or animated nodes.
 	MeshSkin skin;
 	std::vector<AnimationClip> clips;

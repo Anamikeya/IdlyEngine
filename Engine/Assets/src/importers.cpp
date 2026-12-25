@@ -366,6 +366,7 @@ Result<MeshData> import_obj(std::string_view text, const ImportSettings& setting
 			mesh.bounds.max[k] = std::max(mesh.bounds.max[k], v.position[k]);
 		}
 	}
+	make_mesh_levels(mesh, settings);
 	return mesh;
 }
 
@@ -614,6 +615,9 @@ Result<MetaFile> parse_meta(std::string_view text)
 	bool has_id = false;
 	bool has_scale = false;
 	bool has_srgb = false;
+	bool has_lod_count = false;
+	bool has_lod_ratio = false;
+	bool has_lod_error = false;
 	std::size_t line_number = 0;
 	std::string_view rest = text;
 	while (!rest.empty()) {
@@ -672,6 +676,24 @@ Result<MetaFile> parse_meta(std::string_view text)
 				return parse_error(line_number, "texture.srgb must be true or false and appear once");
 			}
 			meta.settings.texture_srgb = value == "true";
+		} else if (key == "lod.count") {
+			long long count = 0;
+			if (!once(has_lod_count) || !parse_int(value, count) || count < 1 || count > static_cast<long long>(max_mesh_levels)) {
+				return parse_error(line_number, "lod.count must be 1 to " + std::to_string(max_mesh_levels) + " and appear once");
+			}
+			meta.settings.lod_count = static_cast<std::uint32_t>(count);
+		} else if (key == "lod.ratio") {
+			float ratio = 0.0f;
+			if (!once(has_lod_ratio) || !parse_float(value, ratio) || !(ratio > 0.0f) || !(ratio < 1.0f)) {
+				return parse_error(line_number, "lod.ratio must be above 0 and below 1 and appear once");
+			}
+			meta.settings.lod_ratio = ratio;
+		} else if (key == "lod.error") {
+			float error = 0.0f;
+			if (!once(has_lod_error) || !parse_float(value, error) || !(error > 0.0f) || !(error <= 1.0f)) {
+				return parse_error(line_number, "lod.error must be above 0 and at most 1 and appear once");
+			}
+			meta.settings.lod_error = error;
 		} else {
 			return parse_error(line_number, "unknown key '" + std::string(key) + "'");
 		}
@@ -702,6 +724,15 @@ std::string write_meta(const MetaFile& meta)
 	}
 	if (meta.settings.texture_srgb != defaults.texture_srgb) {
 		out += std::string("texture.srgb = ") + (meta.settings.texture_srgb ? "true" : "false") + "\n";
+	}
+	if (meta.settings.lod_count != defaults.lod_count) {
+		out += "lod.count = " + std::to_string(meta.settings.lod_count) + "\n";
+	}
+	if (meta.settings.lod_ratio != defaults.lod_ratio) {
+		out += "lod.ratio = " + shortest(meta.settings.lod_ratio) + "\n";
+	}
+	if (meta.settings.lod_error != defaults.lod_error) {
+		out += "lod.error = " + shortest(meta.settings.lod_error) + "\n";
 	}
 	for (const ClipEvent& event : meta.events) {
 		out += "event = " + shortest(event.time) + " " + event.name + " \"";

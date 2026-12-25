@@ -6,8 +6,10 @@
 
 #include <windows.h>
 
+#include <engine/assets/importers.h>
 #include <engine/assets/skeleton.h>
 #include <engine/renderer/DesktopRenderer.hpp>
+#include <engine/renderer/LevelsOfDetail.hpp>
 #include <engine/renderer/ResourceRegistry.hpp>
 
 #include <glm/ext/matrix_clip_space.hpp>
@@ -670,15 +672,42 @@ ENGINE_TEST(a_set_without_shadows_in_the_scene_looks_like_entities)
 }
 
 // What the frame after an edit costs the thread that draws, for the plan's record: printed, not asserted.
+namespace {
+// A cube with one level of detail, itself again: what choosing levels costs, and nothing else.
+std::shared_ptr<assets::MeshData> small_level_mesh()
+{
+	auto mesh = std::make_shared<assets::MeshData>();
+	for (std::uint32_t axis = 0; axis < 3; ++axis)
+		for (const float side : {-0.5f, 0.5f}) {
+			const auto first = std::uint32_t(mesh->vertices.size());
+			for (const auto& [u, v] : {std::pair{-0.5f, -0.5f}, {0.5f, -0.5f}, {0.5f, 0.5f}, {-0.5f, 0.5f}}) {
+				assets::MeshVertex corner;
+				corner.position[axis] = side;
+				corner.position[(axis + 1) % 3] = side > 0 ? u : v;
+				corner.position[(axis + 2) % 3] = side > 0 ? v : u;
+				corner.normal[axis] = side * 2;
+				corner.tangent = {0, 0, 0, 1};
+				corner.tangent[(axis + 1) % 3] = 1;
+				mesh->vertices.push_back(corner);
+			}
+			for (const std::uint32_t i : {0, 1, 2, 0, 2, 3}) mesh->indices.push_back(first + i);
+		}
+	mesh->bounds = {{-0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, 0.5f}};
+	mesh->levels.push_back({mesh->indices, {{0, std::uint32_t(mesh->indices.size())}}, 0.01f});
+	return mesh;
+}
+} // namespace
+
 ENGINE_TEST(what_edits_of_large_sets_cost)
 {
 	Stage stage;
 	const auto ground = stage.frame.objects;
-	const auto measure = [&](const std::string& name, std::vector<std::vector<Transform>> placed) {
+	const auto measure = [&](const std::string& name, std::vector<std::vector<Transform>> placed, MeshHandle mesh = builtin_cube) {
 		stage.frame.objects = ground;
 		for (std::size_t i = 0; i < placed.size(); ++i) {
 			auto look = cubes();
 			look.entity = 10 + i;
+			look.mesh = mesh;
 			look.world = to_world(glm::dmat4(1));
 			stage.frame.objects.push_back(set_of(look, std::move(placed[i])));
 		}
@@ -725,6 +754,7 @@ ENGINE_TEST(what_edits_of_large_sets_cost)
 	const auto everything = scattered(65000, 19, 150);
 	const auto part = [&](std::size_t first, std::size_t count) { return std::vector<Transform>(everything.begin() + std::ptrdiff_t(first), everything.begin() + std::ptrdiff_t(first + count)); };
 	measure("a set of 20,000", {part(0, 20000)});
+	measure("a set of 20,000 with levels", {part(0, 20000)}, stage.registry.mesh(stage.asset(), 1, small_level_mesh()));
 	measure("a set of 65,000", {everything});
 	std::vector<std::vector<Transform>> kinds;
 	for (std::size_t kind = 0; kind < 200; ++kind) kinds.push_back(part(kind * 100, 100));
@@ -765,4 +795,463 @@ ENGINE_TEST(twenty_thousand_pieces_of_two_hundred_kinds_stay_within_four_thousan
 	stage.draw();
 	ENGINE_CHECK_EQ(stage.renderer.stats().instances_drawn, std::size_t(0));
 	ENGINE_CHECK_EQ(stage.renderer.stats().renderables, first.renderables);
+}
+
+// Levels of detail (Milestone 12, slice 3).
+namespace {
+// A ball `radius` metres across the middle, dented all over, in two colours; with `levels` in all.
+std::shared_ptr<assets::MeshData> dented_ball(double radius, std::uint32_t levels, bool two_parts = true)
+{
+	auto mesh = std::make_shared<assets::MeshData>();
+	constexpr std::uint32_t slices = 48, stacks = 24;
+	const auto point = [&](std::uint32_t i, std::uint32_t j) {
+		const double theta = glm::pi<double>() * i / stacks, phi = glm::two_pi<double>() * (j % slices) / slices;
+		const double r = i == 0 || i == stacks ? radius : radius * (1 + 0.01 * std::sin(6 * phi) * std::sin(5 * theta));
+		return glm::dvec3(r * std::sin(theta) * std::cos(phi), r * std::cos(theta), r * std::sin(theta) * std::sin(phi));
+	};
+	for (std::uint32_t half = 0; half < (two_parts ? 2u : 1u); ++half) {
+		const std::uint32_t from = half * stacks / 2, rows = two_parts ? stacks / 2 : stacks;
+		const auto first = std::uint32_t(mesh->vertices.size());
+		assets::SubMesh part;
+		part.first_index = std::uint32_t(mesh->indices.size());
+		for (std::uint32_t i = from; i <= from + rows; ++i)
+			for (std::uint32_t j = 0; j < slices; ++j) {
+				const auto p = point(i, j);
+				const auto n = glm::normalize(p);
+				assets::MeshVertex v;
+				v.position = {float(p.x), float(p.y), float(p.z)};
+				v.normal = {float(n.x), float(n.y), float(n.z)};
+				v.tangent = {float(-n.z), 0, float(n.x), 1};
+				if (i == 0 || i == stacks) v.tangent = {1, 0, 0, 1};
+				mesh->vertices.push_back(v);
+			}
+		for (std::uint32_t i = 0; i < rows; ++i)
+			for (std::uint32_t j = 0; j < slices; ++j) {
+				const auto a = first + i * slices + j, b = first + i * slices + (j + 1) % slices;
+				if (i + from != 0) for (const std::uint32_t k : {a, b, a + slices}) mesh->indices.push_back(k);
+				if (i + from != stacks - 1) for (const std::uint32_t k : {b, b + slices, a + slices}) mesh->indices.push_back(k);
+			}
+		part.index_count = std::uint32_t(mesh->indices.size()) - part.first_index;
+		part.material.base_color = half ? std::array<float, 4>{0.5f, 0.6f, 1, 1} : std::array<float, 4>{1, 1, 1, 1};
+		mesh->submeshes.push_back(part);
+	}
+	const auto r = float(radius * 1.02);
+	mesh->bounds = {{-r, -r, -r}, {r, r, r}};
+	assets::ImportSettings settings;
+	settings.lod_count = levels;
+	settings.lod_ratio = 0.4f;
+	settings.lod_error = 0.1f;
+	assets::make_mesh_levels(*mesh, settings);
+	return mesh;
+}
+struct Pop {
+	double mean = 0;  // Of all channels, of 255.
+	double share = 0; // Of the pixels that differ by more than 16 in a channel.
+};
+// Over the whole picture, or only over what the object covers: `shape`, its pixels by a picture without it.
+Pop pop(const Pixels& a, const Pixels& b, const Pixels* empty = nullptr)
+{
+	Pop out;
+	std::size_t pixels = 0, sum = 0, far_off = 0;
+	for (std::size_t p = 0; p < a.size(); p += 4) {
+		int most = 0, covered = empty ? 0 : 255;
+		for (std::size_t c = 0; c < 3; ++c) {
+			if (empty) covered = std::max(covered, std::abs(int(a[p + c]) - int((*empty)[p + c])));
+			most = std::max(most, std::abs(int(a[p + c]) - int(b[p + c])));
+		}
+		if (covered <= 6) continue;
+		++pixels;
+		for (std::size_t c = 0; c < 3; ++c) sum += std::size_t(std::abs(int(a[p + c]) - int(b[p + c])));
+		far_off += most > 16;
+	}
+	if (pixels) out = {double(sum) / double(pixels * 3), double(far_off) / double(pixels)};
+	return out;
+}
+// How far from its box something `longest` metres long is when it takes so many pixels.
+double distance_for(const RenderCamera& camera, double longest, double pixels)
+{
+	return longest * level_view(camera, height, default_level_bias).pixels / pixels;
+}
+// Backs away from the model and takes a picture a millimetre before and after each of its levels comes in, then on the way
+// back; the slice's bound on each pair. As one entity, or as a set of one.
+void no_pop(Stage& stage, const std::string& name, const std::shared_ptr<const assets::MeshData>& mesh, bool as_set)
+{
+	RenderObject look{10, stage.registry.mesh(stage.asset(), 1, mesh), builtin_lit, {}, {}, {}, {}};
+	look.surface.linear_color = {0.75, 0.7, 0.6};
+	glm::dvec3 low, high;
+	for (int a = 0; a < 3; ++a) {
+		low[a] = mesh->bounds.min[std::size_t(a)];
+		high[a] = mesh->bounds.max[std::size_t(a)];
+	}
+	const auto middle = (low + high) * 0.5, half = (high - low) * 0.5;
+	const double longest = 2 * std::max({half.x, half.y, half.z}), up = half.y - middle.y;
+	look.world = to_world(glm::translate(glm::dmat4(1), glm::dvec3(0, up, 0)));
+	auto shown = look;
+	if (as_set) { shown = set_of(look, {Transform{}}); }
+	std::vector<double> errors;
+	for (const auto& level : mesh->levels) errors.push_back(level.error);
+	const auto thresholds = level_thresholds(errors);
+	ENGINE_REQUIRE(!thresholds.empty());
+	const auto ground = stage.frame.objects;
+	const auto at = [&](double distance) {
+		// Along +x, the box's near face on x = half.x: the nearest point is straight ahead.
+		const glm::dvec3 eye(middle.x + half.x + distance, up + middle.y, middle.z);
+		stage.frame.camera = looking(eye, {middle.x, up + middle.y, middle.z});
+		stage.frame.camera.lens.far_plane = 5000;
+		stage.frame.camera.projection = to_world(glm::perspectiveRH_NO(stage.frame.camera.lens.vertical_fov_radians, stage.frame.camera.lens.aspect_ratio, 0.1, 5000.0));
+	};
+	const auto triangles = [&] { const auto s = stage.renderer.stats(); return as_set ? s.instance_triangles : s.object_triangles - 2; };
+	const auto pair = [&](const char* way, std::size_t level, double from, double to, std::size_t was, std::size_t is) {
+		stage.frame.objects = ground;
+		at(from);
+		const auto empty = stage.picture();
+		stage.frame.objects.push_back(shown);
+		// It comes to `from` from the side it was on.
+		at(from > to ? from * 1.25 : from * 0.8);
+		stage.draw(2);
+		at(from);
+		const auto before = stage.picture();
+		const auto count_before = triangles();
+		at(to);
+		const auto after = stage.picture();
+		const auto count_after = triangles();
+		const auto count = [&](std::size_t k) { return k ? mesh->levels[k - 1].indices.size() / 3 : mesh->indices.size() / 3; };
+		ENGINE_CHECK_EQ(std::size_t(count_before), count(was));
+		ENGINE_CHECK_EQ(std::size_t(count_after), count(is));
+		const auto whole = pop(before, after), object = pop(before, after, &empty);
+		char said[256];
+		snprintf(said, sizeof(said), "%s, %s at %.2f m, %zu to %zu triangles: mean %.4f of 255, %.3f %% of pixels over 16; of the object's own, %.2f and %.1f %%", name.c_str(), way,
+			from, count(was), count(is), whole.mean, whole.share * 100, object.mean, object.share * 100);
+		printf("%s\n", said);
+		keep(name + "_" + std::to_string(level) + "_" + way + "_before", before);
+		keep(name + "_" + std::to_string(level) + "_" + way + "_after", after);
+		if (whole.mean > 2 || whole.share > 0.005) engine::test::report_failure(__FILE__, __LINE__, said);
+	};
+	std::size_t finer_level = 0;
+	for (std::size_t k = 0; k < thresholds.size(); ++k) {
+		if (k + 1 < thresholds.size() && thresholds[k + 1] == thresholds[k]) continue; // Passed over: the next is as good.
+		const double coarser = distance_for(stage.frame.camera, longest, thresholds[k] * (1 - level_hysteresis)), finer = distance_for(stage.frame.camera, longest, thresholds[k]);
+		pair("coarser", k + 1, coarser - 0.001, coarser + 0.001, finer_level, k + 1);
+		pair("finer", k + 1, finer + 0.001, finer - 0.001, k + 1, finer_level);
+		finer_level = k + 1;
+	}
+	stage.frame.objects = ground;
+	stage.draw();
+}
+} // namespace
+
+ENGINE_TEST(a_level_comes_in_without_a_pop)
+{
+	Stage stage;
+	const auto ball = dented_ball(3, 4);
+	ENGINE_REQUIRE(ball->levels.size() == 3);
+	no_pop(stage, "ball_entity", ball, false);
+	no_pop(stage, "ball_set", ball, true);
+	// Two of the generated district's models, those whose switch changes the picture most (models/README.txt). With
+	// GAMEENGINE_TEST_MODELS naming a folder, all of its .glb files instead (docs/evidence/m12-lod).
+	std::string folder(1024, '\0');
+	const auto length = GetEnvironmentVariableA("GAMEENGINE_TEST_MODELS", folder.data(), DWORD(folder.size()));
+	if (!length || length >= folder.size()) folder = GAMEENGINE_TEST_MODELS_DIR;
+	else folder.resize(length);
+	std::size_t tried = 0;
+	const auto read = [](const std::filesystem::path& path) {
+		std::ifstream in(path, std::ios::binary);
+		return std::vector<std::uint8_t>{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+	};
+	for (const auto& entry : std::filesystem::directory_iterator(folder)) {
+		if (entry.path().extension() != ".glb") continue;
+		const auto text = read(entry.path().string() + ".meta");
+		const auto meta = assets::parse_meta(std::string(text.begin(), text.end()));
+		ENGINE_REQUIRE(meta);
+		const auto mesh = assets::import_glb(read(entry.path()), meta.value().settings);
+		ENGINE_REQUIRE(mesh);
+		if (mesh.value().levels.empty()) continue;
+		no_pop(stage, entry.path().stem().string(), std::make_shared<assets::MeshData>(mesh.value()), true);
+		++tried;
+	}
+	ENGINE_CHECK(tried >= 2);
+}
+
+ENGINE_TEST(a_level_never_drawn_takes_no_renderables)
+{
+	// Two levels that stray as much come in at one size, so only the coarser is ever drawn: the other is not uploaded.
+	Stage stage;
+	const auto needs = [&](std::shared_ptr<const assets::MeshData> mesh) {
+		auto look = cubes();
+		look.mesh = stage.registry.mesh(stage.asset(), 1, std::move(mesh));
+		stage.frame.objects.push_back(set_of(look, scattered(100, 23, 30)));
+		stage.draw(2);
+		const auto stats = stage.renderer.stats();
+		stage.frame.objects.pop_back();
+		stage.draw(2);
+		return std::pair(stats.material_instances, stats.instance_triangles);
+	};
+	const auto all = dented_ball(1.5, 4);
+	ENGINE_REQUIRE(all->levels.size() == 3);
+	auto twice = std::make_shared<assets::MeshData>(*all), without = std::make_shared<assets::MeshData>(*all);
+	twice->levels[0].error = twice->levels[1].error;
+	without->levels.erase(without->levels.begin());
+	const auto of_all = needs(all), of_twice = needs(twice), of_without = needs(without);
+	printf("material instances: %zu with 3 levels, %zu with one of them never drawn, %zu without it\n", of_all.first, of_twice.first, of_without.first);
+	ENGINE_CHECK(of_twice == of_without);
+	ENGINE_CHECK(of_twice.first < of_all.first);
+}
+
+ENGINE_TEST(marked_placements_are_outlined_in_the_level_they_are_drawn_in)
+{
+	// As the same pieces as entities, whose outlines follow their levels: near, far and at the coarsest level up close,
+	// where an outline of the full model would stand off what is seen.
+	Stage stage;
+	stage.frame.camera = looking({0, 7, 14}, {0, 2, 0});
+	auto look = cubes({0.75, 0.7, 0.6});
+	look.world = to_world(glm::dmat4(1));
+	look.mesh = stage.registry.mesh(stage.asset(), 1, dented_ball(3, 4));
+	const auto set = set_of(look, {place(-4, 3, 0), place(4, 3, 0), place(0, 3, -60), place(9, 3, -40)});
+	const auto marks = std::make_shared<const InstanceMarks>(InstanceMarks{{}, {0, 2, 3}, 0});
+	auto marked = set;
+	marked.instances = std::make_shared<const InstanceSet>(InstanceSet{set.instances->placements, true, marks});
+	auto pieces = entities_of(set);
+	for (const std::size_t i : {0, 2, 3}) pieces[i].outline = i == 0 ? Outline::Primary : Outline::Selected;
+	const auto rest = stage.frame.objects;
+	std::vector<Pixels> pictures;
+	for (const double bias : {0.0, 64.0, default_level_bias}) { // One set all along: its outlines change level with it.
+		stage.renderer.set_level_bias(bias);
+		stage.frame.objects = rest;
+		stage.frame.objects.push_back(marked);
+		pictures.push_back(stage.picture());
+		keep("marked_level_" + std::to_string(int(bias)) + "_set", pictures.back());
+	}
+	for (std::size_t i = 0; i < pictures.size(); ++i) {
+		stage.renderer.set_level_bias(std::array{0.0, 64.0, default_level_bias}[i]);
+		stage.frame.objects = rest;
+		stage.frame.objects.insert(stage.frame.objects.end(), pieces.begin(), pieces.end());
+		const auto wanted = stage.picture();
+		keep("marked_level_" + std::to_string(i) + "_entities", wanted);
+		const auto found = compare(pictures[i], wanted);
+		printf("bias %d: %s\n", int(std::array{0.0, 64.0, default_level_bias}[i]), text(found).c_str());
+		ENGINE_CHECK(same(found));
+	}
+	ENGINE_CHECK(compare(pictures[0], pictures[1]).pixels > 4000);
+}
+
+ENGINE_TEST(an_edit_leaves_the_levels_of_the_other_placements_alone)
+{
+	// A crowd of pieces inside the hysteresis band, drawn in the finer level because they come from nearer by. Cutting the
+	// set anew must not let them all jump to the coarser one at once.
+	Stage stage;
+	const auto ball = dented_ball(1, 3);
+	auto look = cubes();
+	look.world = to_world(glm::dmat4(1));
+	look.mesh = stage.registry.mesh(stage.asset(), 1, ball);
+	std::vector<Transform> placements;
+	for (int i = 0; i < 200; ++i) placements.push_back(place(-0.5 + 0.005 * i, 0.01 * (i % 7), 0)); // As far off as each other, by their boxes.
+	const double far_enough = distance_for(stage.frame.camera, 2.04, level_thresholds(std::vector<double>{double(ball->levels[0].error)})[0]);
+	const auto at = [&](double share) { stage.frame.camera = looking({0, 0, 1.02 + far_enough * share}, {0, 0, 0}); };
+	const auto show = [&](const InstanceList& list) {
+		stage.frame.objects.back().instances = std::make_shared<const InstanceSet>(InstanceSet{list, true});
+		stage.draw(2);
+	};
+	const auto full = std::uint64_t(ball->indices.size() / 3), coarser = std::uint64_t(ball->levels[0].indices.size() / 3);
+	at(0.95);
+	stage.frame.objects.push_back(set_of(look, placements));
+	stage.draw(2);
+	at(1.05);
+	stage.draw(2);
+	ENGINE_REQUIRE(stage.renderer.stats().instance_triangles == 200 * full);
+	const auto switches = stage.renderer.stats().level_switches;
+	auto list = stage.frame.objects.back().instances->placements;
+	list.append(std::vector<Transform>{place(0.5, 0.5, 0)}); // New, so in the coarser one.
+	show(list);
+	ENGINE_CHECK_EQ(stage.renderer.stats().instance_triangles, 200 * full + coarser);
+	list.remove(std::vector<std::uint32_t>{0, 3, 150}); // Those after them are others by index.
+	show(list);
+	ENGINE_CHECK_EQ(stage.renderer.stats().instance_triangles, 197 * full + coarser);
+	std::vector<std::uint32_t> moved;
+	std::vector<Transform> to;
+	for (std::uint32_t i = 0; i < 150; ++i) { // So many that the set is cut anew.
+		moved.push_back(i);
+		to.push_back(list[i]);
+		to.back().position.y += 0.01;
+	}
+	list.set(moved, to);
+	show(list);
+	ENGINE_CHECK_EQ(stage.renderer.stats().instance_triangles, 197 * full + coarser);
+	ENGINE_CHECK_EQ(stage.renderer.stats().level_switches, switches);
+	// One that came back in the middle, as an undo brings it, is the only new one.
+	std::vector<Transform> undone;
+	list.for_each([&](std::size_t, const Transform& t) { undone.push_back(t); });
+	undone.insert(undone.begin() + 100, place(0.7, 0.4, 0));
+	show(InstanceList(undone));
+	ENGINE_CHECK_EQ(stage.renderer.stats().instance_triangles, 197 * full + 2 * coarser);
+	// Gone again, it takes the coarser level with it: no other piece had been given it.
+	undone.erase(undone.begin() + 100);
+	show(InstanceList(undone));
+	ENGINE_CHECK_EQ(stage.renderer.stats().instance_triangles, 197 * full + coarser);
+	// The band is what they were held by: a set made there has the coarser level throughout.
+	(void)drawn_anew(stage);
+	ENGINE_CHECK_EQ(stage.renderer.stats().instance_triangles, 198 * coarser);
+}
+
+ENGINE_TEST(sets_and_entities_are_drawn_in_the_same_levels)
+{
+	Stage stage;
+	stage.frame.camera = looking({0, 12, 40}, {0, 0, 0});
+	auto look = cubes({0.8, 0.5, 0.3});
+	// Not turned: a box in the space of a turned set is another one, and a piece at a threshold might get another level.
+	look.world = to_world(glm::translate(glm::dmat4(1), glm::dvec3(0.5, 0, -1)));
+	look.mesh = stage.registry.mesh(stage.asset(), 1, dented_ball(1.5, 4));
+	const auto set = set_of(look, scattered(500, 21, 45, true));
+	same_picture(stage, "levels", {set}, 600);
+	auto outlined = set;
+	outlined.outline = Outline::Primary;
+	same_picture(stage, "levels_outlined", {outlined}, 600);
+
+	stage.frame.objects.push_back(set);
+	stage.draw(2);
+	const auto stats = stage.renderer.stats();
+	printf("%zu drawn, %zu casting, %zu renderables: %llu and %llu triangles, in full %llu and %llu\n", stats.instances_drawn, stats.instances_casting, stats.instance_renderables,
+		(unsigned long long)stats.instance_triangles, (unsigned long long)stats.instance_shadow_triangles, (unsigned long long)stats.instance_triangles_full, (unsigned long long)stats.instance_shadow_triangles_full);
+	const auto full = std::uint64_t(dented_ball(1.5, 1)->indices.size() / 3);
+	ENGINE_CHECK_EQ(stats.instance_triangles_full, stats.instances_drawn * full);
+	ENGINE_CHECK_EQ(stats.instance_shadow_triangles_full, stats.instances_casting * full);
+	ENGINE_CHECK(stats.instance_triangles < stats.instance_triangles_full);
+	ENGINE_CHECK(stats.instance_shadow_triangles < stats.instance_shadow_triangles_full); // Shadows too.
+	// Drawn again: nothing is chosen anew, nothing written.
+	const auto picture = stage.picture();
+	ENGINE_CHECK_EQ(stage.renderer.stats().instance_uploads, stats.instance_uploads);
+	ENGINE_CHECK_EQ(stage.renderer.stats().level_switches, stats.level_switches);
+	// In full detail when asked, and back: the picture hardly changes, and what is counted does.
+	stage.renderer.set_level_bias(0);
+	const auto in_full = stage.picture();
+	const auto all = stage.renderer.stats();
+	ENGINE_CHECK_EQ(all.instance_triangles, all.instance_triangles_full);
+	ENGINE_CHECK_EQ(all.instance_shadow_triangles, all.instance_shadow_triangles_full);
+	ENGINE_CHECK_EQ(all.instances_drawn, stats.instances_drawn);
+	const auto differs = pop(in_full, picture);
+	printf("levels against full detail: mean %.4f of 255, %.3f %% of pixels over 16\n", differs.mean, differs.share * 100);
+	ENGINE_CHECK(differs.mean <= 2);
+	ENGINE_CHECK(differs.share <= 0.05); // All pieces at once, not one level coming in.
+	// Asked for levels again they come a little later than in a new set, which has no level to keep.
+	stage.renderer.set_level_bias(default_level_bias);
+	stage.draw(2);
+	const auto again = stage.renderer.stats().instance_triangles;
+	ENGINE_CHECK(again >= stats.instance_triangles);
+	ENGINE_CHECK(again < all.instance_triangles / 2);
+	(void)drawn_anew(stage);
+	ENGINE_CHECK_EQ(stage.renderer.stats().instance_triangles, stats.instance_triangles);
+}
+
+ENGINE_TEST(a_changed_level_is_what_is_drawn)
+{
+	// The coarsest level of a large ball shows its corners: one drawn in another level cannot pass for it. A level changed to
+	// is drawn as by a renderer that had it from the start, in colour, shadow and outline.
+	Stage stage;
+	auto ball = dented_ball(3, 4);
+	RenderObject look{10, stage.registry.mesh(stage.asset(), 1, ball), builtin_lit, {}, {}, {}, {}};
+	look.world = to_world(glm::translate(glm::dmat4(1), glm::dvec3(0, 3, 0)));
+	look.surface.linear_color = {0.75, 0.7, 0.6};
+	look.outline = Outline::Primary;
+	stage.frame.camera = looking({0, 7, 14}, {0, 2, 0});
+	for (const bool as_set : {false, true}) {
+		stage.renderer.set_level_bias(0);
+		stage.frame.objects.push_back(as_set ? set_of(look, {Transform{}}) : look);
+		const auto full = stage.picture();
+		stage.renderer.set_level_bias(64);
+		const auto coarse = stage.picture();
+		const auto shown = stage.renderer.stats();
+		const auto anew = drawn_anew(stage);
+		stage.renderer.set_level_bias(0);
+		const auto again = stage.picture();
+		keep(as_set ? "changed_set" : "changed_entity", coarse);
+		const auto changed = compare(full, coarse);
+		printf("%s: a change of level, %s; against one drawn so from the start, %s\n", as_set ? "set" : "entity", text(changed).c_str(), text(compare(coarse, anew)).c_str());
+		ENGINE_CHECK_EQ(std::size_t(as_set ? shown.instance_triangles : shown.object_triangles - 2), ball->levels.back().indices.size() / 3);
+		ENGINE_CHECK(changed.pixels > 4000);
+		ENGINE_CHECK(same(compare(coarse, anew)));
+		ENGINE_CHECK(same(compare(full, again)));
+		stage.frame.objects.pop_back();
+		stage.draw(2);
+	}
+}
+
+ENGINE_TEST(a_level_does_not_flicker_at_its_threshold)
+{
+	Stage stage;
+	const auto ball = dented_ball(1, 3);
+	RenderObject look{10, stage.registry.mesh(stage.asset(), 1, ball), builtin_lit, {}, {}, {}, {}};
+	look.world = to_world(glm::dmat4(1));
+	const double far_enough = distance_for(stage.frame.camera, 2.04, level_thresholds(std::vector<double>{double(ball->levels[0].error)})[0]);
+	for (const bool as_set : {false, true}) {
+		stage.frame.objects.push_back(as_set ? set_of(look, {Transform{}}) : look);
+		const auto at = [&](double share) {
+			stage.frame.camera = looking({0, 0, 1.02 + far_enough * share}, {0, 0, 0});
+			stage.draw();
+		};
+		at(0.99);
+		printf("%.2f m, threshold at %.2f m, %llu triangles\n", 1.02 + far_enough * 0.99, 1.02 + far_enough, (unsigned long long)(stage.renderer.stats().object_triangles + stage.renderer.stats().instance_triangles));
+		const auto before = stage.renderer.stats().level_switches;
+		for (int i = 0; i < 20; ++i) at(i % 2 ? 0.98 : 1.09); // Both sides of the threshold, within the band.
+		ENGINE_CHECK_EQ(stage.renderer.stats().level_switches, before);
+		at(1.13);
+		ENGINE_CHECK_EQ(stage.renderer.stats().level_switches, before + 1);
+		for (int i = 0; i < 20; ++i) at(i % 2 ? 1.02 : 1.13);
+		ENGINE_CHECK_EQ(stage.renderer.stats().level_switches, before + 1);
+		at(0.98);
+		ENGINE_CHECK_EQ(stage.renderer.stats().level_switches, before + 2);
+		stage.frame.objects.pop_back();
+		stage.draw();
+	}
+}
+
+ENGINE_TEST(sets_with_levels_follow_edits_marks_and_their_look)
+{
+	Stage stage;
+	stage.frame.camera = looking({0, 12, 40}, {0, 0, 0});
+	auto look = cubes({0.4, 0.6, 0.8});
+	look.mesh = stage.registry.mesh(stage.asset(), 1, dented_ball(1.5, 4));
+	auto placements = scattered(400, 22, 40);
+	placements[6] = place(-9, 3, 14, 0, {0.1, 0.1, 0.1});
+	stage.frame.objects.push_back(set_of(look, placements));
+	stage.draw(3);
+	// One moved up close and one grown: each takes the level it now needs.
+	const auto near_by = place(1, 9, 30);
+	placements[5] = near_by;
+	placements[6] = place(-9, 3, 14, 0, {2.5, 2.5, 2.5});
+	auto list = stage.frame.objects.back().instances->placements;
+	list.set(std::vector<std::uint32_t>{5, 6}, std::vector<Transform>{placements[5], placements[6]});
+	stage.frame.objects.back().instances = std::make_shared<const InstanceSet>(InstanceSet{list, true});
+	const auto edited = stage.picture();
+	const auto stats = stage.renderer.stats();
+	const auto anew = drawn_anew(stage);
+	const auto found = compare(edited, anew);
+	printf("edited: %s\n", text(found).c_str());
+	ENGINE_CHECK(same(found, 600));
+	ENGINE_CHECK_EQ(stage.renderer.stats().instance_triangles, stats.instance_triangles);
+	// The whole set moved away: all coarser.
+	auto moved = stage.frame.objects.back();
+	moved.world = to_world(glm::translate(glm::dmat4(1), glm::dvec3(0, 0, -120)) * glm::make_mat4(moved.world.matrix.data()));
+	std::swap(stage.frame.objects.back(), moved);
+	stage.draw(2);
+	const auto away = stage.renderer.stats();
+	ENGINE_CHECK(away.instance_triangles * stats.instance_triangles_full < stats.instance_triangles * away.instance_triangles_full);
+	std::swap(stage.frame.objects.back(), moved);
+	stage.draw(2);
+	// Blended: drawn back to front by one list, so in full detail.
+	MaterialDesc glass;
+	glass.alpha_mode = AlphaMode::Blend;
+	glass.alpha = 0.5;
+	stage.frame.objects.back().material = stage.registry.material(stage.asset(), glass);
+	const auto blended = stage.picture();
+	const auto through = stage.renderer.stats();
+	ENGINE_CHECK_EQ(through.instance_triangles, through.instance_triangles_full);
+	ENGINE_CHECK(same(compare(blended, drawn_anew(stage)), 1500));
+	stage.frame.objects.back().material = builtin_lit;
+	const auto opaque = stage.picture();
+	ENGINE_CHECK(stage.renderer.stats().instance_triangles < stage.renderer.stats().instance_triangles_full);
+	ENGINE_CHECK(same(compare(opaque, anew), 600));
+	// Gone, with its meshes.
+	stage.frame.objects.pop_back();
+	stage.draw(3);
+	ENGINE_CHECK_EQ(stage.renderer.stats().instance_renderables, std::size_t(0));
+	ENGINE_CHECK_EQ(stage.renderer.stats().instance_triangles, std::uint64_t(0));
 }

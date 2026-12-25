@@ -53,6 +53,25 @@ neither show nor shade. Each tile with selected ones gets one more renderable in
 the primary one has its own; an outline of the whole set goes before them. The game never has marks, and a set without any is
 drawn as before. A change of marks makes only the masks again.
 
+**Levels of detail (Milestone 12, slice 3).** A model whose `.meta` has `lod.count` above 1 gets coarser index lists over
+its own vertices when it is imported (`mesh_levels.cpp`, meshoptimizer 0.18), after the model in the same index buffer.
+Each level knows how far a vertex of the model is from it at most, as a share of the model's longest side: measured, as
+meshoptimizer's own figure is a mean. The renderer (`LevelsOfDetail.hpp`) draws a level once that is at most 4 pixels of
+the viewport, by the model's size and its distance from the eye, and never while the model is over 667 pixels long: the
+error says nothing of shading. A finer level comes back at that size, a coarser one 10 % below it, so nothing at a threshold
+changes back and forth. `set_level_bias` multiplies the 4 pixels: 1 on a PC, 2 on Android, 0 for full detail.
+
+- An entity's renderable changes its index range, for colour, shadow and outline at once. A tile of a set has a renderable
+  for each level and pass, in the scene only while it lists something. Shadows use the level of the colour pass: another
+  would shade the surface it belongs to. The outline of a single selected placement follows that placement's level.
+- A level that would come in no sooner than the next, coarser one is never drawn, so it is not uploaded. Placements keep
+  their levels when others are added to the set or removed from it, and with them their hysteresis.
+- Full detail always: sets with a blended part (they are sorted back to front, which one list can do and several cannot),
+  crowds, thumbnails and the material preview.
+- A level keeps texture coordinates and bones, and takes normals from the model's vertices, so its shading is a little
+  different. A model whose triangles each have texture coordinates of their own cannot be simplified there.
+- Ticks, collision, picking and the headless JSON read only the model.
+
 **gltfio's `AssetLoader` stays unused** (M3 plan, D4): it would own an entity tree outside Flecs. The importer reads the
 same files with cgltf and produces plain CPU data.
 

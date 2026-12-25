@@ -23,11 +23,19 @@ struct RendererStats {
     std::size_t skinned = 0, posed = 0;             // Objects drawn with bones, and those of them in a pose other than rest.
     // Instance sets (Milestone 12): how many are held, their placements, and how many of those the latest frame drew for
     // the camera and into shadow maps. `instance_renderables` is what they are to Filament: one for the camera and one for
-    // shadows a tile. `instance_draws` counts the parts of those with something to draw. `instance_uploads` counts the
+    // shadows a tile, of a mesh with levels of detail one for each level with
+    // something to draw. `instance_draws` counts the parts of those with something to draw. `instance_uploads` counts the
     // writes to their textures so far: none in a frame where neither a set nor what it shows changed.
     std::size_t instance_sets = 0, instances = 0, instances_drawn = 0, instances_casting = 0;
     std::size_t instance_renderables = 0, instance_draws = 0;
     std::uint64_t instance_uploads = 0;
+    // Triangles (Milestone 12, slice 3), before Filament culls whole renderables: of the levels of detail drawn, and `_full`
+    // what the same would take in full detail. An object's count once, though it may cast shadows too; a set's shadows
+    // once, though each shadow map they reach (the sun has up to 4) draws them again: shadows weigh more than here in what is drawn. Crowds are not counted.
+    std::uint64_t object_triangles = 0, object_triangles_full = 0;
+    std::uint64_t instance_triangles = 0, instance_triangles_full = 0;
+    std::uint64_t instance_shadow_triangles = 0, instance_shadow_triangles_full = 0;
+    std::uint64_t level_switches = 0;                // Times something drawn changed its level so far.
     std::size_t renderables = 0;                     // All in the viewport's scene, whatever they are for.
     std::size_t particle_batches = 0, particles = 0; // Drawn in the latest frame.
     std::size_t crowds = 0, crowd_instances = 0;     // Drawn in the latest frame (Milestone 9).
@@ -57,6 +65,9 @@ public:
     // Edge smoothing of the scene: MSAA samples (1 for none, 2, 4) and FXAA over it. 4 and FXAA at first; a phone
     // can rarely afford both.
     void set_antialiasing(unsigned msaa_samples, bool fxaa);
+    // How early coarser levels of detail are drawn (Milestone 12, slice 3): a level may stray from its model by this
+    // times level_error_pixels (LevelsOfDetail.hpp). 0 draws every model in full; at most 64; default_level_bias at first.
+    void set_level_bias(double bias);
     // How far the selection outline reaches beyond a silhouette, in framebuffer pixels: 1 to 8, 2 at first.
     void set_outline_width(float pixels);
     // Uploads the frame's assets from the registry on first use, and frees those no object uses any more.

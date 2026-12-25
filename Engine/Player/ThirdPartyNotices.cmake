@@ -4,7 +4,7 @@
 #
 #   cmake -DRESOURCES=<GAMEENGINE_RESOURCES_DIR> -DLOCK=<cmake/DependencyLock.cmake> -DOUTPUT=<file> -P ThirdPartyNotices.cmake
 #
-# The list is what the Release player's link map showed on 2026-11-07. ImGuizmo, ImGuiColorTextEdit, spdlog (with fmt)
+# The list is what the Release player's link map showed on 2026-11-07, and meshoptimizer, linked since Milestone 12. ImGuizmo, ImGuiColorTextEdit, spdlog (with fmt)
 # and getopt are in libraries the player links, but none of their code is in it, so they are not listed.
 foreach(required RESOURCES LOCK OUTPUT)
 	if(NOT ${required})
@@ -55,6 +55,7 @@ set(libraries
 	"robin-map (in Filament)|hash tables Filament uses|filament|filament/third_party/robin-map/LICENSE"
 	"cgltf (from Filament's third_party)|reading glTF models|filament|filament/third_party/cgltf/LICENSE"
 	"stb_image (from Filament's third_party)|decoding PNG, JPEG and HDR images, and writing PNG captures (stb_image_write, same licence)|filament|filament/third_party/stb/LICENSE"
+	"meshoptimizer (from Filament's third_party)|making models' levels of detail|filament|filament/third_party/meshoptimizer/LICENSE"
 	"GLFW|the window, the keyboard and the mouse|glfw|glfw/LICENSE.md"
 	"Dear ImGui|the menus and the HUD|imgui|imgui/LICENSE.txt"
 	"Box3D|physics|box3d|box3d/LICENSE"

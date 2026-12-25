@@ -227,3 +227,27 @@ if(GAMEENGINE_WITH_GNS)
 		unset(_gns_sources)
 	endif()
 endif()
+
+# ---- meshoptimizer ----------------------------------------------------------------------------
+# Levels of detail of models (Milestone 12, slice 3) are made by meshoptimizer 0.18, the copy the pinned Filament carries
+# in third_party/meshoptimizer and builds as its target `meshoptimizer` with its own flags. A second target over the same
+# sources would give duplicate symbols, so that one is linked. Filament is added long after engine_assets and only where
+# something draws, hence a function the root calls last. Without Filament models keep their full detail, and importing
+# one that asks for levels says so.
+function(gameengine_link_meshoptimizer)
+	if(NOT TARGET meshoptimizer OR NOT TARGET engine_assets)
+		message(STATUS "Levels of detail: not made in this build (no Filament, so no meshoptimizer)")
+		return()
+	endif()
+	if(MSVC)
+		# Its own /W4 comes after Filament's /W0, and our C++20 after Filament's /std:c++latest: cl warns of each (D9025) for
+		# every file. Filament's flags alone are left; the property is of this build's target, resources stay untouched.
+		get_target_property(_mo_options meshoptimizer COMPILE_OPTIONS)
+		list(REMOVE_ITEM _mo_options /W4)
+		set_property(TARGET meshoptimizer PROPERTY COMPILE_OPTIONS ${_mo_options})
+		set_property(TARGET meshoptimizer PROPERTY CXX_STANDARD)
+	endif()
+	target_link_libraries(engine_assets PRIVATE meshoptimizer)
+	target_compile_definitions(engine_assets PRIVATE ENGINE_ASSETS_HAVE_MESHOPTIMIZER)
+	message(STATUS "Levels of detail: Filament's meshoptimizer")
+endfunction()

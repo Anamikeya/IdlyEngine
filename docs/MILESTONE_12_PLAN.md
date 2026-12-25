@@ -1354,3 +1354,53 @@ duplicate, copy, delete and hide work on selected instances, across sets and tog
   `--game-log` has `instances=` and `primary_instance=` for it.
 - **Builds and tests** (`docs/evidence/m12-builds/slice2c/`): Windows and Android, all of the engine's code compiled again,
   0 warnings; 1,126 of 1,126 tests, slice 2b's 1,092 among them; the reference JSON is identical. The APKs were built, not run.
+
+**Slice 3, levels of detail: done, its triangle target met only for what the camera sees** (2026-12-26, on `3cf26ba`;
+`docs/evidence/m12-lod/`). A model whose `.meta` sets `lod.count` gets coarser index lists over its own vertices when it is
+imported; entities and instance sets are drawn in them by size on the screen, shadows and outlines in the same one.
+- **meshoptimizer** is Filament's target (`gameengine_link_meshoptimizer`), nothing fetched. It is in the player now, so its licence is in the
+  packages' notices. On Windows its own `/W4` after Filament's `/W0` made `cl` warn (D9025); the target's options are set right in our build.
+- **The error is measured,** not meshoptimizer's figure, which is a mean: on the models tried a vertex was from a quarter of it to 1.8
+  times it away. No vertex of the model is further from a level than `lod.error`; a level that breaks it is made again, tighter.
+- **Vertices that differ only in their normals count as one,** or a flat-shaded model could not be simplified (Third Person's rock got
+  no level). Those with other texture coordinates do not: that would smear textures.
+- **A level is drawn once it strays by at most 4 pixels, never above 667 pixels in size,** 10 % hysteresis on the way to a coarser one, bias 2 on Android
+  (`LevelsOfDetail.hpp`). The error knows nothing of shading, hence the 667: with 800 one of the 200 models' switches went over the pop bound (0.54 %).
+- **Sets:** a renderable for each tile, pass and level, in Filament's scene only while it lists something. Sets with a blended part, crowds and thumbnails
+  stay in full detail. The outline of a single selected placement follows its level. Placements keep their levels, and so their hysteresis, when the set is cut anew.
+- **A level that would never be drawn is not uploaded:** one that strays as much as the next, coarser one (or, like it, less than the least error) comes in at the same
+  size and is always passed over. On the district that is every middle level: 46 of the 200 models get two levels, with equal errors in all 46. So `lod.count 3`
+  gives **one switch a model** there, for its buildings straight from 1,282 to 86 triangles; three levels in use were tried only on the test ball.
+- **`lod.*` changed in a `.meta`** now also raises the asset's revision at a scan, or a renderer would have kept the old mesh.
+- **`--perf-log`** counts triangles, before Filament's own culling of whole renderables: `object_`, `instance_` and `instance_shadow_triangles_mean`, with `_full_mean` and `level_switches`.
+- **The generator** asks for `lod.count 3`, `lod.ratio 0.25`, `lod.error 0.05` for its models; `--lod-count 1` gives the district without levels.
+
+| Target | Measured (5800X / 3080, 20,000 pieces of 200 models, the whole tour) |
+|---|---|
+| Triangles drop at least 3 times | **camera: 3.3 times** (2.7 to 0.8 million a frame), met. **With shadows: 2.65 to 2.95, missed.** Shadow casters alone drop 2.1 times (0.64 to 0.31). 2.95 counts each caster once; but the sun draws 3 shadow maps at the default quality, and were every caster in all three it would be 2.65 (reasoned from the counts). As entities, all of the scene: 3.3 (9.13 to 2.76) |
+| No visible pop: mean at most 2/255, at most 0.5 % of pixels over 16/255 | **1.13/255 and 0.38 %** at worst, met, over 412 switches: each of the 200 models' and a test ball's, coarser and finer, 2 mm of camera travel between the two captures at 640x360 |
+| Levels are deterministic, the headless JSON identical with them on and off | **holds** (all six reference cases with levels on every model; the tour at three ticks) |
+| At most 4,000 renderables | **596** (402 without levels) |
+
+- **Why not 3 for the shadows:** casters stand close to the camera, so they keep finer levels. And the street models stop at about 60 % of their triangles: each
+  wheel triangle has texture coordinates of its own, which pins its corners. Reasoned from their level counts: they are nearly half of what the camera still draws.
+- **For the checkpoint: the levels do not make this district faster.** As sets the GPU went from 2.6 to 2.0 ms, but the draws from 798 to 1,039 and the CPU's
+  frame from 2.5 to 2.8 ms: 279 and 276 fps without levels, 264 and 263 with (runs 4 and 5, both pairs undisturbed; runs 1 to 3 were not). As entities the GPU's
+  time is the same within the noise (33.1 and 30.3 ms; 30.7 and 32.4, 31.4 and 27.3 in earlier series), so 20,000 draws, not triangles, seem to fill it (reasoned). The models have 454 triangles on average;
+  what levels are worth for real art is not known until some is there.
+- **Load:** the 200 models import in 101 ms instead of 23 (5800X, all in a row, one thread; the most for one model 1.2 ms); a ball of 131,000 triangles
+  takes 0.14 s for two levels, 800 slanting bars of 28,800 triangles 0.09 s for one. As first written the bars took 2.4 s and 955 MB (the review's measurement of a like model):
+  each triangle was listed in every cell of a grid its box touched. It is a tree of boxes now, whose size goes by the number of triangles. Index data grows by 0.4 MB. Where a phone's time would be is not measured.
+- **Seen in the captures:** where the generated buildings stand in each other, the relief of one shows through the other in full detail and not in a level.
+  Three ticks of the tour against full detail: mean at most 1.05/255, at most 0.88 % of pixels over 16.
+- **Edits:** adding one placement to a set of 20,000 with levels takes 5.2 ms, without 4.7 (5800X, `edits_of_large_sets.txt`).
+- **Tests:** 20 new: 11 in `asset_tests`, 8 in `instanced_drawing_tests`, 1 in `headless_tests`; and 4 in `engine_renderer_tests`, one CTest test as a whole.
+  Twenty parts broken on purpose each fail at least one; three failed none at first (an entity that keeps its geometry, the size of a moved placement,
+  the choice of normals), and the cases were made to see them. Six more after the review do too. Two of the district's models, those whose switches change the picture most,
+  are fixtures, so every test run checks the pop bound on them; the other 198 only by hand (`GAMEENGINE_TEST_MODELS`). A change of the generator's settings does not reach the
+  fixtures. A build without Filament was made too: its `asset_tests` check that models load without levels, with one warning.
+- **Not checked:** the phone: neither the bias of 2, the drawing nor the load there. The pop bound was not taken between two frames of the tour itself, where the
+  camera's own movement would hide it.
+- **Builds and tests** (`docs/evidence/m12-builds/slice3/`): Windows and Android, all of the engine's code compiled again and meshoptimizer by itself, 0 warnings;
+  1,146 of 1,146 tests, slice 2c's 1,126 among them; the reference JSON is identical. The APKs were built, not run. Of ten earlier full runs six failed one to three cases,
+  timed ones in code this slice does not touch (20,000 pieces in the editor, 1,000 agents of a horde, the hidden timed run), while other programs kept the PC busy.

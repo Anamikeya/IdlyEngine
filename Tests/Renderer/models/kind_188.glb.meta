@@ -1,0 +1,5 @@
+version = 1
+id = 07dcaa164abc37d4
+lod.count = 3
+lod.ratio = 0.25
+lod.error = 0.05

@@ -57,6 +57,19 @@ Result<EnvironmentData> import_hdr(std::span<const std::uint8_t> bytes, const Im
 // usable UVs get an arbitrary frame around the normal.
 void compute_tangents(MeshData& mesh, std::uint32_t first_index, std::uint32_t index_count);
 
+// Makes the levels of detail `settings` asks for (MeshData::levels), as import_glb and import_obj do last: all parts
+// together, the model's open borders locked, to lod_ratio of the triangles of the level before, or as far as lod_error
+// allows. No vertex of the model is further from a level than that; MeshLevel::error is how far one is. A part may have no
+// triangles left in a level. A level that would keep more than worthwhile_level_share of the one before is left out, with
+// those after it, so there may be fewer than asked for; none at all adds a warning. Vertices that differ only in their
+// normals count as one, so faceted models can be simplified; where three or more texture coordinates or parts meet, a
+// vertex stays. Skinned vertices are measured where the file binds them. Normals and texture coordinates are not weighed
+// (meshoptimizer 0.18 cannot). The same mesh gives the same levels.
+void make_mesh_levels(MeshData& mesh, const ImportSettings& settings);
+inline constexpr double worthwhile_level_share = 0.8;
+// False when this build was configured without Filament's meshoptimizer: no levels are made, and a warning says so.
+[[nodiscard]] bool mesh_levels_available() noexcept;
+
 // Material asset text, version 1: "ENGINE_MATERIAL 1", then one "key values" line for each of the fields below.
 // Every key is optional and at most once; unknown keys and out-of-range values are errors.
 //   base_color r g b a | metallic v | roughness v | emissive r g b | emissive_strength v | normal_scale v
@@ -107,6 +120,9 @@ Result<void> validate_animgraph(const AnimGraphData& graph);
 //   id = 0123456789abcdef      (optional)
 //   mesh.scale = 1             (optional)
 //   texture.srgb = true        (optional)
+//   lod.count = 1              (optional; levels of detail of a model, the model itself among them: 1 to 4)
+//   lod.ratio = 0.5            (optional; above 0, below 1)
+//   lod.error = 0.01           (optional; above 0, at most 1)
 // '#' starts a comment line. Unknown keys and duplicate keys are errors.
 struct MetaFile {
 	std::optional<AssetId> id;

@@ -164,7 +164,7 @@ ENGINE_TEST(a_package_of_the_sample_holds_the_player_its_materials_runtime_and_n
 	const auto text = text_of(std::get<std::vector<std::uint8_t>>(notices->content));
 	ENGINE_CHECK(text.starts_with("THIRD-PARTY NOTICES\n"));
 	for (const char* library : {"Filament: ", "Zstandard (in Filament): ", "robin-map (in Filament): ", "cgltf (from Filament's third_party): ",
-		     "stb_image (from Filament's third_party): ", "GLFW: ", "Dear ImGui: ", "Box3D: ", "ozz-animation: ", "Lua: ", "sol2: ", "Flecs: ", "GLM: "})
+		     "stb_image (from Filament's third_party): ", "meshoptimizer (from Filament's third_party): ", "GLFW: ", "Dear ImGui: ", "Box3D: ", "ozz-animation: ", "Lua: ", "sol2: ", "Flecs: ", "GLM: "})
 		ENGINE_CHECK(contains(text, std::string("\n") + library));
 	ENGINE_CHECK(contains(text, "Copyright (C) 1994-2026 Lua.org, PUC-Rio."));
 	ENGINE_CHECK(contains(text, "\nPhysics Shooter 1.0: the game's credits, from ASSET_LICENSES.md\n"));

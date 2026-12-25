@@ -176,7 +176,8 @@ test or the editor. `*.scene.editor` files are one person's view state, never co
 
 **`.meta`** beside every asset: `version = 1`, `id = <16 hex>` and import settings (`parse_meta` in
 `Engine/Assets/src/importers.cpp`). The id is what scenes reference; keep it when moving files. Without a `.meta` the
-id is derived from the path. The generators derive ids from the path (SHA-1, first 16 hex digits).
+id is derived from the path. The generators derive ids from the path (SHA-1, first 16 hex digits). A model's levels of
+detail are opt-in there: `lod.count` (1 to 4, default 1), `lod.ratio`, `lod.error` (Milestone 12; `docs/architecture/007`).
 
 **`.material`**: `ENGINE_MATERIAL 1`, then `key value` lines (`base_color r g b a`, `metallic`, `roughness`,
 `emissive`, `alpha_mode`, `uv_scale`, `*_map <ref or ->`...). **`.effect`**: `ENGINE_EFFECT 1`, then `duration`,

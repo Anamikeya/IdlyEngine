@@ -124,6 +124,9 @@ if(TARGET engine::networking)
 	add_subdirectory(Games/DeadSignal)
 endif()
 
+# After Engine/Editor and Engine/Android, which add Filament.
+gameengine_link_meshoptimizer()
+
 if(GAMEENGINE_BUILD_TESTS)
 	add_subdirectory(Tests)
 endif()
