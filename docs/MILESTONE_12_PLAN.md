@@ -537,6 +537,8 @@ Renderer (`Engine/Renderer`):
   desktop and mobile) reads each instance's matrix from an RGBA32F texture by `getInstanceIndex()`, as `crowd.mat`
   does.
 - **One `MaterialInstance` per (set, part).**
+- **As built (slice 2b, section 11):** each tile is **two** renderables, one for the camera and one for shadow maps, so a
+  `MaterialInstance` is per part and renderable, and with levels of detail a tile takes two a level in use.
 - **When the texture is written.** Only when placements change, or when the levels chosen change. Visible instances of
   a tile are packed first, and `setInstanceCount` draws only them.
 - **Frame cost.** `scene_parts` and `extract_frame` hand a set over as one binding with a revision number. They do not
@@ -1242,3 +1244,68 @@ opened, edited and undone, and reached over MCP. It is **not drawn yet**: until 
 - **Builds and tests** (`docs/evidence/m12-builds/slice2a/`): Windows and Android, all of the engine's code compiled again,
   0 warnings; 1,080 of 1,080 tests, slice 1d's 1,077 among them. `creation_and_flecs` counts 24 commands instead of 20, and
   `remote_tests` 33 tools instead of 31. The APKs were built, not run.
+
+**Slice 2b, instance sets drawn: done** (2026-12-25, on `e3f9391`; `docs/evidence/m12-instances/slice2b/`). A set's mesh is drawn at
+each placement, in the editor and the player; the editor's viewport cannot yet pick or edit one (slice 2c).
+- **Tiles as 2.1 has them, but the culling is one placement at a time.** With 200 kinds nearly every set is one tile as wide
+  as the district, as slice 0 warned, so each frame the CPU lists the placements in view, tile by tile, into one small texture.
+  On the tour at 20,000, 28 % of them are drawn (5,601 of 20,000, a mean). A large set has at most 64 tiles (plus one of mirrored placements).
+- **Two renderables a tile, not one:** one for the camera, one for shadow maps with its own list of what can shade the
+  view. The colour pass then never draws casters behind the camera. A `MaterialInstance` a part and renderable follows from it.
+  **For slice 3:** a level in use therefore adds two renderables a tile, so the 4,000 are reached at 2,000 divided by the
+  levels in use, in tiles (667 tiles with three).
+- **Ambient occlusion's depth pass drew the shadow renderables too** (it culls as shadows do), a second time what is in view.
+  Opaque parts' shadows are now drawn with the blended material, which that pass skips: on the tour of 20,000
+  pieces of 200 models **242 fps became 278**, with ambient occlusion off 333 and 331 (5800X / 3080, two runs each).
+  **Cut-out parts still pay it:** their shadows need the masked material's alpha test. With ambient occlusion off nobody does.
+- **`Scene::watch` is not used.** A set's placements are shared blocks, so "the same list" is one comparison, and its matrix
+  another. An unchanged set in an unchanged view writes nothing to the GPU (tested); a moved view writes the lists once.
+- **Pictures:** a set looks as the same pieces do as entities: cubes, models, normal maps, cut-outs, mirrored and stretched, sun,
+  point and spot shadows, outlines. They differ in as many pixels as two pictures of the same entities do, and in ambient
+  occlusion as entities moved by a few millionths do (`picture_noise.txt`), so the test allows for that, not for equality.
+- **Not as an entity:** a skinned model stands at rest; a blended set has no depth pass before its colour
+  (`docs/architecture/007-materials-lighting-gameplay.md`).
+- **Arena sizes were not raised:** no instance run, nor the hidden editor's Play, said anything of an arena. The **entity** form
+  still fills them from 10,000 pieces, as before.
+
+| Target | Measured (5800X / 3080) |
+|---|---|
+| 20,000 pieces, no arena warning | **none**, in ten player runs and two of the editor |
+| At most 4,000 renderables | **402** (200 kinds). Two a set at least, so more than about 2,000 sets would pass 4,000 |
+| The instance-form baseline at 1080p | recorded, below |
+
+Mean fps, hidden player, 1920x1080, vsync off, one build; CPU and GPU are ms a frame of the instance form:
+
+| | Entities | Instances | CPU | GPU | p95 ms |
+|---|---|---|---|---|---|
+| Tour, 1,000 cubes | 523 | 567 | 0.9 | 1.1 | 3.1 |
+| Tour, 5,000 | 91 | 484 | 1.2 | 1.3 | 3.3 |
+| Tour, 10,000 | 43 | 441 | 1.5 | 1.2 | 4.0 |
+| Tour, 20,000 | 20.8 | 384 | 1.9 | 1.3 | 4.6 |
+| Tour, 20,000 of 200 models | 16.7 | 279 | 2.5 | 2.6 | 6.5 |
+| The same and 500 agents | 15.1 | 138 | 5.7 | 5.6 | 12.0 (p99 41.8) |
+| Standing, 1,000 / 5,000 / 10,000 / 20,000 | 485 / 88 / 42 / 19.8 | 557 / 485 / 466 / 395 | 0.8 to 1.0 | 1.2 to 1.9 | 3.0 to 4.6 |
+
+- **The p99 of 41.8 ms with 500 agents is the simulation, not the drawing:** the slowest frame spent 35.9 ms in the update and
+  6.1 ms in drawing, the CPU's p99 is 40.2 ms, and without agents the p99 is 7.3 ms (5800X / 3080). The likely cause is the
+  horde rebuilding its flow field every 0.2 s, 24.5 ms on ground without walls (measured in the audit; that this is the cause is reasoned). **For slice 6.**
+- **What an edit costs the drawing thread in the next frame** (5800X / 3080, median of 9, printed by `what_edits_of_large_sets_cost`):
+
+| | Set of 20,000 | Set of 65,000 | Set of 100, of 200 sets |
+|---|---|---|---|
+| One placement moved | 0.4 ms | 0.9 ms | 0.1 to 0.4 ms |
+| One added or removed | 4.4 / 4.2 ms | 14.8 / 15.0 ms | 1.4 / 1.3 ms |
+| Selected or deselected | 0.8 ms | 1.2 ms | 1.3 ms |
+
+  **For slice 2c:** adding or removing cuts the set into tiles anew and rewrites every set's lists, so painting one placement a
+  frame into a full set takes most of a 60 fps frame; collect a stroke's pieces, or append without a new cut. A set is also
+  cut anew once a quarter of it (at least 64) has moved since the last cut, so a long drag in a small set does it now and then.
+- **The two forms do not simulate the same:** nothing collides with a set's pieces until slice 4, so the instance form has 2
+  bodies where the entity form has 20,002. Measure again then.
+- **Tests:** `instanced_drawing_tests` (new, 11 cases, a window never shown), 5 cases in `engine_renderer_tests`, one in
+  `play_parity_tests`. Six parts broken on purpose each fail at least one. `editor_package_tests` counts 22 files, not 18: four materials more.
+- **Found in review, for the phone:** the materials' `base` had no precision, so the mobile vertex shader declared it `mediump`, 16
+  bits on some GPUs: beyond some 16,000 casting placements pieces could stand wrongly. It is `highp` now (the generated shader was read).
+- **Not checked:** drawing on the phone, which was not connected. The materials compile for mobile and the APKs build.
+- **Builds and tests** (`docs/evidence/m12-builds/slice2b/`): Windows and Android, all of the engine's code compiled again,
+  0 warnings; 1,092 of 1,092 tests, slice 2a's 1,080 among them; the reference JSON is identical.

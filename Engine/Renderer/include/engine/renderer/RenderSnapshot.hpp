@@ -84,6 +84,14 @@ struct Crowd {
     std::vector<CrowdInstance> instances;
 };
 inline constexpr std::size_t max_crowd_instances = 4096;
+// The binding's mesh placed many times (Milestone 12, slice 2b): an entity's InstancesComponent, as the renderer takes it.
+// One object of the frame, however many placements: they are shared with the scene, never copied, and a set whose list is
+// the one last drawn costs the renderer no upload. Placements are relative to the binding's transform. A skinned mesh is
+// drawn as it rests; the binding's pose is not used.
+struct InstanceSet {
+    InstanceList placements;
+    bool cast_shadows = true;
+};
 // A selection outline: the editor's highlight, drawn around the object's silhouette and never across it (slice 7).
 enum class Outline : std::uint8_t { None, Selected, Primary };
 struct MeshBinding {
@@ -98,6 +106,7 @@ struct MeshBinding {
     std::optional<WorldTransform> world;
     Outline outline = Outline::None;
     std::shared_ptr<const Crowd> crowd; // Set: drawn as a crowd (Milestone 9).
+    std::shared_ptr<const InstanceSet> instances; // Set: drawn at each placement, not at the entity (Milestone 12).
 };
 struct PerspectiveCamera {
     EntityId entity = 0;
@@ -127,6 +136,7 @@ struct RenderObject {
     Pose pose;
     Outline outline = Outline::None;
     std::shared_ptr<const Crowd> crowd;
+    std::shared_ptr<const InstanceSet> instances;
 };
 struct RenderLight {
     EntityId entity;

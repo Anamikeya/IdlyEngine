@@ -301,6 +301,58 @@ ENGINE_TEST(the_editors_play_and_the_player_draw_the_same_frames_between_ticks)
 	fs::remove(pack);
 }
 
+// An instance set (Milestone 12, slice 2b) in both hosts: every frame hands the renderer the scene's own placements, one
+// object however many there are, the same in the editor's Play and in the player from its cooked pack.
+ENGINE_TEST(the_editors_play_and_the_player_draw_the_same_instance_sets)
+{
+	const auto project = copy_sample("instances");
+	std::vector<Transform> placements(500);
+	for (std::size_t i = 0; i < placements.size(); ++i) placements[i].position = {double(i % 25), 0.5, double(i / 25)};
+	const auto original = read_file(project / "physics_shooter.scene");
+	EntityId id = 0;
+	write_file(project / "physics_shooter.scene", changed(original, [&](const auto& run, const Scene&) {
+		Components c;
+		c.mesh = MeshComponent{};
+		c.instances = InstancesComponent{};
+		c.instances->cast_shadows = false;
+		c.instances->placements = InstanceList(placements);
+		id = run(commands::CreateEntity{"Stones", {{3, 0, 2}, {}, {1, 1, 1}}, 0, 0, c}).created.front();
+	}));
+	const auto pack = cook(project);
+	EditorHost e(project, project / "physics_shooter.scene");
+	PlayerHost p(pack);
+	InstanceList before;
+	for (int t = 1; t <= 60; ++t) {
+		const auto a = act(t);
+		e.step(a);
+		p.step(a);
+		same(e, p, t);
+		const auto ef = e.session.frame(aspect);
+		const auto pf = p.game_->frame(aspect);
+		ENGINE_REQUIRE(static_cast<bool>(ef) && static_cast<bool>(pf));
+		const auto find = [&](const renderer::Frame& frame) {
+			const auto at = std::ranges::find(frame->objects, id, &renderer::RenderObject::entity);
+			ENGINE_REQUIRE(at != frame->objects.end());
+			ENGINE_REQUIRE(at->instances != nullptr);
+			return *at;
+		};
+		const auto x = find(ef.value()), y = find(pf.value());
+		ENGINE_REQUIRE(x.instances->placements.size() == 500);
+		ENGINE_REQUIRE(x.instances->placements == y.instances->placements);
+		ENGINE_REQUIRE(!x.instances->cast_shadows && !y.instances->cast_shadows);
+		ENGINE_REQUIRE(x.world.matrix == y.world.matrix);
+		// Shared with the scene and with the frame before, never copied: how the renderer sees at once that nothing changed.
+		const auto record = p.game_->run().scene().inspect(id);
+		ENGINE_REQUIRE(record && record->components.instances.has_value());
+		ENGINE_REQUIRE(y.instances->placements.shared_with(record->components.instances->placements) == 500);
+		if (t > 1) ENGINE_REQUIRE(y.instances->placements.shared_with(before) == 500);
+		before = y.instances->placements;
+	}
+	nothing_went_wrong(e, p);
+	fs::remove_all(project);
+	fs::remove(pack);
+}
+
 // Horde agents between ticks (Milestone 11, slice 7) in both hosts: in the horde arena at 144 frames a second, the
 // editor's Play and the player draw every skinned agent's place and pose and every crowd instance alike, the agents
 // between their last two tick states (not where the tick left them), and the runs stay the same tick for tick.

@@ -1,0 +1,35 @@
+player_1080p_entities_cubes_10000_standing:
+  1 x reason: HandleAllocator arena is full, using slower system heap. Please increase the appropriate constant (e.g. FILAMENT_OPENGL_HANDLE_ARENA_SIZE_IN_MB).
+player_1080p_entities_cubes_10000_tour:
+  1 x reason: HandleAllocator arena is full, using slower system heap. Please increase the appropriate constant (e.g. FILAMENT_OPENGL_HANDLE_ARENA_SIZE_IN_MB).
+player_1080p_entities_cubes_1000_standing: nothing
+player_1080p_entities_cubes_1000_tour: nothing
+player_1080p_entities_cubes_20000_standing:
+  1 x reason: HandleAllocator arena is full, using slower system heap. Please increase the appropriate constant (e.g. FILAMENT_OPENGL_HANDLE_ARENA_SIZE_IN_MB).
+  513 x, the highest: Command Arena arena: High watermark 1845888 bytes (88%)
+player_1080p_entities_cubes_20000_tour:
+  1 x reason: HandleAllocator arena is full, using slower system heap. Please increase the appropriate constant (e.g. FILAMENT_OPENGL_HANDLE_ARENA_SIZE_IN_MB).
+  1 x reason: RenderPass arena is full, using slower system heap. Please increase the appropriate constant (e.g. FILAMENT_PER_RENDER_PASS_ARENA_SIZE_IN_MB).
+  348 x, the highest: Command Arena arena: High watermark 2131072 bytes (101%)
+player_1080p_entities_cubes_5000_standing: nothing
+player_1080p_entities_cubes_5000_tour: nothing
+player_1080p_entities_models_20000_tour:
+  1 x reason: HandleAllocator arena is full, using slower system heap. Please increase the appropriate constant (e.g. FILAMENT_OPENGL_HANDLE_ARENA_SIZE_IN_MB).
+  1 x reason: RenderPass arena is full, using slower system heap. Please increase the appropriate constant (e.g. FILAMENT_PER_RENDER_PASS_ARENA_SIZE_IN_MB).
+  947 x, the highest: Command Arena arena: High watermark 3538752 bytes (168%)
+player_1080p_entities_models_20000_tour_horde500:
+  1 x reason: HandleAllocator arena is full, using slower system heap. Please increase the appropriate constant (e.g. FILAMENT_OPENGL_HANDLE_ARENA_SIZE_IN_MB).
+  1 x reason: RenderPass arena is full, using slower system heap. Please increase the appropriate constant (e.g. FILAMENT_PER_RENDER_PASS_ARENA_SIZE_IN_MB).
+  874 x, the highest: Command Arena arena: High watermark 3552320 bytes (169%)
+player_1080p_instances_cubes_10000_standing: nothing
+player_1080p_instances_cubes_10000_tour: nothing
+player_1080p_instances_cubes_1000_standing: nothing
+player_1080p_instances_cubes_1000_tour: nothing
+player_1080p_instances_cubes_20000_standing: nothing
+player_1080p_instances_cubes_20000_tour: nothing
+player_1080p_instances_cubes_5000_standing: nothing
+player_1080p_instances_cubes_5000_tour: nothing
+player_1080p_instances_models_20000_tour: nothing
+player_1080p_instances_models_20000_tour_horde500: nothing
+editor_instances_models_20000_edit: nothing
+editor_instances_models_20000_play: nothing

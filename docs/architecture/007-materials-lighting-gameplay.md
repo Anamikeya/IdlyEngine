@@ -27,6 +27,27 @@ is set per `MaterialInstance`: factors, five samplers, culling, double-sidedness
 is always bound, with a fallback that means "no change" (white, or a flat normal), so a missing map cannot fail a draw.
 The renderer compares parameters and writes only what changed, so a still scene sets no parameters per frame.
 
+**Instance sets (Milestone 12, slice 2b).** `pbr_instanced.mat` is `pbr.mat` for an entity's `INSTANCES`: the same surface
+(both include `pbr_surface.glsl`), each instance placed by `instance_placement.glsl`. The renderer cuts a set into tiles of
+at least 64 placements that lie together, at most 64 tiles a set (`InstanceTiles.hpp`), and each frame the CPU lists, tile
+by tile, the placements in view and, apart from them, those whose shadow can fall into view. So a tile is two renderables:
+one the camera sees, and one for shadow maps, whose colour pass is culled away. Ambient occlusion's depth pass culls as
+shadows do, so it would draw the second one too. It skips blended materials, so an opaque part's shadow renderable has the
+blended one, which casts the same shape; a cut-out part's has the masked one, for its alpha test, and is drawn there twice.
+A small set scattered over a whole level is one tile, and still draws
+only what is in view. The placements lie in a texture a set (RGBA32F, three texels each), the lists in one texture for all
+(R32F); an unchanged set seen from an unchanged view writes neither, a moved view writes the lists once, and an edit
+writes the 256-placement rows it touched. A picture of a set is that of the same pieces as entities, but for rounding
+(`instanced_drawing_tests`). The materials' `base`, `slots` and `placements` are `precision: high`: a phone may hold others in
+16 bits, and `base` counts through the lists of every set. What differs from entities:
+
+- A blended set is sorted back to front within a tile and has no depth pass before its colour, as an entity has
+  (`transparency: twoPassesOneSide`), so a closed blended shape shows its far faces when its material is double-sided.
+  Tiles sort against each other and against entities by the middle of their boxes.
+- Within a tile the pieces are drawn in the order of the placements, not front to back.
+- A skinned model stands as it rests. An animator, ragdoll or attachment on the set's entity does not pose it.
+- One set lights as one renderable a tile: Filament's 255 lights and 60 punctual shadow maps count as before.
+
 **gltfio's `AssetLoader` stays unused** (M3 plan, D4): it would own an entity tree outside Flecs. The importer reads the
 same files with cgltf and produces plain CPU data.
 

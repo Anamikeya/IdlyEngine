@@ -12,13 +12,23 @@ namespace engine::renderer {
 class ResourceRegistry;
 // The Filament materials the renderer loads from the folder it is given, all of them at start: a game's package carries
 // them in materials\ beside the player (Milestone 7).
-inline constexpr std::array<std::string_view, 10> material_files{"ui.filamat", "grid.filamat", "selection_mask.filamat", "selection_outline.filamat",
+inline constexpr std::array<std::string_view, 14> material_files{"ui.filamat", "grid.filamat", "selection_mask.filamat", "selection_mask_instanced.filamat",
+                                                                 "selection_outline.filamat",
                                                                  "pbr_opaque.filamat", "pbr_masked.filamat", "pbr_transparent.filamat",
+                                                                 "pbr_instanced_opaque.filamat", "pbr_instanced_masked.filamat", "pbr_instanced_transparent.filamat",
                                                                  "particle_add.filamat", "particle_transparent.filamat", "crowd.filamat"};
 // What the renderer holds, for diagnostics and leak checks.
 struct RendererStats {
     std::size_t objects = 0, parts = 0, lights = 0; // `parts` is the primitives submitted before culling.
     std::size_t skinned = 0, posed = 0;             // Objects drawn with bones, and those of them in a pose other than rest.
+    // Instance sets (Milestone 12): how many are held, their placements, and how many of those the latest frame drew for
+    // the camera and into shadow maps. `instance_renderables` is what they are to Filament: one for the camera and one for
+    // shadows a tile. `instance_draws` counts the parts of those with something to draw. `instance_uploads` counts the
+    // writes to their textures so far: none in a frame where neither a set nor what it shows changed.
+    std::size_t instance_sets = 0, instances = 0, instances_drawn = 0, instances_casting = 0;
+    std::size_t instance_renderables = 0, instance_draws = 0;
+    std::uint64_t instance_uploads = 0;
+    std::size_t renderables = 0;                     // All in the viewport's scene, whatever they are for.
     std::size_t particle_batches = 0, particles = 0; // Drawn in the latest frame.
     std::size_t crowds = 0, crowd_instances = 0;     // Drawn in the latest frame (Milestone 9).
     std::size_t meshes = 0, textures = 0;           // Asset resources on the GPU, not built-ins.

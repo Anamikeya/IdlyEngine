@@ -197,8 +197,13 @@ Result<Frame> extract_frame(const Scene &scene, FrameStamp stamp, const Perspect
                     i.frame_a >= float(c.animation->frames) || i.frame_b >= float(c.animation->frames))
                     return fail(ErrorCode::InvalidArgument, "A crowd instance is not finite or names a frame the animation lacks");
         }
+        if (binding.instances) {
+            const auto &placements = binding.instances->placements;
+            if (binding.crowd || placements.size() > max_instances_per_set || placements.first_invalid())
+                return fail(ErrorCode::InvalidArgument, "An instance set needs valid placements, at most 65536, and is not a crowd");
+        }
         if (binding.visible)
-            frame.objects.push_back({binding.entity, binding.mesh, binding.material, *transform, binding.surface, binding.parts, binding.pose, binding.outline, binding.crowd});
+            frame.objects.push_back({binding.entity, binding.mesh, binding.material, *transform, binding.surface, binding.parts, binding.pose, binding.outline, binding.crowd, binding.instances});
     }
     seen.clear();
     for (const auto &binding : lights) {

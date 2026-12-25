@@ -1,0 +1,6 @@
+[1/6] Building CXX object Engine\Editor\CMakeFiles\engine_desktop_renderer.dir\__\Renderer\src\desktop\DesktopRenderer.cpp.obj
+[2/6] Linking CXX static library lib\engine_desktop_renderer.lib
+[3/6] Linking CXX executable bin\instanced_drawing_tests.exe
+[4/6] Linking CXX executable bin\engine_player.exe
+[5/6] Linking CXX executable bin\dead_signal.exe
+[6/6] Linking CXX executable bin\engine_editor.exe

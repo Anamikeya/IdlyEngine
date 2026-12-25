@@ -1,0 +1,24 @@
+How much two pictures of the same thing differ (instanced_drawing_tests with GAMEENGINE_TEST_NOISE=1, which prints this;
+640x360, 5800X / 3080). "Pixels": those that differ by more than 6 of 255. "Block": the most an 8x8 block differs on average.
+Ambient occlusion is on only in the case named so.
+
+                      the same entities    entities moved by     the set against
+                      drawn again          1 to 10 millionths    the entities
+                      pixels   block       pixels   block        pixels   block
+blended               15       0.3         15       0.4          19       0.3
+blended_from_behind   6        0.4         4        0.4          2        0.4
+outlined              59       0.6         57       0.6          49       0.5
+cubes                 180      1.2         185      0.8          165      1.0
+ambient_occlusion     127      0.5         141      2.0          150      2.2
+stretched             103      0.8         120      0.8          133      3.0
+own_lights            83       0.6         88       0.7          94       0.7
+point_and_spot        75       0.5         94       0.6          85       0.6
+shadows_off           59       0.6         69       0.6          55       0.7
+skinned               80       0.6         117      0.8          87       1.0
+normal_mapped         2,367    1.5         2,379    1.3          2,314    1.5
+mirrored              2,145    1.8         2,178    1.7          2,163    1.3
+cut_out               1,482    1.5         1,681    2.3          1,420    1.9
+
+So the pixels are the renderer's own noise from frame to frame. The cases allow 400 of them (3,500 with the sharp textures) and
+a block of 4. With ambient occlusion on, an earlier run saw blocks of up to 7 from the same rounding (outlined set: 7.2 for
+entities moved by millionths, 7.1 for the set), so the cases draw without it, but for one, which allows a block of 10.

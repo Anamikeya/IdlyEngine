@@ -1,0 +1,51 @@
+== Casters culled as the camera sees them, not by where their shadow falls
+instanced_drawing_tests.cpp(236): failure: outlined: 1222 pixels differ, by at most 100, a block by at most 98.468750; the pieces show in 136218
+[FAIL] a_selected_set_is_outlined_as_its_pieces_are
+instanced_drawing_tests.cpp(433): failure: CHECK(stats.instances_casting > 0)
+instanced_drawing_tests.cpp(434): failure: CHECK(compare(bare, shaded).pixels > 500)
+[FAIL] a_set_casts_shadows_only_when_asked
+instanced_drawing_tests.cpp(236): failure: cubes: 1225 pixels differ, by at most 99, a block by at most 87.984375; the pieces show in 160329
+instanced_drawing_tests.cpp(236): failure: ambient_occlusion: 1761 pixels differ, by at most 122, a block by at most 103.281250; the pieces show in 145374
+instanced_drawing_tests.cpp(236): failure: stretched: 834 pixels differ, by at most 100, a block by at most 88.218750; the pieces show in 138757
+[FAIL] a_set_looks_like_its_pieces_as_entities
+instanced_drawing_tests.cpp(236): failure: mirrored: 4098 pixels differ, by at most 101, a block by at most 98.000000; the pieces show in 149612
+instanced_drawing_tests.cpp(236): failure: cut_out: 4194 pixels differ, by at most 98, a block by at most 50.187500; the pieces show in 161093
+[FAIL] mirrored_textured_and_cut_out_sets_look_like_entities
+8 cases, 4 failed
+
+== Mirrored placements drawn as the others
+instanced_drawing_tests.cpp(236): failure: mirrored: 55044 pixels differ, by at most 220, a block by at most 153.203125; the pieces show in 151281
+[FAIL] mirrored_textured_and_cut_out_sets_look_like_entities
+8 cases, 1 failed
+
+== Normals through the placement's matrix, not its cofactors
+instanced_drawing_tests.cpp(236): failure: cubes: 26951 pixels differ, by at most 228, a block by at most 153.796875; the pieces show in 161036
+instanced_drawing_tests.cpp(236): failure: ambient_occlusion: 448 pixels differ, by at most 35, a block by at most 7.656250; the pieces show in 146435
+instanced_drawing_tests.cpp(236): failure: stretched: 195 pixels differ, by at most 37, a block by at most 4.125000; the pieces show in 139324
+instanced_drawing_tests.cpp(236): failure: own_lights: 475 pixels differ, by at most 59, a block by at most 10.234375; the pieces show in 133618
+[FAIL] a_set_looks_like_its_pieces_as_entities
+instanced_drawing_tests.cpp(236): failure: skinned: 13209 pixels differ, by at most 74, a block by at most 42.859375; the pieces show in 89950
+[FAIL] a_skinned_model_in_a_set_stands_as_it_rests
+instanced_drawing_tests.cpp(236): failure: normal_mapped: 4986 pixels differ, by at most 84, a block by at most 14.781250; the pieces show in 163358
+instanced_drawing_tests.cpp(236): failure: mirrored: 2611 pixels differ, by at most 73, a block by at most 4.312500; the pieces show in 151132
+instanced_drawing_tests.cpp(236): failure: cut_out: 6047 pixels differ, by at most 83, a block by at most 17.578125; the pieces show in 161581
+[FAIL] mirrored_textured_and_cut_out_sets_look_like_entities
+8 cases, 3 failed
+
+== Blended instances not sorted
+instanced_drawing_tests.cpp(236): failure: blended: 6512 pixels differ, by at most 66, a block by at most 56.906250; the pieces show in 14411
+instanced_drawing_tests.cpp(236): failure: blended_from_behind: 8888 pixels differ, by at most 41, a block by at most 38.984375; the pieces show in 20615
+[FAIL] a_blended_set_is_drawn_back_to_front
+8 cases, 1 failed
+
+== A moved placement's tile box not grown
+instanced_drawing_tests.cpp(465): failure: CHECK(same(compare(now, as_new())))
+[FAIL] an_edited_or_moved_set_is_drawn_where_it_is_now
+8 cases, 1 failed
+
+== A shadow renderable's culling not set again when a live set's look changes (after the review)
+instanced_drawing_tests.cpp(536): failure: double_sided: 30607 pixels differ, by at most 54, a block by at most 48.218750
+instanced_drawing_tests.cpp(536): failure: single_sided_again: 33608 pixels differ, by at most 123, a block by at most 121.296875
+instanced_drawing_tests.cpp(569): failure: CHECK(same(compare(first, before)))
+[FAIL] a_set_whose_look_changes_is_drawn_as_one_made_so
+11 cases, 1 failed

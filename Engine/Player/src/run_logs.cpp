@@ -114,6 +114,11 @@ void PerformanceLog::rendered(bool drawn, std::chrono::nanoseconds took, std::ch
     animators_peak = std::max(animators_peak, animators);
     stream_flushes_peak = std::max(stream_flushes_peak, stats.stream_flushes);
     stream_flushes_total += stats.stream_flushes;
+    renderables_peak = std::max(renderables_peak, stats.renderables);
+    instance_renderables_peak = std::max(instance_renderables_peak, stats.instance_renderables);
+    instances_drawn_total += double(stats.instances_drawn);
+    instances_casting_total += double(stats.instances_casting);
+    instance_draws_total += double(stats.instance_draws);
     last = stats; bodies = body_count;
 }
 
@@ -165,6 +170,11 @@ bool PerformanceLog::write(const std::filesystem::path &path, const runtime::Sim
     const double counted = cpu_frame_ms.empty() ? 1.0 : double(cpu_frame_ms.size());
     out << "counted_frames " << cpu_frame_ms.size() << "\ncounted_update_ms_mean " << counted_update_ms / counted << "\ncounted_ui_and_snapshot_ms_mean "
         << counted_build_ms / counted << "\ncounted_render_submit_ms_mean " << counted_render_ms / counted << '\n';
+    // Milestone 12, slice 2b: what Filament holds, and what instance sets drew, a mean per drawn frame.
+    const double drawn = frames ? double(frames) : 1.0;
+    out << "renderables_peak " << renderables_peak << "\ninstance_sets " << last.instance_sets << "\ninstances " << last.instances << "\ninstance_renderables_peak "
+        << instance_renderables_peak << "\ninstances_drawn_mean " << instances_drawn_total / drawn << "\ninstances_casting_mean " << instances_casting_total / drawn
+        << "\ninstance_draws_mean " << instance_draws_total / drawn << "\ninstance_uploads " << last.instance_uploads << '\n';
     if (built && built->frames) {
         double sum = 0;
         for (std::size_t i = 0; i < built->parts.size(); ++i) {

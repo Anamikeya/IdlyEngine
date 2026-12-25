@@ -36,7 +36,7 @@ along a street. Those are 7 entities more than --pieces.
 The same arguments give the same files, byte for byte. Nothing outside --out is written. The folder gets Game.project,
 district.scene, district.json (the district's rectangle, what was asked for and what to expect) and an Assets folder;
 files already there with other names are left alone. The renderables to expect are printed: one a piece as entities, and
-for instance sets the count that Milestone 12's tiles give.
+for instance sets two a tile, one the camera sees and one for shadows (Engine/Renderer's InstanceTiles.hpp).
 """
 import argparse
 import hashlib
@@ -55,7 +55,7 @@ BLOCK = PITCH - STREET  # 38
 LANE = 6.0             # The middle of each street, kept clear of pieces.
 ALL_BITS = 18446744073709551615
 SCENE_FILE = "district.scene"
-MIN_TILE = 64          # A set is split into tiles only while each keeps this many instances (the plan's 2.1).
+MIN_TILE, MAX_TILES = 64, 64  # A set is split only while each half keeps MIN_TILE and a MAX_TILES-th of the set.
 MANNEQUIN = "models/Mannequin.glb"
 AGENTS_PER_SPAWNER = 50
 
@@ -340,15 +340,16 @@ def make_model(k, kind):
     return size, data, (len(body.indices) + len(trim.indices)) // 3
 
 
-def tiles_of(points):
-    """The tiles a set of (x, z) is split into: halved at the middle of its longer side while both halves keep MIN_TILE."""
-    if len(points) < 2 * MIN_TILE:
+def tiles_of(points, least=0):
+    """The tiles a set of (x, z) is split into: halved at the middle of its longer side while both halves keep enough."""
+    least = least or max(MIN_TILE, math.ceil(len(points) / MAX_TILES))
+    if len(points) < 2 * least:
         return 1
     spread = [max(p[a] for p in points) - min(p[a] for p in points) for a in (0, 1)]
     axis = 0 if spread[0] >= spread[1] else 1
     points = sorted(points, key=lambda p: (p[axis], p[1 - axis]))
     middle = len(points) // 2
-    return tiles_of(points[:middle]) + tiles_of(points[middle:])
+    return tiles_of(points[:middle], least) + tiles_of(points[middle:], least)
 
 
 TOUR = """-- The district's fixed camera tour, written by tools/district/generate_district.py: once round these corners of the
@@ -549,13 +550,13 @@ def district(args, model_folder):
 
 
 def expectations(placed, models):
-    """What the renderer will be asked for: renderables as entities, and as the plan's tiled instance sets."""
+    """What the renderer will be asked for: renderables as entities, and as tiled instance sets."""
     by_kind = {}
     for k, at in placed:
         by_kind.setdefault(k, []).append(at)
     fixed = lambda metres: sum(len({(math.floor(x / metres), math.floor(z / metres)) for x, z in points}) for points in by_kind.values())
     found = {"kinds_used": len(by_kind), "entity_renderables": len(placed) + 1,
-             "instance_tiles": sum(tiles_of(points) for points in by_kind.values()) + 1 if placed else 1,
+             "instance_renderables": 2 * sum(tiles_of(points) for points in by_kind.values()) + 1,
              "fixed_32m_tiles": fixed(32), "fixed_64m_tiles": fixed(64)}
     if models:
         found["model_triangles"] = sum(m[3] for m in models)
@@ -621,7 +622,7 @@ def main():
     if models:
         print(f"{len(models)} models, {expected['model_triangles']:,} triangles; {expected['placed_triangles']:,} placed")
     print(f"renderables expected: {expected['entity_renderables']:,} as entities (one a piece, and the ground); as instance sets "
-          f"{expected['instance_tiles']:,} (a set is split only into tiles that keep {MIN_TILE}; and the ground), times the levels of detail in use")
+          f"{expected['instance_renderables']:,} (two a tile of at least {MIN_TILE} pieces, and the ground), times the levels of detail in use")
     print(f"  for comparison, fixed tiles: {expected['fixed_32m_tiles']:,} at 32 m, {expected['fixed_64m_tiles']:,} at 64 m")
 
 

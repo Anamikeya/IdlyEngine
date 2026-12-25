@@ -1,0 +1,51 @@
+instances_cubes_1000_standing:
+<scratch>\instances_cubes_1000_standing\district.scene: 206 entities, 407 component records
+renderables expected: 1,001 as entities (one a piece, and the ground); as instance sets 399 (two a tile of at least 64 pieces, and the ground), times the levels of detail in use
+  for comparison, fixed tiles: 971 at 32 m, 918 at 64 m
+
+instances_cubes_5000_standing:
+<scratch>\instances_cubes_5000_standing\district.scene: 207 entities, 409 component records
+renderables expected: 5,001 as entities (one a piece, and the ground); as instance sets 401 (two a tile of at least 64 pieces, and the ground), times the levels of detail in use
+  for comparison, fixed tiles: 4,342 at 32 m, 3,296 at 64 m
+
+instances_cubes_10000_standing:
+<scratch>\instances_cubes_10000_standing\district.scene: 207 entities, 409 component records
+renderables expected: 10,001 as entities (one a piece, and the ground); as instance sets 401 (two a tile of at least 64 pieces, and the ground), times the levels of detail in use
+  for comparison, fixed tiles: 7,573 at 32 m, 4,750 at 64 m
+
+instances_cubes_20000_standing:
+<scratch>\instances_cubes_20000_standing\district.scene: 207 entities, 409 component records
+renderables expected: 20,001 as entities (one a piece, and the ground); as instance sets 401 (two a tile of at least 64 pieces, and the ground), times the levels of detail in use
+  for comparison, fixed tiles: 11,927 at 32 m, 5,970 at 64 m
+
+instances_cubes_1000_tour:
+<scratch>\instances_cubes_1000_tour\district.scene: 207 entities, 409 component records
+renderables expected: 1,001 as entities (one a piece, and the ground); as instance sets 399 (two a tile of at least 64 pieces, and the ground), times the levels of detail in use
+  for comparison, fixed tiles: 971 at 32 m, 918 at 64 m
+
+instances_cubes_5000_tour:
+<scratch>\instances_cubes_5000_tour\district.scene: 208 entities, 411 component records
+renderables expected: 5,001 as entities (one a piece, and the ground); as instance sets 401 (two a tile of at least 64 pieces, and the ground), times the levels of detail in use
+  for comparison, fixed tiles: 4,342 at 32 m, 3,296 at 64 m
+
+instances_cubes_10000_tour:
+<scratch>\instances_cubes_10000_tour\district.scene: 208 entities, 411 component records
+renderables expected: 10,001 as entities (one a piece, and the ground); as instance sets 401 (two a tile of at least 64 pieces, and the ground), times the levels of detail in use
+  for comparison, fixed tiles: 7,573 at 32 m, 4,750 at 64 m
+
+instances_cubes_20000_tour:
+<scratch>\instances_cubes_20000_tour\district.scene: 208 entities, 411 component records
+renderables expected: 20,001 as entities (one a piece, and the ground); as instance sets 401 (two a tile of at least 64 pieces, and the ground), times the levels of detail in use
+  for comparison, fixed tiles: 11,927 at 32 m, 5,970 at 64 m
+
+instances_models_20000_tour:
+<scratch>\instances_models_20000_tour\district.scene: 208 entities, 411 component records
+200 models, 90,784 triangles; 9,128,352 placed
+renderables expected: 20,001 as entities (one a piece, and the ground); as instance sets 401 (two a tile of at least 64 pieces, and the ground), times the levels of detail in use
+  for comparison, fixed tiles: 11,927 at 32 m, 5,970 at 64 m
+
+instances_models_20000_tour_horde500:
+<scratch>\instances_models_20000_tour_horde500\district.scene: 218 entities, 441 component records
+200 models, 90,784 triangles; 9,128,352 placed
+renderables expected: 20,001 as entities (one a piece, and the ground); as instance sets 401 (two a tile of at least 64 pieces, and the ground), times the levels of detail in use
+  for comparison, fixed tiles: 11,927 at 32 m, 5,970 at 64 m

@@ -343,6 +343,16 @@ if(TARGET engine_editor_session)
 	endif()
 endif()
 
+# Instance sets through the real renderer, in a window that is never shown (Milestone 12, slice 2b).
+if(WIN32 AND TARGET engine_desktop_renderer)
+	gameengine_add_test_executable(instanced_drawing_tests
+		LABELS renderer integration
+		SOURCES Renderer/instanced_drawing_tests.cpp
+		LIBRARIES engine_desktop_renderer engine::assets gameengine_imgui_core)
+	target_include_directories(instanced_drawing_tests SYSTEM PRIVATE "${ENGINE_DEPENDENCY_ROOT}/glm")
+	target_compile_definitions(instanced_drawing_tests PRIVATE "GAMEENGINE_TEST_MATERIALS_DIR=\"${CMAKE_BINARY_DIR}/Engine/Editor/materials\"")
+endif()
+
 if(TARGET engine::online_services)
 	gameengine_add_test_executable(online_services_tests
 		LABELS online unit

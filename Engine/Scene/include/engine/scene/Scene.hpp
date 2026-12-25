@@ -299,6 +299,10 @@ class InstanceList {
     }
     // No position or scale has a number further from 0.
     double reach() const noexcept;
+    // Appends to `changed`, ascending, the indices whose placement is not the one `before` has there, looking only into
+    // blocks the two do not share. False, with nothing appended, when placements came or went between the two or they are
+    // cut into blocks differently: then any may have changed.
+    bool changes_since(const InstanceList &before, std::vector<std::uint32_t> &changed) const;
     // How many of its placements lie in blocks the other list holds too: what the two keep in memory once.
     std::size_t shared_with(const InstanceList &) const;
     bool operator==(const InstanceList &) const; // By placements, however they are cut into blocks.

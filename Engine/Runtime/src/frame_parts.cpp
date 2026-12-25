@@ -67,7 +67,12 @@ SceneParts scene_parts(const SceneView &view, const std::vector<EntityRecord> &e
         const auto note = [&](const std::string &text) { looks.problems.push_back(text); };
         for (std::size_t i = 0; i < entities.size(); ++i) {
             const auto &c = entities[i].components;
-            if (c.mesh) looks.meshes.push_back(look_of(*c.mesh, entities[i].id, note));
+            if (c.mesh) {
+                looks.meshes.push_back(look_of(*c.mesh, entities[i].id, note));
+                // The placements are shared with the scene's, so this costs nothing of the set's size.
+                if (c.instances)
+                    looks.meshes.back().instances = std::make_shared<const renderer::InstanceSet>(renderer::InstanceSet{c.instances->placements, c.instances->cast_shadows});
+            }
             if (c.light) looks.lights.push_back(i);
             looks.attached = looks.attached || c.attach.has_value();
         }

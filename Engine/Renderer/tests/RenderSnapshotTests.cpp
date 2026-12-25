@@ -9,6 +9,12 @@
 #include <string>
 #include <vector>
 
+// InstanceTilesTests.cpp.
+void tiles_of_a_set();
+void culling_keeps_what_is_seen();
+void changes_of_a_list();
+void set_materials_are_precise();
+
 using namespace engine;
 using namespace engine::commands;
 using namespace engine::renderer;
@@ -289,6 +295,30 @@ void light_limits() {
     check(problems[0].find("need 61 shadow maps, more than the 60") != std::string::npos, "shadow map problem");
     check(problems[1] == "2 directional lights cast shadows: only one of them gets shadows", "directional shadow problem");
 }
+void instance_sets() {
+    Fixture f;
+    const auto id = f.create({{1, 2, 3}, {}, {1, 1, 1}});
+    auto binding = mesh(id);
+    const std::vector<Transform> placed(300);
+    binding.instances = std::make_shared<const InstanceSet>(InstanceSet{InstanceList(placed), false});
+    auto frame = f.extract(std::vector{binding});
+    ok(frame);
+    check(frame.value()->objects.size() == 1, "A set is one object, however many placements");
+    const auto &object = frame.value()->objects[0];
+    check(object.instances == binding.instances && object.instances->placements.shared_with(binding.instances->placements) == 300, "Its placements are shared, not copied");
+    near(object.world.matrix[12], 1);
+    // An empty set is one too: it draws nothing, not the mesh at the entity.
+    binding.instances = std::make_shared<const InstanceSet>();
+    frame = f.extract(std::vector{binding});
+    ok(frame);
+    check(frame.value()->objects[0].instances != nullptr, "An empty set stays a set");
+    auto bad = placed;
+    bad[7].position.y = std::numeric_limits<double>::infinity();
+    binding.instances = std::make_shared<const InstanceSet>(InstanceSet{InstanceList(bad), true});
+    error(f.extract(std::vector{binding}), ErrorCode::InvalidArgument);
+    binding.instances = std::make_shared<const InstanceSet>(InstanceSet{InstanceList(std::vector<Transform>(max_instances_per_set + 1)), true});
+    error(f.extract(std::vector{binding}), ErrorCode::InvalidArgument);
+}
 } // namespace
 int main() {
     const std::pair<const char *, void (*)()> tests[] = {
@@ -302,6 +332,11 @@ int main() {
         {"invalid cameras", invalid_cameras},
         {"invalid lights", invalid_lights},
         {"owner thread boundary", thread_boundary},
+        {"instance sets", instance_sets},
+        {"tiles of an instance set", tiles_of_a_set},
+        {"culling of instances", culling_keeps_what_is_seen},
+        {"changes of a placement list", changes_of_a_list},
+        {"precision of the set materials", set_materials_are_precise},
     };
     int failures = 0;
     for (const auto &[name, run] : tests) {

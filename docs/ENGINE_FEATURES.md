@@ -48,6 +48,9 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
   materials compiled for mobile [M8].
 - Horde crowds: one instanced crowd per spawner posed from vertex animation textures (`crowd.mat`), nearest 48
   agents skinned [M9].
+- Instance sets: tiles of 64 and more placements, two renderables each, culled one placement at a time for the camera and
+  for shadows (`pbr_instanced.mat`, `InstanceTiles.hpp`); 20,000 pieces of 200 kinds are 402 renderables. The perf logs
+  have `renderables_peak` and the `instance_*` lines [M12].
 - Render interpolation: frames drawn between a tick's two states (`transform_history.h`) for entities, debris and
   the camera [M10]; skinned poses (`blend_poses`, `AnimationSystem::drawn_pose`), ragdolls, horde agents and
   particle emitters, through `PlaySession::frame_view()` [M11]. A frame works out what moved and everything under it
@@ -84,8 +87,8 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
   slots [M4]; emitter, animator, attach to bone, ragdoll [M5]; script [M6]; animation graph on an animator [M11];
   instance set [M12].
 - Instance sets: an entity's mesh placed up to 65,536 times (200,000 a scene) without an entity each, addressed by index;
-  copies and undo steps share the placements that did not change. Data, commands and MCP tools only so far: drawing comes in
-  Milestone 12's slice 2b, editing in the viewport in 2c, collision in slice 4 [M12].
+  copies and undo steps share the placements that did not change. Drawn instanced, and only what is in view or shadows it.
+  Editing in the viewport comes in Milestone 12's slice 2c, collision in slice 4 [M12].
 - Selection held as flecs tags `SelectedTag` and `PrimarySelectedTag`, never saved or undone [M5].
 - The `.scene` text format: version 1 [M2], 2-5 [M3], 6 [M4], 7 [M5], 8 [M6]; every older version still loads.
   `ANIMGRAPH` records came in M11 and `INSTANCES` records in M12 without a version bump; scenes without a graph or an

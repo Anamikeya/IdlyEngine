@@ -135,6 +135,22 @@ double InstanceList::reach() const noexcept {
             most = std::max(most, part.block->reach);
     return most;
 }
+bool InstanceList::changes_since(const InstanceList &before, std::vector<std::uint32_t> &changed) const {
+    if (parts_ == before.parts_)
+        return true;
+    if (!parts_ || !before.parts_ || !std::ranges::equal(*parts_, *before.parts_, {}, &Part::end, &Part::end))
+        return false;
+    std::size_t begin = 0;
+    for (std::size_t p = 0; p < parts_->size(); ++p) {
+        const auto &now = (*parts_)[p], &was = (*before.parts_)[p];
+        if (now.block != was.block)
+            for (std::size_t i = 0; i < now.block->items.size(); ++i)
+                if (!(now.block->items[i] == was.block->items[i]))
+                    changed.push_back(static_cast<std::uint32_t>(begin + i));
+        begin = now.end;
+    }
+    return true;
+}
 std::size_t InstanceList::shared_with(const InstanceList &other) const {
     if (!parts_ || !other.parts_)
         return 0;

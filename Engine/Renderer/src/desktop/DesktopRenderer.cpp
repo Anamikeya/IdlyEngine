@@ -1,4 +1,5 @@
 #include <engine/renderer/DesktopRenderer.hpp>
+#include <engine/renderer/InstanceTiles.hpp>
 #include <engine/renderer/ResourceRegistry.hpp>
 #include <engine/assets/skeleton.h>
 #include "FilamentUtilities.hpp"
@@ -32,6 +33,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
 #include <map>
 #include <limits>
 #include <numbers>
@@ -310,6 +312,49 @@ struct DesktopRenderer::Impl {
     struct VatTextures { Texture *positions = nullptr, *normals = nullptr; };
     std::map<std::uint64_t, VatTextures> vat_textures;
     std::size_t crowds_drawn = 0, crowd_instances_drawn = 0;
+    // ---- Instance sets (Milestone 12, slice 2b) ----
+    // A set is cut into tiles (InstanceTiles.hpp). A tile is two renderables: one the camera sees, which casts no shadow,
+    // and one for shadow maps, its colour pass culled away (Filament then drops the draw). So each draws a list of
+    // placements of its own, and what stands behind the camera and shadows the view is not drawn for the camera. Ambient
+    // occlusion's depth pass culls as shadows do, not as colour does, and would draw the second one too; it leaves out
+    // what is blended, so an opaque part's shadows are drawn with the blended material (set_material). Three
+    // things say where an instance is, each written only when it changes: the renderable's transform (the set's own), the
+    // set's `placements` texture, and `slots`, one texture for all sets with each renderable's list of placements.
+    static constexpr std::size_t slots_a_row = 1024, placements_a_row = 256; // As instance_placement.glsl reads them.
+    enum class SetPass : std::uint8_t { Camera, Shadow, Mask };
+    struct SetBatch {
+        utils::Entity entity;
+        SetPass pass = SetPass::Camera;
+        std::size_t tile = 0;
+        std::uint32_t base = 0, count = 0; // Its places in `slots`, and how many of them hold something to draw.
+        std::vector<MaterialInstance *> parts;
+    };
+    struct SetRecord {
+        MeshHandle mesh;
+        InstanceList placements;
+        bool cast_shadows = true;
+        bool shadows = false;  // Has shadow batches: it casts, and a part of it is not blended.
+        bool blended = false;  // A part of it is: its instances are listed back to front.
+        WorldTransform world;
+        std::array<double, 3> mesh_center{}, mesh_half{};
+        InstanceTiles tiles;
+        std::size_t moved = 0; // Placements changed since it was cut into tiles, which then fit less well.
+        Texture *placed = nullptr;
+        std::vector<Parameters> applied; // By part.
+        std::vector<SetBatch> batches;
+        Outline outline = Outline::None;
+        bool stale = true;     // What it draws has to be worked out again.
+        bool made = false;
+    };
+    std::map<Key, SetRecord> sets;
+    std::array<Material *, 3> pbr_instanced{}; // By AlphaMode.
+    Material *mask_instanced_material = nullptr;
+    Texture *slots = nullptr;
+    std::vector<float> slot_values;  // What `slots` holds.
+    bool slots_moved = false;        // Batches came or went: their places are given out anew.
+    std::vector<CullVolume> set_camera_volume, set_shadow_volumes; // What the lists were made for.
+    std::map<uint32_t, GpuMesh> rested_meshes; // Skinned meshes as they rest, without bones, for sets of them.
+    std::uint64_t set_uploads = 0;
     std::unique_ptr<detail::ImGuiRenderer> ui;
     unsigned viewport_width = 0, viewport_height = 0;
     // Image-based lighting, rebuilt when its source changes.
@@ -553,6 +598,9 @@ struct DesktopRenderer::Impl {
         particle_materials[size_t(ParticleBlendMode::Additive)] = detail::material(*engine, materials / "particle_add.filamat");
         particle_materials[size_t(ParticleBlendMode::Alpha)] = detail::material(*engine, materials / "particle_transparent.filamat");
         crowd_material = detail::material(*engine, materials / "crowd.filamat");
+        pbr_instanced[size_t(AlphaMode::Opaque)] = detail::material(*engine, materials / "pbr_instanced_opaque.filamat");
+        pbr_instanced[size_t(AlphaMode::Mask)] = detail::material(*engine, materials / "pbr_instanced_masked.filamat");
+        pbr_instanced[size_t(AlphaMode::Blend)] = detail::material(*engine, materials / "pbr_instanced_transparent.filamat");
         {
             // A soft round dot: alpha falls smoothly from the middle to nothing at the edge.
             constexpr uint32_t size = 64;
@@ -607,6 +655,7 @@ struct DesktopRenderer::Impl {
     }
     void init_outline(const std::filesystem::path &materials) {
         mask_material = detail::material(*engine, materials / "selection_mask.filamat");
+        mask_instanced_material = detail::material(*engine, materials / "selection_mask_instanced.filamat");
         outline_material = detail::material(*engine, materials / "selection_outline.filamat");
         for (std::size_t i = 0; i < mask_instances.size(); ++i) {
             mask_instances[i] = mask_material->createInstance();
@@ -649,7 +698,7 @@ struct DesktopRenderer::Impl {
         auto &tm = engine->getTransformManager();
         std::set<Key> live;
         for (const auto &object : frame.objects) {
-            if (object.outline == Outline::None) continue;
+            if (object.outline == Outline::None || object.instances) continue; // A set's mask batches are its own (sync_set).
             const GpuMesh *gpu = geometry(object.mesh, registry);
             if (!gpu) continue;
             const Key key{frame.stamp.scene, object.entity};
@@ -683,7 +732,7 @@ struct DesktopRenderer::Impl {
     }
     // The viewport's views: the outline's mask first when anything is outlined, then the scene, then the outline over it.
     void draw_viewport() {
-        const bool outlined = !masks.empty();
+        const bool outlined = !masks.empty() || std::ranges::any_of(sets, [](const auto &entry) { return entry.second.outline != Outline::None; });
         if (outlined) renderer->render(mask_view);
         renderer->render(view);
         if (outlined) renderer->render(outline_view);
@@ -817,6 +866,9 @@ struct DesktopRenderer::Impl {
         engine->flushAndWait();
         ui.reset();
         engine->destroy(view);
+        // Before the scene their masks are in.
+        for (auto &[key, set] : sets) { (void)key; remove(set); }
+        sets.clear();
         for (const auto &[key, mask] : masks) { (void)key; remove_mask(mask); }
         engine->destroy(mask_view); engine->destroy(outline_view);
         outline_scene->remove(outline_object); remove(outline_object); destroy(outline_mesh);
@@ -824,7 +876,7 @@ struct DesktopRenderer::Impl {
         engine->destroy(outline_instance);
         engine->destroy(mask_target); engine->destroy(mask_color); engine->destroy(mask_depth);
         engine->destroy(mask_scene); engine->destroy(outline_scene); engine->destroy(mask_sky);
-        engine->destroy(mask_material); engine->destroy(outline_material);
+        engine->destroy(mask_material); engine->destroy(mask_instanced_material); engine->destroy(outline_material);
         clear_thumbnail_object();
         for (const auto &[key, image] : thumbnails) { (void)key; retire(image); }
         destroy_retired_thumbnails();
@@ -840,6 +892,8 @@ struct DesktopRenderer::Impl {
         // Crowds leave the scene with the objects, before the scene and the meshes they draw from go.
         for (auto &[key, crowd] : crowds) { (void)key; remove(crowd); }
         crowds.clear();
+        destroy(slots);
+        for (const auto &[index, gpu] : rested_meshes) { (void)index; destroy(gpu); }
         for (auto &[id, vat] : vat_textures) { (void)id; engine->destroy(vat.positions); engine->destroy(vat.normals); }
         for (const auto &[key, light] : lights) { (void)key; remove(light); }
         for (const auto &[key, gpu] : particles) { (void)key; destroy(gpu); }
@@ -858,6 +912,7 @@ struct DesktopRenderer::Impl {
         for (auto *texture : fallbacks) engine->destroy(texture);
         if (grading) engine->destroy(grading);
         for (auto *material : pbr) engine->destroy(material);
+        for (auto *material : pbr_instanced) engine->destroy(material);
         destroy(particle_dot);
         for (auto *material : particle_materials) engine->destroy(material);
         engine->destroy(crowd_material);
@@ -956,6 +1011,8 @@ struct DesktopRenderer::Impl {
     void sync_objects(const FrameSnapshot &frame, const ResourceRegistry &registry) {
         std::set<Key> live, live_crowds;
         std::set<uint32_t> used_meshes, used_textures;
+        std::set<Key> live_sets;
+        std::set<uint32_t> used_rested;
         std::set<std::uint64_t> used_animations;
         crowds_drawn = crowd_instances_drawn = 0;
         auto &rm = engine->getRenderableManager();
@@ -964,6 +1021,12 @@ struct DesktopRenderer::Impl {
             if (!gpu && object.mesh.index < ResourceRegistry::first_index) throw std::runtime_error("Unknown built-in mesh handle");
             if (!gpu) continue;
             used_meshes.insert(object.mesh.index);
+            if (object.instances) {
+                live_sets.insert({frame.stamp.scene, object.entity});
+                if (gpu->skinned()) { used_rested.insert(object.mesh.index); gpu = &rested(object.mesh, registry); }
+                sync_set(frame, object, *gpu, registry, used_textures);
+                continue;
+            }
             if (object.crowd) {
                 if (crowd_material) sync_crowd(frame, object, *gpu, live_crowds, used_animations);
                 continue;
@@ -1022,6 +1085,11 @@ struct DesktopRenderer::Impl {
             if (!live.contains(it->first)) { remove(it->second); it = objects.erase(it); } else ++it;
         for (auto it = crowds.begin(); it != crowds.end();)
             if (!live_crowds.contains(it->first)) { remove(it->second); it = crowds.erase(it); } else ++it;
+        for (auto it = sets.begin(); it != sets.end();)
+            if (!live_sets.contains(it->first)) { remove(it->second); slots_moved = true; it = sets.erase(it); } else ++it;
+        for (auto it = rested_meshes.begin(); it != rested_meshes.end();)
+            if (!used_rested.contains(it->first)) { destroy(it->second); it = rested_meshes.erase(it); } else ++it;
+        cull_sets(frame);
         for (auto it = vat_textures.begin(); it != vat_textures.end();)
             if (!used_animations.contains(it->first)) { engine->destroy(it->second.positions); engine->destroy(it->second.normals); it = vat_textures.erase(it); } else ++it;
         sync_masks(frame, registry);
@@ -1036,6 +1104,327 @@ struct DesktopRenderer::Impl {
             if (it->first >= ResourceRegistry::first_index && !used_meshes.contains(it->first)) { destroy(it->second); it = meshes.erase(it); } else ++it;
         for (auto it = textures.begin(); it != textures.end();)
             if (!used_textures.contains(it->first)) { destroy(it->second); it = textures.erase(it); } else ++it;
+    }
+    // A skinned mesh with its vertices where its rest pose puts them, and no bones: Filament skins a renderable, not an
+    // instance of one.
+    const GpuMesh &rested(MeshHandle handle, const ResourceRegistry &registry) {
+        const auto it = rested_meshes.find(handle.index);
+        if (it != rested_meshes.end() && it->second.generation == handle.generation) return it->second;
+        const auto data = registry.find(handle);
+        if (!data) return meshes.at(handle.index); // Only while the CPU copy is gone; as its file has the vertices.
+        assets::MeshData still = *data;
+        const auto palette = assets::skinning_palette(data->skin, assets::rest_pose(data->skin));
+        for (std::size_t v = 0; v < still.vertices.size(); ++v) {
+            auto &vertex = still.vertices[v];
+            const auto &influence = data->skin.influences[v];
+            mat4f blend(0.f);
+            for (std::size_t k = 0; k < influence.binding.size(); ++k)
+                if (influence.weight[k] > 0 && influence.binding[k] < palette.size()) blend += matrix(palette[influence.binding[k]]) * influence.weight[k];
+            const auto turned = mat3f::getTransformForNormals(blend.upperLeft());
+            const float3 n = normalize(turned * float3{vertex.normal[0], vertex.normal[1], vertex.normal[2]});
+            const float3 t = turned * float3{vertex.tangent[0], vertex.tangent[1], vertex.tangent[2]};
+            vertex.position = assets::skinned_position(data->skin, palette, data->vertices[v], v);
+            vertex.normal = {n.x, n.y, n.z};
+            vertex.tangent = {t.x, t.y, t.z, vertex.tangent[3]};
+        }
+        still.skin = {};
+        still.clips.clear();
+        if (it != rested_meshes.end()) { retired_meshes.push_back(std::move(it->second)); rested_meshes.erase(it); }
+        return rested_meshes.emplace(handle.index, upload(still, handle.generation)).first->second;
+    }
+    void remove(SetRecord &set) {
+        for (auto &batch : set.batches) remove(batch);
+        set.batches.clear();
+        destroy(set.placed);
+        set.placed = nullptr;
+    }
+    void remove(const SetBatch &batch) {
+        (batch.pass == SetPass::Mask ? mask_scene : scene)->remove(batch.entity);
+        remove(batch.entity);
+        for (auto *instance : batch.parts) engine->destroy(instance);
+    }
+    // A mirrored tile's placements are stored mirrored back, and its renderable mirrors them again, so that Filament sees a
+    // transform that turns the winding.
+    static mat4 set_transform(const SetRecord &set, const InstanceTile &tile) {
+        return tile.mirrored ? matrix(set.world) * mat4::scaling(double3{-1, 1, 1}) : matrix(set.world);
+    }
+    static Box set_box(const InstanceTile &tile) {
+        const auto &b = tile.box;
+        return {{tile.mirrored ? -b.center[0] : b.center[0], b.center[1], b.center[2]}, {std::max(b.half[0], 0.001f), std::max(b.half[1], 0.001f), std::max(b.half[2], 0.001f)}};
+    }
+    // The three rows of a placement's matrix, as instance_placement.glsl reads them.
+    static void write_placement(const Transform &t, float *out) {
+        const auto held = [](double v) { return float(std::clamp(v, -1e30, 1e30)); };
+        const mat3 turn(quat(t.rotation.w, t.rotation.x, t.rotation.y, t.rotation.z));
+        const double3 scale{t.scale.x, t.scale.y, t.scale.z}, at{t.position.x, t.position.y, t.position.z};
+        for (std::size_t row = 0; row < 3; ++row) {
+            const double back = row == 0 && mirrored(t) ? -1 : 1;
+            for (std::size_t column = 0; column < 3; ++column) out[row * 4 + column] = held(back * turn[column][row] * scale[column]);
+            out[row * 4 + 3] = held(back * at[row]);
+        }
+    }
+    // Writes whole rows of a set's placements, `first` to `last`.
+    void upload_placements(const SetRecord &set, std::size_t first, std::size_t last) {
+        const std::size_t width = set.placed->getWidth(), rows = last - first + 1;
+        std::vector<float> data(width * rows * 4, 0.f);
+        const auto end = std::min((last + 1) * placements_a_row, set.placements.size());
+        for (std::size_t i = first * placements_a_row; i < end; ++i)
+            write_placement(set.placements[i], data.data() + (i / placements_a_row - first) * width * 4 + (i % placements_a_row) * 12);
+        const std::size_t bytes = data.size() * sizeof(float);
+        set.placed->setImage(*engine, 0, 0, uint32_t(first), uint32_t(width), uint32_t(rows),
+            Texture::PixelBufferDescriptor(detail::copy_bytes(data.data(), bytes), bytes, Texture::Format::RGBA, Texture::Type::FLOAT, detail::release));
+        ++set_uploads;
+    }
+    static const TextureSampler &exact_sampler() {
+        static const TextureSampler exact(TextureSampler::MinFilter::NEAREST, TextureSampler::MagFilter::NEAREST);
+        return exact;
+    }
+    // A set's part in one pass: the material's parameters, and for shadows only, nothing in the colour pass. Entities'
+    // shadows are culled as their colour is, and a blended part casts one when another part of its model does.
+    void apply_to_set(MaterialInstance &m, SetPass pass, const Parameters &p, const Parameters *before) {
+        apply(m, p, before);
+        if (pass != SetPass::Shadow) return;
+        m.setCullingMode(MaterialInstance::CullingMode::FRONT_AND_BACK, p.double_sided ? MaterialInstance::CullingMode::NONE : MaterialInstance::CullingMode::BACK);
+        m.setDepthWrite(true);
+    }
+    // An opaque part's shadow is its shape alone, the same from the blended material, which ambient occlusion's depth pass
+    // skips. A cut-out part's needs the masked material's test of alpha, so that pass draws its casters a second time.
+    Material *set_material(SetPass pass, AlphaMode mode) const {
+        if (pass == SetPass::Mask) return mask_instanced_material;
+        return pbr_instanced[size_t(pass == SetPass::Shadow && mode == AlphaMode::Opaque ? AlphaMode::Blend : mode)];
+    }
+    void add_batch(SetRecord &set, const GpuMesh &gpu, SetPass pass, std::size_t at) {
+        const auto &tile = set.tiles.tiles[at];
+        stream(gpu.parts.size() * 512 + 1024);
+        SetBatch batch;
+        batch.entity = utils::EntityManager::get().create();
+        batch.pass = pass;
+        batch.tile = at;
+        batch.count = tile.count; // As it is built, until its list is made.
+        RenderableManager::Builder builder(gpu.parts.size());
+        builder.boundingBox(set_box(tile)).culling(pass != SetPass::Mask).castShadows(pass == SetPass::Shadow).receiveShadows(pass == SetPass::Camera).instances(tile.count);
+        for (std::size_t i = 0; i < gpu.parts.size(); ++i) {
+            auto *instance = set_material(pass, set.applied[i].alpha_mode)->createInstance();
+            if (pass == SetPass::Mask) instance->setParameter("value", set.outline == Outline::Primary ? 1.0f : 0.5f);
+            else apply_to_set(*instance, pass, set.applied[i], nullptr);
+            instance->setParameter("placements", set.placed, exact_sampler());
+            batch.parts.push_back(instance);
+            builder.geometry(i, RenderableManager::PrimitiveType::TRIANGLES, gpu.vertices, gpu.indices, gpu.parts[i].first, gpu.parts[i].count).material(i, instance);
+        }
+        builder.build(*engine, batch.entity);
+        auto &tm = engine->getTransformManager();
+        tm.setTransform(tm.getInstance(batch.entity), set_transform(set, tile));
+        (pass == SetPass::Mask ? mask_scene : scene)->addEntity(batch.entity);
+        set.batches.push_back(std::move(batch));
+        slots_moved = true;
+        set.stale = true;
+    }
+    // Brings a set in line with the frame. One that has not changed costs a comparison of its parameters and its matrix.
+    void sync_set(const FrameSnapshot &frame, const RenderObject &object, const GpuMesh &gpu, const ResourceRegistry &registry, std::set<uint32_t> &used_textures) {
+        const auto &wanted = *object.instances;
+        const Key key{frame.stamp.scene, object.entity};
+        std::vector<Parameters> looks;
+        bool casts = false, blended = false, other_modes = false;
+        auto &set = sets[key];
+        for (std::size_t i = 0; i < gpu.parts.size(); ++i) {
+            looks.push_back(parameters(object, gpu.parts[i], std::uint32_t(i), registry, used_textures));
+            casts |= looks[i].alpha_mode != AlphaMode::Blend;
+            blended |= looks[i].alpha_mode == AlphaMode::Blend;
+            other_modes |= i >= set.applied.size() || set.applied[i].alpha_mode != looks[i].alpha_mode;
+        }
+        casts = casts && wanted.cast_shadows;
+        std::vector<std::uint32_t> changed;
+        bool anew = !set.made || set.mesh != object.mesh || !wanted.placements.changes_since(set.placements, changed);
+        // Placements that moved keep their tile, whose box grows to hold them; after many the set is cut again.
+        if (!anew) {
+            set.moved += changed.size();
+            anew = set.moved > std::max<std::size_t>(min_tile_instances, wanted.placements.size() / 4);
+            for (const auto i : changed) anew = anew || mirrored(wanted.placements[i]) != mirrored(set.placements[i]);
+        }
+        if (anew) {
+            remove(set);
+            slots_moved = true;
+            const auto &b = gpu.bounds;
+            set.mesh = object.mesh;
+            set.placements = wanted.placements;
+            set.mesh_center = {b.center.x, b.center.y, b.center.z};
+            set.mesh_half = {b.halfExtent.x, b.halfExtent.y, b.halfExtent.z};
+            set.tiles = tile_instances(set.placements, set.mesh_center, set.mesh_half);
+            set.moved = 0;
+            set.made = true;
+            if (const auto count = set.placements.size()) {
+                const std::size_t rows = (count + placements_a_row - 1) / placements_a_row;
+                set.placed = Texture::Builder().width(uint32_t(std::min(count, placements_a_row) * 3)).height(uint32_t(rows)).levels(1)
+                    .sampler(Texture::Sampler::SAMPLER_2D).format(Texture::InternalFormat::RGBA32F).build(*engine);
+                upload_placements(set, 0, rows - 1);
+            }
+        } else if (!changed.empty()) {
+            set.placements = wanted.placements;
+            std::set<std::size_t> grown;
+            for (std::size_t c = 0; c < changed.size();) {
+                // Rows that follow each other in one write.
+                const std::size_t first = changed[c] / placements_a_row;
+                std::size_t last = first;
+                for (; c < changed.size() && changed[c] / placements_a_row <= last + 1; ++c) {
+                    last = changed[c] / placements_a_row;
+                    const auto place = set.tiles.place[changed[c]];
+                    const auto box = placed_box(set.placements[changed[c]], set.mesh_center, set.mesh_half);
+                    set.tiles.boxes[place] = box;
+                    const auto tile = std::ranges::find_if(set.tiles.tiles, [&](const InstanceTile &t) { return place >= t.first && place < t.first + t.count; });
+                    tile->box = box_around(tile->box, box);
+                    grown.insert(std::size_t(tile - set.tiles.tiles.begin()));
+                }
+                upload_placements(set, first, last);
+            }
+            auto &rm = engine->getRenderableManager();
+            for (const auto &batch : set.batches)
+                if (grown.contains(batch.tile)) rm.setAxisAlignedBoundingBox(rm.getInstance(batch.entity), set_box(set.tiles.tiles[batch.tile]));
+            set.stale = true;
+        }
+        if (anew || other_modes || casts != set.shadows || (object.outline != Outline::None) != (set.outline != Outline::None)) {
+            // Other batches than it has: a blend mode is a Filament material of its own, shadows and outlines renderables.
+            for (const auto &batch : set.batches) remove(batch);
+            set.batches.clear();
+            set.applied = looks;
+            set.shadows = casts;
+            set.blended = blended;
+            set.outline = object.outline;
+            set.world = object.world;
+            slots_moved = true;
+            for (std::size_t tile = 0; tile < set.tiles.tiles.size(); ++tile) {
+                add_batch(set, gpu, SetPass::Camera, tile);
+                if (set.shadows) add_batch(set, gpu, SetPass::Shadow, tile);
+                if (set.outline != Outline::None) add_batch(set, gpu, SetPass::Mask, tile);
+            }
+            return;
+        }
+        for (std::size_t i = 0; i < looks.size(); ++i) {
+            if (looks[i] == set.applied[i]) continue;
+            for (const auto &batch : set.batches)
+                if (batch.pass != SetPass::Mask) apply_to_set(*batch.parts[i], batch.pass, looks[i], &set.applied[i]);
+            set.applied[i] = looks[i];
+        }
+        if (object.outline != set.outline) {
+            set.outline = object.outline;
+            for (const auto &batch : set.batches)
+                if (batch.pass == SetPass::Mask) for (auto *part : batch.parts) part->setParameter("value", set.outline == Outline::Primary ? 1.0f : 0.5f);
+        }
+        if (object.world.matrix != set.world.matrix) {
+            set.world = object.world;
+            auto &tm = engine->getTransformManager();
+            for (const auto &batch : set.batches) tm.setTransform(tm.getInstance(batch.entity), set_transform(set, set.tiles.tiles[batch.tile]));
+            set.stale = true;
+        }
+    }
+    // What can cast a shadow into the frame, as Filament draws shadows: one volume a light that casts them.
+    std::vector<CullVolume> shadow_volumes(const FrameSnapshot &frame) const {
+        std::vector<CullVolume> volumes;
+        const auto &e = frame.environment;
+        if (e.shadow_quality == ShadowQuality::Off) return volumes;
+        // A shadow map's soft edge and its bias reach a few of its texels beyond the caster: its widest texel is that of a
+        // map over the whole shadow distance, 1024 texels wide at the lowest quality.
+        const double margin = 0.25 + e.shadow_distance * 0.01;
+        const auto view_volume = camera_volume(frame.camera);
+        for (const auto &light : frame.lights) {
+            if (!light.cast_shadows) continue;
+            if (light.kind == LightKind::Directional) volumes.push_back(shadow_volume(frame.camera, light.direction, e.shadow_distance, margin));
+            else if (std::ranges::all_of(view_volume.planes, [&](const auto &p) { return p[0] * light.position.x + p[1] * light.position.y + p[2] * light.position.z + p[3] >= -light.range; }))
+                volumes.push_back(range_volume(light.position, light.range));
+        }
+        if (frame.lights.empty()) volumes.push_back(shadow_volume(frame.camera, {-0.5, -1, -0.4}, e.shadow_distance, margin)); // The editor's own sun.
+        return volumes;
+    }
+    // Lists what each batch draws this frame. Nothing is worked out for a set that did not change while the view and the
+    // lights are where they were, and nothing is uploaded where a list came out the same.
+    void cull_sets(const FrameSnapshot &frame) {
+        if (slots_moved) {
+            slots_moved = false;
+            std::size_t total = 0;
+            for (auto &[key, set] : sets) {
+                (void)key;
+                std::size_t mask_base = 0;
+                for (auto &batch : set.batches) {
+                    // A mask draws what the camera's batch of its tile draws, which comes just before it.
+                    if (batch.pass == SetPass::Mask) batch.base = std::uint32_t(mask_base);
+                    else {
+                        if (batch.pass == SetPass::Camera) mask_base = total;
+                        batch.base = std::uint32_t(total);
+                        total += set.tiles.tiles[batch.tile].count;
+                    }
+                }
+                set.stale = true;
+            }
+            std::size_t rows = slots ? slots->getHeight() : 1;
+            while (rows * slots_a_row < total) rows *= 2;
+            auto *before = slots;
+            if (total && (!slots || rows != slots->getHeight()))
+                slots = Texture::Builder().width(uint32_t(slots_a_row)).height(uint32_t(rows)).levels(1).sampler(Texture::Sampler::SAMPLER_2D)
+                    .format(Texture::InternalFormat::R32F).build(*engine);
+            for (auto &[key, set] : sets) {
+                (void)key;
+                for (auto &batch : set.batches)
+                    for (auto *part : batch.parts) { part->setParameter("base", int32_t(batch.base)); part->setParameter("slots", slots, exact_sampler()); }
+            }
+            if (before != slots) destroy(before);
+            slot_values.assign(slots ? slots->getHeight() * slots_a_row : 0, -1.f); // No index: every list is written anew.
+        }
+        if (sets.empty()) return;
+        std::vector<CullVolume> eye{camera_volume(frame.camera)}, shadow = shadow_volumes(frame);
+        const bool looked = eye != set_camera_volume || shadow != set_shadow_volumes;
+        set_camera_volume = std::move(eye);
+        set_shadow_volumes = std::move(shadow);
+        auto &rm = engine->getRenderableManager();
+        std::size_t first_row = std::numeric_limits<std::size_t>::max(), last_row = 0;
+        std::vector<std::uint32_t> visible;
+        std::vector<CullVolume> here;
+        for (auto &[key, set] : sets) {
+            (void)key;
+            if (!looked && !set.stale) continue;
+            set.stale = false;
+            const auto seen = in_space_of(set_camera_volume.front(), set.world);
+            here.clear();
+            for (const auto &volume : set_shadow_volumes) here.push_back(in_space_of(volume, set.world));
+            std::uint32_t drawn = 0;
+            for (auto &batch : set.batches) {
+                if (batch.pass == SetPass::Mask) {
+                    // The camera's batch of this tile was just listed.
+                    if (batch.count != drawn) rm.setInstanceCount(rm.getInstance(batch.entity), drawn);
+                    batch.count = drawn;
+                    continue;
+                }
+                visible.clear();
+                const auto &tile = set.tiles.tiles[batch.tile];
+                if (batch.pass == SetPass::Camera) cull_tile(set.tiles, tile, {&seen, 1}, visible);
+                else cull_tile(set.tiles, tile, here, visible);
+                if (set.blended && batch.pass == SetPass::Camera) {
+                    // Furthest from the near plane first, as Filament sorts blended entities.
+                    const auto &near_plane = seen.planes[4];
+                    const auto distance = [&](std::uint32_t place) {
+                        const auto &c = set.tiles.boxes[place].center;
+                        return near_plane[0] * double(c[0]) + near_plane[1] * double(c[1]) + near_plane[2] * double(c[2]);
+                    };
+                    std::ranges::stable_sort(visible, std::greater{}, distance);
+                }
+                const auto count = std::uint32_t(visible.size());
+                for (std::uint32_t i = 0; i < count; ++i) {
+                    auto &slot = slot_values[batch.base + i];
+                    const auto index = float(set.tiles.order[visible[i]]);
+                    if (slot == index) continue;
+                    slot = index;
+                    const std::size_t row = (batch.base + i) / slots_a_row;
+                    first_row = std::min(first_row, row);
+                    last_row = std::max(last_row, row);
+                }
+                if (batch.count != count) rm.setInstanceCount(rm.getInstance(batch.entity), count);
+                batch.count = count;
+                if (batch.pass == SetPass::Camera) drawn = count;
+            }
+        }
+        if (first_row > last_row) return;
+        const std::size_t rows = last_row - first_row + 1, bytes = rows * slots_a_row * sizeof(float);
+        slots->setImage(*engine, 0, 0, uint32_t(first_row), uint32_t(slots_a_row), uint32_t(rows),
+            Texture::PixelBufferDescriptor(detail::copy_bytes(slot_values.data() + first_row * slots_a_row, bytes), bytes, Texture::Format::R, Texture::Type::FLOAT, detail::release));
+        ++set_uploads;
     }
     // Sets a skinned renderable's bones and box from its pose when the pose changes; `applied` is what it was last set
     // from. A pose that does not fit the skeleton draws the rest pose, as a missing one does.
@@ -1413,6 +1802,21 @@ RendererStats DesktopRenderer::stats() const {
         (void)key; s.parts += object.parts.size(); s.material_instances += object.parts.size();
         s.skinned += object.skinned ? 1 : 0; s.posed += object.pose ? 1 : 0;
     }
+    s.instance_sets = p.sets.size();
+    for (const auto &[key, set] : p.sets) {
+        (void)key;
+        s.instances += set.placements.size();
+        for (const auto &batch : set.batches) {
+            s.material_instances += batch.parts.size();
+            if (batch.pass == Impl::SetPass::Mask) continue; // In the outline's scene.
+            s.parts += batch.parts.size();
+            ++s.instance_renderables;
+            if (batch.count) s.instance_draws += batch.parts.size();
+            (batch.pass == Impl::SetPass::Camera ? s.instances_drawn : s.instances_casting) += batch.count;
+        }
+    }
+    s.instance_uploads = p.set_uploads;
+    s.renderables = p.scene->getRenderableCount();
     s.meshes = asset_mesh_count(); s.textures = p.textures.size();
     s.environment_builds = p.environment_builds;
     s.particle_batches = p.particles.size(); s.particles = p.particles_drawn;
