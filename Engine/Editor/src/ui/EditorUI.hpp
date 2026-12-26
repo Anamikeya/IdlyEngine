@@ -15,6 +15,7 @@
 #include <engine/editor/HierarchyRows.hpp>
 #include <engine/editor/RecentProjects.hpp>
 #include <engine/editor/RemoteTools.hpp>
+#include <engine/editor/ScriptProfileView.hpp>
 #include <engine/runtime/project_templates.h>
 #include <engine/renderer/DesktopRenderer.hpp>
 #include <engine/player/game_input.h>
@@ -341,6 +342,15 @@ struct EditorUI {
     // Where each Horde Spawner's agents appear, drawn on the ground while editing.
     void horde_guides_overlay(ImVec2 origin, ImVec2 size);
     std::string horde_fields() const;
+    // The Script Performance panel (Milestone 13): what each script costs, in Play and after Stop.
+    void script_profile_panel();
+    void script_profile_table();
+    std::string script_profile_fields() const;
+    ScriptProfileView script_profile;
+    // For --perf-log: the panel's time in the frames that asked for the numbers again, the longest of any frame, and
+    // how many took over 0.5 ms.
+    std::uint64_t script_profile_refreshes = 0, script_profile_over = 0;
+    std::chrono::nanoseconds script_profile_refresh_time{0}, script_profile_longest{0};
     std::optional<std::pair<std::size_t, float>> event_drag; // An event's time being dragged: its index and value.
     std::array<char, 33> event_name{'s', 't', 'e', 'p'};
     float animation_blend = 0.2f;
@@ -484,6 +494,7 @@ struct EditorUI {
     bool show_toolbar = true, show_hierarchy = true, show_inspector = true, show_lighting = true, show_material = true, show_assets = true, show_console = true;
     // The Animation panel floats, closed until asked for: the right-hand dock's tabs would no longer fit.
     bool show_effect = true, show_animation = false, focus_animation = false, show_horde = false, focus_horde = false;
+    bool show_script_profile = false, focus_script_profile = false; // Floats too, closed until asked for: its table is wide.
     bool show_script = false, focus_script = false;
     // ---- The Script Editor (Milestone 6, D9): one script at a time, its text as typed, checked as it is. It opens
     // animation graphs too (Milestone 11), checked as they would be read ----
@@ -511,7 +522,9 @@ struct EditorUI {
     std::array<char, 128> layout_name{};
     std::string pending_layout; // ImGui settings to load before the next frame.
     std::string saved_panels;   // Which panels were open when settings were last saved.
-    std::array<bool *, 12> panel_flags();
+    // Their names in editor.ini, in panel_flags()' order. New ones go at the end: a saved layout tells them by place.
+    static constexpr std::array panel_keys{"toolbar", "hierarchy", "inspector", "lighting", "material", "assets", "console", "message_log", "effect", "animation", "script", "horde", "script_performance"};
+    std::array<bool *, panel_keys.size()> panel_flags();
     void layout_dialog();
     std::vector<std::string> saved_layouts() const;
     void apply_pending_layout();

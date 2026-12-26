@@ -199,7 +199,7 @@ The mesh is drawn at each placement, not at the entity: a set with no placements
 ### What scripts cost
 
 The editor records what scripts cost in every Play and Simulate (Milestone 13), so `script_profile` can be asked at any
-moment, and after Stop, about what already happened. One call finds a slow script: the first row is the costliest, with
+moment, and after Stop, about what already happened. **Window > Script Performance** shows a person the same numbers. One call finds a slow script: the first row is the costliest, with
 `costliest_callback` and `costliest_instance` (entity and name) in it.
 
 ```text

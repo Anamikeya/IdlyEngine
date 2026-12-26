@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -56,6 +57,7 @@ struct CallCost {
 	WorkSum own;
 	std::chrono::nanoseconds longest{0}; // One call, all that happened inside it, and the tick it was in.
 	std::uint64_t longest_tick = 0;
+	bool longest_freed = false; // Bytes were freed in that call.
 	std::uint64_t failures = 0; // Ended in an error.
 	std::uint64_t skipped = 0;  // Not made: the tick's budget was spent.
 	WorkSum total;
@@ -68,7 +70,7 @@ struct CallCost {
 		freeing += other.freeing;
 		total += other.total;
 		own += other.own;
-		if (other.longest > longest) longest = other.longest, longest_tick = other.longest_tick;
+		if (other.longest > longest) longest = other.longest, longest_tick = other.longest_tick, longest_freed = other.longest_freed;
 		return *this;
 	}
 	friend bool operator==(const CallCost&, const CallCost&) = default;
@@ -97,7 +99,8 @@ struct ScriptProfile {
 	// Instances that are gone, and their part of `callbacks`; what one of ScriptCosts::others cost stays there instead.
 	std::uint64_t removed_instances = 0;
 	CallCost removed;
-	std::vector<CallCost> recent; // Its callbacks in each of ScriptCosts::recent's ticks.
+	std::vector<CallCost> recent; // Its callbacks in each of ScriptCosts::recent's ticks; may be left out (CostsScope).
+	CallCost recent_sum;          // Those together, when asked for.
 
 	// Its callbacks together, but on_stop, which is outside the ticks: what a share of ScriptCosts::tick is made from.
 	[[nodiscard]] CallCost in_ticks() const
@@ -114,6 +117,18 @@ struct ScriptProfile {
 	}
 	friend bool operator==(const ScriptProfile&, const ScriptProfile&) = default;
 };
+
+// What a report is to hold. Every script tick by tick is most of its size, and of the time it takes, and every instance
+// most of the rest: one asked for several times a second (the editor's panel) leaves both out.
+struct CostsScope {
+	std::size_t ticks = 0;     // ScriptCosts::recent, at most max_recorded_ticks.
+	bool every_script = true;  // ScriptProfile::recent of all scripts; else of `script` alone.
+	std::string_view script{};
+	bool sums = false;         // ScriptProfile::recent_sum.
+	bool instances = true;     // ScriptCosts::instances. ScriptRuntime::heaviest_instances() has a few of one script's.
+};
+// What makes one instance heavier than another.
+using CostWeight = double (*)(const CallCost&);
 
 struct InstanceProfile {
 	EntityId entity = 0;

@@ -1,0 +1,9 @@
+The scene: 50 scripts, 500 instances
+CPU load before: 72 %
+run 1: the panel 0.0615 ms a frame over 902 frames; 0.3935 ms in the 60 that made its rows again; longest frame 0.6099 ms; scripts 3.058 ms a tick
+run 2: the panel 0.0597 ms a frame over 903 frames; 0.3833 ms in the 60 that made its rows again; longest frame 0.6747 ms; scripts 3.007 ms a tick
+run 3: the panel 0.0620 ms a frame over 903 frames; 0.3928 ms in the 60 that made its rows again; longest frame 0.6453 ms; scripts 2.869 ms a tick
+run 4: the panel 0.0604 ms a frame over 902 frames; 0.3915 ms in the 60 that made its rows again; longest frame 0.8787 ms; scripts 2.896 ms a tick
+run 5: the panel 0.0597 ms a frame over 902 frames; 0.3853 ms in the 60 that made its rows again; longest frame 0.6607 ms; scripts 2.900 ms a tick
+medians: 0.0604 ms a frame, 0.3915 ms a frame that makes the rows again, longest 0.6607 (limit 0.5 ms a frame)
+CPU load after: 68 %

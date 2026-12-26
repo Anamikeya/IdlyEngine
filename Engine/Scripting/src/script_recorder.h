@@ -13,6 +13,8 @@
 #include <cstdint>
 #include <iterator>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace engine::scripting {
@@ -91,6 +93,7 @@ public:
 		s.removed = {};
 		s.removed_instances = 0;
 		s.recent.clear();
+		s.blocks = {};
 		s.restarted_tick = tick_;
 		s.ticks_before = ticks_;
 		s.tick_time_before = tick_total_.time;
@@ -200,7 +203,7 @@ public:
 
 	// ---- The report ----
 
-	[[nodiscard]] ScriptCosts report(std::size_t recent_ticks, std::uint64_t budget_used) const
+	[[nodiscard]] ScriptCosts report(const CostsScope& asked, std::uint64_t budget_used) const
 	{
 		ScriptCosts out;
 		out.recording = on_;
@@ -218,7 +221,7 @@ public:
 		out.heaviest_budget_used = peaks.heaviest_budget_used;
 		out.longest_tick = peaks.longest_tick;
 		out.longest_time = peaks.longest_time;
-		const std::uint64_t wanted = std::min<std::uint64_t>({recent_ticks, max_recorded_ticks, ticks_, tick_});
+		const std::uint64_t wanted = std::min<std::uint64_t>({asked.ticks, max_recorded_ticks, ticks_, tick_});
 		for (std::uint64_t tick = tick_ - wanted + 1; tick <= tick_ && wanted; ++tick) {
 			const TickProfile& past = tick == running.tick ? running : recent_[tick % max_recorded_ticks];
 			if (past.tick == tick) out.recent.push_back(past);
@@ -239,23 +242,36 @@ public:
 			script.loading_apart = whole(s.loading_apart);
 			script.removed_instances = s.removed_instances;
 			script.removed = whole(s.removed);
-			for (const TickProfile& tick : out.recent) {
-				const TickCost* cost = s.recent.empty() ? nullptr : &s.recent[tick.tick % max_recorded_ticks];
-				script.recent.push_back(cost && cost->tick == tick.tick ? whole(cost->cost) : CallCost{});
-			}
+			const bool each = asked.every_script || s.name == asked.script;
+			if (each) script.recent.resize(out.recent.size());
+			if (s.recent.empty() || out.recent.empty()) continue;
+			for (std::size_t i = 0; i < script.recent.size(); ++i)
+				if (const TickCost& cost = s.recent[out.recent[i].tick % max_recorded_ticks]; cost.tick == out.recent[i].tick) script.recent[i] = whole(cost.cost);
+			if (asked.sums) script.recent_sum = whole(sum_since(s, out.recent.front().tick));
 		}
-		for (const Row& row : rows_)
-			if (row.living) {
-				InstanceProfile& instance = out.instances.emplace_back();
-				instance.entity = row.entity;
-				instance.script = scripts_[std::size_t(row.script)].name;
-				instance.cost = whole(row.cost);
-				instance.on_stop = whole(stop_cost_of(static_cast<int>(&row - rows_.data())));
-			}
+		if (asked.instances) {
+			out.instances.reserve(rows_.size() - free_.size());
+			for (const Row& row : rows_)
+				if (row.living) out.instances.push_back(instance_of(row));
+		}
 		std::sort(out.instances.begin(), out.instances.end(), [](const auto& a, const auto& b) { return a.entity < b.entity; });
 		out.other_instances = others_living_;
 		out.others = whole(others_);
 		out.instance_rows = rows_.size();
+		return out;
+	}
+	[[nodiscard]] std::vector<InstanceProfile> heaviest(std::string_view script, std::size_t count, CostWeight weight) const
+	{
+		const auto named = std::find_if(scripts_.begin(), scripts_.end(), [&](const Script& s) { return s.name == script; });
+		std::vector<std::pair<double, const Row*>> found;
+		if (named != scripts_.end())
+			for (const Row& row : rows_)
+				if (row.living && row.script == named - scripts_.begin()) found.emplace_back(weight(whole(row.cost)), &row);
+		count = std::min(count, found.size());
+		std::partial_sort(found.begin(), found.begin() + std::ptrdiff_t(count), found.end(),
+			[](const auto& a, const auto& b) { return a.first != b.first ? a.first > b.first : a.second->entity < b.second->entity; });
+		std::vector<InstanceProfile> out;
+		for (std::size_t i = 0; i < count; ++i) out.push_back(instance_of(*found[i].second));
 		return out;
 	}
 
@@ -263,6 +279,13 @@ private:
 	struct TickCost {
 		std::uint64_t tick = 0;
 		CallCost cost;
+	};
+	// The sum of a run of ticks that are over, kept from one report to the next: adding up every script's 300 anew was
+	// most of what a report of the last seconds took.
+	static constexpr std::uint64_t block_ticks = 15;
+	struct Block {
+		std::uint64_t number = 0; // From 1; 0: none.
+		CallCost sum;
 	};
 	struct Peaks {
 		std::uint64_t heaviest_tick = 0, heaviest_budget_used = 0, longest_tick = 0;
@@ -283,6 +306,7 @@ private:
 		CallCost loading, loading_apart, removed;
 		std::uint64_t removed_instances = 0;
 		std::vector<TickCost> recent; // By tick % max_recorded_ticks; empty until its first call in a tick.
+		mutable std::array<Block, max_recorded_ticks / block_ticks> blocks;
 	};
 	// An instance's is not in the cache when its call ends, so what every call writes of it shares one line.
 	struct alignas(64) Row {
@@ -290,7 +314,7 @@ private:
 		EntityId entity = 0;
 		int script = 0;
 		int living = 0;
-		std::uint64_t spare[6]{}; // To a whole number of lines; said, since MSVC warns when it adds them itself.
+		std::uint64_t spare[5]{}; // To a whole number of lines; said, since MSVC warns when it adds them itself.
 	};
 	static_assert(sizeof(Row) == 192 && offsetof(CallCost, longest_tick) == 64);
 	struct Frame {
@@ -311,6 +335,36 @@ private:
 		return stop_costs_[std::size_t(row)];
 	}
 	[[nodiscard]] CallCost stop_cost_of(int row) const { return std::size_t(row) < stop_costs_.size() ? stop_costs_[std::size_t(row)] : CallCost{}; }
+	// What a script cost from this tick on, one of the last max_recorded_ticks. `total` as in add().
+	[[nodiscard]] CallCost sum_since(const Script& s, std::uint64_t from) const
+	{
+		const auto add_ticks = [&](CallCost& sum, std::uint64_t first, std::uint64_t end) {
+			for (std::uint64_t tick = first; tick < end; ++tick)
+				if (const TickCost& cost = s.recent[tick % max_recorded_ticks]; cost.tick == tick) sum += cost.cost;
+		};
+		CallCost sum;
+		for (std::uint64_t tick = from; tick <= tick_;) {
+			const bool whole_block = tick % block_ticks == 0 && tick + block_ticks <= tick_; // Without the running tick.
+			if (!whole_block) {
+				add_ticks(sum, tick, tick + 1);
+				++tick;
+				continue;
+			}
+			const std::uint64_t number = tick / block_ticks + 1;
+			Block& block = s.blocks[number % s.blocks.size()];
+			if (block.number != number) {
+				block = {number, {}};
+				add_ticks(block.sum, tick, tick + block_ticks);
+			}
+			sum += block.sum;
+			tick += block_ticks;
+		}
+		return sum;
+	}
+	[[nodiscard]] InstanceProfile instance_of(const Row& row) const
+	{
+		return {row.entity, scripts_[std::size_t(row.script)].name, whole(row.cost), whole(stop_cost_of(static_cast<int>(&row - rows_.data())))};
+	}
 	Script& at(int script) { return scripts_[std::size_t(script)]; }
 	TickProfile& slot() { return recent_[slot_]; }
 	CallCost& recent_of(Script& s)
@@ -342,10 +396,11 @@ private:
 	// Not the call itself: its caller counts that.
 	void add(CallCost& cost, const Measured& m, bool failed)
 	{
-		cost.freeing += (m.own.freed | m.inner.freed) != 0;
+		const bool freed = (m.own.freed | m.inner.freed) != 0;
+		cost.freeing += freed;
 		cost.own += m.own;
 		const auto time = m.own.time + m.inner.time;
-		if (time > cost.longest) cost.longest = time, cost.longest_tick = tick_;
+		if (time > cost.longest) cost.longest = time, cost.longest_tick = tick_, cost.longest_freed = freed;
 		if (failed) ++cost.failures;
 		if (m.nested) cost.total += m.inner;
 	}

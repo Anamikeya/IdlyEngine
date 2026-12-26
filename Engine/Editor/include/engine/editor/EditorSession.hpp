@@ -152,7 +152,18 @@ class EditorSession {
     SimulationTiming timing_, timing_before_run_; // The second as the last Play began.
     bool record_scripts_ = true;
     std::uint64_t play_runs_ = 0, play_scene_loads_ = 0;
-    std::optional<ScriptReport> last_script_report_; // Of the run that ended last; script_report() asks a running one itself.
+    // The run that ended last; script_report() asks a running one itself. What most askers leave out is kept apart, so that
+    // it is not copied for them.
+    struct LastRun {
+        ScriptReport report;
+        std::vector<std::vector<scripting::CallCost>> recent; // ScriptProfile::recent, by script.
+        std::vector<scripting::InstanceProfile> instances;
+        std::map<EntityId, std::string> names;
+        bool of_open_scene = false;     // It ended in the scene that was open, which is still
+        std::filesystem::path document; // open while this is its file.
+    };
+    std::optional<LastRun> last_run_;
+    void move_document(const std::filesystem::path &); // The open scene goes to another file.
     runtime::FrameTiming frame_timing_;
     SelectionSet selection_;
     std::uint64_t frame_ = 0;
@@ -988,7 +999,16 @@ public:
     std::vector<EntityId> script_instances() const;
     // What each script costs (Milestone 13): the run's, and after Stop the last run's until the next Play, with the last
     // `recent_ticks` ticks one by one (at most scripting::max_recorded_ticks).
-    ScriptReport script_report(std::size_t recent_ticks = 0) const;
+    ScriptReport script_report(std::size_t recent_ticks = 0) const { return script_report(scripting::CostsScope{recent_ticks}); }
+    // The same with less in it. `names` come with the instances.
+    ScriptReport script_report(const scripting::CostsScope &) const;
+    // One script's heaviest living instances, or living as the run ended, and an instance's name; empty when it has none.
+    std::vector<scripting::InstanceProfile> heaviest_script_instances(std::string_view script, std::size_t count, scripting::CostWeight) const;
+    std::string script_instance_name(EntityId) const;
+    std::uint64_t script_run() const { return play_runs_; } // script_report().run, without the rest.
+    // Selects an entity script_report() names, which runs `script`. After Stop its id may be gone or another entity's, and
+    // the run may have ended in another scene than the open one: then nothing is selected, and the error says so.
+    Result<void> select_script_instance(EntityId, std::string_view name, std::string_view script);
     // Whether runs record it, from the next Play on: they do unless told otherwise (--perf-run, whose times are compared
     // with those of older versions).
     void set_script_recording(bool on) { record_scripts_ = on; }

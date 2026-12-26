@@ -802,6 +802,10 @@ void EditorSession::note_change(EntityId id, const EntityRecord *before, const E
     const auto &saved = it->second;
     if (after ? saved && *saved == *after : !saved) unsaved_.erase(it);
 }
+void EditorSession::move_document(const std::filesystem::path &path) {
+    if (last_run_ && last_run_->document == document_) last_run_->document = path;
+    document_ = path;
+}
 bool EditorSession::dirty() const { return !unsaved_.empty(); }
 void EditorSession::mark_clean() { unsaved_.clear(); }
 void EditorSession::set_folders(EditorFolders folders) {
@@ -930,7 +934,7 @@ Result<void> EditorSession::save(const std::filesystem::path &path) {
     if (ec) return fail(ErrorCode::InvalidState, ec.message());
 #endif
     // Only once the file is there: a save that failed leaves the scene named as it was (Milestone 12, fix F3).
-    document_ = path;
+    move_document(path);
     mark_clean();
     filed_instances_.renumbered.clear(); // The file numbers every set as it is now.
     filed_instances_.all_renumbered = false;
@@ -2185,7 +2189,7 @@ Result<void> EditorSession::start_play(const SceneSnapshot &snapshot, const std:
     timing_before_run_ = timing_;
     ++play_runs_;
     play_scene_loads_ = 0;
-    last_script_report_.reset();
+    last_run_.reset();
     play_warnings_seen_ = 0;
     play_graph_issues_.clear(); // A new run's animation system binds afresh.
     play_start_ = snapshot;
@@ -2916,7 +2920,7 @@ Result<std::string> EditorSession::rename_scene(const std::string &scene, const 
     std::filesystem::rename(from, to, ec);
     if (ec) return fail(ErrorCode::Internal, "Cannot rename '" + scene + "': " + ec.message());
     const std::string renamed = to_utf8(std::filesystem::relative(to, project_, ec));
-    if (!document_.empty() && std::filesystem::absolute(document_, ec).lexically_normal() == std::filesystem::absolute(from, ec).lexically_normal()) document_ = to;
+    if (!document_.empty() && std::filesystem::absolute(document_, ec).lexically_normal() == std::filesystem::absolute(from, ec).lexically_normal()) move_document(to);
     if (has_project_settings()) {
         auto settings = project_settings();
         bool changed = false;
@@ -3274,22 +3278,34 @@ void EditorSession::stop_scripts() {
         play_->stop_scripts();
         collect_script_messages();
     }
-    last_script_report_ = script_report(scripting::max_recorded_ticks);
-    last_script_report_->names.merge(names);
-    last_script_report_->state = PlayState::Editing;
+    LastRun last;
+    last.report = script_report(scripting::max_recorded_ticks);
+    last.report.state = PlayState::Editing;
+    for (auto &script : last.report.costs.scripts) last.recent.push_back(std::exchange(script.recent, {}));
+    last.instances = std::exchange(last.report.costs.instances, {});
+    last.names = std::exchange(last.report.names, {});
+    last.names.merge(names);
+    last.of_open_scene = !play_other_scene_;
+    last.document = document_;
+    last_run_ = std::move(last);
 }
-ScriptReport EditorSession::script_report(std::size_t recent_ticks) const {
+ScriptReport EditorSession::script_report(const scripting::CostsScope &asked) const {
+    ScriptReport report;
     if (!play_) {
-        ScriptReport report = last_script_report_.value_or(ScriptReport{});
-        auto &recent = report.costs.recent; // Its scripts' are as long.
-        if (recent.size() > recent_ticks) {
-            const auto over = std::ptrdiff_t(recent.size() - recent_ticks);
-            recent.erase(recent.begin(), recent.begin() + over);
-            for (auto &script : report.costs.scripts) script.recent.erase(script.recent.begin(), script.recent.begin() + over);
+        if (!last_run_) return report;
+        report = last_run_->report;
+        auto &recent = report.costs.recent; // Each script's are as long.
+        const auto over = std::ptrdiff_t(recent.size() - std::min(recent.size(), asked.ticks));
+        recent.erase(recent.begin(), recent.begin() + over);
+        for (std::size_t i = 0; i < report.costs.scripts.size(); ++i) {
+            auto &script = report.costs.scripts[i];
+            const auto &ticks = last_run_->recent[i];
+            if (asked.every_script || script.script == asked.script) script.recent.assign(ticks.begin() + over, ticks.end());
+            if (asked.sums) std::for_each(ticks.begin() + over, ticks.end(), [&](const auto &tick) { script.recent_sum += tick; });
         }
+        if (asked.instances) report.costs.instances = last_run_->instances, report.names = last_run_->names;
         return report;
     }
-    ScriptReport report;
     report.run = play_runs_;
     report.scene_loads = play_scene_loads_;
     report.scene = play_->scene_name();
@@ -3297,13 +3313,48 @@ ScriptReport EditorSession::script_report(std::size_t recent_ticks) const {
     if (const auto *scripts = play_->scripts()) {
         const auto &runtime = scripts->runtime();
         report.scripts = true;
-        report.costs = runtime.costs(recent_ticks);
+        report.costs = runtime.costs(asked);
         report.limits = runtime.limits();
         report.memory = runtime.memory_used();
         for (const auto &instance : report.costs.instances)
-            if (const auto entity = play_->scene().view(instance.entity)) report.names.emplace(instance.entity, std::string(entity->name()));
+            if (const auto entity = play_->scene().view(instance.entity)) report.names.emplace_hint(report.names.end(), instance.entity, std::string(entity->name()));
     }
     return report;
+}
+std::vector<scripting::InstanceProfile> EditorSession::heaviest_script_instances(std::string_view script, std::size_t count, scripting::CostWeight weight) const {
+    std::vector<scripting::InstanceProfile> found;
+    if (play_) {
+        if (const auto *scripts = play_->scripts()) found = scripts->runtime().heaviest_instances(script, count, weight);
+    } else if (last_run_) {
+        std::ranges::copy_if(last_run_->instances, std::back_inserter(found), [&](const auto &instance) { return instance.script == script; });
+        std::ranges::stable_sort(found, std::ranges::greater{}, [&](const auto &instance) { return weight(instance.cost); }); // By entity already.
+        if (found.size() > count) found.erase(found.begin() + std::ptrdiff_t(count), found.end());
+    }
+    return found;
+}
+std::string EditorSession::script_instance_name(EntityId id) const {
+    if (play_) {
+        const auto entity = play_->scene().view(id);
+        return entity ? std::string(entity->name()) : std::string{};
+    }
+    if (!last_run_) return {};
+    const auto name = last_run_->names.find(id);
+    return name == last_run_->names.end() ? std::string{} : name->second;
+}
+Result<void> EditorSession::select_script_instance(EntityId id, std::string_view name, std::string_view script) {
+    const std::string who = name.empty() ? "Entity " + std::to_string(id) : std::string(name);
+    if (!play_ && !(last_run_ && last_run_->of_open_scene && last_run_->document == document_)) {
+        const std::string scene = last_run_ ? last_run_->report.scene : std::string{};
+        return fail(ErrorCode::NotFound, who + " is not in the open scene: the run ended in " + (scene.empty() ? "another one" : scene));
+    }
+    const auto entity = scene().view(id);
+    const auto *component = entity ? entity->get<ScriptComponent>() : nullptr;
+    const auto runs = component ? resolve_package(script) : Result<assets::PackageResolution>(fail(ErrorCode::NotFound, ""));
+    // In the edited scene the id can have gone to an entity made since; in the run a name may have been changed by a script.
+    if (!runs || runs.value().id.value != component->script.id || (!play_ && entity->name() != name))
+        return fail(ErrorCode::NotFound, who + (play_ ? " is gone" : " is not in the open scene: it was spawned while playing, or the scene has changed since"));
+    select(id);
+    return {};
 }
 void EditorSession::collect_script_messages() {
     if (!play_ || !play_->scripts()) return;

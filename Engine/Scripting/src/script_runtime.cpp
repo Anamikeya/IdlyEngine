@@ -1487,7 +1487,14 @@ bool ScriptRuntime::call(EntityId entity, std::string_view callback, std::span<c
 
 void ScriptRuntime::record(bool on, RecordClock clock) { impl_->record(on, clock); }
 
-ScriptCosts ScriptRuntime::costs(std::size_t recent_ticks) const { return impl_->recorder.report(recent_ticks, impl_->tick_used); }
+ScriptCosts ScriptRuntime::costs(std::size_t recent_ticks) const { return costs(CostsScope{recent_ticks}); }
+
+ScriptCosts ScriptRuntime::costs(const CostsScope& scope) const { return impl_->recorder.report(scope, impl_->tick_used); }
+
+std::vector<InstanceProfile> ScriptRuntime::heaviest_instances(std::string_view script, std::size_t count, CostWeight weight) const
+{
+	return impl_->recorder.heaviest(script, count, weight);
+}
 
 ScriptRuntime::Measuring::Measuring(ScriptRuntime& runtime, HostWork work) : runtime_(runtime.impl_->recorder.on() ? &runtime : nullptr)
 {

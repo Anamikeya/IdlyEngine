@@ -367,6 +367,8 @@ std::vector<CommandInfo> default_command_table() {
         {"Window.Console", "Console", "Show or hide this panel.", "Window", global, {}},
         {"Window.MessageLog", "Message Log", "Show or hide this panel.", "Window", global, {}},
         {"Window.Horde", "Horde", "Show or hide this panel: the scene's Horde Spawners, and in Play what each has alive.", "Window", global, {}},
+        {"Window.ScriptPerformance", "Script Performance", "Show or hide this panel: what each script costs, in Play and after Stop.", "Window", global, {}},
+        {"Window.ScriptPerformanceRecent", "Script Performance: Last 5 Seconds", "In the Script Performance panel, show the last 5 seconds or the whole run.", "Window", global, {}},
         {"Window.SaveLayout", "Save Layout...", "Keep the arrangement of panels under a name.", "Window", global, {}},
         {"Window.ResetLayout", "Reset Layout", "Put every panel back where it starts.", "Window", global, {}},
     };

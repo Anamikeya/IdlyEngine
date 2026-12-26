@@ -224,6 +224,14 @@ record it, so that its times compare with older ones. The player's timed runs al
 with those from before Milestone 13. `docs/evidence/m13-baseline/bench.py` runs it ten times and prints medians and spread, for one
 build or for two compared; one run alone says little.
 
+With `--run Window.ScriptPerformance` (a timed run runs `--run` commands in Play too since Milestone 13) the perf log also has
+what that panel costs: `panel_script_performance_ms_mean` over all frames, `panel_script_performance_refresh_ms_mean` of the
+frames that made its rows again, their number, the longest frame, and how many took over 0.5 ms. A second
+`--run Window.ScriptPerformanceRecent` times its last 5 seconds instead of the whole run.
+`Tests/Performance/make_script_profile_scene.py` writes the scene it is measured on, 50 scripts with 10 instances each, and
+`docs/evidence/m13-profile/panel_bench.py` does it all. For a capture, `--panel <title> --panel-size <width> <height>` gives a
+floating panel that size in pixels.
+
 `Tests/Performance/milestone7_performance.ps1` (Milestone 7, slice 6) measures the shipped game: it packages the sample
 with the Release editor and reports the folder's, the pack's, the program's and the zip's sizes, then runs the packaged
 game with `--perf-run`, unattended and unfocused: five short runs for the time to its first frame, then 60 s with its own

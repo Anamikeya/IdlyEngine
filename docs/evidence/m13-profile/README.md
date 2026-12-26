@@ -108,3 +108,42 @@ load in the files is 20 to 79 % (`syncthing` about one core all the time), and w
   Three of today's four are over the limit and the longest is under it. The rounds differ by more than what is measured, so
   none of them decides; it has to be measured again on a quiet PC. The fixes after the review added one test of a flag to
   what a recorded call does, twice; its cost was not measured apart.
+
+# Slice 1c: the Script Performance panel
+
+Measured 2026-12-26 on the same PC (Ryzen 7 5800X; the hidden editor draws with a GeForce RTX 3080) and build folder. No
+window was shown. The scene is `Tests/Performance/make_script_profile_scene.py`'s: 50 scripts, 10 instances each.
+
+| File | What it is |
+|---|---|
+| `panel_bench.py`, `panel_runs.txt` | What the panel costs a frame: 5 timed runs of 15 s of each of its two views; the test of the rows alone; and a series made just before |
+| `panel_runs_before_review.txt` | The same before the review's fixes, the whole-run view only (made by an earlier form of the script) |
+| `panel_capture.py`, `panel_playing.png`, `panel_last_seconds.png`, `panel_narrow.png`, `panel_stopped.png` | The whole editor with the panel: while it simulates, with the last 5 seconds, 780 pixels wide, and after Stop |
+| `mutations.txt`, at its end | The parts of this slice broken on purpose |
+
+CPU time of the panel, medians of 5 runs of about 7,200 frames each. **Target under 0.5 ms a frame: met in all frames but one**
+of 72,094, which took 0.673 ms, so taken to the letter it is missed. What that frame did is not known; the PC was not quiet:
+
+| | Whole run | Last 5 seconds |
+|---|---|---|
+| A frame, mean of all | 0.057 ms | 0.057 ms |
+| A frame that asks for the numbers and makes the rows again (4 a second), mean | 0.235 ms | 0.274 ms |
+| The longest single frame of a run | 0.405 ms (0.322 to **0.673**) | 0.393 ms (0.369 to 0.404) |
+| Frames over 0.5 ms | **1 of 36,023** | 0 of 36,071 |
+
+The load was sampled at 47 % before and 50 % after. The series just before, with the same code but for the least width of the
+table, had no frame of 71,965 over 0.5 ms, the longest 0.493. **Before the review every run missed it:** 0.39 ms a refresh and a
+longest frame of 0.61 to 0.88 ms, at 72 and 68 % load. That series drew 60 frames a second and this one 480; most
+likely the GPU was busy with another program then (reasoned, not checked), so the two do not compare exactly. The rows alone,
+without the window, do: the test `the_script_performance_panel_makes_its_rows_in_time` (serial, limit 0.5 ms) went from 0.19
+to 0.10 ms for the whole run, and from 0.32 to 0.13 ms for the last 5 seconds, medians of 41 (the review saw the earlier two
+figures again; their logs are not kept).
+
+What the panel no longer does at a refresh: copy the last 300 ticks of every script (a first version did, and took 0.93 ms;
+seen once, its log is not kept), copy every instance and look up its name, and add up every script's 300 ticks from the start.
+
+**Looked at in the captures:** no text overlaps, and they name Worker25, `tick` and Worker 25 g, the planted one, as
+`script_profile` does after Stop. In the narrow panel the table scrolls sideways, so its right side is cut at the panel's edge;
+a name too long for its column is cut too, and is whole in the row's tooltip (tested, not captured). Clicks (opening a row,
+sorting, selecting, opening a script) were not tried with a mouse; what they call is tested without a window, but for opening a
+script.

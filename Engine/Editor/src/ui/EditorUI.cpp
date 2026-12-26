@@ -326,6 +326,7 @@ void EditorUI::draw() {
     timed("inspector", [this] { inspector(); });
     timed("asset_browser", [this] { assets(); });
     script_editor();
+    if (show_script_profile) timed("script_performance", [this] { script_profile_panel(); });
     timed("viewport", [this] { viewport(); });
     console_panel();
     message_log_panel();

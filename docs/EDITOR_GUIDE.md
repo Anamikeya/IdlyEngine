@@ -304,6 +304,26 @@ code running. Stop and Play again to start everything afresh.
 (`code -g "{file}:{line}"`). The **...** button beside it sets the command; `{file}` and `{line}` are filled in. A file
 changed by another editor is read again in the Script Editor if it has no unsaved changes; otherwise it asks which to keep.
 
+**What each script costs.** **Window > Script Performance** (Milestone 13) shows it while the game runs, four times a second,
+and after Stop until the next Play. The line at the top names the costliest script, with the function and the entity most of
+it went to. The table has a row for each script; click a column to sort by it.
+
+- The numbers are means a tick (1/60 s): calls, milliseconds, instructions, and kilobytes allocated. **Longest** is a single
+  call, **Skipped** and **Errors** are counts. **Own ms** leaves out what a spawn sets off inside the script (applying changes,
+  loading another script), which have rows of their own at the bottom; **Total ms** has it in.
+- The arrow opens a row: the functions the engine calls, then the five heaviest entities. Click an entity to select it, a
+  script to open it. After Stop only entities of the open scene can be selected: not one that was spawned while playing, nor
+  any of another scene the game had gone on to.
+- The costliest script's row opens by itself after the first second of play. It does so once, until you close the editor; after
+  that, or once you have opened or closed a row, the rows stay as they are.
+- **Last 5 seconds** shows only the last 300 ticks, by script. The graph shows each of those ticks, of the script opened
+  last or of all scripts.
+- Time says whether a script matters. Instructions repeat exactly when the run does, so they show whether a change made it
+  do less; but a raycast or a spawn takes time and hardly any instructions.
+- A `*` says memory was cleared in the longest call, which its time may include; a `~` that the instructions are not exact,
+  because the script uses coroutines. Rest the pointer on a row for its totals and which tick had its longest call.
+- A script that calls another script's function pays for it itself. A script saved while it runs starts its row again.
+
 ## Animate models
 
 Placing a model that has animations gives it an **Animator** component playing its first animation, and it plays while you

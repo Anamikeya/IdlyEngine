@@ -396,13 +396,15 @@ void EditorUI::bind_commands() {
     panel("Window.ScriptEditor", show_script);
     bind("Window.Animation", [this] { show_animation = !show_animation; focus_animation = show_animation; }, {}, [this] { return show_animation; });
     bind("Window.Horde", [this] { show_horde = !show_horde; focus_horde = show_horde; }, {}, [this] { return show_horde; });
+    bind("Window.ScriptPerformance", [this] { show_script_profile = !show_script_profile; focus_script_profile = show_script_profile; }, {}, [this] { return show_script_profile; });
+    bind("Window.ScriptPerformanceRecent", [this] { script_profile.set_recent(!script_profile.recent()); }, [this] { return show_script_profile; }, [this] { return script_profile.recent(); });
     panel("Window.AssetBrowser", show_assets);
     panel("Window.Console", show_console);
     panel("Window.MessageLog", show_message_log);
     bind("Window.SaveLayout", [this] { layout_prompt = true; }, [this] { return !config_folder.empty(); });
     bind("Window.ResetLayout", [this] {
         show_toolbar = show_hierarchy = show_inspector = show_lighting = show_material = show_assets = show_console = show_message_log = show_effect = true;
-        show_animation = show_script = show_horde = false;
+        show_animation = show_script = show_horde = show_script_profile = false;
         layout_reset_requested = true;
     });
 }
@@ -545,7 +547,7 @@ void EditorUI::main_menu() {
     const bool open_window = ImGui::BeginMenu("Window");
     mark("Menu.Window");
     if (open_window) {
-        for (const auto *id : {"Window.Toolbar", "Window.Hierarchy", "Window.Inspector", "Window.Lighting", "Window.MaterialEditor", "Window.AssetBrowser", "Window.Console", "Window.MessageLog", "Window.Horde", "Window.UndoHistory", "Window.KeyboardShortcuts"}) command_item(id);
+        for (const auto *id : {"Window.Toolbar", "Window.Hierarchy", "Window.Inspector", "Window.Lighting", "Window.MaterialEditor", "Window.AssetBrowser", "Window.Console", "Window.MessageLog", "Window.Horde", "Window.ScriptPerformance", "Window.UndoHistory", "Window.KeyboardShortcuts"}) command_item(id);
         ImGui::Separator();
         for (const auto *id : {"Assets.ToggleDrawer", "Palette.Commands", "Palette.QuickOpen", "Console.Toggle"}) command_item(id);
         ImGui::Separator();
@@ -765,7 +767,6 @@ void EditorUI::load_settings() {
     session.view_flags.animations = settings.flag("view.animations", session.view_flags.animations);
     session.view_flags.bones = settings.flag("view.bones", session.view_flags.bones);
     session.view_flags.ragdolls = settings.flag("view.ragdolls", session.view_flags.ragdolls);
-    constexpr const char *panel_keys[] = {"toolbar", "hierarchy", "inspector", "lighting", "material", "assets", "console", "message_log", "effect", "animation", "script", "horde"};
     const auto flags = panel_flags();
     for (std::size_t i = 0; i < flags.size(); ++i) *flags[i] = settings.flag(std::string("panel.") + panel_keys[i], *flags[i]);
     saved_panels.clear();
@@ -807,7 +808,6 @@ void EditorUI::save_settings() {
     settings.set("view.animations", session.view_flags.animations);
     settings.set("view.bones", session.view_flags.bones);
     settings.set("view.ragdolls", session.view_flags.ragdolls);
-    constexpr const char *panel_keys[] = {"toolbar", "hierarchy", "inspector", "lighting", "material", "assets", "console", "message_log", "effect", "animation", "script", "horde"};
     const auto flags = panel_flags();
     saved_panels.clear();
     for (std::size_t i = 0; i < flags.size(); ++i) {
@@ -846,7 +846,7 @@ std::string EditorUI::log_fields() const {
            " primary_scale=" + primary_scale + " primary_rot=" + primary_rot +
            " gizmo_typed=" + (gizmo_entry.active() ? gizmo_entry.text() : std::string("-")) + " tooltip=" + tooltip_for_log(shown_tooltip) +
            " thumbnails=" + std::to_string(std::ranges::count_if(thumbnails, [this](const auto &entry) { return renderer.thumbnail(entry.first.value).texture != 0; })) +
-           " selected_asset=" + assets::to_string(selected_asset) + scene_fields() + effect_fields() + animation_fields() + ragdoll_fields() + script_fields() + horde_fields();
+           " selected_asset=" + assets::to_string(selected_asset) + scene_fields() + effect_fields() + animation_fields() + ragdoll_fields() + script_fields() + horde_fields() + script_profile_fields();
 }
 // The open scene and the scene dialogs, for real-input runs (Milestone 9, slice 0). Spaces in names become '|'.
 std::string EditorUI::horde_fields() const {
@@ -1036,7 +1036,7 @@ void EditorUI::cheat_sheet_overlay() {
     }
     ImGui::End();
 }
-std::array<bool *, 12> EditorUI::panel_flags() { return {&show_toolbar, &show_hierarchy, &show_inspector, &show_lighting, &show_material, &show_assets, &show_console, &show_message_log, &show_effect, &show_animation, &show_script, &show_horde}; }
+std::array<bool *, EditorUI::panel_keys.size()> EditorUI::panel_flags() { return {&show_toolbar, &show_hierarchy, &show_inspector, &show_lighting, &show_material, &show_assets, &show_console, &show_message_log, &show_effect, &show_animation, &show_script, &show_horde, &show_script_profile}; }
 void EditorUI::layout_dialog() {
     if (std::exchange(layout_prompt, false)) ImGui::OpenPopup("Save layout");
     if (!ImGui::BeginPopupModal("Save layout", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;

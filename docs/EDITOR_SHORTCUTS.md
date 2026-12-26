@@ -194,6 +194,8 @@ While a text field has the keyboard, only Ctrl+P and Ctrl+Shift+P fire.
 | Console |  | Global | `Window.Console` |
 | Message Log |  | Global | `Window.MessageLog` |
 | Horde |  | Global | `Window.Horde` |
+| Script Performance |  | Global | `Window.ScriptPerformance` |
+| Script Performance: Last 5 Seconds |  | Global | `Window.ScriptPerformanceRecent` |
 | Save Layout... |  | Global | `Window.SaveLayout` |
 | Reset Layout |  | Global | `Window.ResetLayout` |
 

@@ -105,6 +105,9 @@ public:
 	void record(bool on, RecordClock clock = nullptr);
 	// What was recorded, with the last `recent_ticks` ticks (at most max_recorded_ticks) one by one.
 	[[nodiscard]] ScriptCosts costs(std::size_t recent_ticks = 0) const;
+	[[nodiscard]] ScriptCosts costs(const CostsScope& scope) const;
+	// Of one script's living instances the `count` heaviest, heaviest first and by entity where they are alike.
+	[[nodiscard]] std::vector<InstanceProfile> heaviest_instances(std::string_view script, std::size_t count, CostWeight weight) const;
 	// The host's part of the scripts' time, from here to the end of the object. Tick is all of what one tick spends on
 	// scripts, in one piece or more (begin_tick() belongs inside the first); Stop is on_stop and what comes with it,
 	// begin_tick() included; Apply is putting what scripts changed into the scene, inside either or inside a call.

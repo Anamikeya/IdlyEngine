@@ -49,3 +49,35 @@ its name is lost: script_profile_after_stop_does_not_blame_an_entity_for_its_on_
 the run before the start screen is not kept: what_scripts_cost_is_of_the_run_that_was_played
 the perf log does not say a reload: the_perf_log_names_the_costliest_callbacks_and_instances
 a run not played takes its place: NOT NOTICED; the check it broke had no effect (the numbers kept before are taken again) and is gone
+
+Slice 1c, the panel, one at a time (editor_script_tests and scripting_tests; the last with editor_limits_tests). Three were
+not noticed at first (on_stop's place, the heaviest entities, the sums after Stop); the test was made stricter and they were
+broken again:
+refresh every update instead of four times a second: the_script_performance_panel_names_the_costliest_and_opens_its_row
+a run that is over is asked again and again: the_script_performance_panel_names_the_costliest_and_opens_its_row
+on_stop sorted among the callbacks: the_script_performance_panel_names_the_costliest_and_opens_its_row
+on_stop keeps numbers a tick: the_script_performance_panel_names_the_costliest_and_opens_its_row
+the heaviest instances taken by id, not cost: the_script_performance_panel_names_the_costliest_and_opens_its_row
+a hot reload's earlier ticks counted in the last ones: the_script_performance_panel_marks_reloads_coroutines_errors_and_removed_entities
+the headline names the first script: the_script_performance_panel_names_the_costliest_and_opens_its_row
+rows open in the last ticks: the_script_performance_panel_names_the_costliest_and_opens_its_row
+two scripts of one name shown alike: the_script_performance_panel_marks_reloads_coroutines_errors_and_removed_entities
+the graph stays with a script closed again: the_script_performance_panel_names_the_costliest_and_opens_its_row
+an entity selected by its id alone after Stop: an_entity_of_the_panel_is_selected_only_while_it_is_that_entity
+the last ticks' sums left out: the_script_performance_panel_marks_reloads_coroutines_errors_and_removed_entities, the_script_performance_panel_names_the_costliest_and_opens_its_row, a_hot_reload_starts_the_scripts_costs_again
+the sums after Stop left out: the_script_performance_panel_names_the_costliest_and_opens_its_row
+every script's ticks copied: the_script_performance_panel_makes_its_rows_in_time, a_hot_reload_starts_the_scripts_costs_again
+a mistaken --run command passed over in a timed Play run: a_timed_run_records_script_costs_only_when_asked
+
+The fixes after the review of slice 1c, one at a time (editor_script_tests and scripting_tests). The last was not noticed at
+first; the test was made stricter and it was broken again:
+a run that ended in another scene not told apart: an_entity_of_the_panel_is_not_looked_for_in_another_scene
+a scene opened after Stop not told apart: an_entity_of_the_panel_is_not_looked_for_in_another_scene
+a scene saved under another name no longer the one that ran: an_entity_of_the_panel_is_not_looked_for_in_another_scene
+an entity with another script selected: an_entity_of_the_panel_is_selected_only_while_it_is_that_entity
+the mark on Longest for any call that freed memory: the_heaviest_instances_and_what_the_longest_call_freed
+a block of earlier ticks taken for the later one in its place: the_recorder_stays_bounded_however_many_instances_come_and_go
+the heaviest instances last: the_script_performance_panel_names_the_costliest_and_opens_its_row, the_heaviest_instances_and_what_the_longest_call_freed
+the heaviest after Stop in the order of the entities: the_script_performance_panel_names_the_costliest_and_opens_its_row
+an entity's tooltip without its name: the_script_performance_panel_names_the_costliest_and_opens_its_row
+the running tick kept in a block of ticks: the_recorder_stays_bounded_however_many_instances_come_and_go

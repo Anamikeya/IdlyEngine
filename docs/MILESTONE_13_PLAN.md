@@ -696,6 +696,30 @@ on a PC that was not quiet (load 20 to 79 % in the files; what is compared was r
   `script_runtime_tests.cpp` is gone. **Full suite 1,231 of 1,231** (1,219 before) in 58 s, the reference JSON and Dead Signal in it.
   Nothing ran on a device.
 
+**Slice 1c, the panel: done 2026-12-26.** Evidence in `docs/evidence/m13-profile/` (its third part). Ryzen 7 5800X, RTX 3080,
+Release; load sampled at 47 and 50 % around the runs.
+- **What there is:** Window > Script Performance: a line that names the costliest script, its callback and its entity; the
+  sortable table of 2.1, whose rows open to the callbacks and the five heaviest entities; applying, loading and the rest as rows
+  of their own; the last 5 seconds instead of the whole run (also a command); a graph of the last 300 ticks. `ScriptProfileView`
+  makes all of it without a window, `EditorSession::select_script_instance` does the selecting, `ScriptProfilePanel.cpp` only draws.
+- **Under 0.5 ms a frame, 50 scripts with 10 instances each: missed by one frame of 72,094,** which took 0.673 ms; in the
+  other nine of ten runs the longest was 0.322 to 0.442 ms. Means: 0.06 ms over all frames, 0.24 ms (whole run) and 0.27 ms (last
+  5 seconds) over the four a second that make the rows again. Before the review every run missed it, with a longest frame of
+  0.61 to 0.88 ms, on a busier PC.
+- `ScriptRuntime::costs(CostsScope)` can leave out the ticks and the instances or only add the ticks up, and
+  `heaviest_instances()` has a few of one script's. Of what a call records, one thing is new: whether the longest call freed
+  memory. Its cost was not measured (criterion 6 is open since 1b anyway).
+- **After Stop** an entity is selected only if the run ended in the scene that is open and the entity has the row's id, name and
+  script: two scenes made from one another share ids, and the id of a spawned entity is given again.
+- **Choices.** The costliest script opens by itself once in an editor session, after a second of ticks, until the person opens or
+  closes a row. An entity's numbers are divided by its script's ticks, so an entity's and a callback's rows compare with their
+  script's. `on_stop` has no numbers a tick and stays last in every order. The `*` is on a longest call that itself freed memory.
+  The panel floats, closed at first, like Horde. The two copies of `panel_keys` are one. `--run` works in every timed run, where
+  it was passed over without `--perf-edit`; `--panel-size` is new, for captures.
+- Six new tests, and three cases that ask more; each of 25 parts was broken once, and a test failed for it. No warnings on
+  Windows or Android. **Full suite 1,237 of 1,237** (1,231 before) in 55 s, the reference JSON and Dead Signal in it.
+- **Not tried:** clicking in the panel with a real mouse.
+
 Not checked while drafting: what a clock read costs on this PC, script costs since Milestone 12's library charges,
 fibers in practice, how sol2's plain functions treat extra arguments, how LuaLS does on our scripts, the web claims
 (sizes and licences), the lines marked *(once)*, and anything on the phone.

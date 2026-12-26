@@ -265,8 +265,8 @@ seconds, once.
 ## What a script costs
 
 The editor records it in every Play (Milestone 13): calls, time, Lua instructions, memory, by script, callback and entity.
-An MCP client asks with `script_profile`, during Play or after Stop (`docs/MCP.md`, "What scripts cost"); the player writes it
-at the end of its `--perf-log`. Recording changes nothing a script can see.
+**Window > Script Performance** shows it, during Play and after Stop (`docs/EDITOR_GUIDE.md`, "Write scripts"); an MCP client
+asks with `script_profile` (`docs/MCP.md`, "What scripts cost"); the player writes it at the end of its `--perf-log`. Recording changes nothing a script can see.
 
 ## The sandbox
 

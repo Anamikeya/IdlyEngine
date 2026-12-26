@@ -345,6 +345,22 @@ ENGINE_TEST(a_timed_run_records_script_costs_only_when_asked)
 	ENGINE_CHECK_EQ(recorded.fields.at("script_costs_ticks"), recorded.fields.at("ticks"));
 	ENGINE_CHECK_EQ(recorded.fields.at("script_costs_scene"), std::string("physics_shooter.scene"));
 	ENGINE_CHECK(recorded.fields.contains("script_cost") && recorded.fields.contains("script_instance_cost"));
+	// Slice 1c: with the Script Performance panel open, what it takes is in the log, and closed it is not.
+	const auto panel = perf_run(folder, scene, "1", {L"--perf-scripts", L"--run", L"Window.ScriptPerformance"});
+	ENGINE_CHECK_EQ(panel.run.exit_code, DWORD(0));
+	for (const char *key : {"panel_script_performance_ms_mean", "panel_script_performance_refreshes", "panel_script_performance_refresh_ms_mean", "panel_script_performance_ms_max", "panel_script_performance_view", "panel_script_performance_frames_over_half_ms", "panel_script_performance_rows"})
+		if (!panel.fields.contains(key)) engine::test::report_failure(__FILE__, __LINE__, std::string("the perf log has no ") + key);
+	ENGINE_REQUIRE(panel.fields.contains("panel_script_performance_rows"));
+	ENGINE_CHECK(std::stoi(panel.fields.at("panel_script_performance_rows")) > 3); // Scripts, not only the parts.
+	ENGINE_CHECK(std::stoi(panel.fields.at("panel_script_performance_refreshes")) <= 6); // Not every frame.
+	ENGINE_CHECK(!recorded.fields.contains("panel_script_performance_rows"));
+	const auto last = perf_run(folder, scene, "1", {L"--perf-scripts", L"--run", L"Window.ScriptPerformance", L"--run", L"Window.ScriptPerformanceRecent"});
+	ENGINE_CHECK_EQ(last.run.exit_code, DWORD(0));
+	ENGINE_CHECK_EQ(panel.fields.at("panel_script_performance_view"), std::string("whole_run"));
+	ENGINE_REQUIRE(last.fields.contains("panel_script_performance_view"));
+	ENGINE_CHECK_EQ(last.fields.at("panel_script_performance_view"), std::string("last_seconds"));
+	const auto mistaken = perf_run(folder, scene, "1", {L"--run", L"Window.NoSuchPanel"});
+	ENGINE_CHECK_EQ(mistaken.run.exit_code, DWORD(1));
 	const auto refused = perf_run(folder, scene, "1", {L"--perf-edit", L"--perf-scripts"});
 	ENGINE_CHECK_EQ(refused.run.exit_code, DWORD(1));
 	ENGINE_CHECK(refused.run.err.find("--perf-scripts needs --perf-run") != std::string::npos);

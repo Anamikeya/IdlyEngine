@@ -1586,6 +1586,19 @@ ENGINE_TEST(a_hot_reload_starts_the_scripts_costs_again)
 	ENGINE_CHECK(profile_of(reloaded, "A").tick_time == std::chrono::nanoseconds(0));
 	tick_once();
 	const ScriptCosts costs = runtime.costs(4);
+	// Less of the last ticks (slice 1c): one script's, and the others' only together.
+	const std::string one = profile_of(costs, "A").script;
+	const ScriptCosts less = runtime.costs(CostsScope{4, false, one, true, false});
+	ENGINE_CHECK(less.recent == costs.recent);
+	ENGINE_REQUIRE(less.scripts.size() == costs.scripts.size());
+	for (std::size_t i = 0; i < costs.scripts.size(); ++i) {
+		CallCost sum;
+		for (const auto& tick : costs.scripts[i].recent) sum += tick;
+		ENGINE_CHECK(less.scripts[i].recent_sum == sum && sum.calls > 0);
+		ENGINE_CHECK(less.scripts[i].recent == (costs.scripts[i].script == one ? costs.scripts[i].recent : std::vector<CallCost>{}));
+		ENGINE_CHECK(costs.scripts[i].recent_sum == CallCost{});
+	}
+	ENGINE_CHECK(less.instances.empty() && !costs.instances.empty()); // Left out, as asked.
 	const ScriptProfile& a = profile_of(costs, "A");
 	// Its share is of the one tick since, B's of all four.
 	ENGINE_REQUIRE(costs.recent.size() == 4);
@@ -1668,6 +1681,54 @@ ENGINE_TEST(scripts_with_coroutines_are_marked_about)
 	ENGINE_CHECK(used >= 3000 && used < 3100); // The coroutine's whole thousands, and its own few.
 }
 
+// A few of one script's instances, without a report of all of them (slice 1c); and whether the longest call is one that
+// freed memory, which others having done so does not say.
+std::chrono::nanoseconds stepped_time{0}, clock_step{1};
+ENGINE_TEST(the_heaviest_instances_and_what_the_longest_call_freed)
+{
+	const Scripts scripts{
+		{"/Game/Scripts/Work", "local S = { properties = { n = 1 } }\nfunction S:tick() local s = 0 for i = 1, self.n do s = s + i end end\nreturn S\n"},
+		{"/Game/Scripts/Waste", "local S = {}\nfunction S:tick() self.n = (self.n or 0) + 1 if self.n == 2 then for i = 1, 60000 do local t = { i } end end end\nreturn S\n"},
+	};
+	ScriptRuntime runtime(memory_loader(scripts));
+	stepped_time = {};
+	runtime.record(true, [] { return stepped_time += clock_step; });
+	for (EntityId id = 1; id <= 6; ++id) {
+		const PropertyOverride n[] = {{"n", id == 4 ? 900.0 : id == 2 ? 500.0 : 10.0}};
+		ENGINE_REQUIRE(runtime.attach(id, "/Game/Scripts/Work", n));
+	}
+	ENGINE_REQUIRE(runtime.attach(7, "/Game/Scripts/Waste"));
+	const auto wasted = [&] {
+		const auto costs = runtime.costs();
+		return callback_of(profile_of(costs, "Waste"), "tick");
+	};
+	clock_step = std::chrono::nanoseconds(1);
+	runtime.begin_tick();
+	runtime.call("tick");
+	const std::uint64_t before = wasted().freeing; // Setting its first field may free something already.
+	ENGINE_CHECK_EQ(wasted().longest_freed, before == 1);
+	clock_step = std::chrono::nanoseconds(10);
+	runtime.begin_tick();
+	runtime.call("tick");
+	ENGINE_CHECK_EQ(wasted().freeing, before + 1);
+	ENGINE_CHECK(wasted().longest_tick == 2 && wasted().longest_freed);
+	clock_step = std::chrono::nanoseconds(100);
+	runtime.begin_tick();
+	runtime.call("tick");
+	ENGINE_CHECK_EQ(wasted().freeing, before + 1);
+	ENGINE_CHECK(wasted().longest_tick == 3 && !wasted().longest_freed);
+	ENGINE_CHECK(runtime.take_errors().empty());
+
+	const auto by_instructions = [](const CallCost& cost) { return double(cost.total.instructions); };
+	const auto heaviest = runtime.heaviest_instances("/Game/Scripts/Work", 3, by_instructions);
+	ENGINE_REQUIRE(heaviest.size() == 3);
+	ENGINE_CHECK(heaviest[0].entity == 4 && heaviest[1].entity == 2 && heaviest[2].entity == 1); // The rest are alike: by entity.
+	const auto costs = runtime.costs();
+	ENGINE_CHECK(heaviest[0] == costs.instances[3]);
+	ENGINE_CHECK_EQ(runtime.heaviest_instances("/Game/Scripts/Work", 99, by_instructions).size(), std::size_t{6});
+	ENGINE_CHECK(runtime.heaviest_instances("/Game/Scripts/None", 3, by_instructions).empty());
+}
+
 // A game that spawns for hours does not grow the recorder: rows of the gone are used again, and past the limit the
 // living share one.
 ENGINE_TEST(the_recorder_stays_bounded_however_many_instances_come_and_go)
@@ -1703,6 +1764,15 @@ ENGINE_TEST(the_recorder_stays_bounded_however_many_instances_come_and_go)
 	for (int i = 0; i < 700; ++i) {
 		runtime.begin_tick();
 		runtime.call("tick");
+		if (i % 7) continue;
+		// The sum of the last ticks, asked for on the way, is that of the ticks one by one.
+		for (const std::size_t window : {std::size_t{1}, std::size_t{40}, max_recorded_ticks}) {
+			const auto asked = runtime.costs(CostsScope{window, true, {}, true, false});
+			CallCost sum;
+			for (const auto& tick : profile_of(asked, "Tiny").recent) sum += tick;
+			ENGINE_REQUIRE(sum.calls > 0 && profile_of(asked, "Tiny").recent_sum == sum);
+		}
+		if (i < 300) runtime.call("tick"); // The tick a report was asked in goes on.
 	}
 	costs = runtime.costs(5000);
 	ENGINE_CHECK_EQ(costs.ticks, std::uint64_t{701});
