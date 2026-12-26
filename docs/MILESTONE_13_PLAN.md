@@ -2,8 +2,9 @@
 
 **Status: parts 1 and 2 approved** (2026-12-26, the user: "start milestone 13"), with the recommended options of section 7's
 decisions 1, 2, 4, 8, 9, 10, 13 and 14: slices 0, 0b, 1a to 1c and 2a to 2c, and before them the small `__gc` fix of
-decision 10. Hot lines (1d) are left out. **Part 3, the debugger, is not approved:** it is asked at the checkpoint after
-part 2 (section 3), with decisions 3, 5, 6, 7, 11 and 12. Branch `milestone-13`, from `milestone-12`'s tip `8886570`. No merge
+decision 10. Hot lines (1d) are left out. **Part 3, the debugger, was approved at the checkpoint** later the same day
+("do all of it because I guess we will need a debugger"), with the recommended options of decisions 3, 5, 6, 7, 11 and 12.
+Before it, the two possible crashes of the report's question 4 are run and closed. Branch `milestone-13`, from `milestone-12`'s tip `8886570`. No merge
 and no push without the user's approval.
 
 The user confirmed the order on 2026-12-26: Milestone 14 is small procedural
