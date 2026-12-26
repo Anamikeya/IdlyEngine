@@ -1296,6 +1296,56 @@ struct Tools {
         return Json::object({{"ok", true}, {"properties", std::move(properties)}, {"callbacks", std::move(callbacks)}});
     }
 
+    // What the script checker said, added to a result (Milestone 13): advice, so `ok` does not go by it. At most
+    // max_findings, with how many more there are.
+    static constexpr std::size_t max_findings = 100;
+    static void add_findings(Json &result, const scripting::check::Checked &checked, std::size_t most = max_findings) {
+        Json findings = Json::array();
+        for (const auto &f : checked.findings) {
+            if (findings.size() == most) break;
+            findings.push(Json::object({{"line", std::int64_t(f.line)}, {"column", std::int64_t(f.column)}, {"code", f.code},
+                                        {"severity", f.severity == scripting::check::Severity::Hint ? "hint" : "warning"}, {"message", f.message}, {"suggestion", f.suggestion}}));
+        }
+        if (checked.findings.size() > most) result.set("findings_left_out", std::uint64_t(checked.findings.size() - most));
+        result.set("findings", std::move(findings));
+        if (!checked.not_analysed.empty()) result.set("not_analysed", checked.not_analysed);
+    }
+    Json script_json(const Result<scripting::ScriptInfo> &checked, const std::string &text) const {
+        Json result = check_json(checked);
+        add_findings(result, s.script_findings(text));
+        return result;
+    }
+
+    // Every script of the project as saved: those with an error or a finding, the errors first, then by path.
+    ToolResult scripts_check(const Json &arguments) const {
+        const auto limit = std::size_t(integer_argument(arguments, "limit", 200));
+        auto scripts = s.check_project_scripts();
+        std::ranges::stable_partition(scripts, [](const auto &script) { return !script.error.empty(); });
+        std::size_t errors = 0, warnings = 0, hints = 0, clean = 0, listed = 0, left_out = 0;
+        Json rows = Json::array();
+        for (const auto &script : scripts) {
+            const auto of_script = std::size_t(std::ranges::count(script.checked.findings, scripting::check::Severity::Warning, &scripting::check::Finding::severity));
+            errors += !script.error.empty();
+            warnings += of_script;
+            hints += script.checked.findings.size() - of_script;
+            if (script.error.empty() && script.checked.findings.empty() && script.checked.not_analysed.empty()) { ++clean; continue; }
+            if (listed >= limit) { ++left_out; continue; }
+            Json row = Json::object({{"path", script.path}, {"id", assets::to_string(script.id)}, {"ok", script.error.empty()}});
+            if (!script.error.empty()) {
+                row.set("error", script.error);
+                if (const auto line = error_line(script.error)) row.set("line", std::int64_t(*line));
+            }
+            const auto most = std::min(max_findings, limit - listed);
+            add_findings(row, script.checked, most);
+            listed += std::max<std::size_t>(1, std::min(script.checked.findings.size(), most)); // A script with none takes a place too.
+            rows.push(std::move(row));
+        }
+        Json result = Json::object({{"checked", std::uint64_t(scripts.size())}, {"clean", std::uint64_t(clean)}, {"errors", std::uint64_t(errors)},
+                                    {"warnings", std::uint64_t(warnings)}, {"hints", std::uint64_t(hints)}, {"scripts", std::move(rows)}});
+        if (left_out) result.set("scripts_left_out", std::uint64_t(left_out));
+        return ToolResult::json(result);
+    }
+
     static bool text_asset(assets::AssetType type) { return type == assets::AssetType::Script || type == assets::AssetType::AnimGraph; }
 
     static bool plain_name(std::string_view name) { return !name.empty() && name.find_first_of("/\\:*?\"<>|.") == std::string_view::npos && name.size() <= 64; }
@@ -1398,7 +1448,7 @@ struct Tools {
             const bool graph = path.ends_with(".animgraph");
             if (!graph && !model.value().is_null()) return ToolResult::error("model is for animation graphs: a script names no clips");
             Json result = graph ? graph_check_json(s.check_graph(string_argument(arguments, "text"), model.value()))
-                                : check_json(s.check_new_script(path, string_argument(arguments, "text")));
+                                : script_json(s.check_new_script(path, string_argument(arguments, "text")), string_argument(arguments, "text"));
             result.set("new", true);
             // A graph's note on missing clips is kept: both are said.
             std::string note = path + " is not made yet: script_write creates it";
@@ -1409,7 +1459,7 @@ struct Tools {
         if (meta->type == assets::AssetType::AnimGraph) return ToolResult::json(graph_check_json(s.check_graph(string_argument(arguments, "text"), model.value())));
         if (meta->type != assets::AssetType::Script) return ToolResult::error(meta->path + " is not a script or an animation graph");
         if (!model.value().is_null()) return ToolResult::error("model is for animation graphs: a script names no clips");
-        return ToolResult::json(check_json(s.check_script(meta->id, string_argument(arguments, "text"))));
+        return ToolResult::json(script_json(s.check_script(meta->id, string_argument(arguments, "text")), string_argument(arguments, "text")));
     }
 
     ToolResult script_write(const Json &arguments) {
@@ -1482,14 +1532,14 @@ struct Tools {
         // Checked before it is written: a script that does not compile is not saved.
         const auto checked = s.check_script(meta->id, text);
         if (!checked) {
-            auto result = ToolResult::json(check_json(checked));
+            auto result = ToolResult::json(script_json(checked, text));
             result.is_error = true;
             if (created) result.content.front().text += "\nThe new script " + meta->path + " was made from the template and kept; fix the text and call script_write with confirm: true.";
             return result;
         }
         if (auto saved = s.save_script(meta->id, text); !saved) return ToolResult::error(saved.error().message);
         host.log(Severity::Info, "MCP: Saved the script " + meta->path, LogLink::script(meta->id.value, meta->path, 0));
-        Json result = check_json(checked);
+        Json result = script_json(checked, text);
         result.set("id", assets::to_string(meta->id));
         result.set("path", meta->path);
         if (created) result.set("created", true);
@@ -1982,6 +2032,7 @@ ToolResult RemoteTools::dispatch(std::string_view name, const Json &args) {
     if (name == "material_set") return tools.material_set(args);
     if (name == "script_read") return tools.script_read(args);
     if (name == "script_check") return tools.script_check(args);
+    if (name == "scripts_check") return tools.scripts_check(args);
     if (name == "script_write") return tools.script_write(args);
     if (name == "play") return tools.play();
     if (name == "stop") return tools.stop();

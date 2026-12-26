@@ -303,6 +303,7 @@ if(TARGET engine_editor_session)
 		SOURCES Editor/editor_script_tests.cpp
 		LIBRARIES engine_editor_session
 		SERIAL_CASES the_script_performance_panel_makes_its_rows_in_time)
+	target_compile_definitions(editor_script_tests PRIVATE "GAMEENGINE_TEST_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
 	# The MCP bridge's editor end (Milestone 10, slices 2 and 3): every tool on the sample's scenes with no window, the
 	# pipe and discovery file, engine_mcp.exe talking to it end to end, and to the real editor started with --hidden.
 	if(TARGET engine_mcp)

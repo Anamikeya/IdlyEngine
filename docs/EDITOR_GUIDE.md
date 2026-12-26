@@ -284,7 +284,10 @@ the reference: what a script declares, what the engine calls, and what a script 
    that names every function the engine calls.
 2. Double-click it, or press **Edit Script** in Details, to open it in the **Script Editor**, a tab beside the Asset
    Browser. Lua is colored and lines are numbered. A moment after you stop typing, the text is checked: a mistake is
-   shown in red with its line, and its line is marked. The properties and functions it declares are listed above the
+   shown in red with its line, and its line is marked. What the script checker advises (Milestone 13), such as a
+   misspelled name of the engine, is listed in amber above the text, and its lines are marked amber: click a row to go
+   there. The list follows the project too: name the missing action in Project Settings and its row goes. Advice stops nothing: such a script is saved, played and packaged like any other, and Play says once in the
+   Message Log how many warnings the scripts it runs have. The properties and functions it declares are listed above the
    text; click a function to go to it. **Ctrl+S** saves the script while its text has the keyboard; elsewhere it saves
    the scene. **Find** (or Ctrl+F in the text) finds and replaces. **Revert** goes back to the saved text.
 3. Select an entity and choose **Add Component > Script**, with the script selected in the Asset Browser, or drop the
@@ -483,6 +486,9 @@ they are saved; with unsaved changes, **Save and Package** saves the scene first
 replaced. Zip the folder to send it, or copy it anywhere. `docs/PLAYER.md` describes the game it makes.
 
 From a command line, `engine_editor.exe --package <project> <folder>` does the same and prints what it wrote.
+
+What the script checker advises about the packaged scripts is in the Message Log, or printed (`docs/SCRIPTING.md`, "What the
+checker finds"). It never stops a package.
 
 ## Check messages
 

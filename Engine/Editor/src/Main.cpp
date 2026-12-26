@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <charconv>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -228,6 +229,10 @@ int package_from_command_line(const std::filesystem::path &project, const std::f
     const auto settings = read ? read.value() : runtime::default_project_settings(project);
     if (!read) std::cout << "The project has no Game.project: packaging it with its defaults, as " << settings.name << ", starting with " << settings.start_scene << ".\n";
     const auto plan = package::plan_package(project, settings, package::player_kit(package::program_folder()));
+    if (const auto lines = package::finding_lines(plan.cook.script_findings, plan.cook.script_findings.size() + 1000); !lines.empty()) {
+        std::cout << "The script checker says (advice: it stops no package):\n";
+        for (const auto &line : lines) std::cout << "  " << (line.warning ? "warning: " : line.line ? "hint: " : "") << line.text << '\n';
+    }
     if (!plan.ok()) {
         std::cerr << "Package Project: the game cannot be packaged:\n";
         for (const auto &problem : plan.problems) std::cerr << "  " << problem << '\n';
@@ -256,7 +261,7 @@ int main(int argc, char **argv) {
         bool smoke = false, open_sample_at_start = false, project_given = false, show_browser = false, allow_mcp = false, hidden = false;
         int horde_skinned = -1; // --horde-skinned: agents drawn with a skeleton; the rest in crowds.
         int screenshot_frame = 240; // --screenshot-frame: the frame drawn before the capture.
-        std::string select_name, front_panel; // With --screenshot: the entity selected and the panel brought to the front.
+        std::string select_name, front_panel, open_script; // With --screenshot: the entity selected and the panel brought to the front.
         std::optional<ImVec2> front_panel_size; // --panel-size: that panel's, in pixels, for one that floats.
         std::vector<std::string> run_commands; // With --screenshot or --perf-run: editor commands run first, such as Window.Horde.
         double perf_run_seconds = 0; // --perf-run: plays the scene, untouched, for this long, then quits.
@@ -299,9 +304,10 @@ int main(int argc, char **argv) {
             else if (arg == "--select-instance" && i + 1 < argc) select_instance = std::uint32_t(std::strtoul(argv[++i], nullptr, 10)); // Of the set --select names.
             else if (arg == "--panel" && i + 1 < argc) front_panel = argv[++i];
             else if (arg == "--panel-size" && i + 2 < argc) { const float w = std::stof(argv[++i]); front_panel_size = ImVec2(w, std::stof(argv[++i])); }
+            else if (arg == "--open-script" && i + 1 < argc) open_script = argv[++i]; // With --screenshot: this script in the Script Editor, "Scripts/Gate.lua" or "Scripts/Gate.lua:12".
             else if (arg == "--run" && i + 1 < argc) run_commands.emplace_back(argv[++i]);
             else if (arg == "--package" && i + 2 < argc) { package_project = utf8_path(argv[++i]); package_folder = utf8_path(argv[++i]); }
-            else throw std::runtime_error("Usage: engine_editor [--project <folder>] [--scene <file>] [--sample] [--smoke] [--render-test <folder>] [--perf-log <file>] [--perf-run <seconds> [--perf-scripts] [--perf-edit [--perf-drag <entity name> [--perf-drag-instance <index>]]] [--run <command id>]...] [--game-log <file>] [--config-dir <folder>] [--ui-map <file>] [--dump-shortcuts <file>] [--screenshot <file.ppm> [--select <entity name> [--select-instance <index>]] [--panel <panel title> [--panel-size <width> <height>]] [--run <command id>]...] [--browser] [--projects-dir <folder>] [--mcp] [--mcp-dir <folder>] [--hidden] [--package <project> <folder>]");
+            else throw std::runtime_error("Usage: engine_editor [--project <folder>] [--scene <file>] [--sample] [--smoke] [--render-test <folder>] [--perf-log <file>] [--perf-run <seconds> [--perf-scripts] [--perf-edit [--perf-drag <entity name> [--perf-drag-instance <index>]]] [--run <command id>]...] [--game-log <file>] [--config-dir <folder>] [--ui-map <file>] [--dump-shortcuts <file>] [--screenshot <file.ppm> [--select <entity name> [--select-instance <index>]] [--panel <panel title> [--panel-size <width> <height>]] [--open-script <path in Assets>[:<line>]] [--run <command id>]...] [--browser] [--projects-dir <folder>] [--mcp] [--mcp-dir <folder>] [--hidden] [--package <project> <folder>]");
         }
         if (!package_project.empty()) return package_from_command_line(package_project, package_folder);
         if (perf_run_seconds > 0 && (start_scene.empty() || perf_log.empty())) throw std::runtime_error("--perf-run needs --scene and --perf-log");
@@ -513,6 +519,17 @@ int main(int argc, char **argv) {
                         if (perf_run_seconds > 0) throw std::runtime_error("--run: no command '" + id + "' can run now");
                         std::fprintf(stderr, "--run: no command '%s' can run now\n", id.c_str());
                     }
+                if (!open_script.empty()) {
+                    // As a click on a script's name in a panel or in the log opens it; "Scripts/Gate.lua:12" at that line.
+                    int line = 0;
+                    if (const auto colon = open_script.rfind(':'); colon != std::string::npos) {
+                        const auto *const end = open_script.data() + open_script.size();
+                        if (const auto read = std::from_chars(open_script.data() + colon + 1, end, line); read.ec == std::errc() && read.ptr == end) open_script.resize(colon);
+                        else line = 0;
+                    }
+                    if (const auto script = session.script_named(std::string(editor::EditorSession::game_mount) + "/" + open_script)) ui.open_script(script.value(), line);
+                    else std::fprintf(stderr, "--open-script: %s\n", script.error().message.c_str());
+                }
                 if (!front_panel.empty()) ImGui::SetWindowFocus(front_panel.c_str());
             }
             // Once the panel a command opened is there, with the size it starts with.

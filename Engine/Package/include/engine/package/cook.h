@@ -10,6 +10,7 @@
 //
 // The pack mirrors the project: Game.project and the scenes at its root, the asset folder under "Assets/".
 #include <engine/assets/content_pack.h>
+#include <engine/package/script_names.h>
 #include <engine/runtime/project_settings.h>
 #include <engine/scene/Scene.hpp>
 #include <cstdint>
@@ -37,6 +38,9 @@ struct CookPlan {
     std::vector<std::string> unused;      // Catalogued assets left out, ascending.
     std::vector<std::string> fixed;       // References written to point past a redirector: "<where>: <old> -> <new>".
     std::vector<CookProblem> problems;    // References to nothing.
+    // What the checker says about the packaged scripts (Milestone 13), by path: advice, which stops nothing. A script with
+    // nothing to say is not in it.
+    std::vector<ScriptFindings> script_findings;
     std::uint64_t bytes = 0;              // Of the files' contents.
     [[nodiscard]] bool ok() const { return problems.empty(); }
 };

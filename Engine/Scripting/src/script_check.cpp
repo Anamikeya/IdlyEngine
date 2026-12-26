@@ -1706,7 +1706,10 @@ private:
 		if (searches_ < most_searches) {
 			++searches_;
 			Nearest search(name);
-			for (const std::string& known : list->names) search.offer(known);
+			// The project's files are looked through once a check, not once a name.
+			auto [known, fresh] = project_names_.try_emplace(kind);
+			if (fresh && list->names) known->second = list->names();
+			for (const std::string& name_there : known->second) search.offer(name_there);
 			nearest = search.name();
 		}
 		add(offset, "unknown-name", std::string("the project has no ") + what + " '" + shown(name) + "'" + did_you_mean(shown(nearest)), nearest);
@@ -1827,6 +1830,7 @@ private:
 	bool reporting_ = false;
 	int caught_ = 0;
 	int searches_ = 0;
+	std::map<NameKind, std::vector<std::string>> project_names_;
 	std::set<std::pair<std::uint32_t, std::string_view>> reported_;
 	std::vector<std::pair<std::uint32_t, Finding>> found_;
 };
@@ -1840,6 +1844,11 @@ Checked check_script(std::string_view source, const ProjectNames& project, const
 	if (parsed) made.findings = Checker(*parsed.tree, project, api).run();
 	else made.not_analysed = parsed.problem.message();
 	return made;
+}
+
+std::string located(std::string_view script, const Finding& finding)
+{
+	return std::string(script) + ":" + std::to_string(finding.line) + ":" + std::to_string(finding.column) + ": " + finding.message + " (" + finding.code + ")";
 }
 
 Checked check_script(std::string_view source, const ProjectNames& project) { return check_script(source, project, engine_api()); }

@@ -1,0 +1,19 @@
+script_benchmark --entities 500 --ticks 600 --only <script>, 100 rounds of three runs in a drawn order, one after another
+
+mover: CPU load 16 % just before, 7 % just after; while running median 14 %, most 20 %
+  off: median 3106 ns a call, least 3068, most 3213
+  on: median 3186 ns a call, least 3135, most 3537
+  off again: median 3102 ns a call, least 3073, most 3247
+  recording (on less off): 79.4 ns, 95 % interval 72.2 to 85.4
+  no change (off again less off): -4.4 ns, 95 % interval -10.2 to 3.4
+  recording (on less the mean of both off): 77.6 ns, 95 % interval 72.6 to 84.2
+  rounds, on less off: 81 48 45 62 42 79 98 -44 80 44 60 94 105 91 95 50 13 77 81 105 106 -21 53 67 66 82 74 136 85 68 67 52 87 89 108 89 101 40 119 68 73 77 84 79 98 131 439 104 96 68 105 48 89 65 46 57 76 76 124 113 117 71 104 73 72 80 65 116 65 26 45 102 79 -1 90 102 122 117 43 155 92 87 27 136 46 67 92 82 50 176 85 33 61 61 67 102 95 65 79 97
+
+empty: CPU load 7 % just before, 9 % just after; while running median 14 %, most 28 %
+  off: median 409 ns a call, least 400, most 472
+  on: median 472 ns a call, least 464, most 506
+  off again: median 408 ns a call, least 404, most 441
+  recording (on less off): 64.3 ns, 95 % interval 62.6 to 65.8
+  no change (off again less off): -0.2 ns, 95 % interval -1.4 to 1.0
+  recording (on less the mean of both off): 63.0 ns, 95 % interval 62.2 to 65.1
+  rounds, on less off: 68 68 60 64 58 67 62 66 59 77 69 58 51 61 67 57 62 60 33 63 66 65 67 54 67 66 88 63 64 79 61 65 66 65 56 60 66 70 62 66 74 70 62 58 70 62 67 67 56 70 60 68 61 64 64 84 66 56 68 73 61 58 63 65 71 64 59 61 63 66 65 60 43 53 63 66 71 67 63 68 64 66 69 60 61 55 65 75 60 67 60 67 67 61 46 84 5 61 55 63

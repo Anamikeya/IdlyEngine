@@ -1,0 +1,8 @@
+{
+ "slow": "Lift1.lua",
+ "work": "\tlocal text = \"\"\n\tfor i = 1, 1112 // 8 do text = text .. i end\n",
+ "bug": "Lift2.lua",
+ "line": 14,
+ "was": "if self.entity.dynamic then",
+ "is": "if self.entity.dynamci then"
+}

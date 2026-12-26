@@ -132,8 +132,8 @@ void EditorUI::script_profile_table() {
         if (const auto selected = session.select_script_instance(picked->entity, picked->entity_name, picked->script); !selected) log_error(selected.error().message);
     if (!toggled.empty()) view.toggle(toggled);
     if (!opened.empty()) {
-        if (const auto found = session.resolve_package(opened)) open_script(found.value().id);
-        else log_error("The script cannot be opened: " + found.error().message);
+        if (const auto found = session.script_named(opened)) open_script(found.value());
+        else log_error(found.error().message);
     }
 }
 

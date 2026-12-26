@@ -773,6 +773,29 @@ work), Release, 6 to 8 % of the CPU used by others.
 - Twenty-three new tests; each of 108 parts was broken once, and a test failed for it. No warnings on Windows, nor for this library on Android
   (not run on a device). The player, Dead Signal and the phone's packages do not link it; a test looks for it in the first two. **Full suite 1,279 of 1,279** (1,256 before) in 57 s, the reference JSON and Dead Signal in it.
 
+**Slice 2c, the checker in the editor, over MCP and in Package Project; the report: done 2026-12-26.** Evidence in `docs/evidence/m13-check/` (third
+part of its README), `m13-profile/` (last part), `m13-agent/` and `m13-builds/`. Ryzen 7 5800X, RTX 3080 (it draws the hidden editor), Release, 6 to 16 % of the CPU in use beside the timed runs.
+- **`engine.gmae.win()` in `tick` is reported with "did you mean 'game'?" in all three places, and saving still works: met.** The Script Editor lists the findings
+  above the text and marks their lines amber (an error's line stays red); `script_check` and `script_write` have `findings`, and the new read-only `scripts_check`
+  goes over the project; Package Project logs them and `--package` prints them. Play says in one line of the Message Log how many warnings its scripts have. Nothing is refused for a finding.
+- **How:** `EditorSession` asks the checker for the panel, MCP and Play; `plan_cook` asks it for a package. `engine::package::script_names` tells both which scripts, assets, scenes, actions and axes the project has,
+  as the runtime looks them up: a test runs 15 lines and compares what Play says of each. `ScriptCheckView` makes the rows and marks without a window. The shipped projects give no finding with their names known.
+- **Criterion 6 is settled: 79 ns a recorded call on Mover** (95 % interval 72 to 85) **and 64 on the empty script, limit 100: met.** 100 rounds in a drawn order on a quiet PC; two runs without recording differ by about 0.
+- **Criterion 12, the checker's half: met.** Three words of it, from its rules, its parser and the stub, are in the test program and not in `engine_player.exe` and `dead_signal.exe`.
+- **Criterion 13: done once** (`m13-agent/`): in 23 MCP calls a drawn slip (`self.entity.dynamci`, which gives no error in Play) and a drawn slow script (48 % of the scripts' time)
+  were found and mended. The agent had written the program that plants them, but did not see the draw.
+- **Opening a script from the Script Performance panel** (left by 1c) goes through `EditorSession::script_named`, tested without a window: a script renamed since is found where it went, a deleted one, or another asset of its name, is an error.
+- **Found in the captures and fixed:** the list hid the text in the panel's usual low place. It takes at most a third of the room now.
+- **Choices.** `ok` keeps its meaning. At most 100 findings a script over MCP, and `scripts_check` stops listing at `limit` (200), the counts never. Play's line leaves hints out and is not said again by Restart, nor by a scene a script loads.
+  Text that is no Lua gets Lua's error and no finding. Findings of an animation graph do not exist. New for captures and tests: `--open-script <path in Assets>[:<line>]`; new in `script_benchmark`: `--only <name>`.
+- **Times:** `script_check` 1.5 ms for 52 lines with the way over MCP (1.0 ms of it), `scripts_check` 134 ms for 200 scripts, during which the editor stands still. No target was set.
+- **The review found two defects, both fixed.** `scripts_check` counted findings it did not list (over 100 of one script) against `limit`, and left scripts out while there was room. The Script Editor
+  checked again only when the text changed, so findings about the project's names went stale: it now asks once a second whether the catalogue, `Game.project` or a scene the text names has changed
+  (`EditorSession::script_findings_stale`; seen in a hidden editor, `project_before.png` and `project_after.png`). The report now also names the builds' folders, the 134 ms and what was not measured.
+- Twelve new tests, and two that ask more; each of 40 parts was broken once, and a test failed for it (one only after its test was made stricter). No warnings on Windows or Android (not run on a
+  device). **Full suite 1,291 of 1,291** (1,279 before) in 58 s, the reference JSON and Dead Signal in it.
+- **Not tried:** clicks with a real mouse (a row of the list, a link of the log, Package Project's own dialog); the phone.
+
 Not checked while drafting: what a clock read costs on this PC, script costs since Milestone 12's library charges,
 fibers in practice, how sol2's plain functions treat extra arguments, how LuaLS does on our scripts, the web claims
 (sizes and licences), the lines marked *(once)*, and anything on the phone.

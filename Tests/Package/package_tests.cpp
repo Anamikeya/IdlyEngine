@@ -318,6 +318,51 @@ ENGINE_TEST(scripts_bring_what_they_require)
 	fs::remove_all(project);
 }
 
+// Milestone 13, slice 2c: what the script checker says about the packaged scripts is in the plan, as advice: the package is
+// made all the same, and holds the script as it is.
+ENGINE_TEST(the_checkers_findings_are_listed_and_stop_no_package)
+{
+	const auto project = copy_sample("findings");
+	const auto scripts = project / "Assets" / "Scripts";
+	auto plan = plan_cook(project, settings_of(project));
+	ENGINE_REQUIRE(plan.ok());
+	ENGINE_CHECK(plan.script_findings.empty());
+	const auto bytes_before = plan.bytes;
+	const std::string slipped = "local Gate = {}\nfunction Gate:tick(dt)\n\tengine.gmae.win()\n\tprint(engine.input.held('Jmup'))\nend\nreturn Gate\n";
+	std::ofstream(scripts / "Gate.lua", std::ios::binary | std::ios::trunc) << slipped;
+	std::ofstream(scripts / "Button.lua", std::ios::binary | std::ios::trunc) << "local Button = = {}\n";
+	std::ofstream(scripts / "Mover.lua", std::ios::binary | std::ios::trunc) << "print(nothing_sets_this)\n"; // Not packaged: no scene here runs it.
+	plan = plan_cook(project, settings_of(project));
+	for (const auto& p : plan.problems) std::fprintf(stderr, "%s\n", p.text().c_str());
+	ENGINE_REQUIRE(plan.ok());
+	ENGINE_REQUIRE(plan.script_findings.size() == 2); // By path.
+	ENGINE_CHECK_EQ(plan.script_findings[0].path, std::string("Scripts/Button.lua"));
+	ENGINE_CHECK(plan.script_findings[0].checked.findings.empty() && plan.script_findings[0].checked.not_analysed.starts_with("not analysed: line 1"));
+	ENGINE_CHECK_EQ(plan.script_findings[1].path, std::string("Scripts/Gate.lua"));
+	const auto& findings = plan.script_findings[1].checked.findings;
+	ENGINE_REQUIRE(findings.size() == 2);
+	ENGINE_CHECK(findings[0].line == 3 && findings[0].column == 9 && findings[0].suggestion == "game");
+	ENGINE_CHECK(findings[1].line == 4 && findings[1].code == "unknown-name" && findings[1].suggestion == "Jump"); // The project's actions are known.
+	const auto pack = project / "game.pak";
+	ENGINE_REQUIRE(static_cast<bool>(write_cooked_pack(plan, pack)));
+	const auto* packed = file_in(plan, "Assets/Scripts/Gate.lua");
+	ENGINE_REQUIRE(packed != nullptr);
+	ENGINE_CHECK_EQ(text_of(*packed), slipped);
+	ENGINE_CHECK(plan.bytes != bytes_before);
+
+	// As a log's lines, cut to a number of them.
+	auto lines = finding_lines(plan.script_findings, 10);
+	ENGINE_REQUIRE(lines.size() == 3);
+	ENGINE_CHECK(lines[0].text.starts_with("Scripts/Button.lua: not analysed: ") && !lines[0].warning && lines[0].line == 0);
+	ENGINE_CHECK_EQ(lines[1].text, "Scripts/Gate.lua:3:9: " + findings[0].message + " (undefined-field)");
+	ENGINE_CHECK(contains(lines[1].text, "did you mean 'game'?") && lines[1].warning && lines[1].line == 3 && lines[1].script == "Scripts/Gate.lua");
+	lines = finding_lines(plan.script_findings, 2);
+	ENGINE_REQUIRE(lines.size() == 3);
+	ENGINE_CHECK_EQ(lines[2].text, std::string("and 1 more from the script checker"));
+	ENGINE_CHECK(lines[2].script.empty());
+	fs::remove_all(project);
+}
+
 // Slice 5 (D7): a scene a script loads by name, written as text, is packaged with all it uses; one named by a variable or
 // in a comment is not followed; a name that is not a scene of the project is the script's problem.
 ENGINE_TEST(scenes_scripts_load_by_name_are_packaged_with_what_they_use)

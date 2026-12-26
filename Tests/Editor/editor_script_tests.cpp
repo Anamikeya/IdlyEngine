@@ -4,6 +4,7 @@
 #include "engine/test/test.h"
 
 #include <engine/editor/EditorSession.hpp>
+#include <engine/editor/ScriptCheckView.hpp>
 #include <engine/editor/ScriptProfileView.hpp>
 
 #include <algorithm>
@@ -12,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <span>
 #include <string>
 #include <vector>
@@ -959,5 +961,340 @@ ENGINE_TEST(the_script_performance_panel_makes_its_rows_in_time)
 		ENGINE_CHECK(took[20] < 0.5);
 	}
 	ENGINE_REQUIRE(p.s.stop());
+	fs::remove_all(p.s.project());
+}
+
+// ---- The script checker in the editor (Milestone 13, slice 2c) ----
+
+namespace {
+
+const std::string slipped = "local Gate = {}\nfunction Gate:tick(dt)\n\tengine.gmae.win()\nend\nreturn Gate\n";
+
+std::string places(const scripting::check::Checked& checked)
+{
+	std::string out = checked.not_analysed;
+	for (const auto& f : checked.findings) out += (out.empty() ? "" : ", ") + std::to_string(f.line) + ":" + std::to_string(f.column) + " " + f.code + (f.suggestion.empty() ? "" : " -> " + f.suggestion);
+	return out;
+}
+std::string found(const EditorSession& s, const std::string& text) { return places(s.script_findings(text)); }
+
+void write_file(const fs::path& file, const std::string& text)
+{
+	fs::create_directories(file.parent_path());
+	std::ofstream(file, std::ios::binary | std::ios::trunc) << text;
+}
+
+} // namespace
+
+ENGINE_TEST(a_misspelled_name_is_found_before_play_and_nothing_is_refused_for_it)
+{
+	Project p("findings");
+	ENGINE_CHECK_EQ(found(p.s, slipped), std::string("3:9 undefined-field -> game"));
+	const auto checked = p.s.script_findings(slipped);
+	ENGINE_CHECK(checked.findings.front().message.find("did you mean 'game'?") != std::string::npos);
+	// What Lua accepts is still accepted, saved and played.
+	ENGINE_CHECK(p.s.check_script(p.gate, slipped));
+	ENGINE_REQUIRE(p.s.save_script(p.gate, slipped));
+	const auto saved = p.s.script_text(p.gate);
+	ENGINE_REQUIRE(saved);
+	ENGINE_CHECK_EQ(saved.value(), slipped);
+	ENGINE_CHECK(p.s.script_info(p.gate));
+	ENGINE_REQUIRE(p.s.assign_script(make_entity(p.s, "Gate"), p.gate));
+	ENGINE_REQUIRE(p.s.play());
+	ENGINE_CHECK(p.s.take_script_errors().empty());
+	ticks(p.s, 2);
+	const auto errors = p.s.take_script_errors(); // Only now does the running script say so.
+	ENGINE_REQUIRE(errors.size() == 1);
+	ENGINE_CHECK_EQ(errors[0].line, 3);
+	// Saved in Play too, where it reloads.
+	ENGINE_REQUIRE(p.s.save_script(p.gate, slipped + "-- more\n"));
+	ENGINE_REQUIRE(p.s.stop());
+	// Text that is no Lua is Lua's to refuse; the checker only says that it did not look.
+	ENGINE_CHECK(!p.s.check_script(p.gate, "local Gate = = 1\n"));
+	const auto broken = p.s.script_findings("local Gate = = 1\n");
+	ENGINE_CHECK(broken.findings.empty() && broken.not_analysed.starts_with("not analysed: line 1"));
+	fs::remove_all(p.s.project());
+}
+
+ENGINE_TEST(names_a_script_gives_are_looked_up_in_the_open_project)
+{
+	Project p("names");
+	const std::string start = "local Gate = {}\nfunction Gate:tick(dt)\n", end = "\nend\nreturn Gate\n";
+	const auto in_tick = [&](const std::string& line) { return found(p.s, start + line + end); };
+	// Scripts and assets by package name, in any case, with the extension, and through a redirector; a script is no other asset.
+	ENGINE_CHECK_EQ(in_tick("require('/Game/Scripts/Gate')"), std::string());
+	ENGINE_CHECK_EQ(in_tick("require('/game/scripts/gate.lua')"), std::string());
+	ENGINE_CHECK_EQ(in_tick("require('/Game/Scripts/Gaet')"), std::string("3:9 unknown-name -> /Game/Scripts/Gate"));
+	ENGINE_REQUIRE(p.s.create_material("Glass"));
+	ENGINE_CHECK_EQ(in_tick("self.m = Asset('/Game/materials/Glass')"), std::string());
+	ENGINE_CHECK_EQ(in_tick("self.m = Asset('/Game/materials/Galss')"), std::string("3:16 unknown-name -> /Game/materials/Glass"));
+	ENGINE_CHECK_EQ(in_tick("require('/Game/materials/Glass')"), std::string("3:9 unknown-name"));
+	ENGINE_REQUIRE(p.s.rename_asset(p.gate, "/Game/Logic/Portcullis"));
+	ENGINE_CHECK_EQ(in_tick("require('/Game/Scripts/Gate') require('/Game/Logic/Portcullis')"), std::string());
+	// Scenes as load_scene takes them: files of the project, '/'-separated.
+	write_file(p.s.project() / "levels" / "two.scene", "ENGINE_SCENE 8 1 0\nCOMPONENTS 0\n");
+	ENGINE_CHECK_EQ(in_tick("engine.game.load_scene('levels/two.scene')"), std::string());
+	ENGINE_CHECK_EQ(in_tick("engine.game.load_scene('levels/tow.scene')"), std::string("3:24 unknown-name -> levels/two.scene"));
+	ENGINE_CHECK_EQ(in_tick("engine.game.load_scene('levels\\\\two.scene')"), std::string("3:24 unknown-name -> levels/two.scene"));
+	ENGINE_CHECK_EQ(in_tick("engine.game.load_scene('levels')"), std::string("3:24 unknown-name"));
+	ENGINE_CHECK_EQ(in_tick("engine.game.load_scene('\\xff\\0.scene')"), std::string("3:24 unknown-name")); // No text a path can be made of.
+	// No input lines: the shooter's actions and axes.
+	ENGINE_CHECK_EQ(in_tick("print(engine.input.held('Jump'), engine.input.axis('look_x'), engine.input.axis('move_y'))"), std::string());
+	ENGINE_CHECK_EQ(in_tick("print(engine.input.held('Rol'))"), std::string("3:25 unknown-name"));
+	// The project's own beside the fixed ones, as it names them now.
+	write_file(p.s.project() / "Game.project", "ENGINE_PROJECT 1\nname \"Names\"\nstart_scene \"levels/two.scene\"\ninput_action \"Roll\" key:R\ninput_axis \"steer\" keys:A,D\n");
+	ENGINE_CHECK_EQ(in_tick("print(engine.input.held('Roll'), engine.input.held('Jump'), engine.input.axis('steer'), engine.input.axis('move_x'))"), std::string());
+	ENGINE_CHECK_EQ(in_tick("print(engine.input.held('Rol'))"), std::string("3:25 unknown-name -> Roll"));
+	ENGINE_CHECK_EQ(in_tick("print(engine.input.axis('look_x'))"), std::string("3:25 unknown-name")); // The shooter's, which this project does not have.
+	fs::remove_all(p.s.project());
+	// With no project open nothing is known of its files, so nothing is said about them.
+	EditorSession none;
+	ENGINE_CHECK_EQ(found(none, "require('/Game/a') print(Asset('/Game/b')) engine.game.load_scene('c.scene')"), std::string());
+	ENGINE_CHECK(none.check_project_scripts().empty());
+}
+
+// The Script Editor asks this once a second, and checks the same text again when it says so.
+ENGINE_TEST(findings_are_stale_once_the_project_they_go_by_has_changed)
+{
+	Project p("stale");
+	const fs::path settings = p.s.project() / "Game.project", scene = p.s.project() / "levels" / "two.scene";
+	const std::string start = "ENGINE_PROJECT 1\nname \"Stale\"\nstart_scene \"main.scene\"\ninput_action \"Roll\" key:R\n";
+	write_file(settings, start);
+	const std::string text = "local Gate = {}\nfunction Gate:tick(dt)\n\tprint(engine.input.held('Open'))\n\tengine.game.load_scene('levels/two.scene')\n\trequire('/Game/Scripts/Util')\nend\nreturn Gate\n";
+	EditorSession::FindingsAsked asked;
+	const auto look = [&] { return places(p.s.script_findings(text, &asked)); };
+	const std::string action = "3:26 unknown-name", level = "4:25 unknown-name", script = "5:10 unknown-name";
+	ENGINE_CHECK_EQ(look(), action + ", " + level + ", " + script);
+	ENGINE_CHECK(!p.s.script_findings_stale(asked)); // Nothing changed, and asking changes nothing.
+	ENGINE_CHECK(!p.s.script_findings_stale(asked));
+	// Another scene is none of this text's business.
+	write_file(p.s.project() / "levels" / "one.scene", "ENGINE_SCENE 8 1 0\nCOMPONENTS 0\n");
+	ENGINE_CHECK(!p.s.script_findings_stale(asked));
+	// An action: Game.project is written, here or by another program.
+	write_file(settings, start + "input_action \"Open\" key:E\n");
+	fs::last_write_time(settings, asked.settings + std::chrono::seconds(2)); // Whatever the clock's step.
+	ENGINE_CHECK(p.s.script_findings_stale(asked));
+	ENGINE_CHECK_EQ(look(), level + " -> levels/one.scene, " + script);
+	ENGINE_CHECK(!p.s.script_findings_stale(asked));
+	// The scene is made, and deleted again.
+	write_file(scene, "ENGINE_SCENE 8 1 0\nCOMPONENTS 0\n");
+	ENGINE_CHECK(p.s.script_findings_stale(asked));
+	ENGINE_CHECK_EQ(look(), script);
+	fs::remove(scene);
+	ENGINE_CHECK(p.s.script_findings_stale(asked));
+	write_file(scene, "ENGINE_SCENE 8 1 0\nCOMPONENTS 0\n");
+	ENGINE_CHECK_EQ(look(), script);
+	// The script is made, and then deleted.
+	const auto util = p.s.create_script("Util");
+	ENGINE_REQUIRE(util);
+	ENGINE_CHECK(p.s.script_findings_stale(asked));
+	ENGINE_CHECK_EQ(look(), std::string());
+	ENGINE_CHECK(!p.s.script_findings_stale(asked));
+	ENGINE_REQUIRE(p.s.rename_asset(util.value(), "/Game/Scripts/Tools")); // Followed, but no longer the same catalogue.
+	ENGINE_CHECK(p.s.script_findings_stale(asked));
+	ENGINE_CHECK_EQ(look(), std::string());
+	fs::remove(p.s.project() / "Assets" / "Scripts" / "Tools.lua");
+	ENGINE_REQUIRE(p.s.rescan_assets());
+	ENGINE_CHECK(p.s.script_findings_stale(asked));
+	ENGINE_CHECK(look().starts_with("5:10 unknown-name"));
+	// Another project altogether.
+	const auto old = p.s.project();
+	ENGINE_REQUIRE(p.s.open_project(fresh_project("stale_other")));
+	ENGINE_CHECK(p.s.script_findings_stale(asked));
+	fs::remove_all(old);
+	fs::remove_all(p.s.project());
+}
+
+// The names a finding is about are the ones the engine refuses: each line is checked and run.
+ENGINE_TEST(what_the_checker_says_of_a_projects_names_is_what_play_says)
+{
+	Project p("names_run");
+	write_file(p.s.project() / "two.scene", "ENGINE_SCENE 8 1 0\nCOMPONENTS 0\n");
+	write_file(p.s.project() / "Game.project", "ENGINE_PROJECT 1\nname \"Names\"\nstart_scene \"two.scene\"\ninput_action \"Roll\" key:R\ninput_axis \"steer\" keys:A,D\n");
+	const auto util = p.s.create_script("Util");
+	ENGINE_REQUIRE(util);
+	const auto gate = make_entity(p.s, "Gate");
+	ENGINE_REQUIRE(p.s.assign_script(gate, p.gate));
+	for (const std::string line : {"require('/Game/Scripts/Util')", "require('/game/scripts/util.lua')", "require('Scripts/Util')", "require('/Game/Scripts/Utli')", "engine.input.held('Roll')",
+			 "engine.input.held('Fire')", "engine.input.held('roll')", "engine.input.pressed('Rol')", "engine.input.axis('steer')", "engine.input.axis('move_x')", "engine.input.axis('look_x')",
+			 "engine.game.load_scene('two.scene')", "engine.game.load_scene('./two.scene')", "engine.game.load_scene('three.scene')", "engine.game.load_scene('Game.project')"}) {
+		const std::string text = "local Gate = {}\nfunction Gate:tick(dt)\n\tif not self.done then self.done = true " + line + " end\nend\nreturn Gate\n";
+		const bool said = !p.s.script_findings(text).findings.empty();
+		ENGINE_REQUIRE(p.s.save_script(p.gate, text));
+		ENGINE_REQUIRE(p.s.play());
+		ticks(p.s, 2);
+		const bool failed = !p.s.take_script_errors().empty();
+		ENGINE_REQUIRE(p.s.stop());
+		if (said != failed) engine::test::report_failure(__FILE__, __LINE__, line + (said ? " is a finding and runs" : " fails and is no finding"));
+	}
+	fs::remove_all(p.s.project());
+}
+
+ENGINE_TEST(play_starts_with_one_line_about_what_the_checker_warns_of)
+{
+	Project p("play_note");
+	const auto other = p.s.create_script("Other"), module = p.s.create_script("Module"), unused = p.s.create_script("Unused");
+	ENGINE_REQUIRE(other && module && unused);
+	const auto gate = make_entity(p.s, "Gate");
+	ENGINE_REQUIRE(p.s.assign_script(gate, p.gate));
+	ENGINE_REQUIRE(p.s.assign_script(make_entity(p.s, "Other"), other.value()));
+	write_script(p.s, unused.value(), "print(coutn)\nreturn {}\n"); // Nothing runs it.
+	const auto lines = [&](bool simulate = false) {
+		if (simulate) ENGINE_REQUIRE(p.s.simulate());
+		else ENGINE_REQUIRE(p.s.play());
+		auto out = p.s.take_script_output();
+		return out;
+	};
+	ENGINE_CHECK(lines().empty()); // Nothing to say, nothing said.
+	ENGINE_REQUIRE(p.s.stop());
+	// One warning: where it is, linked to its line.
+	ENGINE_REQUIRE(p.s.save_script(p.gate, slipped));
+	auto said = lines();
+	ENGINE_REQUIRE(said.size() == 1);
+	ENGINE_CHECK_EQ(said[0].text, "The script checker has a warning about one of the scripts this Play started with: /Game/Scripts/Gate:3:9: " +
+								   p.s.script_findings(slipped).findings[0].message + " (undefined-field)");
+	ENGINE_CHECK_EQ(said[0].script, std::string("/Game/Scripts/Gate"));
+	ENGINE_CHECK_EQ(said[0].line, 3);
+	ENGINE_CHECK(said[0].warning);
+	// Restart and Resume are the same Play; the person has read it.
+	ENGINE_REQUIRE(p.s.pause());
+	ENGINE_REQUIRE(p.s.play());
+	ENGINE_REQUIRE(p.s.restart());
+	ENGINE_CHECK(p.s.take_script_output().empty());
+	ENGINE_REQUIRE(p.s.stop());
+	// Several, in a script and in a module it requires; a hint is not counted. Simulate says it too.
+	ENGINE_REQUIRE(p.s.save_script(module.value(), "return { f = function() return coutn end }\n"));
+	ENGINE_REQUIRE(p.s.save_script(other.value(), "local m = require('/Game/Scripts/Module')\nlocal Other = {}\nfunction Other:tick(dt) print(self.nothing, m) end\nreturn Other\n"));
+	ENGINE_CHECK_EQ(places(p.s.script_findings(p.s.script_text(other.value()).value())), std::string("3:36 unset-field"));
+	said = lines(true);
+	ENGINE_REQUIRE(said.size() == 1);
+	ENGINE_CHECK(said[0].text.starts_with("The script checker has 2 warnings about 2 of the scripts this Play started with, the first: /Game/Scripts/Gate:3:9: ")); // By name.
+	ENGINE_CHECK_EQ(said[0].script, std::string("/Game/Scripts/Gate"));
+	ENGINE_REQUIRE(p.s.stop());
+	// A hint alone says nothing.
+	ENGINE_REQUIRE(p.s.save_script(p.gate, "return {}\n"));
+	ENGINE_REQUIRE(p.s.save_script(module.value(), "return {}\n"));
+	ENGINE_CHECK(lines().empty());
+	ENGINE_REQUIRE(p.s.stop());
+	fs::remove_all(p.s.project());
+}
+
+ENGINE_TEST(the_projects_scripts_are_checked_together)
+{
+	Project p("project_check");
+	const auto broken = p.s.create_script("Broken");
+	ENGINE_REQUIRE(broken);
+	write_script(p.s, broken.value(), "local Broken = {\n");
+	write_script(p.s, p.gate, slipped);
+	ENGINE_REQUIRE(p.s.create_script("Clean"));
+	const auto scripts = p.s.check_project_scripts();
+	ENGINE_REQUIRE(scripts.size() == 3);
+	ENGINE_CHECK_EQ(scripts[0].path, std::string("Scripts/Broken.lua"));
+	ENGINE_CHECK(scripts[0].error.find("/Game/Scripts/Broken:") != std::string::npos);
+	ENGINE_CHECK(scripts[0].id == broken.value());
+	ENGINE_CHECK(scripts[1].path == "Scripts/Clean.lua" && scripts[1].error.empty() && places(scripts[1].checked).empty());
+	ENGINE_CHECK_EQ(scripts[2].path, std::string("Scripts/Gate.lua"));
+	ENGINE_CHECK(scripts[2].error.empty());
+	ENGINE_CHECK_EQ(places(scripts[2].checked), std::string("3:9 undefined-field -> game"));
+	fs::remove_all(p.s.project());
+	// Our own projects, now with their own names known: nothing.
+	const fs::path source = GAMEENGINE_TEST_SOURCE_DIR;
+	std::size_t shipped = 0;
+	for (const char* project : {"Samples/PhysicsShooter", "Games/DeadSignal/project", "Templates/ThirdPerson/Project", "Templates/Blank/Project"}) {
+		EditorSession s;
+		ENGINE_REQUIRE(s.open_project(source / project));
+		for (const auto& script : s.check_project_scripts()) {
+			++shipped;
+			if (!script.error.empty() || !places(script.checked).empty())
+				engine::test::report_failure(__FILE__, __LINE__, std::string(project) + " " + script.path + ": " + script.error + places(script.checked));
+		}
+	}
+	ENGINE_CHECK_EQ(shipped, std::size_t{7});
+}
+
+ENGINE_TEST(the_script_editor_marks_errors_red_and_findings_amber)
+{
+	using scripting::check::Finding;
+	using scripting::check::Severity;
+	const std::vector<Finding> findings{{3, 9, "undefined-field", Severity::Warning, "engine has no 'gmae'", "game"}, {3, 20, "undefined-global", Severity::Warning, "'x' is not set", ""},
+		{7, 1, "unset-field", Severity::Hint, "self.a is never set", ""}};
+	std::vector<scripting::ScriptError> played(2);
+	played[0].line = 7;
+	played[0].message = "boom";
+	played[0].callback = "tick";
+	played[1].message = "no place"; // Line 0: no marker.
+	const auto marks = script_marks(5, "unexpected symbol", played, findings);
+	// One marker a line, by line: what a line has is put together, and an error makes it red.
+	const std::vector<ScriptMark> expected{{3, false, "Warning: engine has no 'gmae'  (undefined-field)\nWarning: 'x' is not set  (undefined-global)"}, {5, true, "unexpected symbol"},
+		{7, true, "boom  (in tick, while playing)\nHint: self.a is never set  (unset-field)"}};
+	ENGINE_CHECK((marks == expected));
+	ENGINE_CHECK(script_marks(0, "no line", {}, {}).empty());
+	// The list.
+	scripting::check::Checked checked;
+	ENGINE_CHECK_EQ(script_findings_line(checked), std::string());
+	checked.findings = findings;
+	ENGINE_CHECK_EQ(script_findings_line(checked), std::string("2 warnings, 1 hint"));
+	checked.findings.pop_back();
+	checked.findings.pop_back();
+	ENGINE_CHECK_EQ(script_findings_line(checked), std::string("1 warning"));
+	ENGINE_CHECK_EQ(script_finding_row(findings[0]), std::string("3:9  engine has no 'gmae'"));
+	checked = {{}, "not analysed: too large (300 KB)"};
+	ENGINE_CHECK_EQ(script_findings_line(checked), std::string("Script checker: not analysed: too large (300 KB)"));
+	// A click goes to the character: a column counts bytes, and two of these letters take two each.
+	const std::string text = "\tprint(\"\xC3\xA4\xC3\xB6\", x)";
+	ENGINE_CHECK_EQ(character_of(text, 1), std::size_t{0});
+	ENGINE_CHECK_EQ(character_of(text, 2), std::size_t{1});
+	ENGINE_CHECK_EQ(character_of(text, int(text.find('x')) + 1), std::size_t{13});
+	ENGINE_CHECK_EQ(character_of(text, 900), std::size_t{15});
+	ENGINE_CHECK_EQ(character_of("", 5), std::size_t{0});
+	ENGINE_CHECK_EQ(character_of("ab", 0), std::size_t{0});
+}
+
+// Slice 1c left this untested: a click on a script's or a callback's row of the Script Performance panel opens the script
+// the row names. The panel asks the session which that is.
+ENGINE_TEST(a_script_row_of_the_performance_panel_opens_its_script)
+{
+	Project p("panel_open");
+	const auto other = p.s.create_script("Other");
+	ENGINE_REQUIRE(other);
+	write_script(p.s, p.gate, "local Gate = {}\nfunction Gate:tick(dt) for i = 1, 5000 do self.n = i end end\nreturn Gate\n");
+	ENGINE_REQUIRE(p.s.assign_script(make_entity(p.s, "Gate"), p.gate));
+	ENGINE_REQUIRE(p.s.assign_script(make_entity(p.s, "Other"), other.value()));
+	ENGINE_REQUIRE(p.s.play());
+	ticks(p.s, 70);
+	ScriptProfileView view;
+	ENGINE_REQUIRE(view.update(p.s, 0));
+	const auto opened = [&] { // By row: the script it opens, for the rows a click opens one from.
+		std::map<std::string, assets::AssetId> out;
+		std::size_t callbacks = 0;
+		for (const auto& row : view.rows()) {
+			if (row.kind != ScriptCostRow::Kind::Script && row.kind != ScriptCostRow::Kind::Callback) continue;
+			callbacks += row.kind == ScriptCostRow::Kind::Callback;
+			const auto script = p.s.script_named(row.script);
+			ENGINE_REQUIRE(script);
+			const auto [known, fresh] = out.try_emplace(row.script, script.value());
+			ENGINE_CHECK(fresh || known->second == script.value());
+		}
+		ENGINE_CHECK(callbacks > 0); // The costliest is open.
+		return out;
+	};
+	const std::map<std::string, assets::AssetId> expected{{"/Game/Scripts/Gate", p.gate}, {"/Game/Scripts/Other", other.value()}};
+	ENGINE_CHECK((opened() == expected));
+	ENGINE_REQUIRE(p.s.stop());
+	// After Stop the rows stay. The script moved since then: found where it went.
+	ENGINE_REQUIRE(p.s.rename_asset(p.gate, "/Game/Logic/Portcullis"));
+	ENGINE_CHECK((opened() == expected));
+	// Gone, and gone with something else of its name: an error that names it, and nothing opens.
+	ENGINE_REQUIRE(fs::remove(p.s.asset_folder() / "Scripts" / "Other.lua"));
+	fs::remove(p.s.asset_folder() / "Scripts" / "Other.lua.meta");
+	ENGINE_REQUIRE(p.s.rescan_assets());
+	const auto gone = p.s.script_named("/Game/Scripts/Other");
+	ENGINE_REQUIRE(!gone);
+	ENGINE_CHECK(gone.error().message.find("/Game/Scripts/Other cannot be opened") != std::string::npos);
+	write_file(p.s.asset_folder() / "Scripts" / "Other.material", "ENGINE_MATERIAL 1\n");
+	ENGINE_REQUIRE(p.s.rescan_assets());
+	const auto replaced = p.s.script_named("/Game/Scripts/Other");
+	ENGINE_REQUIRE(!replaced);
+	ENGINE_CHECK(replaced.error().message.find("another asset of that name") != std::string::npos);
 	fs::remove_all(p.s.project());
 }

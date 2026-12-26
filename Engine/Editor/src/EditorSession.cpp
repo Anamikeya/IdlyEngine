@@ -2165,7 +2165,35 @@ Result<void> EditorSession::play() {
     }
     play_renumbered_.clear();
     play_other_scene_ = false;
-    return start_play(scene_.snapshot(), scene_name());
+    if (auto started = start_play(scene_.snapshot(), scene_name()); !started) return started;
+    note_script_findings();
+    return {};
+}
+void EditorSession::note_script_findings() {
+    if (!play_->scripts()) return;
+    const auto files = scripting::package_loader(packages());
+    const auto names = script_names();
+    std::size_t warnings = 0, scripts = 0;
+    scripting::ScriptOutput note{{}, 0, {}, true};
+    for (const auto &name : play_->scripts()->runtime().loaded()) {
+        const auto source = files(name);
+        if (!source) continue;
+        const auto checked = scripting::check::check_script(source.value().text, names);
+        const auto is_warning = [](const scripting::check::Finding &f) { return f.severity == scripting::check::Severity::Warning; };
+        const auto first = std::ranges::find_if(checked.findings, is_warning);
+        if (first == checked.findings.end()) continue;
+        if (!warnings) {
+            note.script = name;
+            note.line = first->line;
+            note.text = scripting::check::located(name, *first);
+        }
+        warnings += std::size_t(std::ranges::count_if(checked.findings, is_warning));
+        ++scripts;
+    }
+    if (!warnings) return;
+    note.text = "The script checker has " + (warnings == 1 ? std::string("a warning") : std::to_string(warnings) + " warnings") + " about " +
+                (scripts == 1 ? std::string("one") : std::to_string(scripts)) + " of the scripts this Play started with" + (warnings == 1 ? ": " : ", the first: ") + note.text;
+    script_output_.push_back(std::move(note));
 }
 Result<void> EditorSession::start_play(const SceneSnapshot &snapshot, const std::string &name) {
     runtime::PlaySession::Options options;
@@ -2420,6 +2448,7 @@ Result<void> EditorSession::begin_package(const std::filesystem::path &folder) {
         FinishedPackage finished{folder, settings.name};
         const auto plan = package::plan_package(project, settings, kit);
         finished.problems = plan.problems;
+        finished.script_findings = plan.cook.script_findings;
         if (progress->cancel) {
             finished.cancelled = true;
             finished.result = fail(ErrorCode::InvalidState, std::string(package::package_cancelled));
@@ -3510,6 +3539,13 @@ Result<commands::Receipt> EditorSession::assign_graph(EntityId id, assets::Asset
     }
     return execute(commands::SetAnimator{id, animator}, "Assign Graph");
 }
+namespace {
+std::filesystem::file_time_type project_file_time(const std::filesystem::path &project) {
+    std::error_code ec;
+    const auto time = std::filesystem::last_write_time(project / runtime::project_file_name, ec);
+    return ec ? std::filesystem::file_time_type{} : time;
+}
+} // namespace
 Result<scripting::ScriptInfo> EditorSession::check_script(assets::AssetId id, std::string_view text) const {
     const auto meta = content_.database() ? content_.database()->find(id) : std::nullopt;
     if (!meta || meta->type != assets::AssetType::Script) return fail(ErrorCode::NotFound, "The script is not in the asset folder");
@@ -3532,6 +3568,53 @@ Result<scripting::ScriptInfo> EditorSession::check_script_named(const std::strin
         return found;
     };
     return scripting::inspect_script(name, loader);
+}
+scripting::check::Checked EditorSession::script_findings(std::string_view text, FindingsAsked *asked) const {
+    if (!asked) return scripting::check::check_script(text, script_names());
+    // Noted before the look: a change made meanwhile is then seen as one.
+    *asked = {project_, content_.database() ? content_.database()->scans() : 0, project_file_time(project_), {}};
+    auto names = script_names();
+    if (names.scenes.has)
+        names.scenes.has = [has = names.scenes.has, asked](std::string_view name) {
+            const bool there = has(name);
+            asked->scenes.emplace_back(name, there);
+            return there;
+        };
+    return scripting::check::check_script(text, names);
+}
+bool EditorSession::script_findings_stale(const FindingsAsked &asked) const {
+    if (asked.project != project_ || asked.scans != (content_.database() ? content_.database()->scans() : 0) || asked.settings != project_file_time(project_)) return true;
+    if (asked.scenes.empty()) return false;
+    const auto names = script_names();
+    return names.scenes.has && std::ranges::any_of(asked.scenes, [&](const auto &scene) { return names.scenes.has(scene.first) != scene.second; });
+}
+scripting::check::ProjectNames EditorSession::script_names() const {
+    // As Play reads them: a project without readable settings plays with the default actions and axes.
+    const auto settings = runtime::read_project_settings(project_);
+    return package::script_names(project_, content_.database() ? &*content_.database() : nullptr, packages(), settings ? settings.value().input : gameplay::InputBindings{});
+}
+std::vector<EditorSession::CheckedScript> EditorSession::check_project_scripts() const {
+    std::vector<CheckedScript> scripts;
+    if (!content_.database()) return scripts;
+    const auto names = script_names();
+    for (const auto &meta : content_.database()->assets()) {
+        if (meta.type != assets::AssetType::Script) continue;
+        CheckedScript script{meta.id, meta.path, {}, {}};
+        if (const auto text = script_text(meta.id)) {
+            if (const auto runs = check_script(meta.id, text.value()); !runs) script.error = runs.error().message;
+            script.checked = scripting::check::check_script(text.value(), names);
+        } else
+            script.error = text.error().message;
+        scripts.push_back(std::move(script));
+    }
+    std::ranges::sort(scripts, {}, &CheckedScript::path);
+    return scripts;
+}
+Result<assets::AssetId> EditorSession::script_named(const std::string &name) const {
+    const auto found = resolve_package(name);
+    if (!found) return fail(found.error().code, "The script " + name + " cannot be opened: " + found.error().message);
+    if (found.value().type != assets::AssetType::Script) return fail(ErrorCode::NotFound, "The script " + name + " cannot be opened: there is another asset of that name now");
+    return found.value().id;
 }
 void EditorSession::reload_changed_scripts() {
     if (!play_ || !play_->scripts()) return;

@@ -15,6 +15,7 @@
 #include <engine/editor/HierarchyRows.hpp>
 #include <engine/editor/RecentProjects.hpp>
 #include <engine/editor/RemoteTools.hpp>
+#include <engine/editor/ScriptCheckView.hpp>
 #include <engine/editor/ScriptProfileView.hpp>
 #include <engine/runtime/project_templates.h>
 #include <engine/renderer/DesktopRenderer.hpp>
@@ -330,6 +331,7 @@ struct EditorUI {
     bool load_script_text(assets::AssetId);
     bool script_unsaved() const;
     void save_open_script();
+    void script_findings_list(); // The checker's findings, above the text; a click goes to the place.
     // The name the Script Editor shows for what it has open: a script's package name, a graph's asset path.
     std::string script_label(assets::AssetId) const;
     void open_script_externally();
@@ -505,6 +507,8 @@ struct EditorUI {
         std::filesystem::file_time_type file_time{};         // The file's, when last read or written here.
         bool changed_on_disk = false;                        // While unsaved, by someone else.
         std::size_t checked_undo = ~std::size_t(0);          // The text the last check read.
+        EditorSession::FindingsAsked asked;                  // What of the project the findings go by, ...
+        double look_again_at = 0;                            // ... and when to see next whether that changed (ImGui time).
         double edited_at = 0;                                // ImGui time of the latest change.
         std::size_t seen_undo = 0;
         std::optional<scripting::ScriptInfo> declares;       // From the last check that passed.
@@ -512,8 +516,12 @@ struct EditorUI {
         std::optional<EditorSession::GraphCheck> graph_check; // A graph's last check that passed.
         std::string problem;                                 // From the last check that failed.
         int problem_line = 0;
+        scripting::check::Checked checked;                   // What the script checker said of the text as last checked.
+        std::string findings_line;                           // Of `checked`: the line above its list.
+        std::vector<std::string> finding_rows;               // The list, as shown.
         bool markers_stale = true;
         int go_to = 0;                                       // A line to show when next drawn, 1-based; 0 for none.
+        int go_to_column = 1;                                // The byte of that line to put the cursor at, 1-based.
         bool focused = false;                                // The text area has the keyboard this frame.
     } script_edit;
     // Errors scripts made in Play, by script name, newest last and a few each: markers in the Script Editor until saved.

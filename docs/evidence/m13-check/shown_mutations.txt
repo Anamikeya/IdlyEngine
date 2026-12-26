@@ -1,0 +1,41 @@
+no line when Play starts                       fails: play_starts_with_one_line_about_what_the_checker_warns_of
+the line counts hints                          fails: play_starts_with_one_line_about_what_the_checker_warns_of
+the line names the last script                 fails: play_starts_with_one_line_about_what_the_checker_warns_of
+the line has no line number                    fails: play_starts_with_one_line_about_what_the_checker_warns_of
+the project's names not given                  fails: names_a_script_gives_are_looked_up_in_the_open_project, what_the_checker_says_of_a_projects_names_is_what_play_says
+the project's input not read                   fails: findings_are_stale_once_the_project_they_go_by_has_changed, names_a_script_gives_are_looked_up_in_the_open_project, the_projects_scripts_are_checked_together, what_the_checker_says_of_a_projects_names_is_what_play_says
+a project's broken script passed over          fails: the_projects_scripts_are_checked_together
+a project's findings left out                  fails: the_projects_scripts_are_checked_together
+another asset opened as the script             fails: a_script_row_of_the_performance_panel_opens_its_script
+a package's findings lost in the editor        fails: package_project_lists_the_script_checkers_findings
+a finding makes the line red                   fails: the_script_editor_marks_errors_red_and_findings_amber
+a finding takes an error's red away            fails: the_script_editor_marks_errors_red_and_findings_amber
+one text a line                                fails: the_script_editor_marks_errors_red_and_findings_amber
+a mark on line 0                               fails: the_script_editor_marks_errors_red_and_findings_amber
+a click counts bytes                           fails: the_script_editor_marks_errors_red_and_findings_amber
+not analysed not said                          fails: the_script_editor_marks_errors_red_and_findings_amber
+any asset taken for a script                   fails: names_a_script_gives_are_looked_up_in_the_open_project
+any file taken for a scene                     fails: what_the_checker_says_of_a_projects_names_is_what_play_says
+a scene's name as Windows reads it             fails: names_a_script_gives_are_looked_up_in_the_open_project, what_the_checker_says_of_a_projects_names_is_what_play_says
+the fixed actions unknown                      fails: names_a_script_gives_are_looked_up_in_the_open_project, what_the_checker_says_of_a_projects_names_is_what_play_says
+the move axes unknown                          fails: names_a_script_gives_are_looked_up_in_the_open_project, what_the_checker_says_of_a_projects_names_is_what_play_says
+the project's actions never suggested          fails: names_a_script_gives_are_looked_up_in_the_open_project
+the log's lines not limited                    fails: the_checkers_findings_are_listed_and_stop_no_package
+a script not analysed passed over              fails: the_checkers_findings_are_listed_and_stop_no_package
+a package's scripts not checked                fails: the_checkers_findings_are_listed_and_stop_no_package
+a package checks without the project's names   fails: the_checkers_findings_are_listed_and_stop_no_package
+a finding stops the package                    fails: the_checkers_findings_are_listed_and_stop_no_package
+a package's findings unsorted                  fails: the_checkers_findings_are_listed_and_stop_no_package
+ok goes by findings                            fails: the_script_tools_give_the_checkers_findings
+a script that does not exist yet has none      fails: the_script_tools_give_the_checkers_findings
+a written script's findings left out           fails: the_script_tools_give_the_checkers_findings
+findings not limited                           fails: the_script_tools_give_the_checkers_findings
+how many are left out not said                 fails: the_script_tools_give_the_checkers_findings
+errors not first                               fails: the_script_tools_give_the_checkers_findings
+the counts stop at the limit                   fails: the_script_tools_give_the_checkers_findings
+findings not listed take places                fails: the_script_tools_give_the_checkers_findings
+a changed catalogue not seen                   fails: findings_are_stale_once_the_project_they_go_by_has_changed
+a changed Game.project not seen                fails: findings_are_stale_once_the_project_they_go_by_has_changed
+a scene made or deleted not seen               fails: findings_are_stale_once_the_project_they_go_by_has_changed
+a scene that is there taken for a change       fails: findings_are_stale_once_the_project_they_go_by_has_changed
+40 of 40 noticed

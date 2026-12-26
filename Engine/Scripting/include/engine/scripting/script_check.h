@@ -30,6 +30,8 @@ struct Finding {
 	std::string suggestion; // What to write there instead, where one is likely; else empty.
 	friend bool operator==(const Finding&, const Finding&) = default;
 };
+// "Scripts/Gate.lua:12:9: engine has no 'gmae'; did you mean 'game'? (undefined-field)", for logs.
+[[nodiscard]] std::string located(std::string_view script, const Finding& finding);
 
 // undefined-*, assign-type-mismatch and *-parameter, param-type-mismatch are the codes of LuaLS for the same mistakes, so
 // that one comment silences both.
@@ -50,7 +52,7 @@ inline constexpr const char* finding_codes[] = {
 // Names of one kind that a project has. Without `has` they are not known, and nothing is said about them.
 struct NameList {
 	std::function<bool(std::string_view)> has; // As the engine would find it.
-	std::vector<std::string> names;            // To suggest from.
+	std::function<std::vector<std::string>()> names; // To suggest from: asked for only when a name is not there.
 };
 
 struct ProjectNames {

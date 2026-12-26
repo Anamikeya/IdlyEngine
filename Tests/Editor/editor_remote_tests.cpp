@@ -1797,6 +1797,96 @@ ENGINE_TEST(script_check_checks_a_new_script_before_script_write_makes_it)
 	std::filesystem::remove_all(folder);
 }
 
+// Milestone 13, slice 2c: the script checker's findings beside what script_check and script_write said before, and the
+// whole project with scripts_check. `ok` means what it meant, and nothing is refused for a finding.
+ENGINE_TEST(the_script_tools_give_the_checkers_findings)
+{
+	const auto folder = scratch("script_findings");
+	{
+		Editor e(folder, nullptr);
+		const std::string slipped = "local Lamp = {}\nfunction Lamp:tick(dt)\n\tengine.gmae.win()\nend\nreturn Lamp\n", good = "return {}\n";
+		const auto is_the_slip = [](const Json &result) {
+			ENGINE_CHECK(*result.find("ok") == Json(true));
+			ENGINE_REQUIRE(result.find("findings") && result.find("findings")->size() == 1);
+			const Json &f = (*result.find("findings"))[0];
+			ENGINE_CHECK((f.keys() == std::vector<std::string>{"line", "column", "code", "severity", "message", "suggestion"}));
+			ENGINE_CHECK(count(*f.find("line")) == 3 && count(*f.find("column")) == 9);
+			ENGINE_CHECK_EQ(f.find("code")->as_string(), std::string("undefined-field"));
+			ENGINE_CHECK_EQ(f.find("severity")->as_string(), std::string("warning"));
+			ENGINE_CHECK(mentions(f.find("message")->as_string(), "did you mean 'game'?"));
+			ENGINE_CHECK_EQ(f.find("suggestion")->as_string(), std::string("game"));
+		};
+		// Before it is made, as it is written, and as the asset it then is.
+		is_the_slip(e.call("script_check", args(Json::object({{"asset", "Scripts/Lamp.lua"}, {"text", slipped}}))));
+		is_the_slip(e.call("script_write", args(Json::object({{"asset", "Scripts/Lamp.lua"}, {"text", slipped}}))));
+		ENGINE_CHECK_EQ(read_file(folder / "Assets" / "Scripts" / "Lamp.lua"), slipped); // Saved all the same.
+		is_the_slip(e.call("script_check", args(Json::object({{"asset", "Scripts/Lamp.lua"}, {"text", slipped}}))));
+		const auto clean = e.call("script_check", args(Json::object({{"asset", "Scripts/Lamp.lua"}, {"text", good}})));
+		ENGINE_CHECK(*clean.find("ok") == Json(true) && clean.find("findings")->size() == 0 && !clean.find("not_analysed"));
+		// Text Lua refuses: as before, and the empty list says that nobody looked.
+		const auto broken = e.call("script_check", args(Json::object({{"asset", "Scripts/Lamp.lua"}, {"text", "local Lamp = = 1\n"}})));
+		ENGINE_CHECK(*broken.find("ok") == Json(false) && count(*broken.find("line")) == 1 && broken.find("findings")->size() == 0);
+		ENGINE_CHECK(broken.find("not_analysed") && mentions(broken.find("not_analysed")->as_string(), "not analysed"));
+		// Text that compiles and fails when its top level runs has both.
+		const auto top = e.call("script_check", args(Json::object({{"asset", "Scripts/Lamp.lua"}, {"text", "engine.gmae.win()\n"}})));
+		ENGINE_CHECK(*top.find("ok") == Json(false) && top.find("findings")->size() == 1);
+		// At most 100, and how many more.
+		std::string many = "local Lamp = {}\nfunction Lamp:tick(dt)\n";
+		for (int i = 0; i < 130; ++i) many += "print(wrong" + std::to_string(i) + ")\n";
+		const auto cut = e.call("script_check", args(Json::object({{"asset", "Scripts/Lamp.lua"}, {"text", many + "end\nreturn Lamp\n"}})));
+		ENGINE_CHECK(cut.find("findings")->size() == 100 && count(*cut.find("findings_left_out")) == 30);
+
+		// The project: errors first, then by path; the clean ones are only counted.
+		e.call("script_write", args(Json::object({{"asset", "Scripts/Clean.lua"}, {"text", good}})));
+		e.call("script_write", args(Json::object({{"asset", "Scripts/Hinted.lua"}, {"text", "local H = {}\nfunction H:tick(dt) print(self.nothing) end\nreturn H\n"}})));
+		e.call("script_write", args(Json::object({{"asset", "Scripts/Zed.lua"}, {"text", good}})));
+		{
+			std::ofstream(folder / "Assets" / "Scripts" / "Zed.lua", std::ios::binary | std::ios::trunc) << "return {}\n\nreturn = 1\n"; // As another program would leave it.
+		}
+		e.host.is_busy = true; // It only reads, so it does not wait for the user.
+		const auto all = e.call("scripts_check");
+		ENGINE_CHECK((all.keys() == std::vector<std::string>{"checked", "clean", "errors", "warnings", "hints", "scripts"}));
+		ENGINE_CHECK(count(*all.find("checked")) == 4 && count(*all.find("clean")) == 1 && count(*all.find("errors")) == 1);
+		ENGINE_CHECK(count(*all.find("warnings")) == 1 && count(*all.find("hints")) == 1);
+		const Json &rows = *all.find("scripts");
+		ENGINE_REQUIRE(rows.size() == 3);
+		ENGINE_CHECK_EQ(rows[0].find("path")->as_string(), std::string("Scripts/Zed.lua"));
+		ENGINE_CHECK(*rows[0].find("ok") == Json(false) && !rows[0].find("error")->as_string().empty());
+		ENGINE_CHECK_EQ(rows[1].find("path")->as_string(), std::string("Scripts/Hinted.lua"));
+		ENGINE_CHECK_EQ((*rows[1].find("findings"))[0].find("severity")->as_string(), std::string("hint"));
+		ENGINE_CHECK_EQ(rows[2].find("path")->as_string(), std::string("Scripts/Lamp.lua"));
+		is_the_slip(rows[2]);
+		// A limit cuts the list, never the counts.
+		const auto two = e.call("scripts_check", "{\"limit\":2}");
+		ENGINE_CHECK(two.find("scripts")->size() == 2 && count(*two.find("scripts_left_out")) == 1 && count(*two.find("warnings")) == 1);
+		e.host.is_busy = false;
+		// The limit is for the findings listed: those a script has over its 100 take no place of the next script's.
+		const auto slips = [](int n) {
+			std::string text = "local A = {}\nfunction A:tick(dt)\n";
+			for (int i = 0; i < n; ++i) text += "print(wrong" + std::to_string(i) + ")\n";
+			return text + "end\nreturn A\n";
+		};
+		for (const auto& [name, n] : {std::pair{"A1", 150}, std::pair{"A2", 90}, std::pair{"A3", 5}})
+			e.call("script_write", args(Json::object({{"asset", std::string("Scripts/") + name + ".lua"}, {"text", slips(n)}})));
+		const auto listed = [&](int limit) { // The findings of each script listed, then the scripts left out.
+			const auto result = e.call("scripts_check", "{\"limit\":" + std::to_string(limit) + "}");
+			std::vector<std::int64_t> sizes;
+			const Json &of = *result.find("scripts");
+			for (std::size_t i = 0; i < of.size(); ++i) sizes.push_back(std::int64_t(of[i].find("findings")->size()));
+			sizes.push_back(result.find("scripts_left_out") ? count(*result.find("scripts_left_out")) : 0);
+			return sizes;
+		};
+		// First Zed.lua, whose error takes one place; last Hinted.lua and Lamp.lua with one finding each.
+		ENGINE_CHECK((listed(1000) == std::vector<std::int64_t>{0, 100, 90, 5, 1, 1, 0}));
+		ENGINE_CHECK((listed(200) == std::vector<std::int64_t>{0, 100, 90, 5, 1, 1, 0})); // 198 places.
+		ENGINE_CHECK((listed(161) == std::vector<std::int64_t>{0, 100, 60, 3}));
+		ENGINE_CHECK((listed(121) == std::vector<std::int64_t>{0, 100, 20, 3}));
+		ENGINE_CHECK((listed(101) == std::vector<std::int64_t>{0, 100, 4}));
+		ENGINE_CHECK((listed(51) == std::vector<std::int64_t>{0, 50, 4}));
+	}
+	std::filesystem::remove_all(folder);
+}
+
 ENGINE_TEST(script_check_reads_the_line_from_where_lua_says_not_from_the_text)
 {
 	const auto folder = scratch("script_line");

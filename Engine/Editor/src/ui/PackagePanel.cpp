@@ -12,6 +12,7 @@ std::string megabytes(std::uint64_t bytes) {
     std::snprintf(text, sizeof text, "%.1f MB", double(bytes) / (1024.0 * 1024.0));
     return text;
 }
+constexpr std::size_t most_logged_findings = 100;
 std::string text_of(const std::filesystem::path &path) {
     const auto text = path.u8string();
     return {reinterpret_cast<const char *>(text.data()), text.size()};
@@ -131,6 +132,13 @@ void EditorUI::finish_package() {
         last_package = "cancelled";
         notify(Severity::Info, "Package Project: cancelled. The folder is as it was.");
         return;
+    }
+    // The script checker's advice on the packaged scripts, which stopped nothing: a line each in the log, linked to its place.
+    const auto lines = package::finding_lines(finished->script_findings, most_logged_findings);
+    for (const auto &line : lines) {
+        const auto script = line.script.empty() ? Result<assets::AssetId>(fail(ErrorCode::NotFound, "")) : session.script_named(std::string(EditorSession::game_mount) + "/" + line.script);
+        log(line.warning ? Severity::Warning : Severity::Info, "Package Project: " + line.text,
+            script ? LogLink::script(script.value().value, line.line > 0 ? line.script + ":" + std::to_string(line.line) : line.script, line.line) : LogLink{});
     }
     if (!finished->result) {
         last_package = "failed";

@@ -19,8 +19,8 @@ target_link_libraries(engine_scripting PUBLIC engine::assets engine::core PRIVAT
 gameengine_target_defaults(engine_scripting)
 set_target_properties(engine_scripting PROPERTIES FOLDER "Engine")
 
-# The script checker (Milestone 13): reads scripts without running them. A library of its own: the editor will link it, the
-# player and its phone builds do not. It uses neither Lua nor the engine; what it knows of the API is docs/lua/engine.lua,
+# The script checker (Milestone 13): reads scripts without running them. A library of its own: Package Project and the
+# editor link it, the player and its phone builds do not. It uses neither Lua nor the engine; what it knows of the API is docs/lua/engine.lua,
 # put into it here.
 set(_stub "${CMAKE_SOURCE_DIR}/docs/lua/engine.lua")
 set(_stub_source "${CMAKE_CURRENT_BINARY_DIR}/engine_stub.cpp")

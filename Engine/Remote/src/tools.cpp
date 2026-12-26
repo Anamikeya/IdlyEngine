@@ -202,6 +202,8 @@ constexpr std::array tools{
              false, true},
     ToolSpec{"script_check", "Scripts",
              "Compiles Lua text as the script would be, without saving: its errors with lines, or the properties it declares. "
+             "findings are the script checker's: misspelled names, wrong arguments and names the project lacks, each with its "
+             "line, column and a suggestion; advice, so ok can be true beside them. "
              "An animation graph's text (.animgraph) is read as it would be saved: its error with the line, or its states, "
              "parameters and transitions; with model, the clips it names that the model lacks. A new Scripts/<name>.lua or "
              "<folder>/<name>.animgraph can be checked before script_write makes it.",
@@ -211,8 +213,16 @@ constexpr std::array tools{
              R"("model":{"type":"string","description":"For a graph: a model's path or hex id whose clips the graph's clip names are checked against."})"
              R"(},"required":["asset","text"],"additionalProperties":false})",
              false, true},
+    ToolSpec{"scripts_check", "Scripts",
+             "Checks every Lua script of the project as saved: those with an error (they would not run) or findings, as script_check "
+             "gives them, and how many are clean.",
+             R"({"type":"object","properties":{)"
+             R"("limit":{"type":"integer","minimum":1,"maximum":1000,"description":"At most this many findings in all (default 200); the counts are always of the whole project."})"
+             R"(},"additionalProperties":false})",
+             false, true},
     ToolSpec{"script_write", "Scripts",
-             "Checks Lua text, then saves it as the script's file; in Play the running scripts reload it. An animation graph's "
+             "Checks Lua text, then saves it as the script's file; in Play the running scripts reload it. Its findings (as "
+             "script_check gives them) do not stop the save. An animation graph's "
              "text is checked and saved the same way, and the animators using it start it again from the next frame. "
              "Overwriting an existing file needs confirm: true (its old text comes back in the result); a new "
              "Scripts/<name>.lua or <folder>/<name>.animgraph is created.",

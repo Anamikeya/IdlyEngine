@@ -878,6 +878,7 @@ std::string EditorUI::script_fields() const {
     return " script_open=" + open + " script_unsaved=" + std::to_string(script_unsaved() ? 1 : 0) + " script_problem_line=" + std::to_string(e.problem_line) +
            " script_focused=" + std::to_string(e.focused ? 1 : 0) + " script_cursor=" + std::to_string(e.text ? e.text->GetMainCursorPosition().line + 1 : 0) +
            " script_lines=" + std::to_string(e.text ? e.text->GetLineCount() : 0) + " script_problems=" + std::to_string(problems == script_problems.end() ? 0 : problems->second.size()) +
+           " script_findings=" + std::to_string(e.checked.findings.size()) +
            " script_instances=" + std::to_string(session.script_instances().size()) + " script_panel=" + std::to_string(show_script ? 1 : 0) +
            " primary_script=" + primary_script + " primary_pos=" + primary_pos;
 }

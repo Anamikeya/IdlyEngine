@@ -367,6 +367,45 @@ ENGINE_TEST(a_timed_run_records_script_costs_only_when_asked)
 	fs::remove_all(folder);
 }
 
+// Milestone 13, slice 2c: the real panel, in a window never shown, lists the findings of the script it opens and marks its
+// rows; and --package, with no window at all, prints them and packages the game. What they say is tested without either.
+ENGINE_TEST(the_hidden_editor_lists_a_scripts_findings_and_package_prints_them)
+{
+	const auto folder = scratch("script_findings");
+	write_file(folder / "Game.project", "ENGINE_PROJECT 1\nname \"Slip\"\nstart_scene \"main.scene\"\n");
+	write_file(folder / "main.scene", "ENGINE_SCENE 8 2 1\nENTITY 1 0 \"Gate\" 0 0 0 0 0 0 1 1 1 1\nCOMPONENTS 1\nSCRIPT 1 00000000000000aa \"Scripts/Gate.lua\" 0\n");
+	fs::create_directories(folder / "Assets" / "Scripts");
+	write_file(folder / "Assets" / "Scripts" / "Gate.lua", "local Gate = {}\nfunction Gate:tick(dt)\n\tengine.gmae.win()\nend\nreturn Gate\n");
+	write_file(folder / "Assets" / "Scripts" / "Gate.lua.meta", "version = 1\nid = 00000000000000aa\n");
+	const auto capture = [&](const std::wstring &script) {
+		const auto map = folder / "map.txt";
+		fs::remove(map);
+		const auto run = engine::test::run_child(fs::path(ENGINE_EDITOR_EXE).wstring(), {L"--hidden", L"--config-dir", (folder / "cfg").wstring(), L"--scene", (folder / "main.scene").wstring(),
+			L"--open-script", script, L"--ui-map", map.wstring(), L"--screenshot", (folder / "shot.ppm").wstring(), L"--screenshot-frame", L"240"}, {}, {}, 120000);
+		ENGINE_REQUIRE(run.started);
+		ENGINE_CHECK_EQ(run.exit_code, DWORD(0));
+		return std::pair{read_file(map), run.err};
+	};
+	const auto [marks, err] = capture(L"Scripts/Gate.lua:3");
+	ENGINE_CHECK(err.empty());
+	for (const char *mark : {"Script.Text", "Script.Findings", "Script.Finding.0"})
+		if (marks.find(mark) == std::string::npos) engine::test::report_failure(__FILE__, __LINE__, std::string("the panel has no ") + mark + ":\n" + marks);
+	ENGINE_CHECK(marks.find("Script.Finding.1") == std::string::npos);
+	const auto [none, missing] = capture(L"Scripts/Gone.lua");
+	ENGINE_CHECK(missing.find("--open-script") != std::string::npos && missing.find("/Game/Scripts/Gone.lua") != std::string::npos);
+	ENGINE_CHECK(none.find("Script.Findings") == std::string::npos);
+
+	const auto packaged = engine::test::run_child(fs::path(ENGINE_EDITOR_EXE).wstring(), {L"--package", folder.wstring(), (folder / "out").wstring()}, {}, {}, 120000);
+	ENGINE_REQUIRE(packaged.started);
+	if (packaged.err.find("not beside the editor") == std::string::npos) { // The player is built with everything, not with this test.
+		if (packaged.exit_code != 0) engine::test::report_failure(__FILE__, __LINE__, "--package exited with " + std::to_string(packaged.exit_code) + ": " + packaged.err);
+		ENGINE_CHECK(fs::exists(folder / "out" / "Slip.exe"));
+	}
+	ENGINE_CHECK(packaged.out.find("warning: Scripts/Gate.lua:3:9: ") != std::string::npos);
+	ENGINE_CHECK(packaged.out.find("did you mean 'game'?") != std::string::npos);
+	fs::remove_all(folder);
+}
+
 ENGINE_TEST(the_hidden_editor_draws_a_deep_chain_in_folders_nested_deep)
 {
 	// The editor's folders (its view state, never content) drew themselves recursively too. 1,000 folders each in the one

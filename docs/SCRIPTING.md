@@ -11,7 +11,8 @@ To run it, select an entity and use **Add Component > Script** (with the script 
 ## Editing and changing scripts while playing
 
 Double-click a script in the Asset Browser to open it in the **Script Editor**. Its text is checked a moment after you
-stop typing, and a mistake is marked at its line before anything is saved. **Ctrl+S** saves it. Any other editor works
+stop typing, and a mistake is marked at its line before anything is saved: in red what Lua refuses, in amber what the
+checker advises (below). **Ctrl+S** saves it. Any other editor works
 too: **Open in External Editor** opens the file at the cursor's line, VS Code by default.
 
 Saving while playing changes the running game within half a second, with no restart: every entity running the script
@@ -270,9 +271,17 @@ asks with `script_profile` (`docs/MCP.md`, "What scripts cost"); the player writ
 
 ## What the checker finds
 
-The engine has a checker of its own that reads a script without running it (Milestone 13, `engine_script_check`). **So far
-it is a library with tests only:** nothing shows its findings yet; the Script Editor, MCP and Package Project get them in
-the next slice. A finding is advice. It never blocks a save, Play or a package.
+The engine has a checker of its own that reads a script without running it (Milestone 13). A finding is advice. It never
+blocks a save, Play or a package. They are shown:
+
+- **in the Script Editor**, a moment after you stop typing: a list above the text, whose rows go to the place, and amber
+  lines. A line with an error too is red. The text is checked again within about a second when what the project has changes: an action or axis in `Game.project`, a
+  script or asset made, renamed or deleted, or a scene the script names. A script or asset that another program adds counts after **Rescan** in the Asset Browser;
+- **in the Message Log when Play or Simulate starts:** one line with the number of warnings in the scripts that run then, the modules they require included, and the
+  first of them. Hints are not counted, and Restart does not say it again;
+- **over MCP:** `script_check` and `script_write` give them for one text, `scripts_check` for the whole project (`docs/MCP.md`);
+- **by Package Project,** in the Message Log, and by `engine_editor --package` on its output: those of the scripts that go
+  into the package.
 
 | Code | What it finds |
 |---|---|

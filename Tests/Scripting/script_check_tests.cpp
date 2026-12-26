@@ -1240,6 +1240,15 @@ ENGINE_TEST(scripts_inside_tests_have_the_findings_written_here)
 			"True: nothing sets self.step. The test never gets there: the engine gives tick no second argument."},
 		{"script_world_tests.cpp", "found[#found + 1] = try(function() e:set_param(\"speed\", \"fast\") end)", "param-type-mismatch",
 			"The test: a parameter is a number or a boolean."},
+		// Slice 2c's tests of who shows the findings plant the mistakes they look for.
+		{"editor_script_tests.cpp", "engine.gmae.win()", "undefined-field", "The test: found as it is typed."},
+		{"editor_script_tests.cpp", "print(coutn)", "undefined-global", "The test: a script that nothing runs."},
+		{"editor_script_tests.cpp", "return { f = function() return coutn end }", "undefined-global", "The test: a module's mistake."},
+		{"editor_script_tests.cpp", "print(self.nothing, m)", "unset-field", "The test: a hint alone."},
+		{"editor_remote_tests.cpp", "engine.gmae.win()", "undefined-field", "The test: found over MCP."},
+		{"editor_remote_tests.cpp", "print(self.nothing)", "unset-field", "The test: a hint over MCP."},
+		{"package_tests.cpp", "engine.gmae.win()", "undefined-field", "The test: found in a package."},
+		{"editor_limits_tests.cpp", "engine.gmae.win()", "undefined-field", "The test: shown by the hidden editor and by --package."},
 	};
 	// Plain Lua, without the engine's names: the parser's tests and this file's own mistakes, sol2's, the fibers'.
 	const std::set<std::string> not_the_engines{"script_check_tests.cpp", "lua_smoke_tests.cpp", "fiber_trial_tests.cpp"};
@@ -1571,20 +1580,21 @@ ENGINE_TEST(what_is_not_certain_is_not_a_finding)
 		expect_nothing(text, text);
 }
 
-// The player and the games run scripts and never check them: the checker's words are in this program and not in theirs.
+// Criterion 12 of Milestone 13's plan. The player and the games run scripts and never check them: words of each part of the
+// checker (its rules, its parser, and the stub file it has in it) are in this program and not in theirs.
 ENGINE_TEST(the_player_does_not_hold_the_checker)
 {
-	const std::string word = std::string("near-") + "callback";
-	const auto holds = [&](const fs::path& program) {
+	const std::vector<std::string> words{std::string("near-") + "callback", std::string("nested too ") + "deeply at ", std::string("---@alias engine.") + "SceneName"};
+	const auto held = [&](const fs::path& program) {
 		const std::string bytes = read_file(program);
 		ENGINE_CHECK(bytes.size() > 100'000);
-		return contains(bytes, word);
+		return std::ranges::count_if(words, [&](const std::string& word) { return contains(bytes, word); });
 	};
-	ENGINE_CHECK(holds(GAMEENGINE_TEST_THIS_PROGRAM));
+	ENGINE_CHECK_EQ(held(GAMEENGINE_TEST_THIS_PROGRAM), std::ptrdiff_t(words.size()));
 	for (const char* program : {GAMEENGINE_TEST_PLAYERS ""}) {
 		if (!*program) continue;
 		std::printf("%s\n", program);
-		if (holds(program)) report(program, "holds the script checker");
+		if (held(program)) report(program, "holds the script checker");
 	}
 }
 
@@ -1664,7 +1674,7 @@ ENGINE_TEST(names_the_project_lacks_are_found)
 {
 	const auto list = [](std::vector<std::string> names) {
 		NameList made;
-		made.names = names;
+		made.names = [names] { return names; };
 		made.has = [names](std::string_view name) { return std::find(names.begin(), names.end(), name) != names.end(); };
 		return made;
 	};

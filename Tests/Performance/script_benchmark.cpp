@@ -2,8 +2,9 @@
 // about them. The real scene, command bus, Box3D world and script runtime, ticked as a play session ticks them, with
 // cubes like those of the sample's script_stress scene, each running a script, and no game.
 //
-//   script_benchmark [--entities 500] [--ticks 600] [--record] [--script <file>]...
+//   script_benchmark [--entities 500] [--ticks 600] [--record] [--only <name>] [--script <file>]...
 //
+// --only runs one of its scripts and nothing else, for many short runs in turn.
 // It times, per tick: the scripts' calls before physics (ScriptWorld::pre_physics, applying what they changed
 // included), physics (which syncs the scene and steps), and the calls after it (late_tick, which none of these
 // scripts has). Six scripts tell the costs apart: one whose tick does nothing, one that does the Mover's arithmetic
@@ -213,20 +214,22 @@ int main(int argc, char** argv)
 	try {
 		int count = 500, ticks = 600;
 		bool record = false;
+		std::string only;
 		std::vector<std::string> extra; // --script <file>: times a script of your own too, with the Mover's properties.
 		for (int i = 1; i < argc; ++i) {
 			if (!std::strcmp(argv[i], "--entities") && i + 1 < argc) count = std::atoi(argv[++i]);
 			else if (!std::strcmp(argv[i], "--ticks") && i + 1 < argc) ticks = std::atoi(argv[++i]);
 			else if (!std::strcmp(argv[i], "--record")) record = true;
+			else if (!std::strcmp(argv[i], "--only") && i + 1 < argc) only = argv[++i];
 			else if (!std::strcmp(argv[i], "--script") && i + 1 < argc) extra.emplace_back(argv[++i]);
-			else throw std::runtime_error("usage: script_benchmark [--entities N] [--ticks T] [--record] [--script <file>]...");
+			else throw std::runtime_error("usage: script_benchmark [--entities N] [--ticks T] [--record] [--only <name>] [--script <file>]...");
 		}
 		if (count < 1 || count > 20000 || ticks < 1) throw std::runtime_error("--entities is 1 to 20000 and --ticks at least 1");
 		std::printf("entities %d\nticks %d\nrecording %s\n", count, ticks, record ? "on" : "off");
-		time_the_clock();
+		if (only.empty()) time_the_clock();
 
 		// The command bus alone: a snapshot, and one tick's moves of every cube, with no script.
-		{
+		if (only.empty()) {
 			Scene scene;
 			commands::CommandBus bus{scene, 0};
 			const commands::Context context{"benchmark", 3};
@@ -260,6 +263,8 @@ int main(int argc, char** argv)
 		std::vector<std::pair<std::string, std::string>> scripts{
 			{"empty", empty_script()}, {"math", math_script()}, {"read", read_script()}, {"write", write_script()}, {"mover", mover}, {"none", no_tick_script()}};
 		for (const auto& file : extra) scripts.emplace_back(file, read_file(file));
+		if (!only.empty()) std::erase_if(scripts, [&](const auto& script) { return script.first != only; });
+		if (scripts.empty()) throw std::runtime_error("no script " + only);
 		for (const auto& [name, text] : scripts) {
 			const Times t = run_scripts(text, count, ticks, record);
 			std::printf("%-5s instances %zu errors %zu | first tick %.3f ms | scripts before physics %.4f ms mean %.4f max | physics %.4f ms | "

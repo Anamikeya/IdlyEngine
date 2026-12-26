@@ -124,3 +124,41 @@ these). The first check also reads the stub file, 0.4 ms. An unoptimised build t
 
 **Who links it:** still only the two test programs. `the_player_does_not_hold_the_checker` looks for a word of the checker in the files `engine_player.exe` and `dead_signal.exe`. No link command of `engine_player`, `dead_signal`, `engine_editor` or the phone's three
 packages names it (`ninja -t commands`). It compiles for Android without a warning; it was not run there.
+
+# Slice 2c: where the findings are shown
+
+Measured 2026-12-26 on the same PC (Ryzen 7 5800X; the hidden editor draws with a GeForce RTX 3080), Release. No window was shown.
+
+| File | What it is |
+|---|---|
+| `panel_capture.py`, `editor_findings.png`, `editor_findings_played.png`, `message_log.png` | A project with six slips in its one script, in a hidden editor: the Script Editor; the same after the running script stopped at line 9; the Message Log when Play starts. It also prints what `--package` says |
+| `package_output.txt` | That output, without the list of files |
+| `mcp_times.py`, `mcp_times.txt` | How long the checks take in the editor, asked over MCP |
+| `panel_follows_project.py`, `project_before.png`, `project_after.png` | The Script Editor when the project changes and the text does not (below) |
+| `shown_mutations.py`, `shown_mutations.txt` | What this slice adds broken in 40 places, one at a time, on copies: which test fails for each |
+
+**Looked at in the captures.** The list has the warnings in amber and the hint in grey, its lines are amber in the text, and line 9, which has a finding and
+an error, is red. The Message Log's line links to `/Game/Scripts/Gate:9`. **A first version hid the text:** the list took five
+rows, and in the panel's usual low place under the viewport that left one row of the script. It now takes at most a third of the room, so there it
+shows one row and scrolls. Clicks were not tried with a mouse: a row's click sets the line and column that a tested function works out, and `--open-script` goes to a line the same way.
+
+**After the review.** The panel checked again only when the text changed, so a finding about the project's names stayed after the project had been mended. Now it follows the
+project: in `project_before.png` the script has 3 warnings, a missing action, scene and script; in `project_after.png` the action was written into `Game.project` and the scene made while the editor
+ran, 8.7 s before the picture, and only the script's is left. And `scripts_check` counted findings it did not list against its limit, so with a script of over 100 findings it left scripts out too early. Both have tests.
+The times below are from before these two changes; `script_check`, `scripts_check` and Play do the same work as then. What the look once a second costs was not measured: it reads one file time and looks for the scenes named.
+
+**Times** (load 6 to 9 % just before), medians, with the relay and the wait for the editor's next frame in them:
+
+| | Median | Most |
+|---|---|---|
+| A call that does next to nothing (`editor_status`) | 1.0 ms | 2.5 ms |
+| `script_check` of 52 lines, Lua's check and the checker | 1.5 ms | 3.6 ms |
+| `scripts_check` of 200 scripts | 134 ms | 136 ms |
+| Play of a scene that runs these 200 scripts | 80 ms | 82 ms |
+
+The editor does nothing else during the 134 ms: it runs MCP calls between two frames. How much of the 80 ms is the checker was not measured apart; it is less than the
+134 (reasoned: `scripts_check` compiles and runs each script in a Lua state of its own as well). The Script Editor makes the same check as `script_check` once after
+each pause in typing. No target was set for any of these.
+
+**Not a finding but a refusal:** Package Project has refused a scene that `load_scene` names and the project lacks since
+Milestone 7, and still does; the checker's `unknown-name` for it is listed beside that.

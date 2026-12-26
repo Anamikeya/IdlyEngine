@@ -134,8 +134,9 @@ sentence saying why; an unknown tool or a broken message is a JSON-RPC error.
 | | `material_create` | A new `materials/<name>.material` (never over an existing one), with `text` values over the defaults |
 | | `material_set` | Changes a material's values: `text` lines `key value` as the file holds them; only those named change. Saved, and one step `MCP: Edit Material <name>`: Undo writes the old values back. Refused in Play: a file would outlive Stop |
 | Scripts | `script_read` | A script's or an animation graph's (`.animgraph`) text as its file holds it |
-| | `script_check` | Compiles `text` as the script would be, without saving: `{"ok":false,"error":...,"line":n}` or its declared properties and callbacks. A script not made yet is named by the path `script_write` will give it (`"Scripts/Door.lua"`), so a new script can be checked first; the result then says `"new": true`. A graph's text is read as it would be saved: `{"ok":false,"kind":"animgraph","error":...,"line":n}`, or `"ok":true` with its `start`, `states` (name, kind, clips, loop), `parameters` (name, type, `from`), `transitions` (each as its line) and `clips`. With `model` (a model's path or id) it also gives `missing_clips`: each state whose clip the model lacks, which would hold the rest pose |
-| | `script_write` | Checks `text`, then saves it; in Play the running scripts reload it. A new `Scripts/<name>.lua` is created; overwriting an existing script needs `confirm: true`, and the result holds its `previous_text`. Text that does not compile is not saved. Not an undo step. A graph is written the same way, comments kept: a new one is created by its extension (`"Animation/Hero.animgraph"`, any folders), text that does not read is not saved, and the animators using it start it again from the next frame, in Play too |
+| | `script_check` | Compiles `text` as the script would be, without saving: `{"ok":false,"error":...,"line":n}` or its declared properties and callbacks. A script not made yet is named by the path `script_write` will give it (`"Scripts/Door.lua"`), so a new script can be checked first; the result then says `"new": true`. A graph's text is read as it would be saved: `{"ok":false,"kind":"animgraph","error":...,"line":n}`, or `"ok":true` with its `start`, `states` (name, kind, clips, loop), `parameters` (name, type, `from`), `transitions` (each as its line) and `clips`. With `model` (a model's path or id) it also gives `missing_clips`: each state whose clip the model lacks, which would hold the rest pose. A script's result has `findings` too (below) |
+| | `scripts_check` | Checks every Lua script of the project as saved, for errors and `findings` (below). The counts `checked`, `clean`, `errors` (scripts that would not run), `warnings` and `hints` are of the whole project; `scripts` lists those with something to say, errors first, then by path, each with `path`, `id`, `ok`, `error` and `line` if it has one, and `findings`; at most `limit` findings in all (200), and `scripts_left_out` says how many scripts are not listed |
+| | `script_write` | Checks `text`, then saves it; in Play the running scripts reload it. A new `Scripts/<name>.lua` is created; overwriting an existing script needs `confirm: true`, and the result holds its `previous_text`. Text that does not compile is not saved; text with `findings` (below) is. Not an undo step. A graph is written the same way, comments kept: a new one is created by its extension (`"Animation/Hero.animgraph"`, any folders), text that does not read is not saved, and the animators using it start it again from the next frame, in Play too |
 | Play | `game_state` | In Play, the running game's state as the headless runner writes it (`docs/PLAYER.md`, "Headless"), with its `animators` (each graph's state, clip and parameters) and with `content_problems` from the last frame the editor drew (an animator that cannot play, an animator's graph that cannot be read or names a clip its model lacks); while editing, `{"play_state":"editing"}` |
 | | `script_profile` | What each script of the run costs, the costliest first, while it runs and after Stop until the next Play: `by` `script` (default; each row also names its costliest callback and entity), `callback` or `instance`; `sort` by `time` (default), `instructions` or `allocations`; only the last `ticks` (1 to 300, by script only), one `script`, at most `limit` rows (20). See "What scripts cost" below |
 | | `play` | Starts Play and the game, as the Play button does but without taking the mouse; resumes when paused |
@@ -144,6 +145,23 @@ sentence saying why; an unknown tool or a broken message is a JSON-RPC error.
 | | `game_input` | `hold` actions for `ticks` ticks, `press` actions on the first, `axes` (an object of the game's axis names and values from -1000 to 1000, a stick giving -1 to 1) for all of them, and `look` (mouse x and y, `look_sensitivity` radians a unit) on the first; then lets go. The ticks run at once, between two frames; a game that was playing carries on, a paused one stays paused. The actions and axes are the game's own (`input_action` and `input_axis` in `Game.project`, `docs/PLAYER.md`); without any, `MoveForward`, `MoveBack`, `MoveLeft`, `MoveRight`, `Jump`, `Sprint`, `Fire`, `Reload`, `Interact`, `Shoulder` and the axes `move_x`, `move_y`, `look_x`, `look_y`. The fixed action names are always accepted. A `look_x` or `look_y` axis turns as a stick held there, `1000` units a second times its value. A scene with scripts and no built-in game takes it too |
 | View | `viewport_capture` | The viewport as the last frame drew it: an MCP image (`type: "image"`, base64 PNG) at most `width` (at most 1024) pixels wide, and its size as text. Drawn again from the viewport's own target, so it works when the window is covered or hidden |
 | | `camera_focus` | Frames `ids` in the editor's view, as Focus Selected does; the selection is left as it was |
+
+### What the script checker finds
+
+`script_check`, `script_write` and `scripts_check` give the script checker's `findings` (Milestone 13): misspelled names of
+the engine, wrong arguments, scripts, assets, scenes, actions and axes the project does not have. `docs/SCRIPTING.md`, "What the
+checker finds", has every code and what the checker does not see.
+
+```json
+{"ok":true,"properties":[],"callbacks":["tick"],
+ "findings":[{"line":3,"column":9,"code":"undefined-field","severity":"warning",
+              "message":"engine has no 'gmae'; did you mean 'game'?","suggestion":"game"}]}
+```
+
+- They are advice. `ok` says what it said before, whether the script would run, and nothing is refused for a finding. A `hint` is less sure than a `warning`.
+- `line` and `column` count from 1, the column in bytes. `suggestion` is what to write instead, or empty.
+- At most 100 a script; `findings_left_out` says how many more there are.
+- `not_analysed` says why the checker did not look (text that is no Lua, over 256 KB, or nested very deeply). Then an empty list means nothing.
 
 ### Component text
 

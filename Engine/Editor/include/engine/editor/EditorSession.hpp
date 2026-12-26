@@ -124,6 +124,7 @@ struct FinishedPackage {
     std::string game;
     Result<package::PackageReport> result = fail(ErrorCode::InvalidState, "Not packaged");
     std::vector<std::string> problems; // Every problem of the plan, when it had any; result names the first few.
+    std::vector<package::ScriptFindings> script_findings; // The checker's advice on the packaged scripts; it stops nothing.
     bool cancelled = false;            // Cancel stopped it, and the folder is as it was.
 };
 
@@ -907,6 +908,30 @@ public:
     Result<scripting::ScriptInfo> check_script(assets::AssetId, std::string_view text) const;
     // The same for a script not made yet, by the path it will have under the asset folder ("Scripts/Door.lua").
     Result<scripting::ScriptInfo> check_new_script(std::string_view path, std::string_view text) const;
+    // What the script checker says about a script's text (Milestone 13, scripting/script_check.h): misspelled names, wrong
+    // arguments and names the project does not have. Runs nothing. Advice only: nothing here refuses a text for it.
+    // With `asked`, it also notes what of the project the answer goes by, for script_findings_stale.
+    struct FindingsAsked {
+        std::filesystem::path project;
+        std::uint64_t scans = 0;                            // Of the asset catalogue: scripts and assets.
+        std::filesystem::file_time_type settings{};         // Game.project's, for its actions and axes.
+        std::vector<std::pair<std::string, bool>> scenes;   // Each scene the text names, and whether it was there.
+    };
+    scripting::check::Checked script_findings(std::string_view text, FindingsAsked *asked = nullptr) const;
+    // True when the project has changed so that the same text may now have other findings. Reads the time of Game.project
+    // and looks for the scenes named: for once in a while, not for every frame.
+    bool script_findings_stale(const FindingsAsked &asked) const;
+    // The project's scripts as saved, by path, each checked both ways.
+    struct CheckedScript {
+        assets::AssetId id;
+        std::string path; // Under the asset folder: "Scripts/Gate.lua".
+        std::string error; // Why it would not run (check_script); else empty.
+        scripting::check::Checked checked;
+    };
+    std::vector<CheckedScript> check_project_scripts() const;
+    // The script a package name means now, for opening it from a report that names it ("/Game/Scripts/Gate"): followed to
+    // where it was moved, and an error that says so when it is gone.
+    Result<assets::AssetId> script_named(const std::string &package_name) const;
     // In Play: loads again every script and module whose file changed since it was loaded, whoever changed it.
     // update() calls it twice a second; each reload is reported as a printed line or a script error.
     void reload_changed_scripts();
@@ -1059,6 +1084,9 @@ private:
     std::optional<runtime::SceneView::RagdollBuild> ragdoll_build(EntityId, std::string &problem) const;
     // on_stop for the run's scripts, before the run ends, and what they cost kept for script_report().
     void stop_scripts();
+    // One line for the Message Log about the warnings the checker has on the scripts a Play starts with; none without any.
+    void note_script_findings();
+    scripting::check::ProjectNames script_names() const; // What the project has, for the checker.
     void collect_script_messages();
     std::vector<scripting::ScriptError> script_errors_;
     std::vector<scripting::ScriptError> recent_script_errors_;

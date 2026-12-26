@@ -231,8 +231,8 @@ says what each number means; `src/script_recorder.h` does the adding).
   grow with the length of a game (its cost stays in that row, also over a reload).
 - **A hot reload starts that script's numbers again**, and `ScriptProfile::ticks` and `tick_time` with them: the ticks since,
   and the time of all scripts in those. A share is `in_ticks().own.time` of that `tick_time`, not of the whole run's.
-- **Cost:** 55 to 57 ns a call while recording in `script_benchmark --record` with an empty script, 68 to 135 with the Mover
-  script by series, and 120 to 145 in the editor on the Mover scene, all but the first with much spread (Ryzen 7 5800X,
+- **Cost:** 64 ns a call while recording in `script_benchmark --record` with an empty script and 79 with the Mover script (medians of
+  100 rounds on a quiet PC, slice 2c; shorter series had said 68 to 135 for Mover), and 120 to 145 in the editor on the Mover scene, with much spread (Ryzen 7 5800X,
   `docs/evidence/m13-profile`). About 20
   of it is the one read of the clock; the rest was not measured apart; on scripts that touch much memory it is more,
   as the recorder's rows then have to come back into the cache (reasoned). In `tick` and `late_tick` a call begins
@@ -259,6 +259,12 @@ seven kinds of correct script with a false finding, now in `script_check_tests`.
   type (`add_score(5, 5)`) counts as not given. Both stay as they are, since games run with them; the checker reports both.
 - **It ends, whatever the text:** the parser limits size and depth, passes and rounds are limited, and so is the search for
   names to suggest. The same text always gives the same findings: no clock and no order of a hash table decides.
+- **Where it runs** (slice 2c). `EditorSession` asks it, so the Script Editor, MCP and the tests see one answer, and so does `plan_cook`;
+  the player links neither. The names of a project come from `engine::package::script_names` for both, looked up as the
+  runtime looks them up, and the lists of names to suggest from are made only when a name is missing. Its findings are
+  kept apart from Lua's errors all the way: `ok`, a save, Play and a package go by Lua alone. MCP, Play and Package Project check afresh each time. The
+  Script Editor keeps its findings, with a note of what of the project they went by (`FindingsAsked`: the catalogue's scan count, the time of `Game.project`, each scene the
+  text names), and asks once a second whether that still holds (`script_findings_stale`).
 
 ## Not built
 

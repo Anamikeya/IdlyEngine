@@ -147,3 +147,19 @@ seen once, its log is not kept), copy every instance and look up its name, and a
 a name too long for its column is cut too, and is whole in the row's tooltip (tested, not captured). Clicks (opening a row,
 sorting, selecting, opening a script) were not tried with a mouse; what they call is tested without a window, but for opening a
 script.
+
+# Slice 2c: criterion 6 measured again
+
+`record_series.py`, `record_series.txt`. **Recording a call costs 79 ns on the Mover script (95 % interval 72 to 85) and 64 ns on the
+empty one (63 to 66): the limit of 100 ns is met, and this settles it.** Ryzen 7 5800X, no GPU work, Release; the code is slice 2c's, with 1c's flag in it.
+
+Each of 100 rounds ran the script three times, each time in a process of its own and in an order drawn for the round: not
+recorded, recorded, and not recorded again. The figure is the median of the rounds' differences, and its interval comes from 10,000 resamples of
+the rounds. The PC was quiet: 7 to 16 % of the CPU just before and after, 14 % in the middle of a run, of which this program is about 6.
+The two runs without recording differ by -4.4 ns (-10 to 3) on Mover and -0.2 (-1.4 to 1.0) on the empty script, so the method says about 0 where
+there is nothing.
+
+**Why the earlier series disagreed:** one round's difference on Mover still runs from -44 to 439 ns, so 19 of 20 medians
+of 5 of them fall anywhere from 48 to 106 (worked out from these rounds); the higher ones came on a busier PC. Those series are kept above as they were.
+
+New for it: `script_benchmark --only <name>`, which runs one of its scripts and nothing else.
