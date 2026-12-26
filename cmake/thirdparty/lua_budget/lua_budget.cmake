@@ -31,6 +31,17 @@
 # Work whose size is known before it starts (string.rep, the table functions, a string about to be made, values about
 # to be moved) is charged before it runs, so a count of 2^62 stops at once.
 #
+# The three ways found in which a script could run Lua code with the hook off, so that no budget stopped it, are closed
+# here too (Milestone 13, slice gc):
+#
+#   lvm.c, lapi.c  a table locked with engine_lua_lock_gc (the engine's metatables) refuses any write of its "__gc", a
+#                  finalizer Lua runs with hooks off. Its other fields are written as ever. The lock is a spare bit of
+#                  the table's flags; a write looks at it where Lua already has the table in hand.
+#   lstate.c       a coroutine a budget error stopped inside the hook kept its hooks off, and then ran its pending
+#                  __close functions that way when it was closed. Closing turns them on again.
+#   engine_lua_raise (engine_lua_budget.c, no patched source)  the budget's error, raised inside the hook, called the
+#                  message handler a script gave xpcall. Only the host's own handler is called for it now.
+#
 # The engine's runtime installs the functions, which add the work to the call's and the tick's counts and raise the
 # usual "took too long" error when either is over (Engine/Scripting/src/script_runtime.cpp). Everything else in Lua is
 # the original. Resources stay untouched; configuring fails loudly if a source no longer has the text a change
@@ -297,6 +308,29 @@ function(gameengine_patch_lua_budget out_var lua_dir)
       return equal;
     }
 ]=])
+	# Writes of a string key: a table locked by engine_lua_lock_gc takes the long way, luaV_finishset, which checks it.
+	_gameengine_lua_budget_replace(_text "${_file}" [=[        if (luaV_fastget(L, upval, key, slot, luaH_getshortstr)) {
+          luaV_finishfastset(L, upval, slot, rc);]=] [=[        if (luaV_fastget(L, upval, key, slot, luaH_getshortstr)
+            && !engine_lua_locked(hvalue(upval))) {  /* GameEngine patch */
+          luaV_finishfastset(L, upval, slot, rc);]=])
+	_gameengine_lua_budget_replace(_text "${_file}" [=[            : luaV_fastget(L, s2v(ra), rb, slot, luaH_get)) {
+          luaV_finishfastset(L, s2v(ra), slot, rc);]=] [=[            : (luaV_fastget(L, s2v(ra), rb, slot, luaH_get)
+               && !engine_lua_locked(hvalue(s2v(ra))))) {  /* GameEngine patch */
+          luaV_finishfastset(L, s2v(ra), slot, rc);]=])
+	_gameengine_lua_budget_replace(_text "${_file}" [=[        if (luaV_fastget(L, s2v(ra), key, slot, luaH_getshortstr)) {
+          luaV_finishfastset(L, s2v(ra), slot, rc);]=] [=[        if (luaV_fastget(L, s2v(ra), key, slot, luaH_getshortstr)
+            && !engine_lua_locked(hvalue(s2v(ra)))) {  /* GameEngine patch */
+          luaV_finishfastset(L, s2v(ra), slot, rc);]=])
+	# A locked table comes here with its slot full too: such a write is raw, as the short way's is.
+	_gameengine_lua_budget_replace(_text "${_file}" [=[      lua_assert(isempty(slot));  /* slot must be empty */
+      tm = fasttm(L, h->metatable, TM_NEWINDEX);  /* get metamethod */]=] [=[      /* GameEngine patch: a locked table refuses its __gc, and may come here with its slot full */
+      if (l_unlikely(engine_lua_locked(h))) engine_lua_check_locked(L, key);
+      lua_assert(isempty(slot) || engine_lua_locked(h));
+      tm = isempty(slot) ? fasttm(L, h->metatable, TM_NEWINDEX) : NULL;  /* get metamethod */]=])
+	_gameengine_lua_budget_replace(_text "${_file}" [=[    if (luaV_fastget(L, t, key, slot, luaH_get)) {
+      /* execute 'luaV_finishfastset', but preserving the original 't']=] [=[    if (luaV_fastget(L, t, key, slot, luaH_get)
+        && !engine_lua_locked(hvalue(t))) {  /* GameEngine patch */
+      /* execute 'luaV_finishfastset', but preserving the original 't']=])
 	_gameengine_lua_budget_write("${_patched_dir}/lvm.c" "${_text}")
 	list(APPEND _patched_names lvm)
 
@@ -341,6 +375,37 @@ function(gameengine_patch_lua_budget out_var lua_dir)
 ]=])
 	_gameengine_lua_budget_write("${_patched_dir}/lzio.c" "${_text}")
 	list(APPEND _patched_names lzio)
+
+	# ---- lapi.c ----
+	set(_file "${lua_dir}/lapi.c")
+	file(READ "${_file}" _text)
+	_gameengine_lua_budget_replace(_text "${_file}" "${_core_include}" "${_core_include}${_budget_include}")
+	# The same writes made by C functions: lua_setfield, lua_setglobal, lua_settable, lua_rawset (rawset, sol2).
+	_gameengine_lua_budget_replace(_text "${_file}" [=[  if (luaV_fastget(L, t, str, slot, luaH_getstr)) {
+    luaV_finishfastset(L, t, slot, s2v(L->top.p - 1));]=] [=[  if (luaV_fastget(L, t, str, slot, luaH_getstr)
+      && !engine_lua_locked(hvalue(t))) {  /* GameEngine patch */
+    luaV_finishfastset(L, t, slot, s2v(L->top.p - 1));]=])
+	_gameengine_lua_budget_replace(_text "${_file}" [=[  if (luaV_fastget(L, t, s2v(L->top.p - 2), slot, luaH_get)) {
+    luaV_finishfastset(L, t, slot, s2v(L->top.p - 1));]=] [=[  if (luaV_fastget(L, t, s2v(L->top.p - 2), slot, luaH_get)
+      && !engine_lua_locked(hvalue(t))) {  /* GameEngine patch */
+    luaV_finishfastset(L, t, slot, s2v(L->top.p - 1));]=])
+	_gameengine_lua_budget_replace(_text "${_file}" [=[  luaH_set(L, t, key, s2v(L->top.p - 1));
+  invalidateTMcache(t);]=] [=[  if (l_unlikely(engine_lua_locked(t))) engine_lua_check_locked(L, key);  /* GameEngine patch */
+  luaH_set(L, t, key, s2v(L->top.p - 1));
+  invalidateTMcache(t);]=])
+	_gameengine_lua_budget_write("${_patched_dir}/lapi.c" "${_text}")
+	list(APPEND _patched_names lapi)
+
+	# ---- lstate.c ----
+	set(_file "${lua_dir}/lstate.c")
+	file(READ "${_file}" _text)
+	# An error raised in a hook leaves a coroutine's hooks off, and nothing turned them on before its __close functions.
+	_gameengine_lua_budget_replace(_text "${_file}" [=[  L->status = LUA_OK;  /* so it can run __close metamethods */
+]=] [=[  L->status = LUA_OK;  /* so it can run __close metamethods */
+  L->allowhook = 1;  /* GameEngine patch (cmake/thirdparty/lua_budget): with their hooks */
+]=])
+	_gameengine_lua_budget_write("${_patched_dir}/lstate.c" "${_text}")
+	list(APPEND _patched_names lstate)
 
 	set(_sources ${${out_var}})
 	foreach(_name IN LISTS _patched_names)

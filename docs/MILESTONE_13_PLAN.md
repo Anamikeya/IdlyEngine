@@ -580,6 +580,34 @@ Not cut: 1a-1c, 2a-2c (but for item 1) and, once approved, 3a-3e. If part 3 is n
 
 Started 2026-12-26, after Milestone 12's last slice (`8886570`). Each slice adds its entry here.
 
+**Slice gc, scripts cannot set a `__gc` (decision 10): done 2026-12-26.** Evidence in `docs/evidence/m13-gc/`.
+- **It did hang** (measured, Ryzen 7 5800X, Release, a headless player killed after 5 s): 25 of 34 probe cases. More ways
+  in than decision 10 names: also a type's own table (`Asset.__gc = f`), sol2's storage (a userdata among the globals),
+  and the metatable the instances of a script share (`getmetatable(self)`). After the slice none hangs.
+- **Refused:** `setmetatable` with a metatable that has a `__gc`, whatever it holds, and any write of `__gc` into the
+  engine's metatables and types, from Lua, `rawset` or sol2: "scripts cannot set __gc: Lua runs a finalizer outside the
+  instruction budget, so a loop in it would never be stopped". A `__gc` added to a metatable in use is no error; Lua never
+  calls it (`lua/lgc.c`, `luaC_checkfinalizer`; tested).
+- **How:** `Asset`'s metatable has a real `__gc`, so Lua's own assignment never asks anyone. The patched Lua sources
+  (`cmake/thirdparty/lua_budget`) can now lock a table's `__gc` (`engine_lua_lock_gc`, a spare bit of its flags), and the
+  runtime locks its metatables once they are made. Their other fields stay writable.
+- **A second hole, closed too:** `__close` functions count against the budget, but not in a coroutine the budget had
+  stopped: its hooks stayed off while it was closed (`lua/lstate.c`, `luaE_resetthread`), and a loop there hung as well.
+- **A third, found in the review and closed:** the budget's error, raised inside the hook, called the message handler a
+  script gave `xpcall`, with hooks off. `xpcall(function() error("x") end, function() while true do end end)` was enough
+  to hang. The budget's error no longer calls a script's handler; every other error does. Both holes go beyond decision
+  10's wording. They are of the same kind, and part 1's counts rely on the hook as well.
+- **Cost:** within a few per cent either way (`script_benchmark`, Ryzen 7 5800X, 7 runs each way, load 31 to 40 % from
+  other programs: Mover 1.417 ms a tick before, 1.412 after; reads +2.7 %, stores -4.3 %). A cost of a few per cent
+  cannot be ruled out: a new build of the interpreter moves the numbers as much.
+- Tests: four in `script_runtime_tests.cpp`, one in `lua_smoke_tests.cpp`. Each fix was taken out once, and its test
+  failed by name and ended. Full suite 1,196 of 1,196, no warnings; the Android build has none either (not run on a
+  device).
+- **Left open, both older than the slice** (read, not run: they may crash): a script can call `Asset`'s own finalizer by
+  hand (`getmetatable(Asset("a")).__gc(...)`), which would destroy its name twice, and can set sol2's storage globals to
+  nil. A crash, not a hang; for the user to decide.
+- For slices 1a and later: no script can have a `__gc` now, so the exact count's exception for it (2.1) falls away.
+
 Not checked while drafting: what a clock read costs on this PC, script costs since Milestone 12's library charges,
 fibers in practice, how sol2's plain functions treat extra arguments, how LuaLS does on our scripts, the web claims
 (sizes and licences), the lines marked *(once)*, and anything on the phone.

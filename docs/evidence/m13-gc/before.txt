@@ -1,0 +1,35 @@
+engine_player.exe, killed after 5 s
+control                                          ended    0.12 s  exit 0  
+plain_loop                                       ended    0.15 s  exit 0  took too long: more than 10000000 instructions in one call | /Game/Scripts/Probe:2: took too long: more than 10000000 instructions in one call | took too long: the scripts ran more than 20000000 instructions in this tick, 9999000 
+setmetatable                                     HUNG, killed at 5 s       
+setmetatable_at_stop                             HUNG, killed at 5 s       
+placeholder_then_function                        HUNG, killed at 5 s       
+rawset_then_setmetatable                         HUNG, killed at 5 s       
+added_after_setmetatable                         ended    0.09 s  exit 0  
+with___metatable                                 HUNG, killed at 5 s       
+in_a_coroutine                                   HUNG, killed at 5 s       
+in_loaded_text                                   HUNG, killed at 5 s       
+under_pcall                                      HUNG, killed at 5 s       
+library_function_as___gc                         HUNG, killed at 5 s       
+coroutine_as___gc                                ended    0.15 s  exit 0  
+asset_metatable                                  HUNG, killed at 5 s       
+asset_metatable_rawset                           HUNG, killed at 5 s       
+vec3_metatable                                   HUNG, killed at 5 s       
+entity_metatable                                 HUNG, killed at 5 s       
+string_metatable                                 ended    0.07 s  exit 0  
+string_metatable_on_a_table                      HUNG, killed at 5 s       
+asset_type                                       HUNG, killed at 5 s       
+vec3_type                                        HUNG, killed at 5 s       
+asset_type_by_its___newindex                     HUNG, killed at 5 s       
+asset_value                                      ended    0.08 s  exit 0  sol: cannot set (new_index) into this object: no defined new_index operation on usertype | /Game/Scripts/Probe:2: sol: cannot set (new_index) into this object: no defined new_index operation on usertype | Script error: /Game/Scrip
+type_storage_at_stop                             HUNG, killed at 5 s       
+own_instances_metatable                          HUNG, killed at 5 s       
+close_plain                                      ended    0.17 s  exit 0  took too long: more than 10000000 instructions in one call | /Game/Scripts/Probe:2: took too long: more than 10000000 instructions in one call | took too long: the scripts ran more than 20000000 instructions in this tick, 9999000 
+close_after_the_budget                           ended    0.15 s  exit 0  took too long: more than 10000000 instructions in one call | /Game/Scripts/Probe:2: took too long: more than 10000000 instructions in one call | took too long: the scripts ran more than 20000000 instructions in this tick, 9999027 
+close_in_a_wrapped_coroutine_after_the_budget    HUNG, killed at 5 s       
+close_of_a_coroutine_after_the_budget            HUNG, killed at 5 s       Script error: /Game/Scripts/Probe:2: took too long: the scripts ran more than 20000000 instructions in this tick, 9999000 of them in this call; the calls left in this tick are skipped; the most this tick: entity 5 (/Game/Scripts/P
+close_of_a_suspended_coroutine                   ended    0.17 s  exit 0  took too long: more than 10000000 instructions in one call | /Game/Scripts/Probe:2: took too long: more than 10000000 instructions in one call | took too long: the scripts ran more than 20000000 instructions in this tick, 9999000 
+handler_after_the_budget                         HUNG, killed at 5 s       
+handler_in_a_coroutine_after_the_budget          HUNG, killed at 5 s       
+handler_after_library_work                       HUNG, killed at 5 s       
+handler_of_an_ordinary_error                     HUNG, killed at 5 s       

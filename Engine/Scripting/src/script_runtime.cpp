@@ -222,6 +222,9 @@ struct ScriptRuntime::Impl {
 		log.set_function("info", [this](sol::variadic_args args, sol::this_state state) { print(state, args, false); });
 		log.set_function("warn", [this](sol::variadic_args args, sol::this_state state) { print(state, args, true); });
 		lua.set_function("require", [this](const std::string& name) { return require(name); });
+		lua_pushcfunction(L, &set_metatable);
+		lua_setglobal(L, "setmetatable");
+		lock_finalizers();
 		lua_sethook(L, &count_instructions, LUA_MASKCOUNT, hook_interval);
 		// Lua's patched sources charge their work here. Installed once for every runtime: the functions tell states of
 		// a runtime by their hook, and charge only the call that runs on this thread, so a Lua state made elsewhere (a
@@ -231,6 +234,64 @@ struct ScriptRuntime::Impl {
 	}
 
 	static Impl& of(lua_State* L) { return **static_cast<Impl**>(lua_getextraspace(L)); }
+
+	// ---- Finalizers ----------------------------------------------------------------------------------------------
+
+	// Lua runs a __gc function with hooks off, so the instruction budget never stopped a loop in one, and it hung the
+	// editor or the game (Milestone 13, slice gc; docs/evidence/m13-gc). So scripts cannot set one. Lua looks for it
+	// when a metatable is put on an object, and a script's own table gets one only through setmetatable: a __gc added
+	// to the metatable afterwards never runs. Metatables the engine puts on objects itself are locked instead.
+
+	// The base library's setmetatable, but it refuses a metatable with a __gc. Whatever the field holds: a placeholder
+	// marks the object too, and the function could be put in its place later.
+	static int set_metatable(lua_State* L)
+	{
+		const int type = lua_type(L, 2);
+		luaL_checktype(L, 1, LUA_TTABLE);
+		luaL_argexpected(L, type == LUA_TNIL || type == LUA_TTABLE, 2, "nil or table");
+		if (luaL_getmetafield(L, 1, "__metatable") != LUA_TNIL) return luaL_error(L, "cannot change a protected metatable");
+		lua_settop(L, 2);
+		if (type == LUA_TTABLE) {
+			lua_pushliteral(L, "__gc");
+			if (lua_rawget(L, 2) != LUA_TNIL) return luaL_error(L, "%s", ENGINE_LUA_NO_GC);
+			lua_pop(L, 1);
+		}
+		lua_setmetatable(L, 1);
+		return 1;
+	}
+
+	// Locks the __gc of every metatable made so far that a script can reach: sol2 keeps those of its values in the
+	// registry by name; a type's own table, with its metatable, and the storage behind it (a userdata) are globals; and
+	// strings have one. The other globals (_G, math, engine...) have no metatable and are none: they stay plain tables.
+	// The engine's finalizers, all C, stay where they are and go on working.
+	void lock_finalizers()
+	{
+		lua_State* L = lua.lua_state();
+		const auto lock_metatable = [L] {
+			if (!lua_getmetatable(L, -1)) return false;
+			engine_lua_lock_gc(L, -1);
+			lua_pop(L, 1);
+			return true;
+		};
+		const auto lock_fields = [L](const auto& lock) {
+			const int table = lua_gettop(L);
+			for (lua_pushnil(L); lua_next(L, table) != 0; lua_pop(L, 1))
+				if (lua_type(L, -2) == LUA_TSTRING) lock();
+			lua_pop(L, 1);
+		};
+		lua_pushvalue(L, LUA_REGISTRYINDEX);
+		lock_fields([&] {
+			engine_lua_lock_gc(L, -1); // Only a table's.
+			lock_metatable();
+		});
+		lua_pushglobaltable(L);
+		lock_fields([&] {
+			if (lock_metatable()) engine_lua_lock_gc(L, -1);
+		});
+		lua_pushliteral(L, "");
+		lock_metatable();
+		lua_pop(L, 1);
+	}
 
 	// ---- Values -------------------------------------------------------------------------------------------------
 
@@ -729,7 +790,12 @@ struct ScriptRuntime::Impl {
 		}
 	}
 
-	static void raise(lua_State* L, const std::string& message) { engine_lua_raise(L, message.c_str(), &of(L).raising); }
+	// Calls no message handler of a script's: hooks are off inside the count hook, so a loop in one would never stop. The
+	// sandbox's xpcall passes the error on, and the engine's handler notes the place then.
+	static void raise(lua_State* L, const std::string& message)
+	{
+		engine_lua_raise(L, message.c_str(), &of(L).raising, &message_handler);
+	}
 
 	// Every `hook_interval` instructions, or at the next one when work was charged for later.
 	static void count_instructions(lua_State* L, lua_Debug*)
@@ -976,6 +1042,9 @@ struct ScriptRuntime::Impl {
 		auto& [info, cls] = built.value();
 		sol::table meta = lua.create_table();
 		meta["__index"] = cls;
+		meta.push(); // attach() puts it on every instance, and a script reaches it with getmetatable(self).
+		engine_lua_lock_gc(lua.lua_state(), -1);
+		lua_pop(lua.lua_state(), 1);
 		scripts[script.name] = LoadedScript{info, cls, meta};
 		return info;
 	}

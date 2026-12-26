@@ -83,9 +83,23 @@ dangling pointer.
 - **Instructions:** a count hook every 1,000 instructions stops a call past 10 million (about 40 ms of a plain loop here).
   `pcall`, `xpcall`, `coroutine.resume`, `coroutine.close` and `load` pass that error on while the call is over budget,
   so a script cannot catch it and carry on.
+- **Code Lua runs with hooks off** (Milestone 13, slice gc; `docs/evidence/m13-gc`). A loop there was never stopped and
+  hung the engine. Three ways were found, and are closed:
+  - *Finalizers.* Scripts cannot set `__gc`. `setmetatable` is the engine's own C function, with the base library's checks,
+    and refuses a metatable that has one. The metatables the engine puts on objects itself (sol2's types, the string
+    metatable, the one a script's instances share) are locked with `engine_lua_lock_gc`: a spare bit in the table's flags,
+    which the patched `lvm.c` and `lapi.c` look at, so every write of that one field is refused, raw or not. A wrapper or
+    `__newindex` could not do it: `Asset`'s metatable has a real `__gc`, and Lua writes an existing field without asking.
+    `lock_finalizers()` locks what exists when the runtime is set up; a metatable C++ makes later, and scripts can reach,
+    needs its own call. A `__gc` added to a metatable already in use is let be, since Lua never calls it.
+  - *`__close` in a coroutine the budget stopped.* The error left the coroutine's hooks off while it was closed; the
+    patched `lstate.c` turns them on again.
+  - *A message handler given to `xpcall`.* The budget's error is raised inside the hook, and Lua called the handler there.
+    `engine_lua_raise` now calls only the engine's own handler, which is C; a script's handler is called for ordinary
+    errors alone.
 - **Work outside the instructions** (Milestone 12, fix F2): the hook sees Lua instructions only, so the configure step
   builds patched copies of `lstrlib.c`, `ltablib.c`, `lutf8lib.c`, `lstring.c`, `lvm.c`, `ldo.c`, `ltm.c` and `lzio.c`
-  (`cmake/thirdparty/lua_budget`; the Lua sources stay untouched). Each place where a script decides how much work is
+  (`cmake/thirdparty/lua_budget`; the Lua sources stay untouched; `lapi.c` and `lstate.c` are patched for the item above). Each place where a script decides how much work is
   done calls `engine_lua_charge` with that work in about Lua instructions: the C library's loops (pattern matching,
   plain `find`, `string.rep`, `upper`, `lower`, `reverse`, `pack`, the table functions, `utf8.len` and `offset`), every
   long string made (so every copy: `..`, `sub`, `tostring`, any library result), `<` and `<=` on strings, results and

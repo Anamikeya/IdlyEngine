@@ -268,7 +268,8 @@ Scripts cannot reach files, other programs or the network: there is no `io`, `os
 text only, and `require` finds only the project's scripts. Each script has its own globals.
 
 - **Runaway loops** are stopped: a call that runs more than 10 million Lua instructions (about 40 ms) fails, even if it
-  catches the error.
+  catches the error. The message handler you give `xpcall` is not called for that error (since Milestone 13): Lua would
+  run it uncounted, so a loop in it hung the game. For any other error it is called as usual, and counts.
 - **Work outside the instructions counts too** (Milestone 12, fix F2). Lua's hook sees only its own instructions, so
   the engine builds Lua with copies of some of its sources patched to charge the work a script decides, in about the
   Lua instructions it is worth: pattern matching (`string.find`, `match`, `gmatch`, `gsub`, plain `find`),
@@ -294,6 +295,15 @@ text only, and `require` finds only the project's scripts. Each script has its o
   running over, each still gets its turn. A script's top level (loading or hot reloading it, or the first `engine.spawn` of it) is spared the
   tick's budget, never the call's. Counted in instructions, not time, so a run still repeats exactly. `on_stop` has a
   budget of its own.
+- **No `__gc`** (Milestone 13). Lua runs a finalizer, a metatable's `__gc` function, with the hook that counts
+  instructions off, so a loop in one was never stopped and hung the editor or the game for good
+  (`docs/evidence/m13-gc`). So a script cannot set one: `setmetatable` with a metatable that has a `__gc` (whatever it
+  holds), and writing `__gc` into a metatable the engine made (a `Vec3`'s, an `Asset`'s or any other engine value's, a
+  type's own table such as `Asset`, a string's, or a script instance's), fail with "scripts cannot set __gc: Lua runs a
+  finalizer outside the instruction budget, so a loop in it would never be stopped". A `__gc` added to your own
+  metatable after `setmetatable` is no error, but Lua never calls it. Every other field of a metatable works as in plain
+  Lua. To clean up, use `on_stop`, or a closing variable (`local x <close>`): its `__close` function counts against the
+  budget like any other, also in a coroutine the budget stopped.
 - **Memory**: the scripts of a game share 256 MB.
 - **Errors** stop only the instance that made them (a call stopped by the tick's budget alone stops no instance). The
   Message Log shows the script, line and function, and a toast appears; the other instances and the game go on. Stop

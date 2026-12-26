@@ -964,3 +964,293 @@ return S
 	ENGINE_CHECK_EQ(first, second);
 	ENGINE_CHECK_EQ(first_used, second_used);
 }
+
+// Lua runs a __gc function with hooks off, so a loop in one hung the editor for good (Milestone 13, slice gc). Every way
+// a script has to set one is refused with the reason, and none it tried ever runs. The functions here only count, so a
+// way that opens again fails this test and hangs nothing.
+ENGINE_TEST(scripts_cannot_set_a_finalizer)
+{
+	const Scripts scripts{{"/Game/Scripts/Finalizers", R"lua(local S = {}
+local ran = 0
+local function finalizer() ran = ran + 1 end
+local ways = {
+	{"setmetatable", function() setmetatable({}, {__gc = finalizer}) end},
+	{"a placeholder", function() local m = {__gc = true} setmetatable({}, m) m.__gc = finalizer end},
+	{"false", function() local m = {__gc = false} setmetatable({}, m) m.__gc = finalizer end},
+	{"rawset", function() local m = {} rawset(m, "__gc", finalizer) setmetatable({}, m) end},
+	{"added, then set again", function() local m = {} local t = setmetatable({}, m) m.__gc = finalizer setmetatable(t, m) end},
+	{"with __metatable", function() setmetatable({}, {__gc = finalizer, __metatable = "locked"}) end},
+	{"a library function", function() setmetatable({}, {__gc = table.concat, __len = finalizer}) end},
+	{"a coroutine", function() coroutine.wrap(function() setmetatable({}, {__gc = finalizer}) end)() end},
+	{"loaded text", function() load("local f = ... setmetatable({}, {__gc = f})", "t", "t", {setmetatable = setmetatable})(finalizer) end},
+	{"Asset's metatable", function() getmetatable(Asset("a")).__gc = finalizer end},
+	{"Asset's, to nil", function() getmetatable(Asset("a")).__gc = nil end},
+	{"Asset's, by a variable", function() local key = "__" .. "gc" getmetatable(Asset("a"))[key] = finalizer end},
+	{"Asset's, by rawset", function() rawset(getmetatable(Asset("a")), "__gc", finalizer) end},
+	{"Asset's, as globals", function() local _ENV = getmetatable(Asset("a")) __gc = finalizer end},
+	{"Asset's, as an upvalue's", function() local _ENV = getmetatable(Asset("a")) local function set() __gc = finalizer end set() end},
+	{"Asset's, by __newindex", function() setmetatable({}, {__newindex = getmetatable(Asset("a"))}).__gc = finalizer end},
+	{"Vec3's metatable", function() getmetatable(Vec3()).__gc = finalizer end},
+	{"Vec3's, by __newindex", function() setmetatable({}, {__newindex = getmetatable(Vec3())}).__gc = finalizer end},
+	{"Color's metatable", function() getmetatable(Color()).__gc = finalizer end},
+	{"Quat's metatable", function() getmetatable(Quat.from_euler(0, 0, 0)).__gc = finalizer end},
+	{"Entity's metatable", function() getmetatable(Entity()).__gc = finalizer end},
+	{"the string metatable", function() getmetatable("").__gc = finalizer end},
+	{"the Asset type", function() Asset.__gc = finalizer end},
+	{"the Vec3 type", function() Vec3.__gc = finalizer end},
+	{"the Vec3 type, by rawset", function() rawset(Vec3, "__gc", finalizer) end},
+	{"the Asset type's metatable", function() getmetatable(Asset).__gc = finalizer end},
+	{"the Asset type's __newindex", function() getmetatable(Asset).__newindex(Asset, "__gc", finalizer) end},
+	{"an instance's metatable", function() getmetatable(S.instance).__gc = finalizer end},
+}
+function S:start()
+	S.instance = self
+	local open, storages = {}, 0
+	-- sol2's storage behind each type is a global too (another global of sol2's is a userdata with no metatable).
+	for name, value in pairs(_G) do
+		if type(value) == "userdata" and getmetatable(value) then
+			storages = storages + 1
+			ways[#ways + 1] = {"storage " .. storages, function() getmetatable(value).__gc = finalizer end}
+		end
+	end
+	for _, way in ipairs(ways) do
+		local ok, why = pcall(way[2])
+		if ok or not string.find(tostring(why), "scripts cannot set __gc: Lua runs a finalizer outside the instruction budget", 1, true) then
+			open[#open + 1] = way[1] .. " (" .. tostring(why) .. ")"
+		end
+	end
+	self.open = table.concat(open, ", ")
+	self.ways, self.storages = #ways, storages
+end
+function S:tick()
+	for i = 1, 100 do local a, v, c, e = Asset("/Game/A" .. i), Vec3(i, 0, 0), Color(), Entity() end
+	collectgarbage() collectgarbage()
+	self.ran = ran
+end
+return S
+)lua"},
+		{"/Game/Scripts/Plain", "local S = {}\nfunction S:start()\n\tsetmetatable({}, {__gc = function() end})\nend\nreturn S\n"}};
+	{
+		ScriptRuntime runtime(memory_loader(scripts));
+		ENGINE_REQUIRE(runtime.attach(1, "/Game/Scripts/Finalizers"));
+		ENGINE_REQUIRE(runtime.call(1, "start"));
+		ENGINE_REQUIRE(runtime.attach(2, "/Game/Scripts/Finalizers")); // Gets the metatable the first one tried to change.
+		runtime.detach(2);
+		ENGINE_REQUIRE(runtime.call(1, "tick"));
+		ENGINE_CHECK(runtime.take_errors().empty());
+		const auto open = runtime.field(1, "open");
+		ENGINE_REQUIRE(open && std::holds_alternative<std::string>(*open));
+		ENGINE_CHECK_EQ(std::get<std::string>(*open), std::string());
+		ENGINE_CHECK_NEAR(number_field(runtime, 1, "ran"), 0.0, 0);
+		ENGINE_CHECK(number_field(runtime, 1, "storages") >= 5); // Vec3, Color, Quat, Entity and Asset.
+		ENGINE_CHECK(number_field(runtime, 1, "ways") >= 33);
+
+		// Uncaught, it is an ordinary script error, at its line.
+		ENGINE_REQUIRE(runtime.attach(3, "/Game/Scripts/Plain"));
+		ENGINE_CHECK(!runtime.call(3, "start"));
+		const auto errors = runtime.take_errors();
+		ENGINE_REQUIRE(errors.size() == 1);
+		ENGINE_CHECK(contains(errors[0].message, "scripts cannot set __gc"));
+		ENGINE_CHECK_EQ(errors[0].script, std::string("/Game/Scripts/Plain"));
+		ENGINE_CHECK_EQ(errors[0].line, 3);
+	}
+	// Closing the runtime finalizes everything left, and that ended.
+}
+
+// What the refusal leaves alone: every other field of every metatable, setmetatable's own checks, and a __gc in a table
+// that is no metatable, or is added to one in use, where Lua never calls it.
+ENGINE_TEST(metatables_otherwise_work_as_before)
+{
+	const Scripts scripts{{"/Game/Scripts/Meta", R"lua(local S = {}
+local wrong = {}
+local function check(name, ok) if not ok then wrong[#wrong + 1] = name end end
+local function fails(text, f, ...)
+	local ok, why = pcall(f, ...)
+	return not ok and string.find(why, text, 1, true) ~= nil
+end
+function S:start()
+	local Base = {hello = function() return "base" end}
+	Base.__index = Base
+	local t = {}
+	check("returns its table", setmetatable(t, Base) == t)
+	check("inherits", t.hello() == "base" and getmetatable(t) == Base)
+	check("takes it off", getmetatable(setmetatable(t, nil)) == nil and t.hello == nil)
+	check("protected", getmetatable(setmetatable(t, {__metatable = "mine"})) == "mine"
+		and fails("cannot change a protected metatable", setmetatable, t, {}))
+	check("needs a table", fails("bad argument #1", setmetatable, 1, {}) and fails("table expected", setmetatable, 1, {}))
+	check("needs nil or a table", fails("bad argument #2", setmetatable, {}, 1) and fails("nil or table expected", setmetatable, {}))
+	check("no __gc by __index", setmetatable({}, setmetatable({}, {__index = {__gc = print}})) ~= nil)
+
+	-- A plain table's field, and one added too late, which Lua never calls.
+	local ran = false
+	local plain, late = {__gc = 1}, {}
+	setmetatable({}, late)
+	late.__gc = function() ran = true end
+	collectgarbage() collectgarbage()
+	check("a plain field", plain.__gc == 1 and not ran)
+
+	-- The library tables and the globals are no metatables: a __gc is a plain field there too.
+	for name, library in pairs({_G = _G, string = string, math = math, table = table, coroutine = coroutine, utf8 = utf8, log = log}) do
+		check(name .. "'s field", pcall(function() library.__gc = 5 end) and library.__gc == 5)
+		library.__gc = nil
+	end
+
+	-- The engine's metatables: a field that is there, a new one, and removing it; by name, by variable and raw.
+	local asset, vector = getmetatable(Asset("a")), getmetatable(Vec3())
+	local was = asset.__tostring
+	asset.__tostring = function(a) return "<" .. a.name .. ">" end
+	check("replaces a field", tostring(Asset("door")) == "<door>")
+	local key = "__tostring"
+	asset[key] = was
+	check("puts it back", tostring(Asset("door")) == "Asset(door)")
+	check("adds a field", fails("attempt to call", function() return Vec3()() end))
+	vector.__call = function(v, n) return v.x + n end
+	check("adds a field", Vec3(1, 0, 0)(2) == 3)
+	rawset(vector, "__call", nil)
+	check("removes it", fails("attempt to call", function() return Vec3()() end))
+	getmetatable("").__index.shout = function(s) return s:upper() .. "!" end
+	check("a string method", ("hey"):shout() == "HEY!")
+	string.shout = nil
+	getmetatable("").__add = function(a, b) return a .. b end
+	check("a string operator", ("a" + "b") == "ab")
+	getmetatable("").__add = nil
+	getmetatable(self).__call = function(s) return s.entity.id end
+	check("an instance's metatable", self() == 1)
+	Vec3.sum = function(v) return v.x + v.y + v.z end
+	check("a type's method", Vec3(1, 2, 3):sum() == 6)
+	-- A full field written through another table's __newindex.
+	setmetatable({}, {__newindex = asset}).__tostring = function() return "through" end
+	check("through __newindex", tostring(Asset("a")) == "through")
+	asset.__tostring = was
+	-- Integer and other keys of a locked table.
+	vector[1], vector[2.5], vector[true] = "one", "two and a half", "yes"
+	check("other keys", vector[1] == "one" and vector[2.5] == "two and a half" and vector[true] == "yes")
+	vector[1], vector[2.5], vector[true] = nil, nil, nil
+	check("operators", Vec3(1, 2, 3) + Vec3(1, 1, 1) == Vec3(2, 3, 4) and Asset("a") == Asset("a"))
+	self.wrong = table.concat(wrong, ", ")
+end
+return S
+)lua"}};
+	ScriptRuntime runtime(memory_loader(scripts));
+	ENGINE_REQUIRE(runtime.attach(1, "/Game/Scripts/Meta"));
+	ENGINE_CHECK(runtime.call(1, "start"));
+	for (const auto& error : runtime.take_errors()) {
+		std::printf("%s\n", error.located().c_str());
+		ENGINE_CHECK(false);
+	}
+	const auto wrong = runtime.field(1, "wrong");
+	ENGINE_REQUIRE(wrong && std::holds_alternative<std::string>(*wrong));
+	ENGINE_CHECK_EQ(std::get<std::string>(*wrong), std::string());
+}
+
+// A closing variable's __close counts against the budget, also after the budget stopped the call it is in, and in a
+// coroutine, where Lua left the hook off after an error raised in it (found by slice gc: such a loop hung as a __gc's
+// did). Each __close here would end by itself, far past the budget, so a hole fails the test and hangs nothing.
+ENGINE_TEST(closing_functions_are_stopped_by_the_budget)
+{
+	const auto script = [](const char* body) {
+		return std::string("local S = {}\nfunction S:start()\n\tS.closed = 0\n"
+			"\tlocal function closing() return setmetatable({}, {__close = function() S.closed = S.closed + 1 for i = 1, 30000000 do end S.finished = true end}) end\n\t")
+			+ body + "\nend\nfunction S:look() self.closed, self.finished = S.closed, S.finished == true end\nS.on_stop = S.look\nreturn S\n";
+	};
+	const Scripts scripts{
+		{"/Game/Scripts/Plain", script("local x <close> = closing()")},
+		{"/Game/Scripts/Spent", script("local x <close> = closing() while true do end")},
+		{"/Game/Scripts/Caught", script("while true do pcall(function() local x <close> = closing() while true do end end) end")},
+		{"/Game/Scripts/Wrapped", script("coroutine.wrap(function() local x <close> = closing() while true do end end)()")},
+		{"/Game/Scripts/Library", script("coroutine.wrap(function() local x <close> = closing() string.rep(\"\", 1 << 62) end)()")},
+		{"/Game/Scripts/Suspended", script("local co = coroutine.create(function() local x <close> = closing() coroutine.yield() end)\n\tcoroutine.resume(co) coroutine.close(co)")},
+	};
+	for (const auto& [name, text] : scripts) {
+		ScriptRuntime runtime(memory_loader(scripts), RuntimeLimits{std::size_t{64} << 20, 100'000});
+		ENGINE_REQUIRE(runtime.attach(1, name));
+		ENGINE_REQUIRE(runtime.attach(2, name)); // Stopped instances are off: this one looks at what the first did.
+		ENGINE_CHECK(!runtime.call(1, "start"));
+		const auto errors = runtime.take_errors();
+		ENGINE_REQUIRE(errors.size() == 1);
+		if (!contains(errors[0].message, "took too long")) std::printf("%s: %s\n", name.c_str(), errors[0].message.c_str());
+		ENGINE_CHECK(contains(errors[0].message, "took too long: more than 100000 instructions in one call"));
+		ENGINE_CHECK(runtime.call(2, "on_stop"));
+		ENGINE_CHECK(number_field(runtime, 2, "closed") >= 1.0); // It did run.
+		ENGINE_CHECK(!bool_field(runtime, 2, "finished"));
+	}
+
+	// Stopped inside coroutine.resume and closed in a later call, with a budget of its own.
+	const Scripts later{{"/Game/Scripts/Later", R"lua(local S = {}
+function S:start()
+	S.co = coroutine.create(function()
+		local x <close> = setmetatable({}, {__close = function() S.closed = true for i = 1, 30000000 do end S.finished = true end})
+		while true do end
+	end)
+	coroutine.resume(S.co)
+end
+function S:tick() coroutine.close(S.co) end
+function S:on_stop() self.closed, self.finished = S.closed == true, S.finished == true end
+return S
+)lua"}};
+	ScriptRuntime runtime(memory_loader(later), RuntimeLimits{std::size_t{64} << 20, 100'000});
+	for (EntityId id = 1; id <= 3; ++id) ENGINE_REQUIRE(runtime.attach(id, "/Game/Scripts/Later"));
+	ENGINE_CHECK(!runtime.call(1, "start"));
+	ENGINE_CHECK(!runtime.call(2, "tick"));
+	const auto errors = runtime.take_errors();
+	ENGINE_REQUIRE(errors.size() == 2);
+	ENGINE_CHECK(contains(errors[1].message, "took too long"));
+	ENGINE_CHECK(runtime.call(3, "on_stop"));
+	ENGINE_CHECK(bool_field(runtime, 3, "closed"));
+	ENGINE_CHECK(!bool_field(runtime, 3, "finished"));
+}
+
+// The budget's error does not call the message handler a script gave xpcall: it is raised inside the count hook, with
+// hooks off, so a loop in the handler hung as a __gc's did (found in slice gc's review). A handler called for an ordinary
+// error runs with hooks on and counts. The handlers here would end by themselves, far past the budget.
+ENGINE_TEST(message_handlers_are_stopped_by_the_budget)
+{
+	const auto script = [](const char* body) {
+		return std::string("local S = {}\nfunction S:start()\n\tS.handled = 0\n"
+			"\tlocal function handler(e) S.handled = S.handled + 1 for i = 1, 30000000 do end S.finished = true return e end\n\t")
+			+ body + "\nend\nfunction S:on_stop() self.handled, self.finished = S.handled, S.finished == true end\nreturn S\n";
+	};
+	struct Case {
+		const char* name;
+		const char* body;
+		double handled;
+	};
+	const Case cases[] = {
+		{"/Game/Scripts/Loop", "xpcall(function() while true do end end, handler)", 0},
+		{"/Game/Scripts/Wrapped", "coroutine.wrap(function() xpcall(function() while true do end end, handler) end)()", 0},
+		{"/Game/Scripts/Library", "xpcall(function() string.rep(\"\", 1 << 62) end, handler)", 0},
+		{"/Game/Scripts/Again", "while true do xpcall(function() while true do end end, handler) end", 0},
+		// The sandbox's pcall passes the error on as an ordinary one, hooks on: the handler starts and is stopped.
+		{"/Game/Scripts/Inside", "xpcall(function() pcall(function() while true do end end) end, handler)", 1},
+		{"/Game/Scripts/Error", "xpcall(function() error(\"x\") end, handler)", 1},
+		{"/Game/Scripts/WrappedError", "coroutine.wrap(function() xpcall(function() error(\"x\") end, handler) end)()", 1},
+	};
+	for (const Case& one : cases) {
+		const Scripts scripts{{one.name, script(one.body)}};
+		ScriptRuntime runtime(memory_loader(scripts), RuntimeLimits{std::size_t{64} << 20, 100'000});
+		ENGINE_REQUIRE(runtime.attach(1, one.name));
+		ENGINE_REQUIRE(runtime.attach(2, one.name)); // Stopped instances are off: this one looks at what the first did.
+		ENGINE_CHECK(!runtime.call(1, "start"));
+		const auto errors = runtime.take_errors();
+		ENGINE_REQUIRE(errors.size() == 1);
+		if (!contains(errors[0].message, "took too long")) std::printf("%s: %s\n", one.name, errors[0].message.c_str());
+		ENGINE_CHECK(contains(errors[0].message, "took too long: more than 100000 instructions in one call"));
+		ENGINE_CHECK_EQ(errors[0].script, std::string(one.name)); // The place is still the script's.
+		ENGINE_CHECK(errors[0].line == 5);
+		ENGINE_CHECK(runtime.call(2, "on_stop"));
+		ENGINE_CHECK_NEAR(number_field(runtime, 2, "handled"), one.handled, 0);
+		ENGINE_CHECK(!bool_field(runtime, 2, "finished"));
+	}
+
+	// An ordinary error still reaches the handler, with its arguments and results.
+	const Scripts plain{{"/Game/Scripts/Plain", "local S = {}\nfunction S:start()\n"
+		"\tlocal ok, why = xpcall(function(a) error(a, 0) end, function(e) return e .. \"!\" end, \"boom\")\n"
+		"\tself.why, self.failed = why, not ok\nend\nreturn S\n"}};
+	ScriptRuntime runtime(memory_loader(plain));
+	ENGINE_REQUIRE(runtime.attach(1, "/Game/Scripts/Plain"));
+	ENGINE_CHECK(runtime.call(1, "start"));
+	const auto why = runtime.field(1, "why");
+	ENGINE_REQUIRE(why && std::holds_alternative<std::string>(*why));
+	ENGINE_CHECK_EQ(std::get<std::string>(*why), std::string("boom!"));
+	ENGINE_CHECK(bool_field(runtime, 1, "failed"));
+}

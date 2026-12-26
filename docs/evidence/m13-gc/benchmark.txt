@@ -1,0 +1,31 @@
+AMD Ryzen 7 5800X (no GPU work), Release, 2026-12-26, the slice's final code. CPU load 31 % just before and 40 % just after:
+other programs (no quiet moment came in ten minutes of waiting). The benchmark runs on one thread, so cores were free.
+before: script_benchmark.exe built from the code of 8886570 (Milestone 12's end); after: this slice. 600 ticks a run (Stores: 300).
+Stores.lua is 15,000 stores of existing string keys a tick and instance, where the slice added a test.
+
+scripts before physics, ms a tick (mean of a run); 7 runs each, alternating; median [min..max]
+500 entities empty    before 0.2080 [0.2065..0.2136]  after 0.2121 [0.2113..0.2144]  +2.0 %
+500 entities math     before 0.7096 [0.7053..0.7182]  after 0.7038 [0.7018..0.7176]  -0.8 %
+500 entities read     before 0.4191 [0.4148..0.4245]  after 0.4306 [0.4235..0.4522]  +2.7 %
+500 entities write    before 1.0004 [0.9676..1.0680]  after 1.0182 [0.9945..1.0405]  +1.8 %
+500 entities mover    before 1.4170 [1.3956..1.4910]  after 1.4123 [1.3847..1.4216]  -0.3 %
+10 entities  Stores   before 1.0757 [1.0529..1.0992]  after 1.0292 [1.0195..1.0462]  -4.3 %
+
+every run, in the order run
+500 entities empty    before 0.2077 0.2065 0.2089 0.2136 0.2080 0.2080 0.2091
+500 entities empty    after  0.2113 0.2121 0.2119 0.2141 0.2117 0.2123 0.2144
+500 entities math     before 0.7096 0.7075 0.7073 0.7053 0.7140 0.7134 0.7182
+500 entities math     after  0.7038 0.7032 0.7095 0.7176 0.7018 0.7041 0.7028
+500 entities read     before 0.4212 0.4154 0.4152 0.4245 0.4148 0.4218 0.4191
+500 entities read     after  0.4235 0.4248 0.4340 0.4522 0.4306 0.4270 0.4348
+500 entities write    before 1.0031 1.0004 0.9676 1.0680 0.9968 0.9968 1.0200
+500 entities write    after  0.9945 1.0159 0.9963 1.0405 1.0182 1.0203 1.0305
+500 entities mover    before 1.4170 1.4297 1.3956 1.4910 1.3984 1.3988 1.4347
+500 entities mover    after  1.3847 1.3887 1.4017 1.4123 1.4182 1.4203 1.4216
+10 entities  Stores   before 1.0529 1.0776 1.0954 1.0757 1.0716 1.0696 1.0992
+10 entities  Stores   after  1.0381 1.0242 1.0313 1.0292 1.0272 1.0195 1.0462
+
+What this shows: no case moved by more than 5 %, and not all one way. "empty" and "read" were 2 to 3 % slower in nearly every
+run, "Stores", the case with the most added tests, 4 % faster. An earlier series, on the slice before its review, had all six
+1 to 6 % faster ("read" 6.4 %). Changes of this size come with any new build of the interpreter (reasoned: the layout of the
+code), so a real cost of a few per cent cannot be ruled out; a larger one can.
