@@ -88,6 +88,8 @@ namespace engine::gameplay {
 // that touch or overlap; colliders apart from all of them are not part of it. A level over horde_slow_level_cells
 // flow-field cells (0.5 m each; 700 m square and the metre round it) is a setup issue: its ticks miss 60 Hz. One over
 // horde_max_level_cells (1,024 m square) is also cut down to that size round the horde.
+// With a horde_navigation behavior (Milestone 12, slice 6) every solid collider that no force moves counts, by its own
+// outline (ScenePhysics::ground_outlines), and only the last limit holds, for cells of its size.
 inline constexpr float horde_level_reach = 64.0f;
 inline constexpr double horde_slow_level_cells = 1404.0 * 1404.0;
 inline constexpr double horde_max_level_cells = 2048.0 * 2048.0;

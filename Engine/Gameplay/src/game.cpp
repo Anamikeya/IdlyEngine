@@ -138,6 +138,9 @@ struct BreakableComponent {
 };
 // Killed into a ragdoll: still in the scene, no longer a living target.
 struct Fallen {};
+// What stands in the horde's way reaches above the lower and below the higher of these, in metres: below it is floor, above
+// it roof.
+constexpr float horde_wall_low = 0.4f, horde_wall_high = 2.0f;
 // The game's rules, as a Flecs singleton.
 struct GameState {
 	GamePhase phase = GamePhase::Ready;
@@ -223,6 +226,10 @@ const std::vector<BehaviorComponent>& behavior_templates()
 						   {"runner_chance", 0.15}, {"runner_speed", 3.6}, {"attack_range", 0.9}, {"attack_damage", 8}, {"attack_interval", 1.2},
 						   {"scatter", 1.5}, {"area_x", 0}, {"area_z", 0}, {"variations", 1}, {"points", 10}, {"active", 1}}},
 		{"horde_target", {{"radius", 0.45}}},
+		// Milestone 12, slice 6: on one entity, the horde finds its way in tiles of `tile` cells of `cell` metres, round every
+		// collider's own outline, and with `avoidance` its agents steer clear of each other. The level is `area_x` and `area_z`
+		// metres to either side of the entity; 0: what the colliders cover. For large levels; without it nothing changes.
+		{"horde_navigation", {{"tile", 16}, {"cell", 0.5}, {"avoidance", 1}, {"area_x", 0}, {"area_z", 0}}},
 		// Effects the horde fires: where an agent appears, where one is hit (at `height`), and where one falls.
 		{"horde_spawn_effect", {}},
 		{"horde_hit_effect", {{"height", 1.2}}},
@@ -580,7 +587,7 @@ struct Game::Impl {
 					orbit.emplace(c, y, p);
 					orbit_camera = record.id;
 					orbit_wanted_target = number("target", 0);
-				} else if (b.type == "horde_spawner" || b.type == "horde_target") {
+				} else if (b.type == "horde_spawner" || b.type == "horde_target" || b.type == "horde_navigation") {
 					// Set up below, once every entity is known.
 				} else {
 					issues.push_back("Unknown behavior '" + b.type + "' on '" + record.name + "'");
@@ -913,10 +920,50 @@ struct Game::Impl {
 		return boxes;
 	}
 
+	// A horde_navigation behavior's settings (Milestone 12, slice 6); values it cannot use are cut to what it can.
+	void parse_navigation(const EntityRecord& record, horde::Settings& settings, std::optional<horde::Box>& area)
+	{
+		const BehaviorComponent& b = *find_behavior(record, "horde_navigation");
+		const auto within = [&](const char* key, double fallback, double least, double most) {
+			const double asked = value_of(b, key, fallback), used = asked >= least ? std::min(asked, most) : least;
+			if (used != asked) {
+				const auto text = [](double v) {
+					std::string s = std::to_string(v);
+					s.erase(s.find_last_not_of('0') + 1);
+					if (s.back() == '.') s.pop_back();
+					return s;
+				};
+				issues.push_back("Horde navigation '" + record.name + "': " + key + " " + text(asked) + " is not from " + text(least) + " to " + text(most) + "; it takes " + text(used));
+			}
+			return used;
+		};
+		settings.tiles = int(std::lround(within("tile", 16, horde::FlowTiles::min_tile, horde::FlowTiles::max_tile)));
+		settings.cell = float(within("cell", 0.5, 0.25, 2));
+		settings.avoidance = value_of(b, "avoidance", 1) != 0;
+		const double x = within("area_x", 0, 0, 1e6), z = within("area_z", 0, 0, 1e6);
+		if (x <= 0 && z <= 0) return;
+		if (x <= 0 || z <= 0) {
+			issues.push_back("Horde navigation '" + record.name + "' needs both area_x and area_z, or neither; the level is what the colliders cover");
+			return;
+		}
+		if (const auto w = scene.world_transform(record.id)) {
+			const float cx = float(w->matrix[12]), cz = float(w->matrix[14]);
+			area = {{cx - float(x), cz - float(z)}, {cx + float(x), cz + float(z)}};
+		}
+	}
+
 	void parse_horde(const SceneSnapshot& snapshot)
 	{
 		std::vector<const EntityRecord*> spawners;
+		const EntityRecord* navigation = nullptr;
 		for (const EntityRecord& record : snapshot.entities) {
+			if (find_behavior(record, "horde_navigation")) {
+				if (navigation) {
+					issues.push_back("Horde navigation on '" + record.name + "' is not used: a scene has one, and '" + navigation->name + "' has it");
+				} else {
+					navigation = &record;
+				}
+			}
 			if (find_behavior(record, "horde_spawner")) spawners.push_back(&record);
 			if (find_behavior(record, "horde_target")) horde_targets.push_back(record.id);
 		}
@@ -955,29 +1002,42 @@ struct Game::Impl {
 		// nothing.
 		const horde::Box around{{reach.min.x - horde_level_reach, reach.min.z - horde_level_reach},
 			{reach.max.x + horde_level_reach, reach.max.z + horde_level_reach}};
+		horde::Settings settings;
+		settings.seed = 0x5eed;
 		std::vector<horde::Box> walls, boxes;
-		for (const EntityRecord& record : snapshot.entities) {
-			if (record.components.colliders.empty() || (record.components.body && record.components.body->kind == BodyKind::Dynamic)) {
-				continue;
+		std::optional<horde::Box> area;
+		if (navigation) {
+			parse_navigation(*navigation, settings, area);
+			// Milestone 12, slice 6: the shapes physics has, each with its own outline.
+			for (const auto& e : physics.ground_extents()) boxes.push_back({{e.low.x, e.low.z}, {e.high.x, e.high.z}});
+		} else {
+			for (const EntityRecord& record : snapshot.entities) {
+				if (record.components.colliders.empty() || (record.components.body && record.components.body->kind == BodyKind::Dynamic)) {
+					continue;
+				}
+				float low = 0, high = 0;
+				for (const auto& box : footprints(record, low, high)) {
+					boxes.push_back(box);
+					if (high > horde_wall_low && low < horde_wall_high) walls.push_back(box);
+				}
 			}
-			float low = 0, high = 0;
-			for (const auto& box : footprints(record, low, high)) {
-				boxes.push_back(box);
-				if (high > 0.4f && low < 2.0f) walls.push_back(box);
+			// Placed pieces (Milestone 12) by the box round each, whatever they collide as.
+			for (const auto& piece : physics.instance_bounds()) {
+				boxes.push_back({{piece.low.x, piece.low.z}, {piece.high.x, piece.high.z}});
+				if (piece.high.y > horde_wall_low && piece.low.y < horde_wall_high) walls.push_back(boxes.back());
 			}
 		}
-		// Placed pieces (Milestone 12) by the box round each, whatever they collide as.
-		for (const auto& piece : physics.instance_bounds()) {
-			boxes.push_back({{piece.low.x, piece.low.z}, {piece.high.x, piece.high.z}});
-			if (piece.high.y > 0.4f && piece.low.y < 2.0f) walls.push_back(boxes.back());
-		}
-		horde::Box bounds = joined_extent(boxes, around);
+		horde::Box bounds = area ? *area : joined_extent(boxes, around);
 		if (bounds.min.x > bounds.max.x) {
 			bounds = {{-30, -30}, {30, 30}};
 		}
-		// The flow field covers the level, so its size sets the cost of a tick: over horde_slow_level_cells a level is a
-		// content problem, and over horde_max_level_cells it is also cut down to what lies near the horde.
-		const double cell = double(horde::Settings{}.cell);
+		if (area && (reach.min.x < area->min.x || reach.min.z < area->min.z || reach.max.x > area->max.x || reach.max.z > area->max.z)) {
+			issues.push_back("Horde navigation '" + navigation->name + "': its area leaves out a spawner, a target or the player, and agents neither appear nor walk outside it");
+		}
+		// The flow field covers the level, so its size sets the cost of a tick, but with horde_navigation: over
+		// horde_slow_level_cells a level is a content problem. Over horde_max_level_cells it is also cut down to what lies
+		// near the horde, with horde_navigation too.
+		const double cell = double(settings.cell);
 		const auto cells = [cell](const horde::Box& b) {
 			return std::ceil((double(b.max.x) - double(b.min.x) + 2) / cell) *
 				std::ceil((double(b.max.z) - double(b.min.z) + 2) / cell);
@@ -1000,17 +1060,52 @@ struct Game::Impl {
 			const float side = float(std::sqrt(horde_max_level_cells) * cell);
 			issues.push_back("Horde level of " + metres(was) + " cut to " + metres(bounds) +
 				" round the spawners, targets and player: a horde's level is at most " + metres({{0, 0}, {side, side}}) +
-				" (ticks miss 60 Hz from about " + metres({{0, 0}, {slow_side, slow_side}}) + ")");
-		} else if (cells(bounds) > horde_slow_level_cells) {
+				(navigation ? std::string() : " (ticks miss 60 Hz from about " + metres({{0, 0}, {slow_side, slow_side}}) + ")"));
+		} else if (!navigation && cells(bounds) > horde_slow_level_cells) {
 			// Kept whole, but its flow field takes most of a 60 Hz tick (1,000 agents: 15 ms a tick at 700 m, 32 ms at
 			// 1,000 m; LIMITS.md issue 6).
 			issues.push_back("Horde level of " + metres(bounds) + " is over " + metres({{0, 0}, {slow_side, slow_side}}) +
 				": its flow field makes ticks miss 60 Hz; keep the horde's floor smaller or split it from the rest of the level");
 		}
-		horde::Settings settings;
-		settings.seed = 0x5eed;
 		horde = std::make_unique<horde::HordeWorld>(settings);
-		horde->set_level({{bounds.min.x - 1, bounds.min.z - 1}, {bounds.max.x + 1, bounds.max.z + 1}}, std::move(walls));
+		const horde::Box level{{bounds.min.x - 1, bounds.min.z - 1}, {bounds.max.x + 1, bounds.max.z + 1}};
+		if (navigation) {
+			horde->begin_level(area ? bounds : level);
+			std::vector<horde::Vec2> outline;
+			physics.ground_outlines(horde_wall_low, horde_wall_high, [&](std::span<const physics::GroundPoint> points) {
+				outline.clear();
+				for (const auto p : points) outline.push_back({p.x, p.z});
+				horde->add_wall(outline);
+			});
+			// A mesh is a shell, so what lies inside a closed one is open ground nobody gets out of: it is blocked, but where
+			// the player, a target or a spawner starts on the ground.
+			std::vector<horde::Vec2> places;
+			std::vector<horde::Box> areas;
+			const auto keep = [&](EntityId id) {
+				const auto w = scene.world_transform(id);
+				if (w && w->matrix[13] < double(horde_wall_high)) places.push_back(at(id));
+			};
+			if (player) keep(player);
+			for (const EntityId id : horde_targets) keep(id);
+			for (const EntityRecord* record : spawners) {
+				const BehaviorComponent& b = *find_behavior(*record, "horde_spawner");
+				bool points = false;
+				for (const EntityRecord& child : snapshot.entities) {
+					if (child.parent != record->id) continue;
+					points = true;
+					places.push_back(at(child.id));
+				}
+				const float area_x = float(std::clamp(value_of(b, "area_x", 0), 0.0, 1e6)), area_z = float(std::clamp(value_of(b, "area_z", 0), 0.0, 1e6));
+				const auto c = at(record->id);
+				if (points) continue;
+				if (area_x > 0 || area_z > 0) areas.push_back({{c.x - area_x, c.z - area_z}, {c.x + area_x, c.z + area_z}});
+				else places.push_back(c);
+			}
+			horde->close_pockets(places, areas);
+			horde->end_level();
+		} else {
+			horde->set_level(level, std::move(walls));
+		}
 		for (const EntityRecord* record : spawners) {
 			const BehaviorComponent& b = *find_behavior(*record, "horde_spawner");
 			const auto number = [&](const char* key, double fallback) { return value_of(b, key, fallback); };

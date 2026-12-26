@@ -8,6 +8,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -1855,6 +1856,299 @@ ENGINE_TEST(placed_pieces_stop_the_player_the_shots_and_the_horde)
 	for (std::size_t i = 0; i < horde->size(); ++i) {
 		ENGINE_CHECK_EQ(horde->positions()[i].x, expected->positions()[i].x);
 		ENGINE_CHECK_EQ(horde->positions()[i].z, expected->positions()[i].z);
+	}
+}
+
+// ---- horde_navigation (Milestone 12, slice 6) ----
+
+namespace {
+
+EntityId horde_navigation(Arena& a, std::vector<std::pair<std::string, double>> values = {}, Transform t = {}, const char* name = "Navigation")
+{
+	Components c;
+	c.behaviors = {behavior("horde_navigation", std::move(values))};
+	return a.add(name, t, c);
+}
+
+// As Arena::begin, for scenes that have something to say about their setup.
+void begin_with_issues(Arena& a)
+{
+	ENGINE_REQUIRE(static_cast<bool>(a.world->sync(a.scene)));
+	a.game = Game::create(a.scene, a.bus, *a.world, fixed_step);
+	ENGINE_REQUIRE(a.game != nullptr && a.game->horde() != nullptr);
+}
+
+} // namespace
+
+ENGINE_TEST(horde_navigation_is_opt_in_and_walks_round_turned_walls)
+{
+	const auto level = [](Arena& a) {
+		a.floor();
+		a.player();
+		Components wall;
+		wall.colliders = {box({6, 1, 0.25})};
+		Transform t = at(0, 1, -8);
+		t.rotation = {0, std::sin(0.39269908), 0, std::cos(0.39269908)}; // 45 degrees.
+		a.add("Wall", t, wall);
+		horde_spawner(a, 0, -14, {{"rate", 8}, {"max_alive", 12}, {"total", 12}, {"speed_min", 2}, {"speed_max", 2}, {"runner_chance", 0}});
+	};
+	Arena plain, tiled;
+	level(plain);
+	level(tiled);
+	horde_navigation(tiled);
+	plain.begin();
+	tiled.begin();
+	const auto *before = plain.game->horde(), *horde = tiled.game->horde();
+	ENGINE_REQUIRE(before != nullptr && horde != nullptr);
+	// Without the behavior: the whole field, no avoidance, and the box round the wall, as ever.
+	ENGINE_CHECK_EQ(before->settings().tiles, 0);
+	ENGINE_CHECK(!before->settings().avoidance && before->flow_tiles() == nullptr);
+	ENGINE_CHECK(before->blocked({3, -5}) && before->blocked({3, -11}));
+	// With it: tiles, avoidance and the wall itself.
+	ENGINE_CHECK_EQ(horde->settings().tiles, 16);
+	ENGINE_CHECK_EQ(horde->settings().cell, 0.5f);
+	ENGINE_CHECK(horde->settings().avoidance && horde->flow_tiles() != nullptr);
+	ENGINE_CHECK(!horde->blocked({3, -5}) && horde->blocked({3, -11}) && horde->blocked({-3, -5}) && !horde->blocked({-3, -11}));
+	ENGINE_CHECK_EQ(horde->bounds().min.x, before->bounds().min.x);
+	ENGINE_CHECK_EQ(horde->bounds().max.z, before->bounds().max.z);
+	for (int i = 0; i < 60 * 15; ++i) {
+		tiled.tick();
+		for (const auto& p : horde->positions()) ENGINE_REQUIRE(!horde->blocked(p));
+	}
+	ENGINE_CHECK_EQ(horde->size(), std::size_t(12));
+	ENGINE_CHECK(tiled.game->counters().horde_attacks > 0);
+}
+
+ENGINE_TEST(horde_navigation_sees_hulls_meshes_pieces_and_doors_as_they_stand)
+{
+	Arena a;
+	// An arch 4 m wide with a passage 3 m wide through it along z.
+	const auto arch = physics::make_triangle_soup({{-2, 0, 0}, {-1.5f, 0, 0}, {-1.5f, 3, 0}, {-2, 3, 0}, {1.5f, 0, 0}, {2, 0, 0}, {2, 3, 0}, {1.5f, 3, 0}, {-2, 3, 1}, {2, 3, 1}},
+		{0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 3, 6, 9, 3, 9, 8});
+	a.world->set_geometry_source([&](const AssetRef&, std::string&) { return arch; });
+	a.floor();
+	a.player();
+	const auto model = [&](const char* name, ColliderShape shape, double x) {
+		Components c;
+		ColliderComponent m;
+		m.shape = shape;
+		m.model = AssetRef{0x55, "arch.obj"};
+		c.colliders = {m};
+		a.add(name, at(x, 0, -8), c);
+	};
+	model("Mesh", ColliderShape::Mesh, -10);
+	model("Hull", ColliderShape::Hull, 10);
+	for (const auto collide : {InstanceCollision::Mesh, InstanceCollision::Hull, InstanceCollision::None}) {
+		Components c;
+		c.mesh = MeshComponent{};
+		c.mesh->mesh_asset = AssetRef{0x55, "arch.obj"};
+		c.instances = InstancesComponent{collide, true, InstanceList(std::vector<Transform>{at(0, 0, 0)})};
+		a.add("Set", at(collide == InstanceCollision::Mesh ? -10 : collide == InstanceCollision::Hull ? 10 : 20, 0, 8), c);
+	}
+	Components door, crate;
+	door.body = body(BodyKind::Kinematic);
+	door.colliders = {box({1, 1, 0.25})};
+	a.add("Door", at(0, 1, -15), door);
+	crate.body = body(BodyKind::Dynamic);
+	crate.colliders = {box({1, 1, 1})};
+	a.add("Crate", at(-20, 1, -15), crate);
+	horde_spawner(a, 0, -20, {{"rate", 0}});
+	horde_navigation(a, {{"tile", 8}, {"avoidance", 0}});
+	a.begin();
+	const auto* horde = a.game->horde();
+	ENGINE_CHECK_EQ(horde->settings().tiles, 8);
+	ENGINE_CHECK(!horde->settings().avoidance);
+	for (const float z : {-8.0f, 8.0f}) {
+		ENGINE_CHECK(!horde->blocked({-10, z}) && horde->blocked({-11.75f, z}) && horde->blocked({-8.25f, z}));
+		ENGINE_CHECK(horde->blocked({10, z}));
+	}
+	ENGINE_CHECK(!horde->blocked({20, 8}) && !horde->blocked({21.75f, 8}));
+	ENGINE_CHECK(horde->blocked({0, -15}) && !horde->blocked({-20, -15}));
+}
+
+ENGINE_TEST(horde_navigation_keeps_to_its_area_and_says_what_it_cannot_use)
+{
+	const auto level = [](Arena& a, double half) {
+		Components ground;
+		ground.colliders = {box({half, 0.5, half})};
+		a.add("Ground", at(0, -0.5, 0), ground);
+		a.player();
+		horde_spawner(a, 0, -12, {{"rate", 0}});
+	};
+	{
+		Arena a;
+		level(a, 410); // Too wide for the whole field at 60 Hz, but not for tiles: nothing to say.
+		horde_navigation(a);
+		a.begin();
+		ENGINE_CHECK_NEAR(a.game->horde()->bounds().max.x, 411.0f, 1e-3f);
+	}
+	{
+		Arena a;
+		level(a, 410);
+		horde_navigation(a, {{"area_x", 30}, {"area_z", 20}, {"cell", 1}}, at(5, 0, -5));
+		a.begin();
+		const auto bounds = a.game->horde()->bounds();
+		ENGINE_CHECK_NEAR(bounds.min.x, -25.0f, 1e-4f);
+		ENGINE_CHECK_NEAR(bounds.max.x, 35.0f, 1e-4f);
+		ENGINE_CHECK_NEAR(bounds.min.z, -25.0f, 1e-4f);
+		ENGINE_CHECK_NEAR(bounds.max.z, 15.0f, 1e-4f);
+		ENGINE_CHECK_EQ(a.game->horde()->settings().cell, 1.0f);
+	}
+	{
+		Arena a;
+		level(a, 50);
+		horde_navigation(a, {{"tile", 100}, {"cell", 0.01}, {"area_x", 10}});
+		horde_navigation(a, {{"tile", 8}}, {}, "Second");
+		begin_with_issues(a);
+		ENGINE_CHECK_EQ(a.game->horde()->settings().tiles, 32);
+		ENGINE_CHECK_EQ(a.game->horde()->settings().cell, 0.25f);
+		const auto& issues = a.game->setup_issues();
+		ENGINE_REQUIRE(issues.size() == 4);
+		ENGINE_CHECK_EQ(issues[0], std::string("Horde navigation on 'Second' is not used: a scene has one, and 'Navigation' has it"));
+		ENGINE_CHECK_EQ(issues[1], std::string("Horde navigation 'Navigation': tile 100 is not from 8 to 32; it takes 32"));
+		ENGINE_CHECK_EQ(issues[2], std::string("Horde navigation 'Navigation': cell 0.01 is not from 0.25 to 2; it takes 0.25"));
+		ENGINE_CHECK(issues[3].find("needs both area_x and area_z") != std::string::npos);
+	}
+	{
+		Arena a;
+		level(a, 50);
+		horde_navigation(a, {{"area_x", 5}, {"area_z", 5}}); // The spawner is 12 m off.
+		begin_with_issues(a);
+		ENGINE_REQUIRE(a.game->setup_issues().size() == 1);
+		ENGINE_CHECK(a.game->setup_issues()[0].find("its area leaves out a spawner") != std::string::npos);
+	}
+	{
+		// The most cells a horde has stand with tiles too, but the issue no longer speaks of slow ticks.
+		Arena a;
+		level(a, 5000);
+		horde_navigation(a);
+		begin_with_issues(a);
+		ENGINE_REQUIRE(a.game->setup_issues().size() == 1);
+		ENGINE_CHECK(a.game->setup_issues()[0].find("at most 1024 x 1024 m") != std::string::npos);
+		ENGINE_CHECK(a.game->setup_issues()[0].find("60 Hz") == std::string::npos);
+	}
+}
+
+// A closed model that collides by its triangles is a shell. Agents that appear all over it come out beside it, as they do
+// from a box; and so with the player on its roof, 12 m from any edge.
+ENGINE_TEST(horde_navigation_leaves_nobody_inside_a_hollow_model)
+{
+	for (const bool on_the_roof : {false, true}) {
+		Arena a;
+		const auto rock = physics::make_triangle_soup({{-1, 0, -1}, {1, 0, -1}, {1, 0, 1}, {-1, 0, 1}, {-1, 3, -1}, {1, 3, -1}, {1, 3, 1}, {-1, 3, 1}},
+			{0, 5, 1, 0, 4, 5, 1, 6, 2, 1, 5, 6, 2, 7, 3, 2, 6, 7, 3, 4, 0, 3, 7, 4, 4, 6, 5, 4, 7, 6});
+		a.world->set_geometry_source([&](const AssetRef&, std::string&) { return rock; });
+		a.floor();
+		const EntityId player = a.player();
+		const double half = on_the_roof ? 12 : 3, z = on_the_roof ? 0 : -9;
+		if (on_the_roof) {
+			ENGINE_REQUIRE(static_cast<bool>(a.bus.execute(a.context, a.bus.revision(), commands::Command(commands::SetTransform{player, at(0, 4.5, 0)}))));
+		}
+		Components c;
+		c.mesh = MeshComponent{};
+		c.mesh->mesh_asset = AssetRef{0x55, "rock.obj"};
+		Transform place;
+		place.scale = {half, 1, half};
+		c.instances = InstancesComponent{InstanceCollision::Mesh, true, InstanceList(std::vector<Transform>{place})};
+		a.add("Rock", at(0, 0, z), c);
+		horde_spawner(a, 0, z, {{"rate", 30}, {"max_alive", 40}, {"total", 40}, {"area_x", half + 1}, {"area_z", half + 1}, {"speed_min", 2}, {"speed_max", 2}});
+		horde_navigation(a);
+		a.begin();
+		const auto* horde = a.game->horde();
+		ENGINE_REQUIRE(horde != nullptr);
+		ENGINE_CHECK(horde->blocked({0, float(z)}) && horde->blocked({float(half) - 1, float(z)}));
+		for (int i = 0; i < 60 * 12; ++i) a.tick();
+		ENGINE_CHECK(horde->size() > 20);
+		for (const auto& p : horde->positions()) ENGINE_CHECK(std::max(std::abs(p.x), std::abs(p.z - float(z))) > float(half));
+		if (!on_the_roof) ENGINE_CHECK(a.game->counters().horde_attacks > 0);
+	}
+}
+
+// A small district played twice over: every agent in the same place at every tick, through physics, instance sets and the
+// game's rules. The headless JSON does not say where agents are.
+ENGINE_TEST(a_game_with_horde_navigation_runs_the_same_twice)
+{
+	const auto run = [](double degrees) {
+		Arena a;
+		a.floor();
+		hurtable_player(a);
+		const auto block = physics::make_triangle_soup({{-1, 0, -1}, {1, 0, -1}, {1, 0, 1}, {-1, 0, 1}, {-1, 3, -1}, {1, 3, -1}, {1, 3, 1}, {-1, 3, 1}},
+			{0, 5, 1, 0, 4, 5, 1, 6, 2, 1, 5, 6, 2, 7, 3, 2, 6, 7, 3, 4, 0, 3, 7, 4, 4, 6, 5, 4, 7, 6});
+		a.world->set_geometry_source([&](const AssetRef&, std::string&) { return block; });
+		for (const auto collide : {InstanceCollision::Box, InstanceCollision::Hull, InstanceCollision::Mesh}) {
+			std::vector<Transform> placements;
+			for (int i = 0; i < 12; ++i) {
+				Transform t = at(-15 + 6 * (i % 6), 0, -6 - 8 * (i / 6) - 2.5 * int(collide));
+				const double half = (degrees + 23 * i) * 3.14159265358979 / 360;
+				t.rotation = {0, std::sin(half), 0, std::cos(half)};
+				t.scale = {0.9, 1, 0.4};
+				placements.push_back(t);
+			}
+			Components c;
+			c.mesh = MeshComponent{};
+			c.mesh->mesh_asset = AssetRef{0x55, "block.obj"};
+			c.instances = InstancesComponent{collide, true, InstanceList(placements)};
+			a.add("Blocks", {}, c);
+		}
+		horde_spawner(a, 0, -18, {{"rate", 30}, {"max_alive", 80}, {"area_x", 16}, {"area_z", 2}});
+		horde_navigation(a);
+		a.begin();
+		std::vector<float> seen;
+		for (int i = 0; i < 60 * 15; ++i) {
+			a.tick();
+			const auto* horde = a.game->horde();
+			for (std::size_t k = 0; k < horde->size(); ++k)
+				seen.insert(seen.end(), {float(horde->ids()[k]), horde->positions()[k].x, horde->positions()[k].z, horde->yaws()[k], float(horde->states()[k])});
+			seen.push_back(float(a.game->counters().horde_attacks));
+		}
+		ENGINE_CHECK(a.game->counters().horde_attacks > 0);
+		return seen;
+	};
+	const auto first = run(0), second = run(0), other = run(5);
+	ENGINE_REQUIRE(first.size() > 100'000);
+	ENGINE_CHECK(first == second);
+	ENGINE_CHECK(first != other);
+}
+
+// A time, so by itself: all of a horde's level from the pieces physics has.
+ENGINE_TEST(a_horde_level_of_twenty_thousand_pieces_is_ready_in_time)
+{
+	for (const auto collide : {InstanceCollision::Box, InstanceCollision::Hull, InstanceCollision::Mesh}) {
+		Arena a;
+		const auto wedge = physics::make_triangle_soup({{-1, 0, -1}, {1, 0, -1}, {1, 0, 1}, {-1, 0, 1}, {1, 1, -1}, {1, 1, 1}},
+			{0, 1, 2, 0, 2, 3, 0, 3, 5, 0, 5, 4, 1, 4, 5, 1, 5, 2, 0, 4, 1, 3, 2, 5});
+		a.world->set_geometry_source([&](const AssetRef&, std::string&) { return wedge; });
+		std::vector<Transform> placements;
+		for (int i = 0; i < 20'000; ++i) {
+			Transform t = at(i % 141 * 2.3 - 162, 0, i / 141 * 2.3 - 163);
+			t.rotation = {0, std::sin(0.3 * i), 0, std::cos(0.3 * i)};
+			t.scale = {0.5, 1, 0.5};
+			placements.push_back(t);
+		}
+		Components c;
+		c.mesh = MeshComponent{};
+		c.mesh->mesh_asset = AssetRef{0x55, "wedge.obj"};
+		c.instances = InstancesComponent{collide, true, InstanceList(placements)};
+		a.add("Pieces", {}, c);
+		Components ground;
+		ground.colliders = {box({165, 0.5, 165})};
+		a.add("Ground", at(0, -0.5, 0), ground);
+		a.player();
+		horde_spawner(a, 0, -12, {{"rate", 0}});
+		horde_navigation(a);
+		ENGINE_REQUIRE(static_cast<bool>(a.world->sync(a.scene)));
+		std::vector<double> took;
+		for (int i = 0; i < 5; ++i) {
+			a.game.reset();
+			const auto began = std::chrono::steady_clock::now();
+			a.game = Game::create(a.scene, a.bus, *a.world, fixed_step);
+			took.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
+			ENGINE_REQUIRE(a.game != nullptr && a.game->horde() != nullptr);
+			ENGINE_CHECK(a.game->horde()->bounds().max.x > 160);
+		}
+		std::sort(took.begin(), took.end());
+		std::printf("the whole Game::create, %s: %.1f ms (median of 5)\n", collide == InstanceCollision::Box ? "box" : collide == InstanceCollision::Hull ? "hull" : "mesh", took[2]);
+		ENGINE_CHECK(took[2] < 200);
 	}
 }
 

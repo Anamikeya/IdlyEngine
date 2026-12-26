@@ -2,7 +2,7 @@
 """Writes a placeholder district: a whole, minimal project of pieces on a street grid, for measuring large scenes.
 
     python -I generate_district.py --pieces 20000 --seed 1 --out <project folder>
-        [--mode entities|instances] [--models <folder>] [--horde <agents>] [--tour] [--kinds 200]
+        [--mode entities|instances] [--models <folder>] [--horde <agents> [--navigation]] [--tour] [--kinds 200]
         [--lod-count 3] [--lod-ratio 0.25] [--lod-error 0.05]
 
 The district is 300 m by 300 m, centred on the origin, Y up, metres (the engine's axes). Six by six city blocks of
@@ -27,7 +27,8 @@ record (docs/MILESTONE_12_PLAN.md 2.1) holding the same pieces; an engine withou
 slice 2) refuses the scene, naming it.
 
 --horde N adds spawners in the streets that bring N walking Mannequins (the Physics Shooter's model, copied) within a
-few seconds. The player has no health behavior, so it stands and is never killed.
+few seconds. The player has no health behavior, so it stands and is never killed. --navigation adds an entity with a
+horde_navigation behavior (slice 6): the horde finds its way in tiles and its agents steer clear of each other.
 
 --tour adds a camera that a script flies round the streets, 800 m in 3,600 ticks (60 s) and round again: at eye height,
 and up to 30 m along the east street. It is the scene's first primary camera, so the game is seen through it.
@@ -525,6 +526,8 @@ def district(args, model_folder):
     s.camera(view, 68, 0.1, 600)
     s.add("District")  # An empty marker; pieces stay at the root, as a flat placement list would put them.
     if args.horde:
+        if args.navigation:
+            s.behavior(s.add("Horde Navigation"), "horde_navigation", tile=16, cell=0.5, avoidance=1)
         add_horde(s, args.horde, "3587bebaf186dc15")  # The id in the sample's Mannequin.glb.meta, copied beside it.
     placed = []
     sets = {}
@@ -583,6 +586,7 @@ def main():
     parser.add_argument("--lod-ratio", type=float, default=0.25, metavar="R", help="the share of triangles each level keeps of the one before")
     parser.add_argument("--lod-error", type=float, default=0.05, metavar="E", help="how far a level may stray, a share of the model's longest side")
     parser.add_argument("--horde", type=int, default=0, metavar="N", help="walking agents spawned in the streets, 0 to 4,096")
+    parser.add_argument("--navigation", action="store_true", help="the horde finds its way in tiles (horde_navigation); needs --horde")
     parser.add_argument("--tour", action="store_true", help="add the fixed 60 s camera tour")
     parser.add_argument("--out", type=pathlib.Path, required=True, help="the project folder to write")
     args = parser.parse_args()
@@ -593,6 +597,8 @@ def main():
         parser.error("--kinds must be 1 to 1,000")
     if not 0 <= args.horde <= 4096:
         parser.error("--horde must be 0 to 4,096 (what a horde holds)")
+    if args.navigation and not args.horde:
+        parser.error("--navigation needs --horde")
     if not 1 <= args.lod_count <= 4 or not 0 < args.lod_ratio < 1 or not 0 < args.lod_error <= 1:
         parser.error("--lod-count is 1 to 4, --lod-ratio above 0 and below 1, --lod-error above 0 and at most 1")
     folder = args.models
@@ -626,6 +632,8 @@ def main():
     about = {"rectangle": {"min_x": -SIZE / 2, "min_z": -SIZE / 2, "max_x": SIZE / 2, "max_z": SIZE / 2}, "blocks": BLOCKS, "street": STREET,
              "clear_lane": LANE, "pieces": args.pieces, "seed": args.seed, "kinds": args.kinds, "mode": args.mode, "models": folder,
              "lod_count": args.lod_count if folder else 1, "horde": args.horde, "tour_ticks": 3600 if args.tour else 0, "expected": expected}
+    if args.navigation:
+        about["navigation"] = True
     write_text(out / "district.json", json.dumps(about, indent=2) + "\n")
     print(f"{out / SCENE_FILE}: {len(scene.entities)} entities, {len(scene.components)} component records")
     if models:

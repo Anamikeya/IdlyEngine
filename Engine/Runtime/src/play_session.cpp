@@ -297,6 +297,14 @@ void PlaySession::tick() {
         timing->scripts_max = std::max<std::chrono::nanoseconds>(timing->scripts_max, scripts_took);
         timing->animation += animation_took;
         timing->animation_max = std::max<std::chrono::nanoseconds>(timing->animation_max, animation_took);
+        if (const auto *horde = game_ ? game_->horde() : nullptr) {
+            const auto took = [](double ms) { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::duration<double, std::milli>(ms)); };
+            const auto step = took(horde->stats().step_ms), navigation = took(horde->stats().navigation_ms);
+            timing->horde += step;
+            timing->horde_max = std::max(timing->horde_max, step);
+            timing->horde_navigation += navigation;
+            timing->horde_navigation_max = std::max(timing->horde_navigation_max, navigation);
+        }
     }
 }
 

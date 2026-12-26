@@ -33,6 +33,8 @@ struct SimulationTiming {
     std::uint64_t ticks = 0, effect_updates = 0;
     std::chrono::nanoseconds physics{0}, physics_max{0}, gameplay{0}, animation{0}, animation_max{0}, effects{0}, effects_max{0};
     std::chrono::nanoseconds scripts{0}, scripts_max{0};
+    // The horde's step, a part of gameplay, and what of it went into finding ways round the walls (Milestone 12, slice 6).
+    std::chrono::nanoseconds horde{0}, horde_max{0}, horde_navigation{0}, horde_navigation_max{0};
     // Updates that ran PlaySession::max_ticks_per_update ticks and still had time left, and the game time they dropped
     // (Milestone 12, fix F5): the game ran in slow motion for that long. Real time only: a host that feeds fixed steps
     // (headless) never drops any.

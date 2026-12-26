@@ -76,6 +76,15 @@ struct InstanceBounds {
 	Vec3 low, high;
 };
 
+// What stands on the ground, seen from above (Milestone 12, slice 6; ScenePhysics::ground_outlines).
+struct GroundPoint {
+	float x = 0, z = 0;
+};
+struct GroundExtent {
+	GroundPoint low, high;
+};
+using GroundVisitor = std::function<void(std::span<const GroundPoint>)>;
+
 struct CollisionEvent {
 	enum class Kind : std::uint8_t {
 		ContactBegin,
@@ -344,6 +353,13 @@ public:
 	[[nodiscard]] float cast_mover(Vec3 origin, const MoverCapsule& capsule, Vec3 translation, const RaycastFilter& filter = {}) const;
 	// Every piece of the instance sets that collides, by set in ID order and by index: what the built-in horde walks round.
 	[[nodiscard]] std::vector<InstanceBounds> instance_bounds() const;
+	// From above, the solid colliders as built that no force moves: box, hull and mesh colliders of entities without a
+	// dynamic body, round ones only of those that stand still (a character is a capsule), and the pieces of instance sets.
+	// First the box round each, floors and roofs too. Then, to `visit`, convex outlines of what reaches above `low` and
+	// below `high` metres: of all of a box or hull, turned as it is, and of a mesh one a triangle, of its part between the
+	// two, so one can walk under an arch. A district of models has millions, hence not a list. As the last sync left them.
+	[[nodiscard]] std::vector<GroundExtent> ground_extents() const;
+	void ground_outlines(float low, float high, const GroundVisitor& visit) const;
 
 	// ---- Runtime forces. These act on the live body and keep no scene state, so they fill no undo history. ----
 

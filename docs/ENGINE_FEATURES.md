@@ -158,11 +158,21 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
   `--horde-skinned` switch; Window > Horde panel; spawner areas drawn while editing [M9].
 - 1,000 agents: 0.33 ms a simulation step [M9].
 - Horde agents interpolated between ticks by id; new, teleported or clip-changed agents snap [M11].
-- Not networked; knows only static box colliders seen from above.
+- Not networked; knows only static box colliders seen from above, unless a scene has `horde_navigation`.
 - The level is the extent of the static box colliders within 64 m (`horde_level_reach`) of the spawners, targets and
   player and of every collider joined to those through others that touch or overlap (a tiled floor is one level), not
   of every collider in the scene. A level over 700 m square is a setup issue (1,000 agents: 15 ms a tick at 700 m,
   32 ms at 1,000 m); one over 1,024 m square is also cut round the horde (engine limits fix F4).
+- `horde_navigation` on one entity, for large levels, opt-in (Milestone 12, slice 6): the flow field in tiles of `tile` cells
+  (16; 8 to 32) of `cell` metres (0.5), searched a little each step and made only where agents stand, so no step waits for
+  the whole level; walls from the outline of every solid collider that no force moves, instance sets included, turned as it is, and of a mesh
+  only what stands 0.4 to 2 m above the ground, so an arch is walked through; `avoidance 1` (ORCA) has agents steer clear of each other;
+  `area_x` and `area_z` bound the level round the entity. `cell` is 0.25 to 2: a wall blocks every cell it touches, so larger ones never let
+  agents through a thin wall, but they close gaps narrower than about `cell` + the larger of `cell` and 0.6 m (1.1 m at 0.5, 4 m at 2). Ground that walls close off
+  all round (the inside of a closed model that collides by mesh, a shut room) is blocked too, unless the player, a target or a spawner starts on it; a spawner
+  put inside such a model keeps its agents there. Still one flat ground: no slopes, stairs or floors above each
+  other, and what moves after Play starts (a door) keeps the place it started in. Without the behavior a scene runs as before.
+  20,000 pieces that collide by mesh add about 0.4 s to Play start (models of 454 triangles; 5800X); by box or hull about 0.05 s.
 
 ### Gameplay, input and touch (`Engine/Gameplay`)
 

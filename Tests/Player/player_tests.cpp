@@ -582,7 +582,13 @@ ENGINE_TEST(the_perf_log_splits_the_counted_frames_and_times_the_start)
 	built.parts[std::size_t(runtime::FramePart::Extract)] = 4ms;
 	built.parts[std::size_t(runtime::FramePart::Cleanup)] = 2ms;
 	const auto folder = fresh_folder("perf-log");
-	ENGINE_REQUIRE(log.write(folder / "perf.txt", runtime::SimulationTiming{}, 0, &built));
+	runtime::SimulationTiming ticked; // Milestone 12, slice 6: the horde's own share of the ticks.
+	ticked.ticks = 4;
+	ticked.horde = 6ms;
+	ticked.horde_max = 3ms;
+	ticked.horde_navigation = 2ms;
+	ticked.horde_navigation_max = 1ms;
+	ENGINE_REQUIRE(log.write(folder / "perf.txt", ticked, 0, &built));
 	std::istringstream lines(file_text(folder / "perf.txt"));
 	const auto value = [&](const std::string& key) {
 		lines.clear();
@@ -603,6 +609,10 @@ ENGINE_TEST(the_perf_log_splits_the_counted_frames_and_times_the_start)
 	ENGINE_CHECK_NEAR(value("session_frame_cleanup_ms_mean"), 0.5, 1e-4);
 	ENGINE_CHECK_NEAR(value("session_frame_ms_mean"), 3.5, 1e-4);
 	ENGINE_CHECK_NEAR(value("play_start_ms"), 40, 1e-4);
+	ENGINE_CHECK_NEAR(value("horde_step_ms_mean"), 1.5, 1e-4);
+	ENGINE_CHECK_NEAR(value("horde_step_ms_max"), 3, 1e-4);
+	ENGINE_CHECK_NEAR(value("horde_navigation_ms_mean"), 0.5, 1e-4);
+	ENGINE_CHECK_NEAR(value("horde_navigation_ms_max"), 1, 1e-4);
 	ENGINE_CHECK(value("play_first_frame_ms") >= 40);
 	ENGINE_CHECK(value("play_counted_from_ms") >= value("play_first_frame_ms"));
 	ENGINE_CHECK(value("frame_ms_p95") <= value("frame_ms_p99"));

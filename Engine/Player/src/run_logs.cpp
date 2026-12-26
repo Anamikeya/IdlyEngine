@@ -166,6 +166,8 @@ bool PerformanceLog::write(const std::filesystem::path &path, const runtime::Sim
         << "\nscript_instances " << script_instances << "\nscript_tick_ms_mean " << per_tick(timing.scripts) << "\nscript_tick_ms_max " << ms(timing.scripts_max)
         << "\nscript_frame_ms_mean " << script[0] << "\nscript_frame_ms_p99 " << script[1] << "\nscript_frame_ms_max " << script[2]
         << "\nanimation_tick_ms_mean " << per_tick(timing.animation) << "\nanimation_tick_ms_max " << ms(timing.animation_max)
+        << "\nhorde_step_ms_mean " << per_tick(timing.horde) << "\nhorde_step_ms_max " << ms(timing.horde_max)
+        << "\nhorde_navigation_ms_mean " << per_tick(timing.horde_navigation) << "\nhorde_navigation_ms_max " << ms(timing.horde_navigation_max)
         << "\nparticle_update_ms_mean " << (timing.effect_updates ? ms(timing.effects) / double(timing.effect_updates) : 0.0) << "\nparticle_update_ms_max " << ms(timing.effects_max)
         << "\nparticles_drawn_mean " << (frames ? particles_total / double(frames) : 0.0) << "\nparticles_drawn_peak " << particles_peak
         << "\nskinned_objects_peak " << skinned_peak << "\nposed_objects_peak " << posed_peak << "\nanimators_peak " << animators_peak

@@ -164,6 +164,13 @@ collide, and why; the others still do. With colliders shown, pieces are outlined
 once there are over 2,000. A game may move a set or change its pieces while it plays: a piece costs its group of at most 128 to be
 built again, a move of the whole set all of its pieces, every tick it moves.
 
+A horde takes the upright box round every box collider and every piece, however they are turned. On a large level, or one of turned walls,
+arches and hulls, give one object the **horde_navigation** behavior: the horde then goes round the colliders' own outlines and through an arch that collides
+as Mesh, no frame waits for the whole level's ways to be found, and with `avoidance` its agents steer clear of each other. `tile` and `cell` can stay as they are;
+a larger `cell` shuts narrow gaps (at 2 m those under about 4.5 m), never opens a wall. A closed model that collides as Mesh is solid to the horde like any other, but
+do not put a spawner itself inside one: ground where a spawner, a target or the player starts stays open, and what appears there cannot get out.
+`area_x` and `area_z` keep the horde within that many metres of the object, 0 for the whole level.
+
 - **Edit > Break Out Instances** turns the selected instances into objects of their own, where they stand. An object always casts
   shadows, so one from a set that casts none gains one.
 - **Edit > Gather into Instance Set** puts the selected objects into one set: into the set selected with them, or a new one. They need

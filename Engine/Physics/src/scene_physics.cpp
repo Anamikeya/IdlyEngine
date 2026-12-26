@@ -2028,6 +2028,289 @@ std::vector<InstanceBounds> ScenePhysics::instance_bounds() const
 	return out;
 }
 
+namespace {
+
+// The extents of colliders on the ground, or their outlines (ScenePhysics::ground_extents, ground_outlines).
+class GroundPlanner {
+public:
+	explicit GroundPlanner(std::vector<GroundExtent>& extents) : extents_(&extents) {}
+	GroundPlanner(const GroundVisitor& visit, float low, float high) : visit_(&visit), low_(low), high_(high) {}
+
+	// A collider scaled as it is built, standing at `pose`.
+	void add(const Collider& collider, const Pose& pose)
+	{
+		std::visit(
+			[&](const auto& s) {
+				using T = std::decay_t<decltype(s)>;
+				if constexpr (std::is_same_v<T, BoxShape>) {
+					add_box(Placing(compose(pose, s.local_pose), {1.0f, 1.0f, 1.0f}), {-s.half_extents.x, -s.half_extents.y, -s.half_extents.z}, s.half_extents);
+				} else if constexpr (std::is_same_v<T, SphereShape>) {
+					add_round(transform_point(pose, s.center), transform_point(pose, s.center), s.radius);
+				} else if constexpr (std::is_same_v<T, CapsuleShape>) {
+					add_round(transform_point(pose, s.point_a), transform_point(pose, s.point_b), s.radius);
+				} else if (s.data) {
+					// Points go by the local pose, then the scale, then the body's pose.
+					Placing at(pose, s.scale);
+					at.first(s.local_pose);
+					if constexpr (std::is_same_v<T, HullShape>) add_hull(at, *s.data);
+					else add_mesh(at, *s.data);
+				}
+			},
+			collider.shape);
+	}
+
+private:
+	// p -> rows * p + move, in floats: a district has millions of corners.
+	struct Placing {
+		std::array<Vec3, 3> columns;
+		Vec3 move;
+
+		Placing(const Pose& pose, Vec3 s) :
+			columns{scale(rotate(pose.rotation, Vec3{1.0f, 0.0f, 0.0f}), s.x), scale(rotate(pose.rotation, Vec3{0.0f, 1.0f, 0.0f}), s.y),
+				scale(rotate(pose.rotation, Vec3{0.0f, 0.0f, 1.0f}), s.z)},
+			move(pose.position)
+		{
+		}
+		Vec3 turn(Vec3 v) const noexcept { return physics::add(physics::add(scale(columns[0], v.x), scale(columns[1], v.y)), scale(columns[2], v.z)); }
+		Vec3 operator()(Vec3 p) const noexcept { return physics::add(turn(p), move); }
+		float height(Vec3 p) const noexcept { return columns[0].y * p.x + columns[1].y * p.y + columns[2].y * p.z + move.y; }
+		// Puts another placing before it.
+		void first(const Pose& pose) noexcept
+		{
+			if (is_identity(pose.rotation) && pose.position.x == 0.0f && pose.position.y == 0.0f && pose.position.z == 0.0f) return;
+			const std::array<Vec3, 3> turned{turn(rotate(pose.rotation, Vec3{1.0f, 0.0f, 0.0f})), turn(rotate(pose.rotation, Vec3{0.0f, 1.0f, 0.0f})),
+				turn(rotate(pose.rotation, Vec3{0.0f, 0.0f, 1.0f}))};
+			move = (*this)(pose.position);
+			columns = turned;
+		}
+		// Straight up stays straight up.
+		bool upright() const noexcept
+		{
+			const float most = 1.0e-4f * std::abs(columns[1].y);
+			return std::abs(columns[1].x) <= most && std::abs(columns[1].z) <= most && std::abs(columns[0].y) <= most && std::abs(columns[2].y) <= most;
+		}
+	};
+
+	void add_box(const Placing& at, Vec3 low, Vec3 high)
+	{
+		corners_.clear();
+		float bottom = std::numeric_limits<float>::max(), top = -bottom;
+		for (int k = 0; k < 8; ++k) {
+			const Vec3 p = at({(k & 1) ? high.x : low.x, (k & 2) ? high.y : low.y, (k & 4) ? high.z : low.z});
+			corners_.push_back({p.x, p.z});
+			bottom = std::min(bottom, p.y);
+			top = std::max(top, p.y);
+		}
+		outline(bottom, top);
+	}
+
+	void add_round(Vec3 a, Vec3 b, float radius)
+	{
+		constexpr int sides = 16;
+		corners_.clear();
+		for (int k = 0; k < sides; ++k) {
+			const double angle = 2.0 * std::numbers::pi * k / sides;
+			const float x = radius * static_cast<float>(std::cos(angle)), z = radius * static_cast<float>(std::sin(angle));
+			corners_.push_back({a.x + x, a.z + z});
+			corners_.push_back({b.x + x, b.z + z});
+		}
+		outline(std::min(a.y, b.y) - radius, std::max(a.y, b.y) + radius);
+	}
+
+	void add_hull(const Placing& at, const TriangleSoup& soup)
+	{
+		corners_.clear();
+		float bottom = std::numeric_limits<float>::max(), top = -bottom;
+		if (at.upright()) {
+			// Its outline is its model's, turned, moved and scaled.
+			for (const GroundPoint p : model_outline(soup)) {
+				const Vec3 w = at({p.x, 0.0f, p.z});
+				corners_.push_back({w.x, w.z});
+			}
+			const float a = at.height(soup.bounds_min), b = at.height(soup.bounds_max);
+			outline(std::min(a, b), std::max(a, b));
+			return;
+		}
+		for (const Vec3 point : soup.points) {
+			const Vec3 p = at(point);
+			corners_.push_back({p.x, p.z});
+			bottom = std::min(bottom, p.y);
+			top = std::max(top, p.y);
+		}
+		outline(bottom, top);
+	}
+
+	void add_mesh(const Placing& at, const TriangleSoup& soup)
+	{
+		const bool upright = at.upright();
+		if (upright) {
+			const float a = at.height(soup.bounds_min), b = at.height(soup.bounds_max);
+			if (visit_ && (std::max(a, b) <= low_ || std::min(a, b) >= high_)) return;
+			if (extents_) {
+				corners_.clear();
+				for (int k = 0; k < 4; ++k) {
+					const Vec3 p = at({(k & 1) ? soup.bounds_max.x : soup.bounds_min.x, 0.0f, (k & 2) ? soup.bounds_max.z : soup.bounds_min.z});
+					corners_.push_back({p.x, p.z});
+				}
+				extend();
+				return;
+			}
+		}
+		if (extents_) {
+			corners_.clear();
+			for (const Vec3 point : soup.points) {
+				const Vec3 p = at(point);
+				corners_.push_back({p.x, p.z});
+			}
+			extend();
+			return;
+		}
+		for (std::size_t t = 0; t + 2 < soup.indices.size(); t += 3) {
+			const Vec3 &pa = soup.points[soup.indices[t]], &pb = soup.points[soup.indices[t + 1]], &pc = soup.points[soup.indices[t + 2]];
+			// The heights first: most of a building is above the band.
+			const float ya = at.height(pa), yb = at.height(pb), yc = at.height(pc);
+			const float bottom = std::min(std::min(ya, yb), yc), top = std::max(std::max(ya, yb), yc);
+			if (top <= low_ || bottom >= high_) continue;
+			const Vec3 a = at(pa), b = at(pb), c = at(pc);
+			if (bottom >= low_ && top <= high_) {
+				(*visit_)(std::array<GroundPoint, 3>{{{a.x, a.z}, {b.x, b.z}, {c.x, c.z}}});
+				continue;
+			}
+			// Cut to the band: at most five corners.
+			std::array<Vec3, 8> cut{a, b, c}, next{};
+			std::size_t count = 3;
+			for (const float sign : {1.0f, -1.0f}) {
+				const float limit = sign > 0.0f ? low_ : -high_;
+				std::size_t kept = 0;
+				for (std::size_t k = 0; k < count; ++k) {
+					const Vec3 p = cut[k], q = cut[(k + 1) % count];
+					const float over = sign * p.y - limit, next_over = sign * q.y - limit;
+					if (over >= 0.0f) next[kept++] = p;
+					if ((over >= 0.0f) != (next_over >= 0.0f)) next[kept++] = physics::add(p, scale(sub(q, p), over / (over - next_over)));
+				}
+				cut = next;
+				count = kept;
+			}
+			if (count == 0) continue;
+			std::array<GroundPoint, 8> part;
+			for (std::size_t k = 0; k < count; ++k) part[k] = {cut[k].x, cut[k].z};
+			(*visit_)(std::span(part).first(count));
+		}
+	}
+
+	// The box round corners_.
+	void extend()
+	{
+		constexpr float most = std::numeric_limits<float>::max();
+		GroundExtent extent{{most, most}, {-most, -most}};
+		for (const GroundPoint p : corners_) {
+			extent.low = {std::min(extent.low.x, p.x), std::min(extent.low.z, p.z)};
+			extent.high = {std::max(extent.high.x, p.x), std::max(extent.high.z, p.z)};
+		}
+		extents_->push_back(extent);
+	}
+
+	// What goes round corners_, of something between these heights.
+	void outline(float bottom, float top)
+	{
+		if (extents_) {
+			extend();
+		} else if (top > low_ && bottom < high_) {
+			around(corners_, hull_);
+			(*visit_)(hull_);
+		}
+	}
+
+	// The convex outline of some points, which it sorts (Andrew's monotone chain).
+	static void around(std::vector<GroundPoint>& points, std::vector<GroundPoint>& out)
+	{
+		std::sort(points.begin(), points.end(), [](GroundPoint a, GroundPoint b) { return a.x < b.x || (a.x == b.x && a.z < b.z); });
+		points.erase(std::unique(points.begin(), points.end(), [](GroundPoint a, GroundPoint b) { return a.x == b.x && a.z == b.z; }), points.end());
+		out.clear();
+		if (points.size() < 3) {
+			out = points;
+			return;
+		}
+		const auto left_turn = [&](GroundPoint p) {
+			const GroundPoint a = out[out.size() - 2], b = out.back();
+			return (double(b.x) - double(a.x)) * (double(p.z) - double(a.z)) - (double(b.z) - double(a.z)) * (double(p.x) - double(a.x)) > 0.0;
+		};
+		for (const GroundPoint p : points) {
+			while (out.size() >= 2 && !left_turn(p)) out.pop_back();
+			out.push_back(p);
+		}
+		const std::size_t lower = out.size() + 1;
+		for (std::size_t i = points.size() - 1; i-- > 0;) {
+			while (out.size() >= lower && !left_turn(points[i])) out.pop_back();
+			out.push_back(points[i]);
+		}
+		out.pop_back();
+	}
+
+	// The outline of a model's points seen from above, made once.
+	const std::vector<GroundPoint>& model_outline(const TriangleSoup& soup)
+	{
+		const auto [at, made] = outlines_.try_emplace(&soup);
+		if (made) {
+			std::vector<GroundPoint> points;
+			points.reserve(soup.points.size());
+			for (const Vec3 p : soup.points) points.push_back({p.x, p.z});
+			around(points, at->second);
+		}
+		return at->second;
+	}
+
+	std::vector<GroundExtent>* extents_ = nullptr; // One of the two.
+	const GroundVisitor* visit_ = nullptr;
+	float low_ = 0, high_ = 0;
+	std::vector<GroundPoint> corners_, hull_;
+	std::map<const TriangleSoup*, std::vector<GroundPoint>> outlines_; // By address: only looked up.
+};
+
+template <class Impl>
+void plan_ground(const Impl& impl, GroundPlanner& planner)
+{
+	for (const auto& [id, e] : impl.entries) {
+		(void)id;
+		if (e.body.type == BodyType::Dynamic || !impl.world.is_valid(e.handle)) {
+			continue;
+		}
+		const auto pose = impl.world.body_pose(e.handle);
+		for (const Collider& collider : e.built) {
+			const bool round = std::holds_alternative<SphereShape>(collider.shape) || std::holds_alternative<CapsuleShape>(collider.shape);
+			if (pose && !collider.is_sensor && !(round && e.body.type != BodyType::Static)) {
+				planner.add(collider, pose.value());
+			}
+		}
+	}
+	for (const auto& [id, set] : impl.sets) {
+		(void)id;
+		for (const auto& tile : set.tiles) {
+			for (const PlacedPiece& piece : tile.pieces) {
+				if (piece.built) {
+					planner.add(scaled_piece(set.piece, piece.scale), compose(set.frame.pose, piece.pose));
+				}
+			}
+		}
+	}
+}
+
+} // namespace
+
+std::vector<GroundExtent> ScenePhysics::ground_extents() const
+{
+	std::vector<GroundExtent> extents;
+	GroundPlanner planner(extents);
+	plan_ground(*impl_, planner);
+	return extents;
+}
+
+void ScenePhysics::ground_outlines(float low, float high, const GroundVisitor& visit) const
+{
+	GroundPlanner planner(visit, low, high);
+	plan_ground(*impl_, planner);
+}
+
 PhysicsDiagnostics ScenePhysics::diagnostics() const
 {
 	PhysicsDiagnostics d;

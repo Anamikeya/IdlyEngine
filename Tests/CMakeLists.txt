@@ -21,6 +21,7 @@ if(TARGET engine::physics_scene)
 			Physics/instance_collision_tests.cpp
 		LIBRARIES engine::physics_scene
 		SERIAL_CASES a_tick_of_twenty_thousand_static_boxes_meets_its_time destroying_twenty_thousand_mesh_bodies_costs_their_number
+			the_ground_plan_of_twenty_thousand_pieces_is_made_in_time
 			twenty_thousand_pieces_collide_within_their_times)
 endif()
 
@@ -29,7 +30,8 @@ if(TARGET engine::gameplay)
 	gameengine_add_test_executable(gameplay_tests
 		LABELS gameplay integration
 		SOURCES Gameplay/gameplay_tests.cpp
-		LIBRARIES engine::gameplay)
+		LIBRARIES engine::gameplay
+		SERIAL_CASES a_horde_level_of_twenty_thousand_pieces_is_ready_in_time)
 	target_compile_definitions(gameplay_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
 	# Milestone 6: the sample's scripted behaviors against the C++ ones, and its scripted vault.
 	if(TARGET engine::script_world)
@@ -179,8 +181,10 @@ endif()
 if(TARGET engine::horde)
 	gameengine_add_test_executable(horde_tests
 		LABELS horde unit
-		SOURCES Horde/horde_tests.cpp
-		LIBRARIES engine::horde)
+		SOURCES Horde/horde_tests.cpp Horde/horde_navigation_tests.cpp
+		LIBRARIES engine::horde
+		SERIAL_CASES no_navigation_step_takes_two_milliseconds an_agent_costs_the_same_among_four_thousand
+			a_level_of_twenty_thousand_pieces_is_built_in_time)
 endif()
 
 if(TARGET engine::effects)

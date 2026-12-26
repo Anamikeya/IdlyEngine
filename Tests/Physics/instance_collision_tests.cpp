@@ -788,6 +788,159 @@ ENGINE_TEST(pieces_are_outlined_and_their_boxes_told)
 	ENGINE_CHECK_NEAR(boxes[10].high.y, 2, 1e-5);
 }
 
+namespace {
+
+struct GroundPlan {
+	std::vector<GroundExtent> extents;
+	std::vector<GroundPoint> points; // One outline after another, and where each ends.
+	std::vector<std::size_t> ends;
+};
+GroundPlan ground_plan(const ScenePhysics& physics, float low, float high)
+{
+	GroundPlan plan{physics.ground_extents(), {}, {}};
+	physics.ground_outlines(low, high, [&](std::span<const GroundPoint> outline) {
+		plan.points.insert(plan.points.end(), outline.begin(), outline.end());
+		plan.ends.push_back(plan.points.size());
+	});
+	return plan;
+}
+
+// Whether an outline of a ground plan holds this place; one seen edge-on is a line and holds nothing.
+bool covered(const GroundPlan& plan, float x, float z)
+{
+	std::size_t first = 0;
+	for (const std::size_t end : plan.ends) {
+		bool left = true, right = true;
+		float area = 0;
+		for (std::size_t i = first; i < end; ++i) {
+			const auto a = plan.points[i], b = plan.points[i + 1 < end ? i + 1 : first];
+			const float turn = (b.x - a.x) * (z - a.z) - (b.z - a.z) * (x - a.x);
+			area += (a.x - x) * (b.z - z) - (b.x - x) * (a.z - z);
+			left = left && turn >= 0;
+			right = right && turn <= 0;
+		}
+		if (std::abs(area) > 1e-3f && (left || right)) return true;
+		first = end;
+	}
+	return false;
+}
+
+} // namespace
+
+// Milestone 12, slice 6: what a horde walks round.
+ENGINE_TEST(the_ground_plan_has_each_collider_s_own_outline)
+{
+	World w;
+	// A passage 4 m long along z: walls at x = -2 and 2, 3 m high, and a roof over them from 2.5 m up.
+	w.models["arch.obj"] = make_triangle_soup(
+		{{-2, 0, -2}, {-2, 0, 2}, {-2, 3, -2}, {-2, 3, 2}, {2, 0, -2}, {2, 0, 2}, {2, 3, -2}, {2, 3, 2}, {-2, 2.5f, -2}, {2, 2.5f, -2}, {2, 2.5f, 2}, {-2, 2.5f, 2}},
+		{0, 1, 2, 1, 3, 2, 4, 6, 5, 5, 6, 7, 8, 9, 10, 8, 10, 11});
+	const auto entity = [&](const char* name, Transform t, ColliderComponent c, std::optional<BodyKind> kind = {}) {
+		Components parts;
+		if (kind) {
+			parts.body = RigidBodyComponent{};
+			parts.body->kind = *kind;
+		}
+		parts.colliders = {std::move(c)};
+		return w.create(name, t, std::move(parts));
+	};
+	const auto box_of = [](double x, double y, double z) {
+		ColliderComponent c;
+		c.half_extents = {x, y, z};
+		return c;
+	};
+	const auto round = [](ColliderShape shape) {
+		ColliderComponent c;
+		c.shape = shape;
+		c.radius = 0.5;
+		c.half_height = 0.5;
+		return c;
+	};
+	const auto model = [](ColliderShape shape, const char* path) {
+		ColliderComponent c;
+		c.shape = shape;
+		c.model = engine::AssetRef{0x55, path};
+		return c;
+	};
+	entity("floor", at(0, -0.5, 0), box_of(40, 0.5, 40));
+	entity("roof", at(0, 3, 30), box_of(5, 0.5, 5));
+	const EntityId wall_box = entity("wall", turned(at(-20, 1, 0), 45), box_of(4, 1, 0.2));
+	entity("door", at(-20, 1, 20), box_of(1, 1, 0.2), BodyKind::Kinematic);
+	entity("crate", at(-20, 1, -20), box_of(1, 1, 1), BodyKind::Dynamic);
+	ColliderComponent zone = box_of(2, 2, 2);
+	zone.sensor = true;
+	entity("zone", at(20, 1, 20), zone);
+	entity("post", at(20, 1, -20), round(ColliderShape::Capsule));
+	entity("walker", at(20, 1, -10), round(ColliderShape::Capsule), BodyKind::Kinematic);
+	entity("arch", turned(at(0, 0, 10), 90), model(ColliderShape::Mesh, "arch.obj")); // The passage now goes along x.
+	entity("shut", at(0, 0, -10), model(ColliderShape::Hull, "arch.obj"));
+	// A collider with a place and a turn of its own on a scaled object: 2 m along x from it, its rise towards -x.
+	ColliderComponent aside = model(ColliderShape::Hull, "wedge.obj");
+	aside.center = {2, 0, 0};
+	aside.rotation = {0, 1, 0, 0};
+	entity("aside", at(20, 0, 30, 2, 2, 2), aside);
+	w.set(InstanceCollision::Hull, {turned(at(10, 0, 0, 2, 2, 1), 90)}, {}, "wedge.obj");
+	w.set(InstanceCollision::Mesh, {at(-3, -0.5, 0)}, at(-5, 0, 0), "wedge.obj");
+	w.sync();
+	const auto plan = ground_plan(*w.physics, 0.4f, 2.0f);
+	// All but the crate, the zone and the walker, floor and roof too; those two block nothing.
+	ENGINE_CHECK_EQ(plan.extents.size(), std::size_t(10));
+	ENGINE_CHECK(!covered(plan, 0, 30) && !covered(plan, 30, 0));
+	ENGINE_CHECK_EQ(plan.extents[0].low.x, -40.0f);
+	// The wall as it is turned, not the box round it.
+	const float along = 3.9f * std::sqrt(0.5f);
+	ENGINE_CHECK(covered(plan, -20 + along, -along) && covered(plan, -20 - along, along));
+	ENGINE_CHECK(!covered(plan, -20 + along, along) && !covered(plan, -21, -1));
+	ENGINE_CHECK(covered(plan, -20, 20) && !covered(plan, -20, -20) && !covered(plan, 20, 20));
+	ENGINE_CHECK(covered(plan, 20.4f, -20) && !covered(plan, 20.4f, -19.6f) && !covered(plan, 20, -10));
+	// Through the arch one can walk, its walls stand; its hull is solid.
+	ENGINE_CHECK(!covered(plan, 0, 10) && !covered(plan, 1.9f, 10));
+	bool wall = false;
+	std::size_t first = 0;
+	for (const std::size_t end : plan.ends) {
+		for (std::size_t i = first; i < end; ++i) wall = wall || (std::abs(plan.points[i].z - 12) < 1e-4f && std::abs(plan.points[i].x) < 2.01f);
+		first = end;
+	}
+	ENGINE_CHECK(wall);
+	ENGINE_CHECK(covered(plan, 0, -10) && covered(plan, 1.9f, -8.1f));
+	ENGINE_CHECK(covered(plan, 22.2f, 30) && covered(plan, 25.8f, 31.8f) && !covered(plan, 21.8f, 30) && !covered(plan, 26.2f, 30));
+	// The wedge turned, its x twice as long: now along z.
+	ENGINE_CHECK(covered(plan, 10.9f, 1.9f) && covered(plan, 9.1f, -1.9f) && !covered(plan, 11.5f, 0) && !covered(plan, 10, 2.1f));
+	// The mesh wedge reaches 0.5 m, so over 0.4 m only its last fifth stands in the way.
+	ENGINE_CHECK(covered(plan, -7.05f, 0) && !covered(plan, -7.4f, 0));
+	// It follows what physics has.
+	ENGINE_REQUIRE(w.run(commands::SetTransform{wall_box, at(-20, 1, 5)}));
+	w.sync();
+	ENGINE_CHECK(covered(ground_plan(*w.physics, 0.4f, 2.0f), -17, 5));
+	// Another band: the roof stands in one that is as high.
+	ENGINE_CHECK(covered(ground_plan(*w.physics, 2.6f, 3.0f), 0, 30));
+}
+
+// Times, so by itself.
+ENGINE_TEST(the_ground_plan_of_twenty_thousand_pieces_is_made_in_time)
+{
+	for (const auto collide : {InstanceCollision::Box, InstanceCollision::Hull, InstanceCollision::Mesh}) {
+		World w;
+		std::vector<Transform> placements;
+		for (int i = 0; i < 20'000; ++i) placements.push_back(turned(at(i % 141 * 2.5, 0, i / 141 * 2.5), 37.0 * i));
+		w.set(collide, placements, {}, "wedge.obj");
+		w.sync();
+		std::vector<double> took;
+		std::size_t outlines = 0;
+		for (int i = 0; i < 5; ++i) {
+			took.push_back(ms_of([&] {
+				outlines = 0;
+				ENGINE_CHECK(w.physics->ground_extents().size() == 20'000);
+				w.physics->ground_outlines(0.4f, 2.0f, [&](std::span<const GroundPoint>) { ++outlines; });
+			}));
+		}
+		ENGINE_CHECK(outlines >= 20'000);
+		std::cout << (collide == InstanceCollision::Box ? "box" : collide == InstanceCollision::Hull ? "hull" : "mesh") << ": " << median_of(took) << " ms, "
+				  << outlines << " outlines\n";
+		ENGINE_CHECK(median_of(took) < 100);
+	}
+}
+
 // Times, so by itself: 20,000 pieces as 200 sets, as the generated district has them.
 ENGINE_TEST(twenty_thousand_pieces_collide_within_their_times)
 {

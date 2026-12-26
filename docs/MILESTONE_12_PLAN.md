@@ -1472,3 +1472,54 @@ full target judged again, and slice 9.
 - **Not checked:** the phone; the outlines and the messages in the editor's panels were not looked at, only what the session gives them.
 - **Builds and tests** (`docs/evidence/m12-builds/slice4/`): Windows and Android, all of the engine's code compiled again, 0 warnings;
   1,164 of 1,164 tests, slice 3's 1,146 among them; the reference JSON is identical. The APKs were built, not run.
+
+**Slice 6, horde navigation: done; the full target is met** (2026-12-26, on `1e9bcf9`; `docs/evidence/m12-nav/`). A `horde_navigation` behavior on one
+entity gives the scene's horde a flow field in tiles, walls by their own outlines, and avoidance. Without it nothing changes.
+- **Profiled first:** on the tour the horde's worst step was 13.2 ms, 12.9 of it the rebuild of the whole flow field. The player's `--perf-log` now has
+  `horde_step_ms_*` and `horde_navigation_ms_*`.
+- **The field:** tiles of 16 x 16 cells with portals of at most 4 cells; the ways between a tile's portals are measured once, a search runs over them, and
+  only tiles with agents get a field. A step may look at 16,000 edges and make 24 fields: work is counted, never timed. Until a search ends the last
+  one's ways stand. A target's own tile is made anew at once, so agents beside it always go to where it is.
+- **Against 2.6:** a search also runs when a target moves inside its tile, at most every 0.2 s; else the distances round it grow stale. A tile whose
+  distances only grew or shrank together keeps its field (29,558 of 31,979 in the bench). Nothing is searched in one go at Play start: agents
+  wait for the first search, 145 steps on open ground of 1,024 m square; on the district it ends within a few steps (reasoned from its 9,164 nodes).
+- **Ways in tiles are longer** than the whole field's, by 0.5 to 0.8 % on average on the district and 12.5 % at most; there is one exactly where the whole field has one.
+- **The level:** `ScenePhysics::ground_outlines` gives the outline of every solid collider that no force moves, as physics built it. A box or hull blocks with all of its
+  outline if any of it is 0.4 to 2 m above the ground; a mesh with each triangle's part between the two, so an arch is walked through. Triggers and moving capsules do not block.
+  A door that moves later blocks where it stood at the start. A wall blocks every cell it touches, so no size of `cell` lets agents through a thin one, but large ones
+  close narrow gaps (under about 1.1 m at 0.5, under 4 to 4.5 m at 2). Ground closed off all round, such as the inside of a closed model that collides by mesh, is blocked too, unless
+  the player, a target or a spawner starts on it. The limit of 1,024 m square stays; the 700 m one (F4) does not apply.
+- **Avoidance** is ORCA with at most 10 neighbours, looking 0.3 s ahead, and none within 3 m of a target: agents that make room for each other never close in on a player.
+  `avoidance 0` leaves the push alone.
+- **Several `horde_navigation`,** values out of range, and an area that leaves out a spawner or the player are setup issues.
+
+| Target | Measured (5800X / 3080 for frames, 5800X / - for the rest) |
+|---|---|
+| 7: 20,000 pieces of 200 models, 500 agents, collision, 1080p, the whole tour: p95 at most 16.7 ms, mean at least 60 fps | **met: 173, 171 and 170 fps, p95 10.5, 10.6 and 10.5 ms**; p99 11.1, worst 52.1 to 55.6; 654 renderables at most, 1,037 draws. Without the behavior 164 and 163 fps, p95 10.9, p99 17.5. (Before the review 136 to 137 fps with the same p95: the GPU's mean frame was slower then, not the horde.) |
+| 16: no navigation step over 2 ms | **met: 0.26 to 0.31 ms** at worst on the tour (whole field 12.4 and 16.0), 0.28 with a target that runs, 0.46 on open ground of 1,024 m square |
+| 16: 95 % reach the player within 60 s | **missed as worded: 17.6 %** attack within 60 s from where the generated district puts them, and **50.4 %** with a player who stands and kills nobody (96.0 % came within 5 m). From 15 to 55 m of street away and each killed at its first attack 100 % do, in nine seeds, 95 % by 48 to 49 s. Another wording is proposed below |
+| 16: nobody stalled over 10 s | **met: 0.8 s** at the longest; 5.1 s with a player who stands and is never rid of them |
+| 16: cost of an agent from 500 to 4,000 within 20 % | **met with avoidance: +15 %** (0.194 to 0.223 us), +16 to +17 in the test. **Missed with `avoidance 0`: +21 %** (0.107 to 0.130 us), +19 to +20 in the test, and +20 to +29 in runs before the review |
+| 16: level under 200 ms at 20,000 pieces | **met by box and hull: 77 to 79 ms** for all of `Game::create`. **By mesh 127 with a model of 8 triangles, but missed with the district's models (454 triangles): about 400 ms** (Play start 515 to 527 against 115 to 117 without a horde) |
+| 10 again: Play start under 300 ms | with the horde: box 109 to 110, hull 125 to 127; **mesh 515 to 527, missed** |
+| 5: the district with 500 agents twice | **the same**: the JSON of 3,600 ticks by box, hull and mesh and without the behavior; and, as the JSON does not say where agents are, sums over all their places in two runs of the bench |
+| 14: no agent inside a wall | **none** in any run of the bench or the tests |
+
+- **Why criterion 16's 95 % is missed:** agents walk 1.1 to 1.6 m/s, so within 60 s they come 66 to 96 m; the generated district's horde stands up to 325 m of street away, and there 18 %
+  attack within 60 s (whole field: 18 %) and all within 300 s. And 500 agents have no room within reach of one player. The 100 % is for agents 15 to 55 m of street away, each killed at
+  its first attack. With a player who stands and kills nobody 50 % got to attack in 60 s (whole field 41 %) and 96 % came within 5 m (whole field 99 %).
+- **Proposed to the user for criterion 16, not decided:** "of 500 agents that start 15 to 55 m of street from the player and fall when they attack, 95 % attack within 60 s; from
+  anywhere on the district, all within 300 s" (met: 100 % and 100 %); and with `avoidance 0` a cost of an agent within 30 % from 500 to 4,000 agents.
+- **For pieces that collide by mesh** a target to propose: 600 ms of Play start at 20,000 pieces of 454 triangles, or `box` and `hull` for what a horde walks round. It has
+  4.5 million triangles in the band; joining a model's flat ones once would be the way to less (reasoned, not done).
+- **One slow frame in most runs with levels of detail on and a horde** (44 to 56 ms, with and without the behavior; none in the run by mesh): its update took 0.6 ms with the behavior, the rest is
+  building and drawing the frame. Not there with levels off (14.5), nor without a horde (slice 4: 8.6 and 11.2). Its cause was not looked for.
+- **The review found nine points; all were taken.** Behaviour: agents walked through closed walls when `cell` was over about 0.6 m; a tile the target had stepped into and out of
+  again could go on leading to it; with a target over 16 cells from open ground no agent ever moved; closed `mesh` models were hollow, and what spawned inside stayed there.
+  Records and tests: the two misses of criterion 16 above are now called that; the same game twice, every agent's place compared, is a test; three tests check more.
+- **Known:** a spawner put inside a closed `mesh` model keeps that ground open, and its agents there.
+- **Tests:** 27 new: 19 in `horde_tests` (`horde_navigation_tests.cpp`; three timed, run alone), 6 in `gameplay_tests` (one timed), 2 in `physics_scene_tests` (one timed); the
+  perf log's case in `player_tests` checks the new lines. Thirty-three parts broken on purpose each fail at least one; five failed none at first, and tests were added or extended.
+- **Not checked:** the phone; how avoidance looks, which nobody has watched; agents on slopes or on two floors, which the horde does not know.
+- **Builds and tests** (`docs/evidence/m12-builds/slice6/`): Windows and Android, all of the engine's code compiled again, 0 warnings;
+  1,191 of 1,191 tests, slice 4's 1,164 among them; the reference JSON is identical. The APKs were built, not run.

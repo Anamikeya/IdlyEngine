@@ -146,6 +146,10 @@ world; one moved in a running world is built anew, which wakes what slept on it.
 entity. Hulls are made once per (model, pose, scale) for entities and once per model for sets, which place Box3D's copy by a transform; the last
 1,024 are kept. Box3D raises scales below 0.01 to 0.01, so `PhysicsWorld` puts that part of a scale into the points (`baked_part`). A model's Box3D mesh is freed
 with its last collider, but not during a sync, which destroys bodies to build them anew. `parse_horde` takes the box round every placement (`instance_bounds`) as it takes entities' box colliders.
+With a `horde_navigation` behavior in the scene (slice 6) it takes `ScenePhysics::ground_outlines` instead: convex outlines of every solid
+collider that no force moves, as physics built it, and `HordeWorld` gets tiles (`flow_tiles.h`) and avoidance (`orca.h`). Every cell a wall touches is blocked, whatever
+the cells' size, and so is ground closed off all round on which neither the player, a target nor a spawner starts (`HordeWorld::close_pockets`). The search and the
+fields have a budget a step that counts work and never time, so runs stay deterministic; until a search ends the ways found before stand.
 
 Nothing touches the world during a callback: events are polled after the step, the ray callback only records, and deletion
 goes through the runtime bus and takes effect at the next sync.
