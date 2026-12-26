@@ -1143,6 +1143,307 @@ return S
 	ENGINE_CHECK_EQ(std::get<std::string>(*wrong), std::string());
 }
 
+// The engine's own finalizers trust what they are given, so a script that called one by hand crashed the game (Milestone
+// 13, slice crash; docs/evidence/m13-gc). Every one a script reaches refuses, whatever it is given and however it is
+// called, and the values it was called with go on as before. A way that opens again crashes this test's process.
+ENGINE_TEST(scripts_cannot_call_a_finalizer)
+{
+	const Scripts scripts{{"/Game/Scripts/ByHand", R"lua(local S = {}
+local found, seen = {}, {}
+-- Every __gc of a table, a metatable or a value that a script gets to from here.
+local function walk(value)
+	local kind = type(value)
+	if kind ~= "table" and kind ~= "userdata" or seen[value] then return end
+	seen[value] = true
+	if kind == "table" then
+		local finalizer = rawget(value, "__gc")
+		if finalizer then found[#found + 1] = finalizer end
+		for _, inner in next, value do walk(inner) end
+	end
+	walk(getmetatable(value))
+end
+function S:start()
+	local name = string.rep("/Game/A name too long to be kept inside the string ", 3)
+	local asset, storage = Asset(name)
+	for _, value in ipairs({_G, Vec3(), Color(), Quat(), Entity(), asset, self, ""}) do walk(value) end
+	for _, value in pairs(_G) do if type(value) == "userdata" and getmetatable(value) then storage = value end end
+	local open, refused = {}, 0
+	local function try(what, f, ...)
+		local ok, why = pcall(f, ...)
+		if not ok and string.find(tostring(why), "scripts cannot call __gc", 1, true) then refused = refused + 1
+		else open[#open + 1] = what .. " (" .. tostring(why) .. ")" end
+	end
+	found[#found + 1] = asset.__gc -- Through sol2, as a field of the value.
+	for i, finalizer in ipairs(found) do
+		try(i .. " of nothing", finalizer)
+		for _, value in ipairs({asset, Vec3(1, 2, 3), Color(), Quat(), self.entity, storage, {}, "text", 5, print, coroutine.create(print)}) do
+			try(i .. " of a " .. type(value), finalizer, value)
+			try(i .. " of a " .. type(value) .. " again", finalizer, value)
+		end
+		try(i .. " in a coroutine", coroutine.wrap(finalizer), asset)
+		try(i .. " by __index", function() return setmetatable({}, {__index = finalizer}).x end)
+		try(i .. " by __close", function() local x <close> = setmetatable({}, {__close = finalizer}) end)
+		try(i .. " by a sort", table.sort, {3, 2, 1}, finalizer)
+	end
+	collectgarbage() collectgarbage()
+	self.open, self.found, self.refused = table.concat(open, ", "), #found, refused
+	self.unharmed = asset.name == name and tostring(Vec3(1, 2, 3)) == "Vec3(1, 2, 3)" and tostring(Asset("b")) == "Asset(b)"
+		and tostring(Color(1, 0, 0)) == "Color(1, 0, 0, 1)" and tostring(Quat()) == "Quat(0, 0, 0, 1)" and self.entity.id == 1
+end
+return S
+)lua"}};
+	ScriptRuntime runtime(memory_loader(scripts));
+	ENGINE_REQUIRE(runtime.attach(1, "/Game/Scripts/ByHand"));
+	runtime.call(1, "start");
+	for (const auto& error : runtime.take_errors()) {
+		std::printf("%s\n", error.located().c_str());
+		ENGINE_CHECK(false);
+	}
+	const auto open = runtime.field(1, "open");
+	ENGINE_REQUIRE(open && std::holds_alternative<std::string>(*open));
+	ENGINE_CHECK_EQ(std::get<std::string>(*open), std::string());
+	const double found = number_field(runtime, 1, "found"), refused = number_field(runtime, 1, "refused");
+	ENGINE_CHECK_NEAR(found, 7.0, 0); // Asset's, twice, and those of the storage behind each of the five types.
+	ENGINE_CHECK_NEAR(refused, found * 27, 0);
+	ENGINE_CHECK(bool_field(runtime, 1, "unharmed"));
+}
+
+// sol2 keeps the storage behind each type, and the function it calls with a C++ exception, among the globals, which
+// scripts have as _G. A storage taken from there was destroyed while its type still used it, and an address in the
+// function's place was called. A script may do what it likes with them now.
+ENGINE_TEST(scripts_cannot_take_sol2s_own_values_away)
+{
+	const char* takes[] = {
+		"G[key] = nil", "G[key] = false", "rawset(G, key, nil)", "G[key] = {}", "G[key] = Vec3()", "G[key] = other",
+		"G[key], other = other, value", "setmetatable(G, {__mode = 'v'})", "setmetatable(G, {__mode = 'kv'})"};
+	Scripts scripts;
+	for (std::size_t i = 0; i < std::size(takes); ++i)
+		scripts["/Game/Scripts/Takes" + std::to_string(i)] = std::string(R"lua(local S = {}
+function S:start()
+	local G, Vec3, Color, Quat, Asset, pairs, pcall = _G, Vec3, Color, Quat, Asset, pairs, pcall -- A weak _G lets go of them.
+	local require, string, getmetatable, setmetatable, collectgarbage = require, string, getmetatable, setmetatable, collectgarbage
+	local other, taken, addresses, seen = nil, 0, 0, {[G] = true}
+	-- Every userdata without a metatable is a bare address. The exception's function is one; a script finds no other.
+	local function walk(value)
+		if type(value) == "userdata" and not getmetatable(value) then addresses = addresses + 1 end
+		if type(value) ~= "table" and type(value) ~= "userdata" or seen[value] then return end
+		seen[value] = true
+		if type(value) == "table" then for key, inner in next, value do walk(key) walk(inner) end end
+		walk(getmetatable(value))
+	end
+	for _, value in pairs({Vec3, Color, Quat, Entity, Asset, Vec3(), Color(), Quat(), Entity(), Asset(), engine, log, self, S}) do walk(value) end
+	for key, value in pairs(G) do
+		if type(value) == "userdata" then
+			taken = taken + 1
+			)lua") + takes[i] + R"lua(
+			other = other or value
+		end
+	end
+	-- Enough cycles, and texts of every size a storage can have, to take the memory of one that went.
+	local texts = {}
+	for round = 1, 5 do
+		collectgarbage()
+		for size = 100, 1600 do texts[#texts + 1] = string.rep("x", size) .. round end
+	end
+	local ok, why = pcall(require, "/Game/Scripts/Nowhere")
+	Vec3.sum = function(v) return v.x + v.y + v.z end
+	self.taken, self.addresses = taken, addresses
+	self.works = not ok and string.find(why, 'require "/Game/Scripts/Nowhere": ', 1, true) ~= nil
+		and Vec3(1, 2, 3):sum() == 6 and Vec3(3, 4, 0):length() == 5 and Asset("b").name == "b" and Color(1, 0, 0).r == 1
+		and Quat():rotate(Vec3(1, 0, 0)) == Vec3(1, 0, 0) and self.entity.id == 1
+end
+return S
+)lua";
+	for (std::size_t i = 0; i < std::size(takes); ++i) {
+		ScriptRuntime runtime(memory_loader(scripts));
+		ENGINE_REQUIRE(runtime.attach(1, "/Game/Scripts/Takes" + std::to_string(i)));
+		const bool started = runtime.call(1, "start");
+		if (!started || !bool_field(runtime, 1, "works")) std::printf("after %s\n", takes[i]);
+		for (const auto& error : runtime.take_errors()) std::printf("%s\n", error.located().c_str());
+		ENGINE_CHECK(started);
+		ENGINE_CHECK_NEAR(number_field(runtime, 1, "taken"), 6.0, 0); // Five storages, and the exception's function.
+		ENGINE_CHECK_NEAR(number_field(runtime, 1, "addresses"), 0.0, 0);
+		ENGINE_CHECK(bool_field(runtime, 1, "works"));
+	}
+	// Closing each runtime destroyed the storages, those the script let go of too.
+}
+
+// sol2 looks its exception function up among the globals inside a C++ catch block. An __index a script gave _G ran there, and
+// one that raised another engine error put exception inside exception until the native stack ended, long before Lua's own
+// limit. The lookup is raw now (lua_budget.cmake, lapi.c).
+ENGINE_TEST(an_index_on_the_globals_is_not_called_for_an_engine_error)
+{
+	const Scripts scripts{{"/Game/Scripts/Globals", R"lua(local S = {}
+function S:start()
+	local none, G, pcall, require, string, pairs, type, setmetatable = Entity(), _G, pcall, require, string, pairs, type, setmetatable
+	local calls, raises = 0, nil
+	setmetatable(G, {__index = function() calls = calls + 1 return raises() end})
+	for key in pairs(G) do if type(key) == "string" and string.sub(key, 1, 4) == "sol." then G[key] = nil end end
+	raises = function() return none:param("speed") end
+	local ok, why = pcall(raises)
+	self.engine_error = not ok and why or "none"
+	raises = function() return require("Nowhere") end
+	ok, why = pcall(raises)
+	self.require_error = not ok and why or "none"
+	self.calls = calls
+	raises = function() return "found" end
+	self.of_a_script = nothing_of_this_name -- A script's own read of a global still asks.
+end
+return S
+)lua"}};
+	ScriptRuntime runtime(memory_loader(scripts));
+	ENGINE_REQUIRE(runtime.attach(1, "/Game/Scripts/Globals"));
+	ENGINE_CHECK(runtime.call(1, "start"));
+	for (const auto& error : runtime.take_errors()) std::printf("%s\n", error.located().c_str());
+	const auto text = [&](const char* name) {
+		const auto value = runtime.field(1, name);
+		return value && std::holds_alternative<std::string>(*value) ? std::get<std::string>(*value) : std::string("no text");
+	};
+	const std::string engine_error = text("engine_error"), require_error = text("require_error"), of_a_script = text("of_a_script");
+	ENGINE_CHECK(engine_error.find("this needs a running game") != std::string::npos);
+	ENGINE_CHECK(require_error.find("require \"Nowhere\"") != std::string::npos);
+	ENGINE_CHECK_EQ(of_a_script, std::string("found"));
+	ENGINE_CHECK_NEAR(number_field(runtime, 1, "calls"), 0.0, 0);
+}
+
+// Lua clears the key of a weak table only in the cycle after the one that finalized it, so a script can still find a
+// value whose finalizer ran, and keep it. An Asset is Asset() then. (It was a destroyed one before, whose name Windows'
+// library still reads as empty and others need not. So one of them has an id, as a scene's has: that shows it here too.)
+ENGINE_TEST(a_finalized_asset_a_script_still_finds_is_an_empty_one)
+{
+	const Scripts scripts{{"/Game/Scripts/Weak", R"lua(local S = {}
+S.properties = {sound = Asset()}
+function S:start()
+	local weak, kept, wrong = setmetatable({}, {__mode = "k"}), {}, 0
+	for i = 1, 200 do weak[Asset("/Game/A long name, which is on the heap, of asset " .. i)] = {Asset("/Game/And one that hangs on it, as long, " .. i)} end
+	(function() weak[self.sound] = {self.sound} self.sound = nil end)() -- Last, so that no cycle before the next clears it.
+	collectgarbage()
+	for asset, held in pairs(weak) do kept[#kept + 1] = asset kept[#kept + 1] = held[1] end
+	for i = 1, 500 do local a = Asset("/Game/Another long name, which is on the heap " .. i) end
+	collectgarbage() collectgarbage()
+	for _, asset in ipairs(kept) do
+		if asset.name ~= "" or asset ~= Asset() or tostring(asset) ~= "Asset(none)" then wrong = wrong + 1 end
+	end
+	self.kept, self.wrong = #kept, wrong
+end
+return S
+)lua"}};
+	ScriptRuntime runtime(memory_loader(scripts));
+	const PropertyOverride sound{"sound", AssetRef{7, "/Game/Sounds/A long name, which is on the heap"}};
+	ENGINE_REQUIRE(runtime.attach(1, "/Game/Scripts/Weak", std::span(&sound, 1)));
+	ENGINE_CHECK(runtime.call(1, "start"));
+	ENGINE_CHECK(runtime.take_errors().empty());
+	ENGINE_CHECK(number_field(runtime, 1, "kept") > 0);
+	ENGINE_CHECK_NEAR(number_field(runtime, 1, "wrong"), 0.0, 0);
+}
+
+// Writing to a type itself (Vec3.sum = f) is a script's right, and three things about it crashed: a function taken from
+// the type before it was replaced, a write by a coroutine that is gone, and a key whose __eq raises an error.
+ENGINE_TEST(a_type_can_be_written_to_in_any_way)
+{
+	const Scripts scripts{{"/Game/Scripts/Types", R"lua(local S = {}
+local wrong = {}
+local function check(name, ok) if not ok then wrong[#wrong + 1] = name end end
+local function churn()
+	for i = 1, 500 do local a = Asset("/Game/Another long name, which is on the heap " .. i) end
+	collectgarbage() collectgarbage()
+end
+-- Takes freed memory again: a coroutine's with texts of its size, a method's with the names of new fields.
+local texts = {}
+local function overwrite()
+	churn()
+	for i = 1, 3000 do texts[i] = string.rep("x", 100 + i % 200) .. i end
+	for i = 1, 300 do Color[string.format("a_new_field_%04d", i)] = i end
+end
+function S:start()
+	-- The engine's own methods, replaced many times and used all the while.
+	local length, children, e = Vec3().length, self.entity.valid ~= nil and getmetatable(self.entity).children, self.entity
+	for i = 1, 50 do
+		Vec3.length = function() return i end
+		Entity.children = function() return i end
+	end
+	overwrite()
+	check("the new one", Vec3(3, 4, 0):length() == 50 and e:children() == 50)
+	check("the old one", length(Vec3(3, 4, 0)) == 5)
+	local ok, why = pcall(children, e) -- It asks for the world, which this runtime has not: the engine's own answer.
+	check("the old one with the runtime in it", not ok and string.find(why, "this needs a running game", 1, true) ~= nil)
+	-- A script's own, taken as a value gives it, then replaced.
+	Vec3.twice = function(v) return v.x * 2 end
+	local twice = Vec3().twice
+	for i = 1, 50 do Vec3.twice = function() return i end end
+	overwrite()
+	check("a script's old one", twice(Vec3(4, 0, 0)) == 8 and Vec3():twice() == 50)
+	Vec3.gone = function(v) Vec3.gone = nil churn() return v.x end
+	check("one that replaces itself", Vec3(7, 0, 0):gone() == 7)
+
+	-- What a script wrote and wrote over is let go: kept, it would fill the memory and end the program.
+	local written, left = setmetatable({}, {__mode = "k"}), 0
+	for i = 1, 200 do
+		local value = {}
+		written[value], Vec3.changing = true, value
+	end
+	collectgarbage() collectgarbage()
+	for _ in pairs(written) do left = left + 1 end
+	check("a script's old ones are let go: " .. left, left <= 2)
+
+	-- Written in coroutines that end.
+	for i = 1, 50 do coroutine.wrap(function() Vec3["from" .. i % 10] = function(v) return v.x + i end end)() end
+	overwrite()
+	check("written in a coroutine", Vec3(1, 0, 0):from3() == 44)
+	-- The same through a value. Of a nil sol2 kept only the coroutine.
+	local function in_coroutines(write)
+		for i = 1, 100 do coroutine.wrap(write)(i) end
+		overwrite()
+	end
+	Entity.target = false
+	in_coroutines(function() e.target = nil end)
+	check("a nil through a value", e.target == nil)
+	e.target = 5
+	check("written again", e.target == 5 and self.entity.target == 5 and Entity().target == 5)
+	for i = 1, 100 do Vec3["shared" .. i] = i end
+	in_coroutines(function(i) Vec3()["shared" .. i] = nil end)
+	for i = 1, 100 do Vec3()["shared" .. i] = i * 2 end
+	check("many, written again", Vec3().shared7 == 14 and Vec3.shared100 == 200)
+	-- sol2 makes these two the target of every write to a field that is not there.
+	Vec3.__newindex = function() end
+	in_coroutines(function() Vec3().nothing = nil end)
+	check("a nil by __newindex", pcall(function() Vec3().nothing = 5 end))
+
+	-- Keys that are no text.
+	for i = 1, 40 do Color[i] = i * i end
+	Color[1.5], Color[true] = "half", "yes"
+	check("numbers and booleans", Color[7] == 49 and Color()[7] == 49 and Color[1.5] == "half" and Color[true] == "yes")
+	local meta = {__eq = function() error("unequal") end}
+	local refused = 0
+	for i = 1, 40 do
+		for _, key in ipairs({setmetatable({}, meta), {}, Color(), Vec3()}) do
+			local ok, why = pcall(function() Color[key] = i end)
+			if not ok and string.find(why, "cannot be the key of a field of a type", 1, true) then refused = refused + 1 end
+			check("reading one", Color[key] == nil)
+		end
+	end
+	check("keys with an __eq: " .. refused, refused == 160)
+
+	-- Last: from here a write to Color itself goes nowhere else.
+	Color["__sol.static_new_index"] = function() end
+	for i = 1, 100 do coroutine.wrap(function() Color.nothing = nil end)() end
+	churn()
+	for i = 1, 3000 do texts[i] = string.rep("y", 100 + i % 200) .. i end
+	check("a nil by a type's own", pcall(function() Color.nothing = 5 end))
+	self.wrong = table.concat(wrong, ", ")
+end
+return S
+)lua"}};
+	ScriptRuntime runtime(memory_loader(scripts));
+	ENGINE_REQUIRE(runtime.attach(1, "/Game/Scripts/Types"));
+	ENGINE_CHECK(runtime.call(1, "start"));
+	for (const auto& error : runtime.take_errors()) std::printf("%s\n", error.located().c_str());
+	const auto wrong = runtime.field(1, "wrong");
+	ENGINE_REQUIRE(wrong && std::holds_alternative<std::string>(*wrong));
+	ENGINE_CHECK_EQ(std::get<std::string>(*wrong), std::string());
+	// Closing the runtime destroys what was replaced, and that ended too.
+}
+
 // A closing variable's __close counts against the budget, also after the budget stopped the call it is in, and in a
 // coroutine, where Lua left the hook off after an error raised in it (found by slice gc: such a loop hung as a __gc's
 // did). Each __close here would end by itself, far past the budget, so a hole fails the test and hangs nothing.

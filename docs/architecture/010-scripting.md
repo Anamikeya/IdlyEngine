@@ -96,11 +96,31 @@ dangling pointer.
     `__newindex` could not do it: `Asset`'s metatable has a real `__gc`, and Lua writes an existing field without asking.
     `lock_finalizers()` locks what exists when the runtime is set up; a metatable C++ makes later, and scripts can reach,
     needs its own call. A `__gc` added to a metatable already in use is let be, since Lua never calls it.
+    The engine's own finalizers are plain C functions that ask first whether the collector called them
+    (`engine_lua_finalizing`: the mark `lgc.c` puts on the caller) and refuse a script, which crashed the game by calling
+    sol2's by hand. `Asset`'s leaves an empty `Asset` behind, since a weak table's key outlives its finalizer by a cycle.
   - *`__close` in a coroutine the budget stopped.* The error left the coroutine's hooks off while it was closed; the
     patched `lstate.c` turns them on again.
   - *A message handler given to `xpcall`.* The budget's error is raised inside the hook, and Lua called the handler there.
     `engine_lua_raise` now calls only the engine's own handler, which is C; a script's handler is called for ordinary
     errors alone.
+- **sol2's internals** (Milestone 13, slice crash; `docs/evidence/m13-gc`). Scripts reach sol2's types, so what they can do to
+  them must not crash:
+  - *Its names among the globals.* Scripts have the globals as `_G` and may set any to nil. The storage behind each type is
+    held only there, while the type's functions use it through bare pointers, so its finalizer puts itself off until the
+    state closes. The function sol2 calls with every C++ exception is there too, a bare address: a script can write that
+    global, but finds no other address to put there, since `guard_type()` takes those sol2 leaves in a type's tables.
+    sol2 looks that global up inside a C++ `catch` block, where an `__index` on `_G` must not run (exceptions inside exceptions
+    end the native stack before Lua's own limit), so the patched `lapi.c` makes `lua_getglobal` a raw read. Only C++ calls it.
+    C++ that reads a global after the runtime is made (`lua["name"]`, a `sol::protected_function` without a handler of its
+    own) still finds the value a script left there.
+  - *Writes to a type* (`Vec3.sum = f`) go through `set_type_field()`. It keeps an engine method that is written over, which
+    functions taken from the type still use, stores the value under the main thread and not a coroutine that may end first,
+    makes later writes to that field through a value (`Vec3().sum = nil`) do so too (`assign_type_field()`; sol2 has a second
+    path for those),
+    and refuses keys that can have an `__eq`, whose error would leave a `noexcept` function and end the program.
+  - A type bound later needs `guard_type<T>()`, and one that owns something a finalizer of its own like `finalize_asset`.
+    `scripts_cannot_call_a_finalizer` walks everything a script reaches and fails for a finalizer that lets it.
 - **Work outside the instructions** (Milestone 12, fix F2): the hook sees Lua instructions only, so the configure step
   builds patched copies of `lstrlib.c`, `ltablib.c`, `lutf8lib.c`, `lstring.c`, `lvm.c`, `ldo.c`, `ltm.c` and `lzio.c`
   (`cmake/thirdparty/lua_budget`; the Lua sources stay untouched; `lapi.c` and `lstate.c` are patched for the item above). Each place where a script decides how much work is

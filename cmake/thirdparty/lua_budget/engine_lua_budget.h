@@ -71,6 +71,12 @@ int engine_lua_counted (const lua_State *L);
 ** metatables the engine puts on values itself, which scripts can reach with getmetatable. */
 void engine_lua_lock_gc (lua_State *L, int index);
 
+/* For a finalizer in C: who called the function that runs. A script (or anyone but Lua), the collector, or lua_close. */
+#define ENGINE_LUA_BY_HAND 0
+#define ENGINE_LUA_COLLECTING 1
+#define ENGINE_LUA_CLOSING 2
+int engine_lua_finalizing (const lua_State *L);
+
 /* For the patched sources: the lock, a bit of Table's flags Lua 5.4 leaves alone (0 to 5 cache absent metamethods, 7 is
 ** the array size's), and the check of a write into a locked table. `key` is a TValue. */
 #define ENGINE_LUA_GC_LOCK (1u << 6)

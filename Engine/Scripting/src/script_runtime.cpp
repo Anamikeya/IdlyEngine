@@ -188,6 +188,8 @@ struct ScriptRuntime::Impl {
 	Allocator allocator; // Before the state, which it outlives.
 	sol::state lua;
 	// After the state: these hold references into it, so they go first.
+	std::set<const sol::u_detail::binding_base*> type_bindings; // The engine's methods and fields of its types,
+	std::vector<std::unique_ptr<sol::u_detail::binding_base>> replaced; // and those of them that scripts wrote over.
 	std::map<std::string, LoadedScript> scripts;
 	std::map<std::string, sol::object> modules;
 	std::set<std::string> coroutine_modules; // Those that use coroutines, or require one that does.
@@ -242,6 +244,7 @@ struct ScriptRuntime::Impl {
 		lua.set_function("require", [this](const std::string& name) { return require(name); });
 		lua_pushcfunction(L, &set_metatable);
 		lua_setglobal(L, "setmetatable");
+		guard_types();
 		lock_finalizers();
 		lua_sethook(L, &count_instructions, LUA_MASKCOUNT, hook_interval);
 		// Lua's patched sources charge their work here. Installed once for every runtime: the functions tell states of
@@ -254,6 +257,49 @@ struct ScriptRuntime::Impl {
 	static Impl& of(lua_State* L) { return **static_cast<Impl**>(lua_getextraspace(L)); }
 
 	// ---- Finalizers ----------------------------------------------------------------------------------------------
+
+	// A script cannot run the engine's own either: they trust what they are given, and calling one by hand crashed the
+	// game (Milestone 13, slice crash). Each asks this first.
+	static bool called_by_hand(lua_State* L) { return engine_lua_finalizing(L) == ENGINE_LUA_BY_HAND; }
+	static int refuse_by_hand(lua_State* L)
+	{
+		return luaL_error(L, "scripts cannot call __gc: only Lua's garbage collector ends a value");
+	}
+
+	// Asset's. The value stays one after it: a script can still find it, as the key of a weak table, until the next cycle.
+	static int finalize_asset(lua_State* L)
+	{
+		if (called_by_hand(L)) return refuse_by_hand(L);
+		static AssetRef none;
+		AssetRef*& value = *static_cast<AssetRef**>(sol::detail::align_usertype_pointer(lua_touserdata(L, 1)));
+		std::destroy_at(std::exchange(value, &none));
+		return 0;
+	}
+
+	// That of the storage sol2 keeps behind a type. Only a global holds it, which a script can set to nil, while the type's
+	// functions go on using it through bare pointers. So it stays until the state closes: before that its finalizer only
+	// asks to be called again, which keeps it for another cycle.
+	template <class T>
+	static int finalize_storage(lua_State* L)
+	{
+		if (called_by_hand(L)) return refuse_by_hand(L);
+		if (engine_lua_finalizing(L) == ENGINE_LUA_CLOSING) return sol::u_detail::destroy_usertype_storage<T>(L);
+		lua_getmetatable(L, 1);
+		lua_setmetatable(L, 1);
+		return 0;
+	}
+
+	// Puts a finalizer in the place of the one a metatable has. A plain C function: it takes no memory.
+	static void replace_finalizer(lua_State* L, int metatable, lua_CFunction finalizer)
+	{
+		metatable = lua_absindex(L, metatable);
+		lua_pushliteral(L, "__gc");
+		if (lua_rawget(L, metatable) != LUA_TFUNCTION) throw std::runtime_error("a type has no finalizer to replace");
+		lua_pop(L, 1);
+		lua_pushliteral(L, "__gc");
+		lua_pushcfunction(L, finalizer);
+		lua_rawset(L, metatable);
+	}
 
 	// Lua runs a __gc function with hooks off, so the instruction budget never stopped a loop in one, and it hung the
 	// editor or the game (Milestone 13, slice gc; docs/evidence/m13-gc). So scripts cannot set one. Lua looks for it
@@ -309,6 +355,90 @@ struct ScriptRuntime::Impl {
 		lua_pushliteral(L, "");
 		lock_metatable();
 		lua_pop(L, 1);
+	}
+
+	// ---- What sol2 keeps where scripts reach it --------------------------------------------------------------------
+
+	// A write through a value (Vec3().sum = f, self.entity.target = nil) to a field scripts added, as sol2 does it but under
+	// the main thread. sol2 takes over the state of the coroutine that wrote a nil, and used it after that one's end.
+	static int assign_type_field(lua_State* L, void* field)
+	{
+		*static_cast<sol::reference*>(field) = sol::reference(sol::main_reference(L, sol::raw_index(3)));
+		return 0;
+	}
+
+	// A write to a type itself (Vec3.sum = f), as sol2 does it, but for three things that crashed. It destroys the engine's
+	// method that was there, which one a script took from the type before still uses: that is kept. (Only the engine's: what
+	// a script wrote is a Lua value, and keeping each would take memory without end.) It remembers the coroutine that
+	// wrote, and uses it after its end: here it is always the main thread, now and at later writes through a value. And it compares keys that are no text where an
+	// error, as an __eq can raise, ends the program: keys that can have an __eq are refused.
+	static int set_type_field(lua_State* L, void* storage)
+	{
+		auto& type = *static_cast<sol::u_detail::usertype_storage_base*>(storage);
+		const int key = lua_type(L, 2);
+		if (key == LUA_TTABLE || key == LUA_TUSERDATA) return luaL_error(L, "a %s cannot be the key of a field of a type", luaL_typename(L, 2));
+		if (key == LUA_TSTRING) {
+			std::size_t length = 0;
+			const char* name = lua_tolstring(L, 2, &length);
+			if (const auto old = type.string_keys.find(std::string_view(name, length)); old != type.string_keys.end()) {
+				const auto binding = std::find_if(type.storage.begin(), type.storage.end(), sol::u_detail::binding_data_equals(old->second.binding_data));
+				if (binding != type.storage.end() && of(L).type_bindings.contains(binding->get())) {
+					of(L).replaced.push_back(std::move(*binding));
+					type.storage.erase(binding);
+				}
+			}
+		}
+		type.set(L, sol::reference(sol::main_reference(L, sol::raw_index(2))), sol::reference(sol::main_reference(L, sol::raw_index(3))));
+		if (key == LUA_TSTRING) {
+			std::size_t length = 0;
+			const char* name = lua_tolstring(L, 2, &length);
+			if (const auto field = type.string_keys.find(std::string_view(name, length)); field != type.string_keys.end()) {
+				field->second.new_index = &assign_type_field;
+				// __newindex and its like for the type itself: sol2 has just made the field the target of every other write.
+				for (auto* others : {&type.base_index, &type.static_base_index})
+					if (others->new_binding_data == field->second.binding_data) others->new_index = &assign_type_field;
+			}
+		}
+		return 0;
+	}
+
+	// sol2 calls whatever address the global of its exception handler holds, and scripts can write that global. They find
+	// no address to put there: sol2 leaves some in the type's tables, which only types with base classes need. They are
+	// set to false and not removed, so the tables keep their size.
+	template <class T>
+	void guard_type()
+	{
+		static_assert(!sol::derive<T>::value, "sol2 needs class_check and class_cast of a type with bases");
+		lua_State* L = lua.lua_state();
+		auto& type = sol::u_detail::get_usertype_storage<T>(L);
+		type.static_base_index.new_index = &set_type_field;
+		for (const auto& binding : type.storage) type_bindings.insert(binding.get());
+		type.for_each_table(L, [](lua_State* state, sol::u_detail::submetatable_type, sol::stateless_reference& table) {
+			table.push(state);
+			for (const char* field : {&sol::detail::base_class_check_key()[0], &sol::detail::base_class_cast_key()[0],
+					 sol::to_string(sol::meta_function::storage).c_str()}) {
+				lua_pushstring(state, field);
+				if (lua_rawget(state, -2) == LUA_TLIGHTUSERDATA) {
+					lua_pushstring(state, field);
+					lua_pushboolean(state, 0);
+					lua_rawset(state, -4);
+				}
+				lua_pop(state, 1);
+			}
+			lua_pop(state, 1);
+		});
+		lua_getglobal(L, sol::usertype_traits<T>::gc_table().c_str());
+		if (!lua_getmetatable(L, -1)) throw std::runtime_error("a type's storage has no metatable");
+		replace_finalizer(L, -1, &finalize_storage<T>);
+		lua_pop(L, 2);
+	}
+	void guard_types()
+	{
+		guard_type<Vector3>();
+		guard_type<Color>();
+		guard_type<Quaternion>();
+		guard_type<EntityRef>();
+		guard_type<AssetRef>();
 	}
 
 	// ---- Values -------------------------------------------------------------------------------------------------
@@ -375,6 +505,10 @@ struct ScriptRuntime::Impl {
 		without_finalizer<Color>();
 		without_finalizer<Quaternion>();
 		without_finalizer<EntityRef>();
+		lua_State* L = lua.lua_state();
+		luaL_getmetatable(L, sol::usertype_traits<AssetRef>::metatable().c_str());
+		replace_finalizer(L, -1, &finalize_asset);
+		lua_pop(L, 1);
 		quick_vector_operators();
 	}
 

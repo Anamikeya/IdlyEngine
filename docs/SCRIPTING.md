@@ -362,7 +362,11 @@ text only, and `require` finds only the project's scripts. Each script has its o
   finalizer outside the instruction budget, so a loop in it would never be stopped". A `__gc` added to your own
   metatable after `setmetatable` is no error, but Lua never calls it. Every other field of a metatable works as in plain
   Lua. To clean up, use `on_stop`, or a closing variable (`local x <close>`): its `__close` function counts against the
-  budget like any other, also in a coroutine the budget stopped.
+  budget like any other, also in a coroutine the budget stopped. Nor can a script **call** a `__gc` the engine has
+  (`Asset("a"):__gc()`): "scripts cannot call __gc: only Lua's garbage collector ends a value". An `Asset` that the
+  collector has ended, which a script can still meet as the key of a weak table, is `Asset()`.
+- **Changing the engine's types** (`Vec3.sum = function(v) ... end`) works as before, but a table or an engine value
+  cannot be the key of such a field ("a table cannot be the key of a field of a type"): text, numbers and the rest can.
 - **Memory**: the scripts of a game share 256 MB.
 - **Errors** stop only the instance that made them (a call stopped by the tick's budget alone stops no instance). The
   Message Log shows the script, line and function, and a toast appears; the other instances and the game go on. Stop

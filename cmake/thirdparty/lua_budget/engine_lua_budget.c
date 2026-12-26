@@ -7,6 +7,7 @@
 
 #include "ldebug.h"
 #include "ldo.h"
+#include "lgc.h"
 #include "lobject.h"
 #include "lstate.h"
 #include "lstring.h"
@@ -41,6 +42,11 @@ void engine_lua_lock_gc (lua_State *L, int index) {
   if (lua_type(L, index) != LUA_TTABLE) return;
   /* lua_topointer gives a table's own address; the state owns it, so writing its flags is ours to do. */
   ((Table *)lua_topointer(L, index))->flags |= ENGINE_LUA_GC_LOCK;
+}
+
+int engine_lua_finalizing (const lua_State *L) {
+  if (!(L->ci->previous->callstatus & CIST_FIN)) return ENGINE_LUA_BY_HAND;  /* lgc.c marks the caller for that one call */
+  return (G(L)->gcstp & GCSTPCLS) ? ENGINE_LUA_CLOSING : ENGINE_LUA_COLLECTING;
 }
 
 void engine_lua_check_locked (lua_State *L, const void *key) {

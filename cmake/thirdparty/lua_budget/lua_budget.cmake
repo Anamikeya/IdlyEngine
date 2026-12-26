@@ -393,6 +393,18 @@ function(gameengine_patch_lua_budget out_var lua_dir)
   invalidateTMcache(t);]=] [=[  if (l_unlikely(engine_lua_locked(t))) engine_lua_check_locked(L, key);  /* GameEngine patch */
   luaH_set(L, t, key, s2v(L->top.p - 1));
   invalidateTMcache(t);]=])
+	# lua_getglobal, which only C++ calls: without metamethods. sol2 looks its exception function up inside a catch block, so an
+	# __index a script gave _G ran there, and exceptions inside exceptions used up the native stack (Milestone 13, slice crash).
+	_gameengine_lua_budget_replace(_text "${_file}" [=[  G = getGtable(L);
+  return auxgetstr(L, G, name);]=] [=[  G = getGtable(L);
+  {  /* GameEngine patch: a raw read */
+    const TValue *value = luaH_getstr(hvalue(G), luaS_new(L, name));
+    if (isempty(value)) setnilvalue(s2v(L->top.p));
+    else setobj2s(L, L->top.p, value);
+    api_incr_top(L);
+    lua_unlock(L);
+    return ttype(s2v(L->top.p - 1));
+  }]=])
 	_gameengine_lua_budget_write("${_patched_dir}/lapi.c" "${_text}")
 	list(APPEND _patched_names lapi)
 

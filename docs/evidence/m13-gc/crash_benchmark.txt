@@ -1,0 +1,35 @@
+AMD Ryzen 7 5800X (no GPU work), Release, 2026-12-27, the slice's final code.
+before: script_benchmark.exe of e2aa61b; after: this slice. 600 ticks a run (Stores: 300).
+CPU load 6 to 7 % just before and 6 to 7 % just after. (Two earlier series, of the code before the review and disturbed by other
+programs, were replaced by this one.)
+
+scripts before physics, ms a tick (mean of a run); 7 runs each, alternating; median [min..max]
+500 entities empty    before 0.1947 [0.1922..0.1983]  after 0.1940 [0.1932..0.1961]  -0.4 %
+500 entities math     before 0.7036 [0.6939..0.7183]  after 0.7016 [0.6993..0.7139]  -0.3 %
+500 entities read     before 0.4116 [0.4088..0.4226]  after 0.4140 [0.4067..0.4163]  +0.6 %
+500 entities write    before 0.9975 [0.9912..1.0225]  after 1.0082 [0.9883..1.0301]  +1.1 %
+500 entities mover    before 1.4114 [1.3877..1.4392]  after 1.4153 [1.4010..1.4302]  +0.3 %
+500 entities none     before 0.0146 [0.0144..0.0148]  after 0.0147 [0.0145..0.0150]  +0.7 %
+10 entities  Stores   before 1.0600 [1.0399..1.0814]  after 1.0946 [1.0731..1.1161]  +3.3 %
+
+every run, in the order run
+500 entities empty    before 0.1934 0.1947 0.1959 0.1922 0.1970 0.1983 0.1932
+500 entities empty    after  0.1932 0.1936 0.1961 0.1944 0.1937 0.1954 0.1940
+500 entities math     before 0.6979 0.7036 0.7118 0.6939 0.6945 0.7183 0.7072
+500 entities math     after  0.7112 0.7103 0.6993 0.6999 0.7139 0.6996 0.7016
+500 entities read     before 0.4226 0.4088 0.4149 0.4128 0.4094 0.4116 0.4094
+500 entities read     after  0.4141 0.4087 0.4140 0.4112 0.4163 0.4151 0.4067
+500 entities write    before 1.0092 0.9913 1.0225 0.9912 0.9959 1.0180 0.9975
+500 entities write    after  1.0301 0.9883 1.0082 0.9984 1.0082 1.0052 1.0178
+500 entities mover    before 1.3877 1.4114 1.4057 1.4261 1.4392 1.4366 1.4056
+500 entities mover    after  1.4246 1.4039 1.4010 1.4153 1.4126 1.4165 1.4302
+500 entities none     before 0.0148 0.0145 0.0144 0.0144 0.0147 0.0147 0.0146
+500 entities none     after  0.0147 0.0148 0.0147 0.0148 0.0145 0.0145 0.0150
+10 entities  Stores   before 1.0558 1.0427 1.0717 1.0600 1.0814 1.0727 1.0399
+10 entities  Stores   after  1.1116 1.0946 1.1161 1.0790 1.0731 1.0801 1.0993
+
+A write to a type's own field, 2,000,000 times a tick (Vec3.f = f), ms a tick, mean of a run.
+Final code, 5 ticks a run, 5 runs each, alternating, CPU load 6 % before and 6 to 11 % after. Medians 1182.4 and 1321.7, +11.8 %.
+before 1188.9 1178.9 1182.4 1180.0 1185.7
+after  1328.1 1322.9 1316.3 1315.2 1321.7
+Before the review, one run each: before 1178, after 1409.

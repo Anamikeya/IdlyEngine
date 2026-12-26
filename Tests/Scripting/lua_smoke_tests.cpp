@@ -251,3 +251,48 @@ ENGINE_TEST(a_locked_metatable_keeps_the_types_own_finalizer)
 	ENGINE_REQUIRE(lua.safe_script("for i = 1, 10 do make() end collectgarbage()", sol::script_pass_on_error).valid());
 	ENGINE_CHECK_EQ(destroyed, 11);
 }
+
+// Slice crash: a finalizer in C can tell the collector's call from a script's, also when the collector works inside the
+// count hook, as it does when the budget's message is made there, and when the state closes.
+ENGINE_TEST(a_finalizer_knows_who_called_it)
+{
+	static int counts[3];
+	counts[0] = counts[1] = counts[2] = 0;
+	const int &script = counts[ENGINE_LUA_BY_HAND], &collector = counts[ENGINE_LUA_COLLECTING], &closing = counts[ENGINE_LUA_CLOSING];
+	{
+		sol::state lua;
+		open_script_libraries(lua);
+		lua.open_libraries(sol::lib::coroutine);
+		lua_State* L = lua.lua_state();
+		lua_pushcfunction(L, [](lua_State* state) {
+			lua_newuserdatauv(state, 1, 0);
+			if (luaL_newmetatable(state, "counted")) {
+				lua_pushcfunction(state, [](lua_State* called) {
+					++counts[engine_lua_finalizing(called)];
+					return 0;
+				});
+				lua_setfield(state, -2, "__gc");
+			}
+			lua_setmetatable(state, -2);
+			return 1;
+		});
+		lua_setglobal(L, "make");
+		const auto by_hand = lua.safe_script(
+			"local v = make() local gc = getmetatable(v).__gc gc(v) gc() v = pcall(gc, v) coroutine.wrap(gc)() local x = setmetatable({}, {__index = gc}).x "
+			"do local y <close> = setmetatable({}, {__close = gc}) end return (function() return gc() end)()", sol::script_pass_on_error);
+		ENGINE_REQUIRE(by_hand.valid());
+		ENGINE_CHECK_EQ(script, 7);
+		ENGINE_CHECK_EQ(collector, 0);
+		ENGINE_REQUIRE(lua.safe_script("collectgarbage() collectgarbage()", sol::script_pass_on_error).valid());
+		ENGINE_CHECK_EQ(collector, 1);
+		lua_sethook(L, [](lua_State* state, lua_Debug*) { lua_gc(state, LUA_GCCOLLECT); }, LUA_MASKCOUNT, 100);
+		ENGINE_REQUIRE(lua.safe_script("make() for i = 1, 1000 do end", sol::script_pass_on_error).valid());
+		lua_sethook(L, nullptr, 0, 0);
+		ENGINE_CHECK_EQ(collector, 2);
+		ENGINE_REQUIRE(lua.safe_script("kept = make()", sol::script_pass_on_error).valid());
+		ENGINE_CHECK_EQ(closing, 0);
+	}
+	ENGINE_CHECK_EQ(closing, 1);
+	ENGINE_CHECK_EQ(collector, 2);
+	ENGINE_CHECK_EQ(script, 7);
+}

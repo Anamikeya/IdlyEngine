@@ -56,7 +56,8 @@ The criteria are the plan's section 8. "E/" is `docs/evidence/`.
 | 1c | `49f0199` | The Script Performance panel |
 | 2a | `a5f4f96` | The checker's own Lua 5.4 parser |
 | 2b | `7e828cc` | Its rules, from `docs/lua/engine.lua`; that file tested against every binding |
-| 2c | this one | The findings in the Script Editor, over MCP (`scripts_check` is new), at Play's start and in Package Project; this report |
+| 2c | `3fd56fa` | The findings in the Script Editor, over MCP (`scripts_check` is new), at Play's start and in Package Project; this report |
+| crash | the commit after `e2aa61b` | Question 4 below: a script can no longer crash the game in the ways found: the engine's finalizers, sol2's own values, and writes to the engine's types |
 
 ## The fiber trial (for part 3)
 
@@ -86,8 +87,10 @@ A line can be silenced with a comment. The whole list is in `docs/SCRIPTING.md`,
    made for it ran 12.0 million in one call; the limit is 10. Older than this milestone. Closing it would move where such scripts are stopped. Close it, or leave it?
 3. **A coroutine counts for itself,** in steps of a thousand, so what it runs since its last full thousand is not in the budget. A script that makes many short ones runs more than its limit
    says; by how much was not measured (read, not run). The same question.
-4. **Two possible crashes, both older and read in the code, not run:** a script can call `Asset`'s own finalizer by hand (`getmetatable(Asset("a")).__gc(...)`), which would destroy its name twice; and it can set
-   sol2's storage globals to nil. A crash, not a hang. Shall they be run and closed?
+4. **Two possible crashes** (`Asset`'s own finalizer called by hand; sol2's storage globals set to nil): **run and closed 2026-12-27, no answer needed.** The finalizer did crash the game, given
+   anything but an `Asset`; twice on the same `Asset` did not, on Windows. The globals at nil did not crash, but the engine's types stopped working in every script. Looking for the same hole elsewhere found
+   five more ways, and the slice's review two more, one of them ordinary code (a shared field on `Entity` set to nil in a coroutine); all closed. 61 cases were run: 22 crashed before and none does now. That is
+   what was looked for and found, not a proof that no other way exists. Scripts see two differences: calling a `__gc` is an error, and a table or an engine value cannot be the key of a field of a type (`docs/SCRIPTING.md`; E/m13-gc).
 5. **An extra or a wrong optional argument** (`add_score(5, 5)`) is passed over by the engine, and games run with that. The checker reports it now. Keep it so, or make the engine refuse it one day?
 
 ## For CLAUDE.md

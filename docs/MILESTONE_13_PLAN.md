@@ -607,7 +607,7 @@ Started 2026-12-26, after Milestone 12's last slice (`8886570`). Each slice adds
   device).
 - **Left open, both older than the slice** (read, not run: they may crash): a script can call `Asset`'s own finalizer by
   hand (`getmetatable(Asset("a")).__gc(...)`), which would destroy its name twice, and can set sol2's storage globals to
-  nil. A crash, not a hang; for the user to decide.
+  nil. A crash, not a hang; for the user to decide. **Run and closed by slice crash,** below.
 - For slices 1a and later: no script can have a `__gc` now, so the exact count's exception for it (2.1) falls away.
 
 **Slices 0 and 0b, the baseline and the fiber trial: done 2026-12-26.** Evidence in `docs/evidence/m13-baseline/` and
@@ -796,6 +796,26 @@ part of its README), `m13-profile/` (last part), `m13-agent/` and `m13-builds/`.
 - Twelve new tests, and two that ask more; each of 40 parts was broken once, and a test failed for it (one only after its test was made stricter). No warnings on Windows or Android (not run on a
   device). **Full suite 1,291 of 1,291** (1,279 before) in 58 s, the reference JSON and Dead Signal in it.
 - **Not tried:** clicks with a real mouse (a row of the list, a link of the log, Package Project's own dialog); the phone.
+
+**Slice crash, scripts and the engine's finalizers (question 4 of the report): done 2026-12-27.** Evidence in `docs/evidence/m13-gc/` (second part of its README). Ryzen 7 5800X, no GPU work, Release.
+- **Run first, on `e2aa61b`'s player: 22 of 61 cases crashed** (16 of 52 before the review added its cases)**.** `Asset`'s finalizer by hand crashes when given anything but an `Asset`; twice on the same one does not, on Windows. sol2's storage globals at
+  nil do not crash, but `Vec3` and the others stop working in every script from the next collection.
+- **The same hole elsewhere, five more ways, closed too:** the finalizers of the storages behind all five types; the exception function sol2 keeps among the globals; an engine method held while a script writes over it; a
+  type written to in a coroutine that ends; a table with a failing `__eq` as the key of a type's field. A sweep that calls every C function a script reaches (233) crashed 6 before and none now.
+- **Two more found by the review, run on both players and closed:** a nil written in a coroutine through a value (`self.entity.target = nil`) to a field scripts added, which is ordinary code; and an `__index`
+  on `_G` that raises an engine error, which ran inside sol2's C++ `catch` until the native stack ended. The first had two more forms (`__newindex`, and the type's own).
+- **How:** finalizers ask Lua who called them (`engine_lua_finalizing` in the patched sources) and refuse a script; a storage stays until the state closes; writes to a type go through `set_type_field()`,
+  and later writes to that field through a value go through `assign_type_field()`; `lua_getglobal` is raw (`lapi.c`), for C++ alone calls it.
+- **What scripts see:** "scripts cannot call __gc: only Lua's garbage collector ends a value", and tables and engine values refused as keys of a type's fields. Everything else on a type can be written as before.
+- **Counts unchanged:** instructions, library work and bytes of 28 scripts are the same, and Lua's heap to the byte. Times within the spread: Mover 1.411 ms a tick before, 1.415 after (load 6 to 7 %). A write to a type
+  itself costs 11.8 % more (1,182 ms and 1,322 for 2,000,000; medians of 5 runs).
+- **Choices.** The globals stay visible and writable in `_G`, as scripts may loop over them. An engine method written over is kept until the run ends; a script's own is not (the first version kept those too, and a script could fill
+  the memory with them: found and fixed).
+- Six new tests; each of fifteen parts was taken out once, and a test noticed (one only after its test was made stricter). No warnings on Windows or Android (not run on a device). **Full suite 1,297 of 1,297** (1,291 before) in 58 s, on a quiet PC (five runs
+  while other programs kept it busy each failed one to four of the tests that assert a time),
+  the reference JSON and Dead Signal in it.
+- **Left, older and no crash:** `require` in a coroutine of a module that fails loses the module's message and is not caught by the coroutine's `pcall`; sol2's copies of field names are outside the limit on scripts' memory.
+- **For a type bound later:** it needs `guard_type<T>()`, and one that owns memory a finalizer like `finalize_asset`; `scripts_cannot_call_a_finalizer` fails for a finalizer that lets a script in.
 
 Not checked while drafting: what a clock read costs on this PC, script costs since Milestone 12's library charges,
 fibers in practice, how sol2's plain functions treat extra arguments, how LuaLS does on our scripts, the web claims
