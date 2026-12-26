@@ -226,6 +226,7 @@ struct ScriptRuntime::Impl {
 	DebugEvents watched = DebugEvents::None;
 	std::uint64_t debug_events = 0;
 	bool aborting = false; // abort_calls().
+	bool looked_at = false; // While the debugger is told of something: nothing may be made in the state.
 
 	Impl(ScriptLoader script_loader, RuntimeLimits runtime_limits, std::uint64_t seed, ScriptHost* world_host)
 		: loader(std::move(script_loader))
@@ -1012,8 +1013,16 @@ struct ScriptRuntime::Impl {
 	// While a debugger looks or a script is stopped, no call of this runtime runs on the thread: what the host does
 	// meanwhile (compiling a script to check it) is not charged to the stopped one.
 	struct NotRunning {
+		Impl& impl;
 		Impl* const was = std::exchange(running, nullptr);
-		~NotRunning() { running = was; }
+		explicit NotRunning(Impl& looked) : impl(looked) { impl.looked_at = true; }
+		~NotRunning()
+		{
+			impl.looked_at = false;
+			running = was;
+		}
+		NotRunning(const NotRunning&) = delete;
+		NotRunning& operator=(const NotRunning&) = delete;
 	};
 
 	// A line or a call. It charges nothing. Once the calls are aborted it raises at each, so nothing a script does on the
@@ -1025,7 +1034,7 @@ struct ScriptRuntime::Impl {
 		if (L != self.lua.lua_state()) {
 			engine_lua_set_events(L, LUA_MASKCOUNT); // A coroutine made while armed copied the events: it is not debugged.
 		} else if (self.can_stop()) {
-			const NotRunning paused;
+			const NotRunning paused(self);
 			if (event->event == LUA_HOOKLINE) self.debugger->on_line(self.debug_place(L, event));
 			else self.debugger->on_call(self.debug_place(L, event));
 		}
@@ -1106,7 +1115,7 @@ struct ScriptRuntime::Impl {
 	{
 		Impl& self = of(L);
 		if (self.can_stop()) { // Only the engine's own calls have this handler, so this is the main thread.
-			const NotRunning paused;
+			const NotRunning paused(self);
 			self.debugger->on_error(self.debug_place(L, nullptr));
 		}
 		const int was_raising = std::exchange(self.raising, 1);
@@ -1758,8 +1767,17 @@ void ScriptRuntime::clear_abort()
 
 bool ScriptRuntime::aborting() const noexcept { return impl_->aborting; }
 
+bool ScriptRuntime::push_self(EntityId entity) const
+{
+	const auto found = impl_->instances.find(entity);
+	if (found == impl_->instances.end()) return false;
+	found->second.self.push(impl_->lua.lua_state());
+	return true;
+}
+
 std::optional<Value> ScriptRuntime::field(EntityId entity, std::string_view name) const
 {
+	if (impl_->looked_at) return std::nullopt; // It makes a string, and keeps the value, in the state.
 	const auto found = impl_->instances.find(entity);
 	if (found == impl_->instances.end()) return std::nullopt;
 	return Impl::to_value(found->second.self.raw_get<sol::object>(name));

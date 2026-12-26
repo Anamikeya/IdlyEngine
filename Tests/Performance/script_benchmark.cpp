@@ -15,7 +15,8 @@
 // records the scripts as the speed view does, so a run with it and one without tell what recording costs, and prints
 // what was recorded. --debug runs them under Milestone 13's debugger, which never stops them: `attached` has no breakpoint,
 // so no line is looked at; `armed` has one on a line number no script here reaches, in another script, so every line is;
-// `same_line` has one in that other script on each of the line numbers these scripts have, so every line asks for its script.
+// `same_line` has one in that other script on each of the line numbers these scripts have, so every line asks for its script;
+// `condition` has one on every line of these scripts themselves, with a condition that never holds: --condition says another.
 #include <engine/scripting/script_debugger.h>
 #include <engine/scripting/script_loader.h>
 #include <engine/scripting/script_world.h>
@@ -119,7 +120,7 @@ void populate(commands::CommandBus& bus, const commands::Context& context, int c
 	flush();
 }
 
-Times run_scripts(const std::string& text, int count, int ticks, bool record, const std::string& debug)
+Times run_scripts(const std::string& text, int count, int ticks, bool record, const std::string& debug, const std::string& condition)
 {
 	Sources sources{{"/Game/Scripts/Bench", text}};
 	Scene scene;
@@ -143,6 +144,12 @@ Times run_scripts(const std::string& text, int count, int ticks, bool record, co
 		std::vector<int> lines;
 		for (int line = 1; line <= 200; ++line) lines.push_back(line);
 		debugger.set_breakpoints("/Game/Scripts/Other", lines);
+	}
+	if (debug == "condition") {
+		std::vector<int> lines;
+		std::multimap<int, DebugCondition> conditions;
+		for (int line = 1; line <= 200; ++line) lines.push_back(line), conditions.emplace(line, DebugCondition::parse(condition).value());
+		debugger.set_breakpoints("/Game/Scripts/Bench", lines, conditions);
 	}
 	if (!debug.empty()) debugger.attach(&world->runtime());
 	Times times;
@@ -227,19 +234,20 @@ int main(int argc, char** argv)
 	try {
 		int count = 500, ticks = 600;
 		bool record = false;
-		std::string only, debug;
+		std::string only, debug, condition = "self.entity.id == 0";
 		std::vector<std::string> extra; // --script <file>: times a script of your own too, with the Mover's properties.
 		for (int i = 1; i < argc; ++i) {
 			if (!std::strcmp(argv[i], "--entities") && i + 1 < argc) count = std::atoi(argv[++i]);
 			else if (!std::strcmp(argv[i], "--ticks") && i + 1 < argc) ticks = std::atoi(argv[++i]);
 			else if (!std::strcmp(argv[i], "--record")) record = true;
 			else if (!std::strcmp(argv[i], "--debug") && i + 1 < argc) debug = argv[++i];
+			else if (!std::strcmp(argv[i], "--condition") && i + 1 < argc) condition = argv[++i];
 			else if (!std::strcmp(argv[i], "--only") && i + 1 < argc) only = argv[++i];
 			else if (!std::strcmp(argv[i], "--script") && i + 1 < argc) extra.emplace_back(argv[++i]);
-			else throw std::runtime_error("usage: script_benchmark [--entities N] [--ticks T] [--record] [--debug attached|armed|same_line] [--only <name>] [--script <file>]...");
+			else throw std::runtime_error("usage: script_benchmark [--entities N] [--ticks T] [--record] [--debug attached|armed|same_line|condition] [--condition <text>] [--only <name>] [--script <file>]...");
 		}
 		if (count < 1 || count > 20000 || ticks < 1) throw std::runtime_error("--entities is 1 to 20000 and --ticks at least 1");
-		if (!debug.empty() && debug != "attached" && debug != "armed" && debug != "same_line") throw std::runtime_error("--debug is attached, armed or same_line");
+		if (!debug.empty() && debug != "attached" && debug != "armed" && debug != "same_line" && debug != "condition") throw std::runtime_error("--debug is attached, armed, same_line or condition");
 		std::printf("entities %d\nticks %d\nrecording %s\n", count, ticks, record ? "on" : "off");
 		if (only.empty()) time_the_clock();
 
@@ -281,7 +289,7 @@ int main(int argc, char** argv)
 		if (!only.empty()) std::erase_if(scripts, [&](const auto& script) { return script.first != only; });
 		if (scripts.empty()) throw std::runtime_error("no script " + only);
 		for (const auto& [name, text] : scripts) {
-			const Times t = run_scripts(text, count, ticks, record, debug);
+			const Times t = run_scripts(text, count, ticks, record, debug, condition);
 			std::printf("%-5s instances %zu errors %zu | first tick %.3f ms | scripts before physics %.4f ms mean %.4f max | physics %.4f ms | "
 						"after %.4f ms | per instance %.2f us\n",
 				name.c_str(), t.instances, t.errors, t.first, t.pre, t.pre_max, t.physics, t.post, 1000.0 * (t.pre + t.post) / double(t.instances));

@@ -31,7 +31,7 @@ struct DebugPlace {
 };
 
 // A function of it may leave the thread's stack and come back later (a stop). None may throw, and none may call the
-// runtime but watch(), abort_calls() and set_debug_hook().
+// runtime but watch(), abort_calls(), set_debug_hook() and what only reads: push_self() and what is no script's value.
 class DebugHook {
 public:
 	virtual ~DebugHook() = default;

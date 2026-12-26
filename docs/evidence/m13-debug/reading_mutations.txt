@@ -1,0 +1,46 @@
+a field is found by pushing its name -> conditions_leave_the_collector_where_it_was, conditions_that_do_not_hold_change_nothing, every_way_to_a_value_leaves_memory_count_and_collector_as_they_were, reading_everything_leaves_memory_count_and_collector_as_they_were
+a long text is made while one is described -> a_run_that_was_stopped_is_the_run_that_was_not, conditions_leave_the_collector_where_it_was, conditions_that_do_not_hold_change_nothing, every_way_to_a_value_leaves_memory_count_and_collector_as_they_were, reading_everything_leaves_memory_count_and_collector_as_they_were
+the reading is a call of Lua's own -> a_look_that_goes_wrong_is_contained, conditions_leave_the_collector_where_it_was, conditions_that_do_not_hold_change_nothing, every_way_to_a_value_leaves_memory_count_and_collector_as_they_were, reading_everything_leaves_memory_count_and_collector_as_they_were
+the debt is not put back -> a_look_that_goes_wrong_is_contained
+the collector may run meanwhile -> a_look_that_goes_wrong_is_contained
+the stack is left as the look had it -> a_look_that_goes_wrong_is_contained, a_run_that_was_stopped_is_the_run_that_was_not, every_way_to_a_value_leaves_memory_count_and_collector_as_they_were, large_tables_come_in_pages, reading_everything_leaves_memory_count_and_collector_as_they_were, reading_runs_no_function_of_a_scripts, values_are_read_by_their_paths
+room on the stack is not asked for -> a_look_that_goes_wrong_is_contained
+a number is converted where it lies -> every_way_to_a_value_leaves_memory_count_and_collector_as_they_were, reading_everything_leaves_memory_count_and_collector_as_they_were
+__index functions are taken for nothing there -> every_way_to_a_value_leaves_memory_count_and_collector_as_they_were, reading_runs_no_function_of_a_scripts
+__index tables are not followed -> a_breakpoint_with_a_condition_stops_when_it_holds, every_way_to_a_value_leaves_memory_count_and_collector_as_they_were, reading_runs_no_function_of_a_scripts, values_are_read_by_their_paths
+a field follows the metatable -> reading_needs_a_stopped_script_and_fields_have_a_way_then
+values are compared as the script would -> a_breakpoint_with_a_condition_stops_when_it_holds, conditions_leave_the_collector_where_it_was, conditions_that_do_not_hold_change_nothing, reading_runs_no_function_of_a_scripts
+the first of two locals of one name -> values_are_read_by_their_paths   (not noticed at first: the test was made stricter)
+a hidden local has the name for its path -> values_are_read_by_their_paths
+temporary places are read -> values_are_read_by_their_paths   (not noticed at first: the test was made stricter)
+the globals of a function that uses none -> every_way_to_a_value_leaves_memory_count_and_collector_as_they_were, the_stack_names_its_functions_and_leaves_the_sandbox_out, values_are_read_by_their_paths
+the sandbox's functions are listed -> the_stack_names_its_functions_and_leaves_the_sandbox_out
+Lua's pcall is listed -> the_stack_names_its_functions_and_leaves_the_sandbox_out
+a type is known by what it says -> a_breakpoint_with_a_condition_stops_when_it_holds, engine_values_are_known_whatever_a_script_writes_on_their_type, every_way_to_a_value_leaves_memory_count_and_collector_as_they_were, reading_needs_a_stopped_script_and_fields_have_a_way_then, values_are_read_by_their_paths
+types stay of the last runtime -> reading_needs_a_stopped_script_and_fields_have_a_way_then   (not noticed at first: the test was made stricter)
+tables are listed in their own order -> values_are_read_by_their_paths
+a page has no end -> large_tables_come_in_pages, values_are_read_by_their_paths
+texts are cut within a character -> values_are_read_by_their_paths   (not noticed at first: the test was made stricter)
+a condition always holds -> a_breakpoint_with_a_condition_stops_when_it_holds, conditions_leave_the_collector_where_it_was, conditions_that_do_not_hold_change_nothing, reading_runs_no_function_of_a_scripts
+only the first condition of a line -> a_breakpoint_with_a_condition_stops_when_it_holds
+a problem is forgotten when the line is reached again -> a_breakpoint_with_a_condition_stops_when_it_holds
+a problem stays with new breakpoints -> a_breakpoint_with_a_condition_stops_when_it_holds
+a stop that cannot come is counted -> nothing_is_stopped_inside_a_catch_block
+a name that is nothing here is a nil -> a_breakpoint_with_a_condition_stops_when_it_holds
+a name that is nothing here is not said to be -> values_are_read_by_their_paths
+a value's first name is not said to be a global -> values_are_read_by_their_paths
+the script's message handler hears of a look's error -> a_look_that_goes_wrong_is_contained
+the message handler is not put back -> a_run_that_was_stopped_is_the_run_that_was_not, conditions_that_do_not_hold_change_nothing
+on_stop is a function like any other -> a_breakpoint_on_a_line_without_code_goes_to_the_next_that_has_some
+every function counts as on_stop -> a_breakpoint_on_a_line_without_code_goes_to_the_next_that_has_some
+a word of Lua's is a name -> a_condition_is_a_path_and_a_constant, values_are_read_by_their_paths
+counts start again with every list -> a_breakpoint_with_a_condition_stops_when_it_holds
+the runtime answers field() while stopped -> reading_needs_a_stopped_script_and_fields_have_a_way_then
+field() stays silent after a stop -> a_run_that_was_stopped_is_the_run_that_was_not, a_stack_overflow_comes_earlier_when_armed, arming_anywhere_in_a_call_moves_no_count, coroutines_are_not_stopped_in_and_a_step_passes_them, reading_needs_a_stopped_script_and_fields_have_a_way_then, steps_and_break_on_error_work_in_every_callback, steps_into_over_and_out_end_where_they_should, steps_work_in_a_sort_a_gsub_and_a_modules_top_level
+the first instruction of '...' counts as a line -> the_lines_that_can_be_hit_are_those_that_are
+lines kept in full are read as differences -> a_breakpoint_on_a_line_without_code_goes_to_the_next_that_has_some
+inner functions' lines are left out -> a_breakpoint_on_a_line_without_code_goes_to_the_next_that_has_some, the_lines_that_can_be_hit_are_those_that_are
+a top level counts as possible -> a_breakpoint_on_a_line_without_code_goes_to_the_next_that_has_some
+a condition may name what no script can -> a_condition_is_a_path_and_a_constant
+what follows a condition is passed over -> a_condition_is_a_path_and_a_constant
+all put back, no test may fail -> none does

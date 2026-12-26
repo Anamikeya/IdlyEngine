@@ -141,8 +141,12 @@ public:
 	void abort_calls();
 	void clear_abort();
 	[[nodiscard]] bool aborting() const noexcept;
+	// For the debugger, while it is told of something: puts an instance's `self` on the state's stack, making nothing. False,
+	// and nothing put there, for an entity with no instance.
+	bool push_self(EntityId entity) const;
 
-	// A field of an instance's `self`, when it holds a value of one of the plain types.
+	// A field of an instance's `self`, when it holds a value of one of the plain types. Nothing while a script is stopped, as
+	// asking takes memory of the state's: ScriptDebugger::field() answers then.
 	[[nodiscard]] std::optional<Value> field(EntityId entity, std::string_view name) const;
 	// The script an instance runs, by its canonical name; empty for an entity with no instance.
 	[[nodiscard]] std::string script_of(EntityId entity) const;

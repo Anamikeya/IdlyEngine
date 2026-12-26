@@ -32,14 +32,14 @@ parts = [
 	("a runtime that ends does not say so", runtime, "	if (impl_->debugger) impl_->debugger->on_runtime_gone();\n", ""),
 	("a debugger whose place is taken is not told", runtime, "	if (was && hook && was != hook) was->on_runtime_gone();\n", ""),
 	("a breakpoint does not ask for its script", debugger, "breakpoints_.find(source.substr(1));", "breakpoints_.begin();"),
-	("a breakpoint stops 1,024 lines further too", debugger, "return lines != breakpoints_.end() && std::binary_search(lines->second.begin(), lines->second.end(), line);", "return lines != breakpoints_.end();"),
+	("a breakpoint stops 1,024 lines further too", debugger, "if (use == lines.end() || use->line != line) return false;", "if (use == lines.end()) return false;"),
 	("a step ends in the sandbox's pcall", debugger, "	if (is_sandbox(source)) return;\n", ""),
 	("over is out", debugger, "step_ = Step::Over, limit_ = frame;", "step_ = Step::Over, limit_ = frame - 1;"),
 	("out is over", debugger, "limit_ = frame - 1; break;", "limit_ = frame; break;"),
 	("calls are not told to a step", debugger, "runtime_->watch(DebugEvents::LinesAndCalls);", "runtime_->watch(DebugEvents::Lines);"),
 	("a step stays after a stop", debugger, "	step_ = Step::None;\n	stop_ = &stop;", "	stop_ = &stop;"),
 	("break on error is on at first", debugger, "	if (!break_on_error_) return;\n", ""),
-	("it stops inside a catch block", debugger, "if (stop_ || std::current_exception()) return;", "if (stop_) return;"),
+	("it stops inside a catch block", debugger, "return !stop_ && !std::current_exception();", "return !stop_;"),
 	("a debugger that goes stays armed", debugger, "		runtime_->watch(DebugEvents::None);\n", ""),
 ]
 failures = 0

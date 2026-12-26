@@ -840,6 +840,27 @@ part of its README), `m13-profile/` (last part), `m13-agent/` and `m13-builds/`.
 - The world of `script_world_tests` moved to `script_world_fixture.h`, which `script_debug_tests` shares; no test changed. Thirty new tests; each of 30 parts was broken once, and a test failed for it. No warnings on Windows or
   Android (not run on a device). **Full suite 1,327 of 1,327** (1,297 before) in 58 s, the reference JSON and Dead Signal in it.
 
+**Slice 3b, reading a stopped script: done 2026-12-27.** Evidence in `docs/evidence/m13-debug/` (third part of its README). Ryzen 7 5800X, no GPU work, Release.
+- **What there is:** while a script is stopped, `ScriptDebugger` answers `stack()`, `children()` (a function's locals, `...`, variables from outside and globals, or what is in a value; in pages), `value()` by path and `field()`. Breakpoints take
+  conditions (`self.rest.x < 1`), and `uses()` says how often a line was reached and why a condition could not be compared. `ScriptLines` says which lines of a text can be hit. Types in `debug_values.h`. The editor is as it was.
+- **Reading everything leaves memory, countdown and collector debt unchanged: met.** 908,074 values at 900 stops (about 1,000 each) in five phases of the collector, 50 of them with a `__gc` waiting; every number equal before and after each stop, and the
+  script's own `collectgarbage("count")` the same as in a run that read nothing. The ways to a value that this does not take (`field()`, another entity, `__index`, conditions...) have tests of their own.
+- **Not as section 2.3 has it: a reading is no protected C function of Lua's,** as such a call may itself allocate (a `CallInfo`; read in `ldo.c`). `engine_lua_look` runs it under Lua's own `try` without a call: no
+  error, Lua's or C++'s, gets out, the stack is not grown, the collector is off and its debt put back.
+- **Unarmed cost, a miss for the slice alone:** the debugger as a whole against the last program without one is within none: 3.8 ns a call on the empty script (limit 9) and -9.9 on Mover (87). **This slice against 3a: 12.1 on the empty script, 3.1 over the limit,** and
+  28.7 on Mover. The code of a call is the same to the instruction (`call_code.py`), and moving the same code in memory alone changes a call by -7.9 to +5.8 ns (`placement.py`), so this is where the new build puts it (reasoned from those two). A condition costs about 570 ns each time its line is reached,
+  and more on large tables: 263 us for a key that is not in a table of 10,000 (no target).
+- **Choices.** A path reads as the script would: it follows an `__index` that is a table; one that is a function is an error, never a call. `field()` is raw. Pages also use names no script has: `(local 2)` for a hidden local, `(vararg 1)`,
+  `(globals)`, `list[#4]` for a key that is a table, `(entity 12)` for another entity's `self`. A table of up to 1,000 entries is listed in the order of its keys. A text is cut at 4,096 bytes. The sandbox's `pcall` is not in the stack. A condition that cannot be
+  compared does not stop and leaves its reason. A line may have several; one that holds is enough. A name that is nothing in the function, `DebugValue::unknown`, is not compared as if it were nil, but for `== nil`. `uses()` counts the times a condition could not be compared and keeps the last reason. `Entity` gives its `id` only and `Asset` its `name`: the rest is the host's.
+- **Limits:** a local of the script that the stopped function does not use is not there to read (Lua keeps none). Lines of a script's top level, `function S:tick()` itself among them, are "not possible"; a line without code goes to the next one a stop can be at.
+  A global that has the name of a script's local the function does not use is what is read (`DebugValue::kind` says so). Lines of `on_stop` have code but are not stopped in when the engine calls it: `ScriptLines::Place::on_stop` says so when it is written as one (`function S:on_stop()`,
+  `on_stop = function`). That a function runs only in a coroutine or while loading cannot be seen in the text, so its lines count as possible.
+- **For slice 3c, left over from 2.3:** judging breakpoints against the running text, again at Play and after a reload, and saying "the running text is older". `ScriptLines` wants the text that runs, which the host has to keep from its loader (at Play, a reload and a `require`). `ScriptRuntime::field()` gives nothing while stopped: Details asks `ScriptDebugger::field()` then. **For 3d:** texts may
+  hold any byte; `debug_breakpoints` must pass on `on_stop` and `unknown`; `uses()` is what `debug_breakpoints` can say of a condition; conditions of a person and an agent on one line can stand side by side, but one without a condition always stops.
+- Fifteen new tests, and three that ask more; each of 45 parts was broken once, and a test failed for it (four only after a test was made stricter). No warnings on Windows or Android (not run on a device). **Full suite 1,342 of 1,342**
+  (1,327 before) in 58 s, the reference JSON and Dead Signal in it.
+
 Not checked while drafting: what a clock read costs on this PC, script costs since Milestone 12's library charges,
 fibers in practice, how sol2's plain functions treat extra arguments, how LuaLS does on our scripts, the web claims
 (sizes and licences), the lines marked *(once)*, and anything on the phone.

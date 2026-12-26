@@ -1,0 +1,9 @@
+script_benchmark --entities 500 --ticks 600 --only empty, 40 rounds, unarmed; the same objects, only moved
+       0 bytes in front: median 395 ns a call; less none 0.0 ns, 95 % interval 0.0 to 0.0
+      16 bytes in front: median 401 ns a call; less none 5.8 ns, 95 % interval 4.2 to 6.7
+      32 bytes in front: median 392 ns a call; less none -2.9 ns, 95 % interval -4.0 to -1.3
+      48 bytes in front: median 400 ns a call; less none 5.8 ns, 95 % interval 4.1 to 7.6
+      64 bytes in front: median 396 ns a call; less none 1.7 ns, 95 % interval 0.7 to 2.8
+    1040 bytes in front: median 387 ns a call; less none -7.9 ns, 95 % interval -10.0 to -5.7
+    4096 bytes in front: median 388 ns a call; less none -6.5 ns, 95 % interval -7.9 to -5.1
+   20016 bytes in front: median 388 ns a call; less none -5.9 ns, 95 % interval -7.8 to -4.1

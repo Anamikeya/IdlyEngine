@@ -95,3 +95,48 @@ would find by themselves.
 
 **Not tried here:** leaving the tick's stack during a stop (slice 3c; the trial above did, without the engine), the editor, a device. The
 Android build has no warnings.
+
+# Slice 3b: reading a stopped script
+
+Measured 2026-12-27 on the same PC (Ryzen 7 5800X, no GPU work), Release, `build-m8-windows-msvc-release`. No window was shown.
+
+| File | What it is |
+|---|---|
+| `reading_series.txt` | `debug_series.py` again: slice 3b's program against 3a's, and against the last one without a debugger (`45fa954`); armed, with a condition on every line; and a condition on large tables |
+| `call_code.py`, `call_code.txt` | The machine code of the script runtime, function by function, against 3a's (`0fb8e55`) |
+| `placement.py`, `placement.txt` | What moving the same code in memory does to a call's time |
+| `reading_mutations.py`, `reading_mutations.txt` | Forty-five parts of the reading broken on purpose, one at a time, and the tests that failed for each |
+
+**Reading leaves the state as it was: met.** `reading_everything_leaves_memory_count_and_collector_as_they_were` stops a wasteful script 900 times and reads
+908,074 values, about 1,000 a stop (its cap), each once in a page and once by its path. Before and after each stop's reading these are equal: the bytes in use by our allocator and by Lua's own count, the
+collector's debt and phase, the finalizers that wait, the hook's countdown, the height of the stack and the tick's instructions. The stops lie in five phases of the collector, and at 50 of them
+assets waited for their `__gc`. The run then ends with the memory and the instructions of one that stopped as often and read nothing, and `collectgarbage("count")` gave the script the same numbers on the way.
+`every_way_to_a_value_leaves_memory_count_and_collector_as_they_were` checks the same numbers after each way that reading does not take, at 900 stops more (17 with a `__gc` waiting, four phases): `field()`, another entity's `self`, an `__index` that is a
+table and one that is a function, the globals from a function that uses none, pages of 1,000. `conditions_leave_the_collector_where_it_was` does it for conditions: at 300 places, the numbers of a run without one.
+
+**Two runs are not always the same to the byte,** with or without a debugger: in 1 to 4 % of them attaching a script leaves 66 or 68 bytes more until the collector comes by. They are one of sol2's names, made once more (measured: the
+strings made were written down in 3,000 runs); Lua keeps the last C strings it was given by their address (read in `luaS_new`), which differs from run to run (that this is why is reasoned). The first test above failed for it in 3 of 500 runs, so the tests that compare runs now try a
+pair again, up to five times; what a reading does it would do each time.
+
+**How that is known to be a real check:** finding a field by pushing its name, making one long text while describing a value, and a reading that makes a function of its own were each
+tried, and each time these tests failed. The second guard (the collector off, its debt put back, no message handler) is not needed by any reading there is; looks that make 2 MB or raise an error on purpose test it.
+
+**The unarmed cost: over the limit for this slice alone.** Median of 60 rounds' differences, 95 % interval, ns a call. Load 6 to 8 % before and after, 14 % while running, `syncthing` most of what is not this program:
+
+| Script | 3b less 3a | 3b less `45fa954`, no debugger at all | "Not measurable" is within |
+|---|---|---|---|
+| empty | **12.1** (10.6 to 13.8) | 3.8 (2.4 to 5.6) | 9 |
+| Mover | 28.7 (19.0 to 34.2) | -9.9 (-15.9 to -3.4) | 87 |
+
+So the debugger as a whole stays within what counts as none, and this slice alone is 3.1 ns over it on the empty script (9.5 ns, 0.5 over, before the review's changes, none of which is in the runtime). It is not the code of a call: `Impl::call` and `protected_call` are the same to the
+instruction as 3a's (`call_code.txt`: 14,159 of 14,166 functions are; the others are the hook's, the message handler, `field()` and the constructor). Where the code lies is enough to explain it: `placement.py` links the same objects with some unused
+bytes in front, and the empty script's call then takes between 7.9 ns less and 5.8 ns more (measured; 40 rounds), a range of 13.7 ns. That this is what happened between 3a and 3b is reasoned.
+
+**A condition** (recorded, no target): with `self.entity.id == 0` on every line, 568 ns a call more on the empty script (1 line) and 4,053 on Mover (7 lines): about 570 ns each time a line
+that has one is reached. **It grows with the tables on its path:** a text key is found by going through the table, as making the key could take memory. For a key that is not there: 0.6 us with 10 entries, 21 with 1,000, **263 with 10,000**, each time the line
+is reached. A line without a condition costs about what it did in 3a (43 to 46 ns).
+
+**Broken on purpose:** all 45 are noticed; four were not at first, and made a test stricter (the later of two locals of one name, places of the stack that are no variable, the types of an earlier runtime, a text cut within
+a character). Seven of them ran again after the tests that compare runs were changed. In 3a's `mutations.py` two lines name the new code; those parts and two others were run again.
+
+**Not tried here:** reading from another stack than the script's (3c; trial 0b did it without the engine), a device (the Android build has no warnings).

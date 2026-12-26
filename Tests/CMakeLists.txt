@@ -126,7 +126,7 @@ if(TARGET engine::script_world)
 	gameengine_add_test_executable(script_debug_tests
 		LABELS scripting gameplay integration
 		SOURCES Scripting/script_debug_tests.cpp
-		LIBRARIES engine::script_world engine::script_debug)
+		LIBRARIES engine::script_world engine::script_debug gameengine::lua)
 	if(NOT CMAKE_CROSSCOMPILING)
 		# The programs that must not hold it, as for the checker above.
 		foreach(program engine_player dead_signal)

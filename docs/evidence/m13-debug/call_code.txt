@@ -1,0 +1,12 @@
+script_runtime.cpp: 0fb8e55 against the build. 14166 functions before, 14167 after, 14159 of one name with the same instructions
+  differs: ??0Impl@ScriptRuntime@scripting@engine@@QEAA@V?$function@$$A6A?AV?$Result@UScriptSource@scripting@engine@@@engine@@V?$basic_string_view@DU?$char_trait: 494 instructions before, 494 after
+  differs: ??0NotRunning@Impl@ScriptRuntime@scripting@engine@@QEAA@AEAU1234@@Z: none instructions before, 12 after
+  differs: ??0NotRunning@Impl@ScriptRuntime@scripting@engine@@QEAA@XZ: 9 instructions before, none after
+  differs: ??1NotRunning@Impl@ScriptRuntime@scripting@engine@@QEAA@XZ: 7 instructions before, 9 after
+  differs: ?count_instructions@Impl@ScriptRuntime@scripting@engine@@SAXPEAUlua_State@@PEAUlua_Debug@@@Z: 88 instructions before, 90 after
+  differs: ?debug_event@Impl@ScriptRuntime@scripting@engine@@SAXPEAUlua_State@@PEAUlua_Debug@@@Z: 65 instructions before, 67 after
+  differs: ?field@ScriptRuntime@scripting@engine@@QEBA?AV?$optional@V?$variant@N_NV?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@UVector3@scriptin: 50 instructions before, 53 after
+  differs: ?message_handler@Impl@ScriptRuntime@scripting@engine@@SAHPEAUlua_State@@@Z: 316 instructions before, 317 after
+  differs: ?push_self@ScriptRuntime@scripting@engine@@QEBA_N_K@Z: none instructions before, 31 after
+  the same: ?call@Impl@ScriptRuntime@scripting@engine@@QEAA_N_KAEAUInstance@1234@V?$basic_string_view@DU?$char_traits@D@std@@@std@@0V?$span@$$CBV?$variant@N_NV?$b
+  the same: ?protected_call@Impl@ScriptRuntime@scripting@engine@@QEAAHHH@Z

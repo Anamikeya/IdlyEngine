@@ -2,7 +2,8 @@
 # First, unarmed: the script_benchmark of the commit before the slice against the slice's, neither with a debugger. Each
 # round runs before, after and before again, each in a process of its own, in an order drawn for the round. Then, of
 # the slice's program alone, what a debugger costs: attached without a breakpoint, armed with one that no line reaches, and with
-# one on the same line numbers in another script, each less none.
+# one on the same line numbers in another script, each less none; and, since slice 3b, with one on every line with a condition
+# that never holds.
 # Of the rounds' differences it gives the median, with a 95 % interval from 10,000 resamples of the rounds.
 # The CPU's load comes from the system's own counters, over each round: this program's one thread is about 6 % of 16.
 #   python -I debug_series.py <folder of the earlier script_benchmark.exe> <folder of the slice's> [rounds] [rounds armed]
@@ -64,6 +65,7 @@ for name in ("empty", "mover"):
     print(f"  after less the mean of both before: {statistics.median(both):.1f} ns, 95 % interval {low:.1f} to {high:.1f}", flush=True)
 print("\nARMED: the slice's program")
 for name in ("empty", "mover"):
-    series(name, {"none": (after,), "attached": (after, "--debug", "attached"), "armed": (after, "--debug", "armed"), "same line numbers": (after, "--debug", "same_line")},
-        rounds_armed, [("attached", "none"), ("armed", "none"), ("same line numbers", "none")])
+    series(name, {"none": (after,), "attached": (after, "--debug", "attached"), "armed": (after, "--debug", "armed"), "same line numbers": (after, "--debug", "same_line"),
+        "condition": (after, "--debug", "condition")},
+        rounds_armed, [("attached", "none"), ("armed", "none"), ("same line numbers", "none"), ("condition", "none")])
     sys.stdout.flush()

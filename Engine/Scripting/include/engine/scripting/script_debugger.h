@@ -14,19 +14,24 @@
 //     line (measured: script_debug_tests, a_stack_overflow_comes_earlier_when_armed);
 //   - asks for memory in use, or has weak tables: the stack can grow, and a garbage collection comes, earlier (reasoned).
 
+#include <engine/scripting/debug_values.h>
 #include <engine/scripting/script_debug_hook.h>
 
 #include <bitset>
 #include <cstddef>
 #include <functional>
 #include <map>
+#include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace engine::scripting {
 
+class DebugReader;
 class ScriptRuntime;
+struct EngineTypes;
 
 enum class StopReason : std::uint8_t { Breakpoint, Step, Break, Error };
 [[nodiscard]] const char* to_string(StopReason reason) noexcept;
@@ -61,10 +66,13 @@ public:
 	// ends first detaches itself, and so does one that another debugger is attached to. Not from inside a call, but null.
 	void attach(ScriptRuntime* runtime);
 
-	// The lines of one script or module to stop at, in place of those it had. By canonical name, loaded or not. These
-	// four may be called at any time, from inside a call and while stopped too.
-	void set_breakpoints(std::string_view script, std::vector<int> lines);
+	// The lines of one script or module to stop at, in place of those it had. By canonical name, loaded or not, and as given:
+	// ScriptLines says where code is. A line of `lines` that has conditions stops only when one of them holds.
+	// These four may be called at any time, from inside a call and while stopped too.
+	void set_breakpoints(std::string_view script, std::vector<int> lines, std::multimap<int, DebugCondition> conditions = {});
 	void clear_breakpoints();
+	// Of each breakpoint of a script, by line. A line that stays when the breakpoints are set again keeps `reached` and `stopped`.
+	[[nodiscard]] std::vector<BreakpointUse> uses(std::string_view script) const;
 	// Off at first.
 	void set_break_on_error(bool on) noexcept { break_on_error_ = on; }
 	// Stops at the next line of any script.
@@ -76,6 +84,20 @@ public:
 	// Null while no script is stopped.
 	[[nodiscard]] const DebugStop* stopped() const noexcept { return stop_; }
 
+	// ---- Reading a stopped script (debug_values.h) ----
+	// Each fails when no script is stopped. The state's memory, count and collector stay as they are. At most max_debug_page of
+	// anything at once, and none of it is kept: ask again after the script went on.
+
+	// The functions that run, from the one that stopped, which is the first of a script for an error too.
+	[[nodiscard]] Result<DebugStack> stack(std::size_t first = 0, std::size_t count = 100) const;
+	// What is in the value at `path`, seen from a function of the stack; without a path, what the function sees: its locals and
+	// '...', its variables from outside, and "(globals)", which hold the script's own and not the engine's. A table of at most
+	// 1,000 entries comes in the order of its keys, a larger one in its own. Something that has nothing in it gives an empty page.
+	[[nodiscard]] Result<DebugPage> children(int frame, std::string_view path = {}, std::size_t first = 0, std::size_t count = 100) const;
+	[[nodiscard]] Result<DebugValue> value(int frame, std::string_view path) const;
+	// What ScriptRuntime::field() answers while no script is stopped.
+	[[nodiscard]] std::optional<Value> field(EntityId entity, std::string_view name) const;
+
 private:
 	enum class Step : std::uint8_t { None, Break, Into, Over, Out };
 	void on_line(const DebugPlace& place) noexcept override;
@@ -83,19 +105,29 @@ private:
 	void on_error(const DebugPlace& place) noexcept override;
 	void on_call_end() noexcept override;
 	void on_runtime_gone() noexcept override;
-	void stop(const DebugStop& stop, std::ptrdiff_t frame) noexcept;
+	struct Breakpoints {
+		std::vector<BreakpointUse> lines; // By line, never empty.
+		std::multimap<int, DebugCondition> conditions;
+	};
+	// Does the line that runs, of `source`, have a breakpoint whose condition holds?
+	bool is_breakpoint(const DebugPlace& place, std::string_view source, int line);
+	[[nodiscard]] Result<DebugReader> reader() const;
+	[[nodiscard]] bool can_pause() const noexcept;
+	void stop(const DebugStop& stop, const DebugPlace& place, std::ptrdiff_t frame) noexcept;
 	void step_into();
 	void arm();
 
 	Pause pause_;
 	ScriptRuntime* runtime_ = nullptr;
-	std::map<std::string, std::vector<int>, std::less<>> breakpoints_; // Sorted, none empty.
+	std::unique_ptr<EngineTypes> types_; // Of runtime_.
+	std::map<std::string, Breakpoints, std::less<>> breakpoints_;
 	std::bitset<1024> marked_; // Every script's lines, by their last ten bits: what every line that runs is asked first.
 	bool break_on_error_ = false;
 	Step step_ = Step::None;
 	// Of a step: the furthest function up the stack it may stop in, by engine_lua_frame().
 	std::ptrdiff_t limit_ = 0;
 	const DebugStop* stop_ = nullptr;
+	const DebugPlace* place_ = nullptr; // Of the stop.
 	Resume resume_ = Resume::Continue;
 };
 

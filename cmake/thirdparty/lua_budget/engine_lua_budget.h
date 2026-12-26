@@ -71,6 +71,29 @@ void engine_lua_set_events (lua_State *L, int mask);
 ** and greater for whatever it calls. Another function may have it once this one is gone. */
 ptrdiff_t engine_lua_frame (const lua_State *L);
 
+/* For reading a stopped script's values (Milestone 13, slice 3b). Runs `look` with `data`, not as a Lua function, as a call may take
+** memory for itself. It may use `room` places of the stack, which must be free: the stack is not grown. Nothing it raises gets out, neither a Lua
+** error nor a C++ exception, no message handler is called, and what it left on the stack is taken off. `look` may only read, raw. As a second guard
+** the collector does not run meanwhile, and its debt is put back. Returns whether `look` ran to its end. */
+int engine_lua_look (lua_State *L, int room, void (*look) (lua_State *L, void *data), void *data);
+
+/* Makes `at`, a function of `L`'s stack, the one that called it; 0 when none did. lua_getstack counts from the top each time. */
+int engine_lua_caller (const lua_State *L, lua_Debug *at);
+
+/* Calls `visit` for every instruction a line hook can come for, of the Lua function at `index` and the functions written in it: with
+** its line, how many functions deep it is (0: the one at `index`), and whether it is in a function written straight into a table's field
+** named `field`. (Not seen for one whose function has over 255 constants before that name.) lua_getinfo's "L" makes a table, and needs each function to exist. */
+void engine_lua_lines (lua_State *L, int index, const char *field, void (*visit) (void *data, int line, int depth, int in_field), void *data);
+
+/* Where `L`'s garbage collector stands, to check that something did not move it. */
+typedef struct engine_lua_collector_state {
+  ptrdiff_t debt;  /* it takes its next step when this is over 0 */
+  size_t bytes;  /* in use */
+  int phase;
+  int finalizers;  /* objects whose __gc waits to run */
+} engine_lua_collector_state;
+engine_lua_collector_state engine_lua_collector (const lua_State *L);
+
 /* What a script is told when it sets a finalizer, here or by the host's own setmetatable. */
 #define ENGINE_LUA_NO_GC "scripts cannot set __gc: Lua runs a finalizer outside the instruction budget, so a loop in it " \
   "would never be stopped"

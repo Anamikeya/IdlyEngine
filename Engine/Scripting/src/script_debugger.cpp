@@ -1,12 +1,12 @@
 #include "engine/scripting/script_debugger.h"
 
+#include "debug_reader.h"
 #include "engine/scripting/script_runtime.h"
 
 #include <engine_lua_budget.h>
 #include <lua.h>
 
 #include <algorithm>
-#include <cstdio>
 #include <exception>
 #include <limits>
 #include <utility>
@@ -17,17 +17,6 @@ namespace {
 
 constexpr std::ptrdiff_t anywhere = std::numeric_limits<std::ptrdiff_t>::max();
 
-// The sandbox's own pcall, xpcall...: no line of a script.
-bool is_sandbox(std::string_view source) { return source == "=sandbox"; }
-
-// As the runtime names scripts: "@/Game/Scripts/Gate" is one's; a text given to load() has only its short name.
-std::string script_name(const lua_Debug& at)
-{
-	const std::string_view source(at.source, at.srclen);
-	if (!source.empty() && (source[0] == '@' || source[0] == '=')) return std::string(source.substr(1));
-	return at.short_src;
-}
-
 // The error in the state's first place, without converting it there.
 std::string message_of(lua_State* L)
 {
@@ -37,12 +26,7 @@ std::string message_of(lua_State* L)
 		const char* text = lua_tolstring(L, 1, &length);
 		return std::string(text, length);
 	}
-	case LUA_TNUMBER: {
-		char text[40];
-		if (lua_isinteger(L, 1)) std::snprintf(text, sizeof text, "%lld", static_cast<long long>(lua_tointeger(L, 1)));
-		else std::snprintf(text, sizeof text, "%.14g", static_cast<double>(lua_tonumber(L, 1)));
-		return text;
-	}
+	case LUA_TNUMBER: return number_text(L, 1);
 	default: return std::string("(the error is a ") + lua_typename(L, lua_type(L, 1)) + " value, not a message)";
 	}
 }
@@ -60,7 +44,7 @@ const char* to_string(StopReason reason) noexcept
 	return "unknown";
 }
 
-ScriptDebugger::ScriptDebugger(Pause pause) : pause_(std::move(pause)) {}
+ScriptDebugger::ScriptDebugger(Pause pause) : pause_(std::move(pause)), types_(std::make_unique<EngineTypes>()) {}
 
 ScriptDebugger::~ScriptDebugger() { attach(nullptr); }
 
@@ -71,26 +55,41 @@ void ScriptDebugger::attach(ScriptRuntime* runtime)
 		runtime_->watch(DebugEvents::None);
 		runtime_->set_debug_hook(nullptr);
 	}
+	if (runtime_ != runtime) *types_ = {};
 	runtime_ = runtime;
 	if (!runtime_) return;
 	runtime_->set_debug_hook(this);
 	arm();
 }
 
-void ScriptDebugger::set_breakpoints(std::string_view script, std::vector<int> lines)
+void ScriptDebugger::set_breakpoints(std::string_view script, std::vector<int> lines, std::multimap<int, DebugCondition> conditions)
 {
 	std::sort(lines.begin(), lines.end());
 	lines.erase(std::unique(lines.begin(), lines.end()), lines.end());
 	lines.erase(lines.begin(), std::upper_bound(lines.begin(), lines.end(), 0));
+	const std::vector<BreakpointUse> before = uses(script);
 	if (lines.empty()) {
 		if (const auto known = breakpoints_.find(script); known != breakpoints_.end()) breakpoints_.erase(known);
 	} else {
-		breakpoints_.insert_or_assign(std::string(script), std::move(lines));
+		Breakpoints marks{{}, std::move(conditions)};
+		for (const int line : lines) {
+			const auto old = std::find_if(before.begin(), before.end(), [line](const BreakpointUse& use) { return use.line == line; });
+			marks.lines.push_back(old != before.end() ? *old : BreakpointUse{line});
+			marks.lines.back().failed = 0;
+			marks.lines.back().problem.clear();
+		}
+		breakpoints_.insert_or_assign(std::string(script), std::move(marks));
 	}
 	marked_.reset();
 	for (const auto& [name, marks] : breakpoints_)
-		for (const int line : marks) marked_.set(static_cast<std::size_t>(line) % marked_.size());
+		for (const auto& use : marks.lines) marked_.set(static_cast<std::size_t>(use.line) % marked_.size());
 	arm();
+}
+
+std::vector<BreakpointUse> ScriptDebugger::uses(std::string_view script) const
+{
+	const auto known = breakpoints_.find(script);
+	return known == breakpoints_.end() ? std::vector<BreakpointUse>{} : known->second.lines;
 }
 
 void ScriptDebugger::clear_breakpoints()
@@ -128,18 +127,36 @@ void ScriptDebugger::on_line(const DebugPlace& place) noexcept
 	if (!lua_getinfo(place.state, "S", place.at)) return;
 	const std::string_view source(place.at->source, place.at->srclen);
 	if (is_sandbox(source)) return;
-	const auto is_breakpoint = [&] {
-		if (!marked || source.empty() || source[0] != '@') return false;
-		const auto lines = breakpoints_.find(source.substr(1));
-		return lines != breakpoints_.end() && std::binary_search(lines->second.begin(), lines->second.end(), line);
-	};
-	StopReason reason = step_ == Step::Break ? StopReason::Break : StopReason::Step;
-	if (is_breakpoint()) reason = StopReason::Breakpoint;
-	else if (!stepped) return;
 	try {
-		stop({reason, script_name(*place.at), line, place.entity, place.callback, {}}, engine_lua_frame(place.state));
+		StopReason reason = step_ == Step::Break ? StopReason::Break : StopReason::Step;
+		if (marked && is_breakpoint(place, source, line)) reason = StopReason::Breakpoint;
+		else if (!stepped) return;
+		stop({reason, script_name(*place.at), line, place.entity, place.callback, {}}, place, engine_lua_frame(place.state));
 	} catch (...) { // No memory to say where: the script goes on.
 	}
+}
+
+bool ScriptDebugger::is_breakpoint(const DebugPlace& place, std::string_view source, int line)
+{
+	if (source.empty() || source[0] != '@') return false;
+	const auto known = breakpoints_.find(source.substr(1));
+	if (known == breakpoints_.end()) return false;
+	auto& [lines, conditions] = known->second;
+	const auto use = std::lower_bound(lines.begin(), lines.end(), line, [](const BreakpointUse& a, int b) { return a.line < b; });
+	if (use == lines.end() || use->line != line) return false;
+	++use->reached;
+	const auto [first, last] = conditions.equal_range(line);
+	bool holds = first == last;
+	std::string why_not;
+	for (auto condition = first; condition != last && !holds; ++condition) {
+		std::string problem;
+		holds = DebugReader(place, *runtime_, *types_).holds(condition->second, problem);
+		if (!problem.empty()) why_not = std::move(problem);
+	}
+	if (holds && can_pause()) ++use->stopped;
+	else if (holds) use->problem = "the engine was handling an error of its own, and no script is stopped then";
+	else if (!why_not.empty()) ++use->failed, use->problem = std::move(why_not);
+	return holds;
 }
 
 // Of a step over or out: a function called where the one it began in was, or further up, means that one is gone, though no
@@ -165,7 +182,7 @@ void ScriptDebugger::on_error(const DebugPlace& place) noexcept
 			if (failed.message.starts_with(where)) failed.message.erase(0, where.size());
 			break;
 		}
-		stop(failed, anywhere);
+		stop(failed, place, anywhere);
 	} catch (...) {
 	}
 }
@@ -189,18 +206,54 @@ void ScriptDebugger::on_runtime_gone() noexcept
 	step_ = Step::None;
 }
 
-void ScriptDebugger::stop(const DebugStop& stop, std::ptrdiff_t frame) noexcept
+// ---- Reading ----
+
+Result<DebugReader> ScriptDebugger::reader() const
 {
-	// Leaving the stack of a C++ handler that runs could mix its exception up with those of the host.
-	if (stop_ || std::current_exception()) return;
+	if (!stop_ || !runtime_) return fail(ErrorCode::InvalidState, "no script is stopped");
+	return DebugReader(*place_, *runtime_, *types_);
+}
+
+Result<DebugStack> ScriptDebugger::stack(std::size_t first, std::size_t count) const
+{
+	const auto read = reader();
+	return read ? read.value().stack(first, count) : read.error();
+}
+
+Result<DebugPage> ScriptDebugger::children(int frame, std::string_view path, std::size_t first, std::size_t count) const
+{
+	const auto read = reader();
+	return read ? read.value().children(frame, path, first, count) : read.error();
+}
+
+Result<DebugValue> ScriptDebugger::value(int frame, std::string_view path) const
+{
+	const auto read = reader();
+	return read ? read.value().value(frame, path) : read.error();
+}
+
+std::optional<Value> ScriptDebugger::field(EntityId entity, std::string_view name) const
+{
+	const auto read = reader();
+	return read ? read.value().field(entity, name) : std::nullopt;
+}
+
+// Leaving the stack of a C++ handler that runs could mix its exception up with those of the host.
+bool ScriptDebugger::can_pause() const noexcept { return !stop_ && !std::current_exception(); }
+
+void ScriptDebugger::stop(const DebugStop& stop, const DebugPlace& place, std::ptrdiff_t frame) noexcept
+{
+	if (!can_pause()) return;
 	step_ = Step::None;
 	stop_ = &stop;
+	place_ = &place;
 	resume_ = Resume::Continue;
 	try {
 		pause_(stop);
 	} catch (...) { // Not over Lua's stack.
 	}
 	stop_ = nullptr;
+	place_ = nullptr;
 	// A break asked for meanwhile stays, unless resume() says how to go on.
 	switch (resume_) {
 	case Resume::Continue: break;

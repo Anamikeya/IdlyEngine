@@ -45,14 +45,18 @@ target_include_directories(engine_script_check PUBLIC "${CMAKE_CURRENT_SOURCE_DI
 gameengine_target_defaults(engine_script_check)
 set_target_properties(engine_script_check PROPERTIES FOLDER "Engine")
 
-# The script debugger (Milestone 13): breakpoints, steps and stopping, over what the runtime tells it. A library of its own
+# The script debugger (Milestone 13): breakpoints, steps, stopping and reading a stopped script, over what the runtime tells it. A library of its own
 # for the editor: the player and its phone builds do not link it.
 add_library(engine_script_debug STATIC
+	include/engine/scripting/debug_values.h
 	include/engine/scripting/script_debugger.h
+	src/debug_reader.h
+	src/debug_reader.cpp
+	src/debug_values.cpp
 	src/script_debugger.cpp
 )
 add_library(engine::script_debug ALIAS engine_script_debug)
-target_link_libraries(engine_script_debug PUBLIC engine::scripting PRIVATE gameengine::lua)
+target_link_libraries(engine_script_debug PUBLIC engine::scripting PRIVATE gameengine::sol2)
 gameengine_target_defaults(engine_script_debug)
 set_target_properties(engine_script_debug PROPERTIES FOLDER "Engine")
 
