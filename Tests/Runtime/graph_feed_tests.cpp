@@ -211,6 +211,41 @@ double number(const scripting::ScriptRuntime& runtime, EntityId id, const char* 
 
 } // namespace
 
+// Milestone 12, slice 4: placed pieces of a real model collide by its box in a play session, before the first tick; a
+// skinned one too, which has no triangles to give a hull.
+ENGINE_TEST(placed_pieces_of_a_skinned_model_collide_by_its_box)
+{
+	GraphProject p("pieces");
+	EntityRecord e;
+	e.id = p.scene.next_id++;
+	e.name = "Crowd";
+	e.components.mesh = p.record(p.player).components.mesh;
+	Transform high;
+	high.position = {0, 500, 0};
+	e.components.instances = InstancesComponent{InstanceCollision::Box, true, InstanceList(std::span(&high, 1))};
+	p.scene.entities.push_back(e);
+	GameContent content;
+	ENGINE_REQUIRE(content.open(p.folder / "Assets"));
+	const auto top = [&](const PlaySession& run) { return run.physics().raycast({0, 600, 0}, {0, -1, 0}, 200); };
+	{
+		auto started = PlaySession::start(p.scene, content);
+		ENGINE_REQUIRE(static_cast<bool>(started));
+		const auto hit = top(*started.value());
+		ENGINE_REQUIRE(hit.has_value());
+		ENGINE_CHECK_EQ(hit->entity, e.id);
+		const double height = double(content.model(e.components.mesh->mesh_asset)->bounds.max[1]);
+		ENGINE_CHECK_NEAR(double(hit->point.y), 500 + height, 1e-3);
+		ENGINE_CHECK(started.value()->physics().issues().empty());
+	}
+	p.record(e.id).components.instances->collide = InstanceCollision::Hull;
+	auto started = PlaySession::start(p.scene, content);
+	ENGINE_REQUIRE(static_cast<bool>(started));
+	ENGINE_CHECK(!top(*started.value()).has_value());
+	const auto issues = started.value()->physics().issues();
+	ENGINE_REQUIRE(issues.size() == 1);
+	ENGINE_CHECK(issues.front().message.find("skinned") != std::string::npos);
+}
+
 // The graph is fed the character's speed, vertical speed, grounded and air time after this tick's move, before this
 // tick's animation update: each value read back equals the character's, and the state follows them in the same tick.
 ENGINE_TEST(the_character_feed_reaches_the_graph_in_the_tick_the_character_moves)

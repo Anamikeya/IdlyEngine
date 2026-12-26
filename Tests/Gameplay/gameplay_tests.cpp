@@ -1783,6 +1783,81 @@ ENGINE_TEST(a_horde_spawns_once_the_round_starts_goes_round_a_wall_and_hurts_the
 	ENGINE_CHECK(*a.game->health(player) < before);
 }
 
+// Milestone 12, slice 4: a street of placed pieces stops both kinds of player, is shot at, and is the horde's level as one
+// of entities is.
+ENGINE_TEST(placed_pieces_stop_the_player_the_shots_and_the_horde)
+{
+	const auto street = [](Arena& a, bool instances) {
+		std::vector<Transform> placements{at(0, -0.5, 0), at(-2, 1.5, -6), at(7, 0.05, 3)};
+		placements[0].scale = {30, 1, 30};
+		placements[1].scale = {13, 3, 0.4}; // A wall from x = -8.5 to 4.5, its near face at z = -5.8.
+		placements[2].scale = {2, 0.2, 2};  // Too low to block a horde.
+		Components c;
+		if (instances) {
+			c.mesh = MeshComponent{};
+			c.instances = InstancesComponent{InstanceCollision::Box, true, InstanceList(placements)};
+			a.add("Street", {}, c);
+		} else {
+			c.colliders = {box({0.5, 0.5, 0.5})};
+			for (const auto& t : placements) a.add("Piece", t, c);
+		}
+	};
+	for (const bool kinematic : {false, true}) {
+		Arena a;
+		a.kinematic_player = kinematic;
+		street(a, true);
+		const auto player = a.player();
+		a.begin();
+		ENGINE_CHECK_NEAR(a.scene.inspect(player)->transform.position.y, 0.9, 0.05); // It stands.
+		a.ticks(240, held({Action::MoveForward}));
+		const double z = a.scene.inspect(player)->transform.position.z;
+		ENGINE_CHECK_NEAR(z, -5.8 + 0.35, 0.05);
+	}
+	{
+		Arena a;
+		street(a, true);
+		const auto wall = a.scene.snapshot().entities.back().id;
+		a.player({{"damage", 25}});
+		const auto target = a.target(-10, 50, 120); // Behind the wall.
+		a.begin();
+		a.tick(pressed({Action::Fire}));
+		ENGINE_REQUIRE(a.game->shots().size() == 1);
+		ENGINE_CHECK_EQ(a.game->shots()[0].entity, wall);
+		ENGINE_CHECK_NEAR(a.game->shots()[0].point.z, -5.8, 1e-3);
+		ENGINE_CHECK(!a.game->shots()[0].damaged);
+		ENGINE_CHECK(a.game->damage_events().empty());
+		// Without the wall's piece the same shot reaches the target.
+		ENGINE_REQUIRE(static_cast<bool>(a.bus.execute({"test", 3}, a.bus.revision(), commands::Command(commands::RemoveInstances{wall, {1}}))));
+		a.ticks(60);
+		a.tick(pressed({Action::Fire}));
+		ENGINE_REQUIRE(a.game->shots().size() == 1);
+		ENGINE_CHECK_EQ(a.game->shots()[0].entity, target);
+	}
+	Arena placed, entities;
+	for (Arena* a : {&placed, &entities}) {
+		street(*a, a == &placed);
+		a->player();
+		horde_spawner(*a, 0, -12, {{"rate", 4}, {"max_alive", 5}, {"total", 5}, {"speed_min", 2}, {"speed_max", 2}, {"runner_chance", 0}});
+		a->begin();
+	}
+	const auto *horde = placed.game->horde(), *expected = entities.game->horde();
+	ENGINE_REQUIRE(horde != nullptr && expected != nullptr);
+	ENGINE_CHECK(horde->blocked({-2, -6}) && !horde->blocked({6, -6}) && !horde->blocked({7, 3}));
+	ENGINE_CHECK_EQ(horde->bounds().min.x, expected->bounds().min.x);
+	ENGINE_CHECK_EQ(horde->bounds().max.x, expected->bounds().max.x);
+	ENGINE_CHECK_EQ(horde->bounds().min.z, expected->bounds().min.z);
+	for (int i = 0; i < 600; ++i) {
+		placed.tick();
+		entities.tick();
+		for (const auto& p : horde->positions()) ENGINE_REQUIRE(!(p.x > -8.4f && p.x < 4.4f && p.z > -6.2f && p.z < -5.8f));
+	}
+	ENGINE_REQUIRE(horde->size() == expected->size() && horde->size() == 5);
+	for (std::size_t i = 0; i < horde->size(); ++i) {
+		ENGINE_CHECK_EQ(horde->positions()[i].x, expected->positions()[i].x);
+		ENGINE_CHECK_EQ(horde->positions()[i].z, expected->positions()[i].z);
+	}
+}
+
 ENGINE_TEST(the_horde_fires_its_effects_where_agents_rise_are_hit_and_fall)
 {
 	Arena a;

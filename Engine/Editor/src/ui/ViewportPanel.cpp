@@ -13,7 +13,7 @@
 namespace engine::editor {
 void EditorUI::report_physics() {
     std::set<std::string> current;
-    for (const auto &issue : session.physics_bridge().diagnostics().issues) {
+    for (const auto &issue : session.physics_bridge().issues()) {
         const auto record = session.scene().inspect(issue.entity);
         const auto entity_name = record ? record->name : std::to_string(issue.entity);
         auto message = "Physics: " + entity_name + ": " + issue.message;
@@ -515,7 +515,7 @@ void EditorUI::ragdoll_overlay(ImVec2 origin, ImVec2 size) {
 bool EditorUI::collider_outlines(ImVec2 origin, ImVec2 size) {
     auto *draw = ImGui::GetWindowDrawList();
     // Mesh and hull colliders of what is selected are drawn edge by edge (Milestone 10); with Colliders off, only those.
-    // In a large scene only what is selected or near the eye is outlined (Milestone 12).
+    // In a large scene only what is near the eye is outlined, and what is selected but for the far pieces of a selected set (Milestone 12).
     const auto &eye = frame->camera.world.matrix;
     const auto outlines = session.collider_lines(show_colliders, {eye[12], eye[13], eye[14]});
     for (const auto &line : outlines.lines) {

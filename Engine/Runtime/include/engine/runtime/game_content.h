@@ -95,6 +95,8 @@ public:
     std::shared_ptr<const physics::TriangleSoup> collision_geometry(const AssetRef &, std::string &problem) const;
     // collision_geometry as ScenePhysics takes it.
     physics::GeometrySource geometry_source() const;
+    // The box around a model, for instance sets that collide by it; a skinned model has one too (Milestone 12).
+    physics::BoundsSource bounds_source() const;
 
     // ---- Resource lifetime ----
     // The assets a scene's references name, with materials' maps and effects' images, added to `used`.

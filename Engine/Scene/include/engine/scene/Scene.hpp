@@ -279,6 +279,17 @@ class InstanceList {
                 for (const auto &placement : part.block->items)
                     read(index++, placement);
     }
+    // Calls `read(std::size_t first, std::shared_ptr<const std::vector<Transform>>)` for each block, in order, `first` being
+    // the index of its first placement. An unchanged block is the same pointer in every copy of the list, so a system that
+    // mirrors placements holds the blocks it has built from and builds again only for those that are new (Milestone 12, slice 4).
+    template <class Read> void for_each_block(Read &&read) const {
+        std::size_t first = 0;
+        if (parts_)
+            for (const auto &part : *parts_) {
+                read(first, std::shared_ptr<const std::vector<Transform>>(part.block, &part.block->items));
+                first = part.end;
+            }
+    }
     void append(std::span<const Transform>);
     // `ascending`: indices below size(), each once. Those after a removed one move down.
     void remove(std::span<const std::uint32_t> ascending);

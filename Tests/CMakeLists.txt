@@ -18,8 +18,10 @@ if(TARGET engine::physics_scene)
 	gameengine_add_test_executable(physics_scene_tests
 		LABELS physics integration
 		SOURCES Physics/scene_physics_tests.cpp Physics/ragdoll_scene_tests.cpp Physics/model_collider_tests.cpp
+			Physics/instance_collision_tests.cpp
 		LIBRARIES engine::physics_scene
-		SERIAL_CASES a_tick_of_twenty_thousand_static_boxes_meets_its_time destroying_twenty_thousand_mesh_bodies_costs_their_number)
+		SERIAL_CASES a_tick_of_twenty_thousand_static_boxes_meets_its_time destroying_twenty_thousand_mesh_bodies_costs_their_number
+			twenty_thousand_pieces_collide_within_their_times)
 endif()
 
 # The game without a window: real Scene, CommandBus and Box3D, and the sample's real scene file.

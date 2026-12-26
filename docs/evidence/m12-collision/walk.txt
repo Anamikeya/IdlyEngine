@@ -1,0 +1,7 @@
+sets, box: the player ends at [8.445344924926758, 0.8950001001358032, 46.694053649902344]; two runs identical; content problems []
+sets, hull: the player ends at [8.445344924926758, 0.8950001001358032, 46.694053649902344]; two runs identical; content problems []
+sets, mesh: the player ends at [8.44534683227539, 0.8952101469039917, 46.694053649902344]; two runs identical; content problems []
+sets, none: the player ends at [41.73168182373047, 0.8950001001358032, 22.611549377441406]; two runs identical; content problems []
+entities, box: the player ends at [8.445368766784668, 0.8950001001358032, 46.69409942626953]; two runs identical; content problems []
+horde, instances: 200 alive, 2 attacks, issues []; two runs identical
+horde, entities: 200 alive, 2 attacks, issues []; two runs identical

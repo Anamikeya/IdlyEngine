@@ -969,6 +969,43 @@ ENGINE_TEST(edits_in_play_leave_the_scenes_marks_alone) {
 	ENGINE_CHECK((hidden(s, set) == Hidden{1}));
 	ENGINE_CHECK_EQ(count(s, set), std::size_t(6));
 }
+// Milestone 12, slice 4: what the edited scene's pieces collide with follows each edit, and the run's edits stay in the run.
+ENGINE_TEST(pieces_collide_as_edited_through_undo_play_and_stop) {
+	EditorSession s;
+	const auto set = make_set(s, "Posts", row(6), {}, 0, BuiltinMesh::Cube, InstanceCollision::Box);
+	const auto top = [&](double x) {
+		const auto hit = s.physics_bridge().raycast({float(x), 20, 0}, {0, -1, 0}, 100);
+		return hit && hit->entity == set ? double(hit->point.y) : -100.0;
+	};
+	(void)frame_of(s);
+	ENGINE_CHECK_NEAR(top(3), 0.5, 1e-4);
+	s.select_instance(set, 1);
+	ENGINE_REQUIRE(s.begin_drag("Move"));
+	ENGINE_REQUIRE(s.update_drag(translation(0, 2)));
+	(void)frame_of(s);
+	ENGINE_CHECK_NEAR(top(3), 2.5, 1e-4); // While it is dragged.
+	ENGINE_REQUIRE(s.end_drag());
+	ENGINE_REQUIRE(s.undo());
+	(void)frame_of(s);
+	ENGINE_CHECK_NEAR(top(3), 0.5, 1e-4);
+	s.selection_set().set(set);
+	ENGINE_REQUIRE(s.begin_drag("Move"));
+	ENGINE_REQUIRE(s.update_drag(translation(0, 1)));
+	ENGINE_REQUIRE(s.end_drag());
+	(void)frame_of(s);
+	ENGINE_CHECK_NEAR(top(3), 1.5, 1e-4);
+
+	ENGINE_REQUIRE(s.play());
+	ENGINE_CHECK_NEAR(top(3), 1.5, 1e-4); // Before the first tick.
+	ENGINE_REQUIRE(s.execute(commands::RemoveInstances{set, {1}}));
+	s.update(std::chrono::nanoseconds(50'000'000));
+	ENGINE_CHECK_EQ(top(3), -100.0);
+	ENGINE_CHECK_NEAR(top(6), 1.5, 1e-4);
+	ENGINE_REQUIRE(s.stop());
+	(void)frame_of(s);
+	ENGINE_CHECK_NEAR(top(3), 1.5, 1e-4);
+	ENGINE_CHECK(s.physics_bridge().issues().empty());
+}
 ENGINE_TEST(stop_drops_only_the_selection_of_sets_the_run_renumbered) {
 	EditorSession s;
 	const auto a = make_set(s, "A", row(6)), b = make_set(s, "B", row(6), at(0, 0, 9)), c = make_set(s, "C", row(6), at(0, 0, 18));

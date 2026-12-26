@@ -1422,3 +1422,53 @@ sets, no horde, pieces without collision, the whole tour at 1080p (5800X / 3080)
 
 **Postponed by the user on 2026-12-26:** slice 5 (placement import) and slice 7 (input fuzzing). What is left: slice 4, slice 6 with the
 full target judged again, and slice 9.
+
+**Slice 4, collision for instance sets: done** (2026-12-26, on `08802c1`; `docs/evidence/m12-collision/`). The placements of a set collide as its
+`collide` says, for characters, falling bodies, rays, script queries and the horde's walls, in the editor's world and in Play.
+- **A tile is a block of the placement list,** at most 128 by index, not a square of the ground as 2.4 reads. Box3D's tree holds every shape by
+  itself, so which body carries it matters little to a query (a bench: many pieces a body are as fast as one, or a little faster). Blocks are shared and
+  never change, so a sync compares pointers: an edit builds its blocks anew, one for one instance, and a set nothing happened to is not looked at in a tick.
+- **`mesh` takes a body a piece:** Box3D's mesh shapes have no place of their own. One built mesh a model, as planned.
+- **`hull` is made once a model** and Box3D places it by a transform with the scale, so not once a scale. Entity colliders have the hull cache: one a
+  (model, pose, scale), the last 1,024 kept, refusals too. The reference runs are identical.
+- **Scales below 0.01** Box3D raises to 0.01, for placed hulls and for meshes: a model in millimetres collided ten times too large (found by the review; for an
+  entity's `mesh` collider so since Milestone 10). Such a scale now goes into the points in steps of 1/64, so pieces of many small scales still share a few shapes.
+  A mesh scaled to a millionth or less is refused, as a hull was.
+- **A model's mesh outlives the rebuilding of its bodies** (found by the review): it was freed with a set's last body and made anew in the same sync, 45 ms a frame of
+  a drag for a model of 49,000 triangles; 0.009 ms now.
+- **`box` takes the model's bounds,** which a skinned model has too; hull and mesh refuse one, as for entities. Built-in meshes collide as Break Out gives them:
+  one function (`instance_collider`) says it for both. Friction and filter are a default collider's; a set has no fields for them.
+- **A piece that cannot collide leaves the others,** and is named with the reason. A mirrored `mesh` piece, a stretched ball and a sheared piece are refused.
+  So is the whole set on or under a body that moves.
+- **Moves of a whole set:** in a still world the bodies follow when something asks that world; in a running one the set is built anew, which wakes what slept on it.
+  A game that moves a set of 20,000 every tick pays 50 ms a tick by box, 49 by hull, 38 by mesh (measured on a model of 8 triangles; 5800X / -).
+- **The horde** takes the box round every piece that collides, whatever its kind (`instance_bounds`), as it takes entities' box colliders. An arch or
+  terrain as `mesh` is therefore a block to it.
+- **Queries** give the set's entity, not the instance; `ignore` with a set leaves out all of its pieces.
+
+| Target | Measured (5800X / 3080) |
+|---|---|
+| The player cannot walk into a building on the district | **holds**: headless, it stops where it does with entities, to 0.3 mm, by box, hull and mesh; with `none` it walks through |
+| 10: Play start at 20,000 under 300 ms (5800X / -) | **Holds on the generated district** (200 models of 454 triangles on average): **58 to 61 ms** by box, **73 to 74** by hull, **115 to 117** by mesh, three runs each; 2.4 to 2.7 without collision, 254 to 261 as entities. **Missed by `mesh` with models of 5,538 triangles on average: 889 to 892 ms** (box 60 to 61, hull 110 to 111) |
+| 14: player and horde stopped by placed buildings | **holds** (`gameplay_tests`, `character_mover_tests`); in the test the horde's agents walk exactly as among entities |
+| A set with nothing changed costs a tick nothing | **0.0003 ms** a tick of the bridge at 20,000 (median of 101; 5800X / -); after an edit of one piece 0.29 to 0.30 (three runs) |
+
+- **The tour against the checkpoint:** without levels 278 and 277 fps, p95 6.5 and 6.6 ms (checkpoint 279 and 276, 6.5 and 6.6); with levels 262 and 261, p95 7.4 (264 and
+  263, 7.3). The same build without collision gives 280 and 277, 264 and 262: collision does not show beyond the spread of the runs.
+- **Two costs found by measuring, both gone:** the player and the editor asked for the number of bodies every frame through `diagnostics()`, for which Box3D goes
+  through every hull it holds, about 1 ms a frame (`body_count()` now); and dragging a set of 20,000 in the editor took 29.7 ms a frame.
+- **Play start by `mesh` with larger models:** Box3D makes each model's mesh at every start, about 4 ms for 5,500 triangles, one after another. Making them on several
+  threads or keeping them between starts would be the ways out (reasoned); neither is done. `box` and `hull` do not need it.
+- **Criterion 9 again, with collision** (mean CPU frame at most 16.7 ms wanted): **by box** 6.7 ms (a set of 100, and of 20,000), 7.4 and 7.2 (one instance of each).
+  **By hull** 15.3 and 16.0 (a set of 100, one instance of it), **by mesh** 15.7 and 16.3: met with little room, and p95 is 16.6 to 18.6; of a set of 20,000 not measured.
+  Slice 2c, before collision, had 1.5 to 2.5: the rest is the outlines of the pieces' colliders, shown by default; with colliders hidden the box set of 20,000
+  takes 1.5. A selected set's hulls and meshes are outlined edge by edge, 12 to 13 ms of those frames; physics is about 0.5 at most.
+- **Untouched, an older bug:** a kinematic body whose scale changes in the tick after it was swept is built anew with the sweep's velocity
+  (`ScenePhysics::Impl::build`, `keep_velocity`). Sets are static, so this slice did not need it.
+- **Tests:** 18 new: 14 in `physics_scene_tests` (`instance_collision_tests.cpp`; one of them 160 rounds of random edits still and 160 running, against a bridge
+  made afresh; one serial), one each in `character_mover_tests`, `gameplay_tests`, `runtime_tests` and `editor_instances_tests`. Nineteen parts were broken on
+  purpose; eighteen failed a test, and the case for the other (a new model at a freed one's address) was extended until it did.
+  The review's two fixes were undone too, one at a time, and each failed its test.
+- **Not checked:** the phone; the outlines and the messages in the editor's panels were not looked at, only what the session gives them.
+- **Builds and tests** (`docs/evidence/m12-builds/slice4/`): Windows and Android, all of the engine's code compiled again, 0 warnings;
+  1,164 of 1,164 tests, slice 3's 1,146 among them; the reference JSON is identical. The APKs were built, not run.

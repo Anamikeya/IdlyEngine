@@ -32,7 +32,7 @@ Result<std::unique_ptr<PlaySession>> PlaySession::start(const SceneSnapshot &sna
     run->physics_ = std::make_unique<physics::ScenePhysics>(std::move(created.value()));
     run->physics_->set_simulation_enabled(true);
     // Mesh and hull colliders take their triangles from the game's models (Milestone 10).
-    run->physics_->set_geometry_source(content.geometry_source());
+    run->physics_->set_geometry_source(content.geometry_source(), content.bounds_source());
     // The first sync builds the bodies, so the game's first tick can already query them.
     if (auto synced = run->physics_->sync(run->scene_); !synced) return synced.error();
     run->game_ = gameplay::Game::create(run->scene_, run->bus_, *run->physics_, fixed_step);

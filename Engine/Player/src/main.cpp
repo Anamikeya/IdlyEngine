@@ -828,7 +828,7 @@ int run_player(int argc, wchar_t **argv) {
         for (const auto &issue : renderer->take_issues()) log.write("warning", issue);
         if (drawn) ++rendered;
         performance.rendered(drawn, std::chrono::steady_clock::now() - render_start, update_took, scripts_took, render_start - build_start, renderer->stats(),
-                             game.run().physics().diagnostics().world.body_count, game.run().animation().stats().animators);
+                             game.run().physics().body_count(), game.run().animation().stats().animators);
         if (rendered == 1 && drawn && !perf_run_start) {
             performance.startup = std::chrono::steady_clock::now() - program_start;
             log.write("info", "First frame after " + std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(performance.startup).count()) + " ms");

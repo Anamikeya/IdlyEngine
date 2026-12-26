@@ -247,7 +247,7 @@ EditorSession::EditorSession() : edit_physics_(make_physics(false)) {
 #endif
     (void)content_.mount(asset_folder());
     // The edit view's mesh and hull colliders, from the project's models (Milestone 10).
-    edit_physics_->set_geometry_source(content_.geometry_source());
+    edit_physics_->set_geometry_source(content_.geometry_source(), content_.bounds_source());
     content_.material_draft = [this](assets::AssetId id) -> const assets::MaterialData * {
         const auto found = material_drafts_.find(id);
         return found == material_drafts_.end() ? nullptr : &found->second;
@@ -826,11 +826,10 @@ physics::DebugGeometry EditorSession::collider_lines(bool all, const Vec3 &eye) 
     if (!all && selected.empty()) return {};
     physics::DebugGeometryOptions options;
     options.detailed = selected;
-    if (all) {
-        options.all_up_to = max_outlined_colliders;
-        options.eye = {float(eye.x), float(eye.y), float(eye.z)};
-        options.near_distance = outline_distance;
-    } else {
+    options.all_up_to = max_outlined_colliders;
+    options.eye = {float(eye.x), float(eye.y), float(eye.z)};
+    options.near_distance = outline_distance;
+    if (!all) {
         options.only = selected;
         options.model_shapes_only = true;
     }
@@ -1087,17 +1086,8 @@ Result<void> EditorSession::delete_selection() {
 namespace {
 // What stands for a set's collision on an entity with the same mesh.
 std::vector<ColliderComponent> colliders_of(InstanceCollision collide, const MeshComponent &mesh, const std::optional<ColliderComponent> &model_box) {
-    if (collide == InstanceCollision::None) return {};
-    ColliderComponent c;
-    if (!mesh.mesh_asset.empty()) {
-        if (collide == InstanceCollision::Box) return {model_box.value_or(c)};
-        c.shape = collide == InstanceCollision::Hull ? ColliderShape::Hull : ColliderShape::Mesh;
-        c.model = mesh.mesh_asset;
-    } else if (mesh.mesh == BuiltinMesh::Plane) { // Flat: a little under it, as a new floor has.
-        c.half_extents = {0.5, 0.05, 0.5};
-        c.center = {0, -0.05, 0};
-    } else if (mesh.mesh == BuiltinMesh::Sphere && collide != InstanceCollision::Box) c.shape = ColliderShape::Sphere;
-    return {c};
+    const auto collider = physics::instance_collider(collide, mesh, model_box);
+    return collider ? std::vector{*collider} : std::vector<ColliderComponent>{};
 }
 }
 Result<void> EditorSession::break_out_instances() {
@@ -3073,12 +3063,8 @@ std::shared_ptr<const assets::MeshData> EditorSession::model(const AssetRef &ref
 std::optional<ColliderComponent> EditorSession::model_collider(const AssetRef &ref) {
     const auto data = model(ref);
     if (!data) return std::nullopt;
-    const auto low = vector(data->bounds.min), high = vector(data->bounds.max);
-    const auto center = (low + high) / 2.0, half = glm::max((high - low) / 2.0, glm::dvec3(0.001)); // A flat model still gets a volume.
-    ColliderComponent collider;
-    collider.center = {center.x, center.y, center.z};
-    collider.half_extents = {half.x, half.y, half.z};
-    return collider;
+    const auto &low = data->bounds.min, &high = data->bounds.max;
+    return physics::bounds_collider({{low[0], low[1], low[2]}, {high[0], high[1], high[2]}});
 }
 // ---- Animation ----
 animation::AnimationSystem &EditorSession::animation() { return play_ ? play_->animation() : edit_animation_; }

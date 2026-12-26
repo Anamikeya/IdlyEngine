@@ -720,7 +720,7 @@ void EditorUI::inspector() {
             }
             details_apply("Remove Collider", std::move(edits));
         });
-    for (const auto &issue : session.physics_bridge().diagnostics().issues)
+    for (const auto &issue : session.physics_bridge().issues())
         if (std::ranges::any_of(details_targets, [&](const EntityRecord &r) { return r.id == issue.entity; })) {
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.45f, 0.35f, 1));
             ImGui::TextWrapped("Physics: %s", issue.message.c_str());

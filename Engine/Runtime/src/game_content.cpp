@@ -329,6 +329,14 @@ std::shared_ptr<const physics::TriangleSoup> GameContent::collision_geometry(con
 physics::GeometrySource GameContent::geometry_source() const {
     return [this](const AssetRef &ref, std::string &problem) { return collision_geometry(ref, problem); };
 }
+physics::BoundsSource GameContent::bounds_source() const {
+    return [this](const AssetRef &ref, std::string &problem) -> std::optional<physics::ModelBounds> {
+        const auto data = model(ref);
+        if (!data) { problem = "the model cannot be found or loaded"; return std::nullopt; }
+        const auto &low = data->bounds.min, &high = data->bounds.max;
+        return physics::ModelBounds{{double(low[0]), double(low[1]), double(low[2])}, {double(high[0]), double(high[1]), double(high[2])}};
+    };
+}
 
 std::size_t GameContent::release_unused(const std::set<assets::AssetId> &used) {
     if (!database_) return 0;

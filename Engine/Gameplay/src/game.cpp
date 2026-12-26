@@ -966,6 +966,11 @@ struct Game::Impl {
 				if (high > 0.4f && low < 2.0f) walls.push_back(box);
 			}
 		}
+		// Placed pieces (Milestone 12) by the box round each, whatever they collide as.
+		for (const auto& piece : physics.instance_bounds()) {
+			boxes.push_back({{piece.low.x, piece.low.z}, {piece.high.x, piece.high.z}});
+			if (piece.high.y > 0.4f && piece.low.y < 2.0f) walls.push_back(boxes.back());
+		}
 		horde::Box bounds = joined_extent(boxes, around);
 		if (bounds.min.x > bounds.max.x) {
 			bounds = {{-30, -30}, {30, 30}};

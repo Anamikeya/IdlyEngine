@@ -676,6 +676,40 @@ ENGINE_TEST(a_character_walks_up_a_mesh_ramp)
 	ENGINE_CHECK(l.state().grounded);
 }
 
+// Milestone 12, slice 4: placed pieces stop a character and carry it, though they are no entities. Beyond the 128th, so on
+// a second body, one is stepped up onto and one blocks.
+ENGINE_TEST(a_character_is_blocked_by_an_instance_and_stands_on_one)
+{
+	Level l;
+	std::vector<Transform> placements;
+	for (int i = 0; i < 130; ++i) placements.push_back(at(0, 0, 100 + 3 * i)); // Out of the way.
+	placements.push_back(at(0, -0.5, 0));      // What it starts on: the top at y = 0.
+	placements.back().scale = {8, 1, 8};
+	placements.push_back(at(0, -0.35, -8));    // 15 cm higher.
+	placements.back().scale = {8, 1, 8};
+	placements.push_back(at(0, 1.5, -9));      // A wall across it, its near face at z = -8.8.
+	placements.back().scale = {8, 3, 0.4};
+	Components c;
+	c.mesh = MeshComponent{};
+	c.instances = InstancesComponent{InstanceCollision::Box, true, InstanceList(placements)};
+	const EntityId set = l.add("Street", {}, c);
+	l.character({0, 0, 0});
+	l.begin();
+	l.ticks(10);
+	ENGINE_CHECK(l.state().grounded);
+	ENGINE_CHECK_EQ(l.state().ground, set);
+	ENGINE_CHECK_NEAR(l.position(l.hero).y, 0.0, 0.02);
+	l.ticks(240, 0, -4);
+	const Vec3 p = l.position(l.hero);
+	ENGINE_CHECK_NEAR(p.y, 0.15, 0.02);
+	ENGINE_CHECK_NEAR(p.z, -8.5, 0.03); // The capsule's radius from the wall.
+	ENGINE_CHECK(l.state().grounded);
+	// The wall is taken away, and the way is free.
+	ENGINE_REQUIRE(static_cast<bool>(l.bus.execute(l.context, l.bus.revision(), commands::Command(commands::RemoveInstances{set, {132}}))));
+	l.ticks(60, 0, -2);
+	ENGINE_CHECK(l.position(l.hero).z < -10);
+}
+
 // Milestone 10, slice 6: the move axes from a stick walk a character at the speed they say.
 ENGINE_TEST(a_stick_half_way_walks_a_character_at_half_speed)
 {

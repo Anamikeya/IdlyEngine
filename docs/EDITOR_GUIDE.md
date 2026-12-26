@@ -152,9 +152,17 @@ takes one; clicking the row selects the whole set, and Ctrl+click on a piece of 
 selected instances what they do to objects, each one undo step. Copying some and pasting makes a new set of only those.
 
 In the Inspector, **Instance** holds the selected instances' places in their sets, those of every selected set together, and
-everything under it is the whole sets': **Select whole set** goes there. **Instance Set** has what its pieces collide with (used from Milestone 12's slice 4 on), whether they cast
+everything under it is the whole sets': **Select whole set** goes there. **Instance Set** has what its pieces collide with (see below), whether they cast
 shadows, how many there are and how many are hidden, with **Show** to bring those back. **Add Component > Instance Set** turns an
 object with a mesh into a set of one.
+
+**Collides as** says what every piece of a set is to physics: characters, falling things, shots and hordes. **None**: nothing. **Box**: the
+box around its model, turned and scaled with it; right for most buildings and the cheapest. **Hull**: the model shrink-wrapped, with no hollows.
+**Mesh**: its triangles exactly; not for mirrored pieces. A built-in sphere is a ball by Hull or Mesh, and then needs one scale along every axis.
+Pieces stand still: under an object whose Rigid Body moves they do not collide. The Inspector and the Message Log name a piece that cannot
+collide, and why; the others still do. With colliders shown, pieces are outlined as other colliders are, but of a selected set too only those within 50 m
+once there are over 2,000. A game may move a set or change its pieces while it plays: a piece costs its group of at most 128 to be
+built again, a move of the whole set all of its pieces, every tick it moves.
 
 - **Edit > Break Out Instances** turns the selected instances into objects of their own, where they stand. An object always casts
   shadows, so one from a set that casts none gains one.

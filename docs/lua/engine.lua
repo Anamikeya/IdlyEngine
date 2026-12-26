@@ -222,7 +222,7 @@ function engine.spawn(entity, position, rotation) end
 
 --- What engine.raycast hits.
 ---@class RaycastHit
----@field entity Entity? nil for a collider of no entity, such as debris.
+---@field entity Entity? nil for a collider of no entity, such as debris. For a piece of an instance set: the set.
 ---@field point Vec3
 ---@field normal Vec3
 ---@field distance number

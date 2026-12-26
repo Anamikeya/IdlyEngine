@@ -138,6 +138,15 @@ first use.
 | Collision filters | `ColliderComponent::category` and `mask`, saved in the scene |
 | Hit events | On for colliders with `events`, above Box3D's default 1 m/s threshold |
 
+**Instance sets (Milestone 12, slice 4).** `ScenePhysics` keeps a static body for each block of a set's `InstanceList` (at most 128
+placements), with a shape a placement; Box3D's mesh shapes have no place of their own, so a set that collides by `mesh` has a body a
+placement. The blocks are immutable and shared, so a sync compares pointers and builds anew only the blocks an edit made; it does so only
+when the scene's structure changed or the set moved. A set moved in a world that stands still (the editor's) moves its bodies when something next asks that
+world; one moved in a running world is built anew, which wakes what slept on it. Contacts, rays and movers name the set's
+entity. Hulls are made once per (model, pose, scale) for entities and once per model for sets, which place Box3D's copy by a transform; the last
+1,024 are kept. Box3D raises scales below 0.01 to 0.01, so `PhysicsWorld` puts that part of a scale into the points (`baked_part`). A model's Box3D mesh is freed
+with its last collider, but not during a sync, which destroys bodies to build them anew. `parse_horde` takes the box round every placement (`instance_bounds`) as it takes entities' box colliders.
+
 Nothing touches the world during a callback: events are polled after the step, the ray callback only records, and deletion
 goes through the runtime bus and takes effect at the next sync.
 

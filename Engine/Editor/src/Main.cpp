@@ -487,7 +487,7 @@ int main(int argc, char **argv) {
             const bool drawn = ui.frame && renderer.render(*ui.frame, session.resources(), ImGui::GetDrawData(), width, height);
             if (drawn) { ++rendered; ui.frame_drawn(); }
             performance.rendered(drawn, std::chrono::steady_clock::now() - render_start, update_took, scripts_took, render_start - build_start, renderer.stats(),
-                                 session.physics_bridge().diagnostics().world.body_count, session.animation().stats().animators);
+                                 session.physics_bridge().body_count(), session.animation().stats().animators);
             if (rendered == 1 && drawn && !perf_run_start) performance.startup = std::chrono::steady_clock::now() - program_start;
             // --screenshot: the whole window as it stands once the scene's models and thumbnails have had time to load,
             // with the default layout and settings; then the editor closes.

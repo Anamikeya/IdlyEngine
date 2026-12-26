@@ -192,7 +192,8 @@ with nothing changed: read the set again. In one call every index is as it was r
 `"set"` index 9 and `"remove"` index 2 name what `instances_get` showed there. A revision counts only in the editor that gave
 it, while it runs, and the running game's set has another than the edited scene's. It is not in the scene file.
 
-The mesh is drawn at each placement, not at the entity: a set with no placements shows nothing.
+The mesh is drawn at each placement, not at the entity: a set with no placements shows nothing. Each placement collides by
+`collide`: the model's box, its convex hull or its triangles. The set must stand still for that: no Rigid Body that moves on it or above it.
 
 ## Safety
 

@@ -234,6 +234,8 @@ struct RayFilter {
 	std::uint64_t mask_bits = ~std::uint64_t{0};
 	// Skipped entirely, for example the shooter's own body.
 	BodyHandle ignore_body;
+	// Not 0: every body with this user key is skipped as well (Milestone 12: an instance set has many bodies).
+	std::uint64_t ignore_user_key = 0;
 };
 
 struct RayHit {

@@ -8,9 +8,11 @@
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
+#include <deque>
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace engine::physics {
@@ -222,10 +224,22 @@ struct ShapeValidator {
 		return is_finite_positive(c.radius) && is_finite(c.point_a) && is_finite(c.point_b);
 	}
 
-	// Milestone 10. A mesh is never mirrored (its faces would turn inside out); a hull may be.
+	// How a mesh or hull is placed, without its points. Milestone 10: a mesh is never mirrored (its faces would turn
+	// inside out); a hull may be.
+	static bool nonzero(float v) noexcept { return is_finite(v) && std::abs(v) > 1.0e-6f; }
+	static bool placement(const MeshShape& m) noexcept
+	{
+		const auto larger = [](float v) { return v > 0.0f && nonzero(v); };
+		return m.data && valid_frame(m.local_pose) && larger(m.scale.x) && larger(m.scale.y) && larger(m.scale.z);
+	}
+	static bool placement(const HullShape& h) noexcept
+	{
+		return h.data && valid_frame(h.local_pose) && nonzero(h.scale.x) && nonzero(h.scale.y) && nonzero(h.scale.z);
+	}
+
 	bool operator()(const MeshShape& m) const noexcept
 	{
-		if (!m.data || !valid_frame(m.local_pose) || !is_finite_positive(m.scale.x) || !is_finite_positive(m.scale.y) || !is_finite_positive(m.scale.z)) {
+		if (!placement(m)) {
 			return false;
 		}
 		const auto& soup = *m.data;
@@ -239,8 +253,7 @@ struct ShapeValidator {
 
 	bool operator()(const HullShape& h) const noexcept
 	{
-		const auto nonzero = [](float v) { return is_finite(v) && std::abs(v) > 1.0e-6f; };
-		if (!h.data || !valid_frame(h.local_pose) || !nonzero(h.scale.x) || !nonzero(h.scale.y) || !nonzero(h.scale.z)) {
+		if (!placement(h)) {
 			return false;
 		}
 		const auto& points = h.data->points;
@@ -248,11 +261,31 @@ struct ShapeValidator {
 	}
 };
 
+bool valid_material(const ColliderDesc& desc) noexcept
+{
+	return is_finite_non_negative(desc.density) && is_finite_non_negative(desc.friction) && is_finite_non_negative(desc.restitution);
+}
+
 // A point of a mesh or hull as its collider places it in the body: rotated and moved by the local pose, then scaled.
 b3Vec3 placed(Vec3 p, const Pose& pose, Quat rotation, Vec3 scale) noexcept
 {
 	const b3Vec3 turned = b3RotateVector(to_b3(rotation), to_b3(p));
 	return b3Vec3{(turned.x + pose.position.x) * scale.x, (turned.y + pose.position.y) * scale.y, (turned.z + pose.position.z) * scale.z};
+}
+
+// Box3D takes any scale below 0.01 for 0.01, so a model in millimetres would collide ten times too large. This much of a
+// scale goes into the points a hull or mesh is made from, and Box3D is given the rest: 1 for ordinary scales, else a power
+// of 1/64, so the pieces of a set, each with a scale of its own, still share a few shapes.
+Vec3 baked_part(Vec3 scale) noexcept
+{
+	const auto of = [](float v) {
+		float baked = 1.0f;
+		while (std::abs(v) < 0.01f * baked && baked > 1.0e-9f) {
+			baked /= 64.0f;
+		}
+		return baked;
+	};
+	return {of(scale.x), of(scale.y), of(scale.z)};
 }
 
 // Marks a shape made with ColliderDesc::ignore_dynamic; only its address matters.
@@ -320,16 +353,54 @@ struct PhysicsWorld::Impl {
 	std::vector<SensorOverlap> sensor_ends;
 
 	// Triangle meshes built for mesh colliders (Milestone 10). Box3D's shapes point into them, so each lives while a
-	// shape uses it; one per soup and pose, as many colliders can share a model. Each counts its shapes (Milestone 12)
+	// shape uses it; one per soup, pose and baked_part, as many colliders can share a model. Each counts its shapes (Milestone 12)
 	// and is freed with the last of them, so a world that lives long (the editor's) and rebuilds its bodies keeps only
 	// what is in use, the soups it held can be freed by their owner, and destroying a body costs its own shapes.
 	struct BuiltMesh {
 		std::shared_ptr<const TriangleSoup> soup;
 		Pose pose;
+		Vec3 baked;
 		std::size_t users = 0;
 	};
 	std::unordered_map<const b3MeshData*, BuiltMesh> meshes;
 	std::unordered_multimap<const TriangleSoup*, b3MeshData*> meshes_of; // The same meshes by model.
+	bool keep_meshes = false;                 // PhysicsWorld::keep_meshes...
+	std::vector<const b3MeshData*> maybe_unused; // ...and what lost its last shape meanwhile.
+	std::uint64_t meshes_made = 0;
+
+	// Convex hulls made for hull colliders (Milestone 12), one per soup, pose and scale: quickhull is what a hull collider
+	// costs, and many colliders share a model. Box3D's shapes keep copies of their own, so these are only for the next
+	// collider: the max_hulls made last are kept, and none keeps its soup alive.
+	struct HullKey {
+		const TriangleSoup* soup = nullptr;
+		Pose pose;
+		Vec3 scale;
+		friend bool operator==(const HullKey&, const HullKey&) = default;
+	};
+	struct HullKeyHash {
+		std::size_t operator()(const HullKey& key) const noexcept
+		{
+			std::size_t h = std::hash<const void*>{}(key.soup);
+			for (const float v : {key.pose.position.x, key.pose.position.y, key.pose.position.z, key.pose.rotation.x, key.pose.rotation.y,
+					 key.pose.rotation.z, key.pose.rotation.w, key.scale.x, key.scale.y, key.scale.z}) {
+				h = h * 1000003u ^ std::hash<float>{}(v);
+			}
+			return h;
+		}
+	};
+	struct HullFree {
+		void operator()(b3HullData* data) const noexcept { b3DestroyHull(data); }
+	};
+	struct BuiltHull {
+		std::weak_ptr<const TriangleSoup> soup; // A freed soup's address can come back for another one.
+		std::unique_ptr<b3HullData, HullFree> data; // Null: Box3D refuses these points...
+		std::string refused;                        // ...for this reason.
+	};
+	static constexpr std::size_t max_hulls = 1024;
+	std::unordered_map<HullKey, BuiltHull, HullKeyHash> hulls;
+	std::deque<HullKey> hull_order; // The same hulls, the oldest first.
+	std::uint64_t hulls_made = 0;
+	int bodies = 0;
 
 	~Impl()
 	{
@@ -347,6 +418,10 @@ struct PhysicsWorld::Impl {
 	{
 		const auto mesh = meshes.find(data);
 		if (mesh == meshes.end() || mesh->second.users > 0) {
+			return;
+		}
+		if (keep_meshes) {
+			maybe_unused.push_back(data);
 			return;
 		}
 		const auto [first, last] = meshes_of.equal_range(mesh->second.soup.get());
@@ -369,11 +444,11 @@ struct PhysicsWorld::Impl {
 		}
 	}
 
-	b3MeshData* mesh_for(const MeshShape& shape)
+	b3MeshData* mesh_for(const MeshShape& shape, Vec3 baked)
 	{
 		const auto [first, last] = meshes_of.equal_range(shape.data.get());
 		for (auto it = first; it != last; ++it) {
-			if (meshes.at(it->second).pose == shape.local_pose) {
+			if (const auto& built = meshes.at(it->second); built.pose == shape.local_pose && built.baked == baked) {
 				return it->second;
 			}
 		}
@@ -382,7 +457,7 @@ struct PhysicsWorld::Impl {
 		const auto& soup = *shape.data;
 		std::vector<b3Vec3> points(soup.points.size());
 		for (std::size_t i = 0; i < points.size(); ++i) {
-			points[i] = placed(soup.points[i], shape.local_pose, rotation, Vec3{1.0f, 1.0f, 1.0f});
+			points[i] = placed(soup.points[i], shape.local_pose, rotation, baked);
 		}
 		std::vector<int32_t> indices(soup.indices.begin(), soup.indices.end());
 		b3MeshDef def{};
@@ -399,9 +474,66 @@ struct PhysicsWorld::Impl {
 		if (!data) {
 			return nullptr;
 		}
-		meshes.emplace(data, BuiltMesh{shape.data, shape.local_pose, 0});
+		++meshes_made;
+		meshes.emplace(data, BuiltMesh{shape.data, shape.local_pose, baked, 0});
 		meshes_of.emplace(shape.data.get(), data);
 		return data;
+	}
+
+	// The kept hull of a shape whose soup is still the one it was made from.
+	const BuiltHull* kept_hull(const HullShape& shape) const
+	{
+		const auto kept = hulls.find(HullKey{shape.data.get(), shape.local_pose, shape.scale});
+		return kept != hulls.end() && kept->second.soup.lock() == shape.data ? &kept->second : nullptr;
+	}
+
+	// The hull of the shape's points, placed and scaled first, so a mirrored or squashed hull is still convex.
+	const BuiltHull& hull_for(const HullShape& shape)
+	{
+		if (const auto* kept = kept_hull(shape)) {
+			return *kept;
+		}
+		Quat rotation;
+		normalized(shape.local_pose.rotation, rotation);
+		const auto& source = shape.data->points;
+		std::vector<b3Vec3> points(source.size());
+		for (std::size_t i = 0; i < points.size(); ++i) {
+			points[i] = placed(source[i], shape.local_pose, rotation, shape.scale);
+		}
+		BuiltHull built{shape.data, nullptr, {}};
+		built.data.reset(make_hull(points, built.refused));
+		++hulls_made;
+		const HullKey key{shape.data.get(), shape.local_pose, shape.scale};
+		const auto [entry, added] = hulls.insert_or_assign(key, std::move(built));
+		if (added) {
+			hull_order.push_back(key);
+			if (hull_order.size() > max_hulls) {
+				hulls.erase(hull_order.front());
+				hull_order.pop_front();
+			}
+		}
+		return entry->second;
+	}
+
+	// Said through last_refusal(), not on stdout: a headless run's state can be on stdout.
+	void refuse_hull(const BuiltHull& hull)
+	{
+		refusal = "Box3D cannot make a convex hull of its model's points, even with 16 corners";
+		if (!hull.refused.empty()) {
+			refusal += " (Box3D: " + hull.refused + ")";
+		}
+	}
+
+	// is_valid(), without going through a mesh or hull's points again when one was made from them before.
+	bool accepts(const ColliderDesc& desc) const
+	{
+		if (const auto* mesh = std::get_if<MeshShape>(&desc.shape); mesh && mesh->data && meshes_of.contains(mesh->data.get())) {
+			return ShapeValidator::placement(*mesh) && valid_material(desc);
+		}
+		if (const auto* hull = std::get_if<HullShape>(&desc.shape); hull && hull->data && kept_hull(*hull)) {
+			return ShapeValidator::placement(*hull) && valid_material(desc);
+		}
+		return physics::is_valid(desc);
 	}
 
 	bool owns(b3BodyId id) const noexcept
@@ -637,6 +769,7 @@ PhysicsResult<BodyHandle> PhysicsWorld::create_body(const BodyDesc& desc)
 		impl_->body_keys.resize(index + 1, 0);
 	}
 	impl_->body_keys[index] = desc.user_key;
+	++impl_->bodies;
 	return encode(id);
 }
 
@@ -661,6 +794,7 @@ PhysicsError PhysicsWorld::destroy_body(BodyHandle body)
 		}
 	}
 	b3DestroyBody(id);
+	--impl_->bodies;
 	for (const auto* mesh : used) {
 		impl_->release_mesh(mesh);
 	}
@@ -811,20 +945,10 @@ PhysicsResult<JointState> PhysicsWorld::joint_state(JointHandle joint) const
 	return state;
 }
 
-PhysicsResult<ColliderHandle> PhysicsWorld::add_collider(BodyHandle body, const ColliderDesc& desc)
-{
-	if (!valid()) {
-		return PhysicsError::InvalidWorld;
-	}
-	impl_->refusal.clear();
-	const b3BodyId body_id = decode(body);
-	if (!impl_->owns(body_id)) {
-		return PhysicsError::InvalidBody;
-	}
-	if (!physics::is_valid(desc)) {
-		return PhysicsError::InvalidArgument;
-	}
+namespace {
 
+b3ShapeDef shape_def(const ColliderDesc& desc)
+{
 	b3ShapeDef def = b3DefaultShapeDef();
 	def.density = desc.density;
 	def.baseMaterial.friction = desc.friction;
@@ -840,7 +964,26 @@ PhysicsResult<ColliderHandle> PhysicsWorld::add_collider(BodyHandle body, const 
 		def.enableCustomFiltering = true;
 		def.userData = const_cast<char*>(&ignore_dynamic_mark);
 	}
+	return def;
+}
 
+} // namespace
+
+PhysicsResult<ColliderHandle> PhysicsWorld::add_collider(BodyHandle body, const ColliderDesc& desc)
+{
+	if (!valid()) {
+		return PhysicsError::InvalidWorld;
+	}
+	impl_->refusal.clear();
+	const b3BodyId body_id = decode(body);
+	if (!impl_->owns(body_id)) {
+		return PhysicsError::InvalidBody;
+	}
+	if (!impl_->accepts(desc)) {
+		return PhysicsError::InvalidArgument;
+	}
+
+	const b3ShapeDef def = shape_def(desc);
 	b3ShapeId shape = b3_nullShapeId;
 	if (const auto* sphere = std::get_if<SphereShape>(&desc.shape)) {
 		const b3Sphere geometry{to_b3(sphere->center), sphere->radius};
@@ -861,43 +1004,89 @@ PhysicsResult<ColliderHandle> PhysicsWorld::add_collider(BodyHandle body, const 
 		if (b3Body_GetType(body_id) != b3_staticBody) {
 			return PhysicsError::InvalidArgument;
 		}
-		b3MeshData* built = impl_->mesh_for(*mesh);
+		const Vec3 baked = baked_part(mesh->scale);
+		b3MeshData* built = impl_->mesh_for(*mesh, baked);
 		if (!built) {
 			return PhysicsError::InvalidArgument;
 		}
-		shape = b3CreateMeshShape(body_id, &def, built, to_b3(mesh->scale));
+		shape = b3CreateMeshShape(body_id, &def, built, b3Vec3{mesh->scale.x / baked.x, mesh->scale.y / baked.y, mesh->scale.z / baked.z});
 		if (B3_IS_NULL(shape)) {
 			impl_->free_if_unused(built);
 		} else {
 			++impl_->meshes.at(built).users;
 		}
 	} else if (const auto* hull = std::get_if<HullShape>(&desc.shape)) {
-		// The points placed and scaled first, so a mirrored or squashed hull is still convex; Box3D clones the result.
-		Quat rotation;
-		normalized(hull->local_pose.rotation, rotation);
-		const auto& source = hull->data->points;
-		std::vector<b3Vec3> points(source.size());
-		for (std::size_t i = 0; i < points.size(); ++i) {
-			points[i] = placed(source[i], hull->local_pose, rotation, hull->scale);
-		}
-		std::string refused;
-		b3HullData* data = make_hull(points, refused);
-		if (!data) {
-			// Said through last_refusal(), not on stdout: a headless run's state can be on stdout.
-			impl_->refusal = "Box3D cannot make a convex hull of its model's points, even with 16 corners";
-			if (!refused.empty()) {
-				impl_->refusal += " (Box3D: " + refused + ")";
-			}
+		const auto& built = impl_->hull_for(*hull);
+		if (!built.data) {
+			impl_->refuse_hull(built);
 			return PhysicsError::InvalidArgument;
 		}
-		shape = b3CreateHullShape(body_id, &def, data);
-		b3DestroyHull(data);
+		shape = b3CreateHullShape(body_id, &def, built.data.get()); // Box3D clones it.
 	}
 
 	if (B3_IS_NULL(shape)) {
 		return PhysicsError::InvalidArgument;
 	}
 	return encode(shape);
+}
+
+PhysicsResult<ColliderHandle> PhysicsWorld::add_placed_hull(BodyHandle body, const ColliderDesc& desc, const Pose& pose, Vec3 scale)
+{
+	const auto* tiny = std::get_if<HullShape>(&desc.shape);
+	if (const Vec3 baked = baked_part(scale); tiny && !(baked == Vec3{1.0f, 1.0f, 1.0f}) && ShapeValidator::placement(HullShape{tiny->data, pose, scale})) {
+		ColliderDesc made = desc;
+		Vec3& own = std::get<HullShape>(made.shape).scale;
+		own = {own.x * baked.x, own.y * baked.y, own.z * baked.z};
+		return add_placed_hull(body, made, pose, {scale.x / baked.x, scale.y / baked.y, scale.z / baked.z});
+	}
+	if (!valid()) {
+		return PhysicsError::InvalidWorld;
+	}
+	impl_->refusal.clear();
+	const b3BodyId body_id = decode(body);
+	if (!impl_->owns(body_id)) {
+		return PhysicsError::InvalidBody;
+	}
+	const auto* hull = std::get_if<HullShape>(&desc.shape);
+	Quat rotation;
+	if (!hull || !impl_->accepts(desc) || !ShapeValidator::placement(HullShape{hull->data, pose, scale}) || !normalized(pose.rotation, rotation)) {
+		return PhysicsError::InvalidArgument;
+	}
+	const auto& built = impl_->hull_for(*hull);
+	if (!built.data) {
+		impl_->refuse_hull(built);
+		return PhysicsError::InvalidArgument;
+	}
+	const b3ShapeDef def = shape_def(desc);
+	const b3ShapeId shape = b3CreateTransformedHullShape(body_id, &def, built.data.get(), b3Transform{to_b3(pose.position), to_b3(rotation)}, to_b3(scale));
+	if (B3_IS_NULL(shape)) {
+		impl_->refusal = "Box3D cannot make its hull at this size";
+		return PhysicsError::InvalidArgument;
+	}
+	return encode(shape);
+}
+
+std::uint64_t PhysicsWorld::hulls_made() const noexcept
+{
+	return impl_ ? impl_->hulls_made : 0;
+}
+
+void PhysicsWorld::keep_meshes(bool keep)
+{
+	if (!impl_) {
+		return;
+	}
+	impl_->keep_meshes = keep;
+	if (!keep) {
+		for (const auto* mesh : std::exchange(impl_->maybe_unused, {})) {
+			impl_->free_if_unused(mesh);
+		}
+	}
+}
+
+std::uint64_t PhysicsWorld::meshes_made() const noexcept
+{
+	return impl_ ? impl_->meshes_made : 0;
 }
 
 const std::string& PhysicsWorld::last_refusal() const noexcept
@@ -1073,10 +1262,36 @@ PhysicsError PhysicsWorld::apply_angular_impulse(BodyHandle body, Vec3 impulse)
 
 namespace {
 
+// The bodies a query skips: one by its handle, and all with a user key.
+struct Ignored {
+	const std::vector<std::uint64_t>* body_keys = nullptr; // Impl::body_keys.
+	b3BodyId body = b3_nullBodyId;
+	bool has_body = false;
+	std::uint64_t user_key = 0;
+
+	Ignored() = default;
+	Ignored(const RayFilter& filter, const std::vector<std::uint64_t>& keys) noexcept
+		: body_keys(&keys), body(decode(filter.ignore_body)), has_body(!filter.ignore_body.is_null()), user_key(filter.ignore_user_key)
+	{
+	}
+
+	bool contains(b3ShapeId shape) const
+	{
+		if (!has_body && user_key == 0) {
+			return false;
+		}
+		const b3BodyId id = b3Shape_GetBody(shape);
+		if (has_body && id.index1 == body.index1 && id.world0 == body.world0 && id.generation == body.generation) {
+			return true;
+		}
+		const auto index = static_cast<std::size_t>(id.index1);
+		return user_key != 0 && index < body_keys->size() && (*body_keys)[index] == user_key;
+	}
+};
+
 // b3World_CastRay reports every candidate; returning the fraction clips the ray there, -1 skips the shape.
 struct ClosestRay {
-	b3BodyId ignore = b3_nullBodyId;
-	bool has_ignore = false;
+	Ignored ignore;
 	b3ShapeId shape = b3_nullShapeId;
 	b3Pos point{};
 	b3Vec3 normal{};
@@ -1086,14 +1301,8 @@ struct ClosestRay {
 	static float report(b3ShapeId shape_id, b3Pos point, b3Vec3 normal, float fraction, std::uint64_t, int, int, void* context)
 	{
 		auto& self = *static_cast<ClosestRay*>(context);
-		if (b3Shape_IsSensor(shape_id)) {
+		if (b3Shape_IsSensor(shape_id) || self.ignore.contains(shape_id)) {
 			return -1.0f;
-		}
-		if (self.has_ignore) {
-			const b3BodyId body = b3Shape_GetBody(shape_id);
-			if (body.index1 == self.ignore.index1 && body.world0 == self.ignore.world0 && body.generation == self.ignore.generation) {
-				return -1.0f;
-			}
 		}
 		self.shape = shape_id;
 		self.point = point;
@@ -1116,10 +1325,7 @@ RayHit PhysicsWorld::cast_ray(Vec3 origin, Vec3 translation, const RayFilter& fi
 	query.categoryBits = filter.category_bits;
 	query.maskBits = filter.mask_bits;
 	ClosestRay closest;
-	if (!filter.ignore_body.is_null()) {
-		closest.ignore = decode(filter.ignore_body);
-		closest.has_ignore = true;
-	}
+	closest.ignore = Ignored(filter, impl_->body_keys);
 	b3World_CastRay(impl_->world, b3ToPos(to_b3(origin)), to_b3(translation), query, &ClosestRay::report, &closest);
 	if (!closest.hit) {
 		return out;
@@ -1146,10 +1352,7 @@ RayHit PhysicsWorld::cast_sphere(Vec3 origin, float radius, Vec3 translation, co
 	query.maskBits = filter.mask_bits;
 	// The same closest-hit sink as rays: CastShape reports through the same callback type.
 	ClosestRay closest;
-	if (!filter.ignore_body.is_null()) {
-		closest.ignore = decode(filter.ignore_body);
-		closest.has_ignore = true;
-	}
+	closest.ignore = Ignored(filter, impl_->body_keys);
 	// One point at the query's origin with a radius: a sphere. Proxy points are relative to the origin.
 	const b3Vec3 center{0.0f, 0.0f, 0.0f};
 	const b3ShapeProxy proxy{&center, 1, radius};
@@ -1173,22 +1376,14 @@ namespace {
 // Which shapes a mover query sees. Box3D's mover queries filter on category bits only, so sensors are skipped here.
 struct MoverQuery {
 	const std::vector<std::uint64_t>* body_keys = nullptr; // Impl::body_keys, for the planes' user keys.
-	b3BodyId ignore = b3_nullBodyId;
-	bool has_ignore = false;
+	Ignored ignore;
 	Vec3 origin;
 	std::span<MoverPlane> out;
 	std::size_t count = 0;
 
 	bool accepts(b3ShapeId shape) const
 	{
-		if (b3Shape_IsSensor(shape)) {
-			return false;
-		}
-		if (has_ignore) {
-			const b3BodyId body = b3Shape_GetBody(shape);
-			return !(body.index1 == ignore.index1 && body.world0 == ignore.world0 && body.generation == ignore.generation);
-		}
-		return true;
+		return !b3Shape_IsSensor(shape) && !ignore.contains(shape);
 	}
 
 	static bool filter(b3ShapeId shape, void* context) { return static_cast<MoverQuery*>(context)->accepts(shape); }
@@ -1241,10 +1436,7 @@ std::size_t PhysicsWorld::collide_mover(Vec3 origin, const MoverCapsule& capsule
 	sink.body_keys = &impl_->body_keys;
 	sink.origin = origin;
 	sink.out = out;
-	if (!filter.ignore_body.is_null()) {
-		sink.ignore = decode(filter.ignore_body);
-		sink.has_ignore = true;
-	}
+	sink.ignore = Ignored(filter, impl_->body_keys);
 	const b3Capsule mover = to_b3(capsule);
 	b3World_CollideMover(impl_->world, b3ToPos(to_b3(origin)), &mover, query, &MoverQuery::report, &sink);
 	return sink.count;
@@ -1260,10 +1452,7 @@ float PhysicsWorld::cast_mover(Vec3 origin, const MoverCapsule& capsule, Vec3 tr
 	query.maskBits = filter.mask_bits;
 	MoverQuery sink;
 	sink.body_keys = &impl_->body_keys;
-	if (!filter.ignore_body.is_null()) {
-		sink.ignore = decode(filter.ignore_body);
-		sink.has_ignore = true;
-	}
+	sink.ignore = Ignored(filter, impl_->body_keys);
 	const b3Capsule mover = to_b3(capsule);
 	return b3World_CastMover(impl_->world, b3ToPos(to_b3(origin)), &mover, to_b3(translation), query, &MoverQuery::filter, &sink);
 }
@@ -1391,10 +1580,14 @@ WorldStats PhysicsWorld::stats() const noexcept
 	return stats;
 }
 
+int PhysicsWorld::body_count() const noexcept
+{
+	return impl_ ? impl_->bodies : 0;
+}
+
 bool is_valid(const ColliderDesc& desc) noexcept
 {
-	return std::visit(ShapeValidator{}, desc.shape) && is_finite_non_negative(desc.density) &&
-		is_finite_non_negative(desc.friction) && is_finite_non_negative(desc.restitution);
+	return std::visit(ShapeValidator{}, desc.shape) && valid_material(desc);
 }
 
 bool is_valid(const JointDesc& desc) noexcept
