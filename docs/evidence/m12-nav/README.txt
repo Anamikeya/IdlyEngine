@@ -22,7 +22,7 @@ player_1080p/tour_*   tools/run_navigation.py: the hidden 1920x1080 player over 
                       navigation runs, the rest was building and drawing the frame. With levels off there is none, and none in slice 4's
                       tours with levels and no horde (8.6 and 11.2 ms). Its cause was not looked for.
 player_1080p/start_*  the same district for 5 s, three runs each, with navigation: play_start_ms is PlaySession::start, all of it.
-                      Box 109 to 110, hull 125 to 127, mesh 515 to 527. Without a horde slice 4 had 58 to 61, 73 to 74 and 115 to 117.
+                      Box 109 to 110, hull 125 to 127, mesh 515 to 518. Without a horde slice 4 had 58 to 61, 73 to 74 and 115 to 117.
 nav_bench.txt         tools/nav_bench.cpp on a district of 20,000 cubes: the horde by itself. What each line says is in the program.
 timed_tests.txt       timed cases of horde_tests and gameplay_tests, three runs
 twice.txt             headless, 3,600 ticks, each case twice: the JSON is the same. The JSON has the horde's counters but not where its agents

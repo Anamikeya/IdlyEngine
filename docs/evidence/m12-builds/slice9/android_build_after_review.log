@@ -1,0 +1,9 @@
+[0/2] Re-checking globbed directories...
+[1/5] Building CXX object Engine/Android/CMakeFiles/engine_android_game.dir/src/android_main.cpp.o
+[2/5] Linking CXX shared library bin\libgame.so
+[3/5] Building ThirdPerson.apk
+D:/AI/GameEngine-Integration/build-m8-android-arm64/apk/ThirdPerson.apk: 19.2 MB
+[4/5] Building District.apk
+D:/AI/GameEngine-Integration/build-m8-android-arm64/apk/District.apk: 26.2 MB
+[5/5] Building PhysicsShooter.apk
+D:/AI/GameEngine-Integration/build-m8-android-arm64/apk/PhysicsShooter.apk: 35.0 MB

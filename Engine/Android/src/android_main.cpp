@@ -18,6 +18,7 @@
 #include <android/configuration.h>
 #include <android/log.h>
 #include <android/native_window.h>
+#include <android/window.h>
 #include <android_native_app_glue.h>
 #include <imgui.h>
 
@@ -69,7 +70,13 @@ struct Host {
 	std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now(), last = started;
 	std::uint64_t frames = 0, fps_frames = 0;
 	std::chrono::steady_clock::time_point fps_from = std::chrono::steady_clock::now();
+	// Over the fps window (Milestone 12, slice 9): where the thread's time went, the longest time between two frames
+	// drawn, and the ticks run before it.
+	double update_ms = 0, ui_ms = 0, build_ms = 0, render_ms = 0, slowest_ms = 0;
+	std::chrono::steady_clock::time_point last_drawn{};
+	std::uint64_t ticks_before = 0;
 	bool first_frame_logged = false;
+	bool autoplay = false; // The autopilot has yet to press Play.
 
 	~Host()
 	{
@@ -97,6 +104,15 @@ std::string unpack(Host &host)
 		}
 	}
 	return {};
+}
+
+// The game opening with another of its scenes than Game.project's start scene, when one was asked for.
+GameFiles with_scene(GameFiles files, const std::string &scene)
+{
+	if (!scene.empty()) {
+		files.settings.start_scene = scene;
+	}
+	return files;
 }
 
 void start_imgui(Host &host)
@@ -177,6 +193,44 @@ void feed_controls(Host &host, PlayerGame &game, double seconds)
 	game.set_input(input);
 }
 
+// The ten seconds the next fps line speaks of begin now.
+void begin_fps_window(Host &host)
+{
+	host.fps_from = std::chrono::steady_clock::now();
+	host.fps_frames = 0;
+	host.update_ms = host.ui_ms = host.build_ms = host.render_ms = host.slowest_ms = 0;
+	host.last_drawn = {};
+	host.ticks_before = host.game ? host.game->timing().ticks : 0;
+}
+
+// How fast it has been drawing, for the log: at 60 ticks a second a full window has 600 of them, fewer is slow motion.
+void log_fps(Host &host)
+{
+	const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - host.fps_from).count();
+	const double n = double(std::max<std::uint64_t>(host.fps_frames, 1));
+	std::size_t agents = 0;
+	std::uint64_t ticks = 0;
+	if (host.game) {
+		ticks = host.game->timing().ticks - host.ticks_before;
+		if (const auto *g = host.game->game(); g && g->horde()) {
+			agents = g->horde()->alive();
+		}
+	}
+	const auto stats = host.renderer ? host.renderer->stats() : renderer::RendererStats{};
+	char gpu[32] = "GPU time not known"; // The driver need not say; a 0 would read as a measurement.
+	if (stats.gpu_frame_ms > 0) {
+		std::snprintf(gpu, sizeof gpu, "GPU %.1f ms", stats.gpu_frame_ms);
+	}
+	char line[320];
+	std::snprintf(line, sizeof line,
+		"%.1f fps; ms a frame: update %.1f, ui %.1f, build %.1f, render %.1f, slowest frame %.0f; %llu ticks in %.1f s; %zu agents; last frame: %zu "
+		"renderables, %zu instances drawn, %s",
+		double(host.fps_frames) / seconds, host.update_ms / n, host.ui_ms / n, host.build_ms / n, host.render_ms / n, host.slowest_ms,
+		static_cast<unsigned long long>(ticks), seconds, agents, stats.renderables, stats.instances_drawn,
+		gpu);
+	info(line);
+}
+
 // One frame: the game advances, the UI is built over the scene, and the renderer draws both.
 void frame(Host &host)
 {
@@ -188,7 +242,9 @@ void frame(Host &host)
 	if (width <= 0 || height <= 0) {
 		return;
 	}
-	const auto now = std::chrono::steady_clock::now();
+	using clock = std::chrono::steady_clock;
+	const auto ms_since = [](clock::time_point from) { return std::chrono::duration<double, std::milli>(clock::now() - from).count(); };
+	const auto now = clock::now();
 	const auto elapsed = now - host.last;
 	host.last = now;
 
@@ -200,8 +256,21 @@ void frame(Host &host)
 	io.AddMouseButtonEvent(0, host.touch.ui_down());
 
 	PlayerGame *game = host.game.get();
+	if (game && host.autoplay && host.focused) {
+		// A game that is measured with nobody's finger on it (the phone may refuse touches sent over adb).
+		host.autoplay = false;
+		if (const auto played = game->choose(Choice::Play); !played) {
+			warn("The autopilot could not press Play: " + played.error().message);
+		} else {
+			info("The autopilot pressed Play");
+		}
+		begin_fps_window(host);
+	}
 	if (game) {
 		use_game_input(host, *game);
+		if (host.graphics.skinned >= 0) {
+			game->run().horde_drawing().options.skinned_budget = std::size_t(host.graphics.skinned); // Each run has its own.
+		}
 	}
 	layout_controls(host, float(width), float(height));
 	const bool live = game && game->screen() == Screen::Playing;
@@ -216,7 +285,9 @@ void frame(Host &host)
 		if (live) {
 			feed_controls(host, *game, double(io.DeltaTime));
 		}
+		const auto updating = clock::now();
 		game->update(elapsed);
+		host.update_ms += ms_since(updating);
 		if (auto *g = game->game()) {
 			g->update_view();
 		}
@@ -225,6 +296,7 @@ void frame(Host &host)
 		}
 	}
 
+	auto mark = clock::now();
 	ImGui::NewFrame();
 	ImGui::SetNextWindowPos({0, 0});
 	ImGui::SetNextWindowSize(io.DisplaySize);
@@ -308,11 +380,16 @@ void frame(Host &host)
 		}
 	}
 	ImGui::Render();
+	host.ui_ms += ms_since(mark);
 
 	bool drawn = false;
 	if (game) {
+		mark = clock::now();
 		auto f = game->frame(double(width) / double(height));
+		host.build_ms += ms_since(mark);
+		mark = clock::now();
 		drawn = f && host.renderer->render(*f.value(), game->resources(), ImGui::GetDrawData(), unsigned(width), unsigned(height));
+		host.render_ms += ms_since(mark);
 		for (const auto &issue : host.renderer->take_issues()) {
 			warn(issue);
 		}
@@ -326,16 +403,17 @@ void frame(Host &host)
 			info(system_bars_hidden() ? std::string("The system bars are hidden") : "The system bars stay: " + system_bars_problem());
 		}
 		++host.fps_frames;
+		if (host.last_drawn != clock::time_point{}) {
+			host.slowest_ms = std::max(host.slowest_ms, ms_since(host.last_drawn));
+		}
+		host.last_drawn = clock::now();
 	} else {
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	}
 	// Every ten seconds, how fast it is drawing, for the log.
-	if (const auto at = std::chrono::steady_clock::now(); at - host.fps_from >= std::chrono::seconds(10)) {
-		char line[64];
-		std::snprintf(line, sizeof line, "%.1f fps", double(host.fps_frames) / std::chrono::duration<double>(at - host.fps_from).count());
-		info(line);
-		host.fps_from = at;
-		host.fps_frames = 0;
+	if (clock::now() - host.fps_from >= std::chrono::seconds(10)) {
+		log_fps(host);
+		begin_fps_window(host);
 	}
 }
 
@@ -427,6 +505,11 @@ void android_main(android_app *app)
 	keep_system_bars_hidden(app);
 	host.graphics = phone_graphics(app);
 	info(describe(host.graphics));
+	host.autoplay = host.graphics.autopilot;
+	if (host.autoplay) {
+		// Nobody touches a game that plays itself: without this the phone's screen goes off after a while, and it pauses.
+		ANativeActivity_setWindowFlags(app->activity, AWINDOW_FLAG_KEEP_SCREEN_ON, 0);
+	}
 	start_imgui(host);
 
 	try {
@@ -434,7 +517,7 @@ void android_main(android_app *app)
 			host.fatal = "Its files could not be unpacked: " + problem;
 		} else if (auto files = open_game_pack(host.storage / "Game.pak"); !files) {
 			host.fatal = files.error().message;
-		} else if (auto opened = PlayerGame::open(std::move(files.value())); !opened) {
+		} else if (auto opened = PlayerGame::open(with_scene(std::move(files.value()), host.graphics.scene)); !opened) {
 			host.fatal = opened.error().message;
 		} else {
 			host.game = std::move(opened.value());
@@ -444,7 +527,9 @@ void android_main(android_app *app)
 			limits.max_shadow_quality = static_cast<ShadowQuality>(host.graphics.shadows);
 			limits.max_shadow_distance = host.graphics.shadow_distance;
 			host.game->set_view_limits(limits);
-			info("Opened " + host.game->settings().name + " " + host.game->settings().version);
+			char started[160];
+			std::snprintf(started, sizeof started, ", its run started in %.0f ms", std::chrono::duration<double, std::milli>(host.game->run_start_time()).count());
+			info("Opened " + host.game->settings().name + " " + host.game->settings().version + ", scene " + host.game->scene_name() + started);
 		}
 	} catch (const std::exception &e) {
 		host.fatal = std::string("The game stopped because of an error: ") + e.what();

@@ -12,17 +12,19 @@ standalone player runs packaged games; GameNetworkingSockets (GNS) carries LAN m
 text (scenes, materials, effects, animation graphs, project settings), so scripts and AI agents can read and write
 it, and a running editor can be driven over MCP.
 
-Status on 2026-12-16:
+Status on 2026-12-26:
 
+- Milestone 12 (district-scale levels) is done on branch `milestone-12`, but for two slices the user postponed:
+  placement import (5) and input fuzzing (7). Its commits are local, neither pushed nor merged. What was met and what was
+  missed is in [MILESTONE_12_REPORT.md](MILESTONE_12_REPORT.md).
 - Milestone 11 (the animation graph, the shooter's player on `CharacterMover`, drawing between ticks, touch
-  controls for a game's own input) is done on branch `milestone-11`, pushed to `origin/milestone-11`. It is not
-  merged into `main`: the merge waits for the user's approval.
-- `main` is at `85fef1e` ("Merge milestone-10: the agent toolkit and a third-person core"); `milestone-11` is 20
-  commits ahead of it.
-- Latest totals: Windows CTest 979/979 in the working build `build-m8-windows-msvc-release` (GNS tests included, no
-  firewall prompt); Android build 0 warnings; device tests on the phone (Xiaomi 24116RNC1I) 598 passed, 2 failed
-  (both arm64 numeric issues, listed in section 4).
-- The user played the games on the phone by hand on 2026-12-16 ("played it works"); synthetic phone input was
+  controls for a game's own input) is done and pushed to `origin/milestone-11`, but not merged into `main`: the merge
+  waits for the user's approval. `milestone-12` is built on it.
+- `main` is at `85fef1e` ("Merge milestone-10: the agent toolkit and a third-person core").
+- Latest totals: Windows CTest 1,191/1,191 in the working build `build-m8-windows-msvc-release` (GNS tests included);
+  Android build 0 warnings. The last device tests on the phone (Xiaomi 24116RNC1I) are Milestone 11's: 598 passed, 2 failed
+  (both arm64 numeric issues, listed in section 4). **Nothing of Milestone 12 has run on a phone.**
+- The user played Milestone 11's games on the phone by hand on 2026-12-16 ("played it works"); synthetic phone input was
   refused by the phone, so nothing past the title screens was checked by script there.
 
 ## 2. Features by area
@@ -51,6 +53,11 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
 - Instance sets: tiles of 64 and more placements, two renderables each, culled one placement at a time for the camera and
   for shadows (`pbr_instanced.mat`, `InstanceTiles.hpp`); 20,000 pieces of 200 kinds are 402 renderables. The perf logs
   have `renderables_peak` and the `instance_*` lines [M12].
+- Levels of detail for models that ask for them (`lod.count` in the `.meta`): chosen by size on the screen for entities and
+  instance sets, shadows and outlines in the same one (`LevelsOfDetail.hpp`: at most 4 pixels of error, 10 % hysteresis, a
+  bias of 2 on Android) [M12]. On the generated district they save triangles, not time: the frame got slightly slower.
+- 20,000 pieces of 200 models with 500 agents at 1920x1080: 170 to 173 fps, p95 10.5 to 10.6 ms on the generated tour
+  (Ryzen 7 5800X / RTX 3080) [M12].
 - Render interpolation: frames drawn between a tick's two states (`transform_history.h`) for entities, debris and
   the camera [M10]; skinned poses (`blend_poses`, `AnimationSystem::drawn_pose`), ragdolls, horde agents and
   particle emitters, through `PlaySession::frame_view()` [M11]. A frame works out what moved and everything under it
@@ -78,6 +85,9 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
 - Physics mirrors components only when the scene's structure revision moves [M6], and follows only the entities that
   moved (`Scene::watch`), so static bodies cost a tick nothing [M12].
 - `PhysicsWorld::cast_sphere` [M10]; mesh (static) and hull (static or dynamic) colliders from a model [M10].
+- Instance sets collide, by each model's box, hull or mesh, or not at all: one static body for a block of at most 128
+  placements (by mesh one a piece), and an edit builds only its blocks anew. Queries give the set's entity, not the placement [M12].
+- Hulls are kept by model, pose and scale, the last 1,024 of them [M12].
 - `ScenePhysics::place` for respawns [M11].
 
 ### ECS and scene (`Engine/ECS`, `Engine/Scene`, `Engine/Core`)
@@ -87,13 +97,16 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
   slots [M4]; emitter, animator, attach to bone, ragdoll [M5]; script [M6]; animation graph on an animator [M11];
   instance set [M12].
 - Instance sets: an entity's mesh placed up to 65,536 times (200,000 a scene) without an entity each, addressed by index;
-  copies and undo steps share the placements that did not change. Drawn instanced, and only what is in view or shadows it.
-  Editing in the viewport comes in Milestone 12's slice 2c, collision in slice 4 [M12].
+  copies and undo steps share the placements that did not change. Drawn instanced, and only what is in view or shadows it;
+  edited in the viewport one placement at a time; they collide [M12].
 - Selection held as flecs tags `SelectedTag` and `PrimarySelectedTag`, never saved or undone [M5].
 - The `.scene` text format: version 1 [M2], 2-5 [M3], 6 [M4], 7 [M5], 8 [M6]; every older version still loads.
   `ANIMGRAPH` records came in M11 and `INSTANCES` records in M12 without a version bump; scenes without a graph or an
   instance set save byte-identical.
   Documented in `docs/architecture/006-scene-format.md`.
+- A scene of 20,000 entities opens in 185 to 215 ms and saves in 53 to 69 (medians; Ryzen 7 5800X), a third of the time before
+  and less [M12].
+- `Scene::view`, `for_each`, `ids` read without a snapshot; `Scene::watch` tells a reader which transforms commits moved [M12].
 
 ### Commands and undo (`Engine/Commands`)
 
@@ -123,6 +136,8 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
   Redirectors [M5].
 - Script assets (`.lua`) [M6].
 - Content sources and content packs: one file with an index and SHA-256 of every file; a pack refuses writes [M7].
+- Levels of detail made at import with meshoptimizer 0.18 (the copy in Filament), opt-in by `lod.count`, `lod.ratio` and
+  `lod.error` in a model's `.meta`; no vertex of the model strays further from a level than `lod.error` [M12].
 - `.animgraph` assets: parser, writer and checks (`Engine/Assets/src/animgraph.cpp`), errors naming their line,
   cooked into packs [M11].
 
@@ -245,6 +260,11 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
 - `--mcp`, `--mcp-dir`, `--hidden`, Edit > Allow MCP Control; Play start screen titled with the project name [M10].
 - `--project` alone opens `Game.project`'s start scene with an empty Undo History
   (`EditorSession::open_startup_scene`) [M11].
+- Instance sets: a click selects one placement, the Hierarchy's row the whole set; gizmo, copies, delete, hide, Break Out
+  Instances and Gather into Instance Set, each edit one undo step [M12]. Not tried with a real mouse and keyboard yet.
+- Large scenes: Hierarchy, Quick Open and the Asset Browser's list draw the rows in sight; collider outlines over 2,000 are
+  drawn near the camera and for the selection. An edit, undo or redo costs what it changes [M12].
+- `--perf-edit`, `--perf-drag`, `--perf-drag-instance` measure editing with the window hidden [M12].
 - `EditorSession` runs without a window, so editor behaviour is tested headless.
 - Guide: [EDITOR_GUIDE.md](EDITOR_GUIDE.md); shortcuts: [EDITOR_SHORTCUTS.md](EDITOR_SHORTCUTS.md).
 
@@ -256,7 +276,10 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
 - Cooking: every reference from packaged scenes followed, redirectors resolved, byte-for-byte reproducible pack
   [M7].
 - Package Project: `<Game>.exe`, `<Game>.pak`, nine materials, four VC runtime DLLs, `THIRD_PARTY_NOTICES.txt`,
-  `PACKAGE_MANIFEST.txt`; shipped game 17 files, 30.2 MB [M7].
+  `PACKAGE_MANIFEST.txt`; shipped game 17 files, 30.2 MB [M7]. Since the instanced materials a package has 14 materials and
+  22 files [M12].
+- `engine_player --hidden --perf-run` draws at 1920x1080 in a window never shown; `--perf-ticks` ends it after so many ticks
+  [M12].
 - Editor Play and player identical tick for tick (`play_parity_tests`) [M7].
 - A `credits` file in `Game.project` carried into the notices; `--capture-dir` for the GPU's frame; `scene=` in the
   game logs [M7].
@@ -291,7 +314,10 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
   without Gradle (`cmake/scripts/build_apk.ps1`), landscape only [M8].
 - `phone_host` settings: scene at 60% of the window, no MSAA, low shadows to 30 m [M8].
 - Android host on the game's own input map; `third_person_apk` [M11].
-- APKs today: ThirdPerson 18.4 MB, PhysicsShooter 34.2 MB, DeadSignal 28.9 MB [M11].
+- `district_apk` packs generated districts of 2,000 to 20,000 pieces, for measuring (`tools/district/phone_district.py`);
+  the intent extras `autopilot`, `scene` and `skinned`, and a logcat line every 10 s with where a frame's time went
+  ([PLAYER.md](PLAYER.md)) [M12]. Built, never run on a phone.
+- APKs today: ThirdPerson 19.2 MB, PhysicsShooter 35.0 MB, DeadSignal 29.7 MB, District 26.2 MB [M12].
 - On the phone: Third Person, the shooter and Dead Signal's menu at about 59.8-59.9 fps [M11].
 - Signed with the debug keystore only.
 
@@ -321,7 +347,9 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
 
 - Every case its own CTest test `<program>.<case>`, labels per area; `Tests/Framework` macros.
 - Test count by milestone: 132 (M2), 146 (M3), 207 (M4), 555 (M5), 616 (M6), 665 (M7), 701 (M8), 730 (M9),
-  871-875 (M10), 979 (M11). No test was removed.
+  871-875 (M10), 979 (M11), 1,191 (M12). No test was removed.
+- The headless JSON of the games and the writer's output of every `.scene` are compared with references, byte for byte
+  (`docs/evidence/m12-baseline/`) [M12]. `tools/district/generate_district.py` makes large scenes to measure [M12].
 - `--smoke` GPU run and `--render-test` readback checks (39 in M4, 75 from M5).
 - Real input through `Tests/RealInput/InputDriver.psm1`: waits for an idle desktop, stops on focus loss or cursor
   movement, and since M10 checks the window under the cursor. Scripts include `shooter_acceptance.ps1` (26 steps),
@@ -481,13 +509,27 @@ headless player, character mover, orbit camera, named input, Third Person templa
   touch code; 144 Hz drawing; firewall from a fresh folder; no real gamepad; Claude Code again set up with
   `--mcp-config`, not as `MCP.md` says; other real-input scripts not rerun.
 
+### Milestone 12: district-scale levels
+
+[MILESTONE_12_REPORT.md](MILESTONE_12_REPORT.md) (plan: [MILESTONE_12_PLAN.md](MILESTONE_12_PLAN.md)). Closed 2026-12-26 with
+slices 5 and 7 postponed by the user and slice 8 not needed. Not pushed, not merged.
+
+- Delivered: scenes whose edits, ticks, opens and saves cost what changes; instance sets (data, drawing, editing, collision);
+  levels of detail; horde navigation in tiles with avoidance; hidden 1080p measuring; `district_apk`. Before them, fixes for
+  limits found while planning (F1 to F5).
+- Results: 1,191/1,191; Windows and Android 0 warnings; 20,000 pieces of 200 models with 500 agents at 1080p 170 to 173 fps
+  (6.5 before); a gizmo step 0.012 ms at most (Ryzen 7 5800X / RTX 3080).
+- Not done or missed: placement import and fuzzing; nothing on the phone; the triangle target with shadows, Play start by mesh with
+  large models or a horde, 95 % of a horde arriving within 60 s, a dragged frame at 20,000 separate entities; no real input.
+
 ## 4. Open items across the engine
 
-From the Milestone 11 report unless marked.
+From the Milestone 11 report unless marked; Milestone 12's own are in [its report](MILESTONE_12_REPORT.md), "Known issues" and
+"Decisions left for the user".
 
 Decisions waiting for the user:
 
-- Merge `milestone-11` into `main` and push.
+- Merge `milestone-11` into `main`; push `milestone-12` and merge it (M12).
 - Whether the dynamic player should report its unused mover keys.
 - Whether the 1e-5 slope tolerance should apply to every character.
 - The shooter's touch stick: analog (now, 0.15 dead zone, `engine.input.held("MoveForward")` false on the phone) or
@@ -547,7 +589,7 @@ Reference documents:
   dependencies.
 - Milestone plans: [4](MILESTONE_4_PLAN.md), [5](MILESTONE_5_PLAN.md), [6](MILESTONE_6_PLAN.md),
   [7](MILESTONE_7_PLAN.md), [8](MILESTONE_8_PLAN.md), [9](MILESTONE_9_PLAN.md), [10](MILESTONE_10_PLAN.md),
-  [11](MILESTONE_11_PLAN.md) (and [3](MILESTONE_3_PLAN.md) above).
+  [11](MILESTONE_11_PLAN.md), [12](MILESTONE_12_PLAN.md) (and [3](MILESTONE_3_PLAN.md) above).
 - `integration/`: Milestone 2 integration notes and contracts (`m2-integration-report.md` describes the old API).
 - `drafts/EDITOR_MCP_PLAN_DRAFT.md`: an early draft of the MCP plan.
 
@@ -578,3 +620,4 @@ Evidence folders (`evidence/`):
 | M9 | `m9-scenes`, `m9-launcher`, `m9-horde` |
 | M10 | `m10-builds`, `m10-mcp`, `m10-realinput`, `m10-firewall` |
 | M11 | `m11-builds`, `m11-animgraph`, `m11-shooter`, `m11-interp`, `m11-touch`, `m11-mcp`, `m11-realinput`, `m11-firewall`, `m11-phone` |
+| M12 | `m12-audit`, `m12-limits`, `m12-baseline`, `m12-scale`, `m12-instances`, `m12-lod`, `m12-checkpoint`, `m12-collision`, `m12-nav`, `m12-phone`, `m12-builds` |

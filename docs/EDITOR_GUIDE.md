@@ -212,6 +212,12 @@ Supported files are `.glb`, `.obj`, `.png`, `.jpg`, `.tga`, `.ppm` and `.hdr`, u
 see how many joints it has and the names of its animations, and see **Animate models** below. A model that needs more than 256 bones
 to draw is refused, and a vertex moved by more than 4 joints keeps the strongest 4.
 
+**Levels of detail.** A model gets coarser versions of itself, drawn when it is small on the screen, if its `.meta` file (a text file
+beside the model) asks for them: `lod.count = 3` (1 to 4 with the model itself; 1 is none), and if you like `lod.ratio` (the share of
+triangles kept from one to the next, 0.5) and `lod.error` (how far a level may stray, as a share of the model's longest side, 0.01).
+Press **Rescan** after changing them. They change only the picture, never collision or how a game runs. Measure before you rely on them:
+each level in use is one more thing to draw, and a scene of small models can get slower.
+
 If you add files to `Assets` yourself, press **Rescan**.
 
 | To | Do this |

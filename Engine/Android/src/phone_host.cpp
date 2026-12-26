@@ -156,6 +156,10 @@ PhoneGraphics phone_graphics(android_app *activity)
 		g.shadows = std::clamp(std::atoi(v.c_str()), 0, 3);
 	}
 	g.autopilot = extra("autopilot") == "1";
+	if (const auto v = extra("skinned"); !v.empty()) {
+		g.skinned = std::clamp(std::atoi(v.c_str()), 0, 4096);
+	}
+	g.scene = extra("scene");
 	return g;
 }
 
@@ -164,7 +168,14 @@ std::string describe(const PhoneGraphics &g)
 	char line[160];
 	std::snprintf(line, sizeof line, "Graphics: scale %.2f, msaa %u, fxaa %d, shadows up to %d within %.0f m%s", static_cast<double>(g.scale), g.msaa,
 		g.fxaa ? 1 : 0, g.shadows, g.shadow_distance, g.autopilot ? ", autopilot" : "");
-	return line;
+	std::string text = line;
+	if (g.skinned >= 0) {
+		text += ", at most " + std::to_string(g.skinned) + " agents skinned";
+	}
+	if (!g.scene.empty()) {
+		text += ", scene " + g.scene;
+	}
+	return text;
 }
 
 } // namespace engine::android_host

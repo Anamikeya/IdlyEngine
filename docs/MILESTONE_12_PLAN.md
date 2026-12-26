@@ -1500,8 +1500,8 @@ entity gives the scene's horde a flow field in tiles, walls by their own outline
 | 16: 95 % reach the player within 60 s | **missed as worded: 17.6 %** attack within 60 s from where the generated district puts them, and **50.4 %** with a player who stands and kills nobody (96.0 % came within 5 m). From 15 to 55 m of street away and each killed at its first attack 100 % do, in nine seeds, 95 % by 48 to 49 s. Another wording is proposed below |
 | 16: nobody stalled over 10 s | **met: 0.8 s** at the longest; 5.1 s with a player who stands and is never rid of them |
 | 16: cost of an agent from 500 to 4,000 within 20 % | **met with avoidance: +15 %** (0.194 to 0.223 us), +16 to +17 in the test. **Missed with `avoidance 0`: +21 %** (0.107 to 0.130 us), +19 to +20 in the test, and +20 to +29 in runs before the review |
-| 16: level under 200 ms at 20,000 pieces | **met by box and hull: 77 to 79 ms** for all of `Game::create`. **By mesh 127 with a model of 8 triangles, but missed with the district's models (454 triangles): about 400 ms** (Play start 515 to 527 against 115 to 117 without a horde) |
-| 10 again: Play start under 300 ms | with the horde: box 109 to 110, hull 125 to 127; **mesh 515 to 527, missed** |
+| 16: level under 200 ms at 20,000 pieces | **met by box and hull: 77 to 79 ms** for all of `Game::create`. **By mesh 127 with a model of 8 triangles, but missed with the district's models (454 triangles): about 400 ms** (reasoned, not measured alone: Play start 515 to 518 against 115 to 117 without a horde) |
+| 10 again: Play start under 300 ms | with the horde: box 109 to 110, hull 125 to 127; **mesh 515 to 518, missed** |
 | 5: the district with 500 agents twice | **the same**: the JSON of 3,600 ticks by box, hull and mesh and without the behavior; and, as the JSON does not say where agents are, sums over all their places in two runs of the bench |
 | 14: no agent inside a wall | **none** in any run of the bench or the tests |
 
@@ -1523,3 +1523,24 @@ entity gives the scene's horde a flow field in tiles, walls by their own outline
 - **Not checked:** the phone; how avoidance looks, which nobody has watched; agents on slopes or on two floors, which the horde does not know.
 - **Builds and tests** (`docs/evidence/m12-builds/slice6/`): Windows and Android, all of the engine's code compiled again, 0 warnings;
   1,191 of 1,191 tests, slice 4's 1,164 among them; the reference JSON is identical. The APKs were built, not run.
+
+**Slice 9, docs, `district_apk`, builds and the report: done, nothing on the phone** (2026-12-26, on `efe9a48`; `docs/evidence/m12-phone/`,
+`docs/evidence/m12-builds/slice9/`). The report is `docs/MILESTONE_12_REPORT.md`.
+- **`district_apk`** is built with every Android build. Its project is made in the build folder by `tools/district/phone_district.py`: districts of 2,000,
+  6,000, 10,000 and 20,000 pieces with the same 200 models, 150 agents with `horde_navigation`, the tour. Nothing generated is in git.
+- **For measuring without touches,** which the phone refuses from adb: the intent extras `autopilot` (presses Play, keeps the screen on), `scene` and `skinned`, and a
+  log line every 10 s with the frame rate, where a frame's time went, the ticks run and what was drawn (`docs/PLAYER.md`).
+- **Not measured: every phone number.** `adb devices` listed nothing, and nothing was done to connect one. The steps are in `m12-phone/README.txt`. Criteria 18
+  (its phone part) and 19 stay open; the provisional budget stays decision 6's option B.
+- **Checked on the PC:** the pack out of the final `District.apk`, headless, each scene 1,800 ticks twice: the same JSON, no error, no issue.
+- **Docs:** `ENGINE_FEATURES.md`, `testing/README.md` (its counts were Milestone 7's to 12's, mixed), `PLAYER.md` and `EDITOR_GUIDE.md` (levels of detail) brought
+  up to date. In `MCP.md`, `architecture/006`, `007` and `SCRIPTING.md` what the milestone changed was read again and needed nothing. `HOUDINI_EXPORT.md` is postponed with slice 5.
+- **Found while checking the logs for the report:** criterion 9's 33 ms for a drag among 20,000 separate entities was missed in slice 1b (36.7 ms) and not called so there;
+  the slow frame of slice 6 is in two of three short runs by mesh as well (52 and 57 ms), so mesh does not avoid it.
+- **The review found nine points; all were taken.** The phone steps repeated the default as if it were the budget's setting, and left out the CPU cores, the older
+  APKs and the device tests; the log line wrote "GPU 0.0 ms" where the driver says nothing (now "GPU time not known"); three places in the docs still had Milestone 7's 9
+  materials and 17 files (14 and 22); the horde's level build by mesh is reasoned, and called so now. Found with it: Play start by mesh with a horde is 515 to 518 ms
+  in the kept logs; the 527 written in slice 6 is in none of them.
+- **Tests:** none new; the row asks for the full suite, and the changed code runs only on a device. The device tests were not run.
+- **Builds and tests:** Windows and Android, all of the engine's code compiled again, 0 warnings; 1,191 of 1,191 tests, slice 6's own and all 979 of Milestone 11
+  among them; the reference JSON is identical. No fresh Windows build folder was made. The four APKs were built, not run.

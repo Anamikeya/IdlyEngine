@@ -125,6 +125,14 @@ The phone's graphics can be set when the app is started with intent string extra
 the nearest end, with no error: `scale` 0.25 to 1, `msaa` 1 to 4, `shadows` 0 to 3; text that is not a number (`nan`
 included) reads as 0 and is clamped the same way. The `Graphics:` line the app writes to logcat as it starts says what was used.
 
+Three more are for measuring. `autopilot 1` keeps the screen on and presses Play once the app has the focus (Dead Signal plays
+itself instead, as before); it does not press Play again after the app lost the focus and paused. Games run by the engine's own
+host, not Dead Signal, also take `scene` (a scene to open with instead of `start_scene`, one the package holds) and `skinned`
+(how many of a horde's nearest agents get a skeleton of their own, 0 to 4096). Every 10 s the engine's host writes a line to logcat (tag
+`GameEngine`): frames a second; the milliseconds a frame spent in the update, the UI, building and rendering, and the slowest
+frame; the ticks run (600 in 10 s is full speed, fewer is slow motion); the horde's agents; and for the last frame the
+renderables, the instances drawn and the GPU's time (that one frame's, not a mean; `GPU time not known` when the driver does not say). `docs/evidence/m12-phone/README.txt` measures the District APK with them.
+
 ## Where it keeps things
 
 | | |
@@ -284,7 +292,7 @@ Strings are UTF-8; a byte that is not part of valid UTF-8 (from a script's text,
 |---|---|
 | `<Game>.exe` | The player, renamed: it opens the pack named as itself |
 | `<Game>.pak` | `Game.project`, the scenes and the assets they use, cooked (`Engine/Package/include/engine/package/cook.h`) |
-| `materials\*.filamat` | The renderer's nine Filament materials |
+| `materials\*.filamat` | The renderer's fourteen Filament materials |
 | `vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll`, `msvcp140_2.dll` | Visual Studio's C++ runtime: the DLLs of it the player imports, as its import table names them |
 | `THIRD_PARTY_NOTICES.txt` | The licence of each library in the player, then the project's credits file (`credits` in `Game.project`) |
 | `PACKAGE_MANIFEST.txt` | Each file Package Project wrote, with its size and SHA-256 |

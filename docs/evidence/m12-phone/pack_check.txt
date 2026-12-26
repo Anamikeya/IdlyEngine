@@ -1,0 +1,6 @@
+Milestone 12, slice 9: the pack inside the final build's District.apk (assets/game/Game.pak, 14011695 bytes), played on Windows:
+engine_player.exe --headless <pack> --scene <scene> --ticks 1800 --state-every 300, each scene twice. 2026-12-26
+district_2000.scene: exit 0, two runs identical, sha256 065a2d59266ed41efdc2308645560e5ceea6b3ef21c855ac523d8e881ac3cd76; 150 agents alive; issues [], content problems [], script errors []; stderr ''
+district_6000.scene: exit 0, two runs identical, sha256 a77adfab117116ea6232a4c27ca31291c230663e3bea30c46545fcf61aec7a7e; 150 agents alive; issues [], content problems [], script errors []; stderr ''
+district_10000.scene: exit 0, two runs identical, sha256 8e285d0da948a60d473d9f8256e0e18e5604864aa3e01c0199b744d557ec5486; 150 agents alive; issues [], content problems [], script errors []; stderr ''
+district_20000.scene: exit 0, two runs identical, sha256 b09406fe96d061f5cac76259b63e77727188fcde5152ece87fd5c8d25af4f0f5; 150 agents alive; issues [], content problems [], script errors []; stderr ''
