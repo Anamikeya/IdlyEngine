@@ -1,0 +1,13 @@
+--------- beginning of main
+12-26 19:02:15.050  7809  7917 I GameEngine: Graphics: scale 0.60, msaa 1, fxaa 1, shadows up to 0 within 30 m, autopilot, at most 0 agents skinned, scene district_6000.scene
+12-26 19:02:15.805  7809  7917 I GameEngine: Opened District 1.0, scene district_6000.scene, its run started in 646 ms
+12-26 19:02:16.001  7809  7917 I GameEngine: Renderer started on a 1640x720 window
+12-26 19:02:16.001  7809  7917 I GameEngine: The autopilot pressed Play
+12-26 19:02:18.134  7809  7917 I GameEngine: First frame after 3086 ms, 1640x720
+12-26 19:02:18.134  7809  7917 I GameEngine: The system bars are hidden
+12-26 19:02:26.001  7809  7917 I GameEngine: 24.8 fps; ms a frame: update 1.1, ui 1.1, build 8.8, render 19.9, slowest frame 95; 477 ticks in 10.0 s; 150 agents; last frame: 204 renderables, 998 instances drawn, GPU 29.2 ms
+12-26 19:02:36.002  7809  7917 I GameEngine: 34.2 fps; ms a frame: update 1.1, ui 1.0, build 8.0, render 10.3, slowest frame 36; 600 ticks in 10.0 s; 150 agents; last frame: 171 renderables, 376 instances drawn, GPU 30.5 ms
+12-26 19:02:46.004  7809  7917 I GameEngine: 29.7 fps; ms a frame: update 1.4, ui 1.1, build 8.8, render 12.7, slowest frame 47; 600 ticks in 10.0 s; 150 agents; last frame: 204 renderables, 1296 instances drawn, GPU 33.7 ms
+12-26 19:02:56.004  7809  7917 I GameEngine: 32.0 fps; ms a frame: update 1.1, ui 1.0, build 8.3, render 11.4, slowest frame 39; 600 ticks in 10.0 s; 150 agents; last frame: 205 renderables, 2595 instances drawn, GPU 32.5 ms
+12-26 19:03:06.008  7809  7917 I GameEngine: 31.0 fps; ms a frame: update 1.0, ui 1.0, build 8.1, render 12.0, slowest frame 43; 601 ticks in 10.0 s; 150 agents; last frame: 205 renderables, 3239 instances drawn, GPU 34.1 ms
+12-26 19:03:16.008  7809  7917 I GameEngine: 30.8 fps; ms a frame: update 1.0, ui 1.0, build 7.9, render 12.0, slowest frame 40; 600 ticks in 10.0 s; 150 agents; last frame: 205 renderables, 1627 instances drawn, GPU 31.2 ms

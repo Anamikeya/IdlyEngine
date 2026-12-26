@@ -1,0 +1,14 @@
+--------- beginning of main
+12-26 18:52:54.684 30403 30456 I GameEngine: Graphics: scale 0.60, msaa 1, fxaa 1, shadows up to 0 within 30 m, autopilot, at most 16 agents skinned, scene district_6000.scene
+12-26 18:52:55.545 30403 30456 I GameEngine: Opened District 1.0, scene district_6000.scene, its run started in 734 ms
+12-26 18:52:55.758 30403 30456 I GameEngine: Renderer started on a 1640x720 window
+12-26 18:52:55.758 30403 30456 I GameEngine: The autopilot pressed Play
+12-26 18:52:58.012 30403 30456 I GameEngine: First frame after 3331 ms, 1640x720
+12-26 18:52:58.012 30403 30456 I GameEngine: The system bars are hidden
+12-26 18:53:05.761 30403 30456 I GameEngine: 22.5 fps; ms a frame: update 1.2, ui 1.1, build 10.8, render 22.1, slowest frame 314; 470 ticks in 10.0 s; 150 agents; last frame: 221 renderables, 1040 instances drawn, GPU 29.8 ms
+12-26 18:53:15.762 30403 30456 I GameEngine: 34.0 fps; ms a frame: update 0.9, ui 0.9, build 8.8, render 10.3, slowest frame 36; 600 ticks in 10.0 s; 150 agents; last frame: 190 renderables, 395 instances drawn, GPU 27.1 ms
+12-26 18:53:25.766 30403 30456 I GameEngine: 29.6 fps; ms a frame: update 1.0, ui 0.9, build 9.8, render 12.4, slowest frame 41; 601 ticks in 10.0 s; 150 agents; last frame: 220 renderables, 1312 instances drawn, GPU 33.1 ms
+12-26 18:53:35.767 30403 30456 I GameEngine: 30.5 fps; ms a frame: update 1.0, ui 0.9, build 9.6, render 11.9, slowest frame 43; 599 ticks in 10.0 s; 150 agents; last frame: 221 renderables, 2620 instances drawn, GPU 36.1 ms
+12-26 18:53:45.769 30403 30456 I GameEngine: 27.9 fps; ms a frame: update 1.2, ui 1.0, build 10.4, render 13.2, slowest frame 52; 601 ticks in 10.0 s; 150 agents; last frame: 221 renderables, 3269 instances drawn, GPU 39.4 ms
+12-26 18:53:55.772 30403 30456 I GameEngine: 29.7 fps; ms a frame: update 1.0, ui 0.9, build 9.6, render 12.5, slowest frame 52; 600 ticks in 10.0 s; 150 agents; last frame: 221 renderables, 1660 instances drawn, GPU 34.9 ms
+12-26 18:54:05.774 30403 30456 I GameEngine: 30.9 fps; ms a frame: update 1.0, ui 0.9, build 9.5, render 11.8, slowest frame 47; 600 ticks in 10.0 s; 150 agents; last frame: 221 renderables, 1034 instances drawn, GPU 28.8 ms
