@@ -742,6 +742,37 @@ work), Release, 6 to 8 % of the CPU used by others.
 - Nineteen new tests; each of 43 parts was broken once, and a test failed for it. No warnings on Windows, nor for this library on Android
   (not run on a device). **Full suite 1,256 of 1,256** (1,237 before) in 56 s, the reference JSON and Dead Signal in it.
 
+**Slice 2b, the checker's rules and the stub's stronger test: done 2026-12-26.** Evidence in `docs/evidence/m13-check/`
+(second half of its README). Ryzen 7 5800X (no GPU work), Release, 6 to 9 % of the CPU used by others.
+- **What there is:** `check_script()` in `script_check.h` gives the findings of a script's text: every row of 2.2's table, with line,
+  column, code, severity, message and suggestion, and `---@diagnostic disable-next-line`. Its knowledge of the engine is
+  `docs/lua/engine.lua`, which the build puts into the library. **Nothing shows them yet**: the editor, MCP and Package Project are slice 2c.
+- **0 false findings over the three sets: met.** Set 1 (7 scripts and the New Script text): none. Set 2: none in the 4 evidence
+  scripts, 3 in the 181 scripts the test finds inside tests, all in its written list. Set 3 (17 new files,
+  `Tests/Scripting/unusual`): none, and each runs. One of the three is a true mistake: `self.step()` in the script `Other` of `script_runtime_tests.cpp`
+  reads what nothing sets. It never runs, so the test is right; left as it is.
+- **None over these sets is not none ever.** A review found seven kinds of correct script outside them that got a false finding (listed in the README):
+  properties assigned after the class is made, a field read before it is set, a script's own objects with an `entity`, `self` handed on, a question asked through a
+  local, plausible additions to Lua's tables, and `self.target = false`. All are fixed, with tests. The price is fewer findings: nothing about `self` in a class whose
+  objects the script makes or whose functions it gives away, and in Lua's own tables only slips that make no word.
+- **A broken script for each rule, at its exact line and column: met.** 82 of them, `engine.gmae.win()` with "did you mean 'game'?" the first; and beside
+  them a list of what each rule must leave alone.
+- **Under 5 ms for 500 lines, under 50 ms at the size limit: met.** 0.68 ms for 558 lines and 7.8 ms for 260,818 bytes
+  (medians, parsing included; a serial test holds both). The slowest text made for it at the limit took 30 ms. **256 KB stays the limit.**
+- **The stub against the bindings:** every parameter, field and operator with every kind of value, and every result. Nothing in the file's types was
+  wrong. **Two things the bindings let pass:** extra arguments, ignored by all 69 functions and refused by the 4 constructors; and, **not
+  as 2.2 expected, an optional argument of a wrong type**, which counts as not given. The bindings stay, so games run as before; the stub keeps its types,
+  the test holds that exactly these pass, and the checker reports them ("it is ignored, as if it were not given").
+- **Choices.** A variable has one type for the whole file, so one used for two things is unknown, which loses findings.
+  A name the script asks for anywhere (`if engine.sound then`) is not reported, also when it asks through a variable. The hint `unset-field` comes only in classes with a callback.
+  For Lua's own tables only slips and old names are reported, as another script may add to them. The stub file got
+  three aliases (`engine.ScriptName`, `AssetName`, `SceneName`) that mark the texts naming something of the project.
+- **Limits, in `docs/SCRIPTING.md`:** one file at a time, so a field that only another script sets is a hint, and a name another
+  script adds to `engine` is a finding. A project name is looked at only when the caller gives the project's names, which 2c does.
+- **For slice 2c:** the checker needs 320 KB of stack for the worst of 27 shapes (640 KB unoptimised), and the editor's main thread has 1 MB.
+- Twenty-three new tests; each of 108 parts was broken once, and a test failed for it. No warnings on Windows, nor for this library on Android
+  (not run on a device). The player, Dead Signal and the phone's packages do not link it; a test looks for it in the first two. **Full suite 1,279 of 1,279** (1,256 before) in 57 s, the reference JSON and Dead Signal in it.
+
 Not checked while drafting: what a clock read costs on this PC, script costs since Milestone 12's library charges,
 fibers in practice, how sol2's plain functions treat extra arguments, how LuaLS does on our scripts, the web claims
 (sizes and licences), the lines marked *(once)*, and anything on the phone.

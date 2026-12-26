@@ -13,6 +13,8 @@ Engine/Scripting
                          script_host.h     ScriptHost: what scripts can do, as plain types; no Lua
   engine::script_check   lua_syntax.h      Lua text -> a syntax tree, for the script checker (Milestone 13); no Lua, no
                                            engine; only its tests link it yet, and the player must not
+                         api_model.h       docs/lua/engine.lua, put into the library by the build, as types
+                         script_check.h    check_script: a script's text -> findings
   engine::script_world   ScriptWorld : ScriptHost, over a play session's Scene, CommandBus, ScenePhysics and Game
 Engine/Scene             ScriptComponent (the script and the values that differ from its defaults), format 8
 Engine/Editor            EditorSession: play() makes the ScriptWorld, tick() calls it, Stop throws it away;
@@ -235,6 +237,28 @@ says what each number means; `src/script_recorder.h` does the adding).
   of it is the one read of the clock; the rest was not measured apart; on scripts that touch much memory it is more,
   as the recorder's rows then have to come back into the cache (reasoned). In `tick` and `late_tick` a call begins
   where the one before ended, which saves one read; the step from one instance to the next is then in the call's time.
+
+## The checker
+
+`check_script` (Milestone 13, slice 2b; what it finds is in `../SCRIPTING.md`) is built to say nothing where it is not sure. That is a design and not a proof: a review of the first version found
+seven kinds of correct script with a false finding, now in `script_check_tests`.
+
+- **One source for the API.** It knows the engine only from `docs/lua/engine.lua`, whose bytes the build puts into the
+  library (`cmake/scripts/embed_text.cmake`). `script_stub_tests` calls every function with every kind of value for each
+  parameter, reads and writes every field and tries every operator against the live bindings, so a type in the file that is not
+  what the binding does fails there. The names of Lua's own libraries are a table in `api_model.cpp`, compared with the sandbox by the same tests.
+- **Types do not follow the program's flow.** A variable has one type: the join of everything written to it, solved by
+  passes until nothing changes (10 at most; else all are unknown). Two different types make it unknown, and unknown
+  gives no finding. That loses findings (a variable used for two things) and needs no reasoning about branches.
+  A field of `self` may in addition always be nil: it can be read before it is set.
+- **What makes a name uncertain is collected first**, over the whole file: an API table or `self` that goes where it cannot be followed,
+  a name that is tested, also through another variable, a write through a key that is worked out, a class whose objects the script makes itself. Solving and collecting repeat until nothing is new, and only then
+  a last walk reports. The same walk does both, so a rule cannot look at a place the other did not.
+- **What the bindings let pass.** Every required argument of a wrong type, and every missing one, is refused. sol2 ignores
+  arguments after the last one of a plain function (a type's constructors refuse them), and an optional argument of a wrong
+  type (`add_score(5, 5)`) counts as not given. Both stay as they are, since games run with them; the checker reports both.
+- **It ends, whatever the text:** the parser limits size and depth, passes and rounds are limited, and so is the search for
+  names to suggest. The same text always gives the same findings: no clock and no order of a hash table decides.
 
 ## Not built
 

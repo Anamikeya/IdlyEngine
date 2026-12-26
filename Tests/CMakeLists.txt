@@ -92,16 +92,28 @@ if(TARGET engine::scripting)
 		gameengine_add_test_executable(script_stub_tests
 			LABELS scripting unit
 			SOURCES Scripting/script_stub_tests.cpp
-			LIBRARIES engine::scripting)
-		target_compile_definitions(script_stub_tests PRIVATE "GAMEENGINE_TEST_LUA_STUBS=\"${CMAKE_SOURCE_DIR}/docs/lua/engine.lua\"")
+			LIBRARIES engine::scripting engine::script_check)
+		target_compile_definitions(script_stub_tests PRIVATE "GAMEENGINE_TEST_LUA_STUBS=\"${CMAKE_SOURCE_DIR}/docs/lua/engine.lua\""
+			"GAMEENGINE_TEST_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
 		# The script checker (Milestone 13), against Lua's own compiler: reads the source tree and, where it is there, the
 		# Lua team's test suite in resources/lua/testes.
 		gameengine_add_test_executable(script_check_tests
 			LABELS scripting unit
 			SOURCES Scripting/script_check_tests.cpp
-			LIBRARIES engine::script_check gameengine::sol2)
+			LIBRARIES engine::script_check gameengine::sol2
+			SERIAL_CASES a_script_is_checked_in_time)
 		target_compile_definitions(script_check_tests PRIVATE "GAMEENGINE_TEST_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\""
 			"GAMEENGINE_TEST_RESOURCES_DIR=\"${GAMEENGINE_RESOURCES_DIR}\"")
+		# The programs that must not hold it.
+		set(_players "")
+		foreach(program engine_player dead_signal)
+			if(TARGET ${program})
+				string(APPEND _players "\"$<TARGET_FILE:${program}>\",")
+				add_dependencies(script_check_tests ${program})
+			endif()
+		endforeach()
+		target_compile_definitions(script_check_tests PRIVATE "GAMEENGINE_TEST_THIS_PROGRAM=\"$<TARGET_FILE:script_check_tests>\""
+			"GAMEENGINE_TEST_PLAYERS=${_players}")
 	endif()
 endif()
 # Scripts in a running world: the real scene, Box3D and game.

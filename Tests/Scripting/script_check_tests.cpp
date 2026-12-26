@@ -1,17 +1,23 @@
 // The script checker's parser (Milestone 13, slice 2a) against Lua's own compiler, which is the judge: what Lua accepts
-// has a tree, and the tree, written out as Lua again, compiles to the same code. No rules yet, so no findings.
+// has a tree, and the tree, written out as Lua again, compiles to the same code. Below that the rules (slice 2b): no
+// finding on any correct script there is, and each mistake at its line and column.
 #include "engine/test/test.h"
 
+#include <engine/scripting/api_model.h>
 #include <engine/scripting/lua_syntax.h>
+#include <engine/scripting/script_check.h>
 
 #include <lua.h>
 #include <lauxlib.h>
+#include <ldebug.h>
 #include <lobject.h>
+#include <lopcodes.h>
 #include <lstate.h>
 #include <lvm.h>
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <clocale>
 #include <cmath>
 #include <cstdio>
@@ -19,8 +25,10 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <random>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -1071,3 +1079,775 @@ ENGINE_TEST(the_deepest_text_fits_half_the_editors_stack)
 	ENGINE_CHECK_EQ(read, static_cast<int>(std::size(nestings)));
 }
 #endif
+
+// ---- The rules (slice 2b) ----
+
+namespace {
+
+using engine::scripting::check::check_script;
+using engine::scripting::check::Checked;
+using engine::scripting::check::Finding;
+using engine::scripting::check::NameList;
+using engine::scripting::check::ProjectNames;
+using engine::scripting::check::Severity;
+
+std::string written(const Finding& finding)
+{
+	return std::to_string(finding.line) + ":" + std::to_string(finding.column) + " " + finding.code;
+}
+std::string written(const std::vector<Finding>& findings)
+{
+	std::string text;
+	for (const Finding& finding : findings) text += (text.empty() ? "" : ", ") + written(finding);
+	return text;
+}
+// Everything there is to say about a script that should give nothing.
+void expect_nothing(const std::string& name, const std::string& text)
+{
+	const Checked checked = check_script(text);
+	report(name, checked.not_analysed);
+	for (const Finding& finding : checked.findings) report(name, written(finding) + ": " + finding.message);
+}
+
+std::string line_of(const std::string& text, int line)
+{
+	std::size_t from = 0;
+	for (int i = 1; i < line; ++i) from = text.find('\n', from) + 1;
+	std::string made = text.substr(from, text.find('\n', from) - from);
+	made.erase(0, made.find_first_not_of(" \t"));
+	return made;
+}
+
+// The texts in a C++ file, those written side by side as one: what a test gives a runtime as a script is one of them.
+struct Literal {
+	int line = 1;
+	std::string text;
+	bool piece = false; // Added to something else with +, so not all of it.
+};
+std::vector<Literal> literals_of(const std::string& code)
+{
+	std::vector<Literal> found;
+	int line = 1;
+	char before = 0; // The last character of the code that is no space.
+	bool joined = false; // Nothing but space since the last literal.
+	const auto put = [&](std::string text, int at) {
+		if (joined) found.back().text += text;
+		else found.push_back({at, std::move(text), before == '+'});
+		joined = true;
+		before = '"';
+	};
+	const auto escaped = [](char c) { return c == 'n' ? '\n' : c == 't' ? '\t' : c == 'r' ? '\r' : c == '0' ? '\0' : c; };
+	for (std::size_t i = 0; i < code.size(); ++i) {
+		const char c = code[i];
+		if (c == '\n') ++line;
+		if (c == ' ' || c == '\t' || c == '\n' || c == '\r') continue;
+		if (code.compare(i, 2, "//") == 0) {
+			i = std::min(code.find('\n', i), code.size()) - 1;
+			continue;
+		}
+		if (code.compare(i, 2, "/*") == 0) {
+			const std::size_t end = std::min(code.find("*/", i), code.size() - 2);
+			line += static_cast<int>(std::count(code.begin() + static_cast<std::ptrdiff_t>(i), code.begin() + static_cast<std::ptrdiff_t>(end), '\n'));
+			i = end + 1;
+			continue;
+		}
+		const int at = line;
+		if (code.compare(i, 2, "R\"") == 0) {
+			const std::size_t open = code.find('(', i);
+			const std::string close = ")" + code.substr(i + 2, open - i - 2) + "\"";
+			const std::size_t end = code.find(close, open);
+			std::string text = code.substr(open + 1, end - open - 1);
+			line += static_cast<int>(std::count(text.begin(), text.end(), '\n'));
+			i = end + close.size() - 1;
+			put(std::move(text), at);
+			continue;
+		}
+		if (c == '"') {
+			std::string text;
+			for (++i; i < code.size() && code[i] != '"'; ++i) text += code[i] == '\\' ? escaped(code[++i]) : code[i];
+			put(std::move(text), at);
+			continue;
+		}
+		if (c == '+' && joined) found.back().piece = true;
+		joined = false;
+		// A character, not the ' of 1'000.
+		if (c == '\'' && !(before >= '0' && before <= '9')) {
+			for (++i; i < code.size() && code[i] != '\''; ++i)
+				if (code[i] == '\\') ++i;
+		}
+		before = c;
+	}
+	return found;
+}
+bool like_a_script(const std::string& text)
+{
+	return contains(text, "return") && (contains(text, "function") || contains(text, "local ") || contains(text, "{"));
+}
+
+// A script of about so many bytes: the shipped ones after another, each in a function of its own.
+std::string long_script(std::size_t size)
+{
+	std::string text;
+	for (;;) {
+		for (const fs::path& file : shipped_scripts()) {
+			if (file.filename() == "engine.lua") continue;
+			const std::string part = "do local function script()\n" + read_file(file) + "\nend end\n";
+			if (text.size() + part.size() > size) return text;
+			text += part;
+		}
+	}
+}
+
+} // namespace
+
+// Set 1 of the plan: what the repository ships, and what the editor puts into a new script.
+ENGINE_TEST(shipped_scripts_have_no_findings)
+{
+	const auto files = shipped_scripts();
+	ENGINE_CHECK(files.size() >= 8);
+	for (const fs::path& file : files) expect_nothing(file.string(), read_file(file));
+	const std::string editor = read_file(source_dir / "Engine/Editor/src/EditorSession.cpp");
+	int found = 0;
+	for (const Literal& literal : literals_of(editor)) {
+		if (!literal.text.starts_with("-- Runs on every entity whose Script component names this script")) continue;
+		++found;
+		expect_nothing("the new script", literal.text);
+	}
+	ENGINE_CHECK_EQ(found, 1);
+}
+
+// Set 2: the scripts agents wrote for the evidence of earlier milestones.
+ENGINE_TEST(evidence_scripts_have_no_findings)
+{
+	const auto files = lua_files(source_dir / "docs/evidence");
+	ENGINE_CHECK(files.size() >= 4);
+	for (const fs::path& file : files) expect_nothing(file.string(), read_file(file));
+}
+
+// Set 2, the rest: every script inside a test, with the findings it should have. Each is a mistake its test makes on
+// purpose, or a true one.
+ENGINE_TEST(scripts_inside_tests_have_the_findings_written_here)
+{
+	struct Expected {
+		const char* file;
+		const char* line; // Of the script.
+		const char* finding;
+		const char* why;
+	};
+	constexpr Expected expected[] = {
+		{"script_runtime_tests.cpp", "self.frozen = not pcall(function() self.offset.x = 5 end)", "read-only-field", "The test: a Vec3 cannot be changed."},
+		{"script_runtime_tests.cpp", "function S:tick(dt, step) if step then self.step() end end", "unset-field",
+			"True: nothing sets self.step. The test never gets there: the engine gives tick no second argument."},
+		{"script_world_tests.cpp", "found[#found + 1] = try(function() e:set_param(\"speed\", \"fast\") end)", "param-type-mismatch",
+			"The test: a parameter is a number or a boolean."},
+	};
+	// Plain Lua, without the engine's names: the parser's tests and this file's own mistakes, sol2's, the fibers'.
+	const std::set<std::string> not_the_engines{"script_check_tests.cpp", "lua_smoke_tests.cpp", "fiber_trial_tests.cpp"};
+	std::vector<int> seen(std::size(expected));
+	int scripts = 0, pieces = 0, refused = 0;
+	for (const auto& entry : fs::recursive_directory_iterator(source_dir / "Tests")) {
+		const std::string file = entry.path().filename().string();
+		if ((entry.path().extension() != ".cpp" && entry.path().extension() != ".h") || not_the_engines.contains(file)) continue;
+		std::string header; // script_benchmark.cpp adds each script's functions to it.
+		for (const Literal& literal : literals_of(read_file(entry.path()))) {
+			if (literal.text.starts_with("local S = { properties = { a = Vec3(0, 0, 0)")) header = literal.text;
+			if (!like_a_script(literal.text)) continue;
+			std::string text = literal.text;
+			if (literal.piece) {
+				++pieces;
+				if (header.empty() || !text.starts_with("function S:")) continue;
+				text = header + text;
+			}
+			const std::string place = file + "(" + std::to_string(literal.line) + ")";
+			const Checked checked = check_script(text);
+			// Scripts that do not compile are what some tests are about; other texts only look like one.
+			if (!checked.not_analysed.empty()) {
+				++refused;
+				continue;
+			}
+			++scripts;
+			for (const Finding& finding : checked.findings) {
+				const auto known = std::find_if(std::begin(expected), std::end(expected), [&](const Expected& e) {
+					return file == e.file && finding.code == e.finding && contains(line_of(text, finding.line), e.line);
+				});
+				if (known == std::end(expected)) report(place, written(finding) + ": " + finding.message);
+				else ++seen[static_cast<std::size_t>(known - std::begin(expected))];
+			}
+		}
+	}
+	for (std::size_t i = 0; i < seen.size(); ++i)
+		if (seen[i] != 1) report(expected[i].line, "found " + std::to_string(seen[i]) + " times");
+	std::printf("%d scripts checked, %d texts are no Lua, %d pieces of a longer text\n", scripts, refused, pieces);
+	ENGINE_CHECK(scripts > 130);
+}
+
+// Set 3: correct code of the kinds that mislead a checker. script_stub_tests runs these scripts.
+ENGINE_TEST(unusual_but_correct_scripts_have_no_findings)
+{
+	const auto files = lua_files(source_dir / "Tests/Scripting/unusual");
+	ENGINE_CHECK(files.size() >= 17);
+	for (const fs::path& file : files) expect_nothing(file.filename().string(), read_file(file));
+}
+
+// One mistake in each script, found where it is and nowhere else, with what to write instead.
+ENGINE_TEST(each_mistake_is_found_at_its_line_and_column)
+{
+	struct Mistake {
+		const char* body; // Of start(), from line 3 on; or, starting with "local", a whole script.
+		const char* finding;
+		const char* suggestion;
+	};
+	constexpr Mistake mistakes[] = {
+		// A name that is not there.
+		{"engine.gmae.win()", "3:8 undefined-field", "game"},
+		{"  engine.game.wn()", "3:15 undefined-field", "win"},
+		{"local g = engine.game\ng.anounce('hi')", "4:3 undefined-field", "announce"},
+		{"local g <const>, h = engine.game, 1\ng.anounce('hi' .. h)", "4:3 undefined-field", "announce"},
+		{"engine['gmae'].win()", "3:8 undefined-field", "game"},
+		{"engine.load_scene('x')", "3:8 undefined-field", "engine.game.load_scene"},
+		{"engine.sound.play('x')", "3:8 undefined-field", ""},
+		{"log.wran('x')", "3:5 undefined-field", "warn"},
+		{"self.entity.postion = Vec3()", "3:13 undefined-field", "position"},
+		{"self.v = self.entity.worldPosition", "3:22 undefined-field", "world_position"},
+		{"local e = self.entity\nlocal p = e.position\nself.v = p.lenght", "5:12 undefined-field", "length"},
+		{"local e\ne = self.entity\nself.v = e.nmae", "5:12 undefined-field", "name"},
+		{"local p = Vec3()\nself.v = (2 * p - p / 2):lenght()", "4:26 undefined-field", "length"},
+		{"local p = -Vec3()\nself.v = p:lenght()", "4:12 undefined-field", "length"},
+		{"self.friend = engine.find('A')\nself.friend:ragdol()", "4:13 undefined-field", "ragdoll"},
+		{"local hit = engine.raycast(Vec3(), Vec3())\nif hit then self.v = hit.entity.nmae end", "4:33 undefined-field", "name"},
+		{"local hit = engine.raycast(Vec3(), Vec3())\nif hit then self.v = hit.postion end", "4:26 undefined-field", ""},
+		{"for _, c in ipairs(self.entity:children()) do c:destory() end", "3:49 undefined-field", "destroy"},
+		{"self.entity:children()[1]:destory()", "3:27 undefined-field", "destroy"},
+		{"for _, t in pairs(engine.game.targets()) do t.vaild = 1 end", "3:47 undefined-field", "valid"},
+		{"if self.entity.dynamc then return end", "3:16 undefined-field", "dynamic"},
+		{"Quat.from_eular(1, 2, 3)", "3:6 undefined-field", "from_euler"},
+		{"self.v = math.flor(2.5)", "3:15 undefined-field", "floor"},
+		{"self.v = math.pow(2, 3)", "3:15 undefined-field", "x ^ y"},
+		{"self.v = ('x'):uper()", "3:16 undefined-field", "upper"},
+		{"self.v = engine.ticks().x", "3:25 undefined-field", ""},
+		{"self.v = self.target.nmae", "3:22 undefined-field", "name"},
+		{"local S = {}\nfunction S:on_hit(other, speed)\n  self.v = other.nmae\nend\nreturn S", "3:18 undefined-field", "name"},
+		{"local S = {}\nfunction S:tick(dt)\n  self.v = dt.x\nend\nreturn S", "3:15 undefined-field", ""},
+		{"local S = {}\nS.tick = function(self, dt)\n  self.v = dt.x\nend\nreturn S", "3:15 undefined-field", ""},
+		{"return { tick = function(self, dt) self.v = self.entity.nmae end }", "1:57 undefined-field", "name"},
+		{"local S = {}\nS.properties = { target = Entity() }\nfunction S:start() self.v = self.target.nmae end\nreturn S", "3:41 undefined-field", "name"},
+		{"local S = {}\nS.__index = S\nfunction S:start() self.v = self.entity.nmae end\nreturn S", "3:41 undefined-field", "name"},
+		{"local S = {}\nS.properties = {}\nfunction S:go() self.v = self.entity.nmae end\nreturn S", "3:38 undefined-field", "name"},
+		{"self.friend = nil\nself.friend = self.entity\nself.v = self.friend.nmae", "5:22 undefined-field", "name"},
+		{"local d = self.entity.dynamc\nif d then return end", "3:23 undefined-field", "dynamic"},
+		{"require('/Game/Scripts/more')\nself.v = Vec3():lenght()", "4:17 undefined-field", "length"},
+		// A global that nothing sets.
+		{"print(coutn)", "3:7 undefined-global", ""},
+		{"local count = 1\nprint(coutn, count)", "4:7 undefined-global", "count"},
+		{"print(points)", "3:7 undefined-global", "self.points"},
+		{"io.write('x')", "3:1 undefined-global", ""},
+		{"dofile('x')", "3:1 undefined-global", "require"},
+		{"self.v = unpack({})", "3:10 undefined-global", "table.unpack"},
+		{"do local a = 1 self.v = a end\nself.v = a", "4:10 undefined-global", ""},
+		{"later()\nlocal function later() end\nlater()", "3:1 undefined-global", ""},
+		{"local S = {}\nfunction S.start() self.v = 1 end\nreturn S", "2:20 undefined-global", ""},
+		// Fields that cannot be set, or not to that.
+		{"local p = Vec3()\np.x = 5", "4:3 read-only-field", ""},
+		{"self.entity.name = 'x'", "3:13 read-only-field", ""},
+		{"self.entity.position = 5", "3:24 assign-type-mismatch", ""},
+		{"self.entity.position = nil", "3:24 assign-type-mismatch", ""},
+		{"self.v, self.entity.rotation = 1, Vec3()", "3:35 assign-type-mismatch", ""},
+		// Arguments.
+		{"engine.game.announce()", "3:13 missing-parameter", ""},
+		{"Vec3(1, 2)", "3:1 missing-parameter", ""},
+		{"self.entity:apply_impulse()", "3:13 missing-parameter", ""},
+		{"engine.horde.damage(Vec3(), 2)", "3:14 missing-parameter", ""},
+		{"engine.game.add_score(1, 'a', 3)", "3:31 redundant-parameter", ""},
+		{"Vec3(1, 2, 3, 4)", "3:15 redundant-parameter", ""},
+		{"engine.game.win(5)", "3:17 redundant-parameter", ""},
+		{"engine.game.announce(5)", "3:22 param-type-mismatch", ""},
+		{"engine.game.announce(engine.game.score())", "3:22 param-type-mismatch", ""},
+		{"engine.game.announce(nil)", "3:22 param-type-mismatch", ""},
+		{"engine.game.add_score(1.5)", "3:23 param-type-mismatch", "math.floor(1.5)"},
+		{"engine.game.add_score(10 / 2)", "3:23 param-type-mismatch", "math.floor(10 / 2)"},
+		{"self.entity:play('Walk', 'fast')", "3:26 param-type-mismatch", ""},
+		{"engine.spawn(self.entity, self.entity)", "3:27 param-type-mismatch", ""},
+		{"Vec3('1', 2, 3)", "3:6 param-type-mismatch", ""},
+		{"Color(1, 1, 1, 'x')", "3:16 param-type-mismatch", ""},
+		{"Entity.damage(self.entity, 'x')", "3:28 param-type-mismatch", ""},
+		// `.` for `:` and the reverse.
+		{"self.entity.destroy()", "3:13 method-call", "self.entity:destroy"},
+		{"self.entity.play('Walk')", "3:13 method-call", "self.entity:play"},
+		{"engine.game:win()", "3:13 method-call", "engine.game.win"},
+		{"log:info('x')", "3:5 method-call", "log.info"},
+		{"self.v = math:floor(1)", "3:15 method-call", "math.floor"},
+		{"print(self.entity:name())", "3:19 method-call", "name"},
+		{"self.open()\nend\nfunction S:open() self.is_open = true", "3:6 method-call", "self:open"},
+		// Callbacks.
+		{"end\nfunction S:on_triger_enter(other)", "4:12 near-callback", "on_trigger_enter"},
+		{"end\nfunction S:onTriggerEnter(other)", "4:12 near-callback", "on_trigger_enter"},
+		{"end\nfunction S:Tick(dt)", "4:12 near-callback", "tick"},
+		{"end\nfunction S:tcik(dt)", "4:12 near-callback", "tick"},
+		{"end\nS.on_hti = function(self) end\nfunction S:x()", "4:3 near-callback", "on_hit"},
+		// Hints.
+		{"self.count = 1\nprint(self.cuont)", "4:12 unset-field", "count"},
+		{"self:opne()\nend\nfunction S:open()", "3:6 unset-field", "open"},
+	};
+	for (const Mistake& mistake : mistakes) {
+		std::string text = mistake.body;
+		if (!text.starts_with("local S = {}") && !text.starts_with("return"))
+			text = "local S = { properties = { points = 5, target = Entity() } }\nfunction S:start()\n" + text + "\nend\nreturn S\n";
+		const Checked checked = check_script(text);
+		report(mistake.body, checked.not_analysed);
+		const std::string found = written(checked.findings);
+		if (found != mistake.finding) report(mistake.body, "found '" + found + "', not '" + mistake.finding + "'");
+		for (const Finding& finding : checked.findings) {
+			if (finding.suggestion != mistake.suggestion)
+				report(mistake.body, "suggests '" + finding.suggestion + "', not '" + mistake.suggestion + "'");
+			if (!printable(finding.message) || finding.message.empty()) report(mistake.body, "its message: " + finding.message);
+			ENGINE_CHECK_EQ(finding.severity == Severity::Hint, finding.code == "unset-field");
+			const auto& codes = engine::scripting::check::finding_codes;
+			ENGINE_CHECK(std::find(std::begin(codes), std::end(codes), finding.code) != std::end(codes));
+		}
+	}
+}
+
+ENGINE_TEST(findings_say_what_is_wrong)
+{
+	const auto message = [](const std::string& body) {
+		const Checked checked = check_script("local S = {}\nfunction S:start()\n" + body + "\nend\nreturn S\n");
+		return checked.findings.size() == 1 ? checked.findings[0].message : std::to_string(checked.findings.size()) + " findings";
+	};
+	ENGINE_CHECK_EQ(message("engine.gmae.win()"), std::string("engine has no 'gmae'; did you mean 'game'?"));
+	ENGINE_CHECK_EQ(message("print(self.entity.postion)"), std::string("an Entity has no 'postion'; did you mean 'position'?"));
+	ENGINE_CHECK_EQ(message("Vec3().x = 1"), std::string("'x' of a Vec3 cannot be set: make a new Vec3 instead"));
+	ENGINE_CHECK_EQ(message("self.entity.position = 5"), std::string("'position' of an Entity takes a Vec3, not a number"));
+	ENGINE_CHECK_EQ(message("engine.game.announce()"), std::string("engine.game.announce needs 1 argument: 'message', a text, is missing"));
+	ENGINE_CHECK_EQ(message("Vec3(1, 2)"), std::string("Vec3 takes (x, y, z) or nothing: 2 arguments are given"));
+	ENGINE_CHECK_EQ(message("engine.game.win(5)"), std::string("engine.game.win takes no arguments: this one is ignored"));
+	ENGINE_CHECK_EQ(message("Vec3(1, 2, 3, 4)"), std::string("Vec3 takes at most 3 arguments: this one is an error"));
+	ENGINE_CHECK_EQ(message("engine.game.give_ammo(2.5)"),
+		std::string("'rounds' of engine.game.give_ammo is a whole number, and 2.5 is a fraction (to Lua, 5.0 and 10 / 2 are too)"));
+	ENGINE_CHECK_EQ(message("self.entity:play('Walk', 'fast')"), std::string("'blend' of Entity:play is a number, not a text; it is ignored, as if it were not given"));
+	ENGINE_CHECK_EQ(message("Color(1, 1, 1, 'x')"), std::string("'a' of Color is a number, not a text"));
+	ENGINE_CHECK_EQ(message("self.entity.destroy()"), std::string("Entity:destroy is called with ':', not '.'"));
+	ENGINE_CHECK_EQ(message("os.exit()"), std::string("scripts have no 'os' (the sandbox)"));
+	ENGINE_CHECK_EQ(message("do local a end print(a)"), std::string("'a' is not set anywhere in this script, so it is nil here; the local 'a' of line 3 ends before it"));
+	// In the order of the text, whatever finds them first.
+	ENGINE_CHECK_EQ(written(check_script("local S = {}\nfunction S:tcik() end\nfunction S:start() print(engine.gmae, coutn) end\nreturn S").findings),
+		std::string("2:12 near-callback, 3:33 undefined-field, 3:39 undefined-global"));
+	ENGINE_CHECK_EQ(message("print(self.other)"), std::string("self.other is read but never set in this script"));
+}
+
+// Beside each rule, the closest thing that it must not touch, because it is right or because it may be.
+ENGINE_TEST(what_is_not_certain_is_not_a_finding)
+{
+	constexpr const char* bodies[] = {
+		// Another script's functions and fields.
+		"local e = engine.find('Door') if e and e.script then e.script:open(1, 2, 3) print(e.script.is_open) end",
+		// Read above where it is set.
+		"print(self.count) self.count = 1",
+		// One of two things, and numbers before vectors.
+		"local e = self.points > 1 and self.entity or { nmae = 1 } print(e.nmae)",
+		"local v = 2 * Vec3() + Vec3() * 2 print(v.x)",
+		"local e = engine.find('A') or self.entity e:destroy()",
+		// Compared with nil, asked for.
+		"if weather ~= nil then weather.stop() end",
+		"if weather then weather.stop() end",
+		"local w = weather or {} print(w)",
+		"if engine.sound then engine.sound.play('x') end",
+		"if engine.game.pause ~= nil then engine.game.pause() end",
+		"if not self.done then print(1) end print(self.done)",
+		"assert(weather).stop()",
+		"if type(weather) == 'table' then weather.stop() end",
+		// Written in some other way.
+		"_G.weather = 1 print(weather)",
+		"_G['weather'] = 1 print(weather)",
+		"load('weather = 1')() print(weather)",
+		"local g = _G g.weather = 1 print(weather)",
+		"for k, v in pairs({ a = 1 }) do _G[k] = v end print(a)",
+		"rawset(_G, 'weather', 1) print(weather)",
+		"rawset(engine, 'sound', {}) print(engine.sound)",
+		"rawset(self, 'sound', {}) print(self.sound)",
+		"for k, v in pairs({ a = 1 }) do self[k] = v end print(self.a)",
+		"local function set(t, k, v) t[k] = v end set(self, 'a', 1) print(self.a)",
+		"local function set(t) t.a = 1 end local hit = engine.raycast(Vec3(), Vec3()) if hit then set(hit) print(hit.a) end",
+		"self.entity.play = function(a, b, c, d) end self.entity.play(1, 2, 3, 4)",
+		"if type(self.points) == 'table' then print(self.points.x) end",
+		"local n = 5 if math.type(n) == 'integer' then print(n) else print(n.x) end",
+		"local t = {} t.e = engine t.e.sound = {} print(engine.sound)",
+		"(function(e) e.sound = {} end)(engine) print(engine.sound)",
+		"getmetatable(Vec3()).lerp = function() end print(Vec3().lerp)",
+		"function Vec3:lerp() end print(Vec3().lerp())",
+		"math.round = function(x) return x end print(math.round(1))",
+		// What another script may have added to Lua's tables, however close to a name of theirs.
+		"print(math.tau, math.mix(1, 2), math.asinh(1), math.acosh(1), math.atanh(1), math.tanh(1), math.sign(1), math.log2(1), math.lg(1), math.atn(1), math.fmin(1, 2))",
+		"print(table.pick({}), table.inset({}), table.sorted({}), table.remove_if({}), string.chars('a'), string.chr(65), string.bytes('a'), coroutine.stats(), utf8.codepoints('a'))",
+		// Asked for through another name, declared or assigned.
+		"local m = engine.sound if m then engine.sound.play('x') end",
+		"local m m = engine.sound if m then engine.sound.play('x') end",
+		"self.m = engine.sound if self.m then engine.sound.play('x') end",
+		"local a = weather local b = a local c = b if c then weather.stop() end",
+		"local v = self.entity.velocty if v ~= nil then print(self.entity.velocty) end",
+		// A field that is not set yet, or that another script sets.
+		"local who = self.target or 'nobody' if who == 'nobody' then print(who:upper()) end self.target = self.entity",
+		"local who = self.target and 'x' or self.entity print(who.name) self.target = self.entity",
+		"self.target = false if self.target then print(self.target.position) end",
+		"local t = self.target or 'x' print(t.position) self.target = nil",
+		// self and the class's functions, given away.
+		"local other = engine.find('A') local function set(t) other.script.set(t) end set(self) print(self.power)",
+		"local function set(t) setmetatable(t, { __index = { power = 7 } }) end set(self) print(self.power)",
+		"self.label = 5 S.show({ label = { x = 1 }, entity = { hp = 1 } }) end function S:show() print(self.label.x, self.entity.hp)",
+		"self.label = 5 local b = { label = { x = 1 }, show = self.show } b:show() end function S:show() print(self.label.x)",
+		"self.label = 5 local b = { label = { x = 1 } } b.show = self.show or print b:show() end function S:show() print(self.label.x)",
+		"self.label = 5 local f = self.show if f then f({ label = { x = 1 } }) end end function S:show() print(self.label.x)",
+		"local _ENV = { print = print, weather = 1 } print(weather)",
+		// A shadowed name.
+		"local engine = { gmae = 1 } print(engine.gmae)",
+		"local Vec3 = function(x) return x end print(Vec3(1))",
+		// A variable that changes, in a loop and in a closure.
+		"local e = self.entity for i = 1, 2 do if i == 2 then print(e.nmae) end e = { nmae = 1 } end",
+		"local e = self.entity local function set() e = { nmae = 1 } end set() print(e.nmae)",
+		"self.thing = self.entity self.thing = { nmae = 1 } print(self.thing.nmae)",
+		// Arguments that cannot be counted, or whose type is not known.
+		"engine.game.add_score(table.unpack({ 1, 'a' }))",
+		"engine.game.add_score(self.points, ...)",
+		"engine.game.add_score(self.points)",
+		"engine.game.add_score(self.rate)", // 1.5, but an entity may have it as 2.
+		"engine.horde.damage(...)",
+		"Vec3(...)",
+		"engine.game.add_score(tonumber('5'))",
+		"engine.game.add_score(math.floor(2.5))",
+		"engine.game.add_score(engine.time() // 1)",
+		"engine.game.announce(('a'):rep(3))",
+		"Vec3(1, table.unpack({ 2, 3 }))",
+		"Vec3((select(2, 1, 2, 3)), 1, 1)",
+		"self.entity:play('Walk', nil, false)",
+		"engine.spawn(self.entity, nil)",
+		"engine.spawn(self.entity, false)",
+		"Color(1, 1, 1)",
+		"self.entity:damage(self.points > 1 and 5 or 'x')", // Refused only sometimes.
+		"Entity.damage(self.entity, 5)",
+		"self.entity.damage(self.entity, 5)",
+		"pcall(self.entity.damage, self.entity, 5)",
+		"self.entity.damage(table.unpack({ self.entity, 5 }))",
+		// Functions of its own with `.`.
+		"self.helper(5) end function S.helper(n) return n",
+		"self.helper({}) end function S:helper() return self.points",
+		"self.helper() end function S:helper() return 1",
+		"self.helper() end function S:helper() return self and self.x",
+		// Words that are no callback's.
+		"end function S:on_start() end function S:on_step() end function S:kick() end function S:stick() end function S:star() end function S:on_hits()",
+		"self:Tick() end function S:Tick()",
+		"self.f = self['tcik'] end function S:tcik()",
+		"end function S.tcik(x)",
+		"end function S:on_triger_enter() end function S:on_trigger_enter()",
+	};
+	for (const char* body : bodies)
+		expect_nothing(body, std::string("local S = { properties = { points = 5, rate = 1.5 } }\nfunction S:start(...)\n") + body + "\nend\nreturn S\n");
+	// Whole scripts.
+	for (const char* text : {
+			 "", "return", "return nil", "return 5", "local S = {}", "local M = {}\nfunction M.go(e) return e.nmae end\nreturn M",
+			 // A base for other scripts, which are to set its fields; and one that the engine does not run.
+			 "local B = {}\nfunction B:go() return self.speed end\nreturn B",
+			 "local B = {}\nfunction B:Start() return self.speed end\nreturn B",
+			 // Not the table that is returned.
+			 "local S = {}\nfunction S:start() print(self.a) end\nS = setmetatable(S, {})\nreturn S",
+			 "local S = {}\nfunction S:start() print(self.a) end\nreturn setmetatable(S, { __index = {} })",
+			 "local S = require('/Game/Scripts/base')\nfunction S:start() print(self.a) end\nreturn S",
+			 "local S = { [1 + 1] = 2 }\nfunction S:start() print(self.a) end\nreturn S",
+			 "local S = { properties = make() }\nfunction make() end\nfunction S:start() print(self.a) end\nreturn S",
+			 // Properties in every form there is.
+			 "local S = {}\nS.properties = { speed = 3 }\nfunction S:start() print(self.speed) end\nreturn S",
+			 "local S = {}\nS['properties'] = { speed = 3 }\nfunction S:start() print(self.speed) end\nreturn S",
+			 "local S = {}\nS.x, S.properties = make()\nfunction make() end\nfunction S:start() print(self.speed) end\nreturn S",
+			 "local S = { properties = {} }\nfor _, n in ipairs({ 'a' }) do S.properties[n] = 1 end\nfunction S:start() print(self.a) end\nreturn S",
+			 "local S = { properties = {} }\nS.properties.rate = 1.5\nfunction S:start() engine.game.add_score(self.rate) end\nreturn S",
+			 // Objects the script makes of its own class.
+			 "local B = {}\nB.__index = B\nfunction B.new(hp) return setmetatable({ entity = { hp = hp } }, B) end\nfunction B:health() return self.entity.hp end\nreturn B",
+			 "local B = {}\nB.__index = B\nfunction B.new(e) return setmetatable({ entity = e }, B) end\nfunction B:Start() self.entity:play('Idle') end\nreturn B",
+			 "local B = {}\nB.__index = B\nfunction B.new() return setmetatable({}, B) end\nfunction B:start() end\nfunction B:on_hit(other) return other.kind end\nreturn B",
+			 // A module may add to the engine's types and Lua's tables.
+			 "require('/Game/Scripts/more')\nprint(Vec3():normalize(), Vec3().length_sq, math.tau, math.flor(1))",
+			 "require('/Game/Scripts/more')\nprint(Vec3():lerp(), math.pow(2, 3))",
+			 // Another script may call a callback too.
+			 "local S = {}\nfunction S:tick(dt) self:tick({ x = 1 }) print(dt.x) end\nreturn S",
+		 })
+		expect_nothing(text, text);
+}
+
+// The player and the games run scripts and never check them: the checker's words are in this program and not in theirs.
+ENGINE_TEST(the_player_does_not_hold_the_checker)
+{
+	const std::string word = std::string("near-") + "callback";
+	const auto holds = [&](const fs::path& program) {
+		const std::string bytes = read_file(program);
+		ENGINE_CHECK(bytes.size() > 100'000);
+		return contains(bytes, word);
+	};
+	ENGINE_CHECK(holds(GAMEENGINE_TEST_THIS_PROGRAM));
+	for (const char* program : {GAMEENGINE_TEST_PLAYERS ""}) {
+		if (!*program) continue;
+		std::printf("%s\n", program);
+		if (holds(program)) report(program, "holds the script checker");
+	}
+}
+
+// The scopes: which local a name means, by what Lua's compiler makes of the same text. Every name that is no local is a
+// global that nothing sets, so a finding.
+ENGINE_TEST(names_mean_the_locals_lua_takes_them_for)
+{
+	Lua lua;
+	std::mt19937 random(20'261'226);
+	const auto pick = [&](std::size_t count) { return random() % count; };
+	const auto name = [&] { return std::string(1, static_cast<char>('a' + pick(4))); };
+	std::size_t globals = 0, locals = 0;
+	for (int round = 0; round < 3000; ++round) {
+		std::string text;
+		int reads = 0;
+		const auto line = [&](const std::string& written) { text += written + "\n"; };
+		const auto block = [&](const auto& self, int depth) -> void {
+			for (std::size_t left = 1 + pick(5); left > 0; --left) {
+				++reads;
+				const std::size_t kind = depth > 4 ? pick(5) : pick(15);
+				switch (kind) {
+				case 0: case 1: line("print(" + name() + ")"); break;
+				case 2: line("local " + name() + " = " + name()); break;
+				case 3: line("local " + name() + ", " + name() + " = " + name()); break;
+				case 4: line("print({ a = " + name() + ", 1 })"); break;
+				case 5: line("do"); self(self, depth + 1); line("end"); break;
+				case 6: line("for " + name() + " = 1, " + name() + " do"); self(self, depth + 1); line("end"); break;
+				case 7: line("for " + name() + ", " + name() + " in pairs(" + name() + ") do"); self(self, depth + 1); line("end"); break;
+				case 8: line("local function " + name() + "(" + name() + ")"); self(self, depth + 1); line("end"); break;
+				case 9: line("print(function(" + name() + ", ...)"); self(self, depth + 1); line("end)"); break;
+				case 10: line("repeat"); self(self, depth + 1); line("until 1 < " + name()); break;
+				case 11: line("while 1 < " + name() + " do"); self(self, depth + 1); line("end"); break;
+				case 12: line("if 1 < " + name() + " then"); self(self, depth + 1); line("elseif 2 < " + name() + " then"); self(self, depth + 1); line("else"); self(self, depth + 1); line("end"); break;
+				case 13: line("local " + name() + " = function() print(" + name() + ") end"); break;
+				default: line("print(" + name() + ".a[" + name() + "])"); break;
+				}
+			}
+		};
+		block(block, 0);
+		const Proto* const compiled = lua.compile(text);
+		if (!compiled) {
+			report(text, lua.error());
+			continue;
+		}
+		std::set<int> wanted;
+		const auto walk = [&](const auto& self, const Proto* function) -> void {
+			for (int i = 0; i < function->sizecode; ++i) {
+				const Instruction code = function->code[i];
+				if (GET_OPCODE(code) != OP_GETTABUP) continue; // Also `up.field` of a local of a function outside this one.
+				if (std::string_view(getstr(function->upvalues[GETARG_B(code)].name)) != "_ENV") continue;
+				const std::string_view key = getstr(tsvalue(&function->k[GETARG_C(code)]));
+				if (key.size() == 1) wanted.insert(luaG_getfuncline(function, i));
+			}
+			for (int i = 0; i < function->sizep; ++i) self(self, function->p[i]);
+		};
+		walk(walk, compiled);
+		const Checked checked = check_script(text);
+		std::set<int> found;
+		for (const Finding& finding : checked.findings)
+			if (finding.code == "undefined-global") found.insert(finding.line);
+		globals += wanted.size();
+		locals += static_cast<std::size_t>(reads) - std::min<std::size_t>(static_cast<std::size_t>(reads), wanted.size());
+		if (found == wanted && checked.not_analysed.empty()) continue;
+		std::string which;
+		for (const int at : wanted) which += (found.contains(at) ? "" : " " + std::to_string(at));
+		which += " |";
+		for (const int at : found) which += (wanted.contains(at) ? "" : " " + std::to_string(at));
+		report(text, "missed | false:" + which + " " + checked.not_analysed);
+		break;
+	}
+	std::printf("%zu lines read a global, %zu do not\n", globals, locals);
+	ENGINE_CHECK(globals > 5000);
+	ENGINE_CHECK(locals > 5000);
+}
+
+ENGINE_TEST(names_the_project_lacks_are_found)
+{
+	const auto list = [](std::vector<std::string> names) {
+		NameList made;
+		made.names = names;
+		made.has = [names](std::string_view name) { return std::find(names.begin(), names.end(), name) != names.end(); };
+		return made;
+	};
+	ProjectNames project;
+	project.scripts = list({"/Game/Scripts/util"});
+	project.assets = list({"/Game/Sounds/ding"});
+	project.scenes = list({"levels/two.scene"});
+	project.actions = list({"Jump", "Fire"});
+	project.axes = list({"move_x"});
+	const std::string wrong = "require('/Game/Scripts/utli')\nlocal a = Asset('/Game/Sounds/dong')\nengine.game.load_scene('levels/tow.scene')\n"
+							  "local i = engine.input\nprint(i.held('Jmup'), i.down('Fier'), i.pressed('Roll'), i.axis('move_z'))\n";
+	const Checked checked = check_script(wrong, project);
+	ENGINE_CHECK_EQ(written(checked.findings), std::string("1:9 unknown-name, 2:17 unknown-name, 3:24 unknown-name, 5:14 unknown-name, 5:30 unknown-name, "
+														   "5:49 unknown-name, 5:65 unknown-name"));
+	ENGINE_REQUIRE(checked.findings.size() == 7);
+	std::vector<std::string> suggested;
+	for (const Finding& finding : checked.findings) suggested.push_back(finding.suggestion);
+	ENGINE_CHECK((suggested == std::vector<std::string>{"/Game/Scripts/util", "/Game/Sounds/ding", "levels/two.scene", "Jump", "Fire", "", "move_x"}));
+	const std::string message = checked.findings[3].message;
+	ENGINE_CHECK_EQ(message, std::string("the project has no action 'Jmup'; did you mean 'Jump'?"));
+	// Not without the project's names, and only for a name that is written out.
+	ENGINE_CHECK_EQ(written(check_script(wrong).findings), std::string());
+	for (const char* fine : {"require('/Game/Scripts/util')", "print(Asset(''), Asset())", "local n = 'x' print(Asset(n), engine.input.held(n), engine.input.held('a' .. n))",
+			 "print(engine.input.held('Jump'), engine.input.axis('move_x'))", "print(pcall(require, 'none'))", "print(pcall(function() return require('none') end))",
+			 "engine.game.load_scene('levels/two.scene')"})
+		ENGINE_CHECK_EQ(fine + written(check_script(fine, project).findings), std::string(fine));
+}
+
+ENGINE_TEST(a_comment_silences_the_line_below_it)
+{
+	const auto found = [](const std::string& comment) { return written(check_script(comment + "\nprint(coutn, engine.gmae)\nprint(coutn)\n").findings); };
+	const std::string global = "2:7 undefined-global", field = "2:21 undefined-field", last = "3:7 undefined-global";
+	const std::string all = global + ", " + field + ", " + last;
+	ENGINE_CHECK_EQ(found("--"), all);
+	ENGINE_CHECK_EQ(found("---@diagnostic disable-next-line"), last);
+	ENGINE_CHECK_EQ(found("---@diagnostic disable-next-line: undefined-global"), field + ", " + last);
+	ENGINE_CHECK_EQ(found("---@diagnostic disable-next-line:undefined-field , undefined-global"), last);
+	ENGINE_CHECK_EQ(found("---@diagnostic disable-next-line: undefined-field it comes later"), global + ", " + last);
+	ENGINE_CHECK_EQ(found("---@diagnostic disable-next-line: read-only-field"), all);
+	ENGINE_CHECK_EQ(found("---@diagnostic disable-next-line: undefined"), all);
+	ENGINE_CHECK_EQ(found("-- @diagnostic disable-next-line"), all);
+	ENGINE_CHECK_EQ(found("--[[-@diagnostic disable-next-line]]"), all);
+}
+
+// Text the parser does not read is no mistake of the script's.
+ENGINE_TEST(what_is_not_analysed_has_no_findings)
+{
+	for (const std::string& text : {"x = coutn" + repeat(" .. coutn", 600), "print(coutn)" + std::string(256 * 1024, ' '), std::string("print(coutn) end"), repeat("do ", 300)}) {
+		const Checked checked = check_script(text);
+		ENGINE_CHECK(checked.findings.empty());
+		ENGINE_CHECK(checked.not_analysed.starts_with("not analysed: "));
+	}
+	ENGINE_CHECK(check_script("print(coutn)" + std::string(1024, ' ')).not_analysed.empty());
+}
+
+// Whatever a script holds, checking it ends, and gives the same twice: cut off, with words of it exchanged, and long
+// texts of one kind.
+ENGINE_TEST(any_text_can_be_checked)
+{
+	std::vector<std::string> texts;
+	for (const fs::path& file : shipped_scripts())
+		if (file.filename() != "engine.lua") texts.push_back(read_file(file));
+	for (const fs::path& file : lua_files(source_dir / "Tests/Scripting/unusual")) texts.push_back(read_file(file));
+	std::vector<std::string> words;
+	for (const std::string& text : texts) {
+		std::string word;
+		for (const char c : text) {
+			if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_') {
+				word += c;
+				continue;
+			}
+			if (!word.empty()) words.push_back(word);
+			word.clear();
+		}
+	}
+	std::mt19937 random(13);
+	int read = 0;
+	std::size_t findings = 0;
+	for (int round = 0; round < 6000; ++round) {
+		std::string text = texts[random() % texts.size()];
+		for (std::size_t changes = 1 + random() % 4; changes > 0; --changes) {
+			std::size_t at = random() % text.size();
+			const auto letter = [&](std::size_t i) { return (text[i] >= 'a' && text[i] <= 'z') || (text[i] >= 'A' && text[i] <= 'Z') || text[i] == '_'; };
+			while (at < text.size() && !letter(at)) ++at;
+			std::size_t end = at;
+			while (at > 0 && letter(at - 1)) --at;
+			while (end < text.size() && letter(end)) ++end;
+			text.replace(at, end - at, words[random() % words.size()]);
+		}
+		const Checked checked = check_script(text);
+		read += checked.not_analysed.empty();
+		findings += checked.findings.size();
+		if (round % 10 == 0) ENGINE_CHECK(check_script(text).findings == checked.findings);
+	}
+	std::printf("%d of 6000 changed scripts are Lua, with %zu findings\n", read, findings);
+	ENGINE_CHECK(read > 2000);
+	ENGINE_CHECK(findings > 2000);
+
+	const auto start = std::chrono::steady_clock::now();
+	int kinds = 0;
+	for (const char* part : {"a() ", "local a ", "a = b ", "a.b = a ", "local a = a ", "print(coutn) ", "engine.gmae() ", "engine.game.wn(1, 2) ", "Vec3(1) ", "do local a = b end ",
+			 "function a() end ", "function a:b() self.c = self.d end ", "a = {b = 1} ", "x = 'a' ", "engine = engine.game ", "self = engine.find('a') ", "local e = engine.find('a') e:x() ",
+			 "---@diagnostic disable-next-line\nprint(q)\n", "io.x() ", "for a, b in pairs(a) do end ", "a[b] = engine ", "if a then b() end "}) {
+		const std::string text = repeat(part, 256 * 1024 / std::strlen(part));
+		const Checked checked = check_script(text);
+		// Lua too has no more than 200 locals in a function, but the parser does not look at meaning.
+		report(part, checked.not_analysed);
+		++kinds;
+	}
+	std::string chain = "local a0 = engine\n"; // Each takes its type from the one below it.
+	for (int i = 9000; i > 0; --i) chain += "a" + std::to_string(i) + "=a" + std::to_string(i - 1) + "\n";
+	chain = "local " + [] { std::string all = "a1"; for (int i = 2; i <= 9000; ++i) all += ",a" + std::to_string(i); return all; }() + "\n" + chain;
+	if (chain.size() < 256 * 1024) report("a chain", check_script(chain).not_analysed);
+	const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+	std::printf("%d long texts in %.2f s\n", kinds + 1, seconds);
+}
+
+#ifdef _WIN32
+ENGINE_TEST(checking_the_deepest_text_fits_half_the_editors_stack)
+{
+	const auto run = [](void* read) -> unsigned {
+		for (const Nesting& nesting : nestings) {
+			// As deep as is read at all.
+			std::size_t good = 1, bad = 1000;
+			while (bad - good > 1) {
+				const std::size_t middle = (good + bad) / 2;
+				(parse(nesting.text(middle), any_size) ? good : bad) = middle;
+			}
+			if (check_script(nesting.text(good)).not_analysed.empty()) ++*static_cast<int*>(read);
+		}
+		for (const char* part : {" + a", ".b", "[1]", " and a", " .. a", "()", ":m()"}) {
+			for (std::size_t times = 500; times > 100; times -= 10) {
+				const std::string text = "x = a" + repeat(part, times);
+				if (!parse(text)) continue;
+				static_cast<void>(check_script(text));
+				break;
+			}
+		}
+		return 0;
+	};
+	int read = 0;
+#ifdef NDEBUG
+	constexpr unsigned stack = 512 * 1024;
+#else
+	constexpr unsigned stack = 768 * 1024; // 640 KB for the worst shape in an unoptimised build, 320 KB in Release.
+#endif
+	const auto thread = reinterpret_cast<HANDLE>(_beginthreadex(nullptr, stack, run, &read, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr));
+	ENGINE_REQUIRE(thread != nullptr);
+	WaitForSingleObject(thread, INFINITE);
+	CloseHandle(thread);
+	ENGINE_CHECK_EQ(read, static_cast<int>(std::size(nestings)));
+}
+#endif
+
+// The plan's targets: under 5 ms for a script of 500 lines, under 50 ms at the size limit. An optimised build's; an
+// unoptimised one takes about ten times as long.
+ENGINE_TEST(a_script_is_checked_in_time)
+{
+	std::string five_hundred = long_script(64 * 1024);
+	std::size_t end = 0;
+	for (int line = 0; line < 500; ++line) end = five_hundred.find('\n', end) + 1;
+	// Whole scripts only, so somewhat more than 500 lines.
+	end = five_hundred.find("\nend end\n", end) + 9;
+	five_hundred.resize(end);
+	const std::string longest = long_script(256 * 1024);
+	ENGINE_CHECK(longest.size() > 250 * 1024);
+	static_cast<void>(check_script("")); // The stub file is read once.
+	const auto median = [](const std::string& text) {
+		std::vector<double> times;
+		for (int i = 0; i < 11; ++i) {
+			const auto start = std::chrono::steady_clock::now();
+			const Checked checked = check_script(text);
+			times.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+			ENGINE_CHECK(checked.not_analysed.empty());
+		}
+		std::sort(times.begin(), times.end());
+		return times[times.size() / 2];
+	};
+	const double at_500 = median(five_hundred), at_limit = median(longest);
+	std::printf("%d lines (%zu bytes): %.2f ms; %d lines (%zu bytes): %.2f ms\n", static_cast<int>(std::count(five_hundred.begin(), five_hundred.end(), '\n')),
+		five_hundred.size(), at_500, static_cast<int>(std::count(longest.begin(), longest.end(), '\n')), longest.size(), at_limit);
+#ifdef NDEBUG
+	ENGINE_CHECK(at_500 < 5.0);
+	ENGINE_CHECK(at_limit < 50.0);
+#endif
+}

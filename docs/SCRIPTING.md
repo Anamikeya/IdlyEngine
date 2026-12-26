@@ -26,8 +26,8 @@ and the error goes to the Message Log and stays marked in the Script Editor. Sto
 the `engine` table, `Vec3`, `Color`, `Quat`, `Entity`, `Asset`, `log`, and the functions the engine calls, with their
 types. Add the `docs/lua` folder to `workspace.library` in your project's `.luarc.json` (`docs/lua/.luarc.json` is an
 example), and annotate a script's class as `---@class Gate : EngineScript` so `self.entity` and the callbacks are typed
-too. `script_stub_tests` fails when a binding and the stubs differ, so a binding added or renamed must be added to the
-file; its first lines say how.
+too. `script_stub_tests` fails when a binding and the stubs differ, in a name or in a type, so a binding added or changed
+must be changed in the file; its first lines say how. The engine's own checker (below) reads the same file.
 
 ## A script is a class
 
@@ -267,6 +267,50 @@ seconds, once.
 The editor records it in every Play (Milestone 13): calls, time, Lua instructions, memory, by script, callback and entity.
 **Window > Script Performance** shows it, during Play and after Stop (`docs/EDITOR_GUIDE.md`, "Write scripts"); an MCP client
 asks with `script_profile` (`docs/MCP.md`, "What scripts cost"); the player writes it at the end of its `--perf-log`. Recording changes nothing a script can see.
+
+## What the checker finds
+
+The engine has a checker of its own that reads a script without running it (Milestone 13, `engine_script_check`). **So far
+it is a library with tests only:** nothing shows its findings yet; the Script Editor, MCP and Package Project get them in
+the next slice. A finding is advice. It never blocks a save, Play or a package.
+
+| Code | What it finds |
+|---|---|
+| `undefined-field` | A name that `engine`, `log`, one of their tables, a type (`Vec3`...) or a value of a known type does not have, also through a local: `engine.gmae`, `self.entity.postion`, `hit.entity.nmae`. For Lua's own tables only a slip that makes no word (`math.flor`, `math.Floor`), or a name of an older Lua (`math.pow`): `math.tau` or `string.chars` may be another script's |
+| `undefined-global` | A global the script reads and never sets, or that the sandbox does not have (`io`, `os`). A local that is out of reach there is named |
+| `read-only-field`, `assign-type-mismatch` | `v.x = 1`; `self.entity.position = 5` |
+| `missing-parameter`, `redundant-parameter`, `param-type-mismatch` | Too few or too many arguments, or one of the wrong type. A whole number is needed for `points`, `rounds` and `count`, and `10 / 2` is a fraction to Lua: write `10 // 2` or `math.floor` |
+| `method-call` | `.` written for `:` (`self.entity.destroy()`), the reverse (`engine.game:win()`), or a field called (`entity:name()`) |
+| `near-callback` | A function whose name is nearly one the engine calls: `on_triger_enter`, `Tick` |
+| `unknown-name` | A script, asset, scene, action or axis, written out in the call, that the project does not have. Not inside a function given to `pcall` |
+| `unset-field` (a hint) | A field of `self` that the script reads and never sets |
+
+To silence a line, write `---@diagnostic disable-next-line: <code>` above it (several codes with commas, or none for
+all). LuaLS uses the same comment, and the same codes for `undefined-global`, `undefined-field`, `assign-type-mismatch` and the
+three about arguments; the others are the engine's own.
+
+**It says only what it is sure of**, so no findings does not mean no mistakes. It is silent when:
+
+- a value may be one of several things: a variable's type is taken over everything the script writes to it, wherever
+  that is, and a field of `self` may always be nil still. What the script's own functions take and give is not followed at all;
+- the script asks first: `if engine.sound then`, `x ~= nil`, `type(x)`, `assert(x)` anywhere in the file, also through a variable
+  (`local m = engine.sound`, then `if m then`). But `if entity.dynamc then`, close to a field's name, is reported;
+- names can arrive unseen: `load`, `_ENV` or `_G` as a value turn off the rule for globals; `self[key] = value` with a key that
+  is worked out, or `self` stored or given to any function but the engine's, those for `self`'s fields; `getmetatable` those for the
+  types; an engine table stored or given away, those for that table; `require`, all for Lua's own tables, and for the engine's tables and types
+  all but slips, as a module may add names (`Vec3.normalize`);
+- the script makes objects of its class (`setmetatable({}, Class)`), or its functions may be called with another `self`
+  (`button.on_click = self.open`): then nothing is taken to be known of `self`, not even `self.entity`, nor of what callbacks get.
+
+It looks at one file, so a correct script can still get a finding when another script has a part in it. A field that **only another script sets** (`door.script.locked =
+true`) gives the hint `unset-field` in the door's script. So set it there first, in `properties` or `start`, or silence the line; `false` or `nil` will do, and
+then nothing is said about what it holds. But a field that this script sets to one kind of thing (`self.target = 0`) and **another script to another**
+(an entity) is taken to hold the first. A name that
+another script adds to **the engine's own tables** (`engine.extra = {}`) is a finding where it is used, unless the script asks for it first; giving it to a function that asks, or returning it, does not count as asking.
+And a **callback that another script calls** with something else than the engine gives is still taken to get
+what the engine gives, unless it asks for the type. Not looked for: what may be `nil`, locals that are never used, and the arguments of
+`string.format` and Lua's other functions. Text over 256 KB, or nested very deeply (a chain of about 500 links such as `a + b + ...` too),
+is "not analysed", which is no finding.
 
 ## The sandbox
 

@@ -1,0 +1,93 @@
+CPU load in percent, every program, just before the times:
+"12/26/2026 22:27:18.693","7.333147"
+"12/26/2026 22:27:19.697","6.137966"
+"12/26/2026 22:27:20.704","7.460468"
+"12/26/2026 22:27:21.710","8.782165"
+"12/26/2026 22:27:22.712","7.149180"
+the first check, which reads the stub file: 0.400 ms
+Gate.lua                                           67 lines    1884 bytes  median   0.067 ms  most   0.150 ms  findings 0
+500 lines of scripts                              558 lines   17676 bytes  median   0.677 ms  most   0.773 ms  findings 0
+  parsing alone                                   558 lines   17676 bytes  median   0.293 ms  most   0.545 ms  findings 0
+scripts up to the size limit                     7987 lines  260818 bytes  median   7.843 ms  most   9.422 ms  findings 0
+  parsing alone                                  7987 lines  260818 bytes  median   2.634 ms  most   3.558 ms  findings 0
+engine.game.wn() again and again                15420 lines  262140 bytes  median  26.333 ms  most  30.655 ms  findings 15420
+a new wrong global on each line                 15180 lines  262130 bytes  median  18.908 ms  most  19.689 ms  findings 15180
+a new local function on each line                5982 lines  262098 bytes  median   6.770 ms  most   7.022 ms  findings 0
+a new field of self on each line                10937 lines  262082 bytes  median  29.714 ms  most  30.475 ms  findings 10933
+types that go up a chain of assignments          9005 lines  213854 bytes  median  16.187 ms  most  22.807 ms  findings 0
+and just after:
+"12/26/2026 22:27:26.239","6.516996"
+"12/26/2026 22:27:27.244","7.312990"
+"12/26/2026 22:27:28.247","7.188831"
+"12/26/2026 22:27:29.252","5.939373"
+"12/26/2026 22:27:30.257","7.195195"
+An unoptimised build:
+the first check, which reads the stub file: 3.937 ms
+Gate.lua                                           67 lines    1884 bytes  median   0.900 ms  most   1.526 ms  findings 0
+500 lines of scripts                              558 lines   17676 bytes  median   6.785 ms  most   8.034 ms  findings 0
+  parsing alone                                   558 lines   17676 bytes  median   2.533 ms  most   2.747 ms  findings 0
+scripts up to the size limit                     7987 lines  260818 bytes  median  94.925 ms  most 135.014 ms  findings 0
+  parsing alone                                  7987 lines  260818 bytes  median  35.106 ms  most  38.483 ms  findings 0
+engine.game.wn() again and again                15420 lines  262140 bytes  median 566.147 ms  most 575.981 ms  findings 15420
+a new wrong global on each line                 15180 lines  262130 bytes  median 398.953 ms  most 399.627 ms  findings 15180
+a new local function on each line                5982 lines  262098 bytes  median  92.901 ms  most  95.537 ms  findings 0
+a new field of self on each line                10937 lines  262082 bytes  median 479.773 ms  most 482.739 ms  findings 10933
+types that go up a chain of assignments          9005 lines  213854 bytes  median 213.981 ms  most 230.974 ms  findings 0
+Stack, Release:
+ 192 KB  x=((1))
+ 192 KB  x={{1}}
+ 192 KB  x={[{[1]=2}]=2}
+ 192 KB  x=a[a[1]]
+ 256 KB  f(f())
+ 320 KB  f{f{}}
+ 256 KB  a:f(a:f())
+  64 KB  x=not not 1
+ 128 KB  x=1^1^1
+ 128 KB  do do  end end
+ 128 KB  while x do while x do  end end
+ 128 KB  repeat repeat  until x until x
+ 128 KB  for i in x do for i in x do  end end
+ 192 KB  if x then if x then  end end
+ 192 KB  local function f() local function f()  end end
+ 192 KB  f(function() f(function()  end) end)
+ 192 KB  x={function() x={function()  end} end}
+ 128 KB  x=(1+(1+1))
+ 256 KB  f{function() local function f() f{function() local function f()  end end} end end}
+ 256 KB  x=f{f(f{f()})}
+ 192 KB  x=f(f().a.b).a.b
+ 192 KB  x=a+a+a
+ 128 KB  x=a.b.b
+ 192 KB  x=a and a and a
+ 128 KB  f()()
+ 128 KB  f:m():m()
+ 128 KB  x=a .. a .. a
+ 320 KB at most
+Stack, unoptimised:
+ 256 KB  x=((1))
+ 384 KB  x={{1}}
+ 384 KB  x={[{[1]=2}]=2}
+ 256 KB  x=a[a[1]]
+ 576 KB  f(f())
+ 576 KB  f{f{}}
+ 576 KB  a:f(a:f())
+ 256 KB  x=not not 1
+ 320 KB  x=1^1^1
+ 512 KB  do do  end end
+ 512 KB  while x do while x do  end end
+ 512 KB  repeat repeat  until x until x
+ 512 KB  for i in x do for i in x do  end end
+ 512 KB  if x then if x then  end end
+ 576 KB  local function f() local function f()  end end
+ 512 KB  f(function() f(function()  end) end)
+ 384 KB  x={function() x={function()  end} end}
+ 256 KB  x=(1+(1+1))
+ 640 KB  f{function() local function f() f{function() local function f()  end end} end end}
+ 576 KB  x=f{f(f{f()})}
+ 576 KB  x=f(f().a.b).a.b
+ 576 KB  x=a+a+a
+ 576 KB  x=a.b.b
+ 576 KB  x=a and a and a
+ 576 KB  f()()
+ 576 KB  f:m():m()
+ 320 KB  x=a .. a .. a
+ 640 KB at most

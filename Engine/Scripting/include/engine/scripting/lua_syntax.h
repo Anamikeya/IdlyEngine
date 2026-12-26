@@ -186,6 +186,8 @@ public:
 	[[nodiscard]] const Stmt& operator[](Id<Stmt> id) const { return stmts_[id.index]; }
 	[[nodiscard]] const Block& operator[](Id<Block> id) const { return blocks_[id.index]; }
 	[[nodiscard]] const Function& operator[](Id<Function> id) const { return functions_[id.index]; }
+	// Every Id<Expr> is below it, for a table of one's own beside the tree.
+	[[nodiscard]] std::size_t expr_count() const noexcept { return exprs_.size(); }
 
 	[[nodiscard]] std::span<const Id<Expr>> all(List<Id<Expr>> list) const { return part(expr_lists_, list); }
 	[[nodiscard]] std::span<const Id<Stmt>> all(List<Id<Stmt>> list) const { return part(stmt_lists_, list); }

@@ -59,3 +59,68 @@ folder that one test says so and passes.
 **The player and the games do not link it:** no link command of `engine_player`, `dead_signal` or the phone's three
 packages names the library (looked up with `ninja -t commands`). Nor does the editor's yet: slice 2c. The test of the shipped file's symbols that criterion 12
 asks for is not written.
+
+# Slice 2b: the rules
+
+`script_check.cpp` (the rules), `api_model.cpp` (what is known of the engine and of Lua's libraries), and the tests in
+`script_check_tests` and `script_stub_tests`. Measured 2026-12-26 on the same PC, Release; the load of the CPU is beside the
+times in `check_probe.txt` (6 to 9 % just before and after). `docs/SCRIPTING.md`, "What the checker finds", has the rules and their limits.
+
+| File | What it is |
+|---|---|
+| `rule_mutations.py`, `rule_mutations.txt` | The rules, the API's reader and the stub file broken in 108 places, one at a time, on copies: which test fails for each |
+| `check_probe.cpp`, `check_probe.cmd`, `check_probe.txt` | Times and stack use, and how to run it again |
+| `bindings.txt` | What the bindings let pass that the stub file forbids: each call that was tried |
+
+**False findings: none over the three sets.** That is what was tried, not a proof for all scripts. The first 14 files of set 3 were written together with
+the rules, and a review then found seven kinds of correct script that got a finding: `Class.properties = {...}`; `self.x or default` before `self.x` is set;
+a class whose objects the script makes itself, with an `entity` of their own; `self` handed on by a function of the script; `local m = engine.sound`
+and then `if m`; plausible additions to Lua's tables (`math.tau`); and `self.target = false` for another script to fill. 107 short scripts
+written around these (a run by hand, not kept): the first 62 gave 81 findings with the old rules, 80 of them false, and none with the new; the other 45, tried
+with the new rules only, gave one, a true one (`add_score(self.n / 2)`). Those that stand for a kind are now in `what_is_not_certain_is_not_a_finding` or in the last 3 files of set 3.
+The mutations show that each part of the rules is tested, not that the rules are right.
+
+| Set | Scripts | Findings |
+|---|---|---|
+| 1. Every `.lua` of `Samples`, `Games` and `Templates`, the stub file, and the New Script text | 7 + 1 + 1 | none |
+| 2. The evidence scripts | 4 | none |
+| 2. The scripts inside tests, taken out of the C++ files by the test | 181 | 3, all expected (below) |
+| 3. Correct but unusual code, `Tests/Scripting/unusual` | 17 | none; each also runs without an error in a real runtime (`script_stub_tests`) |
+
+The three: `self.offset.x = 5` and `e:set_param("speed", "fast")` are mistakes their tests make on purpose. The third is a true one:
+`self.step()` in `Tests/Scripting/script_runtime_tests.cpp`, script `/Game/Scripts/Other` of the test about marks for coroutines, reads a field
+nothing sets. It never runs (it stands under `if step then`, and the engine gives `tick` no second argument), so the test is
+right all the same; it was left as it is. Not in set 2: the plain Lua of the parser's, sol2's and the fibers' tests, which has none of the engine's names,
+10 texts that are no Lua (scripts broken on purpose, and JSON), and pieces of a script that a program puts together, but for those of `script_benchmark.cpp`.
+
+**Beside the sets.** Of Lua's own 33 test files the checker reads 31 (two start with a `#` line). But for `io`, `os` and the like, which
+scripts do not have, it found three things in them, all in `code.lua`: `undef`, compared with but never set, and `f`, twice, called in functions that the
+file compiles and never runs. All three are read and never set, as the finding says. A run by hand, not a test.
+Which local a name means is compared with Lua's compiler on 3,000 random programs (about 570,000 lines): the same on every line.
+Close to each rule there is a list of what it must leave alone (`what_is_not_certain_is_not_a_finding`).
+
+**The stub file against the bindings** (1,140 calls). 594 arguments of a wrong type and 54 calls without a needed one: all
+refused, as the file says. Two things pass, and the bindings were left as they are, as games run with them:
+- 126 optional arguments of a wrong type (`play("Walk", "fast")`): they count as not given. The plan expected them to be refused.
+- One argument too many: ignored by all 69 functions and methods, refused by the 4 types' constructors.
+
+No type in the stub file had to be corrected. One mistake in the checker's own table of Lua's libraries was found this way:
+`math.modf` gives a whole number, not a fraction, where its result fits one.
+
+**Times** (medians; 101 runs for the first two, 11 for the others):
+
+| Text | Check | Of it, parsing |
+|---|---|---|
+| 558 lines, 17,676 bytes | 0.68 ms (most 0.77) | 0.29 ms |
+| 7,987 lines, 260,818 bytes, just under the limit | 7.8 ms (most 9.4) | 2.6 ms |
+| The slowest of 5 texts at the limit made to be slow: 10,937 lines, each with a new wrong field | 30 ms (most 30) | |
+
+The targets are 5 ms for 500 lines and 50 ms at the limit; `a_script_is_checked_in_time` holds them, with no test beside it. So
+256 KB stays the limit: 1 MB would take about 30 ms for ordinary scripts and over 100 ms for the slow one (reasoned from
+these). The first check also reads the stub file, 0.4 ms. An unoptimised build takes about ten times as long, and no target is meant for it.
+
+**Stack** at the parser's depth limit, 27 shapes, in steps of 64 KB: at most 320 KB in Release and 640 KB unoptimised, of the
+1 MB the editor's main thread has. A measurement of these shapes, not a proof for all.
+
+**Who links it:** still only the two test programs. `the_player_does_not_hold_the_checker` looks for a word of the checker in the files `engine_player.exe` and `dead_signal.exe`. No link command of `engine_player`, `dead_signal`, `engine_editor` or the phone's three
+packages names it (`ninja -t commands`). It compiles for Android without a warning; it was not run there.

@@ -19,11 +19,25 @@ target_link_libraries(engine_scripting PUBLIC engine::assets engine::core PRIVAT
 gameengine_target_defaults(engine_scripting)
 set_target_properties(engine_scripting PROPERTIES FOLDER "Engine")
 
-# Reading scripts without running them, for the checker (Milestone 13). A library of its own: the editor will link it, the
-# player and its phone builds do not. It uses neither Lua nor the engine.
+# The script checker (Milestone 13): reads scripts without running them. A library of its own: the editor will link it, the
+# player and its phone builds do not. It uses neither Lua nor the engine; what it knows of the API is docs/lua/engine.lua,
+# put into it here.
+set(_stub "${CMAKE_SOURCE_DIR}/docs/lua/engine.lua")
+set(_stub_source "${CMAKE_CURRENT_BINARY_DIR}/engine_stub.cpp")
+set(_embed "${CMAKE_SOURCE_DIR}/cmake/scripts/embed_text.cmake")
+add_custom_command(OUTPUT "${_stub_source}"
+	COMMAND "${CMAKE_COMMAND}" "-DINPUT=${_stub}" "-DOUTPUT=${_stub_source}" -DNAMESPACE=engine::scripting::check
+		-DNAME=embedded_stub -P "${_embed}"
+	DEPENDS "${_stub}" "${_embed}"
+	VERBATIM)
 add_library(engine_script_check STATIC
+	include/engine/scripting/api_model.h
 	include/engine/scripting/lua_syntax.h
+	include/engine/scripting/script_check.h
+	src/api_model.cpp
 	src/lua_syntax.cpp
+	src/script_check.cpp
+	"${_stub_source}"
 )
 add_library(engine::script_check ALIAS engine_script_check)
 target_include_directories(engine_script_check PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
