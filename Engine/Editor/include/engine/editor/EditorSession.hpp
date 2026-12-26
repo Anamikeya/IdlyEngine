@@ -90,6 +90,20 @@ enum class PlayState { Editing, Playing, Paused };
 // Time spent in fixed ticks, since the session began (see runtime::SimulationTiming).
 using SimulationTiming = runtime::SimulationTiming;
 
+// What the scripts of a run cost (Milestone 13, the speed view): the run going on, or the last one once it is over.
+struct ScriptReport {
+    std::uint64_t run = 0; // Which Play this is, from 1, Restart starting another; 0 when nothing has been played.
+    // Scenes a script loaded in this Play. Each starts the numbers again, so they are the last one's.
+    std::uint64_t scene_loads = 0;
+    std::string scene;                   // play_scene(); empty for one not saved in the project.
+    PlayState state = PlayState::Editing; // Editing: the run is over, and on_stop is in the numbers.
+    bool scripts = false;                // The scene had an entity with a script to run.
+    scripting::ScriptCosts costs;        // Empty unless costs.recording.
+    std::map<EntityId, std::string> names; // Of costs.instances, those on_stop destroyed included.
+    scripting::RuntimeLimits limits;
+    std::size_t memory = 0; // Of all scripts together, in bytes: now, or as the run ended.
+};
+
 // What an import left in the asset folder.
 struct ImportedAsset {
     assets::AssetId id;
@@ -135,7 +149,10 @@ class EditorSession {
     std::shared_ptr<const gameplay::InputBindings> play_input_;
     std::string physics_error_; // Last runtime physics failure; Play is paused when one occurs.
     std::uint64_t play_sessions_ = 0;
-    SimulationTiming timing_;
+    SimulationTiming timing_, timing_before_run_; // The second as the last Play began.
+    bool record_scripts_ = true;
+    std::uint64_t play_runs_ = 0, play_scene_loads_ = 0;
+    std::optional<ScriptReport> last_script_report_; // Of the run that ended last; script_report() asks a running one itself.
     runtime::FrameTiming frame_timing_;
     SelectionSet selection_;
     std::uint64_t frame_ = 0;
@@ -587,6 +604,9 @@ public:
     // The open scene's file: the one last saved or loaded; empty for a new scene.
     const std::filesystem::path &document() const { return document_; }
     const SimulationTiming &timing() const { return timing_; }
+    // The same since the last Play or Restart, scenes its scripts loaded included, and after Stop until the next one
+    // (Milestone 13). Its longest times are 0: see SimulationTiming::since.
+    SimulationTiming run_timing() const { return timing_.since(timing_before_run_); }
     // The game the running scene's behaviors set up; null in edit mode and for scenes without one.
     gameplay::Game *game() const;
     // What the last frame drew of the horde (Milestone 9); nothing outside Play.
@@ -966,6 +986,12 @@ public:
     const std::vector<scripting::ScriptError> &recent_script_errors() const { return recent_script_errors_; }
     // The entities whose scripts run, ascending; empty outside Play.
     std::vector<EntityId> script_instances() const;
+    // What each script costs (Milestone 13): the run's, and after Stop the last run's until the next Play, with the last
+    // `recent_ticks` ticks one by one (at most scripting::max_recorded_ticks).
+    ScriptReport script_report(std::size_t recent_ticks = 0) const;
+    // Whether runs record it, from the next Play on: they do unless told otherwise (--perf-run, whose times are compared
+    // with those of older versions).
+    void set_script_recording(bool on) { record_scripts_ = on; }
     // A field of a running script's `self`, when it holds a plain value.
     std::optional<scripting::Value> script_field(EntityId, std::string_view name) const;
 
@@ -1011,7 +1037,7 @@ private:
     std::array<double, 16> attachment_correction(EntityId id, const std::function<std::optional<EntityRecord>(EntityId)> &records) const;
     void keep_events(std::vector<animation::AnimationEvent> events);
     std::optional<runtime::SceneView::RagdollBuild> ragdoll_build(EntityId, std::string &problem) const;
-    // on_stop for the run's scripts, before the run ends.
+    // on_stop for the run's scripts, before the run ends, and what they cost kept for script_report().
     void stop_scripts();
     void collect_script_messages();
     std::vector<scripting::ScriptError> script_errors_;

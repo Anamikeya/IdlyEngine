@@ -669,6 +669,33 @@ Started 2026-12-26, after Milestone 12's last slice (`8886570`). Each slice adds
   failed 1 and 3 time-limited tests that run no script (`editing_` and `opening_and_saving_twenty_thousand_pieces_meets_its_times`,
   `a_thousand_agents_step_quickly`) while other sessions' programs used the CPU; the third, on a quiet PC, passed 1,218 of 1,218.
 
+**Slice 1b, the report: done 2026-12-26.** Evidence in `docs/evidence/m13-profile/` (its second part). Ryzen 7 5800X, Release,
+on a PC that was not quiet (load 20 to 79 % in the files; what is compared was run in turn).
+- **What there is:** the MCP tool `script_profile`, `EditorSession::script_report()` behind it, `script_cost` lines in the
+  perf logs, and `stat timings` for the current Play. The editor records in every Play and Simulate, in a timed run only with
+  the new switch `--perf-scripts`; the player only with `--perf-log`, its timed runs included, as decision 1 has it.
+- **One call names the slow script, its callback and its entity: met,** in tests and in `slow_script.txt`, while paused and
+  after Stop.
+- **The unexplained rest on the Mover scene: 5.19 %** (median of 10, 5.10 to 5.36; limit 10 %): **met**. A test asks it of every run.
+- **A spawn's work is counted once: met:** the parts add up to the whole, and the load a spawn makes is in the spawner's total only.
+- **What recording costs is not settled (criterion 6, 100 ns a call).** `script_benchmark` gave 55 to 57 ns on the empty script in
+  every series, but on Mover 109, 135 (the reviewer's) and 121 ns in series of 5 rounds, and 68 in one of 15, whose single rounds run
+  from -75 to 256; slice 1a had 94 on a quiet PC. In the editor on the Mover scene the medians say 120 to 145 ns a scripted entity,
+  one pair of runs anything from -200 to 332. **Criterion 6 is not met until it is measured again on a quiet PC, before the
+  milestone ends.**
+- **Choices.** The numbers are those of the last scene of the last run: a scene a script loads starts them again, and the answer says
+  how many came before. `on_stop` comes last, with no share, and an entity's part of it is beside its cost, not in it. `ticks`
+  looks back by script only, as callbacks and entities are not kept tick by tick. Instructions of a script with coroutines are given
+  as measured, not as repeating.
+- **After the review:** after Stop an entity slow only in `on_stop` was named as the costliest; its `on_stop` is now recorded apart, and
+  an entity that `on_stop` destroys stays in the report with its name. The player's perf log is about the last run that was played, not the one
+  waiting behind the start screen. It says a hot reload (`reloads`, `since_tick`), and marks `about` on entities too.
+- **For slice 1c:** `script_report()` has the names and the limits, `ScriptProfile::share()` the share.
+- Twelve new tests; of the parts broken on purpose, one at a time, each is noticed by a test but one, a check without effect, now
+  gone (`mutations.txt`). No warnings on Windows or Android; one that slice 1a left in the Android build of
+  `script_runtime_tests.cpp` is gone. **Full suite 1,231 of 1,231** (1,219 before) in 58 s, the reference JSON and Dead Signal in it.
+  Nothing ran on a device.
+
 Not checked while drafting: what a clock read costs on this PC, script costs since Milestone 12's library charges,
 fibers in practice, how sol2's plain functions treat extra arguments, how LuaLS does on our scripts, the web claims
 (sizes and licences), the lines marked *(once)*, and anything on the phone.

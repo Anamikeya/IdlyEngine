@@ -137,6 +137,7 @@ sentence saying why; an unknown tool or a broken message is a JSON-RPC error.
 | | `script_check` | Compiles `text` as the script would be, without saving: `{"ok":false,"error":...,"line":n}` or its declared properties and callbacks. A script not made yet is named by the path `script_write` will give it (`"Scripts/Door.lua"`), so a new script can be checked first; the result then says `"new": true`. A graph's text is read as it would be saved: `{"ok":false,"kind":"animgraph","error":...,"line":n}`, or `"ok":true` with its `start`, `states` (name, kind, clips, loop), `parameters` (name, type, `from`), `transitions` (each as its line) and `clips`. With `model` (a model's path or id) it also gives `missing_clips`: each state whose clip the model lacks, which would hold the rest pose |
 | | `script_write` | Checks `text`, then saves it; in Play the running scripts reload it. A new `Scripts/<name>.lua` is created; overwriting an existing script needs `confirm: true`, and the result holds its `previous_text`. Text that does not compile is not saved. Not an undo step. A graph is written the same way, comments kept: a new one is created by its extension (`"Animation/Hero.animgraph"`, any folders), text that does not read is not saved, and the animators using it start it again from the next frame, in Play too |
 | Play | `game_state` | In Play, the running game's state as the headless runner writes it (`docs/PLAYER.md`, "Headless"), with its `animators` (each graph's state, clip and parameters) and with `content_problems` from the last frame the editor drew (an animator that cannot play, an animator's graph that cannot be read or names a clip its model lacks); while editing, `{"play_state":"editing"}` |
+| | `script_profile` | What each script of the run costs, the costliest first, while it runs and after Stop until the next Play: `by` `script` (default; each row also names its costliest callback and entity), `callback` or `instance`; `sort` by `time` (default), `instructions` or `allocations`; only the last `ticks` (1 to 300, by script only), one `script`, at most `limit` rows (20). See "What scripts cost" below |
 | | `play` | Starts Play and the game, as the Play button does but without taking the mouse; resumes when paused |
 | | `stop`, `pause` | Stop (the editor scene is as it was) and Pause |
 | | `step` | Runs `ticks` fixed ticks (1/60 s each) of the game, then leaves it paused |
@@ -194,6 +195,45 @@ it, while it runs, and the running game's set has another than the edited scene'
 
 The mesh is drawn at each placement, not at the entity: a set with no placements shows nothing. Each placement collides by
 `collide`: the model's box, its convex hull or its triangles. The set must stand still for that: no Rigid Body that moves on it or above it.
+
+### What scripts cost
+
+The editor records what scripts cost in every Play and Simulate (Milestone 13), so `script_profile` can be asked at any
+moment, and after Stop, about what already happened. One call finds a slow script: the first row is the costliest, with
+`costliest_callback` and `costliest_instance` (entity and name) in it.
+
+```text
+run            number (each Play and Restart is one), scene ("" when not saved in the project), state playing, paused
+               or stopped; scenes_before when a script loaded another scene: the numbers are the last scene's only
+tick           the time of the ticks and its parts, each as ms, ms_a_tick and share_percent: callbacks, applying (what
+               scripts changed, put into the scene), loading (scripts a spawn needed first) and unexplained_rest; the
+               longest tick, and the heaviest: the budget it used of the 20 million instructions a tick may run
+rows           each with "repeats" (calls, failures, skipped, instructions, library work: the same whenever the run is)
+               and "measured" (time and bytes, which are not)
+left_out       rows past the limit; by instance also those that are gone
+outside_the_ticks   loading at the start and for hot reloads, and on_stop with all it did
+memory         of all scripts together, against its limit
+```
+
+- **`own` and `total`.** A script that spawns applies what waits and may load another script inside its own call. That is in
+  its `total_ms` but not in its `own_ms`; applying and loading have their own parts of `tick`. So the `own_ms` of the
+  callbacks and the parts add up to the ticks' time, and nothing is counted twice. Rows are sorted and shares made by own cost.
+- **Instructions are not time.** A raycast, `engine.find` or a spawn takes time and hardly any instructions; compare
+  instructions to see whether a change made a script do less, and time to see whether it matters. `library_work` is what the
+  C library's work counts as in the budget (`docs/SCRIPTING.md`, "The sandbox").
+- **`budget_used` is not the sum of the rows.** The budget counts in thousands, and with long strings as table keys it can
+  be far lower (`docs/architecture/010-scripting.md`).
+- **`calls_that_freed_memory`:** Lua clears memory in whichever call comes when it is due, so a `longest_ms` may be that.
+- **A script that calls another's function** through `Entity.script` pays for it itself.
+- **`on_stop`** is no part of the ticks: by callback it comes last, marked `outside_the_ticks`, without a share. An entity's
+  row has its part beside its cost, not in it, as `on_stop_ms`, so Stop changes neither the numbers nor the order. An entity its own
+  `on_stop` destroys is still listed.
+- **A script saved while it runs** starts its row again (`hot_reloads`, `since_tick`), and its share is of the ticks since.
+- **`about`:** the script uses coroutines, whose instructions are counted in steps of 1,000, so they are under `measured`.
+- An entity that is gone is counted in its script's `removed_instances`; past 10,000 living at once, new ones share one sum
+  (`left_out`, `instances_past_10000`; `on_stop` is in that one).
+- `{"recorded": false}` with a `note`: nothing was played, no entity has a script, or the editor was started for a timed run
+  (`--perf-run`) without `--perf-scripts`.
 
 ## Safety
 

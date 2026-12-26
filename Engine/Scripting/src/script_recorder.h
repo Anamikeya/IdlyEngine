@@ -64,10 +64,13 @@ public:
 			free_.pop_back();
 		}
 		rows_[std::size_t(row)] = {{}, entity, script, 1, {}};
+		if (std::size_t(row) < stop_costs_.size()) stop_costs_[std::size_t(row)] = {};
 		return row;
 	}
+	// Not one that on_stop removes: the report is of the run as it ended, whoever cleans up after it.
 	void detach(int script, int row)
 	{
+		if (stopping_) return;
 		--at(script).living;
 		++at(script).removed_instances;
 		if (row == no_row) { // Its part of `others` is not known apart.
@@ -76,6 +79,7 @@ public:
 		}
 		Row& gone = rows_[std::size_t(row)];
 		at(script).removed += gone.cost;
+		at(script).removed += stop_cost_of(row);
 		gone.living = 0;
 		free_.push_back(row);
 	}
@@ -92,7 +96,7 @@ public:
 		s.tick_time_before = tick_total_.time;
 		++s.restarts;
 		for (Row& row : rows_)
-			if (row.living && row.script == script) row.cost = {};
+			if (row.living && row.script == script) row.cost = {}; // on_stop comes after the last reload.
 	}
 
 	// ---- Ticks ----
@@ -241,7 +245,13 @@ public:
 			}
 		}
 		for (const Row& row : rows_)
-			if (row.living) out.instances.push_back({row.entity, scripts_[std::size_t(row.script)].name, whole(row.cost)});
+			if (row.living) {
+				InstanceProfile& instance = out.instances.emplace_back();
+				instance.entity = row.entity;
+				instance.script = scripts_[std::size_t(row.script)].name;
+				instance.cost = whole(row.cost);
+				instance.on_stop = whole(stop_cost_of(static_cast<int>(&row - rows_.data())));
+			}
 		std::sort(out.instances.begin(), out.instances.end(), [](const auto& a, const auto& b) { return a.entity < b.entity; });
 		out.other_instances = others_living_;
 		out.others = whole(others_);
@@ -293,7 +303,14 @@ private:
 		bool nested = false;
 	};
 
-	CallCost& cost_of(int row) { return row == no_row ? others_ : rows_[std::size_t(row)].cost; }
+	CallCost& cost_of(int row)
+	{
+		if (row == no_row) return others_;
+		if (!stopping_) return rows_[std::size_t(row)].cost;
+		if (stop_costs_.size() < rows_.size()) stop_costs_.resize(rows_.size());
+		return stop_costs_[std::size_t(row)];
+	}
+	[[nodiscard]] CallCost stop_cost_of(int row) const { return std::size_t(row) < stop_costs_.size() ? stop_costs_[std::size_t(row)] : CallCost{}; }
 	Script& at(int script) { return scripts_[std::size_t(script)]; }
 	TickProfile& slot() { return recent_[slot_]; }
 	CallCost& recent_of(Script& s)
@@ -355,6 +372,7 @@ private:
 	std::vector<Frame> frames_; // Innermost last.
 	std::vector<Script> scripts_;
 	std::vector<Row> rows_;
+	std::vector<CallCost> stop_costs_; // What on_stop cost each of rows_, apart from the ticks; as long as it needs to be.
 	std::vector<int> free_; // Rows of removed instances, for new ones.
 	std::size_t others_living_ = 0;
 	CallCost others_;

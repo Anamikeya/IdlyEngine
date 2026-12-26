@@ -18,6 +18,22 @@ bool names(std::string_view clip, std::string_view part) {
 }
 }
 
+SimulationTiming SimulationTiming::since(const SimulationTiming &before) const {
+    SimulationTiming out;
+    out.ticks = ticks - before.ticks;
+    out.effect_updates = effect_updates - before.effect_updates;
+    out.physics = physics - before.physics;
+    out.gameplay = gameplay - before.gameplay;
+    out.animation = animation - before.animation;
+    out.effects = effects - before.effects;
+    out.scripts = scripts - before.scripts;
+    out.horde = horde - before.horde;
+    out.horde_navigation = horde_navigation - before.horde_navigation;
+    out.slow_updates = slow_updates - before.slow_updates;
+    out.dropped = dropped - before.dropped;
+    return out;
+}
+
 PlaySession::PlaySession(GameContent &content, Options options) : content_(content), options_(options) {}
 PlaySession::~PlaySession() = default;
 
@@ -46,6 +62,7 @@ Result<std::unique_ptr<PlaySession>> PlaySession::start(const SceneSnapshot &sna
     setup.loader = content.script_loader();
     setup.names = content.script_names();
     setup.input = run->options_.input;
+    setup.record = run->options_.record_scripts;
     // What scripts read of the animation graphs (Milestone 11): the run's animation system as it stands.
     setup.graphs = [raw = run.get()](EntityId id) { return raw->graph_view(id); };
     run->scripts_ = scripting::ScriptWorld::create(run->scene_, run->bus_, *run->physics_, run->game_.get(), fixed_step, std::move(setup));

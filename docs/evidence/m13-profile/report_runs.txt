@@ -1,0 +1,72 @@
+CPU load before: 21 %
+
+editor_remote_tests --run scripts_leave_under_a_tenth_of_their_time_unexplained, 10 runs
+  script_stress.scene, 600 ticks: scripts 1.5229 ms a tick; callbacks 65.4 %, applying 29.4 %, unexplained 5.19 %
+  script_stress.scene, 600 ticks: scripts 1.5201 ms a tick; callbacks 65.1 %, applying 29.5 %, unexplained 5.36 %
+  script_stress.scene, 600 ticks: scripts 1.5192 ms a tick; callbacks 65.4 %, applying 29.4 %, unexplained 5.24 %
+  script_stress.scene, 600 ticks: scripts 1.5373 ms a tick; callbacks 65.7 %, applying 29.2 %, unexplained 5.12 %
+  script_stress.scene, 600 ticks: scripts 1.5744 ms a tick; callbacks 65.9 %, applying 28.9 %, unexplained 5.17 %
+  script_stress.scene, 600 ticks: scripts 1.5431 ms a tick; callbacks 65.3 %, applying 29.6 %, unexplained 5.10 %
+  script_stress.scene, 600 ticks: scripts 1.5165 ms a tick; callbacks 65.4 %, applying 29.4 %, unexplained 5.18 %
+  script_stress.scene, 600 ticks: scripts 1.5224 ms a tick; callbacks 65.4 %, applying 29.3 %, unexplained 5.29 %
+  script_stress.scene, 600 ticks: scripts 1.5354 ms a tick; callbacks 65.3 %, applying 29.6 %, unexplained 5.15 %
+  script_stress.scene, 600 ticks: scripts 1.5157 ms a tick; callbacks 65.4 %, applying 29.3 %, unexplained 5.26 %
+  unexplained rest: median 5.19 %, 5.10 to 5.36 (limit 10)
+
+engine_editor --hidden --scene script_stress.scene --perf-run 5 [--perf-scripts], 10 runs each, in turn
+  recording off: script_tick_ms_mean 1.8472
+  recording on: script_tick_ms_mean 1.8613, rest 5.62 %
+  recording off: script_tick_ms_mean 1.8231
+  recording on: script_tick_ms_mean 1.8763, rest 5.87 %
+  recording off: script_tick_ms_mean 1.8715
+  recording on: script_tick_ms_mean 1.9179, rest 5.98 %
+  recording off: script_tick_ms_mean 1.8308
+  recording on: script_tick_ms_mean 1.8553, rest 5.64 %
+  recording off: script_tick_ms_mean 1.8307
+  recording on: script_tick_ms_mean 1.9054, rest 5.63 %
+  recording off: script_tick_ms_mean 1.8415
+  recording on: script_tick_ms_mean 1.9210, rest 6.20 %
+  recording off: script_tick_ms_mean 1.9154
+  recording on: script_tick_ms_mean 2.0169, rest 6.22 %
+  recording off: script_tick_ms_mean 2.0278
+  recording on: script_tick_ms_mean 1.9275, rest 5.92 %
+  recording off: script_tick_ms_mean 1.8831
+  recording on: script_tick_ms_mean 1.9292, rest 6.02 %
+  recording off: script_tick_ms_mean 1.8891
+  recording on: script_tick_ms_mean 1.9937, rest 6.04 %
+  medians: off 1.8593, on 1.9195, on less off +0.0601 ms a tick, +120 ns a scripted entity (one pair -200 to 208)
+
+The player's lines: engine_player --hidden --project Samples/PhysicsShooter --perf-run 20 --perf-ticks 300
+  script_instances 2
+  script_tick_ms_mean 0.0586387
+  script_tick_ms_max 0.267
+  script_frame_ms_mean 0.00724801
+  script_frame_ms_p99 0.0786
+  script_frame_ms_max 0.267
+  script_costs_scene physics_shooter.scene
+  script_costs_ticks 300
+  script_costs_all_ms_a_tick 0.057132
+  script_costs_callbacks_ms_a_tick 0.0527337
+  script_costs_applying_ms_a_tick 0.000470667
+  script_costs_loading_ms_a_tick 0
+  script_costs_rest_ms_a_tick 0.00392767
+  script_costs_rest_percent 6.87472
+  script_costs_outside_loading_ms 0.1506
+  script_costs_outside_on_stop_ms 0
+  script_costs_heaviest_tick 3
+  script_costs_heaviest_tick_budget_used 1000
+  script_costs_tick_budget 20000000
+  script_costs_longest_tick 238
+  script_costs_longest_tick_ms 0.2652
+  script_costs_memory_bytes 176907
+  script_costs_memory_limit_bytes 268435456
+  script_cost callback=tick percent=75.9288 own_ms=13.0139 total_ms=13.0139 longest_ms=0.2212 longest_tick=150 calls=300 failures=0 skipped=0 instructions=80565 library_work=0 allocated=720768 freed=303986 about=0 script=/Game/Scripts/Gate
+  script_cost callback=tick percent=16.2571 own_ms=2.7864 total_ms=2.7864 longest_ms=0.2207 longest_tick=238 calls=300 failures=0 skipped=0 instructions=10500 library_work=0 allocated=128400 freed=501008 about=0 script=/Game/Scripts/Button
+  script_cost callback=start percent=0.102686 own_ms=0.0176 total_ms=0.0176 longest_ms=0.0176 longest_tick=1 calls=1 failures=0 skipped=0 instructions=6 library_work=0 allocated=479 freed=192 about=0 script=/Game/Scripts/Gate
+  script_cost callback=start percent=0.0128358 own_ms=0.0022 total_ms=0.0022 longest_ms=0.0022 longest_tick=1 calls=1 failures=0 skipped=0 instructions=7 library_work=0 allocated=95 freed=0 about=0 script=/Game/Scripts/Button
+  script_instance_cost entity=87 own_ms=13.0315 total_ms=13.0315 longest_ms=0.2212 longest_tick=150 calls=301 failures=0 skipped=0 instructions=80571 library_work=0 allocated=721247 freed=304178 about=0 script=/Game/Scripts/Gate
+  script_instance_cost entity=88 own_ms=2.7886 total_ms=2.7886 longest_ms=0.2207 longest_tick=238 calls=301 failures=0 skipped=0 instructions=10507 library_work=0 allocated=128495 freed=501008 about=0 script=/Game/Scripts/Button
+  script_costs_left_out 0
+  script_costs_instances_left_out 0
+
+CPU load after: 39 %

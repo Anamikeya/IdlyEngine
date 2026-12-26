@@ -539,7 +539,7 @@ int run_player(int argc, wchar_t **argv) {
             return fatal("The game's materials folder (" + path_text(exe_folder / "materials") + ") has no " + std::string(name) + ". Copy the whole folder the game came in.");
     }
 
-    auto opened = PlayerGame::open(std::move(files.value()));
+    auto opened = PlayerGame::open(std::move(files.value()), !args.perf_log.empty()); // What scripts cost goes in the perf log alone.
     if (!opened) return fatal(opened.error().message);
     auto &game = *opened.value();
     for (const auto &m : game.take_messages()) log.write("game", m);
@@ -851,6 +851,7 @@ int run_player(int argc, wchar_t **argv) {
         if (perf_run_start)
             more << "perf_run_s " << std::chrono::duration<double>(std::chrono::steady_clock::now() - *perf_run_start).count() << "\nphase "
                  << (game.game() ? gameplay::to_string(game.game()->phase()) : "none") << '\n';
+        if (const auto scripts = game.script_costs()) write_script_costs(more, scripts->scene, scripts->costs, scripts->limits, scripts->memory);
     }
     log.write("stop", "The game ended normally");
     return 0;

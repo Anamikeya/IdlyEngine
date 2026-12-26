@@ -477,7 +477,7 @@ Press the backtick key to open the Console. Suggestions appear as you type, `Tab
 | Type | Effect |
 |---|---|
 | `help` | List everything, or add a word to search |
-| `stat fps`, `stat timings`, `stat none` | Show or hide performance numbers |
+| `stat fps`, `stat timings`, `stat none` | Show or hide performance numbers. The physics, gameplay, animation, particle and script times are means of the current Play, or of the last one after Stop (since Milestone 13; before, of every Play since the editor started) |
 | `show collision` | Toggle collider outlines |
 | `asset.resolve /Game/Textures/Brick` | Show the asset a package name finds, and any redirectors on the way |
 | `camera.speed 5` | Set a value. A name alone shows the current value |

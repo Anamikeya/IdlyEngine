@@ -624,3 +624,129 @@ ENGINE_TEST(the_perf_log_splits_the_counted_frames_and_times_the_start)
 	ENGINE_CHECK(!contains(plain, "session_frame"));
 	fs::remove_all(folder);
 }
+
+// Milestone 13, slice 1b: the perf log's lines for what scripts cost, from numbers made up here.
+ENGINE_TEST(the_perf_log_names_the_costliest_callbacks_and_instances)
+{
+	using namespace std::chrono_literals;
+	using scripting::CallCost;
+	const auto cost = [](std::chrono::nanoseconds own, std::uint64_t calls, std::uint64_t instructions) {
+		CallCost c;
+		c.calls = calls;
+		c.own.time = own;
+		c.own.instructions = instructions;
+		c.total = c.own;
+		c.longest = 1ms;
+		c.longest_tick = 7;
+		return c;
+	};
+	scripting::ScriptCosts costs;
+	costs.recording = true;
+	costs.ticks = 10;
+	costs.tick.time = 100ms;
+	costs.applying.time = 20ms;
+	costs.rest.time = 5ms;
+	costs.stopping.time = 60ms;
+	costs.heaviest_tick = 7;
+	costs.heaviest_budget_used = 5000;
+	auto& mover = costs.scripts.emplace_back();
+	mover.script = "/Game/Scripts/Big Mover";
+	mover.ticks = 10;
+	mover.tick_time = 100ms;
+	mover.callbacks = {{"start", cost(1ms, 2, 10)}, {"tick", cost(50ms, 20, 900)}, {"on_stop", cost(60ms, 2, 5)}};
+	mover.loading.own.time = 4ms;
+	for (EntityId id = 1; id <= 25; ++id) costs.instances.push_back({id, mover.script, cost(std::chrono::milliseconds(id), 1, 1), {}});
+	std::ostringstream out;
+	write_script_costs(out, "levels/one two.scene", costs, scripting::RuntimeLimits{}, 1234);
+	const auto text = out.str();
+	for (const char* line : {"script_costs_scene levels/one two.scene\n", "script_costs_ticks 10\n", "script_costs_all_ms_a_tick 10\n", "script_costs_callbacks_ms_a_tick 7.1\n",
+			"script_costs_applying_ms_a_tick 2\n", "script_costs_loading_ms_a_tick 0.4\n", "script_costs_rest_ms_a_tick 0.5\n", "script_costs_rest_percent 5\n",
+			"script_costs_outside_on_stop_ms 60\n", "script_costs_heaviest_tick 7\n", "script_costs_heaviest_tick_budget_used 5000\n", "script_costs_memory_bytes 1234\n",
+			"script_cost callback=tick percent=50 own_ms=50 total_ms=50 longest_ms=1 longest_tick=7 calls=20 failures=0 skipped=0 instructions=900 library_work=0 allocated=0 freed=0 about=0 script=/Game/Scripts/Big Mover\n",
+			"script_cost callback=on_stop own_ms=60", "script_costs_left_out 0\n", "script_costs_instances_left_out 5\n"})
+		if (!contains(text, line)) engine::test::report_failure(__FILE__, __LINE__, std::string("no line: ") + line + " in\n" + text);
+	// The costliest first.
+	ENGINE_CHECK(text.find("callback=on_stop") < text.find("callback=tick") && text.find("callback=tick") < text.find("callback=start"));
+	ENGINE_CHECK(contains(text, "script_instance_cost entity=25 ") && contains(text, "script_instance_cost entity=6 ") && !contains(text, "script_instance_cost entity=5 "));
+	ENGINE_CHECK(text.find("entity=25 ") < text.find("entity=24 "));
+	// A script with coroutines whose totals a hot reload started again: both said, for its entities as well, and an
+	// entity's on_stop beside its cost, not in it: entity 30 is behind 25, though its on_stop took longest of all.
+	auto& waits = costs.scripts.emplace_back();
+	waits.script = "/Game/Scripts/Waits";
+	waits.about = true;
+	waits.restarts = 2;
+	waits.restarted_tick = 6;
+	waits.ticks = 4;
+	waits.tick_time = 40ms;
+	waits.callbacks = {{"tick", cost(20ms, 4, 90)}};
+	costs.instances.push_back({30, waits.script, cost(20ms, 4, 90), cost(900ms, 1, 1)});
+	std::ostringstream marked;
+	write_script_costs(marked, "", costs, scripting::RuntimeLimits{}, 0);
+	const auto both = marked.str();
+	for (const char* line : {"script_cost callback=tick percent=50 own_ms=20 total_ms=20 longest_ms=1 longest_tick=7 calls=4 failures=0 skipped=0 instructions=90 library_work=0 allocated=0 freed=0 about=1 reloads=2 since_tick=6 script=/Game/Scripts/Waits\n",
+			"script_instance_cost entity=30 own_ms=20 total_ms=20 longest_ms=1 longest_tick=7 calls=4 failures=0 skipped=0 instructions=90 library_work=0 allocated=0 freed=0 on_stop_ms=900 about=1 reloads=2 since_tick=6 script=/Game/Scripts/Waits\n",
+			"freed=0 about=0 script=/Game/Scripts/Big Mover\n"})
+		if (!contains(both, line)) engine::test::report_failure(__FILE__, __LINE__, std::string("no line: ") + line + " in\n" + both);
+	ENGINE_CHECK(both.find("entity=25 ") < both.find("entity=30 "));
+	// Not recorded: no line.
+	costs.recording = false;
+	std::ostringstream none;
+	write_script_costs(none, "", costs, scripting::RuntimeLimits{}, 0);
+	ENGINE_CHECK(none.str().empty());
+}
+
+ENGINE_TEST(the_player_records_script_costs_only_when_asked)
+{
+	const auto costs_of = [](std::optional<bool> record) {
+		auto files = open_game_folder(sample);
+		ENGINE_REQUIRE(static_cast<bool>(files));
+		auto opened = record ? PlayerGame::open(std::move(files.value()), *record) : PlayerGame::open(std::move(files.value()));
+		ENGINE_REQUIRE(static_cast<bool>(opened));
+		auto& game = *opened.value();
+		ENGINE_REQUIRE(static_cast<bool>(game.play_afresh())); // As a timed run starts it.
+		for (int i = 0; i < 10; ++i) game.update(runtime::PlaySession::fixed_step);
+		ENGINE_REQUIRE(static_cast<bool>(game.run().scripts()));
+		return game.run().scripts()->runtime().costs();
+	};
+	ENGINE_CHECK(!costs_of(std::nullopt).recording);
+	ENGINE_CHECK(!costs_of(false).recording);
+	const auto recorded = costs_of(true);
+	ENGINE_CHECK(recorded.recording);
+	ENGINE_CHECK_EQ(recorded.ticks, std::uint64_t{10});
+}
+
+// The start screen has a run waiting that nobody played: the perf log is about the one before it.
+ENGINE_TEST(what_scripts_cost_is_of_the_run_that_was_played)
+{
+	auto files = open_game_folder(sample);
+	ENGINE_REQUIRE(static_cast<bool>(files));
+	auto opened = PlayerGame::open(std::move(files.value()), true);
+	ENGINE_REQUIRE(static_cast<bool>(opened));
+	auto& game = *opened.value();
+	const auto ticks = [&] {
+		const auto costs = game.script_costs();
+		ENGINE_REQUIRE(costs.has_value());
+		return costs->costs.ticks;
+	};
+	ENGINE_CHECK_EQ(ticks(), std::uint64_t{0}); // Nothing played yet.
+	ENGINE_REQUIRE(static_cast<bool>(game.choose(Choice::Play)));
+	play(game, 12);
+	ENGINE_CHECK_EQ(ticks(), std::uint64_t{12});
+	game.escape();
+	ENGINE_REQUIRE(static_cast<bool>(game.choose(Choice::StartScreen)));
+	ENGINE_CHECK_EQ(game.run().ticks(), std::uint64_t{0});
+	ENGINE_CHECK_EQ(ticks(), std::uint64_t{12});
+	// Played again: this run's from its first tick on, and still so after the next Restart and Quit.
+	ENGINE_REQUIRE(static_cast<bool>(game.choose(Choice::Play)));
+	play(game, 5);
+	ENGINE_CHECK_EQ(ticks(), std::uint64_t{5});
+	game.escape();
+	ENGINE_REQUIRE(static_cast<bool>(game.choose(Choice::StartScreen)));
+	ENGINE_REQUIRE(static_cast<bool>(game.choose(Choice::Quit)));
+	const auto last = game.script_costs();
+	ENGINE_REQUIRE(last.has_value());
+	ENGINE_CHECK_EQ(last->costs.ticks, std::uint64_t{5});
+	ENGINE_CHECK_EQ(last->scene, std::string("physics_shooter.scene"));
+	ENGINE_CHECK(last->memory > 0);
+	ENGINE_CHECK(std::ranges::any_of(last->costs.scripts, [](const auto& script) { return script.in_ticks().calls > 0; }));
+}

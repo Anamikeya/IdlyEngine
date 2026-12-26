@@ -2168,6 +2168,7 @@ Result<void> EditorSession::start_play(const SceneSnapshot &snapshot, const std:
     options.host_poses = &poses_;
     options.timing = &timing_;
     options.scene = name;
+    options.record_scripts = record_scripts_;
     const auto settings = project_settings();
     play_input_ = gameplay::effective_bindings(settings.input);
     options.input = play_input_;
@@ -2181,6 +2182,10 @@ Result<void> EditorSession::start_play(const SceneSnapshot &snapshot, const std:
     if (!started) return started.error();
     collect_play_warnings();
     play_ = std::move(started.value());
+    timing_before_run_ = timing_;
+    ++play_runs_;
+    play_scene_loads_ = 0;
+    last_script_report_.reset();
     play_warnings_seen_ = 0;
     play_graph_issues_.clear(); // A new run's animation system binds afresh.
     play_start_ = snapshot;
@@ -2316,6 +2321,7 @@ void EditorSession::load_play_scene(const std::string &name) {
     stop_scripts();
     collect_play_warnings();
     play_ = std::move(next.value());
+    ++play_scene_loads_;
     play_warnings_seen_ = 0;
     play_graph_issues_.clear();
     play_start_ = std::move(snapshot.value());
@@ -3261,9 +3267,43 @@ std::vector<physics::DebrisState> EditorSession::debris() const {
     return play_ ? play_->physics().debris() : std::vector<physics::DebrisState>{};
 }
 void EditorSession::stop_scripts() {
-    if (!play_ || !play_->scripts()) return;
-    play_->stop_scripts();
-    collect_script_messages();
+    if (!play_) return;
+    std::map<EntityId, std::string> names; // As the run ends: on_stop may destroy an entity.
+    if (play_->scripts()) {
+        names = script_report().names;
+        play_->stop_scripts();
+        collect_script_messages();
+    }
+    last_script_report_ = script_report(scripting::max_recorded_ticks);
+    last_script_report_->names.merge(names);
+    last_script_report_->state = PlayState::Editing;
+}
+ScriptReport EditorSession::script_report(std::size_t recent_ticks) const {
+    if (!play_) {
+        ScriptReport report = last_script_report_.value_or(ScriptReport{});
+        auto &recent = report.costs.recent; // Its scripts' are as long.
+        if (recent.size() > recent_ticks) {
+            const auto over = std::ptrdiff_t(recent.size() - recent_ticks);
+            recent.erase(recent.begin(), recent.begin() + over);
+            for (auto &script : report.costs.scripts) script.recent.erase(script.recent.begin(), script.recent.begin() + over);
+        }
+        return report;
+    }
+    ScriptReport report;
+    report.run = play_runs_;
+    report.scene_loads = play_scene_loads_;
+    report.scene = play_->scene_name();
+    report.state = play_state();
+    if (const auto *scripts = play_->scripts()) {
+        const auto &runtime = scripts->runtime();
+        report.scripts = true;
+        report.costs = runtime.costs(recent_ticks);
+        report.limits = runtime.limits();
+        report.memory = runtime.memory_used();
+        for (const auto &instance : report.costs.instances)
+            if (const auto entity = play_->scene().view(instance.entity)) report.names.emplace(instance.entity, std::string(entity->name()));
+    }
+    return report;
 }
 void EditorSession::collect_script_messages() {
     if (!play_ || !play_->scripts()) return;

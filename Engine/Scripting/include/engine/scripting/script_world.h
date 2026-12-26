@@ -112,6 +112,7 @@ public:
 	// The scene a script asked to go on in, by engine.game.load_scene, since the last take; the last asked wins.
 	std::optional<std::string> take_scene_request() { return std::exchange(scene_request_, std::nullopt); }
 	ScriptRuntime& runtime() noexcept { return *runtime_; }
+	const ScriptRuntime& runtime() const noexcept { return *runtime_; }
 
 	// ---- ScriptHost ----
 	bool exists(EntityId entity) const override;

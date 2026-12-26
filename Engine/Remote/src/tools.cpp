@@ -250,6 +250,19 @@ constexpr std::array tools{
              "entity, script instances and their properties, script errors and issues.",
              R"({"type":"object","properties":{},"additionalProperties":false})",
              false, true},
+    ToolSpec{"script_profile", "Play",
+             "What the scripts of the running game cost, or those of the last run after stop: the costliest first, by script (each "
+             "with its costliest callback and entity), by callback or by entity. \"own\" leaves out applying scene changes and "
+             "loading scripts, which are in \"tick\" with the time nothing explains, so no time counts twice. \"repeats\" is the "
+             "same whenever the run is; \"measured\" (time and bytes) is not.",
+             R"({"type":"object","properties":{)"
+             R"("by":{"type":"string","enum":["script","callback","instance"],"description":"One row a script (default), a script's callback, or an entity."},)"
+             R"("sort":{"type":"string","enum":["time","instructions","allocations"],"description":"What the costliest is measured in, own cost only (default time)."},)"
+             R"("ticks":{"type":"integer","minimum":1,"maximum":300,"description":"Only the last so many ticks; by script only. None: since Play began."},)"
+             R"("script":{"type":"string","description":"Only this script: its path (\"Scripts/Mover.lua\"), hex id or name."},)"
+             R"("limit":{"type":"integer","minimum":1,"maximum":200,"description":"At most this many rows (default 20)."})"
+             R"(},"additionalProperties":false})",
+             false, true},
     // ---- View ----
     ToolSpec{"viewport_capture", "View", "The viewport as a PNG image, at most 1024 pixels wide.",
              R"({"type":"object","properties":{)"

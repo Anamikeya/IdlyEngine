@@ -196,8 +196,14 @@ Release editor, where the perf log keeps scripts apart from gameplay.
 
 `ScriptRuntime::record(true)` (or `ScriptWorld::Setup::record`, from the loading on) adds up what every call costs, and
 `costs()` reports it: by script and callback, by living instance, and for the last 300 ticks (`script_profile.h`, which
-says what each number means; `src/script_recorder.h` does the adding). No host asks for it yet; the editor and the
-player come next.
+says what each number means; `src/script_recorder.h` does the adding).
+
+- **Who records:** the editor in every Play and Simulate, so the answer is there when someone asks, but in a timed run
+  (`--perf-run`) only with `--perf-scripts`, whose times are compared with older ones; the player only with `--perf-log`; the
+  phone and the headless player never. `PlaySessionOptions::record_scripts` says so to the run, and a scene a script loads
+  records as the one before did, from the start again.
+- **Who reads:** `EditorSession::script_report()`, which keeps the last run's numbers after Stop until the next Play; the
+  MCP tool `script_profile` (`docs/MCP.md`, "What scripts cost"); the perf log's `script_cost` lines (`docs/PLAYER.md`).
 
 - **Instructions are exact**, where the budget counts in thousands. Lua counts down to its hook every instruction;
   `engine_lua_counted` (`cmake/thirdparty/lua_budget`) reads how far it is, and `restart_hook` keeps what each
@@ -221,7 +227,9 @@ player come next.
   grow with the length of a game (its cost stays in that row, also over a reload).
 - **A hot reload starts that script's numbers again**, and `ScriptProfile::ticks` and `tick_time` with them: the ticks since,
   and the time of all scripts in those. A share is `in_ticks().own.time` of that `tick_time`, not of the whole run's.
-- **Cost:** under 100 ns a call while recording (`docs/evidence/m13-profile`; `script_benchmark --record`). About 20
+- **Cost:** 55 to 57 ns a call while recording in `script_benchmark --record` with an empty script, 68 to 135 with the Mover
+  script by series, and 120 to 145 in the editor on the Mover scene, all but the first with much spread (Ryzen 7 5800X,
+  `docs/evidence/m13-profile`). About 20
   of it is the one read of the clock; the rest was not measured apart; on scripts that touch much memory it is more,
   as the recorder's rows then have to come back into the cache (reasoned). In `tick` and `late_tick` a call begins
   where the one before ended, which saves one read; the step from one instance to the next is then in the call's time.

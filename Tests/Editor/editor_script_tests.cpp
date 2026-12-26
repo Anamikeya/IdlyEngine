@@ -535,3 +535,112 @@ return S
 	ENGINE_CHECK((selected() == std::vector<std::uint32_t>{4}));
 	fs::remove_all(folder);
 }
+
+// ---- What scripts cost (Milestone 13, slice 1b) ----
+
+ENGINE_TEST(what_scripts_cost_is_kept_after_stop_until_the_next_play)
+{
+	Project p("costs");
+	write_script(p.s, p.gate, R"lua(local Gate = {}
+function Gate:tick(dt) self.sum = (self.sum or 0) + dt end
+function Gate:on_stop() self.done = true end
+return Gate
+)lua");
+	const auto gate = make_entity(p.s, "Gate");
+	ENGINE_REQUIRE(p.s.assign_script(gate, p.gate));
+	ENGINE_CHECK_EQ(p.s.script_report().run, std::uint64_t{0});
+
+	// Always recorded in Play, and what is asked for while it runs is this moment's.
+	ENGINE_REQUIRE(p.s.play());
+	for (int i = 0; i < 20; ++i) p.s.update(EditorSession::fixed_step);
+	const auto running = p.s.script_report(5);
+	ENGINE_CHECK_EQ(running.run, std::uint64_t{1});
+	ENGINE_CHECK(running.state == PlayState::Playing && running.scripts && running.costs.recording);
+	ENGINE_CHECK_EQ(running.costs.ticks, std::uint64_t{20});
+	ENGINE_CHECK_EQ(running.costs.recent.size(), std::size_t{5});
+	ENGINE_REQUIRE(running.costs.scripts.size() == 1 && running.costs.scripts[0].callbacks.size() == 1);
+	ENGINE_CHECK_EQ(running.costs.scripts[0].callbacks[0].cost.calls, std::uint64_t{20});
+	ENGINE_CHECK_EQ(running.names.at(gate), std::string("Gate"));
+	ENGINE_CHECK(running.memory > 0 && running.limits.instructions_per_tick == 20'000'000);
+	ENGINE_CHECK_EQ(p.s.run_timing().ticks, std::uint64_t{20});
+
+	// Over: the same, with on_stop, for whoever asks later, whatever part of the last ticks it wants.
+	ENGINE_REQUIRE(p.s.stop());
+	const auto over = p.s.script_report(5);
+	ENGINE_CHECK_EQ(over.run, std::uint64_t{1});
+	ENGINE_CHECK(over.state == PlayState::Editing);
+	ENGINE_CHECK_EQ(over.names.at(gate), std::string("Gate"));
+	ENGINE_CHECK_EQ(over.memory > 0, true);
+	ENGINE_CHECK(over.costs.recent == running.costs.recent);
+	ENGINE_REQUIRE(over.costs.scripts.size() == 1 && over.costs.scripts[0].callbacks.size() == 2);
+	ENGINE_CHECK(over.costs.scripts[0].callbacks[0] == running.costs.scripts[0].callbacks[0]);
+	ENGINE_CHECK_EQ(over.costs.scripts[0].callbacks[1].callback, std::string("on_stop"));
+	ENGINE_CHECK(over.costs.scripts[0].recent == running.costs.scripts[0].recent);
+	ENGINE_CHECK(p.s.script_report().costs.recent.empty());
+	ENGINE_CHECK_EQ(p.s.script_report(300).costs.recent.size(), std::size_t{20});
+	ENGINE_CHECK_EQ(p.s.run_timing().ticks, std::uint64_t{20});
+
+	// The next Play starts both again; the session's own timing goes on. Restart is another run.
+	ENGINE_REQUIRE(p.s.play());
+	ENGINE_CHECK_EQ(p.s.script_report().run, std::uint64_t{2});
+	ENGINE_CHECK_EQ(p.s.script_report().costs.ticks, std::uint64_t{0});
+	ENGINE_CHECK_EQ(p.s.run_timing().ticks, std::uint64_t{0});
+	ENGINE_CHECK(p.s.run_timing().scripts.count() == 0);
+	for (int i = 0; i < 3; ++i) p.s.update(EditorSession::fixed_step);
+	ENGINE_CHECK_EQ(p.s.run_timing().ticks, std::uint64_t{3});
+	ENGINE_CHECK_EQ(p.s.timing().ticks, std::uint64_t{23});
+	ENGINE_CHECK(p.s.run_timing().scripts.count() > 0 && p.s.run_timing().scripts < p.s.timing().scripts);
+	ENGINE_REQUIRE(p.s.restart());
+	ENGINE_CHECK_EQ(p.s.script_report().run, std::uint64_t{3});
+	ENGINE_CHECK_EQ(p.s.script_report().costs.ticks, std::uint64_t{0});
+	ENGINE_REQUIRE(p.s.stop());
+
+	// Told not to: a run with scripts and no numbers, which replaces the one before.
+	p.s.set_script_recording(false);
+	ENGINE_REQUIRE(p.s.play());
+	p.s.update(EditorSession::fixed_step);
+	ENGINE_REQUIRE(p.s.stop());
+	const auto unrecorded = p.s.script_report();
+	ENGINE_CHECK_EQ(unrecorded.run, std::uint64_t{4});
+	ENGINE_CHECK(unrecorded.scripts && !unrecorded.costs.recording && unrecorded.costs.scripts.empty());
+
+	// A run with no script at all does too.
+	ENGINE_REQUIRE(p.s.execute(commands::DeleteEntity{gate}));
+	p.s.set_script_recording(true);
+	ENGINE_REQUIRE(p.s.play());
+	ENGINE_REQUIRE(p.s.stop());
+	ENGINE_CHECK_EQ(p.s.script_report().run, std::uint64_t{5});
+	ENGINE_CHECK(!p.s.script_report().scripts);
+	fs::remove_all(p.s.project());
+}
+
+ENGINE_TEST(a_scene_a_script_loads_starts_its_costs_again_in_the_same_run)
+{
+	Project p("costs_load");
+	const auto folder = p.s.project();
+	write_script(p.s, p.gate, R"lua(local S = {}
+function S:tick()
+	if engine.ticks() == 5 and self.entity.name == "First" then engine.game.load_scene("two.scene") end
+end
+return S
+)lua");
+	const auto door = make_entity(p.s, "Second");
+	ENGINE_REQUIRE(p.s.assign_script(door, p.gate));
+	ENGINE_REQUIRE(p.s.save(folder / "two.scene"));
+	ENGINE_REQUIRE(p.s.execute(commands::RenameEntity{door, "First"}));
+	ENGINE_REQUIRE(p.s.save(folder / "one.scene"));
+	ENGINE_REQUIRE(p.s.play());
+	ENGINE_CHECK_EQ(p.s.script_report().scene, std::string("one.scene"));
+	for (int i = 0; i < 60 && p.s.play_scene() != "two.scene"; ++i) p.s.update(EditorSession::fixed_step);
+	for (int i = 0; i < 4; ++i) p.s.update(EditorSession::fixed_step);
+	ENGINE_REQUIRE(p.s.stop());
+	const auto report = p.s.script_report();
+	ENGINE_CHECK_EQ(report.run, std::uint64_t{1});
+	ENGINE_CHECK_EQ(report.scene_loads, std::uint64_t{1});
+	ENGINE_CHECK_EQ(report.scene, std::string("two.scene"));
+	ENGINE_CHECK(report.costs.recording); // As the run it came from.
+	ENGINE_CHECK_EQ(report.costs.ticks, std::uint64_t{4});
+	ENGINE_CHECK_EQ(report.names.at(door), std::string("Second"));
+	ENGINE_CHECK(p.s.run_timing().ticks > 4); // The whole Play's.
+	fs::remove_all(folder);
+}

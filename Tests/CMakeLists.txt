@@ -291,7 +291,7 @@ if(TARGET engine_editor_session)
 			LABELS editor integration
 			SOURCES Editor/editor_remote_tests.cpp
 			LIBRARIES engine_editor_session
-			SERIAL_CASES a_page_of_twenty_thousand_entities_meets_its_time)
+			SERIAL_CASES a_page_of_twenty_thousand_entities_meets_its_time scripts_leave_under_a_tenth_of_their_time_unexplained)
 		target_include_directories(editor_remote_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Remote")
 		target_compile_definitions(editor_remote_tests PRIVATE "GAMEENGINE_TEST_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\""
 			"ENGINE_MCP_EXE=\"$<TARGET_FILE:engine_mcp>\"")

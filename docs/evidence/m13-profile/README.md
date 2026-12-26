@@ -71,3 +71,40 @@ Signal have no scripts, so for them it says nothing.
 | 4, the committed code | 1,219 of 1,219 in 54.74 s | quiet: 6 to 8 % before |
 
 The failures are time limits, in tests that run no script.
+
+# Slice 1b: the report
+
+Measured 2026-12-26 on the same PC (Ryzen 7 5800X) and build folder; CPU work, no window shown. **The PC was not quiet:** the
+load in the files is 20 to 79 % (`syncthing` about one core all the time), and what is compared was run in turn.
+
+| File | What it is |
+|---|---|
+| `slow_script.py`, `slow_script.txt` | One script of a scene made slow, asked for over MCP in a hidden editor, paused and after Stop |
+| `report_bench.py`, `report_runs.txt` | The unexplained rest on the Mover scene, recording on and off in the editor, 10 runs each, and the player's perf log lines. The committed code |
+| `report_runs_before_review.txt`, `report_runs_loaded.txt` | The same, 5 runs each, before the review's fixes |
+| `report_benchmark.py`, `report_benchmark.txt` | `script_benchmark` with recording off and on, 15 rounds, the committed code |
+| `report_benchmark_5.txt`, `report_benchmark_before_review.txt` | The same with 5 rounds: just before, and before the review's fixes (made by an earlier form of the script) |
+| `mutations.txt`, at its end | The parts of this slice broken on purpose |
+
+- **One call names the slow script.** Of 50 scripted entities, one Guard looks 2,000 times where the others look 5 times.
+  `script_profile` with no argument has `/Game/Scripts/Guard`, `late_tick` and `Guard 7` (entity 48) in its first row.
+- **Unexplained rest, limit 10 %:** median 5.19 % (5.10 to 5.36) of 10 runs without a window; before the review 5.18 and
+  5.25 %. In the editor's timed run 5.62 to 6.22 %.
+- **Recording in the editor**, Mover scene, 502 scripted entities: medians 1.8593 ms a tick off, 1.9195 on, so 0.060 ms or
+  **120 ns an entity; but one pair of runs says anything from -200 to 208**, and the runs with recording off alone spread by
+  0.2 ms. Before the review both series gave 145, their pairs 48 to 332 and 93 to 171. That it costs something is shown;
+  how much, only roughly.
+- **`script_benchmark`, limit 100 ns a call (criterion 6 of the milestone): not settled.** The empty script costs 55 to 57 ns
+  in every series. The Mover script, by medians:
+
+  | Series | Mover | Load |
+  |---|---|---|
+  | Slice 1a, 5 rounds | 94 ns | quiet |
+  | Before the review, 5 rounds | 109 ns | 41 and 74 % |
+  | The reviewer's, 5 rounds (his output is not kept) | 135 ns | 43 and 62 % |
+  | `report_benchmark_5.txt` | 121 ns, a round 10 to 180 | 24 to 71 % |
+  | `report_benchmark.txt`, 15 rounds | 68 ns, a round -75 to 256 | 20 to 61 % |
+
+  Three of today's four are over the limit and the longest is under it. The rounds differ by more than what is measured, so
+  none of them decides; it has to be measured again on a quiet PC. The fixes after the review added one test of a flag to
+  what a recorded call does, twice; its cost was not measured apart.

@@ -1,0 +1,57 @@
+CPU load before: 40 %
+
+editor_remote_tests --run scripts_leave_under_a_tenth_of_their_time_unexplained, 5 runs
+  script_stress.scene, 600 ticks: scripts 1.5166 ms a tick; callbacks 65.0 %, applying 29.7 %, unexplained 5.24 %
+  script_stress.scene, 600 ticks: scripts 1.5263 ms a tick; callbacks 65.3 %, applying 29.5 %, unexplained 5.17 %
+  script_stress.scene, 600 ticks: scripts 1.5245 ms a tick; callbacks 65.2 %, applying 29.6 %, unexplained 5.19 %
+  script_stress.scene, 600 ticks: scripts 1.5288 ms a tick; callbacks 65.3 %, applying 29.5 %, unexplained 5.18 %
+  script_stress.scene, 600 ticks: scripts 1.5307 ms a tick; callbacks 65.5 %, applying 29.3 %, unexplained 5.17 %
+  unexplained rest: median 5.18 %, 5.17 to 5.24 (limit 10)
+
+engine_editor --hidden --scene script_stress.scene --perf-run 5 [--perf-scripts], 5 runs each, in turn
+  recording off: script_tick_ms_mean 1.7891
+  recording on: script_tick_ms_mean 1.8675, rest 5.55 %
+  recording off: script_tick_ms_mean 1.8862
+  recording on: script_tick_ms_mean 1.9103, rest 5.44 %
+  recording off: script_tick_ms_mean 1.8293
+  recording on: script_tick_ms_mean 1.9021, rest 5.75 %
+  recording off: script_tick_ms_mean 1.8275
+  recording on: script_tick_ms_mean 1.9941, rest 5.67 %
+  recording off: script_tick_ms_mean 1.8336
+  recording on: script_tick_ms_mean 1.8722, rest 5.79 %
+  medians: off 1.8293, on 1.9021, on less off +0.0728 ms a tick, +145 ns a scripted entity
+
+The player's lines: engine_player --hidden --project Samples/PhysicsShooter --perf-run 20 --perf-ticks 300
+  script_instances 2
+  script_tick_ms_mean 0.055972
+  script_tick_ms_max 0.1985
+  script_frame_ms_mean 0.00680233
+  script_frame_ms_p99 0.0645
+  script_frame_ms_max 0.1985
+  script_costs_scene physics_shooter.scene
+  script_costs_ticks 300
+  script_costs_all_ms_a_tick 0.0544723
+  script_costs_callbacks_ms_a_tick 0.0506633
+  script_costs_applying_ms_a_tick 0.000403667
+  script_costs_loading_ms_a_tick 0
+  script_costs_rest_ms_a_tick 0.00340533
+  script_costs_rest_percent 6.25149
+  script_costs_outside_loading_ms 0.154
+  script_costs_outside_on_stop_ms 0
+  script_costs_heaviest_tick 3
+  script_costs_heaviest_tick_budget_used 1000
+  script_costs_tick_budget 20000000
+  script_costs_longest_tick 62
+  script_costs_longest_tick_ms 0.1969
+  script_costs_memory_bytes 176907
+  script_costs_memory_limit_bytes 268435456
+  script_cost callback=tick percent=77.1144 own_ms=12.6018 total_ms=12.6018 longest_ms=0.1549 longest_tick=282 calls=300 failures=0 skipped=0 instructions=80565 library_work=0 allocated=720768 freed=303986 about=0 script=/Game/Scripts/Gate
+  script_cost callback=tick percent=15.8019 own_ms=2.5823 total_ms=2.5823 longest_ms=0.1479 longest_tick=62 calls=300 failures=0 skipped=0 instructions=10500 library_work=0 allocated=128400 freed=501008 about=0 script=/Game/Scripts/Button
+  script_cost callback=start percent=0.0771034 own_ms=0.0126 total_ms=0.0126 longest_ms=0.0126 longest_tick=1 calls=1 failures=0 skipped=0 instructions=6 library_work=0 allocated=479 freed=192 about=0 script=/Game/Scripts/Gate
+  script_cost callback=start percent=0.0140744 own_ms=0.0023 total_ms=0.0023 longest_ms=0.0023 longest_tick=1 calls=1 failures=0 skipped=0 instructions=7 library_work=0 allocated=95 freed=0 about=0 script=/Game/Scripts/Button
+  script_instance_cost entity=87 own_ms=12.6144 total_ms=12.6144 longest_ms=0.1549 longest_tick=282 calls=301 failures=0 skipped=0 instructions=80571 library_work=0 allocated=721247 freed=304178 script=/Game/Scripts/Gate
+  script_instance_cost entity=88 own_ms=2.5846 total_ms=2.5846 longest_ms=0.1479 longest_tick=62 calls=301 failures=0 skipped=0 instructions=10507 library_work=0 allocated=128495 freed=501008 script=/Game/Scripts/Button
+  script_costs_left_out 0
+  script_costs_instances_left_out 0
+
+CPU load after: 37 %

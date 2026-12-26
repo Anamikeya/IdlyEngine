@@ -260,6 +260,7 @@ int main(int argc, char **argv) {
         std::vector<std::string> run_commands; // With --screenshot or --perf-edit: editor commands run first, such as Window.Horde.
         double perf_run_seconds = 0; // --perf-run: plays the scene, untouched, for this long, then quits.
         bool perf_edit = false; // --perf-edit: the timed run stays in editing instead of starting Play (Milestone 12).
+        bool perf_scripts = false;
         std::string perf_drag;  // --perf-drag: with --perf-edit, the entity dragged a little every frame, as a gizmo drag does.
         std::optional<std::uint32_t> select_instance;
         std::optional<std::uint32_t> perf_drag_instance; // --perf-drag-instance: that entity is an instance set, and this one of its instances is dragged.
@@ -277,6 +278,7 @@ int main(int argc, char **argv) {
                 if (!(perf_run_seconds > 0 && perf_run_seconds <= 3600)) throw std::runtime_error("--perf-run takes seconds, above 0 and at most 3600");
             }
             else if (arg == "--perf-edit") perf_edit = true;
+            else if (arg == "--perf-scripts") perf_scripts = true; // Milestone 13: the timed run records what each script costs.
             else if (arg == "--perf-drag" && i + 1 < argc) perf_drag = argv[++i];
             else if (arg == "--perf-drag-instance" && i + 1 < argc) perf_drag_instance = std::uint32_t(std::strtoul(argv[++i], nullptr, 10));
             else if (arg == "--game-log" && i + 1 < argc) game_log = utf8_path(argv[++i]);
@@ -297,11 +299,12 @@ int main(int argc, char **argv) {
             else if (arg == "--panel" && i + 1 < argc) front_panel = argv[++i];
             else if (arg == "--run" && i + 1 < argc) run_commands.emplace_back(argv[++i]);
             else if (arg == "--package" && i + 2 < argc) { package_project = utf8_path(argv[++i]); package_folder = utf8_path(argv[++i]); }
-            else throw std::runtime_error("Usage: engine_editor [--project <folder>] [--scene <file>] [--sample] [--smoke] [--render-test <folder>] [--perf-log <file>] [--perf-run <seconds> [--perf-edit [--perf-drag <entity name> [--perf-drag-instance <index>]] [--run <command id>]...]] [--game-log <file>] [--config-dir <folder>] [--ui-map <file>] [--dump-shortcuts <file>] [--screenshot <file.ppm> [--select <entity name> [--select-instance <index>]] [--panel <panel title>] [--run <command id>]...] [--browser] [--projects-dir <folder>] [--mcp] [--mcp-dir <folder>] [--hidden] [--package <project> <folder>]");
+            else throw std::runtime_error("Usage: engine_editor [--project <folder>] [--scene <file>] [--sample] [--smoke] [--render-test <folder>] [--perf-log <file>] [--perf-run <seconds> [--perf-scripts] [--perf-edit [--perf-drag <entity name> [--perf-drag-instance <index>]] [--run <command id>]...]] [--game-log <file>] [--config-dir <folder>] [--ui-map <file>] [--dump-shortcuts <file>] [--screenshot <file.ppm> [--select <entity name> [--select-instance <index>]] [--panel <panel title>] [--run <command id>]...] [--browser] [--projects-dir <folder>] [--mcp] [--mcp-dir <folder>] [--hidden] [--package <project> <folder>]");
         }
         if (!package_project.empty()) return package_from_command_line(package_project, package_folder);
         if (perf_run_seconds > 0 && (start_scene.empty() || perf_log.empty())) throw std::runtime_error("--perf-run needs --scene and --perf-log");
         if (perf_edit && !(perf_run_seconds > 0)) throw std::runtime_error("--perf-edit needs --perf-run");
+        if (perf_scripts && (!(perf_run_seconds > 0) || perf_edit)) throw std::runtime_error("--perf-scripts needs --perf-run, without --perf-edit");
         if (!perf_drag.empty() && !perf_edit) throw std::runtime_error("--perf-drag needs --perf-edit");
         if (perf_drag_instance && perf_drag.empty()) throw std::runtime_error("--perf-drag-instance needs --perf-drag");
         // The logs are tried before anything starts, so a run whose numbers could not be kept fails at once, saying why,
@@ -349,6 +352,7 @@ int main(int argc, char **argv) {
             for (int i = 0; i < count; ++i) dropped_files.push_back(utf8_path(paths[i]));
         });
         editor::EditorSession session;
+        if (perf_run_seconds > 0) session.set_script_recording(perf_scripts); // Off, so its times compare with older versions'.
         // Started with nothing that says which project, a person gets the Project Browser (Milestone 9); test runs, and
         // anything given a project, sample or scene, open as before. --browser shows it anyway.
         const bool browser = show_browser || (!automated && !project_given && !open_sample_at_start && start_scene.empty());
@@ -650,6 +654,7 @@ int main(int argc, char **argv) {
             if (perf_run_start)
                 imports << "perf_run_s " << std::chrono::duration<double>(std::chrono::steady_clock::now() - *perf_run_start).count() << "\nphase "
                         << (session.game() ? gameplay::to_string(session.game()->phase()) : "none") << '\n';
+            if (const auto report = session.script_report(); report.scripts) player::write_script_costs(imports, report.scene, report.costs, report.limits, report.memory);
         }
         if (smoke && frame != 112) throw std::runtime_error("Smoke run closed before completing all checks");
         std::cout << "Editor stopped cleanly.\n";

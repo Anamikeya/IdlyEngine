@@ -165,13 +165,38 @@ For development and tests; a person never needs them.
 | `--project <folder>` | A project folder instead of a pack, read as the editor has it: `Game.project`, the scenes, `Assets` |
 | `--user-dir <folder>` | Settings and logs there instead of `%LOCALAPPDATA%\<Game>` |
 | `--game-log <file>` | The game's state as text, 20 lines a second: the editor's Play fields, with the player's screen, window, settings and the scene being played (`scene=`) in front and where the camera looks. Each script error is said once, on a line of its own after the state line: `script_error=<file>:<line>: <message>` (line breaks as spaces, at most 300 bytes after `=`); `script_errors=N` on the state line still counts them |
-| `--perf-log <file>` | Timings when the program ends, as the editor writes them. Since slice 6 of Milestone 12 `horde_step_ms_mean` and `_max`, the horde's part of the gameplay tick, and `horde_navigation_ms_mean` and `_max`, what of that went into finding ways round the walls. Since Milestone 12 (slice 2b) also `renderables_peak` and what instance sets drew (`instance_sets`, `instances`, `instances_drawn_mean` for the camera, `instances_casting_mean` into shadow maps, `instance_draws_mean`, `instance_uploads`). Since slice 3 also the triangles a drawn frame held, before Filament leaves out whole renderables: `object_triangles_mean` for entities, `instance_triangles_mean` for sets in the camera's view and `instance_shadow_triangles_mean` for sets casting shadows (each caster once, though the sun's shadow has 1 to 4 maps by its quality and draws a caster into each it reaches), each with a `_full_mean` saying what full detail would take, and `level_switches`, how often something changed its level of detail. A `--perf-log` or `--game-log` whose folder does not exist is refused before the window opens (Milestone 12, fix F3) |
+| `--perf-log <file>` | Timings when the program ends, as the editor writes them. Since slice 6 of Milestone 12 `horde_step_ms_mean` and `_max`, the horde's part of the gameplay tick, and `horde_navigation_ms_mean` and `_max`, what of that went into finding ways round the walls. Since Milestone 12 (slice 2b) also `renderables_peak` and what instance sets drew (`instance_sets`, `instances`, `instances_drawn_mean` for the camera, `instances_casting_mean` into shadow maps, `instance_draws_mean`, `instance_uploads`). Since slice 3 also the triangles a drawn frame held, before Filament leaves out whole renderables: `object_triangles_mean` for entities, `instance_triangles_mean` for sets in the camera's view and `instance_shadow_triangles_mean` for sets casting shadows (each caster once, though the sun's shadow has 1 to 4 maps by its quality and draws a caster into each it reaches), each with a `_full_mean` saying what full detail would take, and `level_switches`, how often something changed its level of detail. A `--perf-log` or `--game-log` whose folder does not exist is refused before the window opens (Milestone 12, fix F3). Since Milestone 13 the player records what each script costs while this switch is given, never without it, and the log ends with it: see "What scripts cost" below |
 | `--perf-run <seconds>` | With `--perf-log`: Play starts by itself two seconds in, nobody at the controls, and the program ends after that long. It neither takes the mouse nor the keyboard's focus. Since Milestone 12 (slice 0) this Play starts the start scene anew instead of resuming the run behind the start screen, so the log holds the run's own start and first frames |
 | `--perf-ticks <n>` | With `--perf-run` (Milestone 12, slice 0): the program ends once the game has run `n` ticks, and `--perf-run`'s seconds are the most it may take. A camera that moves by ticks is then drawn over the same way however slow the frames are. The log says which ended it: `perf_run_ended_by ticks` or `seconds` |
 | `--hidden` | Only with `--perf-run` (Milestone 12, slice 0): the timed run draws at 1920 x 1080 with vsync off, whatever the game or the person set, in a window that is made hidden and never shown or focused, and shows no dialog. It reads no settings and changes none, and keeps a log file only with `--user-dir`. If the window does not come out at 1920 x 1080 the run stops with exit code 1 |
 | `--ui-map <file>` | Where the menus' controls are, for real-input runs |
 | `--capture-dir <folder>` | F12 saves the frame as the GPU drew it, `capture-<n>.ppm`. A screen capture cannot see a fullscreen window, which bypasses the desktop's compositor |
 | `--no-dialogs` | An error that stops the game goes to the log and stderr only |
+
+### What scripts cost
+
+With `--perf-log` the player records what each script costs (Milestone 13; about 0.06 to 0.15 us a call on a Ryzen 7 5800X,
+`docs/evidence/m13-profile`), and the log ends with it. The editor's perf log has the same lines, but for a timed run
+(`--perf-run`) only with `--perf-scripts`. A game with no script has none. They are of the last run and scene that was played: Restart
+and a scene a script loads start again, and the run waiting behind the start screen does not count until someone plays it.
+So since Milestone 13 the script and frame times of the player's timed runs hold the cost of recording: compare them with older
+logs only with that in mind.
+
+- `script_costs_<name> <value>`: `scene`, `ticks`; the scripts' time a tick, `all_ms_a_tick`, and its parts `callbacks_`,
+  `applying_` (what scripts changed, put into the scene), `loading_` and `rest_ms_a_tick`, what none of these explains, also as
+  `rest_percent`; `outside_loading_ms` and `outside_on_stop_ms`, which are no part of the ticks; `heaviest_tick` with
+  `heaviest_tick_budget_used` of `tick_budget`; `longest_tick` and `longest_tick_ms`; `memory_bytes` and `memory_limit_bytes`.
+- `script_cost callback=tick percent=61.2 own_ms=... script=/Game/Scripts/Mover`: a line for each callback of a script, the
+  costliest 20, by `own_ms`, which leaves out the applying and loading done inside it (`total_ms` has them); `percent` is of
+  the scripts' time in the ticks. Then the longest call and its tick, `calls`, `failures`, `skipped`, `instructions`,
+  `library_work`, bytes `allocated` and `freed`, all of the callback's own; `about=1` when the script uses coroutines, whose
+  instructions are not exact; `reloads` and `since_tick` when a hot reload (in the editor) started its numbers again after that
+  tick, so they are of the ticks since. The script's name comes last, as it may hold spaces.
+- `script_instance_cost entity=12 own_ms=... script=...`: the same for the 20 costliest entities still there at the end, all
+  their callbacks together, but `on_stop`, which has its own `on_stop_ms` when there was one.
+- `script_costs_left_out` and `script_costs_instances_left_out`: how many more there were.
+
+`docs/MCP.md`, "What scripts cost", says how to read the numbers.
 
 ## Headless
 

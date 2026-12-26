@@ -17,3 +17,35 @@ stopping leaves the last tick open -> recorded_times_failures_skips_and_removals
 a reload keeps the old denominator -> a_hot_reload_starts_the_scripts_costs_again
 a reload keeps counting its ticks from the start -> a_hot_reload_starts_the_scripts_costs_again
 one of the others goes uncounted -> the_recorder_stays_bounded_however_many_instances_come_and_go
+
+Slice 1b: thirteen parts broken one at a time, then ten cases of this slice run (not the timed one of the rest).
+First round:
+what is kept after Stop is not kept: what_scripts_cost_is_kept_after_stop_until_the_next_play, a_scene_a_script_loads_starts_its_costs_again_in_the_same_run, script_profile_names_the_slow_script_its_callback_and_its_entity, script_profile_counts_a_spawns_work_once, script_profile_says_why_it_has_no_numbers_and_what_is_not_exact
+the next Play does not start the run's timing again: what_scripts_cost_is_kept_after_stop_until_the_next_play
+the ticks kept are not cut to those asked for: what_scripts_cost_is_kept_after_stop_until_the_next_play
+Play does not record: what_scripts_cost_is_kept_after_stop_until_the_next_play, a_scene_a_script_loads_starts_its_costs_again_in_the_same_run, script_profile_names_the_slow_script_its_callback_and_its_entity, script_profile_counts_a_spawns_work_once, script_profile_looks_at_the_last_ticks_and_past_a_hot_reload, script_profile_says_why_it_has_no_numbers_and_what_is_not_exact, a_timed_run_records_script_costs_only_when_asked
+the window counts ticks before a hot reload: script_profile_looks_at_the_last_ticks_and_past_a_hot_reload
+on_stop is ranked with the ticks' callbacks: NOT NOTICED
+about instructions are said to repeat: DOES NOT BUILD
+loading is not taken out of the callbacks' part: NOT NOTICED
+the callbacks' own is their total: script_profile_counts_a_spawns_work_once
+a timed editor run always records: a_timed_run_records_script_costs_only_when_asked
+the player does not record for its perf log: a_hidden_timed_run_draws_1080p_and_shows_no_window
+the player always records: the_player_records_script_costs_only_when_asked
+the perf log gives on_stop a share: the_perf_log_names_the_costliest_callbacks_and_instances
+restored, build 0
+
+Two were not noticed and one mutation did not compile. Two tests were made stricter; those three, and one other again:
+on_stop is ranked with the ticks' callbacks: script_profile_names_the_slow_script_its_callback_and_its_entity
+about instructions are said to repeat: script_profile_says_why_it_has_no_numbers_and_what_is_not_exact
+loading is not taken out of the callbacks' part: script_profile_counts_a_spawns_work_once
+the callbacks' own is their total: script_profile_counts_a_spawns_work_once
+restored, build 0
+
+After the review, six more, with the two new cases and two of the ten:
+an entity's on_stop is in its cost: script_profile_after_stop_does_not_blame_an_entity_for_its_on_stop
+an entity on_stop destroys leaves the report: script_profile_after_stop_does_not_blame_an_entity_for_its_on_stop
+its name is lost: script_profile_after_stop_does_not_blame_an_entity_for_its_on_stop
+the run before the start screen is not kept: what_scripts_cost_is_of_the_run_that_was_played
+the perf log does not say a reload: the_perf_log_names_the_costliest_callbacks_and_instances
+a run not played takes its place: NOT NOTICED; the check it broke had no effect (the numbers kept before are taken again) and is gone

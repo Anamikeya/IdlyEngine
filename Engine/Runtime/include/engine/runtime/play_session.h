@@ -40,6 +40,10 @@ struct SimulationTiming {
     // (headless) never drops any.
     std::uint64_t slow_updates = 0;
     std::chrono::nanoseconds dropped{0};
+
+    // What was added since `before`, an earlier copy of the same timing. The longest times (`_max`) are not kept apart by
+    // when they came, so they are 0.
+    [[nodiscard]] SimulationTiming since(const SimulationTiming &before) const;
 };
 
 // PlaySession::Options. Outside the class because a nested struct's member initializers cannot serve a default argument
@@ -55,6 +59,9 @@ struct PlaySessionOptions {
     // The game's input names (Milestone 10, Game.project's input lines), for the scripts' engine.input; null for the
     // default ones. Hosts make their InputMap from the same bindings.
     std::shared_ptr<const gameplay::InputBindings> input;
+    // Records what each script costs (Milestone 13): scripts()->runtime().costs(). It changes nothing in the game. A run
+    // that goes on in another scene (load) records there from the start again.
+    bool record_scripts = false;
 };
 
 class PlaySession {

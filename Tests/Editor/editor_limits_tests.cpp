@@ -327,6 +327,30 @@ ENGINE_TEST(a_timed_editing_run_drags_and_times_the_panels)
 	fs::remove_all(folder);
 }
 
+// Milestone 13, slice 1b: a timed run records what scripts cost only when asked, so its times compare with older ones.
+ENGINE_TEST(a_timed_run_records_script_costs_only_when_asked)
+{
+	const auto folder = scratch("perf_scripts");
+	const auto scene = fs::path(GAMEENGINE_TEST_SAMPLES_DIR) / "PhysicsShooter" / "physics_shooter.scene";
+	const auto plain = perf_run(folder, scene, "1");
+	ENGINE_REQUIRE(plain.run.started);
+	if (plain.run.exit_code != 0) engine::test::report_failure(__FILE__, __LINE__, "The editor exited with " + std::to_string(plain.run.exit_code) + ": " + plain.run.err);
+	ENGINE_REQUIRE(plain.fields.contains("script_instances"));
+	ENGINE_CHECK(plain.fields.at("script_instances") != "0");
+	ENGINE_CHECK(!plain.fields.contains("script_costs_ticks") && !plain.fields.contains("script_cost"));
+	const auto recorded = perf_run(folder, scene, "1", {L"--perf-scripts"});
+	ENGINE_REQUIRE(recorded.run.started);
+	ENGINE_CHECK_EQ(recorded.run.exit_code, DWORD(0));
+	ENGINE_REQUIRE(recorded.fields.contains("script_costs_ticks"));
+	ENGINE_CHECK_EQ(recorded.fields.at("script_costs_ticks"), recorded.fields.at("ticks"));
+	ENGINE_CHECK_EQ(recorded.fields.at("script_costs_scene"), std::string("physics_shooter.scene"));
+	ENGINE_CHECK(recorded.fields.contains("script_cost") && recorded.fields.contains("script_instance_cost"));
+	const auto refused = perf_run(folder, scene, "1", {L"--perf-edit", L"--perf-scripts"});
+	ENGINE_CHECK_EQ(refused.run.exit_code, DWORD(1));
+	ENGINE_CHECK(refused.run.err.find("--perf-scripts needs --perf-run") != std::string::npos);
+	fs::remove_all(folder);
+}
+
 ENGINE_TEST(the_hidden_editor_draws_a_deep_chain_in_folders_nested_deep)
 {
 	// The editor's folders (its view state, never content) drew themselves recursively too. 1,000 folders each in the one

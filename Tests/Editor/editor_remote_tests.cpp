@@ -2337,3 +2337,363 @@ ENGINE_TEST(selected_instances_are_in_the_status_and_survive_camera_focus)
 	ENGINE_CHECK_EQ(count(*(*listed)[0].find("count")), std::uint64_t(150));
 	ENGINE_CHECK_EQ((*listed)[0].find("indices")->size(), std::size_t(100));
 }
+
+// ---- What scripts cost: script_profile (Milestone 13, slice 1b) ----
+
+namespace {
+// A project of its own with the scripts given, and one entity for each name with its script.
+struct ScriptedEditor {
+	std::filesystem::path folder;
+	Editor e;
+	std::map<std::string, assets::AssetId> scripts;
+	ScriptedEditor(const std::string &name, const std::vector<std::pair<std::string, std::string>> &texts) : folder(scratch(name)), e(folder, nullptr)
+	{
+		for (const auto &[script, text] : texts) {
+			const auto made = e.s.create_script(script);
+			ENGINE_REQUIRE(made);
+			ENGINE_REQUIRE(e.s.save_script(made.value(), text));
+			scripts[script] = made.value();
+		}
+	}
+	~ScriptedEditor()
+	{
+		std::error_code ec;
+		std::filesystem::remove_all(folder, ec);
+	}
+	EntityId add(const std::string &name, const std::string &script)
+	{
+		const auto made = e.s.execute(commands::CreateEntity{name, {}, 0, 0, {}});
+		ENGINE_REQUIRE(made);
+		const auto id = made.value().created.front();
+		if (!script.empty()) ENGINE_REQUIRE(e.s.assign_script(id, scripts.at(script)));
+		return id;
+	}
+	void run(int ticks)
+	{
+		for (int i = 0; i < ticks; ++i) e.s.update(EditorSession::fixed_step);
+	}
+};
+const Json &at(const Json &value, std::initializer_list<std::string_view> path)
+{
+	const Json *found = &value;
+	for (const auto key : path) {
+		found = found->find(key);
+		if (!found) engine::test::report_failure(__FILE__, __LINE__, "no \"" + std::string(key) + "\" in " + remote::to_json(value).substr(0, 2000));
+		ENGINE_REQUIRE(found != nullptr);
+	}
+	return *found;
+}
+double number(const Json &value, std::initializer_list<std::string_view> path) { return at(value, path).as_number(); }
+std::string text(const Json &value, std::initializer_list<std::string_view> path) { return at(value, path).as_string(); }
+} // namespace
+
+ENGINE_TEST(script_profile_names_the_slow_script_its_callback_and_its_entity)
+{
+	ScriptedEditor w("profile", {{"Quick", R"lua(local Quick = {}
+function Quick:tick(dt) self.t = (self.t or 0) + dt end
+return Quick
+)lua"},
+		{"Slow", R"lua(local Slow = {}
+function Slow:tick(dt) self.t = (self.t or 0) + dt end
+function Slow:late_tick(dt)
+	local sum = 0
+	for i = 1, self.entity.name == "Culprit" and 300000 or 10 do sum = sum + i end
+	self.sum = sum
+end
+function Slow:on_stop() for i = 1, 200000 do end end
+return Slow
+)lua"},
+		{"Hoarder", R"lua(local Hoarder = {}
+function Hoarder:tick() self.text = string.rep("x", 5000) .. engine.ticks() end
+return Hoarder
+)lua"}});
+	auto &e = w.e;
+	ENGINE_CHECK(mentions(text(e.call("script_profile"), {"note"}), "Nothing has been played"));
+	w.add("Quick one", "Quick");
+	w.add("Bystander", "Slow");
+	const auto culprit = w.add("Culprit", "Slow");
+	w.add("Another", "Slow");
+	w.add("Keeper", "Hoarder");
+	ENGINE_REQUIRE(e.s.play());
+	w.run(60);
+	e.host.is_busy = true; // A tool that only reads answers all the same.
+
+	// One call names the script, the callback and the entity; the same after Stop.
+	const auto names_it = [&](const Json &profile) {
+		const Json &rows = at(profile, {"rows"});
+		ENGINE_REQUIRE(rows.size() == 3);
+		const Json &slow = rows[0];
+		ENGINE_CHECK_EQ(text(slow, {"script"}), std::string("/Game/Scripts/Slow"));
+		ENGINE_CHECK_EQ(number(slow, {"instances"}), 3.0);
+		ENGINE_CHECK_EQ(number(slow, {"repeats", "calls"}), 360.0); // tick and late_tick of three, 60 times; on_stop is outside.
+		ENGINE_CHECK_EQ(text(slow, {"costliest_callback", "callback"}), std::string("late_tick"));
+		ENGINE_CHECK_EQ(text(slow, {"costliest_instance", "name"}), std::string("Culprit"));
+		ENGINE_CHECK_EQ(at(slow, {"costliest_instance", "entity"}).as_unsigned().value_or(0), std::uint64_t(culprit));
+		ENGINE_CHECK(number(slow, {"repeats", "own_instructions"}) > 60 * 300000);
+		ENGINE_CHECK(number(slow, {"measured", "share_percent"}) > 50);
+		ENGINE_CHECK_EQ(number(profile, {"tick", "ticks"}), 60.0);
+		ENGINE_CHECK(number(profile, {"tick", "heaviest", "budget_used"}) >= 300000);
+		ENGINE_CHECK_EQ(number(profile, {"tick", "heaviest", "budget"}), 20'000'000.0);
+		ENGINE_CHECK(number(profile, {"memory", "bytes"}) > 0 && number(profile, {"memory", "limit_bytes"}) == double(256u << 20));
+		ENGINE_CHECK_EQ(number(profile, {"left_out", "rows"}), 0.0);
+		ENGINE_CHECK_EQ(number(profile, {"run", "number"}), 1.0);
+	};
+	const auto running = e.call("script_profile");
+	names_it(running);
+	ENGINE_CHECK_EQ(text(running, {"run", "state"}), std::string("playing"));
+
+	// The other orders: the instructions, and the bytes, which are Hoarder's.
+	ENGINE_CHECK_EQ(text(at(e.call("script_profile", "{\"sort\":\"instructions\"}"), {"rows"})[0], {"script"}), std::string("/Game/Scripts/Slow"));
+	ENGINE_CHECK_EQ(text(at(e.call("script_profile", "{\"sort\":\"allocations\"}"), {"rows"})[0], {"script"}), std::string("/Game/Scripts/Hoarder"));
+
+	// By callback and by entity, a few rows, saying what was left out.
+	const auto callbacks = e.call("script_profile", "{\"by\":\"callback\",\"sort\":\"instructions\",\"limit\":1}");
+	ENGINE_REQUIRE(at(callbacks, {"rows"}).size() == 1);
+	ENGINE_CHECK_EQ(text(at(callbacks, {"rows"})[0], {"callback"}), std::string("late_tick"));
+	ENGINE_CHECK_EQ(number(callbacks, {"left_out", "rows"}), 3.0);
+	const auto entities = e.call("script_profile", "{\"by\":\"instance\",\"script\":\"Scripts/Slow.lua\",\"sort\":\"instructions\",\"limit\":2}");
+	ENGINE_REQUIRE(at(entities, {"rows"}).size() == 2);
+	ENGINE_CHECK_EQ(text(at(entities, {"rows"})[0], {"name"}), std::string("Culprit"));
+	ENGINE_CHECK_EQ(number(entities, {"left_out", "rows"}), 1.0); // Of Slow's three.
+	// The script by its name alone, or as the runtime has it.
+	for (const char *name : {"Quick", "/Game/Scripts/Quick"}) {
+		const auto only = e.call("script_profile", "{\"script\":\"" + std::string(name) + "\"}");
+		ENGINE_REQUIRE(at(only, {"rows"}).size() == 1);
+		ENGINE_CHECK_EQ(text(at(only, {"rows"})[0], {"script"}), std::string("/Game/Scripts/Quick"));
+	}
+	const auto unknown = e.refused("script_profile", "{\"script\":\"Nobody\"}");
+	ENGINE_CHECK(mentions(unknown, "No script of the run is Nobody") && mentions(unknown, "/Game/Scripts/Slow"));
+	ENGINE_CHECK(mentions(e.refused("script_profile", "{\"by\":\"callback\",\"ticks\":5}"), "by: \"script\" only"));
+	ENGINE_CHECK(mentions(e.refused("script_profile", "{\"ticks\":301}"), "at most 300"));
+
+	ENGINE_REQUIRE(e.s.stop());
+	const auto stopped = e.call("script_profile");
+	names_it(stopped);
+	ENGINE_CHECK_EQ(text(stopped, {"run", "state"}), std::string("stopped"));
+	ENGINE_CHECK(number(stopped, {"outside_the_ticks", "on_stop_ms"}) > 0);
+	// on_stop is a callback, but no part of the ticks: it comes last, with no share, though it ran far more than Quick's.
+	const auto all = e.call("script_profile", "{\"by\":\"callback\",\"sort\":\"instructions\"}");
+	const Json &last = at(all, {"rows"})[at(all, {"rows"}).size() - 1];
+	ENGINE_CHECK_EQ(text(last, {"callback"}), std::string("on_stop"));
+	ENGINE_CHECK(at(last, {"outside_the_ticks"}).as_bool() && !at(last, {"measured"}).find("share_percent"));
+
+	// What repeats is the same in the next run of as many ticks, digit for digit.
+	const auto repeats = [&](const Json &profile) {
+		std::map<std::string, std::string> found;
+		for (const auto &row : at(profile, {"rows"}).items()) found[text(row, {"script"}) + "." + text(row, {"callback"})] = remote::to_json(at(row, {"repeats"}));
+		return found;
+	};
+	ENGINE_REQUIRE(e.s.play());
+	w.run(60);
+	ENGINE_REQUIRE(e.s.stop());
+	const auto again = e.call("script_profile", "{\"by\":\"callback\"}");
+	ENGINE_CHECK_EQ(number(again, {"run", "number"}), 2.0);
+	ENGINE_CHECK((repeats(again) == repeats(all)));
+}
+
+// on_stop is no part of the ticks: an entity that is slow only there is not what made the game slow, and one that is gone
+// by its own on_stop still is. So Stop changes no entity's cost, nor which is named.
+ENGINE_TEST(script_profile_after_stop_does_not_blame_an_entity_for_its_on_stop)
+{
+	ScriptedEditor w("profile_on_stop", {{"Works", R"lua(local Works = {}
+function Works:tick()
+	for i = 1, self.entity.name == "Slow tick" and 20000 or 10 do end
+end
+function Works:on_stop()
+	if self.entity.name == "Slow stop" then for i = 1, 5000000 do end end
+	if self.entity.name == "Slow tick" then self.entity:destroy() end
+end
+return Works
+)lua"}});
+	auto &e = w.e;
+	w.add("Slow stop", "Works");
+	const auto slow = w.add("Slow tick", "Works");
+	w.add("Neither", "Works");
+	ENGINE_REQUIRE(e.s.play());
+	w.run(30);
+	const auto entities = [&](const Json &profile) {
+		std::map<std::string, std::string> found;
+		for (const auto &row : at(profile, {"rows"}).items()) found[text(row, {"name"})] = remote::to_json(at(row, {"repeats"})) + std::to_string(number(row, {"measured", "own_ms"}));
+		return found;
+	};
+	const auto before = entities(e.call("script_profile", "{\"by\":\"instance\"}"));
+	ENGINE_CHECK_EQ(before.size(), std::size_t{3});
+	ENGINE_REQUIRE(e.s.stop());
+	for (const char *sort : {"time", "instructions"}) {
+		const auto profile = e.call("script_profile", "{\"sort\":\"" + std::string(sort) + "\"}");
+		const Json &row = at(profile, {"rows"})[0];
+		ENGINE_CHECK_EQ(text(row, {"costliest_instance", "name"}), std::string("Slow tick"));
+		ENGINE_CHECK_EQ(at(row, {"costliest_instance", "entity"}).as_unsigned().value_or(0), std::uint64_t(slow));
+		ENGINE_CHECK(number(row, {"costliest_instance", "measured", "own_ms"}) <= number(row, {"measured", "own_ms"}));
+		ENGINE_CHECK_EQ(number(row, {"instances"}), 3.0);
+		const auto by_entity = e.call("script_profile", "{\"by\":\"instance\",\"sort\":\"" + std::string(sort) + "\"}");
+		ENGINE_CHECK_EQ(text(at(by_entity, {"rows"})[0], {"name"}), std::string("Slow tick"));
+		ENGINE_CHECK((entities(by_entity) == before));
+		for (const auto &entity : at(by_entity, {"rows"}).items())
+			ENGINE_CHECK((number(entity, {"measured", "on_stop_ms"}) > 1) == (text(entity, {"name"}) == "Slow stop"));
+	}
+	ENGINE_CHECK_EQ(e.s.script_errors_since_play(), std::size_t{0});
+}
+
+// A spawn applies what waits and loads the copy's script inside the callback that asked: whoever adds the rows' own
+// costs and the ticks' other parts up gets the ticks' time, to the nanosecond, so nothing is in it twice.
+ENGINE_TEST(script_profile_counts_a_spawns_work_once)
+{
+	ScriptedEditor w("profile_spawn", {{"Spawner", R"lua(local Spawner = {}
+function Spawner:tick()
+	self.entity.position = Vec3(engine.ticks(), 0, 0)
+	if engine.ticks() % 2 == 0 then engine.spawn(self.entity:children()[1], Vec3(0, 0, 0)) end
+end
+return Spawner
+)lua"},
+		{"Spark", R"lua(local work = 0
+for i = 1, 20000 do work = work + i end
+local Spark = {}
+function Spark:tick() if engine.ticks() % 5 == 0 and not self.entity.parent then self.entity:destroy() end end
+return Spark
+)lua"}});
+	auto &e = w.e;
+	const auto spawner = w.add("Spawner", "Spawner");
+	const auto child = w.add("Original", "");
+	ENGINE_REQUIRE(e.s.reparent(child, spawner));
+	ENGINE_REQUIRE(e.s.play());
+	// The running game's child gets its script once the scripts are loaded, so the first spawn is what loads it.
+	ENGINE_REQUIRE(e.s.execute(commands::SetScript{child, ScriptComponent{AssetRef{w.scripts.at("Spark").value, "Scripts/Spark.lua"}, {}}}));
+	w.run(4);
+	ENGINE_REQUIRE(e.s.pause());
+	for (const bool over : {false, true}) {
+		if (over) {
+			ENGINE_REQUIRE(e.s.play());
+			w.run(40);
+			ENGINE_REQUIRE(e.s.stop());
+		}
+		const auto profile = e.call("script_profile", "{\"by\":\"callback\"}");
+		double rows = 0;
+		for (const auto &row : at(profile, {"rows"}).items())
+			if (text(row, {"callback"}) != "on_stop") rows += number(row, {"measured", "own_ms"});
+		const double all = number(profile, {"tick", "all", "ms"});
+		ENGINE_CHECK(all > 0);
+		ENGINE_CHECK(number(profile, {"tick", "loading", "ms"}) > 0 && number(profile, {"tick", "applying", "ms"}) > 0);
+		// The spawner's total has the load in it, its own has not.
+		const auto spawning = e.call("script_profile", "{\"script\":\"Spawner\"}");
+		const Json &row = at(spawning, {"rows"})[0];
+		ENGINE_CHECK(number(row, {"repeats", "total_instructions"}) > 20000 + number(row, {"repeats", "own_instructions"}));
+		ENGINE_CHECK(number(row, {"measured", "total_ms"}) >= number(row, {"measured", "own_ms"}) + number(profile, {"tick", "loading", "ms"}) - 1e-6);
+		ENGINE_CHECK_NEAR(rows, number(profile, {"tick", "callbacks", "ms"}), 1e-6);
+		ENGINE_CHECK_NEAR(rows + number(profile, {"tick", "applying", "ms"}) + number(profile, {"tick", "loading", "ms"}) + number(profile, {"tick", "unexplained_rest", "ms"}), all, 1e-6);
+		// The same with the instructions, which repeat: applying and what is left run none.
+		const auto costs = e.s.script_report().costs;
+		std::uint64_t own = costs.applying.instructions + costs.rest.instructions;
+		for (const auto &script : costs.scripts) own += script.in_ticks().own.instructions + script.loading.own.instructions;
+		ENGINE_CHECK_EQ(own, costs.tick.instructions);
+	}
+	ENGINE_CHECK_EQ(e.s.script_errors_since_play(), std::size_t{0});
+	const auto gone = e.call("script_profile", "{\"by\":\"instance\"}");
+	ENGINE_CHECK(number(gone, {"left_out", "removed_instances"}) > 0);
+	const auto spark = e.call("script_profile", "{\"script\":\"Spark\"}");
+	ENGINE_CHECK_EQ(number(at(spark, {"rows"})[0], {"removed_instances", "instances"}), number(gone, {"left_out", "removed_instances"}));
+}
+
+ENGINE_TEST(script_profile_looks_at_the_last_ticks_and_past_a_hot_reload)
+{
+	const auto looping = [](int early, int late) {
+		return "local S = {}\nfunction S:tick()\n\tlocal n = 0\n\tfor i = 1, engine.ticks() <= 50 and " + std::to_string(early) + " or " + std::to_string(late) +
+		       " do n = n + i end\n\tself.n = n\nend\nreturn S\n";
+	};
+	// Fades is the costliest of the whole run, Grows of the last ticks.
+	ScriptedEditor w("profile_ticks", {{"Fades", looping(20000, 10)}, {"Grows", looping(10, 2000)}});
+	auto &e = w.e;
+	w.add("Fading", "Fades");
+	w.add("Growing", "Grows");
+	ENGINE_REQUIRE(e.s.play());
+	w.run(70);
+	const auto first = [&](const std::string &arguments) { return text(at(e.call("script_profile", arguments), {"rows"})[0], {"script"}); };
+	ENGINE_CHECK_EQ(first("{\"sort\":\"instructions\"}"), std::string("/Game/Scripts/Fades"));
+	ENGINE_CHECK_EQ(first("{\"sort\":\"instructions\",\"ticks\":10}"), std::string("/Game/Scripts/Grows"));
+	const auto window = e.call("script_profile", "{\"ticks\":10}");
+	ENGINE_CHECK_EQ(number(window, {"tick", "ticks"}), 10.0);
+	ENGINE_CHECK_EQ(number(window, {"tick", "first"}), 61.0);
+	ENGINE_CHECK_EQ(number(window, {"tick", "last"}), 70.0);
+	ENGINE_CHECK_EQ(number(at(window, {"rows"})[0], {"repeats", "calls"}), 10.0);
+	ENGINE_CHECK(number(window, {"tick", "heaviest", "tick"}) > 60);
+	ENGINE_CHECK(number(window, {"tick", "all", "ms"}) < number(e.call("script_profile"), {"tick", "all", "ms"}));
+
+	// Saved while it runs: its row starts again, over the ticks and the time since, in the window as well.
+	ENGINE_REQUIRE(e.s.save_script(w.scripts.at("Fades"), looping(1, 3000)));
+	w.run(4);
+	for (const char *arguments : {"{\"script\":\"Fades\"}", "{\"script\":\"Fades\",\"ticks\":10}"}) {
+		const auto reloaded = e.call("script_profile", arguments);
+		const Json &row = at(reloaded, {"rows"})[0];
+		ENGINE_CHECK_EQ(number(row, {"hot_reloads"}), 1.0);
+		ENGINE_CHECK_EQ(number(row, {"since_tick"}), 70.0);
+		ENGINE_CHECK_EQ(number(row, {"ticks"}), 4.0);
+		ENGINE_CHECK_EQ(number(row, {"repeats", "calls"}), 4.0);
+		ENGINE_CHECK(mentions(remote::to_json(at(reloaded, {"notes"})), "since_tick"));
+		// Its share is of the four ticks, all but a little of which the two scripts took.
+		const double share = number(row, {"measured", "share_percent"});
+		ENGINE_CHECK(share > 0 && share <= 100);
+		ENGINE_CHECK_NEAR(number(row, {"measured", "own_ms_a_tick"}), number(row, {"measured", "own_ms"}) / 4, 1e-6);
+	}
+	for (const char *by : {"callback", "instance"}) {
+		const auto reloaded = e.call("script_profile", "{\"script\":\"Fades\",\"by\":\"" + std::string(by) + "\"}");
+		ENGINE_CHECK_EQ(number(at(reloaded, {"rows"})[0], {"since_tick"}), 70.0);
+	}
+	ENGINE_REQUIRE(e.s.stop());
+}
+
+ENGINE_TEST(script_profile_says_why_it_has_no_numbers_and_what_is_not_exact)
+{
+	ScriptedEditor w("profile_none", {{"Waits", R"lua(local Waits = {}
+function Waits:tick()
+	self.co = self.co or coroutine.wrap(function() while true do coroutine.yield() end end)
+	self.co()
+end
+return Waits
+)lua"}});
+	auto &e = w.e;
+	const auto plain = w.add("Plain", "");
+	ENGINE_REQUIRE(e.s.play());
+	ENGINE_REQUIRE(e.s.stop());
+	const auto none = e.call("script_profile");
+	ENGINE_CHECK(!at(none, {"recorded"}).as_bool());
+	ENGINE_CHECK(mentions(text(none, {"note"}), "No entity of the scene has a script"));
+	ENGINE_REQUIRE(e.s.assign_script(plain, w.scripts.at("Waits")));
+	e.s.set_script_recording(false);
+	ENGINE_REQUIRE(e.s.play());
+	const auto off = e.call("script_profile");
+	ENGINE_CHECK(!at(off, {"recorded"}).as_bool());
+	ENGINE_CHECK(mentions(text(off, {"note"}), "--perf-scripts"));
+	ENGINE_REQUIRE(e.s.stop());
+	// A script with coroutines: its instructions are with the measured, for they do not repeat exactly.
+	e.s.set_script_recording(true);
+	ENGINE_REQUIRE(e.s.play());
+	w.run(5);
+	const auto about = e.call("script_profile");
+	const Json &row = at(about, {"rows"})[0];
+	ENGINE_CHECK(at(row, {"about"}).as_bool());
+	ENGINE_CHECK(at(row, {"measured"}).find("own_instructions") && !at(row, {"repeats"}).find("own_instructions"));
+	ENGINE_CHECK(mentions(remote::to_json(at(about, {"notes"})), "coroutines"));
+	ENGINE_REQUIRE(e.s.stop());
+}
+
+// Milestone 13's limit for the time in the ticks that no row explains, on the sample's Mover scene (500 of them): 10 %.
+// Run with no other test beside it.
+ENGINE_TEST(scripts_leave_under_a_tenth_of_their_time_unexplained)
+{
+	Editor e("script_stress.scene");
+	ENGINE_REQUIRE(e.s.play());
+	if (auto *game = e.s.game()) game->start();
+	for (int i = 0; i < 600; ++i) e.s.update(EditorSession::fixed_step);
+	ENGINE_REQUIRE(e.s.stop());
+	const auto profile = e.call("script_profile");
+	const Json &mover = at(profile, {"rows"})[0];
+	ENGINE_CHECK_EQ(text(mover, {"script"}), std::string("/Game/Scripts/Mover"));
+	ENGINE_CHECK(number(mover, {"instances"}) >= 500);
+	const double rest = number(profile, {"tick", "unexplained_rest", "share_percent"});
+	std::printf("script_stress.scene, 600 ticks: scripts %.4f ms a tick; callbacks %.1f %%, applying %.1f %%, unexplained %.2f %%\n", number(profile, {"tick", "all", "ms_a_tick"}),
+		number(profile, {"tick", "callbacks", "share_percent"}), number(profile, {"tick", "applying", "share_percent"}), rest);
+	ENGINE_CHECK(rest > 0);
+#ifdef NDEBUG
+	ENGINE_CHECK(rest < 10);
+#endif
+}

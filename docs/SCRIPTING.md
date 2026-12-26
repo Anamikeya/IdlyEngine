@@ -262,6 +262,12 @@ The vault, through the west wall by the start, is the gate and the button. Its g
 holds the pillar's target and Enemy 1: shoot both and it slides open. Inside, E at the button gives 300 points and 20
 seconds, once.
 
+## What a script costs
+
+The editor records it in every Play (Milestone 13): calls, time, Lua instructions, memory, by script, callback and entity.
+An MCP client asks with `script_profile`, during Play or after Stop (`docs/MCP.md`, "What scripts cost"); the player writes it
+at the end of its `--perf-log`. Recording changes nothing a script can see.
+
 ## The sandbox
 
 Scripts cannot reach files, other programs or the network: there is no `io`, `os`, `debug` or `package`, `load` takes

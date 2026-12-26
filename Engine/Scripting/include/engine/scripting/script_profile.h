@@ -107,13 +107,19 @@ struct ScriptProfile {
 			if (callback.callback != "on_stop") sum += callback.cost;
 		return sum;
 	}
+	// The part of all the scripts' time in the ticks since its totals began that a cost of its own took, 0 to 1.
+	[[nodiscard]] double share(const CallCost& cost) const
+	{
+		return tick_time.count() > 0 ? double(cost.own.time.count()) / double(tick_time.count()) : 0;
+	}
 	friend bool operator==(const ScriptProfile&, const ScriptProfile&) = default;
 };
 
 struct InstanceProfile {
 	EntityId entity = 0;
 	std::string script;
-	CallCost cost; // All its callbacks.
+	CallCost cost;    // All its callbacks but on_stop.
+	CallCost on_stop; // Outside the ticks, once the run is over.
 	friend bool operator==(const InstanceProfile&, const InstanceProfile&) = default;
 };
 
@@ -141,9 +147,9 @@ struct ScriptCosts {
 	std::uint64_t longest_tick = 0;      // The tick that took longest.
 	std::chrono::nanoseconds longest_time{0};
 	std::vector<ScriptProfile> scripts;     // In the order they were loaded, with those that failed to; by name if recording started later.
-	std::vector<InstanceProfile> instances; // Living, by entity.
+	std::vector<InstanceProfile> instances; // Living, or living as on_stop began; by entity.
 	// Past max_recorded_instances living ones, new instances share one row: how many live now, and what all of them cost,
-	// the gone ones included, and what they cost before their script's hot reload.
+	// the gone ones included, on_stop too, and what they cost before their script's hot reload.
 	std::size_t other_instances = 0;
 	CallCost others;
 	std::size_t instance_rows = 0; // Held for instances, in use or free: the recorder's size, never above the limit.

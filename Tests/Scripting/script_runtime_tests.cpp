@@ -1453,7 +1453,7 @@ ENGINE_TEST(recorded_times_failures_skips_and_removals_go_to_their_rows)
 	};
 	ScriptRuntime runtime(loader, RuntimeLimits{std::size_t{64} << 20, 100'000, 90'000});
 	runtime.record(true, &test_clock);
-	for (EntityId id : {1, 2, 3}) ENGINE_REQUIRE(runtime.attach(id, "/Game/Scripts/Wait"));
+	for (const EntityId id : {EntityId{1}, EntityId{2}, EntityId{3}}) ENGINE_REQUIRE(runtime.attach(id, "/Game/Scripts/Wait"));
 	ENGINE_REQUIRE(runtime.attach(4, "/Game/Scripts/Bad"));
 	ENGINE_REQUIRE(runtime.attach(5, "/Game/Scripts/Hog"));
 	ENGINE_REQUIRE(runtime.attach(6, "/Game/Scripts/Hog"));

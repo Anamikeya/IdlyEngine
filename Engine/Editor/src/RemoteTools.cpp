@@ -1669,6 +1669,237 @@ struct Tools {
         return ToolResult::json(result);
     }
 
+    // ---- What scripts cost (Milestone 13, docs/MCP.md "What scripts cost") ----
+
+    static double profile_ms(std::chrono::nanoseconds time) { return double(time.count()) / 1e6; }
+    static double rounded(double value) { return std::round(value * 1e6) / 1e6; } // To a nanosecond, for quotients.
+    static double percent(double part, double whole) { return whole > 0 ? std::round(part / whole * 1e4) / 100 : 0; }
+
+    // A cost, what repeats from run to run apart from what is measured. The instructions of a script marked `about` do not
+    // repeat exactly, so they are with the measured.
+    static Json cost_json(const scripting::CallCost &cost, bool about) {
+        Json repeats = Json::object({{"calls", cost.calls}, {"failures", cost.failures}, {"skipped", cost.skipped}});
+        Json measured = Json::object({{"own_ms", profile_ms(cost.own.time)}, {"total_ms", profile_ms(cost.total.time)}});
+        Json &instructions = about ? measured : repeats;
+        instructions.set("own_instructions", cost.own.instructions);
+        instructions.set("total_instructions", cost.total.instructions);
+        repeats.set("own_library_work", cost.own.library);
+        repeats.set("total_library_work", cost.total.library);
+        measured.set("longest_ms", profile_ms(cost.longest));
+        measured.set("longest_tick", cost.longest_tick);
+        measured.set("own_allocated_bytes", cost.own.allocated);
+        measured.set("own_freed_bytes", cost.own.freed);
+        measured.set("calls_that_freed_memory", cost.freeing);
+        return Json::object({{"repeats", std::move(repeats)}, {"measured", std::move(measured)}});
+    }
+    // The same for a cost inside the ticks, over `ticks` of them in which all scripts together took `all`.
+    static Json tick_cost_json(const scripting::CallCost &cost, bool about, std::uint64_t ticks, std::chrono::nanoseconds all) {
+        Json row = cost_json(cost, about);
+        Json &measured = *row.find("measured");
+        measured.set("own_ms_a_tick", ticks ? rounded(profile_ms(cost.own.time) / double(ticks)) : 0.0);
+        measured.set("share_percent", percent(double(cost.own.time.count()), double(all.count())));
+        return row;
+    }
+
+    ToolResult script_profile(const Json &arguments) const {
+        using scripting::CallCost;
+        const auto by = arguments.find("by") ? string_argument(arguments, "by") : std::string("script");
+        const auto sort = arguments.find("sort") ? string_argument(arguments, "sort") : std::string("time");
+        const auto limit = std::size_t(integer_argument(arguments, "limit", 20));
+        const auto window = std::size_t(integer_argument(arguments, "ticks", 0)); // 0: the whole run.
+        if (window && by != "script") return ToolResult::error("\"ticks\" goes with by: \"script\" only: callbacks and entities are added up over the whole run, not tick by tick");
+        const auto report = s.script_report(window);
+        if (!report.run) return ToolResult::json(Json::object({{"recorded", false}, {"note", "Nothing has been played yet: call play first"}}));
+        const auto &costs = report.costs;
+        Json run = Json::object({{"number", report.run}, {"scene", report.scene}, {"state", report.state == PlayState::Editing ? "stopped" : play_state_name(report.state)}});
+        if (report.scene_loads) run.set("scenes_before", report.scene_loads);
+        if (!costs.recording)
+            return ToolResult::json(Json::object({{"recorded", false}, {"run", std::move(run)},
+                                                  {"note", report.scripts ? "This editor was started to play without recording what scripts cost (--perf-run without --perf-scripts)"
+                                                                          : "No entity of the scene has a script"}}));
+        const auto key = [&](const CallCost &cost) {
+            return sort == "time" ? std::uint64_t(std::max<std::int64_t>(cost.own.time.count(), 0)) : sort == "instructions" ? cost.own.instructions : cost.own.allocated;
+        };
+
+        // The script asked for, as the runtime names it.
+        std::string only;
+        if (arguments.find("script")) {
+            const auto wanted = string_argument(arguments, "script");
+            const auto meta = find_asset(wanted);
+            const auto named = meta ? s.package_name_of(meta->id) : wanted;
+            std::vector<std::string> ending;
+            for (const auto &script : costs.scripts) {
+                if (script.script == named) only = script.script;
+                if (!named.empty() && script.script.ends_with("/" + named)) ending.push_back(script.script);
+            }
+            if (only.empty() && ending.size() == 1) only = ending.front();
+            if (only.empty()) {
+                std::string names;
+                for (const auto &script : costs.scripts) names += (names.empty() ? "" : ", ") + script.script;
+                return ToolResult::error((ending.empty() ? "No script of the run is " : "More than one script of the run is ") + wanted + "; it has " + names);
+            }
+        }
+        const auto wanted = [&](const std::string &script) { return only.empty() || script == only; };
+
+        // What the ticks' time went into, over the run or the window. What the scripts' own callbacks took is what the
+        // others leave: after a hot reload the rows hold only the new code's.
+        std::uint64_t ticks = costs.ticks, heaviest = costs.heaviest_tick, heaviest_used = costs.heaviest_budget_used, longest = costs.longest_tick;
+        std::chrono::nanoseconds all = costs.tick.time, applying = costs.applying.time, loading{0}, rest = costs.rest.time, longest_time = costs.longest_time, loading_apart{0};
+        for (const auto &script : costs.scripts) loading += script.loading.own.time, loading_apart += script.loading_apart.own.time;
+        if (window) {
+            ticks = costs.recent.size();
+            heaviest = heaviest_used = longest = 0;
+            all = applying = loading = rest = longest_time = {};
+            for (const auto &tick : costs.recent) {
+                all += tick.time;
+                applying += tick.applying;
+                loading += tick.loading;
+                rest += tick.rest;
+                if (tick.budget_used > heaviest_used) heaviest = tick.tick, heaviest_used = tick.budget_used;
+                if (tick.time > longest_time) longest = tick.tick, longest_time = tick.time;
+            }
+        }
+        const auto part = [&](std::chrono::nanoseconds time) {
+            return Json::object({{"ms", profile_ms(time)}, {"ms_a_tick", ticks ? rounded(profile_ms(time) / double(ticks)) : 0.0}, {"share_percent", percent(double(time.count()), double(all.count()))}});
+        };
+        const auto entity_json = [&](const scripting::InstanceProfile &instance) {
+            Json entity = Json::object({{"entity", std::uint64_t(instance.entity)}});
+            const auto name = report.names.find(instance.entity);
+            entity.set("name", name == report.names.end() ? Json() : Json(name->second));
+            return entity;
+        };
+        const auto add = [](Json &to, const Json &from) {
+            for (std::size_t i = 0; i < from.size(); ++i) to.set(from.key(i), from[i]);
+        };
+        // What the notes below are about, on every row they are true of.
+        const auto mark = [](Json &row, const scripting::ScriptProfile &script) {
+            if (script.about) row.set("about", true);
+            if (script.restarts) row.set("hot_reloads", script.restarts), row.set("since_tick", script.restarted_tick);
+        };
+
+        struct Row {
+            bool outside = false; // on_stop, which is outside the ticks: after all the others.
+            std::uint64_t key = 0;
+            Json json;
+        };
+        std::vector<Row> rows;
+        bool any_about = false, any_restarted = false;
+        std::uint64_t removed = 0;
+        std::map<std::string_view, const scripting::InstanceProfile *> costliest_of; // By script; on_stop has no part in it.
+        for (const auto &instance : costs.instances) {
+            auto &costliest = costliest_of[instance.script];
+            if (!costliest || key(instance.cost) > key(costliest->cost)) costliest = &instance;
+        }
+        for (const auto &script : costs.scripts) {
+            if (!wanted(script.script)) continue;
+            any_about = any_about || script.about;
+            any_restarted = any_restarted || script.restarts;
+            removed += script.removed_instances;
+            if (by == "callback") {
+                for (const auto &callback : script.callbacks) {
+                    Row row{callback.callback == "on_stop", key(callback.cost), Json::object({{"script", script.script}, {"callback", callback.callback}})};
+                    mark(row.json, script);
+                    if (row.outside) row.json.set("outside_the_ticks", true);
+                    add(row.json, row.outside ? cost_json(callback.cost, script.about) : tick_cost_json(callback.cost, script.about, script.ticks, script.tick_time));
+                    rows.push_back(std::move(row));
+                }
+            } else if (by == "script") {
+                CallCost cost = script.in_ticks();
+                std::uint64_t script_ticks = script.ticks;
+                auto script_time = script.tick_time;
+                if (window) {
+                    cost = {};
+                    script_ticks = 0;
+                    script_time = {};
+                    for (std::size_t i = 0; i < costs.recent.size(); ++i) {
+                        if (script.restarts && costs.recent[i].tick <= script.restarted_tick) continue; // Before its totals began again.
+                        cost += script.recent[i];
+                        ++script_ticks;
+                        script_time += costs.recent[i].time;
+                    }
+                }
+                Row row{false, key(cost), Json::object({{"script", script.script}, {"instances", std::uint64_t(script.instances)}, {"ticks", script_ticks}})};
+                mark(row.json, script);
+                add(row.json, tick_cost_json(cost, script.about, script_ticks, script_time));
+                if (!window) { // Callbacks and instances are not kept tick by tick.
+                    const scripting::CallbackProfile *callback = nullptr;
+                    for (const auto &c : script.callbacks)
+                        if (c.callback != "on_stop" && (!callback || key(c.cost) > key(callback->cost))) callback = &c;
+                    if (callback) {
+                        Json costliest = Json::object({{"callback", callback->callback}});
+                        add(costliest, tick_cost_json(callback->cost, script.about, script.ticks, script.tick_time));
+                        row.json.set("costliest_callback", std::move(costliest));
+                    }
+                    if (const auto instance = costliest_of.find(script.script); instance != costliest_of.end()) {
+                        Json costliest = entity_json(*instance->second);
+                        add(costliest, cost_json(instance->second->cost, script.about));
+                        row.json.set("costliest_instance", std::move(costliest));
+                    }
+                    if (script.removed_instances) {
+                        Json gone = Json::object({{"instances", script.removed_instances}});
+                        add(gone, cost_json(script.removed, script.about));
+                        row.json.set("removed_instances", std::move(gone));
+                    }
+                    if (script.loading.calls) row.json.set("loading_in_ticks", cost_json(script.loading, script.about));
+                }
+                rows.push_back(std::move(row));
+            }
+        }
+        if (by == "instance")
+            for (const auto &instance : costs.instances) {
+                if (!wanted(instance.script)) continue;
+                const auto script = std::ranges::find(costs.scripts, instance.script, &scripting::ScriptProfile::script);
+                const bool about = script != costs.scripts.end() && script->about;
+                Row row{false, key(instance.cost), entity_json(instance)};
+                row.json.set("script", instance.script);
+                if (script != costs.scripts.end()) mark(row.json, *script);
+                add(row.json, cost_json(instance.cost, about));
+                if (instance.on_stop.calls) row.json.find("measured")->set("on_stop_ms", profile_ms(instance.on_stop.own.time)); // Beside its cost, not in it.
+                rows.push_back(std::move(row));
+            }
+        std::ranges::stable_sort(rows, [](const Row &a, const Row &b) { return a.outside != b.outside ? b.outside : a.key > b.key; });
+
+        Json left_out = Json::object({{"rows", std::uint64_t(rows.size() > limit ? rows.size() - limit : 0)}});
+        if (by == "instance") {
+            left_out.set("removed_instances", removed);
+            if (costs.other_instances || costs.others.calls) { // Past max_recorded_instances living at once, of any script.
+                Json others = Json::object({{"living", std::uint64_t(costs.other_instances)}});
+                add(others, cost_json(costs.others, any_about));
+                left_out.set("instances_past_10000", std::move(others));
+            }
+        }
+        if (rows.size() > limit) rows.resize(limit);
+        Json list = Json::array();
+        for (auto &row : rows) list.push(std::move(row.json));
+
+        Json result = Json::object({{"recorded", true}, {"run", std::move(run)}, {"by", by}, {"sort", sort}});
+        Json tick = Json::object({{"ticks", ticks}});
+        if (window) tick.set("first", costs.recent.empty() ? std::uint64_t(0) : costs.recent.front().tick), tick.set("last", costs.recent.empty() ? std::uint64_t(0) : costs.recent.back().tick);
+        tick.set("all", part(all));
+        tick.set("callbacks", part(all - applying - loading - rest));
+        tick.set("applying", part(applying));
+        tick.set("loading", part(loading));
+        tick.set("unexplained_rest", part(rest));
+        tick.set("longest", Json::object({{"tick", longest}, {"ms", profile_ms(longest_time)}}));
+        const auto budget = report.limits.instructions_per_tick;
+        Json heavy = Json::object({{"tick", heaviest}, {"budget_used", heaviest_used}, {"budget", budget}});
+        if (budget) heavy.set("used_percent", percent(double(heaviest_used), double(budget)));
+        tick.set("heaviest", std::move(heavy));
+        result.set("tick", std::move(tick));
+        result.set("rows", std::move(list));
+        result.set("left_out", std::move(left_out));
+        result.set("outside_the_ticks", Json::object({{"loading_ms", profile_ms(loading_apart)}, {"on_stop_ms", profile_ms(costs.stopping.time)}}));
+        result.set("memory", Json::object({{"bytes", std::uint64_t(report.memory)}, {"limit_bytes", std::uint64_t(report.limits.memory_bytes)},
+                                           {"used_percent", percent(double(report.memory), double(report.limits.memory_bytes))}}));
+        Json notes = Json::array();
+        if (report.scene_loads) notes.push("A script loaded another scene: the numbers are this scene's; the Play's earlier scenes are left out");
+        if (window) notes.push("Only the last ticks: by script without \"ticks\" names the callback and the entity too");
+        if (any_restarted) notes.push("A script saved while it ran starts its row again: since_tick says after which tick");
+        if (any_about) notes.push("\"about\": the script uses coroutines, whose instructions are counted in steps of 1,000, so they are under measured");
+        if (notes.size()) result.set("notes", std::move(notes));
+        return ToolResult::json(result);
+    }
+
     // ---- View ----
 
     ToolResult viewport_capture(const Json &arguments) {
@@ -1758,6 +1989,7 @@ ToolResult RemoteTools::dispatch(std::string_view name, const Json &args) {
     if (name == "step") return tools.step(args);
     if (name == "game_input") return tools.game_input(args);
     if (name == "game_state") return tools.game_state();
+    if (name == "script_profile") return tools.script_profile(args);
     if (name == "viewport_capture") return tools.viewport_capture(args);
     if (name == "camera_focus") return tools.camera_focus(args);
     return ToolResult::error(std::string(name) + " is not available in this build of the editor");

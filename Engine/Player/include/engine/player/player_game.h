@@ -25,6 +25,7 @@
 #include <engine/runtime/project_settings.h>
 #include <engine/runtime/scene_view.h>
 #include <engine/scene/Scene.hpp>
+#include <engine/scripting/script_runtime.h>
 #include <engine/scripting/script_types.h>
 #include <chrono>
 #include <cstdint>
@@ -58,10 +59,19 @@ std::string_view to_string(Screen);
 enum class Choice { Play, Settings, Quit, Resume, Restart, StartScreen, Back };
 std::string_view to_string(Choice);
 
+// What the scripts of a run cost, for the perf log (write_script_costs).
+struct ScriptCostsOfRun {
+    std::string scene;
+    scripting::ScriptCosts costs;
+    scripting::RuntimeLimits limits;
+    std::size_t memory = 0;
+};
+
 class PlayerGame {
 public:
     // Opens the game's content and its start scene, and shows the start screen with a run waiting behind it.
-    static Result<std::unique_ptr<PlayerGame>> open(GameFiles);
+    // `record_scripts`: every run records what its scripts cost (Milestone 13), for the perf log.
+    static Result<std::unique_ptr<PlayerGame>> open(GameFiles, bool record_scripts = false);
     ~PlayerGame();
     PlayerGame(const PlayerGame &) = delete;
     PlayerGame &operator=(const PlayerGame &) = delete;
@@ -122,6 +132,9 @@ public:
     const std::string &scene_name() const { return playing_name_; }
     // Script errors since the program started.
     std::uint64_t script_errors() const { return script_errors_; }
+    // What scripts cost in the run and scene that ran last (Milestone 13): this one, or while it has not run yet, as behind
+    // the start screen, the one before. Nothing when that had no script; not recorded unless open() was asked to.
+    std::optional<ScriptCostsOfRun> script_costs() const;
     // The newest script errors (at most 64), for the game log's script_error= lines.
     const std::vector<scripting::ScriptError> &recent_script_errors() const { return recent_script_errors_; }
     // What went wrong since the last call, for the log: script errors and output, the game's and the content's problems,
@@ -136,6 +149,8 @@ private:
     Result<void> new_run(bool waiting, bool from_start);
     // The scene a script asked for, read and started in place of the run; the run goes on where it is if it cannot be.
     void load_scene(const std::string &name);
+    // Keeps what the run's scripts cost, before another run or scene takes its place.
+    void keep_script_costs();
     void collect();
 
     GameFiles files_;
@@ -151,6 +166,9 @@ private:
     Screen screen_ = Screen::Start, settings_return_ = Screen::Start;
     bool quit_ = false;
     bool interpolate_ = true;
+    bool record_scripts_ = false;
+    bool script_costs_kept_ = false; // A run was played before this one: with no script, it had none.
+    std::optional<ScriptCostsOfRun> kept_script_costs_;
     std::uint64_t runs_ = 0, sessions_ = 0, frames_ = 0, script_errors_ = 0;
     runtime::ScenePartsOptions limits_;
     std::vector<std::string> messages_;
