@@ -83,6 +83,7 @@ Case names must be unique within an executable. Cases that assert a time are nam
 | `editor_remote_tests` | editor, integration | 51 | The editor's end of MCP: every tool, waits while the user is busy, the relay with a hidden editor (Milestone 10); instance sets (Milestone 12) |
 | `editor_limits_tests` | editor, integration | 15 | Large and deep scenes in the editor (Milestone 12): chains of any depth, only the rows in sight drawn, 2,400 characters, warnings said once, a timed editing run; most in a hidden editor |
 | `editor_scene_file_tests` | editor, unit | 5 | The Asset Browser's Scenes: open, set as start, duplicate, rename, delete (Milestone 9) |
+| `fiber_trial_tests` | scripting, unit | 12 | Lua and sol2 on a Windows fiber, stopped and continued (Milestone 13, trial 0b): errors, aborts, stops inside a sort, a call from C++ and an error's handler, stack use, the floating-point mode; no engine code, Windows only |
 | `script_stub_tests` | scripting, unit | 2 | `docs/lua/engine.lua` against the bindings (Milestone 10) |
 | `dead_signal_tests` | dead_signal, unit | 16 | Dead Signal's rules, bots and replication (Milestone 8); built with GNS only |
 | `networking_gns_tests` | networking, gns | 9 | GameNetworkingSockets on 127.0.0.1 (Milestones 8 to 11); built with GNS only |
@@ -215,8 +216,10 @@ the same way: the sample, its scripting performance scene (`script_stress.scene`
 `Mover.lua`, 502 scripts with the vault's two) and that scene with the movers' scripts taken out, each played twice. The
 log adds the scripts' time per tick and per drawn frame, apart from gameplay, and each drawn frame's CPU time.
 `script_benchmark` (built with the tests; a tool that prints times, not a CTest entry) times the same without a window: a
-scene snapshot, one tick's moves through the command bus, and 500 instances of five scripts that tell apart the call, the
-arithmetic, reading a position, moving and the whole Mover.
+scene snapshot, one tick's moves through the command bus, and 500 instances of six scripts that tell apart the call, the
+arithmetic, reading a position, moving, the whole Mover and what a tick costs with no call at all. Since Milestone 13 it
+also times a read of the clock. `docs/evidence/m13-baseline/bench.py` runs it ten times and prints medians and spread, for one
+build or for two compared; one run alone says little.
 
 `Tests/Performance/milestone7_performance.ps1` (Milestone 7, slice 6) measures the shipped game: it packages the sample
 with the Release editor and reports the folder's, the pack's, the program's and the zip's sizes, then runs the packaged

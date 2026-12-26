@@ -6,15 +6,17 @@
 //
 // It times, per tick: the scripts' calls before physics (ScriptWorld::pre_physics, applying what they changed
 // included), physics (which syncs the scene and steps), and the calls after it (late_tick, which none of these
-// scripts has). Five scripts tell the costs apart: one whose tick does nothing, one that does the Mover's arithmetic
+// scripts has). Six scripts tell the costs apart: one whose tick does nothing, one that does the Mover's arithmetic
 // but keeps the result, one that reads its entity's position, one that moves it between its two points with no
-// arithmetic, and the sample's own Mover.lua. It also times a scene snapshot and one tick's moves sent through the
-// command bus with no script.
+// arithmetic, the sample's own Mover.lua, and one with no tick at all: what a tick costs around the calls. It also times
+// a scene snapshot and one tick's moves sent through the command bus with no script, and, for Milestone 13's speed view,
+// a read of the clock and what recording one call would add at least: two reads and adding them to a row.
 #include <engine/scripting/script_loader.h>
 #include <engine/scripting/script_world.h>
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -41,8 +43,9 @@ double ms(Clock::duration d) { return std::chrono::duration<double, std::milli>(
 const char* const header = "local S = { properties = { a = Vec3(0, 0, 0), b = Vec3(0, 0, 0), speed = 2 } }\n"
 						   "function S:start() self.travelled = 0 end\n";
 
-// Each with the Mover's properties, so the scene's values are the same for all four.
+// Each with the Mover's properties, so the scene's values are the same for all of them.
 std::string empty_script() { return std::string(header) + "function S:tick(dt) end\nreturn S\n"; }
+std::string no_tick_script() { return std::string(header) + "return S\n"; }
 std::string math_script()
 {
 	return std::string(header) +
@@ -151,6 +154,53 @@ Times run_scripts(const std::string& text, int count, int ticks)
 	return times;
 }
 
+// The cost of the clock, in nanoseconds: the median of 31 batches, so a batch the system interrupted does not count.
+void time_the_clock()
+{
+	constexpr int batches = 31, reads = 100'000;
+	const auto median_of = [](auto&& batch) {
+		std::vector<double> each;
+		for (int b = 0; b < batches; ++b) {
+			const auto start = Clock::now();
+			batch();
+			each.push_back(std::chrono::duration<double, std::nano>(Clock::now() - start).count() / reads);
+		}
+		std::sort(each.begin(), each.end());
+		return each[batches / 2];
+	};
+	Clock::rep held = 0; // Printed, so the reads cannot be left out.
+	const double read = median_of([&] {
+		for (int i = 0; i < reads; ++i) held ^= Clock::now().time_since_epoch().count();
+	});
+	// As a recorder would: the time of a call goes to its row, one of 500 here, as a sum and the longest.
+	struct Row {
+		std::uint64_t calls = 0;
+		Clock::duration sum{}, longest{};
+	};
+	std::vector<Row> rows(500);
+	const double recorded = median_of([&] {
+		for (int i = 0; i < reads; ++i) {
+			const auto start = Clock::now();
+			Row& row = rows[std::size_t(i) % rows.size()];
+			const auto took = Clock::now() - start;
+			++row.calls;
+			row.sum += took;
+			row.longest = std::max(row.longest, took);
+		}
+	});
+	for (const Row& row : rows) held ^= row.sum.count() + row.longest.count();
+	// The smallest step the clock makes: a shorter call is seen as 0 or as one step.
+	Clock::duration step = Clock::duration::max();
+	for (int i = 0; i < 1000; ++i) {
+		const auto from = Clock::now();
+		auto to = from;
+		while (to == from) to = Clock::now();
+		step = std::min(step, to - from);
+	}
+	std::printf("clock_read_ns %.2f\nclock_two_reads_and_a_row_ns %.2f\nclock_step_ns %.0f\nclock_check %lld\n", read, recorded,
+		std::chrono::duration<double, std::nano>(step).count(), static_cast<long long>(held));
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -166,6 +216,7 @@ int main(int argc, char** argv)
 		}
 		if (count < 1 || count > 20000 || ticks < 1) throw std::runtime_error("--entities is 1 to 20000 and --ticks at least 1");
 		std::printf("entities %d\nticks %d\n", count, ticks);
+		time_the_clock();
 
 		// The command bus alone: a snapshot, and one tick's moves of every cube, with no script.
 		{
@@ -200,7 +251,7 @@ int main(int argc, char** argv)
 
 		const std::string mover = read_file(std::string(GAMEENGINE_SAMPLES_DIR) + "/PhysicsShooter/Assets/Scripts/Mover.lua");
 		std::vector<std::pair<std::string, std::string>> scripts{
-			{"empty", empty_script()}, {"math", math_script()}, {"read", read_script()}, {"write", write_script()}, {"mover", mover}};
+			{"empty", empty_script()}, {"math", math_script()}, {"read", read_script()}, {"write", write_script()}, {"mover", mover}, {"none", no_tick_script()}};
 		for (const auto& file : extra) scripts.emplace_back(file, read_file(file));
 		for (const auto& [name, text] : scripts) {
 			const Times t = run_scripts(text, count, ticks);

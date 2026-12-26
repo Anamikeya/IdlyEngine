@@ -197,8 +197,8 @@ comes at its full interval. Coarse, repeatable, and blind to time inside engine 
 pass whose knowledge of the engine is `docs/lua/engine.lua`, put into the library when it is built. Lua's own compiler
 stays the judge of syntax: ours runs only on text Lua accepted, and if it fails there it says "not analysed", never an
 error. It runs on the UI thread after each typing pause, and a script may be 1 MB (`script_types.h:98`), so text over a
-fixed size (256 KB, *provisional*) is "not analysed: too large" too. A size, not a time, so the answer is the same on every
-PC. It is a library of its own (`engine_script_check`) that the player does not link.
+fixed size (256 KB, *provisional* until slice 2b measures the parser) is "not analysed: too large" too. A size, not a
+time, so the answer is the same on every PC. It is a library of its own (`engine_script_check`) that the player does not link.
 
 | Option | Why not |
 |---|---|
@@ -391,8 +391,8 @@ in Release, with nothing else running.
 |---|---|---|---|---|---|
 | 0 | **Baseline.** `script_benchmark` run at least 5 times; the cost of a clock read; the reference JSON of the three games | `Tests/Performance/` | none new | `m13-baseline/` | Medians **and spread** recorded with exact commands; the limits marked *provisional* below set from them |
 | 0b | **Fiber trial**, outside the engine (2.3) | `Tests/Scripting/fiber_trial_tests.cpp` (new, Windows) | itself | `m13-debug/` | Each case passes or fails in writing. A failure does not stop parts 1 and 2 |
-| 1a | **Recorder and exact counts** | `script_runtime.*`, `engine_lua_budget.*`, `script_world.cpp`, `script_benchmark.cpp` (recording on or off) | `script_runtime_tests`, `script_world_tests` | `m13-profile/` | A call's count is the same whatever ran before it (no coroutine, no `__gc`); on or off gives the same game; at most 100 ns a recorded call (*provisional*) |
-| 1b | **Report:** kept after Stop, `script_profile`, perf-log lines, `stat timings` for the current run | `EditorSession.*`, `RemoteTools.cpp`, `tools.cpp`, `run_logs.cpp`, `docs/MCP.md`, `PLAYER.md` | `editor_script_tests`, `editor_remote_tests`, `remote_mcp_tests` | `m13-profile/` | In a scene with one script made slow, one call names it, the callback and the entity; the unexplained rest is under 10 % on the Mover scene (*provisional*); a spawn's work is counted once |
+| 1a | **Recorder and exact counts** | `script_runtime.*`, `engine_lua_budget.*`, `script_world.cpp`, `script_benchmark.cpp` (recording on or off) | `script_runtime_tests`, `script_world_tests` | `m13-profile/` | A call's count is the same whatever ran before it (no coroutine, no `__gc`); on or off gives the same game; at most 100 ns a recorded call, on the empty script and on Mover (set by slice 0) |
+| 1b | **Report:** kept after Stop, `script_profile`, perf-log lines, `stat timings` for the current run | `EditorSession.*`, `RemoteTools.cpp`, `tools.cpp`, `run_logs.cpp`, `docs/MCP.md`, `PLAYER.md` | `editor_script_tests`, `editor_remote_tests`, `remote_mcp_tests` | `m13-profile/` | In a scene with one script made slow, one call names it, the callback and the entity; the unexplained rest is under 10 % on the Mover scene (set by slice 0); a spawn's work is counted once |
 | 1c | **Panel** Script Performance | `ScriptProfilePanel.cpp` (new), `CommandUI.cpp`, `EditorCommands.cpp`, `EditorUI.*`, `Tests/Performance/make_script_profile_scene.py` (new) | `editor_ux_tests` (shortcuts file) | `m13-profile/` captures | Under 0.5 ms a frame in the generated scene: 50 scripts, 10 instances each |
 | 1d | **Hot lines** (only if chosen, decision 8) | `script_runtime.cpp`, panel, tool | `script_runtime_tests` | `m13-profile/` | A loop on a known line comes first; two runs give the same list |
 | 2a | **Parser** | `Engine/Scripting/src/lua_syntax.cpp` (new) | `script_check_tests` (new) | `m13-check/` | Reads every shipped script and every file of `lua/testes` that Lua accepts; deep nesting, 1 MB and cut-off text neither crash nor hang |
@@ -410,8 +410,9 @@ in Release, with nothing else running.
 not depend on each other. Part 3 comes after part 1, because both change the hook and the timing.
 
 **"No measurable cost"** everywhere means: the median of 5 runs differs from slice 0's by no more than the spread slice 0
-recorded. The old file holds one run and no spread. 100 ns a call would be about 0.05 ms a tick for 500 instances, and
-about 4 % of Mover's 2.7 us a call (reasoned from that file).
+recorded for 5 runs (`docs/evidence/m13-baseline/README.md`: 0.0045 ms a tick on the empty script, 0.0436 on Mover). The
+difference is given beside what two medians of one program showed by chance (0.0005 and 0.0103), the finer check. 100 ns a
+call is 0.05 ms a tick for 500 instances, 3.5 % of Mover's 2.9 us a call (from slice 0's medians).
 
 ## 4. Tests
 
@@ -542,7 +543,7 @@ are asked at the checkpoint, with the trial's result.
 | 3 | The three reference games give the same JSON as in slice 0 | `headless_tests` |
 | 4 | The costliest script, callback and entity are named over MCP and in the panel, also after Stop | `editor_remote_tests`; capture |
 | 5 | The same run gives the same calls, instructions and library work twice (scripts with no coroutine and no `__gc`) | `script_world_tests` |
-| 6 | Recording costs at most the limit set after slice 0 (*provisional*: 100 ns a call) | `script_benchmark`, on and off, median of 5 |
+| 6 | Recording costs at most the limit set by slice 0: 100 ns a call | `script_benchmark`, on and off, median of 5, on its empty script and on Mover, each |
 | 7 | Every rule of 2.2 finds its broken script at the exact place, and the three sets of correct scripts give 0 false findings | `script_check_tests` |
 | 8 | Checking 500 lines takes under 5 ms, and a script at the size limit under 50 ms | serial test |
 | 9 | Breakpoint, step into, over and out, values and break on error work in every callback of a tick, also inside a sort, in a module's top level reached by `require`, and in a spawned entity's `start` one tick later | `script_debug_tests` |
@@ -607,6 +608,34 @@ Started 2026-12-26, after Milestone 12's last slice (`8886570`). Each slice adds
   hand (`getmetatable(Asset("a")).__gc(...)`), which would destroy its name twice, and can set sol2's storage globals to
   nil. A crash, not a hang; for the user to decide.
 - For slices 1a and later: no script can have a `__gc` now, so the exact count's exception for it (2.1) falls away.
+
+**Slices 0 and 0b, the baseline and the fiber trial: done 2026-12-26.** Evidence in `docs/evidence/m13-baseline/` and
+`docs/evidence/m13-debug/`. Measured on a Ryzen 7 5800X (no GPU work), Release; 6 to 7 % of the CPU was used by others.
+- **What scripts cost now** (`script_benchmark`, 500 instances, ms a tick, median and spread, max - min, of 10 runs): empty
+  0.205 (0.008), reading 0.426 (0.010), arithmetic 0.718 (0.035), moving 0.995 (0.023), Mover 1.435 (0.052). A sixth script
+  with no `tick` is new: 0.023, the work around the calls.
+- **The clock:** 19.8 ns a read; two reads and adding to a row 40.3 ns; it moves in steps of 100 ns, so one short call's
+  time is coarse, while sums are not.
+- **Limits, none made looser.** *Recording a call:* stays 100 ns, of which 40 ns is the clock; asked of the empty script and
+  of Mover, where two medians of 5 of one program differed by 1 and 21 ns a call. *The unexplained rest:* stays under 10 %;
+  the work around the calls is 4.4 % of the Mover scene today. *"No measurable cost":* the spread of 5 runs, script by script
+  (0.0045 on empty, 0.0436 on Mover), with the chance difference beside it; a new build of the interpreter can move the
+  numbers as much (slice gc), so a slice near it compares with a program built from this commit. *The checker's 256 KB:*
+  still provisional, since nothing here measures a parser.
+- **Reference JSON:** the six runs give Milestone 12's bytes, so `m12-baseline/reference_json` stays the reference.
+- **The fiber trial passes in every case** listed in 2.3 (`fiber_trial_tests`, 12 cases, Lua and sol2 only): Lua errors, C++
+  errors through sol2, an abort through `pcall`, stops inside `table.sort`, inside a call from C++, and in an error's message
+  handler. Six more cases cover what the design rests on. Calls nested to Lua's limit used 504 KB of the stack's 1,024 in the
+  costliest of the four shapes tried (`string.gsub`).
+- **Found for part 3:** a new fiber starts with the default floating-point mode, not its caller's, so slice 3c must **copy the
+  caller's floating-point control state into the fiber at each tick**, or a changed mode on the editor's thread would give
+  other results; nothing in the engine sets it today. The hook must raise at every look (once is swallowed by `pcall`),
+  `thread_local` variables are shared with the main stack (1.3's `running`), and the main thread should become a fiber once
+  and stay one.
+- The editor's own loop, the scene and physics on a fiber were not tried. **So for decision 3, at the checkpoint, the fiber
+  stands.**
+- Full suite 1,208 of 1,208 (1,196 before, 12 new), no warnings. On Android the benchmark builds without warnings (not run on a
+  device); the trial is Windows only.
 
 Not checked while drafting: what a clock read costs on this PC, script costs since Milestone 12's library charges,
 fibers in practice, how sol2's plain functions treat extra arguments, how LuaLS does on our scripts, the web claims

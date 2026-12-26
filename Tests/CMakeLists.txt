@@ -80,6 +80,13 @@ if(TARGET engine::scripting)
 		LABELS scripting unit
 		SOURCES Scripting/lua_smoke_tests.cpp Scripting/script_runtime_tests.cpp
 		LIBRARIES gameengine::sol2 engine::scripting)
+	# Milestone 13, trial 0b: Lua and sol2 on a Windows fiber, for the debugger still to be decided. No engine code.
+	if(WIN32)
+		gameengine_add_test_executable(fiber_trial_tests
+			LABELS scripting unit
+			SOURCES Scripting/fiber_trial_tests.cpp
+			LIBRARIES gameengine::sol2)
+	endif()
 	# docs/lua/engine.lua, the LuaLS stubs, against the live bindings (Milestone 10): reads the source tree, so not on a device.
 	if(NOT CMAKE_CROSSCOMPILING)
 		gameengine_add_test_executable(script_stub_tests
