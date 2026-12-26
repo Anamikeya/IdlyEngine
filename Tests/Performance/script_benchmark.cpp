@@ -2,7 +2,7 @@
 // about them. The real scene, command bus, Box3D world and script runtime, ticked as a play session ticks them, with
 // cubes like those of the sample's script_stress scene, each running a script, and no game.
 //
-//   script_benchmark [--entities 500] [--ticks 600] [--record] [--only <name>] [--script <file>]...
+//   script_benchmark [--entities 500] [--ticks 600] [--record] [--debug <how>] [--only <name>] [--script <file>]...
 //
 // --only runs one of its scripts and nothing else, for many short runs in turn.
 // It times, per tick: the scripts' calls before physics (ScriptWorld::pre_physics, applying what they changed
@@ -13,7 +13,10 @@
 // a scene snapshot and one tick's moves sent through the command bus with no script, and, for Milestone 13's speed view,
 // a read of the clock and what recording one call would add at least: two reads and adding them to a row. --record
 // records the scripts as the speed view does, so a run with it and one without tell what recording costs, and prints
-// what was recorded.
+// what was recorded. --debug runs them under Milestone 13's debugger, which never stops them: `attached` has no breakpoint,
+// so no line is looked at; `armed` has one on a line number no script here reaches, in another script, so every line is;
+// `same_line` has one in that other script on each of the line numbers these scripts have, so every line asks for its script.
+#include <engine/scripting/script_debugger.h>
 #include <engine/scripting/script_loader.h>
 #include <engine/scripting/script_world.h>
 
@@ -79,6 +82,7 @@ std::string read_file(const std::string& path)
 struct Times {
 	double pre = 0, physics = 0, post = 0, pre_max = 0, first = 0;
 	std::size_t instances = 0, errors = 0;
+	std::uint64_t debug_events = 0;
 	ScriptCosts costs; // With --record.
 };
 
@@ -115,7 +119,7 @@ void populate(commands::CommandBus& bus, const commands::Context& context, int c
 	flush();
 }
 
-Times run_scripts(const std::string& text, int count, int ticks, bool record)
+Times run_scripts(const std::string& text, int count, int ticks, bool record, const std::string& debug)
 {
 	Sources sources{{"/Game/Scripts/Bench", text}};
 	Scene scene;
@@ -133,6 +137,14 @@ Times run_scripts(const std::string& text, int count, int ticks, bool record)
 	setup.record = record;
 	auto world = ScriptWorld::create(scene, bus, *physics, nullptr, fixed_step, std::move(setup));
 	check(world != nullptr, "no scripts attached");
+	ScriptDebugger debugger([](const DebugStop&) { throw std::runtime_error("the debugger stopped"); });
+	if (debug == "armed") debugger.set_breakpoints("/Game/Scripts/Other", {1000});
+	if (debug == "same_line") {
+		std::vector<int> lines;
+		for (int line = 1; line <= 200; ++line) lines.push_back(line);
+		debugger.set_breakpoints("/Game/Scripts/Other", lines);
+	}
+	if (!debug.empty()) debugger.attach(&world->runtime());
 	Times times;
 	times.instances = world->runtime().instances().size();
 	for (int tick = 0; tick <= ticks; ++tick) {
@@ -154,6 +166,7 @@ Times run_scripts(const std::string& text, int count, int ticks, bool record)
 	}
 	if (record) times.costs = world->runtime().costs();
 	times.errors = world->runtime().take_errors().size();
+	times.debug_events = world->runtime().debug_events();
 	times.pre /= ticks;
 	times.physics /= ticks;
 	times.post /= ticks;
@@ -214,17 +227,19 @@ int main(int argc, char** argv)
 	try {
 		int count = 500, ticks = 600;
 		bool record = false;
-		std::string only;
+		std::string only, debug;
 		std::vector<std::string> extra; // --script <file>: times a script of your own too, with the Mover's properties.
 		for (int i = 1; i < argc; ++i) {
 			if (!std::strcmp(argv[i], "--entities") && i + 1 < argc) count = std::atoi(argv[++i]);
 			else if (!std::strcmp(argv[i], "--ticks") && i + 1 < argc) ticks = std::atoi(argv[++i]);
 			else if (!std::strcmp(argv[i], "--record")) record = true;
+			else if (!std::strcmp(argv[i], "--debug") && i + 1 < argc) debug = argv[++i];
 			else if (!std::strcmp(argv[i], "--only") && i + 1 < argc) only = argv[++i];
 			else if (!std::strcmp(argv[i], "--script") && i + 1 < argc) extra.emplace_back(argv[++i]);
-			else throw std::runtime_error("usage: script_benchmark [--entities N] [--ticks T] [--record] [--only <name>] [--script <file>]...");
+			else throw std::runtime_error("usage: script_benchmark [--entities N] [--ticks T] [--record] [--debug attached|armed|same_line] [--only <name>] [--script <file>]...");
 		}
 		if (count < 1 || count > 20000 || ticks < 1) throw std::runtime_error("--entities is 1 to 20000 and --ticks at least 1");
+		if (!debug.empty() && debug != "attached" && debug != "armed" && debug != "same_line") throw std::runtime_error("--debug is attached, armed or same_line");
 		std::printf("entities %d\nticks %d\nrecording %s\n", count, ticks, record ? "on" : "off");
 		if (only.empty()) time_the_clock();
 
@@ -266,10 +281,11 @@ int main(int argc, char** argv)
 		if (!only.empty()) std::erase_if(scripts, [&](const auto& script) { return script.first != only; });
 		if (scripts.empty()) throw std::runtime_error("no script " + only);
 		for (const auto& [name, text] : scripts) {
-			const Times t = run_scripts(text, count, ticks, record);
+			const Times t = run_scripts(text, count, ticks, record, debug);
 			std::printf("%-5s instances %zu errors %zu | first tick %.3f ms | scripts before physics %.4f ms mean %.4f max | physics %.4f ms | "
 						"after %.4f ms | per instance %.2f us\n",
 				name.c_str(), t.instances, t.errors, t.first, t.pre, t.pre_max, t.physics, t.post, 1000.0 * (t.pre + t.post) / double(t.instances));
+			if (!debug.empty()) std::printf("  debugger %s: %.2f lines looked at in a call\n", debug.c_str(), double(t.debug_events) / double(ticks + 1) / double(t.instances));
 			if (!record) continue;
 			const auto tick_ms = [&](std::chrono::nanoseconds time) { return ms(time) / double(t.costs.ticks); };
 			for (const auto& script : t.costs.scripts) {

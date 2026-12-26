@@ -1,0 +1,31 @@
+arming starts the count again -> a_budget_ends_at_the_same_place_armed_or_not, a_coroutine_made_while_armed_has_no_events_after_its_first, a_run_that_was_stopped_is_the_run_that_was_not, arming_anywhere_in_a_call_moves_no_count
+the hook set again for a lookup drops the lines -> a_breakpoint_hits_after_heavy_library_work
+the hook set back to its interval drops the lines -> a_breakpoint_hits_after_heavy_library_work
+a line is charged as a thousand -> a_breakpoint_hits_after_heavy_library_work, a_budget_ends_at_the_same_place_armed_or_not, a_coroutine_made_while_armed_has_no_events_after_its_first, a_run_that_was_stopped_is_the_run_that_was_not, arming_anywhere_in_a_call_moves_no_count
+a coroutine keeps its line events -> a_coroutine_made_while_armed_has_no_events_after_its_first
+a coroutine's count starts again -> a_coroutine_made_while_armed_has_no_events_after_its_first
+a top level is stopped in -> a_spawned_entitys_start_is_stopped_in_one_tick_later
+on_stop is stopped in -> a_breakpoint_stops_in_every_callback_of_a_tick_but_not_in_on_stop, a_world_stops_cleanly_from_an_aborted_tick, an_aborted_tick_ends_every_call_and_is_nobodys_error, break_on_error_leaves_caught_errors_on_stop_and_later_scripts_alone
+the stopped script still counts as running -> checking_a_script_while_stopped_charges_the_stopped_one_nothing
+the end of a callback is not told -> a_step_after_an_error_goes_on_where_scripts_do, a_step_goes_on_to_the_next_callback, break_on_error_leaves_caught_errors_on_stop_and_later_scripts_alone
+an abort raises at lines no more -> a_world_stops_cleanly_from_an_aborted_tick, an_aborted_tick_ends_every_call_and_is_nobodys_error, an_aborted_tick_loads_no_script_and_reports_none
+an abort raises once, not at later looks of the budget -> an_aborted_tick_ends_every_call_and_is_nobodys_error
+lines are not looked at while aborting -> an_aborted_tick_loads_no_script_and_reports_none
+pcall does not pass an abort on -> an_aborted_tick_ends_every_call_and_is_nobodys_error
+calls go on after an abort -> an_aborted_tick_ends_every_call_and_is_nobodys_error
+an aborted call is an error -> a_world_stops_cleanly_from_an_aborted_tick, an_aborted_tick_ends_every_call_and_is_nobodys_error
+an aborted load is an error -> an_aborted_tick_loads_no_script_and_reports_none
+on_stop is skipped after an abort -> a_world_stops_cleanly_from_an_aborted_tick
+a runtime that ends does not say so -> a_pause_that_throws_and_a_debugger_that_goes_do_no_harm, a_second_debugger_takes_the_place_of_the_first
+a debugger whose place is taken is not told -> a_second_debugger_takes_the_place_of_the_first
+a breakpoint does not ask for its script -> a_breakpoint_stops_in_every_callback_of_a_tick_but_not_in_on_stop, a_breakpoint_stops_wherever_the_line_runs, a_spawned_entitys_start_is_stopped_in_one_tick_later
+a breakpoint stops 1,024 lines further too -> a_breakpoint_stops_wherever_the_line_runs
+a step ends in the sandbox's pcall -> coroutines_are_not_stopped_in_and_a_step_passes_them, steps_pass_through_pcall_and_errors
+over is out -> a_step_goes_on_to_the_next_callback, coroutines_are_not_stopped_in_and_a_step_passes_them, steps_into_over_and_out_end_where_they_should, steps_keep_to_their_level_in_loops_and_recursion, steps_pass_through_pcall_and_errors
+out is over -> a_step_goes_on_to_the_next_callback, steps_into_over_and_out_end_where_they_should
+calls are not told to a step -> a_step_after_an_error_goes_on_where_scripts_do, steps_into_over_and_out_end_where_they_should, steps_pass_through_pcall_and_errors
+a step stays after a stop -> a_step_after_an_error_goes_on_where_scripts_do, a_step_goes_on_to_the_next_callback, break_on_error_leaves_caught_errors_on_stop_and_later_scripts_alone, breakpoints_change_while_a_script_runs_or_is_stopped, nothing_is_stopped_inside_a_catch_block, steps_into_over_and_out_end_where_they_should, steps_keep_to_their_level_in_loops_and_recursion, steps_pass_through_pcall_and_errors
+break on error is on at first -> break_on_error_stops_before_an_uncaught_error_unwinds
+it stops inside a catch block -> nothing_is_stopped_inside_a_catch_block
+a debugger that goes stays armed -> a_pause_that_throws_and_a_debugger_that_goes_do_no_harm
+all put back, no test may fail -> NOT NOTICED

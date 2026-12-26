@@ -258,6 +258,36 @@ says what each number means; `src/script_recorder.h` does the adding).
   as the recorder's rows then have to come back into the cache (reasoned). In `tick` and `late_tick` a call begins
   where the one before ended, which saves one read; the step from one instance to the next is then in the call's time.
 
+## Stopping in a script (Milestone 13, part 3)
+
+So far this is the runtime's half (slice 3a). Nothing in the editor uses it yet.
+
+- **Two halves.** `engine_scripting`, which the player links, has a pointer to a `DebugHook` that is null
+  (`script_debug_hook.h`), `watch()` and `abort_calls()`. `ScriptDebugger` (`script_debugger.h`), with the breakpoints, the
+  steps and the stop, is `engine_script_debug`, a library of its own. `script_debug_tests` looks for it in the player's file.
+- **One hook.** `count_instructions` stays the only hook function. Line events are added only while there is a breakpoint, a
+  step or a break asked for, and call events only during a step over or out. They charge nothing. `arm_hook()` adds and drops
+  them through `engine_lua_set_events` (`cmake/thirdparty/lua_budget`), which keeps Lua's countdown where it was; plain
+  `lua_sethook` would forget up to 999 instructions each time, and a budget would end somewhere else.
+- **A stop** is a call of the function the debugger was made with, from inside the hook or, for an uncaught error, from the message
+  handler before the stack unwinds. When it returns the script goes on. While it runs, `running` is cleared, so another
+  script compiled on this thread is not charged to the stopped one. Nothing is made in the scripts' Lua state for it.
+- **Where not:** a script's top level, `on_stop`, coroutines (one made while armed copies the events and drops them at its
+  first), the sandbox's own `pcall`, and inside a C++ `catch` block.
+- **Steps** compare places in Lua's stack (`engine_lua_frame`): over stops in the same function or above it, out above it. A call
+  event at that place or above means the function is gone, so `f() g()` and `return g()` do not stop in `g`. At the end of a
+  callback, and after an error, a step goes on to the next line of any script.
+- **Aborting** (Stop at a breakpoint): the hook raises at every look, `over_budget()` is true so that `pcall`, `xpcall` and
+  `coroutine.resume` pass the error on, and every later call is skipped. No error is reported and no instance is switched off.
+  `ScriptWorld::stop()` clears it, so `on_stop` runs on every instance. Nothing else may follow an abort: it lasts into later
+  ticks, and an entity whose `start` or event came meanwhile never gets it.
+- **One debugger a runtime.** Attaching a second tells the first that the runtime is gone for it.
+- **Same run with stops as without**, but for two kinds of script, once lines are looked at. One that overflows Lua's stack: each look needs 20
+  free places of the stack, so "stack overflow" comes some calls earlier and names a line of the called function, not the call
+  (measured; `a_stack_overflow_comes_earlier_when_armed` holds the difference). So look at an endless recursion with break on
+  error, which looks at no line. And one that asks for the memory in use (`collectgarbage`) or has weak tables: the stack can
+  grow earlier, which moves a collection (reasoned).
+
 ## The checker
 
 `check_script` (Milestone 13, slice 2b; what it finds is in `../SCRIPTING.md`) is built to say nothing where it is not sure. That is a design and not a proof: a review of the first version found

@@ -210,6 +210,7 @@ void ScriptWorld::post_physics(std::span<const gameplay::AnimationNotice> notice
 void ScriptWorld::stop()
 {
 	const ScriptRuntime::Measuring measuring(*runtime_, ScriptRuntime::HostWork::Stop);
+	runtime_->clear_abort(); // A tick the debugger ended: on_stop runs all the same.
 	runtime_->begin_tick(); // on_stop has a budget of its own, whatever the last tick spent.
 	runtime_->call("on_stop");
 	apply();

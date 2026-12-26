@@ -38,6 +38,16 @@ int engine_lua_counted (const lua_State *L) {
   return L->basehookcount - L->hookcount;
 }
 
+void engine_lua_set_events (lua_State *L, int mask) {
+  int left = L->hookcount;
+  lua_sethook(L, L->hook, mask, L->basehookcount);  /* also makes the functions that run look at their hooks */
+  L->hookcount = left;
+}
+
+ptrdiff_t engine_lua_frame (const lua_State *L) {
+  return L->ci->func.p - L->stack.p;
+}
+
 void engine_lua_lock_gc (lua_State *L, int index) {
   if (lua_type(L, index) != LUA_TTABLE) return;
   /* lua_topointer gives a table's own address; the state owns it, so writing its flags is ours to do. */

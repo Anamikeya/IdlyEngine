@@ -817,6 +817,29 @@ part of its README), `m13-profile/` (last part), `m13-agent/` and `m13-builds/`.
 - **Left, older and no crash:** `require` in a coroutine of a module that fails loses the module's message and is not caught by the coroutine's `pcall`; sol2's copies of field names are outside the limit on scripts' memory.
 - **For a type bound later:** it needs `guard_type<T>()`, and one that owns memory a finalizer like `finalize_asset`; `scripts_cannot_call_a_finalizer` fails for a finalizer that lets a script in.
 
+**Slice 3a, stopping in the runtime: done 2026-12-27.** Evidence in `docs/evidence/m13-debug/` (second part of its README). Ryzen 7 5800X, no GPU work, Release.
+- **What there is:** `ScriptDebugger` (`script_debugger.h`) in the new library `engine_script_debug`: breakpoints by script and line, break at the next line, into, over, out, break on an uncaught error
+  before the stack unwinds, abort. The runtime has a `DebugHook` pointer, null in the player, `watch()` and `abort_calls()` (`script_debug_hook.h`). **Nothing links the library yet** but tests and `script_benchmark`; the editor is as it was.
+- **Arming and disarming leaves `tick_instructions()` as it was: met,** at 40 places of a call in calls of eight lengths, with library work and long lookups between; both budgets stop at the same place and name the same
+  entity. The world test's run, stopped over 200 times, has the scene, counts, errors, printed lines and `self` fields of the run without a debugger, recording on or off, and the recorder's calls, instructions and library work
+  of every instance and callback are the same with stops as without. The state JSON of section 4 is left to 3c (criterion 10): it needs a play session.
+- **One known difference (measured):** a script that overflows Lua's stack. Each look at a line needs 20 free places of the stack, so with a breakpoint anywhere "stack overflow" comes some calls earlier (10 of 500,000 in one script)
+  and names a line of the called function, not the call. A test holds it. Break on error alone changes nothing. To remove it an unarmed run would need the same places free, which changes shipped behaviour: not done.
+- **No measurable cost unarmed: met.** 100 rounds against the program before the slice: -7 ns a call on the empty script and -47 on Mover, within the 9 and 87 that count as none. Faster only because a new build lies elsewhere in
+  memory; the cost of the new tests alone is not known. **Armed** (recorded, no target): about 30 to 45 ns a line that runs, 10 % on Mover; 18 % when the line numbers are breakpoints of another script.
+- **Criterion 12, the debugger's half: met** (`the_player_does_not_hold_the_debugger`, with `engine_player.exe` and `dead_signal.exe`).
+- **Abort:** at a breakpoint in 15 shapes (`pcall`, `xpcall`, a sort, a module's top level, before a coroutine or a spawn, `__close`...) and at two uncaught errors no error is reported, no instance is switched off, and `on_stop` runs on every one. `ScriptWorld::stop()` clears it.
+- **Criterion 9, but for values (3b):** breakpoints, the three steps and break on error are tried in every callback, in a sort, a module's top level reached by `require` and a spawned entity's `start` one tick later.
+- **Choices.** Besides the one test in the hook, a call asks twice (is there a debugger, is it aborted), as a stop must say its entity and callback. Steps over and out also ask Lua for call events, to know when their function
+  is gone: `f() g()` and `return g()` do not stop in `g`. At a callback's end a step goes on to the next line of any script, so into the next instance. No stop in the sandbox's own `pcall`. Not told of: an error there was no
+  memory for. A pause function that throws lets the script go on. A coroutine made before arming hears of an abort only at its next thousand instructions; that matters only if a `__close` resumes it.
+- **For slice 3b:** breakpoints are taken as given, not moved to a line with code. **For 3c:** the pause function is where to leave the stack, with the floating-point mode; stopped time still counts in the recorder and `SimulationTiming`;
+  the runtime does not itself refuse a call or a reload while stopped; a new `ScriptWorld` (Restart, `load_scene`) needs `attach()` again, as the old one detaches; one debugger a runtime, a second takes the first's place;
+  after an abort only `ScriptWorld::stop()` may follow, as starts and events that come meanwhile are lost; a step still open when the tick ends waits for
+  the next tick's first line. **For 3d:** one list of breakpoints a script, no owner yet.
+- The world of `script_world_tests` moved to `script_world_fixture.h`, which `script_debug_tests` shares; no test changed. Thirty new tests; each of 30 parts was broken once, and a test failed for it. No warnings on Windows or
+  Android (not run on a device). **Full suite 1,327 of 1,327** (1,297 before) in 58 s, the reference JSON and Dead Signal in it.
+
 Not checked while drafting: what a clock read costs on this PC, script costs since Milestone 12's library charges,
 fibers in practice, how sol2's plain functions treat extra arguments, how LuaLS does on our scripts, the web claims
 (sizes and licences), the lines marked *(once)*, and anything on the phone.

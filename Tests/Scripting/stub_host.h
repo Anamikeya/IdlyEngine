@@ -10,7 +10,7 @@
 
 namespace engine::scripting {
 
-class StubHost final : public ScriptHost {
+class StubHost : public ScriptHost {
 public:
 	enum class Has {
 		All,     // Whatever can be missing is there.

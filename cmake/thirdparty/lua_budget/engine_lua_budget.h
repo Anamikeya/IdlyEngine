@@ -62,6 +62,15 @@ void engine_lua_raise (lua_State *L, const char *message, int *raising, lua_CFun
 ** (Milestone 13, slice 1a). `L` alone: a coroutine counts for itself. */
 int engine_lua_counted (const lua_State *L);
 
+/* Sets which events `L`'s hook comes for (LUA_MASK...), as lua_sethook does, but the count goes on where it was. With
+** lua_sethook every change would forget up to an interval of instructions, and a budget could end somewhere else
+** (Milestone 13, slice 3a). `L` alone, with the hook it has. */
+void engine_lua_set_events (lua_State *L, int mask);
+
+/* Which function of `L`'s stack runs, from inside a hook: a place in the stack, the same for as long as the function runs
+** and greater for whatever it calls. Another function may have it once this one is gone. */
+ptrdiff_t engine_lua_frame (const lua_State *L);
+
 /* What a script is told when it sets a finalizer, here or by the host's own setmetatable. */
 #define ENGINE_LUA_NO_GC "scripts cannot set __gc: Lua runs a finalizer outside the instruction budget, so a loop in it " \
   "would never be stopped"

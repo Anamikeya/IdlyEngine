@@ -8,6 +8,7 @@ add_library(engine_scripting STATIC
 	include/engine/scripting/script_loader.h
 	include/engine/scripting/scene_values.h
 	include/engine/scripting/script_host.h
+	include/engine/scripting/script_debug_hook.h
 	src/script_recorder.h
 	src/script_runtime.cpp
 	src/script_loader.cpp
@@ -43,6 +44,17 @@ add_library(engine::script_check ALIAS engine_script_check)
 target_include_directories(engine_script_check PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 gameengine_target_defaults(engine_script_check)
 set_target_properties(engine_script_check PROPERTIES FOLDER "Engine")
+
+# The script debugger (Milestone 13): breakpoints, steps and stopping, over what the runtime tells it. A library of its own
+# for the editor: the player and its phone builds do not link it.
+add_library(engine_script_debug STATIC
+	include/engine/scripting/script_debugger.h
+	src/script_debugger.cpp
+)
+add_library(engine::script_debug ALIAS engine_script_debug)
+target_link_libraries(engine_script_debug PUBLIC engine::scripting PRIVATE gameengine::lua)
+gameengine_target_defaults(engine_script_debug)
+set_target_properties(engine_script_debug PROPERTIES FOLDER "Engine")
 
 # The engine API over a play session's scene, physics and game (script_host.h), for any host that runs scripts: the
 # editor now, the standalone player later. No Lua here: the runtime binds the interface.

@@ -215,6 +215,17 @@ struct ScriptRuntime::Impl {
 	std::uint64_t counted = 0; // The main thread's instructions up to where its hook's count last began, and coroutines' steps.
 	std::uint64_t library = 0; // Library work since the innermost frame opened.
 	bool coroutine_seen = false; // Since the call or the load that runs began: a text that names them, or a step in one.
+	// For a debugger (script_debug_hook.h); null and None without one.
+	struct DebugCall {
+		EntityId entity;
+		const char* callback;
+		bool can_stop; // Not in on_stop.
+	};
+	DebugHook* debugger = nullptr;
+	const DebugCall* debug_call = nullptr; // The callback that runs, while there is a debugger.
+	DebugEvents watched = DebugEvents::None;
+	std::uint64_t debug_events = 0;
+	bool aborting = false; // abort_calls().
 
 	Impl(ScriptLoader script_loader, RuntimeLimits runtime_limits, std::uint64_t seed, ScriptHost* world_host)
 		: loader(std::move(script_loader))
@@ -914,9 +925,10 @@ struct ScriptRuntime::Impl {
 
 	// A script's top level (loading or reloading it) is spared the tick's budget, never the call's: a load must not fail
 	// because other scripts spent the tick, and an endless loop at the top level must still stop.
+	// An aborted call counts as over it, at a top level too: that is what makes pcall and the like pass the error on.
 	[[nodiscard]] bool over_budget() const noexcept
 	{
-		return instructions > limits.instructions_per_call || (tick_over() && loading == 0);
+		return aborting || instructions > limits.instructions_per_call || (tick_over() && loading == 0);
 	}
 
 	// The runtime whose call runs on this thread: work charged without a lua_State goes to it.
@@ -933,6 +945,7 @@ struct ScriptRuntime::Impl {
 		self.instructions = saturating_add(self.instructions, work);
 		if (self.tick_running) self.tick_used = saturating_add(self.tick_used, work);
 		if (self.raising) return; // The message of a budget error, or the message handler: count only.
+		if (self.aborting) raise_abort(L);
 		if (self.instructions > self.limits.instructions_per_call) {
 			raise(L, "took too long: more than " + std::to_string(self.limits.instructions_per_call) + " instructions in one call");
 		} else if (self.tick_over() && self.loading == 0) {
@@ -955,7 +968,17 @@ struct ScriptRuntime::Impl {
 	{
 		lua_State* L = lua.lua_state();
 		counted += static_cast<std::uint64_t>(engine_lua_counted(L));
-		lua_sethook(L, &count_instructions, LUA_MASKCOUNT, every);
+		lua_sethook(L, &count_instructions, lua_gethookmask(L), every);
+	}
+
+	// Which events the main thread's hook comes for; its count goes on. The only place that adds or drops any.
+	void arm_hook()
+	{
+		int mask = LUA_MASKCOUNT;
+		if (watched != DebugEvents::None || aborting) mask |= LUA_MASKLINE;
+		if (watched == DebugEvents::LinesAndCalls) mask |= LUA_MASKCALL;
+		lua_State* L = lua.lua_state();
+		if (lua_gethookmask(L) != mask) engine_lua_set_events(L, mask);
 	}
 
 	// Calls no message handler of a script's: hooks are off inside the count hook, so a loop in one would never stop. The
@@ -965,17 +988,73 @@ struct ScriptRuntime::Impl {
 		engine_lua_raise(L, message.c_str(), &of(L).raising, &message_handler);
 	}
 
-	// Every `hook_interval` instructions, or at the next one when work was charged for later.
-	static void count_instructions(lua_State* L, lua_Debug*)
+	static void raise_abort(lua_State* L) { raise(L, "stopped by the debugger"); }
+
+	// The one hook. Every `hook_interval` instructions, or at the next one when work was charged for later; and, armed for
+	// a debugger, at lines and calls.
+	static void count_instructions(lua_State* L, lua_Debug* event)
 	{
+		if (event->event != LUA_HOOKCOUNT) return debug_event(L, event);
 		const int every = lua_gethookcount(L);
-		if (every != hook_interval) lua_sethook(L, &count_instructions, LUA_MASKCOUNT, hook_interval);
+		if (every != hook_interval) lua_sethook(L, &count_instructions, lua_gethookmask(L), hook_interval);
 		Impl& self = of(L);
 		self.hook_soon = false;
 		self.counted += static_cast<std::uint64_t>(every);
 		if (L != self.lua.lua_state()) self.coroutine_seen = true;
 		charge(L, static_cast<std::uint64_t>(every));
 	}
+
+	// ---- Debugging ----------------------------------------------------------------------------------------------
+
+	// On the main thread, that is.
+	[[nodiscard]] bool can_stop() const { return debugger && debug_call && debug_call->can_stop && loading == 0 && !aborting; }
+	[[nodiscard]] DebugPlace debug_place(lua_State* L, lua_Debug* event) const { return {L, event, debug_call->entity, debug_call->callback}; }
+	// While a debugger looks or a script is stopped, no call of this runtime runs on the thread: what the host does
+	// meanwhile (compiling a script to check it) is not charged to the stopped one.
+	struct NotRunning {
+		Impl* const was = std::exchange(running, nullptr);
+		~NotRunning() { running = was; }
+	};
+
+	// A line or a call. It charges nothing. Once the calls are aborted it raises at each, so nothing a script does on the
+	// way out (a __close function) runs on.
+	static void debug_event(lua_State* L, lua_Debug* event)
+	{
+		Impl& self = of(L);
+		++self.debug_events;
+		if (L != self.lua.lua_state()) {
+			engine_lua_set_events(L, LUA_MASKCOUNT); // A coroutine made while armed copied the events: it is not debugged.
+		} else if (self.can_stop()) {
+			const NotRunning paused;
+			if (event->event == LUA_HOOKLINE) self.debugger->on_line(self.debug_place(L, event));
+			else self.debugger->on_call(self.debug_place(L, event));
+		}
+		if (self.aborting) raise_abort(L);
+	}
+
+	// Around a callback, while there is a debugger.
+	struct DebugScope {
+		Impl& impl;
+		const bool on;
+		DebugCall call;
+		const DebugCall* outer;
+		DebugScope(Impl& owner, EntityId entity, std::size_t index) : impl(owner), on(owner.debugger != nullptr)
+		{
+			if (!on) return;
+			call = {entity, callback_names[index], std::string_view(callback_names[index]) != "on_stop"};
+			outer = std::exchange(impl.debug_call, &call);
+		}
+		~DebugScope()
+		{
+			if (!on) return;
+			impl.debug_call = outer;
+			if (!outer && impl.debugger) impl.debugger->on_call_end();
+		}
+		DebugScope(const DebugScope&) = delete;
+		DebugScope& operator=(const DebugScope&) = delete;
+	};
+
+	// ---- Work outside the instructions ----------------------------------------------------------------------------
 
 	// What a patched part of Lua did (engine_lua_budget.h). Only for states of a runtime, which all have this hook;
 	// a coroutine has its state's.
@@ -1022,10 +1101,14 @@ struct ScriptRuntime::Impl {
 	}
 
 	// Records where the error happened, before the stack unwinds. Runs no Lua: a __tostring could raise again. The
-	// traceback it makes is counted, never stopped.
+	// traceback it makes is counted, never stopped. Lua calls it only for an error that no pcall between catches.
 	static int message_handler(lua_State* L)
 	{
 		Impl& self = of(L);
+		if (self.can_stop()) { // Only the engine's own calls have this handler, so this is the main thread.
+			const NotRunning paused;
+			self.debugger->on_error(self.debug_place(L, nullptr));
+		}
 		const int was_raising = std::exchange(self.raising, 1);
 		self.last_place = {};
 		lua_Debug frame{};
@@ -1321,7 +1404,7 @@ struct ScriptRuntime::Impl {
 		Recording recording(*this, Recorder::Kind::Load, row);
 		const auto failed_with = [this](ScriptError error) -> Result<Built> {
 			const std::string message = error.located();
-			errors.push_back(std::move(error));
+			if (!aborting) errors.push_back(std::move(error));
 			return fail(ErrorCode::ParseError, message);
 		};
 		lua_State* L = lua.lua_state();
@@ -1471,12 +1554,14 @@ struct ScriptRuntime::Impl {
 			recorder.break_turn();
 			return false;
 		}
+		if (aborting) return false;
 		if (tick_over()) {
 			// Skipped: this tick's budget is spent. The instance runs again next tick, among the first.
 			if (in_turn) starved.try_emplace(entity, tick_serial);
 			if (recorder.on()) recorder.skip(script.row, index, instance.row);
 			return false;
 		}
+		const DebugScope debugged(*this, entity, index);
 		CoroutineWatch watch{coroutine_seen};
 		Recording recording(*this, Recorder::Kind::Call, script.row, index, instance.row, in_turn);
 		lua_State* L = lua.lua_state();
@@ -1487,7 +1572,7 @@ struct ScriptRuntime::Impl {
 		for (const auto& arg : args) make_object(arg).push(L);
 		const int status = protected_call(1 + static_cast<int>(args.size()), 0);
 		if (tick_running) tick_by_entity[entity] = saturating_add(tick_by_entity[entity], instructions);
-		if (status != LUA_OK) {
+		if (status != LUA_OK && !aborting) { // An aborted call is nobody's error.
 			ScriptError error = error_from_stack(status, instance.script);
 			error.callback = std::string(callback);
 			error.entity = entity;
@@ -1534,7 +1619,10 @@ ScriptRuntime::ScriptRuntime(ScriptLoader loader, RuntimeLimits limits, std::uin
 {
 }
 
-ScriptRuntime::~ScriptRuntime() = default;
+ScriptRuntime::~ScriptRuntime()
+{
+	if (impl_->debugger) impl_->debugger->on_runtime_gone();
+}
 
 Result<ScriptInfo> ScriptRuntime::load(std::string_view name) { return impl_->load(name); }
 
@@ -1641,6 +1729,34 @@ ScriptRuntime::Measuring::~Measuring()
 {
 	if (runtime_) runtime_->impl_->recorder.close_host(runtime_->impl_->close_reading(outer_library_));
 }
+
+void ScriptRuntime::set_debug_hook(DebugHook* hook) noexcept
+{
+	DebugHook* const was = std::exchange(impl_->debugger, hook);
+	if (was && hook && was != hook) was->on_runtime_gone();
+}
+
+void ScriptRuntime::watch(DebugEvents events)
+{
+	impl_->watched = events;
+	impl_->arm_hook();
+}
+
+std::uint64_t ScriptRuntime::debug_events() const noexcept { return impl_->debug_events; }
+
+void ScriptRuntime::abort_calls()
+{
+	impl_->aborting = true;
+	impl_->arm_hook();
+}
+
+void ScriptRuntime::clear_abort()
+{
+	impl_->aborting = false;
+	impl_->arm_hook();
+}
+
+bool ScriptRuntime::aborting() const noexcept { return impl_->aborting; }
 
 std::optional<Value> ScriptRuntime::field(EntityId entity, std::string_view name) const
 {

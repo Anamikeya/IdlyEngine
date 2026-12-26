@@ -42,3 +42,56 @@ back after each fiber; a second fiber alive at that moment lost its caller, and 
 **Not tried:** the real editor's loop, its window and message handling, the scene, flecs and Box3D on a fiber (the thread
 is the same, so their checks should pass: reasoned), coroutines (outside version 1), access violations and a debugger
 such as Visual Studio's attached, a Debug build.
+
+# Slice 3a: stopping in the runtime
+
+Measured 2026-12-27 on an AMD Ryzen 7 5800X (8 cores, 16 threads; no GPU work), Windows 10 19045, Release,
+`build-m8-windows-msvc-release`. No window was shown.
+
+| File | What it is |
+|---|---|
+| `debug_series.py`, `debug_series.txt` | What the debugger costs a call: unarmed against the program before the slice (100 rounds), and armed (30 rounds) |
+| `mutations.py`, `mutations.txt` | Thirty parts broken on purpose, one at a time, and the tests that failed for each |
+
+```
+python -I docs\evidence\m13-debug\debug_series.py <folder of 45fa954's script_benchmark.exe> <folder of the slice's> 100 30
+    which run, in a drawn order:  script_benchmark --entities 500 --ticks 600 --only <script> [--debug attached|armed|same_line]
+```
+
+**Unarmed: no measurable cost.** Median of the rounds' differences, 95 % interval, ns a call; 1 ns is 0.0005 ms a tick here. The
+load was 7 to 8 % before and after, 14 % (median) while running, of which this program is about 6 and `syncthing` most of the rest. The
+series was run again after the review's fixes, on the final code; the one before them gave -7.3 and -56.2.
+
+| Script | After less before | Before again less before (no change) | "Not measurable" is within |
+|---|---|---|---|
+| empty | -6.9 (-8.2 to -6.0) | -0.5 (-1.8 to 0.6) | 9 (0.0045 ms a tick) |
+| Mover | -47.2 (-55.2 to -38.8) | -3.9 (-12.4 to 7.1) | 87 (0.0436 ms a tick) |
+
+The slice's program is *faster*, which nothing in it explains: a new build puts the code elsewhere, and that moves these numbers
+as much (slice gc saw it too). So what the new test in the hook, two in a call and one in `over_budget()` cost by themselves is not
+known, only that it is less than such a shift.
+
+**Armed** (a debugger that never stops; no target was set), ns a call more than none:
+
+| | empty (1 line a call) | Mover (7 lines a call) |
+|---|---|---|
+| Attached, no breakpoint | 5.4 (4.3 to 7.4) | 7.3 (-5.5 to 24.7) |
+| A breakpoint on a line number no script here has | 30.5 (26.6 to 32.6) | 309 (290 to 322), 10 % |
+| Breakpoints on the same line numbers of another script | 76 (73 to 79) | 570 (562 to 580), 18 % |
+
+So a line that runs costs about 30 to 45 ns while anything is armed (up to 55 in the series before the fixes), and about 35 to 45 more where its
+number is a breakpoint's in some script.
+A script that runs many short lines pays more in proportion; that was not measured.
+
+**The count does not move.** Tested, not timed: `arming_anywhere_in_a_call_moves_no_count` arms and disarms at 40 places of a call, in
+calls of eight lengths, between library work and long lookups; `a_budget_ends_at_the_same_place_armed_or_not` compares the stops of both budgets.
+
+**Broken on purpose:** all 30 are noticed. After the review's fixes five were run again (a top level, the stopped script still running, the end of a callback, a runtime that ends, a debugger whose place is taken); the other 25 lines
+are from before them, so a few of the five newest tests may be missing there. Five were not at first, and made a test stricter: a coroutine's count set back by one
+instruction, two ways of an abort that only a coroutine made before arming shows, calls after an abort, a runtime that ends without a word.
+Four more, not in the list, changed nothing a
+script can see: three showed code that was not needed, which is gone; the fourth is the level a step over begins with, which the call events
+would find by themselves.
+
+**Not tried here:** leaving the tick's stack during a stop (slice 3c; the trial above did, without the engine), the editor, a device. The
+Android build has no warnings.

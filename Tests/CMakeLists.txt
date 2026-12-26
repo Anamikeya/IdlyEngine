@@ -122,9 +122,24 @@ if(TARGET engine::script_world)
 		LABELS scripting gameplay integration
 		SOURCES Scripting/script_world_tests.cpp
 		LIBRARIES engine::script_world)
+	# The script debugger (Milestone 13): the runtime alone, and a running world.
+	gameengine_add_test_executable(script_debug_tests
+		LABELS scripting gameplay integration
+		SOURCES Scripting/script_debug_tests.cpp
+		LIBRARIES engine::script_world engine::script_debug)
+	if(NOT CMAKE_CROSSCOMPILING)
+		# The programs that must not hold it, as for the checker above.
+		foreach(program engine_player dead_signal)
+			if(TARGET ${program})
+				add_dependencies(script_debug_tests ${program})
+			endif()
+		endforeach()
+		target_compile_definitions(script_debug_tests PRIVATE "GAMEENGINE_TEST_THIS_PROGRAM=\"$<TARGET_FILE:script_debug_tests>\""
+			"GAMEENGINE_TEST_PLAYERS=${_players}")
+	endif()
 	# What scripts cost, without a window: a tool that prints times, not a test (Milestone 6, slice 6).
 	add_executable(script_benchmark Performance/script_benchmark.cpp)
-	target_link_libraries(script_benchmark PRIVATE engine::script_world)
+	target_link_libraries(script_benchmark PRIVATE engine::script_world engine::script_debug)
 	gameengine_target_defaults(script_benchmark)
 	target_compile_definitions(script_benchmark PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
 	set_target_properties(script_benchmark PROPERTIES FOLDER "Tests")

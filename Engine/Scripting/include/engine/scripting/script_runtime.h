@@ -21,6 +21,7 @@
 // Everything is deterministic: no clock reaches a script, math.random is seeded by the host, string hashing has a
 // fixed seed, and instances run in the order of their entity IDs (after any a spent tick skipped).
 
+#include <engine/scripting/script_debug_hook.h>
 #include <engine/scripting/script_host.h>
 #include <engine/scripting/script_profile.h>
 #include <engine/scripting/script_types.h>
@@ -123,6 +124,23 @@ public:
 		ScriptRuntime* runtime_; // Null when nothing is recorded.
 		std::uint64_t outer_library_ = 0;
 	};
+
+	// ---- Stopping in a script (script_debug_hook.h, Milestone 13) ----
+
+	// Tells a debugger, which must outlive the runtime or take itself out with null. One at a time: the one it replaces is
+	// told that the runtime is gone for it. Not from inside a call, but null.
+	void set_debug_hook(DebugHook* hook) noexcept;
+	// What it is told of besides errors: nothing until asked. From anywhere, inside a call too: the budget's count goes on
+	// where it was, and what a debugger is told charges nothing.
+	void watch(DebugEvents events);
+	// How often the hook came for them so far.
+	[[nodiscard]] std::uint64_t debug_events() const noexcept;
+	// Ends the call that runs, whatever it catches, and skips every later one until clear_abort(). That is no error of a
+	// script's: none is reported, and every instance stays as enabled as it was. What a tick's host had to call meanwhile is
+	// lost (ScriptWorld's starts and events): after an abort the world is stopped, not ticked on.
+	void abort_calls();
+	void clear_abort();
+	[[nodiscard]] bool aborting() const noexcept;
 
 	// A field of an instance's `self`, when it holds a value of one of the plain types.
 	[[nodiscard]] std::optional<Value> field(EntityId entity, std::string_view name) const;
