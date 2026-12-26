@@ -6,6 +6,8 @@
 #include <map>
 #include <numbers>
 #include <set>
+#include <type_traits>
+#include <unordered_map>
 #include <utility>
 
 namespace engine::physics {
@@ -90,14 +92,10 @@ struct Decomposed {
 };
 
 // Rejects shear, reflection and degenerate scale: physics poses are rigid.
-std::optional<Decomposed> decompose(const WorldTransform& world) noexcept
+std::optional<Decomposed> decompose(DVec3 c0, DVec3 c1, DVec3 c2, DVec3 translation) noexcept
 {
-	const auto& m = world.matrix; // Column-major.
-	DVec3 c0{m[0], m[1], m[2]};
-	DVec3 c1{m[4], m[5], m[6]};
-	DVec3 c2{m[8], m[9], m[10]};
 	Decomposed out;
-	out.translation = {m[12], m[13], m[14]};
+	out.translation = translation;
 	out.scale = {length(c0), length(c1), length(c2)};
 	if (!(out.scale.x > 1.0e-12) || !(out.scale.y > 1.0e-12) || !(out.scale.z > 1.0e-12)) {
 		return std::nullopt;
@@ -131,6 +129,12 @@ std::optional<Decomposed> decompose(const WorldTransform& world) noexcept
 	}
 	out.rotation = normalize(q);
 	return out;
+}
+
+std::optional<Decomposed> decompose(const WorldTransform& world) noexcept
+{
+	const auto& m = world.matrix; // Column-major.
+	return decompose({m[0], m[1], m[2]}, {m[4], m[5], m[6]}, {m[8], m[9], m[10]}, {m[12], m[13], m[14]});
 }
 
 Pose to_pose(const Decomposed& d) noexcept
@@ -230,6 +234,146 @@ std::array<float, 4> default_color(DebugCategory category) noexcept
 	return {1.0f, 0.0f, 1.0f, 1.0f};
 }
 
+namespace {
+
+// How far a shape comes from the origin of the body it is on, at most.
+float reach_of(const ShapeDesc& shape)
+{
+	const auto length = [](Vec3 v) { return std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z); };
+	return std::visit(
+		[&](const auto& s) -> float {
+			using T = std::decay_t<decltype(s)>;
+			if constexpr (std::is_same_v<T, SphereShape>) {
+				return length(s.center) + s.radius;
+			} else if constexpr (std::is_same_v<T, BoxShape>) {
+				return length(s.local_pose.position) + length(s.half_extents);
+			} else if constexpr (std::is_same_v<T, CapsuleShape>) {
+				return std::max(length(s.point_a), length(s.point_b)) + s.radius;
+			} else {
+				if (!s.data) {
+					return 0.0f;
+				}
+				const auto far_side = [](float lo, float hi) { return std::max(std::abs(lo), std::abs(hi)); };
+				const Vec3 corner{far_side(s.data->bounds_min.x, s.data->bounds_max.x), far_side(s.data->bounds_min.y, s.data->bounds_max.y),
+					far_side(s.data->bounds_min.z, s.data->bounds_max.z)};
+				const float scale = std::max({std::abs(s.scale.x), std::abs(s.scale.y), std::abs(s.scale.z)});
+				return (length(s.local_pose.position) + length(corner)) * scale;
+			}
+		},
+		shape);
+}
+
+} // namespace
+
+namespace {
+
+Vec3 to_float(DVec3 v) noexcept { return {static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z)}; }
+Quat to_float(DQuat q) noexcept { return {static_cast<float>(q.x), static_cast<float>(q.y), static_cast<float>(q.z), static_cast<float>(q.w)}; }
+Pose compose(const Pose& outer, const Pose& inner) noexcept
+{
+	const DQuat a{double(outer.rotation.x), double(outer.rotation.y), double(outer.rotation.z), double(outer.rotation.w)};
+	const DQuat b{double(inner.rotation.x), double(inner.rotation.y), double(inner.rotation.z), double(inner.rotation.w)};
+	return {transform_point(outer, inner.position), to_float(normalize(a * b))};
+}
+
+// An instance set's world matrix in two: a rigid frame, where its bodies stand, and what is left of the matrix, which goes
+// into the pieces. A set that is mirrored or sheared has a frame that is not turned.
+struct SetFrame {
+	Pose pose;
+	std::array<DVec3, 3> rest; // Columns: world = frame * rest.
+
+	static SetFrame of(const WorldTransform& world) noexcept
+	{
+		const auto& m = world.matrix;
+		if (const auto d = decompose(world)) {
+			return {to_pose(*d), {DVec3{d->scale.x, 0, 0}, DVec3{0, d->scale.y, 0}, DVec3{0, 0, d->scale.z}}};
+		}
+		return {Pose{{static_cast<float>(m[12]), static_cast<float>(m[13]), static_cast<float>(m[14])}, {}},
+			{DVec3{m[0], m[1], m[2]}, DVec3{m[4], m[5], m[6]}, DVec3{m[8], m[9], m[10]}}};
+	}
+
+	// Pieces built for one stand right in the other: the set was only moved or turned.
+	bool same_rest(const SetFrame& other) const noexcept
+	{
+		double most = 0, off = 0;
+		for (std::size_t i = 0; i < 3; ++i) {
+			most = std::max({most, std::abs(rest[i].x), std::abs(rest[i].y), std::abs(rest[i].z)});
+			const DVec3 d = rest[i] - other.rest[i];
+			off = std::max({off, std::abs(d.x), std::abs(d.y), std::abs(d.z)});
+		}
+		return off <= 1.0e-12 * most;
+	}
+
+	DVec3 apply(DVec3 v) const noexcept { return rest[0] * v.x + rest[1] * v.y + rest[2] * v.z; }
+};
+
+// A placement in its set's frame. The scale is signed: at most x is below 0, and then the piece is mirrored.
+struct PlacedPiece {
+	Pose pose;
+	Vec3 scale{1.0f, 1.0f, 1.0f};
+	bool built = false;
+};
+
+// False when the set's scale shears the piece, or flattens it to nothing.
+bool place_piece(const SetFrame& frame, const Transform& t, PlacedPiece& out) noexcept
+{
+	const DQuat q = normalize(DQuat{t.rotation.x, t.rotation.y, t.rotation.z, t.rotation.w});
+	DVec3 c0 = frame.apply(rotate(q, DVec3{t.scale.x, 0, 0}));
+	const DVec3 c1 = frame.apply(rotate(q, DVec3{0, t.scale.y, 0}));
+	const DVec3 c2 = frame.apply(rotate(q, DVec3{0, 0, t.scale.z}));
+	const bool mirrored = dot(c0, cross(c1, c2)) < 0.0;
+	if (mirrored) {
+		c0 = c0 * -1.0;
+	}
+	const auto d = decompose(c0, c1, c2, frame.apply(DVec3{t.position.x, t.position.y, t.position.z}));
+	if (!d) {
+		return false;
+	}
+	out.pose = to_pose(*d);
+	out.scale = to_float(DVec3{mirrored ? -d->scale.x : d->scale.x, d->scale.y, d->scale.z});
+	return true;
+}
+
+// What a piece of a set is before it is placed: a box or a ball, or a model's hull or triangles. As placed and scaled, but
+// not yet turned or moved.
+Collider scaled_piece(const Collider& unit, Vec3 s) noexcept
+{
+	const auto by = [&](Vec3 v) { return Vec3{v.x * s.x, v.y * s.y, v.z * s.z}; };
+	Collider out = unit;
+	if (auto* box = std::get_if<BoxShape>(&out.shape)) {
+		box->half_extents = {box->half_extents.x * std::abs(s.x), box->half_extents.y * std::abs(s.y), box->half_extents.z * std::abs(s.z)};
+		box->local_pose.position = by(box->local_pose.position);
+	} else if (auto* ball = std::get_if<SphereShape>(&out.shape)) {
+		ball->radius *= std::abs(s.y);
+		ball->center = by(ball->center);
+	} else if (auto* mesh = std::get_if<MeshShape>(&out.shape)) {
+		mesh->scale = s;
+	} else if (auto* hull = std::get_if<HullShape>(&out.shape)) {
+		hull->scale = s;
+	}
+	return out;
+}
+
+// The box round a piece before it is placed.
+void bounds_of(const Collider& unit, Vec3& low, Vec3& high) noexcept
+{
+	if (const auto* box = std::get_if<BoxShape>(&unit.shape)) {
+		low = sub(box->local_pose.position, box->half_extents);
+		high = add(box->local_pose.position, box->half_extents);
+	} else if (const auto* ball = std::get_if<SphereShape>(&unit.shape)) {
+		low = sub(ball->center, {ball->radius, ball->radius, ball->radius});
+		high = add(ball->center, {ball->radius, ball->radius, ball->radius});
+	} else {
+		const auto* mesh = std::get_if<MeshShape>(&unit.shape);
+		const auto* hull = std::get_if<HullShape>(&unit.shape);
+		const auto& soup = mesh ? mesh->data : hull->data;
+		low = soup->bounds_min;
+		high = soup->bounds_max;
+	}
+}
+
+} // namespace
+
 struct ScenePhysics::Impl {
 	struct Entry {
 		// Scene components the body was converted from; a difference at sync marks the entry dirty.
@@ -245,9 +389,13 @@ struct ScenePhysics::Impl {
 		bool hierarchy_issue = false;
 		// A kinematic target was set this tick; its velocity must be cleared once the scene stops moving it.
 		bool kinematic_target = false;
+		// ScenePhysics::place (Milestone 11): the next sync puts the body where the scene has it, at rest, even when
+		// it is kinematic and the world is simulating.
+		bool place = false;
 		BodyHandle handle;
 		// Colliders as built: world scale baked in. Used for debug geometry.
 		std::vector<Collider> built;
+		float reach = 0.0f; // How far from the body's origin they come at most.
 		DVec3 built_scale{1.0, 1.0, 1.0};
 		// Scene world matrix the body currently corresponds to. A different scene matrix is an external edit.
 		std::optional<WorldTransform> synced_world;
@@ -275,10 +423,57 @@ struct ScenePhysics::Impl {
 		double lifetime = 0.0, age = 0.0, asleep = 0.0;
 	};
 
+	// One block of a set's placements and the bodies that carry them: one, or for a mesh one a piece built.
+	struct Tile {
+		std::size_t first = 0; // The index of its first placement.
+		std::shared_ptr<const std::vector<Transform>> block;
+		std::vector<BodyHandle> bodies;
+		std::vector<PlacedPiece> pieces; // As its placements.
+		std::size_t refused = 0, refused_at = 0; // How many do not collide, the first one's place in the block, and why.
+		std::string refusal;
+	};
+	// An instance set that collides.
+	struct Set {
+		// What the pieces were made from.
+		InstanceCollision collide = InstanceCollision::None;
+		BuiltinMesh mesh = BuiltinMesh::Cube;
+		AssetRef model;
+		Collider piece;           // Unplaced.
+		std::string shape_issue;  // Why `piece` is none.
+		std::string standing_issue; // Why the set cannot stand still.
+		InstanceList placements;
+		std::uint64_t mirrored = 0; // The scene structure it was last seen in.
+		std::vector<Tile> tiles;  // In the order of the placements.
+		SetFrame frame;           // What the tiles are built in, moves of the whole set apart: only its pose follows those.
+		std::optional<WorldTransform> synced_world;
+		bool due = true;          // To be looked at by the next sync.
+		bool rebuild = true;      // Every tile, not only the new ones.
+		bool retile = true;       // The placements changed.
+		// Moved whole while the world stood still. An editor drags a set of thousands every frame and asks its world
+		// nothing, so the bodies follow when they are asked (catch_up)...
+		bool behind = false;
+		// ...and the set is built anew once the world runs: moving a static body wakes nothing that slept on it.
+		bool moved_still = false;
+		std::string issue;
+	};
+
 	PhysicsWorld world;
 	std::map<EntityId, Entry> entries;
+	std::map<EntityId, Set> sets;
+	bool sets_due = false, sets_behind = false, sets_moved_still = false; // Any of them.
+	// Entries and sets whose issue is not empty, so asking for issues every frame costs nothing while there are none.
+	std::size_t failing = 0;
+	// Bumped whenever an entity's issue appears, changes or goes, so a host rebuilds its list only then.
+	std::uint64_t issue_revision = 0;
 	// The scene structure the entries were last mirrored from (Scene::structure_revision); 0 for none yet.
 	std::uint64_t mirrored_structure = 0;
+	// What moved in the scene since the last sync (Milestone 12, slice 1b). With `due` it says which entries a sync has
+	// to look at: every other one is as the last sync left it, so a static district costs a tick nothing.
+	std::shared_ptr<TransformWatch> scene_moves;
+	// Entries to look at in the next sync whether they moved or not: marked dirty or placed, or swept by the last one.
+	std::vector<EntityId> due;
+	bool all_due = true;
+	std::vector<EntityId> visits; // The entries of the sync under way, ascending. Kept for its memory.
 	bool simulating = false;
 	std::uint64_t ticks = 0;
 	std::uint64_t simulated_ticks = 0;
@@ -295,6 +490,7 @@ struct ScenePhysics::Impl {
 	std::set<EntityId> characters;
 	// Where Mesh and Hull colliders' triangles come from (Milestone 10).
 	GeometrySource geometry;
+	BoundsSource model_bounds;
 	std::uint64_t next_runtime_id = 1;
 	std::uint64_t debris_spawned = 0, debris_expired = 0, debris_replaced = 0;
 
@@ -380,10 +576,320 @@ struct ScenePhysics::Impl {
 		e.kinematic_target = false;
 	}
 
+	// Empty: none now.
+	void change_issue(std::string& issue, std::string message) noexcept
+	{
+		failing -= !issue.empty();
+		failing += !message.empty();
+		issue_revision += issue != message;
+		issue = std::move(message);
+	}
+
 	void fail(Entry& e, std::string message) noexcept
 	{
 		destroy_body(e);
-		e.issue = std::move(message);
+		change_issue(e.issue, std::move(message));
+	}
+
+	void clear_issue(Entry& e) noexcept { change_issue(e.issue, {}); }
+
+	// ---- Instance sets (Milestone 12, slice 4) ----
+
+	void destroy_tile(Tile& tile) noexcept
+	{
+		for (const BodyHandle body : tile.bodies) {
+			if (world.is_valid(body)) {
+				world.destroy_body(body);
+			}
+		}
+		tile.bodies.clear();
+	}
+
+	void clear_set(Set& set) noexcept
+	{
+		for (Tile& tile : set.tiles) {
+			destroy_tile(tile);
+		}
+		set.tiles.clear();
+		set.synced_world.reset();
+		set.rebuild = true;
+		set.behind = set.moved_still = false;
+	}
+
+	// Brings the bodies of sets moved in a still world where their sets are. Before anything asks the world.
+	void catch_up() noexcept
+	{
+		if (!std::exchange(sets_behind, false)) {
+			return;
+		}
+		for (auto& [id, set] : sets) {
+			(void)id;
+			if (!std::exchange(set.behind, false)) {
+				continue;
+			}
+			for (const Tile& tile : set.tiles) {
+				if (!std::holds_alternative<MeshShape>(set.piece.shape)) {
+					for (const BodyHandle body : tile.bodies) {
+						world.set_body_pose(body, set.frame.pose);
+					}
+					continue;
+				}
+				auto body = tile.bodies.begin();
+				for (const PlacedPiece& piece : tile.pieces) {
+					if (piece.built) {
+						world.set_body_pose(*body++, compose(set.frame.pose, piece.pose));
+					}
+				}
+			}
+		}
+	}
+
+	// The collider of a set's pieces, from its model where it needs one.
+	void make_piece(Set& set, const MeshComponent& mesh)
+	{
+		set.shape_issue.clear();
+		std::string problem;
+		std::optional<ColliderComponent> model_box;
+		std::shared_ptr<const TriangleSoup> soup;
+		if (!mesh.mesh_asset.empty()) {
+			if (set.collide == InstanceCollision::Box && model_bounds) {
+				if (const auto bounds = model_bounds(mesh.mesh_asset, problem)) {
+					model_box = bounds_collider(*bounds);
+				}
+			} else if (geometry) {
+				if ((soup = geometry(mesh.mesh_asset, problem))) {
+					const Vec3 low = soup->bounds_min, high = soup->bounds_max;
+					model_box = bounds_collider({{double(low.x), double(low.y), double(low.z)}, {double(high.x), double(high.y), double(high.z)}});
+				}
+			} else {
+				problem = "cannot be built here (no models are loaded)";
+			}
+			if (!model_box) {
+				set.shape_issue = "instances do not collide: '" + mesh.mesh_asset.path + "': " + (problem.empty() ? "has no triangles" : problem);
+				return;
+			}
+		}
+		set.piece = to_collider(*instance_collider(set.collide, mesh, model_box));
+		if (auto* triangles = std::get_if<MeshShape>(&set.piece.shape)) {
+			triangles->data = soup;
+		} else if (auto* hull = std::get_if<HullShape>(&set.piece.shape)) {
+			hull->data = soup;
+		}
+		if (!is_valid(set.piece)) {
+			set.shape_issue = "instances do not collide: the model's size or points are not accepted by the physics world";
+		}
+	}
+
+	// Why a set's pieces would have to move, which they cannot: they are static.
+	static std::string moving_above(const Scene& scene, EntityId id)
+	{
+		EntityId at = id;
+		for (std::size_t depth = 0; at != 0 && depth < Scene::max_entities; ++depth) {
+			const auto entity = scene.view(at);
+			const auto* body = entity ? entity->get<RigidBodyComponent>() : nullptr;
+			if (body && body->kind != BodyKind::Static) {
+				return at == id ? "instances do not collide: the set has a body that moves, and they stand still"
+								: "instances do not collide: the set is under an entity whose body moves, and they stand still";
+			}
+			at = scene.parent_of(at).value_or(0);
+		}
+		return {};
+	}
+
+	// Notes what the scene's structure says of a set.
+	void mirror_set(const Scene& scene, EntityId id, const InstancesComponent& instances, const MeshComponent& mesh)
+	{
+		const auto [at, created] = sets.try_emplace(id);
+		Set& set = at->second;
+		set.mirrored = mirrored_structure;
+		if (created || set.collide != instances.collide || set.mesh != mesh.mesh || set.model != mesh.mesh_asset) {
+			set.collide = instances.collide;
+			set.mesh = mesh.mesh;
+			set.model = mesh.mesh_asset;
+			make_piece(set, mesh);
+			set.rebuild = set.due = true;
+		}
+		if (auto standing = moving_above(scene, id); standing != set.standing_issue) {
+			set.standing_issue = std::move(standing);
+			set.due = true;
+		}
+		// The blocks of the list as last seen, held by it, tell what changed.
+		std::vector<const void*> before;
+		set.placements.for_each_block([&](std::size_t, const auto& block) { before.push_back(block.get()); });
+		std::size_t same = 0, blocks = 0;
+		instances.placements.for_each_block([&](std::size_t, const auto& block) {
+			same += blocks < before.size() && before[blocks] == block.get();
+			++blocks;
+		});
+		if (same != blocks || blocks != before.size()) {
+			set.placements = instances.placements;
+			set.retile = set.due = true;
+		}
+		sets_due |= set.due;
+	}
+
+	void build_tile(EntityId id, const Set& set, Tile& tile)
+	{
+		const auto& block = *tile.block;
+		tile.pieces.assign(block.size(), {});
+		tile.refused = tile.refused_at = 0;
+		tile.refusal.clear();
+		const auto refuse = [&](std::size_t i, std::string why) {
+			if (tile.refused++ == 0) {
+				tile.refused_at = i;
+				tile.refusal = std::move(why);
+			}
+		};
+		const auto new_body = [&](const Pose& pose) {
+			BodyDesc desc;
+			desc.type = BodyType::Static;
+			desc.pose = pose;
+			desc.user_key = id;
+			auto body = world.create_body(desc);
+			if (body) {
+				tile.bodies.push_back(body.value());
+				++report.rebuilt;
+			}
+			return body;
+		};
+		const bool meshes = std::holds_alternative<MeshShape>(set.piece.shape);
+		const bool hulls = std::holds_alternative<HullShape>(set.piece.shape);
+		const bool balls = std::holds_alternative<SphereShape>(set.piece.shape);
+		BodyHandle shared;
+		for (std::size_t i = 0; i < block.size(); ++i) {
+			PlacedPiece& piece = tile.pieces[i];
+			if (!place_piece(set.frame, block[i], piece)) {
+				refuse(i, "the set's scale shears it, or its size is 0");
+				continue;
+			}
+			const Vec3 size{std::abs(piece.scale.x), piece.scale.y, piece.scale.z};
+			if (balls && std::max({size.x, size.y, size.z}) - std::min({size.x, size.y, size.z}) > 1.0e-6f * std::max({size.x, size.y, size.z})) {
+				refuse(i, "a ball needs the same scale along every axis: collide by box");
+				continue;
+			}
+			if (meshes && piece.scale.x <= 0.0f) {
+				refuse(i, "a mesh cannot be mirrored: collide by hull or box");
+				continue;
+			}
+			if (meshes || shared.is_null()) {
+				auto body = new_body(meshes ? compose(set.frame.pose, piece.pose) : set.frame.pose);
+				if (!body) {
+					refuse(i, std::string("body rejected: ") + to_string(body.error()));
+					continue;
+				}
+				shared = body.value();
+			}
+			PhysicsResult<ColliderHandle> added = PhysicsError::InvalidArgument;
+			if (hulls) {
+				added = world.add_placed_hull(shared, set.piece, piece.pose, piece.scale);
+			} else {
+				Collider placed = scaled_piece(set.piece, piece.scale);
+				if (auto* box = std::get_if<BoxShape>(&placed.shape)) {
+					box->local_pose = compose(piece.pose, box->local_pose);
+				} else if (auto* ball = std::get_if<SphereShape>(&placed.shape)) {
+					ball->center = transform_point(piece.pose, ball->center);
+				}
+				added = world.add_collider(shared, placed);
+			}
+			if (added) {
+				piece.built = true;
+				continue;
+			}
+			refuse(i, world.last_refusal().empty() ? "its shape is too small, too large or too far away" : world.last_refusal());
+			if (meshes) {
+				world.destroy_body(shared);
+				tile.bodies.pop_back();
+			}
+		}
+	}
+
+	void sync_set(const Scene& scene, EntityId id, Set& set)
+	{
+		const auto scene_world = scene.world_transform(id);
+		if (!scene_world || !set.shape_issue.empty() || !set.standing_issue.empty()) {
+			clear_set(set);
+			change_issue(set.issue, !scene_world ? "entity has no world transform" : !set.shape_issue.empty() ? set.shape_issue : set.standing_issue);
+			return;
+		}
+		if (!set.synced_world || set.synced_world->matrix != scene_world->matrix) {
+			const SetFrame now = SetFrame::of(*scene_world);
+			if (set.rebuild || !set.synced_world || simulating || !now.same_rest(set.frame)) {
+				set.frame = now;
+				set.rebuild = true;
+			} else {
+				set.frame.pose = now.pose;
+				set.behind = set.moved_still = sets_behind = sets_moved_still = true;
+				++report.scene_updates;
+			}
+			set.synced_world = *scene_world;
+		}
+		if (!set.rebuild && !set.retile) {
+			return;
+		}
+		// A list may hold one block twice.
+		std::unordered_multimap<const void*, Tile> kept;
+		for (Tile& tile : set.tiles) {
+			if (set.rebuild) {
+				destroy_tile(tile);
+			} else {
+				kept.emplace(tile.block.get(), std::move(tile));
+			}
+		}
+		set.tiles.clear();
+		set.placements.for_each_block([&](std::size_t first, const std::shared_ptr<const std::vector<Transform>>& block) {
+			Tile tile;
+			if (const auto old = kept.find(block.get()); old != kept.end()) {
+				tile = std::move(old->second);
+				kept.erase(old);
+			} else {
+				tile.block = block;
+			}
+			tile.first = first;
+			set.tiles.push_back(std::move(tile));
+		});
+		// The old ones first, in the order they were made.
+		std::vector<Tile*> gone;
+		for (auto& [block, tile] : kept) {
+			(void)block;
+			gone.push_back(&tile);
+		}
+		std::sort(gone.begin(), gone.end(), [](const Tile* a, const Tile* b) { return a->first < b->first; });
+		for (Tile* tile : gone) {
+			destroy_tile(*tile);
+		}
+		std::size_t refused = 0;
+		const Tile* first_refused = nullptr;
+		for (Tile& tile : set.tiles) {
+			if (tile.pieces.empty()) {
+				build_tile(id, set, tile);
+			}
+			refused += tile.refused;
+			if (tile.refused && !first_refused) {
+				first_refused = &tile;
+			}
+		}
+		if (std::exchange(set.rebuild, false)) {
+			set.behind = set.moved_still = false;
+		}
+		set.retile = false;
+		change_issue(set.issue, !refused ? std::string()
+			: std::to_string(refused) + " of " + std::to_string(set.placements.size()) + (refused == 1 ? " instances does" : " instances do") +
+				" not collide: instance " + std::to_string(first_refused->first + first_refused->refused_at) + ": " + first_refused->refusal);
+	}
+
+	// For a query about to be made: which bodies it skips, an entity's own and, when it is an instance set, those of its
+	// pieces.
+	RayFilter ray_filter(const RaycastFilter& filter)
+	{
+		catch_up();
+		RayFilter ray{filter.category, filter.mask, {}, 0};
+		if (const auto* ignored = find(filter.ignore)) {
+			ray.ignore_body = ignored->handle;
+		}
+		if (sets.contains(filter.ignore)) {
+			ray.ignore_user_key = filter.ignore;
+		}
+		return ray;
 	}
 
 	// Dynamic bodies publish world poses as local transforms; that needs a rigid, uniformly scaled
@@ -402,8 +908,7 @@ struct ScenePhysics::Impl {
 			if (ancestor && ancestor->body.type == BodyType::Dynamic) {
 				return "dynamic bodies cannot be nested under another dynamic body";
 			}
-			const auto record = scene.inspect(parent);
-			parent = record ? record->parent : 0;
+			parent = scene.parent_of(parent).value_or(0);
 		}
 		return std::nullopt;
 	}
@@ -452,13 +957,19 @@ struct ScenePhysics::Impl {
 		for (std::size_t i = 0; i < scaled.size(); ++i) {
 			auto collider = world.add_collider(e.handle, scaled[i]);
 			if (!collider) {
-				fail(e, "collider " + std::to_string(i) + " rejected: " + to_string(collider.error()));
+				// A hull Box3D refuses even with 16 corners (points on a plane or a line, say) is said as such, with Box3D's reason.
+				const auto& refusal = world.last_refusal();
+				fail(e, "collider " + std::to_string(i) + " rejected: " + (refusal.empty() ? std::string(to_string(collider.error())) : refusal));
 				return;
 			}
 		}
 		e.built = std::move(scaled);
+		e.reach = 0.0f;
+		for (const Collider& collider : e.built) {
+			e.reach = std::max(e.reach, reach_of(collider.shape));
+		}
 		e.built_scale = d.scale;
-		e.issue.clear();
+		clear_issue(e);
 		// A rebuilt body stays out while its entity lies as a ragdoll.
 		if (owner_disabled(id)) {
 			world.set_body_enabled(e.handle, false);
@@ -468,8 +979,9 @@ struct ScenePhysics::Impl {
 
 	void sync_entry(const Scene& scene, EntityId id, Entry& e)
 	{
-		const auto record = scene.inspect(id);
-		if (!record) {
+		const bool place = std::exchange(e.place, false);
+		const auto parent = scene.parent_of(id);
+		if (!parent) {
 			destroy_body(e);
 			return;
 		}
@@ -482,10 +994,11 @@ struct ScenePhysics::Impl {
 			fail(e, "entity has no world transform");
 			return;
 		}
-		// Checked on every sync: a reparent that keeps the world transform, or a parent's body changing,
-		// alters this verdict without changing the entity's own world matrix.
+		// Checked whenever anything above it may have changed: a reparent that keeps the world transform, or a parent's
+		// body changing, alters this verdict without changing the entity's own world matrix. Both change the scene's
+		// structure, after which sync looks at every dynamic body.
 		if (e.body.type == BodyType::Dynamic) {
-			if (auto error = check_dynamic_hierarchy(scene, record->parent)) {
+			if (auto error = check_dynamic_hierarchy(scene, *parent)) {
 				fail(e, *error);
 				e.synced_world = *scene_world;
 				e.hierarchy_issue = true;
@@ -527,13 +1040,97 @@ struct ScenePhysics::Impl {
 		}
 
 		const Pose pose = to_pose(*d);
-		if (simulating && e.body.type == BodyType::Kinematic) {
+		if (simulating && e.body.type == BodyType::Kinematic && !place) {
 			world.move_kinematic(e.handle, pose);
 			e.kinematic_target = true;
 		} else {
 			world.set_body_pose(e.handle, pose);
+			if (place) {
+				world.set_linear_velocity(e.handle, {});
+				world.set_angular_velocity(e.handle, {});
+				e.kinematic_target = false;
+			}
 		}
 		++report.scene_updates;
+	}
+
+	// Brings the entries that may differ from the scene in line with it, in ID order as if every one was looked at:
+	// Box3D's results depend on the order bodies are made and moved in.
+	void sync_entries(const Scene& scene, bool structure_changed)
+	{
+		// What is built anew here is destroyed first, and its model's triangles are often its alone.
+		struct Keep {
+			PhysicsWorld& world;
+			explicit Keep(PhysicsWorld& w) : world(w) { world.keep_meshes(true); }
+			~Keep() { world.keep_meshes(false); }
+			Keep(const Keep&) = delete;
+			Keep& operator=(const Keep&) = delete;
+		} const keep(world);
+		if (!scene_moves || !scene_moves->of(scene)) {
+			scene_moves = scene.watch(TransformWatch::What::Worlds);
+			all_due = true;
+		}
+		visits.clear();
+		if (all_due) {
+			for (const auto& [id, e] : entries) {
+				(void)e;
+				visits.push_back(id);
+			}
+		} else {
+			visits.assign(due.begin(), due.end());
+			visits.insert(visits.end(), scene_moves->worlds.begin(), scene_moves->worlds.end());
+			if (structure_changed) {
+				for (const auto& [id, e] : entries) {
+					if (e.body.type == BodyType::Dynamic) {
+						visits.push_back(id);
+					}
+				}
+			}
+			std::sort(visits.begin(), visits.end());
+			visits.erase(std::unique(visits.begin(), visits.end()), visits.end());
+		}
+		due.clear();
+		if (!sets.empty()) {
+			if (all_due) {
+				for (auto& [id, set] : sets) {
+					(void)id;
+					set.due = sets_due = true;
+				}
+			} else {
+				for (const EntityId id : scene_moves->worlds) {
+					if (const auto set = sets.find(id); set != sets.end()) {
+						set->second.due = sets_due = true;
+					}
+				}
+			}
+		}
+		if (simulating && std::exchange(sets_moved_still, false)) {
+			for (auto& [id, set] : sets) {
+				(void)id;
+				if (set.moved_still) {
+					set.rebuild = set.due = sets_due = true;
+				}
+			}
+		}
+		scene_moves->worlds.clear();
+		all_due = false;
+		for (const EntityId id : visits) {
+			Entry* e = find(id);
+			if (!e) {
+				continue;
+			}
+			sync_entry(scene, id, *e);
+			if (e->kinematic_target) {
+				due.push_back(id); // To be stopped by the next sync, should the scene stop moving it.
+			}
+		}
+		if (std::exchange(sets_due, false)) {
+			for (auto& [id, set] : sets) {
+				if (std::exchange(set.due, false)) {
+					sync_set(scene, id, set);
+				}
+			}
+		}
 	}
 
 	void collect_events()
@@ -639,6 +1236,36 @@ Collider to_collider(const ColliderComponent& collider) noexcept
 	return out;
 }
 
+ColliderComponent bounds_collider(const ModelBounds& bounds)
+{
+	const auto half = [](double low, double high) { return std::max((high - low) / 2.0, 0.001); };
+	ColliderComponent c;
+	c.center = {(bounds.low.x + bounds.high.x) / 2.0, (bounds.low.y + bounds.high.y) / 2.0, (bounds.low.z + bounds.high.z) / 2.0};
+	c.half_extents = {half(bounds.low.x, bounds.high.x), half(bounds.low.y, bounds.high.y), half(bounds.low.z, bounds.high.z)};
+	return c;
+}
+
+std::optional<ColliderComponent> instance_collider(InstanceCollision collide, const MeshComponent& mesh, const std::optional<ColliderComponent>& model_box)
+{
+	if (collide == InstanceCollision::None) {
+		return std::nullopt;
+	}
+	ColliderComponent c;
+	if (!mesh.mesh_asset.empty()) {
+		if (collide == InstanceCollision::Box) {
+			return model_box.value_or(c);
+		}
+		c.shape = collide == InstanceCollision::Hull ? ColliderShape::Hull : ColliderShape::Mesh;
+		c.model = mesh.mesh_asset;
+	} else if (mesh.mesh == BuiltinMesh::Plane) { // Flat: a little under it, as a new floor has.
+		c.half_extents = {0.5, 0.05, 0.5};
+		c.center = {0, -0.05, 0};
+	} else if (mesh.mesh == BuiltinMesh::Sphere && collide != InstanceCollision::Box) {
+		c.shape = ColliderShape::Sphere;
+	}
+	return c;
+}
+
 std::optional<RigidBody> ScenePhysics::rigid_body(EntityId entity) const
 {
 	const auto* e = impl_->find(entity);
@@ -682,6 +1309,11 @@ Result<void> ScenePhysics::reset_simulation(const Scene& scene)
 		(void)id;
 		e.dirty = true;
 	}
+	for (auto& [id, set] : impl_->sets) {
+		(void)id;
+		set.rebuild = true;
+	}
+	impl_->all_due = true;
 	impl_->events.clear();
 	impl_->pending.clear();
 	return sync(scene);
@@ -701,27 +1333,48 @@ Result<void> ScenePhysics::sync(const Scene& scene)
 		it = next;
 	}
 	// Mirror the scene's physics components: add or update entries, then drop entities that lost them. Only when the
-	// scene's structure changed since the last time, as nothing else changes them; moves are followed entry by entry
-	// below, so a tick that only moved things costs what has a body, not what the scene holds.
+	// scene's structure changed since the last time, as nothing else changes them; moves are followed below, so a tick
+	// costs what moved in it, not what the scene holds.
 	auto& entries = impl_->entries;
-	if (scene.structure_revision() != impl_->mirrored_structure) {
+	const bool structure_changed = scene.structure_revision() != impl_->mirrored_structure;
+	if (structure_changed) {
 		impl_->mirrored_structure = scene.structure_revision();
-		std::vector<EntityId> authored;
-		for (const EntityRecord& record : scene.snapshot().entities) {
-			const Components& c = record.components;
-			if (!c.body && c.colliders.empty()) {
-				continue;
+		// Both are in ID order, so one walk goes through the two side by side. `at`: the first entry not walked yet.
+		auto at = entries.begin();
+		const auto drop = [&] {
+			impl_->destroy_body(at->second);
+			impl_->clear_issue(at->second);
+			std::erase_if(impl_->pending, [id = at->first](const auto& p) { return p.first == id; });
+			at = entries.erase(at);
+		};
+		scene.for_each([&](const EntityView& entity) {
+			if (const auto* instances = entity.get<InstancesComponent>(); instances && instances->collide != InstanceCollision::None) {
+				if (const auto* mesh = entity.get<MeshComponent>()) {
+					impl_->mirror_set(scene, entity.id(), *instances, *mesh);
+				}
 			}
-			authored.push_back(record.id);
-			auto [it, created] = entries.try_emplace(record.id);
-			Impl::Entry& e = it->second;
-			if (created || e.body_source != c.body || e.collider_source != c.colliders) {
-				e.body_source = c.body;
-				e.collider_source = c.colliders;
-				e.body = to_rigid_body(c.body);
+			const auto* body = entity.get<RigidBodyComponent>();
+			const auto colliders = entity.colliders();
+			if (!body && colliders.empty()) {
+				return;
+			}
+			while (at != entries.end() && at->first < entity.id()) {
+				drop(); // The scene's next one comes after it: gone, or without physics now.
+			}
+			const bool created = at == entries.end() || at->first != entity.id();
+			if (created) {
+				at = entries.try_emplace(at, entity.id());
+			}
+			Impl::Entry& e = at->second;
+			++at;
+			const bool same_body = body ? e.body_source == *body : !e.body_source;
+			if (created || !same_body || !std::ranges::equal(e.collider_source, colliders)) {
+				e.body_source = body ? std::optional(*body) : std::nullopt;
+				e.collider_source.assign(colliders.begin(), colliders.end());
+				e.body = to_rigid_body(e.body_source);
 				e.colliders.clear();
 				e.authoring_issue.clear();
-				for (const ColliderComponent& collider : c.colliders) {
+				for (const ColliderComponent& collider : e.collider_source) {
 					Collider k = to_collider(collider);
 					// Mesh and hull colliders: the model's triangles, or why there are none.
 					auto* mesh = std::get_if<MeshShape>(&k.shape);
@@ -743,27 +1396,34 @@ Result<void> ScenePhysics::sync(const Scene& scene)
 					e.authoring_issue = "rigid body or collider values are not accepted by the physics world";
 				}
 				e.dirty = true;
+				impl_->due.push_back(entity.id());
 			}
+		});
+		while (at != entries.end()) {
+			drop();
 		}
-		for (auto it = entries.begin(); it != entries.end();) {
-			if (!std::binary_search(authored.begin(), authored.end(), it->first)) {
-				impl_->destroy_body(it->second);
-				std::erase_if(impl_->pending, [id = it->first](const auto& p) { return p.first == id; });
-				it = entries.erase(it);
-			} else {
-				++it;
+		std::erase_if(impl_->sets, [&](auto& item) {
+			Impl::Set& set = item.second;
+			if (set.mirrored == impl_->mirrored_structure) {
+				return false;
 			}
-		}
+			impl_->clear_set(set);
+			impl_->change_issue(set.issue, {});
+			return true;
+		});
 	}
-	for (auto& [id, e] : entries) {
-		impl_->sync_entry(scene, id, e);
-	}
+	impl_->sync_entries(scene, structure_changed);
 	return {};
 }
 
-void ScenePhysics::set_geometry_source(GeometrySource source)
+void ScenePhysics::set_geometry_source(GeometrySource source, BoundsSource bounds)
 {
 	impl_->geometry = std::move(source);
+	impl_->model_bounds = std::move(bounds);
+	for (auto& [id, set] : impl_->sets) {
+		(void)id;
+		set.collide = InstanceCollision::None; // The next sync takes it for changed.
+	}
 	impl_->mirrored_structure = 0; // The next sync converts every collider again...
 	for (auto& [id, e] : impl_->entries) {
 		(void)id;
@@ -780,6 +1440,7 @@ Result<void> ScenePhysics::step()
 	if (!impl_->simulating) {
 		return {};
 	}
+	impl_->catch_up();
 	if (const PhysicsError error = impl_->world.step(); error != PhysicsError::None) {
 		return fail(ErrorCode::InvalidState, to_string(error));
 	}
@@ -795,15 +1456,15 @@ std::vector<commands::SetTransform> ScenePhysics::pending_transforms(const Scene
 	std::vector<commands::SetTransform> out;
 	out.reserve(impl_->pending.size());
 	for (const auto& [id, pose] : impl_->pending) {
-		const auto record = scene.inspect(id);
-		if (!record) {
+		const auto parent_id = scene.parent_of(id);
+		if (!parent_id) {
 			continue;
 		}
 		DVec3 position{double(pose.position.x), double(pose.position.y), double(pose.position.z)};
 		DQuat rotation = normalize(DQuat{double(pose.rotation.x), double(pose.rotation.y), double(pose.rotation.z), double(pose.rotation.w)});
-		if (record->parent != 0) {
+		if (*parent_id != 0) {
 			// sync() guaranteed a rigid, uniformly scaled parent when the body was built.
-			const auto parent_world = scene.world_transform(record->parent);
+			const auto parent_world = scene.world_transform(*parent_id);
 			const auto parent = parent_world ? decompose(*parent_world) : std::nullopt;
 			if (!parent || !parent->uniform()) {
 				continue;
@@ -812,7 +1473,7 @@ std::vector<commands::SetTransform> ScenePhysics::pending_transforms(const Scene
 			position = rotate(inverse, position - parent->translation) * (1.0 / parent->scale.x);
 			rotation = normalize(inverse * rotation);
 		}
-		Transform local = record->transform;
+		Transform local = *scene.local_transform(id);
 		local.position = {position.x, position.y, position.z};
 		local.rotation = {rotation.x, rotation.y, rotation.z, rotation.w};
 		out.push_back({id, local});
@@ -898,10 +1559,7 @@ std::optional<RaycastHit> ScenePhysics::raycast(Vec3 origin, Vec3 direction, flo
 	if (!(max_distance > 0.0f) || !std::isfinite(max_distance) || !(std::abs(squared - 1.0f) < 1.0e-3f)) {
 		return std::nullopt;
 	}
-	RayFilter ray{filter.category, filter.mask, {}};
-	if (const auto* ignored = impl_->find(filter.ignore)) {
-		ray.ignore_body = ignored->handle;
-	}
+	const RayFilter ray = impl_->ray_filter(filter);
 	const RayHit hit = impl_->world.cast_ray(origin, scale(direction, max_distance), ray);
 	if (!hit.hit) {
 		return std::nullopt;
@@ -923,10 +1581,7 @@ std::optional<RaycastHit> ScenePhysics::cast_sphere(Vec3 origin, float radius, V
 	if (!(length > 0.0f) || !std::isfinite(length) || !(radius > 0.0f) || !std::isfinite(radius)) {
 		return std::nullopt;
 	}
-	RayFilter ray{filter.category, filter.mask, {}};
-	if (const auto* ignored = impl_->find(filter.ignore)) {
-		ray.ignore_body = ignored->handle;
-	}
+	const RayFilter ray = impl_->ray_filter(filter);
 	const RayHit hit = impl_->world.cast_sphere(origin, radius, translation, ray);
 	if (!hit.hit) {
 		return std::nullopt;
@@ -942,6 +1597,17 @@ std::optional<RaycastHit> ScenePhysics::cast_sphere(Vec3 origin, float radius, V
 	return out;
 }
 
+bool ScenePhysics::place(EntityId entity)
+{
+	auto* e = impl_->find(entity);
+	if (!e) {
+		return false;
+	}
+	e->place = true;
+	impl_->due.push_back(entity);
+	return true;
+}
+
 void ScenePhysics::set_character(EntityId entity, bool character)
 {
 	if (character ? !impl_->characters.insert(entity).second : impl_->characters.erase(entity) == 0) {
@@ -949,6 +1615,7 @@ void ScenePhysics::set_character(EntityId entity, bool character)
 	}
 	if (auto* e = impl_->find(entity)) {
 		e->dirty = true;
+		impl_->due.push_back(entity);
 	}
 }
 
@@ -971,19 +1638,13 @@ std::optional<MoverCapsule> ScenePhysics::character_capsule(EntityId entity) con
 
 std::size_t ScenePhysics::collide_mover(Vec3 origin, const MoverCapsule& capsule, const RaycastFilter& filter, std::span<MoverPlane> out) const
 {
-	RayFilter query{filter.category, filter.mask, {}};
-	if (const auto* ignored = impl_->find(filter.ignore)) {
-		query.ignore_body = ignored->handle;
-	}
+	const RayFilter query = impl_->ray_filter(filter);
 	return impl_->world.collide_mover(origin, capsule, query, out);
 }
 
 float ScenePhysics::cast_mover(Vec3 origin, const MoverCapsule& capsule, Vec3 translation, const RaycastFilter& filter) const
 {
-	RayFilter query{filter.category, filter.mask, {}};
-	if (const auto* ignored = impl_->find(filter.ignore)) {
-		query.ignore_body = ignored->handle;
-	}
+	const RayFilter query = impl_->ray_filter(filter);
 	return impl_->world.cast_mover(origin, capsule, translation, query);
 }
 
@@ -1311,6 +1972,345 @@ std::span<const CollisionEvent> ScenePhysics::events() const noexcept
 	return impl_->events;
 }
 
+std::uint64_t ScenePhysics::issues_revision() const noexcept
+{
+	return impl_->issue_revision;
+}
+
+std::vector<EntityIssue> ScenePhysics::issues() const
+{
+	std::vector<EntityIssue> out;
+	if (impl_->failing == 0) {
+		return out;
+	}
+	for (const auto& [id, e] : impl_->entries) {
+		if (!e.issue.empty()) {
+			out.push_back({id, e.issue});
+		}
+	}
+	const auto entities = static_cast<std::ptrdiff_t>(out.size());
+	for (const auto& [id, set] : impl_->sets) {
+		if (!set.issue.empty()) {
+			out.push_back({id, set.issue});
+		}
+	}
+	std::inplace_merge(out.begin(), out.begin() + entities, out.end(), [](const EntityIssue& a, const EntityIssue& b) { return a.entity < b.entity; });
+	return out;
+}
+
+std::vector<InstanceBounds> ScenePhysics::instance_bounds() const
+{
+	std::vector<InstanceBounds> out;
+	for (const auto& [id, set] : impl_->sets) {
+		if (set.tiles.empty()) {
+			continue;
+		}
+		Vec3 low, high;
+		bounds_of(set.piece, low, high);
+		for (const auto& tile : set.tiles) {
+			for (const PlacedPiece& piece : tile.pieces) {
+				if (!piece.built) {
+					continue;
+				}
+				const Pose pose = compose(set.frame.pose, piece.pose);
+				constexpr float most = std::numeric_limits<float>::max();
+				InstanceBounds b{id, {most, most, most}, {-most, -most, -most}};
+				for (int k = 0; k < 8; ++k) {
+					const Vec3 p = transform_point(pose, {((k & 1) ? high.x : low.x) * piece.scale.x, ((k & 2) ? high.y : low.y) * piece.scale.y,
+						((k & 4) ? high.z : low.z) * piece.scale.z});
+					b.low = {std::min(b.low.x, p.x), std::min(b.low.y, p.y), std::min(b.low.z, p.z)};
+					b.high = {std::max(b.high.x, p.x), std::max(b.high.y, p.y), std::max(b.high.z, p.z)};
+				}
+				out.push_back(b);
+			}
+		}
+	}
+	return out;
+}
+
+namespace {
+
+// The extents of colliders on the ground, or their outlines (ScenePhysics::ground_extents, ground_outlines).
+class GroundPlanner {
+public:
+	explicit GroundPlanner(std::vector<GroundExtent>& extents) : extents_(&extents) {}
+	GroundPlanner(const GroundVisitor& visit, float low, float high) : visit_(&visit), low_(low), high_(high) {}
+
+	// A collider scaled as it is built, standing at `pose`.
+	void add(const Collider& collider, const Pose& pose)
+	{
+		std::visit(
+			[&](const auto& s) {
+				using T = std::decay_t<decltype(s)>;
+				if constexpr (std::is_same_v<T, BoxShape>) {
+					add_box(Placing(compose(pose, s.local_pose), {1.0f, 1.0f, 1.0f}), {-s.half_extents.x, -s.half_extents.y, -s.half_extents.z}, s.half_extents);
+				} else if constexpr (std::is_same_v<T, SphereShape>) {
+					add_round(transform_point(pose, s.center), transform_point(pose, s.center), s.radius);
+				} else if constexpr (std::is_same_v<T, CapsuleShape>) {
+					add_round(transform_point(pose, s.point_a), transform_point(pose, s.point_b), s.radius);
+				} else if (s.data) {
+					// Points go by the local pose, then the scale, then the body's pose.
+					Placing at(pose, s.scale);
+					at.first(s.local_pose);
+					if constexpr (std::is_same_v<T, HullShape>) add_hull(at, *s.data);
+					else add_mesh(at, *s.data);
+				}
+			},
+			collider.shape);
+	}
+
+private:
+	// p -> rows * p + move, in floats: a district has millions of corners.
+	struct Placing {
+		std::array<Vec3, 3> columns;
+		Vec3 move;
+
+		Placing(const Pose& pose, Vec3 s) :
+			columns{scale(rotate(pose.rotation, Vec3{1.0f, 0.0f, 0.0f}), s.x), scale(rotate(pose.rotation, Vec3{0.0f, 1.0f, 0.0f}), s.y),
+				scale(rotate(pose.rotation, Vec3{0.0f, 0.0f, 1.0f}), s.z)},
+			move(pose.position)
+		{
+		}
+		Vec3 turn(Vec3 v) const noexcept { return physics::add(physics::add(scale(columns[0], v.x), scale(columns[1], v.y)), scale(columns[2], v.z)); }
+		Vec3 operator()(Vec3 p) const noexcept { return physics::add(turn(p), move); }
+		float height(Vec3 p) const noexcept { return columns[0].y * p.x + columns[1].y * p.y + columns[2].y * p.z + move.y; }
+		// Puts another placing before it.
+		void first(const Pose& pose) noexcept
+		{
+			if (is_identity(pose.rotation) && pose.position.x == 0.0f && pose.position.y == 0.0f && pose.position.z == 0.0f) return;
+			const std::array<Vec3, 3> turned{turn(rotate(pose.rotation, Vec3{1.0f, 0.0f, 0.0f})), turn(rotate(pose.rotation, Vec3{0.0f, 1.0f, 0.0f})),
+				turn(rotate(pose.rotation, Vec3{0.0f, 0.0f, 1.0f}))};
+			move = (*this)(pose.position);
+			columns = turned;
+		}
+		// Straight up stays straight up.
+		bool upright() const noexcept
+		{
+			const float most = 1.0e-4f * std::abs(columns[1].y);
+			return std::abs(columns[1].x) <= most && std::abs(columns[1].z) <= most && std::abs(columns[0].y) <= most && std::abs(columns[2].y) <= most;
+		}
+	};
+
+	void add_box(const Placing& at, Vec3 low, Vec3 high)
+	{
+		corners_.clear();
+		float bottom = std::numeric_limits<float>::max(), top = -bottom;
+		for (int k = 0; k < 8; ++k) {
+			const Vec3 p = at({(k & 1) ? high.x : low.x, (k & 2) ? high.y : low.y, (k & 4) ? high.z : low.z});
+			corners_.push_back({p.x, p.z});
+			bottom = std::min(bottom, p.y);
+			top = std::max(top, p.y);
+		}
+		outline(bottom, top);
+	}
+
+	void add_round(Vec3 a, Vec3 b, float radius)
+	{
+		constexpr int sides = 16;
+		corners_.clear();
+		for (int k = 0; k < sides; ++k) {
+			const double angle = 2.0 * std::numbers::pi * k / sides;
+			const float x = radius * static_cast<float>(std::cos(angle)), z = radius * static_cast<float>(std::sin(angle));
+			corners_.push_back({a.x + x, a.z + z});
+			corners_.push_back({b.x + x, b.z + z});
+		}
+		outline(std::min(a.y, b.y) - radius, std::max(a.y, b.y) + radius);
+	}
+
+	void add_hull(const Placing& at, const TriangleSoup& soup)
+	{
+		corners_.clear();
+		float bottom = std::numeric_limits<float>::max(), top = -bottom;
+		if (at.upright()) {
+			// Its outline is its model's, turned, moved and scaled.
+			for (const GroundPoint p : model_outline(soup)) {
+				const Vec3 w = at({p.x, 0.0f, p.z});
+				corners_.push_back({w.x, w.z});
+			}
+			const float a = at.height(soup.bounds_min), b = at.height(soup.bounds_max);
+			outline(std::min(a, b), std::max(a, b));
+			return;
+		}
+		for (const Vec3 point : soup.points) {
+			const Vec3 p = at(point);
+			corners_.push_back({p.x, p.z});
+			bottom = std::min(bottom, p.y);
+			top = std::max(top, p.y);
+		}
+		outline(bottom, top);
+	}
+
+	void add_mesh(const Placing& at, const TriangleSoup& soup)
+	{
+		const bool upright = at.upright();
+		if (upright) {
+			const float a = at.height(soup.bounds_min), b = at.height(soup.bounds_max);
+			if (visit_ && (std::max(a, b) <= low_ || std::min(a, b) >= high_)) return;
+			if (extents_) {
+				corners_.clear();
+				for (int k = 0; k < 4; ++k) {
+					const Vec3 p = at({(k & 1) ? soup.bounds_max.x : soup.bounds_min.x, 0.0f, (k & 2) ? soup.bounds_max.z : soup.bounds_min.z});
+					corners_.push_back({p.x, p.z});
+				}
+				extend();
+				return;
+			}
+		}
+		if (extents_) {
+			corners_.clear();
+			for (const Vec3 point : soup.points) {
+				const Vec3 p = at(point);
+				corners_.push_back({p.x, p.z});
+			}
+			extend();
+			return;
+		}
+		for (std::size_t t = 0; t + 2 < soup.indices.size(); t += 3) {
+			const Vec3 &pa = soup.points[soup.indices[t]], &pb = soup.points[soup.indices[t + 1]], &pc = soup.points[soup.indices[t + 2]];
+			// The heights first: most of a building is above the band.
+			const float ya = at.height(pa), yb = at.height(pb), yc = at.height(pc);
+			const float bottom = std::min(std::min(ya, yb), yc), top = std::max(std::max(ya, yb), yc);
+			if (top <= low_ || bottom >= high_) continue;
+			const Vec3 a = at(pa), b = at(pb), c = at(pc);
+			if (bottom >= low_ && top <= high_) {
+				(*visit_)(std::array<GroundPoint, 3>{{{a.x, a.z}, {b.x, b.z}, {c.x, c.z}}});
+				continue;
+			}
+			// Cut to the band: at most five corners.
+			std::array<Vec3, 8> cut{a, b, c}, next{};
+			std::size_t count = 3;
+			for (const float sign : {1.0f, -1.0f}) {
+				const float limit = sign > 0.0f ? low_ : -high_;
+				std::size_t kept = 0;
+				for (std::size_t k = 0; k < count; ++k) {
+					const Vec3 p = cut[k], q = cut[(k + 1) % count];
+					const float over = sign * p.y - limit, next_over = sign * q.y - limit;
+					if (over >= 0.0f) next[kept++] = p;
+					if ((over >= 0.0f) != (next_over >= 0.0f)) next[kept++] = physics::add(p, scale(sub(q, p), over / (over - next_over)));
+				}
+				cut = next;
+				count = kept;
+			}
+			if (count == 0) continue;
+			std::array<GroundPoint, 8> part;
+			for (std::size_t k = 0; k < count; ++k) part[k] = {cut[k].x, cut[k].z};
+			(*visit_)(std::span(part).first(count));
+		}
+	}
+
+	// The box round corners_.
+	void extend()
+	{
+		constexpr float most = std::numeric_limits<float>::max();
+		GroundExtent extent{{most, most}, {-most, -most}};
+		for (const GroundPoint p : corners_) {
+			extent.low = {std::min(extent.low.x, p.x), std::min(extent.low.z, p.z)};
+			extent.high = {std::max(extent.high.x, p.x), std::max(extent.high.z, p.z)};
+		}
+		extents_->push_back(extent);
+	}
+
+	// What goes round corners_, of something between these heights.
+	void outline(float bottom, float top)
+	{
+		if (extents_) {
+			extend();
+		} else if (top > low_ && bottom < high_) {
+			around(corners_, hull_);
+			(*visit_)(hull_);
+		}
+	}
+
+	// The convex outline of some points, which it sorts (Andrew's monotone chain).
+	static void around(std::vector<GroundPoint>& points, std::vector<GroundPoint>& out)
+	{
+		std::sort(points.begin(), points.end(), [](GroundPoint a, GroundPoint b) { return a.x < b.x || (a.x == b.x && a.z < b.z); });
+		points.erase(std::unique(points.begin(), points.end(), [](GroundPoint a, GroundPoint b) { return a.x == b.x && a.z == b.z; }), points.end());
+		out.clear();
+		if (points.size() < 3) {
+			out = points;
+			return;
+		}
+		const auto left_turn = [&](GroundPoint p) {
+			const GroundPoint a = out[out.size() - 2], b = out.back();
+			return (double(b.x) - double(a.x)) * (double(p.z) - double(a.z)) - (double(b.z) - double(a.z)) * (double(p.x) - double(a.x)) > 0.0;
+		};
+		for (const GroundPoint p : points) {
+			while (out.size() >= 2 && !left_turn(p)) out.pop_back();
+			out.push_back(p);
+		}
+		const std::size_t lower = out.size() + 1;
+		for (std::size_t i = points.size() - 1; i-- > 0;) {
+			while (out.size() >= lower && !left_turn(points[i])) out.pop_back();
+			out.push_back(points[i]);
+		}
+		out.pop_back();
+	}
+
+	// The outline of a model's points seen from above, made once.
+	const std::vector<GroundPoint>& model_outline(const TriangleSoup& soup)
+	{
+		const auto [at, made] = outlines_.try_emplace(&soup);
+		if (made) {
+			std::vector<GroundPoint> points;
+			points.reserve(soup.points.size());
+			for (const Vec3 p : soup.points) points.push_back({p.x, p.z});
+			around(points, at->second);
+		}
+		return at->second;
+	}
+
+	std::vector<GroundExtent>* extents_ = nullptr; // One of the two.
+	const GroundVisitor* visit_ = nullptr;
+	float low_ = 0, high_ = 0;
+	std::vector<GroundPoint> corners_, hull_;
+	std::map<const TriangleSoup*, std::vector<GroundPoint>> outlines_; // By address: only looked up.
+};
+
+template <class Impl>
+void plan_ground(const Impl& impl, GroundPlanner& planner)
+{
+	for (const auto& [id, e] : impl.entries) {
+		(void)id;
+		if (e.body.type == BodyType::Dynamic || !impl.world.is_valid(e.handle)) {
+			continue;
+		}
+		const auto pose = impl.world.body_pose(e.handle);
+		for (const Collider& collider : e.built) {
+			const bool round = std::holds_alternative<SphereShape>(collider.shape) || std::holds_alternative<CapsuleShape>(collider.shape);
+			if (pose && !collider.is_sensor && !(round && e.body.type != BodyType::Static)) {
+				planner.add(collider, pose.value());
+			}
+		}
+	}
+	for (const auto& [id, set] : impl.sets) {
+		(void)id;
+		for (const auto& tile : set.tiles) {
+			for (const PlacedPiece& piece : tile.pieces) {
+				if (piece.built) {
+					planner.add(scaled_piece(set.piece, piece.scale), compose(set.frame.pose, piece.pose));
+				}
+			}
+		}
+	}
+}
+
+} // namespace
+
+std::vector<GroundExtent> ScenePhysics::ground_extents() const
+{
+	std::vector<GroundExtent> extents;
+	GroundPlanner planner(extents);
+	plan_ground(*impl_, planner);
+	return extents;
+}
+
+void ScenePhysics::ground_outlines(float low, float high, const GroundVisitor& visit) const
+{
+	GroundPlanner planner(visit, low, high);
+	plan_ground(*impl_, planner);
+}
+
 PhysicsDiagnostics ScenePhysics::diagnostics() const
 {
 	PhysicsDiagnostics d;
@@ -1321,13 +2321,22 @@ PhysicsDiagnostics ScenePhysics::diagnostics() const
 	d.authored_entities = impl_->entries.size();
 	d.last_tick = impl_->report;
 	for (const auto& [id, e] : impl_->entries) {
+		(void)id;
 		if (impl_->world.is_valid(e.handle)) {
 			++d.active_bodies;
 		}
-		if (!e.issue.empty()) {
-			d.issues.push_back({id, e.issue});
+	}
+	d.issues = issues();
+	d.instance_sets = impl_->sets.size();
+	for (const auto& [id, set] : impl_->sets) {
+		(void)id;
+		for (const auto& tile : set.tiles) {
+			d.instance_bodies += tile.bodies.size();
+			d.instance_pieces += tile.pieces.size() - tile.refused;
 		}
 	}
+	d.hulls_made = impl_->world.hulls_made();
+	d.meshes_made = impl_->world.meshes_made();
 	d.ragdolls = impl_->ragdolls.size();
 	for (const auto& [id, ragdoll] : impl_->ragdolls) {
 		(void)id;
@@ -1338,6 +2347,11 @@ PhysicsDiagnostics ScenePhysics::diagnostics() const
 	d.debris_expired = impl_->debris_expired;
 	d.debris_replaced = impl_->debris_replaced;
 	return d;
+}
+
+int ScenePhysics::body_count() const noexcept
+{
+	return impl_->world.body_count();
 }
 
 const WorldConfig& ScenePhysics::config() const noexcept
@@ -1492,12 +2506,46 @@ DebugGeometry ScenePhysics::debug_geometry(const DebugGeometryOptions& options) 
 	DebugGeometry geometry;
 	const int segments = std::clamp(options.circle_segments, 4, 256);
 	std::size_t budget = options.max_detailed_lines;
-	const auto listed = [](std::span<const EntityId> ids, EntityId id) { return std::find(ids.begin(), ids.end(), id) != ids.end(); };
+	// Sorted, or a large selection is gone through for every body.
+	const auto sorted = [](std::span<const EntityId> ids) {
+		std::vector<EntityId> out(ids.begin(), ids.end());
+		std::sort(out.begin(), out.end());
+		return out;
+	};
+	const std::vector<EntityId> only = sorted(options.only), detailed = sorted(options.detailed);
+	const auto listed = [](const std::vector<EntityId>& ids, EntityId id) { return std::binary_search(ids.begin(), ids.end(), id); };
+	if (options.all_up_to > 0) {
+		std::size_t colliders = 0;
+		if (only.empty()) {
+			for (const auto& [id, e] : impl_->entries) {
+				(void)id;
+				colliders += e.built.size();
+			}
+		}
+		for (const auto& [id, set] : impl_->sets) {
+			if (!set.tiles.empty() && (only.empty() || listed(only, id))) {
+				colliders += set.placements.size();
+			}
+		}
+		geometry.only_near = colliders > options.all_up_to;
+	}
+	const auto near_eye = [&](const auto& e) {
+		if (!e.synced_world) {
+			return true;
+		}
+		const auto& m = e.synced_world->matrix;
+		const double x = m[12] - double(options.eye.x), y = m[13] - double(options.eye.y), z = m[14] - double(options.eye.z);
+		const double most = double(options.near_distance) + double(e.reach);
+		return x * x + y * y + z * z <= most * most;
+	};
 	for (const auto& [id, e] : impl_->entries) {
 		if (!impl_->world.is_valid(e.handle)) {
 			continue;
 		}
-		if (!options.only.empty() && !listed(options.only, id)) {
+		if (!only.empty() && !listed(only, id)) {
+			continue;
+		}
+		if (geometry.only_near && only.empty() && !near_eye(e) && !listed(detailed, id)) {
 			continue;
 		}
 		if (e.body.type == BodyType::Static && !options.include_static) {
@@ -1521,7 +2569,7 @@ DebugGeometry ScenePhysics::debug_geometry(const DebugGeometryOptions& options) 
 			}
 			const LineSink sink{geometry.lines, pose, id, collider.is_sensor ? DebugCategory::Sensor : body_category};
 			// A selected mesh or hull edge by edge (a hull by its model's triangles, which its hull wraps).
-			if ((mesh || hull) && listed(options.detailed, id)) {
+			if ((mesh || hull) && listed(detailed, id)) {
 				const std::size_t before = geometry.lines.size();
 				const bool whole = mesh ? emit_triangles(sink, mesh->data.get(), mesh->local_pose, mesh->scale, budget)
 										: emit_triangles(sink, hull->data.get(), hull->local_pose, hull->scale, budget);
@@ -1531,6 +2579,39 @@ DebugGeometry ScenePhysics::debug_geometry(const DebugGeometryOptions& options) 
 				geometry.lines.resize(before); // Too many to draw: its box instead.
 			}
 			std::visit([&](const auto& shape) { emit(sink, shape, segments); }, collider.shape);
+		}
+	}
+	for (const auto& [id, set] : impl_->sets) {
+		const auto* mesh = std::get_if<MeshShape>(&set.piece.shape);
+		const auto* hull = std::get_if<HullShape>(&set.piece.shape);
+		if (set.tiles.empty() || (!only.empty() && !listed(only, id)) || !options.include_static || (options.model_shapes_only && !mesh && !hull)) {
+			continue;
+		}
+		const bool edges = (mesh || hull) && listed(detailed, id);
+		const float reach = reach_of(set.piece.shape);
+		for (const auto& tile : set.tiles) {
+			for (const PlacedPiece& piece : tile.pieces) {
+				if (!piece.built) {
+					continue;
+				}
+				const Pose pose = compose(set.frame.pose, piece.pose);
+				if (geometry.only_near) {
+					const Vec3 d = sub(pose.position, options.eye);
+					const float most = options.near_distance + reach * std::max({std::abs(piece.scale.x), piece.scale.y, piece.scale.z});
+					if (d.x * d.x + d.y * d.y + d.z * d.z > most * most) {
+						continue;
+					}
+				}
+				const LineSink sink{geometry.lines, pose, id, DebugCategory::Static};
+				if (edges) {
+					const std::size_t before = geometry.lines.size();
+					if (emit_triangles(sink, (mesh ? mesh->data : hull->data).get(), Pose{}, piece.scale, budget)) {
+						continue;
+					}
+					geometry.lines.resize(before);
+				}
+				std::visit([&](const auto& shape) { emit(sink, shape, segments); }, scaled_piece(set.piece, piece.scale).shape);
+			}
 		}
 	}
 	if (!options.only.empty()) {

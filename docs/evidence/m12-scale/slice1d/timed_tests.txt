@@ -1,0 +1,89 @@
+THE COMMITTED TEST: one round of medians of 9, a miss fails. Three runs, one behind the other; all processors 7 to 9 % in use
+before and after them
+20000 pieces (8765201 bytes), median (most): open 186.763 (205.058) ms, save 53.2053 (60.759) ms; of these, medians: read 58.566, replace the scene 116.774; copy the scene 17.6083, write 36.3095 ms
+20000 pieces, turned and scaled (12917656 bytes), median (most): open 213.435 (239.464) ms, save 68.2402 (82.3749) ms; of these, medians: read 85.1224, replace the scene 115.277; copy the scene 16.9791, write 50.041 ms
+[PASS] opening_and_saving_twenty_thousand_pieces_meets_its_times (10922.11 ms)
+20000 pieces (8765201 bytes), median (most): open 184.996 (210.032) ms, save 53.0654 (68.1603) ms; of these, medians: read 58.2962, replace the scene 113.542; copy the scene 17.2203, write 35.4947 ms
+20000 pieces, turned and scaled (12917656 bytes), median (most): open 214.307 (236.3) ms, save 67.9413 (78.05) ms; of these, medians: read 84.937, replace the scene 112.86; copy the scene 16.8986, write 50.6039 ms
+[PASS] opening_and_saving_twenty_thousand_pieces_meets_its_times (10792.30 ms)
+20000 pieces (8765201 bytes), median (most): open 184.574 (211.927) ms, save 53.25 (61.6554) ms; of these, medians: read 57.4526, replace the scene 114.823; copy the scene 17.0914, write 35.4782 ms
+20000 pieces, turned and scaled (12917656 bytes), median (most): open 211.313 (234.656) ms, save 68.1077 (76.8434) ms; of these, medians: read 84.5464, replace the scene 114.021; copy the scene 16.8135, write 49.7277 ms
+[PASS] opening_and_saving_twenty_thousand_pieces_meets_its_times (10792.02 ms)
+
+WITH only the reader and writer of this slice: Scene.cpp and CommandBus.cpp as in 8037806. The committed test, three runs
+just before those above; all processors 6 to 12 % in use before and after them. Turned and scaled, it misses 250 ms.
+Tests\Editor\editor_ux_tests.cpp(1755): failure: CHECK(median(opened) <= 250)
+20000 pieces (8765201 bytes), median (most): open 226.089 (248.124) ms, save 59.9518 (61.574) ms; of these, medians: read 63.6065, replace the scene 150.251; copy the scene 17.4682, write 42.3363 ms
+20000 pieces, turned and scaled (12917656 bytes), median (most): open 254.462 (259.984) ms, save 74.6709 (85.7393) ms; of these, medians: read 91.1453, replace the scene 149.179; copy the scene 16.905, write 56.7652 ms
+[FAIL] opening_and_saving_twenty_thousand_pieces_meets_its_times (12488.69 ms)
+Tests\Editor\editor_ux_tests.cpp(1755): failure: CHECK(median(opened) <= 250)
+20000 pieces (8765201 bytes), median (most): open 225.858 (252.492) ms, save 60.2286 (72.9253) ms; of these, medians: read 63.8997, replace the scene 149.907; copy the scene 17.1464, write 41.4398 ms
+20000 pieces, turned and scaled (12917656 bytes), median (most): open 255.519 (270.174) ms, save 74.595 (75.5335) ms; of these, medians: read 91.5413, replace the scene 149.187; copy the scene 17.5624, write 56.3718 ms
+[FAIL] opening_and_saving_twenty_thousand_pieces_meets_its_times (12554.80 ms)
+Tests\Editor\editor_ux_tests.cpp(1755): failure: CHECK(median(opened) <= 250)
+20000 pieces (8765201 bytes), median (most): open 226.34 (245.462) ms, save 60.1232 (72.4416) ms; of these, medians: read 64.0543, replace the scene 150.619; copy the scene 17.8011, write 42.1462 ms
+20000 pieces, turned and scaled (12917656 bytes), median (most): open 254.665 (271.198) ms, save 74.6164 (81.6652) ms; of these, medians: read 91.1739, replace the scene 149.626; copy the scene 17.2826, write 56.5736 ms
+[FAIL] opening_and_saving_twenty_thousand_pieces_meets_its_times (12577.63 ms)
+
+EARLIER RUNS, while the slice was made
+
+BEFORE: the engine of 8037806 (three runs, one behind the other)
+Tests\Editor\editor_ux_tests.cpp(1754): failure: CHECK(median(opened) <= 250)
+Tests\Editor\editor_ux_tests.cpp(1755): failure: CHECK(median(saved) <= 200)
+Tests\Editor\editor_ux_tests.cpp(1754): failure: CHECK(median(opened) <= 250)
+Tests\Editor\editor_ux_tests.cpp(1755): failure: CHECK(median(saved) <= 200)
+20000 pieces (8765201 bytes), median (most): open 567.139 (570.971) ms, save 459.792 (493.099) ms; of these, medians: read 352.139, replace the scene 161.748; copy the scene 18.7575, write 440.188 ms
+20000 pieces, turned and scaled (12917656 bytes), median (most): open 752.096 (759.878) ms, save 505.497 (510.301) ms; of these, medians: read 511.759, replace the scene 158.407; copy the scene 18.6014, write 484.337 ms
+[FAIL] opening_and_saving_twenty_thousand_pieces_meets_its_times (41510.77 ms)
+Tests\Editor\editor_ux_tests.cpp(1754): failure: CHECK(median(opened) <= 250)
+Tests\Editor\editor_ux_tests.cpp(1755): failure: CHECK(median(saved) <= 200)
+Tests\Editor\editor_ux_tests.cpp(1754): failure: CHECK(median(opened) <= 250)
+Tests\Editor\editor_ux_tests.cpp(1755): failure: CHECK(median(saved) <= 200)
+20000 pieces (8765201 bytes), median (most): open 571.958 (597.553) ms, save 465.988 (506.738) ms; of these, medians: read 352.642, replace the scene 159.97; copy the scene 18.7513, write 440.207 ms
+20000 pieces, turned and scaled (12917656 bytes), median (most): open 750.642 (786.166) ms, save 502.141 (503.586) ms; of these, medians: read 512.936, replace the scene 155.135; copy the scene 18.2384, write 483.7 ms
+[FAIL] opening_and_saving_twenty_thousand_pieces_meets_its_times (41651.70 ms)
+Tests\Editor\editor_ux_tests.cpp(1754): failure: CHECK(median(opened) <= 250)
+Tests\Editor\editor_ux_tests.cpp(1755): failure: CHECK(median(saved) <= 200)
+Tests\Editor\editor_ux_tests.cpp(1754): failure: CHECK(median(opened) <= 250)
+Tests\Editor\editor_ux_tests.cpp(1755): failure: CHECK(median(saved) <= 200)
+20000 pieces (8765201 bytes), median (most): open 566.302 (567.057) ms, save 459.444 (461.234) ms; of these, medians: read 352.498, replace the scene 156.865; copy the scene 18.1863, write 439.874 ms
+20000 pieces, turned and scaled (12917656 bytes), median (most): open 752.426 (777.531) ms, save 501.606 (510.58) ms; of these, medians: read 514.437, replace the scene 154.398; copy the scene 18.1522, write 481.707 ms
+[FAIL] opening_and_saving_twenty_thousand_pieces_meets_its_times (41319.37 ms)
+
+WITH this slice, three runs of a test that measured a missed round again, twice at most; none missed
+20000 pieces (8765201 bytes), median (most): open 185.573 (199.759) ms, save 54.6149 (62.9664) ms; of these, medians: read 58.2496, replace the scene 116.042; copy the scene 17.5846, write 36.886 ms
+20000 pieces, turned and scaled (12917656 bytes), median (most): open 214.098 (217.441) ms, save 68.7214 (80.4209) ms; of these, medians: read 86.4872, replace the scene 114.513; copy the scene 17.1248, write 50.5155 ms
+[PASS] opening_and_saving_twenty_thousand_pieces_meets_its_times (10876.04 ms)
+20000 pieces (8765201 bytes), median (most): open 185.283 (202.465) ms, save 54.4407 (58.0342) ms; of these, medians: read 58.4104, replace the scene 116.719; copy the scene 17.7768, write 36.4208 ms
+20000 pieces, turned and scaled (12917656 bytes), median (most): open 215.274 (223.594) ms, save 68.8954 (70.9364) ms; of these, medians: read 86.5892, replace the scene 114.984; copy the scene 17.0934, write 50.4756 ms
+[PASS] opening_and_saving_twenty_thousand_pieces_meets_its_times (10858.97 ms)
+20000 pieces (8765201 bytes), median (most): open 188.445 (199.421) ms, save 55.329 (65.683) ms; of these, medians: read 58.9212, replace the scene 115.732; copy the scene 17.7754, write 36.3927 ms
+20000 pieces, turned and scaled (12917656 bytes), median (most): open 213.265 (238.282) ms, save 68.6353 (71.4169) ms; of these, medians: read 86.8935, replace the scene 114.559; copy the scene 17.1361, write 50.4989 ms
+[PASS] opening_and_saving_twenty_thousand_pieces_meets_its_times (10890.44 ms)
+
+WITH this slice, three runs before that: two of them missed. In those rounds every part is slower, the scene's copy too
+(25 ms and not 17), which this slice does not touch. The cause was not identified; other load is suspected, but none was measured.
+Tests\Editor\editor_ux_tests.cpp(1754): failure: CHECK(median(opened) <= 250)
+20000 pieces (8765201 bytes), median (most): open 200.97 (299.818) ms, save 59.5901 (91.302) ms; of these, medians: read 61.1713, replace the scene 124.864; copy the scene 18.4816, write 40.7309 ms
+20000 pieces, turned and scaled (12917656 bytes), median (most): open 354.748 (369.928) ms, save 108.808 (115.199) ms; of these, medians: read 166.161, replace the scene 172.439; copy the scene 25.7615, write 83.2231 ms
+[FAIL] opening_and_saving_twenty_thousand_pieces_meets_its_times (14272.93 ms)
+Tests\Editor\editor_ux_tests.cpp(1754): failure: CHECK(median(opened) <= 250)
+20000 pieces (8765201 bytes), median (most): open 297.601 (308.863) ms, save 87.1891 (89.1546) ms; of these, medians: read 106.861, replace the scene 172.79; copy the scene 25.3744, write 60.242 ms
+20000 pieces, turned and scaled (12917656 bytes), median (most): open 229.784 (394.94) ms, save 75.555 (109.601) ms; of these, medians: read 88.1972, replace the scene 125.216; copy the scene 18.5232, write 58.1666 ms
+[FAIL] opening_and_saving_twenty_thousand_pieces_meets_its_times (14739.13 ms)
+20000 pieces (8765201 bytes), median (most): open 188.548 (214.004) ms, save 56.6902 (60.4044) ms; of these, medians: read 60.7737, replace the scene 120.259; copy the scene 18.2923, write 38.1833 ms
+20000 pieces, turned and scaled (12917656 bytes), median (most): open 217.554 (232.9) ms, save 72.9381 (74.936) ms; of these, medians: read 89.736, replace the scene 115.383; copy the scene 17.4649, write 54.7345 ms
+[PASS] opening_and_saving_twenty_thousand_pieces_meets_its_times (11288.51 ms)
+
+WITH this slice but ReplaceScene as before (it copied and checked the whole scene once more). The first run
+missed, with every part slower; cause not identified, as above
+Tests\Editor\editor_ux_tests.cpp(1754): failure: CHECK(median(opened) <= 250)
+20000 pieces (8765201 bytes), median (most): open 410.92 (735.312) ms, save 102.966 (215.522) ms; of these, medians: read 141.587, replace the scene 244.444; copy the scene 29.1863, write 70.5403 ms
+20000 pieces, turned and scaled (12917656 bytes), median (most): open 239.96 (423.524) ms, save 78.7898 (114.833) ms; of these, medians: read 93.1296, replace the scene 140.317; copy the scene 19.155, write 52.604 ms
+[FAIL] opening_and_saving_twenty_thousand_pieces_meets_its_times (18278.28 ms)
+20000 pieces (8765201 bytes), median (most): open 207.998 (220.831) ms, save 57.1198 (66.3118) ms; of these, medians: read 57.9412, replace the scene 137.523; copy the scene 17.7177, write 38.7173 ms
+20000 pieces, turned and scaled (12917656 bytes), median (most): open 236.572 (266.141) ms, save 70.0641 (79.2226) ms; of these, medians: read 85.7917, replace the scene 134.472; copy the scene 17.5559, write 51.7298 ms
+[PASS] opening_and_saving_twenty_thousand_pieces_meets_its_times (11814.92 ms)
+20000 pieces (8765201 bytes), median (most): open 208.238 (237.656) ms, save 56.4196 (58.1664) ms; of these, medians: read 58.5185, replace the scene 133.112; copy the scene 18.4102, write 38.032 ms
+20000 pieces, turned and scaled (12917656 bytes), median (most): open 241.133 (254.627) ms, save 70.4682 (71.8019) ms; of these, medians: read 86.5711, replace the scene 133.85; copy the scene 18.1367, write 51.5145 ms
+[PASS] opening_and_saving_twenty_thousand_pieces_meets_its_times (11922.82 ms)

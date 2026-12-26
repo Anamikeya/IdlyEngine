@@ -4,6 +4,9 @@
 // engine_player --headless itself, with --capture, is run by headless_command_line_test.cmake.
 #include "engine/test/test.h"
 
+#include <engine/assets/asset_database.h>
+#include <engine/assets/content_pack.h>
+#include <engine/assets/importers.h>
 #include <engine/player/headless.h>
 #include <engine/player/player_game.h>
 #include <engine/scene/Scene.hpp>
@@ -12,6 +15,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -102,6 +106,13 @@ ENGINE_TEST(the_sample_played_twice_with_the_same_input_gives_the_same_json)
 		ENGINE_CHECK(contains(state, part));
 	// The input did something: shots were fired and the muzzle flashed.
 	ENGINE_CHECK(!contains(state, "\"muzzle_flashes\":0,"));
+	// Milestone 11: the enemies' animators run no graph and are listed too, with a null state and no parameters.
+	const auto animators = state.find("\"animators\":[{\"entity\":");
+	ENGINE_REQUIRE(animators != std::string::npos);
+	const auto listed = state.substr(animators, state.find("\"script_error_count\":") - animators);
+	ENGINE_CHECK(contains(listed, "\"state\":null,\"clip\":\""));
+	ENGINE_CHECK(contains(listed, "\"parameters\":{}}"));
+	ENGINE_CHECK(!contains(listed, "\"state\":\""));
 	// No wall clock or path in it.
 	ENGINE_CHECK(!contains(state, ":\\\\") && !contains(state, "Samples"));
 }
@@ -190,6 +201,58 @@ ENGINE_TEST(an_input_file_names_the_games_actions_and_axes)
 	ENGINE_CHECK(!too_far);
 }
 
+// Milestone 11, slice 10: the phone's touch controls in an input file, through an InputMap as the phone's go.
+ENGINE_TEST(an_input_file_touches_buttons_and_pushes_the_stick)
+{
+	using namespace engine::gameplay;
+	InputBindings own;
+	for (const char *name : {"MoveForward", "Jump", "Sprint", "Roll", "Shoulder"}) own.actions.push_back({name, {}});
+	for (const char *name : {"move_x", "move_y", "look_x", "look_y"}) own.axes.push_back({name, {}});
+	auto names = std::make_shared<const InputBindings>(own);
+	auto parsed = InputScript::parse("tick 2: touch \"Roll\"\ntick 3-5: touch \"Shoulder\" Jump\ntick 4: stick move 0 0.5\ntick 6: stick move -0.25 0\n"
+									 "tick 8-9: stick move 0 1\ntick 10: stick move 0 0\ntick 10: hold Sprint\n",
+		InputScript::no_limit, names);
+	if (!parsed) std::fprintf(stderr, "%s\n", parsed.error().message.c_str());
+	ENGINE_REQUIRE(static_cast<bool>(parsed));
+	const auto &script = parsed.value();
+	ENGINE_CHECK(!script.empty());
+	const auto at = [&](std::uint64_t t) { return script.at(t).input; };
+	// A tap: pressed on its tick, never held.
+	ENGINE_CHECK(at(2).went_down("Roll") == true && at(2).down("Roll") == false && at(3).went_down("Roll") == false);
+	// Fingers held over a range: down throughout, pressed on the first tick only; the fixed Jump too.
+	ENGINE_CHECK(at(3).down("Shoulder") == true && at(3).went_down("Shoulder") == true && at(3).was_pressed(Action::Jump));
+	ENGINE_CHECK(at(4).down("Shoulder") == true && at(4).went_down("Shoulder") == false && at(5).is_held(Action::Jump));
+	ENGINE_CHECK(at(6).down("Shoulder") == false && !at(6).is_held(Action::Jump));
+	// Half the stick forward: half the axis, until the next stick statement.
+	ENGINE_CHECK_NEAR(at(4).forward(), 0.5, 1e-6);
+	ENGINE_CHECK_NEAR(at(5).forward(), 0.5, 1e-6);
+	ENGINE_CHECK_NEAR(at(6).right(), -0.25, 1e-6);
+	ENGINE_CHECK(at(6).forward() == 0.0 && at(7).right() == -0.25);
+	// At the rim, forward: sprinting, pressed on the first tick; after the range, lifted.
+	ENGINE_CHECK(at(8).down("Sprint") == true && at(8).went_down("Sprint") == true && at(9).went_down("Sprint") == false);
+	ENGINE_CHECK(at(8).forward() == 1.0 && at(10).forward() == 0.0);
+	// The other statements still drive on the same tick.
+	ENGINE_CHECK(at(10).down("Sprint") == true);
+	// The same text gives the same ticks.
+	auto again = InputScript::parse("tick 2: touch \"Roll\"\ntick 4: stick move 0 0.5\n", InputScript::no_limit, names);
+	ENGINE_REQUIRE(static_cast<bool>(again));
+	ENGINE_CHECK(again.value().at(4).input.axes == at(4).axes);
+	// A layout of the game's own: no button there, no touch.
+	auto layout = std::make_shared<const TouchLayout>(TouchLayout{std::nullopt, std::nullopt, {{"Jump", 50, 50, false, false, 30, "J"}}});
+	const auto no_roll = InputScript::parse("tick 1: touch \"Roll\"\n", InputScript::no_limit, names, layout);
+	ENGINE_REQUIRE(!no_roll);
+	ENGINE_CHECK(contains(no_roll.error().message, "line 1: there is no touch button for 'Roll': the game's are Jump"));
+	const auto no_stick = InputScript::parse("tick 1: stick move 0 1\n", InputScript::no_limit, names, layout);
+	ENGINE_REQUIRE(!no_stick);
+	ENGINE_CHECK(contains(no_stick.error().message, "no stick"));
+	// The shooter's fixed actions get the shooter's layout: USE is Interact, and there is no Shoulder button.
+	const auto use = parse_ok("tick 1: touch Interact\n");
+	ENGINE_CHECK(use.at(1).input.was_pressed(Action::Interact));
+	ENGINE_CHECK(contains(parse_error("tick 1: touch Shoulder\n"), "no touch button for 'Shoulder': the game's are Fire, Jump, Reload, Interact"));
+	for (const char *bad : {"tick 1: touch\n", "tick 1: stick move 0\n", "tick 1: stick aim 0 1\n", "tick 1: stick move 0 1.5\n"})
+		ENGINE_CHECK(!InputScript::parse(bad, InputScript::no_limit, names));
+}
+
 ENGINE_TEST(input_file_mistakes_are_named_with_their_line)
 {
 	const auto check = [](const std::string& text, const std::string& start, const std::string& part, std::uint64_t last = InputScript::no_limit) {
@@ -271,6 +334,95 @@ return Spinner
 };
 
 } // namespace
+
+// Milestone 12, fix F3: an entity physics gave no body (here a hull of a flat model, which Box3D cannot make) hung in
+// the air with only a Box3D line on stdout. The player lists it with the content problems and says it in the game log.
+ENGINE_TEST(an_entity_physics_cannot_build_is_a_content_problem)
+{
+	const auto folder = fs::temp_directory_path() / "engine-headless-flat-hull";
+	fs::remove_all(folder);
+	fs::create_directories(folder / "Assets");
+	std::ofstream(folder / "Game.project", std::ios::binary) << "ENGINE_PROJECT 1\nname \"Flat\"\nstart_scene \"main.scene\"\n";
+	std::ofstream(folder / "Assets" / "flat.obj", std::ios::binary) << "v 0 0 0\nv 1 0 0\nv 1 0 1\nv 0 0 1\nf 1 2 3\nf 1 3 4\n";
+	{
+		SceneSnapshot scene;
+		scene.next_id = 2;
+		EntityRecord plate;
+		plate.id = 1;
+		plate.name = "Plate";
+		plate.transform.position = {0, 2, 0};
+		plate.components.body = RigidBodyComponent{};
+		plate.components.body->kind = BodyKind::Dynamic;
+		ColliderComponent hull;
+		hull.shape = ColliderShape::Hull;
+		hull.model = AssetRef{0x0123456789abcdefull, "flat.obj"};
+		plate.components.colliders = {hull};
+		scene.entities = {plate};
+		std::ofstream out(folder / "main.scene", std::ios::binary);
+		ENGINE_REQUIRE(static_cast<bool>(write_scene(out, scene)));
+	}
+	{
+		auto game = open_folder(folder);
+		HeadlessOptions options;
+		options.ticks = 3;
+		std::vector<std::string> said;
+		options.message = [&](const std::string& m) { said.push_back(m); };
+		std::ostringstream lines;
+		ENGINE_REQUIRE(static_cast<bool>(run_headless(*game, options, lines)));
+		const auto state = lines.str();
+		ENGINE_CHECK(contains(state, "\"Physics: Plate: collider 0 rejected: Box3D cannot make a convex hull of its model's points, even with 16 corners\""));
+		// Said once, in the game log's words.
+		ENGINE_CHECK_EQ(std::ranges::count_if(said, [](const std::string& m) { return m.starts_with("Content: Physics: Plate: collider 0 rejected"); }), std::ptrdiff_t(1));
+	}
+	fs::remove_all(folder);
+}
+
+// Review of fix F3: a scene with many bodies physics cannot build names the first 32 and counts the rest, so a district
+// of failing bodies neither floods the log and the state nor costs a search for each of them every frame.
+ENGINE_TEST(many_entities_without_a_body_are_named_up_to_32_and_counted)
+{
+	const auto folder = fs::temp_directory_path() / "engine-headless-flat-hulls";
+	fs::remove_all(folder);
+	fs::create_directories(folder / "Assets");
+	std::ofstream(folder / "Game.project", std::ios::binary) << "ENGINE_PROJECT 1\nname \"Flat\"\nstart_scene \"main.scene\"\n";
+	std::ofstream(folder / "Assets" / "flat.obj", std::ios::binary) << "v 0 0 0\nv 1 0 0\nv 1 0 1\nv 0 0 1\nf 1 2 3\nf 1 3 4\n";
+	{
+		SceneSnapshot scene;
+		scene.next_id = 41;
+		for (EntityId id = 1; id <= 40; ++id) {
+			EntityRecord plate;
+			plate.id = id;
+			plate.name = "Plate " + std::to_string(100 + id);
+			plate.transform.position = {double(id) * 2, 2, 0};
+			plate.components.body = RigidBodyComponent{};
+			plate.components.body->kind = BodyKind::Dynamic;
+			ColliderComponent hull;
+			hull.shape = ColliderShape::Hull;
+			hull.model = AssetRef{0x0123456789abcdefull, "flat.obj"};
+			plate.components.colliders = {hull};
+			scene.entities.push_back(plate);
+		}
+		std::ofstream out(folder / "main.scene", std::ios::binary);
+		ENGINE_REQUIRE(static_cast<bool>(write_scene(out, scene)));
+	}
+	{
+		auto game = open_folder(folder);
+		HeadlessOptions options;
+		options.ticks = 3;
+		std::vector<std::string> said;
+		options.message = [&](const std::string& m) { said.push_back(m); };
+		std::ostringstream lines;
+		ENGINE_REQUIRE(static_cast<bool>(run_headless(*game, options, lines)));
+		const auto state = lines.str();
+		// Plates 101 to 132 by name (the entities with the lowest ids), then a count of the other 8.
+		ENGINE_CHECK(contains(state, "\"Physics: Plate 101: collider 0 rejected: Box3D cannot make a convex hull"));
+		ENGINE_CHECK(contains(state, "\"Physics: Plate 132: collider 0 rejected"));
+		ENGINE_CHECK(!contains(state, "Physics: Plate 133"));
+		ENGINE_CHECK(contains(state, "\"Physics: 8 more entities have no body\""));
+		ENGINE_CHECK_EQ(std::ranges::count_if(said, [](const std::string& m) { return m.starts_with("Content: Physics: "); }), std::ptrdiff_t(33));
+	}
+	fs::remove_all(folder);
+}
 
 ENGINE_TEST(the_state_has_script_properties_and_errors_with_their_text)
 {
@@ -370,4 +522,185 @@ ENGINE_TEST(the_input_file_example_in_player_md_is_accepted)
 	ENGINE_CHECK(script.at(30).input.is_held(Action::Sprint) && !script.at(95).input.is_held(Action::Sprint));
 	ENGINE_CHECK(script.at(60).look_x == 2.5 && script.at(61).look_x == 0);
 	ENGINE_CHECK(script.at(120).input.is_held(Action::MoveBack));
+	// Milestone 11: the touch statements, on the shooter's layout.
+	ENGINE_CHECK(script.at(182).input.was_pressed(Action::Jump) && script.at(186).input.is_held(Action::Reload));
+	ENGINE_CHECK_NEAR(script.at(192).input.axis("move_y").value_or(0), 0.5, 1e-6);
 }
+
+// Milestone 11, slice 3b: the state lists every animator with its graph's state, clip, fading clip and parameters. The
+// Third Person template's Mannequin on a graph fed by its character, walked and jumped from an input file: the same
+// JSON twice, and the graph seen leaving idle, in the air and fed this tick's speed.
+ENGINE_TEST(the_state_lists_animators_with_their_graph_and_repeats_byte_for_byte)
+{
+	const auto project = fs::temp_directory_path() / "engine-headless-animators";
+	fs::remove_all(project);
+	fs::copy(fs::path(GAMEENGINE_SAMPLES_DIR).parent_path() / "Templates" / "ThirdPerson" / "Project", project, fs::copy_options::recursive);
+	fs::create_directories(project / "Assets" / "Animation");
+	std::ofstream(project / "Assets" / "Animation" / "Walk.animgraph", std::ios::binary)
+		<< "ENGINE_ANIMGRAPH 1\nparam speed float 0 from character.speed\nparam grounded bool 1 from character.grounded\n"
+		   "param roll trigger\nstart idle\nstate idle clip \"Idle_Loop\"\nstate move blend1d speed sync 1\n"
+		   "point move 0.3 \"Walk_Loop\"\npoint move 3.5 \"Jog_Fwd_Loop\"\nstate air clip \"Jump_Loop\"\n"
+		   "transition any air when grounded == 0\ntransition idle move when speed > 0.3\ntransition move idle when speed <= 0.3\n"
+		   "transition air idle when grounded\n";
+	AssetRef graph;
+	{
+		auto db = assets::AssetDatabase::open(project / "Assets");
+		ENGINE_REQUIRE(static_cast<bool>(db) && static_cast<bool>(db.value().scan()));
+		const auto meta = db.value().find(std::string_view("Animation/Walk.animgraph"));
+		ENGINE_REQUIRE(meta.has_value());
+		graph = AssetRef{meta->id.value, "Animation/Walk.animgraph"};
+	}
+	const auto level = project / "Scenes" / "level.scene";
+	SceneSnapshot scene;
+	{
+		std::ifstream in(level, std::ios::binary);
+		auto read = read_scene(in);
+		ENGINE_REQUIRE(static_cast<bool>(read));
+		scene = std::move(read.value());
+	}
+	for (auto& e : scene.entities)
+		if (e.name == "Player") {
+			ENGINE_REQUIRE(e.components.animator.has_value());
+			e.components.animator->graph = graph;
+			e.components.script.reset(); // Without CharacterAnimation.lua: the graph alone, no roll trigger.
+		}
+	{
+		std::ofstream out(level, std::ios::binary | std::ios::trunc);
+		ENGINE_REQUIRE(static_cast<bool>(write_scene(out, scene)));
+	}
+	const auto run = [&] {
+		auto game = open_folder(project);
+		HeadlessOptions options;
+		options.ticks = 120;
+		options.state_every = 10;
+		options.input = parse_ok("tick 20-80: hold MoveForward\ntick 60: press Jump\n", options.ticks);
+		std::ostringstream lines;
+		ENGINE_REQUIRE(static_cast<bool>(run_headless(*game, options, lines)));
+		return lines.str();
+	};
+	const auto first = run(), second = run();
+	ENGINE_CHECK(first == second);
+	const auto lines = lines_of(first);
+	ENGINE_REQUIRE(lines.size() == 12);
+	// The animators come after the scripts, before the script errors.
+	for (const auto& line : lines) {
+		const auto at = line.find("\"animators\":[{\"entity\":8,\"name\":\"Player\",\"state\":\"");
+		ENGINE_REQUIRE(at != std::string::npos);
+		ENGINE_CHECK(line.find("\"scripts\":[") < at && at < line.find("\"script_error_count\":"));
+		ENGINE_CHECK(contains(line, "\"parameters\":{\"speed\":"));
+		ENGINE_CHECK(contains(line, ",\"grounded\":true,\"roll\":false}") || contains(line, ",\"grounded\":false,\"roll\":false}"));
+		ENGINE_CHECK(contains(line, "\"fading_from\":\"") && contains(line, "\"fade\":"));
+	}
+	// Fed this tick's speed: 0 standing, more than a walk while held forward, and the state follows it in the same tick
+	// (the graph is in move only above 0.3 m/s: it leaves it in the tick the speed drops).
+	const auto number_after = [](const std::string& line, const std::string& key) {
+		const auto at = line.find(key);
+		ENGINE_REQUIRE(at != std::string::npos);
+		return std::stod(line.substr(at + key.size()));
+	};
+	for (std::size_t i = 0; i < lines.size(); ++i) {
+		const int tick = int(i + 1) * 10;
+		const double speed = number_after(lines[i], "\"parameters\":{\"speed\":");
+		if (tick <= 10) ENGINE_CHECK_EQ(speed, 0.0);
+		if (tick >= 40 && tick <= 80) ENGINE_CHECK(speed > 1.0);
+		if (contains(lines[i], "\"state\":\"move\"")) ENGINE_CHECK(speed > 0.3);
+	}
+	ENGINE_CHECK(contains(lines[0], "\"state\":\"idle\",\"clip\":\"Idle_Loop\""));
+	ENGINE_CHECK(contains(first, "\"state\":\"move\",\"clip\":\"Walk_Loop\"") || contains(first, "\"state\":\"move\",\"clip\":\"Jog_Fwd_Loop\""));
+	ENGINE_CHECK(contains(first, "\"state\":\"air\",\"clip\":\"Jump_Loop\""));
+	ENGINE_CHECK(!contains(first, "content_problems\":[\""));
+	fs::remove_all(project);
+}
+
+#if defined(GAMEENGINE_REFERENCE_JSON_DIR)
+namespace {
+// Plays the recorded cases and compares each with its reference; `place` says where a case's project is played from.
+void play_the_references(const std::function<fs::path(const fs::path&)>& place)
+{
+	// The Physics Shooter, the horde arena and Third Person, idle and with input, give the JSON they gave before
+	// Milestone 12 changed anything (docs/evidence/m12-baseline/reference_json, recorded by record_references.py).
+	const fs::path folder = GAMEENGINE_REFERENCE_JSON_DIR, root = fs::path(GAMEENGINE_TESTS_DIR).parent_path();
+	std::istringstream cases(file_text(folder / "cases.txt"));
+	int compared = 0;
+	for (std::string line; std::getline(cases, line);) {
+		if (line.empty() || line[0] == '#') continue;
+		std::istringstream fields(line);
+		std::string name, project, input;
+		HeadlessOptions options;
+		std::string scene;
+		fields >> name >> project >> scene >> options.ticks >> options.state_every >> input;
+		ENGINE_REQUIRE(static_cast<bool>(fields));
+		auto files = open_game_folder(place(root / project));
+		ENGINE_REQUIRE(static_cast<bool>(files));
+		files.value().settings.start_scene = scene; // As --scene does.
+		auto game = PlayerGame::open(std::move(files.value()));
+		ENGINE_REQUIRE(static_cast<bool>(game));
+		if (input != "-") {
+			auto parsed = InputScript::parse(file_text(root / input), options.ticks, game.value()->input_bindings(), game.value()->touch_layout());
+			ENGINE_REQUIRE(static_cast<bool>(parsed));
+			options.input = std::move(parsed.value());
+		}
+		std::ostringstream state;
+		ENGINE_REQUIRE(static_cast<bool>(run_headless(*game.value(), options, state)));
+		const std::string made = state.str(), reference = file_text(folder / (name + ".json"));
+		ENGINE_REQUIRE(!reference.empty());
+		const auto hash = [](const std::string& text) {
+			return assets::to_hex(assets::sha256({reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}));
+		};
+		// The stored file is what was recorded (its hash is listed beside it), and the run gives the same bytes.
+		ENGINE_CHECK(contains(file_text(folder / "SHA256SUMS"), hash(reference) + "  " + name + ".json"));
+		if (hash(made) != hash(reference)) {
+			const auto at = std::size_t(std::ranges::mismatch(made, reference).in1 - made.begin());
+			const auto from = at < 60 ? 0 : at - 60;
+			engine::test::report_failure(__FILE__, __LINE__, name + ": differs from its reference at byte " + std::to_string(at) + ": ..." +
+				made.substr(from, 160) + "... instead of ..." + reference.substr(from, 160) + "...");
+		}
+		++compared;
+	}
+	ENGINE_CHECK_EQ(compared, 6);
+}
+} // namespace
+
+ENGINE_TEST(reference_json_unchanged)
+{
+	play_the_references([](const fs::path& project) { return project; });
+}
+
+// Milestone 12, slice 3: levels of detail are for drawing. The same games, with levels asked for in every model's .meta,
+// give the same bytes.
+ENGINE_TEST(levels_of_detail_do_not_change_the_json)
+{
+	const fs::path copies = fs::temp_directory_path() / "engine_headless_levels_of_detail";
+	fs::remove_all(copies);
+	std::size_t models = 0;
+	play_the_references([&](const fs::path& project) {
+		const fs::path copy = copies / assets::to_hex(assets::sha256({reinterpret_cast<const std::uint8_t*>(project.string().data()), project.string().size()})).substr(0, 8);
+		if (fs::exists(copy)) return copy;
+		fs::create_directories(copies);
+		fs::copy(project, copy, fs::copy_options::recursive);
+		for (const auto& entry : fs::recursive_directory_iterator(copy)) {
+			const auto extension = entry.path().extension();
+			if (extension != ".glb" && extension != ".obj") continue;
+			auto meta = assets::parse_meta(file_text(entry.path().string() + ".meta"));
+			ENGINE_REQUIRE(static_cast<bool>(meta));
+			ENGINE_CHECK_EQ(meta.value().settings.lod_count, 1u); // None of them asks by itself.
+			meta.value().settings.lod_count = 4;
+			meta.value().settings.lod_error = 0.05f;
+			std::ofstream(entry.path().string() + ".meta", std::ios::binary) << assets::write_meta(meta.value());
+		}
+		auto database = assets::AssetDatabase::open(copy / "Assets");
+		ENGINE_REQUIRE(static_cast<bool>(database));
+		ENGINE_REQUIRE(static_cast<bool>(database.value().scan()));
+		for (const auto& asset : database.value().assets()) {
+			if (asset.type != assets::AssetType::Mesh) continue;
+			const auto mesh = database.value().load_mesh(asset.id);
+			ENGINE_REQUIRE(static_cast<bool>(mesh));
+			ENGINE_CHECK(!mesh.value().data->levels.empty()); // They are made, so the comparison means something.
+			++models;
+		}
+		return copy;
+	});
+	ENGINE_CHECK_EQ(models, std::size_t(4)); // The mannequin, the bottle; the mannequin and the rock.
+	fs::remove_all(copies);
+}
+#endif

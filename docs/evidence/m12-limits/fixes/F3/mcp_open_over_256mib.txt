@@ -1,0 +1,5 @@
+district.scene:
+  6370.8 ms scene_open {"scene": "collider_over_256mib.scene", "confirm": true} -> ERROR The scene file is over 256 MiB, the most a scene file can have; it was not read
+  6494.7 ms scene_open {"scene": "bytes_over_256mib.scene", "confirm": true} -> ERROR The scene file is over 256 MiB, the most a scene file can have; it was not read
+  6512.9 ms scene_open {"scene": "bytes_under_256mib.scene", "confirm": true} -> {"scene":"bytes_under_256mib.scene","entities":7,"note":"That changed nothing, so no undo step was added"}
+  3.5 ms editor_status {} -> {"editor":"engine_editor","project":"C:\\Users\\user\\AppData\\Local\\Temp\\claude\\084b19127aa48100\\79eea1b6-171a-4265-92e9-bcf4025b39ba\\scratchpad\\repro\\big256","scene":"bytes_under_256mib.scene","scene_file":"C:\\Users\\user\\AppData

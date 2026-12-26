@@ -112,11 +112,19 @@ private:
         if (!chosen) return chosen.error();
         const auto &endpoint = chosen.value();
         if (auto connected = editor_.connect(endpoint.pipe, endpoint.pid, 1000); !connected) {
+            // An elevated editor's pipe is out of reach of a relay that is not: say why, not that the user is not let in.
+            if (const auto problem = access_problem(endpoint, connected.error().code, process_elevated()); !problem.empty()) {
+                say("the editor (pid " + std::to_string(endpoint.pid) + ") runs as administrator and this relay does not");
+                return fail(ErrorCode::PermissionDenied, problem);
+            }
             if (connected.error().code == ErrorCode::Conflict)
                 return fail(ErrorCode::Conflict, "Another MCP client is connected to the editor (pid " + std::to_string(endpoint.pid) +
                                                      "); it takes one client at a time. Close that client, then call the tool again.");
-            if (connected.error().code == ErrorCode::NotFound) return fail(ErrorCode::NotFound, start_an_editor);
-            return connected;
+            // Not let in for another reason, but the editor's file says it is elevated: the usual answer, and that.
+            const auto hint = elevated_editor_hint(endpoint, connected.error().code, process_elevated());
+            const auto with_hint = [&](std::string text) { return hint.empty() ? text : text + " " + hint; };
+            if (connected.error().code == ErrorCode::NotFound) return fail(ErrorCode::NotFound, with_hint(start_an_editor));
+            return fail(connected.error().code, with_hint(connected.error().message));
         }
         editor_pid_ = endpoint.pid;
         say("connected to the editor, pid " + std::to_string(endpoint.pid) + (endpoint.project.empty() ? "" : ", project " + endpoint.project));
@@ -143,7 +151,7 @@ private:
             return;
         }
         if (auto attached = attach(); !attached) {
-            answer_error(message.id, attached.error().code == ErrorCode::NotFound && attached.error().message.starts_with("No editor allows") ? start_an_editor : attached.error().message);
+            answer_error(message.id, attached.error().code == ErrorCode::NotFound && attached.error().message == "No editor allows MCP control" ? start_an_editor : attached.error().message);
             return;
         }
         const Json id(next_id_++);
@@ -167,7 +175,13 @@ private:
                                               : "The editor did not answer within " + std::to_string(call_timeout_ms / 1000) + " s.");
                 return;
             }
-            if (line.value().too_long) continue;
+            if (line.value().too_long) {
+                // The editor answers one call at a time and sends nothing else, so this was the answer: say so rather
+                // than wait for the timeout.
+                say("the editor's answer was over 16 MiB");
+                answer_error(message.id, "The editor's answer was over 16 MiB, more than a message may be.");
+                return;
+            }
             auto read = rpc::read_message(line.value().text);
             const auto *reply = std::get_if<rpc::Message>(&read);
             if (!reply || !reply->is_response() || !(reply->id == id)) continue; // Not this call's answer.

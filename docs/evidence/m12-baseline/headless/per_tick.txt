@@ -1,0 +1,4 @@
+1000 pieces: 1.58 ms a tick (600 ticks 1057, 1013, 1060 ms; 1 tick 106, 109, 108 ms)
+5000 pieces: 10.11 ms a tick (600 ticks 6201, 6294, 6317 ms; 1 tick 242, 236, 234 ms)
+10000 pieces: 21.58 ms a tick (600 ticks 13409, 13123, 13342 ms; 1 tick 417, 418, 419 ms)
+20000 pieces: 46.14 ms a tick (600 ticks 28452, 28425, 28513 ms; 1 tick 810, 812, 824 ms)

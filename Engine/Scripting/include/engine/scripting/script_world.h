@@ -20,12 +20,15 @@
 
 #include <array>
 #include <chrono>
+#include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 #include <set>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -39,6 +42,32 @@ struct ClipRequest {
 	bool loop = true; // False: played once, holding its last pose (Milestone 10).
 };
 
+// The kind of an animation graph parameter (Milestone 11): a float is a number to scripts.
+enum class GraphParamKind : std::uint8_t { Number, Bool, Trigger };
+
+// A write a script made to an entity's animation graph, for the host's animation system (Milestone 11).
+struct GraphRequest {
+	EntityId entity = 0;
+	std::string name;
+	GraphParamKind kind = GraphParamKind::Number; // Trigger: sets the trigger; `value` unused.
+	double value = 0;                             // Bool: 0 or 1.
+};
+
+// A graph animator as the host's animation system has it now, for scripts' reads and the checks of their writes.
+struct GraphView {
+	struct Param {
+		std::string name;
+		GraphParamKind kind = GraphParamKind::Number;
+		double value = 0;
+		bool fed = false; // A `from character.*` parameter a character sets every tick: scripts cannot write it.
+	};
+	std::string state;         // The target state; empty while a clip Entity:play started holds the animator.
+	std::vector<Param> params; // In the graph's order.
+	// The animator runs, but its graph could not be used (missing, unreadable, or its clips do not check): it plays its
+	// clip instead, and every graph call on it is an error.
+	bool broken = false;
+};
+
 class ScriptWorld final : public ScriptHost {
 public:
 	struct Setup {
@@ -48,6 +77,10 @@ public:
 		std::uint64_t random_seed = 1;
 		// The game's input names (Milestone 10): what engine.input knows besides the fixed actions. Null: the defaults.
 		std::shared_ptr<const gameplay::InputBindings> input;
+		// The host's graph animators (Milestone 11): an entity's as its animation system runs it now (`broken` when it
+		// runs but its graph could not be used), nullopt while it has no animator yet (spawned since the last frame).
+		// Null: none ever, so graph writes wait and reads give nil.
+		std::function<std::optional<GraphView>(EntityId)> graphs;
 	};
 	// Null when no entity of the scene has a script to run. `game` may be null: a scene without one runs scripts too.
 	static std::unique_ptr<ScriptWorld> create(Scene& scene, commands::CommandBus& bus, physics::ScenePhysics& physics,
@@ -67,6 +100,10 @@ public:
 	[[nodiscard]] const std::vector<ClipRequest>& clip_requests() const noexcept { return clips_; }
 	[[nodiscard]] const std::vector<gameplay::EffectEvent>& effect_requests() const noexcept { return effects_; }
 	[[nodiscard]] const std::vector<EntityId>& ragdoll_requests() const noexcept { return ragdolls_; }
+	// Graph writes since the last take, in the order made (Milestone 11). The host takes them after pre_physics(), so
+	// those of tick() act in this tick, and after post_physics(), so those of late_tick() act in the next. Untaken ones are
+	// dropped by the next pre_physics().
+	std::vector<GraphRequest> take_graph_requests() { return std::exchange(graph_requests_, {}); }
 	// Scene commands that failed, such as a destroy of what the game had removed already.
 	std::vector<std::string> take_issues();
 	// The scene a script asked to go on in, by engine.game.load_scene, since the last take; the last asked wins.
@@ -97,6 +134,11 @@ public:
 	void play_clip(EntityId entity, std::string_view clip, double blend_seconds, bool loop) override;
 	void fire_effect(EntityId entity, const Vector3& point, const Vector3& direction, double strength) override;
 	void ragdoll(EntityId entity) override;
+	void set_graph_param(EntityId entity, std::string_view name, double value) override;
+	void set_graph_param(EntityId entity, std::string_view name, bool value) override;
+	void graph_trigger(EntityId entity, std::string_view name) override;
+	std::optional<GraphParamValue> graph_param(EntityId entity, std::string_view name) const override;
+	std::optional<std::string> graph_state(EntityId entity) const override;
 	bool has_game() const override { return game_ != nullptr; }
 	bool has_horde() const override { return game_ && game_->horde(); }
 	std::size_t horde_alive() const override;
@@ -109,6 +151,20 @@ public:
 	void character_jump(EntityId entity) override;
 	bool character_grounded(EntityId entity) const override;
 	Vector3 character_velocity(EntityId entity) const override;
+	bool has_camera() const override { return game_ && game_->third_person_camera(); }
+	EntityId camera_entity() const override;
+	EntityId camera_target() const override;
+	void camera_set_target(EntityId target) override;
+	double camera_yaw() const override;
+	double camera_pitch() const override;
+	void camera_turn(double yaw, double pitch) override;
+	void camera_set_angles(double yaw, double pitch) override;
+	void camera_switch_shoulder() override;
+	double camera_side() const override;
+	double camera_distance() const override;
+	void camera_set_distance(double distance) override;
+	Vector3 camera_forward() const override;
+	Vector3 camera_position() const override;
 	int score() const override;
 	void add_score(int points, std::string_view message) override;
 	void announce(std::string_view message) override;
@@ -136,10 +192,17 @@ private:
 	void apply();
 	// Forgets the instances whose entities are gone. Only between calls: never while one of them runs.
 	void forget_gone();
+	// Calls an event callback (on_hit, on_damage...), or, once the tick's script budget is spent, keeps it for the next
+	// tick (RuntimeLimits::instructions_per_tick).
+	void deliver(EntityId entity, std::string callback, std::vector<Value> args);
 	std::optional<EntityRecord> record(EntityId entity) const;
 	// Its local transform as scripts see it, without copying the rest of the entity.
 	Transform transform_of(EntityId entity) const;
 	std::array<double, 16> world_matrix(EntityId entity) const;
+	// The entity's graph as the host runs it; throws when its Animator has no graph, nullopt while none runs.
+	std::optional<GraphView> graph_of(EntityId entity) const;
+	// Queues a graph write once the graph (when it runs) has the parameter with that kind; throws otherwise.
+	void write_graph(EntityId entity, std::string_view name, GraphParamKind kind, double value);
 
 	Scene& scene_;
 	commands::CommandBus& bus_;
@@ -154,9 +217,22 @@ private:
 	std::map<EntityId, Transform> moved_;  // Local transforms scripts set, not applied yet.
 	std::set<EntityId> destroyed_;         // Not applied yet.
 	std::set<EntityId> waiting_;           // Attached, not started.
+	// find()'s index: the entities of each name, ascending, as of a structure revision; and the revision last searched
+	// without it. 0: none yet.
+	mutable std::unordered_map<std::string, std::vector<EntityId>> by_name_;
+	mutable std::uint64_t names_revision_ = 0, searched_revision_ = 0;
+	struct DeferredEvent {
+		EntityId entity = 0;
+		std::string callback;
+		std::vector<Value> args;
+	};
+	static constexpr std::size_t max_deferred_events = 4096;
+	std::vector<DeferredEvent> deferred_;  // Events a tick over its script budget could not deliver, oldest first.
+	bool deferred_overflowed_ = false;     // Reported that some were dropped, until none wait.
 	std::vector<ClipRequest> clips_;
 	std::vector<gameplay::EffectEvent> effects_;
 	std::vector<EntityId> ragdolls_;
+	std::vector<GraphRequest> graph_requests_;
 	std::vector<std::string> issues_;
 	std::optional<std::string> scene_request_;
 };

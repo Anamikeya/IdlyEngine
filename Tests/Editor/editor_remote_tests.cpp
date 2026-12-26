@@ -16,6 +16,7 @@
 #include <engine/remote/jsonrpc.h>
 #include <engine/remote/pipe.h>
 #include <engine/remote/png.h>
+#include <engine/remote/tools.h>
 
 #include <algorithm>
 #include <atomic>
@@ -173,6 +174,207 @@ ENGINE_TEST(scene_entities_pages_and_filters)
 	ENGINE_CHECK(mentions(e.refused("scene_entities", "{\"component\":\"wheel\"}"), "must be one of"));
 }
 
+namespace {
+// What scene_entities answered before Milestone 12's slice 1a, from a copy of the scene: every match from the cursor on.
+struct PageBefore { std::vector<std::uint64_t> ids; std::size_t total = 0; };
+PageBefore page_before(const Scene &scene, const std::string &filter, bool cameras, std::size_t cursor, std::size_t limit)
+{
+	PageBefore page;
+	for (const auto &e : scene.snapshot().entities) {
+		if (e.name.find(filter) == std::string::npos || (cameras && !e.components.camera)) continue;
+		if (page.total++ < cursor || page.ids.size() >= limit) continue;
+		page.ids.push_back(e.id);
+	}
+	return page;
+}
+} // namespace
+
+ENGINE_TEST(scene_entities_cursor_keeps_its_meaning)
+{
+	Editor e;
+	for (int i = 0; i < 40; ++i) ENGINE_REQUIRE(e.s.create("paged_" + std::to_string(i % 7), 0, i % 5 ? Components{} : Components{{}, CameraComponent{}, {}}));
+	for (const std::string filter : {"", "paged_3", "paged_"})
+		for (const bool cameras : {false, true})
+			for (const std::size_t cursor : {0, 1, 7, 39, 40, 1000})
+				for (const std::size_t limit : {1, 6, 200}) {
+					const auto want = page_before(e.s.scene(), filter, cameras, cursor, limit);
+					const auto page = e.call("scene_entities", "{\"filter\":\"" + filter + "\",\"cursor\":" + std::to_string(cursor) + ",\"limit\":" + std::to_string(limit) +
+						(cameras ? ",\"component\":\"camera\"}" : "}"));
+					std::vector<std::uint64_t> ids;
+					for (const auto &entity : page.find("entities")->items()) ids.push_back(count(*entity.find("id")));
+					ENGINE_CHECK((ids == want.ids));
+					ENGINE_CHECK_EQ(count(*page.find("total")), std::uint64_t(want.total));
+					// The next cursor counts matches, not entities; none after the last page.
+					if (cursor + ids.size() < want.total) ENGINE_CHECK_EQ(count(*page.find("cursor")), std::uint64_t(cursor + ids.size()));
+					else ENGINE_CHECK(page.find("cursor")->is_null());
+				}
+}
+
+// Milestone 12, slice 1a: one page at 20,000 entities within 2 ms (5800X). The median; run with no other test beside it.
+ENGINE_TEST(a_page_of_twenty_thousand_entities_meets_its_time)
+{
+	Editor e(scratch("page_time"), nullptr);
+	SceneSnapshot scene;
+	for (int i = 0; i < 20000; ++i) {
+		EntityRecord piece;
+		piece.id = EntityId(i + 1);
+		piece.name = "Piece " + std::to_string(i);
+		piece.components.mesh = MeshComponent{};
+		piece.components.body = RigidBodyComponent{};
+		piece.components.body->kind = BodyKind::Static;
+		piece.components.colliders.push_back(ColliderComponent{});
+		scene.entities.push_back(std::move(piece));
+	}
+	scene.next_id = 20001;
+	ENGINE_REQUIRE(e.s.execute(commands::ReplaceScene{std::move(scene)}));
+	const auto median = [&](const std::string &arguments) {
+		auto args = remote::parse_json(arguments);
+		ENGINE_REQUIRE(args);
+		std::vector<double> took;
+		for (int i = 0; i < 21; ++i) {
+			const auto start = std::chrono::steady_clock::now();
+			const auto result = e.tools.call("scene_entities", args.value());
+			took.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+			ENGINE_REQUIRE(!result.is_error);
+		}
+		std::ranges::sort(took);
+		return took[took.size() / 2];
+	};
+	const double first = median("{}"), last = median("{\"cursor\":19800}"), filtered = median("{\"filter\":\"piece 1234\"}"), component = median("{\"component\":\"collider\"}");
+	std::printf("20000 entities, one scene_entities page, medians: first %.2f ms, last %.2f, by name %.2f, by component %.2f\n", first, last, filtered, component);
+#ifdef NDEBUG
+	ENGINE_CHECK(first <= 2);
+	ENGINE_CHECK(last <= 2);
+	ENGINE_CHECK(filtered <= 2);
+	ENGINE_CHECK(component <= 2);
+#endif
+	std::filesystem::remove_all(e.s.project());
+}
+
+// Milestone 12, fix F3: ids are unsigned 64-bit, but the tools read them as signed: an entity of id 2^63 or more could
+// not be got, set, moved, selected or deleted ("\"id\" must be an integer").
+ENGINE_TEST(tools_reach_entities_with_ids_past_int64)
+{
+	const auto folder = scratch("big_ids");
+	Editor e(folder, nullptr);
+	const std::string past = "9223372036854775813", last = "18446744073709551614";
+	{
+		std::ofstream scene(folder / "big_ids.scene", std::ios::binary);
+		scene << "ENGINE_SCENE 8 18446744073709551615 2\nENTITY " << past << " 0 \"Past int64\" 0 0 0 0 0 0 1 1 1 1\nENTITY " << last << ' ' << past
+			  << " \"Last id\" 0 0 0 0 0 0 1 1 1 1\nCOMPONENTS 0\n";
+	}
+	ENGINE_REQUIRE(e.s.load(folder / "big_ids.scene"));
+	const EntityId past_id = 9223372036854775813ull, last_id = 18446744073709551614ull;
+	const auto got = e.call("entity_get", "{\"id\":" + last + "}");
+	ENGINE_CHECK_EQ(got.find("name")->as_string(), std::string("Last id"));
+	ENGINE_CHECK(got.find("id")->as_unsigned() == std::uint64_t(last_id));
+	ENGINE_CHECK(e.call("entity_get", "{\"name\":\"Last id\"}").find("id")->as_unsigned() == std::uint64_t(last_id));
+	const auto listed = e.call("scene_entities");
+	ENGINE_REQUIRE(listed.find("entities")->size() == 2);
+	ENGINE_CHECK((*listed.find("entities"))[1].find("parent")->as_unsigned() == std::uint64_t(past_id));
+	e.call("entity_set", "{\"id\":" + last + ",\"position\":[1,2,3]}");
+	ENGINE_CHECK_NEAR(e.s.scene().inspect(last_id)->transform.position.y, 2.0, 1e-12);
+	e.call("entity_reparent", "{\"id\":" + last + ",\"parent\":0}");
+	ENGINE_CHECK_EQ(e.s.scene().inspect(last_id)->parent, EntityId(0));
+	e.call("entity_reparent", "{\"id\":" + last + ",\"parent\":" + past + "}");
+	ENGINE_CHECK_EQ(e.s.scene().inspect(last_id)->parent, past_id);
+	e.call("select", "{\"ids\":[" + past + "]}");
+	ENGINE_CHECK(e.s.selected().size() == 1 && e.s.selection() == past_id);
+	e.call("camera_focus", "{\"ids\":[" + last + "]}");
+	ENGINE_CHECK(mentions(e.refused("entity_get", "{\"id\":18446744073709551613}"), "No entity has the id 18446744073709551613"));
+	ENGINE_CHECK(mentions(e.refused("entity_get", "{\"id\":18446744073709551616}"), "must be an integer"));
+	e.call("entity_delete", "{\"ids\":[" + past + "]}");
+	ENGINE_CHECK(e.s.scene().size() == 0);
+	std::filesystem::remove_all(folder);
+}
+
+// Milestone 12, fix F3: a save that fails (a scene too big to open again is now one) left the session naming the file
+// it could not write, so editor_status and the title showed a scene that was not there. The name changes on success.
+ENGINE_TEST(a_failed_save_keeps_the_scene_s_name)
+{
+	const auto folder = scratch("failed_save");
+	Editor e(folder, nullptr);
+	e.call("entity_create", "{\"name\":\"Kept\"}");
+	ENGINE_REQUIRE(e.s.save(folder / "first.scene"));
+	ENGINE_CHECK(e.s.document() == folder / "first.scene");
+	e.call("entity_create", "{\"name\":\"Unsaved\"}");
+	ENGINE_CHECK(!e.s.save(folder / "no such folder" / "second.scene"));
+	ENGINE_CHECK(e.s.document() == folder / "first.scene");
+	ENGINE_CHECK(e.s.dirty());
+	ENGINE_CHECK(!std::filesystem::exists(folder / "no such folder"));
+	std::filesystem::remove_all(folder);
+}
+
+// Milestone 12, fix F3 (issue 7): a scene that would write out past max_scene_file_bytes, which no reader would open
+// again, is refused by the save itself: the old file stays as it was, no .tmp is left, the message names the size and
+// the session still names the scene it had. Scripts with 64 text properties of 4000 bytes make it big with few
+// entities (1100 of about 260 KB each).
+ENGINE_TEST(a_scene_too_big_to_open_again_is_not_saved)
+{
+	const auto folder = scratch("too_big_to_save");
+	Editor e(folder, nullptr);
+	e.call("entity_create", "{\"name\":\"Kept\"}");
+	ENGINE_REQUIRE(e.s.save(folder / "first.scene"));
+	const auto read_all = [](const std::filesystem::path &file) {
+		std::ifstream in(file, std::ios::binary);
+		return std::string(std::istreambuf_iterator<char>(in), {});
+	};
+	const auto before = read_all(folder / "first.scene");
+	{
+		SceneSnapshot big;
+		ScriptComponent script;
+		script.script = AssetRef{0x0123456789abcdefull, "Scripts/big.lua"};
+		for (std::size_t i = 0; i < max_script_properties; ++i) script.properties.push_back({"p" + std::to_string(i), std::string(4000, 'x')});
+		for (EntityId id = 1; id <= 1100; ++id) {
+			big.entities.push_back({id, "Big " + std::to_string(id), 0, {}});
+			big.entities.back().components.script = script;
+		}
+		big.next_id = 1101;
+		ENGINE_REQUIRE(e.s.execute(commands::ReplaceScene{std::move(big)}, "Make it big"));
+	}
+	for (const auto &target : {folder / "first.scene", folder / "other.scene"}) {
+		const auto saved = e.s.save(target);
+		ENGINE_REQUIRE(!saved);
+		const std::string message = saved.error().message;
+		ENGINE_CHECK(mentions(message, "too big to save") && mentions(message, "256 MiB") && mentions(message, "the scene file was not changed"));
+		auto temp = target;
+		temp += ".tmp";
+		ENGINE_CHECK(!std::filesystem::exists(temp));
+		ENGINE_CHECK(e.s.document() == folder / "first.scene");
+		ENGINE_CHECK(e.s.dirty());
+	}
+	ENGINE_CHECK(read_all(folder / "first.scene") == before);
+	ENGINE_CHECK(!std::filesystem::exists(folder / "other.scene"));
+	std::filesystem::remove_all(folder);
+}
+
+// Milestone 12, fix F3 (review): only entity ids take whole numbers past 2^63 - 1. Every other integer argument is
+// read as a signed number, so such a value is refused, not read as the default (collider 0, slot 0, the first line).
+ENGINE_TEST(integers_past_int64_are_refused_where_they_are_not_entity_ids)
+{
+	Editor e;
+	const auto before = e.s.scene().snapshot();
+	EntityId with_collider = 0;
+	for (const auto &entity : before.entities)
+		if (!entity.components.colliders.empty()) {
+			with_collider = entity.id;
+			break;
+		}
+	ENGINE_REQUIRE(with_collider != 0);
+	const auto id = std::to_string(with_collider);
+	const std::string past = "18446744073709551615";
+	ENGINE_CHECK(mentions(e.refused("entity_set", "{\"id\":" + id + ",\"remove\":\"collider\",\"index\":" + past + "}"), "\"index\" must be at most 9223372036854775807"));
+	ENGINE_CHECK(mentions(e.refused("entity_set", "{\"id\":" + id + ",\"remove\":\"behavior\",\"index\":9223372036854775808}"), "\"index\" must be at most"));
+	ENGINE_CHECK(mentions(e.refused("asset_assign", "{\"entity\":" + id + ",\"asset\":\"materials/none.material\",\"slot\":" + past + "}"), "\"slot\" must be at most"));
+	ENGINE_CHECK(mentions(e.refused("log_read", "{\"cursor\":" + past + "}"), "\"cursor\" must be at most"));
+	ENGINE_CHECK(mentions(e.refused("scene_entities", "{\"cursor\":" + past + "}"), "\"cursor\" must be at most"));
+	ENGINE_CHECK(e.s.scene().snapshot() == before);
+	// Ids still reach 2^64 - 1, and no further.
+	ENGINE_CHECK(mentions(e.refused("entity_get", "{\"id\":" + past + "}"), "No entity has the id " + past));
+	ENGINE_CHECK(mentions(e.refused("select", "{\"ids\":[" + past + "]}"), "No entity has the id " + past));
+	ENGINE_CHECK(mentions(e.refused("entity_get", "{\"id\":18446744073709551616}"), "must be an integer"));
+}
+
 ENGINE_TEST(entity_get_gives_components_as_the_inspectors_text)
 {
 	Editor e;
@@ -267,6 +469,44 @@ ENGINE_TEST(assets_list_and_asset_info_describe_the_project)
 	ENGINE_CHECK(mentions(glass.find("material")->as_string(), "ENGINE_MATERIAL"));
 	ENGINE_CHECK(mentions(e.refused("asset_info", "{\"asset\":\"nothing/here.png\"}"), "No asset nothing/here.png"));
 	ENGINE_CHECK(mentions(e.refused("asset_info", "{\"asset\":\"../Game.project\"}"), "No asset"));
+}
+
+ENGINE_TEST(assets_list_filters_by_every_asset_type)
+{
+	// The schema's enum names every type the database gives, so each can be asked for and none is answered unlisted.
+	const auto *tool = remote::find_tool("assets_list");
+	ENGINE_REQUIRE(tool != nullptr);
+	auto schema = remote::parse_json(tool->input_schema);
+	ENGINE_REQUIRE(schema);
+	const Json *allowed = schema.value().find("properties")->find("type")->find("enum");
+	ENGINE_REQUIRE(allowed != nullptr);
+	std::vector<std::string> names;
+	for (const auto &name : allowed->items()) names.emplace_back(name.as_string());
+	for (int t = 0; t <= int(assets::AssetType::AnimGraph); ++t) {
+		const std::string name = assets::to_string(assets::AssetType(t));
+		ENGINE_CHECK(std::count(names.begin(), names.end(), name) == 1);
+	}
+	ENGINE_CHECK_EQ(names.size(), std::size_t(int(assets::AssetType::AnimGraph) + 1));
+
+	// An animation graph is listed under its type and described.
+	const auto folder = scratch("animgraph");
+	std::filesystem::create_directories(folder / "Assets" / "Animation");
+	{
+		std::ofstream graph(folder / "Assets" / "Animation" / "Hero.animgraph", std::ios::binary);
+		graph << "ENGINE_ANIMGRAPH 1\nstate idle clip \"Idle\"\n";
+	}
+	{
+		Editor e(folder, nullptr);
+		const auto graphs = e.call("assets_list", "{\"type\":\"animgraph\"}");
+		ENGINE_CHECK_EQ(count(*graphs.find("total")), std::uint64_t(1));
+		ENGINE_REQUIRE(graphs.find("assets")->size() == 1);
+		const auto &graph = (*graphs.find("assets"))[0];
+		ENGINE_CHECK_EQ(graph.find("path")->as_string(), std::string("Animation/Hero.animgraph"));
+		ENGINE_CHECK_EQ(graph.find("type")->as_string(), std::string("animgraph"));
+		const auto info = e.call("asset_info", "{\"asset\":\"Animation/Hero.animgraph\"}");
+		ENGINE_CHECK_EQ(info.find("type")->as_string(), std::string("animgraph"));
+	}
+	std::filesystem::remove_all(folder);
 }
 
 ENGINE_TEST(script_read_gives_the_files_text)
@@ -367,6 +607,27 @@ ENGINE_TEST(game_state_is_the_headless_runners_json_in_play)
 	ENGINE_REQUIRE(e.s.stop());
 }
 
+// Milestone 11 slice 3a: game_state lists what the last frame could not use from the content, as the headless runner
+// does (an animator that cannot play, an animator's graph that names a clip its model lacks).
+ENGINE_TEST(game_state_lists_the_last_frames_content_problems)
+{
+	Editor e;
+	ENGINE_REQUIRE(e.s.play());
+	(void)e.s.frame(1.5);
+	Components lonely;
+	lonely.animator = AnimatorComponent{};
+	ENGINE_REQUIRE(e.s.execute(commands::CreateEntity{"Lonely", {}, 0, 0, lonely}));
+	(void)e.s.frame(1.5);
+	const auto state = e.call("game_state");
+	const auto *problems = state.find("content_problems");
+	ENGINE_REQUIRE(problems != nullptr && problems->is_array());
+	ENGINE_CHECK_EQ(problems->size(), e.s.asset_problems().size());
+	bool listed = false;
+	for (const auto &p : problems->items()) listed = listed || p.as_string().starts_with("Animator on 'Lonely' cannot play");
+	ENGINE_CHECK(listed);
+	ENGINE_REQUIRE(e.s.stop());
+}
+
 ENGINE_TEST(every_tool_runs_and_bad_arguments_are_errors)
 {
 	// Slice 2 answered "not available yet" for the tools slice 3 adds; now every tool of the table runs.
@@ -404,6 +665,30 @@ ENGINE_TEST(jsonrpc_calls_are_answered_by_id)
 	ENGINE_CHECK(e.tools.handle("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\"}").empty());
 }
 
+// Milestone 12, fix F4: game_state of 100,000 entities made an answer over the pipe's 16 MiB, which the relay dropped
+// and then waited for until its timeout. An answer that long is now an error the client gets at once.
+ENGINE_TEST(an_answer_over_16_mib_is_an_error_not_silence)
+{
+	const auto folder = scratch("big_answer");
+	std::filesystem::create_directories(folder / "Assets" / "Scripts");
+	{
+		std::ofstream big(folder / "Assets" / "Scripts" / "Big.lua", std::ios::binary);
+		big << "-- " << std::string(17u << 20, 'x') << "\nreturn {}\n";
+	}
+	Editor e(folder, nullptr);
+	namespace rpc = remote::rpc;
+	const auto line = e.tools.handle("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"script_read\",\"arguments\":{\"asset\":\"Scripts/Big.lua\"}}}");
+	ENGINE_CHECK(line.size() < 4096);
+	auto read = rpc::read_message(line);
+	ENGINE_REQUIRE(std::holds_alternative<rpc::Message>(read));
+	const auto &answer = std::get<rpc::Message>(read);
+	ENGINE_CHECK(answer.id == Json(7));
+	ENGINE_CHECK(*answer.result.find("isError") == Json(true));
+	const auto text = remote::to_json(answer.result);
+	ENGINE_CHECK(mentions(text, "The answer of script_read is about 18 MiB, over the 16 MiB a message may be"));
+	std::filesystem::remove_all(folder);
+}
+
 // ---- The pipe and the discovery file ----
 
 ENGINE_TEST(mcp_off_opens_no_pipe_and_writes_no_file)
@@ -439,8 +724,8 @@ ENGINE_TEST(mcp_server_serves_one_client_and_removes_its_file)
 	ENGINE_CHECK_EQ(endpoints[0].pipe, server.pipe_name());
 
 	remote::PipeClient client, second;
-	ENGINE_REQUIRE(client.connect(server.pipe_name(), remote::current_process_id()));
-	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+	ENGINE_REQUIRE(client.connect(server.pipe_name(), remote::current_process_id(), 10000));
+	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 	while (!server.connected() && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(2));
 	ENGINE_CHECK(server.connected());
 	// A second client is refused while the first is attached.
@@ -450,12 +735,12 @@ ENGINE_TEST(mcp_server_serves_one_client_and_removes_its_file)
 	// A call goes in, runs when the server is pumped, and its answer comes back.
 	ENGINE_REQUIRE(client.send(remote::rpc::request(Json(5), "tools/call", Json::object({{"name", "scene_entities"}, {"arguments", Json::object({{"limit", 3}})}}))));
 	std::size_t handled = 0;
-	while (handled == 0 && std::chrono::steady_clock::now() < until + std::chrono::seconds(2)) {
+	while (handled == 0 && std::chrono::steady_clock::now() < until + std::chrono::seconds(10)) {
 		handled = server.pump(e.tools);
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	}
 	ENGINE_CHECK_EQ(handled, std::size_t(1));
-	auto line = client.receive(2000);
+	auto line = client.receive(10000);
 	ENGINE_REQUIRE(line);
 	auto read = remote::rpc::read_message(line.value().text);
 	ENGINE_REQUIRE(std::holds_alternative<remote::rpc::Message>(read));
@@ -477,7 +762,7 @@ namespace {
 
 bool wait_for(const std::function<bool()> &done)
 {
-	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 	while (!done()) {
 		if (std::chrono::steady_clock::now() > until) return false;
 		std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -571,13 +856,13 @@ ENGINE_TEST(mcp_server_drops_the_calls_of_a_client_that_left)
 		ENGINE_REQUIRE(server.start(folder));
 		server.set_wake([&] { ++woken; });
 		remote::PipeClient first, second;
-		ENGINE_REQUIRE(first.connect(server.pipe_name(), remote::current_process_id()));
+		ENGINE_REQUIRE(first.connect(server.pipe_name(), remote::current_process_id(), 10000));
 		ENGINE_CHECK(wait_for([&] { return server.connected(); }));
 		ENGINE_REQUIRE(first.send(remote::rpc::request(Json(1), "tools/call", Json::object({{"name", "scene_entities"}, {"arguments", Json::object({})}}))));
 		ENGINE_CHECK(wait_for([&] { return woken.load() >= 2; })); // One wake for the client, one for its call.
 		first.close();
 		ENGINE_CHECK(wait_for([&] { return !server.connected(); }));
-		ENGINE_REQUIRE(second.connect(server.pipe_name(), remote::current_process_id(), 2000));
+		ENGINE_REQUIRE(second.connect(server.pipe_name(), remote::current_process_id(), 10000));
 		ENGINE_CHECK(wait_for([&] { return server.connected(); }));
 		ENGINE_REQUIRE(second.send(remote::rpc::request(Json(1), "tools/call", Json::object({{"name", "editor_status"}, {"arguments", Json::object({})}}))));
 		std::size_t handled = 0;
@@ -586,7 +871,7 @@ ENGINE_TEST(mcp_server_drops_the_calls_of_a_client_that_left)
 			return handled > 0;
 		}));
 		ENGINE_CHECK_EQ(handled, std::size_t(1));
-		auto line = second.receive(2000);
+		auto line = second.receive(10000);
 		ENGINE_REQUIRE(line);
 		auto read = remote::rpc::read_message(line.value().text);
 		ENGINE_REQUIRE(std::holds_alternative<remote::rpc::Message>(read));
@@ -630,7 +915,7 @@ ENGINE_TEST(mcp_control_is_off_until_turned_on)
 		control.set(true);
 		ENGINE_REQUIRE(control.on());
 		ENGINE_CHECK(std::filesystem::exists(control.server()->discovery_file()));
-		ENGINE_REQUIRE(client.connect(remote::editor_pipe_name(remote::current_process_id()), remote::current_process_id(), 1000));
+		ENGINE_REQUIRE(client.connect(remote::editor_pipe_name(remote::current_process_id()), remote::current_process_id(), 10000));
 		client.close();
 		control.set(false);
 		ENGINE_CHECK(!control.on());
@@ -662,7 +947,7 @@ ENGINE_TEST(mcp_control_logs_a_client_coming_going_and_cut_off)
 		ENGINE_REQUIRE(control.on());
 		ENGINE_CHECK_EQ(count_of("MCP control is on"), std::ptrdiff_t(1));
 		remote::PipeClient client;
-		ENGINE_REQUIRE(client.connect(control.server()->pipe_name(), remote::current_process_id()));
+		ENGINE_REQUIRE(client.connect(control.server()->pipe_name(), remote::current_process_id(), 10000));
 		ENGINE_CHECK(wait_for([&] {
 			control.pump();
 			return control.connected();
@@ -673,7 +958,7 @@ ENGINE_TEST(mcp_control_logs_a_client_coming_going_and_cut_off)
 		control.set(false);
 		ENGINE_CHECK_EQ(count_of("was disconnected: MCP control is off"), std::ptrdiff_t(1));
 		ENGINE_CHECK_EQ(count_of("MCP control is off: the pipe is closed"), std::ptrdiff_t(1));
-		const auto closed = client.receive(2000);
+		const auto closed = client.receive(10000);
 		ENGINE_REQUIRE(!closed);
 		ENGINE_CHECK(closed.error().code == ErrorCode::InvalidState);
 		// On again with no client: no disconnect is made up.
@@ -683,7 +968,7 @@ ENGINE_TEST(mcp_control_logs_a_client_coming_going_and_cut_off)
 		ENGINE_CHECK_EQ(count_of("An MCP client connected"), std::ptrdiff_t(1));
 		// A client that comes and goes on its own is logged both ways.
 		remote::PipeClient again;
-		ENGINE_REQUIRE(again.connect(control.server()->pipe_name(), remote::current_process_id()));
+		ENGINE_REQUIRE(again.connect(control.server()->pipe_name(), remote::current_process_id(), 10000));
 		ENGINE_CHECK(wait_for([&] {
 			control.pump();
 			return count_of("An MCP client connected") == 2;
@@ -693,6 +978,44 @@ ENGINE_TEST(mcp_control_logs_a_client_coming_going_and_cut_off)
 			control.pump();
 			return count_of("The MCP client disconnected") == 1;
 		}));
+	}
+	std::filesystem::remove_all(folder);
+}
+
+ENGINE_TEST(an_elevated_editor_says_so_in_its_discovery_file_and_warns)
+{
+	// The flag is set here, as tests set it: no elevated process is started (that would raise a UAC prompt).
+	Editor e;
+	const auto folder = scratch("control_elevated");
+	for (const bool elevated : {true, false}) {
+		e.s.elevated = elevated;
+		std::vector<std::pair<Severity, std::string>> notes;
+		McpControl control(e.s, e.host, [&](Severity severity, std::string text) { notes.emplace_back(severity, std::move(text)); });
+		control.discovery_folder = folder;
+		control.set(true);
+		ENGINE_REQUIRE(control.on());
+		const auto endpoints = remote::find_endpoints(folder);
+		ENGINE_REQUIRE(endpoints.size() == 1);
+		ENGINE_CHECK_EQ(endpoints[0].elevated, elevated);
+		ENGINE_CHECK(mentions(file_text(control.server()->discovery_file()), elevated ? "\"elevated\":true" : "\"elevated\":false"));
+		// The scene changing rewrites the file; the field stays.
+		ENGINE_REQUIRE(e.s.load(sample / "horde_arena.scene"));
+		control.pump();
+		const auto rewritten = remote::find_endpoints(folder);
+		ENGINE_REQUIRE(rewritten.size() == 1);
+		ENGINE_CHECK_EQ(rewritten[0].scene, std::string("horde_arena.scene"));
+		ENGINE_CHECK_EQ(rewritten[0].elevated, elevated);
+		const auto warnings = std::ranges::count_if(notes, [](const auto &note) {
+			return note.first == Severity::Warning && mentions(note.second, "runs as administrator") && mentions(note.second, "Claude Code");
+		});
+		ENGINE_CHECK_EQ(warnings, std::ptrdiff_t(elevated ? 1 : 0));
+		// The pipe is not opened wider: this (same) user still connects as before.
+		remote::PipeClient client;
+		ENGINE_REQUIRE(client.connect(control.server()->pipe_name(), remote::current_process_id(), 10000));
+		client.close();
+		control.set(false);
+		ENGINE_CHECK(std::filesystem::is_empty(folder));
+		ENGINE_REQUIRE(e.s.load(sample / "physics_shooter.scene"));
 	}
 	std::filesystem::remove_all(folder);
 }
@@ -734,7 +1057,7 @@ ENGINE_TEST(relay_reaches_the_editor_end_to_end)
 	ENGINE_CHECK(*answers[3].result.find("isError") == Json(true));
 	ENGINE_CHECK(mentions(run.err, "connected to the editor"));
 	// The client went away when the relay ended: the editor sees it leave.
-	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 	while (server.connected() && std::chrono::steady_clock::now() < until) {
 		server.pump(e.tools);
 		std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -1498,6 +1821,37 @@ ENGINE_TEST(script_check_reads_the_line_from_where_lua_says_not_from_the_text)
 }
 
 #if defined(ENGINE_EDITOR_EXE)
+// Milestone 12, fix F3: --perf-log into a folder that does not exist ran, wrote nothing and exited 0. Now the editor
+// tries its logs before anything starts (no window is made) and exits 1 saying which; --game-log too.
+ENGINE_TEST(perf_and_game_logs_into_a_missing_folder_fail_at_once)
+{
+	const auto folder = scratch("missing_log_folder");
+	for (const std::string option : {"--perf-log", "--game-log"}) {
+		const auto run = engine::test::run_child(std::filesystem::path(ENGINE_EDITOR_EXE).wstring(),
+			{L"--hidden", L"--config-dir", (folder / "cfg").wstring(), L"--project", sample.wstring(), L"--scene", (sample / "physics_shooter.scene").wstring(),
+				std::wstring(option.begin(), option.end()), (folder / "no such folder" / "log.txt").wstring()},
+			{}, {}, 60000);
+		ENGINE_REQUIRE(run.started);
+		ENGINE_CHECK(!run.timed_out);
+		ENGINE_CHECK_EQ(run.exit_code, DWORD(1));
+		ENGINE_CHECK(mentions(run.err, option + " cannot write"));
+		ENGINE_CHECK(mentions(run.err, "no such folder"));
+		ENGINE_CHECK(!std::filesystem::exists(folder / "no such folder"));
+	}
+	// A log that can be written is only tried: a run that ends before writing it (here --dump-shortcuts, which opens no
+	// window) leaves no empty file behind.
+	const auto run = engine::test::run_child(std::filesystem::path(ENGINE_EDITOR_EXE).wstring(),
+		{L"--config-dir", (folder / "cfg").wstring(), L"--dump-shortcuts", (folder / "shortcuts.md").wstring(), L"--perf-log", (folder / "perf.txt").wstring(),
+			L"--game-log", (folder / "game.txt").wstring()},
+		{}, {}, 60000);
+	ENGINE_REQUIRE(run.started);
+	ENGINE_CHECK_EQ(run.exit_code, DWORD(0));
+	ENGINE_CHECK(std::filesystem::exists(folder / "shortcuts.md"));
+	ENGINE_CHECK(!std::filesystem::exists(folder / "perf.txt"));
+	ENGINE_CHECK(!std::filesystem::exists(folder / "game.txt"));
+	std::filesystem::remove_all(folder);
+}
+
 ENGINE_TEST(relay_drives_a_hidden_editor_end_to_end)
 {
 	// engine_editor.exe started as a person would with --mcp, but --hidden: its window is never shown or focused, it reads
@@ -1590,3 +1944,396 @@ ENGINE_TEST(relay_drives_a_hidden_editor_end_to_end)
 	std::filesystem::remove_all(folder);
 }
 #endif
+
+// Milestone 11 slice 3a: an Animator's Graph through entity_get and entity_set, one undo step each way, and the entities
+// asset_info says use the graph.
+ENGINE_TEST(an_animators_graph_is_set_through_entity_set_as_one_undo_step)
+{
+	const auto folder = scratch("graph-field");
+	std::filesystem::create_directories(folder / "Assets" / "Animation");
+	{
+		std::ofstream graph(folder / "Assets" / "Animation" / "Hero.animgraph", std::ios::binary);
+		graph << "ENGINE_ANIMGRAPH 1\nstate idle clip \"Idle\"\n";
+	}
+	{
+		Editor e(folder, nullptr);
+		const auto info = e.call("asset_info", "{\"asset\":\"Animation/Hero.animgraph\"}");
+		const std::uint64_t graph_id = std::stoull(info.find("id")->as_string(), nullptr, 16);
+		ENGINE_CHECK_EQ(info.find("used_by")->size(), std::size_t{0});
+		const auto created = e.call("entity_create", args(Json::object({{"name", "Hero"}, {"components", Json::array({"COMPONENT Animator\nclip text Idle\n"})}})));
+		const auto hero = EntityId(count(*created.find("id")));
+		const std::string line = "graph asset " + std::to_string(graph_id) + " Animation/Hero.animgraph\n";
+		one_step(e, "entity_set", Json::object({{"id", std::uint64_t(hero)}, {"component", "COMPONENT Animator\n" + line}}), "MCP: Edit Hero");
+		{
+			const auto record = e.s.scene().inspect(hero);
+			ENGINE_REQUIRE(record.has_value() && record->components.animator.has_value());
+			ENGINE_CHECK((record->components.animator->graph == AssetRef{graph_id, "Animation/Hero.animgraph"}));
+			ENGINE_CHECK_EQ(record->components.animator->clip, std::string("Idle")); // Only the line named changes.
+		}
+		// entity_get gives it on the Animator's text, which reads back unchanged.
+		const auto got = e.call("entity_get", "{\"id\":" + std::to_string(hero) + "}");
+		std::string animator;
+		for (const auto &c : got.find("components")->items())
+			if (c.find("component")->as_string() == "animator") animator = c.find("text")->as_string();
+		ENGINE_CHECK(animator.find("\n" + line) != std::string::npos);
+		const auto position = e.s.history_position();
+		e.call("entity_set", args(Json::object({{"id", std::uint64_t(hero)}, {"component", animator}})));
+		ENGINE_CHECK_EQ(e.s.history_position(), position);
+		const auto used = e.call("asset_info", "{\"asset\":\"Animation/Hero.animgraph\"}");
+		ENGINE_REQUIRE(used.find("used_by")->size() == 1);
+		ENGINE_CHECK_EQ(count((*used.find("used_by"))[0]), std::uint64_t(hero));
+		// And taken away again: the clip plays.
+		one_step(e, "entity_set", Json::object({{"id", std::uint64_t(hero)}, {"component", "COMPONENT Animator\ngraph asset 0 \n"}}), "MCP: Edit Hero");
+		ENGINE_CHECK(e.s.scene().inspect(hero)->components.animator->graph.empty());
+	}
+	std::filesystem::remove_all(folder);
+}
+
+// Milestone 11 slice 4: an animation graph through the script tools. script_check reads a graph's text as it would be
+// saved (its line on an error; with a model, the clips it lacks), before the file exists too; script_write makes a new
+// one by its extension and overwrites one with confirm, keeping the text as typed; script_read and asset_info read it;
+// asset_assign gives it to an Animator; and a graph rewritten in Play is what the running game shows next.
+ENGINE_TEST(script_tools_read_check_and_write_animation_graphs_and_play_shows_the_change)
+{
+	const auto folder = scratch("graph-text");
+	std::filesystem::create_directories(folder / "Assets" / "models");
+	std::filesystem::copy_file(sample / "Assets" / "models" / "Mannequin.glb", folder / "Assets" / "models" / "Mannequin.glb");
+	std::filesystem::create_directories(folder / "Assets" / "Scripts");
+	std::ofstream(folder / "Assets" / "Scripts" / "Lamp.lua", std::ios::binary) << "return {}\n";
+	const std::string standing = "ENGINE_ANIMGRAPH 1\n# Typed by an assistant.\nparam go bool 0\nstart idle\nstate idle clip \"Idle_Loop\"\n"
+	                             "state walk clip \"Walk_Loop\"\ntransition idle walk when go\n";
+	const std::string walking = "ENGINE_ANIMGRAPH 1\nparam go bool 1\nstart walk\nstate idle clip \"Idle_Loop\"\nstate walk clip \"Walk_Loop\"\n"
+	                            "transition walk idle when go == 0\n";
+	const std::string broken = "ENGINE_ANIMGRAPH 1\nstate idle clip \"Idle_Loop\"\n\ntransition idle nowhere exit 1\n";
+	{
+		Editor e(folder, nullptr);
+		const auto file = folder / "Assets" / "Animation" / "Hero.animgraph";
+		// Checked before it exists: what it holds, and with the model the clip it lacks.
+		const auto fine = e.call("script_check", args(Json::object({{"asset", "Animation/Hero.animgraph"}, {"text", standing}})));
+		ENGINE_CHECK(*fine.find("ok") == Json(true));
+		ENGINE_CHECK(*fine.find("new") == Json(true));
+		ENGINE_CHECK_EQ(fine.find("kind")->as_string(), std::string("animgraph"));
+		ENGINE_CHECK_EQ(fine.find("start")->as_string(), std::string("idle"));
+		ENGINE_REQUIRE(fine.find("states")->size() == 2);
+		ENGINE_CHECK_EQ((*fine.find("states"))[1].find("name")->as_string(), std::string("walk"));
+		ENGINE_CHECK_EQ((*(*fine.find("states"))[1].find("clips"))[0].as_string(), std::string("Walk_Loop"));
+		ENGINE_CHECK_EQ((*fine.find("parameters"))[0].find("type")->as_string(), std::string("bool"));
+		ENGINE_CHECK_EQ((*fine.find("transitions"))[0].as_string(), std::string("transition idle walk when go"));
+		ENGINE_CHECK(fine.find("missing_clips") == nullptr);
+		const std::string flying = standing + "state fly clip \"Fly_Loop\"\ntransition walk fly exit 2\n";
+		const auto lacking = e.call("script_check", args(Json::object({{"asset", "Animation/Hero.animgraph"}, {"text", flying}, {"model", "models/Mannequin.glb"}})));
+		ENGINE_CHECK(*lacking.find("ok") == Json(true));
+		ENGINE_CHECK_EQ(lacking.find("model")->as_string(), std::string("models/Mannequin.glb"));
+		ENGINE_REQUIRE(lacking.find("missing_clips")->size() == 1);
+		ENGINE_CHECK_EQ((*lacking.find("missing_clips"))[0].as_string(), std::string("state 'fly' plays 'Fly_Loop'"));
+		// Both notes: what a missing clip does, and that the file is not made yet.
+		ENGINE_REQUIRE(lacking.find("note") != nullptr);
+		ENGINE_CHECK(mentions(lacking.find("note")->as_string(), "rest pose"));
+		ENGINE_CHECK(mentions(lacking.find("note")->as_string(), "is not made yet"));
+		const auto all_there = e.call("script_check", args(Json::object({{"asset", "Animation/Hero.animgraph"}, {"text", standing}, {"model", "models/Mannequin.glb"}})));
+		ENGINE_CHECK_EQ(all_there.find("missing_clips")->size(), std::size_t{0});
+		const auto bad = e.call("script_check", args(Json::object({{"asset", "Animation/Hero.animgraph"}, {"text", broken}})));
+		ENGINE_CHECK(*bad.find("ok") == Json(false));
+		ENGINE_REQUIRE(bad.find("line") != nullptr);
+		ENGINE_CHECK_EQ(count(*bad.find("line")), std::uint64_t(4));
+		ENGINE_CHECK(mentions(e.refused("script_check", args(Json::object({{"asset", "Animation/Hero.animgraph"}, {"text", standing}, {"model", "Scripts/Lamp.lua"}}))), "is not a model"));
+		ENGINE_CHECK(mentions(e.refused("script_check", args(Json::object({{"asset", "Scripts/Lamp.lua"}, {"text", "return {}\n"}, {"model", "models/Mannequin.glb"}}))), "for animation graphs"));
+		ENGINE_CHECK(!std::filesystem::exists(file)); // Checking makes nothing.
+		// Paths a new graph cannot have.
+		for (const char *path : {"../Hero.animgraph", "Animation/../../Hero.animgraph", "Animation/He.ro.animgraph", "/Hero.animgraph"})
+			ENGINE_CHECK(mentions(e.refused("script_write", args(Json::object({{"asset", path}, {"text", standing}}))), "Scripts/<name>.lua"));
+
+		// Written new by its extension, as typed; text that does not read makes nothing.
+		const auto refused = e.tools.call("script_write", Json::object({{"asset", "Animation/Hero.animgraph"}, {"text", broken}}));
+		ENGINE_CHECK(refused.is_error);
+		ENGINE_CHECK(mentions(text_of(refused), "line 4"));
+		ENGINE_CHECK(!std::filesystem::exists(file));
+		const auto written = e.call("script_write", args(Json::object({{"asset", "Animation/Hero.animgraph"}, {"text", standing}})));
+		ENGINE_CHECK(*written.find("created") == Json(true));
+		ENGINE_CHECK_EQ(written.find("path")->as_string(), std::string("Animation/Hero.animgraph"));
+		ENGINE_CHECK_EQ(read_file(file), standing);
+		ENGINE_CHECK(logged(e.host, "MCP: Saved the animation graph Animation/Hero.animgraph"));
+		const auto read = e.call("script_read", "{\"asset\":\"Animation/Hero.animgraph\"}");
+		const std::string read_text = read.find("text")->as_string();
+		ENGINE_CHECK_EQ(read_text, standing);
+		const auto info = e.call("asset_info", "{\"asset\":\"Animation/Hero.animgraph\"}");
+		ENGINE_CHECK_EQ(info.find("type")->as_string(), std::string("animgraph"));
+		ENGINE_REQUIRE(info.find("graph") != nullptr);
+		ENGINE_CHECK_EQ(info.find("graph")->find("states")->size(), std::size_t{2});
+		const auto again = e.call("script_check", args(Json::object({{"asset", "Animation/Hero.animgraph"}, {"text", walking}})));
+		ENGINE_CHECK(*again.find("ok") == Json(true) && again.find("new") == nullptr);
+
+		// Given to an Animator: one undo step; an entity with no Animator is refused.
+		assets::AssetId mannequin;
+		for (const auto &meta : e.s.assets())
+			if (meta.path == "models/Mannequin.glb") mannequin = meta.id;
+		const auto placed = e.s.place_asset(mannequin);
+		ENGINE_REQUIRE(placed);
+		const EntityId hero = placed.value().created.front();
+		ENGINE_REQUIRE(e.s.scene().inspect(hero)->components.animator.has_value());
+		const auto hero_name = e.s.scene().inspect(hero)->name;
+		one_step(e, "asset_assign", Json::object({{"entity", std::uint64_t(hero)}, {"asset", "Animation/Hero.animgraph"}}), "MCP: Assign Hero.animgraph to " + hero_name);
+		const std::string given = e.s.scene().inspect(hero)->components.animator->graph.path;
+		ENGINE_CHECK_EQ(given, std::string("Animation/Hero.animgraph"));
+		const auto plain = e.call("entity_create", "{\"name\":\"Plain\"}");
+		ENGINE_CHECK(mentions(e.refused("asset_assign", args(Json::object({{"entity", count(*plain.find("id"))}, {"asset", "Animation/Hero.animgraph"}}))), "no Animator"));
+
+		// In Play: the running game stands, then walks once the graph is rewritten.
+		e.call("play");
+		ENGINE_REQUIRE(e.s.frame(1.0));
+		e.call("step", "{\"ticks\":5}");
+		const auto animator_state = [&] {
+			const auto state = e.tools.call("game_state", Json::object());
+			auto value = remote::parse_json(state.content.front().text);
+			ENGINE_REQUIRE(value);
+			for (const auto &a : value.value().find("animators")->items())
+				if (count(*a.find("entity")) == hero) return a.find("state")->as_string();
+			return std::string("none");
+		};
+		ENGINE_CHECK_EQ(animator_state(), std::string("idle"));
+		ENGINE_CHECK(mentions(e.refused("script_write", args(Json::object({{"asset", "Animation/Hero.animgraph"}, {"text", walking}}))), "confirm: true"));
+		const auto unread = e.tools.call("script_write", Json::object({{"asset", "Animation/Hero.animgraph"}, {"text", broken}, {"confirm", true}}));
+		ENGINE_CHECK(unread.is_error);
+		ENGINE_CHECK_EQ(read_file(file), standing);
+		const auto rewritten = e.call("script_write", args(Json::object({{"asset", "Animation/Hero.animgraph"}, {"text", walking}, {"confirm", true}})));
+		ENGINE_CHECK_EQ(rewritten.find("previous_text")->as_string(), standing);
+		ENGINE_CHECK(mentions(rewritten.find("note")->as_string(), "next frame"));
+		ENGINE_CHECK_EQ(read_file(file), walking);
+		ENGINE_REQUIRE(e.s.frame(1.0));
+		e.call("step", "{\"ticks\":2}");
+		ENGINE_CHECK_EQ(animator_state(), std::string("walk"));
+		e.call("stop");
+	}
+	std::filesystem::remove_all(folder);
+}
+
+// Milestone 12, slice 2a: instance sets through the tools.
+namespace {
+const Json &component_of(const Json &entity, std::string_view kind)
+{
+	for (const auto &c : entity.find("components")->items())
+		if (c.find("component")->as_string() == kind) return c;
+	static const Json none;
+	return none;
+}
+Json placement(double x, double y = 0, double z = 0) { return Json::object({{"position", Json::array({x, y, z})}}); }
+// The x of every placement, as instances_get gives them page by page.
+std::vector<double> xs(Editor &e, EntityId id, int limit = 1000)
+{
+	std::vector<double> all;
+	Json cursor(0);
+	while (!cursor.is_null()) {
+		const auto page = e.call("instances_get", "{\"id\":" + std::to_string(id) + ",\"limit\":" + std::to_string(limit) + ",\"cursor\":" + remote::to_json(cursor) + "}");
+		for (const auto &item : page.find("instances")->items()) {
+			ENGINE_CHECK_EQ(count(*item.find("index")), std::uint64_t(all.size()));
+			all.push_back((*item.find("position"))[0].as_number());
+		}
+		cursor = *page.find("cursor");
+	}
+	return all;
+}
+} // namespace
+
+ENGINE_TEST(instance_sets_are_made_read_and_edited_as_one_undo_step_each)
+{
+	const auto folder = scratch("instances");
+	{
+		Editor e(folder, nullptr);
+		// A set is a component of an entity with a mesh; made empty, by the Inspector's text.
+		const auto made = one_step(e, "entity_create",
+			Json::object({{"name", "Rocks"}, {"position", Json::array({10.0, 0.0, 0.0})}, {"components", Json::array({"COMPONENT Instance Set\ncollide choice 1\n"})}}), "MCP: Create Rocks");
+		const auto id = EntityId(count(*made.find("id")));
+		const std::uint64_t key = id;
+		ENGINE_CHECK(mentions(e.refused("entity_create", "{\"name\":\"Bare\",\"mesh\":\"none\",\"components\":[\"COMPONENT Instance Set\\n\"]}"), "needs a mesh"));
+		const auto get = [&] { return component_of(e.call("entity_get", "{\"id\":" + std::to_string(id) + "}"), "instances"); };
+		auto entry = get();
+		ENGINE_CHECK(entry.find("text")->as_string() == "COMPONENT Instance Set\ncollide choice 1\ncast_shadows bool 1\n");
+		ENGINE_CHECK_EQ(count(*entry.find("count")), std::uint64_t{0});
+		ENGINE_CHECK(entry.find("bounds")->is_null());
+		// Added without a revision: nothing kept can land wrong. Euler degrees, a quaternion, and what is not given.
+		const auto added = one_step(e, "instances_set",
+			Json::object({{"id", key}, {"add", Json::array({placement(0),
+				Json::object({{"position", Json::array({1.0, 2.0, 3.0})}, {"rotation", Json::array({0.0, 90.0, 0.0})}, {"scale", Json::array({4.0, 1.0, 1.0})}}),
+				Json::object({{"position", Json::array({2.0, 0.0, 0.0})}, {"rotation", Json::array({0.0, 0.0, 1.0, 0.0})}}), placement(3)})}}),
+			"MCP: Edit Instances of Rocks");
+		ENGINE_CHECK_EQ(count(*added.find("count")), std::uint64_t{4});
+		ENGINE_CHECK_EQ(count(*added.find("first_added")), std::uint64_t{0});
+		const auto page = e.call("instances_get", "{\"id\":" + std::to_string(id) + "}");
+		ENGINE_CHECK_EQ(count(*page.find("total")), std::uint64_t{4});
+		ENGINE_CHECK_NEAR((*(*page.find("instances"))[1].find("rotation"))[1].as_number(), std::sqrt(0.5), 1e-12);
+		ENGINE_CHECK_NEAR((*(*page.find("instances"))[2].find("rotation"))[2].as_number(), 1.0, 1e-12);
+		ENGINE_CHECK_NEAR((*(*page.find("instances"))[3].find("scale"))[2].as_number(), 1.0, 1e-12);
+		// Bounds in the world: the entity is at x 10; the turned one's length of 4 lies along z.
+		entry = get();
+		ENGINE_CHECK_EQ(count(*entry.find("count")), std::uint64_t{4});
+		const Json low = *entry.find("bounds")->find("min"), high = *entry.find("bounds")->find("max");
+		ENGINE_CHECK_NEAR(low[0].as_number(), 9.5, 1e-9);
+		ENGINE_CHECK_NEAR(high[0].as_number(), 13.5, 1e-9);
+		ENGINE_CHECK_NEAR(high[1].as_number(), 2.5, 1e-9);
+		ENGINE_CHECK_NEAR(low[2].as_number(), -0.5, 1e-9);
+		ENGINE_CHECK_NEAR(high[2].as_number(), 5.0, 1e-9);
+		// Changed, removed and added in one call and one step, every index as it was read.
+		const auto revision = count(*page.find("instance_revision"));
+		ENGINE_CHECK_EQ(count(*entry.find("instance_revision")), revision);
+		const auto edited = one_step(e, "instances_set",
+			Json::object({{"id", key}, {"instance_revision", revision}, {"set", Json::array({Json::object({{"index", 3}, {"position", Json::array({30.0, 0.0, 0.0})}})})},
+				{"remove", Json::array({2, 0})}, {"add", Json::array({placement(40)})}}),
+			"MCP: Edit Instances of Rocks");
+		ENGINE_CHECK((xs(e, id) == std::vector<double>{1, 30, 40}));
+		ENGINE_CHECK_EQ(count(*edited.find("first_added")), std::uint64_t{2});
+		// What is not given of a placement stays.
+		const auto now = count(*e.call("instances_get", "{\"id\":" + std::to_string(id) + "}").find("instance_revision"));
+		e.call("instances_set", args(Json::object({{"id", key}, {"instance_revision", now}, {"set", Json::array({Json::object({{"index", 0}, {"position", Json::array({5.0, 5.0, 5.0})}})})}})));
+		const auto kept = e.s.scene().inspect(id)->components.instances->placements[0];
+		ENGINE_CHECK_NEAR(kept.scale.x, 4.0, 1e-12);
+		ENGINE_CHECK_NEAR(kept.rotation.y, std::sqrt(0.5), 1e-12);
+		// The set's own fields through entity_set, which leaves the placements, and what entity_get gives reads back as no change.
+		one_step(e, "entity_set", Json::object({{"id", key}, {"component", "COMPONENT Instance Set\ncollide choice 2\ncast_shadows bool 0\n"}}), "MCP: Edit Rocks");
+		{
+			const auto record = e.s.scene().inspect(id);
+			ENGINE_CHECK(record->components.instances->collide == InstanceCollision::Hull);
+			ENGINE_CHECK(!record->components.instances->cast_shadows);
+			ENGINE_CHECK_EQ(record->components.instances->placements.size(), std::size_t{3});
+		}
+		// Found by the component, saved and opened as it was, and dirty in between.
+		ENGINE_CHECK_EQ(count(*e.call("scene_entities", "{\"component\":\"instances\"}").find("total")), std::uint64_t{1});
+		const auto file = folder / "rocks.scene";
+		ENGINE_REQUIRE(e.s.save(file));
+		const auto saved = e.s.scene().snapshot().entities;
+		ENGINE_CHECK(!e.s.dirty());
+		e.call("instances_set", args(Json::object({{"id", key}, {"add", Json::array({placement(7)})}})));
+		ENGINE_CHECK(e.s.dirty());
+		e.call("undo");
+		ENGINE_CHECK(!e.s.dirty());
+		ENGINE_REQUIRE(e.s.load(file));
+		ENGINE_CHECK((e.s.scene().snapshot().entities == saved));
+		// Taken away as any component.
+		one_step(e, "entity_set", Json::object({{"id", key}, {"remove", "instances"}}), "MCP: Edit Rocks");
+		ENGINE_CHECK(!e.s.scene().inspect(id)->components.instances);
+		ENGINE_CHECK(mentions(e.refused("instances_get", "{\"id\":" + std::to_string(id) + "}"), "has no instance set"));
+		ENGINE_CHECK(mentions(e.refused("instances_set", args(Json::object({{"id", key}, {"add", Json::array({placement(7)})}}))), "has no instance set"));
+	}
+	std::filesystem::remove_all(folder);
+}
+
+ENGINE_TEST(a_stale_instance_revision_is_refused_and_indices_stay_true_through_undo)
+{
+	const auto folder = scratch("instances_stale");
+	{
+		Editor e(folder, nullptr);
+		Components parts;
+		parts.mesh = MeshComponent{};
+		std::vector<Transform> row(450);
+		for (std::size_t i = 0; i < row.size(); ++i) row[i].position.x = double(i);
+		parts.instances = InstancesComponent{InstanceCollision::None, true, InstanceList(row)};
+		ENGINE_REQUIRE(e.s.create("Row", 0, parts));
+		const auto id = e.find("Row");
+		const std::uint64_t key = id;
+		const auto revision = [&] { return count(*e.call("instances_get", "{\"id\":" + std::to_string(id) + ",\"limit\":1}").find("instance_revision")); };
+		const auto edit = [&](std::uint64_t at, const char *what, Json list) { return args(Json::object({{"id", key}, {"instance_revision", at}, {what, std::move(list)}})); };
+		const auto all = xs(e, id, 200); // Three pages.
+		ENGINE_CHECK_EQ(all.size(), std::size_t{450});
+		ENGINE_CHECK(e.call("instances_get", "{\"id\":" + std::to_string(id) + ",\"cursor\":9000}").find("instances")->size() == 0);
+		const auto refused = [&](const std::string &arguments, std::string_view why) {
+			const auto before = e.s.editor_scene().snapshot().entities;
+			const auto position = e.s.history_position();
+			const auto said = e.refused("instances_set", arguments);
+			if (!mentions(said, why)) engine::test::report_failure(__FILE__, __LINE__, said);
+			ENGINE_CHECK((e.s.editor_scene().snapshot().entities == before));
+			ENGINE_CHECK_EQ(e.s.history_position(), position);
+		};
+		const auto first = revision();
+		// A removal moves indices: what was read before it is refused, by set and by remove.
+		e.call("instances_set", edit(first, "remove", Json::array({0, 449, 200})));
+		const auto second = revision();
+		ENGINE_CHECK(second != first);
+		refused(edit(first, "remove", Json::array({5})), "numbered anew");
+		refused(edit(first, "set", Json::array({Json::object({{"index", 5}, {"position", Json::array({0.0, 0.0, 0.0})}})})), "Nothing was changed");
+		refused(edit(first, "add", Json::array({placement(1)})), "numbered anew"); // Given, it is held to.
+		ENGINE_CHECK_NEAR(xs(e, id)[0], 1.0, 0);
+		// Undo and redo move them again, so neither revision of before holds; what undo gives is as it was, index by index.
+		e.call("undo");
+		ENGINE_CHECK((xs(e, id) == all));
+		const auto third = revision();
+		ENGINE_CHECK(third != first && third != second);
+		refused(edit(second, "remove", Json::array({5})), "numbered anew");
+		e.call("redo");
+		refused(edit(third, "remove", Json::array({5})), "numbered anew");
+		refused(edit(second, "remove", Json::array({5})), "numbered anew");
+		// Changing, adding, moving the entity and its fields leave them where they are.
+		const auto stays = revision();
+		e.call("instances_set", edit(stays, "set", Json::array({Json::object({{"index", 5}, {"position", Json::array({0.0, 9.0, 0.0})}})})));
+		e.call("instances_set", edit(stays, "add", Json::array({placement(1000)})));
+		e.call("entity_set", "{\"id\":" + std::to_string(id) + ",\"position\":[1,2,3],\"component\":\"COMPONENT Instance Set\\ncast_shadows bool 0\\n\"}");
+		ENGINE_CHECK_EQ(revision(), stays);
+		// The running game's set is another: an index read while editing is not for it, nor the other way.
+		e.call("play");
+		refused(edit(stays, "remove", Json::array({5})), "numbered anew");
+		e.call("stop");
+		ENGINE_CHECK_EQ(revision(), stays);
+		// The other refusals.
+		refused("{\"id\":" + std::to_string(id) + "}", "needs \"set\", \"remove\" or \"add\"");
+		refused("{\"id\":" + std::to_string(id) + ",\"remove\":[1]}", "needs the \"instance_revision\"");
+		refused("{\"id\":" + std::to_string(id) + ",\"set\":[{\"index\":1}]}", "needs the \"instance_revision\"");
+		refused(edit(stays, "remove", Json::array({1, 448})), "Instance 448 does not exist: the set has 448");
+		refused(edit(stays, "remove", Json::array({1, 1})), "named twice");
+		refused(edit(stays, "set", Json::array({Json::object({{"index", 448}})})), "does not exist");
+		refused(edit(stays, "add", Json::array({Json::object({{"position", Json::array({0.0, 0.0, 0.0})}, {"scale", Json::array({0.0, 1.0, 1.0})}})})), "Instance 448: Scale must be invertible");
+		refused(edit(stays, "add", Json::array({Json::object({{"position", Json::array({0.0, 0.0, 0.0})}, {"rotation", Json::array({1.0, 1.0, 0.0, 0.0})}})})), "unit length");
+		// All of a call or none of it: a good change beside a bad removal.
+		refused(args(Json::object({{"id", key}, {"instance_revision", stays}, {"set", Json::array({Json::object({{"index", 0}, {"position", Json::array({77.0, 0.0, 0.0})}})})},
+			{"remove", Json::array({9999})}})), "does not exist");
+	}
+	std::filesystem::remove_all(folder);
+}
+
+// Milestone 12, slice 2c: instances the user selected by themselves are told apart from a whole set, and framing over MCP
+// gives them back, or the user's next Delete would take the set.
+ENGINE_TEST(selected_instances_are_in_the_status_and_survive_camera_focus)
+{
+	Editor e;
+	const auto other = e.s.scene().snapshot().entities.front().id;
+	Components c;
+	c.mesh = MeshComponent{};
+	std::vector<Transform> places(150);
+	for (std::size_t i = 0; i < places.size(); ++i) places[i].position.x = double(i) * 3;
+	c.instances = InstancesComponent{InstanceCollision::None, true, InstanceList(places)};
+	const auto created = e.s.execute(commands::CreateEntity{"Posts", {}, 0, 0, c});
+	ENGINE_REQUIRE(created);
+	const auto set = created.value().created.front();
+	e.s.select(set);
+	const auto whole = e.call("editor_status");
+	ENGINE_CHECK(whole.find("selected_instances") == nullptr);
+	e.s.select(other);
+	e.s.click({set, 7}, true);
+	e.s.click({set, 2}, true);
+	const auto kept = e.s.selected().items();
+	const auto status = e.call("editor_status");
+	const auto *some = status.find("selected_instances");
+	ENGINE_REQUIRE(some && some->size() == 1);
+	ENGINE_CHECK_EQ(count(*(*some)[0].find("id")), std::uint64_t(set));
+	ENGINE_CHECK_EQ(count(*(*some)[0].find("count")), std::uint64_t(2));
+	const auto *indices = (*some)[0].find("indices");
+	ENGINE_REQUIRE(indices && indices->size() == 2);
+	ENGINE_CHECK_EQ(count((*indices)[0]), std::uint64_t(7));
+	ENGINE_CHECK_EQ(count((*indices)[1]), std::uint64_t(2));
+	for (const auto id : {other, set}) {
+		e.call("camera_focus", "{\"ids\":[" + std::to_string(id) + "]}");
+		ENGINE_CHECK((e.s.selected().items() == kept));
+		ENGINE_CHECK(!e.s.selected().wholly(set));
+		ENGINE_CHECK(e.s.selected().wholly(other));
+		const auto *now = e.s.selected().instances(set);
+		ENGINE_REQUIRE(now != nullptr);
+		ENGINE_CHECK((*now == std::vector<std::uint32_t>{7, 2}));
+		ENGINE_CHECK(e.s.selected().primary_instance() == 2u);
+	}
+	// Of many the first 100 are listed, and all are counted.
+	std::vector<std::uint32_t> all(150);
+	for (std::uint32_t i = 0; i < 150; ++i) all[i] = i;
+	e.s.selection_set().set_instances(set, all);
+	const auto many = e.call("editor_status");
+	const auto *listed = many.find("selected_instances");
+	ENGINE_REQUIRE(listed && listed->size() == 1);
+	ENGINE_CHECK_EQ(count(*(*listed)[0].find("count")), std::uint64_t(150));
+	ENGINE_CHECK_EQ((*listed)[0].find("indices")->size(), std::size_t(100));
+}

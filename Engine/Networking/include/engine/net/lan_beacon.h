@@ -8,6 +8,7 @@
 #include "engine/net/types.h"
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -19,6 +20,12 @@
 namespace engine::net {
 
 inline constexpr std::uint16_t default_beacon_port = 27031;
+// A listener forgets a game it has not heard from for this long (each poll), so asking games() for an older max_age
+// finds nothing older than this.
+inline constexpr std::chrono::nanoseconds beacon_forget_after = std::chrono::seconds(60);
+// The most games a listener keeps at once, should beacons come from more addresses than any network has games: past it
+// the one heard longest ago goes. A bound on memory only, not a defence against a flood.
+inline constexpr std::size_t beacon_max_games = 256;
 
 struct BeaconInfo {
 	std::string game;          // Which game; listeners show only their own.
@@ -73,7 +80,8 @@ public:
 
 	// Reads every datagram waiting; never blocks. `now` is the caller's monotonic time.
 	void poll(std::chrono::nanoseconds now);
-	// The games heard within `max_age` of `now`, newest first; only those whose game matches when `game` is given.
+	// The games heard within `max_age` of `now`, newest first; only those whose game matches when `game` is given. A game
+	// not heard for beacon_forget_after is forgotten at the next poll.
 	[[nodiscard]] std::vector<FoundGame> games(std::chrono::nanoseconds now,
 		std::chrono::nanoseconds max_age = std::chrono::seconds(3), std::string_view game = {}) const;
 

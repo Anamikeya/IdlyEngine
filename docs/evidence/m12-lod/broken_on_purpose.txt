@@ -1,0 +1,33 @@
+Each line: what was broken, in which file, and the cases that then failed (engine_renderer_tests, instanced_drawing_tests or
+asset_tests, by the file).
+
+no hysteresis (LevelsOfDetail.cpp): hysteresis of levels: inside the band it stays
+hysteresis both ways (LevelsOfDetail.cpp): level of detail by size: and drawn coarser before; hysteresis of levels: above it, finer at once; sizes on the screen: a bias of 0 is full detail
+no floor under the error (LevelsOfDetail.cpp): level of detail by size: thresholds descend from a finite one
+size by the centre, not the box (LevelsOfDetail.cpp): sizes on the screen: size by distance
+bias the wrong way (LevelsOfDetail.cpp): sizes on the screen: a bias of 2
+stretch ignored (LevelsOfDetail.cpp): sizes on the screen in a set: a stretch counts in full
+shadow lists in full detail (DesktopRenderer.cpp): a_level_comes_in_without_a_pop; sets_and_entities_are_drawn_in_the_same_levels
+masks in full detail (DesktopRenderer.cpp): sets_and_entities_are_drawn_in_the_same_levels
+entity mask keeps its level (DesktopRenderer.cpp): sets_and_entities_are_drawn_in_the_same_levels
+an entity never changes level (DesktopRenderer.cpp): a_changed_level_is_what_is_drawn   [failed nothing at first; the case was made to see it]
+blended sets take levels (DesktopRenderer.cpp): sets_with_levels_follow_edits_marks_and_their_look
+a moved view does not choose again (DesktopRenderer.cpp): sets_and_entities_are_drawn_in_the_same_levels
+a moved placement keeps its size (DesktopRenderer.cpp): sets_with_levels_follow_edits_marks_and_their_look   [failed nothing at first; the case was made to see it]
+level indices one part off (DesktopRenderer.cpp): a_level_comes_in_without_a_pop; sets_and_entities_are_drawn_in_the_same_levels
+levels made by part order lost (mesh_levels.cpp): levels_take_triangles_away_within_the_error
+error not measured (mesh_levels.cpp): levels_stop_at_the_error_and_are_only_made_when_asked
+normals of the first vertex (mesh_levels.cpp): a_faceted_model_is_simplified_and_keeps_its_seams   [failed nothing at first; the case was made to see it]
+texture coordinates joined (mesh_levels.cpp): a_faceted_model_is_simplified_and_keeps_its_seams
+levels made unasked (mesh_levels.cpp): glb_imports_geometry_material_and_transform; glb_maps_use_the_color_space_of_their_slot; glb_real_models; glb_sample_model_keeps_all_its_maps; glb_skin_keeps_bind_space_vertices_and_their_weights; levels_stop_at_the_error_and_are_only_made_when_asked
+settings change unseen (asset_database.cpp): changing_the_level_settings_imports_the_model_again
+
+After the review:
+single outlines in full detail (DesktopRenderer.cpp): marked_placements_are_outlined_in_the_level_they_are_drawn_in
+levels forgotten when a set is cut anew (DesktopRenderer.cpp): an_edit_leaves_the_levels_of_the_other_placements_alone
+levels kept by index alone (DesktopRenderer.cpp): an_edit_leaves_the_levels_of_the_other_placements_alone
+inserted placements not passed over (DesktopRenderer.cpp): an_edit_leaves_the_levels_of_the_other_placements_alone   [failed nothing at first; the case was made to see it]
+levels never drawn uploaded (DesktopRenderer.cpp): a_level_never_drawn_takes_no_renderables
+a tree that skips a half (mesh_levels.cpp): long_slanting_triangles_are_measured_exactly; levels_take_triangles_away_within_the_error; and six more
+Not counted: one box for every triangle, however slanting (mesh_levels.cpp), makes the 800 bars take 304 ms instead of 90, within the 400 the
+case allows; the grid it replaced took 2.4 s for a like model.

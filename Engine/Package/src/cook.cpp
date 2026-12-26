@@ -106,7 +106,18 @@ struct Cook {
             // An image only lights a scene whose environment is set to it.
             if (c.environment && c.environment->source == EnvironmentSource::Image) follow(c.environment->image, "Environment", "image");
             if (c.emitter) follow(c.emitter->effect, "Particle Emitter", "effect");
-            if (c.animator) follow(c.animator->clips, "Animator", "clip source");
+            if (c.animator) {
+                follow(c.animator->clips, "Animator", "clip source");
+                // Its graph (Milestone 11), which must be one: a graph names its clips, so it brings nothing else.
+                // Something else named as one is that problem alone, and is not packaged for it.
+                bool not_a_graph = false;
+                if (const auto &graph = c.animator->graph; !graph.empty())
+                    if (const auto found = find(graph.id, graph.path); found.meta && found.meta->type != assets::AssetType::AnimGraph) {
+                        problem(file, "animation graph '" + graph.path + "' is not an animation graph (.animgraph)", &e, "Animator");
+                        not_a_graph = true;
+                    }
+                if (!not_a_graph) follow(c.animator->graph, "Animator", "animation graph");
+            }
             for (auto &k : c.colliders) follow(k.model, "Collider", "model");
             if (c.script) {
                 follow(c.script->script, "Script", "script");
@@ -174,6 +185,9 @@ struct Cook {
             if (!loaded) { problem(packed, "it cannot be read: " + loaded.error().message); return; }
             auto data = *loaded.value().data;
             if (follow_maps(path, {&data.texture})) rewritten = bytes_of(assets::write_effect(data));
+        } else if (meta->type == assets::AssetType::AnimGraph) {
+            // Copied as it is, once it reads: a broken graph is not shipped.
+            if (const auto loaded = db.load_animgraph(meta->id); !loaded) { problem(packed, "it cannot be read: " + loaded.error().message); return; }
         } else if (meta->type == assets::AssetType::Script) {
             const auto text = read_text(file);
             if (!text) { problem(packed, "it cannot be read"); return; }

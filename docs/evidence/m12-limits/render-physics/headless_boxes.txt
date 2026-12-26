@@ -1,0 +1,9 @@
+project | wall@1 ms | wall@121 ms | wall@601 ms | per tick 1..121 ms | per tick 1..601 ms | peak working set | exit | stderr (first distinct lines)
+boxes_500 | 105 | 409 | 1220 | 2.533 | 1.858 | 16 MiB | 0 | 
+boxes_1000 | 156 | 663 | 2636 | 4.229 | 4.135 | 23 MiB | 0 | 
+boxes_2000 | 156 | 1269 | 5071 | 9.268 | 8.190 | 36 MiB | 0 | 
+boxes_4000 | 257 | 2638 | 12393 | 19.845 | 20.226 | 59 MiB | 0 | 
+boxes_8000 | 410 | 5382 | 25579 | 41.439 | 41.948 | 106 MiB | 0 | 
+project | wall@1 ms | wall@121 ms | wall@601 ms | per tick 1..121 ms | per tick 1..601 ms | peak working set | exit | stderr (first distinct lines)
+boxes_16000 | 712 | 11214 | 55190 | 87.517 | 90.796 | 200 MiB | 0 | 
+boxes_32000 | 1422 | 23821 | 120028 | 186.658 | 197.678 | 387 MiB | 0 | 

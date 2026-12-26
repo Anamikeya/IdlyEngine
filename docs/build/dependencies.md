@@ -30,6 +30,11 @@ default, fatal with `GAMEENGINE_STRICT_DEPENDENCY_LOCK=ON`, which CI uses).
 | Ninja (source) | github.com/ninja-build/ninja | `3ccb2270` | development | Apache-2.0 | Not used; builds use an installed Ninja binary |
 | vcpkg | github.com/microsoft/vcpkg | `5363acb7` | 2026.10.16-184 | MIT | **Not bootstrapped** (no `vcpkg.exe`, no installed ports) |
 
+**meshoptimizer** 0.18 (MIT) comes with Filament, in `filament/third_party/meshoptimizer`; nothing was fetched. Since
+Milestone 12 (slice 3) `engine::assets` links Filament's own `meshoptimizer` target to make models' levels of detail
+(`gameengine_link_meshoptimizer` in `cmake/GameEngineDependencies.cmake`). A build without Filament
+(`GAMEENGINE_BUILD_EDITOR=OFF` on Windows) has no such target: models then load without levels, with a warning.
+
 The M2 asset pipeline (`engine::assets`) adds **no** dependency: OBJ, TGA and PPM are parsed by
 engine code. `stb_image`/`cgltf` exist only inside `filament/third_party` and are deliberately unused.
 
@@ -139,6 +144,7 @@ Milestone 7 ships games, so what the player's program contains is now redistribu
 - **Its libraries**, from the Release player's link map (2026-11-07): Filament (with its Zstandard and robin-map), cgltf
   and stb_image from Filament's `third_party`, GLFW, Dear ImGui, Box3D, ozz-animation, Lua, sol2, Flecs and GLM. ImGuizmo,
   ImGuiColorTextEdit, spdlog (and its fmt) and getopt are in libraries it links, but none of their code is in it.
+  Since Milestone 12 also meshoptimizer.
   `Engine/Player/ThirdPartyNotices.cmake` writes their licences, from these checkouts, into `THIRD_PARTY_NOTICES.txt`,
   which every package carries; it stops the build if a licence file is not where it was, so the list follows the tree.
 - **Visual Studio's C++ runtime** (decision 3): `vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll` and

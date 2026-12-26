@@ -1,0 +1,21 @@
+20000 pieces in one step, medians: made 103.598 ms, undone 22.8524, redone 62.4478; made in batches of 256 in one transaction 111.86 ms
+20000 pieces, one edit in the editor, median (most): Esc on a drag 0.0026 (0.0074) ms; create 0.0305 (0.7833) ms; delete 0.0132 (0.2506) ms; duplicate 0.0306 (0.405) ms; redo of a move 0.002 (0.0043) ms; reparent 0.0814 (0.2783) ms; undo of a delete 0.0069 (0.0125) ms; undo of a move 0.0031 (0.0126) ms;
+20000 pieces, building a frame after nothing, means: physics 0.00152727 snapshot 0.0105818 animators 0.0771091 parts 1.18107 particles 0.0741545 extract 6.19017 cleanup 0.218218, together 7.75284 ms
+20000 pieces, building a frame after undo or redo of a move, means: physics 0.00825455 snapshot 0.0102182 animators 0.0805182 parts 1.21592 particles 0.0785727 extract 6.29585 cleanup 0.256427, together 7.94576 ms
+20000 pieces, building a frame after a rename, means: physics 4.5503 snapshot 13.9175 animators 0.0789909 parts 6.91715 particles 0.0723636 extract 6.41565 cleanup 0.206709, together 32.1587 ms
+the same committing whole scenes, once each: create 101.624 ms; duplicate 103.766 ms; reparent 101.887 ms; delete 104.044 ms; undo 63.4315 ms;
+[PASS] structural_edits_of_twenty_thousand_pieces_meet_their_times (2634.01 ms)
+20000 pieces in one step, medians: made 104.351 ms, undone 23.8585, redone 64.4913; made in batches of 256 in one transaction 115.554 ms
+20000 pieces, one edit in the editor, median (most): Esc on a drag 0.0037 (0.0059) ms; create 0.0342 (0.9964) ms; delete 0.0243 (0.5477) ms; duplicate 0.103 (0.7827) ms; redo of a move 0.0021 (0.0031) ms; reparent 0.0703 (0.5048) ms; undo of a delete 0.0116 (0.024) ms; undo of a move 0.003 (0.0147) ms;
+20000 pieces, building a frame after nothing, means: physics 0.00159091 snapshot 0.0124455 animators 0.0802091 parts 1.19445 particles 0.0755273 extract 6.4028 cleanup 0.249736, together 8.01676 ms
+20000 pieces, building a frame after undo or redo of a move, means: physics 0.00895455 snapshot 0.0114727 animators 0.0776727 parts 1.23795 particles 0.0739727 extract 6.21225 cleanup 0.235627, together 7.8579 ms
+20000 pieces, building a frame after a rename, means: physics 4.44432 snapshot 13.4194 animators 0.0790909 parts 6.4525 particles 0.0768182 extract 6.4483 cleanup 0.237882, together 31.1583 ms
+the same committing whole scenes, once each: create 122.54 ms; duplicate 123.244 ms; reparent 112.065 ms; delete 110.251 ms; undo 62.2509 ms;
+[PASS] structural_edits_of_twenty_thousand_pieces_meet_their_times (2706.00 ms)
+20000 pieces in one step, medians: made 103.33 ms, undone 24.3371, redone 64.9986; made in batches of 256 in one transaction 116.534 ms
+20000 pieces, one edit in the editor, median (most): Esc on a drag 0.0022 (0.0033) ms; create 0.0173 (0.5116) ms; delete 0.0106 (0.2207) ms; duplicate 0.0169 (0.4078) ms; redo of a move 0.0019 (0.0026) ms; reparent 0.0768 (0.2859) ms; undo of a delete 0.0051 (0.0077) ms; undo of a move 0.0024 (0.0068) ms;
+20000 pieces, building a frame after nothing, means: physics 0.00150909 snapshot 0.00938182 animators 0.0767 parts 1.27025 particles 0.0774545 extract 6.23285 cleanup 0.304327, together 7.97247 ms
+20000 pieces, building a frame after undo or redo of a move, means: physics 0.00985455 snapshot 0.0129636 animators 0.100718 parts 1.63012 particles 0.116527 extract 7.12421 cleanup 0.363555, together 9.35795 ms
+20000 pieces, building a frame after a rename, means: physics 4.87799 snapshot 13.4446 animators 0.0830364 parts 6.46186 particles 0.0810636 extract 6.27238 cleanup 0.2563, together 31.4773 ms
+the same committing whole scenes, once each: create 107.888 ms; duplicate 105.979 ms; reparent 104.524 ms; delete 110.085 ms; undo 63.7286 ms;
+[PASS] structural_edits_of_twenty_thousand_pieces_meet_their_times (2713.65 ms)

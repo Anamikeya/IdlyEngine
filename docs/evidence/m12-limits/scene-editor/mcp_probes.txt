@@ -1,0 +1,21 @@
+next_id_max.scene:
+  editor_status {} -> {"editor":"engine_editor","project":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-limits-se\\limits","scene":"next_id_max.scene","scene_file":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-limits-se\\limits\\next_id_max.scene","dirty":false,"pla
+  entity_create {"name": "after the last id"} -> ERROR Requested ID is recycled or exhausted
+  entity_set {"id": 18446744073709551614, "position": [1, 2, 3]} -> ERROR "id" must be an integer
+  entity_get {"id": 18446744073709551614} -> ERROR "id" must be an integer
+district.scene:
+  entity_create {"name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa...(256 chars)"} -> {"id":8,"name":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  entity_create {"name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa...(257 chars)"} -> ERROR Names must contain 1..256 non-control bytes
+  entity_set {"id": 1, "name": "tab\there"} -> ERROR Names must contain 1..256 non-control bytes
+  entity_set {"id": 1, "position": [1e+308, 0, 0], "scale": [1e+308, 1, 1]} -> {"id":1,"undo_step":"MCP: Edit Game Rules"}
+  entity_set {"id": 1, "scale": [0, 1, 1]} -> ERROR Scale must be invertible
+  entity_delete {"ids": [99999]} -> ERROR No entity has the id 99999
+  select {"ids": [1, 1, 1]} -> {"selection":[1],"primary":1}
+district.scene:
+  editor_status {} -> {"editor":"engine_editor","project":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-limits-se\\district_99994","scene":"","scene_file":"","dirty":false,"play_state":"editing","runtime_ticks":0,"entities":1,"selection":[1],"history":{"applied":1
+  log_read {"limit": 20} -> {"cursor":4,"entries":[{"seq":0,"severity":"info","text":"Filament OpenGL initialized. All scene edits use typed commands."},{"seq":1,"severity":"error","text":"Scene entity limit exceeded"},{"seq":2,"severity":"info","text":"MCP control is
+  scene_open {"scene": "district.scene", "confirm": true} -> ERROR Scene entity limit exceeded
+district.scene:
+  3.3 ms editor_status {} -> {"editor":"engine_editor","project":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-limits-se\\chain_100","scene":"district.scene","scene_file":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-limits-se\\chain_100\\district.scene","dirty":false,"pla
+  26.9 ms scene_open {"scene": "chain600.scene", "confirm": true} -> {"scene":"chain600.scene","entities":607,"undo_step":"MCP: Open chain600.scene"}
+  23.2 ms editor_status {} -> ERROR The editor closed the connection during the call (it may have quit); nothing more is known about what the call did. Check with editor_status once an editor is running again.

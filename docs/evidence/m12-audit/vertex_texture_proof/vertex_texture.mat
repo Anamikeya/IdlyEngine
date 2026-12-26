@@ -1,0 +1,33 @@
+// Milestone 12 audit: a Filament material that reads textures in the vertex stage (proof only; not built by CMake).
+// `offsets` is sampled with filtering (textureLod: a vertex shader has no derivatives, so the level is explicit);
+// `table` is read texel by texel (texelFetch), as a baked animation would be. Both are plain sampler2d parameters:
+// matc makes a material's samplers visible to both stages when the material has a vertex block
+// (libs/filamat/src/MaterialBuilder.cpp 657-660 in the pinned Filament).
+material {
+    name: VertexTextureProof,
+    featureLevel: 1,
+    instanced: true,
+    shadingModel: lit,
+    requires: [uv0],
+    parameters: [
+        {type: sampler2d, name: offsets, precision: high},
+        {type: sampler2d, name: table, precision: high, stages: [vertex]},
+        {type: float, name: scale}
+    ]
+}
+vertex {
+    void materialVertex(inout MaterialVertexInputs material) {
+        highp vec2 uv = material.uv0; // getUV0() is fragment-only; the vertex stage reads the attribute here.
+        highp vec3 lifted = textureLod(materialParams_offsets, uv, 0.0).xyz * materialParams.scale;
+        highp int instance = getInstanceIndex();
+        highp ivec2 at = ivec2(getVertexIndex() % 64, instance);
+        highp vec4 row = texelFetch(materialParams_table, at, 0);
+        material.worldPosition.xyz += lifted + row.xyz;
+    }
+}
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        material.baseColor = vec4(1.0);
+    }
+}

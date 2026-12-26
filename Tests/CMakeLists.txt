@@ -18,7 +18,11 @@ if(TARGET engine::physics_scene)
 	gameengine_add_test_executable(physics_scene_tests
 		LABELS physics integration
 		SOURCES Physics/scene_physics_tests.cpp Physics/ragdoll_scene_tests.cpp Physics/model_collider_tests.cpp
-		LIBRARIES engine::physics_scene)
+			Physics/instance_collision_tests.cpp
+		LIBRARIES engine::physics_scene
+		SERIAL_CASES a_tick_of_twenty_thousand_static_boxes_meets_its_time destroying_twenty_thousand_mesh_bodies_costs_their_number
+			the_ground_plan_of_twenty_thousand_pieces_is_made_in_time
+			twenty_thousand_pieces_collide_within_their_times)
 endif()
 
 # The game without a window: real Scene, CommandBus and Box3D, and the sample's real scene file.
@@ -26,7 +30,8 @@ if(TARGET engine::gameplay)
 	gameengine_add_test_executable(gameplay_tests
 		LABELS gameplay integration
 		SOURCES Gameplay/gameplay_tests.cpp
-		LIBRARIES engine::gameplay)
+		LIBRARIES engine::gameplay
+		SERIAL_CASES a_horde_level_of_twenty_thousand_pieces_is_ready_in_time)
 	target_compile_definitions(gameplay_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
 	# Milestone 6: the sample's scripted behaviors against the C++ ones, and its scripted vault.
 	if(TARGET engine::script_world)
@@ -45,6 +50,13 @@ if(TARGET engine::gameplay)
 			SOURCES Gameplay/input_tests.cpp
 			LIBRARIES engine::gameplay engine::runtime)
 		target_compile_definitions(input_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+		# Milestone 11, slice 10: the phone's touch controls on Windows (touch lines, layouts, fingers to an InputMap).
+		gameengine_add_test_executable(touch_controls_tests
+			LABELS gameplay unit
+			SOURCES Gameplay/touch_controls_tests.cpp
+			LIBRARIES engine::gameplay engine::runtime)
+		target_compile_definitions(touch_controls_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\""
+			"GAMEENGINE_TEST_TEMPLATES_DIR=\"${CMAKE_SOURCE_DIR}/Templates\"")
 	endif()
 	# Milestone 10: the third-person camera's orbit and spring arm in a level of walls and a low ceiling.
 	gameengine_add_test_executable(third_person_camera_tests
@@ -95,7 +107,7 @@ endif()
 if(TARGET engine::runtime)
 	gameengine_add_test_executable(runtime_tests
 		LABELS runtime integration
-		SOURCES Runtime/runtime_tests.cpp Runtime/vertex_animation_tests.cpp Runtime/interpolation_tests.cpp
+		SOURCES Runtime/runtime_tests.cpp Runtime/vertex_animation_tests.cpp Runtime/interpolation_tests.cpp Runtime/graph_feed_tests.cpp
 		LIBRARIES engine::runtime)
 	target_compile_definitions(runtime_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
 endif()
@@ -113,10 +125,19 @@ if(TARGET engine::package)
 endif()
 # The standalone player without its window (Milestone 7): its settings, its log, packs, and the screens and run.
 if(TARGET engine_player_core)
+	set(player_test_sources Player/player_tests.cpp)
+	if(TARGET engine_player)
+		list(APPEND player_test_sources Player/hidden_perf_run_tests.cpp) # Starts engine_player.exe --hidden (Milestone 12).
+	endif()
 	gameengine_add_test_executable(player_tests
 		LABELS player integration
-		SOURCES Player/player_tests.cpp
+		SOURCES ${player_test_sources}
 		LIBRARIES engine_player_core engine_play_hud engine::package)
+	if(TARGET engine_player)
+		target_include_directories(player_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Remote")
+		target_compile_definitions(player_tests PRIVATE "ENGINE_PLAYER_EXE=\"$<TARGET_FILE:engine_player>\"")
+		add_dependencies(player_tests engine_player)
+	endif()
 	target_compile_definitions(player_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
 	# The headless runner in-process (Milestone 10, slice 1): the sample twice with recorded input, the input format.
 	gameengine_add_test_executable(headless_tests
@@ -125,6 +146,11 @@ if(TARGET engine_player_core)
 		LIBRARIES engine_player_core)
 	target_compile_definitions(headless_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"" "GAMEENGINE_TESTS_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\""
 		"GAMEENGINE_DOCS_DIR=\"${CMAKE_SOURCE_DIR}/docs\"")
+	if(MSVC)
+		# Milestone 12: the three games' JSON against what an MSVC build gave before the milestone's changes. Only there:
+		# another compiler and C library may round physics and trigonometry differently in the last digit.
+		target_compile_definitions(headless_tests PRIVATE "GAMEENGINE_REFERENCE_JSON_DIR=\"${CMAKE_SOURCE_DIR}/docs/evidence/m12-baseline/reference_json\"")
+	endif()
 	# engine_player --headless from a command line: the same JSON twice, from a file and from stdout, with and without
 	# --capture (a window that is never shown), the PNG's header, and errors on stderr with a non-zero exit code.
 	if(TARGET engine_player)
@@ -155,8 +181,10 @@ endif()
 if(TARGET engine::horde)
 	gameengine_add_test_executable(horde_tests
 		LABELS horde unit
-		SOURCES Horde/horde_tests.cpp
-		LIBRARIES engine::horde)
+		SOURCES Horde/horde_tests.cpp Horde/horde_navigation_tests.cpp
+		LIBRARIES engine::horde
+		SERIAL_CASES no_navigation_step_takes_two_milliseconds an_agent_costs_the_same_among_four_thousand
+			a_level_of_twenty_thousand_pieces_is_built_in_time)
 endif()
 
 if(TARGET engine::effects)
@@ -198,13 +226,20 @@ if(TARGET engine_editor_session)
 	gameengine_add_test_executable(editor_ux_tests
 		LABELS editor unit
 		SOURCES Editor/editor_ux_tests.cpp
-		LIBRARIES engine_editor_session)
+		LIBRARIES engine_editor_session
+		SERIAL_CASES editing_twenty_thousand_pieces_meets_its_times structural_edits_of_twenty_thousand_pieces_meet_their_times
+			opening_and_saving_twenty_thousand_pieces_meets_its_times)
 	target_compile_definitions(editor_ux_tests PRIVATE "GAMEENGINE_TEST_DOCS_DIR=\"${CMAKE_SOURCE_DIR}/docs\"")
 	gameengine_add_test_executable(editor_viewport_tests
 		LABELS editor unit
 		SOURCES Editor/editor_viewport_tests.cpp
 		LIBRARIES engine_editor_session)
 	target_compile_definitions(editor_viewport_tests PRIVATE "GAMEENGINE_TEST_ASSETS_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/Assets\"")
+	gameengine_add_test_executable(editor_instances_tests
+		LABELS editor unit
+		SOURCES Editor/editor_instances_tests.cpp
+		LIBRARIES engine_editor_session
+		SERIAL_CASES an_instance_of_twenty_thousand_is_dragged_within_its_time)
 	gameengine_add_test_executable(editor_workflow_tests
 		LABELS editor unit
 		SOURCES Editor/editor_workflow_tests.cpp
@@ -243,10 +278,13 @@ if(TARGET engine_editor_session)
 	# The MCP bridge's editor end (Milestone 10, slices 2 and 3): every tool on the sample's scenes with no window, the
 	# pipe and discovery file, engine_mcp.exe talking to it end to end, and to the real editor started with --hidden.
 	if(TARGET engine_mcp)
+		# 180 s: relay_drives_a_hidden_editor_end_to_end waits up to 90 s for the editor and 120 s for the relay (Milestone 11).
 		gameengine_add_test_executable(editor_remote_tests
+			TIMEOUT 180
 			LABELS editor integration
 			SOURCES Editor/editor_remote_tests.cpp
-			LIBRARIES engine_editor_session)
+			LIBRARIES engine_editor_session
+			SERIAL_CASES a_page_of_twenty_thousand_entities_meets_its_time)
 		target_include_directories(editor_remote_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Remote")
 		target_compile_definitions(editor_remote_tests PRIVATE "GAMEENGINE_TEST_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\""
 			"ENGINE_MCP_EXE=\"$<TARGET_FILE:engine_mcp>\"")
@@ -255,6 +293,19 @@ if(TARGET engine_editor_session)
 			target_compile_definitions(editor_remote_tests PRIVATE "ENGINE_EDITOR_EXE=\"$<TARGET_FILE:engine_editor>\"")
 			add_dependencies(editor_remote_tests engine_editor)
 		endif()
+	endif()
+	# Engine limits fixed before Milestone 12 (docs/evidence/m12-limits/LIMITS.md, issues 1 and 2): hierarchies of any
+	# depth headless, and the real editor started with --hidden on a deep chain and on 2,400 animated Mannequins.
+	gameengine_add_test_executable(editor_limits_tests
+		TIMEOUT 600
+		LABELS editor integration
+		SOURCES Editor/editor_limits_tests.cpp
+		LIBRARIES engine_editor_session)
+	target_include_directories(editor_limits_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Remote")
+	target_compile_definitions(editor_limits_tests PRIVATE "GAMEENGINE_TEST_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+	if(TARGET engine_editor)
+		target_compile_definitions(editor_limits_tests PRIVATE "ENGINE_EDITOR_EXE=\"$<TARGET_FILE:engine_editor>\"")
+		add_dependencies(editor_limits_tests engine_editor)
 	endif()
 	gameengine_add_test_executable(editor_shooter_tests
 		LABELS editor gameplay unit
@@ -303,6 +354,17 @@ if(TARGET engine_editor_session)
 	endif()
 endif()
 
+# Instance sets through the real renderer, in a window that is never shown (Milestone 12, slice 2b).
+if(WIN32 AND TARGET engine_desktop_renderer)
+	gameengine_add_test_executable(instanced_drawing_tests
+		LABELS renderer integration
+		SOURCES Renderer/instanced_drawing_tests.cpp
+		LIBRARIES engine_desktop_renderer engine::assets gameengine_imgui_core)
+	target_include_directories(instanced_drawing_tests SYSTEM PRIVATE "${ENGINE_DEPENDENCY_ROOT}/glm")
+	target_compile_definitions(instanced_drawing_tests PRIVATE "GAMEENGINE_TEST_MATERIALS_DIR=\"${CMAKE_BINARY_DIR}/Engine/Editor/materials\""
+		"GAMEENGINE_TEST_MODELS_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/Renderer/models\"")
+endif()
+
 if(TARGET engine::online_services)
 	gameengine_add_test_executable(online_services_tests
 		LABELS online unit
@@ -314,7 +376,9 @@ if(TARGET engine::assets)
 	gameengine_add_test_executable(asset_tests
 		LABELS assets unit
 		SOURCES Assets/asset_tests.cpp Assets/skin_tests.cpp Assets/virtual_path_tests.cpp Assets/content_pack_tests.cpp
-		LIBRARIES engine::assets)
+			Assets/mesh_level_tests.cpp
+		LIBRARIES engine::assets
+		SERIAL_CASES levels_of_long_slanting_triangles_are_made_in_time)
 	# Fixtures are read in place from the source tree; mutating cases copy them to the working directory.
 	target_compile_definitions(asset_tests PRIVATE "GAMEENGINE_TEST_ASSETS_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/Assets\""
 		"GAMEENGINE_TEST_RESOURCES_DIR=\"${GAMEENGINE_RESOURCES_DIR}\"" "GAMEENGINE_TEST_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")

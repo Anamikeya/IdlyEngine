@@ -1,0 +1,30 @@
+editor start to MCP up: 1358 ms; working set 217 MiB, peak 507 MiB
+editor_status: n=10 median 690.4 ms, min 665.4, max 7421.7  all 7422,748,721,690,687,678,665,721,691,689
+  entities 50007; history {"applied": 0, "steps": 0, "latest": []}; working set 1097 MiB
+scene_entities first page (200): n=3 median 737.4 ms, min 737.4, max 743.9  all 744,737,737
+scene_entities last page (cursor 49807): n=3 median 764.3 ms, min 711.6, max 769.6  all 712,764,770
+scene_entities filter with no match (scans all): n=3 median 742.3 ms, min 715.4, max 748.4  all 742,715,748
+scene_entities component camera (scans all): n=3 median 728.2 ms, min 715.9, max 739.5  all 728,739,716
+scene_entities limit 201 (schema maximum is 200): 0.1 ms, ERROR: "limit" must be at most 200
+entity_set position of entity 50007: n=10 median 739.6 ms, min 681.7, max 779.7  all 682,748,755,706,732,721,712,780,747,771
+undo: n=5 median 971.5 ms, min 931.2, max 977.7  all 931,978,972,958,971
+redo: n=3 median 967.1 ms, min 919.3, max 970.4  all 919,967,970
+select all entities (one call): n=2 median 1131.1 ms, min 1013.0, max 1249.1  all 1013,1249
+select none: 1047.0 ms, ok: {"selection":[],"primary":0}
+entity_delete 257 root entities in one call: 928.9 ms, ERROR: Transaction must contain 1..256 commands
+entity_delete 256 root entities in one call: 1338.7 ms, ok: {"deleted":[49752,49753,49754,49755,49756,49757,49758,49759,49760,49761,49762,49763,49764,49765,49766,49767,49768,49769,49770,49771,49772,49773,49774,49775,49776,49777,49778,49779,49780,49781,49782,49783,49784,49785,49786,49787,49788,49789,49790,49791,49792,49793,49794,49795,49796,49797,49798,49799,
+undo the 256 deletes: 1013.2 ms, ok: {"undone":"MCP: Delete 256 Entities","applied":8}
+entity_create one entity: 1164.0 ms, ok: {"id":50008,"name":"probe","undo_step":"MCP: Create probe"}
+undo the create: 963.7 ms, ok: {"undone":"MCP: Create probe","applied":8}
+  working set 1381 MiB, peak 1645 MiB
+17 MiB message: 10 ms, reply {"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "A message over 16 MiB"}}
+15 MiB message: 962 ms, reply {"jsonrpc": "2.0", "id": 52, "result": {"content": [{"type": "text", "text": "Names must contain 1..256 non-control bytes"}], "isError": true}}
+editor_status after the big messages: 837.8 ms, ok: {"editor":"engine_editor","project":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-limits-se\\district_50000","scene":"district.scene","scene_file":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-limits-se\\district_50000\\district.scene","dirty":true,"play_state":"editing","runtime_ticks":0,"entities":500
+  working set 1304 MiB, peak 1652 MiB
+scene_save to limits_saved.scene: n=2 median 1744.7 ms, min 1724.6, max 1764.9  all 1725,1765
+  saved bytes 19768380; source bytes 13984632
+scene_open limits_saved.scene: n=2 median 2074.0 ms, min 2062.2, max 2085.9  all 2062,2086
+  after open: entities 50007, scene limits_saved.scene; working set 1285 MiB, peak 1685 MiB
+scene_save through a relay with --call-timeout 1: 1014.5 ms, ERROR: The editor did not answer within 1 s.
+editor_status after the timeout: 1012 ms, ERROR, the answer is a status: False: The editor did not answer within 1 s.
+editor peak working set 1685 MiB

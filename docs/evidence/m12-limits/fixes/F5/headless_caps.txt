@@ -1,0 +1,4 @@
+hordecap 4000: exit 0; script properties [{'spawner': {'entity': 7}, 'count': 4000, 'made': 4000, 'alive': 4000}]; issues 0 []; content_problems []
+hordecap 10000: exit 0; script properties [{'spawner': {'entity': 7}, 'count': 10000, 'made': 4096, 'alive': 4096}]; issues 1 ['Horde: a horde holds at most 4096 agents, so spawns past that are refused (spawners wait for room; engine.horde.spawn returns how many it made)']; content_problems []
+clipevents 1000: exit 0; reporter [{'reporter': True, 'events': 2000}]; issues 0 []; content_problems []
+clipevents 1100: exit 0; reporter [{'reporter': True, 'events': 2048}]; issues 1 ['Animation: 1100 clip events in one tick, more than the 1024 kept: the oldest 76 were dropped, and the game and scripts never heard them (said once a run)']; content_problems []

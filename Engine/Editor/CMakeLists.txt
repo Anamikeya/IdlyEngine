@@ -32,7 +32,7 @@ target_include_directories(editor_imgui SYSTEM PUBLIC "${IMGUI_ROOT}" "${IMGUI_R
     "${GAMEENGINE_RESOURCES_DIR}/box3d/extern/imguizmo" "${GAMEENGINE_RESOURCES_DIR}/ImGuiColorTextEdit")
 target_link_libraries(editor_imgui PUBLIC gameengine_imgui_core glfw)
 
-add_library(engine_editor_session STATIC src/EditorSession.cpp src/EditorCommands.cpp src/EditorPrefs.cpp src/PropertyTables.cpp src/CameraController.cpp src/FuzzyMatch.cpp src/ConsoleRegistry.cpp src/Feedback.cpp src/GizmoEntry.cpp src/RecentProjects.cpp
+add_library(engine_editor_session STATIC src/EditorSession.cpp src/EditorCommands.cpp src/EditorPrefs.cpp src/PropertyTables.cpp src/CameraController.cpp src/FuzzyMatch.cpp src/HierarchyRows.cpp src/ConsoleRegistry.cpp src/Feedback.cpp src/GizmoEntry.cpp src/RecentProjects.cpp
     src/RemoteTools.cpp src/McpServer.cpp) # The MCP bridge's tools and pipe (Milestone 10).
 target_include_directories(engine_editor_session PUBLIC include)
 target_include_directories(engine_editor_session SYSTEM PRIVATE "${GAMEENGINE_RESOURCES_DIR}/glm")

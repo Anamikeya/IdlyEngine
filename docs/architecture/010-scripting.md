@@ -83,9 +83,36 @@ dangling pointer.
 - **Instructions:** a count hook every 1,000 instructions stops a call past 10 million (about 40 ms of a plain loop here).
   `pcall`, `xpcall`, `coroutine.resume`, `coroutine.close` and `load` pass that error on while the call is over budget,
   so a script cannot catch it and carry on.
+- **Work outside the instructions** (Milestone 12, fix F2): the hook sees Lua instructions only, so the configure step
+  builds patched copies of `lstrlib.c`, `ltablib.c`, `lutf8lib.c`, `lstring.c`, `lvm.c`, `ldo.c`, `ltm.c` and `lzio.c`
+  (`cmake/thirdparty/lua_budget`; the Lua sources stay untouched). Each place where a script decides how much work is
+  done calls `engine_lua_charge` with that work in about Lua instructions: the C library's loops (pattern matching,
+  plain `find`, `string.rep`, `upper`, `lower`, `reverse`, `pack`, the table functions, `utf8.len` and `offset`), every
+  long string made (so every copy: `..`, `sub`, `tostring`, any library result), `<` and `<=` on strings, results and
+  `...` of more than 64 values, and the text the parser reads. Comparing two long strings for equality has no
+  `lua_State` (a table lookup does it), so it is charged later through `engine_lua_later`: the runtime keeps it and sets
+  the main thread's hook to the next instruction (in a coroutine it waits for the coroutine's next hook). The host
+  charges `print` and `collectgarbage` itself. The runtime adds all of it to the same counts, only inside a call and only
+  for states that carry its hook, and raises the same error with `engine_lua_raise` (as `luaG_runerror` does, so it is
+  safe inside an instruction; the location comes from the message handler). Patching was chosen over wrapping the
+  functions in Lua because a wrapper cannot see inside one C call: `string.find` with a backtracking pattern is one call,
+  and neither can it see inside one instruction (`a < b` on two 8 MB strings). Not charged: the engine's own bindings,
+  and the incremental collector, whose work follows allocation.
+- **Per tick** (fix F2): `ScriptRuntime::begin_tick()` (every `ScriptWorld::pre_physics`, and before `on_stop`)
+  starts a second count over every call until the next one, 20 million instructions by default. The call that crosses it
+  is stopped like a runaway one, but its instance stays enabled (it only crossed the line) and the error names the
+  instance that ran most that tick. Later calls in that tick are skipped, not failed. `ScriptWorld` keeps a skipped
+  `start` and skipped event callbacks (hits, triggers, damage, death, clip events; at most 4,096) for the next tick, and
+  an instance with events waiting outlives its entity until they are delivered. `ScriptRuntime::call(callback)` (on
+  every instance: `tick`, `late_tick`) runs the instances a spent tick skipped, and the one it stopped, first, longest
+  waiting first, so under a steady overload every instance takes its turn; with nothing skipped the order is the entity
+  order. A script's top level (`build_class`) is spared the tick's budget, so loading and hot reload work after a tick
+  ran over. Instruction counts, not time, so runs stay deterministic; for the same reason `table.sort` takes a fixed
+  pivot (`l_randomizePivot` in `engine_lua_user.h`), where Lua would mix in `clock()` and `time()`. A call inside
+  another (a script's top level run by a spawn) adds its count to the outer call's.
 - **Memory:** the state's allocator refuses to hold more than 256 MB; Lua collects and retries before it fails.
 - **Errors:** a message handler records the first Lua frame's script and line and a traceback before the stack unwinds.
-  The failing instance is disabled; the others and the game go on. The editor shows it as a toast and a Message Log entry
+  The failing instance is disabled (unless the tick's budget alone stopped it); the others and the game go on. The editor shows it as a toast and a Message Log entry
   whose link opens the Script Editor at the line.
 
 ## Determinism

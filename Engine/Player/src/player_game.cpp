@@ -6,13 +6,17 @@
 #include <cmath>
 #include <numbers>
 #include <sstream>
+#include <utility>
 
 namespace engine::player {
 namespace fs = std::filesystem;
 namespace {
-constexpr std::uint64_t max_settings_bytes = 1 << 20, max_scene_bytes = 256ull << 20;
+// A scene as long as read_scene takes, and no longer.
+constexpr std::uint64_t max_settings_bytes = 1 << 20, max_scene_bytes = max_scene_file_bytes;
 // Script output a run logs before it stops logging more: a script printing every tick would fill the disk.
 constexpr std::size_t max_output_lines = 2000;
+// Entities without a body named one by one in the content problems; the rest are counted.
+constexpr std::size_t max_physics_problems = 32;
 
 Result<runtime::ProjectSettings> settings_in(const assets::ContentSource &root) {
     const auto bytes = root.read(runtime::project_file_name, max_settings_bytes);
@@ -75,11 +79,15 @@ Result<GameFiles> open_game_folder(const fs::path &project) {
 
 Result<SceneSnapshot> read_game_scene(const assets::ContentSource &root, std::string_view path) {
     const auto bytes = root.read(path, max_scene_bytes);
+    // A folder's and a pack's reads refuse only a file over the limit as an invalid argument: said as read_scene says it.
+    if (!bytes && bytes.error().code == ErrorCode::InvalidArgument)
+        return fail(ErrorCode::InvalidArgument, "The scene " + std::string(path) + " is over " + std::to_string(max_scene_file_bytes >> 20) +
+                                                    " MiB, the most a scene file can have; it was not read");
     if (!bytes) return fail(bytes.error().code, "The scene " + std::string(path) + " cannot be read from " + root.where() + ": " + bytes.error().message);
     std::istringstream text(std::string(bytes.value().begin(), bytes.value().end()));
     auto scene = read_scene(text);
     if (!scene) return fail(scene.error().code, "The scene " + std::string(path) + " is not valid: " + scene.error().message);
-    return scene.value();
+    return scene;
 }
 
 std::string_view to_string(Screen screen) {
@@ -105,7 +113,9 @@ std::string_view to_string(Choice choice) {
     return "unknown";
 }
 
-PlayerGame::PlayerGame(GameFiles files) : files_(std::move(files)), input_(gameplay::effective_bindings(files_.settings.input)) {}
+PlayerGame::PlayerGame(GameFiles files)
+    : files_(std::move(files)), input_(gameplay::effective_bindings(files_.settings.input)),
+      touch_(std::make_shared<const gameplay::TouchLayout>(gameplay::effective_touch_layout(files_.settings.touch, files_.settings.input))) {}
 PlayerGame::~PlayerGame() = default;
 
 Result<std::unique_ptr<PlayerGame>> PlayerGame::open(GameFiles files) {
@@ -121,6 +131,7 @@ Result<std::unique_ptr<PlayerGame>> PlayerGame::open(GameFiles files) {
 }
 
 Result<void> PlayerGame::new_run(bool waiting, bool from_start) {
+    const auto began = std::chrono::steady_clock::now();
     // Copies, as the run that started from them is about to go.
     const SceneSnapshot scene = from_start ? start_ : playing_;
     const std::string name = from_start ? files_.settings.start_scene : playing_name_;
@@ -134,7 +145,10 @@ Result<void> PlayerGame::new_run(bool waiting, bool from_start) {
         run_->stop_scripts();
         collect();
     }
-    run_ = std::move(started.value());
+    // The old run goes when this returns, so freeing it is not counted as starting the new one.
+    const auto before = std::exchange(run_, std::move(started.value()));
+    physics_issues_revision_.reset();
+    graph_issues_.clear(); // A new run's animation system binds afresh.
     playing_ = scene;
     playing_name_ = name;
     ++runs_;
@@ -146,6 +160,13 @@ Result<void> PlayerGame::new_run(bool waiting, bool from_start) {
     if (waiting) run_->pause();
     else if (auto *g = run_->game()) g->start();
     collect();
+    run_start_time_ = std::chrono::steady_clock::now() - began;
+    return {};
+}
+
+Result<void> PlayerGame::play_afresh() {
+    if (auto started = new_run(false, true); !started) return started;
+    screen_ = Screen::Playing;
     return {};
 }
 
@@ -165,6 +186,8 @@ void PlayerGame::load_scene(const std::string &name) {
     run_->stop_scripts();
     collect();
     run_ = std::move(next.value());
+    physics_issues_revision_.reset();
+    graph_issues_.clear();
     playing_ = std::move(scene.value());
     playing_name_ = name;
     ++sessions_;
@@ -252,21 +275,30 @@ void PlayerGame::update(std::chrono::nanoseconds elapsed) {
 }
 
 Result<renderer::Frame> PlayerGame::frame(double aspect) {
+    using runtime::FramePart;
+    runtime::FrameTimer timer(frame_timing_);
     const auto entities = run_->scene().snapshot().entities;
+    timer.to(FramePart::Snapshot);
     current_.clear();
     const auto problem = [this](const std::string &text) { current_.insert(text); };
     const auto view = run_->view();
     // Animators first, so the models below draw this frame's poses.
-    run_->animation().set_animators(view.animator_inputs(entities, [](const EntityRecord &) { return true; }, problem));
+    const auto animators = view.animator_inputs(entities, [](const EntityRecord &) { return true; }, problem);
+    run_->animation().set_animators(animators);
+    graph_issues_.update(run_->animation(), animators, entities, problem);
+    timer.to(FramePart::Animators);
     runtime::ScenePartsOptions options = limits_;
     options.shown = nullptr;
     options.outline = nullptr;
     // Drawn between the last two ticks (Milestone 10), unless the host wants the tick itself.
     options.debris = interpolate_ ? run_->drawn_debris() : run_->physics().debris();
     if (interpolate_) options.world = [this](EntityId id) { return run_->drawn_world(id); };
-    auto parts = runtime::scene_parts(view, entities, options, problem);
-    if (const auto *g = run_->game()) run_->horde_drawing().add(parts, view, *g, problem);
-    run_->particles().set_emitters(view.emitter_inputs(entities, [](EntityId) { return true; }, problem));
+    // Poses, ragdolls, the horde and emitters too (Milestone 11): the frame's view draws them between the ticks.
+    const auto shown = interpolate_ ? run_->frame_view() : view;
+    auto parts = runtime::scene_parts(shown, entities, options, problem);
+    if (const auto *g = run_->game()) run_->horde_drawing().add(parts, shown, *g, problem, interpolate_ ? run_->interpolation_alpha() : 1.0);
+    timer.to(FramePart::Parts);
+    run_->particles().set_emitters(shown.emitter_inputs(entities, [](EntityId) { return true; }, problem));
     auto particles = runtime::particle_parts(run_->particles(), content_, problem);
     // A model the scene no longer uses gives its memory back now and then.
     if (++frames_ % 240 == 0 && content_.database()) {
@@ -274,6 +306,7 @@ Result<renderer::Frame> PlayerGame::frame(double aspect) {
         content_.add_references(run_->scene(), used);
         content_.release_unused(used);
     }
+    timer.to(FramePart::Particles);
     // Each run and each scene loaded is a scene of its own to the renderer, which keeps nothing of the last.
     const renderer::FrameStamp stamp{sessions_, run_->bus().revision(), frames_};
     Result<renderer::Frame> drawn = fail(ErrorCode::NotFound, "no camera");
@@ -295,6 +328,26 @@ Result<renderer::Frame> PlayerGame::frame(double aspect) {
         eye.matrix = {1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 4, 10, 1};
         drawn = renderer::extract_frame(run_->scene(), stamp, lens, eye, parts.meshes, parts.lights, parts.environment, false, 1, std::move(particles));
     }
+    timer.to(FramePart::Extract);
+    // Entities physics could not give a body (a hull Box3D refuses, a mesh collider on a moving body...), as the editor
+    // lists them: otherwise such an object just hangs in the air with nothing said.
+    // The list is rebuilt only when physics says it changed, and at most max_physics_problems are named: a district
+    // with thousands of failing bodies must not cost a search of every entity for each of them every frame.
+    const auto &physics = run_->physics();
+    if (!physics_issues_revision_ || *physics_issues_revision_ != physics.issues_revision()) {
+        physics_issues_revision_ = physics.issues_revision();
+        physics_issues_ = physics.issues();
+        physics_issues_total_ = physics_issues_.size();
+        if (physics_issues_.size() > max_physics_problems) physics_issues_.resize(max_physics_problems);
+    }
+    for (const auto &issue : physics_issues_) {
+        // A snapshot lists its entities in ascending id order.
+        const auto found = std::ranges::lower_bound(entities, issue.entity, {}, &EntityRecord::id);
+        const bool named = found != entities.end() && found->id == issue.entity;
+        problem("Physics: " + (named ? found->name : "entity " + std::to_string(issue.entity)) + ": " + issue.message);
+    }
+    if (physics_issues_total_ > physics_issues_.size())
+        problem("Physics: " + std::to_string(physics_issues_total_ - physics_issues_.size()) + " more entities have no body");
     for (const auto &text : current_)
         if (reported_.insert(text).second) messages_.push_back("Content: " + text);
     std::erase_if(reported_, [this](const std::string &text) { return !current_.contains(text); });

@@ -1,0 +1,16 @@
+== district_20000: 0 files under Assets, scene 5572061 bytes
+  headless 1 tick: 814 ms, exit 0, peak 237 MiB; 
+  package: 511 ms, exit 0, peak 52 MiB; pak 5572371 bytes; Packaging District 20000 1.0 into C:\Users\user\AppData\Local\Temp\m12-limits-se\district_20000_pkg: 1 scenes, 0 assets (0 left out as unused), 4 runtime DLLs. | Packaged District 20000: 18 files, 14822132 bytes. | 
+  headless 1 tick from the .pak: 816 ms, exit 0, peak 237 MiB; 
+== district_99993: 0 files under Assets, scene 28002110 bytes
+  headless 1 tick: 3910 ms, exit 0, peak 1153 MiB; 
+  package: 1828 ms, exit 0, peak 226 MiB; pak 28002420 bytes; Packaging District 99993 1.0 into C:\Users\user\AppData\Local\Temp\m12-limits-se\district_99993_pkg: 1 scenes, 0 assets (0 left out as unused), 4 runtime DLLs. | Packaged District 99993: 18 files, 37252182 bytes. | 
+  headless 1 tick from the .pak: 3951 ms, exit 0, peak 1153 MiB; 
+== district_99994: 0 files under Assets, scene 28002396 bytes
+  headless 1 tick: 105 ms, exit 1, peak 60 MiB; The scene district.scene is not valid: Scene entity limit exceeded
+  package: 257 ms, exit 1, peak 62 MiB; pak none bytes;  |  | Package Project: the game cannot be packaged:
+  district.scene: the scene cannot be read: Scene entity limit exceeded
+== big_names: 2 files under Assets, scene 61742410 bytes
+  headless 1 tick: 5071 ms, exit 0, peak 1359 MiB; 
+  package: 2788 ms, exit 0, peak 367 MiB; pak 61743101 bytes; Packaging District 99993 1.0 into C:\Users\user\AppData\Local\Temp\m12-limits-se\big_names_pkg: 1 scenes, 1 assets (0 left out as unused), 4 runtime DLLs. | Packaged District 99993: 18 files, 70992863 bytes. | 
+  headless 1 tick from the .pak: 5223 ms, exit 0, peak 1359 MiB; 

@@ -1,5 +1,6 @@
 #include <engine/player/run_logs.h>
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <string>
 
@@ -86,11 +87,17 @@ void PerformanceLog::rendered(bool drawn, std::chrono::nanoseconds took, std::ch
     pending_update += update; pending_build += build; pending_render += took; pending_scripts += scripts;
     if (!drawn) return;
     const auto now = std::chrono::steady_clock::now();
-    if (frames++ > 10) { // Skips start-up frames.
+    ++frames;
+    if (frames == 1) first_frame_ms = std::chrono::duration<double, std::milli>(now - began).count();
+    if (frames == uncounted_frames) counted_from_ms = std::chrono::duration<double, std::milli>(now - began).count();
+    if (frames > uncounted_frames) { // Skips start-up frames.
         const float frame = std::chrono::duration<float, std::milli>(now - last_drawn).count();
         frame_ms.push_back(frame);
         cpu_frame_ms.push_back(std::chrono::duration<float, std::milli>(pending_update + pending_build + pending_render).count());
         script_frame_ms.push_back(std::chrono::duration<float, std::milli>(pending_scripts).count());
+        counted_update_ms += std::chrono::duration<double, std::milli>(pending_update).count();
+        counted_build_ms += std::chrono::duration<double, std::milli>(pending_build).count();
+        counted_render_ms += std::chrono::duration<double, std::milli>(pending_render).count();
         if (frame > 100 && ++slow_frames <= 16) slow_at_s.push_back(std::chrono::duration<double>(now - began).count());
         if (frame > slowest) {
             const auto ms = [](std::chrono::nanoseconds t) { return std::chrono::duration<double, std::milli>(t).count(); };
@@ -106,11 +113,25 @@ void PerformanceLog::rendered(bool drawn, std::chrono::nanoseconds took, std::ch
     skinned_peak = std::max(skinned_peak, stats.skinned);
     posed_peak = std::max(posed_peak, stats.posed);
     animators_peak = std::max(animators_peak, animators);
+    stream_flushes_peak = std::max(stream_flushes_peak, stats.stream_flushes);
+    stream_flushes_total += stats.stream_flushes;
+    renderables_peak = std::max(renderables_peak, stats.renderables);
+    instance_renderables_peak = std::max(instance_renderables_peak, stats.instance_renderables);
+    instances_drawn_total += double(stats.instances_drawn);
+    instances_casting_total += double(stats.instances_casting);
+    instance_draws_total += double(stats.instance_draws);
+    object_triangles_total += double(stats.object_triangles);
+    object_triangles_full_total += double(stats.object_triangles_full);
+    instance_triangles_total += double(stats.instance_triangles);
+    instance_triangles_full_total += double(stats.instance_triangles_full);
+    instance_shadow_triangles_total += double(stats.instance_shadow_triangles);
+    instance_shadow_triangles_full_total += double(stats.instance_shadow_triangles_full);
     last = stats; bodies = body_count;
 }
 
-void PerformanceLog::write(const std::filesystem::path &path, const runtime::SimulationTiming &timing, std::size_t script_instances) {
+bool PerformanceLog::write(const std::filesystem::path &path, const runtime::SimulationTiming &timing, std::size_t script_instances, const runtime::FrameTiming *built) {
     std::ofstream out(path);
+    if (!out) return false;
     // Mean, p99 and max of a per-frame series, sorting it.
     const auto spread = [](std::vector<float> &v) {
         std::sort(v.begin(), v.end());
@@ -128,7 +149,7 @@ void PerformanceLog::write(const std::filesystem::path &path, const runtime::Sim
     const double mean = frame_ms.empty() ? 0.0 : total / double(frame_ms.size());
     const auto ms = [](std::chrono::nanoseconds t) { return std::chrono::duration<double, std::milli>(t).count(); };
     out << "startup_ms " << ms(startup) << "\nframes_drawn " << frames << "\nloops " << loops
-        << "\nframe_ms_mean " << mean << "\nframe_ms_p50 " << percentile(0.5) << "\nframe_ms_p99 " << percentile(0.99) << "\nframe_ms_max " << percentile(1.0)
+        << "\nframe_ms_mean " << mean << "\nframe_ms_p50 " << percentile(0.5) << "\nframe_ms_p95 " << percentile(0.95) << "\nframe_ms_p99 " << percentile(0.99) << "\nframe_ms_max " << percentile(1.0)
         << "\nfps_mean " << (mean > 0 ? 1000.0 / mean : 0.0) << "\nfps_p99 " << (percentile(0.99) > 0 ? 1000.0 / percentile(0.99) : 0.0)
         << "\nframes_over_100ms " << slow_frames << "\nframes_over_100ms_at_s ";
     for (std::size_t i = 0; i < slow_at_s.size(); ++i) out << (i ? "," : "") << slow_at_s[i];
@@ -139,16 +160,51 @@ void PerformanceLog::write(const std::filesystem::path &path, const runtime::Sim
         << "\nrender_submit_ms_mean " << (frames ? render_ms_total / double(frames) : 0.0)
         << "\ncpu_frame_ms_mean " << cpu[0] << "\ncpu_frame_ms_p99 " << cpu[1] << "\ncpu_frame_ms_max " << cpu[2]
         << "\ngpu_frame_ms_mean " << (gpu_samples ? gpu_ms_total / double(gpu_samples) : 0.0)
-        << "\nticks " << timing.ticks << "\nphysics_step_ms_mean " << per_tick(timing.physics) << "\nphysics_step_ms_max " << ms(timing.physics_max)
+        << "\nticks " << timing.ticks << "\nslow_motion_updates " << timing.slow_updates
+        << "\nslow_motion_dropped_s " << std::chrono::duration<double>(timing.dropped).count() << "\nphysics_step_ms_mean " << per_tick(timing.physics) << "\nphysics_step_ms_max " << ms(timing.physics_max)
         << "\ngameplay_tick_ms_mean " << per_tick(timing.gameplay)
         << "\nscript_instances " << script_instances << "\nscript_tick_ms_mean " << per_tick(timing.scripts) << "\nscript_tick_ms_max " << ms(timing.scripts_max)
         << "\nscript_frame_ms_mean " << script[0] << "\nscript_frame_ms_p99 " << script[1] << "\nscript_frame_ms_max " << script[2]
         << "\nanimation_tick_ms_mean " << per_tick(timing.animation) << "\nanimation_tick_ms_max " << ms(timing.animation_max)
+        << "\nhorde_step_ms_mean " << per_tick(timing.horde) << "\nhorde_step_ms_max " << ms(timing.horde_max)
+        << "\nhorde_navigation_ms_mean " << per_tick(timing.horde_navigation) << "\nhorde_navigation_ms_max " << ms(timing.horde_navigation_max)
         << "\nparticle_update_ms_mean " << (timing.effect_updates ? ms(timing.effects) / double(timing.effect_updates) : 0.0) << "\nparticle_update_ms_max " << ms(timing.effects_max)
         << "\nparticles_drawn_mean " << (frames ? particles_total / double(frames) : 0.0) << "\nparticles_drawn_peak " << particles_peak
         << "\nskinned_objects_peak " << skinned_peak << "\nposed_objects_peak " << posed_peak << "\nanimators_peak " << animators_peak
+        << "\ncommand_stream_flushes_peak " << stream_flushes_peak << "\ncommand_stream_flushes_total " << stream_flushes_total
         << "\nbodies " << bodies << "\nobjects " << last.objects << "\nprimitives " << last.parts << "\nlights " << last.lights
         << "\ngpu_asset_meshes " << last.meshes << "\ngpu_asset_textures " << last.textures << "\nmaterial_instances " << last.material_instances << "\nibl_builds " << last.environment_builds << '\n';
+    // Milestone 12, slice 0. The counted frames' CPU time by part, each a mean per drawn frame; then where building the
+    // run's frames went, a mean per frame built (part of ui_and_snapshot); then the start of Play.
+    const double counted = cpu_frame_ms.empty() ? 1.0 : double(cpu_frame_ms.size());
+    out << "counted_frames " << cpu_frame_ms.size() << "\ncounted_update_ms_mean " << counted_update_ms / counted << "\ncounted_ui_and_snapshot_ms_mean "
+        << counted_build_ms / counted << "\ncounted_render_submit_ms_mean " << counted_render_ms / counted << '\n';
+    // Milestone 12, slice 2b: what Filament holds, and what instance sets drew, a mean per drawn frame.
+    const double drawn = frames ? double(frames) : 1.0;
+    out << "renderables_peak " << renderables_peak << "\ninstance_sets " << last.instance_sets << "\ninstances " << last.instances << "\ninstance_renderables_peak "
+        << instance_renderables_peak << "\ninstances_drawn_mean " << instances_drawn_total / drawn << "\ninstances_casting_mean " << instances_casting_total / drawn
+        << "\ninstance_draws_mean " << instance_draws_total / drawn << "\ninstance_uploads " << last.instance_uploads << '\n';
+    // Slice 3: triangles in the levels of detail drawn, and what full detail would take; means in whole triangles.
+    const auto whole = [&](double total) { return std::llround(total / drawn); };
+    out << "object_triangles_mean " << whole(object_triangles_total) << "\nobject_triangles_full_mean " << whole(object_triangles_full_total) << "\ninstance_triangles_mean "
+        << whole(instance_triangles_total) << "\ninstance_triangles_full_mean " << whole(instance_triangles_full_total) << "\ninstance_shadow_triangles_mean "
+        << whole(instance_shadow_triangles_total) << "\ninstance_shadow_triangles_full_mean " << whole(instance_shadow_triangles_full_total) << "\nlevel_switches "
+        << last.level_switches << '\n';
+    if (built && built->frames) {
+        double sum = 0;
+        for (std::size_t i = 0; i < built->parts.size(); ++i) {
+            const double mean_ms = ms(built->parts[i]) / double(built->frames);
+            sum += mean_ms;
+            out << "session_frame_" << runtime::frame_part_names[i] << "_ms_mean " << mean_ms << '\n';
+        }
+        out << "session_frame_ms_mean " << sum << '\n';
+    }
+    if (play_start) {
+        out << "play_start_ms " << ms(*play_start) << "\nplay_first_frame_ms " << ms(*play_start) + first_frame_ms << '\n';
+        if (!cpu_frame_ms.empty()) out << "play_counted_from_ms " << ms(*play_start) + counted_from_ms << '\n';
+    }
+    out.flush();
+    return static_cast<bool>(out);
 }
 
 void write_scene_field(std::ostream &out, std::string_view scene) {

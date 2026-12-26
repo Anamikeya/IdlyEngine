@@ -1,0 +1,38 @@
+== pattern1000 (mode=pattern, arg=1000), 2 ticks
+wall@1 968 ms, wall@2 1726 ms, extra per tick 757.1 ms, peak working set 11 MiB, exit 0
+script_error_count 0
+  instance 5 /Game/Scripts/Sandbox: {"mode": "pattern", "arg": 1000, "ticks": 2, "note": "nil"}
+  instance 6 /Game/Scripts/Victim: {"ticks": 2, "kept": 100}
+== pattern2000 (mode=pattern, arg=2000), 2 ticks
+wall@1 6744 ms, wall@2 12865 ms, extra per tick 6121.1 ms, peak working set 11 MiB, exit 0
+script_error_count 0
+  instance 5 /Game/Scripts/Sandbox: {"mode": "pattern", "arg": 2000, "ticks": 2, "note": "nil"}
+  instance 6 /Game/Scripts/Victim: {"ticks": 2, "kept": 100}
+== near_x16 (mode=near, arg=4900000, copies=16), 60 ticks
+wall@1 1019 ms, wall@60 37452 ms, extra per tick 617.5 ms, peak working set 12 MiB, exit 0
+script_error_count 0
+  instance 5 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 6 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 7 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 8 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 9 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 10 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 11 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 12 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 13 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 14 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 15 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 16 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 17 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 18 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 19 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 20 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 21 /Game/Scripts/Victim: {"ticks": 60, "kept": 100}
+== near_x4 (mode=near, arg=4900000, copies=4), 60 ticks
+wall@1 259 ms, wall@60 9297 ms, extra per tick 153.2 ms, peak working set 11 MiB, exit 0
+script_error_count 0
+  instance 5 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 6 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 7 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 8 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 9 /Game/Scripts/Victim: {"ticks": 60, "kept": 100}

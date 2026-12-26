@@ -1,0 +1,14 @@
+﻿program: D:\AI\GameEngine-Integration\build-m8-windows-msvc-release\bin\networking_gns_tests.exe --run replication_four_players_over_gns_with_loss_and_lag
+exit code: 0
+samples: 24257
+UDP endpoints owned by the process:
+  127.0.0.1:29641
+  127.0.0.1:50424
+  127.0.0.1:50425
+  127.0.0.1:50426
+output:
+[info] Ana: 142 checks, worst error 0.006 m, view at most 6.1 ticks behind the host
+[info] Ben: 96 checks, worst error 0.006 m, view at most 6.1 ticks behind the host
+[info] Cat: 110 checks, worst error 0.006 m, view at most 6.1 ticks behind the host
+[info] 240 ticks, 160 snapshots, 194 bytes per snapshot to all clients
+[PASS] replication_four_players_over_gns_with_loss_and_lag (8024.95 ms)

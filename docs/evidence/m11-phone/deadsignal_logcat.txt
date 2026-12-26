@@ -1,0 +1,21 @@
+12-16 16:36:04.184 I/DeadSignal(  523): Graphics: scale 0.60, msaa 1, fxaa 1, shadows up to 1 within 30 m
+12-16 16:36:04.715 I/DeadSignal(  523): Dead Signal opened
+12-16 16:36:04.847 I/Filament(  523): FEngine (64 bits) created at 0xb400007aee801180 (threading is enabled)
+12-16 16:36:04.850 I/Filament(  523): FEngine resolved backend: OpenGL
+12-16 16:36:04.875 I/Filament(  523): [Qualcomm], [Adreno (TM) 611], [OpenGL ES 3.2 V@0762.43 (GIT@3e46547c6d, I05d4d500aa, 1763457967) (Date:11/18/25)], [OpenGL ES GLSL ES 3.20]
+12-16 16:36:04.876 I/Filament(  523): Feature level: 2
+12-16 16:36:04.876 I/Filament(  523): Active workarounds: 
+12-16 16:36:04.876 I/Filament(  523): dont_use_timer_query
+12-16 16:36:04.876 I/Filament(  523): disable_blit_into_texture_array
+12-16 16:36:04.876 I/Filament(  523): split_easu
+12-16 16:36:04.876 I/Filament(  523): allow_read_only_ancillary_feedback_loop
+12-16 16:36:04.876 I/Filament(  523): enable_initialize_non_used_uniform_array
+12-16 16:36:04.876 I/Filament(  523): disable_es2_srgb_ext
+12-16 16:36:04.891 I/Filament(  523): Backend feature level: 2
+12-16 16:36:04.891 I/Filament(  523): FEngine feature level: 1
+12-16 16:36:04.920 I/DeadSignal(  523): Renderer started on a 1640x720 window
+12-16 16:36:08.129 I/DeadSignal(  523): First frame after 3967 ms, 1640x720
+12-16 16:36:08.129 I/DeadSignal(  523): The system bars are hidden
+12-16 16:36:14.163 I/DeadSignal(  523): 34.7 fps, screen 0, no game; ms a frame: update 0.0, ui 1.6, build 3.9, render 11.8
+12-16 16:36:24.169 I/DeadSignal(  523): 59.8 fps, screen 0, no game; ms a frame: update 0.0, ui 1.5, build 2.2, render 4.6
+12-16 16:36:34.164 I/DeadSignal(  523): 59.8 fps, screen 0, no game; ms a frame: update 0.0, ui 1.5, build 2.2, render 4.9

@@ -8,8 +8,9 @@ An agent-first C++20 game engine for Windows (MSVC) and Android (arm64): Filamen
 ozz-animation, Lua 5.4 through sol2, an ImGui editor, a standalone player, packaging, LAN networking over
 GameNetworkingSockets (GNS). All content is plain text, so code can read and write it.
 
-Milestones run in order; the current one is in the newest `docs/MILESTONE_<N>_PLAN.md` (Milestone 10: an agent
-toolkit and a third-person core). Reports `docs/MILESTONE_<N>_REPORT.md` say what was done and what was not.
+Milestones run in order; the current one is in the newest `docs/MILESTONE_<N>_PLAN.md` (Milestone 11: the
+animation graph, the shooter's player on `CharacterMover`, drawing between ticks, touch for a game's own input).
+Reports `docs/MILESTONE_<N>_REPORT.md` say what was done and what was not.
 
 ## Layout
 
@@ -24,7 +25,7 @@ toolkit and a third-person core). Reports `docs/MILESTONE_<N>_REPORT.md` say wha
 | `Engine/Gameplay` | `game.h`: the built-in rules driven by `BEHAVIOR` records (player, weapon, enemy, pickup, mover, horde_spawner...); `character_mover.h` (a kinematic capsule on Box3D's mover queries, the `character_mover` behavior); `third_person_camera.h` (orbit, shoulder and spring arm, the `third_person_camera` behavior); `input.h` (actions, axes, `Game.project` bindings, `InputMap` from keys, mouse and a gamepad; `src/input.cpp`) |
 | `Engine/Assets` | `engine::assets`: asset database, `.meta` ids, importers (glTF, OBJ, images, `.material`, `.effect`), content packs, virtual paths |
 | `Engine/Effects` | CPU particles from `.effect` assets, visual only |
-| `Engine/Animation` | Skeletal animation on ozz (poses for skinning; never stored in the scene) |
+| `Engine/Animation` | Skeletal animation on ozz (poses for skinning; never stored in the scene); `.animgraph` graphs run here (fade stack, 1D blend spaces, parameters, transitions; Milestone 11) |
 | `Engine/Horde` | Crowds simulated as one group (flow field, spatial hash), plain C++ |
 | `Engine/Scripting` | Lua runtime, sandbox and per-entity script instances (`script_world.h`); bindings in `src/script_runtime.cpp` |
 | `Engine/Runtime` | `play_session.h` (a running game, shared by the editor's Play and the player), `transform_history.h` (render interpolation: frames drawn between the last two ticks), `project_settings.h` (`Game.project`), `project_templates.h` |
@@ -34,7 +35,7 @@ toolkit and a third-person core). Reports `docs/MILESTONE_<N>_REPORT.md` say wha
 | `Engine/Networking` | `engine::networking` (transports, connection manager, replication, LAN beacon); `engine::networking_gns` when GNS is on |
 | `Engine/Remote` | `engine::remote`: what programs outside the engine read (Milestone 10): JSON (writer, strict reader), PNG encoding, JSON-RPC, the MCP tool table, the named pipe and discovery files; `engine_mcp.exe`, the MCP relay (`docs/MCP.md`). Tests in `Tests/Remote`; the editor's end (`RemoteTools.hpp`) in `Tests/Editor/editor_remote_tests.cpp` |
 | `Engine/OnlineServices` | `engine::online_services`: identity interface, `NullOnlineService` only |
-| `Engine/Android` | NativeActivity host, touch input, APK assembly (`gameengine_add_apk`); built only by the Android build |
+| `Engine/Android` | NativeActivity host, Android's touch events, APK assembly (`gameengine_add_apk`: `physics_shooter_apk`, `third_person_apk`); built only by the Android build. The touch tracking and controls are platform-free in `Engine/Gameplay` (`touch_fingers.h`, `touch_controls.h`), tested on Windows |
 | `Templates/` | New-project templates: `<id>/Template.txt` plus a project folder (Blank and Third Person have their own; Physics Shooter and Horde point at the sample). `ThirdPerson/tools/generate_project.py` writes Third Person's level, materials and rock |
 | `Samples/PhysicsShooter` | The reference project: first-person arena, scripts, ragdolls, effects, hordes. `tools/*.py` generate its scenes |
 | `Games/DeadSignal` | Milestone 8's 1-4 player zombie game (Windows and Android, GNS); `project/` is its content, `tools/generate_project.py` writes it |
@@ -67,15 +68,16 @@ cmd /c "tools\msvc.cmd cmake --preset windows-msvc-release -B build-m11-windows-
   binds a UDP socket to a non-loopback address; a rule is per program path, so every new build folder asks again.
   Tests that open sockets bind 127.0.0.1: GNS listen sockets through `GnsConfig::listen_address = "127.0.0.1"`, the
   LAN beacon test through `BeaconListener::create(port, "127.0.0.1")`. GNS's *client* sockets
-  (`ConnectByIPAddress`) still bind 0.0.0.0 on an ephemeral port and GNS has no option to change that, so the six
-  `networking_gns_tests` cases that connect may still raise the prompt from a new folder: run `-L gns` only in the
-  working folder (its programs are already allowed), and never from a new one; use `-LE gns` there. A prompt is the
-  user's to answer; never click it, and say so in the report.
+  (`ConnectByIPAddress`) bound 0.0.0.0 in GNS as shipped; since Milestone 11 a patched copy of GNS's socket thread
+  (`cmake/thirdparty/gns_loopback`, made at configure time; resources untouched) binds loopback when the remote is
+  loopback, and `gns_client_to_loopback_binds_only_loopback` checks it (`docs/evidence/m11-firewall/`). No run from a
+  new folder has confirmed that no prompt appears, so still run `-L gns` in the working folder and `-LE gns` in a new
+  one. A prompt is the user's to answer; never click it, and say so in the report.
 
 - Presets (`CMakePresets.json`): `windows-msvc-debug`, `windows-msvc-release`, `windows-msvc-ci` (RelWithDebInfo,
   warnings as errors, strict dependency lock), `linux-gcc-debug` (unverified), `android-arm64-release`. Presets put
   output in `build/<preset>`; this machine uses `-B build-<tag>-<preset>` folders instead (both are gitignored).
-- `GAMEENGINE_WITH_GNS` is OFF by default. Without it `networking_gns_tests` (8 tests) and the `dead_signal` game are
+- `GAMEENGINE_WITH_GNS` is OFF by default. Without it `networking_gns_tests` (9 tests) and the `dead_signal` game are
   not built. Keep it ON in the working folder.
 - Other options: `GAMEENGINE_WITH_PHYSICS`, `_ANIMATION`, `_SCRIPTING`, `GAMEENGINE_BUILD_EDITOR` (all ON),
   `GAMEENGINE_WARNINGS_AS_ERRORS`. See `docs/build/building.md`.
@@ -96,7 +98,7 @@ cmd /c "tools\android.cmd cmake --preset android-arm64-release -B build-m8-andro
 cmd /c "tools\android.cmd cmake --build build-m8-android-arm64 > android.log 2>&1"
 ```
 
-APKs land in `build-m8-android-arm64/apk/` (`physics_shooter_apk`, `dead_signal_apk`). Device tests:
+APKs land in `build-m8-android-arm64/apk/` (`physics_shooter_apk`, `third_person_apk`, `dead_signal_apk`). Device tests:
 `powershell -File cmake/scripts/run_android_tests.ps1 -BuildDir build-m8-android-arm64`. The phone is only reachable
 when the user has paired it; installing a new app needs the user's tap on the phone.
 
@@ -115,7 +117,8 @@ cmd /c "tools\msvc.cmd ctest --test-dir build-m8-windows-msvc-release -R editor_
 - One program by hand, from its `bin` folder (from the repo root some tests leave `*_tmp` folders behind):
   `.\scripting_tests.exe --list`, `.\scripting_tests.exe --run <case>`, or no arguments for every case.
 - Add a test program with `gameengine_add_test_executable(<name> LABELS ... SOURCES ... LIBRARIES ...)` in
-  `Tests/CMakeLists.txt`. Never remove or weaken an existing test.
+  `Tests/CMakeLists.txt`. Never remove or weaken an existing test. A case that asserts a time goes in its
+  `SERIAL_CASES ...` too: CTest then runs it with no other test beside it.
 
 Writing tests (`#include <engine/test/test.h>`):
 
@@ -160,8 +163,11 @@ LIGHT <id> <directional|point|spot> <r g b> <intensity> <range> <inner deg> <out
 BODY <id> <static|kinematic|dynamic> <vel xyz> <angvel xyz> <lin damp> <ang damp> <gravity> <sleep> <bullet> <lock rot>
 COLLIDER <id> <box|sphere|capsule|mesh|hull> <center xyz> <rot xyzw> <half extents xyz> <radius> <half height> <density> <friction> <restitution> <sensor> <events> <category> <mask> [<model ref>, mesh and hull only]
 ENVIRONMENT, EMITTER, ANIMATOR, ATTACH, RAGDOLL, RAGBONE   see the writer for their fields
+ANIMGRAPH <id> <graph ref>                              an animator's .animgraph; only with a graph, needs the ANIMATOR (M11)
 BEHAVIOR <id> <type> <n> <key value>...                 built-in game rules (Engine/Gameplay/src/game.cpp)
 SCRIPT <id> <script ref> <n> <name value>...            values: n 1.5 | b 1 | t "text" | v x y z | c r g b a | e <entity id> | a <ref>
+INSTANCES <id> <none|box|hull|mesh> <shadows 0|1> <n>    then n lines I <px py pz> <qx qy qz qw> <sx sy sz>: the entity's MESH placed n times;
+                                                        one record in COMPONENTS, its I lines not counted (M12)
 ```
 
 An asset ref is `-` (none) or `<16 hex digit id> "<path>"`, e.g. `8167b41c20f16e69 "materials/glass.material"`.
@@ -170,24 +176,31 @@ test or the editor. `*.scene.editor` files are one person's view state, never co
 
 **`.meta`** beside every asset: `version = 1`, `id = <16 hex>` and import settings (`parse_meta` in
 `Engine/Assets/src/importers.cpp`). The id is what scenes reference; keep it when moving files. Without a `.meta` the
-id is derived from the path. The generators derive ids from the path (SHA-1, first 16 hex digits).
+id is derived from the path. The generators derive ids from the path (SHA-1, first 16 hex digits). A model's levels of
+detail are opt-in there: `lod.count` (1 to 4, default 1), `lod.ratio`, `lod.error` (Milestone 12; `docs/architecture/007`).
 
 **`.material`**: `ENGINE_MATERIAL 1`, then `key value` lines (`base_color r g b a`, `metallic`, `roughness`,
 `emissive`, `alpha_mode`, `uv_scale`, `*_map <ref or ->`...). **`.effect`**: `ENGINE_EFFECT 1`, then `duration`,
 `rate`, `burst`, `lifetime`, `speed`, `size`, `color` keys and so on. Both parsed in `Engine/Assets/src/importers.cpp`;
-copy an existing file from `Samples/PhysicsShooter/Assets` as a starting point.
+copy an existing file from `Samples/PhysicsShooter/Assets` as a starting point. **`.animgraph`** (Milestone 11):
+`ENGINE_ANIMGRAPH 1`, then `param`, `blend`, `start`, `state`, `point` and `transition` lines naming clips by name
+(`Engine/Assets/src/animgraph.cpp`; the format and an example in `docs/architecture/006-scene-format.md`).
 
 **`Game.project`** (`Engine/Runtime/src/project_settings.cpp`): `ENGINE_PROJECT 1`, then `name "..."` and
 `start_scene "..."` (required), `version`, `package_scene` (repeatable), `credits`, `window <w> <h>`,
 `fullscreen 0|1`, `vsync 0|1`, `engine <release>`, `template "..."`, and the game's input (repeatable, Milestone 10):
 `input_action "Jump" key:Space pad:A`, `input_axis "move_y" keys:S,W pad:LeftY- dead_zone 0.2 scale 1 invert 0`
-(names and bindings in `docs/PLAYER.md`, "Input"; none at all: the shooter's fixed actions and keys).
+(names and bindings in `docs/PLAYER.md`, "Input"; none at all: the shooter's fixed actions and keys), and the phone's
+touch controls naming them (Milestone 11, optional; `gameplay/touch_controls.h`): `touch_stick left move_x move_y sprint
+"Sprint"`, `touch_look look_x look_y scale 1`, `touch_button "Roll" at 168 52 radius 28 label "ROLL"` (none: a layout
+made from the bindings; `docs/PLAYER.md`, "Touch controls").
 
 **Templates**: `Templates/<id>/Template.txt` (`TEMPLATE 1`, `name`, `description`, `project`, optional `picture`,
 `order`, `start_scene`; see `project_templates.h`). A new project is a copy (`create_project_from_template`, or
 File > Project Browser in the editor) and keeps every asset id. A template's `.mcp.json` whose command is
 `"engine_mcp.exe"` gets the full path of the relay beside the editor in the copy. Third Person
-(`Templates/ThirdPerson/Project`) has its own input lines, scripts, a `README.md` and a recorded walk to its goal
+(`Templates/ThirdPerson/Project`) has its own input lines, scripts, an animation graph
+(`Assets/Animation/Character.animgraph`, Milestone 11), a `README.md` and a recorded walk to its goal
 (`Tests/walk_to_goal.txt`, played by `project_template_tests`).
 
 **Line endings:** LF everywhere (`core.autocrlf=false`; `.gitattributes` only pins `docs/EDITOR_SHORTCUTS.md`).
@@ -199,17 +212,26 @@ before a report; PowerShell `Set-Content`/`>` rewrite them, so use the Edit and 
 - **Every scene change goes through `EditorSession::execute` (the `CommandBus`)** so it is one named undo step. Never
   write `Scene` components directly from editor or tool code. Several commands that belong together are one
   `execute(span, label)` transaction.
+- Code that runs every frame reads the scene with `Scene::view`, `for_each`, `ids` and `children_of`, not `snapshot()`
+  (it copies every entity), and keeps lists keyed on `structure_revision()` (Milestone 12).
+- An instance set with only some placements selected is in `selected()` too: code that acts on whole entities asks
+  `selected().wholly(id)` or `selection_roots()`, and `selected_instances()` for the placements (Milestone 12, slice 2c).
 - `EditorSession` runs without a window, so editor behaviour is tested headless (`Tests/Editor/*`).
 - `engine_editor.exe` switches (`Engine/Editor/src/Main.cpp`):
   `--project <folder>`, `--scene <file>`, `--sample`, `--browser`, `--projects-dir <folder>`, `--config-dir <folder>`,
-  `--screenshot <file.ppm>` (with `--screenshot-frame <n>`, `--select <entity name>`, `--panel <panel title>`,
+  `--screenshot <file.ppm>` (with `--screenshot-frame <n>`, `--select <entity name>` and `--select-instance <index>` of a set, `--panel <panel title>`,
   `--run <command id>` repeatable, e.g. `Window.Horde`), `--game-log <file>`, `--perf-log <file>`,
   `--perf-run <seconds>` (needs `--scene` and `--perf-log`), `--ui-map <file>`, `--dump-shortcuts <file>`,
   `--package <project> <folder>` (no window), `--smoke`, `--render-test <folder>`, `--horde-skinned <n>`,
   `--mcp` (MCP control on for the session: the pipe and discovery file of `docs/MCP.md`; off by default),
   `--mcp-dir <folder>` (where that discovery file goes; tests use a scratch folder), `--hidden` (tests: the window is
-  made but never shown or focused, no settings are read, crashes and aborts show no dialog). `--project` alone opens a
-  starter scene, not the project's `start_scene`: add `--scene <project>/Scenes/<file>` to open one.
+  made but never shown or focused, no settings are read, crashes and aborts show no dialog). The scene it starts with
+  (Milestone 11, `EditorSession::open_startup_scene`): `--scene` wins; else, with `--project` and a readable
+  `Game.project` whose `start_scene` exists, that scene; else a starter cube (`--smoke` always gets the cube). A
+  `--scene` alone opens its own project first, and is not loaded if that project refuses. Undo History is empty after
+  a scene opened this way (and `--sample`'s, the Project Browser's and File > Open Project's); the cube's "Create Cube"
+  step is kept, so real-input scripts that start on a scratch project with no `Game.project` still get the cube and
+  its step.
 - `engine_mcp.exe` (console, the MCP relay a client starts): `--project <folder>`, `--discovery-dir <folder>`,
   `--call-timeout <seconds>`, `--version`. stdout carries only JSON-RPC; tests run it with `--discovery-dir` in a
   scratch folder and serve the editor's end in-process (`McpServer`), or start the real editor with
@@ -218,7 +240,8 @@ before a report; PowerShell `Set-Content`/`>` rewrite them, so use the Edit and 
   `--perf-run`, `--ui-map`, `--capture-dir`, `--no-dialogs` (`docs/PLAYER.md`).
 - Headless player, no window (`docs/PLAYER.md`, "Headless"): `engine_player.exe --headless [<project folder or .pak>]`
   with `--scene <file>`, `--ticks <n>` (default 600), `--input <file>` (`tick 30-90: hold MoveForward Fire`,
-  `tick 40: press Jump`, `tick 1-60: look 2.5 0`, `tick 50: axis move_y 0.5`), `--state <file.json>` (else stdout), `--state-every <n>`,
+  `tick 40: press Jump`, `tick 1-60: look 2.5 0`, `tick 50: axis move_y 0.5`, `tick 60: touch "Roll"`,
+  `tick 70: stick move 0 0.5`), `--state <file.json>` (else stdout), `--state-every <n>`,
   `--capture <file.png>` with `--capture-tick <n>` (drawn in a window created hidden, never shown or focused).
   Deterministic: the same game, input and ticks give the same JSON. Errors on stderr, exit code 1, no dialogs. From
   PowerShell pipe its output (`| Out-Null`) or it is not waited for.
@@ -239,7 +262,7 @@ update the stub with every binding you add or change.
 ## Working rules
 
 - **Never merge into `main` or push** without the user's explicit approval for that merge or push.
-- Work on the milestone branch (`milestone-10` now) and commit each finished, tested slice there; nothing is
+- Work on the milestone branch (`milestone-11` now) and commit each finished, tested slice there; nothing is
   committed to `main` directly.
 - **Real input** (moving the user's mouse or pressing keys) only through `Tests/RealInput/InputDriver.psm1` and scripts
   built on it: it waits for an idle desktop and stops when the target loses focus, the cursor moves or another window

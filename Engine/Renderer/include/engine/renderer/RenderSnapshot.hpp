@@ -84,6 +84,22 @@ struct Crowd {
     std::vector<CrowdInstance> instances;
 };
 inline constexpr std::size_t max_crowd_instances = 4096;
+// The binding's mesh placed many times (Milestone 12, slice 2b): an entity's InstancesComponent, as the renderer takes it.
+// One object of the frame, however many placements: they are shared with the scene, never copied, and a set whose list is
+// the one last drawn costs the renderer no upload. Placements are relative to the binding's transform. A skinned mesh is
+// drawn as it rests; the binding's pose is not used.
+// What the editor says of single placements of a set (slice 2c), by index, each list ascending and within the set.
+struct InstanceMarks {
+    std::vector<std::uint32_t> hidden;    // Not drawn, and they shade nothing.
+    std::vector<std::uint32_t> selected;  // Outlined, each alone. An outline of the whole binding goes before these.
+    std::optional<std::uint32_t> primary; // The selected one outlined as Outline::Primary.
+    bool operator==(const InstanceMarks &) const = default;
+};
+struct InstanceSet {
+    InstanceList placements;
+    bool cast_shadows = true;
+    std::shared_ptr<const InstanceMarks> marks; // Null: none.
+};
 // A selection outline: the editor's highlight, drawn around the object's silhouette and never across it (slice 7).
 enum class Outline : std::uint8_t { None, Selected, Primary };
 struct MeshBinding {
@@ -98,6 +114,7 @@ struct MeshBinding {
     std::optional<WorldTransform> world;
     Outline outline = Outline::None;
     std::shared_ptr<const Crowd> crowd; // Set: drawn as a crowd (Milestone 9).
+    std::shared_ptr<const InstanceSet> instances; // Set: drawn at each placement, not at the entity (Milestone 12).
 };
 struct PerspectiveCamera {
     EntityId entity = 0;
@@ -127,6 +144,7 @@ struct RenderObject {
     Pose pose;
     Outline outline = Outline::None;
     std::shared_ptr<const Crowd> crowd;
+    std::shared_ptr<const InstanceSet> instances;
 };
 struct RenderLight {
     EntityId entity;
@@ -208,4 +226,21 @@ Result<Frame> extract_frame(const Scene &, FrameStamp, const PerspectiveCamera &
 // and the total capped at max_frame_particles. Throws nothing.
 inline constexpr std::size_t max_frame_particles = 200000;
 std::vector<RenderParticles> clean_particles(std::vector<RenderParticles> particles);
+
+// ---- What Filament can light and shadow of a frame (Milestone 12, fix F5; LIMITS.md issue 16) ----
+// Filament keeps the 255 point and spot lights nearest the camera among those whose range reaches the view; the rest light
+// nothing. Shadows: one directional light gets them; point and spot lights share 60 shadow maps (64 less the sun's
+// cascades), a point light taking 6 and a spot light 1, and those past that cast none.
+inline constexpr std::size_t max_lights_in_view = 255;
+inline constexpr std::size_t max_punctual_shadow_maps = 60;
+struct LightLoad {
+    std::size_t in_view = 0;               // Point and spot lights whose range reaches the camera's frustum.
+    std::size_t shadow_maps = 0;           // Shadow maps the shadow-casting ones among them ask for.
+    std::size_t shadowed_directional = 0;  // Directional lights that cast shadows.
+};
+// A sphere of the light's range against the frustum: a spot light pointing away still counts, as for Filament's
+// shadow maps, so this can count a few more than Filament lights. Throws nothing.
+LightLoad light_load(const FrameSnapshot &frame);
+// What a load past those limits leaves out, one line each; empty within them.
+std::vector<std::string> light_load_problems(const LightLoad &load);
 } // namespace engine::renderer

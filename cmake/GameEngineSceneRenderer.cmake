@@ -100,10 +100,13 @@ macro(gameengine_add_scene_renderer)
 		set(_sr_matc matc)
 	endif()
 	set(EDITOR_MATERIALS)
-	foreach(name ui grid selection_mask selection_outline crowd)
+	# What materials #include: matc reads it, the build has to be told.
+	set(_sr_surface "${_sr_renderer}/materials/pbr_surface.glsl")
+	set(_sr_placement "${_sr_renderer}/materials/instance_placement.glsl")
+	foreach(name ui grid selection_mask selection_mask_instanced selection_outline crowd)
 		add_custom_command(OUTPUT "${MATERIAL_DIR}/${name}.filamat"
 			COMMAND "${_sr_matc}" -p ${_sr_matc_platform} -a opengl -o "${MATERIAL_DIR}/${name}.filamat" "${_sr_renderer}/materials/${name}.mat"
-			DEPENDS ${_sr_matc} "${_sr_renderer}/materials/${name}.mat" VERBATIM)
+			DEPENDS ${_sr_matc} "${_sr_renderer}/materials/${name}.mat" "${_sr_placement}" VERBATIM)
 		list(APPEND EDITOR_MATERIALS "${MATERIAL_DIR}/${name}.filamat")
 	endforeach()
 	# One Filament material per blend mode; everything else is set per material instance.
@@ -114,8 +117,13 @@ macro(gameengine_add_scene_renderer)
 		endif()
 		add_custom_command(OUTPUT "${MATERIAL_DIR}/pbr_${blending}.filamat"
 			COMMAND "${_sr_matc}" -p ${_sr_matc_platform} -a opengl "-TBLENDING=${blending}" "-TTRANSPARENCY=${transparency}" -o "${MATERIAL_DIR}/pbr_${blending}.filamat" "${_sr_renderer}/materials/pbr.mat"
-			DEPENDS ${_sr_matc} "${_sr_renderer}/materials/pbr.mat" VERBATIM)
+			DEPENDS ${_sr_matc} "${_sr_renderer}/materials/pbr.mat" "${_sr_surface}" VERBATIM)
 		list(APPEND EDITOR_MATERIALS "${MATERIAL_DIR}/pbr_${blending}.filamat")
+		# The same for instance sets (Milestone 12).
+		add_custom_command(OUTPUT "${MATERIAL_DIR}/pbr_instanced_${blending}.filamat"
+			COMMAND "${_sr_matc}" -p ${_sr_matc_platform} -a opengl "-TBLENDING=${blending}" -o "${MATERIAL_DIR}/pbr_instanced_${blending}.filamat" "${_sr_renderer}/materials/pbr_instanced.mat"
+			DEPENDS ${_sr_matc} "${_sr_renderer}/materials/pbr_instanced.mat" "${_sr_surface}" "${_sr_placement}" VERBATIM)
+		list(APPEND EDITOR_MATERIALS "${MATERIAL_DIR}/pbr_instanced_${blending}.filamat")
 	endforeach()
 	# Particles: one Filament material per blend mode (additive light, alpha over the scene).
 	foreach(blending add transparent)
@@ -146,4 +154,6 @@ macro(gameengine_add_scene_renderer)
 	unset(_sr_matc_platform)
 	unset(_sr_matc)
 	unset(_sr_sources)
+	unset(_sr_surface)
+	unset(_sr_placement)
 endmacro()

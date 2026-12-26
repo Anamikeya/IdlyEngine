@@ -1,0 +1,11 @@
+﻿program: D:\AI\GameEngine-Integration\build-m8-windows-msvc-release\bin\networking_gns_tests.exe --run gns_four_clients_join_and_hear_a_broadcast
+exit code: 0
+samples: 141
+UDP endpoints owned by the process:
+  127.0.0.1:29599
+  127.0.0.1:55571
+  127.0.0.1:55572
+  127.0.0.1:55573
+  127.0.0.1:55574
+output:
+[PASS] gns_four_clients_join_and_hear_a_broadcast (40.12 ms)

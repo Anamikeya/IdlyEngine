@@ -1,0 +1,37 @@
+What the later slices are compared with, and where it comes from.
+
+reference_json/     the headless JSON of the Physics Shooter, the horde arena and Third Person, idle and with input
+reference_scenes/   what the scene writer gave for each of the 11 .scene files in the repository
+ctest_list_*.txt    the names of the tests
+
+Recorded 2026-12-22 from the build of afa0733 (ninja had nothing to do), before this slice changed any file. The plan
+names 7469abc; F1 to F5 and afa0733 landed since. No other commit was checked out or built.
+
+Do they equal 7469abc's?
+- Horde arena: compared. 1,500 ticks with --state-every 300 give SHA-256 16c8a7c4..., the same as a recording the audit made
+  on 2026-12-17 with the 7469abc binaries (command in ../m12-audit/plan_factcheck.md; the file itself was in a scratch
+  folder, not in the repository).
+- Third Person: compared, the final state only. 600 ticks give 4cde9066..., the same as a recording made on 2026-12-21
+  before F1 was built (a scratch file too).
+- Physics Shooter: not compared directly. It follows from the fixes' own records: each of F1 to F5 found its JSON equal, byte
+  for byte, to the build before it (../m12-limits/fixes/F*/runs.txt and F5/headless_json_unchanged.txt), and afa0733 only
+  writes out float conversions the compiler made already.
+- The runs with input (shooter_input, horde_arena_input, third_person_walk): not compared with 7469abc.
+- Scenes: Engine/Scene/src/Serialization.cpp changed only in F3 between 7469abc and afa0733, and F3 found its writer's bytes
+  equal to the one before for the 8 scenes of the games and templates (../m12-limits/fixes/F3/scene_writer_bytes.txt). The
+  3 scenes under docs/evidence were not in that comparison; they come out as they went in.
+- The audit's own district of 20,000 pieces, 600 ticks walking, gives the audit's JSON today: 8028ff5f...; that of 5,000,
+  120 ticks, too: 387c11b4....
+
+script_stress.scene and Dead Signal's arena are not kept, only their hashes (600 ticks, --state-every 30):
+f2dadca147f78e13cf6c17283212df0f8f316a7317226860724d841afac9fb45  script_stress
+cb14938a12d37419770fe3d74678a30c026f26275e1f8b2c1162c8e9b0c7ce84  dead_signal
+
+After slice 0, recorded again with its build: all eight identical (../m12-builds/slice0/references_after.txt).
+
+Tests: ctest_list_afa0733.txt has 1,036 names, from ctest -N. The list at 7469abc cannot be made without building it.
+ctest_list_m11_979.txt has the 979 names of Milestone 11's last full run (2026-12-14); every one of them is in the 1,036, and
+every ENGINE_TEST name in 7469abc's sources has a test at afa0733.
+
+To record again, only when an output is changed on purpose: tools/record_references.py for the JSON, and for the scenes
+tools/write_scenes.cpp, which is compiled by hand against engine_core.

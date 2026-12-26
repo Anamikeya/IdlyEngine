@@ -1,0 +1,9 @@
+Headless player on the big_names project (100,000 entities, 256-byte names, an 80-byte material path on every MESH),
+2026-12-18, Ryzen 7 5800X, build-m8-windows-msvc-release/bin/engine_player.exe:
+
+engine_player.exe --headless big_names --ticks 1                              (district.scene, 61,742,410 bytes, generated)
+  exit 0
+
+engine_player.exe --headless big_names --scene limits_saved.scene --ticks 1   (73,308,152 bytes, saved by the editor through MCP scene_save)
+  The scene limits_saved.scene is not valid: Malformed COLLIDER record
+  exit 1

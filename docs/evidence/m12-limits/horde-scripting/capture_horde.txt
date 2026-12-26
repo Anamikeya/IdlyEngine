@@ -1,0 +1,3 @@
+horde_100_walls20 | wall 969 ms | exit 0 | peak working set 186 MiB | capture 873268 bytes | 
+horde_4096_walls20 | wall 2287 ms | exit 0 | peak working set 189 MiB | capture 859391 bytes | 
+horde_4096_walls20 | wall 865 ms | exit 0 | peak working set 185 MiB | capture 940508 bytes | 

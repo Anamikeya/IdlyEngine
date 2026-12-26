@@ -127,6 +127,38 @@ ENGINE_TEST(json_round_trips_through_text)
 	ENGINE_CHECK_EQ(to_json(list), std::string("[1,\"two\"]"));
 }
 
+// Milestone 12, fix F3: an entity id of 2^63 or more (ids are unsigned 64-bit) was refused, "\"id\" must be an
+// integer", and written back as a rounded double. Whole numbers up to 2^64 - 1 are now read and written exactly.
+ENGINE_TEST(json_keeps_unsigned_64_bit_integers_exactly)
+{
+	for (const std::string_view text : {"9223372036854775807", "9223372036854775808", "18446744073709551614", "18446744073709551615",
+			 "[18446744073709551615,-1,0]", "{\"id\":9223372036854775809}"})
+		ENGINE_CHECK_EQ(to_json(parsed(text)), std::string(text));
+	const Json top = parsed("18446744073709551615");
+	ENGINE_CHECK(top.as_unsigned() == std::uint64_t(18446744073709551615ull));
+	ENGINE_CHECK(!top.as_integer().has_value()); // Past int64: as before.
+	ENGINE_CHECK(parsed("9223372036854775808").as_unsigned() == (std::uint64_t(1) << 63));
+	ENGINE_CHECK(parsed("7").as_unsigned() == std::uint64_t(7));
+	ENGINE_CHECK(parsed("0").as_unsigned() == std::uint64_t(0));
+	ENGINE_CHECK(parsed("4.0e0").as_unsigned() == std::uint64_t(4)); // A whole number however written.
+	// Not unsigned 64-bit: negative, fractional, too big, not a number.
+	for (const std::string_view text : {"-1", "2.5", "18446744073709551616", "1e300", "\"5\"", "null"})
+		ENGINE_CHECK(!parsed(text).as_unsigned().has_value());
+	// 2^64 and beyond stay doubles, written as before.
+	ENGINE_CHECK_EQ(to_json(parsed("18446744073709551616")), to_json(Json(18446744073709551616.0)));
+	ENGINE_CHECK_EQ(to_json(parsed("1e19")), to_json(Json(1e19)));
+	// Made in code, compared exactly.
+	ENGINE_CHECK_EQ(to_json(Json(std::uint64_t(18446744073709551614ull))), std::string("18446744073709551614"));
+	ENGINE_CHECK(Json(std::uint64_t(18446744073709551614ull)) == parsed("18446744073709551614"));
+	ENGINE_CHECK(!(Json(std::uint64_t(18446744073709551614ull)) == parsed("18446744073709551615")));
+	ENGINE_CHECK(!(parsed("9223372036854775807") == parsed("9223372036854775808")));
+	// The tool schemas take them as integers; the bounds still hold.
+	ENGINE_CHECK(check_arguments(*find_tool("entity_get"), parsed("{\"id\":18446744073709551614}")));
+	ENGINE_CHECK(check_arguments(*find_tool("entity_delete"), parsed("{\"ids\":[9223372036854775808,1]}")));
+	ENGINE_CHECK(!check_arguments(*find_tool("entity_get"), parsed("{\"id\":18446744073709551616.5}")));
+	ENGINE_CHECK(!check_arguments(*find_tool("entity_get"), parsed("{\"id\":0}")));
+}
+
 ENGINE_TEST(json_reader_refuses_what_is_not_exactly_json)
 {
 	ENGINE_CHECK(mentions(refusal(""), "ends where a value should be"));
@@ -265,9 +297,9 @@ ENGINE_TEST(line_reader_splits_a_stream_into_messages)
 ENGINE_TEST(tool_table_has_every_tool_of_the_plan_once)
 {
 	const std::set<std::string> planned{"editor_status", "log_read", "commands_list", "command_run", "scene_entities", "entity_get", "entity_create",
-		"entity_set", "entity_delete", "entity_reparent", "select", "undo", "redo", "scene_open", "scene_save", "assets_list", "asset_info",
+		"entity_set", "entity_delete", "entity_reparent", "instances_get", "instances_set", "select", "undo", "redo", "scene_open", "scene_save", "assets_list", "asset_info",
 		"asset_assign", "material_create", "material_set", "script_read", "script_check", "script_write", "play", "stop", "pause", "step",
-		"game_input", "game_state", "viewport_capture", "camera_focus"};
+		"game_input", "game_state", "viewport_capture", "camera_focus"}; // instances_get and instances_set: Milestone 12, slice 2a.
 	std::set<std::string> listed, ready;
 	for (const auto& tool : tool_table()) {
 		ENGINE_CHECK(listed.insert(std::string(tool.name)).second);
@@ -279,7 +311,7 @@ ENGINE_TEST(tool_table_has_every_tool_of_the_plan_once)
 	// Slice 2 ran the read tools, slice 3 the rest: every tool runs now.
 	ENGINE_CHECK((ready == planned));
 	// The tools that only read say so to the client; the changes are those of the plan.
-	const std::set<std::string> reads{"editor_status", "log_read", "commands_list", "scene_entities", "entity_get", "assets_list", "asset_info",
+	const std::set<std::string> reads{"editor_status", "log_read", "commands_list", "scene_entities", "entity_get", "instances_get", "assets_list", "asset_info",
 		"script_read", "script_check", "game_state", "viewport_capture"};
 	for (const auto& tool : tool_table()) ENGINE_CHECK(tool.changes == !reads.contains(std::string(tool.name)));
 	ENGINE_CHECK(find_tool("nope") == nullptr);
@@ -339,6 +371,58 @@ ENGINE_TEST(tool_arguments_are_checked_against_the_schema)
 	refused(*find_tool("entity_set"), "{\"id\":1,\"position\":[1,2,\"3\"]}", "\"position\"[2] must be a number");
 	const auto not_object = check_arguments(entities, parsed("[1]"));
 	ENGINE_CHECK(!not_object);
+}
+
+// Milestone 12, slice 2a: the objects in an argument's list are checked too, member by member, and the refusal says where.
+ENGINE_TEST(objects_inside_arguments_are_checked_against_the_schema)
+{
+	const auto& set = *find_tool("instances_set");
+	ENGINE_CHECK(check_arguments(set, parsed("{\"id\":1,\"instance_revision\":5,\"set\":[{\"index\":0,\"position\":[1,2,3]},{\"index\":65535,\"rotation\":[0,0,0,1]}],"
+	                                          "\"remove\":[1,2],\"add\":[{\"position\":[0,0,0],\"rotation\":[0,90,0],\"scale\":[1,1,1]}]}")));
+	const auto refused = [&](std::string_view arguments, std::string_view why) {
+		const auto checked = check_arguments(set, parsed(arguments));
+		ENGINE_REQUIRE(!checked);
+		if (!mentions(checked.error().message, why)) engine::test::report_failure(__FILE__, __LINE__, checked.error().message);
+	};
+	refused("{\"id\":1,\"add\":[{\"scale\":[1,1,1]}]}", "\"add\"[0] needs \"position\"");
+	refused("{\"id\":1,\"set\":[{\"position\":[1,1,1]}]}", "\"set\"[0] needs \"index\"");
+	refused("{\"id\":1,\"add\":[{\"position\":[1,1,1]},{\"position\":[1,1,1],\"size\":2}]}", "\"add\"[1] has no \"size\"");
+	refused("{\"id\":1,\"add\":[{\"position\":[1,1]}]}", "\"add\"[0].position needs at least 3 items");
+	refused("{\"id\":1,\"add\":[{\"position\":[1,1,\"1\"]}]}", "\"add\"[0].position[2] must be a number");
+	refused("{\"id\":1,\"add\":[{\"position\":[1,1,1],\"rotation\":[1,2,3,4,5]}]}", "takes at most 4 items");
+	refused("{\"id\":1,\"add\":[7]}", "\"add\"[0] must be an object");
+	refused("{\"id\":1,\"add\":[]}", "needs at least 1 items");
+	refused("{\"id\":1,\"remove\":[65536]}", "\"remove\"[0] must be at most 65535");
+	refused("{\"id\":1,\"set\":[{\"index\":-1}]}", "\"set\"[0].index must be at least 0");
+	refused("{\"id\":1,\"set\":[{\"index\":0.5}]}", "\"set\"[0].index must be an integer");
+	// An object whose members the schema does not name takes any, as before.
+	ENGINE_CHECK(check_arguments(*find_tool("game_input"), parsed("{\"axes\":{\"anything\":0.5}}")));
+}
+
+// Milestone 11 slice 4: the script tools take animation graphs too. script_check gains an optional `model` (a string);
+// the other arguments stay as they were (31 tools then; Milestone 12's slice 2a added instances_get and instances_set).
+ENGINE_TEST(script_check_takes_an_optional_model_for_animation_graphs)
+{
+	ENGINE_CHECK_EQ(tool_table().size(), std::size_t{33});
+	const auto& check = *find_tool("script_check");
+	auto schema = parse_json(check.input_schema);
+	ENGINE_REQUIRE(schema);
+	const Json& properties = *schema.value().find("properties");
+	ENGINE_CHECK_EQ(properties.size(), std::size_t{3});
+	ENGINE_REQUIRE(properties.find("model") != nullptr);
+	ENGINE_CHECK_EQ(properties.find("model")->find("type")->as_string(), std::string("string"));
+	std::vector<std::string> required;
+	for (const auto& name : schema.value().find("required")->items()) required.push_back(name.as_string());
+	ENGINE_CHECK((required == std::vector<std::string>{"asset", "text"}));
+	ENGINE_CHECK(check_arguments(check, parsed("{\"asset\":\"Animation/Hero.animgraph\",\"text\":\"x\",\"model\":\"models/Mannequin.glb\"}")));
+	ENGINE_CHECK(check_arguments(check, parsed("{\"asset\":\"Scripts/Door.lua\",\"text\":\"x\"}")));
+	const auto numeric = check_arguments(check, parsed("{\"asset\":\"a\",\"text\":\"x\",\"model\":5}"));
+	ENGINE_REQUIRE(!numeric);
+	ENGINE_CHECK(mentions(numeric.error().message, "\"model\" must be a string"));
+	// The descriptions say graphs are taken, and script_read and script_write keep their arguments.
+	for (const char* name : {"script_read", "script_check", "script_write"}) ENGINE_CHECK(mentions(std::string(find_tool(name)->description), "animation graph"));
+	ENGINE_CHECK(parse_json(find_tool("script_read")->input_schema).value().find("properties")->size() == 1);
+	ENGINE_CHECK(parse_json(find_tool("script_write")->input_schema).value().find("properties")->size() == 3);
 }
 
 ENGINE_TEST(tool_results_and_base64)
@@ -417,10 +501,10 @@ namespace {
 
 std::string test_pipe(const char* name) { return "\\\\.\\pipe\\GameEngine.Test." + std::string(name) + "." + std::to_string(current_process_id()); }
 
-// The server's lines once some have come, or none after two seconds.
+// The server's lines once some have come, or none after ten seconds.
 std::vector<rpc::LineReader::Line> wait_for_lines(PipeServer& server)
 {
-	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 	for (;;) {
 		auto lines = server.take_lines();
 		if (!lines.empty() || std::chrono::steady_clock::now() > until) return lines;
@@ -430,7 +514,7 @@ std::vector<rpc::LineReader::Line> wait_for_lines(PipeServer& server)
 
 bool wait_until(const std::function<bool()>& done)
 {
-	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 	while (!done()) {
 		if (std::chrono::steady_clock::now() > until) return false;
 		std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -449,7 +533,7 @@ ENGINE_TEST(pipe_carries_lines_both_ways)
 	server.set_wake([&] { ++woken; });
 	ENGINE_CHECK(!server.connected());
 	PipeClient client;
-	ENGINE_REQUIRE(client.connect(name, current_process_id()));
+	ENGINE_REQUIRE(client.connect(name, current_process_id(), 10000));
 	ENGINE_CHECK(wait_until([&] { return server.connected(); }));
 	ENGINE_REQUIRE(client.send("{\"one\":1}"));
 	ENGINE_REQUIRE(client.send("{\"two\":2}"));
@@ -464,7 +548,7 @@ ENGINE_TEST(pipe_carries_lines_both_ways)
 	ENGINE_CHECK(woken.load() >= 1);
 	// A big message arrives whole.
 	server.send(std::string(200000, 'a'));
-	auto answer = client.receive(2000);
+	auto answer = client.receive(10000);
 	ENGINE_REQUIRE(answer);
 	ENGINE_CHECK_EQ(answer.value().text.size(), std::size_t(200000));
 	// Nothing more: a timeout, not a closed pipe.
@@ -474,7 +558,7 @@ ENGINE_TEST(pipe_carries_lines_both_ways)
 	ENGINE_CHECK(client.is_open());
 	// The server stops: the client sees the pipe close.
 	server.stop();
-	const auto closed = client.receive(2000);
+	const auto closed = client.receive(10000);
 	ENGINE_REQUIRE(!closed);
 	ENGINE_CHECK(closed.error().code == ErrorCode::InvalidState);
 }
@@ -485,7 +569,7 @@ ENGINE_TEST(pipe_takes_one_client_at_a_time)
 	const auto name = test_pipe("one_client");
 	ENGINE_REQUIRE(server.start(name));
 	PipeClient first, second;
-	ENGINE_REQUIRE(first.connect(name, current_process_id()));
+	ENGINE_REQUIRE(first.connect(name, current_process_id(), 10000));
 	ENGINE_CHECK(wait_until([&] { return server.connected(); }));
 	const auto refused = second.connect(name, current_process_id(), 300);
 	ENGINE_REQUIRE(!refused);
@@ -493,7 +577,7 @@ ENGINE_TEST(pipe_takes_one_client_at_a_time)
 	ENGINE_CHECK(mentions(refused.error().message, "one at a time"));
 	// The first leaves: the second gets in, and its lines reach the server.
 	first.close();
-	ENGINE_REQUIRE(second.connect(name, current_process_id(), 2000));
+	ENGINE_REQUIRE(second.connect(name, current_process_id(), 10000));
 	ENGINE_REQUIRE(second.send("{\"from\":\"second\"}"));
 	const auto lines = wait_for_lines(server);
 	ENGINE_REQUIRE(lines.size() == 1);
@@ -510,7 +594,7 @@ ENGINE_TEST(pipe_never_gives_a_gone_clients_lines_or_answers_to_the_next)
 	{
 		server.set_wake([&] { ++woken; });
 		PipeClient first;
-		ENGINE_REQUIRE(first.connect(name, current_process_id()));
+		ENGINE_REQUIRE(first.connect(name, current_process_id(), 10000));
 		ENGINE_CHECK(wait_until([&] { return server.connected(); }));
 		ENGINE_REQUIRE(first.send("{\"from\":\"first\",\"id\":1}"));
 		ENGINE_CHECK(wait_until([&] { return woken.load() >= 2; })); // One wake for the client, one for its line.
@@ -520,7 +604,7 @@ ENGINE_TEST(pipe_never_gives_a_gone_clients_lines_or_answers_to_the_next)
 	ENGINE_CHECK(server.take_batch().lines.empty());
 	// The second client's line is taken; it leaves before the answer is sent, and a third client connects.
 	PipeClient second, third;
-	ENGINE_REQUIRE(second.connect(name, current_process_id(), 2000));
+	ENGINE_REQUIRE(second.connect(name, current_process_id(), 10000));
 	ENGINE_CHECK(wait_until([&] { return server.connected(); }));
 	ENGINE_REQUIRE(second.send("{\"from\":\"second\",\"id\":1}"));
 	PipeServer::Batch batch;
@@ -536,7 +620,7 @@ ENGINE_TEST(pipe_never_gives_a_gone_clients_lines_or_answers_to_the_next)
 	ENGINE_CHECK(server.attached(batch.connection));
 	second.close();
 	ENGINE_CHECK(wait_until([&] { return !server.connected(); }));
-	ENGINE_REQUIRE(third.connect(name, current_process_id(), 2000));
+	ENGINE_REQUIRE(third.connect(name, current_process_id(), 10000));
 	ENGINE_CHECK(wait_until([&] { return server.connected(); }));
 	ENGINE_CHECK(!server.attached(batch.connection));
 	// The second client's answer, with the id the third would also use, does not reach the third.
@@ -545,7 +629,7 @@ ENGINE_TEST(pipe_never_gives_a_gone_clients_lines_or_answers_to_the_next)
 	ENGINE_CHECK(now.connection != batch.connection);
 	ENGINE_CHECK(server.attached(now.connection));
 	server.send_to(now.connection, "{\"answer\":\"for third\"}");
-	const auto line = third.receive(2000);
+	const auto line = third.receive(10000);
 	ENGINE_REQUIRE(line);
 	ENGINE_CHECK_EQ(line.value().text, std::string("{\"answer\":\"for third\"}"));
 	const auto nothing = third.receive(100);
@@ -629,6 +713,86 @@ ENGINE_TEST(relay_without_an_editor_says_how_to_start_one)
 	std::filesystem::remove_all(folder);
 }
 
+ENGINE_TEST(discovery_files_say_whether_the_editor_is_elevated)
+{
+	const auto folder = scratch("discovery_elevated");
+	EditorEndpoint me{current_process_id(), editor_pipe_name(current_process_id()), "D:/Games/Mine", "", true};
+	ENGINE_CHECK(mentions(endpoint_json(me), "\"elevated\":true"));
+	ENGINE_REQUIRE(write_endpoint(folder, me));
+	auto found = find_endpoints(folder);
+	ENGINE_REQUIRE(found.size() == 1);
+	ENGINE_CHECK(found[0].elevated);
+	me.elevated = false;
+	ENGINE_CHECK(mentions(endpoint_json(me), "\"elevated\":false"));
+	ENGINE_REQUIRE(write_endpoint(folder, me));
+	found = find_endpoints(folder);
+	ENGINE_REQUIRE(found.size() == 1);
+	ENGINE_CHECK(!found[0].elevated);
+	// A file from before Milestone 11 has no field: not elevated.
+	const auto old = parse_endpoint("{\"version\":1,\"pid\":7,\"pipe\":\"\\\\\\\\.\\\\pipe\\\\GameEngine.Editor.7\",\"project\":\"\",\"scene\":\"\"}");
+	ENGINE_REQUIRE(old);
+	ENGINE_CHECK(!old.value().elevated);
+	// The relay's answer: the elevation message only when Windows refused an elevated editor's pipe to a relay that is not
+	// elevated; for a pipe not there or another failure, the usual answer with a hint; nothing when another client simply
+	// holds the pipe.
+	EditorEndpoint up{7, editor_pipe_name(7), "", "", true};
+	ENGINE_CHECK_EQ(access_problem(up, ErrorCode::PermissionDenied, false), elevated_editor_message());
+	ENGINE_CHECK(access_problem(up, ErrorCode::PermissionDenied, true).empty());
+	ENGINE_CHECK(elevated_editor_hint(up, ErrorCode::PermissionDenied, false).empty());
+	for (const auto code : {ErrorCode::NotFound, ErrorCode::Internal}) {
+		ENGINE_CHECK(access_problem(up, code, false).empty());
+		const auto hint = elevated_editor_hint(up, code, false);
+		ENGINE_CHECK(mentions(hint, "runs as administrator"));
+		ENGINE_CHECK(elevated_editor_hint(up, code, true).empty());
+	}
+	ENGINE_CHECK(access_problem(up, ErrorCode::Conflict, false).empty());
+	ENGINE_CHECK(elevated_editor_hint(up, ErrorCode::Conflict, false).empty());
+	up.elevated = false;
+	ENGINE_CHECK(access_problem(up, ErrorCode::PermissionDenied, false).empty());
+	ENGINE_CHECK(elevated_editor_hint(up, ErrorCode::NotFound, false).empty());
+	const auto message = elevated_editor_message();
+	ENGINE_CHECK(mentions(message, "runs as administrator"));
+	ENGINE_CHECK(mentions(message, "start Claude Code the same way, or the editor without elevation"));
+	std::filesystem::remove_all(folder);
+}
+
+ENGINE_TEST(relay_explains_an_elevated_editor_it_cannot_reach)
+{
+	// No elevated process is started (that would raise a UAC prompt): the test writes the discovery file an elevated
+	// editor would, naming this process and a pipe that is not there. The relay that is not elevated gives its usual
+	// "start an editor" answer and the hint that the file says the editor is elevated. (Refused access, the case of a live
+	// elevated editor, gives elevated_editor_message() alone: checked in discovery_files_say_whether_the_editor_is_elevated.)
+	const auto folder = scratch("relay_elevated");
+	const auto pid = current_process_id();
+	{
+		std::ofstream out(folder / (std::to_string(pid) + ".json"), std::ios::binary);
+		out << "{\"version\":1,\"pid\":" << pid << ",\"pipe\":\"\\\\\\\\.\\\\pipe\\\\GameEngine.Editor." << pid
+			<< "\",\"project\":\"\",\"scene\":\"\",\"elevated\":true}\n";
+	}
+	const auto endpoints = find_endpoints(folder);
+	ENGINE_REQUIRE(endpoints.size() == 1);
+	const EditorEndpoint found_endpoint = endpoints.front();
+	ENGINE_CHECK(found_endpoint.elevated);
+	const auto run = test::run_child(relay.wstring(), {L"--discovery-dir", folder.wstring()},
+		lines({"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"editor_status\",\"arguments\":{}}}"}));
+	ENGINE_REQUIRE(run.started);
+	ENGINE_CHECK_EQ(run.exit_code, DWORD(0));
+	const auto list = responses(run.out);
+	ENGINE_REQUIRE(list.size() == 1);
+	ENGINE_CHECK(*list[0].result.find("isError") == Json(true));
+	const auto text = result_text(list[0].result);
+	if (process_elevated()) {
+		// Run as administrator, the relay is elevated too and the editor's file is no obstacle: there is no pipe.
+		ENGINE_CHECK(mentions(text, "engine_editor --mcp"));
+		ENGINE_CHECK(!mentions(text, "runs as administrator"));
+	} else {
+		ENGINE_CHECK(mentions(text, "engine_editor --mcp"));
+		ENGINE_CHECK(mentions(text, elevated_editor_hint(found_endpoint, ErrorCode::NotFound, false)));
+		ENGINE_CHECK(!mentions(text, "does not let this user in"));
+	}
+	std::filesystem::remove_all(folder);
+}
+
 ENGINE_TEST(relay_answers_protocol_faults_with_their_codes)
 {
 	const auto folder = scratch("relay_faults");
@@ -677,5 +841,49 @@ ENGINE_TEST(relay_reports_an_editor_that_goes_mid_call)
 	ENGINE_CHECK(list[0].id == Json(9));
 	ENGINE_CHECK(*list[0].result.find("isError") == Json(true));
 	ENGINE_CHECK(mentions(result_text(list[0].result), "closed the connection during the call"));
+	std::filesystem::remove_all(folder);
+}
+
+// Review of Milestone 12's fix F4: an editor's answer over the pipe's 16 MiB line limit is dropped by the reader. The
+// relay used to wait for its timeout (601 s twice at 100,000 entities); it answers an error at once with the call's
+// id, skips the rest of that line and the next call works.
+ENGINE_TEST(relay_answers_an_error_at_once_for_an_editor_answer_over_16_mib)
+{
+	const auto folder = scratch("relay_too_long");
+	PipeServer server;
+	const auto pid = current_process_id();
+	ENGINE_REQUIRE(server.start(editor_pipe_name(pid)));
+	ENGINE_REQUIRE(write_endpoint(folder, {pid, editor_pipe_name(pid), "", ""}));
+	int calls = 0;
+	const auto started = std::chrono::steady_clock::now();
+	const auto run = test::run_child(relay.wstring(), {L"--discovery-dir", folder.wstring(), L"--call-timeout", L"50"},
+		lines({"{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"editor_status\"}}",
+			"{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\"editor_status\"}}"}),
+		[&] {
+			for (const auto& line : server.take_lines()) {
+				auto read = rpc::read_message(line.text);
+				if (!std::holds_alternative<rpc::Message>(read)) continue;
+				const auto& request = std::get<rpc::Message>(read);
+				if (request.method != "tools/call") continue;
+				++calls;
+				// The first answer is 17 MiB of text; the second a short one.
+				const std::string text = calls == 1 ? std::string(17u << 20, 'x') : std::string("fine");
+				server.send(rpc::response(request.id,
+					Json::object({{"content", Json::array({Json::object({{"type", "text"}, {"text", text}})})}})));
+			}
+		});
+	const auto seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+	ENGINE_REQUIRE(run.started);
+	ENGINE_CHECK_EQ(run.exit_code, DWORD(0));
+	ENGINE_CHECK_EQ(calls, 2);
+	ENGINE_CHECK(seconds < 40.0); // Not the 50 s call timeout.
+	const auto list = responses(run.out);
+	ENGINE_REQUIRE(list.size() == 2);
+	ENGINE_CHECK(list[0].id == Json(7));
+	ENGINE_CHECK(*list[0].result.find("isError") == Json(true));
+	ENGINE_CHECK(mentions(result_text(list[0].result), "over 16 MiB"));
+	ENGINE_CHECK(list[1].id == Json(8));
+	ENGINE_CHECK_EQ(result_text(list[1].result), std::string("fine"));
+	server.stop();
 	std::filesystem::remove_all(folder);
 }

@@ -184,4 +184,29 @@ HudAction draw_game_hud(const gameplay::HudState &hud, ImVec2 origin, ImVec2 siz
     }
     return action;
 }
+
+void draw_touch_controls(ImDrawList *draw, const gameplay::TouchControls &controls, const gameplay::Stick &move) {
+    const float u = controls.density(), r = controls.stick_radius();
+    constexpr ImU32 white = IM_COL32(240, 244, 250, 255);
+    if (controls.layout().stick) {
+        if (move.held) {
+            const ImVec2 c{move.centre_x, move.centre_y};
+            draw->AddCircleFilled(c, r, IM_COL32(20, 26, 36, 90), 48);
+            draw->AddCircle(c, r, IM_COL32(230, 236, 245, 120), 48, 2 * u);
+            draw->AddCircleFilled({c.x + move.dx * r, c.y + move.dy * r}, 24 * u, IM_COL32(230, 236, 245, 170), 32);
+        } else {
+            const auto hint = controls.stick_hint();
+            const ImVec2 h{hint.x, hint.y};
+            draw->AddCircle(h, r, IM_COL32(230, 236, 245, 60), 48, 2 * u);
+            draw->AddCircleFilled(h, 20 * u, IM_COL32(230, 236, 245, 50), 32);
+            hud_centered(draw, {h.x, h.y + r + 10 * u}, 11 * u, IM_COL32(230, 236, 245, 110), "MOVE");
+        }
+    }
+    for (const auto &b : controls.buttons()) {
+        const ImVec2 c{b.x, b.y};
+        draw->AddCircleFilled(c, b.radius, b.held ? IM_COL32(70, 110, 160, 190) : IM_COL32(20, 26, 36, 120), 40);
+        draw->AddCircle(c, b.radius, IM_COL32(230, 236, 245, b.held ? 230 : 140), 40, 2 * u);
+        hud_centered(draw, c, (b.radius > 35 * u ? 15.0f : 11.0f) * u, white, b.label.c_str(), b.radius * 1.9f);
+    }
+}
 } // namespace engine::player

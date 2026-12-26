@@ -6,6 +6,19 @@
 #include <stdexcept>
 #include <thread>
 #include <type_traits>
+#include <string>
+#include <vector>
+
+// InstanceTilesTests.cpp.
+void tiles_of_a_set();
+void culling_keeps_what_is_seen();
+void changes_of_a_list();
+void set_materials_are_precise();
+// LevelsOfDetailTests.cpp.
+void level_by_size();
+void level_hysteresis_band();
+void level_views();
+void level_views_in_a_set();
 
 using namespace engine;
 using namespace engine::commands;
@@ -247,6 +260,80 @@ void thread_boundary() {
     check(rejected, "Non-owner extraction allowed");
     ok(f.extract());
 }
+// Milestone 12, fix F5 (LIMITS.md issue 16): lights past what Filament lights or shadows are counted from the frame.
+void light_limits() {
+    Fixture f;
+    std::vector<LightBinding> lights;
+    const auto add = [&](LightKind kind, Vec3 at, double range, bool shadows) {
+        Transform pose; pose.position = at;
+        LightBinding light{f.create(pose), kind, {1, 1, 1}, 100, range};
+        light.cast_shadows = shadows;
+        lights.push_back(light);
+    };
+    // 255 point lights in front of the camera (it looks down -Z from the origin), and 20 behind it, out of reach.
+    for (int i = 0; i < 255; ++i) add(LightKind::Point, {double(i % 15) - 7, double(i / 15) * 0.2 - 1.5, -20}, 1, false);
+    for (int i = 0; i < 20; ++i) add(LightKind::Point, {0, 0, 50.0 + i}, 1, false);
+    // One behind the camera whose range reaches into the view counts.
+    auto frame = f.extract({}, lights); ok(frame);
+    auto load = light_load(*frame.value());
+    check(load.in_view == 255 && load.shadow_maps == 0 && load.shadowed_directional == 0, "255 lights in view");
+    check(light_load_problems(load).empty(), "255 lights in view are within the limit");
+    add(LightKind::Point, {0, 0, 3}, 5, false);
+    frame = f.extract({}, lights); ok(frame);
+    load = light_load(*frame.value());
+    check(load.in_view == 256, "a light behind the camera reaching the view counts");
+    auto problems = light_load_problems(load);
+    check(problems.size() == 1 && problems[0].find("256 point and spot lights reach the view: only the 255 nearest") == 0, "past 255 in view");
+    // Shadows: ten shadowed point lights (60 maps) fit; a spot light more does not. Two shadowed suns.
+    lights.clear();
+    for (int i = 0; i < 10; ++i) add(LightKind::Point, {double(i) * 0.5 - 2, 0, -10}, 2, true);
+    add(LightKind::Directional, {}, 0, true);
+    frame = f.extract({}, lights); ok(frame);
+    load = light_load(*frame.value());
+    check(load.shadow_maps == 60 && load.shadowed_directional == 1 && light_load_problems(load).empty(), "60 shadow maps and one sun fit");
+    add(LightKind::Spot, {0, 0, -10}, 2, true);
+    add(LightKind::Directional, {}, 0, true);
+    frame = f.extract({}, lights); ok(frame);
+    load = light_load(*frame.value());
+    problems = light_load_problems(load);
+    check(load.shadow_maps == 61 && load.shadowed_directional == 2 && problems.size() == 2, "61 shadow maps and two suns");
+    check(problems[0].find("need 61 shadow maps, more than the 60") != std::string::npos, "shadow map problem");
+    check(problems[1] == "2 directional lights cast shadows: only one of them gets shadows", "directional shadow problem");
+}
+void instance_sets() {
+    Fixture f;
+    const auto id = f.create({{1, 2, 3}, {}, {1, 1, 1}});
+    auto binding = mesh(id);
+    const std::vector<Transform> placed(300);
+    binding.instances = std::make_shared<const InstanceSet>(InstanceSet{InstanceList(placed), false});
+    auto frame = f.extract(std::vector{binding});
+    ok(frame);
+    check(frame.value()->objects.size() == 1, "A set is one object, however many placements");
+    const auto &object = frame.value()->objects[0];
+    check(object.instances == binding.instances && object.instances->placements.shared_with(binding.instances->placements) == 300, "Its placements are shared, not copied");
+    near(object.world.matrix[12], 1);
+    // An empty set is one too: it draws nothing, not the mesh at the entity.
+    binding.instances = std::make_shared<const InstanceSet>();
+    frame = f.extract(std::vector{binding});
+    ok(frame);
+    check(frame.value()->objects[0].instances != nullptr, "An empty set stays a set");
+    // Marks name placements of the set, ascending, each once (Milestone 12, slice 2c).
+    const auto marked = [&](InstanceMarks marks) {
+        binding.instances = std::make_shared<const InstanceSet>(InstanceSet{InstanceList(placed), true, std::make_shared<const InstanceMarks>(std::move(marks))});
+        return f.extract(std::vector{binding});
+    };
+    ok(marked({{0, 299}, {5, 7}, 7}));
+    error(marked({{300}, {}, {}}), ErrorCode::InvalidArgument);
+    error(marked({{}, {300}, {}}), ErrorCode::InvalidArgument);
+    error(marked({{5, 5}, {}, {}}), ErrorCode::InvalidArgument);
+    error(marked({{}, {6, 5}, {}}), ErrorCode::InvalidArgument);
+    auto bad = placed;
+    bad[7].position.y = std::numeric_limits<double>::infinity();
+    binding.instances = std::make_shared<const InstanceSet>(InstanceSet{InstanceList(bad), true});
+    error(f.extract(std::vector{binding}), ErrorCode::InvalidArgument);
+    binding.instances = std::make_shared<const InstanceSet>(InstanceSet{InstanceList(std::vector<Transform>(max_instances_per_set + 1)), true});
+    error(f.extract(std::vector{binding}), ErrorCode::InvalidArgument);
+}
 } // namespace
 int main() {
     const std::pair<const char *, void (*)()> tests[] = {
@@ -254,11 +341,21 @@ int main() {
         {"hierarchy, sort and visibility", hierarchy_sort_and_visibility},
         {"snapshot lifetime and undo", snapshot_lifetime},
         {"light extraction", light_extraction},
+        {"light limits", light_limits},
         {"invalid meshes", invalid_meshes},
         {"invalid surface texture", invalid_surface_texture},
         {"invalid cameras", invalid_cameras},
         {"invalid lights", invalid_lights},
         {"owner thread boundary", thread_boundary},
+        {"instance sets", instance_sets},
+        {"tiles of an instance set", tiles_of_a_set},
+        {"culling of instances", culling_keeps_what_is_seen},
+        {"changes of a placement list", changes_of_a_list},
+        {"precision of the set materials", set_materials_are_precise},
+        {"level of detail by size", level_by_size},
+        {"hysteresis of levels", level_hysteresis_band},
+        {"sizes on the screen", level_views},
+        {"sizes on the screen in a set", level_views_in_a_set},
     };
     int failures = 0;
     for (const auto &[name, run] : tests) {

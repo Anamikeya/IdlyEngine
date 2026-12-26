@@ -54,19 +54,27 @@ ticks, supplies interpolation and variable-update hooks, and shuts down idempote
 - docs/architecture: decisions and committed integration contracts.
 
 Core modules are static parts of one process. No dynamic plugin host or second renderer.
-The first command planner materializes ordered snapshots and validates the full
-hierarchy: O(n log n) for ordinary authoring transactions; batches containing several
-subtree deletions can cost more. This is a deliberate, documented correctness tradeoff, not a
-claim of production-scale editor performance. Batches that create, delete, duplicate, reparent or
-replace still take that path. Since Milestone 6 (slice 6), a batch that only renames, moves or sets
-components runs in place: it reads, checks and commits only the entities it names and the world
-matrices of their subtrees, with the same checks in the same order, errors, receipts and history
-as the whole-scene path (`engine.core.acceptance` compares the two to the bit). Moves alone copy
-no entity record unless the bus keeps history. Physics, gameplay and scripts send that kind every
-fixed tick; until then each such transaction copied and validated the whole scene, so a tick cost
-what the scene held (moving all 500 entities of a scene: 4.7 ms, and 0.45 ms in place).
+The first command planner materialized ordered snapshots and validated the full hierarchy for every batch: O(n log n),
+104 to 110 ms for one delete at 20,000 entities (5800X / -). Three paths have replaced it, and only a batch with a
+`ReplaceScene` still takes it (`Scene::commit`):
+- Since Milestone 6 (slice 6), a batch that only renames, moves or sets components runs in place
+  (`Scene::commit_in_place`): it reads, checks and commits only the entities it names and the world matrices of their
+  subtrees. Moves alone (`Scene::commit_transforms`) copy no entity record unless the bus keeps history. Physics,
+  gameplay and scripts send that kind every fixed tick; until then each such transaction copied and validated the whole
+  scene, so a tick cost what the scene held (moving all 500 entities of a scene: 4.7 ms, and 0.45 ms in place).
+- Since Milestone 12 (slice 1c), a batch that creates, deletes, duplicates or reparents, with anything else beside it, and
+  every undo, redo and transaction taken back go through `Scene::commit_structure`: it checks and writes what is named, what
+  lies under it and the lists of children it touches. A longest list of children is still walked (20,000 at the root: a
+  reparent takes 0.08 ms). `CreateEntities` makes many entities as one command, so an import is one commit and one undo
+  step; `Scene::next_id()` tells what IDs its entities will get, so later ones can name earlier ones as parents.
+
+Each has the checks, their order, the errors, receipts and history of the whole-scene path; `engine.core.acceptance`
+compares them with it to the bit (`CommandBus::commit_whole_scenes` is that test's switch).
 `Scene::structure_revision()` moves only when more than transforms change, and physics mirrors
-components only when it does. History retains only changed entities. World matrices are recomputed
+components only when it does; undoing or redoing moves alone keeps it too, since slice 1c. Since Milestone 12 (slice 1b)
+`Scene::watch()` gives a system that follows transforms a list of what commits moved, one per reader; physics and render
+interpolation read theirs once a tick instead of every entity. All four commit paths tell it, and any new one must too
+(`note_world`, `note_local`). History retains only changed entities. World matrices are recomputed
 on successful commits; unchanged matrix components are not rewritten. Optimize profiled hot paths
 before adding generic storage or plugin frameworks.
 

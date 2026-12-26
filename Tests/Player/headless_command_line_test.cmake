@@ -102,5 +102,11 @@ run(1 ignored windowless --no-dialogs --ticks 5)
 if(NOT windowless MATCHES "need --headless")
 	message(FATAL_ERROR "--ticks without --headless was not refused:\n${windowless}")
 endif()
+# A log into a folder that is not there is refused before any window (Milestone 12, fix F3); the project is missing
+# too, so even without that check no window would open.
+run(1 ignored no_log_folder --no-dialogs --project "${FOLDER}/no project" --perf-log "${FOLDER}/no folder/perf.txt")
+if(NOT no_log_folder MATCHES "--perf-log cannot write")
+	message(FATAL_ERROR "--perf-log into a missing folder was not refused:\n${no_log_folder}")
+endif()
 file(REMOVE_RECURSE "${FOLDER}")
 message(STATUS "engine_player --headless: the same JSON five times, a 1024x576 capture, and mistakes refused on stderr")

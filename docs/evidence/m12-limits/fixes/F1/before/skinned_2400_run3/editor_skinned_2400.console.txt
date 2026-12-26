@@ -1,0 +1,19 @@
+skinned_2400: exit 3, wall 820 ms, peak working set 379 MiB, fps_mean None, frame_ms_mean None, frame_ms_p99 None, cpu_frame_ms_mean None, gpu_frame_ms_mean None, render_submit_ms_mean None, ui_and_snapshot_ms_mean None, update_ms_mean None, physics_step_ms_mean None, physics_step_ms_max None, animation_tick_ms_mean None, animation_tick_ms_max None, particle_update_ms_mean None, particles_drawn_mean None, particles_drawn_peak None, skinned_objects_peak None, animators_peak None, bodies None, objects None, primitives None, lights None, frames_over_100ms None, startup_ms None, ticks None
+
+distinct stdout/stderr lines (count x line):
+1 x FEngine (64 bits) created at 000001EC16D6A120 (threading is enabled)
+1 x [NVIDIA Corporation], [NVIDIA GeForce RTX 3080/PCIe/SSE2], [4.5.0 NVIDIA 576.28], [4.50 NVIDIA]
+1 x Feature level: 3
+1 x Active workarounds: 
+1 x allow_read_only_ancillary_feedback_loop
+1 x Backend feature level: 3
+1 x FEngine feature level: 1
+1 x PanicLog
+1 x in allocateHandleSlow:172
+1 x reason: HandleAllocator arena is full, using slower system heap. Please increase the appropriate constant (e.g. FILAMENT_OPENGL_HANDLE_ARENA_SIZE_IN_MB).
+2 x 
+1 x Postcondition
+1 x in flush:130
+1 x reason: Backend CommandStream overflow. Commands are corrupted and unrecoverable.
+1 x Please increase minCommandBufferSizeMB inside the Config passed to Engine::create.
+1 x Space used at this time: 8218504 bytes, overflow: 1927048 bytes

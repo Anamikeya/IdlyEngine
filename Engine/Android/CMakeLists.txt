@@ -10,7 +10,8 @@ add_library(gameengine_native_app_glue STATIC "${ANDROID_NDK}/sources/android/na
 target_include_directories(gameengine_native_app_glue SYSTEM PUBLIC "${ANDROID_NDK}/sources/android/native_app_glue")
 set_target_properties(gameengine_native_app_glue PROPERTIES FOLDER "ThirdParty")
 
-# What every game's activity shares: files out of the APK, and touches as sticks, drags and buttons.
+# What every game's activity shares: files out of the APK, and Android's touches to the fingers of engine::touch
+# (sticks, drags and buttons; Milestone 11 moved the tracking into Engine/Gameplay, where it is tested on Windows).
 add_library(engine_android_host STATIC
 	src/apk_files.cpp
 	src/apk_files.h
@@ -20,7 +21,7 @@ add_library(engine_android_host STATIC
 	src/touch_input.h
 )
 target_include_directories(engine_android_host PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(engine_android_host PUBLIC gameengine_native_app_glue android log)
+target_link_libraries(engine_android_host PUBLIC engine::touch gameengine_native_app_glue android log)
 gameengine_target_defaults(engine_android_host)
 set_target_properties(engine_android_host PROPERTIES FOLDER "Engine")
 
@@ -36,9 +37,11 @@ set_target_properties(engine_android_game PROPERTIES OUTPUT_NAME game FOLDER "En
 
 # ---- The APK ---------------------------------------------------------------------------------------------------------
 # gameengine_add_apk(<target> NAME <file name> LABEL <home screen name> PACKAGE <java package> PROJECT <project folder>
-#                    [LIBRARY <the activity's shared library target, engine_android_game by default>] [VERSION <x.y>])
+#                    [LIBRARY <the activity's shared library target, engine_android_game by default>] [VERSION <x.y>]
+#                    [PROJECT_DEPENDS <files>])
+# PROJECT_DEPENDS: for a project the build writes itself, what stands for its files, which do not exist yet when CMake runs.
 function(gameengine_add_apk target)
-	cmake_parse_arguments(PARSE_ARGV 1 ARG "" "NAME;LABEL;PACKAGE;PROJECT;LIBRARY;VERSION" "")
+	cmake_parse_arguments(PARSE_ARGV 1 ARG "" "NAME;LABEL;PACKAGE;PROJECT;LIBRARY;VERSION" "PROJECT_DEPENDS")
 	if(NOT ARG_LIBRARY)
 		set(ARG_LIBRARY engine_android_game)
 	endif()
@@ -55,7 +58,11 @@ function(gameengine_add_apk target)
 	set(_host_editor "${GAMEENGINE_HOST_BUILD_DIR}/bin/engine_editor.exe")
 	set(_out "${CMAKE_BINARY_DIR}/apk/${target}")
 	set(_pack_dir "${_out}/package")
-	file(GLOB_RECURSE _project_files CONFIGURE_DEPENDS "${ARG_PROJECT}/*")
+	if(ARG_PROJECT_DEPENDS)
+		set(_project_files ${ARG_PROJECT_DEPENDS})
+	else()
+		file(GLOB_RECURSE _project_files CONFIGURE_DEPENDS "${ARG_PROJECT}/*")
+	endif()
 	get_target_property(_materials editor_materials ENGINE_MATERIAL_FILES)
 	add_custom_command(OUTPUT "${_out}/assets/game/Game.pak"
 		COMMAND "${CMAKE_COMMAND}" -E rm -rf "${_pack_dir}"
@@ -92,6 +99,26 @@ set(ANDROID_APK_PLATFORM "android-36" CACHE STRING "The Android platform whose a
 if(EXISTS "${GAMEENGINE_HOST_BUILD_DIR}/bin/engine_editor.exe")
 	gameengine_add_apk(physics_shooter_apk NAME PhysicsShooter LABEL "Physics Shooter" PACKAGE "com.gameengine.physicsshooter"
 		PROJECT "${GameEngine_SOURCE_DIR}/Samples/PhysicsShooter")
+	# Milestone 11: the Third Person template as it is in the engine, on the touch layout its bindings make.
+	gameengine_add_apk(third_person_apk NAME ThirdPerson LABEL "Third Person" PACKAGE "com.gameengine.thirdperson"
+		PROJECT "${GameEngine_SOURCE_DIR}/Templates/ThirdPerson/Project")
+	# Milestone 12: the generated district at four sizes with a horde, to measure what a phone can draw. Nothing of it is in
+	# git: tools/district/phone_district.py writes the project into the build folder. How to measure: docs/evidence/m12-phone.
+	find_package(Python3 COMPONENTS Interpreter QUIET)
+	if(Python3_Interpreter_FOUND)
+		set(_district "${CMAKE_BINARY_DIR}/apk/district_project")
+		set(_district_tools "${GameEngine_SOURCE_DIR}/tools/district")
+		set(_mannequin "${GameEngine_SOURCE_DIR}/Samples/PhysicsShooter/Assets/models/Mannequin.glb")
+		add_custom_command(OUTPUT "${_district}/Game.project"
+			COMMAND "${CMAKE_COMMAND}" -E rm -rf "${_district}"
+			COMMAND "${Python3_EXECUTABLE}" -I "${_district_tools}/phone_district.py" --out "${_district}"
+			DEPENDS "${_district_tools}/phone_district.py" "${_district_tools}/generate_district.py" "${_mannequin}" "${_mannequin}.meta" VERBATIM
+			COMMENT "Generating the phone's districts")
+		gameengine_add_apk(district_apk NAME District LABEL "District" PACKAGE "com.gameengine.district"
+			PROJECT "${_district}" PROJECT_DEPENDS "${_district}/Game.project")
+	else()
+		message(STATUS "Engine/Android: no district_apk, as Python 3, which writes its project, was not found")
+	endif()
 else()
 	message(STATUS "Engine/Android: no APK, as GAMEENGINE_HOST_BUILD_DIR has no engine_editor.exe to package the game with")
 endif()

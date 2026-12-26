@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <string>
 
 namespace engine::physics {
 
@@ -79,6 +80,20 @@ public:
 	[[nodiscard]] PhysicsResult<JointState> joint_state(JointHandle joint) const;
 
 	PhysicsResult<ColliderHandle> add_collider(BodyHandle body, const ColliderDesc& desc);
+	// The hull desc's shape names, placed by `pose` after `scale` (mirroring allowed), for bodies that carry many copies of
+	// one hull (Milestone 12): it is made once and each copy is a transform of it, where add_collider makes a hull a scale.
+	// Refused as add_collider refuses, and when desc's shape is no hull.
+	PhysicsResult<ColliderHandle> add_placed_hull(BodyHandle body, const ColliderDesc& desc, const Pose& pose, Vec3 scale);
+	// Hulls made from points so far (each costs a run of quickhull); those found in the cache are not counted.
+	[[nodiscard]] std::uint64_t hulls_made() const noexcept;
+	// A mesh made for mesh colliders is freed with the last of them. While kept, not: for code that destroys colliders and
+	// makes them again at once. Turned off, what is still unused is freed.
+	void keep_meshes(bool keep);
+	// Meshes made from triangles so far (some 3 ms for 5,000 triangles); those found in use are not counted.
+	[[nodiscard]] std::uint64_t meshes_made() const noexcept;
+	// Why the last add_collider or add_placed_hull refused its shape when its error code does not say it all (a hull Box3D cannot make, with
+	// Box3D's own reason when it gave one); empty after any other result.
+	[[nodiscard]] const std::string& last_refusal() const noexcept;
 	PhysicsError destroy_collider(ColliderHandle collider);
 	[[nodiscard]] bool is_valid(ColliderHandle collider) const noexcept;
 	[[nodiscard]] BodyHandle collider_body(ColliderHandle collider) const noexcept;
@@ -127,7 +142,10 @@ public:
 	[[nodiscard]] std::span<const SensorOverlap> sensor_begins() const noexcept;
 	[[nodiscard]] std::span<const SensorOverlap> sensor_ends() const noexcept;
 
+	// Not for every frame: Box3D goes through every hull it holds to count its bytes, 1 ms for 20,000 (Milestone 12).
 	[[nodiscard]] WorldStats stats() const noexcept;
+	// stats().body_count alone, which costs nothing.
+	[[nodiscard]] int body_count() const noexcept;
 
 private:
 	struct Impl;

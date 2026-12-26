@@ -1,0 +1,15 @@
+This PC, recorded 2026-12-17 (Get-CimInstance, nvidia-smi, registry):
+CPU     AMD Ryzen 7 5800X 8-Core Processor, 8 cores, 16 threads, 3801 MHz base (Win32_Processor.MaxClockSpeed)
+GPU     NVIDIA GeForce RTX 3080, 10240 MiB, driver 576.28 (Windows driver version 32.0.15.7628, dated 2025-04-27)
+        OpenGL as Filament reports it: [4.5.0 NVIDIA 576.28], feature level 3 (from the editor's console)
+        A second adapter is listed, "Meta Virtual Monitor" (driver 11.1.45.729), a virtual display; Filament used the RTX 3080
+Display 3840x2160 at 59 Hz on the RTX 3080; the editor reads a monitor content scale of 1.5 (its window came out 2160x1350)
+RAM     128 GiB (4 x 32 GiB DDR4-3600: 2 x Kingston KF3600C18D4/32GX, 2 x G.Skill F4-3600C18-32GVK), TotalPhysicalMemory 137359138816 bytes
+Board   Gigabyte X570 AORUS ELITE
+OS      Windows 10 Pro 22H2, 10.0.19045, 64-bit
+Disks   C: Crucial CT1000P3SSD8 (NVMe SSD) - scratch projects and all timed scene files were here (%TEMP%)
+        D: WDC WD20EZBX-00AYRA0 (hard disk) - the repo and build-m8-windows-msvc-release/bin (programs loaded from here)
+Python  3.13.15
+
+Phone: "%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe devices -l" printed "List of devices attached" and nothing else
+(exit 0): no phone connected. Nothing was paired or touched.

@@ -11,7 +11,9 @@
 #include <cstring>
 #include <memory>
 #include <numbers>
+#include <set>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -160,6 +162,175 @@ ENGINE_TEST(replication_rejects_malformed_snapshots)
 	std::memcpy(raw.data() + 12, &qnan, 4);
 	ByteReader rn(raw);
 	ENGINE_CHECK(!read_snapshot(rn).has_value());
+}
+
+// LIMITS.md issue 10: the client used to decode at most 1,024 entities while the host sent up to about 11,000, so a
+// host with more disconnected every client. Both now use max_snapshot_entities.
+ENGINE_TEST(replication_more_than_1024_entities_reach_clients_over_loopback)
+{
+	World world;
+	auto& ana = world.add_client("Ana");
+	auto& ben = world.add_client("Ben");
+	world.step(5);
+	ENGINE_REQUIRE(ana.state() == ReplicationClient::State::Joined);
+	ENGINE_REQUIRE(ben.state() == ReplicationClient::State::Joined);
+	std::vector<std::string> warnings;
+	world.host.on_warning([&](std::string_view w) { warnings.emplace_back(w); });
+
+	for (const std::size_t count : {std::size_t{1025}, std::size_t{5000}, max_snapshot_entities}) {
+		Snapshot s;
+		s.tick = static_cast<std::uint32_t>(count);
+		for (std::size_t i = 0; i < count; ++i) {
+			// Distinct ids from 1, as a game numbers its entities: at the limit most take two bytes.
+			const auto id = static_cast<std::uint32_t>(i + 1);
+			s.entities.push_back({id, 1, no_player, float(i), 0.5f, -float(i) / 4, 0.25f, 2, 0.5f, 100, 0});
+		}
+		ENGINE_REQUIRE(world.host.send_snapshot(s) == NetError::None);
+		world.step(3);
+		for (ReplicationClient* client : {&ana, &ben}) {
+			ENGINE_REQUIRE(client->state() == ReplicationClient::State::Joined);
+			const Snapshot* got = client->snapshots().latest();
+			ENGINE_REQUIRE(got != nullptr);
+			ENGINE_CHECK_EQ(got->tick, s.tick);
+			ENGINE_REQUIRE(got->entities.size() == count);
+			const EntityState last = got->entities.back();
+			ENGINE_CHECK_EQ(last.id, s.entities.back().id);
+			ENGINE_CHECK_EQ(last.x, s.entities.back().x);
+		}
+	}
+	ENGINE_CHECK(warnings.empty());
+	ENGINE_CHECK_EQ(world.host.snapshots_refused(), std::uint64_t{0});
+	ENGINE_CHECK_EQ(max_snapshot_entities, std::size_t{11396});
+}
+
+ENGINE_TEST(replication_host_refuses_and_warns_about_a_snapshot_clients_cannot_take)
+{
+	World world;
+	auto& ana = world.add_client("Ana");
+	world.step(5);
+	ENGINE_REQUIRE(ana.state() == ReplicationClient::State::Joined);
+	std::vector<std::string> warnings;
+	world.host.on_warning([&](std::string_view w) { warnings.emplace_back(w); });
+
+	Snapshot fine;
+	fine.tick = 1;
+	fine.entities.resize(10);
+	ENGINE_REQUIRE(world.host.send_snapshot(fine) == NetError::None);
+	world.step(2);
+
+	// One entity over the limit: nothing is sent, the host is told once while it keeps trying.
+	Snapshot over;
+	over.tick = 2;
+	over.entities.resize(max_snapshot_entities + 1);
+	ENGINE_CHECK(world.host.send_snapshot(over) == NetError::MessageTooLarge);
+	ENGINE_CHECK(world.host.send_snapshot(over) == NetError::MessageTooLarge);
+	ENGINE_REQUIRE(warnings.size() == 1);
+	ENGINE_CHECK(warnings[0].find("11397 entities") != std::string::npos);
+	ENGINE_CHECK(warnings[0].find("at most 11396") != std::string::npos);
+	// Within the count but not within a message: large ids take five bytes each.
+	Snapshot wide;
+	wide.tick = 3;
+	wide.entities.resize(max_snapshot_entities);
+	for (auto& e : wide.entities) e.id = 0xfffffff0u;
+	ENGINE_CHECK(world.host.send_snapshot(wide) == NetError::MessageTooLarge);
+	// A game blob over 16 KiB, which the client refuses.
+	Snapshot blob;
+	blob.tick = 4;
+	blob.game.resize(16 * 1024 + 1);
+	ENGINE_CHECK(world.host.send_snapshot(blob) == NetError::MessageTooLarge);
+	ENGINE_CHECK_EQ(world.host.snapshots_refused(), std::uint64_t{4});
+	ENGINE_CHECK_EQ(warnings.size(), std::size_t{1});
+	world.step(3);
+	ENGINE_REQUIRE(ana.state() == ReplicationClient::State::Joined);
+	const Snapshot* got = ana.snapshots().latest();
+	ENGINE_REQUIRE(got != nullptr);
+	ENGINE_CHECK_EQ(got->tick, 1u);
+
+	// A snapshot sent again; the next refusal warns again.
+	fine.tick = 5;
+	ENGINE_REQUIRE(world.host.send_snapshot(fine) == NetError::None);
+	ENGINE_CHECK(world.host.send_snapshot(blob) == NetError::MessageTooLarge);
+	ENGINE_REQUIRE(warnings.size() == 2);
+	ENGINE_CHECK(warnings[1].find("16385 bytes of game state") != std::string::npos);
+	world.step(3);
+	ENGINE_CHECK(ana.state() == ReplicationClient::State::Joined);
+	const Snapshot* latest = ana.snapshots().latest();
+	ENGINE_REQUIRE(latest != nullptr);
+	ENGINE_CHECK_EQ(latest->tick, 5u);
+}
+
+// Review of F4: what the host may send, the transport may still refuse (its message size here; over GNS its send rate
+// and buffer). The host is warned once, and again only after a snapshot reached every player.
+ENGINE_TEST(replication_host_warns_when_the_transport_cannot_send_a_snapshot)
+{
+	LoopbackConfig loop;
+	loop.max_message_size = 64 * 1024;
+	World world(loop);
+	auto& ana = world.add_client("Ana");
+	world.step(5);
+	ENGINE_REQUIRE(ana.state() == ReplicationClient::State::Joined);
+	std::vector<std::string> warnings;
+	world.host.on_warning([&](std::string_view w) { warnings.emplace_back(w); });
+
+	Snapshot big; // About 115 KB: within the layer's limits, over this transport's.
+	big.tick = 1;
+	for (std::uint32_t i = 0; i < 5000; ++i) {
+		big.entities.push_back({i + 1, 1, no_player, float(i), 0, 0, 0, 0, 0, 100, 0});
+	}
+	ENGINE_CHECK(world.host.send_snapshot(big) == NetError::MessageTooLarge);
+	ENGINE_CHECK(world.host.send_snapshot(big) == NetError::MessageTooLarge);
+	ENGINE_REQUIRE(warnings.size() == 1);
+	ENGINE_CHECK(warnings[0].find("5000 entities") != std::string::npos);
+	ENGINE_CHECK(warnings[0].find("could not be sent to player") != std::string::npos);
+	ENGINE_CHECK_EQ(world.host.snapshots_refused(), std::uint64_t{0}); // Not refused by the host: lost on the way.
+
+	Snapshot fine;
+	fine.tick = 2;
+	fine.entities.resize(10);
+	ENGINE_REQUIRE(world.host.send_snapshot(fine) == NetError::None);
+	ENGINE_CHECK(world.host.send_snapshot(big) == NetError::MessageTooLarge);
+	ENGINE_CHECK_EQ(warnings.size(), std::size_t{2});
+	world.step(3);
+	ENGINE_CHECK(ana.state() == ReplicationClient::State::Joined);
+	const Snapshot* got = ana.snapshots().latest();
+	ENGINE_REQUIRE(got != nullptr);
+	ENGINE_CHECK_EQ(got->tick, 2u);
+}
+
+// Review of F4: a client interpolates every frame; at max_snapshot_entities each entity of the newer snapshot must
+// still meet its own in the older one, in whatever order they come, and the first of a repeated id.
+ENGINE_TEST(replication_snapshot_buffer_samples_max_snapshot_entities_by_id)
+{
+	SnapshotBuffer buffer(30);
+	const std::size_t count = max_snapshot_entities;
+	Snapshot a, b;
+	a.tick = 0;
+	b.tick = 3;
+	for (std::size_t i = 0; i < count; ++i) {
+		const auto id = static_cast<std::uint32_t>(i + 1);
+		a.entities.push_back({id, 0, 0, float(i), 0, 0, 0, 0, 0, 0, 0});
+		// b lists them backwards and moves each by 3 m along x.
+		const auto back = static_cast<std::uint32_t>(count - i);
+		b.entities.push_back({back, 0, 0, float(back - 1) + 3.0f, 0, 0, 0, 0, 0, 0, 0});
+	}
+	a.entities.push_back({1, 0, 0, 1000.0f, 0, 0, 0, 0, 0, 0, 0}); // A repeated id: the first one counts.
+	b.entities.push_back({999999, 0, 0, 50.0f, 0, 0, 0, 0, 0, 0, 0}); // New in b: taken as it is.
+	const auto arrival = [](int tick) {
+		return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::duration<double>(tick / 30.0));
+	};
+	buffer.add(a, arrival(0));
+	buffer.add(b, arrival(3));
+	const auto mid = buffer.sample(arrival(3), 50ms); // Tick 1.5: halfway.
+	ENGINE_REQUIRE(mid.has_value());
+	ENGINE_REQUIRE(mid->entities.size() == count + 1);
+	bool all = true;
+	for (std::size_t i = 0; i < count; ++i) {
+		const EntityState& e = mid->entities[i];
+		all = all && e.id == count - i && std::abs(e.x - (float(e.id - 1) + 1.5f)) < 1e-3f;
+	}
+	ENGINE_CHECK(all);
+	ENGINE_CHECK_NEAR(mid->entities.back().x, 50.0f, 1e-6f);
+	ENGINE_CHECK_NEAR(mid->entities[count - 1].x, 1.5f, 1e-3f); // Id 1, from its first place in a.
 }
 
 ENGINE_TEST(replication_interpolates_entities_the_short_way_round)
@@ -442,4 +613,108 @@ ENGINE_TEST(beacon_heard_over_udp_on_this_machine)
 	// Unheard for longer than the age: gone from the list.
 	const auto later = std::chrono::steady_clock::now().time_since_epoch() + 10s;
 	ENGINE_CHECK(listener.value()->games(later, 3s, "Dead Signal").empty());
+}
+
+// Milestone 12, fix F5 (LIMITS.md issue 18): names are cut to their byte limits on a UTF-8 character's edge, never
+// inside one: player names at 32 bytes, beacon names at 64.
+ENGINE_TEST(utf8_prefix_never_splits_a_character)
+{
+	ENGINE_CHECK_EQ(utf8_prefix("short", 32), std::string("short"));
+	ENGINE_CHECK_EQ(utf8_prefix("abcdef", 3), std::string("abc"));
+	const std::string e_acute = "\xC3\xA9", euro = "\xE2\x82\xAC", smile = "\xF0\x9F\x98\x80";
+	ENGINE_CHECK_EQ(utf8_prefix("ab" + e_acute, 3), std::string("ab"));
+	ENGINE_CHECK_EQ(utf8_prefix("ab" + e_acute, 4), "ab" + e_acute);
+	ENGINE_CHECK_EQ(utf8_prefix("a" + euro, 3), std::string("a"));
+	ENGINE_CHECK_EQ(utf8_prefix(smile + smile, 7), smile);
+	ENGINE_CHECK_EQ(utf8_prefix(smile, 3), std::string());
+	ENGINE_CHECK_EQ(utf8_prefix(smile, 0), std::string());
+}
+
+ENGINE_TEST(player_and_beacon_names_are_cut_on_a_character_edge)
+{
+	const std::string e_acute = "\xC3\xA9", euro = "\xE2\x82\xAC";
+	World world;
+	const std::string long_host = std::string(31, 'h') + e_acute; // 33 bytes: the e would be cut in half at 32.
+	ENGINE_REQUIRE(world.host.add_local_player(long_host).has_value());
+	auto& ana = world.add_client(std::string(30, 'a') + euro); // 33 bytes: the euro sign would be cut at 32.
+	world.step(5);
+	ENGINE_REQUIRE(ana.state() == ReplicationClient::State::Joined);
+	ENGINE_REQUIRE(ana.roster().size() == 2);
+	ENGINE_CHECK_EQ(ana.roster().at(0).name, std::string(31, 'h'));
+	ENGINE_CHECK_EQ(ana.roster().at(1).name, std::string(30, 'a'));
+	BeaconInfo info{std::string(63, 'g') + e_acute, 1, std::string(62, 's') + euro, 1, 4, 27020, true};
+	const auto decoded = decode_beacon(encode_beacon(info));
+	ENGINE_REQUIRE(decoded.has_value());
+	ENGINE_CHECK_EQ(decoded->game, std::string(63, 'g'));
+	ENGINE_CHECK_EQ(decoded->session, std::string(62, 's'));
+}
+
+// Milestone 12, fix F5 (LIMITS.md issue 19): a listener forgets a game it has not heard from for beacon_forget_after.
+ENGINE_TEST(beacon_listener_forgets_games_not_heard_for_a_minute)
+{
+	constexpr std::uint16_t beacon_port = 27932;
+	auto listener = BeaconListener::create(beacon_port, "127.0.0.1");
+	ENGINE_REQUIRE(listener.ok());
+	auto sender = BeaconSender::create(beacon_port, "127.0.0.1");
+	ENGINE_REQUIRE(sender.ok());
+	const BeaconInfo info{"Dead Signal", 1, "Host", 1, 4, 27020, true};
+	std::vector<FoundGame> found;
+	std::chrono::nanoseconds heard{0};
+	const auto start = std::chrono::steady_clock::now();
+	while (found.empty() && std::chrono::steady_clock::now() - start < 3s) {
+		ENGINE_REQUIRE(sender.value()->send(info) == NetError::None);
+		std::this_thread::sleep_for(20ms);
+		heard = std::chrono::steady_clock::now().time_since_epoch();
+		listener.value()->poll(heard);
+		found = listener.value()->games(heard, 3s, "Dead Signal");
+	}
+	ENGINE_REQUIRE(found.size() == 1);
+	// Anything still on its way is read now, as heard then, so the polls below hear nothing new.
+	std::this_thread::sleep_for(50ms);
+	listener.value()->poll(heard);
+	const auto any_age = std::chrono::hours(24);
+	// Polled within the minute (nothing new heard): kept, so a long max_age still finds it.
+	listener.value()->poll(heard + 59s);
+	ENGINE_CHECK_EQ(listener.value()->games(heard + 59s, any_age).size(), std::size_t(1));
+	// Polled past it: forgotten, whatever max_age is asked.
+	listener.value()->poll(heard + beacon_forget_after + 1s);
+	ENGINE_CHECK(listener.value()->games(heard + beacon_forget_after + 1s, any_age).empty());
+}
+
+// A listener keeps at most beacon_max_games games: beacons from more addresses push out the one heard longest ago, in
+// the order they came, even when they are read in the same poll (review of fix F5).
+ENGINE_TEST(beacon_listener_keeps_at_most_its_cap_dropping_the_one_heard_longest_ago)
+{
+	constexpr std::uint16_t beacon_port = 27933;
+	auto listener = BeaconListener::create(beacon_port, "127.0.0.1");
+	ENGINE_REQUIRE(listener.ok());
+	auto sender = BeaconSender::create(beacon_port, "127.0.0.1");
+	ENGINE_REQUIRE(sender.ok());
+	// Every datagram is read as heard at the same `now`, as one poll's are: only the order they came in tells them apart.
+	const auto now = std::chrono::steady_clock::now().time_since_epoch();
+	const auto drain = [&] {
+		for (int i = 0; i < 4; ++i) {
+			std::this_thread::sleep_for(10ms);
+			listener.value()->poll(now);
+		}
+	};
+	// The real game first, then 300 others from ever new ports, 20 at a time so none is lost on the way. The ports count
+	// down, so the order they came in is not the order of their addresses.
+	ENGINE_REQUIRE(sender.value()->send(BeaconInfo{"Dead Signal", 1, "Real", 1, 4, 27020, true}) == NetError::None);
+	drain();
+	ENGINE_REQUIRE(listener.value()->games(now, 1h).size() == 1);
+	constexpr std::uint16_t flood = 300;
+	for (std::uint16_t i = 0; i < flood; ++i) {
+		ENGINE_REQUIRE(sender.value()->send(BeaconInfo{"Dead Signal", 1, "Flood", 1, 4, std::uint16_t(30000 + flood - 1 - i), true}) == NetError::None);
+		if (i % 20 == 19) drain();
+	}
+	drain();
+	const auto games = listener.value()->games(now, 1h);
+	ENGINE_REQUIRE(games.size() == beacon_max_games);
+	std::set<std::uint16_t> ports;
+	for (const auto &game : games) ports.insert(game.info.port);
+	// Kept: the newest 256, ports 30255 down to 30000; the real game and the 44 heard first (30299 to 30256) went.
+	ENGINE_CHECK(!ports.contains(27020));
+	ENGINE_CHECK_EQ(*ports.begin(), std::uint16_t(30000));
+	ENGINE_CHECK_EQ(*ports.rbegin(), std::uint16_t(30000 + beacon_max_games - 1));
 }

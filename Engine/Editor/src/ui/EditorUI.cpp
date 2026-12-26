@@ -75,10 +75,27 @@ void EditorUI::load_scene(const std::filesystem::path &file, bool keep_project) 
     if (switching && !report(session.open_project(project), ("Opened the project " + project.generic_string()).c_str())) return;
     announce(session.load(file), switching ? "Scene loaded, with the project it was saved in" : "Scene loaded (undoable)");
 }
-void EditorUI::open_sample() {
+EntityId EditorUI::start_up(const std::filesystem::path &scene, bool use_project_start) {
+    const auto opened = session.open_startup_scene(scene, use_project_start);
+    if (!opened.project.empty()) notify(Severity::Success, "Opened the project " + opened.project.generic_string());
+    if (opened.problem) log_error(opened.problem->message);
+    if (!opened.scene.empty()) {
+        set_scene_path(opened.scene);
+        notify(Severity::Success, "Opened " + opened.scene.filename().string());
+    } else if (!scene.empty())
+        set_scene_path(scene); // Not loaded: the field still names the file asked for, as before.
+    return opened.cube;
+}
+void EditorUI::open_sample(bool at_start) {
     if (!report(session.open_project(sample_project), "Opened the Physics Shooter sample project")) return;
     set_scene_path(sample_project / sample_scene);
-    announce(session.load(scene_path.data()), "Scene loaded. Press Play, then click the view to start.");
+    if (at_start) {
+        // --sample: opened as any start-up scene is (EditorSession::open_startup_scene), with an empty Undo History.
+        const auto opened = session.open_startup_scene(sample_project / sample_scene, true, false);
+        if (opened.problem) log_error(opened.problem->message);
+        else notify(Severity::Success, "Scene loaded. Press Play, then click the view to start.");
+    } else
+        announce(session.load(scene_path.data()), "Scene loaded. Press Play, then click the view to start.");
     remember_project();
 }
 void EditorUI::create_project(const std::filesystem::path &folder) {
@@ -267,8 +284,8 @@ void EditorUI::report_scripts() {
     for (const auto &line : session.take_script_output())
         log(line.warning ? Severity::Warning : Severity::Info, line.text, link_to(line.script, line.line));
 }
-void EditorUI::duplicate_selection() { if (session.selection()) report(session.duplicate_selection(), "Duplicated entity subtree"); }
-void EditorUI::delete_selection() { if (session.selection()) report(session.delete_selection(), "Deleted entity subtree"); }
+void EditorUI::duplicate_selection() { if (session.selection()) report(session.duplicate_selection(), session.selected().instances().empty() ? "Duplicated entity subtree" : "Duplicated"); }
+void EditorUI::delete_selection() { if (session.selection()) report(session.delete_selection(), session.selected().instances().empty() ? "Deleted entity subtree" : "Deleted"); }
 void EditorUI::draw() {
     ui_map.begin_frame();
     if (launcher_open) {
@@ -287,6 +304,8 @@ void EditorUI::draw() {
     finish_imports();
     finish_package();
     report_scripts();
+    // Limits reached with nothing else to show for it (the oldest undo step dropped, the horde full, slow motion...).
+    for (auto &warning : session.take_warnings()) notify(Severity::Warning, std::move(warning));
     // An undone or redone scene open points the session back at the other file; Save must write there too.
     if (session.document() != shown_document) {
         shown_document = session.document();
@@ -294,11 +313,24 @@ void EditorUI::draw() {
     }
     main_menu();
     // Before the viewport: it extracts the frame, whose handles must be those of the latest import or reload.
-    docking(); toolbar(); hierarchy(); lighting(); material_editor(); effect_editor(); animation_panel(); horde_panel(); inspector(); assets(); script_editor(); viewport();
+    // Each panel's time, for the perf log (Milestone 12, slice 0); the viewport's holds the frame it extracts.
+    const auto timed = [this](std::string_view panel, auto &&draw_panel) {
+        const auto began = std::chrono::steady_clock::now();
+        draw_panel();
+        panel_time[panel] += std::chrono::steady_clock::now() - began;
+    };
+    ++frames_timed;
+    docking(); toolbar();
+    timed("hierarchy", [this] { hierarchy(); });
+    lighting(); material_editor(); effect_editor(); animation_panel(); horde_panel();
+    timed("inspector", [this] { inspector(); });
+    timed("asset_browser", [this] { assets(); });
+    script_editor();
+    timed("viewport", [this] { viewport(); });
     console_panel();
     message_log_panel();
-    picker_window();
-    history_panel();
+    timed("picker", [this] { picker_window(); }); // Quick Open and the command palette.
+    timed("history", [this] { history_panel(); });
     shortcuts_panel();
     project_settings_panel();
     confirm();

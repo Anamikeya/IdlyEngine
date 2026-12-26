@@ -6,24 +6,30 @@ current version, `engine::scene_format_version` (8). The reader accepts versions
 ## Version 8
 
 Line-based UTF-8 text, tokens separated by whitespace, numbers in the classic C locale. Doubles are written with
-`max_digits10`, so a save/load round trip is exact.
+`max_digits10` (17 digits, as `%.17g`), so a save/load round trip is exact. Numbers are read and written with
+`std::from_chars` and `std::to_chars` and short cuts that give the same values and bytes, whatever the locale (Milestone 12;
+`engine_core_tests` compares them with `from_chars` and an `ostream`).
 
 ```
 ENGINE_SCENE 8 <next_id> <entity_count>
 ENTITY <id> <parent> "<name>" <px> <py> <pz> <qx> <qy> <qz> <qw> <sx> <sy> <sz>
 ...                                    (exactly entity_count ENTITY lines)
 COMPONENTS <component_count>
-<KIND> <entity> <fields...>            (exactly component_count lines)
+<KIND> <entity> <fields...>            (exactly component_count records)
 ```
 
-- `next_id`: the next stable entity ID the scene will allocate. IDs are never recycled.
+- `next_id`: the next stable entity ID the scene will allocate. IDs are never recycled: `next_id` only grows, also
+  across a deleted entity, an undone creation and New Scene in one editor session, so redo brings an entity back under
+  its own ID and script links (`e <id>`) and MCP clients holding an ID never meet another entity under it. A saved
+  scene keeps its `next_id`; it is not compacted on save.
 - `ENTITY`: stable ID, parent ID (0 = root), quoted name (`\"` and `\\` escapes, at most 256 bytes, no control
   characters), local translation, rotation quaternion (x, y, z, w) and scale.
-- `COMPONENTS`: at most one `MESH`, `CAMERA`, `LIGHT`, `BODY`, `ENVIRONMENT`, `EMITTER`, `ANIMATOR`, `ATTACH`, `RAGDOLL` and `SCRIPT`
+- `COMPONENTS`: at most one `MESH`, `CAMERA`, `LIGHT`, `BODY`, `ENVIRONMENT`, `EMITTER`, `ANIMATOR`, `ANIMGRAPH`, `ATTACH`, `RAGDOLL`, `SCRIPT` and `INSTANCES`
   per entity, and up to 64 `COLLIDER`, 64 `MATSLOT`, 16 `BEHAVIOR` and 256 `RAGBONE` records per entity. The writer sorts them by
-  entity, then `MESH` with its `MATSLOT`s, `CAMERA`, `LIGHT`, `BODY`, `COLLIDER`, `ENVIRONMENT`, `BEHAVIOR`, `EMITTER`, `ANIMATOR`,
-  `ATTACH`, `RAGDOLL` with its `RAGBONE`s, `SCRIPT`; the reader accepts any order, keeping colliders, behaviors and ragdoll bones in file
+  entity, then `MESH` with its `MATSLOT`s, `CAMERA`, `LIGHT`, `BODY`, `COLLIDER`, `ENVIRONMENT`, `BEHAVIOR`, `EMITTER`, `ANIMATOR`
+  with its `ANIMGRAPH`, `ATTACH`, `RAGDOLL` with its `RAGBONE`s, `SCRIPT`, `INSTANCES`; the reader accepts any order, keeping colliders, behaviors and ragdoll bones in file
   order and slots sorted, except that a `RAGBONE` must come after its entity's `RAGDOLL`.
+  An `INSTANCES` record is one record, however many `I` lines it has: they are part of it and not counted here.
 
 ### Component records
 
@@ -36,21 +42,28 @@ Colors are sRGB in [0, 1], as picked in the editor. Renderers convert them to li
 | `CAMERA <entity> <fov> <near> <far> <primary>` | vertical field of view in degrees (1–179); 0 < near < far; primary `0` or `1` | Perspective camera looking along the entity's local −Z. Play mode views through the first primary camera by entity ID; its world transform must be rigid (no scale) |
 | `LIGHT <entity> <type> <r> <g> <b> <intensity> <range> <inner> <outer> <shadows>` | `type`: `directional`, `point` or `spot`; intensity ≥ 0 (lux for directional, lumens otherwise); range > 0 m; cone half angles in degrees, 0 ≤ inner ≤ outer ≤ 90; shadows `0` or `1` | Directional and spot lights shine along the entity's local −Z; point and spot lights emit from its position with the given falloff radius. Every field is written for every type |
 | `BODY <entity> <kind> <vx> <vy> <vz> <wx> <wy> <wz> <linear_damping> <angular_damping> <gravity_scale> <can_sleep> <continuous> <lock_rotation>` | `kind`: `static`, `kinematic` or `dynamic`; initial world-space velocity (m/s) and spin (rad/s); damping ≥ 0; flags `0` or `1` | Physics body simulated in Play mode. `lock_rotation` keeps it upright, as a character's capsule must be |
-| `COLLIDER <entity> <shape> <cx> <cy> <cz> <qx> <qy> <qz> <qw> <hx> <hy> <hz> <radius> <half_height> <density> <friction> <restitution> <sensor> <events> <category> <mask> [<model>]` | `shape`: `sphere`, `box`, `capsule`, `mesh` or `hull`; local center and unit rotation; half extents and radius > 0, half height ≥ 0; density and friction ≥ 0; restitution in [0, 1]; flags `0` or `1`; category and mask: 64-bit unsigned integers; `model`: an asset reference (below), written for `mesh` and `hull` only and required for them | Collision shape in the entity's unscaled local frame; world scale is applied when the body is built. A box uses the half extents, a sphere the radius, a capsule the radius and half height (segment along local Y). `mesh` (Milestone 10) is the model's triangles, placed by the center and rotation; it collides on a static body only (or none), so the scene refuses it on a kinematic or dynamic body, and it cannot be mirrored by a negative scale. `hull` is the convex hull of the model's points (at most 64 kept), on any body, its mass from its volume. Both are built from the model's mesh, not a skinned one, when Play starts; a model that cannot be used is reported and the entity gets no body. Every other field is written for every shape. `sensor` detects overlaps without colliding; `events` reports contact, hit and sensor events. Two colliders touch when each one's mask has a bit of the other's category |
+| `COLLIDER <entity> <shape> <cx> <cy> <cz> <qx> <qy> <qz> <qw> <hx> <hy> <hz> <radius> <half_height> <density> <friction> <restitution> <sensor> <events> <category> <mask> [<model>]` | `shape`: `sphere`, `box`, `capsule`, `mesh` or `hull`; local center and unit rotation; half extents and radius > 0, half height ≥ 0; density and friction ≥ 0; restitution in [0, 1]; flags `0` or `1`; category and mask: 64-bit unsigned integers; `model`: an asset reference (below), written for `mesh` and `hull` only and required for them | Collision shape in the entity's unscaled local frame; world scale is applied when the body is built. A box uses the half extents, a sphere the radius, a capsule the radius and half height (segment along local Y). `mesh` (Milestone 10) is the model's triangles, placed by the center and rotation; it collides on a static body only (or none), so the scene refuses it on a kinematic or dynamic body, and it cannot be mirrored by a negative scale. `hull` is the convex hull of the model's points (at most 64 kept; fewer, down to 16, when Box3D refuses a hull of that many, as it does past 256 half-edges), on any body, its mass from its volume. Both are built from the model's mesh, not a skinned one, when Play starts; a model that cannot be used is reported and the entity gets no body. Every other field is written for every shape. `sensor` detects overlaps without colliding; `events` reports contact, hit and sensor events. Two colliders touch when each one's mask has a bit of the other's category |
 | `ENVIRONMENT <entity> <source> <image> <sky r g b> <horizon r g b> <ground r g b> <intensity> <rotation> <skybox> <ev100> <tone> <shadows> <distance> <occlusion> <bloom>` | `source`: `none`, `procedural` or `image`; `image`: asset reference, required for `image`; colors in [0, 1]; intensity ≥ 0; rotation in degrees; EV100 in [−20, 30]; `tone`: `aces`, `filmic`, `agx`, `pbr_neutral` or `linear`; `shadows`: `off`, `low`, `medium` or `high`; distance > 0 m; flags `0` or `1` | How the scene is lit and exposed. The first by entity ID applies. Without one, a procedural sky at EV100 15 is used. An image that cannot be used is reported, and the procedural sky lights the scene instead |
 | `BEHAVIOR <entity> <type> <count> [<key> <value>]...` | type and keys: 1–32 of `[a-z0-9_]`, each at most once; at most 32 finite values | Named numbers a runtime system reads when Play starts. The scene gives them no meaning. See `Engine/Gameplay/include/engine/gameplay/game.h` for the ones the gameplay module understands |
 | `EMITTER <entity> <effect> <auto_play> <loop> <rate_scale>` | `effect`: asset reference to a `.effect` file, or `-`; flags `0` or `1`; rate scale in [0, 1000] | Plays a particle effect at the entity. `auto_play` starts it by itself in Play and in the editor's preview; otherwise only gameplay fires it. `loop` starts it again when the effect's duration ends. The rate scale multiplies its rate and bursts. Particles are visual only and never change the scene |
 | `ANIMATOR <entity> <clips> "<clip>" <speed> <loop> <start> <preview>` | `clips`: asset reference to a model, or `-`; clip name quoted like an entity name, at most 256 bytes, empty allowed; speed in [−10, 10]; start in [0, 3600] seconds; flags `0` or `1` | Plays a clip of the entity's model (its `MESH` model) from `start`. `clips` names another model whose clips play on the joints with the same names; `-` uses the entity's own model. An empty or unknown clip leaves the model in its rest pose. `preview` plays it in the editor while editing. Poses live in the animation runtime and are never written to a scene |
+| `ANIMGRAPH <entity> <graph>` | `graph`: asset reference to a `.animgraph` file, not `-`; written only when the animator has a graph | The animation graph (below) that picks what the entity's `ANIMATOR` plays (Milestone 11): its states, blend spaces and transitions replace the animator's clip, loop and start time, which are kept but not played. Needs an `ANIMATOR` on the entity, before or after it; refused without one. A graph that cannot be read, or one that does not suit the model, is reported and the animator plays its clip as if it had none; a clip the model lacks is reported naming its state, which holds the rest pose |
 | `ATTACH <entity> "<bone>"` | joint name quoted, 1 to 256 bytes | Draws the entity, and what is under it, on that joint of its parent's model: its transform is then relative to the joint. A joint the parent's model does not have leaves it on the parent. Physics and gameplay see the plain parent transform |
 | `RAGDOLL <entity> <trigger> <density> <swing> <twist> <friction>` | `trigger`: `0` on death, `1` on demand, `2` never; density in [1, 100000] kg/m³; swing in [0, 180] and twist in [0, 178] degrees; friction in [0, 10] | Turns the entity's skinned model into jointed bodies that fall from its pose. The bodies are generated from the skeleton when it falls and live in the run's physics, never in a scene: a capsule per long enough bone, sized from the skin, and ball joints that let each bone swing up to `swing` from its rest direction and turn up to `twist` about itself. `friction` is how much the joints resist turning, as a fraction of each part's own weight |
 | `RAGBONE <entity> "<bone>" <body> <radius> <density> <swing> <twist>` | joint name quoted, 1 to 256 bytes, each at most once per entity; `body`: `0` as generated, `1` a body of its own, `2` none; radius in [0, 100] m, `0` sized from the skin; density in [0, 100000], `0` the ragdoll's; swing `-1` or [0, 180], twist `-1` or [0, 178], `-1` the ragdoll's | Settings for one bone of the entity's `RAGDOLL`, over what is generated for it. With `body` none the bone has neither a body nor a capsule and only follows its parent |
 | `SCRIPT <entity> <script> <count> [<name> <type> <value>]...` | `script`: asset reference to a `.lua` file, or `-`; at most 64 values, each name 1 to 64 letters, digits or `_` not starting with a digit, at most once; `type` and value: `n` a finite number, `b` `0` or `1`, `t` quoted text of at most 4096 bytes without control characters, `v` three finite numbers, `c` four in [0, 1] (an sRGB color with linear alpha), `e` an entity ID (`0` none), `a` an asset reference | Runs a Lua script on the entity in Play and Simulate (Milestone 6). The values are those that differ from the defaults the script declares; the others come from the script, so changing a default there reaches every entity that kept it. A value for a property the script no longer declares is kept, so nothing is lost by renaming one. An entity value may name an entity that no longer exists; duplicating a subtree points the values naming its entities at their copies |
+| `INSTANCES <entity> <collide> <shadows> <count>`, then `count` lines `I <px> <py> <pz> <qx> <qy> <qz> <qw> <sx> <sy> <sz>` | `collide`: `none`, `box`, `hull` or `mesh`; `shadows`: `0` or `1`; `count`: 0 to 65,536, and at most 200,000 in all sets of a scene; each `I` line as an `ENTITY`'s translation, rotation and scale, with every scale above 0 when `collide` is `mesh`. Needs a `MESH` on the entity, before or after it | An instance set (Milestone 12, slice 2a): the entity's mesh placed `count` times, relative to the entity, without an entity each. A placement is addressed by its index, the order of the lines; it has no ID or name. `collide` is what each placement collides with, `shadows` whether they cast shadows. They are drawn since slice 2b (`docs/architecture/007-materials-lighting-gameplay.md`), the mesh at each placement and not at the entity; they collide since slice 4: `box` is the box around the model (a cube of 1 m for a built-in cube or sphere, a slab 0.1 m under a plane), `hull` its convex hull and `mesh` its triangles (a built-in mesh: its box, or a ball for a sphere), at each placement and never at the entity, with a default collider's friction and filter. Only while no body on the entity or above it moves |
 
 An asset reference is `-` (none), or the 16 hex digit asset ID followed by the quoted path inside the project's
 `Assets` folder (at most 1024 bytes, no control characters): `MESH 1 cube 1 1 1 0.65 0 6a1f0c3e9b2d4a01 "models/helmet.glb" - - 1 1`.
 A host resolves the ID first and the path if the ID is unknown, so a renamed asset with its `.meta` and a recreated
 `.meta` both keep working. Scene files never embed asset data; a reference that resolves to nothing, or to a file
 that fails to import, loads and saves unchanged and renders as a magenta placeholder cube.
+
+A model's `.meta` may ask for levels of detail (Milestone 12, slice 3): `lod.count = 3` (1 to 4, the model itself among
+them; 1, none, when absent), `lod.ratio = 0.5` (the share of triangles each level aims to keep of the one before) and
+`lod.error = 0.01` (how far a vertex of the model may be from a level, as a share of the model's longest side). They are
+made when the model is loaded, change only how it is drawn (document 007), and no scene names them.
 
 An entity with `COLLIDER` records but no `BODY` is a static collider.
 
@@ -141,10 +154,79 @@ sRGB color with linear alpha. Both are interpolated linearly. `stretch` above 0 
 speed times that many seconds long, for sparks. `blend` is `additive` or `alpha`. `texture` is an image asset
 reference or `-` for a soft round dot. `max_particles` is 1 to 20000.
 
+## Animation graph files
+
+A `.animgraph` file in the asset folder (`engine::assets::parse_animgraph`, `write_animgraph`; Milestone 11) is text:
+the line `ENGINE_ANIMGRAPH 1`, then parameters, states, blend points and transitions, one per line. `#` starts a
+comment outside quotes. Clips are named, not referenced, so a graph refers to no other asset; the names are checked
+when an animator binds the graph to its model. At most 64 KiB. A scene's `ANIMGRAPH` record gives an animator its
+graph; cooking packages a graph a scene names as it is.
+
+```
+ENGINE_ANIMGRAPH 1
+param speed float 0 from character.speed            # horizontal m/s, fed each tick
+param vertical_speed float 0 from character.vertical_speed
+param grounded bool 1 from character.grounded
+param air_time float 0 from character.air_time      # s since last grounded
+param roll trigger                                   # set by a script, used up by the transition that takes it
+blend 0.2                                            # default crossfade, s
+start idle
+
+state idle clip "Idle_Loop" loop 1
+state locomotion blend1d speed sync 1 loop 1         # a 1D blend space on a float parameter
+point locomotion 0.3 "Walk_Loop" 1.4                 # <state> <param value> "<clip>" [playback speed]
+point locomotion 3.5 "Jog_Fwd_Loop"
+point locomotion 6.5 "Sprint_Loop"
+state jump_start clip "Jump_Start" loop 0
+state jump_loop clip "Jump_Loop" loop 1
+state land clip "Jump_Land" loop 0
+state roll clip "Roll" loop 0
+
+transition any roll blend 0.1 when roll and grounded
+transition roll locomotion exit 1.1
+transition idle locomotion when speed > 0.3
+transition locomotion idle when speed <= 0.3
+transition idle jump_loop when grounded == 0 and air_time >= 0.15
+transition jump_loop land when grounded
+transition land locomotion exit 0.35
+transition idle jump_start when vertical_speed > 1
+transition jump_start jump_loop exit_ratio 0.9
+```
+
+- `param <name> float <initial> [from <source>]`, `param <name> bool <0|1> [from <source>]`, `param <name> trigger`.
+  Sources: `character.speed`, `character.vertical_speed` and `character.air_time` feed floats, `character.grounded` a
+  bool. In a running game they are set each tick, after the characters moved and before the graph is evaluated, from
+  the character on the animator's entity or its nearest ancestor that has one; with no character there they keep what
+  they were given. A trigger stays set until a transition uses it or the next graph evaluation ends. Scripts set
+  parameters and triggers through `Entity:set_param` and `Entity:trigger` (`docs/SCRIPTING.md`).
+- `blend <s>` is the default crossfade (0.2 when absent, within [0, 10]); `start <state>` the first state (the first
+  state listed when absent).
+- `state <name> clip "<clip>" [speed <s>] [loop 0|1]`, or `state <name> blend1d <float parameter> [sync 0|1] [loop 0|1]`
+  with 1 to 8 `point <state> <value> "<clip>" [speed]` lines in ascending order of value. Loop defaults to 1, sync to
+  0, speed to 1 (within (0, 100]).
+- `transition <from|any> <to> [blend <s>] [exit <s>|exit_ratio <0..1>] [when <cond> [and <cond>]...]`. A condition is
+  a bare bool or trigger name (true), `<float> <|<=|>|>=|==|!= <number>`, or `<bool> ==|!= 0|1`. A transition needs a
+  `when`, an `exit` (seconds played in the state, at the animator's speed) or an `exit_ratio` (the fraction of the
+  clip played; only from a single-clip state with `loop 0`). `any` transitions are checked first, then the current
+  state's, each in file order; at most one is taken per tick, and an `any` transition never re-enters the current
+  state. No transition goes from a state to itself.
+- Names are letters, digits and `_`, not starting with a digit, at most 64 bytes; `any`, `and` and `when` are
+  reserved. Every state must be reachable from the start. At most 32 parameters, 64 states, 256 transitions, 8 points a
+  blend space and 8 conditions a transition. Every error names its line.
+
 ## Earlier versions
 
 Milestone 10 added the `mesh` and `hull` shapes, and the model reference after them, without a new version: a line of
 the other shapes is as it was, and an older reader refuses the new shapes by name rather than misreading them.
+
+Milestone 11 added the `ANIMGRAPH` record the same way, still version 8: it is written only for an animator with a
+graph, so a scene without one is byte for byte what Milestone 10 wrote and every older reader loads it, and an older
+reader refuses a scene with one (`Unsupported component kind 'ANIMGRAPH'`) rather than misreading it. `ANIMATOR` lines
+are unchanged. The per-entity record cap grew by one with it.
+
+Milestone 12 (slice 2a) added the `INSTANCES` record in the same way, still version 8: a scene without an instance set is
+byte for byte what it was, and an older reader refuses one that has it with `Unsupported component kind 'INSTANCES'`. It
+gets as far as that name because the `I` lines are not counted in `COMPONENTS`. The per-entity record cap grew by one again.
 
 - **Version 7** (Milestone 5): no `SCRIPT` record.
 - **Version 6** (Milestone 4): no `EMITTER`, `ANIMATOR`, `ATTACH`, `RAGDOLL` or `RAGBONE` record.
@@ -165,10 +247,23 @@ the current version.
 
 Loading is all-or-nothing: a file that fails any check leaves the open scene untouched.
 
-- Input is capped at 64 MiB and every token at a fixed length; numbers must parse completely and be finite.
+- A scene file is at most `max_scene_file_bytes` (256 MiB; 64 MiB before Milestone 12's fix F3), and every token
+  has a fixed length; numbers must parse completely and be finite. A file that goes on past the limit is refused with
+  "The scene file is over 256 MiB...", wherever the limit falls, not as a malformed record. The writer keeps to the
+  same limit: a scene that would write out longer is refused, "The scene is too big to save...", and nothing is
+  written, so the editor never saves a file it cannot open (numbers are written with 17 significant digits, so a
+  saved file can be longer than the one read).
 - At most `Scene::max_entities` (100,000) entities.
+- At most `max_instances_per_set` (65,536) instances in a set and `max_instances_per_scene` (200,000) in a scene. The reader
+  refuses by the count in the record's first line, before it reads or keeps a placement: "INSTANCES record with 65537
+  instances: at most 65536". Memory grows as the lines come, never from the count. A bad line is named: "Malformed I line 3
+  of 412 in the INSTANCES record of entity 7"; a placement with bad values by its index, from 0: "Instance 2: Scale must be
+  invertible". So is one whose world transform (the entity's times its own) is not finite, as an entity's is refused:
+  "Instance 2: World transform overflow".
 - Component records must name an existing entity, use a known kind and enumerator, have every field, and not
-  repeat a kind for one entity. Unknown kinds fail with `Unsupported component kind '<KIND>'`, never silently.
+  repeat a kind for one entity. Kinds an entity may have several of are refused by count, with the limit:
+  "Too many MATSLOT records for one entity: at most 64" (COLLIDER 64, MATSLOT 64, BEHAVIOR 16, RAGBONE 256), and a
+  `BEHAVIOR` with more than 32 values as "BEHAVIOR record with 33 values: at most 32". Unknown kinds fail with `Unsupported component kind '<KIND>'`, never silently.
 - After parsing, `Scene::validate` requires: `next_id` nonzero; entities in strictly ascending ID order (so no
   duplicates), every ID below `next_id`; names of 1–256 non-control bytes; finite transforms with a unit-length
   quaternion and no scale component below 1e-8 in magnitude; existing parents and no parent cycles; and the
@@ -176,5 +271,5 @@ Loading is all-or-nothing: a file that fails any check leaves the open scene unt
   scene it could not save.
 
 Tests: `Engine/Core/tests/CoreTests.cpp` (`serialization_roundtrip`, `components`, `malformed_serialization`,
-`bounded_parser_and_stream_flags`, `physics_components`, `asset_references`, `format_v6` to `format_v8_scripts`) and the editor's `persistence`,
+`bounded_parser_and_stream_flags`, `physics_components`, `asset_references`, `format_v6` to `format_v8_scripts`, `format_v8_animgraph`, `format_v8_instances`, `refusals_keep_their_words`) and the editor's `persistence`,
 `documents`, `components_and_rendering`, `physics_play`, `asset_workflow` and `acceptance_workflow` groups.

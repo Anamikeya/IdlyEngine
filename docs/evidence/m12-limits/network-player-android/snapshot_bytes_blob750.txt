@@ -1,0 +1,18 @@
+snapshot rate 20/s, game blob 750 bytes, ids from 1 (from 20,000 in the last column)
+entities | bytes | KiB/s per client at 20/s | UDP packets (1,300 B) | over 256 KiB/s GNS rate? | client accepts? | bytes, ids from 20,000
+1 | 785 | 15.3 | 1 | no | yes | 787
+4 | 851 | 16.6 | 1 | no | yes | 859
+44 | 1731 | 33.8 | 2 | no | yes | 1819
+100 | 2963 | 57.9 | 3 | no | yes | 3163
+256 | 6525 | 127.4 | 6 | no | yes | 6908
+512 | 12413 | 242.4 | 10 | no | yes | 13052
+557 | 13448 | 262.7 | 11 | yes | yes | 14132
+600 | 14437 | 282.0 | 12 | yes | yes | 15164
+1000 | 23637 | 461.7 | 19 | yes | yes | 24764
+1024 | 24189 | 472.4 | 19 | yes | yes | 25340
+1025 | 24212 | 472.9 | 19 | yes | NO (malformed -> client disconnected) | 25364
+2048 | 47741 | 932.4 | 37 | yes | NO (malformed -> client disconnected) | 49916
+4096 | 94845 | 1852.4 | 73 | yes | NO (malformed -> client disconnected) | 99068
+8192 | 189053 | 3692.4 | 146 | yes | NO (malformed -> client disconnected) | 197372
+11000 | 253637 | 4953.8 | 196 | yes | NO (malformed -> client disconnected) | 264764
+12000 | 276637 | 5403.1 | 213 | yes | NO (malformed -> client disconnected) | 288764 | host writer full (> 256 KiB)

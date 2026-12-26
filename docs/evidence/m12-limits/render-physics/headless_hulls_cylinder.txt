@@ -1,0 +1,4 @@
+project | wall@1 ms | wall@121 ms | wall@601 ms | per tick 1..121 ms | per tick 1..601 ms | peak working set | exit | stderr (first distinct lines)
+hulls_250_modelcylinder | 105 | 308 | 713 | 1.691 | 1.014 | 14 MiB | 0 | 
+hulls_1000_modelcylinder | 157 | 816 | 2737 | 5.493 | 4.301 | 24 MiB | 0 | 
+hulls_4000_modelcylinder | 309 | 3454 | 13703 | 26.206 | 22.322 | 65 MiB | 0 | 

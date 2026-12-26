@@ -1,0 +1,16 @@
+instanced_drawing_tests --run what_edits_of_large_sets_cost, 5800X / 3080, 9 edits each: the first render() after each
+a set of 20,000, nothing changed: median 0.01 ms, most 0.11
+a set of 20,000, one moved: median 0.43 ms, most 0.65
+a set of 20,000, one added: median 4.37 ms, most 4.63
+a set of 20,000, one removed: median 4.17 ms, most 6.14
+a set of 20,000, selected and deselected: median 0.72 ms, most 1.01
+a set of 65,000, nothing changed: median 0.11 ms, most 0.14
+a set of 65,000, one moved: median 0.85 ms, most 1.24
+a set of 65,000, one added: median 14.10 ms, most 16.10
+a set of 65,000, one removed: median 14.08 ms, most 14.54
+a set of 65,000, selected and deselected: median 1.14 ms, most 1.82
+a set of 100 among 200, nothing changed: median 0.07 ms, most 0.37
+a set of 100 among 200, one moved: median 0.33 ms, most 0.46
+a set of 100 among 200, one added: median 1.44 ms, most 1.88
+a set of 100 among 200, one removed: median 1.35 ms, most 1.55
+a set of 100 among 200, selected and deselected: median 1.39 ms, most 1.63

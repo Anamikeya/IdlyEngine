@@ -8,10 +8,12 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -1523,4 +1525,459 @@ ENGINE_TEST(an_effect_file_is_prepared_and_imported_like_any_asset)
 	const auto id = opened.value().commit_import(prepared.value());
 	ENGINE_REQUIRE(static_cast<bool>(id));
 	ENGINE_CHECK_EQ(opened.value().load_effect(id.value()).value().data->burst, 9u);
+}
+
+// ---- Animation graphs (.animgraph, Milestone 11) -------------------------------------------------
+
+namespace {
+
+// The plan's example graph (MILESTONE_11_PLAN.md 2.1), with its comments.
+const char* const example_animgraph = R"(ENGINE_ANIMGRAPH 1
+param speed float 0 from character.speed            # horizontal m/s, fed each tick
+param vertical_speed float 0 from character.vertical_speed
+param grounded bool 1 from character.grounded
+param air_time float 0 from character.air_time      # s since last grounded
+param roll trigger                                   # set by Lua, used up by the transition that takes it
+blend 0.2                                            # default crossfade, s
+start idle
+
+state idle clip "Idle_Loop" loop 1
+state locomotion blend1d speed sync 1 loop 1         # a 1D blend space on a float parameter
+point locomotion 0.3 "Walk_Loop" 1.4                 # <state> <param value> "<clip>" [playback speed]
+point locomotion 3.5 "Jog_Fwd_Loop"
+point locomotion 6.5 "Sprint_Loop"
+state jump_start clip "Jump_Start" loop 0
+state jump_loop  clip "Jump_Loop"  loop 1
+state land       clip "Jump_Land"  loop 0
+state roll       clip "Roll"       loop 0
+
+# transition <from|any> <to> [blend s] [exit <s>|exit_ratio <0..1>] [when <cond> [and <cond>]...]
+transition any roll blend 0.1 when roll and grounded
+transition roll locomotion exit 1.1
+transition idle locomotion when speed > 0.3
+transition locomotion idle when speed <= 0.3
+transition idle jump_loop when grounded == 0 and air_time >= 0.15
+transition jump_loop land when grounded
+transition land locomotion exit 0.35
+transition idle jump_start when vertical_speed > 1
+transition jump_start jump_loop exit_ratio 0.9
+)";
+
+// The message of a graph that does not parse; empty when it parses.
+std::string animgraph_error(std::string_view text)
+{
+	const auto parsed = parse_animgraph(text);
+	return parsed ? std::string() : parsed.error().message;
+}
+
+bool mentions(const std::string& message, std::string_view part)
+{
+	return message.find(part) != std::string::npos;
+}
+
+// A small valid graph to break one line of: line 2 onwards.
+std::string small_graph(std::string_view extra)
+{
+	return std::string("ENGINE_ANIMGRAPH 1\nparam speed float 0\nparam on bool 0\nparam go trigger\nstart a\nstate a clip \"A\"\n"
+		"state b clip \"B\" loop 0\ntransition a b when go\ntransition b a exit 1\n") + std::string(extra);
+}
+
+} // namespace
+
+ENGINE_TEST(animgraph_text_is_read_with_its_comments)
+{
+	const auto parsed = parse_animgraph(example_animgraph);
+	ENGINE_REQUIRE(static_cast<bool>(parsed));
+	const AnimGraphData& g = parsed.value();
+	ENGINE_CHECK_EQ(g.params.size(), std::size_t{5});
+	ENGINE_CHECK(g.params[0] == (AnimGraphParam{"speed", AnimParamType::Float, 0.0, AnimParamSource::CharacterSpeed}));
+	ENGINE_CHECK(g.params[2] == (AnimGraphParam{"grounded", AnimParamType::Bool, 1.0, AnimParamSource::CharacterGrounded}));
+	ENGINE_CHECK(g.params[3].source == AnimParamSource::CharacterAirTime);
+	ENGINE_CHECK(g.params[4] == (AnimGraphParam{"roll", AnimParamType::Trigger, 0.0, AnimParamSource::None}));
+	ENGINE_CHECK_EQ(g.blend, 0.2);
+	ENGINE_CHECK_EQ(g.start, std::string("idle"));
+	ENGINE_REQUIRE(g.states.size() == 6);
+	ENGINE_CHECK(g.states[0].kind == AnimStateKind::Clip && g.states[0].clip == "Idle_Loop" && g.states[0].loop);
+	const AnimGraphState& locomotion = g.states[1];
+	ENGINE_CHECK(locomotion.kind == AnimStateKind::Blend1D && locomotion.param == "speed" && locomotion.sync && locomotion.loop);
+	ENGINE_REQUIRE(locomotion.points.size() == 3);
+	ENGINE_CHECK(locomotion.points[0] == (AnimBlendPoint{0.3, "Walk_Loop", 1.4}));
+	ENGINE_CHECK(locomotion.points[2] == (AnimBlendPoint{6.5, "Sprint_Loop", 1.0}));
+	ENGINE_CHECK(!g.states[2].loop && g.states[2].clip == "Jump_Start");
+	ENGINE_REQUIRE(g.transitions.size() == 9);
+	const AnimGraphTransition& roll = g.transitions[0];
+	ENGINE_CHECK(roll.from_any() && roll.to == "roll" && roll.blend == std::optional<double>(0.1) && roll.exit == AnimExit::None);
+	ENGINE_CHECK((roll.conditions == std::vector<AnimCondition>{{"roll", AnimCompare::Set, 0.0}, {"grounded", AnimCompare::Set, 0.0}}));
+	ENGINE_CHECK(g.transitions[1].exit == AnimExit::Seconds && g.transitions[1].exit_value == 1.1 && !g.transitions[1].blend);
+	ENGINE_CHECK((g.transitions[3].conditions == std::vector<AnimCondition>{{"speed", AnimCompare::LessEqual, 0.3}}));
+	ENGINE_CHECK((g.transitions[4].conditions ==
+		std::vector<AnimCondition>{{"grounded", AnimCompare::Equal, 0.0}, {"air_time", AnimCompare::GreaterEqual, 0.15}}));
+	ENGINE_CHECK(g.transitions[8].exit == AnimExit::Ratio && g.transitions[8].exit_value == 0.9);
+	ENGINE_CHECK(asset_type_for("Animation/Character.ANIMGRAPH") == AssetType::AnimGraph);
+	ENGINE_CHECK_EQ(std::string(to_string(AssetType::AnimGraph)), std::string("animgraph"));
+	// CRLF line endings, a '#' inside a clip name and an escaped quote read as they should; start defaults to the first state.
+	const auto crlf = parse_animgraph("ENGINE_ANIMGRAPH 1\r\n# only a comment\r\nstate only clip \"Clip #1 \\\"a\\\"\" speed 0.5\r\n");
+	ENGINE_REQUIRE(static_cast<bool>(crlf));
+	ENGINE_CHECK_EQ(crlf.value().start, std::string("only"));
+	ENGINE_CHECK_EQ(crlf.value().states[0].clip, std::string("Clip #1 \"a\""));
+	ENGINE_CHECK_EQ(crlf.value().states[0].speed, 0.5);
+}
+
+ENGINE_TEST(animgraph_text_round_trips_exactly)
+{
+	const auto parsed = parse_animgraph(example_animgraph);
+	ENGINE_REQUIRE(static_cast<bool>(parsed));
+	const std::string text = write_animgraph(parsed.value());
+	const auto again = parse_animgraph(text);
+	ENGINE_REQUIRE(static_cast<bool>(again));
+	ENGINE_CHECK(again.value() == parsed.value());
+	ENGINE_CHECK_EQ(write_animgraph(again.value()), text);
+	ENGINE_CHECK(static_cast<bool>(validate_animgraph(parsed.value())));
+	// The canonical form: points after their state, speeds only when not 1, every flag written.
+	ENGINE_CHECK(mentions(text, "state locomotion blend1d speed sync 1 loop 1\npoint locomotion 0.3 \"Walk_Loop\" 1.4\npoint locomotion 3.5 \"Jog_Fwd_Loop\"\n"));
+	ENGINE_CHECK(mentions(text, "transition any roll blend 0.1 when roll and grounded\n"));
+	ENGINE_CHECK(mentions(text, "transition idle jump_loop when grounded == 0 and air_time >= 0.15\n"));
+
+	// A graph built in code, with every kind of field.
+	AnimGraphData g;
+	g.params = {{"lean", AnimParamType::Float, -0.25, AnimParamSource::None}, {"armed", AnimParamType::Bool, 0.0, AnimParamSource::None},
+		{"hit", AnimParamType::Trigger, 0.0, AnimParamSource::None}, {"fall", AnimParamType::Float, 0.0, AnimParamSource::CharacterVerticalSpeed}};
+	g.blend = 0.30000000000000004;
+	g.start = "stand";
+	AnimGraphState stand;
+	stand.name = "stand";
+	stand.clip = "Stand \"idle\" \\ 1";
+	stand.speed = 0.75;
+	AnimGraphState lean;
+	lean.name = "Lean_2";
+	lean.kind = AnimStateKind::Blend1D;
+	lean.param = "lean";
+	lean.loop = false;
+	lean.points = {{-1.0, "Left", 2.0}, {0.0, "Middle", 1.0}, {1e-7, "Right", 1.0}};
+	g.states = {stand, lean};
+	AnimGraphTransition to_lean{"stand", "Lean_2", 0.0, AnimExit::None, 0.0, {{"lean", AnimCompare::NotEqual, 0.0}, {"armed", AnimCompare::NotEqual, 1.0}}};
+	AnimGraphTransition back{"Lean_2", "stand", std::nullopt, AnimExit::Seconds, 0.5, {{"fall", AnimCompare::Less, -3.0}}};
+	AnimGraphTransition flinch{"", "stand", std::nullopt, AnimExit::None, 0.0, {{"hit", AnimCompare::Set, 0.0}}};
+	g.transitions = {to_lean, back, flinch};
+	ENGINE_REQUIRE(static_cast<bool>(validate_animgraph(g)));
+	const std::string written = write_animgraph(g);
+	const auto read = parse_animgraph(written);
+	ENGINE_REQUIRE(static_cast<bool>(read));
+	ENGINE_CHECK(read.value() == g);
+	ENGINE_CHECK_EQ(write_animgraph(read.value()), written);
+}
+
+ENGINE_TEST(animgraph_errors_name_their_line)
+{
+	struct Case {
+		std::string text;
+		std::string line;
+		std::string says;
+	};
+	const std::vector<Case> cases{
+		{"", "line 1", "missing the header"},
+		{"\n# only a comment\n", "line 2", "missing the header"},
+		{"ENGINE_ANIMGRAPH 1\nparam x float 0\n# no state follows\n", "line 3", "the graph has no state"},
+		{"ENGINE_ANIMGRAPH 2\n", "line 1", "header"},
+		{"\n# a comment\nENGINE_EFFECT 1\n", "line 3", "header"},
+		{small_graph("nonsense 1\n"), "line 10", "unknown statement 'nonsense'"},
+		{small_graph("state c clip \"C\n"), "line 10", "unterminated string"},
+		{small_graph("param speed float 1\n"), "line 10", "declared twice"},
+		{small_graph("state a clip \"A2\"\n"), "line 10", "declared twice"},
+		{small_graph("param 9lives float 0\n"), "line 10", "not a parameter name"},
+		{small_graph("param any bool 0\n"), "line 10", "not a parameter name"},
+		{small_graph("param s float fast\n"), "line 10", "expected 'param <name> float"},
+		{small_graph("param s float 0 from character.mood\n"), "line 10", "unknown source 'character.mood'"},
+		{small_graph("param s float 0 from character.grounded\n"), "line 10", "feeds a bool parameter"},
+		{small_graph("param s bool 0 from character.speed\n"), "line 10", "feeds a float parameter"},
+		{small_graph("param s bool 2\n"), "line 10", "starts at 0 or 1"},
+		{small_graph("param s trigger 1\n"), "line 10", "expected 'from <source>'"},
+		{small_graph("blend 0.1\nblend 0.2\n"), "line 11", "blend is given twice"},
+		{small_graph("blend 11\n"), "line 10", "within [0, 10]"},
+		{small_graph("start b\n"), "line 10", "start is given twice"},
+		{"ENGINE_ANIMGRAPH 1\nstart nowhere\nstate a clip \"A\"\n", "line 2", "'nowhere' is not a state"},
+		{small_graph("state c clip \"C\" loop 2\ntransition a c when on\n"), "line 10", "bad or repeated value for loop"},
+		{small_graph("state c clip \"C\" sync 1\ntransition a c when on\n"), "line 10", "misplaced option 'sync'"},
+		{small_graph("state c clip \"C\" speed 0\ntransition a c when on\n"), "line 10", "speed within (0, 100]"},
+		{small_graph("state c clip C\n"), "line 10", "expected 'state <name> clip"},
+		{small_graph("state c blend2d speed\n"), "line 10", "expected 'state <name> clip ...'"},
+		{small_graph("state c blend1d speed\ntransition a c when on\n"), "line 10", "has no points"},
+		{small_graph("state c blend1d nothing\npoint c 1 \"C\"\ntransition a c when on\n"), "line 10", "unknown parameter 'nothing'"},
+		{small_graph("state c blend1d on\npoint c 1 \"C\"\ntransition a c when on\n"), "line 10", "needs a float parameter"},
+		{small_graph("state c blend1d speed\npoint c 1 \"C\"\npoint c 1 \"D\"\ntransition a c when on\n"), "line 12", "ascending order"},
+		{small_graph("state c blend1d speed\npoint c 2 \"C\"\npoint c 1 \"D\"\ntransition a c when on\n"), "line 12", "ascending order"},
+		{small_graph("point nowhere 1 \"C\"\n"), "line 10", "unknown state 'nowhere'"},
+		{small_graph("point a 1 \"C\"\n"), "line 10", "not a blend1d state"},
+		{small_graph("point a 1 C\n"), "line 10", "expected 'point <state>"},
+		{small_graph("state c clip \"C\"\n"), "line 10", "cannot be reached"},
+		{small_graph("state c clip \"C\"\nstate d clip \"D\"\ntransition c d when on\n"), "line 10", "cannot be reached"},
+		{small_graph("transition a nowhere when on\n"), "line 10", "unknown state 'nowhere'"},
+		{small_graph("transition nowhere a when on\n"), "line 10", "unknown state 'nowhere'"},
+		{small_graph("transition a a when on\n"), "line 10", "to itself"},
+		{small_graph("transition a b\n"), "line 10", "needs a when, an exit or an exit_ratio"},
+		{small_graph("transition any b blend 0.1\n"), "line 10", "needs a when, an exit or an exit_ratio"},
+		{small_graph("transition a b when\n"), "line 10", "expected a condition"},
+		{small_graph("transition a b when on and\n"), "line 10", "expected a condition"},
+		{small_graph("transition a b when on or go\n"), "line 10", "expected 'and'"},
+		{small_graph("transition a b when speed>1\n"), "line 10", "unknown parameter 'speed>1'"},
+		{small_graph("transition a b when mood\n"), "line 10", "unknown parameter 'mood'"},
+		{small_graph("transition a b when speed\n"), "line 10", "needs a comparison"},
+		{small_graph("transition a b when speed > fast\n"), "line 10", "expected a number"},
+		{small_graph("transition a b when on > 0\n"), "line 10", "bare or with == or !="},
+		{small_graph("transition a b when on == 2\n"), "line 10", "compared with 0 or 1"},
+		{small_graph("transition a b when go == 1\n"), "line 10", "used bare"},
+		{small_graph("transition a b blend 1 blend 2 when on\n"), "line 10", "one 'blend"},
+		{small_graph("transition a b blend 12 when on\n"), "line 10", "within [0, 10]"},
+		{small_graph("transition a b exit 0\n"), "line 10", "exit must be within (0, 3600]"},
+		{small_graph("transition a b exit 1 exit_ratio 0.5\n"), "line 10", "one exit or exit_ratio"},
+		{small_graph("transition b a exit_ratio 1.5\n"), "line 10", "exit_ratio must be within (0, 1]"},
+		{small_graph("transition a b exit_ratio 0.5\n"), "line 10", "loops"},
+		{small_graph("transition any b exit_ratio 0.5\n"), "line 10", "not any"},
+		{small_graph("state c blend1d speed loop 0\npoint c 1 \"C\"\ntransition a c when on\ntransition c a exit_ratio 0.5\n"), "line 13",
+			"is a blend space"},
+		{small_graph("transition a b sometimes\n"), "line 10", "unknown option 'sometimes'"},
+	};
+	for (const Case& c : cases) {
+		const std::string message = animgraph_error(c.text);
+		ENGINE_CHECK(!message.empty());
+		if (message.empty()) {
+			continue;
+		}
+		const bool right = mentions(message, c.line) && mentions(message, c.says);
+		if (!right) {
+			std::printf("  wanted '%s' and '%s' in: %s\n", c.line.c_str(), c.says.c_str(), message.c_str());
+		}
+		ENGINE_CHECK(right);
+	}
+	ENGINE_CHECK(animgraph_error(small_graph("")).empty());
+	ENGINE_CHECK(parse_animgraph("ENGINE_ANIMGRAPH 1\nstate a clip \"\"\n").error().code == ErrorCode::ParseError);
+	// Too large.
+	const auto large = parse_animgraph(small_graph(std::string(64 * 1024, '#')));
+	ENGINE_REQUIRE(!large);
+	ENGINE_CHECK(mentions(large.error().message, "line 10: the file is larger than 64 KiB"));
+}
+
+ENGINE_TEST(animgraph_caps_are_refused_on_the_line_past_them)
+{
+	const auto with_lines = [](std::size_t count, auto&& line) {
+		std::string text = "ENGINE_ANIMGRAPH 1\nparam x float 0\nstate s0 clip \"S\"\n";
+		for (std::size_t i = 0; i < count; ++i) {
+			text += line(i);
+		}
+		return text;
+	};
+	// 32 parameters (x and 31 more) are allowed, the 33rd is not.
+	const auto param = [](std::size_t i) { return "param p" + std::to_string(i) + " float 0\n"; };
+	ENGINE_CHECK(animgraph_error(with_lines(31, param)).empty());
+	ENGINE_CHECK(mentions(animgraph_error(with_lines(32, param)), "line 35: at most 32 parameters"));
+	// 64 states, each reached from s0.
+	const auto state = [](std::size_t i) {
+		const std::string name = "s" + std::to_string(i + 1);
+		return "state " + name + " clip \"S\"\ntransition s0 " + name + " when x > " + std::to_string(i) + "\n";
+	};
+	ENGINE_CHECK(animgraph_error(with_lines(63, state)).empty());
+	ENGINE_CHECK(mentions(animgraph_error(with_lines(64, state)), "line 130: at most 64 states"));
+	// 256 transitions.
+	const auto transition = [](std::size_t i) {
+		return i == 0 ? std::string("state s1 clip \"S\"\n") : "transition s0 s1 when x > " + std::to_string(i) + "\n";
+	};
+	ENGINE_CHECK(animgraph_error(with_lines(257, transition)).empty());
+	ENGINE_CHECK(mentions(animgraph_error(with_lines(258, transition)), "line 261: at most 256 transitions"));
+	// 8 points a blend space.
+	const auto point = [](std::size_t i) {
+		return i == 0 ? std::string("state b blend1d x\ntransition s0 b when x > 1\n") : "point b " + std::to_string(i) + " \"P\"\n";
+	};
+	ENGINE_CHECK(animgraph_error(with_lines(9, point)).empty());
+	ENGINE_CHECK(mentions(animgraph_error(with_lines(10, point)), "line 14: blend space 'b' has more than 8 points"));
+	// 8 conditions a transition.
+	const auto conditions = [](std::size_t n) {
+		std::string text = "ENGINE_ANIMGRAPH 1\nparam x float 0\nstate a clip \"A\"\nstate b clip \"B\"\ntransition a b when x > 0";
+		for (std::size_t i = 1; i < n; ++i) {
+			text += " and x > " + std::to_string(i);
+		}
+		return text + "\n";
+	};
+	ENGINE_CHECK(animgraph_error(conditions(8)).empty());
+	ENGINE_CHECK(mentions(animgraph_error(conditions(9)), "line 5: at most 8 conditions"));
+	// Names longer than 64 bytes.
+	ENGINE_CHECK(animgraph_error("ENGINE_ANIMGRAPH 1\nstate " + std::string(64, 'a') + " clip \"A\"\n").empty());
+	ENGINE_CHECK(mentions(animgraph_error("ENGINE_ANIMGRAPH 1\nstate " + std::string(65, 'a') + " clip \"A\"\n"), "line 2: '"));
+	ENGINE_CHECK(mentions(animgraph_error("ENGINE_ANIMGRAPH 1\nstate " + std::string(65, 'a') + " clip \"A\"\n"), "is not a state name"));
+}
+
+ENGINE_TEST(animgraph_checks_name_states_and_transitions_when_built_in_code)
+{
+	AnimGraphData g;
+	ENGINE_CHECK(mentions(validate_animgraph(g).error().message, "no state"));
+	AnimGraphState a;
+	a.name = "a";
+	a.clip = "A";
+	AnimGraphState b = a;
+	b.name = "b";
+	b.loop = false;
+	g.states = {a, b};
+	g.start = "a";
+	const std::string unreached = validate_animgraph(g).error().message;
+	ENGINE_CHECK(mentions(unreached, "Invalid animation graph: state 'b' cannot be reached"));
+	ENGINE_CHECK(!mentions(unreached, "state 'b': state 'b'")); // The name once, not twice.
+	// A source out of range is called unknown, whatever the parameter's type.
+	g.params.push_back({"flag", AnimParamType::Bool, 0.0, static_cast<AnimParamSource>(99)});
+	ENGINE_CHECK(mentions(validate_animgraph(g).error().message, "parameter 'flag' has an unknown source"));
+	g.params.clear();
+	g.transitions.push_back({"a", "b", std::nullopt, AnimExit::None, 0.0, {}});
+	const auto none = validate_animgraph(g);
+	ENGINE_CHECK(none.error().code == ErrorCode::InvalidArgument);
+	ENGINE_CHECK(mentions(none.error().message, "transition 1 (a -> b): a transition needs a when"));
+	g.transitions[0].exit = AnimExit::Ratio;
+	g.transitions[0].exit_value = 0.5;
+	ENGINE_CHECK(mentions(validate_animgraph(g).error().message, "exit_ratio is for a single-clip state with loop 0; 'a' loops"));
+	g.transitions[0] = {"b", "a", std::nullopt, AnimExit::Ratio, 0.5, {}};
+	g.transitions.push_back({"", "b", 0.1, AnimExit::Seconds, 2.0, {}});
+	ENGINE_CHECK(static_cast<bool>(validate_animgraph(g)));
+	// Fields that the text could not carry are refused, so every valid graph round-trips.
+	g.states[0].sync = true;
+	ENGINE_CHECK(!validate_animgraph(g));
+	g.states[0].sync = false;
+	g.transitions[1].exit = AnimExit::None;
+	ENGINE_CHECK(!validate_animgraph(g)); // An exit value with no exit.
+	g.transitions[1].exit_value = 0.0;
+	g.transitions[1].conditions = {{"nothing", AnimCompare::Set, 0.0}};
+	ENGINE_CHECK(mentions(validate_animgraph(g).error().message, "transition 2 (any -> b): unknown parameter 'nothing'"));
+}
+
+ENGINE_TEST(animgraph_assets_are_listed_prepared_created_and_reloaded)
+{
+	const fs::path root = scratch("animgraphs");
+	write_text(root / "Animation/Character.animgraph", example_animgraph);
+	write_text(root / "Animation/Broken.animgraph", "ENGINE_ANIMGRAPH 1\nstate a clip \"A\"\nstate b clip \"B\"\n");
+	AssetDatabase db = open_scanned(root);
+	ENGINE_CHECK(db.issues().empty());
+	const auto found = db.find("Animation/Character.animgraph");
+	ENGINE_REQUIRE(found.has_value());
+	ENGINE_CHECK(found->type == AssetType::AnimGraph);
+	ENGINE_CHECK(found->id == asset_id_from_path("Animation/Character.animgraph")); // No .meta: the id comes from the path.
+	const auto loaded = db.load_animgraph(found->id);
+	ENGINE_REQUIRE(static_cast<bool>(loaded));
+	ENGINE_CHECK_EQ(loaded.value().data->states.size(), std::size_t{6});
+	ENGINE_CHECK(db.state(found->id) == AssetState::Loaded);
+	ENGINE_CHECK(!db.load_effect(found->id)); // The wrong type.
+	// A broken graph stays catalogued; its load and validation fail with the line.
+	const auto broken = db.find("Animation/Broken.animgraph");
+	ENGINE_REQUIRE(broken.has_value());
+	const auto failed = db.load_animgraph(broken->id);
+	ENGINE_REQUIRE(!failed);
+	ENGINE_CHECK(mentions(failed.error().message, "Animation/Broken.animgraph"));
+	ENGINE_CHECK(mentions(failed.error().message, "line 3"));
+	ENGINE_CHECK(db.state(broken->id) == AssetState::Failed);
+	const auto failures = db.validate_all();
+	ENGINE_REQUIRE(failures.size() == 1);
+	ENGINE_CHECK_EQ(failures[0].path, std::string("Animation/Broken.animgraph"));
+
+	// Created and saved as data, written canonically.
+	ENGINE_CHECK(!db.create_animgraph("Animation/wrong.effect", *loaded.value().data));
+	ENGINE_CHECK(!db.create_animgraph("Animation/empty.animgraph", AnimGraphData{}));
+	const auto id = db.create_animgraph("Animation/Copy.animgraph", *loaded.value().data);
+	ENGINE_REQUIRE(static_cast<bool>(id));
+	ENGINE_CHECK(fs::exists(root / "Animation/Copy.animgraph") && fs::exists(root / "Animation/Copy.animgraph.meta"));
+	ENGINE_CHECK_EQ(read_text(root / "Animation/Copy.animgraph"), write_animgraph(*loaded.value().data));
+	const auto copy = db.load_animgraph(id.value());
+	ENGINE_REQUIRE(static_cast<bool>(copy));
+	const auto revision = copy.value().revision;
+	AnimGraphData changed = *copy.value().data;
+	changed.blend = 0.5;
+	ENGINE_REQUIRE(static_cast<bool>(db.save_animgraph(id.value(), changed)));
+	const auto saved = db.load_animgraph(id.value());
+	ENGINE_CHECK_EQ(saved.value().data->blend, 0.5);
+	ENGINE_CHECK(saved.value().revision > revision);
+	ENGINE_CHECK(!db.save_animgraph(id.value(), AnimGraphData{}));
+	ENGINE_CHECK(!db.save_animgraph(AssetId{123}, changed));
+	ENGINE_CHECK(!db.save_effect(id.value(), EffectData{}));
+	auto reopened = open_scanned(root);
+	const auto from_disk = reopened.load_animgraph(id.value());
+	ENGINE_REQUIRE(static_cast<bool>(from_disk));
+	ENGINE_CHECK(*from_disk.value().data == changed);
+
+	// prepare_import decodes a graph away from the database; commit_import keeps it.
+	const fs::path outside = scratch("animgraph_import_source");
+	write_text(outside / "Walk.animgraph", example_animgraph);
+	const auto prepared = prepare_import(outside / "Walk.animgraph");
+	ENGINE_REQUIRE(static_cast<bool>(prepared));
+	ENGINE_CHECK(prepared.value().type == AssetType::AnimGraph);
+	ENGINE_REQUIRE(prepared.value().animgraph != nullptr);
+	ENGINE_CHECK_EQ(prepared.value().animgraph->start, std::string("idle"));
+	const auto committed = db.commit_import(prepared.value());
+	ENGINE_REQUIRE(static_cast<bool>(committed));
+	ENGINE_CHECK(db.state(committed.value()) == AssetState::Loaded);
+	ENGINE_CHECK(db.load_animgraph(committed.value()).value().data == prepared.value().animgraph);
+	write_text(outside / "Bad.animgraph", "ENGINE_ANIMGRAPH 1\nstate a clip \"A\"\ntransition a a exit 1\n");
+	const auto bad = prepare_import(outside / "Bad.animgraph");
+	ENGINE_REQUIRE(!bad);
+	ENGINE_CHECK(mentions(bad.error().message, "Bad.animgraph") && mentions(bad.error().message, "line 3"));
+	ENGINE_CHECK(!db.import_file(outside / "Bad.animgraph"));
+	ENGINE_CHECK(!db.find("Bad.animgraph").has_value()); // Nothing left behind.
+}
+
+// Milestone 11 slice 4: a graph typed in the editor's text editor or sent through MCP is checked, then saved as it was
+// typed (comments kept); one that does not read is not written and its error names the line.
+ENGINE_TEST(animgraph_text_is_created_and_saved_as_typed_after_it_is_checked)
+{
+	const fs::path root = scratch("animgraph_text");
+	AssetDatabase db = open_scanned(root);
+	const std::string typed = "ENGINE_ANIMGRAPH 1\n# Typed by hand: this comment stays.\nstate idle clip \"Idle\"   # and this one\n";
+	ENGINE_CHECK(!db.create_animgraph_text("Animation/Hero.lua", typed));
+	const auto broken = db.create_animgraph_text("Animation/Broken.animgraph", "ENGINE_ANIMGRAPH 1\nstate a clip \"A\"\nstate b clip \"B\"\n");
+	ENGINE_REQUIRE(!broken);
+	ENGINE_CHECK(mentions(broken.error().message, "line 3"));
+	ENGINE_CHECK(!fs::exists(root / "Animation/Broken.animgraph"));
+	const auto id = db.create_animgraph_text("Animation/Hero.animgraph", typed);
+	ENGINE_REQUIRE(static_cast<bool>(id));
+	ENGINE_CHECK_EQ(read_text(root / "Animation/Hero.animgraph"), typed);
+	const auto first = db.load_animgraph(id.value());
+	ENGINE_REQUIRE(static_cast<bool>(first));
+	ENGINE_CHECK_EQ(first.value().data->states.front().clip, std::string("Idle"));
+
+	const std::string walked = typed + "state walk clip \"Walk\"\ntransition idle walk exit 1 # out after a second\n";
+	ENGINE_REQUIRE(static_cast<bool>(db.save_animgraph_text(id.value(), walked)));
+	ENGINE_CHECK_EQ(read_text(root / "Animation/Hero.animgraph"), walked);
+	const auto second = db.load_animgraph(id.value());
+	ENGINE_REQUIRE(static_cast<bool>(second));
+	ENGINE_CHECK(second.value().revision > first.value().revision);
+	ENGINE_CHECK_EQ(second.value().data->states.size(), std::size_t{2});
+	// Refused: text that does not read (the file keeps what it held), an unknown id, an asset that is not a graph.
+	const auto refused = db.save_animgraph_text(id.value(), walked + "transition walk nowhere exit 1\n");
+	ENGINE_REQUIRE(!refused);
+	ENGINE_CHECK(mentions(refused.error().message, "line 6"));
+	ENGINE_CHECK_EQ(read_text(root / "Animation/Hero.animgraph"), walked);
+	ENGINE_CHECK_EQ(db.revision(id.value()), second.value().revision);
+	ENGINE_CHECK(!db.save_animgraph_text(AssetId{123}, walked));
+	const auto script = db.create_script("Scripts/Thing.lua", "return {}\n");
+	ENGINE_REQUIRE(static_cast<bool>(script));
+	ENGINE_CHECK(!db.save_animgraph_text(script.value(), walked));
+	// A fresh database reads the same text.
+	auto reopened = open_scanned(root);
+	const auto from_disk = reopened.load_animgraph(id.value());
+	ENGINE_REQUIRE(static_cast<bool>(from_disk));
+	ENGINE_CHECK(*from_disk.value().data == *second.value().data);
+}
+
+ENGINE_TEST(the_documented_animgraph_example_parses_and_round_trips)
+{
+	std::ifstream doc(std::string(GAMEENGINE_TEST_ASSETS_DIR) + "/../../docs/architecture/006-scene-format.md");
+	ENGINE_REQUIRE(static_cast<bool>(doc));
+	std::string line, example;
+	bool inside = false;
+	while (std::getline(doc, line)) {
+		if (line == "ENGINE_ANIMGRAPH 1") {
+			inside = true;
+		}
+		if (inside) {
+			if (line == "```") {
+				break;
+			}
+			example += line + "\n";
+		}
+	}
+	const auto parsed = parse_animgraph(example);
+	ENGINE_REQUIRE(static_cast<bool>(parsed));
+	ENGINE_CHECK(parsed.value() == parse_animgraph(example_animgraph).value());
 }

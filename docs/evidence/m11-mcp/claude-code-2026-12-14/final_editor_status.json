@@ -1,0 +1,56 @@
+{
+  "editor": "engine_editor",
+  "project": "<scratch>/ThirdPersonRun2",
+  "scene": "Scenes/level.scene",
+  "scene_file": "<scratch>/ThirdPersonRun2/Scenes/level.scene",
+  "dirty": false,
+  "play_state": "editing",
+  "runtime_ticks": 0,
+  "entities": 33,
+  "selection": [
+    33
+  ],
+  "history": {
+    "applied": 3,
+    "steps": 3,
+    "latest": [
+      "MCP: Create Yard Platform 1 m",
+      "MCP: Create Yard Ramp 27",
+      "MCP: Create Corridor Door"
+    ]
+  },
+  "busy": false,
+  "tools_ready": [
+    "editor_status",
+    "log_read",
+    "commands_list",
+    "command_run",
+    "scene_entities",
+    "entity_get",
+    "entity_create",
+    "entity_set",
+    "entity_delete",
+    "entity_reparent",
+    "select",
+    "undo",
+    "redo",
+    "scene_open",
+    "scene_save",
+    "assets_list",
+    "asset_info",
+    "asset_assign",
+    "material_create",
+    "material_set",
+    "script_read",
+    "script_check",
+    "script_write",
+    "play",
+    "stop",
+    "pause",
+    "step",
+    "game_input",
+    "game_state",
+    "viewport_capture",
+    "camera_focus"
+  ]
+}

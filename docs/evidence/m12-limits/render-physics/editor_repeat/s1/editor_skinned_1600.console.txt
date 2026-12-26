@@ -1,0 +1,15 @@
+skinned_1600: exit 0, wall 7011 ms, peak working set 486 MiB, fps_mean 18.7664, frame_ms_mean 53.2868, frame_ms_p99 56.7938, cpu_frame_ms_mean 53.2607, gpu_frame_ms_mean 12.6112, render_submit_ms_mean 19.0993, ui_and_snapshot_ms_mean 22.0702, update_ms_mean 18.8872, physics_step_ms_mean 0.00320714, physics_step_ms_max 0.0148, animation_tick_ms_mean 5.4781, animation_tick_ms_max 9.2909, particle_update_ms_mean 0.000658824, particles_drawn_mean 0, particles_drawn_peak 0, skinned_objects_peak 1600, animators_peak 1600, bodies 0, objects 1601, primitives 3201, lights 1, frames_over_100ms 0, startup_ms 449.27, ticks 56
+
+distinct stdout/stderr lines (count x line):
+1 x FEngine (64 bits) created at 0000012ACFEFE990 (threading is enabled)
+1 x [NVIDIA Corporation], [NVIDIA GeForce RTX 3080/PCIe/SSE2], [4.5.0 NVIDIA 576.28], [4.50 NVIDIA]
+1 x Feature level: 3
+1 x Active workarounds: 
+1 x allow_read_only_ancillary_feedback_loop
+1 x Backend feature level: 3
+1 x FEngine feature level: 1
+1 x Editor stopped cleanly.
+1 x PanicLog
+1 x in allocateHandleSlow:172
+1 x reason: HandleAllocator arena is full, using slower system heap. Please increase the appropriate constant (e.g. FILAMENT_OPENGL_HANDLE_ARENA_SIZE_IN_MB).
+1 x 

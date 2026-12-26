@@ -13,7 +13,7 @@
 namespace engine::editor {
 void EditorUI::report_physics() {
     std::set<std::string> current;
-    for (const auto &issue : session.physics_bridge().diagnostics().issues) {
+    for (const auto &issue : session.physics_bridge().issues()) {
         const auto record = session.scene().inspect(issue.entity);
         const auto entity_name = record ? record->name : std::to_string(issue.entity);
         auto message = "Physics: " + entity_name + ": " + issue.message;
@@ -84,7 +84,7 @@ void EditorUI::viewport() {
     ImGuizmo::SetDrawlist(ImGui::GetWindowDrawList()); ImGuizmo::SetRect(origin.x, origin.y, size.x, size.y);
     ImGuizmo::SetOrthographic(frame->camera.lens.orthographic_half_height > 0);
     gizmo(origin, size);
-    if (!game && !game_view) collider_outlines(origin, size); // All with Colliders on; else the selection's mesh and hull colliders.
+    const bool colliders_left_out = !game && !game_view && collider_outlines(origin, size); // All with Colliders on; else the selection's mesh and hull colliders.
     if (session.view_flags.bones && !game && !game_view) bone_overlay(origin, size);
     if (session.view_flags.ragdolls && !game && !game_view) ragdoll_overlay(origin, size);
     if (show_markers && !playing() && !game_view) horde_guides_overlay(origin, size);
@@ -98,9 +98,8 @@ void EditorUI::viewport() {
     if (!game && !game_input.captured && hovered && session.scripts_take_input() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
         game_input.capture(window);
     } else if (camera_control.clicked() && !game) {
-        const auto hit = marker ? marker : session.pick(*frame, (io.MousePos.x-origin.x) / size.x * 2-1, 1-(io.MousePos.y-origin.y) / size.y * 2);
-        if (!io.KeyCtrl) session.select(hit);
-        else session.selection_set().toggle(hit);
+        const auto hit = marker ? EditorSession::Picked{marker, std::nullopt} : session.pick_object(*frame, (io.MousePos.x-origin.x) / size.x * 2-1, 1-(io.MousePos.y-origin.y) / size.y * 2);
+        session.click(hit, io.KeyCtrl);
     }
     auto *draw = ImGui::GetWindowDrawList();
     const float margin = px(12), line = ImGui::GetTextLineHeightWithSpacing();
@@ -143,6 +142,12 @@ void EditorUI::viewport() {
         if (const auto camera = session.scene().inspect(session.view_camera())) view = "Viewing through camera '" + camera->name + "'";
         if (!session.view_camera_issue().empty()) view = session.view_camera_issue() + "; using the editor camera";
         draw->AddText({origin.x+margin,below_overlay+line}, IM_COL32(115,215,115,255), view.c_str());
+    }
+    if (colliders_left_out) {
+        const auto text = "Over " + std::to_string(EditorSession::max_outlined_colliders) + " colliders: outlined within " + std::to_string(int(EditorSession::outline_distance)) + " m and in the selection";
+        const ImVec2 at{origin.x + margin, below_overlay + (playing() ? 2 * line : 0)}, extent = ImGui::CalcTextSize(text.c_str());
+        draw->AddText(at, IM_COL32(150,160,175,255), text.c_str());
+        if (ui_map.enabled()) ui_map.mark("Viewport.CollidersNote", at, {at.x + extent.x, at.y + extent.y});
     }
     if (!playing() && frame->lights.empty() && !game_view)
         draw->AddText({origin.x+margin,origin.y+size.y-px(24)}, IM_COL32(150,160,175,255), "No lights in the scene: editor lighting is used");
@@ -298,8 +303,8 @@ void EditorUI::viewport_overlay(ImVec2 origin, ImVec2 size) {
 }
 void EditorUI::gizmo(ImVec2 origin, ImVec2 size) {
     const auto &io = ImGui::GetIO();
-    // Where the selection is drawn: on its joint, when it is attached to one.
-    const auto world = session.drawn_world(session.selection());
+    // Where the selection is drawn: on its joint, when it is attached to one, and an instance where its set places it.
+    const auto world = session.selection_world();
     if (!world || possessed() || game_view) {
         if (gizmo_active && session.dragging()) (void)session.end_drag();
         if (gizmo_active) ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
@@ -507,47 +512,44 @@ void EditorUI::ragdoll_overlay(ImVec2 origin, ImVec2 size) {
         draw->AddLine(*a, *b, selected ? chosen : color, px(selected ? 1.5f : 1.0f));
     }
 }
-void EditorUI::collider_outlines(ImVec2 origin, ImVec2 size) {
+bool EditorUI::collider_outlines(ImVec2 origin, ImVec2 size) {
     auto *draw = ImGui::GetWindowDrawList();
     // Mesh and hull colliders of what is selected are drawn edge by edge (Milestone 10); with Colliders off, only those.
-    const auto &selected = session.selected().items();
-    if (!show_colliders && selected.empty()) return;
-    physics::DebugGeometryOptions options;
-    options.detailed = selected;
-    if (!show_colliders) {
-        options.only = selected;
-        options.model_shapes_only = true;
-    }
-    for (const auto &line : session.physics_bridge().debug_geometry(options).lines) {
+    // In a large scene only what is near the eye is outlined, and what is selected but for the far pieces of a selected set (Milestone 12).
+    const auto &eye = frame->camera.world.matrix;
+    const auto outlines = session.collider_lines(show_colliders, {eye[12], eye[13], eye[14]});
+    for (const auto &line : outlines.lines) {
         const auto a = project({line.a.x, line.a.y, line.a.z}, origin, size), b = project({line.b.x, line.b.y, line.b.z}, origin, size);
         if (!a || !b) continue;
         const auto c = physics::default_color(line.category);
         draw->AddLine(*a, *b, ImGui::ColorConvertFloat4ToU32({c[0], c[1], c[2], c[3]}));
     }
+    return outlines.only_near;
 }
 EntityId EditorUI::markers(ImVec2 origin, ImVec2 size) {
     const auto project = [&](glm::dvec3 p) { return this->project(p, origin, size); };
     auto *draw = ImGui::GetWindowDrawList();
     const auto mouse = ImGui::GetIO().MousePos;
     EntityId hovered = 0;
-    for (const auto &e : session.scene().snapshot().entities) {
-        if (!e.components.light && !e.components.camera) continue;
-        if (!playing() && session.hidden(e.id)) continue;
-        if (e.id == session.view_camera()) continue; // The camera being looked through sits at the eye.
-        const auto m = glm::make_mat4(session.drawn_world(e.id)->matrix.data());
+    for (const auto id : session.markers()) {
+        const auto e = session.scene().view(id);
+        if (!e || (!playing() && session.hidden(id))) continue;
+        if (id == session.view_camera()) continue; // The camera being looked through sits at the eye.
+        const auto *light = e->get<LightComponent>();
+        const auto m = glm::make_mat4(session.drawn_world(id)->matrix.data());
         const glm::dvec3 at(m[3]);
         const auto screen = project(at);
         if (!screen) continue;
-        const bool selected = session.selected().contains(e.id);
-        const ImU32 color = e.components.light ? IM_COL32(250,215,90,255) : IM_COL32(110,200,240,255);
-        if (e.components.light && e.components.light->type == LightType::Directional)
+        const bool selected = session.selected().contains(id);
+        const ImU32 color = light ? IM_COL32(250,215,90,255) : IM_COL32(110,200,240,255);
+        if (light && light->type == LightType::Directional)
             if (const auto tip = project(at - glm::normalize(glm::dvec3(m[2])))) draw->AddLine(*screen, *tip, color, px(2));
-        if (e.components.light) draw->AddCircleFilled(*screen, px(7), color);
+        if (light) draw->AddCircleFilled(*screen, px(7), color);
         else draw->AddRectFilled({screen->x-px(8), screen->y-px(6)}, {screen->x+px(8), screen->y+px(6)}, color);
         if (selected) draw->AddCircle(*screen, px(11), IM_COL32(255,255,255,255), 0, px(2));
-        draw->AddText({screen->x+px(11), screen->y-px(7)}, color, e.name.c_str());
+        draw->AddText({screen->x+px(11), screen->y-px(7)}, color, e->name().c_str());
         const float dx = mouse.x - screen->x, dy = mouse.y - screen->y;
-        if (dx*dx + dy*dy <= px(10)*px(10)) hovered = e.id;
+        if (dx*dx + dy*dy <= px(10)*px(10)) hovered = id;
     }
     return hovered;
 }

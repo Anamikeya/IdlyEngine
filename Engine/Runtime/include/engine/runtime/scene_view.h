@@ -14,8 +14,10 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace engine::runtime {
@@ -27,18 +29,32 @@ public:
     SceneView(const Scene &scene, const GameContent &content, const animation::AnimationSystem &animation,
               const std::map<EntityId, renderer::Pose> *host_poses = nullptr, std::function<renderer::Pose(EntityId)> ragdoll_pose = {});
 
+    // A frame's view of a run between two ticks (Milestone 11, render interpolation; PlaySession::frame_view): the
+    // animators' poses and the entities' places as drawn, in place of the tick's. Empty functions, or an empty answer
+    // for an entity, keep the tick's.
+    struct Drawing {
+        std::function<renderer::Pose(EntityId)> animator_pose;
+        std::function<std::optional<WorldTransform>(EntityId)> world;
+    };
+    SceneView(const Scene &scene, const GameContent &content, const animation::AnimationSystem &animation,
+              const std::map<EntityId, renderer::Pose> *host_poses, std::function<renderer::Pose(EntityId)> ragdoll_pose, Drawing drawing);
+
     const Scene &scene() const { return scene_; }
     const GameContent &content() const { return content_; }
     // The host's pose for the entity; null when it set none.
     renderer::Pose host_pose(EntityId) const;
-    // The pose the entity is drawn with now: the host's, else its ragdoll's, else its animator's. Null: its rest pose.
+    // The pose the entity is drawn with now: the host's, else its ragdoll's, else its animator's (as drawn, in a frame's
+    // view). Null: its rest pose.
     renderer::Pose shown_pose(EntityId) const;
     // The model-space transform of a joint of the entity's model as drawn now; empty when it has no such joint.
     std::optional<animation::JointMatrix> joint_model(EntityId, std::string_view joint) const;
     // What an attachment on the way up from `id` does to its scene transform: drawn = correction * scene. Identity when
-    // nothing is attached. `records` finds entities, so a frame can use its snapshot.
+    // nothing is attached. `records` finds entities, so a frame can use its snapshot. In a frame's view, "scene" is where
+    // the frame draws the entity and its parent, and the joint is as drawn.
     std::array<double, 16> attachment_correction(EntityId, const std::function<std::optional<EntityRecord>(EntityId)> &records) const;
-    // Where the entity is drawn: its scene transform, moved by the joint it or an ancestor is attached to.
+    std::array<double, 16> attachment_correction(EntityId) const; // The same, reading the scene itself.
+    // Where the entity is drawn: its scene transform (in a frame's view, where the frame draws it), moved by the joint it
+    // or an ancestor is attached to.
     std::optional<WorldTransform> drawn_world(EntityId) const;
     // A joint of the entity's model as drawn now (its pose, or its rest pose), in world space.
     std::optional<WorldTransform> joint_world(EntityId, std::string_view joint) const;
@@ -63,11 +79,35 @@ public:
                                                       const std::function<void(const std::string &)> &problem) const;
 
 private:
+    // The parents whose joints things hang from, nearest first, as one matrix.
+    std::array<double, 16> correction_of(const std::vector<std::pair<EntityId, std::string>> &attachments) const;
     const Scene &scene_;
     const GameContent &content_;
     const animation::AnimationSystem &animation_;
     const std::map<EntityId, renderer::Pose> *host_poses_;
     std::function<renderer::Pose(EntityId)> ragdoll_pose_;
+    Drawing drawing_;
+};
+
+// What an animation system found binding its animators' graphs (AnimationSystem::take_issues, once per bind: a clip the
+// model lacks, a graph that does not check), kept and reported again on every frame for as long as that bind stands,
+// that is until the animator is gone or binds other clips or another graph (Milestone 11). A host holds one beside the
+// animation system it fills each frame.
+class GraphIssues {
+public:
+    // After `animation.set_animators(inputs)`: drains its issues, forgets those of binds that ended, and reports each kept
+    // one through `problem` as "Animator on '<name>': <issue>".
+    void update(animation::AnimationSystem &animation, std::span<const animation::AnimatorInput> inputs, const std::vector<EntityRecord> &entities,
+                const std::function<void(const std::string &)> &problem);
+    void clear() { binds_.clear(); }
+
+private:
+    struct Bind {
+        std::weak_ptr<const assets::AnimGraphData> graph;
+        std::weak_ptr<const animation::ClipSet> clips;
+        std::vector<std::string> messages;
+    };
+    std::map<std::uint64_t, Bind> binds_;
 };
 
 } // namespace engine::runtime

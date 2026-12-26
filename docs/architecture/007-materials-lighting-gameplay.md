@@ -27,6 +27,51 @@ is set per `MaterialInstance`: factors, five samplers, culling, double-sidedness
 is always bound, with a fallback that means "no change" (white, or a flat normal), so a missing map cannot fail a draw.
 The renderer compares parameters and writes only what changed, so a still scene sets no parameters per frame.
 
+**Instance sets (Milestone 12, slice 2b).** `pbr_instanced.mat` is `pbr.mat` for an entity's `INSTANCES`: the same surface
+(both include `pbr_surface.glsl`), each instance placed by `instance_placement.glsl`. The renderer cuts a set into tiles of
+at least 64 placements that lie together, at most 64 tiles a set (`InstanceTiles.hpp`), and each frame the CPU lists, tile
+by tile, the placements in view and, apart from them, those whose shadow can fall into view. So a tile is two renderables:
+one the camera sees, and one for shadow maps, whose colour pass is culled away. Ambient occlusion's depth pass culls as
+shadows do, so it would draw the second one too. It skips blended materials, so an opaque part's shadow renderable has the
+blended one, which casts the same shape; a cut-out part's has the masked one, for its alpha test, and is drawn there twice.
+A small set scattered over a whole level is one tile, and still draws
+only what is in view. The placements lie in a texture a set (RGBA32F, three texels each), the lists in one texture for all
+(R32F); an unchanged set seen from an unchanged view writes neither, a moved view writes the lists once, and an edit
+writes the 256-placement rows it touched. A picture of a set is that of the same pieces as entities, but for rounding
+(`instanced_drawing_tests`). The materials' `base`, `slots` and `placements` are `precision: high`: a phone may hold others in
+16 bits, and `base` counts through the lists of every set. What differs from entities:
+
+- A blended set is sorted back to front within a tile and has no depth pass before its colour, as an entity has
+  (`transparency: twoPassesOneSide`), so a closed blended shape shows its far faces when its material is double-sided.
+  Tiles sort against each other and against entities by the middle of their boxes.
+- Within a tile the pieces are drawn in the order of the placements, not front to back.
+- A skinned model stands as it rests. An animator, ragdoll or attachment on the set's entity does not pose it.
+- One set lights as one renderable a tile: Filament's 255 lights and 60 punctual shadow maps count as before.
+
+The editor marks single placements of a set (`InstanceMarks`, slice 2c). Hidden ones are left out of both lists, so they
+neither show nor shade. Each tile with selected ones gets one more renderable in the outline's mask, which lists only those, and
+the primary one has its own; an outline of the whole set goes before them. The game never has marks, and a set without any is
+drawn as before. A change of marks makes only the masks again.
+
+**Levels of detail (Milestone 12, slice 3).** A model whose `.meta` has `lod.count` above 1 gets coarser index lists over
+its own vertices when it is imported (`mesh_levels.cpp`, meshoptimizer 0.18), after the model in the same index buffer.
+Each level knows how far a vertex of the model is from it at most, as a share of the model's longest side: measured, as
+meshoptimizer's own figure is a mean. The renderer (`LevelsOfDetail.hpp`) draws a level once that is at most 4 pixels of
+the viewport, by the model's size and its distance from the eye, and never while the model is over 667 pixels long: the
+error says nothing of shading. A finer level comes back at that size, a coarser one 10 % below it, so nothing at a threshold
+changes back and forth. `set_level_bias` multiplies the 4 pixels: 1 on a PC, 2 on Android, 0 for full detail.
+
+- An entity's renderable changes its index range, for colour, shadow and outline at once. A tile of a set has a renderable
+  for each level and pass, in the scene only while it lists something. Shadows use the level of the colour pass: another
+  would shade the surface it belongs to. The outline of a single selected placement follows that placement's level.
+- A level that would come in no sooner than the next, coarser one is never drawn, so it is not uploaded. Placements keep
+  their levels when others are added to the set or removed from it, and with them their hysteresis.
+- Full detail always: sets with a blended part (they are sorted back to front, which one list can do and several cannot),
+  crowds, thumbnails and the material preview.
+- A level keeps texture coordinates and bones, and takes normals from the model's vertices, so its shading is a little
+  different. A model whose triangles each have texture coordinates of their own cannot be simplified there.
+- Ticks, collision, picking and the headless JSON read only the model.
+
 **gltfio's `AssetLoader` stays unused** (M3 plan, D4): it would own an entity tree outside Flecs. The importer reads the
 same files with cgltf and produces plain CPU data.
 
@@ -93,6 +138,19 @@ first use.
 | Collision filters | `ColliderComponent::category` and `mask`, saved in the scene |
 | Hit events | On for colliders with `events`, above Box3D's default 1 m/s threshold |
 
+**Instance sets (Milestone 12, slice 4).** `ScenePhysics` keeps a static body for each block of a set's `InstanceList` (at most 128
+placements), with a shape a placement; Box3D's mesh shapes have no place of their own, so a set that collides by `mesh` has a body a
+placement. The blocks are immutable and shared, so a sync compares pointers and builds anew only the blocks an edit made; it does so only
+when the scene's structure changed or the set moved. A set moved in a world that stands still (the editor's) moves its bodies when something next asks that
+world; one moved in a running world is built anew, which wakes what slept on it. Contacts, rays and movers name the set's
+entity. Hulls are made once per (model, pose, scale) for entities and once per model for sets, which place Box3D's copy by a transform; the last
+1,024 are kept. Box3D raises scales below 0.01 to 0.01, so `PhysicsWorld` puts that part of a scale into the points (`baked_part`). A model's Box3D mesh is freed
+with its last collider, but not during a sync, which destroys bodies to build them anew. `parse_horde` takes the box round every placement (`instance_bounds`) as it takes entities' box colliders.
+With a `horde_navigation` behavior in the scene (slice 6) it takes `ScenePhysics::ground_outlines` instead: convex outlines of every solid
+collider that no force moves, as physics built it, and `HordeWorld` gets tiles (`flow_tiles.h`) and avoidance (`orca.h`). Every cell a wall touches is blocked, whatever
+the cells' size, and so is ground closed off all round on which neither the player, a target nor a spawner starts (`HordeWorld::close_pockets`). The search and the
+fields have a budget a step that counts work and never time, so runs stay deterministic; until a search ends the ways found before stand.
+
 Nothing touches the world during a callback: events are polled after the step, the ray callback only records, and deletion
 goes through the runtime bus and takes effect at the next sync.
 
@@ -112,17 +170,28 @@ to its default; unknown behavior types are reported. `behavior_templates()` list
 Commands are batched because `CommandBus::execute` copies the scene per transaction. Runtime commands use the runtime bus,
 which keeps no history.
 
-**Player controller: a dynamic capsule with locked rotation.** Each tick sets its velocity, approaching the wanted speed at a
-limited acceleration. Friction is 0, so it slides along walls.
+**Player controller: a dynamic capsule with locked rotation (until Milestone 11; still the path for a dynamic body).**
+Each tick sets its velocity, approaching the wanted speed at a limited acceleration. Friction is 0, so it slides along
+walls.
 
 | Option | Verdict |
 |---|---|
-| Dynamic capsule, locked rotation | **Chosen.** One collision path: walls and floors stop it through the normal solver, and it pushes crates |
-| Kinematic with `b3World_CastMover` and `b3SolvePlanes` | Handles steps and slopes better, but needs its own collision logic and manual pushes |
+| Dynamic capsule, locked rotation | **Chosen** (Milestone 11: kept for dynamic bodies). One collision path: walls and floors stop it through the normal solver, and it pushes crates |
+| Kinematic with `b3World_CastMover` and `b3SolvePlanes` | Rejected then; added in Milestone 11 as the second path, and the sample's. Handles steps and slopes better, but needs its own collision logic and manual pushes |
 | Unlocked dynamic body | Tips over |
 
-Costs: no automatic stair stepping (the sample's platform has a step low enough to jump), and it can push hard against
-light crates. Ground is checked with five short rays. Falling below `spawn_floor` returns the player to the start.
+Costs of this dynamic path: no automatic stair stepping, and it can push hard against light crates. Since Milestone 11
+the sample uses the kinematic row instead (below). Ground is checked with five short rays. Falling below `spawn_floor`
+returns the player to the start.
+
+Milestone 11 (`docs/MILESTONE_11_PLAN.md`, 2.5) adds the rejected option as a second path, chosen by the body: a
+dynamic body still runs the controller above unchanged; a kinematic body with a solid (non-sensor) capsule, no parent and
+no `character_mover` behavior runs a `CharacterMover` (Milestone 10's mover on `b3World_CastMover` and the solved planes,
+`Engine/Gameplay/include/engine/gameplay/character_mover.h`), which climbs steps, stops at `max_slope` and pushes dynamic
+bodies with `push_force`. The body keeps its authored rotation; only the camera turns. Any other body is refused with a
+setup issue that names what is missing (`game.h`, the `player` behavior). Since Milestone 11's slice 6 the sample's player
+(and so the Physics Shooter and Horde templates and the shooter APK) is kinematic, with the mover's default step height
+(0.35 m) and slope limit (45 degrees).
 
 **Input.** `InputMap` maps device codes to actions, and a press shorter than a tick still reaches the next one. The editor's
 `GameInput` reads GLFW and feeds it; gameplay never sees a device.

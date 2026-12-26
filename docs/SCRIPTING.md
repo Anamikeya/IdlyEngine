@@ -85,7 +85,8 @@ declares, after a rename, is kept and shown dimmed with **Remove**, so nothing i
 
 ### What the engine calls
 
-All are optional. They are called on the instances in the order of their entities' IDs.
+All are optional. They are called on the instances in the order of their entities' IDs (while the scripts run over
+their tick's budget, those a tick skipped go first: see "The sandbox").
 
 | Function | When |
 |---|---|
@@ -97,7 +98,7 @@ All are optional. They are called on the instances in the order of their entitie
 | `on_trigger_exit(other)` | It left |
 | `on_damage(amount, cause, point)` | This entity's health was hurt: cause `"weapon"`, `"impact"`, `"script"` or `"horde"` |
 | `on_death()` | Its health ran out. The entity may already be gone, so this should not use `self.entity` |
-| `on_clip_event(name, point)` | Its animation crossed a clip event, such as a footstep, at `point` |
+| `on_clip_event(name, point)` | Its animation crossed a clip event, such as a footstep, at `point`. At most 1,024 clip events are heard a tick, for all animators together: past that the oldest are dropped, and the run says so once among its issues (1,100 animators stepping together cross 1,100 events in one tick: 76 are dropped; 1,000 are all heard) |
 | `on_stop()` | Play is stopping |
 
 A collision or sensor event is not passed on when the game removed one of its two entities in the same tick, as the
@@ -135,13 +136,49 @@ error at that line; `entity.valid` says whether it is still there.
 | `dynamic` | It has a body that physics moves |
 | `apply_impulse(impulse[, point])` | A push in N·s, at its position or a world point |
 | `play(clip[, blend[, loop]])` | Crossfades its animator to a clip, over `blend` seconds (0.2); `loop` false plays it once and holds its last pose |
-| `fire_effect([point[, direction[, strength]]])` | Fires its particle emitter's effect once |
+| `fire_effect([point[, direction[, strength]]])` | Fires its particle emitter's effect once. At most 256 effects fired this way play at once: one more replaces the oldest, with no message |
 | `ragdoll()` | Falls as its Ragdoll from the pose it is in |
 | `damage(amount)`, `health` | Through the game's rules: needs a health behavior |
 | `script` | Its own script instance, to read its fields or call its functions; `nil` when it runs none |
+| `set_param(name, value)` | Sets a parameter of its Animator's animation graph (Milestone 11): a number for a float parameter, a boolean for a bool |
+| `trigger(name)` | Sets a trigger of its animation graph |
+| `param(name)` | A parameter of its animation graph now: a number, or a boolean for a bool or trigger; `nil` for an entity spawned since the last frame, until a frame binds its animator |
+| `anim_state()` | The state its animation graph is in or fading into; `""` while a clip `play` started holds the animator; `nil` as for `param` |
 
 What a script changes shows at once to every script, and reaches the scene at the end of the phase it was made in: at
 the end of the ticks before physics, and at the end of the events and late ticks after it.
+
+### Animation graphs
+
+`set_param`, `trigger`, `param` and `anim_state` work on an entity whose Animator has an animation graph
+(`docs/architecture/006-scene-format.md`, "Animation graph files"); on any other entity they are an error at that line.
+- Writes are carried out after the phase they were made in, in the order made. One made in `tick` acts on this tick's
+  pose: the graph is evaluated after physics. One made in `late_tick` (or an event) comes after this tick's animation,
+  so it acts on the next tick's. A trigger stays set until a transition uses it or the graph's next evaluation ends, so
+  a trigger set in `late_tick` is seen by the next tick's graph exactly once.
+- `play` is carried out later than graph writes: after the events and late ticks, whichever phase asked, as before. So
+  a `trigger` made in `tick` acts on this tick's animation, and a `play` made in the same `tick` acts after it and wins
+  over the state the trigger led to.
+- `param` reads back a write at once, before it is carried out, as the other changes a script makes do.
+- The graphs run from the first tick: a run binds the scene's animators when it starts, in the editor and the player
+  alike. An entity spawned during the run has its animator bound by the next frame; until then `param` and
+  `anim_state` on it are `nil` and its writes wait, unchecked, the last per parameter. A write that waits for more than
+  a second (its model cannot be used, so the animator never binds) is dropped, with one issue for the entity.
+- A parameter the graph does not have, a value of the wrong type, or any graph call on an animator whose graph could
+  not be used (missing, unreadable or not matching its model's clips; it plays its clip instead) is an error at that
+  line.
+- A parameter declared `from character.*` is set every tick, just before the graph is evaluated, from the character
+  (an entity with a `character_mover` behavior) on the animator's entity or its nearest ancestor that has one:
+  `speed` (horizontal m/s), `vertical_speed`, `grounded` and `air_time` (seconds since it was last grounded). The graph
+  sees the tick's movement in the same tick. A script cannot write such a parameter while a character feeds it (an
+  error at that line); with no character above the animator it is an ordinary parameter.
+- `play` on a graph animator holds it in that clip (`anim_state()` is `""`) until an `any` transition takes it out.
+- An example: the Third Person template's `Scripts/CharacterAnimation.lua` fires its graph's `roll` trigger in `tick`
+  and starts its own 1.1 s timer in the same tick, which carries the character while it runs. It does not wait for
+  `anim_state() == "roll"`: that is read a tick late, and the roll would start a tick later. Its timer ends a tick
+  before the graph's `exit 1.1`, and a trigger fired on the tick the graph leaves `roll` would be spent there (an `any`
+  transition never goes into the state it is in), so a press on that tick waits one tick. The graph,
+  `Animation/Character.animgraph`, picks every other clip from what the character feeds it.
 
 ## The engine
 
@@ -149,10 +186,10 @@ the end of the ticks before physics, and at the end of the events and late ticks
 |---|---|
 | `engine.find(name)` | The first entity, by ID, with this name, or `nil`. Keep the result: finding looks through the scene |
 | `engine.spawn(entity[, position[, rotation]])` | A copy of the entity and what is under it, at the root; its scripts start on the next tick |
-| `engine.raycast(origin, direction[, distance[, ignore]])` | The first collider along the ray, as `{entity, point, normal, distance}`, or `nil` |
+| `engine.raycast(origin, direction[, distance[, ignore]])` | The first collider along the ray, as `{entity, point, normal, distance}`, or `nil`. A piece of an instance set gives the set's entity, and `ignore` leaves out all of a set's pieces |
 | `engine.ticks()`, `engine.time()` | Steps, and seconds, since Play began |
 | `engine.input.held(action)` (or `down(action)`), `engine.input.pressed(action)` | The game's actions, as `Game.project` names them (`input_action`, `docs/PLAYER.md`); without any, `MoveForward`, `MoveBack`, `MoveLeft`, `MoveRight`, `Jump`, `Sprint`, `Fire`, `Reload`, `Interact` (E), `Shoulder` (Q). The fixed names are always known. `pressed` is true on the tick an action went down. Only while the game has the mouse |
-| `engine.input.axis(name)` | The game's axis now, after its dead zone, scale and inversion (`input_axis`): a stick gives -1 to 1, a mouse axis its movement since the previous tick (each movement is read by one tick only, so the total does not depend on the frame rate). `move_x` and `move_y` are always known: what the movement keys or the left stick say, right and forward positive. An unknown name is an error, as for actions (Milestone 10) |
+| `engine.input.axis(name)` | The game's axis now, after its dead zone, scale and inversion (`input_axis`): a stick gives -1 to 1, a mouse axis its movement since the previous tick (each movement is read by one tick only, so the total does not depend on the frame rate). `move_x` and `move_y` are always known: what the movement keys or the left stick say (on a phone, the touch stick), right and forward positive. An unknown name is an error, as for actions (Milestone 10) |
 | `engine.game.active()` | The scene runs a game: an entity has a `game_mode`, `player`, `character_mover` or `third_person_camera` behavior |
 | `engine.game.score()`, `add_score(points[, message])`, `announce(message)` | |
 | `engine.game.time_left()`, `add_time(seconds)`, `give_ammo(rounds)`, `targets_left()` | A game of characters alone (no `game_mode` or `player`) has no time limit: `time_left()` is `math.huge` |
@@ -161,13 +198,20 @@ the end of the ticks before physics, and at the end of the events and late ticks
 | `engine.game.load_scene("levels/two.scene")` | Go on in another scene of the project, named as `Game.project` names scenes. See below |
 | `engine.horde.active()` | The scene has a horde: an entity has a `horde_spawner` behavior |
 | `engine.horde.count()`, `kills()` | Agents alive now; agents killed since the run began |
-| `engine.horde.spawn(spawner[, count])` | `count` agents (1 by default) from a spawner entity now, at its points; how many came |
+| `engine.horde.spawn(spawner[, count])` | `count` agents (1 by default) from a spawner entity now, at its points; how many came. A horde holds at most 4,096 agents: asked for more, it makes what fits (`spawn(s, 10000)` on an empty horde returns 4,096), and the run says once, among its issues (the game log, the Message Log, the headless `issues`), that the horde is full |
 | `engine.horde.set_spawning(spawner, on)` | Whether a spawner spawns by itself, at its rate (it also waits for the round to start) |
 | `engine.horde.damage(point, radius, amount)` | Hurts every agent within `radius` metres of a point, scored as shots are; how many died |
 | `engine.horde.kill_all()` | Every agent dies now, the end of a wave |
 | `engine.character.move(character, x, z)` | A character (an entity with a `character_mover` behavior) heads for this horizontal velocity, m/s along world X and Z, this tick, in place of the input. Call it every tick |
 | `engine.character.jump(character)` | A jump press: it jumps on the ground, within its coyote time of leaving it, or on landing within its jump buffer |
 | `engine.character.grounded(character)`, `velocity(character)` | Whether it stood on walkable ground after the last tick; its velocity then, a `Vec3` |
+| `engine.camera.active()` | The scene has a third-person camera: an entity with a `third_person_camera` behavior that has something to follow. Without one every other `engine.camera` call is an error (Milestone 11) |
+| `engine.camera.entity()`, `target()`, `set_target(entity)` | The camera entity; what it follows (either `nil` once that entity is gone: the camera then stays where it was); follow another entity from the next tick, its pivot gliding there at `follow_rate` (before the camera's first tick it starts there). The camera itself, an entity under it, or an entity gone is an error |
+| `engine.camera.yaw()`, `pitch()` | Its angles in degrees: yaw about +Y (0 looks down -Z, 90 down -X), pitch up from level |
+| `engine.camera.turn(yaw, pitch)`, `set_angles(yaw, pitch)` | Turn by degrees, or look along them; the pitch is kept within `pitch_min` and `pitch_max`. As the mouse does, either stops the drift behind the target for `recenter_delay`, and characters walk the new way in the same tick when called from `tick` |
+| `engine.camera.switch_shoulder()`, `side()` | Over the other shoulder, as the Shoulder action does; `1` over the right, `-1` over the left |
+| `engine.camera.distance()`, `set_distance(metres)` | The arm's length when nothing is in the way, 0 to 1000 (an aim zoom; more is an error): shorter is pulled in on the next tick, longer eases out at `return_rate` |
+| `engine.camera.forward()`, `position()` | Where it looks flattened onto the ground (a unit `Vec3` along its yaw); where its last tick put it |
 | `print(...)`, `log.info(...)`, `log.warn(...)` | To the Message Log, with the script and line |
 | `require "/Game/Scripts/util"` | Another script, run once; returns what it returned |
 
@@ -225,9 +269,38 @@ text only, and `require` finds only the project's scripts. Each script has its o
 
 - **Runaway loops** are stopped: a call that runs more than 10 million Lua instructions (about 40 ms) fails, even if it
   catches the error.
+- **Work outside the instructions counts too** (Milestone 12, fix F2). Lua's hook sees only its own instructions, so
+  the engine builds Lua with copies of some of its sources patched to charge the work a script decides, in about the
+  Lua instructions it is worth: pattern matching (`string.find`, `match`, `gmatch`, `gsub`, plain `find`),
+  `string.rep`, `upper`, `lower`, `reverse`, `pack` and `unpack`, `table.insert`, `remove`, `move`, `concat` and
+  `sort`, `utf8.len` and `utf8.offset`, every long string made (`..`, `sub`, `tostring`, any string result), `<`, `<=`
+  and `==` on long strings (a table lookup by a long string key too), returning or spreading (`...`) more than 64
+  values, the text `load` parses or `print` writes, and `collectgarbage("collect")` and `"step"` (the heap they walk). So
+  `string.find(string.rep("a", 4000), ".-.-b")`, which ran for 48 s, and a loop of `s:upper()` on a 16 MB string fail
+  after tens of milliseconds like any loop. Work whose size is known first is charged before it starts:
+  `string.rep("", 1 << 62)`, or `table.insert` on a table whose `__len` says it is huge, fails at once. Ordinary
+  string and table work costs a few hundred instructions. (`cmake/thirdparty/lua_budget` has the patches and their
+  weights.) Not charged: the engine's own functions (`engine.find`, `engine.spawn`, raycasts...), and the garbage
+  collector's work as you allocate, which follows what you allocate.
+- **A tick has a budget** (fix F2): all the calls of one tick together, of every instance (`start`, `tick`, the
+  events and `late_tick`), may run 20 million instructions (about 80 ms). The call that goes over is stopped part way,
+  as above, and reported with the instance that ran most that tick ("took too long: the scripts ran more than 20000000
+  instructions in this tick, ... of them in this call; the calls left in this tick are skipped; the most this tick:
+  entity 5 (/Game/Scripts/Spawner), 9800000 instructions"). Its own instance only crossed the line, so it is **not**
+  disabled. The calls left in that tick are skipped without an error: a skipped `start`, `on_hit`, trigger,
+  `on_damage`, `on_death` or `on_clip_event` comes the next tick, in order, before anything new (at most 4,096 wait;
+  past that they are dropped and the Message Log says so); a skipped `tick` or `late_tick` is simply missed. In `tick`
+  and `late_tick` the instances a tick skipped, and the one stopped, go first the next tick, so while the scripts keep
+  running over, each still gets its turn. A script's top level (loading or hot reloading it, or the first `engine.spawn` of it) is spared the
+  tick's budget, never the call's. Counted in instructions, not time, so a run still repeats exactly. `on_stop` has a
+  budget of its own.
 - **Memory**: the scripts of a game share 256 MB.
-- **Errors** stop only the instance that made them. The Message Log shows the script, line and function, and a toast
-  appears; the other instances and the game go on. Stop and Play again to start it afresh.
+- **Errors** stop only the instance that made them (a call stopped by the tick's budget alone stops no instance). The
+  Message Log shows the script, line and function, and a toast appears; the other instances and the game go on. Stop
+  and Play again to start it afresh.
+- **`table.sort`** takes a fixed pivot where Lua would take one from the clock, so the same input sorts the same way,
+  with the same comparisons, every run. Input built to defeat the pivot takes quadratic time, stopped by the budget like
+  any loop.
 
 ## What scripts cost
 

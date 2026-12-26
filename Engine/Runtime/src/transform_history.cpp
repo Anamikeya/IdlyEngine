@@ -14,47 +14,35 @@ glm::dmat4 local_matrix(const Transform &t) {
 double lerp(double a, double b, double t) { return a + (b - a) * t; }
 }
 
-void TransformHistory::refresh(const Scene &scene) {
-    if (known_ && revision_ == scene.structure_revision()) return;
-    ids_.clear();
-    for (const auto &e : scene.snapshot().entities) ids_.push_back(e.id);
-    std::sort(ids_.begin(), ids_.end());
-    revision_ = scene.structure_revision();
-    known_ = true;
-}
-
 void TransformHistory::begin_tick(const Scene &scene) {
-    refresh(scene);
-    before_.resize(ids_.size());
-    for (std::size_t i = 0; i < ids_.size(); ++i) before_[i] = scene.local_transform(ids_[i]);
+    if (!touched_ || !touched_->of(scene)) touched_ = scene.watch(TransformWatch::What::Locals);
+    touched_->locals.clear(); // What a host wrote between ticks is not this tick's.
 }
 
 void TransformHistory::end_tick(const Scene &scene) {
     moved_.clear();
-    // Entities made or removed in the tick change the list: what was there before is found by ID.
-    const auto ids = ids_;
-    const auto before = std::move(before_);
-    before_.clear();
-    refresh(scene);
-    for (const EntityId id : ids_) {
-        const auto at = std::lower_bound(ids.begin(), ids.end(), id);
-        if (at == ids.end() || *at != id) continue; // New: drawn where it is.
-        const auto &was = before[std::size_t(at - ids.begin())];
-        if (!was) continue;
+    ++epoch_;
+    if (!touched_ || !touched_->of(scene)) return; // No tick of this scene began.
+    for (const auto &[id, was] : touched_->locals) {
+        if (!was) continue; // New: drawn where it is.
         const auto now = scene.local_transform(id);
-        if (!now || *now == *was) continue;
+        if (!now || *now == *was) continue; // Gone, or back where it was.
         const double jump = std::hypot(now->position.x - was->position.x, now->position.y - was->position.y, now->position.z - was->position.z);
         if (!(jump <= teleport_distance)) continue; // A teleport: drawn at once.
-        moved_.emplace(id, std::pair{*was, *now});
+        moved_.emplace_hint(moved_.end(), id, std::pair{*was, *now});
     }
+    touched_->locals.clear();
 }
 
 void TransformHistory::clear() {
     moved_.clear();
-    before_.clear();
+    if (touched_) touched_->locals.clear();
+    ++epoch_;
 }
 
-void TransformHistory::snap(EntityId id) { moved_.erase(id); }
+void TransformHistory::snap(EntityId id) {
+    if (moved_.erase(id)) ++epoch_;
+}
 
 Transform TransformHistory::blend(const Transform &a, const Transform &b, double t) {
     Transform out;
@@ -79,29 +67,77 @@ std::optional<Transform> TransformHistory::drawn_local(const Scene &scene, Entit
     return scene.local_transform(id);
 }
 
+void TransformHistory::draw_frame(const Scene &scene, double alpha) const {
+    if (frame_.known && frame_.scene == scene.revision() && frame_.epoch == epoch_ && frame_.alpha == alpha) return;
+    frame_.known = true;
+    frame_.scene = scene.revision();
+    frame_.epoch = epoch_;
+    frame_.alpha = alpha;
+    frame_.worlds.clear();
+    // Everything strictly under a moved entity, found down from each (each subtree once): the moved entities not among
+    // them are the topmost, whose parents are drawn where the scene has them.
+    std::unordered_map<EntityId, bool> under; // Entity -> under a moved one; present once its subtree is walked.
+    std::vector<EntityId> pending;
+    for (const auto &entry : moved_) {
+        if (under.contains(entry.first)) continue;
+        under.emplace(entry.first, false);
+        pending.push_back(entry.first);
+        while (!pending.empty()) {
+            const auto at = pending.back();
+            pending.pop_back();
+            const auto *kids = scene.children_of(at);
+            if (!kids) continue;
+            for (const auto kid : *kids) {
+                const auto [it, added] = under.try_emplace(kid, true);
+                if (!added) {
+                    it->second = true; // A moved entity walked before, under this one: its subtree is done.
+                    continue;
+                }
+                pending.push_back(kid);
+            }
+        }
+    }
+    // Down from each topmost moved entity, each world its parent's drawn world times its own drawn local, in the order
+    // the scene composes them, so an entity is drawn as the whole chain composed.
+    std::vector<std::pair<EntityId, const Drawn *>> down;
+    for (const auto &entry : moved_) {
+        const auto top = under.find(entry.first);
+        if (top == under.end() || top->second) continue;
+        const auto parent = scene.parent_of(entry.first);
+        if (!parent) continue; // Gone since the tick.
+        Drawn above;
+        if (*parent) {
+            const auto world = scene.world_transform(*parent);
+            if (!world) continue;
+            above.world = *world;
+        }
+        down.clear();
+        down.emplace_back(entry.first, *parent ? &above : nullptr);
+        while (!down.empty()) {
+            const auto [at, from] = down.back();
+            down.pop_back();
+            const auto local = drawn_local(scene, at, alpha);
+            if (!local) continue;
+            const glm::dmat4 matrix = local_matrix(*local);
+            const glm::dmat4 world = from ? glm::make_mat4(from->world.matrix.data()) * matrix : matrix;
+            Drawn drawn;
+            drawn.world = detail::copy(world);
+            drawn.finite = !from || from->finite;
+            for (const double v : drawn.world.matrix) drawn.finite = drawn.finite && std::isfinite(v);
+            const auto [it, added] = frame_.worlds.insert_or_assign(at, drawn);
+            (void)added;
+            if (const auto *kids = scene.children_of(at))
+                for (auto kid = kids->rbegin(); kid != kids->rend(); ++kid) down.emplace_back(*kid, &it->second);
+        }
+    }
+}
+
 std::optional<WorldTransform> TransformHistory::drawn_world(const Scene &scene, EntityId id, double alpha) const {
     if (moved_.empty() || !(alpha < 1)) return std::nullopt;
-    // The chain up to the root; nothing to do unless something on it moved.
-    std::vector<EntityId> chain;
-    bool any = false;
-    for (EntityId at = id; at != 0 && chain.size() < 4096;) {
-        chain.push_back(at);
-        any = any || moved_.contains(at);
-        const auto parent = scene.parent_of(at);
-        if (!parent) return std::nullopt;
-        at = *parent;
-    }
-    if (!any) return std::nullopt;
-    glm::dmat4 world(1);
-    for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
-        const auto local = drawn_local(scene, *it, alpha);
-        if (!local) return std::nullopt;
-        world = world * local_matrix(*local);
-    }
-    const auto out = detail::copy(world);
-    for (const double v : out.matrix)
-        if (!std::isfinite(v)) return std::nullopt;
-    return out;
+    draw_frame(scene, alpha);
+    const auto found = frame_.worlds.find(id);
+    if (found == frame_.worlds.end() || !found->second.finite) return std::nullopt;
+    return found->second.world;
 }
 
 } // namespace engine::runtime

@@ -19,15 +19,18 @@
 #include <engine/gameplay/input.h>
 #include <engine/renderer/RenderSnapshot.hpp>
 #include <engine/runtime/frame_parts.h>
+#include <engine/runtime/frame_timing.h>
 #include <engine/runtime/game_content.h>
 #include <engine/runtime/play_session.h>
 #include <engine/runtime/project_settings.h>
+#include <engine/runtime/scene_view.h>
 #include <engine/scene/Scene.hpp>
 #include <engine/scripting/script_types.h>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -68,6 +71,8 @@ public:
     // The game's input (Milestone 10): Game.project's actions and axes, or the default ones when it names none. The
     // host's InputMap and the scripts' engine.input both use these.
     const std::shared_ptr<const gameplay::InputBindings> &input_bindings() const { return input_; }
+    // The phone's touch controls (Milestone 11): Game.project's touch lines, or the layout made from the bindings.
+    const std::shared_ptr<const gameplay::TouchLayout> &touch_layout() const { return touch_; }
     Screen screen() const { return screen_; }
     // Where Back goes from Settings.
     Screen settings_return() const { return settings_return_; }
@@ -75,6 +80,9 @@ public:
     std::vector<Choice> choices() const;
     // A choice on the current screen. InvalidState for one it does not offer; nothing changes then.
     Result<void> choose(Choice);
+    // A timed run's Play (Milestone 12, slice 0): the start scene starts anew and plays at once. Play itself only resumes
+    // the run behind the start screen, whose first frames are long drawn, so the start of Play could not be timed there.
+    Result<void> play_afresh();
     // Esc: pauses a game being played, resumes a paused one, and goes back from Settings.
     void escape();
     // The window lost its focus: a game being played pauses.
@@ -89,6 +97,11 @@ public:
     void update(std::chrono::nanoseconds elapsed);
     // The frame to draw: through the scene's primary camera, or from above its origin when it has none.
     Result<renderer::Frame> frame(double aspect);
+    // Where the time of the frames built since the last reset went (Milestone 12, slice 0), for the perf log.
+    const runtime::FrameTiming &frame_timing() const { return frame_timing_; }
+    void reset_frame_timing() { frame_timing_ = {}; }
+    // How long the latest run took to start: its scene copied, physics built, game, scripts and animators set up.
+    std::chrono::nanoseconds run_start_time() const { return run_start_time_; }
     // What the device affords over what each scene asks for: a phone draws no ambient occlusion or bloom, and simpler
     // shadows. Only the view's switches and limits are used; `shown`, `outline` and `debris` are the game's own.
     void set_view_limits(const runtime::ScenePartsOptions &limits) { limits_ = limits; }
@@ -127,10 +140,13 @@ private:
 
     GameFiles files_;
     std::shared_ptr<const gameplay::InputBindings> input_;
+    std::shared_ptr<const gameplay::TouchLayout> touch_;
     runtime::GameContent content_;
     SceneSnapshot start_, playing_;
     std::string playing_name_;
     runtime::SimulationTiming timing_;
+    runtime::FrameTiming frame_timing_;
+    std::chrono::nanoseconds run_start_time_{0};
     std::unique_ptr<runtime::PlaySession> run_;
     Screen screen_ = Screen::Start, settings_return_ = Screen::Start;
     bool quit_ = false;
@@ -141,8 +157,15 @@ private:
     std::vector<scripting::ScriptError> recent_script_errors_;
     std::set<std::string> reported_; // Problems already said, said again only after they have gone.
     std::set<std::string> current_;
+    // What binding animators' graphs found, kept while each bind stands.
+    runtime::GraphIssues graph_issues_;
     std::string physics_error_;
     std::size_t issues_seen_ = 0, output_lines_ = 0;
+    // The run's physics issues as last read (at most max_physics_problems of them), the revision they were read at
+    // (none: read them again) and how many there were.
+    std::vector<physics::EntityIssue> physics_issues_;
+    std::optional<std::uint64_t> physics_issues_revision_;
+    std::size_t physics_issues_total_ = 0;
 };
 
 } // namespace engine::player

@@ -31,6 +31,7 @@ add_library(engine_core STATIC
     src/Application.cpp src/Diagnostics.cpp
     "${ENGINE_MODULE_ROOT}/ECS/src/World.cpp"
     "${ENGINE_MODULE_ROOT}/Scene/src/Scene.cpp"
+    "${ENGINE_MODULE_ROOT}/Scene/src/InstanceList.cpp"
     "${ENGINE_MODULE_ROOT}/Scene/src/Serialization.cpp"
     "${ENGINE_MODULE_ROOT}/Commands/src/CommandBus.cpp"
 )
@@ -59,6 +60,14 @@ if(ENGINE_CORE_BUILD_TESTS)
     if(MSVC)
         target_compile_options(engine_core_tests PRIVATE /W4 /WX /permissive- /utf-8)
     endif()
+    # The repository's scenes against what the writer gave before Milestone 12; not on a device, which has no repository.
+    get_filename_component(engine_core_repository "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+    if(NOT CMAKE_CROSSCOMPILING)
+        target_compile_definitions(engine_core_tests PRIVATE "ENGINE_CORE_REPOSITORY=\"${engine_core_repository}\"")
+    endif()
     add_test(NAME engine.core.acceptance COMMAND engine_core_tests)
     set_tests_properties(engine.core.acceptance PROPERTIES TIMEOUT 60)
+    # Writes and reads scenes of 256 MiB, the most a scene file can have (Milestone 12, fix F3): half a minute on its own.
+    add_test(NAME engine.core.scene_file_size_limit COMMAND engine_core_tests scene_file_size_limit)
+    set_tests_properties(engine.core.scene_file_size_limit PROPERTIES TIMEOUT 300)
 endif()

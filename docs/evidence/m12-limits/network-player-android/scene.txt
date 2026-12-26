@@ -1,0 +1,3 @@
+# scene: 5800X / RTX 3080 (headless: CPU only)
+start scene exactly 256 MiB (268435456 bytes, trailing newlines): exit 1, 1726 ms, peak 519 MiB, stderr: The scene Scenes/main.scene is not valid: Trailing scene content or input limit exceeded
+start scene 256 MiB + 1 byte (268435457 bytes, trailing newlines): exit 1, 103 ms, peak 7 MiB, stderr: The scene Scenes/main.scene cannot be read from C:/Users/user/AppData/Local/Temp/m12-limits-npa/scene: source file exceeds the size limit

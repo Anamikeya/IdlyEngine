@@ -1,0 +1,9 @@
+# The three games' headless runs whose JSON no slice of Milestone 12 may change. One a line:
+# case, project folder, scene, ticks, state line every, input file (- for none). Paths from the repository's root.
+# Recorded by ../tools/record_references.py; compared by headless_tests.reference_json_unchanged.
+shooter_idle        Samples/PhysicsShooter           physics_shooter.scene  600   30  -
+horde_arena_idle    Samples/PhysicsShooter           horde_arena.scene      600   30  -
+third_person_idle   Templates/ThirdPerson/Project    Scenes/level.scene     600   30  -
+shooter_input       Samples/PhysicsShooter           physics_shooter.scene  600   60  Tests/Player/headless_input.txt
+horde_arena_input   Samples/PhysicsShooter           horde_arena.scene      1800  60  Tests/Player/headless_input.txt
+third_person_walk   Templates/ThirdPerson/Project    Scenes/level.scene     900   60  Templates/ThirdPerson/Project/Tests/walk_to_goal.txt

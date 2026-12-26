@@ -180,7 +180,13 @@ struct StateLog {
         out << "state=" << state << " tick=" << session.runtime_ticks() << " entities=" << session.scene().size() << " revision=" << session.commands().revision() << " dirty=" << (session.dirty() ? 1 : 0)
             << " selected=" << session.selected().size() << " history=" << session.history_position() << '/' << session.history_names().size() << ui_fields
             << " camera=" << session.camera.target.x << ',' << session.camera.target.y << ',' << session.camera.target.z;
-        if (const auto w = session.drawn_world(session.selection())) out << " primary=" << w->matrix[12] << ',' << w->matrix[13] << ',' << w->matrix[14];
+        if (const auto w = session.selection_world()) out << " primary=" << w->matrix[12] << ',' << w->matrix[13] << ',' << w->matrix[14];
+        if (const auto &sets = session.selected().instances(); !sets.empty()) { // Milestone 12: placements selected by themselves.
+            std::size_t count = 0;
+            for (const auto &set : sets) count += set.second.size();
+            out << " instances=" << count;
+            if (const auto index = session.selected().primary_instance()) out << " primary_instance=" << *index;
+        }
         // Slice 7: who is selected, the Flecs tags mirroring it, and the redirectors in the asset folder.
         if (const auto record = session.scene().inspect(session.selection())) {
             std::string name = record->name;
@@ -251,8 +257,12 @@ int main(int argc, char **argv) {
         int horde_skinned = -1; // --horde-skinned: agents drawn with a skeleton; the rest in crowds.
         int screenshot_frame = 240; // --screenshot-frame: the frame drawn before the capture.
         std::string select_name, front_panel; // With --screenshot: the entity selected and the panel brought to the front.
-        std::vector<std::string> run_commands; // With --screenshot: editor commands run first, such as Window.Horde.
+        std::vector<std::string> run_commands; // With --screenshot or --perf-edit: editor commands run first, such as Window.Horde.
         double perf_run_seconds = 0; // --perf-run: plays the scene, untouched, for this long, then quits.
+        bool perf_edit = false; // --perf-edit: the timed run stays in editing instead of starting Play (Milestone 12).
+        std::string perf_drag;  // --perf-drag: with --perf-edit, the entity dragged a little every frame, as a gizmo drag does.
+        std::optional<std::uint32_t> select_instance;
+        std::optional<std::uint32_t> perf_drag_instance; // --perf-drag-instance: that entity is an instance set, and this one of its instances is dragged.
         std::filesystem::path project = std::filesystem::current_path(), render_test_output, perf_log, game_log, start_scene, config_folder, ui_map_file, shortcuts_file, screenshot_file, projects_folder;
         std::filesystem::path package_project, package_folder, mcp_folder;
         for (int i = 1; i < argc; ++i) {
@@ -266,6 +276,9 @@ int main(int argc, char **argv) {
                 perf_run_seconds = std::atof(argv[++i]);
                 if (!(perf_run_seconds > 0 && perf_run_seconds <= 3600)) throw std::runtime_error("--perf-run takes seconds, above 0 and at most 3600");
             }
+            else if (arg == "--perf-edit") perf_edit = true;
+            else if (arg == "--perf-drag" && i + 1 < argc) perf_drag = argv[++i];
+            else if (arg == "--perf-drag-instance" && i + 1 < argc) perf_drag_instance = std::uint32_t(std::strtoul(argv[++i], nullptr, 10));
             else if (arg == "--game-log" && i + 1 < argc) game_log = utf8_path(argv[++i]);
             else if (arg == "--scene" && i + 1 < argc) start_scene = utf8_path(argv[++i]);
             else if (arg == "--config-dir" && i + 1 < argc) config_folder = utf8_path(argv[++i]);
@@ -280,13 +293,28 @@ int main(int argc, char **argv) {
             else if (arg == "--mcp-dir" && i + 1 < argc) mcp_folder = utf8_path(argv[++i]); // Where the MCP discovery file goes; tests use their own.
             else if (arg == "--hidden") hidden = true; // Tests: a window never shown or focused, no settings, no dialogs.
             else if (arg == "--select" && i + 1 < argc) select_name = argv[++i];
+            else if (arg == "--select-instance" && i + 1 < argc) select_instance = std::uint32_t(std::strtoul(argv[++i], nullptr, 10)); // Of the set --select names.
             else if (arg == "--panel" && i + 1 < argc) front_panel = argv[++i];
             else if (arg == "--run" && i + 1 < argc) run_commands.emplace_back(argv[++i]);
             else if (arg == "--package" && i + 2 < argc) { package_project = utf8_path(argv[++i]); package_folder = utf8_path(argv[++i]); }
-            else throw std::runtime_error("Usage: engine_editor [--project <folder>] [--scene <file>] [--sample] [--smoke] [--render-test <folder>] [--perf-log <file>] [--perf-run <seconds>] [--game-log <file>] [--config-dir <folder>] [--ui-map <file>] [--dump-shortcuts <file>] [--screenshot <file.ppm> [--select <entity name>] [--panel <panel title>] [--run <command id>]...] [--browser] [--projects-dir <folder>] [--mcp] [--mcp-dir <folder>] [--hidden] [--package <project> <folder>]");
+            else throw std::runtime_error("Usage: engine_editor [--project <folder>] [--scene <file>] [--sample] [--smoke] [--render-test <folder>] [--perf-log <file>] [--perf-run <seconds> [--perf-edit [--perf-drag <entity name> [--perf-drag-instance <index>]] [--run <command id>]...]] [--game-log <file>] [--config-dir <folder>] [--ui-map <file>] [--dump-shortcuts <file>] [--screenshot <file.ppm> [--select <entity name> [--select-instance <index>]] [--panel <panel title>] [--run <command id>]...] [--browser] [--projects-dir <folder>] [--mcp] [--mcp-dir <folder>] [--hidden] [--package <project> <folder>]");
         }
         if (!package_project.empty()) return package_from_command_line(package_project, package_folder);
         if (perf_run_seconds > 0 && (start_scene.empty() || perf_log.empty())) throw std::runtime_error("--perf-run needs --scene and --perf-log");
+        if (perf_edit && !(perf_run_seconds > 0)) throw std::runtime_error("--perf-edit needs --perf-run");
+        if (!perf_drag.empty() && !perf_edit) throw std::runtime_error("--perf-drag needs --perf-edit");
+        if (perf_drag_instance && perf_drag.empty()) throw std::runtime_error("--perf-drag-instance needs --perf-drag");
+        // The logs are tried before anything starts, so a run whose numbers could not be kept fails at once, saying why,
+        // instead of running and exiting 0 with nothing written (Milestone 12, fix F3).
+        // A file the try made is removed again, so a run that stops before writing it leaves none behind, as before.
+        for (const auto &[option, file] : {std::pair{"--perf-log", &perf_log}, std::pair{"--game-log", &game_log}}) {
+            if (file->empty()) continue;
+            std::error_code ec;
+            const bool existed = std::filesystem::exists(*file, ec);
+            if (!std::ofstream(*file, std::ios::app))
+                throw std::runtime_error(std::string(option) + " cannot write " + text_of(*file) + ": its folder does not exist or cannot be written");
+            if (!existed) std::filesystem::remove(*file, ec);
+        }
         if (!shortcuts_file.empty()) {
             const auto table = default_command_table();
             const auto written = write_text_file(shortcuts_file, shortcuts_markdown(table));
@@ -327,10 +355,6 @@ int main(int argc, char **argv) {
         // Not fatal: the editor works without a project, and imports then say why they cannot run.
         const auto project_opened = browser ? Result<void>{} : session.open_project(project);
         if (horde_skinned >= 0) session.horde_draw_options.skinned_budget = std::size_t(horde_skinned);
-        auto created = session.create("Cube");
-        if (!created) throw std::runtime_error(created.error().message);
-        session.mark_clean(); // The starter cube is not a user change.
-        const auto cube = session.selection();
         renderer::DesktopRenderer renderer(glfwGetWin32Window(host.window), EDITOR_MATERIAL_DIR);
         renderer.resize_viewport(800, 600);
         GameInput game_input;
@@ -342,11 +366,14 @@ int main(int argc, char **argv) {
         if (browser) ui.open_launcher();
         ui.ui_map.set_file(ui_map_file);
         if (!project_opened) ui.log_error(project_opened.error().message);
-        if (open_sample_at_start) ui.open_sample();
-        if (!start_scene.empty()) {
-            ui.set_scene_path(start_scene);
-            ui.load_scene(start_scene, project_given);
-        }
+        if (open_sample_at_start) ui.open_sample(true);
+        // --scene, else --project's start scene (Undo History empty after either), else the starter cube (Milestone 11).
+        // Behind the Project Browser, when it is shown, the cube as before: the project it opens brings its own scene.
+        // --sample's scene, once loaded, is the start-up scene: no start scene is read again over it and no cube is made.
+        // --smoke always wants its cube, as before, whatever start scene the project names.
+        const bool sample_opened = open_sample_at_start && !session.document().empty();
+        const EntityId cube = ui.start_up(start_scene, project_given && !smoke && !sample_opened);
+        if (smoke && !cube) throw std::runtime_error("Smoke: the starter cube was not made");
         ui.mcp_folder = mcp_folder;
         if (allow_mcp) ui.set_mcp(true);
         StateLog state_log;
@@ -360,6 +387,18 @@ int main(int argc, char **argv) {
         auto last = std::chrono::steady_clock::now();
         PerformanceLog performance;
         std::optional<std::chrono::steady_clock::time_point> perf_run_start;
+        // --perf-edit's drag and what it cost: the entity goes 2 m out along x and back, two seconds a round.
+        std::uint64_t drag_updates = 0;
+        std::chrono::nanoseconds drag_took{0};
+        // Between the update and the UI, which the CPU frame leaves out: the title asks whether the scene is dirty, and after
+        // an edit that compares the whole scene.
+        std::chrono::nanoseconds title_took{0};
+        std::vector<std::pair<std::string, double>> edit_ms; // One-off times of a --perf-edit run, for the log.
+        const auto timed_ms = [](auto &&work) {
+            const auto began = std::chrono::steady_clock::now();
+            work();
+            return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+        };
         while (!ui.quit) {
             glfwPollEvents();
             if (glfwWindowShouldClose(host.window)) {
@@ -382,11 +421,30 @@ int main(int argc, char **argv) {
             // controls. The run ends after the time asked for; the log then holds Play alone, apart from start-up.
             if (perf_run_seconds > 0) {
                 if (!perf_run_start && rendered >= 120) { // Two seconds in: the scene's models and textures are on the GPU.
-                    if (const auto played = session.play(); !played) throw std::runtime_error("--perf-run could not start Play: " + played.error().message);
-                    if (auto *started = session.game()) started->start();
+                    const auto play_began = std::chrono::steady_clock::now();
+                    if (!perf_edit) {
+                        if (const auto played = session.play(); !played) throw std::runtime_error("--perf-run could not start Play: " + played.error().message);
+                        if (auto *started = session.game()) started->start();
+                    } else if (!perf_drag.empty()) {
+                        const auto entities = session.scene().snapshot().entities;
+                        const auto found = std::ranges::find(entities, perf_drag, &EntityRecord::name);
+                        if (found == entities.end()) throw std::runtime_error("--perf-drag: the scene has no entity named " + perf_drag);
+                        edit_ms.emplace_back("select_ms", timed_ms([&] {
+                            if (perf_drag_instance) session.select_instance(found->id, *perf_drag_instance);
+                            else session.select(found->id);
+                        }));
+                        if (perf_drag_instance && !session.selected().primary_instance()) throw std::runtime_error("--perf-drag-instance: " + perf_drag + " has no such instance");
+                        edit_ms.emplace_back("drag_begin_ms", timed_ms([&] {
+                            if (const auto begun = session.begin_drag("Move"); !begun) throw std::runtime_error("--perf-drag could not start: " + begun.error().message);
+                        }));
+                    }
                     const auto startup = performance.startup;
                     performance = PerformanceLog{};
                     performance.startup = startup;
+                    if (!perf_edit) performance.play_start = performance.began - play_began;
+                    session.reset_frame_timing();
+                    ui.panel_time.clear();
+                    ui.frames_timed = 0;
                     perf_run_start = std::chrono::steady_clock::now();
                 } else if (perf_run_start && now - *perf_run_start >= std::chrono::duration<double>(perf_run_seconds)) break;
             }
@@ -398,6 +456,14 @@ int main(int argc, char **argv) {
                 session.set_game_input(game_input.feed(host.window, session.game(), std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed)));
             }
             const auto update_start = std::chrono::steady_clock::now();
+            if (perf_run_start && session.dragging() && !perf_drag.empty()) {
+                const double round = std::chrono::duration<double>(update_start - *perf_run_start).count() / 2;
+                WorldTransform delta;
+                delta.matrix = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2 * (1 - std::abs(2 * (round - std::floor(round)) - 1)), 0, 0, 1};
+                if (const auto moved = session.update_drag(delta); !moved) throw std::runtime_error("--perf-drag stopped: " + moved.error().message);
+                drag_took += std::chrono::steady_clock::now() - update_start;
+                ++drag_updates;
+            }
             const auto scripts_before = session.timing().scripts;
             session.update(elapsed);
             const auto update_took = std::chrono::steady_clock::now() - update_start;
@@ -410,6 +476,7 @@ int main(int argc, char **argv) {
             int width, height; glfwGetFramebufferSize(host.window, &width, &height);
             if (width <= 0 || height <= 0) { glfwWaitEventsTimeout(0.05); continue; }
             const auto build_start = std::chrono::steady_clock::now();
+            if (perf_run_start) title_took += build_start - update_start - update_took;
             ImGui_ImplGlfw_NewFrame();
             ui.popup_before_frame = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
             ui.apply_pending_layout();
@@ -420,16 +487,24 @@ int main(int argc, char **argv) {
             const bool drawn = ui.frame && renderer.render(*ui.frame, session.resources(), ImGui::GetDrawData(), width, height);
             if (drawn) { ++rendered; ui.frame_drawn(); }
             performance.rendered(drawn, std::chrono::steady_clock::now() - render_start, update_took, scripts_took, render_start - build_start, renderer.stats(),
-                                 session.physics_bridge().diagnostics().world.body_count, session.animation().stats().animators);
+                                 session.physics_bridge().body_count(), session.animation().stats().animators);
             if (rendered == 1 && drawn && !perf_run_start) performance.startup = std::chrono::steady_clock::now() - program_start;
             // --screenshot: the whole window as it stands once the scene's models and thumbnails have had time to load,
             // with the default layout and settings; then the editor closes.
-            if (!screenshot_file.empty() && drawn && rendered == 60) {
+            if ((!screenshot_file.empty() || perf_edit) && drawn && rendered == 60 && !perf_run_start) {
                 if (!select_name.empty())
                     for (const auto &entity : session.scene().snapshot().entities)
-                        if (entity.name == select_name) { session.select(entity.id); break; }
+                        if (entity.name == select_name) {
+                            if (select_instance) session.select_instance(entity.id, *select_instance);
+                            else session.select(entity.id);
+                            break;
+                        }
                 for (const auto &id : run_commands)
-                    if (!ui.registry.run(id)) std::fprintf(stderr, "--run: no command '%s' can run now\n", id.c_str());
+                    if (!ui.registry.run(id)) {
+                        // A timed run without it would measure something else.
+                        if (perf_edit) throw std::runtime_error("--run: no command '" + id + "' can run now");
+                        std::fprintf(stderr, "--run: no command '%s' can run now\n", id.c_str());
+                    }
                 if (!front_panel.empty()) ImGui::SetWindowFocus(front_panel.c_str());
             }
             if (!screenshot_file.empty() && drawn && rendered == screenshot_frame) {
@@ -546,12 +621,30 @@ int main(int argc, char **argv) {
             } else if (!game_input.captured && !perf_run_start) glfwWaitEventsTimeout(0.005); // A perf run plays as a captured game does: no wait.
         }
         game_input.release(host.window);
+        if (perf_edit && perf_run_start) {
+            if (session.dragging()) edit_ms.emplace_back("drag_release_ms", timed_ms([&] { (void)session.end_drag(); }));
+            if (ui.frame) { // What a click on the view costs: the middle, then a point near the edge.
+                constexpr std::array<std::array<double, 2>, 2> points{{{0, 0}, {0.8, -0.5}}};
+                double total = 0;
+                for (int i = 0; i < 10; ++i) total += timed_ms([&] { (void)session.pick(*ui.frame, points[std::size_t(i % 2)][0], points[std::size_t(i % 2)][1]); });
+                edit_ms.emplace_back("pick_ms_mean", total / 10);
+            }
+        }
         if (!perf_log.empty()) {
-            performance.write(perf_log, session.timing(), session.script_instances().size());
+            if (!performance.write(perf_log, session.timing(), session.script_instances().size(), &session.frame_timing()))
+                throw std::runtime_error("--perf-log could not be written to " + text_of(perf_log));
             std::ofstream imports(perf_log, std::ios::app);
             for (const auto &[path, ms] : ui.import_times) imports << "import_ms " << ms << ' ' << path << '\n';
             int width = 0, height = 0;
             glfwGetFramebufferSize(host.window, &width, &height);
+            // Milestone 12, slice 0: each large panel's drawing time per frame (part of ui_and_snapshot; the viewport's holds
+            // session_frame), and what a --perf-edit run timed.
+            for (const auto &[panel, took] : ui.panel_time)
+                imports << "panel_" << panel << "_ms_mean " << std::chrono::duration<double, std::milli>(took).count() / double(std::max<std::uint64_t>(1, ui.frames_timed)) << '\n';
+            if (perf_run_start) imports << "title_ms_mean " << std::chrono::duration<double, std::milli>(title_took).count() / double(std::max<std::uint64_t>(1, ui.frames_timed)) << '\n';
+            if (drag_updates)
+                imports << "drag_updates " << drag_updates << "\ndrag_update_ms_mean " << std::chrono::duration<double, std::milli>(drag_took).count() / double(drag_updates) << '\n';
+            for (const auto &[name, ms] : edit_ms) imports << name << ' ' << ms << '\n';
             const auto scale = ImGui::GetIO().DisplayFramebufferScale;
             imports << "window " << width << 'x' << height << "\nviewport " << int(ui.viewport_size.x * scale.x) << 'x' << int(ui.viewport_size.y * scale.y) << '\n';
             if (perf_run_start)

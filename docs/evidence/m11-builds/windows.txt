@@ -1,0 +1,32 @@
+Milestone 11 slice 11: the final Windows build and tests, 2026-12-14
+Branch milestone-11 at b07a2ec, no tracked file modified (git_state.txt).
+
+Build folder build-m8-windows-msvc-release (Ninja, Release, GAMEENGINE_WITH_GNS=ON)
+
+1. tools\msvc.cmd cmake --build build-m8-windows-msvc-release
+   -> exit 0, "ninja: no work to do." (the binaries were already built from this commit), 0 warnings.
+   Because a no-op build shows no warnings by definition, every C/C++ source and header of the engine's own code
+   (Engine, Tests, Games, Samples, Templates: 280 files) was touched (time stamp only, no content change) and the
+   build run again:
+   -> exit 0, 250 steps ([1/250] ... [250/250] Linking CXX executable bin\editor_remote_tests.exe)
+   -> lines containing "warning" (case ignored): 0
+
+2. tools\msvc.cmd ctest --test-dir build-m8-windows-msvc-release -j 6 --output-on-failure
+   (GNS tests included; this folder already has firewall rules. No firewall prompt or other dialog appeared.)
+   Before the rebuild:  100% tests passed, 0 tests failed out of 979   Total Test time (real) = 16.85 sec
+   After the rebuild:   100% tests passed, 0 tests failed out of 979   Total Test time (real) = 16.76 sec
+
+Tests by label (the run after the rebuild)
+  animation;unit 34                editor;unit 238                  networking;gns 9
+  assets;unit 92                   effects;unit 15                  networking;unit 54
+  dead_signal;unit 16              gameplay;integration 71          online;unit 7
+  editor 1                         gameplay;physics;integration 41  package 1
+  editor;animation;unit 10         gameplay;unit 21                 package;integration 14
+  editor;assets;unit 8             horde;unit 8                     physics;integration 52
+  editor;effects;unit 11           integration 2                    physics;unit 58
+  editor;gameplay;unit 7           integration;smoke 1              player 1
+  editor;integration 40            runtime;integration 28           player;integration 28
+  editor;physics;unit 8            scripting;gameplay;integration 21
+  editor;player;integration 6      scripting;unit 30
+  editor;scripting;unit 13         unit 30
+  editor;smoke 3

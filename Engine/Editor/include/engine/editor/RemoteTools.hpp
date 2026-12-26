@@ -81,7 +81,8 @@ public:
     McpServer &operator=(const McpServer &) = delete;
     // Opens \\.\pipe\GameEngine.Editor.<pid> and writes <pid>.json into `discovery_folder` (empty: the default,
     // %LOCALAPPDATA%\GameEngine\mcp), removing files of editors that have gone. Nothing is opened before this is called.
-    Result<void> start(std::filesystem::path discovery_folder = {});
+    // `elevated`: the editor runs as administrator, and the file says so (the relay explains why it cannot get in).
+    Result<void> start(std::filesystem::path discovery_folder = {}, bool elevated = false);
     // Closes the pipe and removes the discovery file. Also done by the destructor.
     void stop();
     bool running() const;
@@ -114,7 +115,8 @@ public:
     McpControl(const McpControl &) = delete;
     McpControl &operator=(const McpControl &) = delete;
     // Turns MCP on (opens the pipe, writes the discovery file) or off (closes and removes them), with a note either way.
-    // A client attached when it goes off is noted as cut off.
+    // A client attached when it goes off is noted as cut off. Turned on in an elevated editor (EditorSession::elevated),
+    // the discovery file says so and a warning is noted: only an elevated relay can connect.
     void set(bool on);
     bool on() const;
     bool connected() const;

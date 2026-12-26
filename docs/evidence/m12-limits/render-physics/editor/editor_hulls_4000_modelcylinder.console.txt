@@ -1,0 +1,11 @@
+hulls_4000_modelcylinder: exit 0, wall 15683 ms, peak working set 402 MiB, fps_mean 6.89725, frame_ms_mean 144.985, frame_ms_p99 179.213, cpu_frame_ms_mean 144.954, gpu_frame_ms_mean 10.1873, render_submit_ms_mean 11.6947, ui_and_snapshot_ms_mean 29.681, update_ms_mean 100.042, physics_step_ms_mean 19.035, physics_step_ms_max 28.4724, animation_tick_ms_mean 0.00167032, animation_tick_ms_max 0.0422, particle_update_ms_mean 0.000826316, particles_drawn_mean 0, particles_drawn_peak 0, skinned_objects_peak 0, animators_peak 0, bodies 4001, objects 4001, primitives 4001, lights 1, frames_over_100ms 46, startup_ms 506.922, ticks 283
+
+distinct stdout/stderr lines (count x line):
+1 x FEngine (64 bits) created at 000001B13A770C60 (threading is enabled)
+1 x [NVIDIA Corporation], [NVIDIA GeForce RTX 3080/PCIe/SSE2], [4.5.0 NVIDIA 576.28], [4.50 NVIDIA]
+1 x Feature level: 3
+1 x Active workarounds: 
+1 x allow_read_only_ancillary_feedback_loop
+1 x Backend feature level: 3
+1 x FEngine feature level: 1
+1 x Editor stopped cleanly.

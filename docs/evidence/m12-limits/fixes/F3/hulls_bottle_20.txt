@@ -1,0 +1,6 @@
+python -I render-physics/tools/gen.py <tmp> hulls 20   (20 dynamic hulls of WaterBottle.glb x 4 dropped onto the ground)
+engine_player.exe --headless <tmp>\hulls_20 --ticks 240 --state hulls.json
+  exit 0; stdout and stderr: nothing (before: one "Box3D: hull final half edge count of 366 exceeds limit of 256" line
+  per bottle, and the bottles hung where they started, headless_hulls_bottle.txt timed them only)
+  24 entities, 20 hull entities; content_problems []
+  hull y after 240 ticks: min 0.197, max 0.394 (fallen and lying on the ground; they started at y 1.0 to 5.8)

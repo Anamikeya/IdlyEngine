@@ -21,8 +21,9 @@ Every tool runs: slice 2 of Milestone 10 added the read tools, slice 3 the chang
 
 MCP control is off by default: with it off the editor opens no pipe and writes no file. Turn it on for one session:
 
-- start the editor with `engine_editor --mcp --project <folder> --scene <folder>/Scenes/<file>` (with `--project`
-  alone it opens a starter scene, not the project's start scene), or
+- start the editor with `engine_editor --mcp --project <folder>` (it opens the project's start scene from
+  `Game.project`, with nothing in Undo History; add `--scene <folder>/Scenes/<file>` for another scene, and a project
+  with no `Game.project` gets a starter cube), or
 - choose **Edit > Allow MCP Control** in a running editor (choose it again to turn it off).
 
 It is never remembered. While a client is attached, **MCP connected** shows at the right of the main menu bar, and the
@@ -111,14 +112,16 @@ sentence saying why; an unknown tool or a broken message is a JSON-RPC error.
 
 | Group | Tool | What it does |
 |---|---|---|
-| Editor | `editor_status` | The project, the scene and its file, unsaved changes, play state and tick, entity count, selection, the latest undo steps, whether the user is busy |
-| | `log_read` | The Message Log from a `cursor` (each line has a sequence number; pass back the `cursor` returned), at most `limit` lines; lines that dropped out of the log are counted as `dropped`. Also the script errors since Play began, with their text |
+| Editor | `editor_status` | The project, the scene and its file, unsaved changes, play state and tick, entity count, selection (and `selected_instances`, when some instances of a set are selected by themselves: the set's id, how many, and the first 100 indices), the latest undo steps, whether the user is busy |
+| | `log_read` | The Message Log from a `cursor` (each line has a sequence number; pass back the `cursor` returned), at most `limit` lines; lines that dropped out of the log are counted as `dropped`. Also the script errors since Play began, with their text. Limits reached with no error are `warning` lines, each once: the oldest undo step dropped (Undo History keeps 128 scene changes, and 128 each of material, effect and clip event edits; said once per kind), and in Play `Game: ...` for the horde full, clip events dropped and slow motion (Milestone 12, fix F5) |
 | | `commands_list` | The editor's commands: id, label, category, shortcut, whether each can run now, toggles that are on, and whether `command_run` takes it (`"allowed"` or `"refused: <why>"`); `filter` by text |
 | | `command_run` | Runs a command by `id` as its menu item would, as one undo step `MCP: <label>`. In Play, what it changes in the scene is the running game's, but what it changes in files stays, and the result says so. Refused: every `File.*` command (quitting, dialogs, unsaved-changes prompts: `scene_open` and `scene_save` do files), `Play.*` (the play tools do it without taking the mouse), commands whose label ends in "...", the keymap and layout (`Window.KeyboardShortcuts`, `Window.SaveLayout`, `Window.ResetLayout`), the clipboard and typing (`Edit.Copy`, `Edit.Paste`, `Edit.Rename`, `Asset.Rename`), commands that move the keyboard to a field or panel (`Outliner.NewFolder`, `Assets.ToggleDrawer`, `Assets.EditAsset`, `Asset.Edit`), the user's favorites (`Asset.ToggleFavorite`), `Edit.Undo`/`Edit.Redo` (the `undo`/`redo` tools), `Edit.AllowMcp`, `Script.Save`, `Script.OpenExternal`, `Assets.FixUpRedirectors`, the palette, console, help and the camera's held keys |
 | Scene | `scene_entities` | The shown scene's entities in scene order, 200 at most a page from `cursor`: id, name, parent, components; `filter` by name, `component` by kind |
-| | `entity_get` | One entity by `id` or unique `name`: parent, children, world position, and each component as the Inspector's text (`COMPONENT Mesh Renderer`, then one `property value` a line; behaviors as `BEHAVIOR <type>`, scripts as `SCRIPT <ref>` with the scene file's value syntax) |
+| | `entity_get` | One entity by `id` or unique `name`: parent, children, world position, and each component as the Inspector's text (`COMPONENT Mesh Renderer`, then one `property value` a line; behaviors as `BEHAVIOR <type>`, scripts as `SCRIPT <ref>` with the scene file's value syntax). An instance set's entry also has its `count`, `instance_revision` and `bounds` (the box in the world round everything it places; `null` when empty) |
 | | `entity_create` | A new entity `name`, under `parent`, at `position`, with a built-in `mesh` (`cube` by default, or `sphere`, `plane`, `none`) and `components` as text (each Collider text adds a collider, in order); selected. Every text is checked before the entity is made. One step `MCP: Create <name>` |
 | | `entity_set` | One entity's `name`, `position`, `rotation` (Euler degrees) and `scale`, a `component` as text (below), or `remove` a component (`index` says which collider or behavior). All of it is checked first and applied as one batch. One step `MCP: Edit <name>` |
+| | `instances_get` | The placements of `id`'s instance set, 200 (at most 1,000 with `limit`) a page from `cursor`: `index`, `position`, `rotation` (a quaternion x, y, z, w) and `scale`, relative to the entity; with the set's `total` and `instance_revision` (below) |
+| | `instances_set` | Changes placements of `id`'s instance set: `set` some by `index` (what is not given of one stays), `remove` some by index, `add` some at the end (`rotation` is a quaternion or three Euler degrees). `set` and `remove` need the `instance_revision` the indices were read with. All of it or nothing; the result has the new `count`, `instance_revision` and `first_added`. One step `MCP: Edit Instances of <name>` |
 | | `entity_delete` | Entities `ids` and their children. One step `MCP: Delete <name>` or `MCP: Delete <n> Entities` |
 | | `entity_reparent` | Moves `id` under `parent` (0: the root), keeping its place in the world. One step `MCP: Move <name> under <parent>` |
 | | `select` | Selects `ids` (the first is the primary one; `[]` clears). Not an undo step |
@@ -126,14 +129,14 @@ sentence saying why; an unknown tool or a broken message is a JSON-RPC error.
 | | `scene_open` | Opens a `scene` of the project (`"Scenes/level.scene"`). Over unsaved changes it needs `confirm: true`; the open is one step `MCP: Open <scene>`, so Undo brings the old scene back, and with it the old scene's file: a save after the Undo writes the old file, not the one opened |
 | | `scene_save` | Saves the open scene to its file, or to `scene`. Overwriting a file that is not the open scene's needs `confirm: true`. Writing a file is not an undo step |
 | Assets | `assets_list` | The project's assets, a page at a time: id, path (relative to `Assets/`), type; `type` and `filter` |
-| | `asset_info` | One asset by path or 16-digit hex id: type, size, import state, the scene's entities that use it; a material's values as its file holds them; a script's properties, defaults and callbacks |
-| | `asset_assign` | Gives `entity` the `asset`: a model or texture to its mesh, a material (to one part with `slot`), an effect to an emitter, a script. One step `MCP: Assign <file> to <name>` |
+| | `asset_info` | One asset by path or 16-digit hex id: type, size, import state, the scene's entities that use it; a material's values as its file holds them; a script's properties, defaults and callbacks; a graph's states, parameters and transitions (`graph`, as `script_check` gives them), or why it does not read (`graph_error`) |
+| | `asset_assign` | Gives `entity` the `asset`: a model or texture to its mesh, a material (to one part with `slot`), an effect to an emitter, a script, an animation graph to its Animator (which it must have). One step `MCP: Assign <file> to <name>` |
 | | `material_create` | A new `materials/<name>.material` (never over an existing one), with `text` values over the defaults |
 | | `material_set` | Changes a material's values: `text` lines `key value` as the file holds them; only those named change. Saved, and one step `MCP: Edit Material <name>`: Undo writes the old values back. Refused in Play: a file would outlive Stop |
-| Scripts | `script_read` | A script's text as its file holds it |
-| | `script_check` | Compiles `text` as the script would be, without saving: `{"ok":false,"error":...,"line":n}` or its declared properties and callbacks. A script not made yet is named by the path `script_write` will give it (`"Scripts/Door.lua"`), so a new script can be checked first; the result then says `"new": true` |
-| | `script_write` | Checks `text`, then saves it; in Play the running scripts reload it. A new `Scripts/<name>.lua` is created; overwriting an existing script needs `confirm: true`, and the result holds its `previous_text`. Text that does not compile is not saved. Not an undo step |
-| Play | `game_state` | In Play, the running game's state as the headless runner writes it (`docs/PLAYER.md`, "Headless"); while editing, `{"play_state":"editing"}` |
+| Scripts | `script_read` | A script's or an animation graph's (`.animgraph`) text as its file holds it |
+| | `script_check` | Compiles `text` as the script would be, without saving: `{"ok":false,"error":...,"line":n}` or its declared properties and callbacks. A script not made yet is named by the path `script_write` will give it (`"Scripts/Door.lua"`), so a new script can be checked first; the result then says `"new": true`. A graph's text is read as it would be saved: `{"ok":false,"kind":"animgraph","error":...,"line":n}`, or `"ok":true` with its `start`, `states` (name, kind, clips, loop), `parameters` (name, type, `from`), `transitions` (each as its line) and `clips`. With `model` (a model's path or id) it also gives `missing_clips`: each state whose clip the model lacks, which would hold the rest pose |
+| | `script_write` | Checks `text`, then saves it; in Play the running scripts reload it. A new `Scripts/<name>.lua` is created; overwriting an existing script needs `confirm: true`, and the result holds its `previous_text`. Text that does not compile is not saved. Not an undo step. A graph is written the same way, comments kept: a new one is created by its extension (`"Animation/Hero.animgraph"`, any folders), text that does not read is not saved, and the animators using it start it again from the next frame, in Play too |
+| Play | `game_state` | In Play, the running game's state as the headless runner writes it (`docs/PLAYER.md`, "Headless"), with its `animators` (each graph's state, clip and parameters) and with `content_problems` from the last frame the editor drew (an animator that cannot play, an animator's graph that cannot be read or names a clip its model lacks); while editing, `{"play_state":"editing"}` |
 | | `play` | Starts Play and the game, as the Play button does but without taking the mouse; resumes when paused |
 | | `stop`, `pause` | Stop (the editor scene is as it was) and Pause |
 | | `step` | Runs `ticks` fixed ticks (1/60 s each) of the game, then leaves it paused |
@@ -148,7 +151,8 @@ component, change a line and send it back. Several blocks may follow one another
 
 ```text
 COMPONENT Light            the Inspector's name: Transform, Mesh Renderer, Camera, Light, Rigid Body, Collider,
-type choice 1              Environment, Particle Emitter, Animator, Attach To Bone, Ragdoll, Ragdoll Bone
+type choice 1              Environment, Particle Emitter, Animator, Attach To Bone, Ragdoll, Ragdoll Bone,
+                           Instance Set
 intensity number 1500      <property> <kind> <value>; kinds: bool, number, vector, rotation, choice, asset, bits, text
 BEHAVIOR pickup            a behavior by type (added if the entity has none of it); <key> <number> lines
 ammo 25
@@ -165,7 +169,31 @@ wrong, and nothing changes. A behavior key or script property the entity already
 `entity_get`'s text always reads back. A script value equal to the script's default is not kept: the entity follows the
 default. A collider is the first one unless `index` says another (the count adds one; a second Collider block in the
 same text is the next collider); in `entity_create` each Collider block adds one. A behavior is matched by its type
-(an entity has each type once). Ragdoll Bone blocks follow their Ragdoll, one for each bone in order.
+(an entity has each type once). Ragdoll Bone blocks follow their Ragdoll, one for each bone in order. An Animator's
+`graph` is its animation graph (Milestone 11): `graph asset <decimal id> <path>` as `entity_get` writes it, or
+`graph asset 0 ` for none.
+
+### Instance sets
+
+An instance set (Milestone 12) places its entity's mesh many times without an entity each. `COMPONENT Instance Set` in
+`entity_create` or `entity_set` makes an empty one on an entity with a mesh, and changes its own two fields, `collide`
+(`choice` 0 none, 1 box, 2 hull, 3 mesh) and `cast_shadows`; its placements are read and changed with `instances_get` and
+`instances_set`, at most 65,536 a set and 200,000 a scene. A placement so far out, or so large, that its numbers in the world
+would overflow is refused, "Instance 3: World transform overflow", as is moving or scaling the set, or what is above it, so
+that one would.
+
+A placement has no ID, only its index, and removing one moves the later ones down. So each set has an
+`instance_revision`: while it stays the same, every index means the placement it did. Adding and changing placements keep
+it, and so do the redo of an addition and the undo of a removal that emptied the set: no index that was in use under it
+means another placement then. A removal gives a new one, and so do the undo of an addition, any other undo of a removal, the
+redo of a removal, and other placements put in the set's place. So the same revision says that indices hold, not that nothing
+changed: read the placements again after an undo or redo. `instances_set` refuses a call whose revision is not the set's,
+with nothing changed: read the set again. In one call every index is as it was read, so
+`"set"` index 9 and `"remove"` index 2 name what `instances_get` showed there. A revision counts only in the editor that gave
+it, while it runs, and the running game's set has another than the edited scene's. It is not in the scene file.
+
+The mesh is drawn at each placement, not at the entity: a set with no placements shows nothing. Each placement collides by
+`collide`: the model's box, its convex hull or its triangles. The set must stand still for that: no Rigid Body that moves on it or above it.
 
 ## Safety
 
@@ -193,10 +221,24 @@ same text is the next collider); in `entity_create` each Collider block adds one
   `Assets/` or by id. A path that leads out (`..`, another folder, a link elsewhere) is refused. No tool runs programs or
   shell commands, and Lua runs only in the game's sandbox.
 - **Limits.** A message is at most 16 MiB and 64 levels deep; anything that is not exactly JSON is refused with where
-  and why.
+  and why. A tool whose answer would be longer (`game_state` of about 100,000 entities) answers with an error saying
+  so, at once, instead of nothing.
 
 An editor run as administrator makes a pipe that a relay started without elevation cannot open (Windows' integrity
-levels): run both the same way.
+levels): run both the same way. Such an editor writes `"elevated": true` in its discovery file and warns in the Message
+Log when MCP control is turned on; the relay, not elevated, refused by that pipe, then answers every call with "The
+editor runs as administrator; start Claude Code the same way, or the editor without elevation." When it fails for
+another reason (the pipe is not there yet, or has gone), it gives its usual answer and adds that the editor's
+discovery file says it runs as administrator. The pipe's access is not widened.
+
+**Entity ids are never reused.** A scene's next id only grows: deleting an entity, or undoing its creation, does not
+give its id back, so an id a client holds never comes to mean another entity, redo brings an entity back under its own
+id, and script links (`e <id>`) stay right. After an undo, a new entity gets a new, higher id. Ask `scene_entities` or
+`entity_get` again rather than guessing ids. Ids are unsigned 64-bit: the tools take and give any id up to
+18446744073709551615 exactly, as JSON integers (before Milestone 12's fix F3 an id of 2^63 or more was refused,
+"\"id\" must be an integer"); the relay passes such numbers on unchanged. Only entity ids take whole numbers past 2^63 - 1 (their schemas' `maximum` is
+18446744073709551615); every other integer argument (`index`, `slot`, `cursor`...) refuses one, "must be at most
+9223372036854775807".
 
 ## Testing
 

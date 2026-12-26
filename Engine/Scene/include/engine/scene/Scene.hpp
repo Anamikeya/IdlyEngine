@@ -5,9 +5,13 @@
 #include <engine/ecs/World.hpp>
 #include <iosfwd>
 #include <map>
+#include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -166,6 +170,9 @@ struct AnimatorComponent {
     bool loop = true;
     double start_time = 0; // Seconds into the clip where playing starts; within [0, 3600].
     bool preview = true;   // Plays in the editor while editing. Off: it holds still (at its start when first shown).
+    // An animation graph (.animgraph, Milestone 11) that picks the clips instead of `clip`, `loop` and `start_time`.
+    // Empty: the authored clip plays. Written as its own ANIMGRAPH record, only when set.
+    AssetRef graph;
     bool operator==(const AnimatorComponent &) const = default;
 };
 inline constexpr std::size_t max_clip_name_bytes = 256;
@@ -231,6 +238,98 @@ struct ScriptComponent {
     }
     bool operator==(const ScriptComponent &) const = default;
 };
+// The placements of an instance set, in order (Milestone 12, slice 2a): a value, as a vector of Transform is, whose copies
+// share what they hold. The placements lie in blocks of at most block_size that nothing writes to once they are made; a
+// change makes new blocks where it changes something and keeps the others. So copying a record, a scene or an undo step
+// costs nothing of the set's size, an undo step keeps alive only the blocks its edit replaced, comparing two lists looks
+// only into blocks they do not share, and whether the placements are valid is asked of a block once, when it is made.
+class InstanceList {
+    struct Block {
+        std::vector<Transform> items;             // Never empty.
+        std::size_t invalid = 0, mirrored = 0;    // The first a scene refuses, and the first with a scale not above 0; items.size(): none.
+        double reach = 0;                         // The largest number of any position or scale, without its sign.
+    };
+    struct Part {
+        std::shared_ptr<const Block> block;
+        std::size_t end = 0; // The index after its last.
+    };
+    std::shared_ptr<const std::vector<Part>> parts_; // Null: empty.
+    std::uint64_t numbering_ = 0;
+    static std::shared_ptr<const Block> make_block(std::vector<Transform>);
+    static void push(std::vector<Part> &, std::shared_ptr<const Block>);
+    void take(std::vector<Part>);
+    std::optional<std::size_t> first(std::size_t Block::*) const noexcept;
+
+  public:
+    static constexpr std::size_t block_size = 128;
+    InstanceList() = default;
+    explicit InstanceList(std::span<const Transform> placements);
+    std::size_t size() const noexcept {
+        return parts_ ? parts_->back().end : 0;
+    }
+    bool empty() const noexcept {
+        return !parts_;
+    }
+    const Transform &operator[](std::size_t index) const; // Below size(). Good until the list changes or goes.
+    // Calls `read(std::size_t index, const Transform &)` for each, in order: faster than by index.
+    template <class Read> void for_each(Read &&read) const {
+        std::size_t index = 0;
+        if (parts_)
+            for (const auto &part : *parts_)
+                for (const auto &placement : part.block->items)
+                    read(index++, placement);
+    }
+    // Calls `read(std::size_t first, std::shared_ptr<const std::vector<Transform>>)` for each block, in order, `first` being
+    // the index of its first placement. An unchanged block is the same pointer in every copy of the list, so a system that
+    // mirrors placements holds the blocks it has built from and builds again only for those that are new (Milestone 12, slice 4).
+    template <class Read> void for_each_block(Read &&read) const {
+        std::size_t first = 0;
+        if (parts_)
+            for (const auto &part : *parts_) {
+                read(first, std::shared_ptr<const std::vector<Transform>>(part.block, &part.block->items));
+                first = part.end;
+            }
+    }
+    void append(std::span<const Transform>);
+    // `ascending`: indices below size(), each once. Those after a removed one move down.
+    void remove(std::span<const std::uint32_t> ascending);
+    void set(std::span<const std::uint32_t> ascending, std::span<const Transform> values); // One value for each index.
+    // Kept by append() and set(), which move no index, and new after a removal: with it Scene knows whether an index still
+    // means the placement it did (Scene::instance_revision). Not content: neither compared nor saved.
+    std::uint64_t numbering() const noexcept {
+        return numbering_;
+    }
+    InstanceList renumbered() const; // The same placements, numbered anew.
+    // The first a scene refuses (a number that is not finite, a rotation not of unit length, a scale of 0).
+    std::optional<std::size_t> first_invalid() const noexcept {
+        return first(&Block::invalid);
+    }
+    // The first with a scale that is not above 0 on every axis.
+    std::optional<std::size_t> first_mirrored() const noexcept {
+        return first(&Block::mirrored);
+    }
+    // No position or scale has a number further from 0.
+    double reach() const noexcept;
+    // Appends to `changed`, ascending, the indices whose placement is not the one `before` has there, looking only into
+    // blocks the two do not share. False, with nothing appended, when placements came or went between the two or they are
+    // cut into blocks differently: then any may have changed.
+    bool changes_since(const InstanceList &before, std::vector<std::uint32_t> &changed) const;
+    // How many of its placements lie in blocks the other list holds too: what the two keep in memory once.
+    std::size_t shared_with(const InstanceList &) const;
+    bool operator==(const InstanceList &) const; // By placements, however they are cut into blocks.
+};
+inline constexpr std::size_t max_instances_per_set = 65536, max_instances_per_scene = 200000;
+// What an instance set collides with, per placement: nothing, the mesh's box, its convex hull or its triangles.
+enum class InstanceCollision : std::uint8_t { None = 0, Box = 1, Hull = 2, Mesh = 3 };
+// The entity's MeshComponent, which it needs, placed many times without an entity each (Milestone 12, decision 1). The
+// placements are relative to the entity and are addressed by their index. Edited by commands::AddInstances,
+// RemoveInstances and SetInstanceTransforms.
+struct InstancesComponent {
+    InstanceCollision collide = InstanceCollision::None; // Mesh needs scales above 0.
+    bool cast_shadows = true;
+    InstanceList placements;
+    bool operator==(const InstancesComponent &) const = default;
+};
 struct Components {
     std::optional<MeshComponent> mesh;
     std::optional<CameraComponent> camera;
@@ -244,6 +343,7 @@ struct Components {
     std::optional<AttachToBoneComponent> attach;
     std::optional<RagdollComponent> ragdoll;
     std::optional<ScriptComponent> script;
+    std::optional<InstancesComponent> instances;
     bool operator==(const Components &) const = default;
 };
 struct EntityRecord {
@@ -259,13 +359,64 @@ struct SceneSnapshot {
     std::vector<EntityRecord> entities;
     bool operator==(const SceneSnapshot &) const = default;
 };
+// One entity of a scene, read where it is instead of copied (Milestone 12, slice 1a): what Scene::for_each() and view()
+// give. Everything it returns is the scene's own, valid until the scene's next commit; owner thread only.
+class EntityView {
+    flecs::entity entity_;
+    EntityId id_ = 0;
+    friend class Scene;
+    EntityView(flecs::entity entity, EntityId id) : entity_(entity), id_(id) {}
+
+  public:
+    EntityId id() const noexcept { return id_; }
+    const std::string &name() const;
+    EntityId parent() const;
+    const Transform &transform() const;
+    // The component, or nullptr when the entity has none. Colliders and behaviors are lists: the two below.
+    template <class Component> const Component *get() const {
+        static_assert(!std::is_same_v<Component, ColliderComponent> && !std::is_same_v<Component, BehaviorComponent>, "colliders() or behaviors()");
+        return entity_.try_get<Component>();
+    }
+    std::span<const ColliderComponent> colliders() const;
+    std::span<const BehaviorComponent> behaviors() const;
+};
+class Scene;
+// What a scene's commits did to transforms since its reader last looked (Milestone 12, slice 1b), so a system following
+// them pays for what moved and not for what the scene holds. Scene::watch() gives one; each reader has its own, clears
+// it when it has read it, and lets go of it to stop. Whatever is not read is kept, at most once per entity.
+class TransformWatch {
+    std::uint64_t scene_ = 0;
+    friend class Scene;
+
+  public:
+    enum class What { Worlds, Locals }; // Which of the two below is gathered.
+    // Worlds: every entity whose world transform changed, and every new one. Every commit but the replacing of a whole
+    // scene lists everything under what moved, also an entity whose own move kept it where it was.
+    std::unordered_set<EntityId> worlds;
+    // Locals: every entity whose local transform changed, with what it was before the first change; empty for an entity
+    // that was not there then. An entity removed since is listed too, with what it was.
+    std::map<EntityId, std::optional<Transform>> locals;
+    What what = What::Worlds;
+    // Whether it watches this scene: false once that scene is gone, whatever took its place in memory.
+    bool of(const Scene &) const noexcept;
+};
 class Scene final {
     ecs::World world_;
     std::map<EntityId, flecs::entity_t> entities_;
-    std::map<EntityId, std::vector<EntityId>> children_; // Ascending; rebuilt by commit(), kept by the in-place commits.
+    // Ascending; rebuilt by commit(), kept by commit_in_place() and commit_transforms(), and by commit_structure() for
+    // the parents it touches.
+    std::map<EntityId, std::vector<EntityId>> children_;
     EntityId next_id_ = 1;
     std::uint64_t structure_revision_ = 0;
+    std::uint64_t revision_ = 0;
+    std::uint64_t identity_ = 0; // No two scenes share it.
+    std::size_t instances_ = 0;  // Placements in all instance sets, at most max_instances_per_scene.
+    mutable std::vector<std::weak_ptr<TransformWatch>> watches_;
     friend class commands::CommandBus;
+    friend class TransformWatch;
+    // Told by every commit as it writes: a world transform worked out, a local one replaced (`was` empty: a new entity).
+    void note_world(EntityId) const;
+    void note_local(EntityId, const std::optional<Transform> &was) const;
     Result<void> commit(const SceneSnapshot &);
     // The command bus's paths for changes that keep every entity, ID and parent: names, transforms and components.
     // Each checks the changed entities as validate() checks a scene, then the world transforms of their subtrees, and
@@ -273,11 +424,40 @@ class Scene final {
     // commit() of the whole scene with those changes.
     Result<void> commit_in_place(const std::map<EntityId, EntityRecord> &changed);
     Result<void> commit_transforms(const std::map<EntityId, Transform> &moved);
+    // The bus's path for any other change (Milestone 12, slice 1c): entities that come or go, take another parent, and
+    // what the two above do, in one commit. It checks and writes only what `changes` names, what lies under it and the
+    // lists of children it touches; refusals, their order and the outcome are those of commit() with the whole scene. One
+    // difference in what is counted: transforms alone keep the structure revision here, as they do in place.
+    struct Change {
+        EntityId id = 0;
+        const EntityRecord *now = nullptr; // As it is to be; null: removed.
+    };
+    Result<void> commit_structure(std::span<const Change> changes, EntityId next_id); // Ascending by ID, each once.
+    // Writes a new entity, or what differs in one that is there. True when more than its transform did.
+    bool write(const EntityRecord &);
+    // The scene's placements with `now` (null: removed) in place of what the entity is, added to `count`.
+    void count_instances(EntityId, const EntityRecord *now, std::size_t &count) const;
+    // Whether the entity is there and is exactly this, without copying it.
+    bool holds(const EntityRecord &) const;
     // The world transforms of what moves, and of everything under it, with `moved` as their new local transforms.
-    Result<std::vector<std::pair<flecs::entity_t, WorldTransform>>> moved_worlds(const std::map<EntityId, Transform> &moved) const;
+    struct MovedWorld {
+        EntityId id = 0;
+        flecs::entity_t native = 0;
+        WorldTransform world;
+    };
+    Result<std::vector<MovedWorld>> moved_worlds(const std::map<EntityId, Transform> &moved) const;
+    // Refuses an instance set that would have a placement without a finite world matrix, among the sets that move
+    // (`worlds`) and those `changes` names (ascending by ID); the others are as they were checked.
+    Result<void> check_placed(std::span<const MovedWorld> worlds, std::span<const Change> changes) const;
+    void require_owner() const; // Throws on any other thread, as snapshot() does.
 
   public:
     static constexpr std::size_t max_entities = 100000;
+    // The ID the next new entity gets. A bulk create counts up from it to name its entities, so that later ones can have
+    // earlier ones for parents (commands::CreateEntities).
+    EntityId next_id() const noexcept {
+        return next_id_;
+    }
     Scene();
     Scene(const Scene &) = delete;
     Scene &operator=(const Scene &) = delete;
@@ -293,10 +473,72 @@ class Scene final {
     // An entity's local transform or parent, without copying the rest of it; nullopt when there is no such entity.
     std::optional<Transform> local_transform(EntityId) const;
     std::optional<EntityId> parent_of(EntityId) const;
+    // ---- Reads without a snapshot (Milestone 12, slice 1a). A snapshot copies every record; at 20,000 entities that
+    // is over 10 ms, so whoever wants only a part of the scene reads it through these. ----
+    bool contains(EntityId id) const noexcept {
+        return entities_.contains(id);
+    }
+    // Every entity's ID, ascending: a snapshot's order.
+    std::vector<EntityId> ids() const;
+    // The first entity by ID with this name; 0 when there is none. Looks at every name.
+    EntityId find_by_name(std::string_view name) const;
+    std::optional<EntityView> view(EntityId) const;
+    // Calls `read(const EntityView &)` for every entity, ascending by ID. When it returns a bool, false ends the pass.
+    // It must not change the scene.
+    template <class Read> void for_each(Read &&read) const {
+        require_owner();
+        for (const auto &[id, native] : entities_) {
+            const EntityView entity(world_.native().entity(native), id);
+            if constexpr (std::is_same_v<std::invoke_result_t<Read &, const EntityView &>, bool>) {
+                if (!read(entity))
+                    return;
+            } else
+                read(entity);
+        }
+    }
+    // The entities with a component (ColliderComponent, BehaviorComponent: with at least one), ascending.
+    template <class Component> std::vector<EntityId> with() const {
+        std::vector<EntityId> out;
+        for_each([&](const EntityView &e) {
+            bool has;
+            if constexpr (std::is_same_v<Component, ColliderComponent>)
+                has = !e.colliders().empty();
+            else if constexpr (std::is_same_v<Component, BehaviorComponent>)
+                has = !e.behaviors().empty();
+            else
+                has = e.template get<Component>() != nullptr;
+            if (has)
+                out.push_back(e.id());
+        });
+        return out;
+    }
     // Changes when an entity is created, removed, renamed or reparented or a component changes, and not when only
     // transforms do. No two scenes share a value, so a system mirroring components may skip its scan while it stands.
     std::uint64_t structure_revision() const noexcept {
         return structure_revision_;
+    }
+    // Changes with every committed change, transforms included. Like the structure revision, no two scenes share a value.
+    std::uint64_t revision() const noexcept {
+        return revision_;
+    }
+    // Which numbering of an instance set's placements holds: it changes whenever an index that a placement had under it may
+    // have come to mean another placement or none. So a removal gives a new one, and so do undoing a removal, undoing
+    // an addition, redoing a removal, and other placements in the set's place (SetInstances, ReplaceScene, their undo and
+    // redo). It stays when placements are added or changed, when an addition is redone, and when an empty set gets
+    // placements, by undo of the removal that emptied it too. Whoever kept indices compares it before using them; it does
+    // not tell that a set changed (revision() does). 0: no such entity, or no set. No two sets share a value. Not content:
+    // neither saved nor compared.
+    std::uint64_t instance_revision(EntityId) const;
+    // Placements in all of the scene's instance sets.
+    std::size_t instance_count() const noexcept {
+        return instances_;
+    }
+    // From now on the watch gathers what commits do to transforms. Owner thread only, as commits are.
+    std::shared_ptr<TransformWatch> watch(TransformWatch::What) const;
+    // The children of an entity (0: the roots), ascending; nullptr when it has none. Valid until the next commit.
+    const std::vector<EntityId> *children_of(EntityId id) const noexcept {
+        const auto it = children_.find(id);
+        return it == children_.end() ? nullptr : &it->second;
     }
     ecs::World &ecs() noexcept {
         return world_;
@@ -311,8 +553,16 @@ class Scene final {
     }
     static Result<void> validate(const SceneSnapshot &);
 };
+inline bool TransformWatch::of(const Scene &scene) const noexcept {
+    return scene_ == scene.identity_;
+}
 // Text scene format, docs/architecture/006-scene-format.md. Writes the current version; reads 1..current.
 inline constexpr unsigned scene_format_version = 8;
+// The most bytes a scene file may have: read_scene stops there and says so, and write_scene refuses a scene that would
+// be longer, writing nothing, so the engine never saves a file it cannot open again. 256 MiB, the most the player reads
+// of a scene (a pack's or a folder's): 2,684 bytes an entity at max_entities, where a 100,000-entity district with
+// 256-byte names and a material on every mesh writes about 733.
+inline constexpr std::size_t max_scene_file_bytes = std::size_t(256) * 1024 * 1024;
 Result<void> write_scene(std::ostream &, const SceneSnapshot &);
 Result<SceneSnapshot> read_scene(std::istream &);
 } // namespace engine

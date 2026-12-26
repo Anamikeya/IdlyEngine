@@ -1,0 +1,8 @@
+test.scene (boxes_16000), mode play: editor start to MCP up 725 ms
+  play: {"play_state": "playing", "runtime_ticks": 0, "game_phase": "none"}
+  after 10.9 s of Play: runtime_ticks 115 (1.9 s of game time)
+  game_state issues: ['The game is running in slow motion: its ticks take longer than real time allows, and at most 5 run per frame, so the time left over is dropped (a perf log counts it as slow_motion_updates and slow_motion_dropped_s)']
+  log_read: 6 lines (0 dropped out of the log), 1 warnings
+    warning: Game: The game is running in slow motion: its ticks take longer than real time allows, and at most 5 run per frame, so the time left over is dropped (a perf log counts it as slow_motion_updates and slow_motion_dropped_s)
+  stop: {"play_state": "editing", "runtime_ticks": 0, "game_phase": "none"}
+peak working set 672 MiB

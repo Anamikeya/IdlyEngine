@@ -1,0 +1,11 @@
+207 entities, 20000 instances, 1.7 MB: round trip exact; read 7.9 ms, check and commit 1.0, write 12.2 (medians of 5)
+207 entities, 200000 instances, 16.2 MB: round trip exact; read 74.0 ms, check and commit 0.9, write 115.3 (medians of 5)
+one set of 65536 instances (5.0 MB as a list of transforms); medians and most of 200 single steps, each its own undo step:
+  change     edit 0.018 ms (most 0.044), undo 0.004, redo 0.004; the process holds 6.0 MB more after the 200 (201 steps kept)
+  remove     edit 0.018 ms (most 0.058), undo 0.002, redo 0.002; the process holds 4.9 MB more after the 200 (401 steps kept)
+  add        edit 0.013 ms (most 0.082), undo 0.002, redo 0.002; the process holds 3.6 MB more after the 200 (601 steps kept)
+  move set   edit 0.002 ms (most 0.051), undo 0.002, redo 0.002; the process holds 0.5 MB more after the 200 (801 steps kept)
+  all 65536 changed at once: 6.5 ms, undo 0.006 ms
+2000 entities moved in one tick, medians of 300: 1.401 and 1.429 ms in a scene without a set, 1.426 beside the set of 65536
+this engine, headless on the 20,000 pieces: exit code 0.
+the older engine, headless on the 20,000 pieces: exit code 1. The scene district.scene is not valid: Unsupported component kind 'INSTANCES'

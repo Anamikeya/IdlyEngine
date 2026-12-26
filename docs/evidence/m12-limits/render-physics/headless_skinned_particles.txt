@@ -1,0 +1,7 @@
+project | wall@1 ms | wall@121 ms | wall@601 ms | per tick 1..121 ms | per tick 1..601 ms | peak working set | exit | stderr (first distinct lines)
+skinned_100 | 207 | 308 | 613 | 0.839 | 0.675 | 30 MiB | 0 | 
+skinned_400 | 208 | 559 | 1830 | 2.927 | 2.704 | 44 MiB | 0 | 
+skinned_1600 | 308 | 1826 | 8059 | 12.649 | 12.918 | 101 MiB | 0 | 
+particles_10 | 106 | 4116 | 24618 | 33.419 | 40.854 | 50 MiB | 0 | 
+particles_1000_max500_rate500 | 105 | 10945 | 68740 | 90.331 | 114.391 | 125 MiB | 0 | 
+particles_4000_max500_rate500 | 156 | 45269 | 275081 | 375.940 | 458.209 | 449 MiB | 0 | 

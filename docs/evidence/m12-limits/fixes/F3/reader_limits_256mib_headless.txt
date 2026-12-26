@@ -1,0 +1,4 @@
+case | bytes | exit | wall ms | peak working set | stderr (first line) | state phase
+bytes_over_256mib | 269484032 | 1 | 110 | 8 MiB | The scene bytes_over_256mib.scene is over 256 MiB, the most a scene file can have; it was not read | ?
+bytes_under_256mib | 267386880 | 0 | 5623 | 518 MiB |  | playing
+collider_over_256mib | 269485089 | 1 | 106 | 8 MiB | The scene collider_over_256mib.scene is over 256 MiB, the most a scene file can have; it was not read | ?

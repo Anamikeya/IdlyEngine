@@ -1,0 +1,323 @@
+[0/2] Re-checking globbed directories...
+[1/250] Building CXX object Engine/Horde/CMakeFiles/engine_horde.dir/src/orca.cpp.o
+[2/250] Building CXX object Engine/Effects/CMakeFiles/engine_effects.dir/src/particles.cpp.o
+[3/250] Building CXX object Engine/Scripting/CMakeFiles/engine_scripting.dir/src/script_loader.cpp.o
+[4/250] Building CXX object Engine/Assets/CMakeFiles/engine_assets.dir/src/content_source.cpp.o
+[5/250] Building CXX object Engine/Horde/CMakeFiles/engine_horde.dir/src/flow_tiles.cpp.o
+[6/250] Building CXX object Engine/Scripting/CMakeFiles/engine_scripting.dir/src/scene_values.cpp.o
+[7/250] Building CXX object Engine/Runtime/CMakeFiles/engine_runtime.dir/src/vertex_animation.cpp.o
+[8/250] Building CXX object Engine/Horde/CMakeFiles/engine_horde.dir/src/horde.cpp.o
+[9/250] Building CXX object Engine/Assets/CMakeFiles/engine_assets.dir/src/content_pack.cpp.o
+[10/250] Linking CXX static library lib\libengine_horde.a
+[11/250] Building CXX object Engine/Networking/CMakeFiles/engine_networking.dir/src/types.cpp.o
+[12/250] Building CXX object Engine/Runtime/CMakeFiles/engine_runtime.dir/src/horde_parts.cpp.o
+[13/250] Building CXX object Engine/Runtime/CMakeFiles/engine_runtime.dir/src/project_templates.cpp.o
+[14/250] Building CXX object Engine/Networking/CMakeFiles/engine_networking.dir/src/connection_manager.cpp.o
+[15/250] Building CXX object Engine/Networking/CMakeFiles/engine_networking.dir/src/loopback_transport.cpp.o
+[16/250] Building CXX object Engine/Runtime/CMakeFiles/engine_runtime.dir/src/frame_parts.cpp.o
+[17/250] Building CXX object Engine/Runtime/CMakeFiles/engine_runtime.dir/src/transform_history.cpp.o
+[18/250] Building CXX object Engine/Runtime/CMakeFiles/engine_runtime.dir/src/game_content.cpp.o
+[19/250] Building CXX object Engine/Runtime/CMakeFiles/engine_runtime.dir/src/scene_view.cpp.o
+[20/250] Building CXX object Engine/Animation/CMakeFiles/engine_animation.dir/src/animation.cpp.o
+[21/250] Building CXX object Engine/Networking/CMakeFiles/engine_networking.dir/src/byte_stream.cpp.o
+[22/250] Generating ../Editor/materials/particle_add.filamat
+[23/250] Generating ../Editor/materials/grid.filamat
+[24/250] Generating ../Editor/materials/crowd.filamat
+[25/250] Building CXX object Engine/OnlineServices/CMakeFiles/engine_online_services.dir/src/null_online_service.cpp.o
+[26/250] Building CXX object Engine/Scripting/CMakeFiles/engine_script_world.dir/src/script_world.cpp.o
+[27/250] Building CXX object Engine/Networking/CMakeFiles/engine_networking.dir/src/lan_beacon.cpp.o
+[28/250] Generating ../Editor/materials/pbr_masked.filamat
+[29/250] Building CXX object Engine/Networking/CMakeFiles/engine_networking_gns.dir/src/gns_transport.cpp.o
+[30/250] Building CXX object Engine/Runtime/CMakeFiles/engine_runtime.dir/src/project_settings.cpp.o
+[31/250] Linking CXX static library lib\libengine_online_services.a
+[32/250] Generating ../Editor/materials/pbr_opaque.filamat
+[33/250] Building CXX object Engine/Android/CMakeFiles/engine_android_host.dir/src/phone_host.cpp.o
+[34/250] Building CXX object Engine/Android/CMakeFiles/engine_android_host.dir/src/touch_input.cpp.o
+[35/250] Generating ../Editor/materials/pbr_instanced_transparent.filamat
+[36/250] Generating ../Editor/materials/selection_mask_instanced.filamat
+[37/250] Generating ../Editor/materials/selection_mask.filamat
+[38/250] Generating ../Editor/materials/particle_transparent.filamat
+[39/250] Generating ../Editor/materials/ui.filamat
+[40/250] Generating ../Editor/materials/selection_outline.filamat
+[41/250] Generating ../Editor/materials/pbr_instanced_masked.filamat
+[42/250] Building CXX object Engine/Assets/CMakeFiles/engine_assets.dir/src/asset_database.cpp.o
+[43/250] Generating ../Editor/materials/pbr_instanced_opaque.filamat
+[44/250] Generating ../Editor/materials/pbr_transparent.filamat
+[45/250] Building CXX object Engine/Android/CMakeFiles/engine_android_host.dir/src/apk_files.cpp.o
+[46/250] Building CXX object Engine/Runtime/CMakeFiles/engine_runtime.dir/src/play_session.cpp.o
+[47/250] Building CXX object Engine/Networking/CMakeFiles/engine_networking.dir/src/replication.cpp.o
+[48/250] Linking CXX static library lib\libengine_networking.a
+[49/250] Building CXX object Engine/Remote/CMakeFiles/engine_remote.dir/src/json_writer.cpp.o
+[50/250] Linking CXX static library lib\libengine_networking_gns.a
+[51/250] Building CXX object Engine/Remote/CMakeFiles/engine_remote.dir/src/png_writer.cpp.o
+[52/250] Building CXX object Engine/Remote/CMakeFiles/engine_remote.dir/src/jsonrpc.cpp.o
+[53/250] Building CXX object Engine/Remote/CMakeFiles/engine_remote.dir/src/tools.cpp.o
+[54/250] Building CXX object Engine/Remote/CMakeFiles/engine_remote.dir/src/json_reader.cpp.o
+[55/250] Building CXX object Engine/Core/CMakeFiles/engine_core.dir/__/ECS/src/World.cpp.o
+[56/250] Building CXX object Engine/Package/CMakeFiles/engine_package.dir/src/package.cpp.o
+[57/250] Building CXX object Engine/Package/CMakeFiles/engine_package.dir/src/cook.cpp.o
+[58/250] Building CXX object Engine/Core/CMakeFiles/engine_core.dir/src/Application.cpp.o
+[59/250] Building CXX object Engine/Core/CMakeFiles/engine_core.dir/__/Scene/src/InstanceList.cpp.o
+[60/250] Building CXX object Engine/Android/CMakeFiles/engine_desktop_renderer.dir/__/Renderer/src/desktop/ImGuiRenderer.cpp.o
+[61/250] Building CXX object Engine/Assets/CMakeFiles/engine_assets.dir/src/skeleton.cpp.o
+[62/250] Building CXX object Engine/Core/CMakeFiles/engine_headless.dir/examples/Headless.cpp.o
+[63/250] Building CXX object Engine/Assets/CMakeFiles/engine_assets.dir/src/mesh_levels.cpp.o
+[64/250] Building CXX object Engine/Assets/CMakeFiles/engine_assets.dir/src/virtual_paths.cpp.o
+[65/250] Building CXX object Engine/Core/CMakeFiles/engine_core.dir/__/Scene/src/Serialization.cpp.o
+[66/250] Building CXX object Engine/Android/CMakeFiles/engine_android_game.dir/src/android_main.cpp.o
+[67/250] Building CXX object Engine/Renderer/CMakeFiles/engine_renderer.dir/src/LevelsOfDetail.cpp.o
+[68/250] Building CXX object Engine/Assets/CMakeFiles/engine_assets.dir/src/animgraph.cpp.o
+[69/250] Building CXX object Engine/Assets/CMakeFiles/engine_assets.dir/src/importers.cpp.o
+[70/250] Building CXX object Engine/Renderer/CMakeFiles/engine_renderer.dir/src/InstanceTiles.cpp.o
+[71/250] Building CXX object Engine/Gameplay/CMakeFiles/engine_touch.dir/src/touch_fingers.cpp.o
+[72/250] Building CXX object Engine/Core/CMakeFiles/engine_core.dir/__/Scene/src/Scene.cpp.o
+[73/250] Building CXX object Engine/Renderer/CMakeFiles/engine_renderer.dir/src/RenderSnapshot.cpp.o
+[74/250] Linking CXX static library lib\libengine_touch.a
+[75/250] Building CXX object Engine/Physics/CMakeFiles/engine_physics.dir/src/ragdoll.cpp.o
+[76/250] Building CXX object Engine/Core/CMakeFiles/engine_core.dir/src/Diagnostics.cpp.o
+[77/250] Building CXX object Engine/Renderer/CMakeFiles/engine_renderer_tests.dir/tests/LevelsOfDetailTests.cpp.o
+[78/250] Linking CXX static library lib\libengine_android_host.a
+[79/250] Building CXX object Engine/Renderer/CMakeFiles/engine_renderer_tests.dir/tests/InstanceTilesTests.cpp.o
+[80/250] Building CXX object Engine/Renderer/CMakeFiles/engine_renderer_tests.dir/tests/RenderSnapshotTests.cpp.o
+[81/250] Building CXX object Engine/Gameplay/CMakeFiles/engine_gameplay.dir/src/character_mover.cpp.o
+[82/250] Building CXX object Engine/Physics/CMakeFiles/engine_physics.dir/src/physics_world.cpp.o
+[83/250] Building CXX object Engine/Gameplay/CMakeFiles/engine_gameplay.dir/src/third_person_camera.cpp.o
+[84/250] Linking CXX static library lib\libengine_physics.a
+[85/250] Building CXX object Engine/Android/CMakeFiles/engine_desktop_renderer.dir/__/Renderer/src/desktop/DesktopRenderer.cpp.o
+[86/250] Building CXX object Engine/Player/CMakeFiles/engine_player_core.dir/src/log_file.cpp.o
+[87/250] Building CXX object Engine/Core/CMakeFiles/engine_core.dir/__/Commands/src/CommandBus.cpp.o
+[88/250] Building CXX object Engine/Gameplay/CMakeFiles/engine_gameplay.dir/src/touch_controls.cpp.o
+[89/250] Building CXX object Engine/Gameplay/CMakeFiles/engine_gameplay.dir/src/input.cpp.o
+[90/250] Linking CXX static library lib\libengine_core.a
+[91/250] Building CXX object Engine/Assets/CMakeFiles/engine_assets.dir/src/gltf_importer.cpp.o
+[92/250] Linking CXX static library lib\libengine_remote.a
+[93/250] Building CXX object Engine/Player/CMakeFiles/engine_play_hud.dir/src/game_hud.cpp.o
+[94/250] Linking CXX static library lib\libengine_assets.a
+[95/250] Linking CXX static library lib\libengine_effects.a
+[96/250] Building CXX object Engine/Player/CMakeFiles/engine_play_hud.dir/src/ui_map.cpp.o
+[97/250] Linking CXX static library lib\libengine_renderer.a
+[98/250] Linking CXX executable bin\engine_headless
+[99/250] Building CXX object Games/DeadSignal/CMakeFiles/dead_signal_net.dir/src/net/bot.cpp.o
+[100/250] Building CXX object Engine/Player/CMakeFiles/engine_player_core.dir/src/user_settings.cpp.o
+[101/250] Linking CXX static library lib\libengine_animation.a
+[102/250] Linking CXX executable bin\engine_renderer_tests
+[103/250] Linking CXX static library lib\libengine_desktop_renderer.a
+[104/250] Building CXX object Engine/Player/CMakeFiles/engine_player_core.dir/src/run_logs.cpp.o
+[105/250] Building CXX object Games/DeadSignal/CMakeFiles/dead_signal_sim.dir/src/sim/arena_from_scene.cpp.o
+[106/250] Building CXX object Engine/Player/CMakeFiles/engine_player_core.dir/src/headless.cpp.o
+[107/250] Building CXX object Games/DeadSignal/CMakeFiles/dead_signal_sim.dir/src/sim/dead_signal_sim.cpp.o
+[108/250] Linking CXX static library lib\libdead_signal_sim.a
+[109/250] Building CXX object Games/DeadSignal/CMakeFiles/dead_signal_net.dir/src/net/session.cpp.o
+[110/250] Building CXX object Engine/Player/CMakeFiles/engine_player_core.dir/src/input_script.cpp.o
+[111/250] Linking CXX static library lib\libdead_signal_net.a
+[112/250] Building CXX object Tests/CMakeFiles/engine_test_framework.dir/Framework/src/test_main.cpp.o
+[113/250] Building CXX object Engine/Physics/CMakeFiles/engine_physics_scene.dir/src/scene_physics.cpp.o
+[114/250] Linking CXX static library lib\libengine_test_framework.a
+[115/250] Linking CXX static library lib\libengine_physics_scene.a
+[116/250] Building CXX object Tests/CMakeFiles/physics_tests.dir/Physics/physics_world_tests.cpp.o
+[117/250] Building CXX object Engine/Player/CMakeFiles/engine_player_core.dir/src/player_game.cpp.o
+[118/250] Building CXX object Tests/CMakeFiles/physics_tests.dir/Physics/joint_tests.cpp.o
+[119/250] Building CXX object Games/DeadSignal/CMakeFiles/dead_signal_game.dir/src/game/arena_view.cpp.o
+[120/250] Linking CXX executable bin\physics_tests
+[121/250] Building CXX object Games/DeadSignal/CMakeFiles/dead_signal_game.dir/src/game/app.cpp.o
+[122/250] Building CXX object Games/DeadSignal/CMakeFiles/dead_signal_android.dir/src/android/main.cpp.o
+[123/250] Building CXX object Engine/Gameplay/CMakeFiles/engine_gameplay.dir/src/game.cpp.o
+[124/250] Building CXX object Tests/CMakeFiles/animation_tests.dir/Animation/ozz_smoke_tests.cpp.o
+[125/250] Linking CXX static library lib\libengine_gameplay.a
+[126/250] Building CXX object Tests/CMakeFiles/physics_scene_tests.dir/Physics/ragdoll_scene_tests.cpp.o
+[127/250] Building CXX object Tests/CMakeFiles/physics_scene_tests.dir/Physics/model_collider_tests.cpp.o
+[128/250] Building CXX object Tests/CMakeFiles/input_tests.dir/Gameplay/input_tests.cpp.o
+[129/250] Building CXX object Tests/CMakeFiles/touch_controls_tests.dir/Gameplay/touch_controls_tests.cpp.o
+[130/250] Building CXX object Tests/CMakeFiles/character_mover_tests.dir/Gameplay/character_mover_tests.cpp.o
+[131/250] Building CXX object Tests/CMakeFiles/gameplay_tests.dir/Gameplay/scripted_behavior_tests.cpp.o
+[132/250] Linking CXX executable bin\character_mover_tests
+[133/250] Building CXX object Tests/CMakeFiles/third_person_camera_tests.dir/Gameplay/third_person_camera_tests.cpp.o
+[134/250] Building CXX object Tests/CMakeFiles/physics_scene_tests.dir/Physics/scene_physics_tests.cpp.o
+[135/250] Linking CXX executable bin\third_person_camera_tests
+[136/250] Building CXX object Tests/CMakeFiles/physics_scene_tests.dir/Physics/instance_collision_tests.cpp.o
+[137/250] Linking CXX executable bin\physics_scene_tests
+[138/250] Building CXX object Tests/CMakeFiles/runtime_tests.dir/Runtime/vertex_animation_tests.cpp.o
+[139/250] Building CXX object Tests/CMakeFiles/scripting_tests.dir/Scripting/script_runtime_tests.cpp.o
+[140/250] Building CXX object Tests/CMakeFiles/gameplay_tests.dir/Gameplay/gameplay_tests.cpp.o
+[141/250] Building CXX object Tests/CMakeFiles/package_tests.dir/Package/package_folder_tests.cpp.o
+[142/250] Building CXX object Tests/CMakeFiles/scripting_tests.dir/Scripting/lua_smoke_tests.cpp.o
+[143/250] Building CXX object Engine/Scripting/CMakeFiles/engine_scripting.dir/src/script_runtime.cpp.o
+[144/250] Building CXX object Tests/CMakeFiles/animation_tests.dir/Animation/animation_tests.cpp.o
+[145/250] Linking CXX executable bin\animation_tests
+[146/250] Building CXX object Tests/CMakeFiles/script_benchmark.dir/Performance/script_benchmark.cpp.o
+[147/250] Linking CXX static library lib\libengine_scripting.a
+[148/250] Building CXX object Tests/CMakeFiles/remote_tests.dir/Remote/remote_tests.cpp.o
+[149/250] Linking CXX static library lib\libengine_script_world.a
+[150/250] Building CXX object Engine/Core/CMakeFiles/engine_core_tests.dir/tests/CoreTests.cpp.o
+[151/250] Building CXX object Tests/CMakeFiles/script_world_tests.dir/Scripting/script_world_tests.cpp.o
+[152/250] Linking CXX static library lib\libengine_runtime.a
+[153/250] Linking CXX executable bin\scripting_tests
+[154/250] Linking CXX executable bin\engine_core_tests
+[155/250] Building CXX object Tests/CMakeFiles/effects_tests.dir/Effects/particle_tests.cpp.o
+[156/250] Linking CXX static library lib\libengine_package.a
+[157/250] Linking CXX executable bin\gameplay_tests
+[158/250] Linking CXX static library lib\libengine_player_core.a
+[159/250] Linking CXX executable bin\input_tests
+[160/250] Linking CXX static library lib\libengine_play_hud.a
+[161/250] Building CXX object Tests/CMakeFiles/horde_tests.dir/Horde/horde_tests.cpp.o
+[162/250] Linking CXX executable bin\touch_controls_tests
+[163/250] Linking CXX executable bin\script_benchmark
+[164/250] Linking CXX executable bin\script_world_tests
+[165/250] Building CXX object Tests/CMakeFiles/runtime_tests.dir/Runtime/graph_feed_tests.cpp.o
+[166/250] Linking CXX executable bin\effects_tests
+[167/250] Linking CXX executable bin\remote_tests
+[168/250] Linking CXX static library lib\libdead_signal_game.a
+[169/250] Building CXX object Tests/CMakeFiles/networking_tests.dir/Networking/loopback_transport_tests.cpp.o
+[170/250] Building CXX object Tests/CMakeFiles/networking_tests.dir/Networking/serialization_tests.cpp.o
+[171/250] Linking CXX shared library bin\libgame.so
+[172/250] Building CXX object Tests/CMakeFiles/networking_tests.dir/Networking/connection_manager_tests.cpp.o
+[173/250] Building CXX object Tests/CMakeFiles/horde_tests.dir/Horde/horde_navigation_tests.cpp.o
+[174/250] Linking CXX shared library bin\libdeadsignal.so
+[175/250] Generating ../../apk/physics_shooter_apk/assets/materials/pbr_instanced_transparent.filamat
+[176/250] Generating ../../apk/physics_shooter_apk/assets/materials/pbr_instanced_opaque.filamat
+[177/250] Generating ../../apk/physics_shooter_apk/assets/materials/pbr_transparent.filamat
+[178/250] Generating ../../apk/physics_shooter_apk/assets/materials/crowd.filamat
+[179/250] Generating ../../apk/physics_shooter_apk/assets/materials/pbr_masked.filamat
+[180/250] Generating ../../apk/physics_shooter_apk/assets/materials/pbr_opaque.filamat
+[181/250] Generating ../../apk/physics_shooter_apk/assets/materials/particle_add.filamat
+[182/250] Generating ../../apk/physics_shooter_apk/assets/materials/particle_transparent.filamat
+[183/250] Generating ../../apk/physics_shooter_apk/assets/materials/grid.filamat
+[184/250] Generating ../../apk/physics_shooter_apk/assets/materials/pbr_instanced_masked.filamat
+[185/250] Generating ../../apk/third_person_apk/assets/materials/grid.filamat
+[186/250] Generating ../../apk/physics_shooter_apk/assets/materials/selection_mask_instanced.filamat
+[187/250] Generating ../../apk/physics_shooter_apk/assets/materials/ui.filamat
+[188/250] Generating ../../apk/physics_shooter_apk/assets/materials/selection_outline.filamat
+[189/250] Generating ../../apk/third_person_apk/assets/materials/particle_add.filamat
+[190/250] Generating ../../apk/third_person_apk/assets/materials/crowd.filamat
+[191/250] Generating ../../apk/physics_shooter_apk/assets/materials/selection_mask.filamat
+[192/250] Packaging D:/AI/GameEngine-Integration/Samples/PhysicsShooter with the host editor
+Packaging Physics Shooter 1.0 into D:/AI/GameEngine-Integration/build-m8-android-arm64/apk/physics_shooter_apk/package: 1 scenes, 38 assets (21 left out as unused), 4 runtime DLLs.
+  Physics Shooter.exe  8340992 bytes  054d09eb67207b7fe1ce73753b85db1a2d359f390b9e3db7057328d790663a59
+  Physics Shooter.pak  23277368 bytes  c44ea6de03af33d060b08369051eabab34589d28356551cb1e5983db785c259c
+  THIRD_PARTY_NOTICES.txt  34303 bytes  0df050c456bebfe49ef26888bcda633dc3cf99982f2327581fe7de77982cf551
+  materials/crowd.filamat  71226 bytes  bacdfadf8b1b24d5bcadaaaf564c978cbe9bf4478746d4f593c87b5ef7acf9b5
+  materials/grid.filamat  17408 bytes  698cc8a4d6ceee40370df7aa13cc1f4671e2fa6b181c76669d0a2bf6e574501d
+  materials/particle_add.filamat  18219 bytes  7ec198f03befb539ccc8032cf43898c6b9ae46775777e2ccbd253fadb691f843
+  materials/particle_transparent.filamat  18257 bytes  8412f385621bba15dbeb3b85e3af4687bea7dda876349002664a4ab6e3da215b
+  materials/pbr_instanced_masked.filamat  81682 bytes  62639192dda056925016ee37067989912214a49ed392d920760caa5fb552bbf7
+  materials/pbr_instanced_opaque.filamat  78908 bytes  83781ba8f34e07db14184cbd237b7a10f3c7fe255ff4650e864979535627ec70
+  materials/pbr_instanced_transparent.filamat  75510 bytes  d95519851919a6e7150a3ea4bb4aa96890257b744a443e58778f75df1ea63c13
+  materials/pbr_masked.filamat  73969 bytes  47509d3ec3b2c54554909fff35a013c4c2b1b4fa806b302fab4e1ce7973c4606
+  materials/pbr_opaque.filamat  69454 bytes  c83b2081033417fbabac3cc0e4bc6056df3a452316bfdcdbcd7bc1a128b300cf
+  materials/pbr_transparent.filamat  66084 bytes  ce74828b5c44b309ee8c774fda6eecb325c6ed84b452d1b919d0119fd5dea773
+  materials/selection_mask.filamat  16703 bytes  2df6fe7b4b80db485ca3ea265b561ad6351b1bdd47bb42953b44f460aa979b73
+  materials/selection_mask_instanced.filamat  17349 bytes  b95aaae83b8eeded5084cfb8a5b94f0b3b3834c64dae8fb88d5ef6db94b95e1b
+  materials/selection_outline.filamat  19325 bytes  92d12c2ff8c9ad1dad4f79ee2b99b56380d9364b83ed7183a21a83ef65195dc9
+  materials/ui.filamat  18339 bytes  2d6f7302d1234b720222db29e08098590bf8cbf0da4ac94deea417e6d1fb09a8
+  msvcp140.dll  557728 bytes  0f885b509a685d2bbfa652fed26b5fb31d88fbdab0a978c641d1c7b8aa460aa9
+  msvcp140_2.dll  280200 bytes  3ea06f0ee098b4823cb79599df3780e7f23cce52c19aac31d2a0d47efe33a5e9
+  vcruntime140.dll  124544 bytes  d5e4d9a3e835fa679450145d6a7d94e36573a509317111904d9b3712c30d9066
+  vcruntime140_1.dll  49792 bytes  1f2d41c4aa5db0bc33ebf7b66d72943a817d7ce6cbe880502a9403823633093f
+Packaged Physics Shooter: 22 files, 33309663 bytes.
+[193/250] Generating ../../apk/third_person_apk/assets/materials/particle_transparent.filamat
+[194/250] Generating ../../apk/third_person_apk/assets/materials/pbr_instanced_masked.filamat
+[195/250] Generating ../../apk/third_person_apk/assets/materials/pbr_instanced_opaque.filamat
+[196/250] Generating ../../apk/third_person_apk/assets/materials/ui.filamat
+[197/250] Generating ../../apk/third_person_apk/assets/materials/pbr_transparent.filamat
+[198/250] Generating ../../apk/third_person_apk/assets/materials/pbr_opaque.filamat
+[199/250] Packaging D:/AI/GameEngine-Integration/Templates/ThirdPerson/Project with the host editor
+Packaging Third Person 0.1 into D:/AI/GameEngine-Integration/build-m8-android-arm64/apk/third_person_apk/package: 1 scenes, 13 assets (0 left out as unused), 4 runtime DLLs.
+  THIRD_PARTY_NOTICES.txt  31941 bytes  5c79901ece4985c6b9b9ad95497b96bfd0087a37fe07efde548ca521fae084f0
+  Third Person.exe  8340992 bytes  054d09eb67207b7fe1ce73753b85db1a2d359f390b9e3db7057328d790663a59
+  Third Person.pak  6694595 bytes  63d4ab493621ea5ff89de84cb7a9380fa0a7265f982cf851073707154a8e1f2e
+  materials/crowd.filamat  71226 bytes  bacdfadf8b1b24d5bcadaaaf564c978cbe9bf4478746d4f593c87b5ef7acf9b5
+  materials/grid.filamat  17408 bytes  698cc8a4d6ceee40370df7aa13cc1f4671e2fa6b181c76669d0a2bf6e574501d
+  materials/particle_add.filamat  18219 bytes  7ec198f03befb539ccc8032cf43898c6b9ae46775777e2ccbd253fadb691f843
+  materials/particle_transparent.filamat  18257 bytes  8412f385621bba15dbeb3b85e3af4687bea7dda876349002664a4ab6e3da215b
+  materials/pbr_instanced_masked.filamat  81682 bytes  62639192dda056925016ee37067989912214a49ed392d920760caa5fb552bbf7
+  materials/pbr_instanced_opaque.filamat  78908 bytes  83781ba8f34e07db14184cbd237b7a10f3c7fe255ff4650e864979535627ec70
+  materials/pbr_instanced_transparent.filamat  75510 bytes  d95519851919a6e7150a3ea4bb4aa96890257b744a443e58778f75df1ea63c13
+  materials/pbr_masked.filamat  73969 bytes  47509d3ec3b2c54554909fff35a013c4c2b1b4fa806b302fab4e1ce7973c4606
+  materials/pbr_opaque.filamat  69454 bytes  c83b2081033417fbabac3cc0e4bc6056df3a452316bfdcdbcd7bc1a128b300cf
+  materials/pbr_transparent.filamat  66084 bytes  ce74828b5c44b309ee8c774fda6eecb325c6ed84b452d1b919d0119fd5dea773
+  materials/selection_mask.filamat  16703 bytes  2df6fe7b4b80db485ca3ea265b561ad6351b1bdd47bb42953b44f460aa979b73
+  materials/selection_mask_instanced.filamat  17349 bytes  b95aaae83b8eeded5084cfb8a5b94f0b3b3834c64dae8fb88d5ef6db94b95e1b
+  materials/selection_outline.filamat  19325 bytes  92d12c2ff8c9ad1dad4f79ee2b99b56380d9364b83ed7183a21a83ef65195dc9
+  materials/ui.filamat  18339 bytes  2d6f7302d1234b720222db29e08098590bf8cbf0da4ac94deea417e6d1fb09a8
+  msvcp140.dll  557728 bytes  0f885b509a685d2bbfa652fed26b5fb31d88fbdab0a978c641d1c7b8aa460aa9
+  msvcp140_2.dll  280200 bytes  3ea06f0ee098b4823cb79599df3780e7f23cce52c19aac31d2a0d47efe33a5e9
+  vcruntime140.dll  124544 bytes  d5e4d9a3e835fa679450145d6a7d94e36573a509317111904d9b3712c30d9066
+  vcruntime140_1.dll  49792 bytes  1f2d41c4aa5db0bc33ebf7b66d72943a817d7ce6cbe880502a9403823633093f
+Packaged Third Person: 22 files, 16724518 bytes.
+[200/250] Generating ../../apk/third_person_apk/assets/materials/pbr_instanced_transparent.filamat
+[201/250] Generating ../../apk/third_person_apk/assets/materials/selection_outline.filamat
+[202/250] Generating ../../apk/third_person_apk/assets/materials/pbr_masked.filamat
+[203/250] Generating ../../apk/third_person_apk/assets/materials/selection_mask.filamat
+[204/250] Generating ../../apk/third_person_apk/assets/materials/selection_mask_instanced.filamat
+[205/250] Generating ../../apk/dead_signal_apk/assets/materials/pbr_instanced_masked.filamat
+[206/250] Generating ../../apk/dead_signal_apk/assets/materials/particle_add.filamat
+[207/250] Building CXX object Tests/CMakeFiles/runtime_tests.dir/Runtime/runtime_tests.cpp.o
+[208/250] Generating ../../apk/dead_signal_apk/assets/materials/grid.filamat
+[209/250] Generating ../../apk/dead_signal_apk/assets/materials/particle_transparent.filamat
+[210/250] Packaging D:/AI/GameEngine-Integration/Games/DeadSignal/project with the host editor
+Packaging Dead Signal 0.1 into D:/AI/GameEngine-Integration/build-m8-android-arm64/apk/dead_signal_apk/package: 1 scenes, 26 assets (0 left out as unused), 4 runtime DLLs.
+  Dead Signal.exe  8340992 bytes  054d09eb67207b7fe1ce73753b85db1a2d359f390b9e3db7057328d790663a59
+  Dead Signal.pak  14283797 bytes  e5ea92b1df158116f84e350d760c69521c9f8541a31e880d0e13a08c88e5bea3
+  THIRD_PARTY_NOTICES.txt  32461 bytes  41ce69bf1ea0ad2e67c725e7831e6b6241f3b8975bc7236ddc2e24fd33e8a3bd
+  materials/crowd.filamat  71226 bytes  bacdfadf8b1b24d5bcadaaaf564c978cbe9bf4478746d4f593c87b5ef7acf9b5
+  materials/grid.filamat  17408 bytes  698cc8a4d6ceee40370df7aa13cc1f4671e2fa6b181c76669d0a2bf6e574501d
+  materials/particle_add.filamat  18219 bytes  7ec198f03befb539ccc8032cf43898c6b9ae46775777e2ccbd253fadb691f843
+  materials/particle_transparent.filamat  18257 bytes  8412f385621bba15dbeb3b85e3af4687bea7dda876349002664a4ab6e3da215b
+  materials/pbr_instanced_masked.filamat  81682 bytes  62639192dda056925016ee37067989912214a49ed392d920760caa5fb552bbf7
+  materials/pbr_instanced_opaque.filamat  78908 bytes  83781ba8f34e07db14184cbd237b7a10f3c7fe255ff4650e864979535627ec70
+  materials/pbr_instanced_transparent.filamat  75510 bytes  d95519851919a6e7150a3ea4bb4aa96890257b744a443e58778f75df1ea63c13
+  materials/pbr_masked.filamat  73969 bytes  47509d3ec3b2c54554909fff35a013c4c2b1b4fa806b302fab4e1ce7973c4606
+  materials/pbr_opaque.filamat  69454 bytes  c83b2081033417fbabac3cc0e4bc6056df3a452316bfdcdbcd7bc1a128b300cf
+  materials/pbr_transparent.filamat  66084 bytes  ce74828b5c44b309ee8c774fda6eecb325c6ed84b452d1b919d0119fd5dea773
+  materials/selection_mask.filamat  16703 bytes  2df6fe7b4b80db485ca3ea265b561ad6351b1bdd47bb42953b44f460aa979b73
+  materials/selection_mask_instanced.filamat  17349 bytes  b95aaae83b8eeded5084cfb8a5b94f0b3b3834c64dae8fb88d5ef6db94b95e1b
+  materials/selection_outline.filamat  19325 bytes  92d12c2ff8c9ad1dad4f79ee2b99b56380d9364b83ed7183a21a83ef65195dc9
+  materials/ui.filamat  18339 bytes  2d6f7302d1234b720222db29e08098590bf8cbf0da4ac94deea417e6d1fb09a8
+  msvcp140.dll  557728 bytes  0f885b509a685d2bbfa652fed26b5fb31d88fbdab0a978c641d1c7b8aa460aa9
+  msvcp140_2.dll  280200 bytes  3ea06f0ee098b4823cb79599df3780e7f23cce52c19aac31d2a0d47efe33a5e9
+  vcruntime140.dll  124544 bytes  d5e4d9a3e835fa679450145d6a7d94e36573a509317111904d9b3712c30d9066
+  vcruntime140_1.dll  49792 bytes  1f2d41c4aa5db0bc33ebf7b66d72943a817d7ce6cbe880502a9403823633093f
+Packaged Dead Signal: 22 files, 24314238 bytes.
+[211/250] Generating ../../apk/dead_signal_apk/assets/materials/crowd.filamat
+[212/250] Building CXX object Tests/CMakeFiles/networking_tests.dir/Networking/replication_tests.cpp.o
+[213/250] Generating ../../apk/dead_signal_apk/assets/materials/pbr_masked.filamat
+[214/250] Generating ../../apk/dead_signal_apk/assets/materials/pbr_transparent.filamat
+[215/250] Generating ../../apk/dead_signal_apk/assets/materials/pbr_instanced_transparent.filamat
+[216/250] Building CXX object Tests/CMakeFiles/player_tests.dir/Player/player_tests.cpp.o
+[217/250] Generating ../../apk/dead_signal_apk/assets/materials/selection_mask.filamat
+[218/250] Building CXX object Tests/CMakeFiles/dead_signal_tests.dir/DeadSignal/sim_tests.cpp.o
+[219/250] Generating ../../apk/dead_signal_apk/assets/materials/selection_mask_instanced.filamat
+[220/250] Generating ../../apk/dead_signal_apk/assets/materials/selection_outline.filamat
+[221/250] Generating ../../apk/dead_signal_apk/assets/materials/ui.filamat
+[222/250] Generating ../../apk/dead_signal_apk/assets/materials/pbr_instanced_opaque.filamat
+[223/250] Generating ../../apk/dead_signal_apk/assets/materials/pbr_opaque.filamat
+[224/250] Building CXX object Tests/CMakeFiles/online_services_tests.dir/OnlineServices/null_online_service_tests.cpp.o
+[225/250] Linking CXX executable bin\horde_tests
+[226/250] Linking CXX executable bin\networking_tests
+[227/250] Building CXX object Tests/CMakeFiles/networking_gns_tests.dir/Networking/replication_gns_tests.cpp.o
+[228/250] Building CXX object Tests/CMakeFiles/dead_signal_tests.dir/DeadSignal/session_tests.cpp.o
+[229/250] Linking CXX executable bin\online_services_tests
+[230/250] Linking CXX executable bin\player_tests
+[231/250] Building CXX object Tests/CMakeFiles/runtime_tests.dir/Runtime/interpolation_tests.cpp.o
+[232/250] Linking CXX executable bin\dead_signal_tests
+[233/250] Linking CXX executable bin\runtime_tests
+[234/250] Building CXX object Tests/CMakeFiles/networking_gns_tests.dir/Networking/gns_transport_tests.cpp.o
+[235/250] Linking CXX executable bin\networking_gns_tests
+[236/250] Building CXX object Tests/CMakeFiles/package_tests.dir/Package/package_tests.cpp.o
+[237/250] Linking CXX executable bin\package_tests
+[238/250] Building CXX object Tests/CMakeFiles/headless_tests.dir/Player/headless_tests.cpp.o
+[239/250] Linking CXX executable bin\headless_tests
+[240/250] Building PhysicsShooter.apk
+D:/AI/GameEngine-Integration/build-m8-android-arm64/apk/PhysicsShooter.apk: 35.0 MB
+[241/250] Building ThirdPerson.apk
+D:/AI/GameEngine-Integration/build-m8-android-arm64/apk/ThirdPerson.apk: 19.2 MB
+[242/250] Building CXX object Tests/CMakeFiles/asset_tests.dir/Assets/virtual_path_tests.cpp.o
+[243/250] Building DeadSignal.apk
+D:/AI/GameEngine-Integration/build-m8-android-arm64/apk/DeadSignal.apk: 29.7 MB
+[244/250] Building CXX object Tests/CMakeFiles/asset_tests.dir/Assets/skin_tests.cpp.o
+[245/250] Building CXX object Tests/CMakeFiles/asset_tests.dir/Assets/content_pack_tests.cpp.o
+[246/250] Building CXX object Tests/CMakeFiles/systems_smoke_tests.dir/Integration/systems_smoke_tests.cpp.o
+[247/250] Building CXX object Tests/CMakeFiles/asset_tests.dir/Assets/mesh_level_tests.cpp.o
+[248/250] Linking CXX executable bin\systems_smoke_tests
+[249/250] Building CXX object Tests/CMakeFiles/asset_tests.dir/Assets/asset_tests.cpp.o
+[250/250] Linking CXX executable bin\asset_tests

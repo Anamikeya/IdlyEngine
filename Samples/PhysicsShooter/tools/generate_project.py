@@ -265,9 +265,12 @@ def physics_shooter(stress=False, movers=0):
     solid(s, "Wall West", (-16.5, 2.5, -2.75), (1, 5, 26.5), WALL, uv=(7.5, 1.4))
     solid(s, "Wall East", (16.5, 2.5, 0), (1, 5, 32), WALL, uv=(9, 1.4))
 
-    # The player: a capsule kept upright, with no friction so it slides along walls instead of sticking to them.
+    # The player: a kinematic capsule moved by a character mover (Milestone 11): it climbs steps up to 0.35 m, keeps to
+    # slopes up to 45 degrees and slides along walls; the capsule keeps its authored rotation and only the camera turns.
+    # The collider's density and friction do nothing on a kinematic body the mover moves; they are kept so that switching
+    # the body back to dynamic gives the old controller (friction 0 lets it slide along walls).
     player = s.add("Player", (0, 1.0, 12))
-    s.body(player, "dynamic", sleep=0, bullet=1, lock=1)
+    s.body(player, "kinematic", sleep=0, lock=1)
     s.collider(player, "capsule", radius=0.35, half_height=0.55, density=130, friction=0, events=1)
     s.behavior(player, "player", walk_speed=5, sprint_speed=8.5, jump_speed=5.2, acceleration=60, air_acceleration=12, look_sensitivity=0.0022, spawn_floor=-15)
     s.behavior(player, "weapon", damage=25, fire_interval=0.12, magazine=15, reserve=150, reload_time=1.3, range=120, impulse=95)

@@ -1,0 +1,108 @@
+// The hidden timed run (Milestone 12, slice 0): engine_player.exe --hidden --perf-run plays a game at 1920 x 1080 in a
+// window that is never shown and never has the focus, whatever the person's settings ask for, and writes its times. The
+// real player, started as a child: it needs OpenGL 4.1, as the hidden editor's tests do.
+#include "engine/test/test.h"
+
+#include "child_process.h"
+
+#include <engine/player/user_settings.h>
+
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <string>
+
+namespace fs = std::filesystem;
+using namespace engine::player;
+
+namespace {
+// What a child's windows did while it ran.
+struct Watch {
+	std::uint32_t pid = 0;
+	int windows = 0, visible = 0, focused = 0;
+	void look()
+	{
+		if (!pid) return;
+		EnumWindows([](HWND window, LPARAM self) -> BOOL {
+			auto& watch = *reinterpret_cast<Watch*>(self);
+			DWORD owner = 0;
+			GetWindowThreadProcessId(window, &owner);
+			if (owner != watch.pid) return TRUE;
+			++watch.windows;
+			if (IsWindowVisible(window)) ++watch.visible;
+			return TRUE;
+		}, reinterpret_cast<LPARAM>(this));
+		DWORD owner = 0;
+		if (const HWND front = GetForegroundWindow()) GetWindowThreadProcessId(front, &owner);
+		if (owner == pid) ++focused;
+	}
+};
+std::string text_of(const fs::path& file)
+{
+	std::ifstream in(file, std::ios::binary);
+	std::ostringstream text;
+	text << in.rdbuf();
+	return text.str();
+}
+} // namespace
+
+ENGINE_TEST(a_hidden_timed_run_draws_1080p_and_shows_no_window)
+{
+	const auto folder = fs::temp_directory_path() / "engine-player-hidden-perf-run";
+	fs::remove_all(folder);
+	fs::create_directories(folder);
+	UserSettings asked;
+	asked.width = 800;
+	asked.height = 600;
+	asked.fullscreen = true;
+	asked.vsync = true;
+	ENGINE_REQUIRE(static_cast<bool>(save_user_settings(folder / "user", asked)));
+	const auto settings_before = text_of(folder / "user" / "settings.ini");
+	const auto log = folder / "perf.txt";
+	Watch watch;
+	const auto run = engine::test::run_child(fs::path(ENGINE_PLAYER_EXE).wstring(),
+		{L"--project", (fs::path(GAMEENGINE_SAMPLES_DIR) / "PhysicsShooter").wstring(), L"--user-dir", (folder / "user").wstring(), L"--hidden",
+			L"--perf-run", L"20", L"--perf-ticks", L"60", L"--perf-log", log.wstring()}, {}, [&] { watch.look(); }, 50000, &watch.pid);
+	ENGINE_REQUIRE(run.started);
+	ENGINE_CHECK(!run.timed_out);
+	if (run.exit_code != 0) engine::test::report_failure(__FILE__, __LINE__, "The player exited with " + std::to_string(run.exit_code) + ": " + run.err);
+	ENGINE_CHECK_EQ(watch.visible, 0);
+	ENGINE_CHECK_EQ(watch.focused, 0);
+	ENGINE_CHECK(watch.windows > 0); // The watch did see its windows.
+	ENGINE_CHECK_EQ(text_of(folder / "user" / "settings.ini"), settings_before);
+
+	std::map<std::string, std::string> fields;
+	std::istringstream lines(text_of(log));
+	for (std::string line; std::getline(lines, line);) {
+		if (!line.empty() && line.back() == '\r') line.pop_back();
+		if (const auto space = line.find(' '); space != std::string::npos) fields[line.substr(0, space)] = line.substr(space + 1);
+	}
+	ENGINE_CHECK_EQ(fields["window"], std::string("1920x1080"));
+	ENGINE_CHECK_EQ(fields["hidden"], std::string("1"));
+	ENGINE_CHECK_EQ(fields["vsync"], std::string("0"));
+	ENGINE_CHECK_EQ(fields["phase"], std::string("playing"));
+	// A second of game time, whatever the frame rate: it ended by its ticks, at most an update's five over.
+	ENGINE_CHECK_EQ(fields["perf_ticks_asked"], std::string("60"));
+	ENGINE_CHECK_EQ(fields["perf_run_ended_by"], std::string("ticks"));
+	ENGINE_REQUIRE(fields.contains("ticks"));
+	ENGINE_CHECK(std::stoi(fields["ticks"]) >= 60 && std::stoi(fields["ticks"]) < 65);
+	for (const char* key : {"frame_ms_mean", "frame_ms_p95", "frame_ms_p99", "frame_ms_max", "counted_frames", "counted_update_ms_mean", "counted_ui_and_snapshot_ms_mean",
+			"counted_render_submit_ms_mean", "session_frame_snapshot_ms_mean", "session_frame_parts_ms_mean", "session_frame_extract_ms_mean", "session_frame_cleanup_ms_mean", "session_frame_ms_mean",
+			"play_start_ms", "play_first_frame_ms"})
+		if (!fields.contains(key)) engine::test::report_failure(__FILE__, __LINE__, std::string("the perf log has no ") + key);
+	ENGINE_REQUIRE(fields.contains("play_start_ms") && fields.contains("play_first_frame_ms"));
+	ENGINE_CHECK(std::stod(fields["play_start_ms"]) > 0);
+	ENGINE_CHECK(std::stod(fields["play_first_frame_ms"]) >= std::stod(fields["play_start_ms"]));
+	fs::remove_all(folder);
+}
+
+ENGINE_TEST(hidden_is_only_for_a_timed_run)
+{
+	const auto run = engine::test::run_child(fs::path(ENGINE_PLAYER_EXE).wstring(),
+		{L"--project", (fs::path(GAMEENGINE_SAMPLES_DIR) / "PhysicsShooter").wstring(), L"--hidden"}, {}, {}, 20000);
+	ENGINE_REQUIRE(run.started);
+	ENGINE_CHECK(!run.timed_out);
+	ENGINE_CHECK_EQ(run.exit_code, DWORD(1));
+	ENGINE_CHECK(run.err.find("--perf-run") != std::string::npos);
+}

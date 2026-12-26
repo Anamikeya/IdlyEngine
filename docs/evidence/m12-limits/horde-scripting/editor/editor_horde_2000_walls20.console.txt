@@ -1,0 +1,11 @@
+horde_2000_walls20: exit 0, wall 12490 ms, peak working set 213 MiB, fps_mean 59.8546, frame_ms_mean 16.7072, frame_ms_p99 19.1979, cpu_frame_ms_mean 8.75799, gpu_frame_ms_mean 14.6542, render_submit_ms_mean 0.671283, ui_and_snapshot_ms_mean 0.997185, update_ms_mean 0.138378, physics_step_ms_mean 0.0224325, physics_step_ms_max 0.0454, animation_tick_ms_mean 0.00617085, animation_tick_ms_max 0.0303, particle_update_ms_mean 0.000285609, particles_drawn_mean 0, particles_drawn_peak 0, skinned_objects_peak 48, posed_objects_peak 48, animators_peak 1, gameplay_tick_ms_mean 0.785987, script_instances 0, script_tick_ms_mean 3.50084e-05, script_tick_ms_max 0.0001, script_frame_ms_mean 3.56401e-05, bodies 22, objects 69, primitives 117, lights 1, frames_over_100ms 0, startup_ms 356.493, ticks 597
+
+distinct stdout/stderr lines (count x line):
+1 x FEngine (64 bits) created at 0000014293BA4460 (threading is enabled)
+1 x [NVIDIA Corporation], [NVIDIA GeForce RTX 3080/PCIe/SSE2], [4.5.0 NVIDIA 576.28], [4.50 NVIDIA]
+1 x Feature level: 3
+1 x Active workarounds: 
+1 x allow_read_only_ancillary_feedback_loop
+1 x Backend feature level: 3
+1 x FEngine feature level: 1
+1 x Editor stopped cleanly.

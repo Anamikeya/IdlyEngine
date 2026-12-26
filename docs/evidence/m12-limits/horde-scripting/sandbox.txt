@@ -1,0 +1,137 @@
+== control (mode=none), 60 ticks
+wall@1 105 ms, wall@60 105 ms, extra per tick -0.0 ms, peak working set 11 MiB, exit 0
+script_error_count 0
+  instance 5 /Game/Scripts/Sandbox: {"mode": "none", "arg": 0, "ticks": 60, "note": ""}
+  instance 6 /Game/Scripts/Victim: {"ticks": 60, "kept": 100}
+== loop (mode=loop), 60 ticks
+wall@1 156 ms, wall@60 156 ms, extra per tick -0.0 ms, peak working set 11 MiB, exit 0
+stderr: Script error: /Game/Scripts/Sandbox:6: took too long: more than 10000000 instructions in one call (in tick, entity 5)
+script_error_count 1
+  error: /Game/Scripts/Sandbox:6: /Game/Scripts/Sandbox:6: took too long: more than 10000000 instructions in one call
+  instance 5 /Game/Scripts/Sandbox: {"mode": "loop", "arg": 0, "ticks": 0, "note": ""}
+  instance 6 /Game/Scripts/Victim: {"ticks": 60, "kept": 100}
+== loop_pcall (mode=loop_pcall), 60 ticks
+wall@1 155 ms, wall@60 155 ms, extra per tick -0.0 ms, peak working set 11 MiB, exit 0
+stderr: Script error: sandbox:8: took too long: more than 10000000 instructions in one call (in tick, entity 5)
+script_error_count 1
+  error: sandbox:8: sandbox:8: took too long: more than 10000000 instructions in one call
+  instance 5 /Game/Scripts/Sandbox: {"mode": "loop_pcall", "arg": 0, "ticks": 0, "note": ""}
+  instance 6 /Game/Scripts/Victim: {"ticks": 60, "kept": 100}
+== loop4 (mode=loop, copies=4), 60 ticks
+wall@1 257 ms, wall@60 257 ms, extra per tick 0.0 ms, peak working set 11 MiB, exit 0
+stderr: Script error: /Game/Scripts/Sandbox:6: took too long: more than 10000000 instructions in one call (in tick, entity 5)
+Script error: /Game/Scripts/Sandbox:6: took too long: more than 10000000 instructions in one call (in tick, entity 6)
+Script error: /Game/Scripts/Sandbox:6: took too long: more than 10000000 instructions in one call (in tick, entity 7)
+Script error: /Game/Scripts/Sandbox:6: took
+script_error_count 4
+  error: /Game/Scripts/Sandbox:6: /Game/Scripts/Sandbox:6: took too long: more than 10000000 instructions in one call
+  instance 5 /Game/Scripts/Sandbox: {"mode": "loop", "arg": 0, "ticks": 0, "note": ""}
+  instance 6 /Game/Scripts/Sandbox: {"mode": "loop", "arg": 0, "ticks": 0, "note": ""}
+  instance 7 /Game/Scripts/Sandbox: {"mode": "loop", "arg": 0, "ticks": 0, "note": ""}
+  instance 8 /Game/Scripts/Sandbox: {"mode": "loop", "arg": 0, "ticks": 0, "note": ""}
+  instance 9 /Game/Scripts/Victim: {"ticks": 60, "kept": 100}
+== recurse (mode=recurse), 60 ticks
+wall@1 611 ms, wall@60 561 ms, extra per tick -0.9 ms, peak working set 79 MiB, exit 0
+stderr: Script error: /Game/Scripts/Sandbox:20: stack overflow (in tick, entity 5)
+script_error_count 1
+  error: /Game/Scripts/Sandbox:20: /Game/Scripts/Sandbox:20: stack overflow
+  instance 5 /Game/Scripts/Sandbox: {"mode": "recurse", "arg": 0, "ticks": 0, "note": ""}
+  instance 6 /Game/Scripts/Victim: {"ticks": 60, "kept": 100}
+== crecurse (mode=crecurse), 60 ticks
+wall@1 106 ms, wall@60 105 ms, extra per tick -0.0 ms, peak working set 11 MiB, exit 0
+stderr: Script error: /Game/Scripts/Sandbox:24: C stack overflow (in tick, entity 5)
+script_error_count 1
+  error: /Game/Scripts/Sandbox:24: /Game/Scripts/Sandbox:24: C stack overflow
+  instance 5 /Game/Scripts/Sandbox: {"mode": "crecurse", "arg": 0, "ticks": 0, "note": ""}
+  instance 6 /Game/Scripts/Victim: {"ticks": 60, "kept": 100}
+== near (mode=near, arg=4900000), 60 ticks
+wall@1 155 ms, wall@60 2287 ms, extra per tick 36.1 ms, peak working set 11 MiB, exit 0
+script_error_count 0
+  instance 5 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 6 /Game/Scripts/Victim: {"ticks": 60, "kept": 100}
+== near_over (mode=near, arg=5100000), 60 ticks
+wall@1 155 ms, wall@60 156 ms, extra per tick 0.0 ms, peak working set 11 MiB, exit 0
+stderr: Script error: /Game/Scripts/Sandbox:11: took too long: more than 10000000 instructions in one call (in tick, entity 5)
+script_error_count 1
+  error: /Game/Scripts/Sandbox:11: /Game/Scripts/Sandbox:11: took too long: more than 10000000 instructions in one call
+  instance 5 /Game/Scripts/Sandbox: {"mode": "near", "arg": 5100000, "ticks": 0, "note": ""}
+  instance 6 /Game/Scripts/Victim: {"ticks": 60, "kept": 100}
+== near_x4 (mode=near, arg=4900000, copies=4), 60 ticks
+wall@1 258 ms, wall@60 8818 ms, extra per tick 145.1 ms, peak working set 11 MiB, exit 0
+script_error_count 0
+  instance 5 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 6 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 7 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 8 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 9 /Game/Scripts/Victim: {"ticks": 60, "kept": 100}
+== near_x16 (mode=near, arg=4900000, copies=16), 60 ticks
+wall@1 716 ms, wall@60 35797 ms, extra per tick 594.6 ms, peak working set 11 MiB, exit 0
+script_error_count 0
+  instance 5 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 6 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 7 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 8 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 9 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 10 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 11 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 12 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 13 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 14 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 15 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 16 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 17 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 18 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 19 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 20 /Game/Scripts/Sandbox: {"mode": "near", "arg": 4900000, "ticks": 60, "note": "12005002450000"}
+  instance 21 /Game/Scripts/Victim: {"ticks": 60, "kept": 100}
+== control2 (mode=none), 2 ticks
+wall@1 105 ms, wall@2 106 ms, extra per tick 0.7 ms, peak working set 10 MiB, exit 0
+script_error_count 0
+  instance 5 /Game/Scripts/Sandbox: {"mode": "none", "arg": 0, "ticks": 2, "note": ""}
+  instance 6 /Game/Scripts/Victim: {"ticks": 2, "kept": 100}
+== pattern1000 (mode=pattern, arg=1000), 2 ticks
+wall@1 866 ms, wall@2 1577 ms, extra per tick 710.2 ms, peak working set 10 MiB, exit 0
+script_error_count 0
+  instance 5 /Game/Scripts/Sandbox: {"mode": "pattern", "arg": 1000, "ticks": 2, "note": "nil"}
+  instance 6 /Game/Scripts/Victim: {"ticks": 2, "kept": 100}
+== pattern2000 (mode=pattern, arg=2000), 2 ticks
+wall@1 6022 ms, wall@2 12041 ms, extra per tick 6018.3 ms, peak working set 10 MiB, exit 0
+script_error_count 0
+  instance 5 /Game/Scripts/Sandbox: {"mode": "pattern", "arg": 2000, "ticks": 2, "note": "nil"}
+  instance 6 /Game/Scripts/Victim: {"ticks": 2, "kept": 100}
+== pattern4000 (mode=pattern, arg=4000), 2 ticks
+wall@1 48344 ms, wall@2 96959 ms, extra per tick 48614.7 ms, peak working set 10 MiB, exit 0
+script_error_count 0
+  instance 5 /Game/Scripts/Sandbox: {"mode": "pattern", "arg": 4000, "ticks": 2, "note": "nil"}
+  instance 6 /Game/Scripts/Victim: {"ticks": 2, "kept": 100}
+== (the next three blocks were printed by the run that was stopped during pattern20k; copied from its console output)
+== bigstr200 (mode=bigstr, arg=200000000), 60 ticks
+wall@1 560 ms, wall@60 560 ms, extra per tick 0.0 ms, peak working set 201 MiB, exit 0
+stderr: Script error: /Game/Scripts/Sandbox: ran out of memory: the scripts of a game may use at most 256 MB (in tick, entity 5)
+script_error_count 1
+  error: /Game/Scripts/Sandbox:0: /Game/Scripts/Sandbox:0: ran out of memory: the scripts of a game may use at most 256 MB
+  instance 5 /Game/Scripts/Sandbox: {"mode": "bigstr", "arg": 200000000.0, "ticks": 0, "note": ""}
+  instance 6 /Game/Scripts/Victim: {"ticks": 60, "kept": 100}
+== bigstr300 (mode=bigstr, arg=300000000), 60 ticks
+wall@1 106 ms, wall@60 106 ms, extra per tick -0.0 ms, peak working set 11 MiB, exit 0
+stderr: Script error: /Game/Scripts/Sandbox: ran out of memory: the scripts of a game may use at most 256 MB (in tick, entity 5)
+script_error_count 1
+  error: /Game/Scripts/Sandbox:0: /Game/Scripts/Sandbox:0: ran out of memory: the scripts of a game may use at most 256 MB
+  instance 5 /Game/Scripts/Sandbox: {"mode": "bigstr", "arg": 300000000.0, "ticks": 0, "note": ""}
+  instance 6 /Game/Scripts/Victim: {"ticks": 60, "kept": 100}
+== leak (mode=leak, arg=8000000, victims=3), 60 ticks
+wall@1 155 ms, wall@60 614 ms, extra per tick 7.8 ms, peak working set 255 MiB, exit 0
+stderr: Script error: /Game/Scripts/Sandbox: ran out of memory: the scripts of a game may use at most 256 MB (in tick, entity 5)
+script_error_count 1
+  error: /Game/Scripts/Sandbox:0: /Game/Scripts/Sandbox:0: ran out of memory: the scripts of a game may use at most 256 MB
+  instance 5 /Game/Scripts/Sandbox: {"mode": "leak", "arg": 8000000.0, "ticks": 20, "note": "20"}
+  instance 6 /Game/Scripts/Victim: {"ticks": 60, "kept": 100}
+  instance 7 /Game/Scripts/Victim: {"ticks": 60, "kept": 100}
+  instance 8 /Game/Scripts/Victim: {"ticks": 60, "kept": 100}
+
+[killed]
+== pattern20k (mode=pattern, arg=20000), 60 ticks: NOT COMPLETED. The 1-tick run was killed by measure.py at the 600 s limit (state_1.json empty, no error raised by the sandbox); the 60-tick run was stopped by hand after about 4 minutes. pattern40k was not run. Extrapolated from 1000/2000/4000 (x8 per doubling): about 6,000 s for one call at 20,000.
+== spawn2000 (mode=spawn, arg=2000, victims=0), 60 ticks
+wall@1 9996 ms, wall@60 600051 ms, extra per tick 10000.9 ms, peak working set 92 MiB, exit 1 KILLED timeout
+no state written
+== spawn2000: see headless_api.txt; this run: wall@1 9996 ms (2000 engine.spawn calls on tick 1, 5 ms each), 60-tick run KILLED at the 600 s limit, no state written

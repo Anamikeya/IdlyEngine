@@ -10,6 +10,10 @@
 //   --game-log <file>    the game's state as text, 20 lines a second, as the editor writes it
 //   --perf-log <file>    timings when the program ends; with --perf-run <seconds>, Play starts by itself, untouched, and
 //                        the program ends after that long
+//   --perf-ticks <n>     with --perf-run: the program ends once the game has run n ticks; the seconds are then the most
+//                        it may take (Milestone 12, slice 0)
+//   --hidden             with --perf-run: the run in a window that is never shown and never takes the focus, at
+//                        1920 x 1080 with vsync off, whatever the game or the person set (Milestone 12, slice 0)
 //   --ui-map <file>      where the menus' buttons are, for real-input runs
 //   --capture-dir <dir>  F12 saves the frame as the GPU drew it, capture-<n>.ppm: a screen capture cannot see a
 //                        fullscreen window that bypasses the desktop's compositor
@@ -87,15 +91,16 @@ fs::path executable_path() {
 struct Arguments {
     fs::path pack, project, user_dir, game_log, perf_log, ui_map, capture_dir;
     double perf_run_seconds = 0;
-    bool no_dialogs = false;
+    bool no_dialogs = false, hidden = false;
     // Headless (Milestone 10).
     bool headless = false;
     std::string scene;
     fs::path input, state, capture;
     std::uint64_t ticks = 600, state_every = 0, capture_tick = 0;
+    std::uint64_t perf_ticks = 0; // 0: a timed run ends by its seconds alone.
 };
 constexpr const char *usage =
-    "Usage: <game> [--pack <file> | --project <folder>] [--user-dir <folder>] [--game-log <file>] [--perf-log <file>] [--perf-run <seconds>] [--ui-map <file>] [--capture-dir <folder>] [--no-dialogs]\n"
+    "Usage: <game> [--pack <file> | --project <folder>] [--user-dir <folder>] [--game-log <file>] [--perf-log <file>] [--perf-run <seconds> [--perf-ticks <n>] [--hidden]] [--ui-map <file>] [--capture-dir <folder>] [--no-dialogs]\n"
     "       <game> --headless [<project folder or .pak>] [--scene <file>] [--ticks <n>] [--input <file>] [--state <file.json>] [--state-every <n>] [--capture <file.png> [--capture-tick <n>]] [--user-dir <folder>]";
 // A whole number from 1 to `most`, or nothing.
 std::optional<std::uint64_t> count_argument(const wchar_t *text, std::uint64_t most) {
@@ -160,10 +165,17 @@ Result<Arguments> parse_arguments(int argc, wchar_t **argv) {
         else if (arg == L"--perf-run" && more) {
             a.perf_run_seconds = std::wcstod(argv[++i], nullptr);
             if (!(a.perf_run_seconds > 0 && a.perf_run_seconds <= 3600)) return fail(ErrorCode::InvalidArgument, "--perf-run takes seconds, above 0 and at most 3600");
+        } else if (arg == L"--perf-ticks" && more) {
+            const auto asked = count_argument(argv[++i], most_ticks);
+            if (!asked) return fail(ErrorCode::InvalidArgument, "--perf-ticks takes a whole number from 1 to " + std::to_string(most_ticks));
+            a.perf_ticks = *asked;
         } else if (arg == L"--no-dialogs") a.no_dialogs = true;
+        else if (arg == L"--hidden") a.hidden = true;
         else return fail(ErrorCode::InvalidArgument, std::string("Unknown argument '") + narrow(arg) + "'. " + usage);
     }
     if (a.perf_run_seconds > 0 && a.perf_log.empty()) return fail(ErrorCode::InvalidArgument, "--perf-run needs --perf-log");
+    if (a.perf_ticks && !(a.perf_run_seconds > 0)) return fail(ErrorCode::InvalidArgument, "--perf-ticks needs --perf-run");
+    if (a.hidden && !(a.perf_run_seconds > 0)) return fail(ErrorCode::InvalidArgument, "--hidden is for a timed run: it needs --perf-run and --perf-log");
     if (headless_only && !a.headless) return fail(ErrorCode::InvalidArgument, "--scene, --ticks, --input, --state, --state-every, --capture and --capture-tick need --headless");
     if (a.headless) {
         if (!a.game_log.empty() || !a.perf_log.empty() || !a.ui_map.empty() || !a.capture_dir.empty())
@@ -173,9 +185,23 @@ Result<Arguments> parse_arguments(int argc, wchar_t **argv) {
         if (a.capture_tick > a.ticks)
             return fail(ErrorCode::InvalidArgument, "--capture-tick " + std::to_string(a.capture_tick) + " is after the last tick, " + std::to_string(a.ticks) + (ticks_given ? "" : " (--ticks' default)"));
         if (a.state_every > a.ticks) return fail(ErrorCode::InvalidArgument, "--state-every is more than --ticks");
+    } else {
+        // The logs are tried before the window opens, so a run whose log cannot be kept fails at once, saying why, as the
+        // editor's does (Milestone 12, fix F3); a file the try made is removed again.
+        for (const auto &[option, file] : {std::pair{"--perf-log", &a.perf_log}, std::pair{"--game-log", &a.game_log}}) {
+            if (file->empty()) continue;
+            std::error_code ec;
+            const bool existed = fs::exists(*file, ec);
+            if (!std::ofstream(*file, std::ios::app))
+                return fail(ErrorCode::InvalidArgument, std::string(option) + " cannot write " + path_text(*file) + ": its folder does not exist or cannot be written");
+            if (!existed) fs::remove(*file, ec);
+        }
     }
     return a;
 }
+
+// The size a hidden timed run draws at: the 1080p the milestone's targets are judged at.
+constexpr int hidden_width = 1920, hidden_height = 1080;
 
 // The window and ImGui, torn down in reverse.
 struct Host {
@@ -389,7 +415,9 @@ int run_headless_player(const Arguments &args, const fs::path &exe, LogFile &log
     if (!args.input.empty()) {
         const auto text = read_text_file(args.input);
         if (!text) return failed("The input file " + path_text(args.input) + " cannot be read");
-        auto parsed = InputScript::parse(*text, args.ticks, gameplay::effective_bindings(files.value().settings.input));
+        const auto &settings = files.value().settings;
+        auto parsed = InputScript::parse(*text, args.ticks, gameplay::effective_bindings(settings.input),
+                                         std::make_shared<const gameplay::TouchLayout>(gameplay::effective_touch_layout(settings.touch, settings.input)));
         if (!parsed) return failed(path_text(args.input) + ": " + parsed.error().message);
         options.input = std::move(parsed.value());
     }
@@ -456,38 +484,52 @@ int run_player(int argc, wchar_t **argv) {
     };
     // A headless run never shows a dialog, even for arguments it cannot read. Nor does a run asked for none, or one
     // given a headless switch by mistake: both come from scripts and tests, where a dialog would sit on someone's
-    // screen and hold the run until it is clicked.
+    // screen and hold the run until it is clicked. A hidden run shows nothing at all.
     const auto given = [&](std::initializer_list<std::wstring_view> names) {
         return std::any_of(argv + 1, argv + argc, [&](const wchar_t *arg) { return std::ranges::find(names, std::wstring_view(arg)) != names.end(); });
     };
     if (given({L"--headless"})) attach_console();
-    if (given({L"--headless", L"--no-dialogs", L"--scene", L"--ticks", L"--input", L"--state", L"--state-every", L"--capture", L"--capture-tick"})) dialogs = false;
+    if (given({L"--headless", L"--no-dialogs", L"--hidden", L"--scene", L"--ticks", L"--input", L"--state", L"--state-every", L"--capture", L"--capture-tick"})) dialogs = false;
 
     auto parsed = parse_arguments(argc, argv);
     if (!parsed) return fatal(parsed.error().message);
     const Arguments args = parsed.value();
     if (args.headless) return run_headless_player(args, exe, log);
     dialogs = dialogs && !args.no_dialogs;
+    if (args.hidden) {
+        // Run by scripts on a desktop someone is using: a crash or an abort must not put up a dialog either.
+        SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+        _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+    }
 
     // The game's files: its pack, or a project folder.
     auto files = !args.project.empty() ? open_game_folder(args.project) : open_game_pack(args.pack.empty() ? exe_folder / (exe.stem().wstring() + L".pak") : args.pack);
     if (!files) {
         auto early = !args.user_dir.empty() ? Result<fs::path>(args.user_dir) : default_user_folder(exe_name);
-        if (early) open_log(early.value(), exe_name + " could not start");
+        if (early && (!args.hidden || !args.user_dir.empty())) open_log(early.value(), exe_name + " could not start");
         return fatal(files.error().message);
     }
     const auto &project = files.value().settings;
     title = project.name;
-    auto user_folder = !args.user_dir.empty() ? Result<fs::path>(args.user_dir) : default_user_folder(project.name);
+    // A hidden run neither reads the person's settings nor leaves anything in their folders: only a --user-dir gets a log.
+    auto user_folder = !args.user_dir.empty() ? Result<fs::path>(args.user_dir)
+                       : args.hidden          ? Result<fs::path>(fail(ErrorCode::NotFound, "A hidden run without --user-dir keeps no log"))
+                                              : default_user_folder(project.name);
     open_log(user_folder ? user_folder.value() : fs::path{}, project.name + " " + project.version + ", from " + files.value().where);
-    if (!user_folder) log.write("warning", user_folder.error().message + "; settings will not be kept");
+    if (!user_folder && !args.hidden) log.write("warning", user_folder.error().message + "; settings will not be kept");
 
     // The person's settings over the game's own.
     std::vector<std::string> problems;
-    UserSettings settings = user_folder ? load_user_settings(user_folder.value(), default_user_settings(project), &problems) : default_user_settings(project);
+    UserSettings settings = user_folder && !args.hidden ? load_user_settings(user_folder.value(), default_user_settings(project), &problems) : default_user_settings(project);
     for (const auto &p : problems) log.write("warning", "settings.ini: " + p);
+    if (args.hidden) {
+        settings.width = hidden_width;
+        settings.height = hidden_height;
+        settings.fullscreen = false;
+        settings.vsync = false;
+    }
     const auto save_settings = [&] {
-        if (!user_folder) return;
+        if (!user_folder || args.hidden) return;
         if (const auto saved = save_user_settings(user_folder.value(), settings); !saved) log.write("warning", saved.error().message);
     };
 
@@ -520,11 +562,23 @@ int run_player(int argc, wchar_t **argv) {
     // A timed run has nobody at the controls, so it leaves the keyboard with whatever has it.
     const bool automated = args.perf_run_seconds > 0;
     if (automated) glfwWindowHint(GLFW_FOCUS_ON_SHOW, GLFW_FALSE);
+    if (args.hidden) {
+        // No frame either: Windows keeps a framed window within the screen, and this one is 1920 x 1080 on any screen.
+        glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
+        glfwWindowHint(GLFW_DECORATED, GLFW_FALSE);
+    }
     host.window = glfwCreateWindow(settings.width, settings.height, project.name.c_str(), nullptr, nullptr);
     if (!host.window) return fatal("The game's window could not be made.");
-    apply_window_mode(host.window, settings);
-    glfwShowWindow(host.window);
-    if (!automated) glfwFocusWindow(host.window);
+    if (!args.hidden) {
+        apply_window_mode(host.window, settings);
+        glfwShowWindow(host.window);
+        if (!automated) glfwFocusWindow(host.window);
+    } else {
+        int made_width = 0, made_height = 0;
+        glfwGetFramebufferSize(host.window, &made_width, &made_height);
+        if (made_width != hidden_width || made_height != hidden_height)
+            return fatal("--hidden: the window came out " + std::to_string(made_width) + "x" + std::to_string(made_height) + ", not 1920x1080, so its times would not be 1080p's");
+    }
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -568,6 +622,7 @@ int run_player(int argc, wchar_t **argv) {
     if (!args.game_log.empty()) state_log.out.open(args.game_log);
     PerformanceLog performance;
     std::optional<std::chrono::steady_clock::time_point> perf_run_start;
+    bool ended_by_ticks = false;
     std::uint64_t rendered = 0;
     std::string last_frame_error;
     int captures = 0;
@@ -575,7 +630,7 @@ int run_player(int argc, wchar_t **argv) {
     // does just after the window changes to fullscreen.
     bool capture_asked = false;
     auto last = std::chrono::steady_clock::now();
-    log.write("info", "Window " + std::to_string(settings.width) + "x" + std::to_string(settings.height) + (settings.fullscreen ? ", fullscreen" : ", windowed") +
+    log.write("info", "Window " + std::to_string(settings.width) + "x" + std::to_string(settings.height) + (args.hidden ? ", hidden" : settings.fullscreen ? ", fullscreen" : ", windowed") +
                           (settings.vsync ? ", vsync on" : ", vsync off"));
 
     while (!game.quit()) {
@@ -593,11 +648,17 @@ int run_player(int argc, wchar_t **argv) {
         }
         if (automated) {
             if (!perf_run_start && rendered >= 120) { // Two seconds in: the scene's models and textures are on the GPU.
-                if (const auto played = game.choose(Choice::Play); !played) return fatal("--perf-run could not start the game: " + played.error().message);
+                // A run of its own, not the one behind the start screen, so the log has the run's first frames.
+                if (const auto played = game.play_afresh(); !played) return fatal("--perf-run could not start the game: " + played.error().message);
                 const auto startup = performance.startup;
                 performance = PerformanceLog{};
                 performance.startup = startup;
-                perf_run_start = now;
+                performance.play_start = game.run_start_time();
+                game.reset_frame_timing();
+                perf_run_start = std::chrono::steady_clock::now();
+            } else if (perf_run_start && args.perf_ticks && game.timing().ticks >= args.perf_ticks) {
+                ended_by_ticks = true;
+                break;
             } else if (perf_run_start && now - *perf_run_start >= std::chrono::duration<double>(args.perf_run_seconds)) break;
         }
         if (input.captured) game.set_input(input.feed(host.window, game.game(), std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed)));
@@ -767,7 +828,7 @@ int run_player(int argc, wchar_t **argv) {
         for (const auto &issue : renderer->take_issues()) log.write("warning", issue);
         if (drawn) ++rendered;
         performance.rendered(drawn, std::chrono::steady_clock::now() - render_start, update_took, scripts_took, render_start - build_start, renderer->stats(),
-                             game.run().physics().diagnostics().world.body_count, game.run().animation().stats().animators);
+                             game.run().physics().body_count(), game.run().animation().stats().animators);
         if (rendered == 1 && drawn && !perf_run_start) {
             performance.startup = std::chrono::steady_clock::now() - program_start;
             log.write("info", "First frame after " + std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(performance.startup).count()) + " ms");
@@ -778,11 +839,15 @@ int run_player(int argc, wchar_t **argv) {
     if (!game.quit()) (void)game.choose(Choice::Quit); // Closed from the window: the scripts still hear on_stop.
     for (const auto &m : game.take_messages()) log.write("game", m);
     if (!args.perf_log.empty()) {
-        performance.write(args.perf_log, game.timing(), game.run().scripts() ? game.run().scripts()->runtime().instances().size() : 0);
+        if (!performance.write(args.perf_log, game.timing(), game.run().scripts() ? game.run().scripts()->runtime().instances().size() : 0, &game.frame_timing())) {
+            log.write("error", "--perf-log could not be written to " + path_text(args.perf_log));
+            return 1;
+        }
         std::ofstream more(args.perf_log, std::ios::app);
         int width = 0, height = 0;
         glfwGetFramebufferSize(host.window, &width, &height);
-        more << "window " << width << 'x' << height << "\nvsync " << (settings.vsync ? 1 : 0) << '\n';
+        more << "window " << width << 'x' << height << "\nhidden " << (args.hidden ? 1 : 0) << "\nvsync " << (settings.vsync ? 1 : 0) << '\n';
+        if (args.perf_ticks) more << "perf_ticks_asked " << args.perf_ticks << "\nperf_run_ended_by " << (ended_by_ticks ? "ticks" : "seconds") << '\n';
         if (perf_run_start)
             more << "perf_run_s " << std::chrono::duration<double>(std::chrono::steady_clock::now() - *perf_run_start).count() << "\nphase "
                  << (game.game() ? gameplay::to_string(game.game()->phase()) : "none") << '\n';
@@ -798,7 +863,7 @@ int wmain(int argc, wchar_t **argv) {
     } catch (const std::exception &e) {
         const std::string message = std::string("The game stopped because of an error: ") + e.what();
         std::fprintf(stderr, "%s\n", message.c_str());
-        if (std::none_of(argv + 1, argv + argc, [](const wchar_t *arg) { return std::wstring_view(arg) == L"--no-dialogs" || std::wstring_view(arg) == L"--headless"; }))
+        if (std::none_of(argv + 1, argv + argc, [](const wchar_t *arg) { return std::wstring_view(arg) == L"--no-dialogs" || std::wstring_view(arg) == L"--headless" || std::wstring_view(arg) == L"--hidden"; }))
             MessageBoxW(nullptr, wide(message).c_str(), L"Error", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
         return 1;
     }

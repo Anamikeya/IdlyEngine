@@ -1,0 +1,17 @@
+gameplay_tests: [PASS] a_full_horde_counts_spawns_refused_and_max_alive_past_the_cap_is_an_issue (3.40 ms)
+gameplay_tests: [PASS] spawn_horde_from_empty_past_the_cap_makes_4096_and_counts_the_rest (7.55 ms)
+animation_tests: [PASS] clip_events_past_the_queue_limit_are_dropped_oldest_first_and_counted (9.81 ms)
+runtime_tests: [PASS] a_run_in_slow_motion_says_so_once_and_counts_the_time_it_dropped (10.58 ms)
+runtime_tests: [PASS] slow_frames_say_slow_motion_once_a_few_have_taken_five_seconds (9.08 ms)
+runtime_tests: [PASS] a_full_horde_is_a_warning_of_the_run_once (17.60 ms)
+runtime_tests: [PASS] particles_past_what_a_frame_draws_are_a_content_problem (73.06 ms)
+networking_tests: [PASS] utf8_prefix_never_splits_a_character (0.00 ms)
+networking_tests: [PASS] player_and_beacon_names_are_cut_on_a_character_edge (0.04 ms)
+networking_tests: [PASS] beacon_listener_forgets_games_not_heard_for_a_minute (96.27 ms)
+editor_limits_tests: [PASS] undo_history_warns_once_when_its_oldest_step_drops (106.41 ms)
+editor_limits_tests: [PASS] a_run_s_warnings_reach_the_editor_once (14.87 ms)
+engine_renderer_tests: PASS light limits
+
+After the review (2026-12-22): two more cases, run in the full suite (100% tests passed, 0 tests failed out of 1036):
+ 5/1036 Test #489: networking_tests.beacon_listener_keeps_at_most_its_cap_dropping_the_one_heard_longest_ago .................................... Passed 1.09 sec
+ 45/1036 Test #888: editor_limits_tests.undo_history_warns_once_when_its_oldest_material_edit_drops .............................................. Passed 0.14 sec

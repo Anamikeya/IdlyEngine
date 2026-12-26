@@ -1,0 +1,6 @@
+10000 entities: one live drag step and dirty check take 0.00281 ms
+20000 pieces: one live drag step and dirty check take 0.00312 ms (0.00309 and 3e-05); select 0.01, start 0.0107, let go 0.0032, one frame's snapshot 18.7749, one pick 0.7894 ms
+10000 entities: one live drag step and dirty check take 0.002725 ms
+20000 pieces: one live drag step and dirty check take 0.003005 ms (0.00299 and 1.5e-05); select 0.0122, start 0.0161, let go 0.0032, one frame's snapshot 25.3153, one pick 0.7623 ms
+10000 entities: one live drag step and dirty check take 0.002735 ms
+20000 pieces: one live drag step and dirty check take 0.00304 ms (0.003015 and 2.5e-05); select 0.0091, start 0.0101, let go 0.0015, one frame's snapshot 18.7477, one pick 0.7384 ms

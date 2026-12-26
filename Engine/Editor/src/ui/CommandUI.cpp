@@ -158,7 +158,14 @@ void EditorUI::bind_commands() {
         const auto *text = ImGui::GetClipboardText();
         report(session.paste(text ? text : ""), "Pasted");
     });
-    bind("Edit.Group", [this] { report(session.group_selection(), "Grouped"); }, selected);
+    bind("Edit.Group", [this] { report(session.group_selection(), "Grouped"); }, [this] { return session.selection() != 0 && session.selected().instances().empty(); });
+    bind("Edit.BreakOutInstances", [this] { report(session.break_out_instances(), "Instances are entities now"); }, [this] { return !session.selected().instances().empty(); });
+    bind("Edit.GatherInstances", [this] { report(session.gather_into_set(), "Gathered into an instance set"); }, [this] {
+        // At least one that is not a set yet; what else it takes is said when it refuses.
+        if (playing() || !session.selected().instances().empty()) return false;
+        const auto &items = session.selected().items();
+        return std::ranges::any_of(items, [this](EntityId id) { const auto e = session.scene().view(id); return e && e->get<MeshComponent>() && !e->get<InstancesComponent>(); });
+    });
     bind("Edit.Rename", [this] {
         if (const auto record = session.scene().inspect(session.selection())) {
             std::snprintf(rename_text.data(), rename_text.size(), "%s", record->name.c_str());
@@ -204,6 +211,7 @@ void EditorUI::bind_commands() {
         const auto meta = selected_asset_meta();
         if (meta->type == assets::AssetType::Effect) report(session.assign_effect(session.selection(), selected_asset), "Effect assigned to the selected entity");
         else if (meta->type == assets::AssetType::Script) report(session.assign_script(session.selection(), selected_asset), "Script assigned to the selected entity");
+        else if (meta->type == assets::AssetType::AnimGraph) report(session.assign_graph(session.selection(), selected_asset), "Animation graph given to the selected entity's Animator");
         else report(meta->type == assets::AssetType::Material ? session.assign_material(session.selection(), selected_asset) : session.assign_asset(session.selection(), selected_asset), "Asset assigned to the selected entity");
     }, [this, selected_asset_meta] { const auto meta = selected_asset_meta(); return meta && session.selection() && meta->type != assets::AssetType::Environment; });
     bind("Asset.AddToScene", [this] { report(session.place_asset(selected_asset), "Added to the scene"); }, [selected_asset_meta] {
@@ -212,11 +220,12 @@ void EditorUI::bind_commands() {
     });
     bind("Asset.Edit", [this, selected_asset_meta] {
         if (selected_asset_meta()->type == assets::AssetType::Effect) { show_effect = true; ImGui::SetWindowFocus("Effect Editor"); }
-        else if (selected_asset_meta()->type == assets::AssetType::Script) open_script(selected_asset);
+        else if (selected_asset_meta()->type == assets::AssetType::Script || selected_asset_meta()->type == assets::AssetType::AnimGraph) open_script(selected_asset);
         else { show_material = true; ImGui::SetWindowFocus("Material Editor"); }
     }, [selected_asset_meta] {
         const auto meta = selected_asset_meta();
-        return meta && (meta->type == assets::AssetType::Material || meta->type == assets::AssetType::Effect || meta->type == assets::AssetType::Script);
+        return meta && (meta->type == assets::AssetType::Material || meta->type == assets::AssetType::Effect || meta->type == assets::AssetType::Script ||
+                        meta->type == assets::AssetType::AnimGraph);
     });
     bind("Script.Save", [this] { save_open_script(); }, [this] { return script_edit.text != nullptr; });
     bind("Script.OpenExternal", [this] { open_script_externally(); }, [this] { return !script_edit.id.is_null(); });
@@ -252,7 +261,7 @@ void EditorUI::bind_commands() {
     bind("Edit.Deselect", [this] { session.select(0); }, selected);
     bind("Edit.SnapToFloor", [this] { report(session.snap_selection_to_floor(*frame), "Snapped to the floor"); }, [this] { return session.selection() != 0 && frame != nullptr; });
     bind("Edit.Hide", [this] { session.hide_selection(); log("Hidden in the editor. Ctrl+H shows everything again."); }, [this] { return session.selection() != 0 && !playing(); });
-    bind("Edit.UnhideAll", [this] { session.unhide_all(); log("Everything is shown again"); }, [this] { return !session.view_state().hidden.empty() && !playing(); });
+    bind("Edit.UnhideAll", [this] { session.unhide_all(); log("Everything is shown again"); }, [this] { return session.anything_hidden() && !playing(); });
     // ---- Create ----
     bind("Create.Cube", [this] { spawn("Cube", {MeshComponent{BuiltinMesh::Cube}, {}, {}}); });
     bind("Create.Sphere", [this] { spawn("Sphere", {MeshComponent{BuiltinMesh::Sphere}, {}, {}}); });
@@ -482,6 +491,8 @@ void EditorUI::main_menu() {
         command_item("Edit.Redo", redo_label.c_str());
         ImGui::Separator();
         for (const auto *id : {"Edit.Copy", "Edit.Paste", "Edit.Duplicate", "Edit.Delete", "Edit.Rename", "Edit.Group", "Edit.MoveToRoot", "Edit.SnapToFloor"}) command_item(id);
+        ImGui::Separator();
+        for (const auto *id : {"Edit.BreakOutInstances", "Edit.GatherInstances"}) command_item(id);
         ImGui::Separator();
         for (const auto *id : {"Edit.SelectAll", "Edit.Deselect"}) command_item(id);
         ImGui::Separator();
@@ -876,15 +887,13 @@ std::string EditorUI::ragdoll_fields() const {
     const auto id = session.selection();
     const auto record = session.scene().inspect(id);
     const auto &ragdoll = record ? record->components.ragdoll : std::nullopt;
-    std::size_t with = 0;
-    for (const auto &e : session.scene().snapshot().entities) with += e.components.ragdoll.has_value();
     const auto plan = ragdoll ? session.ragdoll_plan(id) : std::nullopt;
     double top = -1e9;
     for (const auto &line : session.bone_lines(id)) top = std::max({top, line.from.y, line.to.y});
     char height[32] = "-";
     if (top > -1e9) std::snprintf(height, sizeof height, "%.3f", top);
     const auto d = session.physics_bridge().diagnostics();
-    return " ragdolls=" + std::to_string(with) + " ragdoll_trigger=" + (ragdoll ? std::to_string(int(ragdoll->trigger)) : std::string("-")) +
+    return " ragdolls=" + std::to_string(session.ragdolls().size()) + " ragdoll_trigger=" + (ragdoll ? std::to_string(int(ragdoll->trigger)) : std::string("-")) +
            " ragdoll_bones=" + (ragdoll ? std::to_string(ragdoll->bones.size()) : std::string("-")) +
            " ragdoll_bodies=" + (plan ? std::to_string(plan->bodies.size()) : std::string("-")) +
            " ragdolled=" + std::to_string(session.ragdolled_entities().size()) + " ragdoll_parts=" + std::to_string(d.ragdoll_parts) +

@@ -1,0 +1,11 @@
+district.scene:
+  1466.2 ms editor_status {} -> {"editor":"engine_editor","project":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-limits-se\\district_20000","scene":"district.scene","scene_file":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-limits-se\\district_20000\\district.scene","dirty":
+  623.7 ms play {} -> {"play_state":"playing","runtime_ticks":0,"game_phase":"playing"}
+  6241.8 ms editor_status {} -> {"editor":"engine_editor","project":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-limits-se\\district_20000","scene":"district.scene","scene_file":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-limits-se\\district_20000\\district.scene","dirty":
+  201.8 ms editor_status {} -> {"editor":"engine_editor","project":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-limits-se\\district_20000","scene":"district.scene","scene_file":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-limits-se\\district_20000\\district.scene","dirty":
+  322.9 ms game_state {} -> {"tick":15,"run_ticks":15,"scene":"district.scene","screen":"playing","paused":false,"game":{"phase":"playing","score":0,"targets_remaining":0,"targets_total":0,"time_remaining":3599.749999995,"time_limit":3600,"ammo":0,"magazine":0,"reserv
+  263.3 ms game_state {} -> {"tick":20,"run_ticks":20,"scene":"district.scene","screen":"playing","paused":false,"game":{"phase":"playing","score":0,"targets_remaining":0,"targets_total":0,"time_remaining":3599.66666666,"time_limit":3600,"ammo":0,"magazine":0,"reserve
+  154.8 ms editor_status {} -> {"editor":"engine_editor","project":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-limits-se\\district_20000","scene":"district.scene","scene_file":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-limits-se\\district_20000\\district.scene","dirty":
+  225.9 ms stop {} -> {"play_state":"editing","runtime_ticks":0,"game_phase":"none"}
+  6514.4 ms editor_status {} -> {"editor":"engine_editor","project":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-limits-se\\district_20000","scene":"district.scene","scene_file":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-limits-se\\district_20000\\district.scene","dirty":
+  248.2 ms editor_status {} -> {"editor":"engine_editor","project":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-limits-se\\district_20000","scene":"district.scene","scene_file":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-limits-se\\district_20000\\district.scene","dirty":

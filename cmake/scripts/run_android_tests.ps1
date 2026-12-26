@@ -13,7 +13,7 @@ param(
 	[string]$OutFile = "",
 	# Folders the tests read by the absolute host paths compiled into them (GAMEENGINE_SAMPLES_DIR and the like). On the
 	# device "D:/AI/..." is a relative path, so each is mirrored at that relative path under the test folder.
-	[string[]]$Mirror = @("Samples", "Tests", "docs")
+	[string[]]$Mirror = @("Samples", "Templates", "Tests", "docs")
 )
 # Continue: Windows PowerShell turns any line a native program writes to stderr (adb's progress) into an error.
 $ErrorActionPreference = "Continue"

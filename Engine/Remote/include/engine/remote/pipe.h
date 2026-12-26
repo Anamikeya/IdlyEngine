@@ -4,7 +4,7 @@
 // editor that says which pipe belongs to which project.
 //
 //   \\.\pipe\GameEngine.Editor.<pid>                    the pipe, made by the editor while MCP control is allowed
-//   %LOCALAPPDATA%\GameEngine\mcp\<pid>.json            {"pid", "pipe", "project", "scene"}, removed when it stops
+//   %LOCALAPPDATA%\GameEngine\mcp\<pid>.json            {"pid", "pipe", "project", "scene", "elevated"}, removed when it stops
 //
 // Messages on the pipe are JSON-RPC 2.0, one a line (jsonrpc.h), at most 16 MiB each.
 #include <engine/core/Result.hpp>
@@ -26,10 +26,24 @@ struct EditorEndpoint {
     std::string pipe;    // UTF-8.
     std::string project; // The project folder, UTF-8; empty when none is open.
     std::string scene;   // The open scene as the project names it; may be empty.
+    // The editor runs as administrator (Milestone 11). Its pipe then refuses a relay that is not elevated too: Windows keeps
+    // a process of lower integrity out of a higher one's objects. Absent in older files: false.
+    bool elevated = false;
 };
 
 std::string editor_pipe_name(std::uint32_t pid);
 std::uint32_t current_process_id();
+// This process runs elevated (as administrator, past UAC).
+bool process_elevated();
+// What the relay says when it cannot reach an editor whose discovery file says it is elevated, and it is not itself.
+std::string elevated_editor_message();
+// The relay's answer when connecting to `endpoint` failed with `error` and the relay is (`relay_elevated`) or is not
+// elevated: the elevation message when Windows refused access (PermissionDenied) to an elevated editor's pipe and the
+// relay is not elevated; otherwise empty.
+std::string access_problem(const EditorEndpoint &endpoint, ErrorCode error, bool relay_elevated);
+// For any other failure but a busy pipe (Conflict) in that case (the pipe is not there yet or has gone, say), a hint the
+// relay appends to its usual answer, since the editor's file says it is elevated; otherwise empty.
+std::string elevated_editor_hint(const EditorEndpoint &endpoint, ErrorCode error, bool relay_elevated);
 // `path` as UTF-8, made absolute against this process's working directory and normalized; empty stays empty. Discovery
 // files and editor_status say a project this way, since the relay resolves paths against a working directory of its own.
 std::string absolute_utf8(const std::filesystem::path &path);

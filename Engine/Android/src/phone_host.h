@@ -27,9 +27,12 @@ struct PhoneGraphics {
 	bool fxaa = true;
 	int shadows = 1;             // The most a scene gets: engine::ShadowQuality as a number, 0 (off) to 3.
 	double shadow_distance = 30; // The furthest shadows reach, in metres.
-	bool autopilot = false;      // The game plays itself, where it can (for measuring).
+	bool autopilot = false;      // The game plays itself, where it can (for measuring); where it cannot, Play is pressed for it.
+	int skinned = -1;            // Of a horde, the nearest agents drawn with a skeleton of their own; -1 leaves the engine's number.
+	std::string scene;           // The scene the game opens with, by its name in Game.project; empty for the game's own.
 };
-// The defaults, changed by the intent's extras: -e scale 0.6 -e msaa 1 -e fxaa 0 -e shadows 0..3 -e autopilot 1.
+// The defaults, changed by the intent's extras: -e scale 0.6 -e msaa 1 -e fxaa 0 -e shadows 0..3 -e autopilot 1, and since
+// Milestone 12, for the engine's own game host only, -e scene district_2000.scene -e skinned 0..4096.
 PhoneGraphics phone_graphics(android_app *activity);
 std::string describe(const PhoneGraphics &);
 

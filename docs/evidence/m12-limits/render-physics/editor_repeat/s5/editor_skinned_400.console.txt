@@ -1,0 +1,11 @@
+skinned_400: exit 0, wall 3615 ms, peak working set 353 MiB, fps_mean 60.4948, frame_ms_mean 16.5303, frame_ms_p99 23.8, cpu_frame_ms_mean 15.4968, gpu_frame_ms_mean 14.7851, render_submit_ms_mean 2.9891, ui_and_snapshot_ms_mean 5.31248, update_ms_mean 0.854656, physics_step_ms_mean 0.00341803, physics_step_ms_max 0.0124, animation_tick_ms_mean 1.33523, animation_tick_ms_max 2.0403, particle_update_ms_mean 0.000386, particles_drawn_mean 0, particles_drawn_peak 0, skinned_objects_peak 400, animators_peak 400, bodies 0, objects 401, primitives 801, lights 1, frames_over_100ms 0, startup_ms 366.097, ticks 61
+
+distinct stdout/stderr lines (count x line):
+1 x FEngine (64 bits) created at 00000221255A2A50 (threading is enabled)
+1 x [NVIDIA Corporation], [NVIDIA GeForce RTX 3080/PCIe/SSE2], [4.5.0 NVIDIA 576.28], [4.50 NVIDIA]
+1 x Feature level: 3
+1 x Active workarounds: 
+1 x allow_read_only_ancillary_feedback_loop
+1 x Backend feature level: 3
+1 x FEngine feature level: 1
+1 x Editor stopped cleanly.

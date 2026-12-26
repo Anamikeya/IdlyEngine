@@ -157,9 +157,11 @@ void CharacterMover::tick(ScenePhysics& physics, EntityId self, V position, V wi
 		return;
 	}
 	const float h = float(dt);
-	// Ragdolls and debris are visual leftovers; the character walks through them.
+	// Ragdolls and debris are visual leftovers; the character walks through them. A slope of max_slope itself can be
+	// walked (Milestone 11): a normal Box3D gives for exactly that angle can be a rounding below its cosine, so the limit
+	// is a hundred-thousandth lower (under a thousandth of a degree).
 	const Query q{physics, *capsule, {~std::uint64_t{0}, ~(physics::ragdoll_category | physics::debris_category), self},
-		float(std::cos(settings_.max_slope * std::numbers::pi / 180)), float(std::max(settings_.step_height, 0.0))};
+		float(std::cos(settings_.max_slope * std::numbers::pi / 180)) - 1e-5f, float(std::max(settings_.step_height, 0.0))};
 
 	// A jump needs the ground, or to have left it less than coyote_time ago; a press waits jump_buffer for the ground.
 	const bool was_grounded = s.grounded;
@@ -276,9 +278,9 @@ void CharacterMover::tick(ScenePhysics& physics, EntityId self, V position, V wi
 		v.y = 0;
 	}
 
-	// Turn towards where it goes.
+	// Turn towards where it goes, unless it keeps its facing.
 	const float flat = std::sqrt(v.x * v.x + v.z * v.z);
-	if (flat > 0.1f && settings_.turn_rate > 0) {
+	if (settings_.turn && flat > 0.1f && settings_.turn_rate > 0) {
 		const double turn = std::remainder(std::atan2(double(v.x), double(v.z)) - s.yaw, 2 * std::numbers::pi);
 		const double most_turn = settings_.turn_rate * dt;
 		s.yaw = std::remainder(s.yaw + std::clamp(turn, -most_turn, most_turn), 2 * std::numbers::pi);
@@ -287,9 +289,23 @@ void CharacterMover::tick(ScenePhysics& physics, EntityId self, V position, V wi
 	s.position = p;
 	s.velocity = v;
 	s.grounded = footing.grounded;
+	s.air_time = footing.grounded ? 0.0 : s.air_time + dt;
 	s.ground_normal = footing.normal;
 	s.ground = footing.grounded ? footing.entity : 0;
 	s.jumped = jumped;
+}
+
+void CharacterMover::teleport(V position)
+{
+	auto& s = state_;
+	s.position = position;
+	s.velocity = {};
+	s.ground_normal = {0, 1, 0};
+	s.coyote = s.buffer = 0;
+	s.grounded = false;
+	s.air_time = 0;
+	s.ground = 0;
+	s.jumped = s.stepped = false;
 }
 
 } // namespace engine::gameplay

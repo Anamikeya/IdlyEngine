@@ -10,6 +10,7 @@
 #include "touch_input.h"
 
 #include <engine/gameplay/input.h>
+#include <engine/gameplay/touch_controls.h>
 #include <engine/player/game_hud.h>
 #include <engine/player/player_game.h>
 #include <engine/renderer/DesktopRenderer.hpp>
@@ -17,6 +18,7 @@
 #include <android/configuration.h>
 #include <android/log.h>
 #include <android/native_window.h>
+#include <android/window.h>
 #include <android_native_app_glue.h>
 #include <imgui.h>
 
@@ -46,27 +48,19 @@ void error(const std::string &text) { log_line(ANDROID_LOG_ERROR, text); }
 
 constexpr ImU32 white = IM_COL32(240, 244, 250, 255), dim = IM_COL32(190, 200, 215, 255);
 
-// An on-screen button: a circle that holds a device code of the game's input map down while a finger is on it.
-struct TouchButton {
-	const char *label;
-	int code;
-	ImVec2 centre;
-	float radius;
-	bool held;
-};
-
 struct Host {
 	android_app *app = nullptr;
 	fs::path storage;
 	std::unique_ptr<PlayerGame> game;
 	std::unique_ptr<renderer::DesktopRenderer> renderer;
 	TouchInput touch;
-	// The touch controls, laid out each frame for the window: the actions they make, the buttons, the pause button.
+	// The touch controls (Milestone 11): the game's own layout and bindings, placed each frame for the window, and the
+	// pause button. `bindings` and `layout` are what `map` and `controls` were made from.
 	gameplay::InputMap map = gameplay::InputMap::shooter_defaults();
-	std::vector<TouchButton> buttons;
+	gameplay::TouchControls controls{gameplay::shooter_touch_layout()};
+	std::shared_ptr<const gameplay::InputBindings> bindings;
+	std::shared_ptr<const gameplay::TouchLayout> layout;
 	ImVec2 pause_min{}, pause_max{};
-	ImVec2 move_hint{};
-	float stick_radius = 140;
 	bool controls_live = false;
 	std::string fatal; // Shown in place of the game when it cannot run.
 	float density = 2;  // Android's density, 1 at 160 dpi.
@@ -76,7 +70,13 @@ struct Host {
 	std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now(), last = started;
 	std::uint64_t frames = 0, fps_frames = 0;
 	std::chrono::steady_clock::time_point fps_from = std::chrono::steady_clock::now();
+	// Over the fps window (Milestone 12, slice 9): where the thread's time went, the longest time between two frames
+	// drawn, and the ticks run before it.
+	double update_ms = 0, ui_ms = 0, build_ms = 0, render_ms = 0, slowest_ms = 0;
+	std::chrono::steady_clock::time_point last_drawn{};
+	std::uint64_t ticks_before = 0;
 	bool first_frame_logged = false;
+	bool autoplay = false; // The autopilot has yet to press Play.
 
 	~Host()
 	{
@@ -106,6 +106,15 @@ std::string unpack(Host &host)
 	return {};
 }
 
+// The game opening with another of its scenes than Game.project's start scene, when one was asked for.
+GameFiles with_scene(GameFiles files, const std::string &scene)
+{
+	if (!scene.empty()) {
+		files.settings.start_scene = scene;
+	}
+	return files;
+}
+
 void start_imgui(Host &host)
 {
 	IMGUI_CHECKVERSION();
@@ -131,27 +140,34 @@ void start_imgui(Host &host)
 }
 
 // ---- Touch controls ------------------------------------------------------------------------------------------------
-// While the game plays: the left part of the screen is a floating move stick (WASD; pushed to the rim forward, it
-// sprints), a drag on the right turns the view, and the buttons sit bottom right: Fire, Jump, Reload and Use (E).
-// A finger on Fire that slides also turns the view, so one thumb aims and shoots.
+// While the game plays, the game's own touch layout (Game.project's touch lines, or one made from its bindings; the
+// shooter's FIRE, JUMP, RELOAD and USE where they always were): a floating move stick on one side, a drag on the rest
+// that turns the view, the buttons bottom right. A finger on a button that slides also turns the view, so one thumb
+// aims and shoots. gameplay::TouchControls makes the game's input from the fingers; the host only places and draws.
+
+// The game's bindings and layout, when they are not the ones the map and controls were made from: the game opened, or
+// it changed them.
+void use_game_input(Host &host, const PlayerGame &game)
+{
+	if (game.input_bindings() != host.bindings) {
+		host.bindings = game.input_bindings();
+		host.map = gameplay::InputMap(*host.bindings);
+	}
+	if (game.touch_layout() != host.layout) {
+		host.layout = game.touch_layout();
+		host.controls = gameplay::TouchControls(*host.layout);
+		host.touch.reset();
+	}
+}
 
 void layout_controls(Host &host, float width, float height)
 {
-	using namespace gameplay::code;
 	const float u = host.density; // One dp.
-	host.stick_radius = 55 * u;
-	host.touch.set_stick_radius(host.stick_radius);
+	host.controls.arrange(width, height, u);
+	host.touch.set_stick_radius(host.controls.stick_radius());
 	const float s = 44 * u, margin = 12 * u;
 	host.pause_min = {width - s - margin, margin};
 	host.pause_max = {width - margin, margin + s};
-	host.move_hint = {95 * u, height - 95 * u};
-	const auto at = [&](float right, float bottom) { return ImVec2{width - right * u, height - bottom * u}; };
-	host.buttons = {
-		{"FIRE", mouse_left, at(78, 92), 42 * u, false},
-		{"JUMP", space, at(168, 52), 28 * u, false},
-		{"RELOAD", r, at(162, 138), 26 * u, false},
-		{"USE", e, at(78, 182), 24 * u, false},
-	};
 }
 
 TouchRole classify_touch(const Host &host, float x, float y)
@@ -162,73 +178,57 @@ TouchRole classify_touch(const Host &host, float x, float y)
 	if (x >= host.pause_min.x && x <= host.pause_max.x && y >= host.pause_min.y && y <= host.pause_max.y) {
 		return TouchRole::Ui;
 	}
-	for (const auto &b : host.buttons) {
-		const float dx = x - b.centre.x, dy = y - b.centre.y, reach = b.radius * 1.2f;
-		if (dx * dx + dy * dy <= reach * reach) {
-			return TouchRole::Button;
-		}
-	}
-	const float width = host.app->window ? float(ANativeWindow_getWidth(host.app->window)) : 0.0f;
-	return x < width * 0.42f ? TouchRole::MoveStick : TouchRole::Look;
+	return host.controls.classify(x, y);
 }
 
-// The touches to the game's actions and view, once a frame before it advances.
-void feed_controls(Host &host, PlayerGame &game)
+// The touches to the game's actions, axes and view, once a frame before it advances; the look turns the view as the
+// Windows player's GameInput::apply does.
+void feed_controls(Host &host, PlayerGame &game, double seconds)
 {
-	using namespace gameplay::code;
-	const Stick &stick = host.touch.move();
-	constexpr float dead = 0.35f;
-	host.map.set(a, stick.held && stick.dx < -dead);
-	host.map.set(d, stick.held && stick.dx > dead);
-	host.map.set(w, stick.held && stick.dy < -dead);
-	host.map.set(s, stick.held && stick.dy > dead);
-	host.map.set(left_shift, stick.held && stick.amount > 0.97f && stick.dy < -0.7f);
-
-	const auto held = host.touch.buttons_held();
-	const auto taps = host.touch.take_button_taps();
-	const auto inside = [](const TouchButton &b, const Point &p) {
-		const float dx = p.x - b.centre.x, dy = p.y - b.centre.y, reach = b.radius * 1.2f;
-		return dx * dx + dy * dy <= reach * reach;
-	};
-	for (auto &b : host.buttons) {
-		b.held = std::any_of(held.begin(), held.end(), [&](const Point &p) { return inside(b, p); });
-		const bool tapped = std::any_of(taps.begin(), taps.end(), [&](const Point &p) { return inside(b, p); });
-		if (tapped && !b.held) {
-			host.map.set(b.code, true); // Down and up within one frame: still a press for the next tick.
-		}
-		host.map.set(b.code, b.held);
-	}
-
-	const Point turn = host.touch.take_look();
+	host.controls.feed(host.touch, host.map);
+	const auto input = host.map.take(seconds);
 	if (auto *g = game.game()) {
-		// Pixels to the game's mouse units: a drag across a 160 dp hand-width turns about 50 degrees.
-		const double k = 2.5 / double(host.density);
-		g->look(double(turn.x) * k, double(turn.y) * k);
+		g->look(input.look_x, input.look_y);
 	}
-	game.set_input(host.map.take());
+	game.set_input(input);
 }
 
-void draw_controls(Host &host, ImDrawList *draw)
+// The ten seconds the next fps line speaks of begin now.
+void begin_fps_window(Host &host)
 {
-	const float u = host.density;
-	const Stick &stick = host.touch.move();
-	if (stick.held) {
-		const ImVec2 c{stick.centre_x, stick.centre_y};
-		draw->AddCircleFilled(c, host.stick_radius, IM_COL32(20, 26, 36, 90), 48);
-		draw->AddCircle(c, host.stick_radius, IM_COL32(230, 236, 245, 120), 48, 2 * u);
-		draw->AddCircleFilled({c.x + stick.dx * host.stick_radius, c.y + stick.dy * host.stick_radius}, 24 * u,
-			IM_COL32(230, 236, 245, 170), 32);
-	} else {
-		draw->AddCircle(host.move_hint, host.stick_radius, IM_COL32(230, 236, 245, 60), 48, 2 * u);
-		draw->AddCircleFilled(host.move_hint, 20 * u, IM_COL32(230, 236, 245, 50), 32);
-		hud_centered(draw, {host.move_hint.x, host.move_hint.y + host.stick_radius + 10 * u}, 11 * u,
-			IM_COL32(230, 236, 245, 110), "MOVE");
+	host.fps_from = std::chrono::steady_clock::now();
+	host.fps_frames = 0;
+	host.update_ms = host.ui_ms = host.build_ms = host.render_ms = host.slowest_ms = 0;
+	host.last_drawn = {};
+	host.ticks_before = host.game ? host.game->timing().ticks : 0;
+}
+
+// How fast it has been drawing, for the log: at 60 ticks a second a full window has 600 of them, fewer is slow motion.
+void log_fps(Host &host)
+{
+	const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - host.fps_from).count();
+	const double n = double(std::max<std::uint64_t>(host.fps_frames, 1));
+	std::size_t agents = 0;
+	std::uint64_t ticks = 0;
+	if (host.game) {
+		ticks = host.game->timing().ticks - host.ticks_before;
+		if (const auto *g = host.game->game(); g && g->horde()) {
+			agents = g->horde()->alive();
+		}
 	}
-	for (const auto &b : host.buttons) {
-		draw->AddCircleFilled(b.centre, b.radius, b.held ? IM_COL32(70, 110, 160, 190) : IM_COL32(20, 26, 36, 120), 40);
-		draw->AddCircle(b.centre, b.radius, IM_COL32(230, 236, 245, b.held ? 230 : 140), 40, 2 * u);
-		hud_centered(draw, b.centre, (b.radius > 35 * u ? 15.0f : 11.0f) * u, white, b.label);
+	const auto stats = host.renderer ? host.renderer->stats() : renderer::RendererStats{};
+	char gpu[32] = "GPU time not known"; // The driver need not say; a 0 would read as a measurement.
+	if (stats.gpu_frame_ms > 0) {
+		std::snprintf(gpu, sizeof gpu, "GPU %.1f ms", stats.gpu_frame_ms);
 	}
+	char line[320];
+	std::snprintf(line, sizeof line,
+		"%.1f fps; ms a frame: update %.1f, ui %.1f, build %.1f, render %.1f, slowest frame %.0f; %llu ticks in %.1f s; %zu agents; last frame: %zu "
+		"renderables, %zu instances drawn, %s",
+		double(host.fps_frames) / seconds, host.update_ms / n, host.ui_ms / n, host.build_ms / n, host.render_ms / n, host.slowest_ms,
+		static_cast<unsigned long long>(ticks), seconds, agents, stats.renderables, stats.instances_drawn,
+		gpu);
+	info(line);
 }
 
 // One frame: the game advances, the UI is built over the scene, and the renderer draws both.
@@ -242,7 +242,9 @@ void frame(Host &host)
 	if (width <= 0 || height <= 0) {
 		return;
 	}
-	const auto now = std::chrono::steady_clock::now();
+	using clock = std::chrono::steady_clock;
+	const auto ms_since = [](clock::time_point from) { return std::chrono::duration<double, std::milli>(clock::now() - from).count(); };
+	const auto now = clock::now();
 	const auto elapsed = now - host.last;
 	host.last = now;
 
@@ -254,6 +256,22 @@ void frame(Host &host)
 	io.AddMouseButtonEvent(0, host.touch.ui_down());
 
 	PlayerGame *game = host.game.get();
+	if (game && host.autoplay && host.focused) {
+		// A game that is measured with nobody's finger on it (the phone may refuse touches sent over adb).
+		host.autoplay = false;
+		if (const auto played = game->choose(Choice::Play); !played) {
+			warn("The autopilot could not press Play: " + played.error().message);
+		} else {
+			info("The autopilot pressed Play");
+		}
+		begin_fps_window(host);
+	}
+	if (game) {
+		use_game_input(host, *game);
+		if (host.graphics.skinned >= 0) {
+			game->run().horde_drawing().options.skinned_budget = std::size_t(host.graphics.skinned); // Each run has its own.
+		}
+	}
 	layout_controls(host, float(width), float(height));
 	const bool live = game && game->screen() == Screen::Playing;
 	if (live != host.controls_live) {
@@ -265,9 +283,11 @@ void frame(Host &host)
 	}
 	if (game) {
 		if (live) {
-			feed_controls(host, *game);
+			feed_controls(host, *game, double(io.DeltaTime));
 		}
+		const auto updating = clock::now();
 		game->update(elapsed);
+		host.update_ms += ms_since(updating);
 		if (auto *g = game->game()) {
 			g->update_view();
 		}
@@ -276,6 +296,7 @@ void frame(Host &host)
 		}
 	}
 
+	auto mark = clock::now();
 	ImGui::NewFrame();
 	ImGui::SetNextWindowPos({0, 0});
 	ImGui::SetNextWindowSize(io.DisplaySize);
@@ -329,7 +350,7 @@ void frame(Host &host)
 			buttons(center.y - 50 * unit);
 		} else if (screen == Screen::Playing) {
 			if (host.controls_live) {
-				draw_controls(host, draw);
+				draw_touch_controls(draw, host.controls, host.touch.move());
 			}
 			// The pause button, top right.
 			const float s = 44 * unit;
@@ -359,11 +380,16 @@ void frame(Host &host)
 		}
 	}
 	ImGui::Render();
+	host.ui_ms += ms_since(mark);
 
 	bool drawn = false;
 	if (game) {
+		mark = clock::now();
 		auto f = game->frame(double(width) / double(height));
+		host.build_ms += ms_since(mark);
+		mark = clock::now();
 		drawn = f && host.renderer->render(*f.value(), game->resources(), ImGui::GetDrawData(), unsigned(width), unsigned(height));
+		host.render_ms += ms_since(mark);
 		for (const auto &issue : host.renderer->take_issues()) {
 			warn(issue);
 		}
@@ -377,16 +403,17 @@ void frame(Host &host)
 			info(system_bars_hidden() ? std::string("The system bars are hidden") : "The system bars stay: " + system_bars_problem());
 		}
 		++host.fps_frames;
+		if (host.last_drawn != clock::time_point{}) {
+			host.slowest_ms = std::max(host.slowest_ms, ms_since(host.last_drawn));
+		}
+		host.last_drawn = clock::now();
 	} else {
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	}
 	// Every ten seconds, how fast it is drawing, for the log.
-	if (const auto at = std::chrono::steady_clock::now(); at - host.fps_from >= std::chrono::seconds(10)) {
-		char line[64];
-		std::snprintf(line, sizeof line, "%.1f fps", double(host.fps_frames) / std::chrono::duration<double>(at - host.fps_from).count());
-		info(line);
-		host.fps_from = at;
-		host.fps_frames = 0;
+	if (clock::now() - host.fps_from >= std::chrono::seconds(10)) {
+		log_fps(host);
+		begin_fps_window(host);
 	}
 }
 
@@ -478,6 +505,11 @@ void android_main(android_app *app)
 	keep_system_bars_hidden(app);
 	host.graphics = phone_graphics(app);
 	info(describe(host.graphics));
+	host.autoplay = host.graphics.autopilot;
+	if (host.autoplay) {
+		// Nobody touches a game that plays itself: without this the phone's screen goes off after a while, and it pauses.
+		ANativeActivity_setWindowFlags(app->activity, AWINDOW_FLAG_KEEP_SCREEN_ON, 0);
+	}
 	start_imgui(host);
 
 	try {
@@ -485,7 +517,7 @@ void android_main(android_app *app)
 			host.fatal = "Its files could not be unpacked: " + problem;
 		} else if (auto files = open_game_pack(host.storage / "Game.pak"); !files) {
 			host.fatal = files.error().message;
-		} else if (auto opened = PlayerGame::open(std::move(files.value())); !opened) {
+		} else if (auto opened = PlayerGame::open(with_scene(std::move(files.value()), host.graphics.scene)); !opened) {
 			host.fatal = opened.error().message;
 		} else {
 			host.game = std::move(opened.value());
@@ -495,7 +527,9 @@ void android_main(android_app *app)
 			limits.max_shadow_quality = static_cast<ShadowQuality>(host.graphics.shadows);
 			limits.max_shadow_distance = host.graphics.shadow_distance;
 			host.game->set_view_limits(limits);
-			info("Opened " + host.game->settings().name + " " + host.game->settings().version);
+			char started[160];
+			std::snprintf(started, sizeof started, ", its run started in %.0f ms", std::chrono::duration<double, std::milli>(host.game->run_start_time()).count());
+			info("Opened " + host.game->settings().name + " " + host.game->settings().version + ", scene " + host.game->scene_name() + started);
 		}
 	} catch (const std::exception &e) {
 		host.fatal = std::string("The game stopped because of an error: ") + e.what();

@@ -1,3 +1,6 @@
 # editor_ux_tests.shortcuts_document_is_current compares this file with the generated text byte for byte, so it must
 # check out with LF everywhere, including on runners whose Git converts to CRLF (GitHub's Windows images do).
 docs/EDITOR_SHORTCUTS.md text eol=lf
+# Compared byte for byte by headless_tests.reference_json_unchanged and engine_core_tests (Milestone 12).
+docs/evidence/m12-baseline/reference_json/* -text
+docs/evidence/m12-baseline/reference_scenes/* -text

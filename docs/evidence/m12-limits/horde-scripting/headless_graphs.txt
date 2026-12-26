@@ -1,0 +1,11 @@
+project | wall@1 ms | wall@121 ms | wall@301 ms | per tick 1..121 ms | per tick 1..301 ms | peak working set | exit | stderr (first distinct lines)
+graphs_100_modegraph | 258 | 309 | 461 | 0.427 | 0.676 | 31 MiB | 0 | 
+graphs_100_modeclip | 206 | 308 | 409 | 0.849 | 0.677 | 30 MiB | 0 | 
+graphs_500_modegraph | 256 | 815 | 1624 | 4.664 | 4.559 | 57 MiB | 0 | 
+graphs_500_modeclip | 258 | 613 | 1220 | 2.959 | 3.207 | 48 MiB | 0 | 
+graphs_1000_modegraph | 307 | 1524 | 3404 | 10.137 | 10.321 | 87 MiB | 0 | 
+graphs_1000_modeclip | 257 | 1224 | 2588 | 8.054 | 7.768 | 72 MiB | 0 | 
+graphs_2000_modegraph | 359 | 3044 | 6998 | 22.376 | 22.131 | 150 MiB | 0 | 
+graphs_2000_modeclip | 309 | 2182 | 4974 | 15.610 | 15.552 | 116 MiB | 0 | 
+graphs_4000_modegraph | 459 | 6145 | 14302 | 47.384 | 46.144 | 272 MiB | 0 | 
+graphs_4000_modeclip | 409 | 4561 | 10445 | 34.602 | 33.455 | 206 MiB | 0 | 

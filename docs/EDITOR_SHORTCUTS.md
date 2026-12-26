@@ -38,6 +38,8 @@ While a text field has the keyboard, only Ctrl+P and Ctrl+Shift+P fire.
 | Select All | `Ctrl+A` | Global | `Edit.SelectAll` |
 | Deselect | `Esc` | Global | `Edit.Deselect` |
 | Snap to Floor | `End` | Global | `Edit.SnapToFloor` |
+| Break Out Instances |  | Global | `Edit.BreakOutInstances` |
+| Gather into Instance Set |  | Global | `Edit.GatherInstances` |
 | Hide Selected | `H` | Global | `Edit.Hide` |
 | Unhide All | `Ctrl+H` | Global | `Edit.UnhideAll` |
 | Project Settings... |  | Global | `Edit.ProjectSettings` |
@@ -236,7 +238,7 @@ These cannot be changed yet.
 | Alt + LMB drag | Orbit around the selection |
 | Alt + RMB drag | Dolly |
 | Alt + MMB drag | Pan |
-| Click | Select |
+| Click | Select; of an instance set, the instance clicked |
 | Ctrl + Click | Add to or take from the selection |
 | Alt + drag a gizmo | Copy the selection and move the copies |
 | Shift + drag a gizmo | The camera follows what moves |

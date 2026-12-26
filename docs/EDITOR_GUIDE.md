@@ -15,8 +15,8 @@ build\windows-msvc-release\bin\engine_editor.exe --sample
 |---|---|
 | (none) | Opens an untitled scene with one cube, and treats the current folder as the project |
 | `--sample` | Opens the Physics Shooter sample |
-| `--project <folder>` | Uses this folder as the project |
-| `--scene <file>` | Loads this scene at the start |
+| `--project <folder>` | Uses this folder as the project, and opens the start scene its `Game.project` names; without one, a scene with one cube (the Message Log says why when a `Game.project` cannot be read or its start scene is not there) |
+| `--scene <file>` | Loads this scene at the start, instead of the start scene |
 | `--config-dir <folder>` | Keeps settings in this folder instead of `%APPDATA%\GameEngine\` |
 
 With no options, the current folder matters: imports go to its `Assets` folder, and `Untitled.scene` saves there too. Choose a project
@@ -63,7 +63,8 @@ A collider's **Shape** can also be **Mesh** or **Hull**, with a **Model** to bui
 triangles exactly, for floors, terrain and buildings; it only works on something that does not move (no Rigid Body, or a
 static one), and the Inspector refuses it on a body that moves. **Hull** wraps the model's points like shrink-wrap, with
 no hollows, and works on anything, so a crate or a rock can fall and roll. When one is selected the viewport draws its
-edges; with colliders shown, the others are drawn as boxes around them.
+edges; with colliders shown, the others are drawn as boxes around them. In a scene with over 2,000 colliders, only those
+within 50 m of the camera and those of the selection are drawn, and a line at the viewport's top left says so.
 
 ## Move around the viewport
 
@@ -131,11 +132,54 @@ A plane handle needs an axis letter first, and the whole typed drag is one undo 
 `Ctrl+H` unhides everything. `End` drops the selection onto the surface below it.
 
 **Undo:** `Ctrl+Z` and `Ctrl+Y`. **Window > Undo History** shows every step, and clicking one jumps there. Selecting, hiding and bookmarks
-aren't undo steps.
+aren't undo steps. A scene the editor opens as it starts (`--scene`, `--sample`, the project's start scene), or with a
+project chosen in the Project Browser or with **File > Open Project**, starts with an empty history. The history keeps the newest
+128 scene changes, and beside them the newest 128 material edits, 128 effect edits and 128 clip event edits: the 129th
+of a kind drops the oldest of that kind, which can no longer be undone. The first time that happens for a kind the
+Message Log says so with a warning naming the step; later drops of that kind are quiet until the history starts empty
+again (the editor starts, or a project is opened). Opening a scene with **File > Open** is itself an undo step and
+does not start the history again.
 
 **What's selected** has an orange line around its outer edge, lighter orange for the others when several are selected. The line follows
 the model's silhouette only. No box is drawn, and no edge inside it. It shows even where something else hides the model, and selecting a
 group outlines its members. The game's own view shows no outline.
+
+### Instance sets
+
+An instance set is one object that places its mesh many times, for a level's many equal pieces. The Scene Hierarchy has one row for
+it, with the count: `Building_07: 412 instances`. Clicking a piece in the viewport selects that instance alone, and Ctrl+click adds or
+takes one; clicking the row selects the whole set, and Ctrl+click on a piece of it then takes the whole set away. The gizmo, `F`, `End`, `V`, `Ctrl+D`, `Ctrl+C`, `Delete` and `H` then do to the
+selected instances what they do to objects, each one undo step. Copying some and pasting makes a new set of only those.
+
+In the Inspector, **Instance** holds the selected instances' places in their sets, those of every selected set together, and
+everything under it is the whole sets': **Select whole set** goes there. **Instance Set** has what its pieces collide with (see below), whether they cast
+shadows, how many there are and how many are hidden, with **Show** to bring those back. **Add Component > Instance Set** turns an
+object with a mesh into a set of one.
+
+**Collides as** says what every piece of a set is to physics: characters, falling things, shots and hordes. **None**: nothing. **Box**: the
+box around its model, turned and scaled with it; right for most buildings and the cheapest. **Hull**: the model shrink-wrapped, with no hollows.
+**Mesh**: its triangles exactly; not for mirrored pieces. A built-in sphere is a ball by Hull or Mesh, and then needs one scale along every axis.
+Pieces stand still: under an object whose Rigid Body moves they do not collide. The Inspector and the Message Log name a piece that cannot
+collide, and why; the others still do. With colliders shown, pieces are outlined as other colliders are, but of a selected set too only those within 50 m
+once there are over 2,000. A game may move a set or change its pieces while it plays: a piece costs its group of at most 128 to be
+built again, a move of the whole set all of its pieces, every tick it moves.
+
+A horde takes the upright box round every box collider and every piece, however they are turned. On a large level, or one of turned walls,
+arches and hulls, give one object the **horde_navigation** behavior: the horde then goes round the colliders' own outlines and through an arch that collides
+as Mesh, no frame waits for the whole level's ways to be found, and with `avoidance` its agents steer clear of each other. `tile` and `cell` can stay as they are;
+a larger `cell` shuts narrow gaps (at 2 m those under about 4.5 m), never opens a wall. A closed model that collides as Mesh is solid to the horde like any other, but
+do not put a spawner itself inside one: ground where a spawner, a target or the player starts stays open, and what appears there cannot get out.
+`area_x` and `area_z` keep the horde within that many metres of the object, 0 for the whole level.
+
+- **Edit > Break Out Instances** turns the selected instances into objects of their own, where they stand. An object always casts
+  shadows, so one from a set that casts none gains one.
+- **Edit > Gather into Instance Set** puts the selected objects into one set: into the set selected with them, or a new one. They need
+  the same Mesh Renderer, no children, and nothing else but the collider a set gives (its box, its hull or its triangles).
+
+**Unhide All** and **Show** also reach hidden instances that an undo or a redo would bring back: they come back shown. After Play,
+instances stay selected, except those of a set the game numbered anew and any chosen in another level it had loaded.
+
+An instance has no name and no parent of its own, so `F2` renames the set, and **Group** and **Move to Root** need whole objects.
 
 ## Arrange the scene
 
@@ -167,6 +211,12 @@ Supported files are `.glb`, `.obj`, `.png`, `.jpg`, `.tga`, `.ppm` and `.hdr`, u
 `.glb` files. A skinned or animated model brings its skeleton and animations with it; hold the mouse over it in the Asset Browser to
 see how many joints it has and the names of its animations, and see **Animate models** below. A model that needs more than 256 bones
 to draw is refused, and a vertex moved by more than 4 joints keeps the strongest 4.
+
+**Levels of detail.** A model gets coarser versions of itself, drawn when it is small on the screen, if its `.meta` file (a text file
+beside the model) asks for them: `lod.count = 3` (1 to 4 with the model itself; 1 is none), and if you like `lod.ratio` (the share of
+triangles kept from one to the next, 0.5) and `lod.error` (how far a level may stray, as a share of the model's longest side, 0.01).
+Press **Rescan** after changing them. They change only the picture, never collision or how a game runs. Measure before you rely on them:
+each level in use is one more thing to draw, and a scene of small models can get slower.
 
 If you add files to `Assets` yourself, press **Rescan**.
 
@@ -260,7 +310,16 @@ Placing a model that has animations gives it an **Animator** component playing i
 edit. Poses are only for show while editing: they never change the scene, its undo history or its file. What the scene
 keeps is what the Animator says: the clip, speed (negative plays backwards), whether it loops, where it starts, and whether it
 plays while editing (**Preview while editing**). **Clips from** plays another model's animations on the joints with the same
-names. Add an Animator to any skinned model with **Add Component > Animator**.
+names. **Graph** gives the Animator an animation graph (a `.animgraph` file, `docs/architecture/006-scene-format.md`): its
+states and transitions then pick the clips, and the clip, loop and start time are kept but not played. A graph that cannot be
+read, or a clip it names that the model lacks, is reported among the viewport's problems for as long as it stays so. Select
+an animator and press **Assign to Selection** on a graph in the Asset Browser to give it that graph (one undo step). Add an
+Animator to any skinned model with **Add Component > Animator**.
+
+**Editing a graph.** Double-click a `.animgraph` in the Asset Browser to open it in the **Script Editor**: its words are
+colored, it is checked a moment after you stop typing (the error in red, its line marked), and its states and parameters
+are listed above the text. **Ctrl+S** saves it; text that does not read is not saved. Animators using it start it again
+from the next frame, in the preview and in Play.
 
 **Window > Animation** (or **Open Animation panel** under the Animator in the Inspector) opens the Animation panel for the
 selected animator. It floats; drag its title onto a dock to keep it there.
@@ -273,6 +332,7 @@ selected animator. It floats; drag its title onto a dock to keep it there.
 | A clip's **Layer** | Plays it once on top of the current clip, as its difference from its first frame: a flinch over a walk |
 | A clip's **Default** | Makes it the clip the Animator starts with. This changes the scene, as one undo step |
 | **Events** | Named moments of a clip, such as `footstep`. **Add at** marks one at the timeline's time; drag a time to move it. They are saved in the model's `.meta` file, each change one undo step, and gameplay hears them every time playback crosses them |
+| **Graph** (an animator with a graph) | The state it is in and, during a fade, each state's share. Each parameter as a number or a checkbox, and each trigger as a button: setting one changes the preview, or the running game, never the scene. In Play a parameter fed by the character (`from character.speed`...) is set again every tick. **States and transitions** lists them: a state's button fades to it; a transition from the current state is drawn brighter, and marked `>` when its conditions hold now (an exit time may still be waited for) |
 
 **View > Play Animations** stops every preview while editing (scrubbing still works); **View > Restart Animations** starts them
 all again; **View > Show Bones** draws the skeletons. Play and Simulate run every animator from its clip's start, in step with the
@@ -298,7 +358,8 @@ In Play or Simulate, **Ragdoll now** in Details (or **Play > Ragdoll Selected**)
 it back to its animator. Its own collider sits out while it lies, and a shot pushes the part it hits. Stop takes the bodies away.
 
 **Play > Drop Debris** drops eight pieces that look like the selected entity from above it. Debris bounces and piles up, and goes
-two seconds after it settles, or after ten seconds; there are at most 64 pieces at once, and Stop takes them away.
+two seconds after it settles, or after ten seconds; there are at most 64 pieces at once (a new piece past that replaces
+the oldest, with no message), and Stop takes them away.
 
 ## Light the scene
 
@@ -320,6 +381,15 @@ A scene with no lights uses two default editor lights. Once you add a light, onl
 Clicking the view takes the mouse back. Stopping discards everything that changed during the run, including your own edits, and restores
 the scene. The viewport's edge shows the mode: green when playing, blue when simulating, yellow when you've left the player. Saving and
 undo are off until you stop.
+
+A run says once in the Message Log, as a warning starting `Game:`, when it reaches a limit that changes what it does
+without an error: the horde is full (4,096 agents; spawns past that are refused), more than 1,024 clip events crossed
+in one tick (the oldest are dropped), or the game is in slow motion (its ticks take longer than real time, and at most
+five run a frame, so the rest of the time is dropped; said after 30 such frames in a row, or after three or more that
+took five seconds together). Effects past 200,000 particles
+and lights past what the renderer lights or shadows (the 255 point and spot lights nearest the camera, one shadowed
+directional light, 60 shadow maps for point and spot lights, a point light taking 6) are warnings too, once while they
+last.
 
 A script can take the game to another scene with `engine.game.load_scene` (`docs/SCRIPTING.md`). Play goes on there:
 the open scene as it is in the editor, any other as saved. **Stop** returns to the scene you were editing, and
@@ -366,9 +436,10 @@ scores (`engine.game.add_score`). Its controls:
 | `C`, RMB, B | Roll |
 | `Q`, right bumper | Shoulder |
 
-The bindings are in the project's `Game.project` (`docs/PLAYER.md`, "Input"); the clips are picked by
-`Scripts/CharacterAnimation.lua`. The project's `README.md` says how to have Claude Code extend the level, and its
-`.mcp.json` already names the `engine_mcp.exe` beside the editor that made it (see the next section and `docs/MCP.md`).
+The bindings are in the project's `Game.project` (`docs/PLAYER.md`, "Input"); the clips are picked by the Player's
+animation graph, `Animation/Character.animgraph`, and `Scripts/CharacterAnimation.lua` starts the roll. The project's
+`README.md` says how to have Claude Code extend the level, and its `.mcp.json` already names the `engine_mcp.exe`
+beside the editor that made it (see the next section and `docs/MCP.md`).
 
 ## Ship the game
 
@@ -437,7 +508,7 @@ writes there.
 |---|---|
 | A scene | The `.scene` file named in the toolbar's **Scene file** field |
 | Assets, materials and effects | `Assets\` in the project folder |
-| Hidden objects and bookmarks | `<scene file>.editor`, beside the scene |
+| Hidden objects and instances, and bookmarks | `<scene file>.editor`, beside the scene. Hidden instances are kept as the saved scene counts them: hide some after deleting others, or after undoing an addition you had saved, and they are written when you save |
 | Keys, layout and editor settings | `keymap.ini`, `layout.ini` and `editor.ini` in `%APPDATA%\GameEngine\` |
 
 **Opening things:** `Ctrl+O` picks a scene file. **Project... > Open Project...** only loads a scene by itself if the folder has a

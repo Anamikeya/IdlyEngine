@@ -37,6 +37,19 @@ inline constexpr MessageType first_game_message_type = first_user_message_type +
 
 inline constexpr std::uint8_t no_player = 0xff;
 
+// The size of one message of this layer, its type included (the ConnectionManager's limit for it).
+inline constexpr std::size_t max_replication_message_bytes = 256 * 1024;
+// A snapshot's payload: one such message less its type.
+inline constexpr std::size_t max_snapshot_bytes = max_replication_message_bytes - sizeof(MessageType);
+// Host and client share one entity limit, 11,396: as many entities as always fit in one snapshot message when their
+// ids are below 16,384 (23 bytes each: 21 of state and a two-byte id; after the 8-byte header, the count and the
+// game blob's size, with no game blob). Ids of 16,384 and up, or a game blob, take more room: such a snapshot may stop
+// fitting below the count. A client decodes every snapshot a host can send; the host refuses a larger one in
+// send_snapshot, sends nothing and warns.
+inline constexpr std::size_t snapshot_entity_bytes = 23;
+inline constexpr std::size_t max_snapshot_entities = (max_snapshot_bytes - 8 - 3 - 1) / snapshot_entity_bytes;
+static_assert(max_snapshot_entities == 11396);
+
 struct ReplicationConfig {
 	// The game's name and version: a client of another game or version is turned away.
 	std::string game = "game";
@@ -94,7 +107,7 @@ struct PlayerInfo {
 void write_input(ByteWriter&, const InputCommand&);
 InputCommand read_input(ByteReader&);
 void write_snapshot(ByteWriter&, const Snapshot&);
-std::optional<Snapshot> read_snapshot(ByteReader&, std::size_t max_entities = 1024);
+std::optional<Snapshot> read_snapshot(ByteReader&, std::size_t max_entities = max_snapshot_entities);
 
 // Interpolation of snapshots on a client. The host's clock is estimated from when snapshots arrive (the earliest
 // arrival seen, so delays only ever make the estimate later, not earlier); the view is drawn `delay` behind it.
@@ -149,8 +162,16 @@ public:
 	// stays held through a lost packet).
 	InputCommand next_input(std::uint8_t slot);
 
-	// To every remote player; each gets its own input_ack.
+	// To every remote player; each gets its own input_ack. A snapshot of more than max_snapshot_entities entities, or
+	// a game blob over 16 KiB, or one that does not fit in a message (many entities with large ids), is not sent to
+	// anyone: MessageTooLarge, counted in snapshots_refused(). Clients stay connected and keep the last snapshot they
+	// had. That, and a player the transport could not send it to (MessageTooLarge or SendFailed: its message size, or
+	// over GNS its send rate and buffer), is told to the warning handler, once until a snapshot reaches every player.
 	NetError send_snapshot(const Snapshot& snapshot);
+	// The warning handler; by default warnings are written to stderr. An empty handler turns them off.
+	using WarningHandler = std::function<void(std::string_view)>;
+	void on_warning(WarningHandler handler) { on_warning_ = std::move(handler); }
+	[[nodiscard]] std::uint64_t snapshots_refused() const noexcept { return snapshots_refused_; }
 	// A game message (type >= first_game_message_type).
 	NetError send(std::uint8_t slot, MessageType type, std::span<const std::byte> payload, Delivery delivery);
 	NetError broadcast(MessageType type, std::span<const std::byte> payload, Delivery delivery);
@@ -178,12 +199,16 @@ private:
 	void send_roster();
 	Slot* slot_of(ConnectionId);
 	void free_slot(Slot&);
+	void refuse_snapshot(const std::string& why);
 
 	ReplicationConfig config_;
 	ConnectionManager manager_;
 	std::vector<std::unique_ptr<Slot>> slots_;
 	JoinHandler on_join_;
 	LeaveHandler on_leave_;
+	WarningHandler on_warning_;
+	std::uint64_t snapshots_refused_ = 0;
+	bool warned_ = false; // Since the last snapshot that reached every player.
 };
 
 class ReplicationClient {

@@ -1,6 +1,8 @@
 #include <engine/renderer/RenderSnapshot.hpp>
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <functional>
 #include <glm/glm.hpp>
 #include <glm/ext/matrix_clip_space.hpp>
 #include <glm/gtc/type_ptr.hpp>
@@ -74,6 +76,48 @@ std::vector<RenderParticles> clean_particles(std::vector<RenderParticles> partic
         out.push_back(std::move(batch));
     }
     return out;
+}
+LightLoad light_load(const FrameSnapshot &frame) {
+    LightLoad load;
+    // The frustum's planes from projection * view (Gribb and Hartmann); column-major, so row r is m[r], m[4+r]...
+    const auto clip = glm::make_mat4(frame.camera.projection.matrix.data()) * glm::make_mat4(frame.camera.view.matrix.data());
+    std::array<glm::dvec4, 6> planes;
+    for (int axis = 0; axis < 3; ++axis) {
+        const glm::dvec4 row(clip[0][axis], clip[1][axis], clip[2][axis], clip[3][axis]);
+        const glm::dvec4 w(clip[0][3], clip[1][3], clip[2][3], clip[3][3]);
+        planes[std::size_t(axis * 2)] = w + row;
+        planes[std::size_t(axis * 2 + 1)] = w - row;
+    }
+    for (auto &plane : planes) {
+        const double length = glm::length(glm::dvec3(plane));
+        if (length > 0) plane /= length;
+    }
+    for (const auto &light : frame.lights) {
+        if (light.kind == LightKind::Directional) {
+            if (light.cast_shadows) ++load.shadowed_directional;
+            continue;
+        }
+        const glm::dvec3 at(light.position.x, light.position.y, light.position.z);
+        const bool seen = std::all_of(planes.begin(), planes.end(), [&](const glm::dvec4 &plane) {
+            return glm::dot(glm::dvec3(plane), at) + plane.w >= -light.range;
+        });
+        if (!seen) continue;
+        ++load.in_view;
+        if (light.cast_shadows) load.shadow_maps += light.kind == LightKind::Point ? 6 : 1;
+    }
+    return load;
+}
+std::vector<std::string> light_load_problems(const LightLoad &load) {
+    std::vector<std::string> problems;
+    if (load.in_view > max_lights_in_view)
+        problems.push_back(std::to_string(load.in_view) + " point and spot lights reach the view: only the " + std::to_string(max_lights_in_view) +
+                           " nearest the camera light anything, the rest stay dark until they are among them");
+    if (load.shadow_maps > max_punctual_shadow_maps)
+        problems.push_back("Shadow-casting point and spot lights in view need " + std::to_string(load.shadow_maps) + " shadow maps, more than the " +
+                           std::to_string(max_punctual_shadow_maps) + " there are (a point light takes 6, a spot light 1): those past that cast no shadow");
+    if (load.shadowed_directional > 1)
+        problems.push_back(std::to_string(load.shadowed_directional) + " directional lights cast shadows: only one of them gets shadows");
+    return problems;
 }
 Result<Frame> extract_frame(const Scene &scene, FrameStamp stamp, const PerspectiveCamera &camera,
                             const WorldTransform &camera_world,
@@ -154,8 +198,17 @@ Result<Frame> extract_frame(const Scene &scene, FrameStamp stamp, const Perspect
                     i.frame_a >= float(c.animation->frames) || i.frame_b >= float(c.animation->frames))
                     return fail(ErrorCode::InvalidArgument, "A crowd instance is not finite or names a frame the animation lacks");
         }
+        if (binding.instances) {
+            const auto &placements = binding.instances->placements;
+            if (binding.crowd || placements.size() > max_instances_per_set || placements.first_invalid())
+                return fail(ErrorCode::InvalidArgument, "An instance set needs valid placements, at most 65536, and is not a crowd");
+            if (const auto &marks = binding.instances->marks)
+                for (const auto *list : {&marks->hidden, &marks->selected})
+                    if (!list->empty() && (list->back() >= placements.size() || std::adjacent_find(list->begin(), list->end(), std::greater_equal<>{}) != list->end()))
+                        return fail(ErrorCode::InvalidArgument, "Marked instances are listed ascending, each once, and are in the set");
+        }
         if (binding.visible)
-            frame.objects.push_back({binding.entity, binding.mesh, binding.material, *transform, binding.surface, binding.parts, binding.pose, binding.outline, binding.crowd});
+            frame.objects.push_back({binding.entity, binding.mesh, binding.material, *transform, binding.surface, binding.parts, binding.pose, binding.outline, binding.crowd, binding.instances});
     }
     seen.clear();
     for (const auto &binding : lights) {

@@ -1,0 +1,16 @@
+engine_editor.exe fbb288fe291ee615, other programs' CPU use before 10 %
+20007 entities; round trips in ms, median (least to most) of 11
+editor_status                      edit   36.7 (35.9 to 37.3)
+a move: entity_set                 edit   36.7 (35.7 to 38.2)      after   37.1 (35.8 to 38.2)
+a move: undo                       edit   36.5 (35.6 to 40.3)      after   36.8 (35.8 to 40.6)
+a move: redo                       edit   37.7 (35.5 to 42.6)      after   37.2 (36.0 to 38.8)
+a rename: entity_set               edit   36.9 (35.8 to 39.9)      after   64.6 (62.8 to 72.0)
+a rename: undo                     edit   36.9 (35.9 to 49.9)      after   64.6 (63.7 to 95.4)
+a rename: redo                     edit   36.6 (35.9 to 48.6)      after   64.0 (63.0 to 84.0)
+one entity: entity_create          edit   36.5 (35.3 to 49.0)      after   64.2 (63.0 to 66.4)
+one entity: entity_reparent        edit   37.0 (36.6 to 37.7)      after   64.9 (63.3 to 75.8)
+one entity: entity_delete          edit   37.1 (36.3 to 40.7)      after   64.0 (63.0 to 75.0)
+one entity: undo of the delete     edit   36.4 (35.8 to 45.8)      after   63.7 (63.2 to 66.4)
+one entity: redo of the delete     edit   36.6 (36.1 to 37.9)      after   64.8 (62.8 to 75.5)
+5 moves undone back to back, 3 times edit   36.2 (35.7 to 37.9)
+other programs' CPU use after 10 %

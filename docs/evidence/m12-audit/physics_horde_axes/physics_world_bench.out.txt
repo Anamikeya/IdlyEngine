@@ -1,0 +1,8 @@
+box  n=  1000 | create      2.0 ms | destroy one by one       0.1 ms (0.13 us/body)
+box  n=  5000 | create     12.1 ms | destroy one by one       0.7 ms (0.14 us/body)
+box  n= 10000 | create     23.3 ms | destroy one by one       1.6 ms (0.16 us/body)
+box  n= 20000 | create     47.5 ms | destroy one by one       3.3 ms (0.16 us/body)
+mesh n=  1000 | create      1.8 ms | destroy one by one       0.9 ms (0.94 us/body)
+mesh n=  5000 | create     10.5 ms | destroy one by one      25.7 ms (5.14 us/body)
+mesh n= 10000 | create     19.3 ms | destroy one by one     105.5 ms (10.55 us/body)
+mesh n= 20000 | create     40.2 ms | destroy one by one     537.4 ms (26.87 us/body)

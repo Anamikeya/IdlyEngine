@@ -1,0 +1,21 @@
+skinned_4000: exit 0, wall 23760 ms, peak working set 785 MiB, fps_mean 7.60964, frame_ms_mean 131.412, frame_ms_p99 137.082, cpu_frame_ms_mean 131.385, gpu_frame_ms_mean 33.2213, render_submit_ms_mean 38.5, ui_and_snapshot_ms_mean 31.6559, update_ms_mean 71.386, physics_step_ms_mean 0.00361662, physics_step_ms_max 0.0173, animation_tick_ms_mean 13.6497, animation_tick_ms_max 18.4979, particle_update_ms_mean 0.000661972, particles_drawn_mean 0, particles_drawn_peak 0, skinned_objects_peak 4000, animators_peak 4000, bodies 0, objects 4001, primitives 8001, lights 1, frames_over_100ms 60, startup_ms 725.024, ticks 355
+
+distinct stdout/stderr lines (count x line):
+1 x FEngine (64 bits) created at 000002C82ECDA1E0 (threading is enabled)
+1 x [NVIDIA Corporation], [NVIDIA GeForce RTX 3080/PCIe/SSE2], [4.5.0 NVIDIA 576.28], [4.50 NVIDIA]
+1 x Feature level: 3
+1 x Active workarounds: 
+1 x allow_read_only_ancillary_feedback_loop
+1 x Backend feature level: 3
+1 x FEngine feature level: 1
+1 x Command Arena arena: High watermark 1886848 bytes (89%)
+1 x Command Arena arena: High watermark 1733248 bytes (82%)
+12 x Command Arena arena: High watermark 1737856 bytes (82%)
+52 x Command Arena arena: High watermark 1737600 bytes (82%)
+53 x Command Arena arena: High watermark 1737344 bytes (82%)
+1 x Command Arena arena: High watermark 1738112 bytes (82%)
+1 x Editor stopped cleanly.
+1 x PanicLog
+1 x in allocateHandleSlow:172
+1 x reason: HandleAllocator arena is full, using slower system heap. Please increase the appropriate constant (e.g. FILAMENT_OPENGL_HANDLE_ARENA_SIZE_IN_MB).
+1 x 

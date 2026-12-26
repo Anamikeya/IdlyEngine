@@ -1,0 +1,8 @@
+Headless JSON, 600 ticks, --state-every 30, recorded before any F5 change and after the final build:
+shooter: identical (387516 bytes)
+horde: identical (117098 bytes)
+script_stress: identical (3434616 bytes)
+thirdperson: identical (128459 bytes)
+deadsignal: identical (124383 bytes)
+
+Recorded again after the review fixes (same commands): shooter, horde, script_stress, thirdperson, deadsignal all identical to the recordings made before F5.

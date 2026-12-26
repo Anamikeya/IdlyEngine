@@ -1,0 +1,8 @@
+The declarations of `base` in the GLSL ES that `matc -g -p mobile -a opengl` makes, opaque (one line a stage whose text differs;
+a vertex shader's int is highp when it says nothing, a fragment shader's mediump):
+
+                                  before                              {type: int, name: base, precision: high}
+pbr_instanced.mat                 mediump int base;   int base;       int base;   highp int base;
+selection_mask_instanced.mat      mediump int base;   int base;       int base;   highp int base;
+
+So the vertex stage, the only one that reads it, went from mediump to highp. `slots` and `placements` were highp before.

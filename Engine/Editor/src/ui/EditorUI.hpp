@@ -10,7 +10,9 @@
 #include <engine/editor/EditorPrefs.hpp>
 #include <engine/editor/EditorSession.hpp>
 #include <engine/editor/Feedback.hpp>
+#include <engine/editor/FuzzyMatch.hpp>
 #include <engine/editor/GizmoEntry.hpp>
+#include <engine/editor/HierarchyRows.hpp>
 #include <engine/editor/RecentProjects.hpp>
 #include <engine/editor/RemoteTools.hpp>
 #include <engine/runtime/project_templates.h>
@@ -24,6 +26,7 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <functional>
@@ -104,6 +107,9 @@ struct EditorUI {
     void pump_mcp();
     std::filesystem::path config_folder; // Empty: nothing is read or saved, as in test runs.
     UiMap ui_map;
+    // Drawing time by panel, added up over `frames_timed` frames (Milestone 12, slice 0): --perf-log's panel_ lines.
+    std::map<std::string_view, std::chrono::nanoseconds> panel_time;
+    std::uint64_t frames_timed = 0;
     std::string_view hovered_context, focused_context; // Of the panels drawn this frame.
     bool show_history = false, show_shortcuts = false;
     // Edit > Project Settings (Milestone 7): what is being edited, for which project, and what saving said.
@@ -249,7 +255,12 @@ struct EditorUI {
     // Loads a scene file. A scene saved in another project (see EditorSession::project_of) opens that project first, so its
     // assets come from where it was saved, unless `keep_project`: --project named the project.
     void load_scene(const std::filesystem::path &file, bool keep_project = false);
-    void open_sample();
+    // The scene the editor starts with (EditorSession::open_startup_scene): --scene (opening its own project first unless
+    // `use_project_start`: --project named one), else with `use_project_start` its Game.project's start_scene, else the
+    // starter cube. Problems go to the Message Log. Returns the cube's id when it was made (--smoke moves it), else 0.
+    EntityId start_up(const std::filesystem::path &scene, bool use_project_start);
+    // `at_start` (--sample): through EditorSession::open_startup_scene, so the Undo History starts empty.
+    void open_sample(bool at_start = false);
     // A folder with an Assets folder and an empty scene: nothing of the sample comes along.
     void create_project(const std::filesystem::path &folder);
     void open_project(const std::filesystem::path &folder);
@@ -263,11 +274,9 @@ struct EditorUI {
     // empty area below the tree to move it to the root; both keep the world transform. Right-click for actions.
     static constexpr const char *entity_payload = "ENGINE_ENTITY";
     static constexpr const char *asset_payload = "ENGINE_ASSET";
-    std::map<EntityId, EntityRecord> records;
-    std::map<EntityId, std::vector<EntityId>> children;
+    HierarchyRows tree_rows; // Every row, drawn or not; the panel draws those in sight.
     EntityId revealed = 0; // Selection whose ancestors were last opened, so viewport picks show up in the tree.
     static constexpr const char *folder_payload = "ENGINE_FOLDER";
-    std::vector<EntityId> visible_rows, shown_rows; // Rows of the tree in draw order, this frame and last: Shift+click ranges over them.
     EntityId selection_anchor = 0, click_row_on_release = 0;
     std::uint64_t selected_folder = 0;
     std::array<char, 128> outliner_search{};
@@ -278,12 +287,11 @@ struct EditorUI {
     std::array<char, 257> rename_text{};
     void click_row(EntityId id);
     void drop_onto(EntityId parent);
-    bool entity_shown(const EntityRecord &e) const;
-    void folder_node(const SceneFolder &folder, const std::set<EntityId> &open_path, const std::set<EntityId> &passes);
+    std::optional<HierarchyRow> menu_row; // The row whose context menu is open: drawn though out of sight, or the menu would close.
+    void folder_row(const HierarchyRow row, const SceneFolder folder);
     void duplicate_selection();
     void delete_selection();
-    // `passes`: when filtering, the rows to show. Empty: all of them.
-    void tree_node(EntityId id, const std::set<EntityId> &open_path, const std::set<EntityId> &passes);
+    void entity_row(const HierarchyRow row);
     void hierarchy();
     // ---- Details panel, generated from the property tables ----
     std::vector<EntityRecord> details_targets; // This frame's, the primary one last.
@@ -321,6 +329,8 @@ struct EditorUI {
     bool load_script_text(assets::AssetId);
     bool script_unsaved() const;
     void save_open_script();
+    // The name the Script Editor shows for what it has open: a script's package name, a graph's asset path.
+    std::string script_label(assets::AssetId) const;
     void open_script_externally();
     static assets::EffectData starter_effect();
     // The Animation panel (Milestone 5): the selected animator's clips, a timeline to scrub, crossfades and layered
@@ -366,7 +376,7 @@ struct EditorUI {
     std::optional<ImVec2> project(glm::dvec3 p, ImVec2 origin, ImVec2 size) const;
     // Collider wireframes from the physics bridge, drawn over the image without depth testing (contract C-4a).
     // An edge with an end behind the camera is skipped rather than clipped.
-    void collider_outlines(ImVec2 origin, ImVec2 size);
+    bool collider_outlines(ImVec2 origin, ImVec2 size); // Whether far colliders were left out.
     // Lights and cameras have no mesh, so they get clickable screen-space markers. Returns the hovered one.
     EntityId markers(ImVec2 origin, ImVec2 size);
     // A box around each selected entity, so a multi-selection shows without a gizmo on each.
@@ -376,7 +386,7 @@ struct EditorUI {
     AssetSource asset_source = AssetSource::All;
     std::string asset_folder;
     std::array<char, 128> asset_search{}, asset_field_search{};
-    std::array<bool, 6> asset_chips{};
+    std::array<bool, 7> asset_chips{};
     bool asset_list_view = false;
     assets::AssetId asset_scroll_to;
     bool asset_drawer_open = false, asset_drawer_focus = false;
@@ -442,6 +452,14 @@ struct EditorUI {
     std::vector<std::string> recent_commands;
     void open_picker(Picker kind);
     void remember_recent(const std::string &id);
+    // Quick Open's list, made again when an entity comes, goes or is renamed or the asset catalogue changes: the entities,
+    // then the assets, and their names ranked for what is typed.
+    struct QuickOpenItem { EntityId entity = 0; assets::AssetId asset; assets::AssetType type = assets::AssetType::Unknown; };
+    std::vector<QuickOpenItem> quick_items;
+    FuzzyList quick_names;
+    std::uint64_t quick_structure = 0;
+    std::pair<std::uint64_t, std::uint64_t> quick_catalogue{};
+    void refresh_quick_open();
     void picker_window();
     ConsoleRegistry console;
     ConsoleHistory console_history;
@@ -467,7 +485,8 @@ struct EditorUI {
     // The Animation panel floats, closed until asked for: the right-hand dock's tabs would no longer fit.
     bool show_effect = true, show_animation = false, focus_animation = false, show_horde = false, focus_horde = false;
     bool show_script = false, focus_script = false;
-    // ---- The Script Editor (Milestone 6, D9): one script at a time, its text as typed, checked as it is ----
+    // ---- The Script Editor (Milestone 6, D9): one script at a time, its text as typed, checked as it is. It opens
+    // animation graphs too (Milestone 11), checked as they would be read ----
     struct ScriptEdit {
         assets::AssetId id;
         std::unique_ptr<TextEditor> text;
@@ -478,6 +497,8 @@ struct EditorUI {
         double edited_at = 0;                                // ImGui time of the latest change.
         std::size_t seen_undo = 0;
         std::optional<scripting::ScriptInfo> declares;       // From the last check that passed.
+        bool graph = false;                                  // An animation graph (.animgraph), not a Lua script (Milestone 11).
+        std::optional<EditorSession::GraphCheck> graph_check; // A graph's last check that passed.
         std::string problem;                                 // From the last check that failed.
         int problem_line = 0;
         bool markers_stale = true;

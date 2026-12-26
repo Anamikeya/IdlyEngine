@@ -30,11 +30,31 @@ void EditorUI::remember_recent(const std::string &id) {
     settings.set_text("palette.recent", text);
     save_settings();
 }
+void EditorUI::refresh_quick_open() {
+    const auto structure = session.scene().structure_revision();
+    const auto catalogue = session.catalogue_revision();
+    if (quick_structure == structure && quick_catalogue == catalogue) return;
+    quick_structure = structure;
+    quick_catalogue = catalogue;
+    quick_items.clear();
+    std::vector<std::string> names;
+    names.reserve(session.scene().size());
+    session.scene().for_each([&](const EntityView &e) {
+        quick_items.push_back({e.id(), {}, assets::AssetType::Unknown});
+        names.push_back(e.name());
+    });
+    for (auto &meta : session.assets()) {
+        quick_items.push_back({0, meta.id, meta.type});
+        names.push_back(std::move(meta.path));
+    }
+    quick_names.assign(std::move(names));
+}
 void EditorUI::picker_window() {
     if (picker == Picker::None) return;
     // ---- What can be picked ----
     struct Item { std::string search, label, detail, keys; bool enabled = true; std::function<void()> run; };
-    std::vector<Item> items;
+    std::vector<Item> items;               // Commands: few enough to look at afresh every frame.
+    std::vector<std::size_t> ranked_items;
     if (picker == Picker::Commands) {
         // Recently used first, so the empty list is a shortlist.
         std::vector<const EditorCommand *> ordered;
@@ -46,22 +66,26 @@ void EditorUI::picker_window() {
             items.push_back({command->info.category + " " + command->info.label, command->info.label, command->info.category, registry.shortcut(id), registry.enabled(id),
                              [this, id] { remember_recent(id); registry.run(id); }});
         }
-    } else {
-        for (const auto &e : session.scene().snapshot().entities)
-            items.push_back({e.name, e.name, "Entity", {}, true, [this, id = e.id] { session.select(id); registry.run("Viewport.FocusSelected"); }});
-        for (const auto &meta : session.assets())
-            items.push_back({meta.path, meta.path, assets::to_string(meta.type), {}, true, [this, id = meta.id, type = meta.type] {
-                reveal_asset(id);
-                if (type == assets::AssetType::Material) registry.run("Asset.Edit");
-            }});
-    }
-    std::vector<std::string> searched;
-    searched.reserve(items.size());
-    for (const auto &item : items) searched.push_back(item.search);
-    // A little weight for what was used lately, so it wins between otherwise equal matches.
-    std::vector<int> bonus(items.size(), 0);
-    if (picker == Picker::Commands) for (std::size_t i = 0; i < items.size() && i < recent_commands.size(); ++i) bonus[i] = int(recent_commands.size() - i);
-    const auto ranked = fuzzy_rank(std::string_view(picker_text.data()), searched, bonus);
+        std::vector<std::string> searched;
+        searched.reserve(items.size());
+        for (const auto &item : items) searched.push_back(item.search);
+        // A little weight for what was used lately, so it wins between otherwise equal matches.
+        std::vector<int> bonus(items.size(), 0);
+        for (std::size_t i = 0; i < items.size() && i < recent_commands.size(); ++i) bonus[i] = int(recent_commands.size() - i);
+        ranked_items = fuzzy_rank(std::string_view(picker_text.data()), searched, bonus);
+    } else refresh_quick_open();
+    const auto &ranked = picker == Picker::Commands ? ranked_items : quick_names.rank(std::string_view(picker_text.data()));
+    const auto item_at = [&](int row) -> Item {
+        const auto index = ranked[std::size_t(row)];
+        if (picker == Picker::Commands) return items[index];
+        const auto &found = quick_items[index];
+        const auto &name = quick_names.texts()[index];
+        if (found.entity) return {{}, name, "Entity", {}, true, [this, id = found.entity] { session.select(id); registry.run("Viewport.FocusSelected"); }};
+        return {{}, name, assets::to_string(found.type), {}, true, [this, id = found.asset, type = found.type] {
+            reveal_asset(id);
+            if (type == assets::AssetType::Material) registry.run("Asset.Edit");
+        }};
+    };
     // ---- The window ----
     const auto *main = ImGui::GetMainViewport();
     const float width = std::min(px(620), main->WorkSize.x * 0.9f);
@@ -82,8 +106,12 @@ void EditorUI::picker_window() {
     const float list_height = std::min(float(ranked.size()) * ImGui::GetFrameHeightWithSpacing(), px(360));
     if (ranked.empty()) ImGui::TextDisabled("Nothing matches.");
     else if (ImGui::BeginChild("##list", {0, list_height}, ImGuiChildFlags_None, ImGuiWindowFlags_NoNav)) {
-        for (int row = 0; row < int(ranked.size()); ++row) {
-            const auto &item = items[ranked[std::size_t(row)]];
+        // Only the rows in sight, and the chosen one, which may have to be scrolled to.
+        ImGuiListClipper clipper;
+        clipper.Begin(int(ranked.size()), ImGui::GetTextLineHeightWithSpacing());
+        clipper.IncludeItemByIndex(picker_index);
+        while (clipper.Step()) for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
+            const auto item = item_at(row);
             ImGui::PushID(row);
             ImGui::BeginDisabled(!item.enabled);
             const bool clicked = ImGui::Selectable("##item", row == picker_index, ImGuiSelectableFlags_AllowOverlap);
@@ -106,7 +134,8 @@ void EditorUI::picker_window() {
         }
     }
     if (!ranked.empty()) ImGui::EndChild();
-    if (entered && !ranked.empty() && items[ranked[std::size_t(picker_index)]].enabled) chosen = items[ranked[std::size_t(picker_index)]].run;
+    if (entered && !ranked.empty())
+        if (const auto item = item_at(picker_index); item.enabled) chosen = item.run;
     const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
     const bool leave = ImGui::IsKeyPressed(ImGuiKey_Escape, false) || (!focused && !picker_focus);
     picker_focus = false;

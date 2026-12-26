@@ -6,9 +6,12 @@
 #include <engine/scripting/script_world.h>
 
 #include <chrono>
+#include <cmath>
 #include <functional>
 #include <map>
 #include <memory>
+#include <numbers>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -95,6 +98,8 @@ struct World {
 	}
 
 	std::shared_ptr<const gameplay::InputBindings> input_names; // The game's input names (Milestone 10); null: the defaults.
+	std::function<std::optional<GraphView>(EntityId)> graphs;   // The host's graph animators (Milestone 11); null: none.
+	RuntimeLimits limits;                                       // The scripts' budgets; the defaults unless a test sets them.
 
 	void begin()
 	{
@@ -109,6 +114,8 @@ struct World {
 			return "/Game/" + path;
 		};
 		setup.input = input_names;
+		setup.graphs = graphs;
+		setup.limits = limits;
 		scripts = ScriptWorld::create(scene, bus, *physics, game.get(), fixed_step, std::move(setup));
 		ENGINE_REQUIRE(scripts != nullptr);
 	}
@@ -158,6 +165,12 @@ struct World {
 		return value && std::holds_alternative<bool>(*value) && std::get<bool>(*value);
 	}
 
+	std::string text(EntityId id, const char* field)
+	{
+		const auto value = scripts->runtime().field(id, field);
+		return value && std::holds_alternative<std::string>(*value) ? std::get<std::string>(*value) : std::string("<none>");
+	}
+
 	Vec3 position(EntityId id) { return scene.inspect(id)->transform.position; }
 };
 
@@ -181,6 +194,39 @@ return S
 	World empty;
 	empty.add("Nothing", {});
 	ENGINE_CHECK(ScriptWorld::create(empty.scene, empty.bus, *empty.physics, nullptr, fixed_step, {}) == nullptr);
+}
+
+// Milestone 12, slice 1a: find() and children() read an index and the scene's own lists instead of a copy of the scene.
+// What they answer is as before: the first by ID, without what a script has destroyed in the same tick.
+ENGINE_TEST(find_and_children_answer_by_id_without_the_destroyed)
+{
+	World w;
+	w.script("Look", R"lua(local S = {}
+local function names(list)
+	local text = ""
+	for _, e in ipairs(list) do text = text .. e.name .. " " end
+	return text
+end
+function S:tick()
+	local a, b = engine.find("Twin"), engine.find("Twin")
+	print(engine.ticks(), a and a.position.x, b and b.position.x, engine.find("Nobody"), names(self.entity:children()))
+	if a then a:destroy() end
+	local after = engine.find("Twin")
+	print("after", after and after.position.x, names(self.entity:children()))
+end
+return S
+)lua");
+	const auto root = w.add("Root", {}, World::scripted("Look"));
+	w.add("Twin", at(1, 0, 0), {}, root);
+	w.add("Other", at(5, 0, 0), {}, root);
+	w.add("Twin", at(2, 0, 0), {}, root);
+	w.begin();
+	w.ticks(3);
+	const auto lines = w.lines();
+	ENGINE_CHECK((lines == std::vector<std::string>{"1\t1.0\t1.0\tnil\tTwin Other Twin ", "after\t2.0\tOther Twin ", "2\t2.0\t2.0\tnil\tOther Twin ", "after\tnil\tOther ",
+		"3\tnil\tnil\tnil\tOther ", "after\tnil\tOther "}));
+	for (const auto& line : lines) std::printf("%s\n", line.c_str());
+	ENGINE_CHECK(w.errors().empty());
 }
 
 ENGINE_TEST(scripts_move_entities_and_see_their_own_changes_at_once)
@@ -750,4 +796,488 @@ return S
 	ENGINE_CHECK(!clips[3].loop);
 	ENGINE_CHECK_NEAR(clips[3].blend_seconds, 0.1, 0);
 	ENGINE_CHECK(clips[4].loop);
+}
+
+// Milestone 11, slice 3b: Entity:set_param, trigger, param and anim_state. Writes are queued for the host in the order
+// made and read back at once; before the animator runs its graph they wait unchecked and reads are nil; once it runs,
+// a name the graph lacks or a value of the wrong type is an error at its line, as is an entity with no graph.
+ENGINE_TEST(graph_parameters_and_triggers_are_queued_for_the_host_and_read_back_at_once)
+{
+	World w;
+	w.script("Rider", R"lua(local S = { properties = { early = "?", speed = -1, roll = false, grounded = true, state = "?", errors = "" } }
+local function try(f)
+	local ok, message = pcall(f)
+	return ok and "ok" or message
+end
+function S:tick()
+	local e = self.entity
+	if engine.ticks() == 1 then
+		e:set_param("speed", 1)
+		self.early = tostring(e:param("speed")) .. " " .. tostring(e:anim_state())
+		return
+	end
+	e:set_param("speed", 3)
+	e:trigger("roll")
+	e:set_param("grounded", false)
+	self.speed = e:param("speed")
+	self.roll = e:param("roll")
+	self.grounded = e:param("grounded")
+	self.state = e:anim_state()
+	local found = {}
+	found[#found + 1] = try(function() e:set_param("nope", 1) end)
+	found[#found + 1] = try(function() e:set_param("speed", true) end)
+	found[#found + 1] = try(function() e:trigger("speed") end)
+	found[#found + 1] = try(function() e:set_param("speed", "fast") end)
+	found[#found + 1] = try(function() e:set_param("speed", 0 / 0) end)
+	found[#found + 1] = try(function() return e:param("nope") end)
+	found[#found + 1] = try(function() engine.find("Plain"):trigger("roll") end)
+	found[#found + 1] = try(function() return engine.find("Bare"):anim_state() end)
+	self.errors = table.concat(found, "\n")
+	e:set_param("missing", 1)
+end
+return S
+)lua");
+	Components rider = World::scripted("Rider");
+	AnimatorComponent animator;
+	animator.graph = engine::AssetRef{0x1234, "anim/rider.animgraph"};
+	rider.animator = animator;
+	const auto id = w.add("Rider", {}, rider);
+	Components plain;
+	plain.animator = AnimatorComponent{};
+	w.add("Plain", {}, plain);
+	w.add("Bare", {});
+	bool running = false;
+	w.graphs = [&](EntityId entity) -> std::optional<GraphView> {
+		if (!running || entity != id) return std::nullopt;
+		return GraphView{"idle", {{"speed", GraphParamKind::Number, 0.5}, {"grounded", GraphParamKind::Bool, 1}, {"roll", GraphParamKind::Trigger, 0}}};
+	};
+	w.begin();
+	w.ticks(1);
+	ENGINE_CHECK(w.errors().empty());
+	// Not running yet: nil reads, and the write waits for the host unchecked.
+	ENGINE_CHECK_EQ(w.text(id, "early"), std::string("nil nil"));
+	auto requests = w.scripts->take_graph_requests();
+	ENGINE_REQUIRE(requests.size() == 1);
+	ENGINE_CHECK(requests[0].entity == id && requests[0].name == "speed" && requests[0].kind == GraphParamKind::Number && requests[0].value == 1.0);
+	ENGINE_CHECK(w.scripts->take_graph_requests().empty());
+	running = true;
+	w.ticks(1);
+	// Not caught: an error at its line.
+	const auto uncaught = w.errors();
+	ENGINE_REQUIRE(uncaught.size() == 1);
+	ENGINE_CHECK(contains(uncaught[0].message, "has no parameter 'missing'"));
+	ENGINE_CHECK_EQ(uncaught[0].line, 30);
+	ENGINE_CHECK_NEAR(w.number(id, "speed"), 3.0, 0);
+	ENGINE_CHECK(w.flag(id, "roll"));
+	ENGINE_CHECK(!w.flag(id, "grounded"));
+	ENGINE_CHECK_EQ(w.text(id, "state"), std::string("idle"));
+	requests = w.scripts->take_graph_requests();
+	ENGINE_REQUIRE(requests.size() == 3);
+	ENGINE_CHECK(requests[0].name == "speed" && requests[0].value == 3.0);
+	ENGINE_CHECK(requests[1].name == "roll" && requests[1].kind == GraphParamKind::Trigger);
+	ENGINE_CHECK(requests[2].name == "grounded" && requests[2].kind == GraphParamKind::Bool && requests[2].value == 0.0);
+	const auto errors = w.scripts->runtime().field(id, "errors");
+	ENGINE_REQUIRE(errors.has_value() && std::holds_alternative<std::string>(*errors));
+	const auto& text = std::get<std::string>(*errors);
+	std::vector<std::string> found;
+	for (std::size_t at = 0; at <= text.size();) {
+		const auto end = std::min(text.find('\n', at), text.size());
+		found.push_back(text.substr(at, end - at));
+		at = end + 1;
+	}
+	ENGINE_REQUIRE(found.size() == 8);
+	ENGINE_CHECK(contains(found[0], "has no parameter 'nope': speed, grounded, roll"));
+	ENGINE_CHECK(contains(found[1], "parameter 'speed' is a number, not a bool"));
+	ENGINE_CHECK(contains(found[2], "parameter 'speed' is a number, not a trigger"));
+	ENGINE_CHECK(contains(found[3], "set_param takes a number or a boolean"));
+	ENGINE_CHECK(contains(found[4], "needs a finite number"));
+	ENGINE_CHECK(contains(found[5], "has no parameter 'nope'"));
+	ENGINE_CHECK(contains(found[6], "Plain's Animator has no animation graph"));
+	ENGINE_CHECK(contains(found[7], "Bare has no Animator"));
+}
+
+// Milestone 11, slice 8: engine.camera turns, zooms, swaps and retargets the third-person camera, in degrees.
+namespace {
+
+// A floor, a character walked by the move keys, its third-person camera (primary, at 0 3 5) and a crate at x = 5.
+struct CameraWorld : World {
+	EntityId hero = 0, camera = 0, crate = 0;
+
+	// The orbit camera is the primary one unless `primary` is false; then a fixed camera, added first, is.
+	void level(bool primary = true)
+	{
+		floor();
+		if (!primary) {
+			Components fixed;
+			fixed.camera = CameraComponent{};
+			fixed.camera->primary = true;
+			add("Fixed", at(0, 10, 10), fixed);
+		}
+		Components c;
+		c.body = body(BodyKind::Kinematic);
+		ColliderComponent capsule;
+		capsule.shape = ColliderShape::Capsule;
+		capsule.radius = 0.3;
+		capsule.half_height = 0.6;
+		capsule.center = {0, 0.9, 0};
+		c.colliders = {capsule};
+		c.behaviors = {{"character_mover", {}}};
+		hero = add("Hero", at(0, 0, 0), c);
+		Components view;
+		view.camera = CameraComponent{};
+		view.camera->primary = primary;
+		view.behaviors = {{"third_person_camera", {}}};
+		camera = add("Camera", at(0, 3, 5), view);
+		Components solid;
+		solid.colliders = {box({0.5, 0.5, 0.5})};
+		crate = add("Crate", at(5, 0.5, 0), solid);
+	}
+};
+
+gameplay::InputFrame walking()
+{
+	gameplay::InputFrame input;
+	input.held[static_cast<std::size_t>(gameplay::Action::MoveForward)] = true;
+	return input;
+}
+
+} // namespace
+
+ENGINE_TEST(scripts_turn_zoom_swap_and_retarget_the_third_person_camera)
+{
+	CameraWorld w;
+	w.script("Director", R"lua(local S = {}
+function S:tick()
+	local cam, t = engine.camera, engine.ticks()
+	if t == 1 then
+		self.active = cam.active()
+		self.is_camera = cam.entity() == engine.find("Camera")
+		self.follows_hero = cam.target() == engine.find("Hero")
+		self.before = cam.position() == Vec3(0, 3, 5)
+		cam.set_angles(90, 10)
+		self.yaw, self.pitch = cam.yaw(), cam.pitch()
+		local f = cam.forward()
+		self.fx, self.fy, self.fz = f.x, f.y, f.z
+		cam.turn(-30, 100)
+		self.turned, self.top = cam.yaw(), cam.pitch()
+		cam.set_angles(400, -100)
+		self.wrapped, self.bottom = cam.yaw(), cam.pitch()
+		self.side = cam.side()
+		cam.switch_shoulder()
+		self.swapped = cam.side()
+		self.distance = cam.distance()
+		cam.set_distance(2.5)
+		self.zoomed = cam.distance()
+		cam.set_angles(90, 0)
+	elseif t == 2 then
+		self.placed = cam.position() == cam.entity().world_position
+	elseif t == 40 then
+		cam.set_target(engine.find("Crate"))
+		self.crate = cam.target() == engine.find("Crate")
+	elseif t == 41 then
+		local _, message = pcall(cam.set_target, cam.entity())
+		self.itself = message
+		_, message = pcall(cam.set_distance, -1)
+		self.negative = message
+		_, message = pcall(cam.turn, 0 / 0, 0)
+		self.nan = message
+		cam.set_target(cam.entity())
+	end
+end
+return S
+)lua");
+	w.level();
+	const auto director = w.add("Director", {}, World::scripted("Director"));
+	w.begin();
+	ENGINE_REQUIRE(w.game != nullptr && w.game->third_person_camera() != nullptr);
+	w.tick(walking());
+	ENGINE_CHECK(w.flag(director, "active"));
+	ENGINE_CHECK(w.flag(director, "is_camera"));
+	ENGINE_CHECK(w.flag(director, "follows_hero"));
+	ENGINE_CHECK(w.flag(director, "before"));
+	// Degrees in and out; the forward of a yaw of 90 is -X.
+	ENGINE_CHECK_NEAR(w.number(director, "yaw"), 90.0, 1e-9);
+	ENGINE_CHECK_NEAR(w.number(director, "pitch"), 10.0, 1e-9);
+	ENGINE_CHECK_NEAR(w.number(director, "fx"), -1.0, 1e-12);
+	ENGINE_CHECK_NEAR(w.number(director, "fy"), 0.0, 0);
+	ENGINE_CHECK_NEAR(w.number(director, "fz"), 0.0, 1e-12);
+	// Turned by degrees, the pitch held at its limits (70 up, -60 down by default), the yaw wrapped.
+	ENGINE_CHECK_NEAR(w.number(director, "turned"), 60.0, 1e-9);
+	ENGINE_CHECK_NEAR(w.number(director, "top"), 70.0, 1e-9);
+	ENGINE_CHECK_NEAR(w.number(director, "wrapped"), 40.0, 1e-9);
+	ENGINE_CHECK_NEAR(w.number(director, "bottom"), -60.0, 1e-9);
+	// Shoulders and distance.
+	ENGINE_CHECK_NEAR(w.number(director, "side"), 1.0, 0);
+	ENGINE_CHECK_NEAR(w.number(director, "swapped"), -1.0, 0);
+	ENGINE_CHECK_NEAR(w.number(director, "distance"), 4.0, 0);
+	ENGINE_CHECK_NEAR(w.number(director, "zoomed"), 2.5, 0);
+	const auto& view = w.game->third_person_camera()->state();
+	ENGINE_CHECK_NEAR(view.yaw, std::numbers::pi / 2, 1e-12);
+	ENGINE_CHECK_NEAR(view.side, -1.0, 0);
+	// The shorter arm in the same tick's camera.
+	ENGINE_CHECK_NEAR(view.arm, 2.5, 1e-9);
+	// The character walked the way the script turned the camera, in that tick and after.
+	for (int i = 1; i < 30; ++i) w.tick(walking());
+	ENGINE_CHECK(w.flag(director, "placed"));
+	const Vec3 hero = w.position(w.hero);
+	ENGINE_CHECK(hero.x < -1.5);
+	ENGINE_CHECK_NEAR(hero.z, 0.0, 1e-3);
+	// Another target, followed from the next tick.
+	w.ticks(10);
+	ENGINE_CHECK(w.flag(director, "crate"));
+	ENGINE_CHECK_EQ(w.game->third_person_target(), w.crate);
+	w.ticks(160);
+	const Vec3 pivot = w.game->third_person_camera()->state().pivot;
+	ENGINE_CHECK_NEAR(pivot.x, 5.0, 1e-6);
+	ENGINE_CHECK_NEAR(pivot.z, 0.0, 1e-6);
+	// Bad calls are errors, at their line.
+	ENGINE_CHECK(contains(w.text(director, "itself"), "cannot follow itself"));
+	ENGINE_CHECK(contains(w.text(director, "negative"), "distance"));
+	ENGINE_CHECK(contains(w.text(director, "nan"), "finite"));
+	const auto errors = w.errors();
+	ENGINE_REQUIRE(errors.size() == 1);
+	ENGINE_CHECK(contains(errors[0].message, "cannot follow itself"));
+	ENGINE_CHECK_EQ(errors[0].line, 36);
+	ENGINE_CHECK_EQ(w.game->third_person_target(), w.crate);
+}
+
+ENGINE_TEST(camera_calls_without_a_third_person_camera_are_errors_at_their_line)
+{
+	const char* script = R"lua(local S = {}
+function S:tick()
+	self.active = engine.camera.active()
+	self.yaw = engine.camera.yaw()
+end
+return S
+)lua";
+	// No game at all, and a game whose camera has nothing to follow.
+	for (const bool with_game : {false, true}) {
+		World w;
+		w.script("Director", script);
+		w.floor();
+		if (with_game) {
+			w.rules();
+			Components view;
+			view.camera = CameraComponent{};
+			view.camera->primary = true;
+			view.behaviors = {{"third_person_camera", {}}};
+			w.add("Camera", at(0, 3, 5), view);
+		}
+		const auto director = w.add("Director", {}, World::scripted("Director"));
+		w.begin();
+		const bool has_game = w.game != nullptr;
+		ENGINE_CHECK_EQ(has_game, with_game);
+		w.tick();
+		ENGINE_CHECK(w.scripts->runtime().field(director, "active").has_value());
+		ENGINE_CHECK(!w.flag(director, "active"));
+		const auto errors = w.errors();
+		ENGINE_REQUIRE(errors.size() == 1);
+		ENGINE_CHECK(contains(errors[0].message, "no third-person camera"));
+		ENGINE_CHECK_EQ(errors[0].line, 4);
+	}
+}
+
+ENGINE_TEST(a_scripted_camera_repeats_tick_for_tick)
+{
+	const auto run = [] {
+		CameraWorld w;
+		w.script("Director", R"lua(local S = {}
+function S:tick()
+	local t = engine.ticks()
+	engine.camera.turn(3 * math.sin(t * 0.05), 2 * math.cos(t * 0.07))
+	if t % 60 == 0 then engine.camera.switch_shoulder() end
+	if t % 45 == 0 then engine.camera.set_distance(2 + (t % 4)) end
+	if t == 120 then engine.camera.set_target(engine.find("Crate")) end
+	if t == 200 then engine.camera.set_target(engine.find("Hero")) end
+	self.yaw = engine.camera.yaw()
+end
+return S
+)lua");
+		w.level();
+		w.add("Director", {}, World::scripted("Director"));
+		w.begin();
+		std::vector<Vec3> placed;
+		for (int t = 0; t < 300; ++t) {
+			w.tick(t % 100 < 70 ? walking() : gameplay::InputFrame{});
+			placed.push_back(w.position(w.camera));
+			placed.push_back(w.position(w.hero));
+		}
+		ENGINE_CHECK(w.errors().empty());
+		return placed;
+	};
+	const auto first = run();
+	const auto second = run();
+	ENGINE_REQUIRE(first.size() == second.size());
+	for (std::size_t i = 0; i < first.size(); ++i) ENGINE_REQUIRE(first[i] == second[i]);
+	// It moved: the script turned it.
+	ENGINE_CHECK(!(first[0] == first[first.size() - 2]));
+}
+
+ENGINE_TEST(camera_distances_targets_gone_and_entities_under_the_camera_are_checked)
+{
+	CameraWorld w;
+	w.script("Director", R"lua(local S = {}
+function S:tick()
+	local cam, t = engine.camera, engine.ticks()
+	if t == 1 then
+		local _, message = pcall(cam.set_distance, 1e20)
+		self.huge = message
+		cam.set_distance(1000)
+		self.longest = cam.distance()
+		cam.set_distance(4)
+		_, message = pcall(cam.set_target, engine.find("Lamp"))
+		self.under = message
+		local crate = engine.find("Crate")
+		cam.set_target(crate)
+		crate:destroy()
+		self.gone_now = cam.target() == nil
+		_, message = pcall(cam.set_target, crate)
+		self.destroyed = message
+	elseif t == 2 then
+		self.gone = cam.target() == nil
+		self.still = cam.active() and cam.entity() == engine.find("Camera")
+	end
+end
+return S
+)lua");
+	w.level();
+	w.add("Lamp", at(0, 0, -1), {}, w.camera);
+	const auto director = w.add("Director", {}, World::scripted("Director"));
+	w.begin();
+	ENGINE_REQUIRE(w.game != nullptr && w.game->third_person_camera() != nullptr);
+	w.tick();
+	// At most 1000 m: a longer cast would pass through walls.
+	ENGINE_CHECK(contains(w.text(director, "huge"), "from 0 to 1000"));
+	ENGINE_CHECK_NEAR(w.number(director, "longest"), 1000.0, 0);
+	ENGINE_CHECK(contains(w.text(director, "under"), "cannot follow itself or anything under it"));
+	// A target that is gone reads as nil, and cannot be followed again.
+	ENGINE_CHECK(w.flag(director, "gone_now"));
+	ENGINE_CHECK(contains(w.text(director, "destroyed"), "no longer exists"));
+	const Vec3 before = w.position(w.camera);
+	w.tick();
+	ENGINE_CHECK(w.flag(director, "gone"));
+	ENGINE_CHECK(w.flag(director, "still"));
+	const Vec3 after = w.position(w.camera);
+	ENGINE_CHECK(before == after);
+	ENGINE_CHECK(w.errors().empty());
+}
+
+ENGINE_TEST(scripts_turn_a_third_person_camera_that_is_not_the_primary_one)
+{
+	CameraWorld w;
+	w.script("Director", R"lua(local S = {}
+function S:tick()
+	if engine.ticks() == 1 then
+		engine.camera.turn(90, 0)
+		self.yaw = engine.camera.yaw()
+	end
+end
+return S
+)lua");
+	w.level(false);
+	const auto director = w.add("Director", {}, World::scripted("Director"));
+	w.begin();
+	ENGINE_REQUIRE(w.game != nullptr && w.game->third_person_camera() != nullptr);
+	w.tick();
+	ENGINE_CHECK_NEAR(w.number(director, "yaw"), 90.0, 1e-9);
+	ENGINE_CHECK_NEAR(w.game->third_person_camera()->state().yaw, std::numbers::pi / 2, 1e-12);
+	// A yaw of 90 looks down -X, so the camera sits off +X of the hero: it follows, though the view is the fixed camera.
+	const Vec3 placed = w.position(w.camera);
+	ENGINE_CHECK(placed.x > 2);
+	ENGINE_CHECK(std::abs(placed.z) < 1);
+	ENGINE_CHECK(w.errors().empty());
+}
+
+// Fix F2: a tick's calls share one budget (RuntimeLimits::instructions_per_tick). The call that goes over is stopped
+// and names its instance; a start the spent budget would skip waits for the next tick instead, and every tick has a
+// budget of its own.
+ENGINE_TEST(a_tick_over_its_budget_stops_one_call_and_start_waits_for_the_next_tick)
+{
+	World w;
+	w.script("Heavy", R"lua(local S = {}
+function S:start()
+	local s = 0
+	for i = 1, 450000 do s = s + i end
+end
+return S
+)lua");
+	w.script("Light", R"lua(local S = {}
+function S:start() print("start") end
+function S:tick() print("tick") end
+return S
+)lua");
+	w.limits = RuntimeLimits{std::size_t{64} << 20, 1'000'000, 1'500'000};
+	const EntityId first = w.add("Heavy 1", {}, World::scripted("Heavy"));
+	const EntityId second = w.add("Heavy 2", {}, World::scripted("Heavy"));
+	const EntityId light = w.add("Light", {}, World::scripted("Light"));
+	w.begin();
+	w.tick();
+	ENGINE_CHECK(w.lines().empty());
+	const auto errors = w.errors();
+	ENGINE_REQUIRE(errors.size() == 1);
+	ENGINE_CHECK_EQ(errors[0].entity, second);
+	ENGINE_CHECK_EQ(errors[0].callback, std::string("start"));
+	ENGINE_CHECK(errors[0].message.find("instructions in this tick") != std::string::npos);
+	ENGINE_CHECK(w.scripts->runtime().enabled(first));
+	ENGINE_CHECK(w.scripts->runtime().enabled(second)); // It only crossed the line (review of fix F2).
+	ENGINE_CHECK(w.scripts->runtime().enabled(light));
+	w.ticks(2);
+	ENGINE_CHECK(w.lines() == (std::vector<std::string>{"start", "tick", "tick"}));
+	ENGINE_CHECK(w.errors().empty());
+}
+
+// Events a tick over its budget could not deliver (on_damage, on_death...) wait for the next tick, as start does,
+// rather than being lost (review of fix F2): the score a kill awards in on_death still comes.
+ENGINE_TEST(events_after_a_tick_over_its_budget_come_the_next_tick)
+{
+	World w;
+	w.script("Watch", R"lua(local S = {}
+function S:on_damage(amount, cause) print("hurt", amount, cause) end
+function S:on_death() print("dead") end
+return S
+)lua");
+	w.script("Referee", R"lua(local S = {}
+function S:tick()
+	local t = engine.ticks()
+	if t == 1 or t == 2 then engine.find("Target"):damage(30) end
+end
+return S
+)lua");
+	w.script("Hog", R"lua(local S = {}
+function S:tick()
+	if engine.ticks() > 2 then return end
+	local s = 0
+	for i = 1, 450000 do s = s + i end
+end
+return S
+)lua");
+	w.limits = RuntimeLimits{std::size_t{64} << 20, 1'000'000, 1'500'000};
+	w.rules();
+	w.add("Referee", {}, World::scripted("Referee"));
+	const EntityId first = w.add("Hog 1", {}, World::scripted("Hog"));
+	const EntityId second = w.add("Hog 2", {}, World::scripted("Hog"));
+	Components target = World::scripted("Watch");
+	target.colliders = {box({0.5, 0.5, 0.1})};
+	target.behaviors = {{"health", {{"max", 50}}}, {"target", {{"points", 100}}}};
+	w.add("Target", at(0, 1.5, -5), target);
+	w.begin();
+	ENGINE_REQUIRE(w.game != nullptr);
+	w.tick();
+	ENGINE_CHECK(w.lines().empty()); // Hog 2 spent the tick before on_damage.
+	auto errors = w.errors();
+	ENGINE_REQUIRE(errors.size() == 1);
+	ENGINE_CHECK_EQ(errors[0].entity, second);
+	w.tick();
+	ENGINE_CHECK(w.lines() == (std::vector<std::string>{"hurt\t30\tscript"}));
+	errors = w.errors();
+	ENGINE_REQUIRE(errors.size() == 1);
+	ENGINE_CHECK_EQ(errors[0].entity, first); // Hog 2, stopped last tick, went first this one.
+	ENGINE_CHECK(w.scripts->runtime().enabled(first));
+	ENGINE_CHECK(w.scripts->runtime().enabled(second));
+	w.tick();
+	ENGINE_CHECK(w.lines() == (std::vector<std::string>{"hurt\t30\tscript", "dead"}));
+	ENGINE_CHECK(w.errors().empty());
+	w.tick();
+	ENGINE_CHECK(w.lines().empty());
+	ENGINE_CHECK(w.scripts->take_issues().empty());
 }

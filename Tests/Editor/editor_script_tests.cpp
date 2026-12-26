@@ -473,3 +473,65 @@ ENGINE_TEST(the_script_editor_checks_text_before_it_is_saved)
 	ENGINE_CHECK_EQ(EditorSession::external_command("", fs::path("a.lua"), 0), std::string("code -g \"a.lua:1\""));
 	ENGINE_CHECK_EQ(EditorSession::external_command("notepad {file}", fs::path("b.lua"), 3), std::string("notepad b.lua"));
 }
+
+// Instances selected in a level a script loaded are that level's (Milestone 12, slice 2c): Stop and Restart must not
+// take them for the open scene's, though both have a set of the same id. Back in the open scene they are the same again.
+ENGINE_TEST(instances_selected_in_a_level_a_script_loaded_are_not_the_open_scenes)
+{
+	const auto folder = fresh_project("levels");
+	EditorSession s;
+	ENGINE_REQUIRE(s.open_project(folder));
+	const auto onward = s.create_script("Onward");
+	ENGINE_REQUIRE(onward);
+	write_script(s, onward.value(), R"lua(local S = {}
+function S:tick()
+	if engine.ticks() == 5 then engine.game.load_scene("two.scene") end
+end
+return S
+)lua");
+	const auto back = s.create_script("Back");
+	ENGINE_REQUIRE(back);
+	write_script(s, back.value(), R"lua(local S = {}
+function S:tick()
+	if engine.ticks() == 30 then engine.game.load_scene("one.scene") end
+end
+return S
+)lua");
+	Components c;
+	c.mesh = MeshComponent{};
+	c.instances = InstancesComponent{InstanceCollision::None, true, InstanceList(std::vector<Transform>(6))};
+	const auto set = make_entity(s, "Posts", c);
+	const auto door = make_entity(s, "Door");
+	ENGINE_REQUIRE(s.assign_script(door, back.value()));
+	ENGINE_REQUIRE(s.save(folder / "two.scene"));
+	ENGINE_REQUIRE(s.assign_script(door, onward.value()));
+	ENGINE_REQUIRE(s.save(folder / "one.scene"));
+	const auto run_until = [&](const std::string& scene) {
+		for (int i = 0; i < 60 && s.play_scene() != scene; ++i) s.update(runtime::PlaySession::fixed_step);
+		ENGINE_CHECK_EQ(s.play_scene(), scene);
+	};
+	const auto selected = [&] {
+		const auto* some = s.selected().instances(set);
+		return some ? *some : std::vector<std::uint32_t>{};
+	};
+	s.select_instance(set, 1);
+	ENGINE_REQUIRE(s.play());
+	run_until("two.scene");
+	ENGINE_CHECK(s.selected().empty());
+	s.select_instance(set, 2);
+	ENGINE_REQUIRE(s.restart()); // The level again.
+	ENGINE_CHECK_EQ(s.play_scene(), std::string("two.scene"));
+	s.select_instance(set, 3);
+	s.hide_selection();
+	ENGINE_CHECK(s.hidden_instances(set) == nullptr);
+	s.select_instance(set, 3);
+	ENGINE_REQUIRE(s.stop());
+	ENGINE_CHECK(s.selected().empty());
+	ENGINE_REQUIRE(s.play());
+	run_until("two.scene");
+	run_until("one.scene");
+	s.select_instance(set, 4);
+	ENGINE_REQUIRE(s.stop());
+	ENGINE_CHECK((selected() == std::vector<std::uint32_t>{4}));
+	fs::remove_all(folder);
+}

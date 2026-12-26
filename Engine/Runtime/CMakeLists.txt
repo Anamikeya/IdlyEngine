@@ -5,6 +5,7 @@ add_library(engine_runtime STATIC
 	include/engine/runtime/game_content.h
 	include/engine/runtime/scene_view.h
 	include/engine/runtime/frame_parts.h
+	include/engine/runtime/frame_timing.h
 	include/engine/runtime/play_session.h
 	include/engine/runtime/project_settings.h
 	include/engine/runtime/transform_history.h

@@ -193,7 +193,8 @@ struct MeshShape {
 	Vec3 scale{1.0f, 1.0f, 1.0f};
 };
 
-// The convex hull of the points, placed by `local_pose` then scaled (mirroring allowed); at most 64 corners.
+// The convex hull of the points, placed by `local_pose` then scaled (mirroring allowed); at most 64 corners, fewer (down
+// to 16) when Box3D refuses a hull with that many, as it does past 256 half-edges.
 struct HullShape {
 	std::shared_ptr<const TriangleSoup> data;
 	Pose local_pose;
@@ -233,6 +234,8 @@ struct RayFilter {
 	std::uint64_t mask_bits = ~std::uint64_t{0};
 	// Skipped entirely, for example the shooter's own body.
 	BodyHandle ignore_body;
+	// Not 0: every body with this user key is skipped as well (Milestone 12: an instance set has many bodies).
+	std::uint64_t ignore_user_key = 0;
 };
 
 struct RayHit {

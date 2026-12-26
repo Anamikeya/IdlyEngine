@@ -41,6 +41,7 @@ ImU32 type_color(assets::AssetType type) {
     case assets::AssetType::Environment: return IM_COL32(165, 105, 215, 255);
     case assets::AssetType::Effect: return IM_COL32(55, 185, 200, 255);
     case assets::AssetType::Script: return IM_COL32(215, 200, 70, 255);
+    case assets::AssetType::AnimGraph: return IM_COL32(220, 105, 150, 255);
     default: return IM_COL32(120, 120, 120, 255);
     }
 }
@@ -52,6 +53,7 @@ const char *type_label(assets::AssetType type) {
     case assets::AssetType::Environment: return "HDR";
     case assets::AssetType::Effect: return "EFFECT";
     case assets::AssetType::Script: return "SCRIPT";
+    case assets::AssetType::AnimGraph: return "ANIMGRAPH";
     default: return "?";
     }
 }
@@ -62,6 +64,7 @@ assets::AssetType type_from_name(std::string_view name) {
     if (name == "environment") return assets::AssetType::Environment;
     if (name == "effect") return assets::AssetType::Effect;
     if (name == "script") return assets::AssetType::Script;
+    if (name == "animgraph") return assets::AssetType::AnimGraph;
     return assets::AssetType::Unknown;
 }
 bool has_text(std::string_view text, std::string_view wanted) {
@@ -267,7 +270,9 @@ void EditorUI::asset_item_input(const assets::AssetMetadata &meta) {
     if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) selected_asset = meta.id;
     if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
         if (meta.type == assets::AssetType::Mesh) report(session.place_asset(meta.id), "Model added to the scene");
-        else if (meta.type == assets::AssetType::Material || meta.type == assets::AssetType::Effect || meta.type == assets::AssetType::Script) registry.run("Asset.Edit");
+        else if (meta.type == assets::AssetType::Material || meta.type == assets::AssetType::Effect || meta.type == assets::AssetType::Script ||
+                 meta.type == assets::AssetType::AnimGraph)
+            registry.run("Asset.Edit");
     }
     if (ImGui::BeginDragDropSource()) {
         ImGui::SetDragDropPayload(asset_payload, &meta.id.value, sizeof meta.id.value);
@@ -459,8 +464,8 @@ void EditorUI::asset_browser_contents() {
     ImGui::SetNextItemWidth(px(140));
     ImGui::InputTextWithHint("##asset-search", "Search assets", asset_search.data(), asset_search.size());
     mark("Asset.Search");
-    constexpr const char *chip_names[] = {"Model", "Image", "Material", "HDR", "Effect", "Script"};
-    constexpr assets::AssetType chip_types[] = {assets::AssetType::Mesh, assets::AssetType::Texture, assets::AssetType::Material, assets::AssetType::Environment, assets::AssetType::Effect, assets::AssetType::Script};
+    constexpr const char *chip_names[] = {"Model", "Image", "Material", "HDR", "Effect", "Script", "AnimGraph"};
+    constexpr assets::AssetType chip_types[] = {assets::AssetType::Mesh, assets::AssetType::Texture, assets::AssetType::Material, assets::AssetType::Environment, assets::AssetType::Effect, assets::AssetType::Script, assets::AssetType::AnimGraph};
     for (std::size_t i = 0; i < std::size(chip_names); ++i) {
         flow(button_width(chip_names[i]));
         if (asset_chips[i]) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::ColorConvertU32ToFloat4(type_color(chip_types[i])));
@@ -526,7 +531,14 @@ void EditorUI::asset_browser_contents() {
         else if (shown.empty()) ImGui::TextDisabled("Nothing here matches.");
         if (asset_list_view) {
             const float picture = ImGui::GetTextLineHeight() + px(2);
-            for (const auto *meta : shown) {
+            // Only the rows in sight, and one asked for by "Find in Asset Browser", which its row scrolls to.
+            ImGuiListClipper clipper;
+            clipper.Begin(int(shown.size()), ImGui::GetTextLineHeightWithSpacing());
+            if (asset_scroll_to.value)
+                if (const auto wanted_row = std::ranges::find(shown, asset_scroll_to, &assets::AssetMetadata::id); wanted_row != shown.end())
+                    clipper.IncludeItemByIndex(int(wanted_row - shown.begin()));
+            while (clipper.Step()) for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
+                const auto *meta = shown[std::size_t(row)];
                 ImGui::PushID(int(std::distance(catalogue.data(), meta)));
                 const auto state = session.asset_state(meta->id);
                 const bool failed = state == assets::AssetState::Failed || state == assets::AssetState::Missing;

@@ -1,0 +1,19 @@
+nothing broken: every case passes
+-0 written as a whole number: repo_scenes_round_trip_byte_for_byte, numbers_are_written_as_an_ostream_writes_them
+whole numbers written whole up to 2^63: numbers_are_written_as_an_ostream_writes_them
+16 digits, not 17: repo_scenes_round_trip_byte_for_byte, physics_components, mesh_and_hull_colliders, numbers_are_written_as_an_ostream_writes_them, reading_in_pieces
+quotes not escaped: format_v7_animation, format_v7_ragdoll, format_v8_scripts, format_v8_animgraph, serialization_roundtrip, asset_references, reading_in_pieces, bounded_parser_and_stream_flags
+a short decimal past 2^53: repo_scenes_round_trip_byte_for_byte, numbers_are_written_as_an_ostream_writes_them, numbers_are_read_as_from_chars_reads_them, reading_in_pieces
+a minus sign lost: format_v7, format_v7_animation, format_v7_ragdoll, format_v8_scripts, serialization_roundtrip, repo_scenes_round_trip_byte_for_byte, physics_components, numbers_are_written_as_an_ostream_writes_them, numbers_are_read_as_from_chars_reads_them, reading_in_pieces
+a point without a digit before it: numbers_are_read_as_from_chars_reads_them
+a token at the seam loses its start: format_v6, format_v7, format_v8_scripts, format_v8_animgraph, repo_scenes_round_trip_byte_for_byte, components, physics_components, mesh_and_hull_colliders, asset_references, numbers_are_written_as_an_ostream_writes_them, numbers_are_read_as_from_chars_reads_them, reading_in_pieces, refusals_keep_their_words, scene_file_size_limit
+a broken stream taken for a whole one: reading_in_pieces
+the limit not told: scene_file_size_limit
+what trails past the limit not seen: scene_file_size_limit
+one byte over the limit: scene_file_size_limit
+a second mesh not noticed: components, refusals_keep_their_words
+every record given to the entity before: format_v7_animation, repo_scenes_round_trip_byte_for_byte, components, physics_components, mesh_and_hull_colliders, numbers_are_written_as_an_ostream_writes_them, reading_in_pieces, scene_file_size_limit
+a cycle not noticed: structural_commits_match_whole_scenes, replace_scene_in_a_batch, malformed_serialization, refusals_keep_their_words
+a world made from the root: in_place_matches_whole_scene, structural_commits_match_whole_scenes, replace_scene_in_a_batch
+a missing parent not noticed: structural_commits_match_whole_scenes
+17 breakages, 0 not noticed

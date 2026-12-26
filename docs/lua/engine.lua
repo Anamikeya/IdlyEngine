@@ -176,6 +176,29 @@ function Entity:fire_effect(point, direction, strength) end
 --- Falls as its Ragdoll from the pose it is in.
 function Entity:ragdoll() end
 
+--- Sets a parameter of its Animator's animation graph (Milestone 11): a number for a float, a boolean for a bool.
+--- Set in `tick` it acts on this tick's pose; in `late_tick`, on the next tick's. An unknown name, the wrong type, a
+--- parameter its character feeds (`from character.*`) or a graph that could not be used is an error.
+---@param name string
+---@param value number|boolean
+function Entity:set_param(name, value) end
+
+--- Sets a trigger of its animation graph: it stays set until a transition uses it or the graph's next evaluation
+--- ends. Set in `tick` it acts this tick; in `late_tick`, on the next tick, once.
+---@param name string
+function Entity:trigger(name) end
+
+--- A parameter of its animation graph now, with this call's writes: a number for a float, a boolean for a bool or
+--- trigger. nil only for an entity spawned since the last frame, until a frame binds its animator.
+---@param name string
+---@return number|boolean|nil
+function Entity:param(name) end
+
+--- The state its animation graph is in or fading into; "" while a clip `play` started holds the animator, nil until
+--- a frame binds the animator of an entity spawned since the last one.
+---@return string?
+function Entity:anim_state() end
+
 --- Hurts it through the game's rules, at its position: needs a health behavior.
 ---@param amount number
 function Entity:damage(amount) end
@@ -199,7 +222,7 @@ function engine.spawn(entity, position, rotation) end
 
 --- What engine.raycast hits.
 ---@class RaycastHit
----@field entity Entity? nil for a collider of no entity, such as debris.
+---@field entity Entity? nil for a collider of no entity, such as debris. For a piece of an instance set: the set.
 ---@field point Vec3
 ---@field normal Vec3
 ---@field distance number
@@ -314,7 +337,8 @@ function engine.horde.count() end
 ---@return integer
 function engine.horde.kills() end
 
---- Spawns `count` agents (1 by default) from a spawner now, at its points; how many came.
+--- Spawns `count` agents (1 by default) from a spawner now, at its points; how many came. A horde holds at most 4,096
+--- agents: past that, fewer come than asked (none once it is full), and the run's issues say so once.
 ---@param spawner Entity
 ---@param count? integer
 ---@return integer
@@ -360,6 +384,70 @@ function engine.character.grounded(character) end
 ---@param character Entity
 ---@return Vec3
 function engine.character.velocity(character) end
+
+--- The third-person camera (Milestone 11): the entity with a third_person_camera behavior, when it has something to
+--- follow. Without one, all but active() are an error. Angles are in degrees: yaw about +Y (0 looks down -Z, 90 down
+--- -X), pitch up from level. Changes act at once on the camera's angles and settings; its next tick moves the camera.
+---@class engine.camera
+engine.camera = {}
+
+---@return boolean
+function engine.camera.active() end
+
+--- The camera entity; nil once it is gone.
+---@return Entity?
+function engine.camera.entity() end
+
+--- What it follows; nil once that is gone (the camera then stays where it was).
+---@return Entity?
+function engine.camera.target() end
+
+--- Follows another entity from the next tick; the pivot glides there at the camera's follow_rate (before the camera's
+--- first tick it starts there). The camera itself, or an entity under it, is an error.
+---@param target Entity
+function engine.camera.set_target(target) end
+
+--- Degrees about +Y.
+---@return number
+function engine.camera.yaw() end
+
+--- Degrees up from level, within the camera's pitch_min and pitch_max.
+---@return number
+function engine.camera.pitch() end
+
+--- Turns by these degrees (positive yaw to the left, positive pitch up), the pitch kept within its limits. As a look
+--- does, it stops the drift behind the target for the camera's recenter_delay.
+---@param yaw number
+---@param pitch number
+function engine.camera.turn(yaw, pitch) end
+
+--- Looks along these angles in degrees, the pitch kept within its limits.
+---@param yaw number
+---@param pitch number
+function engine.camera.set_angles(yaw, pitch) end
+
+--- Over the other shoulder, as the Shoulder action does.
+function engine.camera.switch_shoulder() end
+
+--- 1 over the right shoulder, -1 over the left.
+---@return integer
+function engine.camera.side() end
+
+--- The arm's length when nothing is in the way, m.
+---@return number
+function engine.camera.distance() end
+
+--- A new arm length, m, 0 to 1000 (an aim zoom): shorter is pulled in on the next tick, longer eases out.
+---@param metres number
+function engine.camera.set_distance(metres) end
+
+--- Where the camera looks, flattened onto the ground: a unit Vec3 along its yaw.
+---@return Vec3
+function engine.camera.forward() end
+
+--- Where its last tick put the camera; before its first, where the camera entity is.
+---@return Vec3
+function engine.camera.position() end
 
 -- ---- Scripts ---------------------------------------------------------------------------------------------------
 

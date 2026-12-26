@@ -2,7 +2,10 @@
 // safety check on. These are the guarantees Engine/Scripting is built on; the sandbox and the engine API come later.
 #include "engine/test/test.h"
 
+#include <engine/scripting/script_runtime.h>
 #include <sol/sol.hpp>
+
+#include <engine_lua_budget.h>
 
 #include <stdexcept>
 #include <string>
@@ -181,4 +184,28 @@ ENGINE_TEST(table_order_is_the_same_in_every_state)
 	const std::string second_order = b;
 	ENGINE_CHECK_EQ(first_order, second_order);
 	ENGINE_CHECK(contains(first_order, "key64"));
+}
+
+// Fix F2: the C library's loops charge their work to the host (cmake/thirdparty/lua_budget), but only a state of the
+// engine's script runtime is charged: in a plain state, even one with a count hook of its own, the same work runs to
+// the end once a runtime has installed the charge function.
+ENGINE_TEST(only_the_engines_states_are_charged_for_library_work)
+{
+	engine::scripting::ScriptRuntime runtime([](std::string_view) -> engine::Result<engine::scripting::ScriptSource> {
+		return engine::fail(engine::ErrorCode::NotFound, "none");
+	});
+	ENGINE_CHECK(engine_lua_charge != nullptr);
+	sol::state lua;
+	open_script_libraries(lua);
+	lua_sethook(lua.lua_state(), [](lua_State*, lua_Debug*) {}, LUA_MASKCOUNT, 1000);
+	const auto result = lua.safe_script(R"(
+		local s = string.rep("a", 600)
+		local found = string.find(s, ".-.-b")
+		local t = {} for i = 1, 1000 do t[i] = -i end
+		table.sort(t)
+		return tostring(found) .. " " .. #string.rep("", 1 << 20) .. " " .. t[1]
+	)", sol::script_pass_on_error);
+	ENGINE_REQUIRE(result.valid());
+	const std::string text = result;
+	ENGINE_CHECK_EQ(text, std::string("nil 0 -1000"));
 }

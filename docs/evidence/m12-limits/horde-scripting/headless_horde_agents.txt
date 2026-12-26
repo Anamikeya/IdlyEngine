@@ -1,0 +1,7 @@
+project | wall@1 ms | wall@121 ms | wall@601 ms | per tick 1..121 ms | per tick 1..601 ms | peak working set | exit | stderr (first distinct lines)
+horde_100_walls20 | 359 | 410 | 613 | 0.422 | 0.423 | 49 MiB | 0 | 
+horde_500_walls20 | 359 | 410 | 663 | 0.427 | 0.507 | 49 MiB | 0 | 
+horde_1000_walls20 | 357 | 409 | 763 | 0.431 | 0.676 | 49 MiB | 0 | 
+horde_2000_walls20 | 359 | 460 | 1017 | 0.842 | 1.096 | 50 MiB | 0 | 
+horde_4096_walls20 | 358 | 561 | 1675 | 1.684 | 2.194 | 50 MiB | 0 | 
+horde_8192_walls20 | 359 | 561 | 1724 | 1.684 | 2.276 | 51 MiB | 0 | 

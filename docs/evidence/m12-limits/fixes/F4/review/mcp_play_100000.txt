@@ -1,0 +1,12 @@
+district.scene (d100000): editor start to MCP up 2508 ms
+     2310.3 ms editor_status -> {"editor":"engine_editor","project":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-F4\\d100000","scene":"district.scene","scene_file":"C:\\User
+     3259.0 ms play -> {"play_state":"playing","runtime_ticks":0,"game_phase":"playing"}
+     2964.8 ms editor_status -> {"editor":"engine_editor","project":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-F4\\d100000","scene":"district.scene","scene_file":"C:\\User
+      977.3 ms editor_status -> {"editor":"engine_editor","project":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-F4\\d100000","scene":"district.scene","scene_file":"C:\\User
+     1286.6 ms game_state -> The answer of game_state is about 21 MiB, over the 16 MiB a message may be, so it is not sent.
+     1286.5 ms game_state -> The answer of game_state is about 21 MiB, over the 16 MiB a message may be, so it is not sent.
+      978.2 ms editor_status -> {"editor":"engine_editor","project":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-F4\\d100000","scene":"district.scene","scene_file":"C:\\User
+     1075.8 ms stop -> {"play_state":"editing","runtime_ticks":0,"game_phase":"none"}
+     3272.7 ms editor_status -> {"editor":"engine_editor","project":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-F4\\d100000","scene":"district.scene","scene_file":"C:\\User
+     1423.3 ms editor_status -> {"editor":"engine_editor","project":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-F4\\d100000","scene":"district.scene","scene_file":"C:\\User
+peak working set 2858 MiB

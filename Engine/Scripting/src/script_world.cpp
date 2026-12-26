@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <stdexcept>
 
@@ -91,9 +92,12 @@ const char* cause_name(gameplay::DamageCause cause)
 std::unique_ptr<ScriptWorld> ScriptWorld::create(Scene& scene, commands::CommandBus& bus, physics::ScenePhysics& physics,
 	gameplay::Game* game, std::chrono::nanoseconds fixed_step, Setup setup)
 {
-	const auto snapshot = scene.snapshot();
-	const bool scripted = std::any_of(snapshot.entities.begin(), snapshot.entities.end(),
-		[](const EntityRecord& e) { return e.components.script && !e.components.script->script.empty(); });
+	bool scripted = false;
+	scene.for_each([&](const EntityView& e) {
+		const auto* script = e.get<ScriptComponent>();
+		scripted = script && !script->script.empty();
+		return !scripted;
+	});
 	if (!scripted) return nullptr;
 	auto world = std::unique_ptr<ScriptWorld>(new ScriptWorld(scene, bus, physics, game, std::chrono::duration<double>(fixed_step).count(), std::move(setup)));
 	world->attach_new();
@@ -111,13 +115,16 @@ ScriptWorld::~ScriptWorld() = default;
 
 void ScriptWorld::attach_new()
 {
-	for (const auto& e : scene_.snapshot().entities) {
-		if (!e.components.script || e.components.script->script.empty() || runtime_->has_instance(e.id)) continue;
-		const auto& component = *e.components.script;
+	// Listed first: attaching runs a script's file, which must not find the scene being read.
+	std::vector<std::pair<EntityId, ScriptComponent>> fresh;
+	scene_.for_each([&](const EntityView& e) {
+		if (const auto* script = e.get<ScriptComponent>(); script && !script->script.empty() && !runtime_->has_instance(e.id())) fresh.emplace_back(e.id(), *script);
+	});
+	for (const auto& [id, component] : fresh) {
 		std::string name = setup_.names ? setup_.names(component.script) : std::string();
 		if (name.empty()) name = "/Game/" + component.script.path;
 		// A script that cannot load is reported by the runtime; the entity simply runs nothing.
-		if (runtime_->attach(e.id, name, overrides_of(component, setup_.names))) waiting_.insert(e.id);
+		if (runtime_->attach(id, name, overrides_of(component, setup_.names))) waiting_.insert(id);
 	}
 }
 
@@ -134,9 +141,19 @@ void ScriptWorld::pre_physics()
 	clips_.clear();
 	effects_.clear();
 	ragdolls_.clear();
+	graph_requests_.clear();
+	runtime_->begin_tick(); // Every call from here to the next tick shares one budget (RuntimeLimits).
+	if (deferred_.empty()) deferred_overflowed_ = false;
 	const std::vector<EntityId> starting(waiting_.begin(), waiting_.end());
 	waiting_.clear();
-	for (const EntityId id : starting) runtime_->call(id, "start");
+	for (const EntityId id : starting) {
+		// Once the tick's budget is spent, start waits for the next tick rather than being skipped for good.
+		if (runtime_->tick_spent()) waiting_.insert(id);
+		else runtime_->call(id, "start");
+	}
+	// The events a tick over its budget could not deliver, in their order, before anything new.
+	for (auto& late : std::exchange(deferred_, {}))
+		if (runtime_->has_instance(late.entity)) deliver(late.entity, late.callback, std::move(late.args));
 	const Value dt[] = {dt_};
 	runtime_->call("tick", dt);
 	input_.pressed = {};
@@ -155,7 +172,7 @@ void ScriptWorld::post_physics(std::span<const gameplay::AnimationNotice> notice
 			if (!self || !runtime_->has_instance(self)) continue;
 			std::vector<Value> args{EntityRef{other}};
 			args.insert(args.end(), rest.begin(), rest.end());
-			runtime_->call(self, callback, args);
+			deliver(self, callback, std::move(args));
 		}
 	};
 	for (const auto& event : physics_.events()) {
@@ -172,16 +189,14 @@ void ScriptWorld::post_physics(std::span<const gameplay::AnimationNotice> notice
 	if (game_) {
 		for (const auto& hurt : game_->damage_taken()) {
 			if (!runtime_->has_instance(hurt.target)) continue;
-			const Value args[] = {hurt.amount, std::string(cause_name(hurt.cause)), from_physics(hurt.point)};
-			runtime_->call(hurt.target, "on_damage", args);
+			deliver(hurt.target, "on_damage", {hurt.amount, std::string(cause_name(hurt.cause)), from_physics(hurt.point)});
 		}
 		for (const EntityId dead : game_->deaths())
-			if (runtime_->has_instance(dead)) runtime_->call(dead, "on_death");
+			if (runtime_->has_instance(dead)) deliver(dead, "on_death", {});
 	}
 	for (const auto& notice : notices) {
 		if (!runtime_->has_instance(notice.entity)) continue;
-		const Value args[] = {notice.name, from_physics(notice.point)};
-		runtime_->call(notice.entity, "on_clip_event", args);
+		deliver(notice.entity, "on_clip_event", {notice.name, from_physics(notice.point)});
 	}
 	const Value dt[] = {dt_};
 	runtime_->call("late_tick", dt);
@@ -191,12 +206,29 @@ void ScriptWorld::post_physics(std::span<const gameplay::AnimationNotice> notice
 
 void ScriptWorld::stop()
 {
+	runtime_->begin_tick(); // on_stop has a budget of its own, whatever the last tick spent.
 	runtime_->call("on_stop");
 	apply();
 	forget_gone();
 }
 
 std::vector<std::string> ScriptWorld::take_issues() { return std::exchange(issues_, {}); }
+
+void ScriptWorld::deliver(EntityId entity, std::string callback, std::vector<Value> args)
+{
+	if (!runtime_->tick_spent()) {
+		runtime_->call(entity, callback, args);
+		return;
+	}
+	// The tick's budget is spent: the event waits for the next tick, as start does, rather than being lost.
+	if (deferred_.size() < max_deferred_events) {
+		deferred_.push_back({entity, std::move(callback), std::move(args)});
+	} else if (!deferred_overflowed_) {
+		deferred_overflowed_ = true;
+		issues_.push_back("Scripts ran over their budget for many ticks running: more than "
+			+ std::to_string(max_deferred_events) + " events (on_hit, on_damage, on_death...) waited, and the later ones were dropped");
+	}
+}
 
 void ScriptWorld::apply()
 {
@@ -219,8 +251,12 @@ void ScriptWorld::apply()
 
 void ScriptWorld::forget_gone()
 {
+	// An instance with events still to deliver (on_death of an entity the game removed) stays until they are.
+	const auto has_events = [this](EntityId id) {
+		return std::any_of(deferred_.begin(), deferred_.end(), [id](const DeferredEvent& event) { return event.entity == id; });
+	};
 	for (const EntityId id : runtime_->instances())
-		if (!scene_.native(id)) {
+		if (!scene_.native(id) && !has_events(id)) {
 			runtime_->detach(id);
 			waiting_.erase(id);
 		}
@@ -263,9 +299,29 @@ std::string ScriptWorld::name(EntityId entity) const { return record(entity)->na
 
 EntityId ScriptWorld::find(std::string_view name) const
 {
-	for (const auto& e : scene_.snapshot().entities)
-		if (e.name == name && !destroyed_.contains(e.id)) return e.id;
-	return 0;
+	const auto standing = [this](EntityId id) { return !destroyed_.contains(id); };
+	const auto revision = scene_.structure_revision();
+	if (names_revision_ == revision) {
+		const auto found = by_name_.find(std::string(name));
+		if (found == by_name_.end()) return 0;
+		const auto first = std::ranges::find_if(found->second, standing);
+		return first == found->second.end() ? 0 : *first;
+	}
+	// The first look after a change goes through the names; from the second on an index of them answers, so neither a
+	// script that looks once a change nor one that looks every tick pays for the other.
+	if (searched_revision_ == revision) {
+		by_name_.clear();
+		scene_.for_each([&](const EntityView& e) { by_name_[e.name()].push_back(e.id()); });
+		names_revision_ = revision;
+		return find(name);
+	}
+	searched_revision_ = revision;
+	EntityId found = 0;
+	scene_.for_each([&](const EntityView& e) {
+		if (e.name() == name && standing(e.id())) found = e.id();
+		return found == 0;
+	});
+	return found;
 }
 
 EntityId ScriptWorld::parent(EntityId entity) const { return scene_.parent_of(entity).value(); }
@@ -273,8 +329,8 @@ EntityId ScriptWorld::parent(EntityId entity) const { return scene_.parent_of(en
 std::vector<EntityId> ScriptWorld::children(EntityId entity) const
 {
 	std::vector<EntityId> kids;
-	for (const auto& e : scene_.snapshot().entities)
-		if (e.parent == entity && !destroyed_.contains(e.id)) kids.push_back(e.id);
+	if (const auto* under = scene_.children_of(entity))
+		std::ranges::copy_if(*under, std::back_inserter(kids), [this](EntityId id) { return !destroyed_.contains(id); });
 	return kids;
 }
 
@@ -437,6 +493,87 @@ void ScriptWorld::ragdoll(EntityId entity)
 	ragdolls_.push_back(entity);
 }
 
+// ---- Animation graphs (Milestone 11) ----
+
+namespace {
+const char* kind_name(GraphParamKind kind)
+{
+	switch (kind) {
+	case GraphParamKind::Number: return "a number";
+	case GraphParamKind::Bool: return "a bool";
+	case GraphParamKind::Trigger: return "a trigger";
+	}
+	return "a parameter";
+}
+} // namespace
+
+std::optional<GraphView> ScriptWorld::graph_of(EntityId entity) const
+{
+	const auto found = record(entity);
+	if (!found) throw std::runtime_error("entity " + std::to_string(entity) + " no longer exists");
+	if (!found->components.animator) throw std::runtime_error(found->name + " has no Animator");
+	if (found->components.animator->graph.empty()) throw std::runtime_error(found->name + "'s Animator has no animation graph");
+	if (!setup_.graphs) return std::nullopt;
+	auto graph = setup_.graphs(entity);
+	if (graph && graph->broken)
+		throw std::runtime_error(found->name + "'s animation graph could not be used (see the run's problems); it plays its clip instead");
+	return graph;
+}
+
+void ScriptWorld::write_graph(EntityId entity, std::string_view name, GraphParamKind kind, double value)
+{
+	if (const auto graph = graph_of(entity)) {
+		const auto param = std::ranges::find(graph->params, name, &GraphView::Param::name);
+		if (param == graph->params.end()) {
+			std::string known;
+			for (const auto& p : graph->params) known += (known.empty() ? "" : ", ") + p.name;
+			throw std::runtime_error("the animation graph of " + this->name(entity) + " has no parameter '" + std::string(name) + "'" +
+				(known.empty() ? std::string() : ": " + known));
+		}
+		if (param->kind != kind)
+			throw std::runtime_error("parameter '" + std::string(name) + "' is " + kind_name(param->kind) + ", not " + kind_name(kind));
+		if (param->fed)
+			throw std::runtime_error("parameter '" + std::string(name) + "' is set by " + this->name(entity) +
+				"'s character every tick (from character.*); a script cannot write it");
+	}
+	graph_requests_.push_back({entity, std::string(name), kind, value});
+}
+
+void ScriptWorld::set_graph_param(EntityId entity, std::string_view name, double value)
+{
+	if (!std::isfinite(value)) throw std::runtime_error("parameter '" + std::string(name) + "' needs a finite number");
+	write_graph(entity, name, GraphParamKind::Number, value);
+}
+void ScriptWorld::set_graph_param(EntityId entity, std::string_view name, bool value)
+{
+	write_graph(entity, name, GraphParamKind::Bool, value ? 1.0 : 0.0);
+}
+void ScriptWorld::graph_trigger(EntityId entity, std::string_view name)
+{
+	write_graph(entity, name, GraphParamKind::Trigger, 1.0);
+}
+
+std::optional<GraphParamValue> ScriptWorld::graph_param(EntityId entity, std::string_view name) const
+{
+	const auto graph = graph_of(entity);
+	if (!graph) return std::nullopt;
+	const auto param = std::ranges::find(graph->params, name, &GraphView::Param::name);
+	if (param == graph->params.end())
+		throw std::runtime_error("the animation graph of " + this->name(entity) + " has no parameter '" + std::string(name) + "'");
+	GraphParamValue now{param->kind != GraphParamKind::Number, param->value};
+	// What this call wrote and the host has not carried out yet, as reads see a script's other changes at once.
+	for (const auto& request : graph_requests_)
+		if (request.entity == entity && request.name == name) now.value = request.value;
+	return now;
+}
+
+std::optional<std::string> ScriptWorld::graph_state(EntityId entity) const
+{
+	const auto graph = graph_of(entity);
+	if (!graph) return std::nullopt;
+	return graph->state;
+}
+
 // ---- The game ----
 
 int ScriptWorld::score() const { return game().hud().score; }
@@ -493,6 +630,76 @@ void ScriptWorld::character_jump(EntityId entity)
 }
 bool ScriptWorld::character_grounded(EntityId entity) const { return the_character(game_, *this, entity).grounded; }
 Vector3 ScriptWorld::character_velocity(EntityId entity) const { return from_physics(the_character(game_, *this, entity).velocity); }
+namespace {
+gameplay::ThirdPersonCamera& the_camera(gameplay::Game* game)
+{
+	auto* camera = game ? game->third_person_camera() : nullptr;
+	if (!camera) throw std::runtime_error("This scene has no third-person camera: give a camera a third_person_camera behavior and something to follow");
+	return *camera;
+}
+void check_finite(double a, double b, const char* what)
+{
+	if (!std::isfinite(a) || !std::isfinite(b)) throw std::runtime_error(std::string("the camera's ") + what + " are two finite numbers");
+}
+} // namespace
+// 0 (nil in Lua) once the entity is gone.
+EntityId ScriptWorld::camera_entity() const
+{
+	(void)the_camera(game_);
+	const EntityId camera = game_->third_person_camera_entity();
+	return exists(camera) ? camera : 0;
+}
+EntityId ScriptWorld::camera_target() const
+{
+	(void)the_camera(game_);
+	const EntityId target = game_->third_person_target();
+	return exists(target) ? target : 0;
+}
+void ScriptWorld::camera_set_target(EntityId target)
+{
+	(void)the_camera(game_);
+	const EntityId camera = game_->third_person_camera_entity();
+	for (EntityId at = exists(target) ? target : 0; at != 0; at = scene_.parent_of(at).value_or(0))
+		if (at == camera) throw std::runtime_error("the third-person camera cannot follow itself or anything under it");
+	if (!exists(target) || !game_->set_third_person_target(target))
+		throw std::runtime_error("the third-person camera cannot follow entity " + std::to_string(target) + ": it is not an entity of the scene");
+}
+double ScriptWorld::camera_yaw() const { return the_camera(game_).state().yaw; }
+double ScriptWorld::camera_pitch() const { return the_camera(game_).state().pitch; }
+void ScriptWorld::camera_turn(double yaw, double pitch)
+{
+	auto& camera = the_camera(game_);
+	check_finite(yaw, pitch, "turns");
+	camera.turn(yaw, pitch);
+}
+void ScriptWorld::camera_set_angles(double yaw, double pitch)
+{
+	auto& camera = the_camera(game_);
+	check_finite(yaw, pitch, "angles");
+	camera.set_angles(yaw, pitch);
+}
+void ScriptWorld::camera_switch_shoulder() { the_camera(game_).switch_shoulder(); }
+double ScriptWorld::camera_side() const { return the_camera(game_).state().side; }
+double ScriptWorld::camera_distance() const { return the_camera(game_).settings().distance; }
+void ScriptWorld::camera_set_distance(double distance)
+{
+	auto& camera = the_camera(game_);
+	if (!std::isfinite(distance) || distance < 0 || distance > gameplay::ThirdPersonCamera::max_distance)
+		throw std::runtime_error("the camera's distance is a number of metres from 0 to " +
+			std::to_string(static_cast<int>(gameplay::ThirdPersonCamera::max_distance)));
+	camera.set_distance(distance);
+}
+Vector3 ScriptWorld::camera_forward() const
+{
+	const double yaw = the_camera(game_).state().yaw;
+	return {-std::sin(yaw), 0, -std::cos(yaw)};
+}
+Vector3 ScriptWorld::camera_position() const
+{
+	const auto& state = the_camera(game_).state();
+	if (state.started) return {state.position.x, state.position.y, state.position.z};
+	return world_position(game_->third_person_camera_entity());
+}
 void ScriptWorld::announce(std::string_view message) { game().announce(message); }
 void ScriptWorld::damage(EntityId entity, double amount, const Vector3& point) { game().damage(entity, amount, to_physics(point)); }
 std::optional<double> ScriptWorld::health(EntityId entity) const { return game_ ? game_->health(entity) : std::nullopt; }

@@ -1,5 +1,6 @@
 #include "EditorUI.hpp"
 #include <engine/editor/PropertyMeta.hpp>
+#include <engine/editor/TreeWalk.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <algorithm>
 #include <cctype>
@@ -347,8 +348,12 @@ template<class T> void section(EditorUI &ui, Section<T> s, const std::function<v
 }
 void EditorUI::details_apply(std::string label, std::vector<commands::Command> edits) {
     if (edits.empty()) return;
+    // Edits of several instances of a set are one command, however many there are.
+    const auto count_named = edits.size();
+    const bool instances = std::holds_alternative<commands::SetInstanceTransforms>(edits.front());
+    if (instances && count_named > 1) edits = merge_instance_edits(std::move(edits));
     if (!details_transaction) {
-        if (edits.size() > 1) label += " on " + std::to_string(edits.size()) + " Entities";
+        if (count_named > 1) label += " on " + std::to_string(count_named) + (instances ? " Instances" : " Entities");
         (void)session.begin_transaction(std::move(label));
         details_transaction = true;
     }
@@ -420,13 +425,16 @@ void EditorUI::inspector() {
         ImGui::SetNextItemWidth(-FLT_MIN);
         if (ImGui::BeginCombo("##parent", (std::string("Parent: ") + (primary.parent ? session.scene().inspect(primary.parent)->name : "(root)")).c_str())) {
             if (ImGui::Selectable("(root)", !primary.parent)) report(session.reparent(primary.id, 0), "Moved to root (world transform kept)");
-            for (const auto &e : session.scene().snapshot().entities) {
-                // The entity itself and its descendants would form a cycle.
-                bool own = false;
-                for (EntityId p = e.id; p && !own; p = session.scene().inspect(p)->parent) own = p == primary.id;
-                ImGui::PushID(reinterpret_cast<void *>(static_cast<uintptr_t>(e.id)));
-                if (ImGui::Selectable(e.name.c_str(), primary.parent == e.id, own ? ImGuiSelectableFlags_Disabled : 0))
-                    report(session.reparent(primary.id, e.id), "Reparented (world transform kept)");
+            // The entity itself and its descendants would form a cycle. Found once, down from it: walking up from every
+            // entity each frame took entities times depth, and froze the editor on a deep chain.
+            const auto own_subtree = with_descendants(session.scene(), {primary.id});
+            for (const auto id : session.scene().ids()) {
+                const auto entity = session.scene().view(id);
+                if (!entity) continue;
+                const bool own = own_subtree.contains(id);
+                ImGui::PushID(reinterpret_cast<void *>(static_cast<uintptr_t>(id)));
+                if (ImGui::Selectable(entity->name().c_str(), primary.parent == id, own ? ImGuiSelectableFlags_Disabled : 0))
+                    report(session.reparent(primary.id, id), "Reparented (world transform kept)");
                 ImGui::PopID();
             }
             ImGui::EndCombo();
@@ -510,24 +518,51 @@ void EditorUI::inspector() {
                                  list[i] = v;
                                  return commands::Command(commands::SetColliders{id, std::move(list)});
                              }});
+    // The whole of an instance set, and the instances of any that are selected by themselves.
+    const bool has_instances = all_have([](const EntityRecord &r) { return r.components.instances.has_value(); });
+    auto instances = has_instances ? Section<InstancesComponent>{"Instance Set", instances_properties(), ids, gather([](const EntityRecord &r) { return *r.components.instances; }),
+                                                                 [](EntityId id, const InstancesComponent &v) { return commands::Command(commands::SetInstances{id, v}); }}
+                                   : Section<InstancesComponent>{"Instance Set", instances_properties(), {}, {}, {}};
+    const auto placed = session.selected_placements(ids);
+    Section<Transform> instance{"Instance", transform_properties(), {}, {}, [&placed](EntityId at, const Transform &v) {
+                                    const auto &p = placed[std::size_t(at)];
+                                    return commands::Command(commands::SetInstanceTransforms{p.set, {p.index}, {v}});
+                                }};
+    std::vector<EntityId> placed_sets; // The primary one last.
+    for (const auto &p : placed) {
+        instance.ids.push_back(instance.ids.size()); // Its own command reads them as places in `placed`.
+        instance.values.push_back(p.placement);
+        if (placed_sets.empty() || placed_sets.back() != p.set) placed_sets.push_back(p.set);
+    }
     // ---- Favorites ----
     const auto favorites_wanted = [&](const auto &s) {
         return !s.values.empty() && std::ranges::any_of(s.table.properties, [&](const auto &p) { return settings.flag(settings_key("favorite", s.table.name, p.id), false) && row_wanted(*this, s, p); });
     };
     bool any_favorite = favorites_wanted(transform) || favorites_wanted(mesh) || favorites_wanted(camera) || favorites_wanted(light) || favorites_wanted(environment) || favorites_wanted(body) || favorites_wanted(emitter) ||
-                        favorites_wanted(animator) || favorites_wanted(attach) || favorites_wanted(ragdoll);
+                        favorites_wanted(animator) || favorites_wanted(attach) || favorites_wanted(ragdoll) || favorites_wanted(instances);
     for (const auto &s : colliders) any_favorite |= favorites_wanted(s);
     ImGui::BeginChild("##details", {0, 0});
     if (any_favorite) {
         ImGui::SeparatorText("Favorites");
         if (begin_rows("##favorites")) {
             favorite_rows(*this, transform); favorite_rows(*this, mesh); favorite_rows(*this, camera); favorite_rows(*this, light); favorite_rows(*this, environment); favorite_rows(*this, body); favorite_rows(*this, emitter);
-            favorite_rows(*this, animator); favorite_rows(*this, attach); favorite_rows(*this, ragdoll);
+            favorite_rows(*this, animator); favorite_rows(*this, attach); favorite_rows(*this, ragdoll); favorite_rows(*this, instances);
             for (auto &s : colliders) favorite_rows(*this, s);
             ImGui::EndTable();
         }
     }
     // ---- Everything ----
+    if (!instance.values.empty()) {
+        // First, for it is what was clicked. Its place is relative to the set, whose own transform is under it.
+        const auto set_name = std::string(session.scene().view(placed_sets.back())->name());
+        if (placed.size() == 1) ImGui::TextColored({0.45f, 0.75f, 0.95f, 1}, "Instance %u of %s", placed.front().index, set_name.c_str());
+        else if (placed_sets.size() == 1) ImGui::TextColored({0.45f, 0.75f, 0.95f, 1}, "%zu instances of %s", placed.size(), set_name.c_str());
+        else ImGui::TextColored({0.45f, 0.75f, 0.95f, 1}, "%zu instances of %zu sets", placed.size(), placed_sets.size());
+        const bool whole = tip_button(placed_sets.size() == 1 ? "Select whole set" : "Select whole sets", "Select the set itself: what is below Instance is always the whole set's");
+        mark("Details.SelectWholeSet");
+        section(*this, instance);
+        if (whole) session.selection_set().set(std::span<const EntityId>(placed_sets));
+    }
     section(*this, transform);
     if (has_mesh) {
         section(*this, mesh, remover("Mesh Renderer", [](EntityId id) { return commands::SetMesh{id, std::nullopt}; }));
@@ -553,6 +588,25 @@ void EditorUI::inspector() {
                     }
                     ImGui::PopID();
                 }
+            }
+        }
+    }
+    if (has_instances) {
+        section(*this, instances, remover("Instance Set", [](EntityId id) { return commands::SetInstances{id, std::nullopt}; }));
+        if (!details_search[0] && !details_only_modified) {
+            std::size_t count = 0, hidden = 0;
+            for (const auto &record : details_targets) {
+                count += record.components.instances->placements.size();
+                if (const auto *some = playing() ? nullptr : session.hidden_instances(record.id)) hidden += some->size();
+            }
+            if (hidden) ImGui::TextDisabled("%zu instances, %zu hidden in the editor", count, hidden);
+            else ImGui::TextDisabled("%zu %s", count, count == 1 ? "instance" : "instances");
+            mark("Details.InstanceCount");
+            if (hidden) {
+                ImGui::SameLine();
+                if (tip_small_button("Show", "Show this set's hidden instances again"))
+                    for (const auto &record : details_targets) session.unhide_instances(record.id);
+                mark("Details.ShowInstances");
             }
         }
     }
@@ -666,7 +720,7 @@ void EditorUI::inspector() {
             }
             details_apply("Remove Collider", std::move(edits));
         });
-    for (const auto &issue : session.physics_bridge().diagnostics().issues)
+    for (const auto &issue : session.physics_bridge().issues())
         if (std::ranges::any_of(details_targets, [&](const EntityRecord &r) { return r.id == issue.entity; })) {
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.45f, 0.35f, 1));
             ImGui::TextWrapped("Physics: %s", issue.message.c_str());
@@ -682,6 +736,15 @@ void EditorUI::inspector() {
         const auto any_missing = [&](auto has) { return !all_have(has); };
         if (ImGui::MenuItem("Mesh Renderer", nullptr, false, any_missing([](const EntityRecord &r) { return r.components.mesh.has_value(); })))
             details_add("Mesh Renderer", [](const EntityRecord &r) -> std::optional<commands::Command> { if (r.components.mesh) return std::nullopt; return commands::SetMesh{r.id, MeshComponent{}}; });
+        // One instance, where the entity's mesh was drawn, so nothing jumps.
+        const bool add_instances = ImGui::MenuItem("Instance Set (needs a mesh)", nullptr, false, std::ranges::any_of(details_targets, [](const EntityRecord &r) { return r.components.mesh && !r.components.instances; }));
+        mark("Details.Add.InstanceSet");
+        if (add_instances)
+            details_add("Instance Set", [](const EntityRecord &r) -> std::optional<commands::Command> {
+                if (r.components.instances || !r.components.mesh) return std::nullopt;
+                const Transform one;
+                return commands::SetInstances{r.id, InstancesComponent{InstanceCollision::None, true, InstanceList(std::span(&one, 1))}};
+            });
         if (ImGui::MenuItem("Camera", nullptr, false, any_missing([](const EntityRecord &r) { return r.components.camera.has_value(); })))
             details_add("Camera", [](const EntityRecord &r) -> std::optional<commands::Command> { if (r.components.camera) return std::nullopt; return commands::SetCamera{r.id, CameraComponent{}}; });
         const bool add_light = ImGui::MenuItem("Light", nullptr, false, any_missing([](const EntityRecord &r) { return r.components.light.has_value(); }));
@@ -995,10 +1058,13 @@ void EditorUI::script_section() {
                         const std::string label = mixed ? "Multiple Values" : !v.id ? "(none)" : target ? target->name : "(missing: " + std::to_string(v.id) + ")";
                         if (ImGui::BeginCombo("##value", label.c_str(), ImGuiComboFlags_HeightLarge)) {
                             if (ImGui::Selectable("(none)", !mixed && !v.id)) apply(change, decl.name, ScriptValue(EntityLink{}), standard);
-                            for (const auto &e : session.scene().snapshot().entities) {
-                                ImGui::PushID(reinterpret_cast<void *>(static_cast<uintptr_t>(e.id)));
-                                if (ImGui::Selectable(e.name.c_str(), !mixed && e.id == v.id)) apply(change, decl.name, ScriptValue(EntityLink{e.id}), standard);
-                                mark("Details.Script.Entity." + e.name);
+                            for (const auto id : session.scene().ids()) {
+                                const auto entity = session.scene().view(id);
+                                if (!entity) continue;
+                                const std::string name = entity->name(); // A copy: choosing it changes the scene.
+                                ImGui::PushID(reinterpret_cast<void *>(static_cast<uintptr_t>(id)));
+                                if (ImGui::Selectable(name.c_str(), !mixed && id == v.id)) apply(change, decl.name, ScriptValue(EntityLink{id}), standard);
+                                mark("Details.Script.Entity." + name);
                                 ImGui::PopID();
                             }
                             ImGui::EndCombo();

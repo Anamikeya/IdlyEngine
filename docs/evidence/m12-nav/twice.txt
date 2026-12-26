@@ -1,0 +1,13 @@
+horde_navigation, box: 3,600 ticks twice, IDENTICAL, 1658718 bytes, sha256 64cadf48371bab202f61f5b4df046145148ef7ad1a5e6d3c5161f43c62603403; 500 alive, 431 attacks, issues []
+horde_navigation, hull: 3,600 ticks twice, IDENTICAL, 1658718 bytes, sha256 64cadf48371bab202f61f5b4df046145148ef7ad1a5e6d3c5161f43c62603403; 500 alive, 431 attacks, issues []
+horde_navigation, mesh: 3,600 ticks twice, IDENTICAL, 1658718 bytes, sha256 64cadf48371bab202f61f5b4df046145148ef7ad1a5e6d3c5161f43c62603403; 500 alive, 431 attacks, issues []
+whole field, box: 3,600 ticks twice, IDENTICAL, 1651460 bytes, sha256 7cf87633bef5af1587815af311475e53aabdcd8e5dbba65fce0e7ed4eee8edd8; 500 alive, 577 attacks, issues []
+
+nav_bench print, two runs of the program (every agent's place, way and state after each of 3,600 steps on the district):
+whole field: 500 agents, 34 fell, sum d3c71496fd0fa5f8
+tiles, push only: 500 agents, 34 fell, sum 0680d8f6b18c5c81
+tiles, avoidance: 500 agents, 31 fell, sum d7656d2d92263346
+the second run:
+whole field: 500 agents, 34 fell, sum d3c71496fd0fa5f8
+tiles, push only: 500 agents, 34 fell, sum 0680d8f6b18c5c81
+tiles, avoidance: 500 agents, 31 fell, sum d7656d2d92263346

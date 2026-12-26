@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
@@ -141,7 +142,9 @@ PhoneGraphics phone_graphics(android_app *activity)
 	PhoneGraphics g;
 	const auto extra = [&](const char *key) { return intent_extra(activity, key); };
 	if (const auto v = extra("scale"); !v.empty()) {
-		g.scale = std::clamp(std::strtof(v.c_str(), nullptr), 0.25f, 1.0f);
+		// "nan" reads as NaN, which std::clamp passes through: it counts as 0, as text that is not a number does.
+		const float scale = std::strtof(v.c_str(), nullptr);
+		g.scale = std::clamp(std::isnan(scale) ? 0.0f : scale, 0.25f, 1.0f);
 	}
 	if (const auto v = extra("msaa"); !v.empty()) {
 		g.msaa = static_cast<unsigned>(std::clamp(std::atoi(v.c_str()), 1, 4));
@@ -153,6 +156,10 @@ PhoneGraphics phone_graphics(android_app *activity)
 		g.shadows = std::clamp(std::atoi(v.c_str()), 0, 3);
 	}
 	g.autopilot = extra("autopilot") == "1";
+	if (const auto v = extra("skinned"); !v.empty()) {
+		g.skinned = std::clamp(std::atoi(v.c_str()), 0, 4096);
+	}
+	g.scene = extra("scene");
 	return g;
 }
 
@@ -161,7 +168,14 @@ std::string describe(const PhoneGraphics &g)
 	char line[160];
 	std::snprintf(line, sizeof line, "Graphics: scale %.2f, msaa %u, fxaa %d, shadows up to %d within %.0f m%s", static_cast<double>(g.scale), g.msaa,
 		g.fxaa ? 1 : 0, g.shadows, g.shadow_distance, g.autopilot ? ", autopilot" : "");
-	return line;
+	std::string text = line;
+	if (g.skinned >= 0) {
+		text += ", at most " + std::to_string(g.skinned) + " agents skinned";
+	}
+	if (!g.scene.empty()) {
+		text += ", scene " + g.scene;
+	}
+	return text;
 }
 
 } // namespace engine::android_host

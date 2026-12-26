@@ -6,11 +6,15 @@
 #include <engine/scripting/script_loader.h>
 #include <engine/scripting/script_runtime.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <map>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace engine;
@@ -630,4 +634,333 @@ ENGINE_TEST(reloading_a_module_runs_again_the_scripts_that_require_it)
 	runtime.call("tick");
 	ENGINE_CHECK_NEAR(number_field(runtime, 1, "factor"), 3.0, 0);
 	ENGINE_CHECK(runtime.take_errors().empty());
+}
+
+// Fix F2 (Milestone 12 limits, known issue 3): the C library's pattern matching counts against the call's budget, so a
+// pattern that backtracks for ever is stopped as a loop is, even through pcall. Before the fix one of these took 48 s.
+ENGINE_TEST(a_pathological_pattern_is_stopped_like_a_loop)
+{
+	const auto script = [](const char* body) {
+		return std::string("local S = {}\nfunction S:tick()\n\tlocal s = string.rep(\"a\", 4000)\n\t") + body + "\nend\nreturn S\n";
+	};
+	const Scripts scripts{
+		{"/Game/Scripts/Find", script("string.find(s, \".-.-b\")")},
+		{"/Game/Scripts/Match", script("s:match(\".-.-b\")")},
+		{"/Game/Scripts/Gmatch", script("for m in string.gmatch(s, \".-.-b\") do end")},
+		{"/Game/Scripts/Gsub", script("string.gsub(s, \".-.-b\", \"\")")},
+		{"/Game/Scripts/Caught", script("while true do pcall(string.find, s, \".-.-b\") end")},
+		// '-' over a class of 100,000 bytes: each repetition reads the whole class (6.9 s in one call before it counted).
+		{"/Game/Scripts/Lazy", script("string.find(string.rep(\"a\", 100000), \"[\" .. string.rep(\"b\", 100000) .. \"a]-$\")")},
+		{"/Game/Scripts/Calm", "local S = {}\nfunction S:tick() self.ticks = (self.ticks or 0) + 1 end\nreturn S\n"},
+	};
+	ScriptRuntime runtime(memory_loader(scripts));
+	const char* patterns[] = {"/Game/Scripts/Find", "/Game/Scripts/Match", "/Game/Scripts/Gmatch", "/Game/Scripts/Gsub", "/Game/Scripts/Caught",
+		"/Game/Scripts/Lazy"};
+	EntityId next = 1;
+	for (const char* name : patterns) ENGINE_REQUIRE(runtime.attach(next++, name));
+	const EntityId calm = next;
+	ENGINE_REQUIRE(runtime.attach(calm, "/Game/Scripts/Calm"));
+	const auto start = std::chrono::steady_clock::now();
+	ENGINE_CHECK_EQ(runtime.call("tick"), std::size_t{1});
+	const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+	std::printf("six pathological patterns stopped in %.0f ms\n", seconds * 1000.0);
+	ENGINE_CHECK(seconds < 2.0);
+	const auto errors = runtime.take_errors();
+	ENGINE_REQUIRE(errors.size() == std::size(patterns));
+	for (std::size_t i = 0; i < errors.size(); ++i) {
+		ENGINE_CHECK(contains(errors[i].message, "took too long: more than 10000000 instructions in one call"));
+		ENGINE_CHECK_EQ(errors[i].entity, EntityId{i + 1});
+		ENGINE_CHECK_EQ(errors[i].line, 4); // Caught's too: the line that called pcall, not the sandbox's.
+		ENGINE_CHECK_EQ(errors[i].script, std::string(patterns[i]));
+	}
+	for (EntityId id = 1; id < calm; ++id) ENGINE_CHECK(!runtime.enabled(id));
+	runtime.call("tick");
+	ENGINE_CHECK_NEAR(number_field(runtime, calm, "ticks"), 2.0, 0);
+}
+
+// The C library's other loops whose length a script decides: each is charged before it starts, so a count that would
+// never finish (string.rep of an empty string, a __len that lies) stops at once, and long ones count what they do.
+ENGINE_TEST(unbounded_library_loops_are_stopped)
+{
+	const auto script = [](const char* body) { return std::string("local S = {}\nfunction S:tick()\n\t") + body + "\nend\nreturn S\n"; };
+	const char* liar = "local t = setmetatable({}, {__len = function() return math.maxinteger - 1 end}) ";
+	const Scripts scripts{
+		{"/Game/Scripts/Rep", script("string.rep(\"\", 1 << 62)")},
+		{"/Game/Scripts/RepSep", script("string.rep(\"\", 1 << 62, \"\")")},
+		{"/Game/Scripts/Insert", script((std::string(liar) + "table.insert(t, 1, 0)").c_str())},
+		{"/Game/Scripts/Remove", script((std::string(liar) + "table.remove(t, 1)").c_str())},
+		{"/Game/Scripts/Move", script("table.move({}, 1, 1 << 60, 1, {})")},
+		{"/Game/Scripts/Concat", script("table.concat(setmetatable({}, {__index = type}), \"\", 1, 1 << 40)")},
+		{"/Game/Scripts/Plain", script("string.find(string.rep(\"a\", 1 << 22), string.rep(\"a\", 1 << 12) .. \"b\", 1, true)")},
+		{"/Game/Scripts/Sort", script("local t = {} for i = 1, 1000000 do t[i] = -i end table.sort(t)")},
+		{"/Game/Scripts/Calm", "local S = {}\nfunction S:tick() self.ticks = (self.ticks or 0) + 1 end\nreturn S\n"},
+	};
+	ScriptRuntime runtime(memory_loader(scripts));
+	const char* loops[] = {"/Game/Scripts/Rep", "/Game/Scripts/RepSep", "/Game/Scripts/Insert", "/Game/Scripts/Remove",
+		"/Game/Scripts/Move", "/Game/Scripts/Concat", "/Game/Scripts/Plain", "/Game/Scripts/Sort"};
+	EntityId next = 1;
+	for (const char* name : loops) ENGINE_REQUIRE(runtime.attach(next++, name));
+	const EntityId calm = next;
+	ENGINE_REQUIRE(runtime.attach(calm, "/Game/Scripts/Calm"));
+	const auto start = std::chrono::steady_clock::now();
+	ENGINE_CHECK_EQ(runtime.call("tick"), std::size_t{1});
+	const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+	std::printf("eight library loops stopped in %.0f ms\n", seconds * 1000.0);
+	ENGINE_CHECK(seconds < 2.0);
+	const auto errors = runtime.take_errors();
+	ENGINE_REQUIRE(errors.size() == std::size(loops));
+	for (std::size_t i = 0; i < errors.size(); ++i) {
+		ENGINE_CHECK(contains(errors[i].message, "took too long"));
+		ENGINE_CHECK_EQ(errors[i].entity, EntityId{i + 1});
+	}
+	ENGINE_CHECK_NEAR(number_field(runtime, calm, "ticks"), 1.0, 0);
+}
+
+// The same library calls at ordinary sizes cost about what they did: a game's string and table work is far inside the
+// budget, and a tick of it counts in the tick's instructions.
+ENGINE_TEST(ordinary_library_calls_stay_far_inside_the_budget)
+{
+	const Scripts scripts{{"/Game/Scripts/Text", R"lua(local S = {}
+function S:tick()
+	local words = {}
+	for word in string.gmatch("the quick brown fox jumps over the lazy dog", "%a+") do words[#words + 1] = word:upper() end
+	table.sort(words)
+	self.text = table.concat(words, " "):gsub("%s+", "_")
+	self.found = string.find(string.rep("ab", 500) .. "c", "c", 1, true)
+end
+return S
+)lua"}};
+	ScriptRuntime runtime(memory_loader(scripts));
+	ENGINE_REQUIRE(runtime.attach(1, "/Game/Scripts/Text"));
+	runtime.begin_tick();
+	ENGINE_CHECK(runtime.call(1, "tick"));
+	ENGINE_CHECK(runtime.take_errors().empty());
+	const auto text = runtime.field(1, "text");
+	ENGINE_REQUIRE(text && std::holds_alternative<std::string>(*text));
+	ENGINE_CHECK_EQ(std::get<std::string>(*text), std::string("BROWN_DOG_FOX_JUMPS_LAZY_OVER_QUICK_THE_THE"));
+	ENGINE_CHECK_NEAR(number_field(runtime, 1, "found"), 1001.0, 0);
+	ENGINE_CHECK(runtime.tick_instructions() < 10'000);
+}
+
+// Work that one instruction or one library call does on a long string or many values counts as well, so a loop of
+// them stops as a loop does (review of fix F2: each of these ran for seconds to hours in one call before). Prints how
+// long each took to stop.
+ENGINE_TEST(copies_comparisons_and_parsing_of_long_strings_are_stopped)
+{
+	const auto script = [](const char* body) {
+		return std::string("local S = {}\nfunction S:tick()\n\tlocal s = string.rep(\"x\", 1 << 23)\n\t") + body + "\nend\nreturn S\n";
+	};
+	const Scripts scripts{
+		{"/Game/Scripts/Upper", script("for i = 1, 1e9 do local u = s:upper() end")},
+		{"/Game/Scripts/Sub", script("for i = 1, 1e9 do local u = s:sub(2) end")},
+		{"/Game/Scripts/Join", script("for i = 1, 1e9 do local u = s .. i end")},
+		{"/Game/Scripts/Less", script("local b = string.rep(\"x\", 1 << 23) for i = 1, 1e9 do local _ = s < b end")},
+		{"/Game/Scripts/Equal", script("local b = string.rep(\"x\", 1 << 23) for i = 1, 1e9 do local _ = s == b end")},
+		{"/Game/Scripts/Key", script("local t = {[s] = 1} local b = string.rep(\"x\", 1 << 23) for i = 1, 1e9 do local _ = t[b] end")},
+		{"/Game/Scripts/Raw", script("local b = string.rep(\"x\", 1 << 23) for i = 1, 1e9 do local _ = rawequal(s, b) end")},
+		{"/Game/Scripts/Load", script("local c = string.rep(\"a=1 \", 1 << 20) for i = 1, 1e9 do local f = load(c) end")},
+		{"/Game/Scripts/Bytes", script("for i = 1, 1e9 do local _ = s:byte(1, 900000) end")},
+		{"/Game/Scripts/Spread", script("local function f(...) for i = 1, 1e9 do local _ = select(\"#\", ...) end end f(s:byte(1, 400000))")},
+		{"/Game/Scripts/Utf8", script("for i = 1, 1e9 do local _ = utf8.len(s) end")},
+		{"/Game/Scripts/Offset", script("for i = 1, 1e9 do local _ = utf8.offset(s, 1 << 22) end")},
+		{"/Game/Scripts/Pack", script("local f = string.rep(\" \", 1 << 22) for i = 1, 1e9 do local _ = string.packsize(f) end")},
+		{"/Game/Scripts/Collect", script("local t = {} for i = 1, 200000 do t[i] = {} end for i = 1, 1e9 do collectgarbage() end")},
+		{"/Game/Scripts/Coroutine", script("local b = string.rep(\"x\", 1 << 23) local t = {[s] = 1} coroutine.wrap(function() for i = 1, 1e9 do local _ = t[b] end end)()")},
+		{"/Game/Scripts/Calm", "local S = {}\nfunction S:tick() self.ticks = (self.ticks or 0) + 1 end\nreturn S\n"},
+	};
+	ScriptRuntime runtime(memory_loader(scripts));
+	const char* loops[] = {"/Game/Scripts/Upper", "/Game/Scripts/Sub", "/Game/Scripts/Join", "/Game/Scripts/Less",
+		"/Game/Scripts/Equal", "/Game/Scripts/Key", "/Game/Scripts/Raw", "/Game/Scripts/Load", "/Game/Scripts/Bytes",
+		"/Game/Scripts/Spread", "/Game/Scripts/Utf8", "/Game/Scripts/Offset", "/Game/Scripts/Pack", "/Game/Scripts/Collect",
+		"/Game/Scripts/Coroutine"};
+	EntityId next = 1;
+	for (const char* name : loops) ENGINE_REQUIRE(runtime.attach(next++, name));
+	const EntityId calm = next;
+	ENGINE_REQUIRE(runtime.attach(calm, "/Game/Scripts/Calm"));
+	double total = 0;
+	for (EntityId id = 1; id < calm; ++id) {
+		const auto start = std::chrono::steady_clock::now();
+		ENGINE_CHECK(!runtime.call(id, "tick"));
+		const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+		std::printf("%s stopped in %.0f ms\n", loops[id - 1], ms);
+		ENGINE_CHECK(ms < 1500.0);
+		total += ms;
+		const auto errors = runtime.take_errors();
+		ENGINE_REQUIRE(errors.size() == 1);
+		if (!contains(errors[0].message, "took too long: more than 10000000 instructions in one call"))
+			std::printf("  %s\n", errors[0].message.c_str());
+		ENGINE_CHECK(contains(errors[0].message, "took too long: more than 10000000 instructions in one call"));
+		ENGINE_CHECK_EQ(errors[0].entity, id);
+		ENGINE_CHECK_EQ(errors[0].line, 4);
+		ENGINE_CHECK(!runtime.enabled(id));
+	}
+	std::printf("all stopped in %.0f ms\n", total);
+	ENGINE_CHECK(runtime.call(calm, "tick"));
+	ENGINE_CHECK(runtime.take_errors().empty());
+}
+
+// Fix F2 (known issue 4): all the calls of one tick share a budget. The call that goes over is stopped, even through
+// pcall, and reported with the instance that ran most that tick; its own instance only crossed the line, so it stays
+// enabled. The calls left in that tick are skipped; those instances and the one stopped go first the next tick, so
+// while the scripts keep running over each still gets its turn. Counted in instructions, so a run repeats exactly. Without begin_tick()
+// there is no tick budget.
+ENGINE_TEST(the_scripts_of_a_tick_share_one_budget)
+{
+	// Each is busy (about 900,000 instructions a tick) for its first two ticks, then nearly idle.
+	const Scripts scripts{
+		{"/Game/Scripts/Busy", "local S = { properties = { n = 450000, ticks = 0 } }\nfunction S:tick()\n\tif self.ticks < 2 then local s = 0 for i = 1, self.n do s = s + i end end\n\tself.ticks = self.ticks + 1\nend\nreturn S\n"},
+		{"/Game/Scripts/Sly", "local S = { properties = { n = 450000, ticks = 0 } }\nfunction S:tick()\n\tif self.ticks < 2 then pcall(function() local s = 0 for i = 1, self.n do s = s + i end end) end\n\tself.ticks = self.ticks + 1\nend\nreturn S\n"},
+	};
+	const RuntimeLimits limits{std::size_t{64} << 20, 1'000'000, 2'500'000};
+	const auto run = [&](std::vector<std::uint64_t>& used, std::vector<EntityId>& crossed) {
+		ScriptRuntime runtime(memory_loader(scripts), limits);
+		for (EntityId id = 1; id <= 5; ++id) ENGINE_REQUIRE(runtime.attach(id, id == 3 ? "/Game/Scripts/Sly" : "/Game/Scripts/Busy"));
+		const auto ticks = [&] {
+			std::vector<double> out;
+			for (EntityId id = 1; id <= 5; ++id) out.push_back(number_field(runtime, id, "ticks"));
+			return out;
+		};
+		runtime.begin_tick();
+		ENGINE_CHECK_EQ(runtime.call("tick"), std::size_t{2});
+		used.push_back(runtime.tick_instructions());
+		ENGINE_CHECK(runtime.tick_spent());
+		auto errors = runtime.take_errors();
+		ENGINE_REQUIRE(errors.size() == 1);
+		crossed.push_back(errors[0].entity);
+		ENGINE_CHECK_EQ(errors[0].entity, EntityId{3});
+		ENGINE_CHECK_EQ(errors[0].script, std::string("/Game/Scripts/Sly"));
+		ENGINE_CHECK_EQ(errors[0].callback, std::string("tick"));
+		ENGINE_CHECK(contains(errors[0].message, "took too long: the scripts ran more than 2500000 instructions in this tick"));
+		ENGINE_CHECK(contains(errors[0].message, "the calls left in this tick are skipped"));
+		ENGINE_CHECK(contains(errors[0].message, "the most this tick: entity 1 (/Game/Scripts/Busy), "));
+		ENGINE_CHECK(ticks() == (std::vector<double>{1, 1, 0, 0, 0}));
+		for (EntityId id = 1; id <= 5; ++id) ENGINE_CHECK(runtime.enabled(id)); // Sly only crossed the line.
+		// Skipped calls fail without running, until the next tick.
+		ENGINE_CHECK(!runtime.call(5, "tick"));
+		ENGINE_CHECK(runtime.take_errors().empty());
+
+		// The one stopped and those skipped, 3, 4 and 5, go first the next tick; then 5 crosses the line.
+		runtime.begin_tick();
+		ENGINE_CHECK_EQ(runtime.call("tick"), std::size_t{2});
+		used.push_back(runtime.tick_instructions());
+		errors = runtime.take_errors();
+		ENGINE_REQUIRE(errors.size() == 1);
+		crossed.push_back(errors[0].entity);
+		ENGINE_CHECK_EQ(errors[0].entity, EntityId{5});
+		ENGINE_CHECK(ticks() == (std::vector<double>{1, 1, 1, 1, 0}));
+
+		// Until every one has had its two busy ticks; then the scripts fit again and run in entity order.
+		const auto all_had_two = [&] {
+			const auto now = ticks();
+			return std::all_of(now.begin(), now.end(), [](double n) { return n >= 2.0; });
+		};
+		for (int tick = 0; tick < 12 && !all_had_two(); ++tick) {
+			runtime.begin_tick();
+			runtime.call("tick");
+			used.push_back(runtime.tick_instructions());
+			for (const auto& error : runtime.take_errors()) {
+				crossed.push_back(error.entity);
+				ENGINE_CHECK(contains(error.message, "in this tick"));
+			}
+		}
+		ENGINE_CHECK(all_had_two());
+		for (EntityId id = 1; id <= 5; ++id) ENGINE_CHECK(runtime.enabled(id));
+		runtime.begin_tick();
+		ENGINE_CHECK_EQ(runtime.call("tick"), std::size_t{5});
+		used.push_back(runtime.tick_instructions());
+		ENGINE_CHECK(runtime.tick_instructions() < 100'000);
+		ENGINE_CHECK(runtime.take_errors().empty());
+	};
+	std::vector<std::uint64_t> first, second;
+	std::vector<EntityId> first_crossed, second_crossed;
+	run(first, first_crossed);
+	run(second, second_crossed);
+	ENGINE_CHECK(first == second);
+	ENGINE_CHECK(first_crossed == second_crossed);
+	ENGINE_REQUIRE(first.size() >= 3);
+	ENGINE_CHECK(first[0] > 2'500'000);
+
+	ScriptRuntime untimed(memory_loader(scripts), limits);
+	for (EntityId id = 1; id <= 5; ++id) ENGINE_REQUIRE(untimed.attach(id, "/Game/Scripts/Busy"));
+	ENGINE_CHECK_EQ(untimed.call("tick"), std::size_t{5});
+	ENGINE_CHECK(!untimed.tick_spent());
+	ENGINE_CHECK(untimed.take_errors().empty());
+}
+
+// A script's top level is spared the tick's budget (review of fix F2): loading, attaching and reloading after a tick ran
+// over still work, while an endless top level is still stopped by the call's budget.
+ENGINE_TEST(scripts_load_and_reload_after_a_tick_ran_over)
+{
+	Scripts scripts{
+		{"/Game/Scripts/Busy", "local S = {}\nfunction S:tick() local s = 0 for i = 1, 450000 do s = s + i end end\nreturn S\n"},
+		{"/Game/Scripts/Heavy", "local s = 0\nfor i = 1, 300000 do s = s + i end\nlocal S = { properties = { sum = s } }\nfunction S:tick() end\nreturn S\n"},
+		{"/Game/Scripts/Endless", "while true do end\nreturn {}\n"},
+	};
+	ScriptRuntime runtime(memory_loader(scripts), RuntimeLimits{std::size_t{64} << 20, 1'000'000, 1'500'000});
+	ENGINE_REQUIRE(runtime.attach(1, "/Game/Scripts/Busy"));
+	ENGINE_REQUIRE(runtime.attach(2, "/Game/Scripts/Busy"));
+	runtime.begin_tick();
+	runtime.call("tick");
+	ENGINE_REQUIRE(runtime.tick_spent());
+	ENGINE_CHECK_EQ(runtime.take_errors().size(), std::size_t{1});
+	// Still in the spent tick.
+	ENGINE_CHECK(runtime.attach(3, "/Game/Scripts/Heavy"));
+	ENGINE_CHECK_NEAR(number_field(runtime, 3, "sum"), 45000150000.0, 0);
+	scripts["/Game/Scripts/Heavy"] = "local s = 0\nfor i = 1, 300000 do s = s + i end\nlocal S = { properties = { sum = s, more = 1 } }\nfunction S:tick() end\nreturn S\n";
+	ENGINE_CHECK(runtime.reload("/Game/Scripts/Heavy"));
+	ENGINE_CHECK_NEAR(number_field(runtime, 3, "more"), 1.0, 0);
+	ENGINE_CHECK(runtime.take_errors().empty());
+	const auto endless = runtime.load("/Game/Scripts/Endless");
+	ENGINE_CHECK(!endless);
+	const auto errors = runtime.take_errors();
+	ENGINE_REQUIRE(errors.size() == 1);
+	ENGINE_CHECK(contains(errors[0].message, "took too long: more than 1000000 instructions in one call"));
+	ENGINE_CHECK(runtime.tick_spent()); // The loads did not end the tick's skipping.
+}
+
+// table.sort takes a fixed pivot when a partition comes out unbalanced (review of fix F2): Lua mixed clock() and time()
+// into it, so the comparisons a sort makes, which count against the budget, could differ between two runs. A comparison
+// function that answers so as to unbalance every partition (McIlroy's adversary) gives an array that defeats the middle
+// pivot; sorting that array makes Lua look for a new pivot again and again. Two runs a while apart make the same
+// comparisons.
+ENGINE_TEST(an_adversarial_sort_makes_the_same_comparisons_every_run)
+{
+	const Scripts scripts{{"/Game/Scripts/Adversary", R"lua(local S = {}
+function S:tick()
+	local n = 1000
+	local gas, solid, candidate = n, 0, nil
+	local value, t = {}, {}
+	for i = 1, n do value[i] = gas t[i] = i end
+	local function freeze(x) value[x] = solid solid = solid + 1 end
+	table.sort(t, function(x, y)
+		if value[x] == gas and value[y] == gas then
+			if x == candidate then freeze(x) else freeze(y) end
+		end
+		if value[x] == gas then candidate = x elseif value[y] == gas then candidate = y end
+		return value[x] < value[y]
+	end)
+	local killer, comparisons = {}, 0
+	for i = 1, n do killer[i] = value[i] end
+	table.sort(killer, function(a, b) comparisons = comparisons + 1 return a < b end)
+	self.comparisons = comparisons
+end
+return S
+)lua"}};
+	const auto run = [&](std::uint64_t& used) {
+		ScriptRuntime runtime(memory_loader(scripts), RuntimeLimits{std::size_t{64} << 20, 100'000'000, 200'000'000});
+		ENGINE_REQUIRE(runtime.attach(1, "/Game/Scripts/Adversary"));
+		runtime.begin_tick();
+		ENGINE_CHECK(runtime.call(1, "tick"));
+		ENGINE_CHECK(runtime.take_errors().empty());
+		used = runtime.tick_instructions();
+		return number_field(runtime, 1, "comparisons");
+	};
+	std::uint64_t first_used = 0, second_used = 0;
+	const double first = run(first_used);
+	std::this_thread::sleep_for(std::chrono::milliseconds(1100)); // clock() and time() both move on.
+	const double second = run(second_used);
+	std::printf("the adversary made %.0f comparisons\n", first);
+	ENGINE_CHECK(first > 100'000.0); // Far more than the 10,000 of an ordinary sort of 1,000.
+	ENGINE_CHECK_EQ(first, second);
+	ENGINE_CHECK_EQ(first_used, second_used);
 }

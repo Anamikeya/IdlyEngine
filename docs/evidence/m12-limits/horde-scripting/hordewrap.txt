@@ -1,0 +1,6 @@
+exit 0
+256 spawners score 35 kills 5 alive 5 [{'when': 30, 'killed': 5, 'alive_before': 5}] []
+exit 0
+257 spawners score 70 kills 10 alive 10 [{'when': 30, 'killed': 10, 'alive_before': 10}] []
+exit 0
+300 spawners score 70 kills 10 alive 10 [{'when': 30, 'killed': 10, 'alive_before': 10}] []

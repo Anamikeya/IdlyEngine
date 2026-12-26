@@ -4,15 +4,19 @@
 // and where it left it, at how far the clock is into the next tick, makes motion smooth at any frame rate.
 //
 // The history only watches: the simulation never reads it, so ticks, replays and the headless runner's JSON are what
-// they were. It keeps each entity's local transform at the start and end of the last tick, and draws an entity that
-// moved in that tick at the blend of the two (positions and scales lerped, rotations slerped), composed up its parents;
-// so a camera the host turns between ticks, under a body that is interpolated, keeps both. An entity that jumped more
-// than `teleport_distance` in one tick (a respawn, a script putting it somewhere), one that is new, and every entity of
-// a run just started or loaded are drawn where they are, never smeared across the jump.
+// they were. It keeps the local transforms, at the start and end of the last tick, of what the tick's commits moved
+// (Milestone 12: a TransformWatch gathers them, so a tick costs what moved and not what the scene holds), and draws an
+// entity that moved in that tick at the blend of the two (positions and scales lerped, rotations slerped), composed up
+// its parents; so a camera the host turns between ticks, under a body that is interpolated, keeps both. An entity that
+// jumped more than `teleport_distance` in one tick (a respawn, a script putting it somewhere), one that is new, and
+// every entity of a run just started or loaded are drawn where they are, never smeared across the jump.
 #include <engine/scene/Scene.hpp>
 #include <cstdint>
+#include <cstddef>
 #include <map>
+#include <memory>
 #include <optional>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -37,19 +41,31 @@ public:
     // transform when it did not move. Empty for no such entity.
     std::optional<Transform> drawn_local(const Scene &, EntityId, double alpha) const;
     // Its world transform as drawn: its own and its ancestors' drawn locals composed. Empty when neither it nor an
-    // ancestor moved in the last tick, so callers use its scene transform unchanged, to the bit.
+    // ancestor moved in the last tick, so callers use its scene transform unchanged, to the bit. The first call for a
+    // frame (an alpha, a scene state) works out every entity that moved and everything under them at once, down from
+    // the topmost that moved, and later calls look them up: a frame costs what moved and is under it, however deep.
     std::optional<WorldTransform> drawn_world(const Scene &, EntityId, double alpha) const;
 
     // a and b blended at t: positions and scales lerped, rotations slerped the short way.
     static Transform blend(const Transform &a, const Transform &b, double t);
 
 private:
-    std::uint64_t revision_ = 0;
-    bool known_ = false;                          // ids_ is the scene's at revision_.
-    std::vector<EntityId> ids_;                   // Every entity, ascending.
-    std::vector<std::optional<Transform>> before_; // Their locals when the tick began; empty for one that was not there.
+    std::shared_ptr<TransformWatch> touched_; // What the tick under way changed, and from what.
     std::map<EntityId, std::pair<Transform, Transform>> moved_; // Before and after the last tick.
-    void refresh(const Scene &);
+    std::uint64_t epoch_ = 0;                                   // Changes with moved_.
+    // drawn_world's answers for one frame: every moved entity and everything under it, keyed by what they depend on.
+    struct Drawn {
+        WorldTransform world;
+        bool finite = true;
+    };
+    struct Frame {
+        bool known = false;
+        std::uint64_t scene = 0, epoch = 0; // The scene's revision() and epoch_ they were made at.
+        double alpha = 0;
+        std::unordered_map<EntityId, Drawn> worlds;
+    };
+    mutable Frame frame_;
+    void draw_frame(const Scene &, double alpha) const;
 };
 
 } // namespace engine::runtime

@@ -28,6 +28,12 @@ struct RayHit {
 	double distance = 0;
 };
 
+// A parameter of an animation graph as scripts read it (Milestone 11): a number, or a bool or trigger as true or false.
+struct GraphParamValue {
+	bool boolean = false; // A bool or trigger: `value` is 0 or 1.
+	double value = 0;
+};
+
 class ScriptHost {
 public:
 	virtual ~ScriptHost() = default;
@@ -71,6 +77,21 @@ public:
 	virtual void fire_effect(EntityId entity, const Vector3& point, const Vector3& direction, double strength) = 0;
 	virtual void ragdoll(EntityId entity) = 0;
 
+	// ---- Animation graphs (Milestone 11): an entity whose Animator has a graph. Any other entity throws ----
+	// Writes are carried out by the host after the call that made them: one made in tick() acts on this tick's pose, one
+	// made in late_tick() on the next tick's. A name the graph does not have, a value of the wrong type, a parameter a
+	// character feeds, or a graph that could not be used throws; on an animator not bound yet (an entity spawned since
+	// the last frame) the write waits for it.
+	virtual void set_graph_param(EntityId entity, std::string_view name, double value) = 0; // A float parameter.
+	virtual void set_graph_param(EntityId entity, std::string_view name, bool value) = 0;   // A bool parameter.
+	virtual void graph_trigger(EntityId entity, std::string_view name) = 0;
+	// A parameter's value now, with the writes of this call that are not carried out yet; nullopt until the animator is
+	// bound.
+	[[nodiscard]] virtual std::optional<GraphParamValue> graph_param(EntityId entity, std::string_view name) const = 0;
+	// The state the graph is in or fading into: empty while a clip Entity:play started holds it; nullopt until the
+	// animator is bound.
+	[[nodiscard]] virtual std::optional<std::string> graph_state(EntityId entity) const = 0;
+
 	// ---- The game's rules, when the scene runs a game (game_mode or player). Without one they throw ----
 	[[nodiscard]] virtual bool has_game() const = 0;
 	[[nodiscard]] virtual int score() const = 0;
@@ -108,6 +129,33 @@ public:
 	virtual void character_jump(EntityId entity) = 0;
 	[[nodiscard]] virtual bool character_grounded(EntityId entity) const = 0;
 	[[nodiscard]] virtual Vector3 character_velocity(EntityId entity) const = 0;
+
+	// ---- The third-person camera (Milestone 11): when the game has one (a third_person_camera behavior with something
+	// to follow). Without one all but has_camera() throw. Angles are in radians, as ThirdPersonCamera keeps them: yaw
+	// about +Y (0 looks down -Z), pitch up from level; the runtime gives scripts degrees. Changes act at once on the
+	// camera's angles and settings; its next tick places the camera entity ----
+	[[nodiscard]] virtual bool has_camera() const = 0;
+	// 0 once that entity is gone (the camera then stays where it was).
+	[[nodiscard]] virtual EntityId camera_entity() const = 0;
+	[[nodiscard]] virtual EntityId camera_target() const = 0;
+	// An entity of the scene that is neither the camera nor under it, or it throws.
+	virtual void camera_set_target(EntityId target) = 0;
+	[[nodiscard]] virtual double camera_yaw() const = 0;
+	[[nodiscard]] virtual double camera_pitch() const = 0;
+	// By these angles, the pitch kept within the camera's limits; as a look does, it stops the drift behind the target
+	// for the camera's recenter_delay. Numbers that are not finite throw.
+	virtual void camera_turn(double yaw, double pitch) = 0;
+	virtual void camera_set_angles(double yaw, double pitch) = 0;
+	virtual void camera_switch_shoulder() = 0;
+	[[nodiscard]] virtual double camera_side() const = 0; // +1: over the right shoulder, -1: the left.
+	// The arm's length when nothing is in the way, m. A distance that is not finite, or outside 0 to
+	// ThirdPersonCamera::max_distance (1000), throws.
+	[[nodiscard]] virtual double camera_distance() const = 0;
+	virtual void camera_set_distance(double distance) = 0;
+	// Where the camera looks, flattened onto the ground: a unit vector along its yaw.
+	[[nodiscard]] virtual Vector3 camera_forward() const = 0;
+	// Where its last tick put it; before its first tick, where the camera entity is.
+	[[nodiscard]] virtual Vector3 camera_position() const = 0;
 
 	// ---- Scenes (Milestone 7, D7). With or without a game ----
 	// Asks for the run to go on in another scene of the project, named as Game.project names scenes ("levels/two.scene"):

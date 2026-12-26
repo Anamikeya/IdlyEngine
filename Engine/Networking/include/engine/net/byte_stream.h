@@ -89,4 +89,8 @@ private:
 	bool ok_ = true;
 };
 
+// The longest start of `s` that is at most `max_bytes` long and does not end inside a UTF-8 character: a name cut to a
+// byte limit (player names, beacon names) never splits one (Milestone 12, fix F5). Bytes are not otherwise checked.
+[[nodiscard]] std::string utf8_prefix(std::string_view s, std::size_t max_bytes);
+
 } // namespace engine::net

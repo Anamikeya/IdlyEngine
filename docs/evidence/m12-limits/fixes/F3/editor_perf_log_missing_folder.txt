@@ -1,0 +1,8 @@
+engine_editor.exe --hidden --config-dir <tmp>\cfg --project Samples/PhysicsShooter --scene physics_shooter.scene --perf-log <tmp>\no_such_folder\perf.txt --perf-run 2
+  exit 1
+  stderr: Editor failed: --perf-log cannot write <tmp>/repro/no_such_folder/perf.txt: its folder does not exist or cannot be written
+  the folder exists afterwards: no
+
+Same with --game-log <tmp>\no_such_folder\game.txt (no --perf-run):
+  exit 1
+  stderr: Editor failed: --game-log cannot write <tmp>/repro/no_such_folder/game.txt: its folder does not exist or cannot be written

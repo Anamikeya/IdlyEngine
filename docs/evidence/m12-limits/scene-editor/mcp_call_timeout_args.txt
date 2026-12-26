@@ -1,0 +1,9 @@
+engine_mcp.exe --call-timeout 0 --version:
+engine_mcp: --call-timeout takes seconds, from 1 to 3600
+exit 2
+engine_mcp.exe --call-timeout 3601 --version:
+engine_mcp: --call-timeout takes seconds, from 1 to 3600
+exit 2
+engine_mcp.exe --call-timeout 1.5 --version:
+engine_mcp: 0.10.0
+exit 0

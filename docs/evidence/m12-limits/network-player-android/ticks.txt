@@ -1,0 +1,6 @@
+# ticks: 5800X / RTX 3080 (headless: CPU only)
+Blank, --ticks 1: exit 0, 105 ms, peak 10 MiB; 0.00 us per tick beyond the first
+Blank, --ticks 10000: exit 0, 156 ms, peak 10 MiB; 5.14 us per tick beyond the first
+Blank, --ticks 100000: exit 0, 510 ms, peak 10 MiB; 4.05 us per tick beyond the first
+Blank, --ticks 1000000: exit 0, 4153 ms, peak 10 MiB; 4.05 us per tick beyond the first
+Blank, --ticks 10000000: exit 0, 41373 ms, peak 10 MiB; 4.13 us per tick beyond the first

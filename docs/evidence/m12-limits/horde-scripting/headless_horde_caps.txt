@@ -1,0 +1,4 @@
+project | wall@1 ms | wall@601 ms | wall@3601 ms | per tick 1..601 ms | per tick 1..3601 ms | peak working set | exit | stderr (first distinct lines)
+horde_8192_walls20_spawners2 | 360 | 1775 | 15328 | 2.357 | 4.158 | 52 MiB | 0 | 
+horde_4096_walls20_spawners16 | 360 | 1829 | 15363 | 2.450 | 4.168 | 52 MiB | 0 | 
+hordecap_10000 | 410 | 1575 | 12512 | 1.942 | 3.362 | 52 MiB | 0 | 

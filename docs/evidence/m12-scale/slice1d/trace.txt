@@ -1,0 +1,5 @@
+before (8037806)         156597 lines, SHA-256 ed3e49e708afb9f421946f96700aecf0d4e370a6325b7940b4c20ac46a560e69
+with (working tree)      156597 lines, SHA-256 ed3e49e708afb9f421946f96700aecf0d4e370a6325b7940b4c20ac46a560e69
+damaged ok 10784; damaged refused 139216; limit ok 4; limit refused 24; random ok 2547; random read 2547; random refused 1453; repository ok 22
+different refusals: 2026
+IDENTICAL

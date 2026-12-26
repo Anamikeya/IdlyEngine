@@ -1,0 +1,11 @@
+Games/DeadSignal/project/arena.scene: 6603 bytes read, 7563 written
+Samples/PhysicsShooter/horde_arena.scene: 7457 bytes read, 9048 written
+Samples/PhysicsShooter/lighting_test.scene: 3132 bytes read, 3863 written
+Samples/PhysicsShooter/physics_shooter.scene: 24702 bytes read, 30515 written
+Samples/PhysicsShooter/script_stress.scene: 142569 bytes read, 184382 written
+Samples/PhysicsShooter/stress_test.scene: 29815 bytes read, 36511 written
+Templates/Blank/Project/Scenes/main.scene: 632 bytes read, 878 written
+Templates/ThirdPerson/Project/Scenes/level.scene: 7691 bytes read, 9621 written
+docs/evidence/m10-mcp/claude-code-2026-12-14/level_saved.scene: 10616 bytes read, 10616 written
+docs/evidence/m10-mcp/level_saved.scene: 10590 bytes read, 10590 written
+docs/evidence/m11-mcp/claude-code-2026-12-14/level_saved.scene: 10717 bytes read, 10717 written

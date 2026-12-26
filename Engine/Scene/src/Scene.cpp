@@ -1,4 +1,5 @@
-﻿#include <algorithm>
+﻿#include "Checks.hpp"
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <engine/scene/Scene.hpp>
@@ -6,9 +7,12 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtc/type_ptr.hpp>
+#include <iterator>
 #include <limits>
 #include <stdexcept>
 #include <type_traits>
+#include <unordered_map>
+#include <unordered_set>
 namespace engine {
 namespace {
 bool unit(double v) { return std::isfinite(v) && v >= 0 && v <= 1; }
@@ -102,7 +106,7 @@ Result<void> validate_components(const Components &c) {
                std::none_of(text.begin(), text.end(), [](char ch) { return static_cast<unsigned char>(ch) < 32 || ch == 127; });
     };
     if (const auto &a = c.animator) {
-        if (!valid_ref(a->clips))
+        if (!valid_ref(a->clips) || !valid_ref(a->graph))
             return fail(ErrorCode::InvalidArgument, "An asset reference needs both an ID and a short path, or neither");
         if (!joint_name(a->clip, true))
             return fail(ErrorCode::InvalidArgument, "A clip name is at most 256 bytes, without control characters");
@@ -204,6 +208,21 @@ Result<void> validate_components(const Components &c) {
         if (!nonnegative(k.density) || !nonnegative(k.friction) || !unit(k.restitution))
             return fail(ErrorCode::InvalidArgument, "Collider density and friction must be >= 0, restitution within [0, 1]");
     }
+    if (const auto &s = c.instances) {
+        if (s->collide > InstanceCollision::Mesh)
+            return fail(ErrorCode::InvalidArgument, "Unknown instance collision");
+        if (!c.mesh)
+            return fail(ErrorCode::InvalidArgument, "An instance set needs a mesh on its entity: the one it places");
+        if (s->placements.size() > max_instances_per_set)
+            return fail(ErrorCode::InvalidArgument, "An instance set holds at most " + std::to_string(max_instances_per_set) + " instances, and this one would have " +
+                                                        std::to_string(s->placements.size()));
+        // Asked of each block once, when it was made, so this looks at no placement.
+        if (const auto bad = s->placements.first_invalid())
+            return fail(ErrorCode::InvalidArgument, "Instance " + std::to_string(*bad) + ": " + detail::check_transform(s->placements[*bad]).error().message);
+        if (s->collide == InstanceCollision::Mesh)
+            if (const auto mirrored = s->placements.first_mirrored())
+                return fail(ErrorCode::InvalidArgument, "Instance " + std::to_string(*mirrored) + ": a set that collides as its mesh needs scales above 0");
+    }
     return {};
 }
 // True when it changed the entity.
@@ -245,7 +264,19 @@ bool mirror(flecs::entity e, const std::vector<BehaviorComponent> &behaviors) {
 std::vector<BehaviorComponent> read_behaviors(flecs::entity e) {
     return e.has<BehaviorList>() ? e.get<BehaviorList>().items : std::vector<BehaviorComponent>{};
 }
-Result<void> check_transform(const Transform &t) {
+Result<void> check_instance_count(std::size_t count) {
+    if (count > max_instances_per_scene)
+        return fail(ErrorCode::InvalidArgument, "A scene holds at most " + std::to_string(max_instances_per_scene) + " instances in all its sets, and this one would have " +
+                                                    std::to_string(count));
+    return {};
+}
+// The revision of an instance set's numbering (Scene::instance_revision), beside the set.
+struct InstanceRevision {
+    std::uint64_t value = 0;
+    bool operator==(const InstanceRevision &) const = default;
+};
+} // namespace
+Result<void> detail::check_transform(const Transform &t) {
     const double values[] = {t.position.x, t.position.y, t.position.z, t.rotation.x,
                              t.rotation.y, t.rotation.z, t.rotation.w, t.scale.x,
                              t.scale.y,    t.scale.z};
@@ -260,6 +291,8 @@ Result<void> check_transform(const Transform &t) {
         return fail(ErrorCode::InvalidArgument, "Scale must be invertible");
     return {};
 }
+namespace {
+using detail::check_transform;
 // What a scene requires of each entity on its own, in the order it is checked.
 Result<void> check_entity(const EntityRecord &e) {
     if (e.name.empty() || e.name.size() > 256 ||
@@ -285,14 +318,31 @@ Result<WorldTransform> world_matrix(const WorldTransform *parent, const Transfor
             return fail(ErrorCode::InvalidArgument, "World transform overflow");
     return value;
 }
-Result<std::map<EntityId, WorldTransform>> matrices(const SceneSnapshot &s) {
+// The first placement that would overflow as an entity in its place does.
+std::optional<std::size_t> first_overflowing(const WorldTransform &world, const InstanceList &placements) {
+    double largest = 0;
+    for (const double v : world.matrix)
+        largest = std::max(largest, std::abs(v));
+    // Each number of a placement's world matrix is a sum of four products, of one of these and one no larger than its
+    // reach, or 1, but for rounding: twice that is room enough. Only past it is each placement asked.
+    if (std::isfinite(8 * std::max(1.0, largest) * std::max(1.0, placements.reach())))
+        return std::nullopt;
+    for (std::size_t i = 0; i < placements.size(); ++i)
+        if (!world_matrix(&world, placements[i]))
+            return i;
+    return std::nullopt;
+}
+Error overflowing(std::size_t index) {
+    return fail(ErrorCode::InvalidArgument, "Instance " + std::to_string(index) + ": World transform overflow");
+}
+// Each entity's world matrix, in the scene's order, once the whole scene is checked.
+Result<std::vector<WorldTransform>> matrices(const SceneSnapshot &s) {
     if (s.entities.size() > Scene::max_entities)
         return fail(ErrorCode::InvalidArgument, "Scene entity limit exceeded");
     if (s.next_id == 0)
         return fail(ErrorCode::InvalidArgument, "next_id must be nonzero");
-    std::map<EntityId, const EntityRecord *> records;
-    std::map<EntityId, std::vector<EntityId>> children;
     EntityId previous = 0;
+    std::size_t instances = 0;
     for (const auto &e : s.entities) {
         if (e.id <= previous || e.id >= s.next_id)
             return fail(ErrorCode::InvalidArgument,
@@ -300,26 +350,56 @@ Result<std::map<EntityId, WorldTransform>> matrices(const SceneSnapshot &s) {
         previous = e.id;
         if (auto checked = check_entity(e); !checked)
             return checked.error();
-        records.emplace(e.id, &e);
-        children[e.parent].push_back(e.id);
+        if (e.components.instances)
+            instances += e.components.instances->placements.size();
     }
-    for (const auto &e : s.entities)
-        if (e.parent && !records.contains(e.parent))
+    if (auto fits = check_instance_count(instances); !fits)
+        return fits.error();
+    constexpr std::size_t root = static_cast<std::size_t>(-1);
+    std::vector<std::size_t> parents(s.entities.size(), root); // Places in the scene, not IDs.
+    for (std::size_t i = 0; i < s.entities.size(); ++i) {
+        const EntityId parent = s.entities[i].parent;
+        if (!parent)
+            continue;
+        const auto it = std::ranges::lower_bound(s.entities, parent, {}, &EntityRecord::id);
+        if (it == s.entities.end() || it->id != parent)
             return fail(ErrorCode::NotFound, "Parent entity does not exist");
-    std::vector<EntityId> queue = children[0];
-    std::map<EntityId, WorldTransform> out;
-    for (std::size_t i = 0; i < queue.size(); ++i) {
-        const auto &e = *records.at(queue[i]);
-        auto world = world_matrix(e.parent ? &out.at(e.parent) : nullptr, e.transform);
-        if (!world)
-            return world.error();
-        out.emplace(e.id, world.value());
-        const auto it = children.find(e.id);
-        if (it != children.end())
-            queue.insert(queue.end(), it->second.begin(), it->second.end());
+        parents[i] = static_cast<std::size_t>(it - s.entities.begin());
     }
-    if (out.size() != s.entities.size())
+    // Up from each entity to one whose world is known, or the root, then down again. A walk that meets itself is a cycle;
+    // what hangs in one has no world, and an overflow anywhere else is told before it.
+    enum class State : std::uint8_t { New, Walked, Done, Cyclic };
+    std::vector<State> states(s.entities.size(), State::New);
+    std::vector<WorldTransform> out(s.entities.size());
+    std::vector<std::size_t> path;
+    bool cycle = false;
+    for (std::size_t i = 0; i < s.entities.size(); ++i) {
+        path.clear();
+        std::size_t at = i;
+        for (; at != root && states[at] == State::New; at = parents[at]) {
+            states[at] = State::Walked;
+            path.push_back(at);
+        }
+        const bool rooted = at == root || states[at] == State::Done;
+        cycle = cycle || !rooted;
+        for (auto down = path.rbegin(); down != path.rend(); ++down) {
+            states[*down] = rooted ? State::Done : State::Cyclic;
+            if (!rooted)
+                continue;
+            const std::size_t parent = parents[*down];
+            auto world = world_matrix(parent == root ? nullptr : &out[parent], s.entities[*down].transform);
+            if (!world)
+                return world.error();
+            out[*down] = world.value();
+        }
+    }
+    if (cycle)
         return fail(ErrorCode::Cycle, "Transform hierarchy contains a cycle");
+    if (instances)
+        for (std::size_t i = 0; i < s.entities.size(); ++i)
+            if (const auto &set = s.entities[i].components.instances)
+                if (const auto bad = first_overflowing(out[i], set->placements))
+                    return overflowing(*bad);
     return out;
 }
 // No two scenes, and no two structures of one scene, share a structure revision.
@@ -328,7 +408,7 @@ std::uint64_t new_structure_revision() {
     return next.fetch_add(1, std::memory_order_relaxed);
 }
 } // namespace
-Scene::Scene() : structure_revision_(new_structure_revision()) {
+Scene::Scene() : structure_revision_(new_structure_revision()), revision_(new_structure_revision()), identity_(new_structure_revision()) {
     auto &w = world_.native();
     w.component<StableId>();
     w.component<Name>();
@@ -347,6 +427,48 @@ Scene::Scene() : structure_revision_(new_structure_revision()) {
     w.component<AttachToBoneComponent>();
     w.component<RagdollComponent>();
     w.component<ScriptComponent>();
+    w.component<InstancesComponent>();
+    w.component<InstanceRevision>();
+}
+const std::string &EntityView::name() const { return entity_.get<Name>().value; }
+EntityId EntityView::parent() const { return entity_.get<Parent>().value; }
+const Transform &EntityView::transform() const { return entity_.get<Transform>(); }
+std::span<const ColliderComponent> EntityView::colliders() const {
+    const auto *list = entity_.try_get<ColliderList>();
+    return list ? std::span<const ColliderComponent>(list->items) : std::span<const ColliderComponent>{};
+}
+std::span<const BehaviorComponent> EntityView::behaviors() const {
+    const auto *list = entity_.try_get<BehaviorList>();
+    return list ? std::span<const BehaviorComponent>(list->items) : std::span<const BehaviorComponent>{};
+}
+void Scene::require_owner() const {
+    if (!on_owner_thread())
+        throw std::logic_error("Scene read from non-owner thread");
+}
+std::vector<EntityId> Scene::ids() const {
+    require_owner();
+    std::vector<EntityId> out;
+    out.reserve(entities_.size());
+    for (const auto &entry : entities_)
+        out.push_back(entry.first);
+    return out;
+}
+EntityId Scene::find_by_name(std::string_view name) const {
+    EntityId found = 0;
+    for_each([&](const EntityView &e) {
+        if (e.name() != name)
+            return true;
+        found = e.id();
+        return false;
+    });
+    return found;
+}
+std::optional<EntityView> Scene::view(EntityId id) const {
+    require_owner();
+    const auto it = entities_.find(id);
+    if (it == entities_.end())
+        return std::nullopt;
+    return EntityView(world_.native().entity(it->second), id);
 }
 std::optional<EntityRecord> Scene::inspect(EntityId id) const {
     if (!on_owner_thread())
@@ -359,7 +481,7 @@ std::optional<EntityRecord> Scene::inspect(EntityId id) const {
                         {read<MeshComponent>(e), read<CameraComponent>(e), read<LightComponent>(e),
                          read<RigidBodyComponent>(e), read_colliders(e), read<EnvironmentComponent>(e), read_behaviors(e),
                          read<ParticleEmitterComponent>(e), read<AnimatorComponent>(e), read<AttachToBoneComponent>(e),
-                         read<RagdollComponent>(e), read<ScriptComponent>(e)}};
+                         read<RagdollComponent>(e), read<ScriptComponent>(e), read<InstancesComponent>(e)}};
 }
 SceneSnapshot Scene::snapshot() const {
     if (!on_owner_thread())
@@ -397,13 +519,47 @@ std::optional<EntityId> Scene::parent_of(EntityId id) const {
         return std::nullopt;
     return world_.native().entity(it->second).get<Parent>().value;
 }
-Result<std::vector<std::pair<flecs::entity_t, WorldTransform>>> Scene::moved_worlds(const std::map<EntityId, Transform> &moved) const {
+std::uint64_t Scene::instance_revision(EntityId id) const {
+    require_owner();
+    const auto it = entities_.find(id);
+    if (it == entities_.end())
+        return 0;
+    const auto *revision = world_.native().entity(it->second).try_get<InstanceRevision>();
+    return revision ? revision->value : 0;
+}
+void Scene::count_instances(EntityId id, const EntityRecord *now, std::size_t &count) const {
+    if (now && now->components.instances)
+        count += now->components.instances->placements.size();
+    if (const auto it = entities_.find(id); it != entities_.end())
+        if (const auto *was = world_.native().entity(it->second).try_get<InstancesComponent>())
+            count -= was->placements.size();
+}
+std::shared_ptr<TransformWatch> Scene::watch(TransformWatch::What what) const {
+    require_owner();
+    auto watch = std::make_shared<TransformWatch>();
+    watch->what = what;
+    watch->scene_ = identity_;
+    std::erase_if(watches_, [](const auto &old) { return old.expired(); });
+    watches_.push_back(watch);
+    return watch;
+}
+void Scene::note_world(EntityId id) const {
+    for (const auto &entry : watches_)
+        if (const auto watch = entry.lock(); watch && watch->what == TransformWatch::What::Worlds)
+            watch->worlds.insert(id);
+}
+void Scene::note_local(EntityId id, const std::optional<Transform> &was) const {
+    for (const auto &entry : watches_)
+        if (const auto watch = entry.lock(); watch && watch->what == TransformWatch::What::Locals)
+            watch->locals.try_emplace(id, was);
+}
+Result<std::vector<Scene::MovedWorld>> Scene::moved_worlds(const std::map<EntityId, Transform> &moved) const {
     const auto &w = world_.native();
     const auto local_of = [&](EntityId id) -> const Transform & {
         const auto found = moved.find(id);
         return found != moved.end() ? found->second : w.entity(entities_.at(id)).get<Transform>();
     };
-    std::vector<std::pair<flecs::entity_t, WorldTransform>> out;
+    std::vector<MovedWorld> out;
     for (const auto &[root, transform] : moved) {
         (void)transform;
         // Under another entity that moves, its subtree covers this one.
@@ -419,22 +575,114 @@ Result<std::vector<std::pair<flecs::entity_t, WorldTransform>>> Scene::moved_wor
         auto world = world_matrix(parent ? &w.entity(entities_.at(parent)).get<WorldTransform>() : nullptr, local_of(root));
         if (!world)
             return world.error();
-        out.emplace_back(entities_.at(root), world.value());
+        out.push_back({root, entities_.at(root), world.value()});
         std::vector<std::pair<EntityId, std::size_t>> queue{{root, first}}; // An entity and where its world is in `out`.
         for (std::size_t i = 0; i < queue.size(); ++i) {
             const auto kids = children_.find(queue[i].first);
             if (kids == children_.end())
                 continue;
             for (const EntityId child : kids->second) {
-                auto below = world_matrix(&out[queue[i].second].second, local_of(child));
+                auto below = world_matrix(&out[queue[i].second].world, local_of(child));
                 if (!below)
                     return below.error();
                 queue.emplace_back(child, out.size());
-                out.emplace_back(entities_.at(child), below.value());
+                out.push_back({child, entities_.at(child), below.value()});
             }
         }
     }
     return out;
+}
+Result<void> Scene::check_placed(std::span<const MovedWorld> worlds, std::span<const Change> changes) const {
+    const auto &w = world_.native();
+    EntityId refused = 0; // The lowest, as a check of the whole scene finds it.
+    std::size_t index = 0;
+    const auto look = [&](EntityId id, const WorldTransform &world, const InstancesComponent *set) {
+        if (!set || (refused && refused < id))
+            return;
+        if (const auto bad = first_overflowing(world, set->placements)) {
+            refused = id;
+            index = *bad;
+        }
+    };
+    const auto set_of = [](const Change &change) { return change.now && change.now->components.instances ? &*change.now->components.instances : nullptr; };
+    for (const auto &[id, native, world] : worlds) {
+        const auto named = std::ranges::lower_bound(changes, id, {}, &Change::id);
+        const bool changed = named != changes.end() && named->id == id;
+        look(id, world, changed ? set_of(*named) : w.entity(native).try_get<InstancesComponent>());
+    }
+    // The changed ones that stay where they are.
+    if (std::ranges::any_of(changes, set_of)) {
+        std::vector<EntityId> moved;
+        moved.reserve(worlds.size());
+        for (const auto &entry : worlds)
+            moved.push_back(entry.id);
+        std::ranges::sort(moved);
+        for (const auto &change : changes)
+            if (const auto *set = set_of(change); set && !std::ranges::binary_search(moved, change.id))
+                look(change.id, w.entity(entities_.at(change.id)).get<WorldTransform>(), set);
+    }
+    if (refused)
+        return overflowing(index);
+    return {};
+}
+bool Scene::holds(const EntityRecord &record) const {
+    const auto it = entities_.find(record.id);
+    if (it == entities_.end())
+        return false;
+    const auto e = world_.native().entity(it->second);
+    const auto same = [&]<class T>(const std::optional<T> &value) {
+        const auto *mine = e.try_get<T>();
+        return mine ? value && *mine == *value : !value;
+    };
+    const EntityView view(e, record.id);
+    const auto &c = record.components;
+    return view.name() == record.name && view.parent() == record.parent && view.transform() == record.transform && same(c.mesh) &&
+           same(c.camera) && same(c.light) && same(c.body) && std::ranges::equal(view.colliders(), c.colliders) && same(c.environment) &&
+           std::ranges::equal(view.behaviors(), c.behaviors) && same(c.emitter) && same(c.animator) && same(c.attach) &&
+           same(c.ragdoll) && same(c.script) && same(c.instances);
+}
+bool Scene::write(const EntityRecord &record) {
+    auto &w = world_.native();
+    bool structural = false;
+    flecs::entity e;
+    if (const auto it = entities_.find(record.id); it == entities_.end()) {
+        e = w.entity();
+        entities_.emplace(record.id, e.id());
+        note_local(record.id, std::nullopt);
+        e.set<StableId>({record.id})
+            .set<Name>({record.name})
+            .set<Parent>({record.parent})
+            .set<Transform>(record.transform);
+        structural = true;
+    } else {
+        e = w.entity(it->second);
+        if (e.get<Name>().value != record.name) {
+            e.set<Name>({record.name});
+            structural = true;
+        }
+        if (e.get<Parent>().value != record.parent) {
+            e.set<Parent>({record.parent});
+            structural = true;
+        }
+        if (e.get<Transform>() != record.transform) {
+            note_local(record.id, e.get<Transform>());
+            e.set<Transform>(record.transform);
+        }
+    }
+    const auto &c = record.components;
+    // Before the set is written: whether every index it had still means the placement it did.
+    bool numbered = false;
+    if (const auto *was = e.try_get<InstancesComponent>(); was && c.instances) {
+        const auto &before = was->placements, &now = c.instances->placements;
+        numbered = before.empty() || (now.numbering() == before.numbering() && now.size() >= before.size()) || now == before;
+    }
+    // Each one, whatever the others did.
+    const bool changes[] = {mirror(e, c.mesh), mirror(e, c.camera), mirror(e, c.light), mirror(e, c.body),
+                            mirror(e, c.colliders), mirror(e, c.environment), mirror(e, c.behaviors), mirror(e, c.emitter),
+                            mirror(e, c.animator), mirror(e, c.attach), mirror(e, c.ragdoll), mirror(e, c.script), mirror(e, c.instances)};
+    if (!numbered)
+        mirror(e, c.instances ? std::optional(InstanceRevision{new_structure_revision()}) : std::nullopt);
+    return structural || std::find(std::begin(changes), std::end(changes), true) != std::end(changes);
 }
 Result<void> Scene::commit_transforms(const std::map<EntityId, Transform> &moved) {
     if (!on_owner_thread())
@@ -448,17 +696,24 @@ Result<void> Scene::commit_transforms(const std::map<EntityId, Transform> &moved
     auto worlds = moved_worlds(moved);
     if (!worlds)
         return worlds.error();
+    if (instances_)
+        if (auto placed = check_placed(worlds.value(), {}); !placed)
+            return placed;
     auto &w = world_.native();
     for (const auto &[id, transform] : moved) {
         auto e = w.entity(entities_.at(id));
-        if (e.get<Transform>() != transform)
+        if (e.get<Transform>() != transform) {
+            note_local(id, e.get<Transform>());
             e.set<Transform>(transform);
+        }
     }
-    for (const auto &[native, world] : worlds.value()) {
+    for (const auto &[id, native, world] : worlds.value()) {
+        note_world(id);
         auto e = w.entity(native);
         if (!e.has<WorldTransform>() || e.get<WorldTransform>().matrix != world.matrix)
             e.set<WorldTransform>(world);
     }
+    revision_ = new_structure_revision();
     return {};
 }
 Result<void> Scene::commit_in_place(const std::map<EntityId, EntityRecord> &changed) {
@@ -466,6 +721,7 @@ Result<void> Scene::commit_in_place(const std::map<EntityId, EntityRecord> &chan
         return fail(ErrorCode::WrongThread, "Scene mutation requires the owner thread");
     auto &w = world_.native();
     std::map<EntityId, Transform> moved;
+    std::size_t instances = instances_;
     for (const auto &[id, record] : changed) {
         const auto it = entities_.find(id);
         if (it == entities_.end() || record.id != id)
@@ -476,33 +732,219 @@ Result<void> Scene::commit_in_place(const std::map<EntityId, EntityRecord> &chan
             return checked.error();
         if (w.entity(it->second).get<Transform>() != record.transform)
             moved.emplace(id, record.transform);
+        count_instances(id, &record, instances);
     }
+    if (auto fits = check_instance_count(instances); !fits)
+        return fits.error();
     auto worlds = moved_worlds(moved);
     if (!worlds)
         return worlds.error();
+    if (instances) {
+        std::vector<Change> changes;
+        changes.reserve(changed.size());
+        for (const auto &[id, record] : changed)
+            changes.push_back({id, &record});
+        if (auto placed = check_placed(worlds.value(), changes); !placed)
+            return placed;
+    }
     bool structural = false;
     for (const auto &[id, record] : changed) {
-        auto e = w.entity(entities_.at(id));
-        if (e.get<Name>().value != record.name) {
-            e.set<Name>({record.name});
-            structural = true;
-        }
-        if (e.get<Transform>() != record.transform)
-            e.set<Transform>(record.transform);
-        const auto &c = record.components;
-        // Each one, whatever the others did.
-        const bool changes[] = {mirror(e, c.mesh), mirror(e, c.camera), mirror(e, c.light), mirror(e, c.body),
-                                mirror(e, c.colliders), mirror(e, c.environment), mirror(e, c.behaviors), mirror(e, c.emitter),
-                                mirror(e, c.animator), mirror(e, c.attach), mirror(e, c.ragdoll), mirror(e, c.script)};
-        structural = structural || std::find(std::begin(changes), std::end(changes), true) != std::end(changes);
+        (void)id;
+        structural |= write(record);
     }
-    for (const auto &[native, world] : worlds.value()) {
+    instances_ = instances;
+    for (const auto &[id, native, world] : worlds.value()) {
+        note_world(id);
         auto e = w.entity(native);
         if (!e.has<WorldTransform>() || e.get<WorldTransform>().matrix != world.matrix)
             e.set<WorldTransform>(world);
     }
     if (structural)
         structure_revision_ = new_structure_revision();
+    revision_ = new_structure_revision();
+    return {};
+}
+Result<void> Scene::commit_structure(std::span<const Change> changes, EntityId next_id) {
+    if (!on_owner_thread())
+        return fail(ErrorCode::WrongThread, "Scene mutation requires the owner thread");
+    auto &w = world_.native();
+    const auto change_of = [&](EntityId id) -> const Change * {
+        const auto at = std::ranges::lower_bound(changes, id, {}, &Change::id);
+        return at != changes.end() && at->id == id ? &*at : nullptr;
+    };
+    const auto parent_now = [&](EntityId id) { return w.entity(entities_.at(id)).get<Parent>().value; };
+    // ---- Checked as validate() checks a whole scene, in its order; what no change names was checked when it was made. ----
+    std::size_t count = entities_.size();
+    for (const auto &change : changes) {
+        const bool there = entities_.contains(change.id);
+        if (change.now && !there)
+            ++count;
+        else if (!change.now && there)
+            --count;
+    }
+    if (count > max_entities)
+        return fail(ErrorCode::InvalidArgument, "Scene entity limit exceeded");
+    next_id = std::max(next_id_, next_id);
+    EntityId previous = 0;
+    std::size_t instances = instances_;
+    for (const auto &change : changes) {
+        if (change.id <= previous || change.id >= next_id || (change.now && change.now->id != change.id))
+            return fail(ErrorCode::InvalidArgument, "IDs must be sorted, unique, nonzero and below next_id");
+        previous = change.id;
+        count_instances(change.id, change.now, instances);
+        if (!change.now)
+            continue;
+        if (auto checked = check_entity(*change.now); !checked)
+            return checked.error();
+    }
+    if (auto fits = check_instance_count(instances); !fits)
+        return fits.error();
+    // Which children each parent loses and gains, and what moves in the world: new, elsewhere, or under another parent.
+    struct Kids {
+        std::vector<EntityId> gone, came; // Ascending, as the changes are.
+    };
+    std::map<EntityId, Kids> kids;
+    std::unordered_set<EntityId> moves;
+    for (const auto &[id, now] : changes) {
+        const bool there = entities_.contains(id);
+        const EntityId was = there ? parent_now(id) : 0;
+        const bool stays = there && now && now->parent == was;
+        if (there && !stays)
+            kids[was].gone.push_back(id);
+        if (now && !stays)
+            kids[now->parent].came.push_back(id);
+        if (now && (!stays || w.entity(entities_.at(id)).get<Transform>() != now->transform))
+            moves.insert(id);
+    }
+    const auto missing = [] { return fail(ErrorCode::NotFound, "Parent entity does not exist"); };
+    for (const auto &[id, now] : changes) {
+        if (now && now->parent) {
+            const auto *above = change_of(now->parent);
+            if (above ? !above->now : !entities_.contains(now->parent))
+                return missing();
+        }
+        // Whatever is left under an entity that goes.
+        if (!now)
+            if (const auto *under = children_of(id); under)
+                for (const EntityId child : *under)
+                    if (!change_of(child))
+                        return missing();
+    }
+    // Up from each entity that moves, through the parents as they are to be, each entity walked through once: whether it
+    // hangs from the root at all, and whether anything from it up moves.
+    struct Above {
+        bool rooted = false, moves = false; // Not rooted while it is walked, so a walk that meets itself is a cycle.
+    };
+    std::unordered_map<EntityId, Above> above;
+    std::vector<EntityId> tops; // What moves under nothing that does, ascending.
+    bool cycle = false;
+    for (const auto &change : changes) {
+        if (!change.now || !moves.contains(change.id))
+            continue;
+        std::vector<EntityId> path;
+        Above found{true, false};
+        for (EntityId at = change.id; at;) {
+            const auto [known, added] = above.try_emplace(at);
+            if (!added) {
+                found = known->second;
+                break;
+            }
+            path.push_back(at);
+            const auto *named = change_of(at);
+            at = named ? named->now->parent : parent_now(at);
+        }
+        for (auto at = path.rbegin(); at != path.rend(); ++at) {
+            found.moves = found.moves || moves.contains(*at);
+            above[*at] = found;
+        }
+        cycle = cycle || !above.at(change.id).rooted;
+        const EntityId parent = change.now->parent;
+        if (above.at(change.id).rooted && !(parent && above.at(parent).moves))
+            tops.push_back(change.id);
+    }
+    // Down from each of those, each world from its parent's, as commit() computes them. What hangs in a cycle is not
+    // reached, and an overflow is found before a cycle is, as there.
+    std::vector<MovedWorld> worlds; // Without the native ID of a new entity.
+    const auto native_of = [&](EntityId id) { return entities_.contains(id) ? entities_.at(id) : flecs::entity_t{0}; };
+    for (const EntityId top : tops) {
+        const EntityId parent = change_of(top)->now->parent;
+        auto world = world_matrix(parent ? &w.entity(entities_.at(parent)).get<WorldTransform>() : nullptr, change_of(top)->now->transform);
+        if (!world)
+            return world.error();
+        std::size_t at = worlds.size();
+        worlds.push_back({top, native_of(top), world.value()});
+        for (; at < worlds.size(); ++at) {
+            const EntityId id = worlds[at].id;
+            const auto child = [&](EntityId kid, const Transform &local) -> Result<void> {
+                auto below = world_matrix(&worlds[at].world, local);
+                if (!below)
+                    return below.error();
+                worlds.push_back({kid, native_of(kid), below.value()});
+                return {};
+            };
+            if (const auto *under = children_of(id); under)
+                for (const EntityId kid : *under) {
+                    const auto *named = change_of(kid);
+                    if (named && (!named->now || named->now->parent != id))
+                        continue; // It goes, or goes elsewhere.
+                    if (auto done = child(kid, named ? named->now->transform : w.entity(entities_.at(kid)).get<Transform>()); !done)
+                        return done;
+                }
+            if (const auto touched = kids.find(id); touched != kids.end())
+                for (const EntityId kid : touched->second.came)
+                    if (auto done = child(kid, change_of(kid)->now->transform); !done)
+                        return done;
+        }
+    }
+    if (cycle)
+        return fail(ErrorCode::Cycle, "Transform hierarchy contains a cycle");
+    if (instances)
+        if (auto placed = check_placed(worlds, changes); !placed)
+            return placed;
+    // ---- Written: nothing below can be refused. ----
+    bool structural = false;
+    for (const auto &[id, now] : changes) {
+        if (now)
+            continue;
+        const auto it = entities_.find(id);
+        if (it == entities_.end())
+            continue; // Made and removed since: a transaction taken back may name it.
+        auto e = w.entity(it->second);
+        note_local(id, e.get<Transform>());
+        e.destruct();
+        entities_.erase(it);
+        structural = true;
+    }
+    for (const auto &change : changes)
+        if (change.now)
+            structural |= write(*change.now);
+    for (const auto &[id, native, world] : worlds) {
+        (void)native; // A new entity's is known only now.
+        note_world(id); // Also when it comes out where it was, as in place: a change of scale above may matter to a reader.
+        auto e = w.entity(entities_.at(id));
+        if (!e.has<WorldTransform>() || e.get<WorldTransform>().matrix != world.matrix)
+            e.set<WorldTransform>(world);
+    }
+    for (const auto &[parent, touched] : kids) {
+        auto &list = children_[parent];
+        if (!touched.gone.empty()) {
+            std::vector<EntityId> left;
+            left.reserve(list.size());
+            std::ranges::set_difference(list, touched.gone, std::back_inserter(left));
+            list = std::move(left);
+        }
+        const auto middle = std::ptrdiff_t(list.size());
+        list.insert(list.end(), touched.came.begin(), touched.came.end());
+        if (middle && !touched.came.empty() && touched.came.front() < list[std::size_t(middle - 1)])
+            std::inplace_merge(list.begin(), list.begin() + middle, list.end());
+        if (list.empty())
+            children_.erase(parent);
+    }
+    next_id_ = next_id;
+    instances_ = instances;
+    if (structural)
+        structure_revision_ = new_structure_revision();
+    revision_ = new_structure_revision();
     return {};
 }
 Result<void> Scene::validate(const SceneSnapshot &s) {
@@ -520,56 +962,33 @@ Result<void> Scene::commit(const SceneSnapshot &s) {
     auto &w = world_.native();
     // Only the owner thread can observe this commit. Native observers must not emit external
     // effects.
-    std::map<EntityId, const EntityRecord *> desired;
-    for (const auto &e : s.entities)
-        desired.emplace(e.id, &e);
     for (auto it = entities_.begin(); it != entities_.end();) {
-        if (!desired.contains(it->first)) {
+        if (!std::ranges::binary_search(s.entities, it->first, {}, &EntityRecord::id)) { // matrices() found them sorted.
+            note_local(it->first, w.entity(it->second).get<Transform>());
             w.entity(it->second).destruct();
             it = entities_.erase(it);
         } else
             ++it;
     }
-    for (const auto &record : s.entities) {
-        auto it = entities_.find(record.id);
-        if (it == entities_.end()) {
-            auto e = w.entity();
-            entities_.emplace(record.id, e.id());
-            e.set<StableId>({record.id})
-                .set<Name>({record.name})
-                .set<Parent>({record.parent})
-                .set<Transform>(record.transform);
-        } else {
-            auto e = w.entity(it->second);
-            if (e.get<Name>().value != record.name)
-                e.set<Name>({record.name});
-            if (e.get<Parent>().value != record.parent)
-                e.set<Parent>({record.parent});
-            if (e.get<Transform>() != record.transform)
-                e.set<Transform>(record.transform);
-        }
+    instances_ = 0;
+    for (std::size_t i = 0; i < s.entities.size(); ++i) {
+        const auto &record = s.entities[i];
+        write(record);
+        if (record.components.instances)
+            instances_ += record.components.instances->placements.size();
         auto e = w.entity(entities_.at(record.id));
-        mirror(e, record.components.mesh);
-        mirror(e, record.components.camera);
-        mirror(e, record.components.light);
-        mirror(e, record.components.body);
-        mirror(e, record.components.colliders);
-        mirror(e, record.components.environment);
-        mirror(e, record.components.behaviors);
-        mirror(e, record.components.emitter);
-        mirror(e, record.components.animator);
-        mirror(e, record.components.attach);
-        mirror(e, record.components.ragdoll);
-        mirror(e, record.components.script);
-        const auto &desired_transform = transforms.value().at(record.id);
-        if (!e.has<WorldTransform>() || e.get<WorldTransform>().matrix != desired_transform.matrix)
+        const auto &desired_transform = transforms.value()[i];
+        if (!e.has<WorldTransform>() || e.get<WorldTransform>().matrix != desired_transform.matrix) {
+            note_world(record.id);
             e.set<WorldTransform>(desired_transform);
+        }
     }
     next_id_ = std::max(next_id_, s.next_id);
     children_.clear();
     for (const auto &record : s.entities)
         children_[record.parent].push_back(record.id);
     structure_revision_ = new_structure_revision();
+    revision_ = new_structure_revision();
     return {};
 }
 } // namespace engine

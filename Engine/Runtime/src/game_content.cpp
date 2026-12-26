@@ -13,7 +13,8 @@ Vec3 linear(const Vec3 &srgb) { return {linear(srgb.x), linear(srgb.y), linear(s
 Result<void> GameContent::open(const std::filesystem::path &folder) {
     folder_ = folder;
     database_.reset();
-    resolved_.clear();
+    resolved_.clear(); ++resolved_revision_;
+    failed_graphs_.clear();
     rigs_.clear(); clip_sets_.clear(); flesh_.clear();
     // Mounting replaces the old folder's index; the next packages() indexes this one's catalogue.
     if (auto mounted = packages_.mount(game_mount, folder_); !mounted) return mounted;
@@ -31,7 +32,8 @@ Result<void> GameContent::open(std::shared_ptr<const assets::ContentSource> cont
     if (!content) return fail(ErrorCode::InvalidArgument, "There is no content to open");
     folder_ = content->folder();
     database_.reset();
-    resolved_.clear();
+    resolved_.clear(); ++resolved_revision_;
+    failed_graphs_.clear();
     rigs_.clear(); clip_sets_.clear(); flesh_.clear();
     if (auto mounted = packages_.mount(game_mount, folder_); !mounted) return mounted;
     packages_scans_.reset();
@@ -127,8 +129,10 @@ const GameContent::Resolved &GameContent::resolve(const AssetRef &ref, assets::A
     return resolved_.emplace(key, std::move(result)).first->second;
 }
 void GameContent::forget_resolved(assets::AssetType type) {
+    ++resolved_revision_;
     for (auto it = resolved_.begin(); it != resolved_.end();)
         if (std::get<2>(it->first) == type) it = resolved_.erase(it); else ++it;
+    if (type == assets::AssetType::AnimGraph) failed_graphs_.clear();
 }
 std::optional<assets::AssetMetadata> GameContent::asset_meta(const AssetRef &ref) const {
     if (!database_ || ref.empty()) return std::nullopt;
@@ -172,6 +176,29 @@ std::optional<GameContent::EffectSource> GameContent::effect_source(const AssetR
 }
 std::shared_ptr<const assets::MeshData> GameContent::model(const AssetRef &ref) const {
     return ref.empty() ? nullptr : resources_.find(resolve(ref, assets::AssetType::Mesh).mesh);
+}
+std::shared_ptr<const assets::AnimGraphData> GameContent::animgraph(const AssetRef &ref, std::string &problem) const {
+    problem.clear();
+    const auto reason = [&](const std::string &why) -> std::shared_ptr<const assets::AnimGraphData> {
+        problem = "Animation graph '" + ref.path + "' cannot be used: " + why;
+        return nullptr;
+    };
+    if (ref.empty()) return nullptr;
+    if (!database_) return reason("there is no asset folder at " + folder_.generic_string());
+    const auto meta = asset_meta(ref);
+    if (!meta) return reason("it is not in the asset folder");
+    if (meta->type != assets::AssetType::AnimGraph) return reason("it is not an animation graph (.animgraph)");
+    // One that did not read is not read again for this revision (the database caches only what imports).
+    const auto revision = database_->revision(meta->id);
+    if (const auto failed = failed_graphs_.find(meta->id.value); failed != failed_graphs_.end() && failed->second.first == revision)
+        return reason(failed->second.second);
+    auto loaded = database_->load_animgraph(meta->id);
+    if (!loaded) {
+        failed_graphs_[meta->id.value] = {revision, loaded.error().message};
+        return reason(loaded.error().message);
+    }
+    failed_graphs_.erase(meta->id.value);
+    return loaded.value().data;
 }
 
 std::shared_ptr<const animation::Rig> GameContent::rig_for(const std::shared_ptr<const assets::MeshData> &data, std::string &problem) const {
@@ -269,16 +296,16 @@ void GameContent::add_references(const Scene &scene, std::set<assets::AssetId> &
                     if (map) used.insert(map->id);
                 }
     };
-    for (const auto &e : scene.snapshot().entities) {
-        if (const auto &m = e.components.mesh) {
+    scene.for_each([&](const EntityView &e) {
+        if (const auto *m = e.get<MeshComponent>()) {
             add(m->mesh_asset); add(m->texture); add(m->material);
             for (const auto &slot : m->material_slots) add(slot.material);
         }
-        if (const auto &v = e.components.environment) add(v->image);
-        if (const auto &p = e.components.emitter) add(p->effect);
-        if (const auto &a = e.components.animator) add(a->clips);
-        for (const auto &k : e.components.colliders) add(k.model);
-    }
+        if (const auto *v = e.get<EnvironmentComponent>()) add(v->image);
+        if (const auto *p = e.get<ParticleEmitterComponent>()) add(p->effect);
+        if (const auto *a = e.get<AnimatorComponent>()) { add(a->clips); add(a->graph); }
+        for (const auto &k : e.colliders()) add(k.model);
+    });
 }
 std::shared_ptr<const physics::TriangleSoup> GameContent::collision_geometry(const AssetRef &ref, std::string &problem) const {
     problem.clear();
@@ -302,6 +329,14 @@ std::shared_ptr<const physics::TriangleSoup> GameContent::collision_geometry(con
 physics::GeometrySource GameContent::geometry_source() const {
     return [this](const AssetRef &ref, std::string &problem) { return collision_geometry(ref, problem); };
 }
+physics::BoundsSource GameContent::bounds_source() const {
+    return [this](const AssetRef &ref, std::string &problem) -> std::optional<physics::ModelBounds> {
+        const auto data = model(ref);
+        if (!data) { problem = "the model cannot be found or loaded"; return std::nullopt; }
+        const auto &low = data->bounds.min, &high = data->bounds.max;
+        return physics::ModelBounds{{double(low[0]), double(low[1]), double(low[2])}, {double(high[0]), double(high[1]), double(high[2])}};
+    };
+}
 
 std::size_t GameContent::release_unused(const std::set<assets::AssetId> &used) {
     if (!database_) return 0;
@@ -312,6 +347,7 @@ std::size_t GameContent::release_unused(const std::set<assets::AssetId> &used) {
         auto meta = database_->find(assets::AssetId{std::get<0>(it->first)});
         if (!meta) meta = database_->find(std::string_view(std::get<1>(it->first)));
         const bool keep = type == assets::AssetType::Material || (meta && used.contains(meta->id));
+        if (!keep) ++resolved_revision_;
         it = keep ? std::next(it) : resolved_.erase(it);
     }
     const auto freed = database_->unload_unused();

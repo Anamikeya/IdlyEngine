@@ -1,0 +1,19 @@
+20000 pieces in 1 set(s): a drag step of one instance, median 0.0115 ms, most 0.0292; the session's frame during it, median 0.0058; pick, median 0.0079, the first 2.2124; select 0.0031, duplicate 0.0249, delete 0.0195, hide 0.0029 ms
+20000 pieces in 200 set(s): a drag step of one instance, median 0.0092 ms, most 0.0161; the session's frame during it, median 0.148; pick, median 0.2467, the first 1.1469; select 0.0012, duplicate 0.0282, delete 0.0143, hide 0.0013 ms
+[PASS] an_instance_of_twenty_thousand_is_dragged_within_its_time (40.45 ms)
+a set of 20,000, nothing changed: median 0.11 ms, most 0.12
+a set of 20,000, one moved: median 0.42 ms, most 0.44
+a set of 20,000, one added: median 4.73 ms, most 5.14
+a set of 20,000, one removed: median 4.33 ms, most 4.85
+a set of 20,000, selected and deselected: median 0.71 ms, most 0.90
+a set of 65,000, nothing changed: median 0.10 ms, most 0.16
+a set of 65,000, one moved: median 0.81 ms, most 0.94
+a set of 65,000, one added: median 14.22 ms, most 14.50
+a set of 65,000, one removed: median 14.06 ms, most 14.89
+a set of 65,000, selected and deselected: median 1.17 ms, most 1.34
+a set of 100 among 200, nothing changed: median 0.07 ms, most 0.35
+a set of 100 among 200, one moved: median 0.37 ms, most 0.48
+a set of 100 among 200, one added: median 1.37 ms, most 1.40
+a set of 100 among 200, one removed: median 1.35 ms, most 1.40
+a set of 100 among 200, selected and deselected: median 1.33 ms, most 1.51
+[PASS] what_edits_of_large_sets_cost (4547.24 ms)

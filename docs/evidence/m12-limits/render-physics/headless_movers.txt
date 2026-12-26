@@ -1,0 +1,9 @@
+project | wall@1 ms | wall@121 ms | wall@601 ms | per tick 1..121 ms | per tick 1..601 ms | peak working set | exit | stderr (first distinct lines)
+movers_1 | 104 | 105 | 104 | 0.003 | -0.000 | 10 MiB | 0 | 
+movers_10 | 105 | 105 | 156 | 0.002 | 0.085 | 10 MiB | 0 | 
+movers_100 | 105 | 206 | 561 | 0.846 | 0.760 | 11 MiB | 0 | 
+movers_500 | 104 | 612 | 2438 | 4.234 | 3.889 | 16 MiB | 0 | 
+movers_1000 | 156 | 1065 | 4869 | 7.575 | 7.856 | 23 MiB | 0 | 
+project | wall@1 ms | wall@121 ms | wall@601 ms | per tick 1..121 ms | per tick 1..601 ms | peak working set | exit | stderr (first distinct lines)
+movers_2000 | 207 | 2182 | 9933 | 16.458 | 16.209 | 34 MiB | 0 | 
+movers_4000 | 309 | 4511 | 21819 | 35.017 | 35.851 | 60 MiB | 0 | 

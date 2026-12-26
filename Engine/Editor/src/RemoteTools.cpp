@@ -4,6 +4,7 @@
 #include <engine/assets/asset_database.h>
 #include <engine/assets/importers.h>
 #include <engine/editor/PropertyMeta.hpp>
+#include <engine/editor/TreeWalk.hpp>
 #include <engine/gameplay/game.h>
 #include <engine/player/headless.h>
 #include <engine/remote/jsonrpc.h>
@@ -11,12 +12,15 @@
 #include <engine/remote/png.h>
 
 #include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
 #include <cctype>
 #include <charconv>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <set>
 #include <span>
@@ -60,6 +64,14 @@ std::int64_t integer_argument(const Json &arguments, std::string_view name, std:
     return value && value->as_integer() ? *value->as_integer() : fallback;
 }
 
+// An entity id: any whole number from 0 to 2^64 - 1 (as_integer stops at 2^63 - 1); 0, which names no entity, for
+// anything else.
+EntityId entity_id(const Json &value) { return EntityId(value.as_unsigned().value_or(0)); }
+EntityId entity_id_argument(const Json &arguments, std::string_view name) {
+    const Json *value = arguments.find(name);
+    return value ? entity_id(*value) : 0;
+}
+
 std::string string_argument(const Json &arguments, std::string_view name) {
     const Json *value = arguments.find(name);
     return value ? value->as_string() : std::string();
@@ -78,23 +90,27 @@ std::optional<int> error_line(std::string_view message) {
     return line;
 }
 
-// The components an entity has, by the names scene_entities filters on.
-std::vector<std::string_view> component_names(const Components &c) {
-    std::vector<std::string_view> names;
-    if (c.mesh) names.push_back("mesh");
-    if (c.camera) names.push_back("camera");
-    if (c.light) names.push_back("light");
-    if (c.body) names.push_back("body");
-    if (!c.colliders.empty()) names.push_back("collider");
-    if (c.environment) names.push_back("environment");
-    if (!c.behaviors.empty()) names.push_back("behavior");
-    if (c.emitter) names.push_back("emitter");
-    if (c.animator) names.push_back("animator");
-    if (c.attach) names.push_back("attach");
-    if (c.ragdoll) names.push_back("ragdoll");
-    if (c.script) names.push_back("script");
-    return names;
-}
+// The components by the names scene_entities filters on, in the order it lists them.
+struct ComponentName {
+    std::string_view name;
+    bool (*on)(const EntityView &);
+};
+template <class Component> bool has_component(const EntityView &e) { return e.get<Component>() != nullptr; }
+constexpr ComponentName component_table[] = {
+    {"mesh", has_component<MeshComponent>},
+    {"camera", has_component<CameraComponent>},
+    {"light", has_component<LightComponent>},
+    {"body", has_component<RigidBodyComponent>},
+    {"collider", [](const EntityView &e) { return !e.colliders().empty(); }},
+    {"environment", has_component<EnvironmentComponent>},
+    {"behavior", [](const EntityView &e) { return !e.behaviors().empty(); }},
+    {"emitter", has_component<ParticleEmitterComponent>},
+    {"animator", has_component<AnimatorComponent>},
+    {"attach", has_component<AttachToBoneComponent>},
+    {"ragdoll", has_component<RagdollComponent>},
+    {"script", has_component<ScriptComponent>},
+    {"instances", has_component<InstancesComponent>},
+};
 
 std::string ref_text(const AssetRef &ref) {
     if (ref.empty()) return "-";
@@ -174,19 +190,21 @@ Json components_as_text(const EntityRecord &r) {
         for (const auto &p : c.script->properties) text += p.name + ' ' + script_value_text(p.value) + '\n';
         list.push(component("script", std::move(text)));
     }
+    if (c.instances) list.push(component("instances", component_to_text(instances_properties(), *c.instances))); // Tools::entity_get adds the rest.
     return list;
 }
 
 // Every asset reference an entity holds, to say which entities use an asset.
-bool references(const Components &c, std::uint64_t id) {
+bool references(const EntityView &e, std::uint64_t id) {
     const auto is = [&](const AssetRef &ref) { return ref.id == id; };
-    if (c.mesh && (is(c.mesh->mesh_asset) || is(c.mesh->texture) || is(c.mesh->material) ||
-                   std::ranges::any_of(c.mesh->material_slots, [&](const MaterialSlot &s) { return is(s.material); })))
+    if (const auto *mesh = e.get<MeshComponent>();
+        mesh && (is(mesh->mesh_asset) || is(mesh->texture) || is(mesh->material) || std::ranges::any_of(mesh->material_slots, [&](const MaterialSlot &s) { return is(s.material); })))
         return true;
-    if (c.emitter && is(c.emitter->effect)) return true;
-    if (c.environment && is(c.environment->image)) return true;
-    if (c.script && is(c.script->script)) return true;
-    if (std::ranges::any_of(c.colliders, [&](const ColliderComponent &k) { return is(k.model); })) return true;
+    if (const auto *emitter = e.get<ParticleEmitterComponent>(); emitter && is(emitter->effect)) return true;
+    if (const auto *animator = e.get<AnimatorComponent>(); animator && (is(animator->clips) || is(animator->graph))) return true;
+    if (const auto *environment = e.get<EnvironmentComponent>(); environment && is(environment->image)) return true;
+    if (const auto *script = e.get<ScriptComponent>(); script && is(script->script)) return true;
+    if (std::ranges::any_of(e.colliders(), [&](const ColliderComponent &k) { return is(k.model); })) return true;
     return false;
 }
 
@@ -386,6 +404,7 @@ Result<std::optional<ScriptEdit>> apply_component_text(std::string_view text, st
         else if (name == emitter_properties().name) { if (!c.emitter) c.emitter.emplace(); applied = apply(emitter_properties(), *c.emitter); }
         else if (name == animator_properties().name) { if (!c.animator) c.animator.emplace(); applied = apply(animator_properties(), *c.animator); }
         else if (name == attach_properties().name) { if (!c.attach) c.attach.emplace(); applied = apply(attach_properties(), *c.attach); }
+        else if (name == instances_properties().name) { if (!c.instances) c.instances.emplace(); applied = apply(instances_properties(), *c.instances); }
         else if (name == ragdoll_properties().name) { if (!c.ragdoll) c.ragdoll.emplace(); applied = apply(ragdoll_properties(), *c.ragdoll); ragdoll_bone = 0; }
         else if (name == ragdoll_bone_properties().name) {
             // In the order entity_get gives them, after their Ragdoll.
@@ -424,6 +443,7 @@ std::vector<commands::Command> commands_between(const EntityRecord &before, cons
     if (b.attach != a.attach) out.emplace_back(commands::SetAttachToBone{id, a.attach});
     if (b.ragdoll != a.ragdoll) out.emplace_back(commands::SetRagdoll{id, a.ragdoll});
     if (b.script != a.script) out.emplace_back(commands::SetScript{id, a.script});
+    if (b.instances != a.instances) out.emplace_back(commands::SetInstances{id, a.instances});
     return out;
 }
 
@@ -523,7 +543,7 @@ struct Tools {
         Json ready = Json::array();
         for (const auto &tool : remote::tool_table())
             if (tool.ready) ready.push(tool.name);
-        return ToolResult::json(Json::object({
+        Json status = Json::object({
             {"editor", "engine_editor"},
             {"project", remote::absolute_utf8(s.project())},
             {"scene", s.scene_name()},
@@ -536,7 +556,18 @@ struct Tools {
             {"history", Json::object({{"applied", std::uint64_t(s.history_position())}, {"steps", std::uint64_t(names.size())}, {"latest", std::move(history)}})},
             {"busy", host.busy()},
             {"tools_ready", std::move(ready)},
-        }));
+        });
+        // Instances selected by themselves: `selection` names their sets, which are then not selected as wholes.
+        if (const auto &sets = s.selected().instances(); !sets.empty()) {
+            Json some = Json::array();
+            for (const auto &[id, indices] : sets) {
+                Json first = Json::array();
+                for (std::size_t i = 0; i < std::min<std::size_t>(indices.size(), 100); ++i) first.push(std::uint64_t(indices[i]));
+                some.push(Json::object({{"id", std::uint64_t(id)}, {"count", std::uint64_t(indices.size())}, {"indices", std::move(first)}}));
+            }
+            status.set("selected_instances", std::move(some));
+        }
+        return ToolResult::json(status);
     }
 
     ToolResult log_read(const Json &arguments) const {
@@ -606,18 +637,19 @@ struct Tools {
         const auto wanted = string_argument(arguments, "component");
         const auto cursor = std::size_t(integer_argument(arguments, "cursor", 0));
         const auto limit = std::size_t(integer_argument(arguments, "limit", 200));
-        const auto snapshot = s.scene().snapshot();
+        const auto *only = wanted.empty() ? nullptr : std::ranges::find(component_table, std::string_view(wanted), &ComponentName::name);
         Json page = Json::array();
         std::size_t matched = 0;
-        for (const auto &e : snapshot.entities) {
-            const auto names = component_names(e.components);
-            if (!contains_any_case(e.name, filter)) continue;
-            if (!wanted.empty() && std::ranges::find(names, std::string_view(wanted)) == names.end()) continue;
-            if (matched++ < cursor || page.size() >= limit) continue;
+        // The cursor counts matches, so the ones before it are counted but not read.
+        s.scene().for_each([&](const EntityView &e) {
+            if (!contains_any_case(e.name(), filter)) return;
+            if (only && (only == std::end(component_table) || !only->on(e))) return;
+            if (matched++ < cursor || page.size() >= limit) return;
             Json components = Json::array();
-            for (const auto name : names) components.push(name);
-            page.push(Json::object({{"id", std::uint64_t(e.id)}, {"name", e.name}, {"parent", std::uint64_t(e.parent)}, {"components", std::move(components)}}));
-        }
+            for (const auto &component : component_table)
+                if (component.on(e)) components.push(component.name);
+            page.push(Json::object({{"id", std::uint64_t(e.id())}, {"name", e.name()}, {"parent", std::uint64_t(e.parent())}, {"components", std::move(components)}}));
+        });
         const auto end = cursor + page.size();
         return ToolResult::json(Json::object({{"scene", s.play_state() == PlayState::Editing ? "editor" : "running"},
                                               {"total", std::uint64_t(matched)},
@@ -625,16 +657,37 @@ struct Tools {
                                               {"entities", std::move(page)}}));
     }
 
+    // The box around everything a set places, in the world: its mesh's at each placement. Null for an empty set.
+    Json instance_bounds(EntityId id, const InstancesComponent &set) const {
+        const auto world = s.scene().world_transform(id);
+        const auto mesh = s.local_bounds(id);
+        if (!world || !mesh || set.placements.empty()) return {};
+        const auto to_world = glm::make_mat4(world->matrix.data());
+        const glm::dvec3 low(mesh->first.x, mesh->first.y, mesh->first.z), high(mesh->second.x, mesh->second.y, mesh->second.z);
+        const auto middle = (low + high) / 2.0, half = (high - low) / 2.0;
+        glm::dvec3 lo(std::numeric_limits<double>::max()), hi(std::numeric_limits<double>::lowest());
+        set.placements.for_each([&](std::size_t, const Transform &t) {
+            const auto turned = to_world * glm::translate(glm::dmat4(1), glm::dvec3(t.position.x, t.position.y, t.position.z)) *
+                                glm::mat4_cast(glm::dquat(t.rotation.w, t.rotation.x, t.rotation.y, t.rotation.z));
+            const auto m = glm::scale(turned, glm::dvec3(t.scale.x, t.scale.y, t.scale.z));
+            const glm::dvec3 at(m * glm::dvec4(middle, 1));
+            const auto reach = glm::abs(glm::dvec3(m[0])) * half.x + glm::abs(glm::dvec3(m[1])) * half.y + glm::abs(glm::dvec3(m[2])) * half.z;
+            lo = glm::min(lo, at - reach);
+            hi = glm::max(hi, at + reach);
+        });
+        return Json::object({{"min", vec3(lo.x, lo.y, lo.z)}, {"max", vec3(hi.x, hi.y, hi.z)}});
+    }
+
     ToolResult entity_get(const Json &arguments) const {
         const auto &scene = s.scene();
-        EntityId id = EntityId(integer_argument(arguments, "id", 0));
+        EntityId id = entity_id_argument(arguments, "id");
         const auto name = string_argument(arguments, "name");
         if (id == 0 && name.empty()) return ToolResult::error("entity_get needs an id or a name");
-        const auto snapshot = scene.snapshot();
         if (id == 0) {
             std::vector<EntityId> found;
-            for (const auto &e : snapshot.entities)
-                if (e.name == name) found.push_back(e.id);
+            scene.for_each([&](const EntityView &e) {
+                if (e.name() == name) found.push_back(e.id());
+            });
             if (found.empty()) return ToolResult::error("No entity is called \"" + name + "\"");
             if (found.size() > 1) {
                 std::string ids;
@@ -646,17 +699,49 @@ struct Tools {
         const auto record = scene.inspect(id);
         if (!record) return ToolResult::error("No entity has the id " + std::to_string(id));
         Json children = Json::array();
-        for (const auto &e : snapshot.entities)
-            if (e.parent == id) children.push(std::uint64_t(e.id));
+        if (const auto *under = scene.children_of(id))
+            for (const auto child : *under) children.push(std::uint64_t(child));
         Json world;
         if (const auto w = scene.world_transform(id)) world = Json::object({{"position", vec3(w->matrix[12], w->matrix[13], w->matrix[14])}});
+        Json components = components_as_text(*record);
+        if (const auto &set = record->components.instances) {
+            Json &entry = components[components.size() - 1]; // components_as_text lists it last.
+            entry.set("count", std::uint64_t(set->placements.size()));
+            entry.set("instance_revision", scene.instance_revision(id));
+            entry.set("bounds", instance_bounds(id, *set));
+        }
         return ToolResult::json(Json::object({{"id", std::uint64_t(id)},
                                               {"name", record->name},
                                               {"parent", std::uint64_t(record->parent)},
                                               {"children", std::move(children)},
                                               {"selected", s.selected().contains(id)},
                                               {"world", std::move(world)},
-                                              {"components", components_as_text(*record)}}));
+                                              {"components", std::move(components)}}));
+    }
+
+    ToolResult instances_get(const Json &arguments) const {
+        const auto id = entity_id_argument(arguments, "id");
+        const auto entity = s.scene().view(id);
+        if (!entity) return ToolResult::error("No entity has the id " + std::to_string(id));
+        const auto *set = entity->get<InstancesComponent>();
+        if (!set) return ToolResult::error(entity->name() + no_instance_set);
+        const auto total = set->placements.size();
+        const auto cursor = std::size_t(integer_argument(arguments, "cursor", 0));
+        const auto end = cursor + std::min(std::size_t(integer_argument(arguments, "limit", 200)), total - std::min(cursor, total));
+        Json page = Json::array();
+        for (auto i = cursor; i < end; ++i) {
+            const auto &t = set->placements[i];
+            page.push(Json::object({{"index", std::uint64_t(i)},
+                                    {"position", vec3(t.position.x, t.position.y, t.position.z)},
+                                    {"rotation", Json::array({t.rotation.x, t.rotation.y, t.rotation.z, t.rotation.w})},
+                                    {"scale", vec3(t.scale.x, t.scale.y, t.scale.z)}}));
+        }
+        return ToolResult::json(Json::object({{"id", std::uint64_t(id)},
+                                              {"name", entity->name()},
+                                              {"instance_revision", s.scene().instance_revision(id)},
+                                              {"total", std::uint64_t(total)},
+                                              {"cursor", end < total ? Json(std::uint64_t(end)) : Json()},
+                                              {"instances", std::move(page)}}));
     }
 
     ToolResult assets_list(const Json &arguments) const {
@@ -689,8 +774,9 @@ struct Tools {
         const auto meta = find_asset(text);
         if (!meta) return ToolResult::error("No asset " + text + " in the project; assets_list names them");
         Json used_by = Json::array();
-        for (const auto &e : s.scene().snapshot().entities)
-            if (references(e.components, meta->id.value)) used_by.push(std::uint64_t(e.id));
+        s.scene().for_each([&](const EntityView &e) {
+            if (references(e, meta->id.value)) used_by.push(std::uint64_t(e.id()));
+        });
         Json info = Json::object({{"id", assets::to_string(meta->id)},
                                   {"path", meta->path},
                                   {"type", lowered(assets::to_string(meta->type))},
@@ -712,6 +798,12 @@ struct Tools {
             } else
                 info.set("script_error", script.error().message);
         }
+        if (meta->type == assets::AssetType::AnimGraph) {
+            const auto file = s.script_text(meta->id);
+            const auto checked = file ? s.check_graph(file.value()) : Result<EditorSession::GraphCheck>(file.error());
+            if (checked) info.set("graph", graph_json(checked.value()));
+            else info.set("graph_error", checked.error().message);
+        }
         return ToolResult::json(info);
     }
 
@@ -719,7 +811,7 @@ struct Tools {
         const auto text = string_argument(arguments, "asset");
         const auto meta = find_asset(text);
         if (!meta) return ToolResult::error("No asset " + text + " in the project; assets_list names them");
-        if (meta->type != assets::AssetType::Script) return ToolResult::error(meta->path + " is not a script");
+        if (!text_asset(meta->type)) return ToolResult::error(meta->path + " is not a script or an animation graph");
         auto read = s.script_text(meta->id);
         if (!read) return ToolResult::error(read.error().message);
         return ToolResult::json(Json::object({{"id", assets::to_string(meta->id)}, {"path", meta->path}, {"text", read.value()}}));
@@ -738,6 +830,10 @@ struct Tools {
         source.run = run;
         source.script_error_count = s.script_errors_since_play();
         source.recent_script_errors = &s.recent_script_errors();
+        // What the last frame could not use from the content (an animator's graph that names a clip its model lacks...),
+        // sorted as the headless runner gives it.
+        const std::set<std::string> problems(s.asset_problems().begin(), s.asset_problems().end());
+        source.content_problems = &problems;
         player::write_state(w, source);
         return ToolResult::text(w.text());
     }
@@ -779,9 +875,24 @@ struct Tools {
     }
 
     Result<EntityId> existing(const Json &arguments, std::string_view key) const {
-        const auto id = EntityId(integer_argument(arguments, key, 0));
+        const auto id = entity_id_argument(arguments, key);
         if (!s.scene().inspect(id)) return fail(ErrorCode::NotFound, "No entity has the id " + std::to_string(id));
         return id;
+    }
+
+    static constexpr const char *no_instance_set = " has no instance set; entity_set makes one with the component \"COMPONENT Instance Set\"";
+
+    static Quaternion euler_argument(const Json &degrees) {
+        const auto q = glm::dquat(glm::radians(glm::dvec3(degrees[0].as_number(), degrees[1].as_number(), degrees[2].as_number())));
+        return {q.x, q.y, q.z, q.w};
+    }
+
+    // What an item of instances_set gives of a placement, over `t`.
+    static void read_placement(const Json &item, Transform &t) {
+        if (const Json *p = item.find("position")) t.position = vec3_argument(*p);
+        if (const Json *r = item.find("rotation"))
+            t.rotation = r->size() == 3 ? euler_argument(*r) : Quaternion{(*r)[0].as_number(), (*r)[1].as_number(), (*r)[2].as_number(), (*r)[3].as_number()};
+        if (const Json *scale = item.find("scale")) t.scale = vec3_argument(*scale);
     }
 
     static Vec3 vec3_argument(const Json &value) { return {value[0].as_number(), value[1].as_number(), value[2].as_number()}; }
@@ -839,7 +950,7 @@ struct Tools {
     ToolResult entity_create(const Json &arguments) {
         const auto name = string_argument(arguments, "name");
         if (name.empty()) return ToolResult::error("An entity needs a name");
-        const auto parent = EntityId(integer_argument(arguments, "parent", 0));
+        const auto parent = entity_id_argument(arguments, "parent");
         if (parent && !s.scene().inspect(parent)) return ToolResult::error("No entity has the id " + std::to_string(parent) + " to be the parent");
         return change("Create " + name, {}, [&]() -> Result<Json> {
             EntityRecord after;
@@ -873,10 +984,7 @@ struct Tools {
                 if (after.name.empty()) return fail(ErrorCode::InvalidArgument, "A name cannot be empty");
             }
             if (const Json *p = arguments.find("position")) after.transform.position = vec3_argument(*p);
-            if (const Json *r = arguments.find("rotation")) {
-                const auto q = glm::dquat(glm::radians(glm::dvec3(r->items()[0].as_number(), r->items()[1].as_number(), r->items()[2].as_number())));
-                after.transform.rotation = {q.x, q.y, q.z, q.w};
-            }
+            if (const Json *r = arguments.find("rotation")) after.transform.rotation = euler_argument(*r);
             if (const Json *scale = arguments.find("scale")) after.transform.scale = vec3_argument(*scale);
             if (arguments.find("remove")) {
                 auto &c = after.components;
@@ -892,6 +1000,7 @@ struct Tools {
                 else if (kind == "attach") { if (!c.attach) return missing(); c.attach.reset(); }
                 else if (kind == "ragdoll") { if (!c.ragdoll) return missing(); c.ragdoll.reset(); }
                 else if (kind == "script") { if (!c.script) return missing(); c.script.reset(); }
+                else if (kind == "instances") { if (!c.instances) return missing(); c.instances.reset(); }
                 else if (kind == "collider") { if (index >= c.colliders.size()) return missing(); c.colliders.erase(c.colliders.begin() + std::ptrdiff_t(index)); }
                 else if (kind == "behavior") { if (index >= c.behaviors.size()) return missing(); c.behaviors.erase(c.behaviors.begin() + std::ptrdiff_t(index)); }
             }
@@ -906,20 +1015,63 @@ struct Tools {
         });
     }
 
+    ToolResult instances_set(const Json &arguments) {
+        auto id = existing(arguments, "id");
+        if (!id) return ToolResult::error(id.error().message);
+        const auto entity = s.scene().view(id.value());
+        const auto name = entity->name();
+        const auto *set = entity->get<InstancesComponent>();
+        if (!set) return ToolResult::error(name + no_instance_set);
+        const Json *changes = arguments.find("set"), *removes = arguments.find("remove"), *adds = arguments.find("add"), *revision = arguments.find("instance_revision");
+        if (!changes && !removes && !adds) return ToolResult::error("instances_set needs \"set\", \"remove\" or \"add\"");
+        if ((changes || removes) && !revision) return ToolResult::error("instances_set needs the \"instance_revision\" the indices were read with");
+        if (const auto now = s.scene().instance_revision(id.value()); revision && std::uint64_t(*revision->as_integer()) != now)
+            return ToolResult::error("The instances of " + name + " were numbered anew since instance_revision " + std::to_string(*revision->as_integer()) + " (it is " + std::to_string(now) +
+                                     " now), so an index may mean another placement. Nothing was changed; read them again with instances_get");
+        // The indices are all those the caller read: changes first, then removals, and what is added goes after both.
+        std::vector<commands::Command> edits;
+        if (changes) {
+            commands::SetInstanceTransforms edit{id.value(), {}, {}};
+            for (const auto &item : changes->items()) {
+                const auto index = std::uint32_t(integer_argument(item, "index", 0));
+                Transform t = index < set->placements.size() ? set->placements[index] : Transform{}; // The command refuses one past the end.
+                read_placement(item, t);
+                edit.indices.push_back(index);
+                edit.transforms.push_back(t);
+            }
+            edits.emplace_back(std::move(edit));
+        }
+        if (removes) {
+            commands::RemoveInstances edit{id.value(), {}};
+            for (const auto &item : removes->items()) edit.indices.push_back(std::uint32_t(item.as_integer().value_or(0)));
+            edits.emplace_back(std::move(edit));
+        }
+        if (adds) {
+            commands::AddInstances edit{id.value(), {}};
+            for (const auto &item : adds->items()) read_placement(item, edit.transforms.emplace_back());
+            edits.emplace_back(std::move(edit));
+        }
+        const auto what = "Edit Instances of " + name;
+        return change(what, LogLink::entity(id.value(), name), [&]() -> Result<Json> {
+            if (auto done = s.execute(edits, what); !done) return done.error();
+            const auto count = s.scene().view(id.value())->get<InstancesComponent>()->placements.size();
+            Json result = Json::object({{"id", std::uint64_t(id.value())}, {"count", std::uint64_t(count)}, {"instance_revision", s.scene().instance_revision(id.value())}});
+            if (adds) result.set("first_added", std::uint64_t(count - adds->size()));
+            return result;
+        });
+    }
+
     ToolResult entity_delete(const Json &arguments) {
         std::vector<commands::Command> deletes;
         std::set<EntityId> ids;
         for (const auto &item : arguments.find("ids")->items()) {
-            const auto id = EntityId(item.as_integer().value_or(0));
+            const auto id = entity_id(item);
             if (!s.scene().inspect(id)) return ToolResult::error("No entity has the id " + std::to_string(id));
             ids.insert(id);
         }
-        // Children of an entity deleted too go with it; deleting them first as well would fail.
-        for (const auto id : ids) {
-            bool covered = false;
-            for (auto p = s.scene().inspect(id)->parent; p && !covered; p = s.scene().inspect(p)->parent) covered = ids.contains(p);
-            if (!covered) deletes.emplace_back(commands::DeleteEntity{id});
-        }
+        // Children of an entity deleted too go with it; deleting them first as well would fail. Found down from the ids,
+        // not up from each (ids times depth: many ids in a deep chain hung the editor).
+        for (const auto id : topmost(s.scene(), ids)) deletes.emplace_back(commands::DeleteEntity{id});
         const auto what = deletes.size() == 1 ? "Delete " + name_of(std::get<commands::DeleteEntity>(deletes.front()).id) : "Delete " + std::to_string(deletes.size()) + " Entities";
         return change(what, {}, [&]() -> Result<Json> {
             if (auto done = s.execute(deletes, what); !done) return done.error();
@@ -932,7 +1084,7 @@ struct Tools {
     ToolResult entity_reparent(const Json &arguments) {
         auto id = existing(arguments, "id");
         if (!id) return ToolResult::error(id.error().message);
-        const auto parent = EntityId(integer_argument(arguments, "parent", 0));
+        const auto parent = entity_id_argument(arguments, "parent");
         if (parent && !s.scene().inspect(parent)) return ToolResult::error("No entity has the id " + std::to_string(parent) + " to be the parent");
         const auto name = name_of(id.value());
         return change(parent ? "Move " + name + " under " + name_of(parent) : "Move " + name + " to the Root", LogLink::entity(id.value(), name), [&]() -> Result<Json> {
@@ -944,7 +1096,7 @@ struct Tools {
     ToolResult select(const Json &arguments) {
         std::vector<EntityId> ids;
         for (const auto &item : arguments.find("ids")->items()) {
-            const auto id = EntityId(item.as_integer().value_or(0));
+            const auto id = entity_id(item);
             if (!s.scene().inspect(id)) return ToolResult::error("No entity has the id " + std::to_string(id));
             ids.push_back(id);
         }
@@ -1046,7 +1198,7 @@ struct Tools {
         const auto name = name_of(id.value());
         const auto file = meta->path.substr(meta->path.rfind('/') + 1); // Asset paths use '/', and are UTF-8.
         return change("Assign " + file + " to " + name, LogLink::entity(id.value(), name), [&]() -> Result<Json> {
-            Result<commands::Receipt> done = fail(ErrorCode::InvalidArgument, meta->path + " is not something an entity takes (a model, texture, material, effect or script)");
+            Result<commands::Receipt> done = fail(ErrorCode::InvalidArgument, meta->path + " is not something an entity takes (a model, texture, material, effect, script or animation graph)");
             switch (meta->type) {
             case assets::AssetType::Mesh:
             case assets::AssetType::Texture: done = s.assign_asset(id.value(), meta->id); break;
@@ -1058,6 +1210,7 @@ struct Tools {
             }
             case assets::AssetType::Effect: done = s.assign_effect(id.value(), meta->id); break;
             case assets::AssetType::Script: done = s.assign_script(id.value(), meta->id); break;
+            case assets::AssetType::AnimGraph: done = s.assign_graph(id.value(), meta->id); break;
             default: break;
             }
             if (!done) return done.error();
@@ -1143,28 +1296,119 @@ struct Tools {
         return Json::object({{"ok", true}, {"properties", std::move(properties)}, {"callbacks", std::move(callbacks)}});
     }
 
-    // The path under Assets/ that script_write gives a new script named `asset` ("Scripts/<name>.lua"), or empty.
+    static bool text_asset(assets::AssetType type) { return type == assets::AssetType::Script || type == assets::AssetType::AnimGraph; }
+
+    static bool plain_name(std::string_view name) { return !name.empty() && name.find_first_of("/\\:*?\"<>|.") == std::string_view::npos && name.size() <= 64; }
+
+    // The path under Assets/ that script_write gives a new asset named `asset`, or empty: a script "Scripts/<name>.lua",
+    // or an animation graph "<folders>/<name>.animgraph" (Milestone 11), made by its extension.
     static std::string new_script_path(std::string wanted) {
         std::ranges::replace(wanted, '\\', '/');
         if (wanted.starts_with("Assets/")) wanted.erase(0, 7);
+        if (wanted.ends_with(".animgraph")) {
+            const std::string_view path(wanted.data(), wanted.size() - 10);
+            std::size_t start = 0, parts = 0;
+            while (true) {
+                const auto end = path.find('/', start);
+                if (!plain_name(path.substr(start, end == std::string_view::npos ? std::string_view::npos : end - start)) || ++parts > 8) return {};
+                if (end == std::string_view::npos) break;
+                start = end + 1;
+            }
+            return wanted;
+        }
         const auto name = wanted.starts_with("Scripts/") && wanted.ends_with(".lua") ? wanted.substr(8, wanted.size() - 12) : std::string();
-        if (name.empty() || name.find_first_of("/\\:*?\"<>|.") != std::string::npos || name.size() > 64) return {};
+        if (!plain_name(name)) return {};
         return "Scripts/" + name + ".lua";
+    }
+    static constexpr const char *new_asset_rule = "A new script is \"Scripts/<name>.lua\", a new animation graph \"<folder>/<name>.animgraph\" (\"Animation/Hero.animgraph\")";
+
+    // What a graph's text gives: its start state, states with their clips, parameters, transitions, and with a model the
+    // clips that model lacks.
+    static Json graph_json(const EditorSession::GraphCheck &checked) {
+        const auto &g = checked.graph;
+        Json states = Json::array();
+        for (const auto &state : g.states) {
+            Json clips = Json::array();
+            if (state.kind == assets::AnimStateKind::Clip) clips.push(state.clip);
+            else
+                for (const auto &point : state.points) clips.push(point.clip);
+            Json entry = Json::object({{"name", state.name}, {"kind", state.kind == assets::AnimStateKind::Clip ? "clip" : "blend1d"}, {"clips", std::move(clips)}, {"loop", state.loop}});
+            if (state.kind == assets::AnimStateKind::Blend1D) entry.set("parameter", state.param);
+            states.push(std::move(entry));
+        }
+        Json parameters = Json::array();
+        for (const auto &p : g.params) {
+            Json entry = Json::object({{"name", p.name}, {"type", assets::to_string(p.type)}});
+            if (p.source != assets::AnimParamSource::None) entry.set("from", assets::to_string(p.source));
+            parameters.push(std::move(entry));
+        }
+        Json transitions = Json::array();
+        for (const auto &transition : g.transitions) transitions.push(assets::write_animgraph_transition(transition));
+        Json clips = Json::array();
+        for (const auto &clip : checked.clips) clips.push(clip);
+        Json result = Json::object({{"ok", true}, {"kind", "animgraph"}, {"start", g.start}, {"states", std::move(states)}, {"parameters", std::move(parameters)},
+                                    {"transitions", std::move(transitions)}, {"clips", std::move(clips)}});
+        if (!checked.model.empty()) {
+            Json missing = Json::array();
+            for (const auto &m : checked.missing) missing.push(m);
+            result.set("model", checked.model);
+            result.set("missing_clips", std::move(missing));
+            if (!checked.missing.empty()) result.set("note", "The model has no clip of those names: such a state holds the rest pose when the graph is bound");
+        }
+        return result;
+    }
+
+    // An animation graph's text read as it would be saved: its error with the line, or what it holds.
+    static Json graph_check_json(const Result<EditorSession::GraphCheck> &checked) {
+        if (checked) return graph_json(checked.value());
+        const auto &message = checked.error().message;
+        Json result = Json::object({{"ok", false}, {"kind", "animgraph"}, {"error", message}});
+        // "Invalid animation graph: line 7: ..."
+        if (const auto at = message.find("line "); at != std::string::npos) {
+            std::size_t end = at + 5;
+            while (end < message.size() && end < at + 14 && message[end] >= '0' && message[end] <= '9') ++end;
+            if (end > at + 5 && end < message.size() && message[end] == ':') {
+                int line = 0;
+                std::from_chars(message.data() + at + 5, message.data() + end, line);
+                result.set("line", std::int64_t(line));
+            }
+        }
+        return result;
+    }
+
+    // The optional `model` of script_check: a model's path or hex id; null when not given.
+    Result<assets::AssetId> model_argument(const Json &arguments) const {
+        const Json *model = arguments.find("model");
+        if (!model) return assets::AssetId{};
+        const auto meta = find_asset(model->as_string());
+        if (!meta) return fail(ErrorCode::NotFound, "No asset " + model->as_string() + " in the project; assets_list names the models");
+        if (meta->type != assets::AssetType::Mesh) return fail(ErrorCode::InvalidArgument, meta->path + " is not a model");
+        return meta->id;
     }
 
     ToolResult script_check(const Json &arguments) const {
         const auto text = string_argument(arguments, "asset");
         const auto meta = find_asset(text);
+        const auto model = model_argument(arguments);
+        if (!model) return ToolResult::error(model.error().message);
         if (!meta) {
-            // A script script_write would make: checked under the name it will have, so it can be checked first.
+            // A script or graph script_write would make: checked under the name it will have, so it can be checked first.
             const auto path = new_script_path(text);
-            if (path.empty()) return ToolResult::error("No asset " + text + " in the project; assets_list names them. A new script is \"Scripts/<name>.lua\"");
-            Json result = check_json(s.check_new_script(path, string_argument(arguments, "text")));
+            if (path.empty()) return ToolResult::error("No asset " + text + " in the project; assets_list names them. " + new_asset_rule);
+            const bool graph = path.ends_with(".animgraph");
+            if (!graph && !model.value().is_null()) return ToolResult::error("model is for animation graphs: a script names no clips");
+            Json result = graph ? graph_check_json(s.check_graph(string_argument(arguments, "text"), model.value()))
+                                : check_json(s.check_new_script(path, string_argument(arguments, "text")));
             result.set("new", true);
-            result.set("note", path + " is not made yet: script_write creates it");
+            // A graph's note on missing clips is kept: both are said.
+            std::string note = path + " is not made yet: script_write creates it";
+            if (const Json *before = result.find("note")) note = before->as_string() + ". " + note;
+            result.set("note", note);
             return ToolResult::json(result);
         }
-        if (meta->type != assets::AssetType::Script) return ToolResult::error(meta->path + " is not a script");
+        if (meta->type == assets::AssetType::AnimGraph) return ToolResult::json(graph_check_json(s.check_graph(string_argument(arguments, "text"), model.value())));
+        if (meta->type != assets::AssetType::Script) return ToolResult::error(meta->path + " is not a script or an animation graph");
+        if (!model.value().is_null()) return ToolResult::error("model is for animation graphs: a script names no clips");
         return ToolResult::json(check_json(s.check_script(meta->id, string_argument(arguments, "text"))));
     }
 
@@ -1174,11 +1418,34 @@ struct Tools {
         auto meta = find_asset(asset);
         std::string previous;
         bool created = false;
+        if (!meta && new_script_path(asset).ends_with(".animgraph")) {
+            // A new graph: checked, then written as it is.
+            const auto path = new_script_path(asset);
+            const std::u8string file(reinterpret_cast<const char8_t *>(path.data()), path.size());
+            if (auto inside = project_path(utf8(s.asset_folder() / std::filesystem::path(file))); !inside) return ToolResult::error(inside.error().message);
+            const auto checked = s.check_graph(text);
+            if (!checked) {
+                auto result = ToolResult::json(graph_check_json(checked));
+                result.is_error = true;
+                return result;
+            }
+            auto made = s.create_graph(path, text);
+            if (!made) return ToolResult::error(made.error().message);
+            meta = find_asset(assets::to_string(made.value()));
+            if (!meta) return ToolResult::error("The new animation graph could not be found in the asset catalogue");
+            host.log(Severity::Info, "MCP: Saved the animation graph " + meta->path, LogLink::script(meta->id.value, meta->path, 0));
+            Json result = graph_json(checked.value());
+            result.set("id", assets::to_string(meta->id));
+            result.set("path", meta->path);
+            result.set("created", true);
+            result.set("note", "Give it to an Animator with asset_assign, or entity_set's \"graph\" line");
+            return ToolResult::json(result);
+        }
         if (!meta) {
             // A new script: Scripts/<name>.lua, made from the template first, then written over.
             const auto path = new_script_path(asset);
             if (path.empty())
-                return ToolResult::error("No script " + asset + " in the project. A new one is \"Scripts/<name>.lua\", the name without folders or dots");
+                return ToolResult::error("No script " + asset + " in the project. " + std::string(new_asset_rule) + ", the name without dots");
             const auto name = path.substr(8, path.size() - 12);
             if (auto inside = project_path(utf8(s.asset_folder() / "Scripts" / (name + ".lua"))); !inside) return ToolResult::error(inside.error().message);
             auto made = s.create_script(name);
@@ -1187,12 +1454,30 @@ struct Tools {
             meta = find_asset(assets::to_string(made.value()));
             if (!meta) return ToolResult::error("The new script could not be found in the asset catalogue");
         } else {
-            if (meta->type != assets::AssetType::Script) return ToolResult::error(meta->path + " is not a script");
+            if (!text_asset(meta->type)) return ToolResult::error(meta->path + " is not a script or an animation graph");
             const Json *confirm = arguments.find("confirm");
             if (!(confirm && confirm->as_bool())) return ToolResult::error(meta->path + " exists: call script_write again with confirm: true to overwrite it (its old text comes back in the result)");
             auto old = s.script_text(meta->id);
             if (!old) return ToolResult::error(old.error().message);
             previous = std::move(old.value());
+        }
+        if (meta->type == assets::AssetType::AnimGraph) {
+            // Checked before it is written: a graph that does not read is not saved.
+            const auto checked = s.check_graph(text);
+            if (!checked) {
+                auto result = ToolResult::json(graph_check_json(checked));
+                result.is_error = true;
+                return result;
+            }
+            if (auto saved = s.save_script(meta->id, text); !saved) return ToolResult::error(saved.error().message);
+            host.log(Severity::Info, "MCP: Saved the animation graph " + meta->path, LogLink::script(meta->id.value, meta->path, 0));
+            Json result = graph_json(checked.value());
+            result.set("id", assets::to_string(meta->id));
+            result.set("path", meta->path);
+            result.set("previous_text", previous);
+            result.set("note", s.play_state() != PlayState::Editing ? "Saved; the animators using it start it again from the next frame, in Play too"
+                                                                      : "Saving writes the file; it is not an undo step. previous_text is what it held");
+            return ToolResult::json(result);
         }
         // Checked before it is written: a script that does not compile is not saved.
         const auto checked = s.check_script(meta->id, text);
@@ -1402,21 +1687,17 @@ struct Tools {
     ToolResult camera_focus(const Json &arguments) {
         std::vector<EntityId> ids;
         for (const auto &item : arguments.find("ids")->items()) {
-            const auto id = EntityId(item.as_integer().value_or(0));
+            const auto id = entity_id(item);
             if (!s.scene().inspect(id)) return ToolResult::error("No entity has the id " + std::to_string(id));
             ids.push_back(id);
         }
         // focus() frames the selection: the entities are selected for it, and the selection put back after.
-        const auto kept = s.selected().items();
-        const auto primary = s.selection();
+        const auto kept = s.selected();
         // The schema asks for at least one id, so there is always something to frame (an entity with no bounds by its
         // position).
         s.selection_set().set(std::span<const EntityId>(ids));
         s.focus();
-        std::vector<EntityId> back = kept;
-        std::erase(back, primary);
-        if (primary) back.push_back(primary);
-        s.selection_set().set(std::span<const EntityId>(back));
+        s.selection_set().restore(kept);
         host.log(Severity::Info, "MCP: Framed " + std::to_string(ids.size()) + (ids.size() == 1 ? " entity" : " entities") + " in the view");
         return ToolResult::json(Json::object({{"target", vec3(s.camera.target.x, s.camera.target.y, s.camera.target.z)}, {"distance", s.camera.distance}}));
     }
@@ -1454,6 +1735,8 @@ ToolResult RemoteTools::dispatch(std::string_view name, const Json &args) {
     if (name == "entity_get") return tools.entity_get(args);
     if (name == "entity_create") return tools.entity_create(args);
     if (name == "entity_set") return tools.entity_set(args);
+    if (name == "instances_get") return tools.instances_get(args);
+    if (name == "instances_set") return tools.instances_set(args);
     if (name == "entity_delete") return tools.entity_delete(args);
     if (name == "entity_reparent") return tools.entity_reparent(args);
     if (name == "select") return tools.select(args);
@@ -1497,14 +1780,28 @@ std::string RemoteTools::handle(std::string_view line) {
     if (auto *fault = std::get_if<rpc::Fault>(&read)) return rpc::error_response(fault->id, fault->code, fault->message);
     const auto &message = std::get<rpc::Message>(read);
     if (!message.is_request()) return {};
-    if (message.method == "ping") return rpc::response(message.id, Json::object());
-    if (message.method == "tools/list") return rpc::response(message.id, remote::tool_list());
-    if (message.method != "tools/call") return rpc::error_response(message.id, rpc::method_not_found, "No method " + message.method);
-    const Json *name = message.params.find("name");
-    if (!name || !name->is_string()) return rpc::error_response(message.id, rpc::invalid_params, "tools/call needs the tool's \"name\"");
-    if (!remote::find_tool(name->as_string())) return rpc::error_response(message.id, rpc::invalid_params, "No tool " + name->as_string());
-    const Json *arguments = message.params.find("arguments");
-    return rpc::response(message.id, call(name->as_string(), arguments ? *arguments : Json()).to_json());
+    std::string tool; // The tool called, if it is a tools/call.
+    auto answer = [&]() -> std::string {
+        if (message.method == "ping") return rpc::response(message.id, Json::object());
+        if (message.method == "tools/list") return rpc::response(message.id, remote::tool_list());
+        if (message.method != "tools/call") return rpc::error_response(message.id, rpc::method_not_found, "No method " + message.method);
+        const Json *name = message.params.find("name");
+        if (!name || !name->is_string()) return rpc::error_response(message.id, rpc::invalid_params, "tools/call needs the tool's \"name\"");
+        if (!remote::find_tool(name->as_string())) return rpc::error_response(message.id, rpc::invalid_params, "No tool " + name->as_string());
+        tool = name->as_string();
+        const Json *arguments = message.params.find("arguments");
+        return rpc::response(message.id, call(tool, arguments ? *arguments : Json()).to_json());
+    }();
+    // Every answer goes through here. A line over the pipe's 16 MiB is dropped by the reader, so the client would wait
+    // for an answer that never comes (game_state of 100,000 entities): it is told instead.
+    if (const std::size_t limit = remote::JsonLimits{}.max_bytes; answer.size() > limit) {
+        const auto mib = [](std::size_t bytes) { return std::to_string((bytes + (1u << 20) - 1) >> 20); };
+        const std::string why = "The answer of " + (tool.empty() ? message.method : tool) + " is about " + mib(answer.size()) +
+                                " MiB, over the " + mib(limit) + " MiB a message may be, so it is not sent.";
+        answer = tool.empty() ? rpc::error_response(message.id, rpc::internal_error, why)
+                              : rpc::response(message.id, ToolResult::error(why).to_json());
+    }
+    return answer;
 }
 
 } // namespace engine::editor

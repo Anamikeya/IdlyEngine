@@ -1,0 +1,8 @@
+editor start to MCP up: 3321 ms; working set 392 MiB, peak 1110 MiB
+editor_status: n=3 median 1761.3 ms, min 1646.1, max 28239.4  all 28239,1761,1646
+  entities 100000; history {"applied": 0, "steps": 0, "latest": []}; working set 2076 MiB
+scene_save to limits_saved.scene: n=1 median 4007.5 ms, min 4007.5, max 4007.5  all 4008
+  saved bytes 73308152; source bytes 61742410
+scene_open limits_saved.scene: n=1 median 4585.0 ms, min 4585.0, max 4585.0, 1 errors: Malformed COLLIDER record  all 4585
+  after open: entities 100000, scene limits_saved.scene; working set 2172 MiB, peak 2839 MiB
+editor peak working set 2839 MiB

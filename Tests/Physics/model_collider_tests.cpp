@@ -5,8 +5,10 @@
 #include "engine/test/test.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <iostream>
 #include <map>
 #include <memory>
 #include <string>
@@ -65,6 +67,30 @@ std::shared_ptr<const TriangleSoup> cube()
 	return make_triangle_soup(std::move(points), std::move(indices));
 }
 
+// `count` points spread over a sphere of `radius` (a Fibonacci lattice), with no triangles a hull needs: a round model
+// whose hull of 64 corners has more edges than Box3D takes (about 372 half-edges against its 256).
+std::shared_ptr<const TriangleSoup> round_model(int count, float radius)
+{
+	std::vector<Vec3> points;
+	const double golden = 3.14159265358979323846 * (3.0 - std::sqrt(5.0));
+	for (int i = 0; i < count; ++i) {
+		const double y = 1.0 - 2.0 * (double(i) + 0.5) / double(count), r = std::sqrt(1.0 - y * y), a = golden * double(i);
+		const double size = double(radius);
+		points.push_back({float(size * r * std::cos(a)), float(size * y), float(size * r * std::sin(a))});
+	}
+	std::vector<std::uint32_t> indices{0, 1, 2};
+	return make_triangle_soup(std::move(points), std::move(indices));
+}
+
+// Points all on one plane: no hull has a volume there.
+std::shared_ptr<const TriangleSoup> flat_model()
+{
+	std::vector<Vec3> points;
+	for (int i = 0; i < 6; ++i)
+		for (int j = 0; j < 6; ++j) points.push_back({float(i) * 0.2f, 0.0f, float(j) * 0.2f});
+	return make_triangle_soup(std::move(points), {0, 1, 6});
+}
+
 ColliderComponent model_collider(ColliderShape shape, const char* path)
 {
 	ColliderComponent c;
@@ -89,7 +115,8 @@ struct World {
 		ENGINE_REQUIRE(static_cast<bool>(created));
 		return std::move(created.value());
 	}();
-	std::map<std::string, std::shared_ptr<const TriangleSoup>> models{{"floor.obj", floor_grid(20)}, {"cube.obj", cube()}};
+	std::map<std::string, std::shared_ptr<const TriangleSoup>> models{
+		{"floor.obj", floor_grid(20)}, {"cube.obj", cube()}, {"round.obj", round_model(400, 0.5f)}, {"flat.obj", flat_model()}};
 	int asked = 0;
 
 	World()
@@ -233,6 +260,69 @@ ENGINE_TEST(a_mesh_on_a_body_that_moves_is_refused_and_a_missing_model_is_an_iss
 	ENGINE_CHECK(!w.physics.body_state(gone).has_value());
 }
 
+// Milestone 12, fix F3: the shooter's water bottle made a hull of 366 half-edges, which Box3D refuses past 256; no body
+// was made, the bottle hung in the air and only Box3D's line on stdout said so. Such a hull is now made with fewer
+// corners; one Box3D refuses even so is an issue, which hosts list.
+ENGINE_TEST(a_hull_with_more_edges_than_box3d_takes_is_made_with_fewer_corners)
+{
+	auto created = PhysicsWorld::create();
+	ENGINE_REQUIRE(static_cast<bool>(created));
+	PhysicsWorld& world = created.value();
+	BodyDesc desc;
+	desc.type = BodyType::Dynamic;
+	auto made = world.create_body(desc);
+	ENGINE_REQUIRE(static_cast<bool>(made));
+	ColliderDesc round;
+	round.shape = HullShape{round_model(400, 0.5f), {}, {1, 1, 1}};
+	ENGINE_CHECK(static_cast<bool>(world.add_collider(made.value(), round)));
+	ENGINE_CHECK(world.last_refusal().empty());
+	round.shape = HullShape{flat_model(), {}, {1, 1, 1}};
+	ENGINE_CHECK(!world.add_collider(made.value(), round));
+	// Why, for hosts to say: the hull's own words, not a bare "invalid argument" (review of fix F3).
+	ENGINE_CHECK(world.last_refusal().starts_with("Box3D cannot make a convex hull of its model's points, even with 16 corners"));
+	// Another refusal of the same code is not blamed on a hull: a box with a negative half extent.
+	ColliderDesc bad_box;
+	bad_box.shape = BoxShape{{-1, 1, 1}, {}};
+	ENGINE_CHECK(!world.add_collider(made.value(), bad_box));
+	ENGINE_CHECK(world.last_refusal().empty());
+
+	World w;
+	ENGINE_CHECK(w.physics.issues().empty());
+	Components ground;
+	ground.colliders = {model_collider(ColliderShape::Mesh, "floor.obj")};
+	w.add("Floor", at(0, 0, 0), ground);
+	Components ball;
+	ball.body = body(BodyKind::Dynamic);
+	ball.colliders = {model_collider(ColliderShape::Hull, "round.obj")};
+	const EntityId dropped = w.add("Round", at(0, 2, 0), ball);
+	Components plate;
+	plate.body = body(BodyKind::Dynamic);
+	plate.colliders = {model_collider(ColliderShape::Hull, "flat.obj")};
+	const EntityId flat = w.add("Flat", at(5, 2, 0), plate);
+	w.ticks(240);
+	ENGINE_CHECK(w.issue(dropped).empty());
+	ENGINE_REQUIRE(w.physics.body_state(dropped).has_value());
+	// Fell from 2 m and lies on the floor: a hull of a 0.5 m ball, its corners on the sphere.
+	ENGINE_CHECK(double(w.position(dropped).y) > 0.4 && double(w.position(dropped).y) < 0.51);
+	// The flat one has no body, and says why, in issues() as in diagnostics().
+	ENGINE_CHECK(!w.physics.body_state(flat).has_value());
+	ENGINE_CHECK(w.issue(flat).find("cannot make a convex hull") != std::string::npos);
+	const auto issues = w.physics.issues();
+	ENGINE_REQUIRE(issues.size() == 1);
+	ENGINE_CHECK_EQ(issues.front().entity, flat);
+	ENGINE_CHECK_EQ(issues.front().message, w.issue(flat));
+	// The revision stands while the issues do, so a host reads them again only when they change.
+	const auto revision = w.physics.issues_revision();
+	ENGINE_CHECK(revision != 0);
+	w.ticks(30);
+	ENGINE_CHECK_EQ(w.physics.issues_revision(), revision);
+	// Gone with its entity.
+	ENGINE_REQUIRE(static_cast<bool>(w.bus.execute(context, w.bus.revision(), commands::DeleteEntity{flat})));
+	w.ticks(1);
+	ENGINE_CHECK(w.physics.issues().empty());
+	ENGINE_CHECK(w.physics.issues_revision() != revision);
+}
+
 ENGINE_TEST(a_selected_mesh_is_drawn_edge_by_edge_and_the_others_by_their_box)
 {
 	World w;
@@ -321,4 +411,89 @@ ENGINE_TEST(a_mesh_no_shape_uses_is_freed_with_its_model)
 	const EntityId box = w.add("Crate", at(1, 2, 0), crate);
 	w.ticks(120);
 	ENGINE_CHECK_NEAR(w.position(box).y, 0.5, 0.02);
+}
+
+// Milestone 12, slice 1b: a mesh counts the shapes that use it, and destroying a body looks only at its own.
+ENGINE_TEST(a_shared_mesh_is_freed_with_the_last_of_its_shapes)
+{
+	auto created = PhysicsWorld::create();
+	ENGINE_REQUIRE(static_cast<bool>(created));
+	PhysicsWorld& world = created.value();
+	auto soup = floor_grid(4);
+	const std::weak_ptr<const TriangleSoup> watched = soup;
+	const auto collider = [&](Pose pose, float scale) {
+		ColliderDesc c;
+		c.shape = MeshShape{soup, pose, {scale, scale, scale}};
+		return c;
+	};
+	const Pose aside{{3, 0, 0}, {}};
+	const auto body = [&] {
+		BodyDesc still;
+		still.type = BodyType::Static;
+		auto made = world.create_body(still);
+		ENGINE_REQUIRE(static_cast<bool>(made));
+		return made.value();
+	};
+	const auto add = [&](BodyHandle to, const ColliderDesc& c) {
+		auto made = world.add_collider(to, c);
+		ENGINE_REQUIRE(static_cast<bool>(made));
+		return made.value();
+	};
+	const auto one = body(), two = body(), three = body();
+	// Two shapes of one mesh on a body, with another shape between them, and a second mesh of the same model at another pose.
+	add(one, collider({}, 1));
+	ColliderDesc ball;
+	ball.shape = SphereShape{0.5f, {}};
+	add(one, ball);
+	add(one, collider({}, 2));
+	add(two, collider({}, 1));
+	const auto moved = add(two, collider(aside, 1));
+	add(three, collider(aside, 1));
+	add(three, ball);
+	soup.reset();
+	ENGINE_CHECK_EQ(watched.use_count(), 2L); // Two meshes, however many shapes.
+	ENGINE_CHECK(world.destroy_body(one) == PhysicsError::None);
+	ENGINE_CHECK_EQ(watched.use_count(), 2L);
+	ENGINE_CHECK(world.destroy_collider(moved) == PhysicsError::None);
+	ENGINE_CHECK_EQ(watched.use_count(), 2L);
+	ENGINE_CHECK(world.destroy_body(two) == PhysicsError::None);
+	ENGINE_CHECK_EQ(watched.use_count(), 1L);
+	// The one left still holds a ray up.
+	ENGINE_CHECK(world.cast_ray({3.5f, 5, 0.7f}, {0, -10, 0}).hit);
+	ENGINE_CHECK(world.destroy_body(three) == PhysicsError::None);
+	ENGINE_CHECK(watched.expired());
+}
+
+ENGINE_TEST(destroying_twenty_thousand_mesh_bodies_costs_their_number)
+{
+	auto created = PhysicsWorld::create();
+	ENGINE_REQUIRE(static_cast<bool>(created));
+	PhysicsWorld& world = created.value();
+	auto soup = floor_grid(4);
+	const std::weak_ptr<const TriangleSoup> watched = soup;
+	ColliderDesc mesh;
+	mesh.shape = MeshShape{soup, {}, {1, 1, 1}};
+	soup.reset();
+	const auto fill = [&](int count) {
+		std::vector<BodyHandle> bodies;
+		for (int i = 0; i < count; ++i) {
+			BodyDesc still;
+			still.type = BodyType::Static;
+			still.pose.position = {10.0f * float(i % 142), 0, 10.0f * float(i / 142)};
+			auto body = world.create_body(still);
+			ENGINE_REQUIRE(static_cast<bool>(body) && static_cast<bool>(world.add_collider(body.value(), mesh)));
+			bodies.push_back(body.value());
+		}
+		return bodies;
+	};
+	const auto bodies = fill(20'000);
+	mesh = {};
+	const auto began = std::chrono::steady_clock::now();
+	for (const BodyHandle body : bodies) ENGINE_CHECK(world.destroy_body(body) == PhysicsError::None);
+	const double took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+	ENGINE_CHECK(watched.expired());
+	std::cout << "20000 mesh bodies destroyed one by one in " << took << " ms\n";
+#ifdef NDEBUG
+	ENGINE_CHECK(took < 100); // 400 ms on a 5800X with the code before slice 1b, which searched every mesh's users.
+#endif
 }

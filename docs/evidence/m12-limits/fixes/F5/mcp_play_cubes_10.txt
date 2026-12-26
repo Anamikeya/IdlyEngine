@@ -1,0 +1,7 @@
+test.scene (cubes_10), mode play: editor start to MCP up 254 ms
+  play: {"play_state": "playing", "runtime_ticks": 0, "game_phase": "none"}
+  after 5.0 s of Play: runtime_ticks 302 (5.0 s of game time)
+  game_state issues: []
+  log_read: 5 lines (0 dropped out of the log), 0 warnings
+  stop: {"play_state": "editing", "runtime_ticks": 0, "game_phase": "none"}
+peak working set 286 MiB

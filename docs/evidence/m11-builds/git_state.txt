@@ -1,0 +1,14 @@
+Milestone 11 slice 11: the tree the final builds were made from, 2026-12-14
+
+git rev-parse HEAD
+b07a2ec15509a7b6eea50c22e081b0d881c093fd
+
+git status --short (the same before the builds and after them)
+?? Tests/RealInput/milestone11.ps1
+?? docs/evidence/m11-mcp/
+?? docs/evidence/m11-realinput/
+?? docs/evidence/m5-effects/m5_effects.err.txt
+?? docs/evidence/m5-effects/m5_effects.out.txt
+
+No tracked file was modified: the builds are of commit b07a2ec (slice 10). The untracked files are a real-input
+script and evidence; none of them is compiled. docs/evidence/m5-effects/*.txt are never committed.

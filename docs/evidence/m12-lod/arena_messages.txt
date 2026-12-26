@@ -1,0 +1,14 @@
+player_1080p_entities_levels_off_run1:
+  1 x reason: HandleAllocator arena is full, using slower system heap. Please increase the appropriate constant (e.g. FILAMENT_OPENGL_HANDLE_ARENA_SIZE_IN_MB).
+  1 x reason: RenderPass arena is full, using slower system heap. Please increase the appropriate constant (e.g. FILAMENT_PER_RENDER_PASS_ARENA_SIZE_IN_MB).
+  739 x, the highest: Command Arena arena: High watermark 3537344 bytes (168%)
+player_1080p_entities_levels_on_run1:
+  1 x reason: HandleAllocator arena is full, using slower system heap. Please increase the appropriate constant (e.g. FILAMENT_OPENGL_HANDLE_ARENA_SIZE_IN_MB).
+  1 x reason: RenderPass arena is full, using slower system heap. Please increase the appropriate constant (e.g. FILAMENT_PER_RENDER_PASS_ARENA_SIZE_IN_MB).
+  757 x, the highest: Command Arena arena: High watermark 3542336 bytes (168%)
+player_1080p_instances_levels_off_run1: nothing
+player_1080p_instances_levels_off_run2: nothing
+player_1080p_instances_levels_off_run3: nothing
+player_1080p_instances_levels_on_run1: nothing
+player_1080p_instances_levels_on_run2: nothing
+player_1080p_instances_levels_on_run3: nothing

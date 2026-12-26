@@ -9,11 +9,26 @@
 #include "engine/test/test.h"
 
 #include <chrono>
+#include <cstdio>
 #include <functional>
 #include <memory>
 #include <string>
 #include <thread>
 #include <vector>
+
+#if defined(_WIN32)
+#	ifndef WIN32_LEAN_AND_MEAN
+#		define WIN32_LEAN_AND_MEAN
+#	endif
+#	ifndef NOMINMAX
+#		define NOMINMAX
+#	endif
+#	include <winsock2.h>
+#	include <ws2tcpip.h>
+#	include <iphlpapi.h>
+#	include <windows.h>
+#	pragma comment(lib, "iphlpapi.lib")
+#endif
 
 using namespace engine::net;
 using namespace std::chrono_literals;
@@ -82,6 +97,50 @@ std::string address(std::uint16_t port)
 	return "127.0.0.1:" + std::to_string(port);
 }
 
+#if defined(_WIN32)
+// This process's IPv4 and IPv6 UDP endpoints, as "address:port", from the system's UDP tables.
+std::vector<std::string> own_udp_endpoints()
+{
+	std::vector<std::string> result;
+	const DWORD pid = GetCurrentProcessId();
+	for (const ULONG family : {static_cast<ULONG>(AF_INET), static_cast<ULONG>(AF_INET6)}) {
+		DWORD size = 0;
+		GetExtendedUdpTable(nullptr, &size, FALSE, family, UDP_TABLE_OWNER_PID, 0);
+		std::vector<unsigned char> buffer(size + 1024);
+		size = static_cast<DWORD>(buffer.size());
+		if (GetExtendedUdpTable(buffer.data(), &size, FALSE, family, UDP_TABLE_OWNER_PID, 0) != NO_ERROR) {
+			result.push_back("<table read failed>");
+			continue;
+		}
+		char text_address[INET6_ADDRSTRLEN] = {};
+		if (family == AF_INET) {
+			const auto* table = reinterpret_cast<const MIB_UDPTABLE_OWNER_PID*>(buffer.data());
+			for (DWORD i = 0; i < table->dwNumEntries; ++i) {
+				const MIB_UDPROW_OWNER_PID& row = table->table[i];
+				if (row.dwOwningPid != pid) {
+					continue;
+				}
+				in_addr a{};
+				a.s_addr = row.dwLocalAddr;
+				inet_ntop(AF_INET, &a, text_address, sizeof(text_address));
+				result.push_back(std::string(text_address) + ":" + std::to_string(ntohs(static_cast<u_short>(row.dwLocalPort))));
+			}
+		} else {
+			const auto* table = reinterpret_cast<const MIB_UDP6TABLE_OWNER_PID*>(buffer.data());
+			for (DWORD i = 0; i < table->dwNumEntries; ++i) {
+				const MIB_UDP6ROW_OWNER_PID& row = table->table[i];
+				if (row.dwOwningPid != pid) {
+					continue;
+				}
+				inet_ntop(AF_INET6, row.ucLocalAddr, text_address, sizeof(text_address));
+				result.push_back("[" + std::string(text_address) + "]:" + std::to_string(ntohs(static_cast<u_short>(row.dwLocalPort))));
+			}
+		}
+	}
+	return result;
+}
+#endif
+
 } // namespace
 
 ENGINE_TEST(gns_rejects_a_malformed_address)
@@ -116,6 +175,33 @@ ENGINE_TEST(gns_listen_binds_only_the_configured_address)
 		ENGINE_CHECK(none.error() == NetError::InvalidState);
 	}
 }
+
+#if defined(_WIN32)
+// A client connecting to 127.0.0.1 binds 127.0.0.1, not every interface (cmake/thirdparty/gns_loopback patches GNS
+// for this): binding 0.0.0.0 makes Windows Firewall ask the user about a test program run from a new build folder.
+ENGINE_TEST(gns_client_to_loopback_binds_only_loopback)
+{
+	const std::uint16_t port = port_for(__func__);
+	Endpoint server(Role::Server);
+	ENGINE_REQUIRE(server.manager->listen(port) == NetError::None);
+	Endpoint client(Role::Client);
+	ENGINE_REQUIRE(client.manager->connect(address(port)).ok());
+	ENGINE_REQUIRE(pump_until({&server, &client}, [&] {
+		return server.manager->ready_peer_count() == 1 && client.manager->ready_peer_count() == 1;
+	}));
+
+	// The server's listen socket and the client's socket, both on loopback.
+	const std::vector<std::string> endpoints = own_udp_endpoints();
+	ENGINE_CHECK(endpoints.size() >= 2);
+	for (const std::string& endpoint : endpoints) {
+		const bool loopback = endpoint.rfind("127.0.0.1:", 0) == 0 || endpoint.rfind("[::1]:", 0) == 0;
+		if (!loopback) {
+			std::fprintf(stderr, "[info] not on loopback: %s\n", endpoint.c_str());
+		}
+		ENGINE_CHECK(loopback);
+	}
+}
+#endif
 
 ENGINE_TEST(gns_handshake_and_reliable_messages_over_udp)
 {

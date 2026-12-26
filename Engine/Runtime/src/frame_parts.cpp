@@ -28,7 +28,7 @@ SceneParts scene_parts(const SceneView &view, const std::vector<EntityRecord> &e
     const auto &content = view.content();
     SceneParts parts;
     // How a mesh renderer draws: its model, material and surface, under `key`.
-    const auto look_of = [&](const MeshComponent &look, EntityId key) {
+    const auto look_of = [&](const MeshComponent &look, EntityId key, const std::function<void(const std::string &)> &problem) {
         const auto *m = &look;
         renderer::Surface surface{linear(m->color), m->roughness, m->metallic};
         surface.uv_scale_u = m->uv_scale_u; surface.uv_scale_v = m->uv_scale_v;
@@ -60,10 +60,29 @@ SceneParts scene_parts(const SceneView &view, const std::vector<EntityRecord> &e
         }
         return renderer::MeshBinding{key, handle, material, true, surface, std::move(materials), nullptr, std::nullopt};
     };
+    SceneLooks made;
+    auto &looks = options.looks ? *options.looks : made;
+    if (&looks == &made || looks.structure != shown.structure_revision() || looks.content != content.resolved_revision()) {
+        looks = SceneLooks{shown.structure_revision(), content.resolved_revision(), {}, {}, {}, false, scene_environment(entities)};
+        const auto note = [&](const std::string &text) { looks.problems.push_back(text); };
+        for (std::size_t i = 0; i < entities.size(); ++i) {
+            const auto &c = entities[i].components;
+            if (c.mesh) {
+                looks.meshes.push_back(look_of(*c.mesh, entities[i].id, note));
+                // The placements are shared with the scene's, so this costs nothing of the set's size.
+                if (c.instances)
+                    looks.meshes.back().instances = std::make_shared<const renderer::InstanceSet>(renderer::InstanceSet{c.instances->placements, c.instances->cast_shadows, nullptr});
+            }
+            if (c.light) looks.lights.push_back(i);
+            looks.attached = looks.attached || c.attach.has_value();
+        }
+    }
+    for (const auto &text : looks.problems) problem(text);
     // Where things attached to a joint are drawn. Most scenes have none, and then nothing is worked out.
+    const bool attached = looks.attached;
     std::map<EntityId, const EntityRecord *> by_id;
-    bool attached = false;
-    for (const auto &e : entities) { by_id.emplace(e.id, &e); attached = attached || e.components.attach.has_value(); }
+    if (attached || !options.debris.empty())
+        for (const auto &e : entities) by_id.emplace(e.id, &e);
     // Where an entity is drawn: where the host says (interpolated), moved by the joint it hangs from. Empty: its scene
     // transform as it is.
     const auto placed_on_joint = [&](EntityId id) -> std::optional<WorldTransform> {
@@ -79,16 +98,20 @@ SceneParts scene_parts(const SceneView &view, const std::vector<EntityRecord> &e
         return copy(glm::make_mat4(correction.data()) * glm::make_mat4(world->matrix.data()));
     };
     const auto drawn = [&](EntityId id) { return !options.shown || options.shown(id); };
-    for (const auto &e : entities) {
-        if (const auto &m = e.components.mesh) {
-            auto binding = look_of(*m, e.id);
-            binding.visible = drawn(e.id);
-            binding.pose = view.shown_pose(e.id);
-            binding.world = placed_on_joint(e.id);
-            binding.outline = options.outline ? options.outline(e.id) : renderer::Outline::None;
-            parts.meshes.push_back(std::move(binding));
-        }
-        if (const auto &l = e.components.light; l && drawn(e.id)) {
+    if (&looks == &made) parts.meshes = std::move(made.meshes);
+    else parts.meshes = looks.meshes;
+    for (auto &binding : parts.meshes) {
+        binding.visible = drawn(binding.entity);
+        binding.pose = view.shown_pose(binding.entity);
+        binding.world = placed_on_joint(binding.entity);
+        binding.outline = options.outline ? options.outline(binding.entity) : renderer::Outline::None;
+        if (binding.instances && options.instance_marks)
+            if (auto marks = options.instance_marks(binding.entity))
+                binding.instances = std::make_shared<const renderer::InstanceSet>(renderer::InstanceSet{binding.instances->placements, binding.instances->cast_shadows, std::move(marks)});
+    }
+    for (const auto at : looks.lights) {
+        const auto &e = entities[at];
+        if (const auto &l = e.components.light; drawn(e.id)) {
             const auto kind = l->type == LightType::Point ? renderer::LightKind::Point : l->type == LightType::Spot ? renderer::LightKind::Spot : renderer::LightKind::Directional;
             parts.lights.push_back({e.id, kind, linear(l->color), l->intensity, l->range, glm::radians(l->inner_cone_degrees), glm::radians(l->outer_cone_degrees), l->cast_shadows,
                                     placed_on_joint(e.id)});
@@ -105,11 +128,11 @@ SceneParts scene_parts(const SceneView &view, const std::vector<EntityRecord> &e
         const auto &p = piece.pose;
         const glm::dmat4 at = glm::translate(glm::dmat4(1), glm::dvec3(p.position.x, p.position.y, p.position.z)) *
                               glm::mat4_cast(glm::dquat(double(p.rotation.w), double(p.rotation.x), double(p.rotation.y), double(p.rotation.z))) * glm::scale(glm::dmat4(1), scale);
-        auto binding = look_of(*look->second->components.mesh, renderer::runtime_object_base + piece.id);
+        auto binding = look_of(*look->second->components.mesh, renderer::runtime_object_base + piece.id, problem);
         binding.world = copy(at);
         parts.meshes.push_back(std::move(binding));
     }
-    const EnvironmentComponent authored = scene_environment(entities);
+    const EnvironmentComponent &authored = looks.environment;
     auto &environment = parts.environment;
     environment.source = authored.source;
     environment.sky_color = linear(authored.sky_color);
@@ -136,6 +159,7 @@ SceneParts scene_parts(const SceneView &view, const std::vector<EntityRecord> &e
 std::vector<renderer::RenderParticles> particle_parts(effects::ParticleSystem &particles, const GameContent &content,
                                                       const std::function<void(const std::string &)> &problem) {
     std::vector<renderer::RenderParticles> batches;
+    std::size_t total = 0;
     for (auto &batch : particles.batches()) {
         renderer::RenderParticles drawn;
         drawn.key = batch.key;
@@ -149,8 +173,14 @@ std::vector<renderer::RenderParticles> particle_parts(effects::ParticleSystem &p
         }
         drawn.particles.reserve(batch.particles.size());
         for (const auto &p : batch.particles) drawn.particles.push_back({p.position, p.velocity, p.size, p.rotation, p.color});
+        total += drawn.particles.size();
         batches.push_back(std::move(drawn));
     }
+    // A frame draws at most renderer::max_frame_particles (clean_particles cuts the rest): said, not done silently
+    // (Milestone 12, fix F5). One text whatever the count, so it is reported once while it lasts.
+    if (total > renderer::max_frame_particles)
+        problem("Effects: more than " + std::to_string(renderer::max_frame_particles) + " particles are alive at once; a frame draws " +
+                std::to_string(renderer::max_frame_particles) + " and leaves the rest out");
     return batches;
 }
 

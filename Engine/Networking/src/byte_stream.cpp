@@ -235,6 +235,19 @@ std::span<const std::byte> ByteReader::read_bytes(std::size_t count) noexcept
 	return {p, count};
 }
 
+std::string utf8_prefix(std::string_view s, std::size_t max_bytes)
+{
+	if (s.size() <= max_bytes) {
+		return std::string(s);
+	}
+	std::size_t cut = max_bytes;
+	// A continuation byte (10xxxxxx) at the cut means the character it belongs to started before it: cut before that.
+	while (cut > 0 && (static_cast<unsigned char>(s[cut]) & 0xC0u) == 0x80u) {
+		--cut;
+	}
+	return std::string(s.substr(0, cut));
+}
+
 std::string ByteReader::read_string(std::size_t max_length)
 {
 	const std::uint64_t length = read_varuint();

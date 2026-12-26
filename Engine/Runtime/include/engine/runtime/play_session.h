@@ -19,6 +19,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -32,6 +33,13 @@ struct SimulationTiming {
     std::uint64_t ticks = 0, effect_updates = 0;
     std::chrono::nanoseconds physics{0}, physics_max{0}, gameplay{0}, animation{0}, animation_max{0}, effects{0}, effects_max{0};
     std::chrono::nanoseconds scripts{0}, scripts_max{0};
+    // The horde's step, a part of gameplay, and what of it went into finding ways round the walls (Milestone 12, slice 6).
+    std::chrono::nanoseconds horde{0}, horde_max{0}, horde_navigation{0}, horde_navigation_max{0};
+    // Updates that ran PlaySession::max_ticks_per_update ticks and still had time left, and the game time they dropped
+    // (Milestone 12, fix F5): the game ran in slow motion for that long. Real time only: a host that feeds fixed steps
+    // (headless) never drops any.
+    std::uint64_t slow_updates = 0;
+    std::chrono::nanoseconds dropped{0};
 };
 
 // PlaySession::Options. Outside the class because a nested struct's member initializers cannot serve a default argument
@@ -53,6 +61,11 @@ class PlaySession {
 public:
     static constexpr std::chrono::nanoseconds fixed_step{16'666'667}; // 60 Hz.
     static constexpr int max_ticks_per_update = 5;
+    // Updates in a row that drop time before the run warns that it is in slow motion: half a second at 60 fps, so a
+    // single stall (loading, a window drag) says nothing. Slow frames say it sooner: three or more in a row that took
+    // this long together (2 fps: after 5 s).
+    static constexpr int slow_updates_before_warning = 30;
+    static constexpr std::chrono::nanoseconds slow_seconds_before_warning{5'000'000'000};
     using Options = PlaySessionOptions;
     // Copies the scene and starts it: its bodies built, its game and scripts set up. The content must outlive the run.
     static Result<std::unique_ptr<PlaySession>> start(const SceneSnapshot &, GameContent &, Options = {});
@@ -83,7 +96,7 @@ public:
     const effects::ParticleSystem &particles() const { return particles_; }
     animation::AnimationSystem &animation() { return animation_; }
     const animation::AnimationSystem &animation() const { return animation_; }
-    // How the run's scene is drawn now.
+    // How the run's scene is as its last tick left it: what the tick side reads (clip events, ragdolls, attachments).
     SceneView view() const;
 
     // ---- Render interpolation (Milestone 10): what a frame draws between the last two ticks. Ticks never read it ----
@@ -96,10 +109,19 @@ public:
     // The debris as drawn at interpolation_alpha(): each piece between its pose before the last tick and now.
     std::vector<physics::DebrisState> drawn_debris() const;
     const TransformHistory &transform_history() const { return history_; }
+    // A frame's view of the run (Milestone 11): view(), with each animator's and ragdoll's pose and each entity's place as
+    // drawn at interpolation_alpha(), so models, what hangs from their joints and emitters follow one blend. Hosts draw
+    // with it (scene_parts, the horde, emitters); a host that draws whole ticks uses view(). Ticks never read it, so a
+    // run is the same however it is drawn.
+    SceneView frame_view() const;
+    // A ragdoll's pose as drawn at interpolation_alpha(): between its pose before the last tick and after it. Null for an
+    // entity that is not one.
+    renderer::Pose drawn_ragdoll_pose(EntityId) const;
 
     bool paused() const { return paused_; }
     void pause();
-    // Also forgets the last tick's history, so the frames after it never draw behind what the paused frames showed.
+    // Also forgets the last tick's history (places, poses and the horde), so the frames after it never draw behind what
+    // the paused frames showed.
     void resume();
     // Advances the particles, then the run in whole fixed ticks, at most max_ticks_per_update a call: a long stall drops
     // the backlog instead of catching up in a burst. Nothing while paused, and no tick once a scene load is asked for.
@@ -123,6 +145,11 @@ public:
     const std::string &scene_name() const { return options_.scene; }
     // What a host could not do for the run, such as load a scene a script asked for, among issues().
     void report_issue(std::string issue) { issues_.push_back(std::move(issue)); }
+    // Scripts' graph writes waiting for their animator (Milestone 11): one per entity and parameter, the last written.
+    std::size_t graph_writes_waiting() const { return waiting_graph_requests_.size(); }
+    // How many ticks a graph write waits for its animator, one spawned since the last frame, before it is dropped with
+    // an issue: far more than the ticks between two frames (max_ticks_per_update).
+    static constexpr std::uint64_t graph_write_wait_ticks = 60;
 
     // ---- Ragdolls (Milestone 5, D7): the run's physics holds the bodies ----
     // Turns the entity into a ragdoll from the pose it is in, moving as that pose and its body were. An impulse at a world
@@ -139,6 +166,11 @@ public:
     const std::string &physics_error() const { return physics_error_; }
     // What the game or scripts asked for that could not be done, newest last.
     const std::vector<std::string> &issues() const { return issues_; }
+    // Limits the run reached that change what it does without an error, each said once a run (Milestone 12, fix F5): the
+    // horde full (spawns refused), clip events past animation::max_queued_events in a tick (the oldest dropped), and the
+    // game in slow motion (updates in a row dropped time: see slow_updates_before_warning). Each is among issues() too, so
+    // hosts that log issues log them; hosts that show only some issues (the editor) show these.
+    const std::vector<std::string> &warnings() const { return warnings_; }
     // Clip events crossed since the last take, oldest first.
     std::vector<animation::AnimationEvent> take_events() { return std::exchange(heard_, {}); }
 
@@ -153,6 +185,18 @@ private:
     // Fires the effect of the source's emitter, for the game or a script. Visual only.
     void fire_effect(const gameplay::EffectEvent &);
     renderer::Pose host_pose(EntityId) const;
+    // ---- Animation graphs (Milestone 11, plan 2.3) ----
+    // The entity's graph animator as scripts read it; nullopt while it has no animator (spawned since the last frame),
+    // `broken` when it has one whose graph could not be used.
+    std::optional<scripting::GraphView> graph_view(EntityId) const;
+    // Carries out scripts' graph writes in the order made, after any still waiting for their animator; one that fails
+    // is an issue. A write for an animator not bound yet waits (the last per parameter) for graph_write_wait_ticks.
+    void apply_graph_requests(std::vector<scripting::GraphRequest>);
+    // The character that feeds the entity's `from character.*` parameters: its own, or its nearest ancestor's.
+    const gameplay::CharacterState *feeding_character(EntityId) const;
+    // Sets each graph's `from character.*` parameters from the character on its entity or nearest ancestor that has
+    // one, as the tick's movement left it. Just before the animation update, so the graph sees this tick's movement.
+    void feed_graphs();
 
     GameContent &content_;
     Options options_;
@@ -172,18 +216,39 @@ private:
         std::vector<animation::JointMatrix> base;     // The pose it fell from; joints without a body keep its local transforms.
         std::vector<std::array<double, 3>> scales;    // Each joint's world scale when it fell, which bodies do not carry.
         renderer::Pose pose;
+        renderer::Pose previous;                      // Before the last tick, for drawing between (Milestone 11).
+        mutable animation::PoseBlend drawn;
     };
     std::map<EntityId, RagdollRun> ragdolls_;
     std::vector<std::string> issues_;
+    std::vector<std::string> warnings_;
+    void warn(std::string warning);
+    // Ticks' end: says once a run that the horde was full or clip events were dropped.
+    void check_limits();
+    bool horde_full_warned_ = false, events_dropped_warned_ = false, slow_warned_ = false;
+    int slow_updates_in_row_ = 0;
+    std::chrono::nanoseconds slow_time_in_row_{0};
     std::vector<animation::AnimationEvent> heard_;
+    // Scripts' graph writes made before a frame bound their animator (Milestone 11), carried out once one has, with the
+    // tick each began to wait; entities whose writes were dropped for waiting too long, reported once.
+    struct WaitingGraphWrite {
+        scripting::GraphRequest request;
+        std::uint64_t since = 0;
+    };
+    std::vector<WaitingGraphWrite> waiting_graph_requests_;
+    std::set<EntityId> unbound_graph_reported_;
     std::string physics_error_;
     std::optional<std::string> scene_request_;
     bool paused_ = false;
     std::uint64_t ticks_ = 0;
     std::chrono::nanoseconds accumulated_{0};
-    // Render interpolation: entities' locals around the last tick, and the debris' poses before it.
+    // Render interpolation: entities' locals around the last tick, and the debris' poses before it. Poses are drawn
+    // between ticks once a tick has ended since the run started or resumed (Milestone 11).
     TransformHistory history_;
     std::map<std::uint64_t, physics::Pose> debris_before_;
+    bool poses_between_ = false;
+    // The alpha poses are drawn at: interpolation_alpha(), or 1 before a tick has ended since the run started or resumed.
+    double pose_alpha() const { return poses_between_ ? interpolation_alpha() : 1.0; }
 };
 
 } // namespace engine::runtime

@@ -14,7 +14,13 @@
 // Behaviors, with their keys and defaults:
 //   game_mode      time_limit 90
 //   player         walk_speed 5, sprint_speed 8.5, jump_speed 5.2, acceleration 60, air_acceleration 12,
-//                  look_sensitivity 0.0022, spawn_floor -20 (falling below this returns the player to the start)
+//                  look_sensitivity 0.0022, spawn_floor -20 (falling below this returns the player to the start),
+//                  step_height 0.35, max_slope 45, snap_distance 0.3, coyote_time 0.1, jump_buffer 0.1, push_force 400,
+//                  terminal_speed 50. On a dynamic body (with a capsule, lock_rotation) it moves by its velocity, grounded by
+//                  rays, and the keys from step_height on are not used. On a kinematic body (Milestone 11: a root with a
+//                  capsule collider and no character_mover behavior) a CharacterMover moves it in pre_physics: walk_speed and sprint_speed as its speeds,
+//                  air_acceleration as a share of acceleration, jump_speed as the jump height it reaches (v^2 / 2g), the
+//                  other keys as character_mover's. Either way the body keeps its rotation and only the camera turns.
 //   weapon         damage 25, fire_interval 0.12, magazine 15, reserve 120 (-1: unlimited), reload_time 1.4,
 //                  range 200, impulse 60. On the player entity.
 //   weapon_view    recoil 0.04, recoil_recovery 12. On a child of the camera: the visible gun.
@@ -76,6 +82,17 @@
 #include <vector>
 
 namespace engine::gameplay {
+
+// A horde's level: the static box colliders that come within this many metres of where the horde lives (its
+// spawners' places, points and areas, its targets and the player), and every collider joined to those through others
+// that touch or overlap; colliders apart from all of them are not part of it. A level over horde_slow_level_cells
+// flow-field cells (0.5 m each; 700 m square and the metre round it) is a setup issue: its ticks miss 60 Hz. One over
+// horde_max_level_cells (1,024 m square) is also cut down to that size round the horde.
+// With a horde_navigation behavior (Milestone 12, slice 6) every solid collider that no force moves counts, by its own
+// outline (ScenePhysics::ground_outlines), and only the last limit holds, for cells of its size.
+inline constexpr float horde_level_reach = 64.0f;
+inline constexpr double horde_slow_level_cells = 1404.0 * 1404.0;
+inline constexpr double horde_max_level_cells = 2048.0 * 2048.0;
 
 // Every behavior type this module understands, with its keys at their default values, for an editor to offer.
 [[nodiscard]] const std::vector<BehaviorComponent>& behavior_templates();
@@ -210,6 +227,12 @@ public:
 	[[nodiscard]] EntityId player() const noexcept;
 	[[nodiscard]] EntityId camera() const noexcept;
 	[[nodiscard]] bool grounded() const noexcept;
+	// The player's velocity in m/s: a kinematic player's mover's, a dynamic player's body's; none without a player, or
+	// once its entity is gone.
+	[[nodiscard]] std::optional<physics::Vec3> player_velocity() const;
+	// A kinematic player's mover, where the last tick left it (Milestone 11); null for a dynamic player, without a
+	// player, or once its entity is gone.
+	[[nodiscard]] const CharacterState* player_character() const;
 	[[nodiscard]] std::uint64_t ticks() const noexcept;
 	// Damage dealt and shots fired in the last tick.
 	[[nodiscard]] const std::vector<DamageEvent>& damage_events() const noexcept;
@@ -254,8 +277,14 @@ public:
 	// ---- The third-person camera (Milestone 10): an entity with a third_person_camera behavior ----
 	// Null without one, or when it has nothing to follow; then the camera stays as authored.
 	[[nodiscard]] const ThirdPersonCamera* third_person_camera() const noexcept;
+	// For scripts (Milestone 11, engine.camera): turned, zoomed and swapped in place. Its next tick places the camera.
+	[[nodiscard]] ThirdPersonCamera* third_person_camera() noexcept;
 	[[nodiscard]] EntityId third_person_camera_entity() const noexcept;
 	[[nodiscard]] EntityId third_person_target() const noexcept;
+	// Follows another entity from the next tick, with the behavior's own checks: an entity of the scene that is neither
+	// the camera nor under it. The pivot glides there at follow_rate (before the camera's first tick it starts there).
+	// False without a third-person camera or for such an entity.
+	bool set_third_person_target(EntityId target);
 	// Over the other shoulder, as the Shoulder action does; false without a third-person camera.
 	bool switch_shoulder();
 

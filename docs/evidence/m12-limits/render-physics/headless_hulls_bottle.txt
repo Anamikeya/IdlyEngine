@@ -1,0 +1,2 @@
+project | wall@1 ms | wall@121 ms | per tick 1..121 ms | peak working set | exit | stderr (first distinct lines)
+hulls_250 | 359 | 410 | 0.421 | 101 MiB | 0 | 

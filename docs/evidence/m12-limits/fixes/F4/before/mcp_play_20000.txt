@@ -1,0 +1,12 @@
+district.scene (d20000): editor start to MCP up 698 ms
+     1457.3 ms editor_status -> {"editor":"engine_editor","project":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-F4\\d20000","scene":"district.scene","scene_file":"C:\\Users
+      653.7 ms play -> {"play_state":"playing","runtime_ticks":0,"game_phase":"playing"}
+     6401.7 ms editor_status -> {"editor":"engine_editor","project":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-F4\\d20000","scene":"district.scene","scene_file":"C:\\Users
+      216.5 ms editor_status -> {"editor":"engine_editor","project":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-F4\\d20000","scene":"district.scene","scene_file":"C:\\Users
+      331.3 ms game_state -> {"tick":15,"run_ticks":15,"scene":"district.scene","screen":"playing","paused":false,"game":{"phase":"playing","score":0,"targets_remaining"
+      297.9 ms game_state -> {"tick":20,"run_ticks":20,"scene":"district.scene","screen":"playing","paused":false,"game":{"phase":"playing","score":0,"targets_remaining"
+      170.7 ms editor_status -> {"editor":"engine_editor","project":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-F4\\d20000","scene":"district.scene","scene_file":"C:\\Users
+      241.5 ms stop -> {"play_state":"editing","runtime_ticks":0,"game_phase":"none"}
+     6624.1 ms editor_status -> {"editor":"engine_editor","project":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-F4\\d20000","scene":"district.scene","scene_file":"C:\\Users
+      266.8 ms editor_status -> {"editor":"engine_editor","project":"C:\\Users\\user\\AppData\\Local\\Temp\\m12-F4\\d20000","scene":"district.scene","scene_file":"C:\\Users
+peak working set 761 MiB

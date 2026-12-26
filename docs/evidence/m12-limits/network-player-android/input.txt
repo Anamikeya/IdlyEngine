@@ -1,0 +1,13 @@
+# input: 5800X / RTX 3080 (headless: CPU only)
+no input: 1 tick 105 ms, 601 ticks 104 ms
+100 presses (1900 bytes): 1 tick: exit 0, 105 ms, peak 10 MiB
+    601 ticks: exit 0, 107 ms, peak 10 MiB; extra per tick from the input 0.005 ms
+1000 presses (19000 bytes): 1 tick: exit 0, 103 ms, peak 10 MiB
+    601 ticks: exit 0, 155 ms, peak 10 MiB; extra per tick from the input 0.088 ms
+10000 presses (190000 bytes): 1 tick: exit 0, 106 ms, peak 10 MiB
+    601 ticks: exit 0, 510 ms, peak 10 MiB; extra per tick from the input 0.675 ms
+100000 presses (1900000 bytes): 1 tick: exit 0, 154 ms, peak 21 MiB
+    601 ticks: exit 0, 4256 ms, peak 21 MiB; extra per tick from the input 6.839 ms
+1000000 presses (19000000 bytes): 1 tick: exit 0, 760 ms, peak 117 MiB
+    601 ticks: exit 0, 66809 ms, peak 116 MiB; extra per tick from the input 110.083 ms
+    stopped stepping: past the 16.7 ms tick

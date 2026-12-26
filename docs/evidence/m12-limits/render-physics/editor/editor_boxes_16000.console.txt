@@ -1,0 +1,34 @@
+boxes_16000: exit 0, wall 38583 ms, peak working set 689 MiB, fps_mean 1.94735, frame_ms_mean 513.518, frame_ms_p99 526.549, cpu_frame_ms_mean 513.491, gpu_frame_ms_mean 31.5976, render_submit_ms_mean 314.593, ui_and_snapshot_ms_mean 109.421, update_ms_mean 294.535, physics_step_ms_mean 53.7907, physics_step_ms_max 78.5604, animation_tick_ms_mean 0.00197286, animation_tick_ms_max 0.0075, particle_update_ms_mean 0.000721429, particles_drawn_mean 0, particles_drawn_peak 0, skinned_objects_peak 0, animators_peak 0, bodies 16001, objects 16001, primitives 16001, lights 1, frames_over_100ms 3, startup_ms 1628.92, ticks 70
+
+distinct stdout/stderr lines (count x line):
+1 x FEngine (64 bits) created at 0000021036320F50 (threading is enabled)
+1 x [NVIDIA Corporation], [NVIDIA GeForce RTX 3080/PCIe/SSE2], [4.5.0 NVIDIA 576.28], [4.50 NVIDIA]
+1 x Feature level: 3
+1 x Active workarounds: 
+1 x allow_read_only_ancillary_feedback_loop
+1 x Backend feature level: 3
+1 x FEngine feature level: 1
+1 x Command Arena arena: High watermark 3630080 bytes (173%)
+1 x Command Arena arena: High watermark 3469824 bytes (165%)
+118 x Command Arena arena: High watermark 3472256 bytes (165%)
+1 x Command Arena arena: High watermark 2752192 bytes (131%)
+1 x Command Arena arena: High watermark 2752000 bytes (131%)
+1 x Command Arena arena: High watermark 2749824 bytes (131%)
+1 x Command Arena arena: High watermark 2743040 bytes (130%)
+1 x Command Arena arena: High watermark 2732288 bytes (130%)
+1 x Command Arena arena: High watermark 2729280 bytes (130%)
+1 x Command Arena arena: High watermark 2723136 bytes (129%)
+1 x Command Arena arena: High watermark 2713024 bytes (129%)
+1 x Command Arena arena: High watermark 2711296 bytes (129%)
+1 x Command Arena arena: High watermark 2702656 bytes (128%)
+1 x Command Arena arena: High watermark 2699968 bytes (128%)
+1 x Command Arena arena: High watermark 2697280 bytes (128%)
+1 x Command Arena arena: High watermark 2696640 bytes (128%)
+1 x Command Arena arena: High watermark 2695872 bytes (128%)
+1 x Editor stopped cleanly.
+2 x PanicLog
+1 x in allocateHandleSlow:172
+1 x reason: HandleAllocator arena is full, using slower system heap. Please increase the appropriate constant (e.g. FILAMENT_OPENGL_HANDLE_ARENA_SIZE_IN_MB).
+2 x 
+1 x in RenderPass:138
+1 x reason: RenderPass arena is full, using slower system heap. Please increase the appropriate constant (e.g. FILAMENT_PER_RENDER_PASS_ARENA_SIZE_IN_MB).

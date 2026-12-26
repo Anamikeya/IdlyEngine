@@ -1,0 +1,32 @@
+# Milestone 11, slice 10: the touch tests on Windows (build-m8-windows-msvc-release, Release)
+
+## touch_controls_tests
+[PASS] a_drag_is_look_motion_used_once
+[PASS] a_game_with_move_actions_and_no_move_axes_walks_by_a_stick_on_its_actions
+[PASS] a_tap_inside_one_frame_counts
+[PASS] fingers_keep_their_roles_as_the_android_host_gave_them
+[PASS] half_a_stick_is_half_an_axis
+[PASS] the_last_device_touched_drives_and_the_screen_is_never_the_gamepad
+[PASS] third_person_gets_jump_roll_and_shoulder_from_its_bindings
+[PASS] touch_lines_are_read_and_written_and_unknown_names_refused
+[PASS] two_buttons_at_once_and_lifting_off_a_button_releases_it
+[PASS] with_no_input_lines_the_layout_is_the_recorded_host_layout
+10 cases, 0 failed
+
+## the new cases elsewhere
+[PASS] the_screen_is_a_device_of_its_own
+[PASS] a_thumb_resting_on_the_stick_takes_the_screen_back_when_it_pushes
+[PASS] project_settings_with_touch_lines_round_trip_at_engine_release_11
+[PASS] an_input_file_touches_buttons_and_pushes_the_stick
+by touch: 4.050 m/s at 0.9 of the stick, 2.025 at 0.45
+[PASS] by_touch_the_third_person_template_walks_at_half_speed_on_half_a_stick_rolls_and_swaps_its_shoulder
+
+## Android (build-m8-android-arm64)
+The first Android build since slice 6 (tools\android.cmd cmake --build build-m8-android-arm64) gave 64 clang warnings
+(-Wsign-conversion, -Wdouble-promotion): 63 in slice 7's pose blending (Engine/Animation/src/animation.cpp) and its
+tests (animation_tests.cpp, interpolation_tests.cpp), 1 in this slice's headless test. Fixed; the rebuilds after: 0
+warnings, and 0 again after the review fixes. Windows: 979/979 tests passed. The APKs were built, not installed or
+run (no phone). Sizes after the review fixes:
+30303521 build-m8-android-arm64/apk/DeadSignal.apk
+35865882 build-m8-android-arm64/apk/PhysicsShooter.apk
+19285273 build-m8-android-arm64/apk/ThirdPerson.apk

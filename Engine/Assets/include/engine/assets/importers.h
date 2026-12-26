@@ -57,6 +57,19 @@ Result<EnvironmentData> import_hdr(std::span<const std::uint8_t> bytes, const Im
 // usable UVs get an arbitrary frame around the normal.
 void compute_tangents(MeshData& mesh, std::uint32_t first_index, std::uint32_t index_count);
 
+// Makes the levels of detail `settings` asks for (MeshData::levels), as import_glb and import_obj do last: all parts
+// together, the model's open borders locked, to lod_ratio of the triangles of the level before, or as far as lod_error
+// allows. No vertex of the model is further from a level than that; MeshLevel::error is how far one is. A part may have no
+// triangles left in a level. A level that would keep more than worthwhile_level_share of the one before is left out, with
+// those after it, so there may be fewer than asked for; none at all adds a warning. Vertices that differ only in their
+// normals count as one, so faceted models can be simplified; where three or more texture coordinates or parts meet, a
+// vertex stays. Skinned vertices are measured where the file binds them. Normals and texture coordinates are not weighed
+// (meshoptimizer 0.18 cannot). The same mesh gives the same levels.
+void make_mesh_levels(MeshData& mesh, const ImportSettings& settings);
+inline constexpr double worthwhile_level_share = 0.8;
+// False when this build was configured without Filament's meshoptimizer: no levels are made, and a warning says so.
+[[nodiscard]] bool mesh_levels_available() noexcept;
+
 // Material asset text, version 1: "ENGINE_MATERIAL 1", then one "key values" line for each of the fields below.
 // Every key is optional and at most once; unknown keys and out-of-range values are errors.
 //   base_color r g b a | metallic v | roughness v | emissive r g b | emissive_strength v | normal_scale v
@@ -74,11 +87,42 @@ Result<EffectData> parse_effect(std::string_view text);
 // The same range checks parse_effect applies.
 Result<void> validate_effect(const EffectData& effect);
 
+// Animation graphs (.animgraph), at most 64 KiB. '#' starts a comment outside quotes; blank lines are skipped.
+//   ENGINE_ANIMGRAPH 1
+//   param <name> float <initial> [from character.speed|character.vertical_speed|character.air_time]
+//   param <name> bool <0|1> [from character.grounded]
+//   param <name> trigger
+//   blend <seconds>                     default crossfade, at most once (0.2 when absent)
+//   start <state>                       at most once (the first state when absent)
+//   state <name> clip "<clip>" [speed <s>] [loop 0|1]
+//   state <name> blend1d <float param> [sync 0|1] [loop 0|1]
+//   point <state> <value> "<clip>" [speed]
+//   transition <from|any> <to> [blend <s>] [exit <s>|exit_ratio <0..1>] [when <cond> [and <cond>]...]
+//     <cond>: <bool or trigger name> | <name> <|<=|>|>=|==|!= <number>
+// Names are [A-Za-z_][A-Za-z0-9_]*, at most 64 bytes; `any`, `and` and `when` are reserved. Loop defaults to 1, sync
+// to 0, speed to 1. Every error names its line. Checked: unique names, declared parameters, operators that suit the
+// parameter (floats compare, bools are bare or == / != 0|1, triggers are bare), blend points in ascending order, every
+// state reachable from the start, a transition needs a `when` or an exit, `exit_ratio` only from a single-clip state
+// with loop 0, no transition from a state to itself, and the max_animgraph_* caps.
+Result<AnimGraphData> parse_animgraph(std::string_view text);
+// Canonical text: parse_animgraph(write_animgraph(g)) == g for every valid g. Comments are not kept.
+[[nodiscard]] std::string write_animgraph(const AnimGraphData& graph);
+// The checks parse_animgraph applies, naming states and transitions instead of lines.
+Result<void> validate_animgraph(const AnimGraphData& graph);
+// One transition's line as write_animgraph writes it, without the newline (Milestone 11: the Animation panel lists them).
+[[nodiscard]] std::string write_animgraph_transition(const AnimGraphTransition& transition);
+// The words the format uses: "float", "bool", "trigger"; "character.speed"... and "" for AnimParamSource::None.
+[[nodiscard]] const char* to_string(AnimParamType type) noexcept;
+[[nodiscard]] const char* to_string(AnimParamSource source) noexcept;
+
 // Sidecar "<asset>.meta", version 1:
 //   version = 1
 //   id = 0123456789abcdef      (optional)
 //   mesh.scale = 1             (optional)
 //   texture.srgb = true        (optional)
+//   lod.count = 1              (optional; levels of detail of a model, the model itself among them: 1 to 4)
+//   lod.ratio = 0.5            (optional; above 0, below 1)
+//   lod.error = 0.01           (optional; above 0, at most 1)
 // '#' starts a comment line. Unknown keys and duplicate keys are errors.
 struct MetaFile {
 	std::optional<AssetId> id;

@@ -1,0 +1,4 @@
+hordecap 4000: exit 0; script properties [{'spawner': {'entity': 7}, 'count': 4000, 'made': 4000, 'alive': 4000}]; issues 0 []; content_problems []
+hordecap 10000: exit 0; script properties [{'spawner': {'entity': 7}, 'count': 10000, 'made': 4096, 'alive': 4096}]; issues 0 []; content_problems []
+clipevents 1000: exit 0; reporter [{'reporter': True, 'events': 2000}]; issues 0 []; content_problems []
+clipevents 1100: exit 0; reporter [{'reporter': True, 'events': 2048}]; issues 0 []; content_problems []

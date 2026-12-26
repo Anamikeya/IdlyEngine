@@ -1,0 +1,36 @@
+Windows (MSVC), the target cleaned and built, without the compiler cache:
+[1/16] Building CXX object Engine\Editor\filament\third_party\meshoptimizer\tnt\CMakeFiles\meshoptimizer.dir\D_\AI\GameEngine\resources\filament\third_party\meshoptimizer\src\allocator.cpp.obj
+[2/16] Building CXX object Engine\Editor\filament\third_party\meshoptimizer\tnt\CMakeFiles\meshoptimizer.dir\D_\AI\GameEngine\resources\filament\third_party\meshoptimizer\src\vcacheanalyzer.cpp.obj
+[3/16] Building CXX object Engine\Editor\filament\third_party\meshoptimizer\tnt\CMakeFiles\meshoptimizer.dir\D_\AI\GameEngine\resources\filament\third_party\meshoptimizer\src\indexcodec.cpp.obj
+[4/16] Building CXX object Engine\Editor\filament\third_party\meshoptimizer\tnt\CMakeFiles\meshoptimizer.dir\D_\AI\GameEngine\resources\filament\third_party\meshoptimizer\src\stripifier.cpp.obj
+[5/16] Building CXX object Engine\Editor\filament\third_party\meshoptimizer\tnt\CMakeFiles\meshoptimizer.dir\D_\AI\GameEngine\resources\filament\third_party\meshoptimizer\src\overdrawanalyzer.cpp.obj
+[6/16] Building CXX object Engine\Editor\filament\third_party\meshoptimizer\tnt\CMakeFiles\meshoptimizer.dir\D_\AI\GameEngine\resources\filament\third_party\meshoptimizer\src\vfetchanalyzer.cpp.obj
+[7/16] Building CXX object Engine\Editor\filament\third_party\meshoptimizer\tnt\CMakeFiles\meshoptimizer.dir\D_\AI\GameEngine\resources\filament\third_party\meshoptimizer\src\indexgenerator.cpp.obj
+[8/16] Building CXX object Engine\Editor\filament\third_party\meshoptimizer\tnt\CMakeFiles\meshoptimizer.dir\D_\AI\GameEngine\resources\filament\third_party\meshoptimizer\src\vfetchoptimizer.cpp.obj
+[9/16] Building CXX object Engine\Editor\filament\third_party\meshoptimizer\tnt\CMakeFiles\meshoptimizer.dir\D_\AI\GameEngine\resources\filament\third_party\meshoptimizer\src\overdrawoptimizer.cpp.obj
+[10/16] Building CXX object Engine\Editor\filament\third_party\meshoptimizer\tnt\CMakeFiles\meshoptimizer.dir\D_\AI\GameEngine\resources\filament\third_party\meshoptimizer\src\vcacheoptimizer.cpp.obj
+[11/16] Building CXX object Engine\Editor\filament\third_party\meshoptimizer\tnt\CMakeFiles\meshoptimizer.dir\D_\AI\GameEngine\resources\filament\third_party\meshoptimizer\src\vertexfilter.cpp.obj
+[12/16] Building CXX object Engine\Editor\filament\third_party\meshoptimizer\tnt\CMakeFiles\meshoptimizer.dir\D_\AI\GameEngine\resources\filament\third_party\meshoptimizer\src\clusterizer.cpp.obj
+[13/16] Building CXX object Engine\Editor\filament\third_party\meshoptimizer\tnt\CMakeFiles\meshoptimizer.dir\D_\AI\GameEngine\resources\filament\third_party\meshoptimizer\src\spatialorder.cpp.obj
+[14/16] Building CXX object Engine\Editor\filament\third_party\meshoptimizer\tnt\CMakeFiles\meshoptimizer.dir\D_\AI\GameEngine\resources\filament\third_party\meshoptimizer\src\simplifier.cpp.obj
+[15/16] Building CXX object Engine\Editor\filament\third_party\meshoptimizer\tnt\CMakeFiles\meshoptimizer.dir\D_\AI\GameEngine\resources\filament\third_party\meshoptimizer\src\vertexcodec.cpp.obj
+[16/16] Linking CXX static library lib\meshoptimizer.lib
+
+Android (clang), the same:
+[0/2] Re-checking globbed directories...
+[1/16] Building CXX object Engine/Editor/filament/third_party/meshoptimizer/tnt/CMakeFiles/meshoptimizer.dir/D_/AI/GameEngine/resources/filament/third_party/meshoptimizer/src/allocator.cpp.o
+[2/16] Building CXX object Engine/Editor/filament/third_party/meshoptimizer/tnt/CMakeFiles/meshoptimizer.dir/D_/AI/GameEngine/resources/filament/third_party/meshoptimizer/src/overdrawanalyzer.cpp.o
+[3/16] Building CXX object Engine/Editor/filament/third_party/meshoptimizer/tnt/CMakeFiles/meshoptimizer.dir/D_/AI/GameEngine/resources/filament/third_party/meshoptimizer/src/vfetchoptimizer.cpp.o
+[4/16] Building CXX object Engine/Editor/filament/third_party/meshoptimizer/tnt/CMakeFiles/meshoptimizer.dir/D_/AI/GameEngine/resources/filament/third_party/meshoptimizer/src/vfetchanalyzer.cpp.o
+[5/16] Building CXX object Engine/Editor/filament/third_party/meshoptimizer/tnt/CMakeFiles/meshoptimizer.dir/D_/AI/GameEngine/resources/filament/third_party/meshoptimizer/src/spatialorder.cpp.o
+[6/16] Building CXX object Engine/Editor/filament/third_party/meshoptimizer/tnt/CMakeFiles/meshoptimizer.dir/D_/AI/GameEngine/resources/filament/third_party/meshoptimizer/src/stripifier.cpp.o
+[7/16] Building CXX object Engine/Editor/filament/third_party/meshoptimizer/tnt/CMakeFiles/meshoptimizer.dir/D_/AI/GameEngine/resources/filament/third_party/meshoptimizer/src/vcacheanalyzer.cpp.o
+[8/16] Building CXX object Engine/Editor/filament/third_party/meshoptimizer/tnt/CMakeFiles/meshoptimizer.dir/D_/AI/GameEngine/resources/filament/third_party/meshoptimizer/src/vcacheoptimizer.cpp.o
+[9/16] Building CXX object Engine/Editor/filament/third_party/meshoptimizer/tnt/CMakeFiles/meshoptimizer.dir/D_/AI/GameEngine/resources/filament/third_party/meshoptimizer/src/indexcodec.cpp.o
+[10/16] Building CXX object Engine/Editor/filament/third_party/meshoptimizer/tnt/CMakeFiles/meshoptimizer.dir/D_/AI/GameEngine/resources/filament/third_party/meshoptimizer/src/indexgenerator.cpp.o
+[11/16] Building CXX object Engine/Editor/filament/third_party/meshoptimizer/tnt/CMakeFiles/meshoptimizer.dir/D_/AI/GameEngine/resources/filament/third_party/meshoptimizer/src/overdrawoptimizer.cpp.o
+[12/16] Building CXX object Engine/Editor/filament/third_party/meshoptimizer/tnt/CMakeFiles/meshoptimizer.dir/D_/AI/GameEngine/resources/filament/third_party/meshoptimizer/src/clusterizer.cpp.o
+[13/16] Building CXX object Engine/Editor/filament/third_party/meshoptimizer/tnt/CMakeFiles/meshoptimizer.dir/D_/AI/GameEngine/resources/filament/third_party/meshoptimizer/src/simplifier.cpp.o
+[14/16] Building CXX object Engine/Editor/filament/third_party/meshoptimizer/tnt/CMakeFiles/meshoptimizer.dir/D_/AI/GameEngine/resources/filament/third_party/meshoptimizer/src/vertexcodec.cpp.o
+[15/16] Building CXX object Engine/Editor/filament/third_party/meshoptimizer/tnt/CMakeFiles/meshoptimizer.dir/D_/AI/GameEngine/resources/filament/third_party/meshoptimizer/src/vertexfilter.cpp.o
+[16/16] Linking CXX static library lib\libmeshoptimizer.a

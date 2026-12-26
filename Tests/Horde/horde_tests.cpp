@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <vector>
 
 using namespace engine::horde;
 
@@ -256,4 +257,76 @@ ENGINE_TEST(a_thousand_agents_step_quickly)
 #ifdef NDEBUG
 	ENGINE_CHECK(mean < 1.0);
 #endif
+}
+
+// Milestone 12, fix F3: the look an agent is drawn with (its spawner's index, as the game gives it) was 8 bits, so
+// spawner 256 drew and scored as spawner 0. Kept whole now, through removals that move agents in the arrays.
+ENGINE_TEST(an_agent_keeps_a_look_past_255)
+{
+	HordeWorld w;
+	w.set_level({{-20, -20}, {20, 20}}, {});
+	std::vector<std::uint32_t> ids;
+	for (const std::uint32_t look : {0u, 255u, 256u, 70000u}) {
+		AgentKind kind;
+		kind.look = look;
+		const auto id = w.spawn(kind, {float(ids.size()), 0});
+		ENGINE_REQUIRE(id.has_value());
+		ids.push_back(*id);
+	}
+	ENGINE_CHECK((w.looks() == std::vector<std::uint32_t>{0, 255, 256, 70000}));
+	// The first dies and is removed: the last takes its place, look and all.
+	ENGINE_CHECK(w.damage(ids[0], 1e9f));
+	for (int i = 0; i < 30 * 5; ++i) w.step(step);
+	ENGINE_REQUIRE(w.size() == 3);
+	for (std::size_t i = 0; i < w.size(); ++i) {
+		const std::uint32_t expected = w.ids()[i] == ids[1] ? 255u : w.ids()[i] == ids[2] ? 256u : 70000u;
+		ENGINE_CHECK_EQ(w.looks()[i], expected);
+	}
+}
+
+// Milestone 12, fix F4: the level's walls are laid on the grid one run of cells per wall instead of every wall tried
+// at every cell (8.3 s to load a level made 4 km wide by one stray box). The cells blocked are exactly the same.
+ENGINE_TEST(walls_block_the_same_cells_as_testing_every_cell_against_every_wall)
+{
+	std::uint32_t seed = 12345;
+	const auto random = [&](float low, float high) {
+		seed ^= seed << 13;
+		seed ^= seed >> 17;
+		seed ^= seed << 5;
+		return low + (high - low) * float(seed >> 8) / float(1u << 24);
+	};
+	const Box bounds{{-20.3f, -13.7f}, {17.1f, 21.9f}};
+	std::vector<Box> walls;
+	for (int i = 0; i < 200; ++i) {
+		const float x = random(-30, 30), z = random(-30, 30); // Some outside the level, some across its edge.
+		walls.push_back({{x, z}, {x + random(0, 6), z + random(0, 6)}});
+	}
+	walls.push_back({{-1, -1}, {-1, -1}});                     // A point: the margin still blocks round it.
+	walls.push_back({{5, 5}, {4, 4}});                         // Upside down: blocks nothing.
+	walls.push_back({{-100, -0.1f}, {100, 0.1f}});             // Wider than the level.
+	walls.push_back({{std::nanf(""), 0}, {std::nanf(""), 1}}); // Not a number: blocks nothing.
+	HordeWorld w;
+	w.set_level(bounds, walls);
+	const float cell = Settings{}.cell, margin = 0.3f;
+	const int columns = int(std::ceil((bounds.max.x - bounds.min.x) / cell)), rows = int(std::ceil((bounds.max.z - bounds.min.z) / cell));
+	int blocked = 0, wrong = 0;
+	for (int r = 0; r < rows; ++r) {
+		for (int c = 0; c < columns; ++c) {
+			const Vec2 centre{bounds.min.x + (float(c) + 0.5f) * cell, bounds.min.z + (float(r) + 0.5f) * cell};
+			if (centre.x >= bounds.max.x || centre.z >= bounds.max.z) {
+				continue; // The last column and row reach past the bounds, where blocked() says yes to everything.
+			}
+			bool expected = false;
+			for (const auto &wall : walls) {
+				if (centre.x > wall.min.x - margin && centre.x < wall.max.x + margin && centre.z > wall.min.z - margin && centre.z < wall.max.z + margin) {
+					expected = true;
+					break;
+				}
+			}
+			blocked += expected ? 1 : 0;
+			wrong += w.blocked(centre) != expected ? 1 : 0;
+		}
+	}
+	ENGINE_CHECK_EQ(wrong, 0);
+	ENGINE_CHECK(blocked > 500 && blocked < columns * rows);
 }

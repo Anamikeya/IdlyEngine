@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <map>
 #include <numbers>
 #include <optional>
@@ -48,6 +49,41 @@ Quaternion yaw_pitch(double yaw, double pitch)
 struct PlayerController {
 	double walk_speed, sprint_speed, jump_speed, acceleration, air_acceleration, look_sensitivity, spawn_floor;
 };
+
+// The player's keys only a kinematic player reads (Milestone 11), with their defaults: the character mover's.
+const std::vector<std::pair<const char*, double>>& player_mover_keys()
+{
+	static const CharacterSettings d;
+	static const std::vector<std::pair<const char*, double>> keys{{"step_height", d.step_height}, {"max_slope", d.max_slope},
+		{"snap_distance", d.snap_distance}, {"coyote_time", d.coyote_time}, {"jump_buffer", d.jump_buffer}, {"push_force", d.push_force},
+		{"terminal_speed", d.terminal_speed}};
+	return keys;
+}
+
+// A kinematic player's mover, from its player keys: the same speeds and acceleration, the air acceleration as a share
+// of it, and the jump height that jump_speed reaches (v^2 / 2g), so the jump peaks where a dynamic player's does. It
+// keeps its body's authored rotation: only the first-person camera turns.
+CharacterSettings player_settings(const PlayerController& p, const BehaviorComponent& b, double gravity_scale, double gravity_y)
+{
+	const auto number = [&](const char* key, double fallback) { return value_of(b, key, fallback); };
+	CharacterSettings c;
+	c.speed = std::max(p.walk_speed, 0.0);
+	c.sprint_speed = std::max(p.sprint_speed, 0.0);
+	c.acceleration = std::max(p.acceleration, 0.0);
+	c.air_control = c.acceleration > 0 ? std::clamp(p.air_acceleration / c.acceleration, 0.0, 1.0) : 0.0;
+	c.gravity_scale = gravity_scale;
+	const double g = -gravity_y * gravity_scale;
+	c.jump_height = g > 0 ? std::max(p.jump_speed, 0.0) * std::max(p.jump_speed, 0.0) / (2 * g) : 0.0;
+	c.terminal_speed = std::max(number("terminal_speed", c.terminal_speed), 0.0);
+	c.step_height = std::max(number("step_height", c.step_height), 0.0);
+	c.max_slope = std::clamp(number("max_slope", c.max_slope), 0.0, 89.0);
+	c.snap_distance = std::max(number("snap_distance", c.snap_distance), 0.0);
+	c.coyote_time = std::max(number("coyote_time", c.coyote_time), 0.0);
+	c.jump_buffer = std::max(number("jump_buffer", c.jump_buffer), 0.0);
+	c.push_force = std::max(number("push_force", c.push_force), 0.0);
+	c.turn = false;
+	return c;
+}
 struct WeaponComponent {
 	double damage, fire_interval, reload_time, range, impulse;
 	int magazine_size, ammo, reserve;
@@ -102,6 +138,9 @@ struct BreakableComponent {
 };
 // Killed into a ragdoll: still in the scene, no longer a living target.
 struct Fallen {};
+// What stands in the horde's way reaches above the lower and below the higher of these, in metres: below it is floor, above
+// it roof.
+constexpr float horde_wall_low = 0.4f, horde_wall_high = 2.0f;
 // The game's rules, as a Flecs singleton.
 struct GameState {
 	GamePhase phase = GamePhase::Ready;
@@ -109,13 +148,64 @@ struct GameState {
 	int score = 0, targets_total = 0, targets_remaining = 0;
 };
 
+// The extent of the boxes that overlap `around` and of every box joined to those through boxes that touch or overlap
+// (5 cm apart at most: generated tiles meet edge to edge, give or take rounding). Empty (min above max) when no box
+// overlaps `around`; boxes that are not finite are never part of it. A sweep along x, so the cost is the boxes times
+// those that share their stretch of x, not every box times every box.
+horde::Box joined_extent(const std::vector<horde::Box>& boxes, const horde::Box& around)
+{
+	constexpr float join = 0.05f;
+	const auto finite = [](const horde::Box& b) {
+		return std::isfinite(b.min.x) && std::isfinite(b.min.z) && std::isfinite(b.max.x) && std::isfinite(b.max.z);
+	};
+	std::vector<std::uint32_t> order, parent(boxes.size());
+	for (std::uint32_t i = 0; i < boxes.size(); ++i) {
+		parent[i] = i;
+		if (finite(boxes[i])) order.push_back(i);
+	}
+	const auto root = [&](std::uint32_t i) {
+		while (parent[i] != i) {
+			parent[i] = parent[parent[i]];
+			i = parent[i];
+		}
+		return i;
+	};
+	std::sort(order.begin(), order.end(), [&](std::uint32_t a, std::uint32_t b) { return boxes[a].min.x < boxes[b].min.x || (boxes[a].min.x == boxes[b].min.x && a < b); });
+	std::vector<std::uint32_t> active;
+	for (const std::uint32_t i : order) {
+		const horde::Box& b = boxes[i];
+		// A box that ends before this one begins ends before every later one begins too.
+		std::erase_if(active, [&](std::uint32_t j) { return boxes[j].max.x + join < b.min.x; });
+		for (const std::uint32_t j : active) {
+			const horde::Box& o = boxes[j];
+			if (o.min.z <= b.max.z + join && o.max.z + join >= b.min.z) parent[root(i)] = root(j);
+		}
+		active.push_back(i);
+	}
+	std::vector<char> taken(boxes.size(), 0);
+	for (const std::uint32_t i : order) {
+		const horde::Box& b = boxes[i];
+		if (b.min.x <= around.max.x && b.max.x >= around.min.x && b.min.z <= around.max.z && b.max.z >= around.min.z) taken[root(i)] = 1;
+	}
+	horde::Box extent{{1e9f, 1e9f}, {-1e9f, -1e9f}};
+	for (const std::uint32_t i : order) {
+		if (!taken[root(i)]) continue;
+		const horde::Box& b = boxes[i];
+		extent.min = {std::min(extent.min.x, b.min.x), std::min(extent.min.z, b.min.z)};
+		extent.max = {std::max(extent.max.x, b.max.x), std::max(extent.max.z, b.max.z)};
+	}
+	return extent;
+}
+
 } // namespace
 
 const std::vector<BehaviorComponent>& behavior_templates()
 {
 	static const std::vector<BehaviorComponent> templates{
 		{"game_mode", {{"time_limit", 90}}},
-		{"player", {{"walk_speed", 5}, {"sprint_speed", 8.5}, {"jump_speed", 5.2}, {"acceleration", 60}, {"air_acceleration", 12}, {"look_sensitivity", 0.0022}, {"spawn_floor", -20}}},
+		// Milestone 11: step_height to terminal_speed move a kinematic player (a CharacterMover); a dynamic one ignores them.
+		{"player", {{"walk_speed", 5}, {"sprint_speed", 8.5}, {"jump_speed", 5.2}, {"acceleration", 60}, {"air_acceleration", 12}, {"look_sensitivity", 0.0022}, {"spawn_floor", -20},
+					   {"step_height", 0.35}, {"max_slope", 45}, {"snap_distance", 0.3}, {"coyote_time", 0.1}, {"jump_buffer", 0.1}, {"push_force", 400}, {"terminal_speed", 50}}},
 		{"weapon", {{"damage", 25}, {"fire_interval", 0.12}, {"magazine", 15}, {"reserve", 120}, {"reload_time", 1.4}, {"range", 200}, {"impulse", 60}}},
 		{"weapon_view", {{"recoil", 0.04}, {"recoil_recovery", 12}}},
 		{"health", {{"max", 50}}},
@@ -136,6 +226,10 @@ const std::vector<BehaviorComponent>& behavior_templates()
 						   {"runner_chance", 0.15}, {"runner_speed", 3.6}, {"attack_range", 0.9}, {"attack_damage", 8}, {"attack_interval", 1.2},
 						   {"scatter", 1.5}, {"area_x", 0}, {"area_z", 0}, {"variations", 1}, {"points", 10}, {"active", 1}}},
 		{"horde_target", {{"radius", 0.45}}},
+		// Milestone 12, slice 6: on one entity, the horde finds its way in tiles of `tile` cells of `cell` metres, round every
+		// collider's own outline, and with `avoidance` its agents steer clear of each other. The level is `area_x` and `area_z`
+		// metres to either side of the entity; 0: what the colliders cover. For large levels; without it nothing changes.
+		{"horde_navigation", {{"tile", 16}, {"cell", 0.5}, {"avoidance", 1}, {"area_x", 0}, {"area_z", 0}}},
 		// Effects the horde fires: where an agent appears, where one is hit (at `height`), and where one falls.
 		{"horde_spawn_effect", {}},
 		{"horde_hit_effect", {{"height", 1.2}}},
@@ -191,6 +285,8 @@ struct Game::Impl {
 	bool view_dirty = true;
 	bool grounded = false;
 	double jump_cooldown = 0;
+	// A kinematic player's mover (Milestone 11); none for a dynamic player, which moves by its velocity.
+	std::optional<CharacterMover> player_mover;
 	std::uint64_t ticks = 0;
 	InputFrame input;
 	double effect_lifetime = 0.25, effect_scale = 0.12;
@@ -268,6 +364,16 @@ struct Game::Impl {
 	}
 	double random(double low, double high) { return low + (high - low) * random01(); }
 	bool alive(EntityId id) const { return scene.native(id) != 0 && !removing.contains(id); }
+	// The third-person camera moves what hangs under it, so it can follow neither itself nor anything below it.
+	bool on_orbit_camera(EntityId id) const
+	{
+		for (std::optional<EntityId> at = id; at && *at != 0; at = scene.parent_of(*at)) {
+			if (*at == orbit_camera) {
+				return true;
+			}
+		}
+		return false;
+	}
 	GameState& state() { return *world.try_get_mut<GameState>(); }
 	const GameState& state() const { return *world.try_get_mut<GameState>(); }
 
@@ -312,14 +418,56 @@ struct Game::Impl {
 						issues.push_back("More than one entity has a player behavior; '" + record.name + "' is ignored");
 						continue;
 					}
-					if (!record.components.body || record.components.body->kind != BodyKind::Dynamic) {
-						issues.push_back("Player '" + record.name + "' needs a dynamic body");
+					// A dynamic body moves as it always has; a kinematic one on a CharacterMover (Milestone 11), which needs what
+					// the character_mover behavior needs.
+					const auto& rigid = record.components.body;
+					const bool kinematic = rigid && rigid->kind == BodyKind::Kinematic;
+					const std::string wanted = "Player '" + record.name + "' needs a dynamic body, or a kinematic body with a capsule collider and no parent";
+					if (!rigid || (rigid->kind != BodyKind::Dynamic && !kinematic)) {
+						issues.push_back(wanted);
 						continue;
+					}
+					if (kinematic) {
+						const bool capsule = std::any_of(record.components.colliders.begin(), record.components.colliders.end(),
+							[](const ColliderComponent& c) { return c.shape == ColliderShape::Capsule && !c.sensor; });
+						// Every reason that applies, so one fix does not uncover the next. A character_mover on it would move
+						// it a second time each tick with its own mover.
+						const bool character = std::any_of(record.components.behaviors.begin(), record.components.behaviors.end(),
+							[](const BehaviorComponent& other) { return other.type == "character_mover"; });
+						std::string reasons;
+						const auto reason = [&](const char* text) { reasons += (reasons.empty() ? ": " : "; ") + std::string(text); };
+						if (!capsule) reason("its kinematic body has no capsule collider (a sensor capsule does not count)");
+						if (record.parent != 0) reason("it has a parent");
+						if (character) reason("it also has a character_mover behavior");
+						if (!reasons.empty()) {
+							issues.push_back(wanted + reasons);
+							continue;
+						}
 					}
 					player = record.id;
 					player_start = record.transform;
-					e.set<PlayerController>({number("walk_speed", 5), number("sprint_speed", 8.5), number("jump_speed", 5.2), number("acceleration", 60),
-						number("air_acceleration", 12), number("look_sensitivity", 0.0022), number("spawn_floor", -20)});
+					const PlayerController controller{number("walk_speed", 5), number("sprint_speed", 8.5), number("jump_speed", 5.2), number("acceleration", 60),
+						number("air_acceleration", 12), number("look_sensitivity", 0.0022), number("spawn_floor", -20)};
+					e.set<PlayerController>(controller);
+					if (kinematic) {
+						const auto& q = record.transform.rotation;
+						const double facing = std::atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.x * q.x + q.y * q.y));
+						player_mover.emplace(player_settings(controller, b, rigid->gravity_scale, double(physics.config().gravity.y)), facing);
+						// Its body stops touching dynamic bodies; the mover pushes them with push_force instead.
+						physics.set_character(record.id, true);
+					} else {
+						// The mover's keys mean nothing to a dynamic body. The editor adds every key at its default, so only a
+						// value changed from that is reported.
+						std::string unused;
+						for (const auto& [key, fallback] : player_mover_keys()) {
+							if (number(key, fallback) != fallback) {
+								unused += (unused.empty() ? "" : ", ") + std::string(key);
+							}
+						}
+						if (!unused.empty()) {
+							issues.push_back("Player '" + record.name + "' has a dynamic body, which does not use " + unused + " (keys for a kinematic player)");
+						}
+					}
 				} else if (b.type == "weapon") {
 					const int magazine = std::max(static_cast<int>(number("magazine", 15)), 1);
 					e.set<WeaponComponent>({number("damage", 25), std::max(number("fire_interval", 0.12), 0.0), std::max(number("reload_time", 1.4), 0.0),
@@ -439,7 +587,7 @@ struct Game::Impl {
 					orbit.emplace(c, y, p);
 					orbit_camera = record.id;
 					orbit_wanted_target = number("target", 0);
-				} else if (b.type == "horde_spawner" || b.type == "horde_target") {
+				} else if (b.type == "horde_spawner" || b.type == "horde_target" || b.type == "horde_navigation") {
 					// Set up below, once every entity is known.
 				} else {
 					issues.push_back("Unknown behavior '" + b.type + "' on '" + record.name + "'");
@@ -459,13 +607,15 @@ struct Game::Impl {
 		// as authored.
 		if (orbit) {
 			const auto wanted = orbit_wanted_target >= 1 && orbit_wanted_target < 1.8e19 ? EntityId(orbit_wanted_target) : EntityId{0};
-			if (wanted && wanted != orbit_camera && scene.native(wanted)) {
+			const bool under_camera = wanted && on_orbit_camera(wanted);
+			if (wanted && !under_camera && scene.native(wanted)) {
 				orbit_target = wanted;
 			} else if (!characters.empty()) {
 				orbit_target = characters.begin()->first;
 			}
 			if (wanted && orbit_target != wanted) {
-				issues.push_back("Third-person camera target " + std::to_string(wanted) + " is not an entity of the scene");
+				issues.push_back("Third-person camera target " + std::to_string(wanted) +
+					(under_camera ? " is the camera or hangs under it" : " is not an entity of the scene"));
 			}
 			if (!orbit_target) {
 				issues.push_back("Third-person camera has nothing to follow: give it a target, or add a character_mover");
@@ -521,9 +671,65 @@ struct Game::Impl {
 
 	float standing_distance = 0.9f; // Center to the bottom of the capsule.
 
+	// The horizontal velocity the move input asks for, relative to where the player looks.
+	std::pair<double, double> wanted_velocity(const PlayerController& controller) const
+	{
+		const bool playing = state().phase == GamePhase::Playing;
+		double forward = 0, right = 0;
+		if (playing) {
+			// The move axes when the game's bindings have them (a stick walks slower), else the move actions.
+			forward = input.forward();
+			right = input.right();
+		}
+		if (const double length = std::hypot(forward, right); length > 1) {
+			forward /= length;
+			right /= length;
+		}
+		const double speed = playing && input.is_held(Action::Sprint) ? controller.sprint_speed : controller.walk_speed;
+		return {(-std::sin(yaw) * forward + std::cos(yaw) * right) * speed, (-std::cos(yaw) * forward - std::sin(yaw) * right) * speed};
+	}
+
+	// A kinematic player (Milestone 11): its CharacterMover, ticked here where a dynamic player gets its velocity, so it
+	// moves before the weapon fires and the scripts run, as before. Its body keeps its authored rotation.
+	void move_kinematic_player(const PlayerController& controller)
+	{
+		const auto record = scene.inspect(player);
+		if (!record) {
+			return;
+		}
+		auto& mover = *player_mover;
+		const Transform& t = record->transform;
+		if (t.position.y < controller.spawn_floor) {
+			batch.push_back(commands::SetTransform{player, player_start});
+			const auto& start = player_start.position;
+			mover.teleport({float(start.x), float(start.y), float(start.z)});
+			// Put there at rest, not swept there: a kinematic body would take the whole distance as one step's speed
+			// (clamped by the world, so not even arriving), which scripts and a ragdoll spawned from it would see.
+			physics.place(player);
+			grounded = false;
+			fall_notice = "You fell out of the arena and were returned to the start";
+			return;
+		}
+		const auto [wanted_x, wanted_z] = wanted_velocity(controller);
+		const bool jump = state().phase == GamePhase::Playing && input.was_pressed(Action::Jump);
+		mover.tick(physics, player, {float(t.position.x), float(t.position.y), float(t.position.z)}, {float(wanted_x), 0, float(wanted_z)}, jump, dt);
+		const auto& now = mover.state();
+		grounded = now.grounded;
+		Transform moved = t;
+		moved.position = {double(now.position.x), double(now.position.y), double(now.position.z)};
+		// Standing still, nothing changes: no command, so the scene is not copied for it.
+		if (moved.position != t.position) {
+			batch.push_back(commands::SetTransform{player, moved});
+		}
+	}
+
 	void move_player()
 	{
 		const auto* controller = native(player).try_get<PlayerController>();
+		if (controller && player_mover) {
+			move_kinematic_player(*controller);
+			return;
+		}
 		const auto body = physics.body_state(player);
 		if (!controller || !body) {
 			return;
@@ -548,19 +754,7 @@ struct Game::Impl {
 			}
 		}
 		const bool playing = state().phase == GamePhase::Playing;
-		double forward = 0, right = 0;
-		if (playing) {
-			// The move axes when the game's bindings have them (a stick walks slower), else the move actions.
-			forward = input.forward();
-			right = input.right();
-		}
-		if (const double length = std::hypot(forward, right); length > 1) {
-			forward /= length;
-			right /= length;
-		}
-		const double speed = playing && input.is_held(Action::Sprint) ? controller->sprint_speed : controller->walk_speed;
-		const double wanted_x = (-std::sin(yaw) * forward + std::cos(yaw) * right) * speed;
-		const double wanted_z = (-std::cos(yaw) * forward - std::sin(yaw) * right) * speed;
+		const auto [wanted_x, wanted_z] = wanted_velocity(*controller);
 		const double rate = (grounded ? controller->acceleration : controller->air_acceleration) * dt;
 		const auto approach = [rate](double current, double wanted) { return current + std::clamp(wanted - current, -rate, rate); };
 		PVec3 velocity = body->linear_velocity;
@@ -726,43 +920,197 @@ struct Game::Impl {
 		return boxes;
 	}
 
+	// A horde_navigation behavior's settings (Milestone 12, slice 6); values it cannot use are cut to what it can.
+	void parse_navigation(const EntityRecord& record, horde::Settings& settings, std::optional<horde::Box>& area)
+	{
+		const BehaviorComponent& b = *find_behavior(record, "horde_navigation");
+		const auto within = [&](const char* key, double fallback, double least, double most) {
+			const double asked = value_of(b, key, fallback), used = asked >= least ? std::min(asked, most) : least;
+			if (used != asked) {
+				const auto text = [](double v) {
+					std::string s = std::to_string(v);
+					s.erase(s.find_last_not_of('0') + 1);
+					if (s.back() == '.') s.pop_back();
+					return s;
+				};
+				issues.push_back("Horde navigation '" + record.name + "': " + key + " " + text(asked) + " is not from " + text(least) + " to " + text(most) + "; it takes " + text(used));
+			}
+			return used;
+		};
+		settings.tiles = int(std::lround(within("tile", 16, horde::FlowTiles::min_tile, horde::FlowTiles::max_tile)));
+		settings.cell = float(within("cell", 0.5, 0.25, 2));
+		settings.avoidance = value_of(b, "avoidance", 1) != 0;
+		const double x = within("area_x", 0, 0, 1e6), z = within("area_z", 0, 0, 1e6);
+		if (x <= 0 && z <= 0) return;
+		if (x <= 0 || z <= 0) {
+			issues.push_back("Horde navigation '" + record.name + "' needs both area_x and area_z, or neither; the level is what the colliders cover");
+			return;
+		}
+		if (const auto w = scene.world_transform(record.id)) {
+			const float cx = float(w->matrix[12]), cz = float(w->matrix[14]);
+			area = {{cx - float(x), cz - float(z)}, {cx + float(x), cz + float(z)}};
+		}
+	}
+
 	void parse_horde(const SceneSnapshot& snapshot)
 	{
 		std::vector<const EntityRecord*> spawners;
+		const EntityRecord* navigation = nullptr;
 		for (const EntityRecord& record : snapshot.entities) {
+			if (find_behavior(record, "horde_navigation")) {
+				if (navigation) {
+					issues.push_back("Horde navigation on '" + record.name + "' is not used: a scene has one, and '" + navigation->name + "' has it");
+				} else {
+					navigation = &record;
+				}
+			}
 			if (find_behavior(record, "horde_spawner")) spawners.push_back(&record);
 			if (find_behavior(record, "horde_target")) horde_targets.push_back(record.id);
 		}
 		if (spawners.empty()) {
 			return;
 		}
-		// The level: everything with a box collider and no dynamic body. What lies below knee height is floor; above
-		// head height, roof. The floor's extent is the level's.
-		horde::Box bounds{{1e9f, 1e9f}, {-1e9f, -1e9f}};
-		std::vector<horde::Box> walls;
+		const auto at = [&](EntityId id) {
+			const auto w = scene.world_transform(id);
+			return w ? horde::Vec2{float(w->matrix[12]), float(w->matrix[14])} : horde::Vec2{};
+		};
+		const auto grow = [](horde::Box& box, const horde::Box& other) {
+			box.min = {std::min(box.min.x, other.min.x), std::min(box.min.z, other.min.z)};
+			box.max = {std::max(box.max.x, other.max.x), std::max(box.max.z, other.max.z)};
+		};
+		// Where the horde lives: its spawners (their places, points and areas), its targets and the player.
+		horde::Box reach{{1e9f, 1e9f}, {-1e9f, -1e9f}};
+		const auto take = [&](horde::Vec2 p) { grow(reach, {p, p}); };
+		for (const EntityRecord* record : spawners) {
+			const BehaviorComponent& b = *find_behavior(*record, "horde_spawner");
+			const auto c = at(record->id);
+			const float area_x = float(std::clamp(value_of(b, "area_x", 0), 0.0, 1e6)), area_z = float(std::clamp(value_of(b, "area_z", 0), 0.0, 1e6));
+			grow(reach, {{c.x - area_x, c.z - area_z}, {c.x + area_x, c.z + area_z}});
+		}
+		std::vector<EntityId> spawner_ids;
+		for (const EntityRecord* record : spawners) spawner_ids.push_back(record->id);
+		std::sort(spawner_ids.begin(), spawner_ids.end());
 		for (const EntityRecord& record : snapshot.entities) {
-			if (record.components.colliders.empty() || (record.components.body && record.components.body->kind == BodyKind::Dynamic)) {
-				continue;
+			if (record.parent && std::binary_search(spawner_ids.begin(), spawner_ids.end(), record.parent)) take(at(record.id));
+		}
+		for (const EntityId id : horde_targets) take(at(id));
+		if (player) take(at(player));
+		// The level: everything with a box collider and no dynamic body. What lies below knee height is floor; above
+		// head height, roof. The level's extent is that of the colliders within horde_level_reach of all that, and of
+		// every collider joined to those through others that touch or overlap (a floor of many tiles is the same level
+		// as one of a single box); a stray box away from all of it is not the horde's. Walls outside the level block
+		// nothing.
+		const horde::Box around{{reach.min.x - horde_level_reach, reach.min.z - horde_level_reach},
+			{reach.max.x + horde_level_reach, reach.max.z + horde_level_reach}};
+		horde::Settings settings;
+		settings.seed = 0x5eed;
+		std::vector<horde::Box> walls, boxes;
+		std::optional<horde::Box> area;
+		if (navigation) {
+			parse_navigation(*navigation, settings, area);
+			// Milestone 12, slice 6: the shapes physics has, each with its own outline.
+			for (const auto& e : physics.ground_extents()) boxes.push_back({{e.low.x, e.low.z}, {e.high.x, e.high.z}});
+		} else {
+			for (const EntityRecord& record : snapshot.entities) {
+				if (record.components.colliders.empty() || (record.components.body && record.components.body->kind == BodyKind::Dynamic)) {
+					continue;
+				}
+				float low = 0, high = 0;
+				for (const auto& box : footprints(record, low, high)) {
+					boxes.push_back(box);
+					if (high > horde_wall_low && low < horde_wall_high) walls.push_back(box);
+				}
 			}
-			float low = 0, high = 0;
-			for (const auto& box : footprints(record, low, high)) {
-				bounds.min = {std::min(bounds.min.x, box.min.x), std::min(bounds.min.z, box.min.z)};
-				bounds.max = {std::max(bounds.max.x, box.max.x), std::max(bounds.max.z, box.max.z)};
-				if (high > 0.4f && low < 2.0f) walls.push_back(box);
+			// Placed pieces (Milestone 12) by the box round each, whatever they collide as.
+			for (const auto& piece : physics.instance_bounds()) {
+				boxes.push_back({{piece.low.x, piece.low.z}, {piece.high.x, piece.high.z}});
+				if (piece.high.y > horde_wall_low && piece.low.y < horde_wall_high) walls.push_back(boxes.back());
 			}
 		}
+		horde::Box bounds = area ? *area : joined_extent(boxes, around);
 		if (bounds.min.x > bounds.max.x) {
 			bounds = {{-30, -30}, {30, 30}};
 		}
-		horde::Settings settings;
-		settings.seed = 0x5eed;
+		if (area && (reach.min.x < area->min.x || reach.min.z < area->min.z || reach.max.x > area->max.x || reach.max.z > area->max.z)) {
+			issues.push_back("Horde navigation '" + navigation->name + "': its area leaves out a spawner, a target or the player, and agents neither appear nor walk outside it");
+		}
+		// The flow field covers the level, so its size sets the cost of a tick, but with horde_navigation: over
+		// horde_slow_level_cells a level is a content problem. Over horde_max_level_cells it is also cut down to what lies
+		// near the horde, with horde_navigation too.
+		const double cell = double(settings.cell);
+		const auto cells = [cell](const horde::Box& b) {
+			return std::ceil((double(b.max.x) - double(b.min.x) + 2) / cell) *
+				std::ceil((double(b.max.z) - double(b.min.z) + 2) / cell);
+		};
+		const auto metres = [](const horde::Box& b) {
+			return std::to_string(std::lround(b.max.x - b.min.x)) + " x " + std::to_string(std::lround(b.max.z - b.min.z)) + " m";
+		};
+		const float slow_side = float(std::sqrt(horde_slow_level_cells) * cell) - 2; // Less the metre round the level.
+		if (cells(bounds) > horde_max_level_cells) {
+			const horde::Box was = bounds;
+			bounds = {{std::max(bounds.min.x, around.min.x), std::max(bounds.min.z, around.min.z)},
+				{std::min(bounds.max.x, around.max.x), std::min(bounds.max.z, around.max.z)}};
+			if (cells(bounds) > horde_max_level_cells) {
+				// The horde itself is spread wider: a square of the most cells round the middle of where it lives.
+				const float half = float(std::sqrt(horde_max_level_cells) * cell / 2) - 1;
+				const horde::Vec2 mid{(reach.min.x + reach.max.x) / 2, (reach.min.z + reach.max.z) / 2};
+				bounds = {{std::max(bounds.min.x, mid.x - half), std::max(bounds.min.z, mid.z - half)},
+					{std::min(bounds.max.x, mid.x + half), std::min(bounds.max.z, mid.z + half)}};
+			}
+			const float side = float(std::sqrt(horde_max_level_cells) * cell);
+			issues.push_back("Horde level of " + metres(was) + " cut to " + metres(bounds) +
+				" round the spawners, targets and player: a horde's level is at most " + metres({{0, 0}, {side, side}}) +
+				(navigation ? std::string() : " (ticks miss 60 Hz from about " + metres({{0, 0}, {slow_side, slow_side}}) + ")"));
+		} else if (!navigation && cells(bounds) > horde_slow_level_cells) {
+			// Kept whole, but its flow field takes most of a 60 Hz tick (1,000 agents: 15 ms a tick at 700 m, 32 ms at
+			// 1,000 m; LIMITS.md issue 6).
+			issues.push_back("Horde level of " + metres(bounds) + " is over " + metres({{0, 0}, {slow_side, slow_side}}) +
+				": its flow field makes ticks miss 60 Hz; keep the horde's floor smaller or split it from the rest of the level");
+		}
 		horde = std::make_unique<horde::HordeWorld>(settings);
-		horde->set_level({{bounds.min.x - 1, bounds.min.z - 1}, {bounds.max.x + 1, bounds.max.z + 1}}, std::move(walls));
+		const horde::Box level{{bounds.min.x - 1, bounds.min.z - 1}, {bounds.max.x + 1, bounds.max.z + 1}};
+		if (navigation) {
+			horde->begin_level(area ? bounds : level);
+			std::vector<horde::Vec2> outline;
+			physics.ground_outlines(horde_wall_low, horde_wall_high, [&](std::span<const physics::GroundPoint> points) {
+				outline.clear();
+				for (const auto p : points) outline.push_back({p.x, p.z});
+				horde->add_wall(outline);
+			});
+			// A mesh is a shell, so what lies inside a closed one is open ground nobody gets out of: it is blocked, but where
+			// the player, a target or a spawner starts on the ground.
+			std::vector<horde::Vec2> places;
+			std::vector<horde::Box> areas;
+			const auto keep = [&](EntityId id) {
+				const auto w = scene.world_transform(id);
+				if (w && w->matrix[13] < double(horde_wall_high)) places.push_back(at(id));
+			};
+			if (player) keep(player);
+			for (const EntityId id : horde_targets) keep(id);
+			for (const EntityRecord* record : spawners) {
+				const BehaviorComponent& b = *find_behavior(*record, "horde_spawner");
+				bool points = false;
+				for (const EntityRecord& child : snapshot.entities) {
+					if (child.parent != record->id) continue;
+					points = true;
+					places.push_back(at(child.id));
+				}
+				const float area_x = float(std::clamp(value_of(b, "area_x", 0), 0.0, 1e6)), area_z = float(std::clamp(value_of(b, "area_z", 0), 0.0, 1e6));
+				const auto c = at(record->id);
+				if (points) continue;
+				if (area_x > 0 || area_z > 0) areas.push_back({{c.x - area_x, c.z - area_z}, {c.x + area_x, c.z + area_z}});
+				else places.push_back(c);
+			}
+			horde->close_pockets(places, areas);
+			horde->end_level();
+		} else {
+			horde->set_level(level, std::move(walls));
+		}
 		for (const EntityRecord* record : spawners) {
 			const BehaviorComponent& b = *find_behavior(*record, "horde_spawner");
 			const auto number = [&](const char* key, double fallback) { return value_of(b, key, fallback); };
 			horde::Spawner s;
-			s.kind.look = std::uint8_t(horde_spawner_entities.size());
+			s.kind.look = std::uint32_t(horde_spawner_entities.size());
 			s.kind.variations = std::uint8_t(std::clamp(number("variations", 1), 1.0, 16.0));
 			s.kind.health = float(std::max(number("health", 60), 1.0));
 			s.kind.speed_min = float(std::max(number("speed_min", 1.1), 0.0));
@@ -774,14 +1122,13 @@ struct Game::Impl {
 			s.kind.attack_interval = float(std::max(number("attack_interval", 1.2), 0.1));
 			s.scatter = float(std::max(number("scatter", 1.5), 0.0));
 			s.rate = float(std::max(number("rate", 2), 0.0));
-			s.max_alive = std::uint32_t(std::clamp(number("max_alive", 60), 0.0, 4096.0));
+			s.max_alive = std::uint32_t(std::clamp(number("max_alive", 60), 0.0, double(settings.max_agents)));
+			if (number("max_alive", 60) > double(settings.max_agents))
+				issues.push_back("Horde spawner '" + record->name + "': max_alive " + std::to_string(std::llround(std::min(number("max_alive", 60), 1e15))) +
+					" is more than a horde holds; it keeps at most " + std::to_string(settings.max_agents) + " agents");
 			s.total = std::uint32_t(std::clamp(number("total", 0), 0.0, 1e9));
 			s.active = number("active", 1) != 0;
 			// Where agents appear: the spawner's children, or its own place, or an area round it.
-			const auto at = [&](EntityId id) {
-				const auto w = scene.world_transform(id);
-				return w ? horde::Vec2{float(w->matrix[12]), float(w->matrix[14])} : horde::Vec2{};
-			};
 			for (const EntityRecord& child : snapshot.entities) {
 				if (child.parent == record->id) s.points.push_back(at(child.id));
 			}
@@ -1469,6 +1816,20 @@ HudState Game::hud() const
 EntityId Game::player() const noexcept { return impl_->player; }
 EntityId Game::camera() const noexcept { return impl_->camera; }
 bool Game::grounded() const noexcept { return impl_->grounded; }
+std::optional<physics::Vec3> Game::player_velocity() const
+{
+	const auto& g = *impl_;
+	if (!g.player || !g.alive(g.player)) return std::nullopt;
+	if (g.player_mover) return g.player_mover->state().velocity;
+	const auto body = g.physics.body_state(g.player);
+	if (!body) return std::nullopt;
+	return body->linear_velocity;
+}
+const CharacterState* Game::player_character() const
+{
+	const auto& g = *impl_;
+	return g.player_mover && g.player && g.alive(g.player) ? &g.player_mover->state() : nullptr;
+}
 std::uint64_t Game::ticks() const noexcept { return impl_->ticks; }
 const std::vector<DamageEvent>& Game::damage_events() const noexcept { return impl_->damage; }
 const std::vector<ShotResult>& Game::shots() const noexcept { return impl_->shots; }
@@ -1498,7 +1859,16 @@ std::size_t Game::spawn_horde(EntityId spawner, std::size_t count)
 {
 	auto& g = *impl_;
 	const auto index = g.horde ? g.spawner_index(spawner) : std::nullopt;
-	return index ? g.horde->spawn_from(*index, std::uint32_t(std::min<std::size_t>(count, 4096))) : 0;
+	if (!index) return 0;
+	// At most a horde's worth asked of it, as before; what was asked past a full horde counts as refused, so the run says
+	// the horde is full (Milestone 12, fix F5) as it does for spawners.
+	const auto refused_before = g.horde->stats().refused_full;
+	const std::size_t made = g.horde->spawn_from(*index, std::uint32_t(std::min<std::size_t>(count, g.horde->settings().max_agents)));
+	if (made < count && g.horde->size() >= g.horde->settings().max_agents) {
+		const auto refused = g.horde->stats().refused_full - refused_before; // The one spawn_from was refused, if any.
+		g.horde->note_refused_full(count - made - std::min<std::uint64_t>(refused, count - made));
+	}
+	return made;
 }
 bool Game::set_horde_spawning(EntityId spawner, bool on)
 {
@@ -1586,8 +1956,20 @@ bool Game::character_jump(EntityId entity)
 }
 
 const ThirdPersonCamera* Game::third_person_camera() const noexcept { return impl_->orbit ? &*impl_->orbit : nullptr; }
+ThirdPersonCamera* Game::third_person_camera() noexcept { return impl_->orbit ? &*impl_->orbit : nullptr; }
 EntityId Game::third_person_camera_entity() const noexcept { return impl_->orbit_camera; }
 EntityId Game::third_person_target() const noexcept { return impl_->orbit_target; }
+bool Game::set_third_person_target(EntityId target)
+{
+	auto& g = *impl_;
+	if (!g.orbit || target == 0 || !g.alive(target) || g.on_orbit_camera(target)) return false;
+	if (target != g.orbit_target) {
+		g.orbit_target = target;
+		// Its speed is measured afresh: the step from the old target to the new one is no movement.
+		g.orbit_last.reset();
+	}
+	return true;
+}
 bool Game::switch_shoulder()
 {
 	if (!impl_->orbit) return false;

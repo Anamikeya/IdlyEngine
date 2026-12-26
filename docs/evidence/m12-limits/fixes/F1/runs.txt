@@ -1,0 +1,77 @@
+Engine limits fix F1: known issues 1 and 2 of docs/evidence/m12-limits/LIMITS.md, rerun after the fix.
+2026-12-21, branch milestone-12, build-m8-windows-msvc-release (Release, GNS on), Ryzen 7 5800X / RTX 3080, driver 576.28.
+Every editor run: engine_editor.exe --hidden --config-dir <scratch> (window never shown or focused, no dialog).
+Projects generated into %TEMP%\f1-repro with the limits run's own scripts (paths below relative to docs/evidence/m12-limits).
+
+Issue 1: animated Mannequins abort the editor ("Backend CommandStream overflow", exit 3)
+--------------------------------------------------------------------------------------
+Generate: python -I render-physics/tools/gen.py <tmp> skinned N
+Run:      python -I render-physics/tools/run.py editor <bin> <out> 10 <tmp>\skinned_N
+
+Cause, traced. setBones copies every bone into Filament's command stream (64 bytes a bone; 3,424 bytes a Mannequin,
+measured: 8,218,504 bytes for 2,400). Nothing handed the stream to the render thread between two frames, so one frame's
+batch held every character's bones. Filament checks a batch only when it is handed over, against the part of its 6 MiB
+ring the render thread has finished with; at least minCommandBufferSizeMB (2 MiB) is free at the start of a batch,
+more is luck. 750-820 Mannequins (2.6-2.8 MB) fit when the render thread had caught up and overflowed when it had not
+(the 800 abort: 2,740,016 bytes against 2,278,808 free, i.e. 4.0 MB of the last frame still queued); from about 1,840
+(6 MiB / 3,424 bytes) the frame after the first overflows
+the whole ring, whatever the timing. The band 750-820 was this timing, not the count.
+
+Before (old binaries, same machine, same day):
+  before/skinned_750_800_820/   750, 800, 820: exit 3, CommandStream overflow, each time
+  before/skinned_2400_run1-3/   2,400: exit 3 in 3 of 3 runs, "Space used 8218504 bytes, overflow: 1927048 bytes"
+                                (overflow + used = 6,291,456 free: the whole ring)
+After (the renderer hands the stream over at 1 MiB of bones and new renderables, DesktopRenderer.cpp `stream`):
+  skinned/r1..r5/   750, 800, 820, 5 rounds of 10 s: 15 of 15 exit 0, no overflow line.
+                    750: 55.9-56.6 fps, 800: 51.8-52.4 fps (19.1-19.3 ms; the limits run measured 19.4 ms at 800 when
+                    it did not abort), 820: 50.2-50.8 fps
+  skinned/range/    400: 60.0 fps; 1,600: 19.8 fps (limits run: 18.8); 2,400: 11.8 fps; 4,000: 7.6 fps. All exit 0.
+                    Past the budget a frame gets slower, it does not abort.
+
+Issue 2: a hierarchy 600 deep crashes the editor (0xC00000FD, stack overflow)
+---------------------------------------------------------------------------
+Generate: python -I scene-editor/tools/gen.py chain D <tmp>\chain_D
+Run:      python -I scene-editor/tools/run_editor_perf.py <bin> <out> 3 chain_D=<tmp>\chain_D\district.scene
+
+Cause: the Scene Hierarchy drew each row by calling itself for its children (HierarchyPanel.cpp tree_node), one stack
+frame per level. No other walk over the entity tree in Engine/Editor, Scene, Runtime, Commands, Remote, Gameplay,
+Renderer, Player or Scripting recurses (all walk up parents in loops or breadth first); the Hierarchy's folders did
+(folder_node), over the editor's view state.
+Before (old binary): chain_600 exit 3221225725 (0xC00000FD) after 310 ms, as in scene-editor/chain_editor.txt.
+After (rows drawn by walk_tree, TreeWalk.hpp, its stack on the heap):
+  chain/editor_perf_chain_550.txt     exit 0, 60.0 fps
+  chain/editor_perf_chain_600.txt     exit 0, 60.0 fps
+  chain/editor_perf_chain_1000.txt    exit 0, 60.1 fps
+  chain/editor_perf_chain_10000.txt   exit 0; Play frames 46 ms (21.5 fps). Before the interpolation change below, the
+                                      same run drew Play frames of 1.5 s (ui_and_snapshot 716 ms, render_submit 782 ms):
+                                      TransformHistory::drawn_world walked up to 4,096 parents for every entity, every
+                                      frame (and composed only part of the chain past that depth, drawing such an entity
+                                      in the wrong place). Changed again after review, below.
+  chain/editor_perf_chain_99993.txt   100,000 entities, one chain 99,993 deep: exit 0, startup 28.7 s, peak 2.7 GiB.
+                                      Its one Play frame took 108 s in render_submit: the stall of entering Play on a
+                                      100,000-entity scene (known issue 5, 108 s there too), not the depth.
+
+Unchanged: the headless JSON of the Physics Shooter, the horde arena and Third Person (engine_player --headless, 600
+ticks) is byte for byte what the build before the fix wrote.
+
+After review (same day, same build folder)
+------------------------------------------
+The review found the deep-chain slowdown gone only while nothing moved: with the top of a chain moving, every entity
+under it still walked and composed up to 4,096 parents a frame. It also found the Inspector's Parent list and MCP
+entity_delete walking up from every entity or id (entities or ids times depth), and no warning when the renderer slows
+down to stay inside the stream.
+Changes: TransformHistory works out a frame's drawn worlds once, down from the topmost moved entities (keyed by the
+alpha, the scene's new revision() and the history's own changes), so every depth is blended and a frame costs what
+moves; Scene::children_of and Scene::revision() for it. with_descendants and topmost (TreeWalk.hpp) for the Parent
+list, hide and lock, selection subtrees and entity_delete; add_with_ancestors for the Hierarchy's search. The renderer
+counts its early hand-overs per frame (RendererStats::stream_flushes; perf logs: command_stream_flushes_peak and
+_total) and reports once when 30 frames in a row need 4 or more.
+
+Chain 10,000 deep, link 8 a kinematic mover (the F1 chain_10000 project, one BODY and BEHAVIOR mover added):
+  review/before/editor_perf_chainmove_10000.txt   the F1 build: 1 Play frame in 3 s, ui_and_snapshot 2,584 ms +
+                                                  render_submit 1,589 ms, 4 ticks
+  review/editor_perf_chainmove_10000.txt          after: exit 0, 21 frames, 14.4 fps (69 ms a frame), 89 ticks
+Mannequins, 10 s each (render-physics/tools/run.py editor):
+  review/skinned/editor_skinned_800.txt           exit 0, 51.6 fps; command_stream_flushes_peak 7 (the first frames,
+                                                  which also create every renderable), 1,033 in 514 frames
+  review/skinned/editor_skinned_2400.txt          exit 0, 11.8 fps; command_stream_flushes_peak 21, 933 in 115 frames

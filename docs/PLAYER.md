@@ -67,7 +67,71 @@ drives: a key or button, or the mouse moved, gives the keyboard and mouse; a pad
 half way, gives the pad. Only the driving device's holds and axes count, so a stick resting a little off centre does
 not walk someone who is using the keyboard; a press counts from either. While the pad drives, the mouse's movement is
 kept and added up: once it comes to 2 device units the mouse drives again, with all of that movement, so slow aiming
-is never lost. Android's touch controls give the fixed actions.
+is never lost. On a phone the screen is a device of its own in the same rule (below).
+
+### Touch controls (Android)
+
+On a phone the game's own actions and axes are on the screen (Milestone 11). `Game.project` may place them, naming the
+game's actions (in quotes) and axes:
+
+```
+touch_stick left move_x move_y sprint "Sprint"
+touch_look look_x look_y scale 1
+touch_button "Roll" at 168 52 radius 28 label "ROLL"
+touch_button "Map" at 24 24 left top radius 22 label "MAP"
+```
+
+- `touch_stick <left|right> <across axis> <forward axis> [sprint "<action>"]`: a floating stick on that side of the
+  screen (its 42%); the thumb comes down anywhere there. Its push goes into the two axes through each axis's
+  `dead_zone` and `scale`: inside the dead zone 0, outside it the push itself, so half a push is half the axis (and half
+  the walking speed). Pushed to the rim, forward, it holds the sprint action. Once. Unlike a pad's stick the push is
+  not rescaled past the dead zone, so it jumps from 0 to the dead zone's value at its edge.
+- `touch_stick <left|right> actions [sprint "<action>"]`: the same stick for a game with `MoveForward`, `MoveBack`,
+  `MoveLeft` and `MoveRight` actions and no move axes: each is held while the push that way is past 0.35, at full
+  walking speed, as the phone's stick held W, S, A and D before Milestone 11.
+- `touch_look <across axis> <down axis> [scale <s>]`: a drag on the rest of the screen moves the two axes as the mouse
+  does (2.5 device units a dp, times `scale`; a drag across a 160 dp hand-width turns about 50 degrees). A finger that
+  came down on a button and slides turns the view too. Once.
+- `touch_button "<action>" at <x> <y> [left] [top] [radius <dp>] [label "<text>"]`: a button for an action, its centre
+  `x` and `y` dp from the bottom-right corner, or from the left and/or top edge. `radius` 8 to 200 (28 when left out);
+  a finger within 1.2 of it is on the button. `label` 1 to 16 bytes of UTF-8 text (16 letters of plain ASCII, fewer
+  with accents), the action's name in capitals when left out.
+  Any number of fingers, on any buttons at once; a tap shorter than a frame still presses. At most 16 buttons, one per
+  action.
+- Every name must be one of the game's (with no input lines, the fixed ones); a line naming anything else stops the
+  game from opening, with its line. Settings saved by the editor keep them, after the input lines, with every button's
+  `radius` and `label` written out.
+
+Any touch line replaces the whole automatic layout: the lines are the layout. A game that writes only a
+`touch_button` line has no stick and no look drag, and so cannot walk or turn on a phone; write `touch_stick` and
+`touch_look` lines as well.
+
+With no touch line the layout is made from the bindings: a left stick on `move_x`/`move_y` sprinting with `Sprint`
+(without those axes, a stick on the `Move...` actions if the game has any, as `touch_stick left actions`), a look drag on `look_x`/`look_y`, and a button for each other action except the `Move...` ones and `Sprint`, at most six,
+in an arc at the bottom right in the order the actions are named (the first is the largest). The Third Person template
+gets JUMP, ROLL and SHOULDER. A game with no input lines at all keeps the phone's layout from before: FIRE, JUMP,
+RELOAD and USE (`Interact`), no button for `Shoulder`. The pause button stays at the top right.
+
+While a finger drives (an action going down or tapped, the stick leaving the centre, a drag), only the screen's holds
+and axes count, as with the gamepad; a key or pad button takes over again. A thumb that stays on the stick meanwhile
+takes the screen back when it pushes past the axis's dead zone or moves a quarter of the stick's travel from where it
+was. In a frame where both the screen and a key or pad button were touched, the one touched last drives that frame, and
+a drag in it is not used. The look reaches scripts as `look_x` and
+`look_y`, and the game turns the view from them as it does from the mouse.
+
+The phone's graphics can be set when the app is started with intent string extras (`adb shell am start -n
+<package>/android.app.NativeActivity --es scale 0.75 --es msaa 2`): `scale` (the drawn resolution against the screen's), `msaa`,
+`fxaa` (`0` turns it off) and `shadows` (the most shadow quality, 0 off to 3 high). Values past their range are taken as
+the nearest end, with no error: `scale` 0.25 to 1, `msaa` 1 to 4, `shadows` 0 to 3; text that is not a number (`nan`
+included) reads as 0 and is clamped the same way. The `Graphics:` line the app writes to logcat as it starts says what was used.
+
+Three more are for measuring. `autopilot 1` keeps the screen on and presses Play once the app has the focus (Dead Signal plays
+itself instead, as before); it does not press Play again after the app lost the focus and paused. Games run by the engine's own
+host, not Dead Signal, also take `scene` (a scene to open with instead of `start_scene`, one the package holds) and `skinned`
+(how many of a horde's nearest agents get a skeleton of their own, 0 to 4096). Every 10 s the engine's host writes a line to logcat (tag
+`GameEngine`): frames a second; the milliseconds a frame spent in the update, the UI, building and rendering, and the slowest
+frame; the ticks run (600 in 10 s is full speed, fewer is slow motion); the horde's agents; and for the last frame the
+renderables, the instances drawn and the GPU's time (that one frame's, not a mean; `GPU time not known` when the driver does not say). `docs/evidence/m12-phone/README.txt` measures the District APK with them.
 
 ## Where it keeps things
 
@@ -80,6 +144,17 @@ An error that stops the game, such as a missing or damaged pack, a missing mater
 and to a message box that says what to do. Script errors and the game's problems are logged and the game goes on, as in
 the editor's Play.
 
+Limits a run reaches that change what it does without an error are logged once, as `Game:` lines (Milestone 12, fix
+F5): the horde full (4,096 agents; spawns past that are refused, and `engine.horde.spawn` returns how many came), more
+than 1,024 clip events in one tick (the oldest are dropped), and the game in slow motion (its ticks take longer than
+real time; at most five run a frame and the time left over is dropped; said after 30 such frames in a row, or after
+three or more that took five seconds together, and counted
+in the perf log as `slow_motion_updates` and `slow_motion_dropped_s`). More than 200,000 particles alive at once (a
+frame draws 200,000) is a content problem, and lights past what the renderer lights or shadows (the 255 point and spot
+lights nearest the camera, one shadowed directional light, 60 shadow maps shared by point lights at 6 each and spot
+lights at 1) are `warning` lines, once a scene. Debris (64 pieces) and effects fired once (256) replace their oldest
+past their limits with nothing logged. A headless run feeds whole ticks, so it is never in slow motion.
+
 ## Switches
 
 For development and tests; a person never needs them.
@@ -90,8 +165,10 @@ For development and tests; a person never needs them.
 | `--project <folder>` | A project folder instead of a pack, read as the editor has it: `Game.project`, the scenes, `Assets` |
 | `--user-dir <folder>` | Settings and logs there instead of `%LOCALAPPDATA%\<Game>` |
 | `--game-log <file>` | The game's state as text, 20 lines a second: the editor's Play fields, with the player's screen, window, settings and the scene being played (`scene=`) in front and where the camera looks. Each script error is said once, on a line of its own after the state line: `script_error=<file>:<line>: <message>` (line breaks as spaces, at most 300 bytes after `=`); `script_errors=N` on the state line still counts them |
-| `--perf-log <file>` | Timings when the program ends, as the editor writes them |
-| `--perf-run <seconds>` | With `--perf-log`: Play starts by itself two seconds in, nobody at the controls, and the program ends after that long. It neither takes the mouse nor the keyboard's focus |
+| `--perf-log <file>` | Timings when the program ends, as the editor writes them. Since slice 6 of Milestone 12 `horde_step_ms_mean` and `_max`, the horde's part of the gameplay tick, and `horde_navigation_ms_mean` and `_max`, what of that went into finding ways round the walls. Since Milestone 12 (slice 2b) also `renderables_peak` and what instance sets drew (`instance_sets`, `instances`, `instances_drawn_mean` for the camera, `instances_casting_mean` into shadow maps, `instance_draws_mean`, `instance_uploads`). Since slice 3 also the triangles a drawn frame held, before Filament leaves out whole renderables: `object_triangles_mean` for entities, `instance_triangles_mean` for sets in the camera's view and `instance_shadow_triangles_mean` for sets casting shadows (each caster once, though the sun's shadow has 1 to 4 maps by its quality and draws a caster into each it reaches), each with a `_full_mean` saying what full detail would take, and `level_switches`, how often something changed its level of detail. A `--perf-log` or `--game-log` whose folder does not exist is refused before the window opens (Milestone 12, fix F3) |
+| `--perf-run <seconds>` | With `--perf-log`: Play starts by itself two seconds in, nobody at the controls, and the program ends after that long. It neither takes the mouse nor the keyboard's focus. Since Milestone 12 (slice 0) this Play starts the start scene anew instead of resuming the run behind the start screen, so the log holds the run's own start and first frames |
+| `--perf-ticks <n>` | With `--perf-run` (Milestone 12, slice 0): the program ends once the game has run `n` ticks, and `--perf-run`'s seconds are the most it may take. A camera that moves by ticks is then drawn over the same way however slow the frames are. The log says which ended it: `perf_run_ended_by ticks` or `seconds` |
+| `--hidden` | Only with `--perf-run` (Milestone 12, slice 0): the timed run draws at 1920 x 1080 with vsync off, whatever the game or the person set, in a window that is made hidden and never shown or focused, and shows no dialog. It reads no settings and changes none, and keeps a log file only with `--user-dir`. If the window does not come out at 1920 x 1080 the run stops with exit code 1 |
 | `--ui-map <file>` | Where the menus' controls are, for real-input runs |
 | `--capture-dir <folder>` | F12 saves the frame as the GPU drew it, `capture-<n>.ppm`. A screen capture cannot see a fullscreen window, which bypasses the desktop's compositor |
 | `--no-dialogs` | An error that stops the game goes to the log and stderr only |
@@ -125,7 +202,11 @@ places effects, so it is made each tick even with nothing to draw). A won or los
 ticks go on with nothing held, so a run always writes the lines it was asked for.
 
 A window's frames are drawn between the last two ticks (render interpolation, Milestone 10: each moving entity, debris
-and the camera at how far the clock is into the next tick), so motion is smooth at any refresh rate. A headless frame
+and the camera at how far the clock is into the next tick; Milestone 11: skinned poses, ragdolls, horde agents and
+particle emitters too, so an item attached to a joint, such as a weapon in a hand, and an emitter on a moving entity
+follow the same blend; effects a tick fires, such as footstep dust, start where that tick placed them), so motion is smooth
+at any refresh rate. A cut (a clip started with no crossfade, a jump in a clip's time, a horde agent that is new, changed
+its clip or moved more than 2 m in a tick) is drawn where it lands, never smeared across. A headless frame
 follows a whole tick and is drawn as that tick left it. Interpolation is only drawn: ticks, the state JSON and replays
 are the same with it or without it.
 
@@ -152,6 +233,10 @@ tick 95: release Sprint Fire        # not held from tick 95
 tick 120: hold move_y -1.0          # the old form for the move axes, until released
 tick 160: axis move_y 0.5 move_x 0  # the game's axes: half a stick forward, until their next statement
 tick 170-180: axis look_x 0.25      # a range: 0.25 on those ticks, 0 after
+tick 182: touch "Jump"              # the phone: JUMP tapped within the tick
+tick 184-188: touch "Fire" Reload   # fingers on two buttons on those ticks
+tick 190: stick move 0 0.5          # the touch stick half way forward, until the next stick statement
+tick 196: stick move 0 0            # the thumb lifted
 ```
 
 - `hold`, `press` and `release` take one or more of the game's actions (its `input_action` names, or without any the
@@ -169,6 +254,12 @@ tick 170-180: axis look_x 0.25      # a range: 0.25 on those ticks, 0 after
   0 is nothing. `release move_y` releases whichever of the two is held.
 - `look <x> <y>` is the mouse's movement in device units, as `Game::look` takes it, without the player's sensitivity or
   invert Y. Two looks on the same tick add up.
+- `touch "<action>"...` (Milestone 11) puts a finger on the touch buttons of those actions (the game's layout, "Touch
+  controls" above; quotes optional): on a single tick a tap (pressed, not held), over a range held, pressed on its first
+  tick. `stick move <x> <y>` puts the thumb on the touch stick at `x` (right) and `y` (forward), each -1 to 1: its axes
+  through their dead zones, and sprinting at the rim forward, as on the phone. A single tick lasts until the next
+  `stick` statement, a range ends after it; `stick move 0 0` lifts it. Both go through the game's input as the phone's
+  touches do; on a tick the stick is down its axes are the stick's.
 - A mistake stops the run before it starts, with the file and its line: `input.txt: line 2: there is no action 'Fly':
   MoveForward, ...` (the game's names are listed).
 
@@ -182,12 +273,13 @@ same value; nothing in it is a time of day, a path or a timing.
 | `tick` | Ticks played by this run (a scene load does not restart it) |
 | `run_ticks` | Ticks of the scene being played |
 | `scene`, `screen`, `paused` | The scene, the screen (`playing` or `ended` in a headless run), and whether the run is paused (a physics error pauses it) |
-| `game` | `null` for a scene without the built-in game; otherwise the HUD (`phase`, `score`, `targets_remaining`, `time_remaining`, `ammo`, `reserve`, `health`...), `grounded`, `game_ticks`, `counters`, `player` (`entity`, `position`, `velocity`, `eye`, `look`) and `standing_targets` |
+| `game` | `null` for a scene without the built-in game; otherwise the HUD (`phase`, `score`, `targets_remaining`, `time_remaining`, `ammo`, `reserve`, `health`...), `grounded`, `game_ticks`, `counters`, `player` (`entity`, `position`, `velocity`, `eye`, `look`; a kinematic player's `velocity` and `grounded` are its character mover's, Milestone 11) and `standing_targets` |
 | `entities` | Every named entity in scene order: `id`, `name`, `parent`, its own `position`, `rotation` (x y z w) and `scale`, and its `world` position |
 | `scripts` | Each script instance: `entity`, `name`, `script`, `enabled`, and `properties`, each declared property with what `self` holds now (numbers, booleans, text, `[x,y,z]`, `[r,g,b,a]`, `{"entity":id}`, `{"asset":name}`) |
+| `animators` | Every animator posed now, in scene order (Milestone 11): `entity`, `name`, `state` (its animation graph's state or the one it fades into; `""` while a clip played by a script or the game holds it; `null` without a graph), `clip` (with a graph, the heaviest clip of that state) and its `time`, `fading_from` (the clip fading out, `""` for none) and `fade` (1 when not fading), and `parameters`, the graph's by name (numbers for floats, booleans for bools and triggers; `{}` without a graph) |
 | `script_error_count`, `script_errors` | How many script errors since the start, and the newest 64 with `script`, `line`, `message`, `callback`, `entity` and `text` (as the log's `script_error=` line) |
-| `issue_count`, `issues` | What the scene being played could not do (a ragdoll or clip that failed, a script's change that could not be made, a `load_scene` that could not load): how many since the scene started, and the newest 64 |
-| `content_problems` | What the last tick's frame could not use from the content, sorted: a missing mesh, texture or material, an animator or emitter that cannot be used, no primary camera. The same text as stderr's `Content:` lines, but there each problem is said once while it lasts, and here every line has all that last for that tick |
+| `issue_count`, `issues` | What the scene being played could not do (a ragdoll or clip that failed, a script's change that could not be made, a `load_scene` that could not load) and the limits it reached (the horde full, clip events dropped; once each, Milestone 12, fix F5): how many since the scene started, and the newest 64 |
+| `content_problems` | What the last tick's frame could not use from the content, sorted: a missing mesh, texture or material, an animator or emitter that cannot be used, an animator's graph that cannot be read or names a clip its model lacks (listed for as long as the animator keeps that graph), no primary camera, an entity physics could not give a body (`Physics: <name>: <why>`, such as a hull Box3D cannot make, with Box3D's reason, or a model that cannot be used; the first 32 by name, then `Physics: <n> more entities have no body`; Milestone 12, fix F3), more particles alive than a frame draws (`Effects: more than 200000 particles...`; fix F5). The same text as stderr's `Content:` lines, but there each problem is said once while it lasts, and here every line has all that last for that tick |
 | `physics_error` | The physics error that paused the run (empty when none) |
 
 Strings are UTF-8; a byte that is not part of valid UTF-8 (from a script's text, for example) is written as U+FFFD.
@@ -200,7 +292,7 @@ Strings are UTF-8; a byte that is not part of valid UTF-8 (from a script's text,
 |---|---|
 | `<Game>.exe` | The player, renamed: it opens the pack named as itself |
 | `<Game>.pak` | `Game.project`, the scenes and the assets they use, cooked (`Engine/Package/include/engine/package/cook.h`) |
-| `materials\*.filamat` | The renderer's nine Filament materials |
+| `materials\*.filamat` | The renderer's fourteen Filament materials |
 | `vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll`, `msvcp140_2.dll` | Visual Studio's C++ runtime: the DLLs of it the player imports, as its import table names them |
 | `THIRD_PARTY_NOTICES.txt` | The licence of each library in the player, then the project's credits file (`credits` in `Game.project`) |
 | `PACKAGE_MANIFEST.txt` | Each file Package Project wrote, with its size and SHA-256 |

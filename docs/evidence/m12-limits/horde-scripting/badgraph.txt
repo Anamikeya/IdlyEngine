@@ -1,0 +1,24 @@
+states exit 0
+  animator state=None clip='Walk_Loop'
+  content: Animator on 'Man': Animation graph 'Animation/Bad.animgraph' cannot be used: Animation/Bad.animgraph: Invalid animation graph: line 69: at most 64 states; it plays its clip instead
+Content: Animator on 'Man': Animation graph 'Animation/Bad.animgraph' cannot be used: Animation/Bad.animgraph: Invalid animation graph: line 69: at most 64 states; it plays its clip instead
+transitions exit 0
+  animator state=None clip='Walk_Loop'
+  content: Animator on 'Man': Animation graph 'Animation/Bad.animgraph' cannot be used: Animation/Bad.animgraph: Invalid animation graph: line 263: at most 256 transitions; it plays its clip instead
+Content: Animator on 'Man': Animation graph 'Animation/Bad.animgraph' cannot be used: Animation/Bad.animgraph: Invalid animation graph: line 263: at most 256 transitions; it plays its clip instead
+params exit 0
+  animator state=None clip='Walk_Loop'
+  content: Animator on 'Man': Animation graph 'Animation/Bad.animgraph' cannot be used: Animation/Bad.animgraph: Invalid animation graph: line 34: at most 32 parameters; it plays its clip instead
+Content: Animator on 'Man': Animation graph 'Animation/Bad.animgraph' cannot be used: Animation/Bad.animgraph: Invalid animation graph: line 34: at most 32 parameters; it plays its clip instead
+points exit 0
+  animator state=None clip='Walk_Loop'
+  content: Animator on 'Man': Animation graph 'Animation/Bad.animgraph' cannot be used: Animation/Bad.animgraph: Invalid animation graph: line 14: blend space 's0' has more than 8 points; it plays its clip instead
+Content: Animator on 'Man': Animation graph 'Animation/Bad.animgraph' cannot be used: Animation/Bad.animgraph: Invalid animation graph: line 14: blend space 's0' has more than 8 points; it plays its clip instead
+conditions exit 0
+  animator state=None clip='Walk_Loop'
+  content: Animator on 'Man': Animation graph 'Animation/Bad.animgraph' cannot be used: Animation/Bad.animgraph: Invalid animation graph: line 7: at most 8 conditions; it plays its clip instead
+Content: Animator on 'Man': Animation graph 'Animation/Bad.animgraph' cannot be used: Animation/Bad.animgraph: Invalid animation graph: line 7: at most 8 conditions; it plays its clip instead
+bytes exit 0
+  animator state=None clip='Walk_Loop'
+  content: Animator on 'Man': Animation graph 'Animation/Bad.animgraph' cannot be used: Animation/Bad.animgraph: Invalid animation graph: line 654: the file is larger than 64 KiB; it plays its clip instead
+Content: Animator on 'Man': Animation graph 'Animation/Bad.animgraph' cannot be used: Animation/Bad.animgraph: Invalid animation graph: line 654: the file is larger than 64 KiB; it plays its clip instead

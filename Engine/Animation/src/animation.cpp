@@ -1,5 +1,7 @@
 #include "engine/animation/animation.h"
 
+#include <engine/assets/importers.h>
+
 #include <ozz/animation/offline/additive_animation_builder.h>
 #include <ozz/animation/offline/animation_builder.h>
 #include <ozz/animation/offline/raw_animation.h>
@@ -33,8 +35,12 @@ constexpr double max_step = 10;
 // ozz blends rotation keys with nlerp, which lags glTF's slerp between keys far apart (0.9 degrees a quarter of the
 // way through a quarter turn). Keys are added so no segment turns more than this, where nlerp is within 0.001 degrees.
 constexpr double max_segment_turn = 0.2;
-constexpr std::size_t max_queued_events = 1024;
 constexpr std::size_t max_crossed = 64;
+constexpr std::size_t max_queued_issues = 256;
+// A graph animator blends at most this many states at once (plan 2.2); pushing another drops the lightest older one.
+constexpr std::size_t max_fading_states = 3;
+// Exit times are sums of fixed steps: 66 steps of 1/60 s fall a hair short of 1.1 s.
+constexpr double exit_tolerance = 1e-9;
 
 bool finite(std::span<const float> values)
 {
@@ -508,6 +514,310 @@ struct Buffers {
 	}
 };
 
+// ---- Animation graphs at run time (Milestone 11, plan 2.2) ----
+
+struct Slot {
+	ozz::vector<ozz::math::SoaTransform> locals;
+	ozz::animation::SamplingJob::Context context;
+	explicit Slot(const ozz::animation::Skeleton& skeleton)
+		: locals(static_cast<std::size_t>(skeleton.num_soa_joints())), context(skeleton.num_joints())
+	{
+	}
+};
+
+struct GraphPoint {
+	int clip = -1; // In the clip set; -1 when the model has no clip of that name.
+	double value = 0, speed = 1;
+};
+
+// A graph state bound to a clip set. A clip state is one point.
+struct GraphState {
+	std::string name;
+	bool blend = false, loop = true, sync = false;
+	bool resting = false; // A clip is missing: the state holds the rest pose.
+	int param = -1;       // Blend spaces: the float parameter.
+	std::vector<GraphPoint> points;
+};
+
+struct GraphCondition {
+	int param = 0;
+	assets::AnimCompare compare = assets::AnimCompare::Set;
+	double value = 0;
+};
+
+struct GraphTransition {
+	int to = 0;
+	double blend = 0;
+	assets::AnimExit exit = assets::AnimExit::None;
+	double exit_value = 0;
+	std::vector<GraphCondition> conditions;
+};
+
+// A state on the fade stack.
+struct GraphEntry {
+	int state = -1;         // -1: a clip `play` started.
+	int clip = -1;          // That clip, and whether it loops.
+	bool loop = true;
+	double elapsed = 0;     // Seconds as the target or fading.
+	double phase = 0;       // Synced blend spaces: the shared normalized phase.
+	double base = 1;        // Its share of what the target does not take, fixed when a newer state was pushed.
+	std::vector<double> times; // Per point, in its clip.
+	bool fresh = true;      // Not advanced yet: an event at its start still fires.
+};
+
+struct Graph {
+	std::vector<assets::AnimGraphParam> params;
+	std::vector<double> values; // Per parameter; bools and triggers 0 or 1.
+	std::vector<GraphState> states;
+	std::vector<GraphTransition> any;
+	std::vector<std::vector<GraphTransition>> own; // Per state, in file order.
+	int start = 0;
+	std::vector<GraphEntry> stack; // Oldest first; the last is the target.
+	double fade = 0, fade_elapsed = 0; // The target's weight ramp while fade > 0.
+	bool cut = false; // A state pushed with no blend since the last pose: drawn where it lands (render interpolation).
+};
+
+int find_index(const auto& items, std::string_view name)
+{
+	for (std::size_t i = 0; i < items.size(); ++i) {
+		if (items[i].name == name) {
+			return static_cast<int>(i);
+		}
+	}
+	return -1;
+}
+
+// The graph checked and its clip names looked up in `clips`. Null when the graph is not valid.
+std::unique_ptr<Graph> bind_graph(const assets::AnimGraphData& data, const ClipSet& clips, std::vector<std::string>& issues)
+{
+	if (const auto valid = assets::validate_animgraph(data); !valid) {
+		issues.push_back("its animation graph cannot be used: " + valid.error().message);
+		return nullptr;
+	}
+	auto g = std::make_unique<Graph>();
+	g->params = data.params;
+	for (const auto& p : data.params) {
+		g->values.push_back(p.type == assets::AnimParamType::Trigger ? 0.0 : p.initial);
+	}
+	const auto clip_of = [&](const assets::AnimGraphState& state, const std::string& name, GraphState& out) {
+		const auto found = clips.find(name);
+		if (!found) {
+			issues.push_back("state '" + state.name + "': clip '" + name + "' is not in the model, so the state holds the rest pose");
+			out.resting = true;
+			return -1;
+		}
+		return static_cast<int>(*found);
+	};
+	for (const auto& state : data.states) {
+		GraphState out;
+		out.name = state.name;
+		out.loop = state.loop;
+		if (state.kind == assets::AnimStateKind::Blend1D) {
+			out.blend = true;
+			out.sync = state.sync;
+			out.param = find_index(data.params, state.param);
+			for (const auto& point : state.points) {
+				out.points.push_back({clip_of(state, point.clip, out), point.value, point.speed});
+			}
+		} else {
+			out.points.push_back({clip_of(state, state.clip, out), 0.0, state.speed});
+		}
+		g->states.push_back(std::move(out));
+	}
+	g->own.resize(g->states.size());
+	for (const auto& t : data.transitions) {
+		GraphTransition out;
+		out.to = find_index(data.states, t.to);
+		out.blend = t.blend.value_or(data.blend);
+		out.exit = t.exit;
+		out.exit_value = t.exit_value;
+		for (const auto& c : t.conditions) {
+			out.conditions.push_back({find_index(data.params, c.param), c.compare, c.value});
+		}
+		if (t.from_any()) {
+			g->any.push_back(std::move(out));
+		} else {
+			g->own[static_cast<std::size_t>(find_index(data.states, t.from))].push_back(std::move(out));
+		}
+	}
+	g->start = std::max(find_index(data.states, data.start), 0);
+	return g;
+}
+
+std::size_t point_count(const Graph& g, const GraphEntry& e)
+{
+	return e.state < 0 ? 1 : g.states[static_cast<std::size_t>(e.state)].points.size();
+}
+
+int point_clip(const Graph& g, const GraphEntry& e, std::size_t point)
+{
+	if (e.state < 0) {
+		return e.clip;
+	}
+	const auto& state = g.states[static_cast<std::size_t>(e.state)];
+	return state.resting ? -1 : state.points[point].clip;
+}
+
+double point_speed(const Graph& g, const GraphEntry& e, std::size_t point)
+{
+	return e.state < 0 ? 1.0 : g.states[static_cast<std::size_t>(e.state)].points[point].speed;
+}
+
+bool entry_loop(const Graph& g, const GraphEntry& e)
+{
+	return e.state < 0 ? e.loop : g.states[static_cast<std::size_t>(e.state)].loop;
+}
+
+bool entry_sync(const Graph& g, const GraphEntry& e)
+{
+	return e.state >= 0 && g.states[static_cast<std::size_t>(e.state)].blend && g.states[static_cast<std::size_t>(e.state)].sync;
+}
+
+// Each point's share of its state: piecewise linear between the two neighbours of the parameter, clamped at the ends.
+std::vector<double> point_weights(const Graph& g, const GraphEntry& e)
+{
+	const std::size_t n = point_count(g, e);
+	std::vector<double> w(n, 0.0);
+	if (n == 1) {
+		w[0] = 1;
+		return w;
+	}
+	const auto& state = g.states[static_cast<std::size_t>(e.state)];
+	const auto& p = state.points;
+	const double x = g.values[static_cast<std::size_t>(state.param)];
+	if (!(x > p.front().value)) {
+		w.front() = 1;
+	} else if (x >= p.back().value) {
+		w.back() = 1;
+	} else {
+		for (std::size_t i = 0; i + 1 < n; ++i) {
+			if (x < p[i + 1].value) {
+				const double t = (x - p[i].value) / (p[i + 1].value - p[i].value);
+				w[i] = 1 - t;
+				w[i + 1] = t;
+				break;
+			}
+		}
+	}
+	return w;
+}
+
+// The heaviest point; the first of equals.
+std::size_t heaviest(const std::vector<double>& weights)
+{
+	std::size_t h = 0;
+	for (std::size_t i = 1; i < weights.size(); ++i) {
+		if (weights[i] > weights[h]) {
+			h = i;
+		}
+	}
+	return h;
+}
+
+// Each state's weight on the stack: the target its ramp, the older ones their shares of the rest. They sum to 1.
+std::vector<double> entry_weights(const Graph& g)
+{
+	std::vector<double> w(g.stack.size(), 0.0);
+	if (w.empty()) {
+		return w;
+	}
+	const double target = g.fade > 0 ? std::clamp(g.fade_elapsed / g.fade, 0.0, 1.0) : 1.0;
+	for (std::size_t i = 0; i + 1 < w.size(); ++i) {
+		w[i] = g.stack[i].base * (1 - target);
+	}
+	w.back() = target;
+	return w;
+}
+
+GraphEntry make_entry(const Graph& g, int state)
+{
+	GraphEntry e;
+	e.state = state;
+	e.times.assign(point_count(g, e), 0.0);
+	return e;
+}
+
+// Makes `e` the target, fading in over `blend` seconds (0 cuts). The states fading out keep the weights they have now
+// as their shares, so nothing jumps; past max_fading_states the lightest older one goes.
+void push(Graph& g, GraphEntry e, double blend)
+{
+	if (!(blend > 0) || g.stack.empty()) {
+		g.stack.clear();
+		g.stack.push_back(std::move(e));
+		g.fade = g.fade_elapsed = 0;
+		g.cut = true;
+		return;
+	}
+	const auto w = entry_weights(g);
+	for (std::size_t i = 0; i < w.size(); ++i) {
+		g.stack[i].base = w[i];
+	}
+	std::erase_if(g.stack, [](const GraphEntry& old) { return !(old.base > 0); });
+	bool dropped = false;
+	while (g.stack.size() >= max_fading_states) {
+		std::size_t lightest = 0;
+		for (std::size_t i = 1; i < g.stack.size(); ++i) {
+			if (g.stack[i].base < g.stack[lightest].base) {
+				lightest = i;
+			}
+		}
+		g.stack.erase(g.stack.begin() + static_cast<std::ptrdiff_t>(lightest));
+		dropped = true;
+	}
+	if (dropped) {
+		double sum = 0;
+		for (const auto& old : g.stack) {
+			sum += old.base;
+		}
+		for (auto& old : g.stack) {
+			old.base = sum > 0 ? old.base / sum : 1.0 / static_cast<double>(g.stack.size());
+		}
+	}
+	g.stack.push_back(std::move(e));
+	g.fade = blend;
+	g.fade_elapsed = 0;
+}
+
+void reset_graph(Graph& g)
+{
+	for (std::size_t i = 0; i < g.params.size(); ++i) {
+		g.values[i] = g.params[i].type == assets::AnimParamType::Trigger ? 0.0 : g.params[i].initial;
+	}
+	g.stack.clear();
+	g.stack.push_back(make_entry(g, g.start));
+	g.fade = g.fade_elapsed = 0;
+}
+
+double wrap_phase(double phase, bool loop)
+{
+	if (!loop) {
+		return std::clamp(phase, 0.0, 1.0);
+	}
+	const double f = phase - std::floor(phase);
+	return f >= 1 ? 0 : f;
+}
+
+bool compare(double value, const GraphCondition& c)
+{
+	switch (c.compare) {
+	case assets::AnimCompare::Set:
+		return value != 0;
+	case assets::AnimCompare::Less:
+		return value < c.value;
+	case assets::AnimCompare::LessEqual:
+		return value <= c.value;
+	case assets::AnimCompare::Greater:
+		return value > c.value;
+	case assets::AnimCompare::GreaterEqual:
+		return value >= c.value;
+	case assets::AnimCompare::Equal:
+		return value == c.value;
+	case assets::AnimCompare::NotEqual:
+		return value != c.value;
+	}
+	return false;
+}
+
 struct Instance {
 	std::shared_ptr<const ClipSet> clips;
 	std::string authored_clip;
@@ -529,10 +839,30 @@ struct Instance {
 	Pose pose;
 	Pose previous_pose; // Before the last update, for how fast the pose moves (D7).
 	bool dirty = true;
+	// Render interpolation (Milestone 11): `cut` says previous_pose to pose is a jump, never drawn between; `cut_next`
+	// that the next pose made is one (a play() with no crossfade). The blend drawn, kept per tick and alpha.
+	bool cut = false, cut_next = false;
+	mutable PoseBlend drawn;
+	// An animation graph (Milestone 11): its data as given, bound to the clips; null without one.
+	std::shared_ptr<const assets::AnimGraphData> graph_data;
+	std::unique_ptr<Graph> graph;
+	bool graph_held = false;
+	std::vector<std::unique_ptr<Slot>> slots; // Sampling buffers for a graph's layers, grown as needed.
 };
 
 const ClipSet::Impl& set_of(const Instance& inst) { return inst.clips->impl(); }
 const Rig::Impl& rig_of(const Instance& inst) { return set_of(inst).rig->impl(); }
+
+// Whether a cut waits for the next pose made (a play() or a graph's state with no blend), forgetting it.
+bool take_cut(Instance& inst)
+{
+	const bool cut = inst.cut_next || (inst.graph && inst.graph->cut);
+	inst.cut_next = false;
+	if (inst.graph) {
+		inst.graph->cut = false;
+	}
+	return cut;
+}
 
 double clip_duration(const Instance& inst, int clip)
 {
@@ -571,6 +901,120 @@ void reset(Instance& inst)
 	inst.layered = Layered{};
 	inst.paused = false;
 	inst.dirty = true;
+	if (inst.graph) {
+		// The graph, not the authored clip, picks what plays.
+		inst.current = Layer{};
+		reset_graph(*inst.graph);
+	}
+}
+
+// Advances one state on the stack; returns how far its heaviest point's clip time moved (unwrapped), for its events.
+double advance_entry(const Instance& inst, const Graph& g, GraphEntry& e, const std::vector<double>& weights, double dt)
+{
+	const double mult = inst.speed;
+	const bool loop = entry_loop(g, e);
+	const std::size_t h = heaviest(weights);
+	double moved = 0;
+	if (entry_sync(g, e)) {
+		// The state's length is the blend of its clips' lengths, so every point keeps one normalized phase.
+		double length = 0;
+		for (std::size_t i = 0; i < e.times.size(); ++i) {
+			const double d = clip_duration(inst, point_clip(g, e, i));
+			if (d > 0) {
+				length += weights[i] * d / point_speed(g, e, i);
+			}
+		}
+		const double step = length > 0 ? dt * mult / length : 0.0;
+		e.phase = wrap_phase(e.phase + step, loop);
+		for (std::size_t i = 0; i < e.times.size(); ++i) {
+			e.times[i] = e.phase * clip_duration(inst, point_clip(g, e, i));
+		}
+		moved = step * clip_duration(inst, point_clip(g, e, h));
+	} else {
+		for (std::size_t i = 0; i < e.times.size(); ++i) {
+			const double step = dt * mult * point_speed(g, e, i);
+			e.times[i] = wrap(e.times[i] + step, clip_duration(inst, point_clip(g, e, i)), loop);
+			if (i == h) {
+				moved = step;
+			}
+		}
+	}
+	// `exit` counts playback seconds, so a slowed animator leaves when as much of its clip has played.
+	e.elapsed += dt * std::abs(mult);
+	return moved;
+}
+
+bool transition_holds(const Instance& inst, const Graph& g, const GraphTransition& t)
+{
+	const auto& e = g.stack.back();
+	if (t.exit == assets::AnimExit::Seconds && e.elapsed + exit_tolerance < t.exit_value) {
+		return false;
+	}
+	if (t.exit == assets::AnimExit::Ratio) {
+		const double d = clip_duration(inst, point_clip(g, e, 0));
+		const double ratio = d > 0 && !e.times.empty() ? e.times[0] / d : 1.0;
+		if (ratio + exit_tolerance < t.exit_value) {
+			return false;
+		}
+	}
+	return std::all_of(t.conditions.begin(), t.conditions.end(),
+		[&](const GraphCondition& c) { return compare(g.values[static_cast<std::size_t>(c.param)], c); });
+}
+
+void clear_triggers(Graph& g)
+{
+	for (std::size_t i = 0; i < g.params.size(); ++i) {
+		if (g.params[i].type == assets::AnimParamType::Trigger) {
+			g.values[i] = 0;
+		}
+	}
+}
+
+// Takes at most one transition (`any` first, never into the target state; then the target's own), then clears triggers.
+void evaluate(const Instance& inst, Graph& g)
+{
+	const int target = g.stack.back().state;
+	const GraphTransition* taken = nullptr;
+	for (const auto& t : g.any) {
+		if (t.to != target && transition_holds(inst, g, t)) {
+			taken = &t;
+			break;
+		}
+	}
+	if (!taken && target >= 0) {
+		for (const auto& t : g.own[static_cast<std::size_t>(target)]) {
+			if (transition_holds(inst, g, t)) {
+				taken = &t;
+				break;
+			}
+		}
+	}
+	if (taken) {
+		push(g, make_entry(g, taken->to), taken->blend);
+	}
+	clear_triggers(g);
+}
+
+// What a graph animator blends now, oldest state first: (stack entry, point, weight) with weight above 0.
+struct LayerRef {
+	std::size_t entry = 0, point = 0;
+	double weight = 0;
+};
+
+std::vector<LayerRef> graph_layers(const Graph& g)
+{
+	std::vector<LayerRef> out;
+	const auto ew = entry_weights(g);
+	for (std::size_t i = 0; i < g.stack.size(); ++i) {
+		const auto pw = point_weights(g, g.stack[i]);
+		for (std::size_t p = 0; p < pw.size(); ++p) {
+			const double w = ew[i] * pw[p];
+			if (w > 0) {
+				out.push_back({i, p, w});
+			}
+		}
+	}
+	return out;
 }
 
 double layered_envelope(const Instance& inst, double duration)
@@ -587,6 +1031,28 @@ double layered_envelope(const Instance& inst, double duration)
 struct AnimationSystem::Impl {
 	std::map<std::uint64_t, Instance> instances;
 	std::vector<AnimationEvent> events;
+	std::uint64_t dropped_events = 0;
+	std::vector<AnimationIssue> issues;
+
+	void issue(std::uint64_t entity, std::string message)
+	{
+		if (issues.size() < max_queued_issues) {
+			issues.push_back({entity, std::move(message)});
+		}
+	}
+
+	// The animator's graph, or an error naming why there is none.
+	Result<Instance*> graph_of(std::uint64_t entity)
+	{
+		auto* inst = find(entity);
+		if (!inst) {
+			return fail(ErrorCode::NotFound, "the entity has no animator");
+		}
+		if (!inst->graph) {
+			return fail(ErrorCode::NotFound, "the animator has no animation graph");
+		}
+		return inst;
+	}
 
 	void queue(std::uint64_t entity, const Instance& inst, int clip, const std::vector<std::size_t>& crossed)
 	{
@@ -595,21 +1061,57 @@ struct AnimationSystem::Impl {
 			events.push_back({entity, set_of(inst).clips[c].name, inst.event_names[c][i], inst.event_times[c][i]});
 		}
 		if (events.size() > max_queued_events) {
+			dropped_events += events.size() - max_queued_events;
 			events.erase(events.begin(), events.begin() + static_cast<std::ptrdiff_t>(events.size() - max_queued_events));
+		}
+	}
+
+	void advance_graph(std::uint64_t entity, Instance& inst, double dt)
+	{
+		auto& g = *inst.graph;
+		if (inst.graph_held) {
+			// Held (a ragdoll): nothing set meanwhile is acted on later, so a trigger lasts this update only.
+			clear_triggers(g);
+		} else {
+			evaluate(inst, g);
+		}
+		for (std::size_t i = 0; i < g.stack.size(); ++i) {
+			auto& e = g.stack[i];
+			const auto weights = point_weights(g, e);
+			const std::size_t h = heaviest(weights);
+			const int clip = point_clip(g, e, h);
+			const double from = e.times[h];
+			const double moved = advance_entry(inst, g, e, weights, dt);
+			// Only the reported clip (the target's heaviest point) is heard: a footstep once, not once per point.
+			if (i + 1 == g.stack.size() && clip >= 0) {
+				queue(entity, inst, clip, crossed_events(inst.event_times[static_cast<std::size_t>(clip)], from, moved,
+					clip_duration(inst, clip), entry_loop(g, e), e.fresh));
+			}
+			e.fresh = false;
+		}
+		if (g.fade > 0) {
+			g.fade_elapsed += dt;
+			if (g.fade_elapsed >= g.fade) {
+				g.stack.erase(g.stack.begin(), g.stack.end() - 1);
+				g.stack.back().base = 1;
+				g.fade = g.fade_elapsed = 0;
+			}
 		}
 	}
 
 	void advance(std::uint64_t entity, Instance& inst, double dt)
 	{
 		const double step = dt * inst.speed;
-		if (auto& c = inst.current; c.clip >= 0) {
+		if (inst.graph) {
+			advance_graph(entity, inst, dt);
+		} else if (auto& c = inst.current; c.clip >= 0) {
 			const double duration = clip_duration(inst, c.clip);
 			queue(entity, inst, c.clip,
 				crossed_events(inst.event_times[static_cast<std::size_t>(c.clip)], c.time, step, duration, c.loop, c.fresh));
 			c.time = wrap(c.time + step, duration, c.loop);
 			c.fresh = false;
 		}
-		if (inst.fade > 0) {
+		if (!inst.graph && inst.fade > 0) {
 			auto& p = inst.previous;
 			p.time = wrap(p.time + step, clip_duration(inst, p.clip), p.loop);
 			inst.fade_elapsed += dt;
@@ -652,18 +1154,23 @@ struct AnimationSystem::Impl {
 		ozz::animation::BlendingJob::Layer layers[2];
 		ozz::animation::BlendingJob::Layer additive[1];
 		int count = 0, additive_count = 0;
-		const double w = inst.fade > 0 ? std::clamp(inst.fade_elapsed / inst.fade, 0.0, 1.0) : 1.0;
-		if (inst.current.clip >= 0) {
-			sample(inst, inst.current.clip, inst.current.time, false, b.current_context, b.current);
-			layers[count].transform = ozz::make_span(std::as_const(b.current));
+		std::vector<ozz::animation::BlendingJob::Layer> state_layers;
+		if (inst.graph) {
+			state_layers = sample_graph(inst);
 		} else {
-			layers[count].transform = skeleton.joint_rest_poses();
-		}
-		layers[count++].weight = static_cast<float>(w);
-		if (inst.fade > 0 && inst.previous.clip >= 0) {
-			sample(inst, inst.previous.clip, inst.previous.time, false, b.previous_context, b.previous);
-			layers[count].transform = ozz::make_span(std::as_const(b.previous));
-			layers[count++].weight = static_cast<float>(1 - w);
+			const double w = inst.fade > 0 ? std::clamp(inst.fade_elapsed / inst.fade, 0.0, 1.0) : 1.0;
+			if (inst.current.clip >= 0) {
+				sample(inst, inst.current.clip, inst.current.time, false, b.current_context, b.current);
+				layers[count].transform = ozz::make_span(std::as_const(b.current));
+			} else {
+				layers[count].transform = skeleton.joint_rest_poses();
+			}
+			layers[count++].weight = static_cast<float>(w);
+			if (inst.fade > 0 && inst.previous.clip >= 0) {
+				sample(inst, inst.previous.clip, inst.previous.time, false, b.previous_context, b.previous);
+				layers[count].transform = ozz::make_span(std::as_const(b.previous));
+				layers[count++].weight = static_cast<float>(1 - w);
+			}
 		}
 		if (const auto& l = inst.layered; l.clip >= 0) {
 			sample(inst, l.clip, l.time, true, b.layered_context, b.layered);
@@ -672,7 +1179,8 @@ struct AnimationSystem::Impl {
 			additive_count = 1;
 		}
 		ozz::animation::BlendingJob blend;
-		blend.layers = ozz::span<const ozz::animation::BlendingJob::Layer>(layers, static_cast<std::size_t>(count));
+		blend.layers = inst.graph ? ozz::span<const ozz::animation::BlendingJob::Layer>(state_layers.data(), state_layers.size())
+								  : ozz::span<const ozz::animation::BlendingJob::Layer>(layers, static_cast<std::size_t>(count));
 		blend.additive_layers = ozz::span<const ozz::animation::BlendingJob::Layer>(additive, static_cast<std::size_t>(additive_count));
 		blend.rest_pose = skeleton.joint_rest_poses();
 		blend.output = ozz::make_span(b.blended);
@@ -692,6 +1200,39 @@ struct AnimationSystem::Impl {
 		}
 		inst.pose = std::move(pose);
 		inst.dirty = false;
+	}
+
+	// Samples every clip a graph animator blends into its own slot; a missing clip is the rest pose.
+	static std::vector<ozz::animation::BlendingJob::Layer> sample_graph(Instance& inst)
+	{
+		const auto& skeleton = *rig_of(inst).skeleton;
+		const auto& g = *inst.graph;
+		std::vector<ozz::animation::BlendingJob::Layer> out;
+		std::size_t slot = 0;
+		for (const auto& ref : graph_layers(g)) {
+			const auto& e = g.stack[ref.entry];
+			ozz::animation::BlendingJob::Layer layer;
+			layer.weight = static_cast<float>(ref.weight);
+			const int clip = point_clip(g, e, ref.point);
+			if (clip < 0) {
+				layer.transform = skeleton.joint_rest_poses();
+			} else {
+				if (slot == inst.slots.size()) {
+					inst.slots.push_back(std::make_unique<Slot>(skeleton));
+				}
+				auto& s = *inst.slots[slot++];
+				sample(inst, clip, e.times[ref.point], false, s.context, s.locals);
+				layer.transform = ozz::make_span(std::as_const(s.locals));
+			}
+			out.push_back(layer);
+		}
+		if (out.empty()) {
+			ozz::animation::BlendingJob::Layer rest;
+			rest.transform = skeleton.joint_rest_poses();
+			rest.weight = 1;
+			out.push_back(rest);
+		}
+		return out;
 	}
 
 	static void solve(Instance& inst)
@@ -769,19 +1310,34 @@ void AnimationSystem::set_animators(std::span<const AnimatorInput> animators)
 			inst = std::move(found->second);
 		}
 		const bool new_clips = inst.clips != input.clips;
-		const bool restart = new_clips || inst.authored_clip != input.clip || inst.authored_loop != input.loop ||
-			inst.authored_start != input.start_time;
+		const bool new_graph = inst.graph_data != input.graph;
+		const double start_time = std::isfinite(input.start_time) ? std::max(input.start_time, 0.0) : 0.0;
+		const bool new_authored = inst.authored_clip != input.clip || inst.authored_loop != input.loop || inst.authored_start != start_time;
 		if (new_clips) {
 			const bool new_rig = !inst.clips || inst.clips->rig() != input.clips->rig();
 			inst.clips = input.clips;
 			if (new_rig) {
 				inst.buffers = std::make_unique<Buffers>(*input.clips->rig()->impl().skeleton);
 				inst.chains.clear();
+				inst.slots.clear();
+			}
+		}
+		if (new_clips || new_graph) {
+			inst.graph_data = input.graph;
+			inst.graph.reset();
+			if (input.graph) {
+				std::vector<std::string> problems;
+				inst.graph = bind_graph(*input.graph, *inst.clips, problems);
+				for (auto& message : problems) {
+					impl_->issue(input.entity, std::move(message));
+				}
 			}
 		}
 		inst.authored_clip = input.clip;
 		inst.authored_loop = input.loop;
-		inst.authored_start = std::isfinite(input.start_time) ? std::max(input.start_time, 0.0) : 0.0;
+		inst.authored_start = start_time;
+		// A graph, not the authored clip, picks what a graph animator plays, so editing that clip does not restart it.
+		const bool restart = new_clips || new_graph || (new_authored && !inst.graph);
 		if (new_clips || inst.events != input.events) {
 			inst.events = input.events;
 			index_events(inst);
@@ -795,12 +1351,15 @@ void AnimationSystem::set_animators(std::span<const AnimatorInput> animators)
 			inst.world = input.world;
 			inst.dirty = inst.dirty || !inst.chains.empty();
 		}
+		const bool jumped = take_cut(inst);
 		if (inst.dirty) {
 			Impl::compute(inst);
 		}
 		// Starting again is a jump, not movement.
 		if (restart || !inst.previous_pose) {
 			inst.previous_pose = inst.pose;
+		} else if (jumped) {
+			inst.cut = true; // A cut asked for since the tick, posed now: drawn where it lands.
 		}
 		next.emplace(input.entity, std::move(inst));
 	}
@@ -818,6 +1377,7 @@ void AnimationSystem::update(double seconds)
 		if (inst.dirty) {
 			Impl::compute(inst);
 		}
+		inst.cut = take_cut(inst);
 	}
 }
 
@@ -828,6 +1388,8 @@ void AnimationSystem::restart()
 		reset(inst);
 		Impl::compute(inst);
 		inst.previous_pose = inst.pose;
+		(void)take_cut(inst);
+		inst.cut = false;
 	}
 	impl_->events.clear();
 }
@@ -842,6 +1404,18 @@ Pose AnimationSystem::previous_pose(std::uint64_t entity) const
 {
 	const auto* inst = impl_->find(entity);
 	return inst ? inst->previous_pose : nullptr;
+}
+
+Pose AnimationSystem::drawn_pose(std::uint64_t entity, double alpha) const
+{
+	const auto* inst = impl_->find(entity);
+	if (!inst) {
+		return nullptr;
+	}
+	if (!(alpha < 1) || inst->cut || !inst->previous_pose || inst->previous_pose == inst->pose) {
+		return inst->pose;
+	}
+	return inst->drawn.at(inst->previous_pose, inst->pose, alpha);
 }
 
 std::optional<JointMatrix> AnimationSystem::joint_model(std::uint64_t entity, std::string_view joint) const
@@ -874,7 +1448,46 @@ std::optional<AnimatorStatus> AnimationSystem::status(std::uint64_t entity) cons
 	}
 	const auto& set = *inst->clips;
 	AnimatorStatus s;
-	if (inst->current.clip >= 0) {
+	if (inst->graph) {
+		const auto& g = *inst->graph;
+		s.graph = true;
+		s.graph_held = inst->graph_held;
+		const auto& target = g.stack.back();
+		if (target.state >= 0) {
+			s.state = g.states[static_cast<std::size_t>(target.state)].name;
+		}
+		const auto weights = point_weights(g, target);
+		const std::size_t h = heaviest(weights);
+		if (const int clip = point_clip(g, target, h); clip >= 0) {
+			s.clip = set.name(static_cast<std::size_t>(clip));
+			s.time = target.times[h];
+			s.duration = set.duration(static_cast<std::size_t>(clip));
+		}
+		s.loop = entry_loop(g, target);
+		const auto ew = entry_weights(g);
+		if (g.stack.size() > 1) {
+			std::size_t from = 0;
+			for (std::size_t i = 1; i + 1 < g.stack.size(); ++i) {
+				if (ew[i] >= ew[from]) {
+					from = i;
+				}
+			}
+			const auto& fading = g.stack[from];
+			if (const int clip = point_clip(g, fading, heaviest(point_weights(g, fading))); clip >= 0) {
+				s.fading_from = set.name(static_cast<std::size_t>(clip));
+			}
+			s.fade = ew.back();
+		}
+		for (std::size_t i = 0; i < g.params.size(); ++i) {
+			s.params.push_back({g.params[i].name, g.params[i].type, g.values[i]});
+		}
+		for (const auto& ref : graph_layers(g)) {
+			const auto& e = g.stack[ref.entry];
+			const int clip = point_clip(g, e, ref.point);
+			s.layers.push_back({e.state >= 0 ? g.states[static_cast<std::size_t>(e.state)].name : std::string{},
+				clip >= 0 ? set.name(static_cast<std::size_t>(clip)) : std::string{}, ref.weight, e.times[ref.point]});
+		}
+	} else if (inst->current.clip >= 0) {
 		s.clip = set.name(static_cast<std::size_t>(inst->current.clip));
 		s.time = inst->current.time;
 		s.duration = set.duration(static_cast<std::size_t>(inst->current.clip));
@@ -883,7 +1496,7 @@ std::optional<AnimatorStatus> AnimationSystem::status(std::uint64_t entity) cons
 	s.speed = inst->speed;
 	s.playing = inst->playing;
 	s.paused = inst->paused;
-	if (inst->fade > 0 && inst->previous.clip >= 0) {
+	if (!inst->graph && inst->fade > 0 && inst->previous.clip >= 0) {
 		s.fading_from = set.name(static_cast<std::size_t>(inst->previous.clip));
 		s.fade = std::clamp(inst->fade_elapsed / inst->fade, 0.0, 1.0);
 	}
@@ -907,6 +1520,27 @@ Stats AnimationSystem::stats() const
 }
 
 std::vector<AnimationEvent> AnimationSystem::take_events() { return std::exchange(impl_->events, {}); }
+std::uint64_t AnimationSystem::dropped_events() const { return impl_->dropped_events; }
+std::vector<AnimationIssue> AnimationSystem::take_issues() { return std::exchange(impl_->issues, {}); }
+
+std::vector<std::pair<std::uint64_t, std::shared_ptr<const assets::AnimGraphData>>> AnimationSystem::graphs() const
+{
+	std::vector<std::pair<std::uint64_t, std::shared_ptr<const assets::AnimGraphData>>> found;
+	for (const auto& [entity, inst] : impl_->instances) {
+		if (inst.graph) {
+			found.emplace_back(entity, inst.graph_data);
+		}
+	}
+	return found;
+}
+
+bool AnimationSystem::contains(std::uint64_t entity) const { return impl_->find(entity) != nullptr; }
+
+std::shared_ptr<const assets::AnimGraphData> AnimationSystem::graph(std::uint64_t entity) const
+{
+	const auto* inst = impl_->find(entity);
+	return inst && inst->graph ? inst->graph_data : nullptr;
+}
 
 Result<void> AnimationSystem::play(std::uint64_t entity, std::string_view clip, double blend_seconds, bool loop)
 {
@@ -921,6 +1555,16 @@ Result<void> AnimationSystem::play(std::uint64_t entity, std::string_view clip, 
 	if (!std::isfinite(blend_seconds) || blend_seconds < 0 || blend_seconds > 10) {
 		return fail(ErrorCode::InvalidArgument, "a crossfade lasts 0 to 10 seconds");
 	}
+	if (inst->graph) {
+		// The clip holds the animator, as a state of its own, until set_state or an `any` transition (decision 4).
+		GraphEntry e;
+		e.clip = static_cast<int>(*found);
+		e.loop = loop;
+		e.times.assign(1, 0.0);
+		push(*inst->graph, std::move(e), blend_seconds);
+		inst->dirty = true;
+		return {};
+	}
 	if (blend_seconds > 0 && inst->current.clip >= 0) {
 		inst->previous = inst->current;
 		inst->fade = blend_seconds;
@@ -928,6 +1572,7 @@ Result<void> AnimationSystem::play(std::uint64_t entity, std::string_view clip, 
 	} else {
 		inst->previous = Layer{};
 		inst->fade = inst->fade_elapsed = 0;
+		inst->cut_next = true;
 	}
 	inst->current = Layer{static_cast<int>(*found), 0, loop, true};
 	inst->dirty = true;
@@ -958,6 +1603,38 @@ Result<void> AnimationSystem::set_time(std::uint64_t entity, double seconds)
 	if (!inst) {
 		return fail(ErrorCode::NotFound, "the entity has no animator");
 	}
+	if (inst->graph) {
+		auto& g = *inst->graph;
+		auto& e = g.stack.back();
+		const std::size_t h = heaviest(point_weights(g, e));
+		const int clip = point_clip(g, e, h);
+		if (clip < 0) {
+			return fail(ErrorCode::InvalidState, "no clip is playing");
+		}
+		if (!std::isfinite(seconds)) {
+			return fail(ErrorCode::InvalidArgument, "the time must be finite");
+		}
+		const bool loop = entry_loop(g, e);
+		if (entry_sync(g, e)) {
+			const double d = clip_duration(*inst, clip);
+			e.phase = d > 0 ? wrap_phase(seconds / d, loop) : 0.0;
+			for (std::size_t i = 0; i < e.times.size(); ++i) {
+				e.times[i] = e.phase * clip_duration(*inst, point_clip(g, e, i));
+			}
+		} else {
+			for (std::size_t i = 0; i < e.times.size(); ++i) {
+				e.times[i] = wrap(seconds, clip_duration(*inst, point_clip(g, e, i)), loop);
+			}
+		}
+		e.fresh = false;
+		g.stack.erase(g.stack.begin(), g.stack.end() - 1);
+		g.stack.back().base = 1;
+		g.fade = g.fade_elapsed = 0;
+		Impl::compute(*inst);
+		(void)take_cut(*inst);
+		inst->cut = true; // A jump in time: drawn where it lands.
+		return {};
+	}
 	if (inst->current.clip < 0) {
 		return fail(ErrorCode::InvalidState, "no clip is playing");
 	}
@@ -969,6 +1646,8 @@ Result<void> AnimationSystem::set_time(std::uint64_t entity, double seconds)
 	inst->previous = Layer{};
 	inst->fade = inst->fade_elapsed = 0;
 	Impl::compute(*inst);
+	(void)take_cut(*inst);
+	inst->cut = true; // A jump in time: drawn where it lands.
 	return {};
 }
 
@@ -1029,6 +1708,115 @@ Result<void> AnimationSystem::set_ik(std::uint64_t entity, std::vector<TwoBoneIK
 	return {};
 }
 
+Result<void> AnimationSystem::set_param(std::uint64_t entity, std::string_view name, double value)
+{
+	auto inst = impl_->graph_of(entity);
+	if (!inst) {
+		return inst.error();
+	}
+	auto& g = *inst.value()->graph;
+	const int p = find_index(g.params, name);
+	if (p < 0) {
+		return fail(ErrorCode::NotFound, "the animation graph has no parameter '" + std::string(name) + "'");
+	}
+	if (g.params[static_cast<std::size_t>(p)].type != assets::AnimParamType::Float) {
+		return fail(ErrorCode::InvalidArgument, "parameter '" + std::string(name) + "' is not a number");
+	}
+	if (!std::isfinite(value)) {
+		return fail(ErrorCode::InvalidArgument, "parameter '" + std::string(name) + "' needs a finite number");
+	}
+	g.values[static_cast<std::size_t>(p)] = value;
+	inst.value()->dirty = true;
+	return {};
+}
+
+Result<void> AnimationSystem::set_param(std::uint64_t entity, std::string_view name, bool value)
+{
+	auto inst = impl_->graph_of(entity);
+	if (!inst) {
+		return inst.error();
+	}
+	auto& g = *inst.value()->graph;
+	const int p = find_index(g.params, name);
+	if (p < 0) {
+		return fail(ErrorCode::NotFound, "the animation graph has no parameter '" + std::string(name) + "'");
+	}
+	if (g.params[static_cast<std::size_t>(p)].type != assets::AnimParamType::Bool) {
+		return fail(ErrorCode::InvalidArgument, "parameter '" + std::string(name) + "' is not a bool");
+	}
+	g.values[static_cast<std::size_t>(p)] = value ? 1.0 : 0.0;
+	return {};
+}
+
+Result<void> AnimationSystem::trigger(std::uint64_t entity, std::string_view name)
+{
+	auto inst = impl_->graph_of(entity);
+	if (!inst) {
+		return inst.error();
+	}
+	auto& g = *inst.value()->graph;
+	const int p = find_index(g.params, name);
+	if (p < 0) {
+		return fail(ErrorCode::NotFound, "the animation graph has no parameter '" + std::string(name) + "'");
+	}
+	if (g.params[static_cast<std::size_t>(p)].type != assets::AnimParamType::Trigger) {
+		return fail(ErrorCode::InvalidArgument, "parameter '" + std::string(name) + "' is not a trigger");
+	}
+	g.values[static_cast<std::size_t>(p)] = 1.0;
+	return {};
+}
+
+Result<GraphParam> AnimationSystem::param(std::uint64_t entity, std::string_view name) const
+{
+	const auto* inst = impl_->find(entity);
+	if (!inst) {
+		return fail(ErrorCode::NotFound, "the entity has no animator");
+	}
+	if (!inst->graph) {
+		return fail(ErrorCode::NotFound, "the animator has no animation graph");
+	}
+	const auto& g = *inst->graph;
+	const int p = find_index(g.params, name);
+	if (p < 0) {
+		return fail(ErrorCode::NotFound, "the animation graph has no parameter '" + std::string(name) + "'");
+	}
+	const auto i = static_cast<std::size_t>(p);
+	return GraphParam{g.params[i].name, g.params[i].type, g.values[i]};
+}
+
+Result<void> AnimationSystem::set_state(std::uint64_t entity, std::string_view state, std::optional<double> blend_seconds)
+{
+	auto inst = impl_->graph_of(entity);
+	if (!inst) {
+		return inst.error();
+	}
+	auto& g = *inst.value()->graph;
+	const int s = find_index(g.states, state);
+	if (s < 0) {
+		return fail(ErrorCode::NotFound, "the animation graph has no state '" + std::string(state) + "'");
+	}
+	const double blend = blend_seconds.value_or(inst.value()->graph_data->blend);
+	if (!std::isfinite(blend) || blend < 0 || blend > 10) {
+		return fail(ErrorCode::InvalidArgument, "a crossfade lasts 0 to 10 seconds");
+	}
+	if (g.stack.back().state == s) {
+		return {};
+	}
+	push(g, make_entry(g, s), blend);
+	inst.value()->dirty = true;
+	return {};
+}
+
+Result<void> AnimationSystem::hold_graph(std::uint64_t entity, bool held)
+{
+	auto* inst = impl_->find(entity);
+	if (!inst) {
+		return fail(ErrorCode::NotFound, "the entity has no animator");
+	}
+	inst->graph_held = held;
+	return {};
+}
+
 Pose place_joints(std::span<const int> parents, std::span<const JointMatrix> base, std::span<const std::optional<JointMatrix>> placed)
 {
 	const std::size_t n = parents.size();
@@ -1064,6 +1852,167 @@ Pose place_joints(std::span<const int> parents, std::span<const JointMatrix> bas
 		}
 	}
 	return out;
+}
+
+namespace {
+
+// A model-space joint transform as translation, rotation (x, y, z, w) and scale along its own axes. A mirrored one
+// (negative determinant) keeps the mirror on its x scale. `sheared`: its axes are not at right angles (a joint under a
+// parent scaled unevenly), so translation, rotation and scale do not make it again.
+struct Split {
+	std::array<double, 3> t{}, s{};
+	std::array<double, 4> q{};
+	bool mirrored = false, sheared = false;
+};
+
+Split split(const JointMatrix& m)
+{
+	Split out;
+	out.t = {double(m[12]), double(m[13]), double(m[14])};
+	std::array<std::array<double, 3>, 3> c{};
+	for (std::size_t k = 0; k < 3; ++k) {
+		c[k] = {double(m[4 * k]), double(m[4 * k + 1]), double(m[4 * k + 2])};
+		out.s[k] = std::sqrt(c[k][0] * c[k][0] + c[k][1] * c[k][1] + c[k][2] * c[k][2]);
+	}
+	const double det = c[0][0] * (c[1][1] * c[2][2] - c[1][2] * c[2][1]) - c[1][0] * (c[0][1] * c[2][2] - c[0][2] * c[2][1]) +
+					   c[2][0] * (c[0][1] * c[1][2] - c[0][2] * c[1][1]);
+	out.mirrored = det < 0;
+	if (out.mirrored) {
+		out.s[0] = -out.s[0];
+	}
+	for (std::size_t k = 0; k < 3; ++k) {
+		const double len = out.s[k];
+		for (auto& v : c[k]) {
+			v = len != 0 ? v / len : 0;
+		}
+	}
+	const auto dot = [&](std::size_t i, std::size_t k) { return c[i][0] * c[k][0] + c[i][1] * c[k][1] + c[i][2] * c[k][2]; };
+	out.sheared = !(out.s[0] != 0 && out.s[1] != 0 && out.s[2] != 0) || std::abs(dot(0, 1)) > 1e-4 || std::abs(dot(0, 2)) > 1e-4 ||
+				  std::abs(dot(1, 2)) > 1e-4;
+	// Rotation matrix (columns c) to a quaternion, from its largest component for precision.
+	const double m00 = c[0][0], m11 = c[1][1], m22 = c[2][2];
+	const double trace = m00 + m11 + m22;
+	auto& q = out.q;
+	if (trace > 0) {
+		const double r = std::sqrt(1 + trace) * 2;
+		q = {(c[1][2] - c[2][1]) / r, (c[2][0] - c[0][2]) / r, (c[0][1] - c[1][0]) / r, r / 4};
+	} else if (m00 > m11 && m00 > m22) {
+		const double r = std::sqrt(1 + m00 - m11 - m22) * 2;
+		q = {r / 4, (c[1][0] + c[0][1]) / r, (c[2][0] + c[0][2]) / r, (c[1][2] - c[2][1]) / r};
+	} else if (m11 > m22) {
+		const double r = std::sqrt(1 + m11 - m00 - m22) * 2;
+		q = {(c[1][0] + c[0][1]) / r, r / 4, (c[2][1] + c[1][2]) / r, (c[2][0] - c[0][2]) / r};
+	} else {
+		const double r = std::sqrt(1 + m22 - m00 - m11) * 2;
+		q = {(c[2][0] + c[0][2]) / r, (c[2][1] + c[1][2]) / r, r / 4, (c[0][1] - c[1][0]) / r};
+	}
+	return out;
+}
+
+std::array<double, 4> slerp_short(std::array<double, 4> a, std::array<double, 4> b, double t)
+{
+	double dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+	if (dot < 0) {
+		for (auto& v : b) {
+			v = -v;
+		}
+		dot = -dot;
+	}
+	double wa = 1 - t, wb = t;
+	if (dot < 0.9995) {
+		const double angle = std::acos(std::min(dot, 1.0));
+		const double s = std::sin(angle);
+		wa = std::sin((1 - t) * angle) / s;
+		wb = std::sin(t * angle) / s;
+	}
+	std::array<double, 4> q{};
+	double len = 0;
+	for (std::size_t k = 0; k < 4; ++k) {
+		q[k] = wa * a[k] + wb * b[k];
+		len += q[k] * q[k];
+	}
+	len = std::sqrt(len);
+	for (auto& v : q) {
+		v = len > 0 ? v / len : 0;
+	}
+	if (!(len > 0)) {
+		q[3] = 1;
+	}
+	return q;
+}
+
+JointMatrix compose(const std::array<double, 3>& t, const std::array<double, 4>& q, const std::array<double, 3>& s)
+{
+	const double x = q[0], y = q[1], z = q[2], w = q[3];
+	const double r[3][3] = {
+		{1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w)},
+		{2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w)},
+		{2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)},
+	}; // r[k] is column k.
+	JointMatrix m{};
+	for (std::size_t k = 0; k < 3; ++k) {
+		for (std::size_t i = 0; i < 3; ++i) {
+			m[4 * k + i] = static_cast<float>(r[k][i] * s[k]);
+		}
+	}
+	m[12] = static_cast<float>(t[0]);
+	m[13] = static_cast<float>(t[1]);
+	m[14] = static_cast<float>(t[2]);
+	m[15] = 1;
+	return m;
+}
+
+} // namespace
+
+Pose blend_poses(const Pose& from, const Pose& to, double t)
+{
+	if (!from || !to || from == to || from->size() != to->size() || !(t < 1)) {
+		return to;
+	}
+	// Nothing moved (a ragdoll at rest, a held clip): the pose itself, so a renderer has nothing new to upload.
+	if (*from == *to) {
+		return to;
+	}
+	if (!(t > 0)) {
+		return from;
+	}
+	auto out = std::make_shared<std::vector<JointMatrix>>(to->size());
+	for (std::size_t j = 0; j < to->size(); ++j) {
+		const auto& a = (*from)[j];
+		const auto& b = (*to)[j];
+		if (a == b) {
+			(*out)[j] = b;
+			continue;
+		}
+		const Split sa = split(a), sb = split(b);
+		// Sheared, flat, or mirrored at one end only: the matrices themselves lerped, so the joint still starts at `from`
+		// and ends at `to` with no jump (a split would drop the shear, or pass the scale through 0).
+		if (sa.sheared || sb.sheared || sa.mirrored != sb.mirrored) {
+			for (std::size_t k = 0; k < 16; ++k) {
+				(*out)[j][k] = static_cast<float>(double(a[k]) + (double(b[k]) - double(a[k])) * t);
+			}
+			continue;
+		}
+		std::array<double, 3> position{}, scale{};
+		for (std::size_t k = 0; k < 3; ++k) {
+			position[k] = sa.t[k] + (sb.t[k] - sa.t[k]) * t;
+			scale[k] = sa.s[k] + (sb.s[k] - sa.s[k]) * t;
+		}
+		(*out)[j] = compose(position, slerp_short(sa.q, sb.q, t), scale);
+	}
+	return out;
+}
+
+Pose PoseBlend::at(const Pose& from, const Pose& to, double t)
+{
+	if (blended_ && from == from_ && to == to_ && t == t_) {
+		return blended_;
+	}
+	from_ = from;
+	to_ = to;
+	t_ = t;
+	blended_ = blend_poses(from, to, t);
+	return blended_;
 }
 
 } // namespace engine::animation

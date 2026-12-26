@@ -55,6 +55,36 @@ using Collider = ColliderDesc;
 // the reason in `problem` when there are none (the model is missing, skinned, or not loaded by this host).
 using GeometrySource = std::function<std::shared_ptr<const TriangleSoup>(const AssetRef& model, std::string& problem)>;
 
+// The corners of the box around a model, in its own space: what a set of placed pieces that collides by `box` stands on
+// (Milestone 12, slice 4). Unlike a GeometrySource it may answer for a skinned model. Empty with the reason in `problem`.
+struct ModelBounds {
+	::engine::Vec3 low, high;
+};
+using BoundsSource = std::function<std::optional<ModelBounds>(const AssetRef& model, std::string& problem)>;
+
+// A box collider around a model. A flat model still gets a volume.
+[[nodiscard]] ColliderComponent bounds_collider(const ModelBounds& bounds);
+// The collider every piece of an instance set has, which is also the one that stands for it on an entity with the same mesh
+// (the editor's Break Out). `model_box`: bounds_collider of the mesh's model; without it, a model collides as a cube of 1 m.
+// Empty for InstanceCollision::None.
+[[nodiscard]] std::optional<ColliderComponent> instance_collider(InstanceCollision collide, const MeshComponent& mesh,
+	const std::optional<ColliderComponent>& model_box);
+
+// The box round one piece of an instance set as built, in the world.
+struct InstanceBounds {
+	EntityId entity = 0; // The set.
+	Vec3 low, high;
+};
+
+// What stands on the ground, seen from above (Milestone 12, slice 6; ScenePhysics::ground_outlines).
+struct GroundPoint {
+	float x = 0, z = 0;
+};
+struct GroundExtent {
+	GroundPoint low, high;
+};
+using GroundVisitor = std::function<void(std::span<const GroundPoint>)>;
+
 struct CollisionEvent {
 	enum class Kind : std::uint8_t {
 		ContactBegin,
@@ -78,12 +108,12 @@ struct CollisionEvent {
 struct RaycastFilter {
 	std::uint64_t category = ~std::uint64_t{0};
 	std::uint64_t mask = ~std::uint64_t{0};
-	// This entity's body is skipped, for example the shooter.
+	// This entity's body is skipped, for example the shooter; for an instance set, all of its pieces.
 	EntityId ignore = 0;
 };
 
 struct RaycastHit {
-	// A ragdoll's hit gives the entity it belongs to; a piece of debris gives 0.
+	// A ragdoll's hit gives the entity it belongs to; a piece of debris gives 0; a piece of an instance set gives the set.
 	EntityId entity = 0;
 	Vec3 point;
 	Vec3 normal;
@@ -149,7 +179,8 @@ struct BodyState {
 	bool awake = false;
 };
 
-// An authored entity whose body could not be built, with the reason. Cleared once the cause is fixed.
+// An authored entity whose body could not be built, with the reason; or an instance set of which some pieces do not
+// collide, with how many and why. Cleared once the cause is fixed.
 struct EntityIssue {
 	EntityId entity = 0;
 	std::string message;
@@ -172,7 +203,10 @@ struct PhysicsDiagnostics {
 	std::uint64_t simulated_ticks = 0;
 	WorldStats world;
 	std::size_t authored_entities = 0;
-	std::size_t active_bodies = 0;
+	std::size_t active_bodies = 0; // Of the authored entities.
+	// Instance sets that collide, the bodies their pieces are in and the pieces built (Milestone 12).
+	std::size_t instance_sets = 0, instance_bodies = 0, instance_pieces = 0;
+	std::uint64_t hulls_made = 0, meshes_made = 0; // PhysicsWorld's counts of the same names.
 	std::size_t ragdolls = 0, ragdoll_parts = 0, debris = 0;
 	std::uint64_t debris_spawned = 0, debris_expired = 0, debris_replaced = 0;
 	TickReport last_tick;
@@ -208,11 +242,19 @@ struct DebugGeometryOptions {
 	std::span<const EntityId> only;
 	// Only mesh and hull colliders.
 	bool model_shapes_only = false;
+	// In a scene with more colliders than this, only those of `detailed` entities and those near `eye` (Milestone 12):
+	// of bodies whose colliders, taken as one ball around the body, come within near_distance meters of it. 0: all.
+	// Each piece of an instance set counts and is looked at by itself, also when its set is in `detailed`. With `only`, just
+	// the pieces of those sets are counted, and just those left out.
+	std::size_t all_up_to = 0;
+	Vec3 eye;
+	float near_distance = 50.0f;
 };
 
 // World-space line list. Renderer-agnostic CPU data; drawing it is the renderer's job (C-4).
 struct DebugGeometry {
 	std::vector<DebugLine> lines;
+	bool only_near = false; // More colliders than all_up_to: the far ones were left out.
 };
 
 // Linear RGBA suggestion per category. Renderers are free to use their own palette.
@@ -222,6 +264,13 @@ void append_shape_lines(std::vector<DebugLine>& lines, const ShapeDesc& shape, c
 	DebugCategory category, int circle_segments = 16);
 
 // Owns one PhysicsWorld whose bodies mirror the physics components of one scene, keyed by stable EntityId.
+//
+// Instance sets (Milestone 12, slice 4). The placements of an InstancesComponent collide as its `collide` says, with the
+// default material and filter of a ColliderComponent, on static bodies whose user key is the set's entity. A body carries a
+// tile: one block of the InstanceList, at most 128 placements, so an edit builds only the tiles anew whose blocks it
+// touched, and a set nothing happened to costs a tick nothing. Mesh pieces take a body each, as Box3D's mesh shapes have no
+// place of their own. A set collides only while it and everything above it stands still (no kinematic or dynamic body).
+// body_state, rigid_body, colliders and authored_entities tell of entities' own bodies, not of a set's.
 // Move-only. Every call must happen on the scene owner thread.
 class ScenePhysics {
 public:
@@ -235,7 +284,8 @@ public:
 
 	// Where Mesh and Hull colliders get their triangles (Milestone 10). Without one they are reported as issues and
 	// build no body. Setting it rebuilds what the next sync finds.
-	void set_geometry_source(GeometrySource source);
+	// `bounds` gives the boxes of instance sets that collide by `box`; without it they come from `source`'s triangles.
+	void set_geometry_source(GeometrySource source, BoundsSource bounds = {});
 
 	// ---- Authoring as last synced from the scene (edit it through scene commands) ----
 
@@ -286,6 +336,12 @@ public:
 
 	// ---- Character movers (Milestone 10). The planes' user_key is the entity, as for every body of an entity ----
 
+	// The next sync puts the entity's body where the scene has it and stops it (Milestone 11, a character put back at
+	// its start), where a kinematic body would otherwise sweep there in one step with the speed that takes, clamped by
+	// the world's speed limit. Only the next sync; the scene is moved as usual. False when the entity has no body
+	// entry yet.
+	bool place(EntityId entity);
+
 	// Marks an entity's body as a character's: its colliders stop touching dynamic bodies (ColliderDesc::ignore_dynamic),
 	// so only its mover pushes them. The body is rebuilt at the next sync; the mark stays until it is cleared.
 	void set_character(EntityId entity, bool character);
@@ -295,6 +351,15 @@ public:
 	// PhysicsWorld::collide_mover and cast_mover, skipping filter.ignore's body.
 	std::size_t collide_mover(Vec3 origin, const MoverCapsule& capsule, const RaycastFilter& filter, std::span<MoverPlane> out) const;
 	[[nodiscard]] float cast_mover(Vec3 origin, const MoverCapsule& capsule, Vec3 translation, const RaycastFilter& filter = {}) const;
+	// Every piece of the instance sets that collides, by set in ID order and by index: what the built-in horde walks round.
+	[[nodiscard]] std::vector<InstanceBounds> instance_bounds() const;
+	// From above, the solid colliders as built that no force moves: box, hull and mesh colliders of entities without a
+	// dynamic body, round ones only of those that stand still (a character is a capsule), and the pieces of instance sets.
+	// First the box round each, floors and roofs too. Then, to `visit`, convex outlines of what reaches above `low` and
+	// below `high` metres: of all of a box or hull, turned as it is, and of a mesh one a triangle, of its part between the
+	// two, so one can walk under an arch. A district of models has millions, hence not a list. As the last sync left them.
+	[[nodiscard]] std::vector<GroundExtent> ground_extents() const;
+	void ground_outlines(float low, float high, const GroundVisitor& visit) const;
 
 	// ---- Runtime forces. These act on the live body and keep no scene state, so they fill no undo history. ----
 
@@ -331,7 +396,15 @@ public:
 	bool set_linear_velocity(EntityId entity, Vec3 velocity);
 	// Events of the last step(). Valid until the next step(), fixed_update or reset_simulation.
 	[[nodiscard]] std::span<const CollisionEvent> events() const noexcept;
+	// Looks at everything there is (PhysicsWorld::stats): not for every frame of a large scene.
 	[[nodiscard]] PhysicsDiagnostics diagnostics() const;
+	// diagnostics().world.body_count alone, for a host that logs it every frame.
+	[[nodiscard]] int body_count() const noexcept;
+	// diagnostics().issues alone: why entities have no body. Costs nothing while there are none, so a host can ask every
+	// frame and report them (the player's content problems and game log).
+	[[nodiscard]] std::vector<EntityIssue> issues() const;
+	// Changes whenever issues() would: an issue appears, changes or goes. Starts at 0 with none.
+	[[nodiscard]] std::uint64_t issues_revision() const noexcept;
 	[[nodiscard]] DebugGeometry debug_geometry(const DebugGeometryOptions& options = {}) const;
 	[[nodiscard]] const WorldConfig& config() const noexcept;
 

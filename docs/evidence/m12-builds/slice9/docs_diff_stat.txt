@@ -1,0 +1,18 @@
+ docs/EDITOR_GUIDE.md                                 |   67 ++-
+ docs/EDITOR_SHORTCUTS.md                             |    4 +-
+ docs/ENGINE_FEATURES.md                              |  623 +++++++++++++++++++
+ docs/MCP.md                                          |   42 +-
+ docs/MILESTONE_12_PLAN.md                            | 1546 ++++++++++++++++++++++++++++++++++++++++++++++++
+ docs/MILESTONE_12_REPORT.md                          |  258 ++++++++
+ docs/PLAYER.md                                       |   37 +-
+ docs/SCRIPTING.md                                    |   44 +-
+ docs/architecture/001-core-milestone.md              |   32 +-
+ docs/architecture/002-claude-integration.md          |    3 +-
+ docs/architecture/006-scene-format.md                |   42 +-
+ docs/architecture/007-materials-lighting-gameplay.md |   58 ++
+ docs/architecture/010-scripting.md                   |   29 +-
+ docs/build/dependencies.md                           |    6 +
+ docs/integration/m2-contracts.md                     |    7 +-
+ docs/lua/engine.lua                                  |    5 +-
+ docs/testing/README.md                               |   91 ++-
+ 17 files changed, 2824 insertions(+), 70 deletions(-)

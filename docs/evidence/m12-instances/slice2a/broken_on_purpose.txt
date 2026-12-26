@@ -1,0 +1,27 @@
+nothing broken: every case passes
+INSTANCES not counted in COMPONENTS: format_v8_instances
+the shadow flag not read: format_v8_instances
+no limit a set in the reader: refusals_keep_their_words
+no limit a scene in the reader: format_v8_instances
+a second INSTANCES record taken: refusals_keep_their_words
+a set without a mesh: structural_commits_match_whole_scenes, refusals_keep_their_words, instance_commands
+placements not checked: refusals_keep_their_words, instance_commands
+mirrored placements with mesh collision: refusals_keep_their_words, instance_commands
+the scene's count not lowered: structural_commits_match_whole_scenes, instance_commands, instance_edits_share_the_rest
+a revision kept when the set shrinks: instance_commands, instance_revisions_keep_their_word, instance_revision_stays_when_no_index_moves
+a scene put back keeps its lists' numbering: instance_commands, instance_revisions_keep_their_word
+an overflow not seen when transforms change: structural_commits_match_whole_scenes, instance_placements_do_not_overflow
+an overflow not seen in place: structural_commits_match_whole_scenes, instance_placements_do_not_overflow
+an overflow not seen in a structural change: structural_commits_match_whole_scenes, instance_placements_do_not_overflow
+an overflow not seen in a whole scene: structural_commits_match_whole_scenes, instance_placements_do_not_overflow
+an overflow not seen where the set stays: structural_commits_match_whole_scenes, instance_placements_do_not_overflow
+a revision never kept: structural_commits_match_whole_scenes, instance_commands, instance_revisions_keep_their_word, instance_revision_stays_when_no_index_moves
+a change of a set not seen: structural_commits_match_whole_scenes
+a removal keeps the numbering: instance_lists, instance_commands, instance_revisions_keep_their_word
+small blocks never joined: instance_lists
+blocks compared by their cut: structural_commits_match_whole_scenes, instance_lists, instance_commands, instance_revisions_keep_their_word, instance_placements_do_not_overflow, instance_edits_share_the_rest
+a list from elsewhere keeps its numbering: instance_revisions_keep_their_word
+an index named twice: structural_commits_match_whole_scenes, instance_commands
+an index past the end: structural_commits_match_whole_scenes, instance_commands
+values given in index order: instance_commands
+25 breakages, 0 not noticed

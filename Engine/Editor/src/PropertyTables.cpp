@@ -185,6 +185,7 @@ PropertyTable<AnimatorComponent> make_animator() {
         field<T>("start_time", "Start time (s)", "Animation", "Where in the clip playing starts.", PropertyType::Number, &T::start_time, {0, 3600, 0.01}),
         field<T>("preview", "Preview while editing", "Animation", "Plays in the editor while editing. Off: it holds still, and the Animation panel can still scrub it.", PropertyType::Bool, &T::preview),
         asset<T>("clips", "Clips from", "Animation", "Another model whose clips play on the joints with matching names. Empty: this entity's own model.", &T::clips, "mesh"),
+        asset<T>("graph", "Graph", "Animation", "An animation graph (.animgraph) whose states and transitions pick the clips; the clip, loop and start time above are then not played. Empty: the clip plays.", &T::graph, "animgraph"),
     }};
 }
 PropertyTable<AttachToBoneComponent> make_attach() {
@@ -212,6 +213,13 @@ PropertyTable<RagdollBone> make_ragdoll_bone() {
         field<T>("density", "Density (kg/m3)", "Ragdoll Bone", "0 is the ragdoll's.", PropertyType::Number, &T::density, {0, 100000, 10, "%.0f"}),
         field<T>("swing_degrees", "Swing (deg)", "Ragdoll Bone", "How far it may swing from its rest direction. -1 is the ragdoll's.", PropertyType::Number, &T::swing_degrees, {-1, 180, 0.5, "%.1f"}),
         field<T>("twist_degrees", "Twist (deg)", "Ragdoll Bone", "How far it may turn about itself, either way. -1 is the ragdoll's.", PropertyType::Number, &T::twist_degrees, {-1, 178, 0.5, "%.1f"}),
+    }};
+}
+PropertyTable<InstancesComponent> make_instances() {
+    using T = InstancesComponent;
+    return {"Instance Set", {
+        choice<T>("collide", "Collides as", "Instances", "What each placement of the mesh collides with in Play: nothing, its box, its convex hull or its triangles. Mesh needs scales above 0.", &T::collide, 0, {"None", "Box", "Hull", "Mesh"}),
+        field<T>("cast_shadows", "Cast shadows", "Instances", "Whether the placements cast shadows.", PropertyType::Bool, &T::cast_shadows),
     }};
 }
 }
@@ -266,4 +274,5 @@ const PropertyTable<AnimatorComponent> &animator_properties() { static const aut
 const PropertyTable<AttachToBoneComponent> &attach_properties() { static const auto table = make_attach(); return table; }
 const PropertyTable<RagdollComponent> &ragdoll_properties() { static const auto table = make_ragdoll(); return table; }
 const PropertyTable<RagdollBone> &ragdoll_bone_properties() { static const auto table = make_ragdoll_bone(); return table; }
+const PropertyTable<InstancesComponent> &instances_properties() { static const auto table = make_instances(); return table; }
 } // namespace engine::editor

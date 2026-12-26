@@ -1,0 +1,10 @@
+next_id_max.scene:
+  1.5 ms entity_create {"name": "after the last id"} -> ERROR Requested ID is recycled or exhausted
+  15.7 ms entity_get {"id": 18446744073709551614} -> {"id":18446744073709551614,"name":"Last","parent":0,"children":[],"selected":false,"world":{"position":[0,1,0]},"components":[{"component":"transform","text":"COMPONENT Transform\nposition vector 0 1 0\nrotation rotation 0 0 0 1\nscale vect
+  6.3 ms entity_set {"id": 18446744073709551614, "position": [1, 2, 3]} -> {"id":18446744073709551614,"undo_step":"MCP: Edit Last"}
+  1.0 ms entity_get {"id": 18446744073709551614} -> {"id":18446744073709551614,"name":"Last","parent":0,"children":[],"selected":false,"world":{"position":[1,2,3]},"components":[{"component":"transform","text":"COMPONENT Transform\nposition vector 1 2 3\nrotation rotation 0 0 0 1\nscale vect
+  1.7 ms scene_entities {} -> {"scene":"editor","total":8,"cursor":null,"entities":[{"id":1,"name":"Game Rules","parent":0,"components":["behavior"]},{"id":2,"name":"Environment","parent":0,"components":["environment"]},{"id":3,"name":"Sun","parent":0,"components":["lig
+  1.9 ms select {"ids": [18446744073709551614]} -> {"selection":[18446744073709551614],"primary":18446744073709551614}
+  1.9 ms entity_get {"id": 18446744073709551615} -> ERROR No entity has the id 18446744073709551615
+  0.0 ms entity_get {"id": 18446744073709551616} -> ERROR "id" must be an integer
+  0.9 ms entity_delete {"ids": [18446744073709551614]} -> {"deleted":[18446744073709551614],"undo_step":"MCP: Delete Last"}

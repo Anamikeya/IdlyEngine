@@ -2,6 +2,7 @@
 // The game's HUD, drawn with ImGui from plain data: the editor's Play and the standalone player draw the same one
 // (Milestone 7, D6). Gameplay knows nothing of this; another host can draw the same HudState its own way.
 #include <engine/gameplay/game.h>
+#include <engine/gameplay/touch_controls.h>
 #include <imgui.h>
 #include <cfloat>
 #include <string>
@@ -38,4 +39,8 @@ const char *hud_controls(const gameplay::HudState &);
 // HUD text, with a soft shadow that keeps it readable over a bright sky; `centered` shrinks a line wider than `width`.
 void hud_text(ImDrawList *, ImVec2 at, float size, ImU32 color, const char *value);
 void hud_centered(ImDrawList *, ImVec2 center, float size, ImU32 color, const char *value, float width = FLT_MAX);
+
+// The phone's touch controls as `controls` placed them (Milestone 11; the Android host draws them over the game): the
+// move stick where the thumb is, or its hint while none is, and the buttons, lit while held.
+void draw_touch_controls(ImDrawList *, const gameplay::TouchControls &controls, const gameplay::Stick &move);
 } // namespace engine::player

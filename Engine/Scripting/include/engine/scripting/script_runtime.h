@@ -8,11 +8,18 @@
 // loader. Each script has its own globals, which fall back to the shared libraries.
 //
 // Budgets: a call that runs more than `instructions_per_call` Lua instructions is stopped with an error, and stays
-// stopped even if the script catches that error. The state as a whole may not hold more than `memory_bytes`.
+// stopped even if the script catches that error. Work Lua does outside its instructions is counted too, in about the
+// instructions it is worth (cmake/thirdparty/lua_budget): the C library's loops (pattern matching, string.rep, the
+// table functions, utf8), strings made, compared and copied, many values moved, the text load() parses, and
+// collectgarbage. Between two begin_tick() calls all instances together may run `instructions_per_tick`: the call that
+// goes over is stopped the same way, and the calls left in that tick are skipped. A script's top level (loading it) is
+// spared the tick's budget. The state as a whole may not hold more than `memory_bytes`.
 //
 // Errors (D4): a failing call disables only that instance and is reported once, with the script, line and traceback.
+// The call stopped by the tick's budget alone is reported, naming the instance that ran most that tick, but its
+// instance stays enabled: it only happened to cross the line.
 // Everything is deterministic: no clock reaches a script, math.random is seeded by the host, string hashing has a
-// fixed seed, and instances run in the order of their entity IDs.
+// fixed seed, and instances run in the order of their entity IDs (after any a spent tick skipped).
 
 #include <engine/scripting/script_host.h>
 #include <engine/scripting/script_types.h>
@@ -33,6 +40,9 @@ struct RuntimeLimits {
 	std::size_t memory_bytes = std::size_t{256} << 20;
 	// A safety net, not a frame budget: 36 to 42 ms of a plain Lua loop on a Ryzen 7 5800X, in Release and CI builds.
 	std::uint64_t instructions_per_call = 10'000'000;
+	// Every call of every instance in one tick, together (fix F2): two calls' worth, about 80 ms on that machine. Counted
+	// in instructions, not time, so a run repeats exactly. 0: no limit. Applies only from the first begin_tick().
+	std::uint64_t instructions_per_tick = 20'000'000;
 };
 
 using PropertyOverride = std::pair<std::string, Value>;
@@ -71,8 +81,18 @@ public:
 	[[nodiscard]] bool enabled(EntityId entity) const;
 	[[nodiscard]] std::vector<EntityId> instances() const; // Ascending.
 
-	// Calls `callback` on every enabled instance whose script defines it, in entity order, with `args` after self.
-	// Instances attached meanwhile are not called. Returns how many calls succeeded. Never detach() from inside a call.
+	// Starts a tick: the instructions of every call from here to the next begin_tick() count against
+	// `instructions_per_tick`. Not from inside a call.
+	void begin_tick();
+	// True once this tick's calls have run more than `instructions_per_tick`: call() then skips every call, without an
+	// error and without disabling the instance, until the next begin_tick(). The caller keeps what must not be lost
+	// (ScriptWorld: start and the event callbacks) for the next tick.
+	[[nodiscard]] bool tick_spent() const noexcept;
+	// The instructions run since begin_tick() (counted a thousand at a time, plus the C library's work).
+	[[nodiscard]] std::uint64_t tick_instructions() const noexcept;
+
+	// Calls `callback` on every enabled instance whose script defines it, in entity order, with `args` after self;
+	// instances a spent tick skipped go first, longest waiting first. Instances attached meanwhile are not called. Returns how many calls succeeded. Never detach() from inside a call.
 	std::size_t call(std::string_view callback, std::span<const Value> args = {});
 	// Calls it on one instance. False when it has no such instance or function, is disabled, or the call failed.
 	bool call(EntityId entity, std::string_view callback, std::span<const Value> args = {});

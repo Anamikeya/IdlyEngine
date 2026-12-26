@@ -115,7 +115,7 @@ try {
     # ---- What is in the folder ----
     $files = Get-Files $shipped
     $expected = @('PACKAGE_MANIFEST.txt', 'Physics Shooter.exe', 'Physics Shooter.pak', 'THIRD_PARTY_NOTICES.txt', 'msvcp140.dll', 'msvcp140_2.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') +
-        @('grid', 'particle_add', 'particle_transparent', 'pbr_masked', 'pbr_opaque', 'pbr_transparent', 'selection_mask', 'selection_outline', 'ui' | ForEach-Object { "materials/$_.filamat" })
+        @('crowd', 'grid', 'particle_add', 'particle_transparent', 'pbr_instanced_masked', 'pbr_instanced_opaque', 'pbr_instanced_transparent', 'pbr_masked', 'pbr_opaque', 'pbr_transparent', 'selection_mask', 'selection_mask_instanced', 'selection_outline', 'ui' | ForEach-Object { "materials/$_.filamat" })
     $names = @($files.Keys | Sort-Object)
     $missingFiles = @($expected | Where-Object { -not $files.ContainsKey($_) })
     Check 'The folder holds the game and what it needs, and nothing else' ($names.Count -eq $expected.Count -and $missingFiles.Count -eq 0) "$($names.Count) files; missing: $($missingFiles -join ', ')"

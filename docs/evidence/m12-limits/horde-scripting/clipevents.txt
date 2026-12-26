@@ -1,0 +1,48 @@
+speed 1 exit 0
+  reporter [{'reporter': True, 'events': 2000}] errors 0 issues 0 []
+speed 20 exit 1
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+    import json,sys; d=json.load(open(sys.argv[1]+'/state.json')); r=[s['properties'] for s in d['scripts'] if s['properties'].get('reporter')]; print('  reporter', r, 'errors', d['script_error_count'], 'issues', d['issue_count'], [str(i)[:200] for i in d['issues'][:2]])
+                       ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\user\AppData\Local\Programs\Python\Python313\Lib\json\__init__.py", line 298, in load
+    return loads(fp.read(),
+        cls=cls, object_hook=object_hook,
+        parse_float=parse_float, parse_int=parse_int,
+        parse_constant=parse_constant, object_pairs_hook=object_pairs_hook, **kw)
+  File "C:\Users\user\AppData\Local\Programs\Python\Python313\Lib\json\__init__.py", line 352, in loads
+    return _default_decoder.decode(s)
+           ~~~~~~~~~~~~~~~~~~~~~~~^^^
+  File "C:\Users\user\AppData\Local\Programs\Python\Python313\Lib\json\decoder.py", line 345, in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+               ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\user\AppData\Local\Programs\Python\Python313\Lib\json\decoder.py", line 363, in raw_decode
+    raise JSONDecodeError("Expecting value", s, err.value) from None
+json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+The scene test.scene is not valid: Animator speed must be within [-10, 10] and start time within [0, 3600] s
+speed 50 exit 1
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+    import json,sys; d=json.load(open(sys.argv[1]+'/state.json')); r=[s['properties'] for s in d['scripts'] if s['properties'].get('reporter')]; print('  reporter', r, 'errors', d['script_error_count'], 'issues', d['issue_count'], [str(i)[:200] for i in d['issues'][:2]])
+                       ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\user\AppData\Local\Programs\Python\Python313\Lib\json\__init__.py", line 298, in load
+    return loads(fp.read(),
+        cls=cls, object_hook=object_hook,
+        parse_float=parse_float, parse_int=parse_int,
+        parse_constant=parse_constant, object_pairs_hook=object_pairs_hook, **kw)
+  File "C:\Users\user\AppData\Local\Programs\Python\Python313\Lib\json\__init__.py", line 352, in loads
+    return _default_decoder.decode(s)
+           ~~~~~~~~~~~~~~~~~~~~~~~^^^
+  File "C:\Users\user\AppData\Local\Programs\Python\Python313\Lib\json\decoder.py", line 345, in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+               ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\user\AppData\Local\Programs\Python\Python313\Lib\json\decoder.py", line 363, in raw_decode
+    raise JSONDecodeError("Expecting value", s, err.value) from None
+json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+The scene test.scene is not valid: Animator speed must be within [-10, 10] and start time within [0, 3600] s
+N 1000 speed 10 exit 0
+  reporter [{'reporter': True, 'events': 15000}] errors 0 issues 0 []
+N 1100 speed 1 exit 0
+  reporter [{'reporter': True, 'events': 2048}] errors 0 issues 0 []
+N 2000 speed 1 exit 0
+  reporter [{'reporter': True, 'events': 2048}] errors 0 issues 0 []

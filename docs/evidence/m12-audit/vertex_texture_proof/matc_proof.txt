@@ -1,0 +1,63 @@
+# Vertex-stage texture sampling: compile proof (Milestone 12 audit, 2026-12-17)
+# Machine: AMD Ryzen 7 5800X, NVIDIA GeForce RTX 3080 (GL 4.5.0 NVIDIA 576.28), Windows 10 Pro 19045.
+# matc: build-m8-windows-msvc-release/bin/matc.exe, built from Filament 4e2df5e2 (v1.80.0 + 6, rc/1.80.0-cut-6-g4e2df5e24).
+# matc --version: 80
+# Run from the repo root. Outputs went to a scratch folder (not kept); sizes below.
+
+$ build-m8-windows-msvc-release/bin/matc.exe -p desktop -a opengl -o <scratch>/vt.filamat docs/evidence/m12-audit/vertex_texture_proof/vertex_texture.mat
+exit code: 0  output bytes: 66077
+
+$ build-m8-windows-msvc-release/bin/matc.exe -p mobile -a opengl -o <scratch>/vt.filamat docs/evidence/m12-audit/vertex_texture_proof/vertex_texture.mat
+exit code: 0  output bytes: 68628
+
+$ build-m8-windows-msvc-release/bin/matc.exe -p mobile -a opengl -l 1 -o <scratch>/vt.filamat docs/evidence/m12-audit/vertex_texture_proof/vertex_texture.mat
+exit code: 0  output bytes: 68633
+
+$ build-m8-windows-msvc-release/bin/matc.exe -p mobile -a opengl --reflect parameters docs/evidence/m12-audit/vertex_texture_proof/vertex_texture.mat
+{
+  "parameters": [
+    {
+      "name": "offsets",
+      "type": "sampler2d",
+      "format": "float",
+      "precision": "high",
+      "multisample": "false"
+    },
+    {
+      "name": "table",
+      "type": "sampler2d",
+      "format": "float",
+      "precision": "high",
+      "multisample": "false"
+    },
+    {
+      "name": "scale",
+      "type": "float",
+      "size": "1"
+    }
+  ]
+}
+
+
+$ build-m8-windows-msvc-release/bin/matc.exe -p desktop -a opengl --print -o <scratch>/vt.filamat docs/evidence/m12-audit/vertex_texture_proof/vertex_texture.mat   (8000+ lines; counts and excerpt)
+shader sources printed: 25  (#version 410)
+sources that call textureLod(materialParams_offsets, ...): 18
+sources that call texelFetch(materialParams_table, ...):   18
+excerpt of the first one (a vertex shader: it reads mesh_position and writes gl_Position):
+#version 410
+131:uniform sampler2D materialParams_offsets;
+132:uniform sampler2D materialParams_table;
+156:vec3 _23792=_6757.xyz+((textureLod(materialParams_offsets,_16287,0.0).xyz*materialParams.a)+texelFetch(materialParams_table,ivec2(gl_VertexID % 64,instance_index),0).xyz);
+172:gl_Position=_8763;
+
+$ build-m8-windows-msvc-release/bin/matc.exe -p mobile -a opengl --print -o <scratch>/vt.filamat docs/evidence/m12-audit/vertex_texture_proof/vertex_texture.mat   (8000+ lines; counts and excerpt)
+shader sources printed: 25  (#version 300 es)
+sources that call textureLod(materialParams_offsets, ...): 18
+sources that call texelFetch(materialParams_table, ...):   18
+excerpt of the first one (a vertex shader: it reads mesh_position and writes gl_Position):
+#version 300 es
+130:uniform highp sampler2D materialParams_offsets;
+131:uniform highp sampler2D materialParams_table;
+155:vec3 _23792=_6757.xyz+((textureLod(materialParams_offsets,_16287,0.0).xyz*materialParams.a)+texelFetch(materialParams_table,ivec2(gl_VertexID % 64,instance_index),0).xyz);
+171:gl_Position=_8763;
+

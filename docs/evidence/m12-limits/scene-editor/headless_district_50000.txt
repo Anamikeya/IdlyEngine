@@ -1,0 +1,4 @@
+project | ticks | runs | wall ms median (all) | exit | peak working set max | state bytes | stderr first line
+district_50000 | 1 | 2 | 2107 (2132, 2082) | 0 | 556 MiB | 10189382 | 
+district_50000 | 60 | 2 | 9239 (9290, 9187) | 0 | 557 MiB | 10189450 | 
+district_50000 | 600 | 2 | 74723 (73928, 75518) | 0 | 557 MiB | 10189458 | 

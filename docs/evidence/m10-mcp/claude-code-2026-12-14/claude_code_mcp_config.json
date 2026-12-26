@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "gameengine": {
+      "type": "stdio",
+      "command": "<scratch>/bin/engine_mcp.exe",
+      "args": ["--project", ".", "--discovery-dir", "<scratch>/disc"]
+    }
+  }
+}

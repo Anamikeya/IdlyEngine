@@ -8,9 +8,11 @@
 #include <engine/gameplay/game.h>
 #include <engine/package/package.h>
 #include <engine/physics/scene_physics.h>
+#include <engine/renderer/InstanceTiles.hpp>
 #include <engine/renderer/RenderSnapshot.hpp>
 #include <engine/renderer/ResourceRegistry.hpp>
 #include <engine/runtime/frame_parts.h>
+#include <engine/runtime/frame_timing.h>
 #include <engine/runtime/game_content.h>
 #include <engine/runtime/play_session.h>
 #include <engine/runtime/project_settings.h>
@@ -32,6 +34,7 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -60,8 +63,11 @@ struct EditorFolders {
         return nullptr;
     }
 };
+// Placements of instance sets, by the set's entity and index; no set with none.
+using HiddenInstances = std::map<EntityId, std::set<std::uint32_t>>;
 struct EditorViewState {
     std::set<EntityId> hidden, locked; // Locked: cannot be picked in the viewport.
+    HiddenInstances hidden_instances;  // Kept right through every edit, undo and redo of a set (Milestone 12, slice 2c).
     std::array<std::optional<CameraBookmark>, 10> bookmarks;
     EditorFolders folders;
     bool operator==(const EditorViewState &) const = default;
@@ -130,12 +136,33 @@ class EditorSession {
     std::string physics_error_; // Last runtime physics failure; Play is paused when one occurs.
     std::uint64_t play_sessions_ = 0;
     SimulationTiming timing_;
+    runtime::FrameTiming frame_timing_;
     SelectionSet selection_;
     std::uint64_t frame_ = 0;
-    // Entities as last saved, loaded or started fresh; the document is dirty when the scene differs.
-    std::vector<EntityRecord> clean_;
-    mutable std::uint64_t dirty_revision_ = ~std::uint64_t(0);
-    mutable bool dirty_ = false;
+    // The entities that differ from how they were last saved, loaded or started fresh, as they were then (none: not
+    // there yet); the document is dirty while there are any. Kept by note_change, told by the bus (Milestone 12).
+    std::unordered_map<EntityId, std::optional<EntityRecord>> unsaved_;
+    void note_change(EntityId id, const EntityRecord *before, const EntityRecord *after);
+    // What reconcile() last looked at: the shown scene's structure and the selection.
+    std::pair<std::uint64_t, std::uint64_t> reconciled_{};
+    // Read from the shown scene once per structure revision, so a frame or a panel does not go through every entity
+    // (Milestone 12, slice 1a).
+    struct ShownLists {
+        std::uint64_t structure = 0;
+        std::vector<EntityId> markers, spawners, ragdolls; // Ascending. Markers: lights and cameras.
+        EntityId environment = 0;                          // The first one.
+    };
+    mutable ShownLists shown_;
+    const ShownLists &shown_lists() const;
+    // The shown scene's records as of its structure revision. Their transforms may be old: read those from the scene.
+    std::vector<EntityRecord> frame_records_;
+    std::uint64_t frame_records_revision_ = 0;
+    const std::vector<EntityRecord> &frame_records();
+    runtime::SceneLooks looks_;
+    // How each entity at or under a selected one is outlined, for a structure revision and a selection.
+    std::unordered_map<EntityId, renderer::Outline> outlines_;
+    std::pair<std::uint64_t, std::uint64_t> outlines_of_{};
+    const std::unordered_map<EntityId, renderer::Outline> &outlines();
     EntityId view_camera_ = 0;
     std::string view_camera_issue_;
     // Project assets: <project>/Assets, as the runtime resolves them (Milestone 7): the catalogue, what is drawn, package
@@ -163,15 +190,67 @@ class EditorSession {
     effects::ParticleSystem edit_particles_{1};
     // Plays the editor scene's animators while editing (view_flags.animations). Play mode has its own, in Runtime.
     animation::AnimationSystem edit_animation_;
+    // What binding animators' graphs found, kept while each bind stands: one beside each animation system, since each
+    // says its issues once per bind (edit_animation_'s binds outlast a Play; a run's start with it and end at Stop).
+    runtime::GraphIssues edit_graph_issues_;
+    runtime::GraphIssues play_graph_issues_;
     std::deque<animation::AnimationEvent> recent_events_;
     // One ordered history of named steps. A scene step's data lives in the command bus; a material edit carries its own.
     struct MaterialEdit { assets::AssetId id; assets::MaterialData before, after; };
     struct EffectEdit { assets::AssetId id; assets::EffectData before, after; };
     struct EventsEdit { assets::AssetId id; std::vector<assets::ClipEvent> before, after; };
     struct FolderEdit { EditorFolders before, after; };
+    // ---- Indices the editor keeps of instance sets' placements: the selection's and the hidden ones (Milestone 12, slice 2c) ----
+    // What an edit did to the numbering of a set, so they can follow it, and its undo and redo. Taken from the commands
+    // themselves: Scene::instance_revision() says that indices moved, not always, and never how. `hidden` keeps which of the
+    // placements that are not there now were hidden: they are hidden again when they come back.
+    struct InstanceEdit {
+        enum class Kind { Removed, Added, Replaced, Scene } kind = Kind::Removed; // Scene: every set, by ReplaceScene.
+        EntityId id = 0;
+        std::vector<std::uint32_t> removed; // Removed: ascending.
+        std::uint32_t first = 0;            // Added: the first new index; the rest follow it.
+        HiddenInstances hidden;
+    };
+    std::vector<InstanceEdit> instance_edits(std::span<const commands::Command>) const;
+    void follow_instances(InstanceEdit &, bool forward);
+    // After a batch was executed: follows its edits, and files them with the undo step it made or the open transaction.
+    void follow_batch(std::vector<InstanceEdit> edits, std::uint64_t recorded_before);
+    std::vector<InstanceEdit> transaction_instances_; // Of the open transaction.
+    // Calls visit(edit) for each edit kept with an undo or redo step, or with the open transaction, that was made in the open
+    // scene: beyond a step that opened another one the hidden placements are that other scene's.
+    template<class Session, class Visit> static void visit_own_instance_edits(Session &, Visit);
+    // Sets whose placements the run numbered anew, and whether it is in another scene than the open one: what is selected of
+    // those means nothing after it.
+    std::set<EntityId> play_renumbered_;
+    bool play_other_scene_ = false;
+    bool run_numbers_as_scene(EntityId set) const { return !play_other_scene_ && !play_renumbered_.contains(set); }
+    void leave_play_instances();
+    std::uint64_t hides_revision_ = 1; // Changes with view_state_.hidden_instances.
+    // Which placements are hidden in the scene file's view state. It goes by the scene as saved: while a set is numbered
+    // otherwise than in the file, its hidden placements are not written, or they would be others if the scene is not saved.
+    struct FiledInstances {
+        HiddenInstances hidden;
+        std::set<EntityId> renumbered; // Sets numbered anew since the file was written or read.
+        bool all_renumbered = false;
+    };
+    FiledInstances filed_instances_;
+    // What frames mark of single placements, for a structure, a selection, the hidden ones and whether outlines are shown.
+    std::unordered_map<EntityId, std::shared_ptr<const renderer::InstanceMarks>> instance_marks_;
+    std::tuple<std::uint64_t, std::uint64_t, std::uint64_t, bool> instance_marks_of_{};
+    void update_instance_marks();
+    // An instance set cut into tiles as the renderer cuts it, for rays and the cursor: kept while the set is drawn.
+    struct PlacedTiles {
+        renderer::MeshHandle mesh;
+        InstanceList placements;
+        std::array<double, 3> center{}, half{}; // The mesh's box.
+        renderer::InstanceTiles tiles;
+        std::size_t moved = 0; // Placements changed since it was cut.
+    };
+    mutable std::unordered_map<EntityId, PlacedTiles> placed_tiles_;
+    const PlacedTiles &placed_tiles(const renderer::RenderObject &) const;
     // Loading a scene or starting a new one changes which file the scene is: undoing it must point back at the old one,
     // or a save after the undo would write the old scene over the file that was opened.
-    struct DocumentEdit { std::filesystem::path before, after; };
+    struct DocumentEdit { std::filesystem::path before, after; FiledInstances filed; }; // `filed`: the other document's.
     // `scene`: the command bus holds a matching step. A transaction can change the scene and folders together.
     struct HistoryStep {
         std::string name;
@@ -181,12 +260,23 @@ class EditorSession {
         std::optional<EffectEdit> effect;
         std::optional<EventsEdit> events;
         std::optional<DocumentEdit> document;
+        std::vector<InstanceEdit> instances; // In the order they were made.
     };
     std::vector<HistoryStep> undo_steps_, redo_steps_;
     // The document change of the scene step being made (load, new_scene), filed with that step when it is recorded:
     // at once, or when the transaction it is in ends.
     std::optional<DocumentEdit> pending_document_;
     std::uint64_t bus_recorded_ = 0;
+    // take_warnings(): those not yet taken, the kinds of undo step (scene changes, material edits, effect edits, clip
+    // event edits) whose drop was said since the history was reset, and how many of the run's warnings were taken (a new
+    // run starts again at 0).
+    std::vector<std::string> warnings_;
+    std::set<std::string, std::less<>> undo_drop_warned_;
+    // Undo History keeps the newest `limit` steps of each kind: the first time one of a kind drops, it is said once.
+    void warn_undo_drop(std::string_view kind, std::size_t limit, const std::string &name);
+    // Drops the oldest asset steps (those `has` picks) past 128, saying so once per kind.
+    void cap_asset_steps(std::string_view kind, bool (*has)(const HistoryStep &));
+    std::size_t play_warnings_seen_ = 0;
     int transaction_depth_ = 0;
     bool transaction_cancelled_ = false;
     std::string transaction_name_;
@@ -197,17 +287,30 @@ class EditorSession {
     // A worker decoding an asset for its thumbnail.
     struct ThumbnailJob { assets::AssetId id; assets::AssetType type; std::future<std::shared_ptr<const assets::PreparedImport>> result; };
     std::vector<ThumbnailJob> thumbnail_jobs_;
-    // A gizmo drag in progress: where each moved entity started.
-    std::vector<std::pair<EntityId, WorldTransform>> drag_start_;
+    // A gizmo drag in progress: where each moved entity started, or the moved placements of a set, by index.
+    struct DragStart {
+        EntityId id = 0;
+        std::vector<std::uint32_t> instances; // Empty: the entity itself, with one start.
+        std::vector<WorldTransform> starts;
+    };
+    std::vector<DragStart> drag_start_;
     EditorViewState view_state_;
+    std::uint64_t folders_revision_ = 1;
+    void set_folders(EditorFolders);
     std::filesystem::path document_; // The scene file last saved or loaded; empty for a new scene.
     std::string view_state_problem_;
     void store_view_state();
     void load_view_state();
     std::set<EntityId> selection_subtrees() const;
-    // Nearest hit along a world ray, skipping `exclude`. 0 and an empty distance when nothing is hit.
-    std::pair<EntityId, std::optional<double>> cast_ray(const renderer::FrameSnapshot &, const Vec3 &origin, const Vec3 &direction, double limit, const std::set<EntityId> &exclude) const;
+    // Nearest hit along a world ray, skipping `exclude` and, with `skip_selected`, placements selected by themselves.
+    // Entity 0 when nothing is hit.
+    struct RayHit { EntityId entity = 0; std::optional<std::uint32_t> instance; double distance = 0; };
+    RayHit cast_ray(const renderer::FrameSnapshot &, const Vec3 &origin, const Vec3 &direction, double limit, const std::set<EntityId> &exclude, bool skip_selected = false) const;
+    // "Move Lamp", "Move Instance of Lamps", "Move 3 Instances of Lamps", "Move 5 Objects".
+    std::string selection_step(std::string_view verb) const;
     void sync_history();
+    // The run's warnings not yet taken, into warnings_.
+    void collect_play_warnings();
     std::vector<std::shared_future<Result<assets::PreparedImport>>> imports_;
     std::vector<std::filesystem::path> import_sources_;
     std::vector<std::uint64_t> import_ids_;
@@ -257,8 +360,33 @@ public:
     SelectionSet &selection_set() { return selection_; }
     void select(EntityId id);
     void select_all();
-    // The selected entities with no selected ancestor: moving, copying or deleting these covers the rest.
+    // The selected entities with no selected ancestor: moving, copying or deleting these covers the rest. Sets of which only
+    // placements are selected are not among them.
     std::vector<EntityId> selection_roots() const;
+    // ---- Placements of an instance set, selected by themselves (Milestone 12, slice 2c; SelectionSet) ----
+    // What duplicates, moves, hides or deletes the selection does it to them too, each action one undo step. The entity is
+    // the set's; indices follow every edit of the set, its undo and its redo.
+    void select_instance(EntityId set, std::uint32_t index);
+    // Those of sets with nothing selected above them, whose entities would take them along. In the order they were selected.
+    std::vector<std::pair<EntityId, std::vector<std::uint32_t>>> selected_instances() const;
+    // Those of these sets, each with its place in its set, in the order given: what the Inspector's Instance section edits.
+    struct SelectedPlacement { EntityId set = 0; std::uint32_t index = 0; Transform placement; };
+    std::vector<SelectedPlacement> selected_placements(std::span<const EntityId> sets) const;
+    // Where the primary selected thing is drawn, entity or placement: where the gizmo stands. Empty with nothing selected.
+    std::optional<WorldTransform> selection_world() const;
+    std::optional<WorldTransform> instance_world(EntityId set, std::uint32_t index) const;
+    // The hidden placements of a set, or null when none is hidden.
+    const std::set<std::uint32_t> *hidden_instances(EntityId set) const;
+    // Shows them again, also those an undo or redo brings back.
+    void unhide_instances(EntityId set);
+    // Whether Unhide All has something to show: hidden entities or placements, those an undo or redo brings back included.
+    bool anything_hidden() const;
+    // Turns the selected placements into entities beside their set, which look and stand the same, and selects them. One
+    // undo step. Refused where the set's scale would shear one: an entity cannot stand so.
+    Result<void> break_out_instances();
+    // Puts the selected entities into one instance set: the selected set when there is one, else a new one, selected after.
+    // They must have the same Mesh Renderer, no children, and nothing else but what the set keeps (its collision).
+    Result<EntityId> gather_into_set();
     // `label` names the undo step; empty uses the command's own label. Ignored inside a transaction.
     Result<commands::Receipt> execute(commands::Command, std::string_view label = {});
     // All or nothing, at most commands::CommandBus::max_transaction commands.
@@ -301,6 +429,30 @@ public:
     bool dirty() const;
     // Treats the current editor scene as saved, e.g. for a starter scene the user has not touched.
     void mark_clean();
+    // Forgets the whole Undo History (Milestone 11): a scene opened at start-up starts with nothing to undo. The scene, the
+    // document, the clean mark and the revision are kept. Refused in Play and while a transaction is open.
+    Result<void> reset_history();
+    // What the editor opens with (Milestone 11, both start-up paths: the command line and the Project Browser).
+    struct StartupScene {
+        std::filesystem::path scene;  // The scene file loaded; empty when none was.
+        EntityId cube = 0;            // The starter cube, when it was made.
+        // Why the scene asked for, or the start scene a Game.project names, was not opened (it cannot be read, is not
+        // there, its project refused, or that Game.project does not read); the fallback was used. No Game.project: none.
+        std::optional<Error> problem;
+        std::filesystem::path project; // The scene's own project, when opening it switched to that project.
+    };
+    // `scene` (--scene) when given; otherwise, with `use_project_start` (--project, or the Project Browser) and a readable
+    // Game.project in the open project whose start_scene file exists, that scene. Without `use_project_start` (no
+    // --project), a `scene` saved in another project opens that project first; if it refuses, the scene is not loaded. A
+    // scene loaded here empties the history (reset_history). Otherwise, with `starter_cube` and no document loaded before,
+    // a starter cube, selected, its "Create Cube" step kept and the scene marked clean.
+    StartupScene open_startup_scene(const std::filesystem::path &scene, bool use_project_start, bool starter_cube = true);
+    // The scene open_startup_scene would load for `scene` and `use_project_start` in the open project; empty for the
+    // fallback, with the reason in `why_not` when there is one worth saying (see StartupScene::problem).
+    std::filesystem::path startup_scene_file(const std::filesystem::path &scene, bool use_project_start, std::optional<Error> *why_not = nullptr) const;
+    // The editor runs as administrator. Read from the process when the session is made; tests set it. An elevated
+    // editor's MCP pipe refuses relays that are not elevated, so its discovery file says so and turning MCP on warns.
+    bool elevated = false;
     Result<void> set_world(EntityId, const WorldTransform &);
     // Moves the entity under `parent` (0 = root) keeping its world transform: one undo step. Rejects cycles
     // and parents whose transform would force shear.
@@ -334,6 +486,22 @@ public:
     std::optional<Vec3> nearest_vertex(const renderer::FrameSnapshot &, double x, double y, double width, double height, double radius) const;
     // ---- Editor-only view state ----
     const EditorViewState &view_state() const { return view_state_; }
+    // Changes whenever the folders may have, for whoever keeps a list made from them.
+    std::uint64_t folders_revision() const { return folders_revision_; }
+    // Changes whenever assets() may name others: a scan, another project.
+    std::pair<std::uint64_t, std::uint64_t> catalogue_revision() const {
+        return {content_.resolved_revision(), content_.database() ? content_.database()->scans() : 0};
+    }
+    // The outlines of the shown scene's colliders, for the view (Milestone 12, slice 1a): all of them, or in a scene of
+    // more than max_outlined_colliders those of the selection and those within outline_distance of `eye`. `all` false: only
+    // the selection's mesh and hull colliders. The selection's are drawn edge by edge.
+    static constexpr std::size_t max_outlined_colliders = 2000;
+    static constexpr float outline_distance = 50;
+    physics::DebugGeometry collider_lines(bool all, const Vec3 &eye) const;
+    // The shown scene's lights and cameras, ascending: what the view draws a marker for.
+    const std::vector<EntityId> &markers() const { return shown_lists().markers; }
+    // Its entities with a Ragdoll component, ascending.
+    const std::vector<EntityId> &ragdolls() const { return shown_lists().ragdolls; }
     bool hidden(EntityId id) const { return view_state_.hidden.contains(id); }
     // Hides the selection and its children in the editor, and deselects them. Saved with the view state.
     void hide_selection();
@@ -355,18 +523,28 @@ public:
     std::optional<OrbitCamera> bookmark(std::size_t slot) const;
     // A view state file that could not be read since the last call, for the host to report.
     std::string take_view_state_problem() { return std::exchange(view_state_problem_, {}); }
-    // The box the entity draws, in its local space; empty when it draws nothing.
+    // The box of the entity's mesh, in its local space; empty when it has none.
     std::optional<std::pair<Vec3, Vec3>> local_bounds(EntityId) const;
+    // The box around all it draws, in the same space: an instance set's around its placements, else local_bounds().
+    std::optional<std::pair<Vec3, Vec3>> drawn_bounds(EntityId) const;
     // Extracts the shown scene: mesh components become lit meshes, light components scene lights. An asset that
     // cannot be resolved draws as a magenta cube and is listed in asset_problems(); nothing else changes.
     // Edit mode views through the editor camera. Play mode views through the first primary camera component
     // (by entity ID) and falls back to the editor camera when there is none or it cannot be used.
     Result<renderer::Frame> frame(double aspect);
+    // Where the time of the frames built since the last reset went (Milestone 12, slice 0), for the perf log.
+    const runtime::FrameTiming &frame_timing() const { return frame_timing_; }
+    void reset_frame_timing() { frame_timing_ = {}; }
     // Camera entity the last frame() looked through (0 = editor camera), and why a scene camera was skipped.
     EntityId view_camera() const { return view_camera_; }
     const std::string &view_camera_issue() const { return view_camera_issue_; }
     // Ray versus the rendered shapes (box, sphere, plane) in their local space; nearest hit, zero is empty space.
     EntityId pick(const renderer::FrameSnapshot &, double ndc_x, double ndc_y) const;
+    // The same with the placement hit, when the entity is an instance set.
+    struct Picked { EntityId entity = 0; std::optional<std::uint32_t> instance; };
+    Picked pick_object(const renderer::FrameSnapshot &, double ndc_x, double ndc_y) const;
+    // A click on what pick_object found: selects it alone, or with `toggle` (Ctrl) adds it or takes it away.
+    void click(const Picked &, bool toggle);
 
     // ---- Play mode ----
     PlayState play_state() const;
@@ -649,11 +827,50 @@ public:
     // A scene's value as the script sees it.
     scripting::Value script_value(const ScriptValue &) const;
     // ---- The Script Editor and hot reload (Milestone 6, D8, D9) ----
-    // A script's file on disk, and its text as the file holds it.
+    // A script's file on disk, and its text as the file holds it. Animation graphs (.animgraph) are text the same way
+    // (Milestone 11): the Script Editor and MCP's script tools open them too.
     std::filesystem::path script_file(assets::AssetId) const;
     Result<std::string> script_text(assets::AssetId) const;
-    // Writes a script's text to its file in one step. In Play the running scripts take it at once (hot reload).
+    // Writes a script's text to its file in one step. In Play the running scripts take it at once (hot reload). A graph's
+    // text is checked first (check_graph) and not written when it does not read; the next frame binds the new graph,
+    // in Play too.
     Result<void> save_script(assets::AssetId, std::string_view text);
+    // ---- Animation graphs as text (Milestone 11, plan 2.4) ----
+    struct GraphCheck {
+        assets::AnimGraphData graph;
+        std::vector<std::string> clips;   // Every clip the graph names, in the order first named.
+        std::string model;                // The model the clips were looked up in, its path; empty when none was given.
+        std::vector<std::string> missing; // With a model: "state 'x' plays 'Clip'" for each clip it lacks.
+    };
+    // Reads a graph's text as it would be saved: the parse error with its line, or the graph. With a model (a Mesh asset),
+    // also the clips it names that the model does not have, which would rest in the pose when bound.
+    Result<GraphCheck> check_graph(std::string_view text, assets::AssetId model = {}) const;
+    // Makes a new graph file from its text, checked first, at a path under the asset folder ("Animation/Hero.animgraph").
+    Result<assets::AssetId> create_graph(std::string_view path, std::string_view text);
+    // Gives the entity's Animator the graph, or takes it away with an empty id. One undo step "Assign Graph".
+    Result<commands::Receipt> assign_graph(EntityId, assets::AssetId);
+    // What the Animation panel's Graph block shows of an animator running a graph, in the preview or in Play: the graph,
+    // its target state, the fade stack, the parameters' values now, and each transition with whether it leaves the target
+    // state (or any) and whether its `when` conditions hold now (exits are not counted). None without a running graph.
+    struct GraphOverview {
+        std::shared_ptr<const assets::AnimGraphData> graph;
+        std::string state; // The target; empty while a clip `play` started holds the animator.
+        bool held = false; // A ragdoll holds it.
+        struct Fading {
+            std::string state; // Empty for a played clip.
+            std::string clip;  // The played clip's name; empty for a state.
+            double weight = 0;
+        };
+        std::vector<Fading> stack; // Oldest first, one entry a state or played clip; the weights sum to 1.
+        std::vector<animation::GraphParam> params;
+        struct Transition {
+            std::string text;      // As the file writes it.
+            bool from_here = false; // From the target state, or from any state but into another.
+            bool holds = false;     // Every `when` condition holds now; one with no conditions holds.
+        };
+        std::vector<Transition> transitions;
+    };
+    std::optional<GraphOverview> graph_overview(EntityId) const;
     // What a script's text would declare if it were saved, for marking errors as it is typed. Like script_info, its top
     // level runs in a throwaway sandbox; scripts it requires come from their files.
     Result<scripting::ScriptInfo> check_script(assets::AssetId, std::string_view text) const;
@@ -729,6 +946,10 @@ public:
     std::vector<physics::DebrisState> debris() const;
     // What the run's game asked for that could not be done, such as a ragdoll for a model without a skeleton.
     const std::vector<std::string> &game_issues() const;
+    // Limits reached that change what the user sees without an error (Milestone 12, fix F5), each said once, since the
+    // last call: the oldest undo step dropped (once until the history is reset), and a run's warnings (the horde full,
+    // clip events dropped, the game in slow motion: runtime::PlaySession::warnings()). The Message Log shows them.
+    std::vector<std::string> take_warnings();
 
     // ---- Scripts in Play and Simulate (Milestone 6, scripting/script_world.h) ----
     // Actions for the game and the scripts, while the game holds the mouse.
@@ -774,7 +995,7 @@ private:
     std::optional<runtime::GameContent::EffectSource> effect_source(const AssetRef &ref, std::string &problem) const { return content_.effect_source(ref, problem); }
     effects::ParticleSystem &shown_particles();
     const effects::ParticleSystem &shown_particles() const;
-    // Emitters of the shown scene, for its particle system.
+    // Emitters of the shown scene as a frame draws them, for its particle system.
     std::vector<effects::EmitterInput> emitter_inputs(const std::vector<EntityRecord> &entities, const std::function<void(const std::string &)> &problem) const;
     // Animators of the shown scene, for its animation system.
     std::vector<animation::AnimatorInput> animator_inputs(const std::vector<EntityRecord> &entities, const std::function<void(const std::string &)> &problem) const;
@@ -783,6 +1004,8 @@ private:
     std::optional<assets::AssetMetadata> asset_meta(const AssetRef &ref) const { return content_.asset_meta(ref); }
     // How the shown scene is drawn now: its poses, attachments and ragdolls (Milestone 7).
     runtime::SceneView view() const;
+    // What a frame draws: in Play, the run between its last two ticks (PlaySession::frame_view, Milestone 11); else view().
+    runtime::SceneView frame_view() const;
     // What an attachment on the way up from `id` does to its scene transform: drawn = correction * scene. Identity when
     // nothing is attached. `records` finds entities, so a frame can use its snapshot.
     std::array<double, 16> attachment_correction(EntityId id, const std::function<std::optional<EntityRecord>(EntityId)> &records) const;
@@ -800,6 +1023,8 @@ private:
     std::chrono::nanoseconds script_watch_{0};
     std::size_t script_errors_seen_ = 0;
 };
+// Consecutive SetInstanceTransforms of one set as one command; the rest as it is, in order.
+std::vector<commands::Command> merge_instance_edits(std::vector<commands::Command> edits);
 // Keeps a transaction open for a scope. Nested guards join the outer one.
 class ScopedTransaction {
     EditorSession &session_;

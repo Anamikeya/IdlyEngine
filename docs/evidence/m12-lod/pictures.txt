@@ -1,0 +1,3 @@
+tick 600, 1024x576, levels against full detail: mean 1.049 of 255, 0.798 % of pixels over 16; headless JSON identical
+tick 1800, 1024x576, levels against full detail: mean 0.615 of 255, 0.867 % of pixels over 16; headless JSON identical
+tick 3000, 1024x576, levels against full detail: mean 0.562 of 255, 0.879 % of pixels over 16; headless JSON identical

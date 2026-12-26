@@ -74,7 +74,8 @@ void write_game(JsonWriter &w, const runtime::PlaySession &run, const gameplay::
         if (const auto t = run.scene().world_transform(g.player())) origin(w, *t);
         else w.null();
         w.key("velocity");
-        if (const auto body = run.physics().body_state(g.player())) vec3(w, body->linear_velocity);
+        // A kinematic player's from its mover (Milestone 11): its body's is how the last sync moved it.
+        if (const auto velocity = g.player_velocity()) vec3(w, *velocity);
         else w.null();
         w.key("eye");
         if (const auto t = run.scene().world_transform(g.camera())) origin(w, *t);
@@ -117,8 +118,9 @@ void write_state(JsonWriter &w, const StateSource &source) {
     else w.null();
 
     // Every named entity, in the scene's order: its own transform (relative to its parent) and where it is in the world.
+    const auto snapshot = run.scene().snapshot();
     w.key("entities").begin_array();
-    for (const auto &e : run.scene().snapshot().entities) {
+    for (const auto &e : snapshot.entities) {
         if (e.name.empty()) continue;
         const auto &t = e.transform;
         w.begin_object();
@@ -157,6 +159,34 @@ void write_state(JsonWriter &w, const StateSource &source) {
             w.end_object();
             w.end_object();
         }
+    }
+    w.end_array();
+
+    // Every animator posed now, in the scene's order (Milestone 11): its graph's state (null without a graph; "" while a
+    // clip a script or the game played holds it), the clip it reports, the one fading out, and the graph's parameters.
+    w.key("animators").begin_array();
+    for (const auto &e : snapshot.entities) {
+        if (!e.components.animator) continue;
+        const auto status = run.animation().status(e.id);
+        if (!status) continue;
+        w.begin_object();
+        w.key("entity").unsigned_integer(e.id);
+        w.key("name").string(e.name);
+        w.key("state");
+        if (status->graph) w.string(status->state);
+        else w.null();
+        w.key("clip").string(status->clip);
+        w.key("time").number(status->time);
+        w.key("fading_from").string(status->fading_from);
+        w.key("fade").number(status->fade);
+        w.key("parameters").begin_object();
+        for (const auto &p : status->params) {
+            w.key(p.name);
+            if (p.type == assets::AnimParamType::Float) w.number(p.value);
+            else w.boolean(p.value != 0);
+        }
+        w.end_object();
+        w.end_object();
     }
     w.end_array();
 

@@ -3,6 +3,8 @@
 #include <engine/assets/importers.h>
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <iterator>
 #include <stdexcept>
 
 namespace engine::runtime {
@@ -30,15 +32,22 @@ Result<std::unique_ptr<PlaySession>> PlaySession::start(const SceneSnapshot &sna
     run->physics_ = std::make_unique<physics::ScenePhysics>(std::move(created.value()));
     run->physics_->set_simulation_enabled(true);
     // Mesh and hull colliders take their triangles from the game's models (Milestone 10).
-    run->physics_->set_geometry_source(content.geometry_source());
+    run->physics_->set_geometry_source(content.geometry_source(), content.bounds_source());
     // The first sync builds the bodies, so the game's first tick can already query them.
     if (auto synced = run->physics_->sync(run->scene_); !synced) return synced.error();
     run->game_ = gameplay::Game::create(run->scene_, run->bus_, *run->physics_, fixed_step);
+    // The animators are bound now, as a host's frame binds them, so every graph runs from the first tick whatever the
+    // host's frames (the editor draws before its first tick, the player after): scripts read the same in both
+    // (Milestone 11). What cannot bind is reported by the host's frame, which binds the same again.
+    run->animation_.set_animators(run->view().animator_inputs(run->scene_.snapshot().entities, [](const EntityRecord &) { return true; },
+                                                              [](const std::string &) {}));
     // Scripts, after the game whose rules they can reach. The same seed every run, so a run repeats (Milestone 6, D2).
     scripting::ScriptWorld::Setup setup;
     setup.loader = content.script_loader();
     setup.names = content.script_names();
     setup.input = run->options_.input;
+    // What scripts read of the animation graphs (Milestone 11): the run's animation system as it stands.
+    setup.graphs = [raw = run.get()](EntityId id) { return raw->graph_view(id); };
     run->scripts_ = scripting::ScriptWorld::create(run->scene_, run->bus_, *run->physics_, run->game_.get(), fixed_step, std::move(setup));
     return run;
 }
@@ -65,6 +74,19 @@ Result<void> PlaySession::load_scene(std::string scene) {
 
 SceneView PlaySession::view() const {
     return SceneView(scene_, content_, animation_, options_.host_poses, [this](EntityId id) { return ragdoll_pose(id); });
+}
+SceneView PlaySession::frame_view() const {
+    SceneView::Drawing drawing;
+    drawing.animator_pose = [this, alpha = pose_alpha()](EntityId id) { return animation_.drawn_pose(id, alpha); };
+    drawing.world = [this](EntityId id) { return drawn_world(id); };
+    return SceneView(scene_, content_, animation_, options_.host_poses, [this](EntityId id) { return drawn_ragdoll_pose(id); }, std::move(drawing));
+}
+renderer::Pose PlaySession::drawn_ragdoll_pose(EntityId id) const {
+    const auto run = ragdolls_.find(id);
+    if (run == ragdolls_.end()) return nullptr;
+    const double alpha = pose_alpha();
+    if (!(alpha < 1)) return run->second.pose;
+    return run->second.drawn.at(run->second.previous, run->second.pose, alpha);
 }
 double PlaySession::interpolation_alpha() const {
     if (paused_) return 1;
@@ -109,6 +131,8 @@ void PlaySession::resume() {
     // Everything is drawn where it is until the next tick ends, which then blends on from there.
     history_.clear();
     debris_before_.clear();
+    horde_drawing_.forget_tick();
+    poses_between_ = false;
     if (game_) game_->resume();
 }
 void PlaySession::set_input(const gameplay::InputFrame &input) {
@@ -134,7 +158,45 @@ void PlaySession::update(std::chrono::nanoseconds elapsed) {
     // A scene load asked for ends the run here: the next tick is the new scene's, which the host starts.
     while (accumulated_ >= fixed_step && ticks < max_ticks_per_update && !paused_ && !scene_request_) { accumulated_ -= fixed_step; tick(); ++ticks; }
     // A long stall (breakpoint, window drag) drops the backlog instead of catching up in a burst.
-    if (ticks == max_ticks_per_update) accumulated_ = std::min(accumulated_, fixed_step);
+    if (ticks == max_ticks_per_update && accumulated_ > fixed_step) {
+        const auto dropped = accumulated_ - fixed_step;
+        accumulated_ = fixed_step;
+        if (auto *timing = options_.timing) {
+            ++timing->slow_updates;
+            timing->dropped += dropped;
+        }
+        // Every update dropping time is a game slower than real time, in slow motion: said once a run (LIMITS issue 17),
+        // after slow_updates_before_warning such updates in a row, or a few that took slow_seconds_before_warning.
+        ++slow_updates_in_row_;
+        slow_time_in_row_ += elapsed;
+        const bool sustained = slow_updates_in_row_ >= slow_updates_before_warning ||
+                               (slow_updates_in_row_ >= 3 && slow_time_in_row_ >= slow_seconds_before_warning);
+        if (sustained && !std::exchange(slow_warned_, true))
+            warn("The game is running in slow motion: its ticks take longer than real time allows, and at most " + std::to_string(max_ticks_per_update) +
+                 " run per frame, so the time left over is dropped (a perf log counts it as slow_motion_updates and slow_motion_dropped_s)");
+    } else if (ticks > 0) {
+        slow_updates_in_row_ = 0;
+        slow_time_in_row_ = {};
+    }
+}
+void PlaySession::warn(std::string warning) {
+    issues_.push_back(warning);
+    warnings_.push_back(std::move(warning));
+}
+void PlaySession::check_limits() {
+    if (!horde_full_warned_ && game_)
+        if (const auto *horde = game_->horde(); horde && horde->stats().refused_full > 0) {
+            horde_full_warned_ = true;
+            warn("Horde: a horde holds at most " + std::to_string(horde->settings().max_agents) +
+                 " agents, so spawns past that are refused (spawners wait for room; engine.horde.spawn returns how many it made)");
+        }
+    if (!events_dropped_warned_ && animation_.dropped_events() > 0) {
+        events_dropped_warned_ = true;
+        const auto dropped = animation_.dropped_events();
+        warn("Animation: " + std::to_string(animation::max_queued_events + dropped) + " clip events in one tick, more than the " +
+             std::to_string(animation::max_queued_events) + " kept: the oldest " + std::to_string(dropped) +
+             " were dropped, and the game and scripts never heard them (said once a run)");
+    }
 }
 Result<void> PlaySession::step() {
     if (!paused_) return fail(ErrorCode::InvalidState, "Step requires a paused run");
@@ -154,9 +216,14 @@ void PlaySession::tick() {
     history_.begin_tick(scene_);
     debris_before_.clear();
     for (const auto &piece : physics_->debris()) debris_before_.emplace(piece.id, piece.pose);
+    horde_drawing_.begin_tick(game_ ? game_->horde() : nullptr);
     if (game_) game_->pre_physics();
     const auto before_scripts = std::chrono::steady_clock::now();
-    if (scripts_) scripts_->pre_physics();
+    if (scripts_) {
+        scripts_->pre_physics();
+        // A graph write made in tick() acts on this tick's pose (Milestone 11).
+        apply_graph_requests(scripts_->take_graph_requests());
+    }
     const auto after_scripts = std::chrono::steady_clock::now();
     // Characters move once scripts have asked (Milestone 10), so a script's move acts in this tick.
     if (game_) game_->move_characters();
@@ -167,6 +234,8 @@ void PlaySession::tick() {
         paused_ = true;
     }
     const auto after_physics = std::chrono::steady_clock::now();
+    // The characters, final for this tick, to the graphs that read them: no tick of lag (Milestone 11).
+    feed_graphs();
     // Poses advance with the tick, so a run's animation is the same however the frames fall.
     animation_.update(std::chrono::duration<double>(fixed_step).count());
     auto animation_took = std::chrono::steady_clock::now() - after_physics;
@@ -208,12 +277,16 @@ void PlaySession::tick() {
             if (!ragdolls_.contains(id))
                 if (auto fell = start_ragdoll(id, std::nullopt); !fell) issues_.push_back(fell.error().message);
         for (const auto &event : scripts_->effect_requests()) fire_effect(event);
+        // A graph write made in late_tick() acts on the next tick's pose: a trigger is seen by that tick's graph once.
+        apply_graph_requests(scripts_->take_graph_requests());
         for (auto &issue : scripts_->take_issues()) issues_.push_back(std::move(issue));
         // A scene a script asked to go on in, at the end of the tick (D7).
         if (auto asked = scripts_->take_scene_request()) scene_request_ = std::move(*asked);
         scripts_took += std::chrono::steady_clock::now() - before_late_scripts;
     }
+    check_limits();
     history_.end_tick(scene_);
+    poses_between_ = true;
     const auto end = std::chrono::steady_clock::now();
     if (auto *timing = options_.timing) {
         ++timing->ticks;
@@ -224,6 +297,14 @@ void PlaySession::tick() {
         timing->scripts_max = std::max<std::chrono::nanoseconds>(timing->scripts_max, scripts_took);
         timing->animation += animation_took;
         timing->animation_max = std::max<std::chrono::nanoseconds>(timing->animation_max, animation_took);
+        if (const auto *horde = game_ ? game_->horde() : nullptr) {
+            const auto took = [](double ms) { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::duration<double, std::milli>(ms)); };
+            const auto step = took(horde->stats().step_ms), navigation = took(horde->stats().navigation_ms);
+            timing->horde += step;
+            timing->horde_max = std::max(timing->horde_max, step);
+            timing->horde_navigation += navigation;
+            timing->horde_navigation_max = std::max(timing->horde_navigation_max, navigation);
+        }
     }
 }
 
@@ -276,7 +357,10 @@ Result<void> PlaySession::start_ragdoll(EntityId id, std::optional<std::pair<Vec
     run.id = made.value();
     run.base = *now;
     run.pose = now;
+    run.previous = now; // Drawn as it fell until its bodies have moved it.
     ragdolls_[id] = std::move(run);
+    // A ragdolled animator's graph takes no transitions, as it takes no clip requests (Milestone 11).
+    (void)animation_.hold_graph(id, true);
     return {};
 }
 Result<void> PlaySession::stop_ragdoll(EntityId id) {
@@ -284,6 +368,7 @@ Result<void> PlaySession::stop_ragdoll(EntityId id) {
     if (run == ragdolls_.end()) return fail(ErrorCode::NotFound, "It is not a ragdoll");
     physics_->destroy_ragdoll(run->second.id);
     ragdolls_.erase(run);
+    (void)animation_.hold_graph(id, false);
     return {};
 }
 std::vector<EntityId> PlaySession::ragdolled_entities() const {
@@ -301,8 +386,12 @@ void PlaySession::pose_ragdolls() {
         auto &run = it->second;
         const auto state = physics_->ragdoll(run.id);
         const auto world = scene_.world_transform(it->first);
-        // Its entity is gone, and physics took the bodies with it.
-        if (!state || !world) { it = ragdolls_.erase(it); continue; }
+        // Its entity is gone, and physics took the bodies with it. A graph it held is let go, should the animator remain.
+        if (!state || !world) {
+            (void)animation_.hold_graph(it->first, false);
+            it = ragdolls_.erase(it);
+            continue;
+        }
         // Each body puts its joint in the world; the model space is the entity's.
         const glm::dmat4 to_model = glm::inverse(glm::make_mat4(drawn.drawn_world(it->first).value_or(*world).matrix.data()));
         std::vector<std::optional<animation::JointMatrix>> placed(run.base.size());
@@ -318,8 +407,101 @@ void PlaySession::pose_ragdolls() {
             std::copy_n(glm::value_ptr(model), 16, m.begin());
             placed[j] = m;
         }
+        run.previous = run.pose;
         if (auto posed = animation::place_joints(run.parents, run.base, placed)) run.pose = std::move(posed);
         ++it;
+    }
+}
+
+// ---- Animation graphs (Milestone 11) ----
+std::optional<scripting::GraphView> PlaySession::graph_view(EntityId id) const {
+    if (!animation_.contains(id)) return std::nullopt;
+    scripting::GraphView view;
+    const auto graph = animation_.graph(id);
+    const auto status = graph ? animation_.status(id) : std::nullopt;
+    if (!graph || !status || !status->graph) {
+        view.broken = true;
+        return view;
+    }
+    const bool fed = feeding_character(id) != nullptr;
+    view.state = status->state;
+    for (const auto &p : status->params) {
+        const auto kind = p.type == assets::AnimParamType::Float  ? scripting::GraphParamKind::Number
+                          : p.type == assets::AnimParamType::Bool ? scripting::GraphParamKind::Bool
+                                                                  : scripting::GraphParamKind::Trigger;
+        const auto declared = std::ranges::find(graph->params, p.name, &assets::AnimGraphParam::name);
+        const bool sourced = declared != graph->params.end() && declared->source != assets::AnimParamSource::None;
+        view.params.push_back({p.name, kind, p.value, fed && sourced});
+    }
+    return view;
+}
+void PlaySession::apply_graph_requests(std::vector<scripting::GraphRequest> requests) {
+    // Writes made before a frame bound their animator (one spawned since) wait for it, ahead of the new ones.
+    std::vector<WaitingGraphWrite> writes = std::exchange(waiting_graph_requests_, {});
+    for (auto &r : requests) writes.push_back({std::move(r), ticks_});
+    for (auto &w : writes) {
+        auto &r = w.request;
+        if (!animation_.contains(r.entity)) {
+            const auto record = scene_.inspect(r.entity);
+            // The entity or its graph is gone: the write goes with it.
+            if (!record || !record->components.animator || record->components.animator->graph.empty()) continue;
+            if (unbound_graph_reported_.contains(r.entity)) continue;
+            if (ticks_ - w.since >= graph_write_wait_ticks) {
+                // Never bound (its model or clips cannot be used): said once, and its later writes are dropped too.
+                unbound_graph_reported_.insert(r.entity);
+                issues_.push_back("Entity " + std::to_string(r.entity) + ": its Animator never ran its graph, so graph writes to it are dropped");
+                continue;
+            }
+            // One waiting write per parameter: the last value written, or the trigger set once.
+            const auto same = std::ranges::find_if(waiting_graph_requests_, [&](const WaitingGraphWrite &x) {
+                return x.request.entity == r.entity && x.request.name == r.name && x.request.kind == r.kind;
+            });
+            if (same != waiting_graph_requests_.end()) same->request.value = r.value;
+            else waiting_graph_requests_.push_back(std::move(w));
+            continue;
+        }
+        unbound_graph_reported_.erase(r.entity);
+        // A write that waited is checked now: a parameter a character sets every tick cannot be written.
+        if (const auto graph = animation_.graph(r.entity)) {
+            const auto declared = std::ranges::find(graph->params, r.name, &assets::AnimGraphParam::name);
+            if (declared != graph->params.end() && declared->source != assets::AnimParamSource::None && feeding_character(r.entity)) {
+                issues_.push_back("Entity " + std::to_string(r.entity) + ": parameter '" + r.name + "' is set by its character every tick; the write is dropped");
+                continue;
+            }
+        }
+        Result<void> done = r.kind == scripting::GraphParamKind::Number ? animation_.set_param(r.entity, r.name, r.value)
+                            : r.kind == scripting::GraphParamKind::Bool ? animation_.set_param(r.entity, r.name, r.value != 0)
+                                                                        : animation_.trigger(r.entity, r.name);
+        if (!done) issues_.push_back("Entity " + std::to_string(r.entity) + ": " + done.error().message);
+    }
+}
+const gameplay::CharacterState *PlaySession::feeding_character(EntityId entity) const {
+    if (!game_) return nullptr;
+    // The character on the animator's entity, or on its nearest ancestor that has one.
+    EntityId at = entity;
+    for (int depth = 0; at != 0 && depth < 256; ++depth) {
+        if (const auto *character = game_->character(at)) return character;
+        const auto record = scene_.inspect(at);
+        at = record ? record->parent : 0;
+    }
+    return nullptr;
+}
+void PlaySession::feed_graphs() {
+    if (!game_) return;
+    for (const auto &[entity, graph] : animation_.graphs()) {
+        if (std::ranges::none_of(graph->params, [](const auto &p) { return p.source != assets::AnimParamSource::None; })) continue;
+        const auto *character = feeding_character(entity);
+        if (!character) continue;
+        const auto &v = character->velocity;
+        for (const auto &p : graph->params) {
+            switch (p.source) {
+            case assets::AnimParamSource::None: break;
+            case assets::AnimParamSource::CharacterSpeed: (void)animation_.set_param(entity, p.name, std::hypot(double(v.x), double(v.z))); break;
+            case assets::AnimParamSource::CharacterVerticalSpeed: (void)animation_.set_param(entity, p.name, double(v.y)); break;
+            case assets::AnimParamSource::CharacterGrounded: (void)animation_.set_param(entity, p.name, character->grounded); break;
+            case assets::AnimParamSource::CharacterAirTime: (void)animation_.set_param(entity, p.name, character->air_time); break;
+            }
+        }
     }
 }
 

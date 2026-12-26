@@ -1,0 +1,7 @@
+editor_ux_tests.exe --run live_drag_cost_on_ten_thousand_entities (build-m8-windows-msvc-release, Release), three runs, 2026-12-17:
+10000 entities: one live drag step and dirty check take 3.50494 ms
+[PASS] live_drag_cost_on_ten_thousand_entities (822.39 ms)
+10000 entities: one live drag step and dirty check take 3.45554 ms
+[PASS] live_drag_cost_on_ten_thousand_entities (817.93 ms)
+10000 entities: one live drag step and dirty check take 3.51724 ms
+[PASS] live_drag_cost_on_ten_thousand_entities (831.23 ms)

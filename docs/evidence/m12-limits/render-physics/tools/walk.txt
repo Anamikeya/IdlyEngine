@@ -1,0 +1,2 @@
+# Every character walks forward from the first tick (headless input format, docs/PLAYER.md).
+tick 1: hold MoveForward

@@ -1,0 +1,51 @@
+Fix F4 after review, 2026-12-22, build-m8-windows-msvc-release (Release, Ninja), 5800X / 3080. Editors ran with
+--hidden, --mcp and scratch --mcp-dir and --config-dir (../tools/mcp_play.py); players headless. Nothing was shown or
+focused, no mouse or key input, sockets on 127.0.0.1.
+
+Review points applied
+  1. The horde level's cap let ticks miss 60 Hz below it. Measured (horde_level_sizes.txt, horde-scripting/tools/gen.py
+     horde 1000 level=L, run.py headless, 600 ticks): 2.9 ms a tick at 300 m, 7.8 at 500, 11.2 at 600, 15.3 at 700,
+     20.3 at 800, 32.0 at 1,000. A level over 700 m square (horde_slow_level_cells, 1404 x 1404 cells with the metre
+     round it) is now a setup issue, "Horde level of 820 x 820 m is over 700 x 700 m: its flow field makes ticks miss
+     60 Hz; ..."; it is kept whole (cutting a real level would change the game). Over 1,024 m it is also cut, as
+     before, and that issue says ticks miss 60 Hz from about 700 m.
+  2. The level depended on how the floor was split. The level is now the colliders within 64 m of the horde and every
+     collider joined to those through others that touch or overlap (5 cm at most apart; a sweep along x with
+     union-find), so a 500 m floor of 625 tiles is the whole 500 m (gameplay_tests
+     a_floor_of_tiles_is_as_wide_a_horde_level_as_a_floor_of_one_box), and a stray box touching nothing is still left
+     out (headless_horde_stray_600.txt: far=0, 1000, 4000, 10000 all 357-359 ms to start, 0.675-0.678 ms a tick,
+     50 MiB).
+  3. The client's interpolation was quadratic. SnapshotBuffer::sample looks entities up in the older snapshot's ids,
+     sorted (id, place): the first entity with that id, as before. networking_tests
+     replication_snapshot_buffer_samples_max_snapshot_entities_by_id samples between two snapshots of 11,396 in
+     reverse order (2 ms for the whole case).
+  4. The transport's limits were silent. A player the transport cannot send a snapshot to (MessageTooLarge or
+     SendFailed, which GNS gives for its send rate and buffer) is told to the warning handler, once until a snapshot
+     reaches every player; the handler writes to stderr unless the game sets its own. networking_tests
+     replication_host_warns_when_the_transport_cannot_send_a_snapshot (a loopback of 64 KiB messages, 5,000 entities).
+  5. 11,915 only held for repeated ids. max_snapshot_entities is now 11,396: 23 bytes an entity (ids below 16,384).
+     The loopback test sends distinct ids 1..N for 1,025, 5,000 and 11,396.
+  6. "What is left grows linearly" was wrong. Reworded in LIMITS.md: the Play call and a steady frame grow about
+     linearly; the first frame's cost beyond a steady frame grows about as n^1.5 and is not attributed.
+  7. Each new object made an instance it threw away. A new object's parts are built with the instance of the blend
+     mode they draw with, already written, so making renderables destroys none. mcp_play_<n>.txt, before review ->
+     after (ms):
+                             20,000        50,000          100,000
+       play call             612 -> 602    1,599 -> 1,585  3,289 -> 3,259
+       first frame in Play   403 -> 369    1,331 -> 1,172  3,553 -> 2,965
+       steady Play frame     200 -> 196      529 -> 528      983 -> 977
+       stop call             216 -> 218      580 -> 585    1,084 -> 1,076
+       first frame after     498 -> 451    1,505 -> 1,319  3,901 -> 3,273
+       steady editing frame  261 -> 259      710 -> 751    1,388 -> 1,423
+       first call on open    461 -> 427    1,312 -> 1,131  2,933 -> 2,310
+     First frame in Play less a steady frame: 173, 644, 1,988 ms (x3.7 for x2.5 entities, x3.1 for x2).
+  8. The relay's over-16-MiB path had no test: remote_tests
+     relay_answers_an_error_at_once_for_an_editor_answer_over_16_mib (a stand-in editor answers 17 MiB, then a short
+     answer; the relay answers an error with the call's id at once and the next call gets "fine").
+  9. The size guard covered only tools/call: every answer of RemoteTools::handle is checked now (a tools/call over it
+     is a tool error as before; any other method an internal_error).
+
+Unchanged
+  - Headless JSON (600 ticks, --state-every 30) of the shooter, the horde arena, script_stress, Third Person and Dead
+    Signal: byte for byte as a build of HEAD's (b78a27e) gameplay and horde code, recorded before these changes.
+  - ctest: 100% tests passed, 0 tests failed out of 1022. Build: 0 warnings. new_tests.txt: the slice's new cases.

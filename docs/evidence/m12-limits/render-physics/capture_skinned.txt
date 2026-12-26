@@ -1,0 +1,13 @@
+Headless player capture (window created hidden, 1024x576), 30 ticks, the same skinned projects that make the hidden
+editor abort (tools/gen.py skinned N). Command, from build-m8-windows-msvc-release/bin:
+  engine_player.exe --headless <scratch>/skinned_N --ticks 30 --state <..>/cap_state.json --capture <..>/cap.png
+Run 2026-12-18 on AMD Ryzen 7 5800X / NVIDIA RTX 3080 (driver 576.28, OpenGL 4.5).
+
+N     exit  stderr lines
+700   0     0
+780   0     0
+800   0     0
+1600  0     0
+
+The player's capture path does not hit the Filament CommandStream overflow that the editor hits at 750-820 Mannequins
+(editor_repeat/*/editor_skinned_*.console.txt).

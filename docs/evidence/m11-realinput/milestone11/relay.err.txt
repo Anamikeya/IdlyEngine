@@ -1,0 +1,2 @@
+engine_mcp: relay 0.10.0 started; editors are found in <scratch>\mcp
+engine_mcp: connected to the editor, pid 33180, project <scratch>\Third Person

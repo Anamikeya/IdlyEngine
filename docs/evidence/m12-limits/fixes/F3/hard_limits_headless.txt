@@ -1,0 +1,19 @@
+case | exit | output (first distinct lines) | probe
+effect max_particles 20000 | exit 0 | (nothing printed)
+effect max_particles 20001 | exit 0 | Content: Effect 'effects/load.effect' cannot be used: effects/load.effect: Invalid effect: max particles must be within [1, 20000]
+effect rate 100000 | exit 0 | (nothing printed)
+effect rate 100001 | exit 0 | Content: Effect 'effects/load.effect' cannot be used: effects/load.effect: Invalid effect: rate must be within [0, 100000] and burst at most 20000
+effect burst 20000 | exit 0 | (nothing printed)
+effect burst 20001 | exit 0 | Content: Effect 'effects/load.effect' cannot be used: effects/load.effect: Invalid effect: rate must be within [0, 100000] and burst at most 20000
+emitter rate_scale 1000 | exit 0 | (nothing printed)
+emitter rate_scale 1001 | exit 1 | The scene test.scene is not valid: Emitter rate scale must be within [0, 1000]
+animator speed 10 | exit 0 | (nothing printed)
+animator speed 10.5 | exit 1 | The scene test.scene is not valid: Animator speed must be within [-10, 10] and start time within [0, 3600] s
+ragbone records 256 | exit 0 | (nothing printed)
+ragbone records 257 | exit 1 | The scene test.scene is not valid: Too many RAGBONE records for one entity: at most 256
+mesh collider on a dynamic body | exit 1 | The scene test.scene is not valid: A Mesh collider only works on a static body (or no body): make it a Hull to move, or make the body static
+hull of WaterBottle.glb (366 half edges) | exit 0 | (nothing printed) | bottle y after 120 ticks 0.528 (started at 1)
+hull of a 34-point cylinder OBJ | exit 0 | (nothing printed) | cylinder y after 120 ticks 0.4 (started at 1)
+ragdolls 64 | exit 0 | (nothing printed)
+ragdolls 65 | exit 0 | Game: There can be at most 64 ragdolls
+8 directional lights with shadows | exit 0 | (nothing printed)

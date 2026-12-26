@@ -130,9 +130,15 @@ if(GAMEENGINE_WITH_SCRIPTING)
 			lundump lutf8lib lvm lzio)
 		list(APPEND _lua_sources "${_lua_dir}/${lua_file}.c")
 	endforeach()
+	# Some Lua sources are patched copies that charge the work a script decides against its budget (fix F2).
+	include("${CMAKE_CURRENT_LIST_DIR}/thirdparty/lua_budget/lua_budget.cmake")
+	gameengine_patch_lua_budget(_lua_sources "${_lua_dir}")
 	set_source_files_properties(${_lua_sources} PROPERTIES LANGUAGE CXX)
+	# Lua's os.tmpname calls tmpnam, which the NDK marks deprecated. The source is Lua's own, so only the warning goes.
+	set_source_files_properties("${_lua_dir}/loslib.c" PROPERTIES
+		COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wno-deprecated-declarations>")
 	add_library(gameengine_lua STATIC EXCLUDE_FROM_ALL ${_lua_sources})
-	target_include_directories(gameengine_lua SYSTEM PUBLIC "${_lua_dir}")
+	target_include_directories(gameengine_lua SYSTEM PUBLIC "${_lua_dir}" "${CMAKE_CURRENT_LIST_DIR}/thirdparty/lua_budget")
 	target_include_directories(gameengine_lua PRIVATE "${CMAKE_CURRENT_LIST_DIR}/thirdparty")
 	# Debug builds also check every use of Lua's C API, so a mistake in a binding stops at once.
 	target_compile_definitions(gameengine_lua PRIVATE "LUA_USER_H=\"engine_lua_user.h\"" "$<$<CONFIG:Debug>:LUA_USE_APICHECK>")
@@ -206,6 +212,8 @@ if(GAMEENGINE_WITH_GNS)
 	set(BUILD_TOOLS OFF CACHE BOOL "" FORCE)
 	set(ENABLE_ICE OFF CACHE BOOL "" FORCE)
 	add_subdirectory("${GAMEENGINE_RESOURCES_DIR}/GameNetworkingSockets" "${CMAKE_BINARY_DIR}/_deps/gns" EXCLUDE_FROM_ALL SYSTEM)
+	include("${CMAKE_CURRENT_LIST_DIR}/thirdparty/gns_loopback/gns_loopback.cmake")
+	gameengine_patch_gns_loopback_client(GameNetworkingSockets_s "${GAMEENGINE_RESOURCES_DIR}/GameNetworkingSockets")
 	if(USE_CRYPTO STREQUAL "OpenSSL" AND DEFINED boringssl_INSTALL_DIR)
 		# Two OpenSSL calls GNS makes are gone from BoringSSL: a patched copy of the HMAC file replaces the original,
 		# and a force-included header stands in for CRYPTO_cleanup_all_ex_data. Resources stay untouched.
@@ -219,3 +227,27 @@ if(GAMEENGINE_WITH_GNS)
 		unset(_gns_sources)
 	endif()
 endif()
+
+# ---- meshoptimizer ----------------------------------------------------------------------------
+# Levels of detail of models (Milestone 12, slice 3) are made by meshoptimizer 0.18, the copy the pinned Filament carries
+# in third_party/meshoptimizer and builds as its target `meshoptimizer` with its own flags. A second target over the same
+# sources would give duplicate symbols, so that one is linked. Filament is added long after engine_assets and only where
+# something draws, hence a function the root calls last. Without Filament models keep their full detail, and importing
+# one that asks for levels says so.
+function(gameengine_link_meshoptimizer)
+	if(NOT TARGET meshoptimizer OR NOT TARGET engine_assets)
+		message(STATUS "Levels of detail: not made in this build (no Filament, so no meshoptimizer)")
+		return()
+	endif()
+	if(MSVC)
+		# Its own /W4 comes after Filament's /W0, and our C++20 after Filament's /std:c++latest: cl warns of each (D9025) for
+		# every file. Filament's flags alone are left; the property is of this build's target, resources stay untouched.
+		get_target_property(_mo_options meshoptimizer COMPILE_OPTIONS)
+		list(REMOVE_ITEM _mo_options /W4)
+		set_property(TARGET meshoptimizer PROPERTY COMPILE_OPTIONS ${_mo_options})
+		set_property(TARGET meshoptimizer PROPERTY CXX_STANDARD)
+	endif()
+	target_link_libraries(engine_assets PRIVATE meshoptimizer)
+	target_compile_definitions(engine_assets PRIVATE ENGINE_ASSETS_HAVE_MESHOPTIMIZER)
+	message(STATUS "Levels of detail: Filament's meshoptimizer")
+endfunction()

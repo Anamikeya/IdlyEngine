@@ -1,0 +1,21 @@
+a set of 20,000, nothing changed: median 0.11 ms, most 0.14
+a set of 20,000, one moved: median 0.41 ms, most 0.70
+a set of 20,000, one added: median 4.68 ms, most 5.55
+a set of 20,000, one removed: median 4.44 ms, most 4.94
+a set of 20,000, selected and deselected: median 0.69 ms, most 0.81
+a set of 20,000 with levels, nothing changed: median 0.11 ms, most 0.15
+a set of 20,000 with levels, one moved: median 0.49 ms, most 0.64
+a set of 20,000 with levels, one added: median 5.21 ms, most 6.12
+a set of 20,000 with levels, one removed: median 5.34 ms, most 5.67
+a set of 20,000 with levels, selected and deselected: median 0.98 ms, most 1.20
+a set of 65,000, nothing changed: median 0.01 ms, most 0.11
+a set of 65,000, one moved: median 0.82 ms, most 0.94
+a set of 65,000, one added: median 14.17 ms, most 14.33
+a set of 65,000, one removed: median 14.54 ms, most 15.03
+a set of 65,000, selected and deselected: median 1.30 ms, most 1.71
+a set of 100 among 200, nothing changed: median 0.10 ms, most 0.38
+a set of 100 among 200, one moved: median 0.39 ms, most 0.52
+a set of 100 among 200, one added: median 1.39 ms, most 1.49
+a set of 100 among 200, one removed: median 1.34 ms, most 1.78
+a set of 100 among 200, selected and deselected: median 1.46 ms, most 1.56
+[PASS] what_edits_of_large_sets_cost (6470.52 ms)

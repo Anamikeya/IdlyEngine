@@ -46,16 +46,17 @@ constexpr std::array tools{
              "and which components each has. Filter by name and by component.",
              R"({"type":"object","properties":{)"
              R"("filter":{"type":"string","description":"Only entities whose name contains this text (any case)."},)"
-             R"("component":{"type":"string","enum":["mesh","camera","light","body","collider","environment","behavior","emitter","animator","attach","ragdoll","script"],"description":"Only entities with this component."},)"
+             R"("component":{"type":"string","enum":["mesh","camera","light","body","collider","environment","behavior","emitter","animator","attach","ragdoll","script","instances"],"description":"Only entities with this component."},)"
              R"("cursor":{"type":"integer","minimum":0,"description":"Where the page starts: the cursor a previous call returned (default 0)."},)"
              R"("limit":{"type":"integer","minimum":1,"maximum":200,"description":"At most this many entities (default and most 200)."})"
              R"(},"additionalProperties":false})",
              false, true},
     ToolSpec{"entity_get", "Scene",
              "One entity in full: name, parent, children, where it is in the world, and each component as the Inspector's "
-             "text (\"COMPONENT Mesh\" then one \"property value\" a line), which entity_set accepts back.",
+             "text (\"COMPONENT Mesh\" then one \"property value\" a line), which entity_set accepts back. An instance set also gives "
+             "its count, its bounds in the world and its instance_revision; instances_get gives its placements.",
              R"({"type":"object","properties":{)"
-             R"("id":{"type":"integer","minimum":1,"description":"The entity's id."},)"
+             R"("id":{"type":"integer","minimum":1,"maximum":18446744073709551615,"description":"The entity's id."},)"
              R"("name":{"type":"string","description":"Its name, when it is the only one with that name; give id or name."})"
              R"(},"additionalProperties":false})",
              false, true},
@@ -64,7 +65,7 @@ constexpr std::array tools{
              "built-in mesh and components given as the Inspector's text.",
              R"({"type":"object","properties":{)"
              R"("name":{"type":"string","description":"The new entity's name."},)"
-             R"("parent":{"type":"integer","minimum":0,"description":"The parent's id; 0 or none for the root."},)"
+             R"("parent":{"type":"integer","minimum":0,"maximum":18446744073709551615,"description":"The parent's id; 0 or none for the root."},)"
              R"("position":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"Local position x, y, z in metres."},)"
              R"("mesh":{"type":"string","enum":["none","cube","sphere","plane"],"description":"A built-in mesh (default cube)."},)"
              R"("components":{"type":"array","items":{"type":"string"},"description":"Components as entity_get gives them, one text each; each Collider adds a collider, in order. All are checked before the entity is made."})"
@@ -74,33 +75,65 @@ constexpr std::array tools{
              "Changes an entity in one undo step: its name, its transform, a component given as the Inspector's text "
              "(only the properties named change; a component it lacks is added), or removes a component.",
              R"({"type":"object","properties":{)"
-             R"("id":{"type":"integer","minimum":1,"description":"The entity's id."},)"
+             R"("id":{"type":"integer","minimum":1,"maximum":18446744073709551615,"description":"The entity's id."},)"
              R"("name":{"type":"string","description":"A new name."},)"
              R"("position":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"Local position x, y, z."},)"
              R"("rotation":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"Local rotation as Euler angles in degrees, x, y, z."},)"
              R"("scale":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"Local scale x, y, z."},)"
              R"("component":{"type":"string","description":"One component as entity_get gives it: \"COMPONENT <name>\" then \"<property> <value>\" lines, \"BEHAVIOR <type>\" then \"<key> <number>\" lines, or \"SCRIPT <ref>\" then \"<property> <value>\" lines."},)"
-             R"("remove":{"type":"string","enum":["mesh","camera","light","body","collider","environment","behavior","emitter","animator","attach","ragdoll","script"],"description":"Removes this component."},)"
+             R"("remove":{"type":"string","enum":["mesh","camera","light","body","collider","environment","behavior","emitter","animator","attach","ragdoll","script","instances"],"description":"Removes this component."},)"
              R"("index":{"type":"integer","minimum":0,"description":"Which collider a Collider in \"component\" changes (a further Collider block the next one; the count adds one), or which collider or behavior \"remove\" removes, counting from 0 (default 0). A BEHAVIOR text goes to the behavior of its type."})"
              R"(},"required":["id"],"additionalProperties":false})",
              true, true},
     ToolSpec{"entity_delete", "Scene",
              "Deletes entities and their children, one undo step.",
              R"({"type":"object","properties":{)"
-             R"("ids":{"type":"array","items":{"type":"integer"},"minItems":1,"description":"The entities' ids."})"
+             R"("ids":{"type":"array","items":{"type":"integer","maximum":18446744073709551615},"minItems":1,"description":"The entities' ids."})"
              R"(},"required":["ids"],"additionalProperties":false})",
              true, true},
     ToolSpec{"entity_reparent", "Scene",
              "Moves an entity under another (or to the root), keeping where it is in the world. One undo step.",
              R"({"type":"object","properties":{)"
-             R"("id":{"type":"integer","minimum":1,"description":"The entity's id."},)"
-             R"("parent":{"type":"integer","minimum":0,"description":"The new parent's id; 0 for the root."})"
+             R"("id":{"type":"integer","minimum":1,"maximum":18446744073709551615,"description":"The entity's id."},)"
+             R"("parent":{"type":"integer","minimum":0,"maximum":18446744073709551615,"description":"The new parent's id; 0 for the root."})"
              R"(},"required":["id","parent"],"additionalProperties":false})",
+             true, true},
+    ToolSpec{"instances_get", "Scene",
+             "The placements of an entity's instance set (its mesh drawn many times without an entity each), a page at a time: "
+             "index, position, rotation (a quaternion) and scale, relative to the entity. Also the set's instance_revision, "
+             "which instances_set needs: while it stands, every index still means the same placement.",
+             R"({"type":"object","properties":{)"
+             R"("id":{"type":"integer","minimum":1,"maximum":18446744073709551615,"description":"The entity's id."},)"
+             R"("cursor":{"type":"integer","minimum":0,"description":"The index the page starts at: the cursor a previous call returned (default 0)."},)"
+             R"("limit":{"type":"integer","minimum":1,"maximum":1000,"description":"At most this many placements (default 200)."})"
+             R"(},"required":["id"],"additionalProperties":false})",
+             false, true},
+    ToolSpec{"instances_set", "Scene",
+             "Changes the placements of an entity's instance set in one undo step: changes some, removes some, then adds some at "
+             "the end. Every index is the one instances_get gave; removing moves the later ones down after the call. Refused, "
+             "with nothing changed, when instance_revision is no longer the set's: read the set again then. A set is made with "
+             "entity_set and the component \"COMPONENT Instance Set\".",
+             R"({"type":"object","properties":{)"
+             R"("id":{"type":"integer","minimum":1,"maximum":18446744073709551615,"description":"The entity's id."},)"
+             R"("instance_revision":{"type":"integer","minimum":1,"description":"The set's instance_revision as instances_get, entity_get or the last instances_set gave it. Needed with \"set\" and \"remove\"."},)"
+             R"("set":{"type":"array","minItems":1,"maxItems":65536,"items":{"type":"object","properties":{)"
+             R"("index":{"type":"integer","minimum":0,"maximum":65535},)"
+             R"("position":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},)"
+             R"("rotation":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":4},)"
+             R"("scale":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3})"
+             R"(},"required":["index"],"additionalProperties":false},"description":"Placements to change, each index once; what is not given stays. rotation is a quaternion x, y, z, w, or Euler angles in degrees x, y, z."},)"
+             R"("remove":{"type":"array","minItems":1,"maxItems":65536,"items":{"type":"integer","minimum":0,"maximum":65535},"description":"Indices to remove, each once."},)"
+             R"("add":{"type":"array","minItems":1,"maxItems":65536,"items":{"type":"object","properties":{)"
+             R"("position":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},)"
+             R"("rotation":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":4},)"
+             R"("scale":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3})"
+             R"(},"required":["position"],"additionalProperties":false},"description":"Placements to add at the end, relative to the entity; no rotation and a scale of 1 unless given."})"
+             R"(},"required":["id"],"additionalProperties":false})",
              true, true},
     ToolSpec{"select", "Scene",
              "Selects entities in the editor (an empty list clears the selection). Not an undo step.",
              R"({"type":"object","properties":{)"
-             R"("ids":{"type":"array","items":{"type":"integer"},"description":"The entities' ids; the first is the primary selection."})"
+             R"("ids":{"type":"array","items":{"type":"integer","maximum":18446744073709551615},"description":"The entities' ids; the first is the primary selection."})"
              R"(},"required":["ids"],"additionalProperties":false})",
              true, true},
     ToolSpec{"undo", "Scene", "Undoes the latest step in the editor's Undo History, whoever made it.",
@@ -125,7 +158,7 @@ constexpr std::array tools{
     ToolSpec{"assets_list", "Assets",
              "The project's assets, a page at a time: id, path (relative to Assets/) and type.",
              R"({"type":"object","properties":{)"
-             R"("type":{"type":"string","enum":["mesh","texture","material","environment","effect","script","unknown"],"description":"Only assets of this type."},)"
+             R"("type":{"type":"string","enum":["mesh","texture","material","environment","effect","script","animgraph","unknown"],"description":"Only assets of this type."},)"
              R"("filter":{"type":"string","description":"Only assets whose path contains this text (any case)."},)"
              R"("cursor":{"type":"integer","minimum":0,"description":"Where the page starts (default 0)."},)"
              R"("limit":{"type":"integer","minimum":1,"maximum":500,"description":"At most this many (default 200)."})"
@@ -139,10 +172,10 @@ constexpr std::array tools{
              R"(},"required":["asset"],"additionalProperties":false})",
              false, true},
     ToolSpec{"asset_assign", "Assets",
-             "Gives an entity an asset: a model or texture to its mesh, a material, an effect to an emitter or a script. One "
-             "undo step.",
+             "Gives an entity an asset: a model or texture to its mesh, a material, an effect to an emitter, a script, or an "
+             "animation graph to its Animator. One undo step.",
              R"({"type":"object","properties":{)"
-             R"("entity":{"type":"integer","minimum":1,"description":"The entity's id."},)"
+             R"("entity":{"type":"integer","minimum":1,"maximum":18446744073709551615,"description":"The entity's id."},)"
              R"("asset":{"type":"string","description":"The asset's path or hex id."},)"
              R"("slot":{"type":"integer","minimum":0,"description":"For a material: the model part it is for."})"
              R"(},"required":["entity","asset"],"additionalProperties":false})",
@@ -162,25 +195,30 @@ constexpr std::array tools{
              R"(},"required":["asset","text"],"additionalProperties":false})",
              true, true},
     // ---- Scripts ----
-    ToolSpec{"script_read", "Scripts", "A Lua script's text, as its file holds it.",
+    ToolSpec{"script_read", "Scripts", "A Lua script's or an animation graph's (.animgraph) text, as its file holds it.",
              R"({"type":"object","properties":{)"
-             R"("asset":{"type":"string","description":"The script's path (such as \"Scripts/door.lua\") or hex id."})"
+             R"("asset":{"type":"string","description":"The script's or graph's path (such as \"Scripts/door.lua\" or \"Animation/Hero.animgraph\") or hex id."})"
              R"(},"required":["asset"],"additionalProperties":false})",
              false, true},
     ToolSpec{"script_check", "Scripts",
              "Compiles Lua text as the script would be, without saving: its errors with lines, or the properties it declares. "
-             "A new Scripts/<name>.lua can be checked before script_write makes it.",
+             "An animation graph's text (.animgraph) is read as it would be saved: its error with the line, or its states, "
+             "parameters and transitions; with model, the clips it names that the model lacks. A new Scripts/<name>.lua or "
+             "<folder>/<name>.animgraph can be checked before script_write makes it.",
              R"({"type":"object","properties":{)"
-             R"("asset":{"type":"string","description":"The script's path or hex id, or the path a new script will have (\"Scripts/Door.lua\")."},)"
-             R"("text":{"type":"string","description":"The text to check."})"
+             R"("asset":{"type":"string","description":"The script's or graph's path or hex id, or the path a new one will have (\"Scripts/Door.lua\", \"Animation/Hero.animgraph\")."},)"
+             R"("text":{"type":"string","description":"The text to check."},)"
+             R"("model":{"type":"string","description":"For a graph: a model's path or hex id whose clips the graph's clip names are checked against."})"
              R"(},"required":["asset","text"],"additionalProperties":false})",
              false, true},
     ToolSpec{"script_write", "Scripts",
-             "Checks Lua text, then saves it as the script's file; in Play the running scripts reload it. Overwriting an existing "
-             "script needs confirm: true (its old text comes back in the result); a new Scripts/<name>.lua is created.",
+             "Checks Lua text, then saves it as the script's file; in Play the running scripts reload it. An animation graph's "
+             "text is checked and saved the same way, and the animators using it start it again from the next frame. "
+             "Overwriting an existing file needs confirm: true (its old text comes back in the result); a new "
+             "Scripts/<name>.lua or <folder>/<name>.animgraph is created.",
              R"({"type":"object","properties":{)"
-             R"("asset":{"type":"string","description":"The script's path or hex id."},)"
-             R"("text":{"type":"string","description":"The script's new text."},)"
+             R"("asset":{"type":"string","description":"The script's or graph's path or hex id."},)"
+             R"("text":{"type":"string","description":"The new text."},)"
              R"("confirm":{"type":"boolean","description":"Overwrite the file."})"
              R"(},"required":["asset","text"],"additionalProperties":false})",
              true, true},
@@ -220,7 +258,7 @@ constexpr std::array tools{
              false, true},
     ToolSpec{"camera_focus", "View", "Frames entities in the editor's view.",
              R"({"type":"object","properties":{)"
-             R"("ids":{"type":"array","items":{"type":"integer"},"minItems":1,"description":"The entities to frame."})"
+             R"("ids":{"type":"array","items":{"type":"integer","maximum":18446744073709551615},"minItems":1,"description":"The entities to frame."})"
              R"(},"required":["ids"],"additionalProperties":false})",
              true, true},
 };
@@ -242,18 +280,44 @@ bool of_type(const Json &value, std::string_view type) {
     if (type == "string") return value.is_string();
     if (type == "boolean") return value.is_bool();
     if (type == "number") return value.is_number();
-    if (type == "integer") return value.as_integer().has_value();
+    // Unsigned too: entity ids go up to 2^64 - 1 (Milestone 12, fix F3).
+    if (type == "integer") return value.as_integer().has_value() || value.as_unsigned().has_value();
     if (type == "array") return value.is_array();
     if (type == "object") return value.is_object();
     if (type == "null") return value.is_null();
     return false;
 }
 
-// One value against a property schema: type, enum, minimum and maximum, items, minItems and maxItems.
+Result<void> check_value(const std::string &where, const Json &value, const Json &schema);
+
+// An object against its schema: no member it does not name, each one it names checked, and all it requires there.
+Result<void> check_members(const std::string &where, const Json &value, const Json &schema) {
+    const Json &properties = *schema.find("properties");
+    for (std::size_t i = 0; i < value.size(); ++i) {
+        const Json *property = properties.find(value.key(i));
+        if (!property) return fail(ErrorCode::InvalidArgument, where + " has no \"" + value.key(i) + "\"");
+        if (auto checked = check_value(where + "." + value.key(i), value[i], *property); !checked) return checked;
+    }
+    if (const Json *required = schema.find("required"))
+        for (const auto &name : required->items())
+            if (!value.find(name.as_string())) return fail(ErrorCode::InvalidArgument, where + " needs \"" + name.as_string() + "\"");
+    return {};
+}
+
+// One value against a property schema: type, enum, minimum and maximum, items, minItems and maxItems, and the members of
+// an object whose schema names them.
 Result<void> check_value(const std::string &where, const Json &value, const Json &schema) {
     const Json *type = schema.find("type");
     if (type && type->is_string() && !of_type(value, type->as_string()))
         return fail(ErrorCode::InvalidArgument, where + " must be " + (type->as_string() == "integer" || type->as_string() == "array" || type->as_string() == "object" ? "an " : "a ") + type->as_string());
+    // A whole number past 2^63 - 1 only where the schema's maximum allows it, as entity ids' does: every other integer
+    // argument is read as a signed 64-bit number and would otherwise fall back to its default.
+    if (type && type->is_string() && type->as_string() == "integer" && !value.as_integer()) {
+        const Json *most = schema.find("maximum");
+        const auto most_unsigned = most ? most->as_unsigned() : std::nullopt;
+        if (!most_unsigned || *value.as_unsigned() > *most_unsigned)
+            return fail(ErrorCode::InvalidArgument, where + " must be at most " + (most ? to_json(*most) : std::string("9223372036854775807")));
+    }
     if (const Json *options = schema.find("enum")) {
         bool listed = false;
         std::string names;
@@ -279,6 +343,7 @@ Result<void> check_value(const std::string &where, const Json &value, const Json
             for (std::size_t i = 0; i < value.size(); ++i)
                 if (auto checked = check_value(where + "[" + std::to_string(i) + "]", value[i], *items); !checked) return checked;
     }
+    if (value.is_object() && schema.find("properties")) return check_members(where, value, schema);
     return {};
 }
 
