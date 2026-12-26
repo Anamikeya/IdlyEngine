@@ -1,0 +1,585 @@
+# Milestone 13 plan: tools for scripts
+
+**Status: parts 1 and 2 approved** (2026-12-26, the user: "start milestone 13"), with the recommended options of section 7's
+decisions 1, 2, 4, 8, 9, 10, 13 and 14: slices 0, 0b, 1a to 1c and 2a to 2c, and before them the small `__gc` fix of
+decision 10. Hot lines (1d) are left out. **Part 3, the debugger, is not approved:** it is asked at the checkpoint after
+part 2 (section 3), with decisions 3, 5, 6, 7, 11 and 12. Branch `milestone-13`, from `milestone-12`'s tip `8886570`. No merge
+and no push without the user's approval.
+
+The user confirmed the order on 2026-12-26: Milestone 14 is small procedural
+generation, Milestone 15 the story system (`docs/MILESTONE_15_PLAN.md`, a draft).
+
+## Why and the target
+
+The engine keeps Lua. What is missing is help in writing it. Today a person or an agent cannot see which script is slow,
+learns of a misspelled function only when that line runs (some misspellings never give an error at all), and can look
+inside a running script only with `print`. Three parts, in the order the user confirmed on 2026-12-26:
+
+1. **A speed view:** what each script costs, in an editor panel and over MCP.
+2. **A checker:** misspelled names, wrong arguments and similar, found before Play, in the editor and over MCP.
+3. **A step debugger:** breakpoints, pause, step and values, in the editor and over MCP.
+
+The target:
+- after a run, one MCP call or one look at a panel names the costliest script, its callbacks and its heaviest instances;
+- `engine.gmae.win()` inside `tick` is reported with line, column and a suggestion before Play, and **no shipped script
+  gets a false warning**;
+- a breakpoint stops the game inside any callback of a tick (not inside a coroutine, 2.3), the editor stays usable,
+  and a run that was stopped and continued ends in the same state as one that was not;
+- a game that uses none of it runs as before: same results, same budget stops, no measurable cost in the player.
+
+There is no language of our own and no visual node editor.
+
+## 1. Audit: what is there now
+
+Three read-only passes on 2026-12-26 over `milestone-12` at `3cf26ba` with uncommitted work present. **Line numbers will
+move; look them up again when work starts.** No engine code was built or run. The labels:
+- **Measured:** a number from this repo's evidence files (this PC, Ryzen 7 5800X, Release), or from a text probe the
+  audit ran over the scripts. No timing was taken for this plan.
+- **Read:** in the code at the cited line. The scripting runtime, play session, MCP and Lua hook lines were read
+  twice, by the audit and again while writing this. Those marked *(once)* were read by the audit only.
+- **Reasoned:** inferred, not run. Slices test these.
+- **Web:** public pages, read once through a summary; check again before relying on them.
+
+Short names: `RT` = `Engine/Scripting/src/script_runtime.cpp`, `SW` = `Engine/Scripting/src/script_world.cpp`,
+`PS` = `Engine/Runtime/src/play_session.cpp`, `ES` = `Engine/Editor/src/EditorSession.cpp`,
+`REM` = `Engine/Editor/src/RemoteTools.cpp`, `lua/` = `D:\AI\GameEngine\resources\lua` (5.4.9, read-only).
+
+### 1.1 Running and counting
+
+| Fact | Basis |
+|---|---|
+| Every callback goes through one function, `Impl::call`; script top levels go through `build_class` | read, RT:1122-1159, 988-1003 |
+| One hook, `count_instructions`, runs every 1,000 Lua instructions and charges the call and the tick | read, RT:62, 225, 715-741 |
+| Limits: 10 million instructions a call, 20 million a tick, 256 MB | read, `script_runtime.h:39-46` |
+| Work inside C library functions is charged too, but only while the hook **is** `count_instructions` | read, RT:745-749 |
+| `lua_sethook` is called in four places, always with the count mask alone, and restarts the count | read, RT:225, 738, 761, 833; `lua/ldebug.c:134-145` |
+| Per script or per callback, nothing is kept. Per entity a count is kept for one tick, for an error text | read, RT:1139, 1162-1174, 1224-1230 |
+| Only the time of all scripts together is measured, and it includes applying their moves and deletes | read, PS:221-231, 267-286; SW:233-250 |
+| That total runs on from one Play to the next: no reset of `timing_` was found | read, ES:2179; `EditorSession.hpp:138, 537` |
+| Memory is one number for the whole Lua state | read, RT:88-107, 1288 |
+
+**What this means for a view per script** (reasoned from those lines):
+- The count moves in steps of 1,000 and lands on whichever script is running when it wraps, so a short `tick` shows 0
+  most of the time and 1,000 now and then. It is good enough for a budget, not for comparing two versions of a script.
+- Lua already counts down every instruction (`lua/ldebug.c:940`). Reading that countdown before and after a call gives
+  the exact number, with no new hook, for a script with no coroutine and no `__gc` function (2.1).
+- `engine.find`, raycasts and spawns cost time and almost no instructions, so time and instructions are both needed.
+
+**Existing times** (measured, `docs/evidence/m6-performance/script_benchmark.txt`, 500 instances, before Milestone 12's
+library charges): an empty `tick` 0.148 ms a tick, Mover 1.358 ms, and 500 moves through the command bus alone 0.456 ms.
+So "applying changes" is a visible part and needs its own row. The file holds **one run and no spread**, so it cannot say
+what counts as "no measurable cost"; slice 0 records that.
+
+### 1.2 Checking
+
+- **The check compiles the text and runs its top level** in a throwaway runtime (read, RT:1292-1296; ES:3436-3458). It
+  finds syntax errors, a missing class table and bad properties. It never looks inside functions, and stops at the
+  first error.
+- The Script Editor runs it 0.4 s after typing stops, on the UI thread (read, `ScriptPanel.cpp:244`). `script_check`
+  and `script_write` use the same path; `script_write` refuses to save on a failure (read, REM:1389-1413, 1482-1489,
+  *once*).
+- **Several mistakes give no message at all** (read, *once*): a misspelled field read (`entity.postion`) is nil, and a
+  misspelled callback (`on_triger_enter`) is never called, because only known names are looked up (RT:1038-1043).
+- `docs/lua/engine.lua` (503 lines) describes every binding with types. Its test compares **names only**
+  (read, `script_stub_tests.cpp:183-216`), so its argument types are unproven. One gap is known: `number * Vec3` works
+  (RT:258-259) and is not in the stub (*once*).
+- **The probe** (measured; regular expressions, not a parser) found no unknown `engine.*` name in the 7 shipped
+  scripts, 3 evidence scripts and 59 scripts inside tests. Nearly all of its other reports were its own mistakes,
+  which is the case for a real parser.
+- Packaging finds only `require`, `Asset` and `load_scene` with literal names, by regular expression
+  (read, `cook.cpp:189-212`).
+
+### 1.3 Stopping a running script
+
+- Scripts run in the middle of `PlaySession::tick()`, before and after physics, never inside the physics step
+  (read, PS:212-300). `ticks_` goes up at the start of the tick, so a moved counter does not mean a finished tick
+  (read, PS:213).
+- The editor has one loop on one thread: `pump_mcp()`, then `session.update()` (read, `Main.cpp:452, 468`). MCP's `step`
+  and `game_input` run ticks **inside** the pump (read, REM:1562-1579), which keeps the message at the front of its
+  queue until the answer is made (read, `McpServer.cpp:77-92`).
+- The scene, the ECS and the command bus refuse other threads (read, `Engine/ECS/src/World.cpp:7-11`; scene, bus and
+  physics *once*).
+- One Lua hook can take count and line events together, count first (read, `lua/ldebug.c:950-960`). A new coroutine
+  copies its parent's hook; an old one keeps its own (read, `lua/lstate.c:306-309`). `docs/SCRIPTING.md:218` offers
+  coroutines to scripts; no shipped script uses them (searched).
+- Lua does not call hooks inside a hook (read, `lua/ldo.c:376`, *once*), so Lua code run from there would have **no
+  instruction budget** and could hang the editor. The same is true today of a `__gc` function (decision 10).
+- The file watch (every 500 ms) and saving a script both reload running scripts at once (read, ES:2270, 3330).
+- A script's top level at Play start, a reload and `on_stop` run outside `tick()` (read, SW:103, 207-213). A spawn runs
+  only a new script's top level at once; the copy's `start` waits for the next tick (read, SW:116-129, 147-153, 386-402).
+- Any failed call but one stopped by the tick's budget switches its instance off, and a switched-off instance gets no
+  `on_stop` (read, RT:1124, 1147-1154).
+- Lua is built as C++ here, so a Lua error is a C++ exception (read, `GameEngineDependencies.cmake:145-163`,
+  `lua/ldo.c:53-61`).
+- The Script Editor's widget can draw a column beside the line numbers, a hover text and a line's context menu
+  (read, `TextEditor.h:425, 502, 510`). It has one marker a line, already used for errors (*once*).
+- **Found while writing this** (reasoned from RT:711, 754-763, 822-826): while a script is stopped, the runtime stays
+  the thread's `running` one. Checking a script in the meantime compiles text before it makes a protected call of its
+  own, and long-string work done there would be charged to the **stopped** script. `running` must be cleared on a stop
+  and put back on continue, with a test.
+
+### 1.4 The interfaces
+
+- A new MCP tool is a row in `Engine/Remote/src/tools.cpp`, a line in `RemoteTools::dispatch` and a row in
+  `docs/MCP.md`. Two tests hold fixed lists and a count of 33 tools (read, `remote_mcp_tests.cpp:299-316, 406`): they
+  are extended on purpose, not weakened. Slices of Milestone 12 may change the count first.
+- A tool that changes something waits while the user is busy; a read-only one is always answered (read, REM:1716,
+  1766-1775).
+- A new panel touches about eight places, among them two copies of `panel_keys` and an array of 12
+  (read, `CommandUI.cpp:768, 810, 1039`; `EditorUI.hpp:514`). No test compiles the panels, so logic goes in
+  `EditorSession` and panels only draw it.
+- `state_json` promises "never a time, path or timing, so it repeats byte for byte" (read, `headless.h:118-119`).
+
+## 2. Design
+
+### 2.1 The speed view (slices 1a-1c, 1d opt-in)
+
+**The recorder** is plain C++ inside `ScriptRuntime`, at `Impl::call` and `build_class`. For each call it adds up: calls,
+failures, skipped calls, time (sum and longest, with its tick), Lua instructions, library work, bytes allocated and
+freed. It keeps:
+- totals for each script and callback since Play;
+- totals for each living instance. A removed instance is folded into one row "removed" for its script, and past 10,000
+  living instances new ones go into one row "others", so a game that spawns for hours does not grow the recorder;
+- the last 300 ticks (5 s) for each script, for "now" and a small graph.
+
+`Instance` and `LoadedScript` hold an index into it, so a call needs no map lookup.
+
+**Own and total.** A spawn applies waiting moves and may load a new script **inside** the calling script (SW:386-402),
+and an inner call's instructions are added to the outer one's (RT:821-830). So each row has two numbers: *total*, and
+*own*, which leaves out the loading and applying done inside it. Shares are made from *own*, so nothing counts twice. A
+script that calls another script's function directly (`Button` calls `other:press()`, `Button.lua:51-53`) pays for that
+work itself, because no engine code runs in between; the panel and the docs say so.
+
+**Exact instructions.** A helper in `cmake/thirdparty/lua_budget/engine_lua_budget.c` reads what is left of the main
+state's countdown. The recorder adds the remainder at each end of a call, and what each `lua_sethook` throws away. The
+budget keeps its own count unchanged. **The count is exact only for scripts with no coroutine and no `__gc` function**
+(reasoned): a coroutine has a countdown of its own that carries over between calls, and a `__gc` function runs in
+whichever call the collector starts. A script whose text, or whose modules' text, names `coroutine` is marked "about"; if
+any loaded text names `__gc`, every row is. (The engine's own finalizer, `Asset`'s, is C and runs no Lua instruction.)
+
+**Rows that are not callbacks:**
+
+| Row | Measured how | In the tick's total? |
+|---|---|---|
+| Applying changes | `ScriptWorld::apply()` timed directly | yes |
+| Loading during a tick (spawns) | `build_class` | yes |
+| Unexplained rest | total minus all rows, shown as itself; its size is tested | yes |
+| Loading at Play start, reloads, `on_stop` | timed where they run (SW:103; ES:3459-3477; SW:207-213) | **no**, shown apart |
+
+**Garbage collection** runs in whichever call crosses the threshold. A call in which bytes were freed is marked "may
+include clearing memory". Timing the collector itself needs another patched Lua source: only if real scenes need it.
+
+**When it records:** in the editor's Play always; in the player only with `--perf-log`; in the editor's `--perf-run`
+only when asked, so older numbers stay comparable (decision 1).
+
+**What it must never do:** allocate in the Lua state, call `lua_sethook`, be readable by Lua, appear in `game_state` or
+`--state`, or influence any decision of the engine. Reports keep the **repeatable** part (calls, instructions of rows
+not marked "about", library work) apart from the **measured** part (time **and bytes**). Bytes are not repeatable:
+showing an entity's script values in the editor pushes strings into the game's Lua state (RT:1263-1268).
+
+**After Stop** the session keeps the last run's report until the next Play. A hot reload starts that script's totals
+again and the report says so.
+
+**MCP: `script_profile`**, read-only. `by` script, callback or instance; `sort` time, instructions or allocations;
+`ticks` 1-300 for a recent window (scripts only); `script`; `limit` (20). The answer says which run it is, what was left
+out, the heaviest tick against the budget, and memory against the limit.
+
+**Panel: Script Performance.** One sortable table: script, instances, calls a tick, ms a tick (own mean, total mean,
+longest), share, instructions, KB, skipped, errors. A row opens to its callbacks and heaviest instances. A click on an
+instance selects it, on a script opens it. Refreshed four times a second.
+
+**Hot lines** (slice 1d, only if the user asks for it, decision 8): the existing hook notes script and line each time it
+comes at its full interval. Coarse, repeatable, and blind to time inside engine functions.
+
+### 2.2 The checker (slices 2a-2c)
+
+**Our own, in C++, with nothing to download.** A Lua 5.4 lexer and parser that keeps a syntax tree, and a light type
+pass whose knowledge of the engine is `docs/lua/engine.lua`, put into the library when it is built. Lua's own compiler
+stays the judge of syntax: ours runs only on text Lua accepted, and if it fails there it says "not analysed", never an
+error. It runs on the UI thread after each typing pause, and a script may be 1 MB (`script_types.h:98`), so text over a
+fixed size (256 KB, *provisional*) is "not analysed: too large" too. A size, not a time, so the answer is the same on every
+PC. It is a library of its own (`engine_script_check`) that the player does not link.
+
+| Option | Why not |
+|---|---|
+| LuaLS `--check` (web, unverified: 4.5 MB, MIT) | A download and a second program; checks folders, not typed text; many false warnings on `self.<property>` expected (reasoned, not run) |
+| luacheck (web, unverified: 0.8 MB, MIT) | A download; does not check argument types, half of what was asked for |
+| Luau, Teal | Another language or a build step; the user keeps Lua |
+
+LuaLS keeps working in VS Code for those who have it.
+
+**The rule against false warnings:** a value whose type is not certain is *unknown*, and unknown never gives a finding.
+
+| Finding, first version | Kind |
+|---|---|
+| Unknown name under `engine`, `log` or an engine type, also through a local alias; with "did you mean" | warning |
+| A global that is read and never set in the file, or that the sandbox removed | warning |
+| Unknown member on a value of known type; assigning a read-only field | warning |
+| Missing or extra argument, wrong type, a fraction where a whole number is needed | warning |
+| `.` written for `:`, or the reverse | warning |
+| A function whose name is close to a callback's but is not one | warning |
+| A literal `require`, `Asset`, `load_scene`, action or axis the project does not have | warning |
+| `self.x` read and never set anywhere in the class | hint |
+
+Not in it: possible nil, unused locals, `string.format` counts. What it must allow, all from our own scripts or tests:
+another script's function through `Entity.script` (`Button.lua:51-53`), a field read in a method above the one that
+sets it, `x and y or z`, `number * Vec3`, a global only compared with nil. Writes through `_G`, `_ENV` or `load` turn
+the affected rule off for that file.
+
+**In the editor:** amber markers beside the red ones, a list whose rows jump to the line, and one line in the Message
+Log when Play starts. **Over MCP:** `script_check` and `script_write` gain
+`findings: [{line, column, code, severity, message, suggestion}]`; `ok` means what it means today. A new read-only
+`scripts_check` runs over the whole project. **Package Project** lists findings as warnings.
+
+**Findings never block** a save, Play or a package (decision 2). A line is silenced with
+`---@diagnostic disable-next-line: <code>`, the form LuaLS uses.
+
+The stub becomes something the checker relies on, so its test grows: every function is called with a wrong type and with
+a required argument missing, and must refuse. Where a binding accepts what the stub forbids, the stub is corrected.
+**Extra arguments are the exception:** the checker reports them whatever the binding does, since they are never meant. sol2
+refuses them for functions with several forms (`call.hpp:180, 238`) and is expected to ignore them for plain ones (from
+knowledge of sol2, not run). Slice 2b first records what each binding does.
+
+**0 false findings is tested over three sets,** because our own scripts are few (7 files, 316 lines, no coroutine):
+1. every `.lua` in `Samples`, `Games` and `Templates`, and the New Script text: no finding at all;
+2. the 3 evidence scripts and the 59 scripts inside tests, with a written list of the findings expected, as some are wrong
+   on purpose;
+3. a new set of correct but unusual code: coroutines, varargs, closures, inheritance by metatable, `goto`, integer and
+   bit operators, `<close>`, long strings, tables of functions, names shadowing `engine`: no finding at all.
+
+### 2.3 The debugger (slices 0b, 3a-3e)
+
+**One hook.** `count_instructions` stays the only hook function and also handles line events, told apart by the event's
+kind: a line event charges nothing. The line mask is added only while a breakpoint, a step or a break request exists.
+A small set of line numbers is tested first; the script's name is asked for only on a match.
+
+**The budget must not move.** `lua_sethook` always restarts the countdown (`lua/ldebug.c:134-145`), so adding or dropping
+the line mask with it would lose up to 999 instructions each time, and a budget stop could land on another entity.
+`arm_hook()` therefore saves the state's countdown and puts it back, through the helper in `engine_lua_budget.c`. The
+three resets that exist today (RT:738, 761, 833) keep doing what they do, so games run as before.
+
+**What is in the player.** The runtime (`engine_scripting`) is linked by the player and Android too, so it gets only: a
+null `ScriptDebugger` pointer, `arm_hook()`, and one test in the hook for a line event that never comes there. Stepping,
+conditions, stack and value reading are in a library of their own, `engine_script_debug`, which only the editor links;
+a test looks for a named symbol of it, and of the checker, in the player's file and must not find it.
+
+**How it pauses** (decision 3):
+
+| Way | Verdict |
+|---|---|
+| **The tick on its own stack (a Windows fiber), same thread** | **Recommended, if trial 0b passes.** A break switches back to the editor's normal loop: one loop, one MCP pump, thread checks still pass, works inside C functions such as `table.sort` |
+| A second editor loop inside the hook | The fallback. The loop must be taken out of `main()`, and MCP's pump would run the same message twice unless guarded |
+| Yielding from Lua | Rejected: impossible across C functions such as `table.sort` and `string.gsub`, and across `require` |
+| Another thread | Rejected: the scene and physics refuse other threads |
+| Simply blocking | Rejected: the window freezes and nothing can say "continue" |
+
+**The fiber stays out of `Engine/Runtime`,** which Android builds. `PlaySession` gets an optional "run this tick" function;
+without one it calls the tick directly, as today. The editor supplies one that uses the fiber, only while the debugger is
+armed. Rules for it:
+- its stack reserves at least what the editor's main thread has (no `/STACK` setting was found, so the linker's default);
+- a catch-all at its base hands a C++ exception over to the main stack, where it is thrown again;
+- it never stops inside a C++ `catch` block. Lua is built as C++ here, so its errors are C++ exceptions
+  (`lua/ldo.c:53-61`), but its message handler runs before the throw, and sol2 raises its error after leaving its
+  `catch` (`trampoline.hpp:103-127`). The stop checks this with `std::current_exception()` and does not stop if one is set;
+- a stopped fiber is always run to its end, never deleted.
+
+**Trial 0b** is a small test program using Lua and sol2 directly, with no engine change: Lua errors, C++ errors through
+sol2, an abort through `pcall`, a break inside `table.sort`, inside a function called from C++ called from Lua, and in an
+error's message handler. If one fails, the fallback is proposed. Its result is known before the user is asked decision 3.
+
+**What it can do:** breakpoints by script and line, with an optional comparison of a path and a constant
+(`self.hp < 10`); break at the next script line; continue, step into, over and out; break on an uncaught script error,
+before the stack unwinds; the call stack; locals, upvalues, `self` and the script's globals, read raw and in pages.
+
+**Not in version 1:**
+- running Lua typed by the user, and changing values;
+- stopping in a script's top level (`loading > 0`: Play start, reload, the first spawn of a script) or in `on_stop`. A
+  module's top level reached by `require` **inside a callback** runs with `loading == 0` (RT:941-964) and is on the
+  tick's stack like any function, so stopping there is allowed;
+- **coroutines.** Hooks belong to one Lua state: an old coroutine keeps its own hook, a new one copies its parent's
+  (`lua/lstate.c:293-317`). Breakpoints, steps and stacks cover the main state only. A step over a line that resumes a
+  coroutine works; a line inside one is never stopped at. A new coroutine that copied the line mask drops it at its first
+  line event, by the same countdown-keeping helper. An error inside a coroutine is shown at the line that resumed it, as
+  its own stack has ended by then. `debug_breakpoints` and the panel say all this in one sentence.
+
+**Which lines can be hit.** The text is compiled, not run, in a throwaway Lua state, and the helper walks the compiled
+functions and their inner ones. (Lua's own query needs a live function and makes a table in the game's state,
+`lua/ldebug.c:293-321`.) A breakpoint on a line without code moves to the next line that has some, and the answer says
+so. It is judged against the text **running** during Play and the **saved** text otherwise, and judged again at Play and
+after a reload. When the two texts differ, the answer and the panel say "the running text is older".
+
+**Reading values: nothing is allocated in the game's Lua state.** Pushing a new string may start the collector, which
+runs `__gc` functions with hooks off (`lua/lapi.c:526-552`, `lua/lgc.c:907-937`). Pausing the collector is not enough:
+while it is paused, such a push still sets its debt to a new value (`lua/lgc.c:1695-1698`), which moves later collections.
+So:
+- tables are walked with `lua_next`; keys are compared with the text in C++, never by pushing a string;
+- numbers and strings are copied into C++; no value is converted in place and no metamethod is called;
+- each read runs as a protected C function with its stack room checked first, so nothing is thrown over the stopped
+  fiber's stack. As a second guard the collector's stop flag and debt are saved, set and put back by the helper;
+- `ScriptRuntime::field()`, which pushes a string today, answers "nothing" while stopped; the editor's fields use the new
+  path then. A test compares memory in use, countdown and collector debt before and after reading everything;
+- engine values read in C++: Vec3, Color, Quat, Entity and Asset, with their fields, also in a condition
+  (`self.rest.x < 1`). `to_value` lacks Quat today (RT:679-693). Any other object shows its type's name only;
+- a value is named by its path from a stack frame (`frame 0, self, target`), never by a reference held in Lua.
+
+**While stopped.** `EditorSession` has a "stopped" state beside `PlayState`, not a second meaning of Paused. Today the
+session hands out changeable objects (`game()`, `animation()`, `shown_particles()`: `EditorSession.hpp:591, 893, 996`) and
+`play()` on a running game resumes it (ES:2166-2171), so a gate in the session alone does not hold. Slice 3c gives readers
+const accessors, moves the few changes panels make into session functions, and refuses or gives null while stopped:
+
+| Entry | While stopped |
+|---|---|
+| Reading, selection, editor camera, frames, captures, `script_check` | allowed |
+| `stop()`, `restart()`, closing the editor | allowed: the abort below, then as today |
+| `play()` (Play, Resume), `pause()`, `step()`, `simulate()`, `set_ejected()` | refused: "stopped at Gate:12; continue or stop first". The toolbar's Play button reads Continue and runs the debugger's continue |
+| Esc | frees the mouse if held, else Stop, as today; it does not pause |
+| `execute()` and all built on it, undo, redo, history, drags, transactions | refused |
+| Opening or making a scene or project, asset and material changes, packaging | refused |
+| `start_ragdoll`, `stop_ragdoll`, `spawn_debris`, animation controls, `game()` for changing | refused, or null |
+| `set_game_input()` | dropped: it would merge into the input of the tick that is half done (SW:134-139) |
+| Saving a script | allowed (decision 12); the reload waits until the tick is finished |
+| The file watch's reload | waits until the tick is finished |
+
+`running` is cleared on the stop and put back on continue (1.3). Drawing uses the scene as it stands, without blending
+between ticks. Stopped time is taken out of `SimulationTiming` and of the speed view.
+
+**After an unfinished tick.** Today every caller takes a returned `tick()` for a finished one: `PlaySession::update` goes
+on to the next tick and counts slow motion (PS:159-180), `step` moves particles (PS:201-208), the session takes events and
+may replace the whole run (ES:2228-2233, 2275-2328), and the editor loop calls `update_view()` (`Main.cpp:472`). So:
+- the tick answers Finished or Stopped, and `PlaySession` keeps who asked for it (`update` or `step`);
+- on Stopped every caller returns at once and does none of its after-work;
+- continuing runs the tick to its end, or to the next stop. Then **one** function does the after-work the caller owed:
+  particles and the error check for `step`; for `update`, time left over is dropped and not counted as slow motion; then
+  `after_ticks()`, `update_view()` and the return to Paused if the caller had asked for that;
+- `play_` is never reset or replaced while a fiber is live; one checked function does both;
+- a scene change asked for in an aborted tick is thrown away;
+- a step that reaches the end of the tick leaves the game Paused and says "tick finished". The next step runs one tick up
+  to its first script line.
+
+**Stop, Restart and closing** set an `aborting` state in the runtime. The hook raises, and raises again at every later
+look. `over_budget()` answers true for it, also while `loading > 0`, because that is what makes a script's own `pcall`,
+`xpcall` and `coroutine.resume` pass the error on (RT:122-132, 704-707). `call()` skips every further call; **no error is
+recorded and no instance is switched off** (today any failure but a spent tick does that, RT:1147-1154, and `on_stop`
+would then be skipped, RT:1124). `aborting` is cleared before `on_stop`, which runs with breakpoints off.
+
+**MCP:**
+
+| Tool | Does |
+|---|---|
+| `debug_breakpoints` | Replaces **the agent's** list for one script (a person's stay), and sets break on error; says for each the line it will stop at, or why it cannot |
+| `debug_state` | Running or stopped; reason, script, line, entity, callback, stack, the top frame's values |
+| `debug_variables` | The children of one path, in pages |
+| `debug_continue` | `into`, `over`, `out`: **answers with the new place, or "tick finished"**, since the tick runs on the same thread. `continue` and `break` (at the next script line) return at once; then ask `debug_state` |
+
+`play`, `step` and `game_input` also say `stopped` and how many ticks were finished; `run_ticks` stops there. Stops,
+continues and who asked for them go to the Message Log.
+
+**Panel: Script Debugger.** Stack, values and the buttons, with the stopped script shown read-only, so unsaved text in
+the Script Editor is never lost. A click column for breakpoints in the Script Editor. Keys: F5 continue, F9 breakpoint,
+F10 over, F11 into and Shift+F11 out in these two panels only (F11 is Maximize Viewport in the viewport).
+
+**VS Code** is not in this milestone (decision 4). It would need its own named pipe for the Debug Adapter Protocol and an
+extension installed outside the repo.
+
+## 3. Slices
+
+Each slice is one commit on `milestone-13`, built in the working folder with no warnings, with its tests and the full
+suite passing. Evidence goes under `docs/evidence/`. Every time below is a **target, not a measurement**, on this PC
+in Release, with nothing else running.
+
+| # | Slice | Main files | Tests | Evidence | Done when |
+|---|---|---|---|---|---|
+| 0 | **Baseline.** `script_benchmark` run at least 5 times; the cost of a clock read; the reference JSON of the three games | `Tests/Performance/` | none new | `m13-baseline/` | Medians **and spread** recorded with exact commands; the limits marked *provisional* below set from them |
+| 0b | **Fiber trial**, outside the engine (2.3) | `Tests/Scripting/fiber_trial_tests.cpp` (new, Windows) | itself | `m13-debug/` | Each case passes or fails in writing. A failure does not stop parts 1 and 2 |
+| 1a | **Recorder and exact counts** | `script_runtime.*`, `engine_lua_budget.*`, `script_world.cpp`, `script_benchmark.cpp` (recording on or off) | `script_runtime_tests`, `script_world_tests` | `m13-profile/` | A call's count is the same whatever ran before it (no coroutine, no `__gc`); on or off gives the same game; at most 100 ns a recorded call (*provisional*) |
+| 1b | **Report:** kept after Stop, `script_profile`, perf-log lines, `stat timings` for the current run | `EditorSession.*`, `RemoteTools.cpp`, `tools.cpp`, `run_logs.cpp`, `docs/MCP.md`, `PLAYER.md` | `editor_script_tests`, `editor_remote_tests`, `remote_mcp_tests` | `m13-profile/` | In a scene with one script made slow, one call names it, the callback and the entity; the unexplained rest is under 10 % on the Mover scene (*provisional*); a spawn's work is counted once |
+| 1c | **Panel** Script Performance | `ScriptProfilePanel.cpp` (new), `CommandUI.cpp`, `EditorCommands.cpp`, `EditorUI.*`, `Tests/Performance/make_script_profile_scene.py` (new) | `editor_ux_tests` (shortcuts file) | `m13-profile/` captures | Under 0.5 ms a frame in the generated scene: 50 scripts, 10 instances each |
+| 1d | **Hot lines** (only if chosen, decision 8) | `script_runtime.cpp`, panel, tool | `script_runtime_tests` | `m13-profile/` | A loop on a known line comes first; two runs give the same list |
+| 2a | **Parser** | `Engine/Scripting/src/lua_syntax.cpp` (new) | `script_check_tests` (new) | `m13-check/` | Reads every shipped script and every file of `lua/testes` that Lua accepts; deep nesting, 1 MB and cut-off text neither crash nor hang |
+| 2b | **Rules** and the stub's stronger test | `api_model.cpp`, `script_check.cpp` (new), `docs/lua/engine.lua` | `script_check_tests`, `script_stub_tests` | `m13-check/` | **0 false findings** over the three sets of 2.2; one broken script a rule found at its exact line and column; under 5 ms for 500 lines and under 50 ms at the size limit (serial) |
+| 2c | **Editor, MCP, package**, and a short report on parts 1 and 2 | `EditorSession.*`, `ScriptPanel.cpp`, `RemoteTools.cpp`, `tools.cpp`, `package.*` | `editor_script_tests`, `editor_remote_tests`, `remote_mcp_tests`, `package_tests` | `m13-check/` | `engine.gmae.win()` in `tick` reported with "did you mean game" in all three places; saving still works |
+| | **Checkpoint: the user approves part 3**, with 0b's result and the report | | | | Nothing of part 3 is started before |
+| 3a | **Stopping in the runtime:** `arm_hook()`, breakpoints, steps, break on error, abort | `script_runtime.*`, `engine_lua_budget.*`, `script_debugger.*` (new library) | `script_debug_tests` (new) | `m13-debug/` | Arming and disarming at many points leaves `tick_instructions()` as it was; no measurable cost unarmed; cost armed recorded |
+| 3b | **Reading:** stack, values, conditions, lines that can be hit | `script_debugger.*`, `engine_lua_budget.*` | `script_debug_tests` | `m13-debug/` | Reading everything leaves memory, countdown and collector debt unchanged, also with a `__gc` waiting to run |
+| 3c | **Stopping a run** safely in the editor: the fiber, unfinished ticks, the table of 2.3 | `play_session.*` (the "run this tick" function), `EditorSession.*`, `tick_fiber.cpp` (new, editor), the panels that change the run | `editor_debug_tests` (new) | `m13-debug/` | 100 breaks, each continued: the same `game_state` as without; Stop, Restart and closing while stopped each end cleanly, `on_stop` included; the table holds row by row |
+| 3d | **MCP** | `RemoteTools.cpp`, `tools.cpp`, `docs/MCP.md` | `editor_remote_tests` (hidden editor, end to end), `remote_mcp_tests` | `m13-debug/` | An agent sets a breakpoint, plays, reads a value, steps with the answer in the same call, and stops, with no window shown |
+| 3e | **Panel**, breakpoint column, keys | `ScriptDebugPanel.cpp` (new), `ScriptPanel.cpp`, `EditorCommands.cpp` | `editor_ux_tests`; a real-input script | `m13-debug/` | The same session by mouse and keys; unsaved text kept; editor frame at most 16.7 ms while stopped |
+| 4 | **Docs, Android build, report** | `SCRIPTING.md`, `EDITOR_GUIDE.md`, `MCP.md`, `PLAYER.md`, `CLAUDE.md`, `MILESTONE_13_REPORT.md` | full suite; device tests if paired | `m13-builds/` | Report written against section 8 |
+
+**14 commits**, 15 with hot lines: 2 to prepare, 3 for part 1, 3 for part 2, 5 for part 3, 1 to finish. Parts 1 and 2 do
+not depend on each other. Part 3 comes after part 1, because both change the hook and the timing.
+
+**"No measurable cost"** everywhere means: the median of 5 runs differs from slice 0's by no more than the spread slice 0
+recorded. The old file holds one run and no spread. 100 ns a call would be about 0.05 ms a tick for 500 instances, and
+about 4 % of Mover's 2.7 us a call (reasoned from that file).
+
+## 4. Tests
+
+- No existing test is removed or weakened. The fixed tool lists in `remote_mcp_tests` gain the new names in the slice
+  that adds them.
+- Recorder times are tested with a clock the test supplies, so no test depends on the machine. The few that assert a
+  real time go in `SERIAL_CASES`.
+- **The same game, three ways:** recording on and off, breakpoints hit and continued, and none of it. Scene, state JSON,
+  `tick_instructions()` and the entity a budget error names must be identical. A line hook may make Lua's stack grow
+  earlier and so move a collection (reasoned); scripts with `__gc` or weak tables are outside this promise, and the docs
+  say so.
+- **The hook:** arm and disarm at many points of a call and compare `tick_instructions()`; a breakpoint still hits after
+  heavy library work (RT:761 sets the hook again); library work is still charged while a line hook is on.
+- **Abort:** Stop at a breakpoint inside `pcall`, inside `xpcall`, inside a `table.sort` comparison, in a module's top level
+  reached by `require`, and in a script that would resume a coroutine or spawn a new script later in the same tick. Each
+  time no error is logged, no instance is switched off and `on_stop` runs on every instance, the stopped one included.
+- **Spawns:** a breakpoint in `start` of a spawned entity hits one tick after the spawn (SW:147-153). One in its top level
+  is reported as not possible.
+- **Coroutines:** a breakpoint inside one, made before or after arming, never hits; a coroutine made while armed has no
+  line events left after its first.
+- **Stopped, over MCP:** every tool of the table must be in one of two written lists, *works while stopped* (the read-only
+  tools, `stop`, `debug_continue`, `debug_breakpoints`, `script_write`, `select`, `camera_focus`) or *refused*. A new tool in
+  neither fails the test. `command_run` is tried with every command id; a command is refused unless marked as allowed.
+- **Stopped, in the session:** the table of 2.3 row by row, and checking a script while stopped charges nothing to the
+  stopped one (1.3).
+- **The checker** runs over every `.lua` in `Samples`, `Games` and `Templates` as a test, so a new script or binding
+  cannot bring a false warning unseen.
+- Parts are broken on purpose, as in Milestone 12, to see that a test fails for each.
+- No run shows a window or dialog. Real input only through `Tests/RealInput/InputDriver.psm1`.
+
+## 5. Rules that hold
+
+| Rule | How it is held |
+|---|---|
+| Games run as before | Reference JSON of the three games identical after every slice; the budget's own count is not touched |
+| No time reaches a script or the state | The recorder has no Lua binding; `state_json` unchanged; the existing byte-for-byte tests |
+| Runs repeat | The debugger reads values raw and allocates nothing in the game's Lua state, tested (3b) |
+| A Lua mistake never harms the editor | Budget and sandbox stay; no C++ error leaves the hook; the debugger runs no Lua of its own. One older gap is known: decision 10 |
+| The player and phone pay nothing measurable | They hold a null debugger pointer and one test in the hook; the debugger's library and the checker are linked by the editor only; the recorder is off without `--perf-log` |
+| Scene changes go through the command bus | None of the three parts changes a scene |
+| Nothing new is reachable from outside | MCP stays off by default, for this Windows user only; no TCP port |
+| No new dependency, download or install | None is needed for the recommended options; `resources` stays read-only |
+| No merge or push | Only with the user's approval |
+
+## 6. Risks
+
+| Risk | What we do |
+|---|---|
+| The fiber fails with Lua or C++ errors | Trial 0b, before anything rests on it and before the user decides; the fallback is known |
+| Part 3 is bigger than planned: many places take a finished tick or a changeable game for granted | Its own approval at the checkpoint; the table of 2.3 is the list of work; parts 1 and 2 stand alone |
+| Part 3 undoes part 1: line events and `lua_sethook` disturb the count | `arm_hook()` keeps the countdown; the "three ways" test |
+| Reading a stopped script disturbs it | Nothing allocated; tested with a `__gc` waiting |
+| The recorder costs more than its limit | Then it records only while the panel is open or a tool asked for it (decision 1's alternative) |
+| False warnings make people ignore the checker | Unknown never reports; 0 false findings is a gate, over more than our own few scripts |
+| Our parser differs from Lua | Lua's own test files as input; "not analysed" instead of an error |
+| The stub is wrong and so are the warnings | The stub's calls are tested against the live bindings |
+| People take instructions for time | Both shown side by side, with one line of explanation in the panel and the docs |
+| Milestone 12 still changes the same files | Start after it is closed; read the cited lines again |
+| Coroutines, other scripts' functions and untyped modules are covered little | The docs say plainly what is not covered, and that no findings does not mean no mistakes |
+
+## 7. Decisions for the user
+
+Decisions 1, 2, 4, 8, 9, 10, 13 and 14 are needed before the milestone starts. 3, 5, 6, 7, 11 and 12 belong to part 3 and
+are asked at the checkpoint, with the trial's result.
+
+1. **When does the speed view record?**
+   - **Recommended:** always in the editor's Play, if it stays within slice 1a's limit; in the player only with
+     `--perf-log`. The answer is there when someone asks.
+   - Alternative: only while the panel is open or an agent switched it on. No cost otherwise, but a slow moment has to
+     be played again.
+2. **May the checker block anything?**
+   - **Recommended:** no. Findings are warnings; only what fails today still fails.
+   - Alternative: `script_write` refuses on warnings unless told otherwise. Stricter for agents, but one false warning
+     then stops work.
+3. **How does the debugger pause?** (checkpoint)
+   - **Recommended:** a Windows fiber if trial 0b passes, else the second editor loop.
+   - Alternative: the second loop from the start. Better known, but it needs the main loop reworked and MCP guarded.
+4. **Debugging from VS Code.**
+   - **Recommended:** not in this milestone; a later one if wanted. It would install an extension outside the repo, so it
+     needs its own yes, and it must need no fetched packages.
+   - Alternative: never.
+5. **Limits of version 1:** values are only read, conditions only compare a path with a constant, and coroutines are not
+   covered. (checkpoint)
+   - **Recommended:** yes. Running typed Lua in a stopped game can change the world in mid-tick and has no budget there.
+     No shipped script uses a coroutine.
+   - Alternative: add typed Lua with a budget of its own, or coroutines; about one more slice each (reasoned).
+6. **Break on script errors:** on or off at first? (checkpoint)
+   - **Recommended:** off, with a switch in the panel and over MCP. Otherwise every error stops Play for people who did
+     not ask for a debugger. When on, it means **uncaught** errors only: an error a script catches itself never reaches
+     the engine's handler (RT:788-838).
+7. **Are breakpoints remembered between sessions?** (checkpoint)
+   - **Recommended:** yes for a person's, in the user's own editor settings, never in the project or a scene. An agent's
+     are gone when the editor closes.
+8. **Hot lines** (slice 1d)?
+   - **Recommended:** leave them out for now; the speed view by script and callback comes first.
+   - Alternative: add slice 1d, one more commit.
+9. **The coroutine gap in the budget** (exists today): a coroutine that ends within 1,000 instructions is never charged
+   for them, and one resumed over many ticks charges each 1,000 to whichever call it wraps in.
+   - **Recommended:** leave it, and report it. Closing it changes when scripts are stopped, so it should be its own small
+     fix with its own approval.
+10. **An endless loop in a `__gc` function** (exists today; read and reasoned, not run). Scripts may use `setmetatable`,
+    and Lua runs `__gc` functions with hooks off (`lua/lgc.c:920-927`), so the instruction budget never stops a plain loop
+    there: it could hang the editor or a game.
+    - **Recommended:** a small fix of its own, approved apart from this plan and before part 1: scripts cannot set a `__gc`.
+      It must close both ways in: `setmetatable` with a `__gc`, and writing one into the metatable `getmetatable` gives for
+      an `Asset` (`script_runtime_tests.cpp:440` reads it so today). No shipped script uses either.
+    - Alternative: leave it and write it in `SCRIPTING.md`.
+11. **Who is in charge when a person and an agent both debug?** (checkpoint)
+    - **Recommended:** one shared stop that either may continue; the Message Log says who did. Each keeps its own
+      breakpoints, an agent waits while the person is busy, as today (REM:1716), and the person's Stop always works.
+    - Alternative: only the one whose breakpoint hit may continue.
+12. **May a script be saved while stopped?** (checkpoint)
+    - **Recommended:** yes. The running code changes only after the tick is finished, and the panel says that the running
+      text is older until then.
+    - Alternative: refuse until continued. Simpler, but it blocks the usual "found it, fix it".
+13. **One approval or two?**
+    - **Recommended:** two: parts 1 and 2 with the fiber trial now, part 3 at the checkpoint.
+    - Alternative: all at once.
+14. **What is Milestone 14?** Answered by the user on 2026-12-26: small procedural generation; the story system is
+    Milestone 15.
+
+## 8. Acceptance
+
+| # | Criterion | How it is measured |
+|---|---|---|
+| 1 | Windows and Android build with no warnings | logs in `m13-builds/` |
+| 2 | Every earlier test passes, none removed or weakened | full `ctest`, list compared with Milestone 12's last |
+| 3 | The three reference games give the same JSON as in slice 0 | `headless_tests` |
+| 4 | The costliest script, callback and entity are named over MCP and in the panel, also after Stop | `editor_remote_tests`; capture |
+| 5 | The same run gives the same calls, instructions and library work twice (scripts with no coroutine and no `__gc`) | `script_world_tests` |
+| 6 | Recording costs at most the limit set after slice 0 (*provisional*: 100 ns a call) | `script_benchmark`, on and off, median of 5 |
+| 7 | Every rule of 2.2 finds its broken script at the exact place, and the three sets of correct scripts give 0 false findings | `script_check_tests` |
+| 8 | Checking 500 lines takes under 5 ms, and a script at the size limit under 50 ms | serial test |
+| 9 | Breakpoint, step into, over and out, values and break on error work in every callback of a tick, also inside a sort, in a module's top level reached by `require`, and in a spawned entity's `start` one tick later | `script_debug_tests` |
+| 10 | A run stopped 100 times and continued ends as one that was not | `editor_debug_tests` |
+| 11 | While stopped the editor draws, MCP answers, the table of 2.3 holds, and Stop, Restart and closing work with `on_stop` | `editor_debug_tests`, `editor_remote_tests` |
+| 12 | The unarmed debugger costs nothing measurable, and the player's file holds no symbol of the debugger's library or the checker | `script_benchmark`; symbol test |
+| 13 | An agent finds and fixes a planted bug and a planted slow script with the MCP tools alone | recorded run in `m13-agent/` |
+| 14 | The docs cover all three parts, limits included | slice 4 |
+
+Criteria 9 to 12 hold only if part 3 is approved at the checkpoint; without it, 13 is done with the first two parts.
+
+## 9. Cut list, in order
+
+1. Findings in Package Project. The editor and MCP keep them.
+2. Conditions on breakpoints.
+3. The "never set `self.x`" hint.
+4. The graph and per-instance rows in the panel; MCP keeps the instances (criterion 4 then holds over MCP only).
+
+Not cut: 1a-1c, 2a-2c (but for item 1) and, once approved, 3a-3e. If part 3 is not approved or time runs out, parts 1 and
+2 stand on their own.
+
+## 10. Out of scope
+
+- a language of our own, Luau, Teal, and any visual node editor;
+- debugging from VS Code (decision 4);
+- changing code or values in a stopped script; stepping backwards;
+- debugging the packaged player, the phone, or C++ code;
+- stopping inside a coroutine, in a script's top level or in `on_stop`;
+- live memory per script: all scripts share one Lua state;
+- a profiler screen in the player;
+- renaming, go to definition and completion in the Script Editor (the syntax tree would help later);
+- the story system.
+
+## 11. Progress
+
+Started 2026-12-26, after Milestone 12's last slice (`8886570`). Each slice adds its entry here.
+
+Not checked while drafting: what a clock read costs on this PC, script costs since Milestone 12's library charges,
+fibers in practice, how sol2's plain functions treat extra arguments, how LuaLS does on our scripts, the web claims
+(sizes and licences), the lines marked *(once)*, and anything on the phone.
