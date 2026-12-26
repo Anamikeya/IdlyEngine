@@ -81,6 +81,9 @@ public:
 		// runs but its graph could not be used), nullopt while it has no animator yet (spawned since the last frame).
 		// Null: none ever, so graph writes wait and reads give nil.
 		std::function<std::optional<GraphView>(EntityId)> graphs;
+		// Records what the scripts cost from their loading on (ScriptRuntime::record, costs()); the clock is a test's.
+		bool record = false;
+		RecordClock record_clock = nullptr;
 	};
 	// Null when no entity of the scene has a script to run. `game` may be null: a scene without one runs scripts too.
 	static std::unique_ptr<ScriptWorld> create(Scene& scene, commands::CommandBus& bus, physics::ScenePhysics& physics,

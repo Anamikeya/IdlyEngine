@@ -1254,3 +1254,460 @@ ENGINE_TEST(message_handlers_are_stopped_by_the_budget)
 	ENGINE_CHECK_EQ(std::get<std::string>(*why), std::string("boom!"));
 	ENGINE_CHECK(bool_field(runtime, 1, "failed"));
 }
+
+// ---- What scripts cost (Milestone 13, slice 1a) ----
+
+namespace {
+
+// A clock the test moves: a microsecond a look, and more when something says so.
+std::chrono::nanoseconds test_time{0};
+std::chrono::nanoseconds test_clock() { return test_time += std::chrono::microseconds(1); }
+
+const ScriptProfile& profile_of(const ScriptCosts& costs, const std::string& script)
+{
+	const auto found = std::find_if(costs.scripts.begin(), costs.scripts.end(), [&](const auto& s) { return s.script == "/Game/Scripts/" + script; });
+	ENGINE_REQUIRE(found != costs.scripts.end());
+	return *found;
+}
+
+CallCost callback_of(const ScriptProfile& script, const std::string& callback)
+{
+	for (const auto& c : script.callbacks)
+		if (c.callback == callback) return c.cost;
+	return {};
+}
+
+CallCost cost_of(const ScriptRuntime& runtime, const std::string& script, const std::string& callback)
+{
+	const ScriptCosts costs = runtime.costs();
+	return callback_of(profile_of(costs, script), callback);
+}
+
+} // namespace
+
+// Lua's hook comes every 1,000 instructions, so the budget's count puts a short call at 0 or at 1,000. The recorder's is
+// exact, wherever in the thousand the call began, and also when long strings compared in a table lookup start the hook's
+// count again (engine_lua_charge_later).
+ENGINE_TEST(a_calls_instructions_are_exact_whatever_ran_before_it)
+{
+	const Scripts scripts{
+		{"/Game/Scripts/Empty", "local S = {}\nfunction S:tick() end\nreturn S\n"},
+		{"/Game/Scripts/Loop", "local S = { properties = { n = 0 } }\nfunction S:tick() for i = 1, self.n do end end\nreturn S\n"},
+		{"/Game/Scripts/Before", "local S = {}\nfunction S:tick(n) for i = 1, n do end end\nreturn S\n"},
+		// A lookup that compares two strings of 80,000 bytes, and work in the C library.
+		{"/Game/Scripts/Later", "local a, b = string.rep('a', 80000), string.rep('a', 80000)\nlocal t = { [a] = 1 }\nlocal S = {}\n"
+								"function S:tick()\n\tlocal sum = 0\n\tfor i = 1, 30 do sum = sum + t[b] end\n\tassert(sum == 30 and #string.rep('ab', 4000) == 8000)\nend\nreturn S\n"},
+		{"/Game/Scripts/Fails", "local S = {}\nfunction S:tick() for i = 1, 77 do end error('no') end\nreturn S\n"},
+	};
+	ScriptRuntime runtime(memory_loader(scripts));
+	runtime.record(true);
+	const std::vector<std::pair<EntityId, double>> loops{{10, 1}, {11, 10}, {12, 999}, {13, 1000}, {14, 5000}, {15, 123456}};
+	ENGINE_REQUIRE(runtime.attach(1, "/Game/Scripts/Empty"));
+	ENGINE_REQUIRE(runtime.attach(2, "/Game/Scripts/Before"));
+	ENGINE_REQUIRE(runtime.attach(3, "/Game/Scripts/Later"));
+	for (const auto& [id, n] : loops) {
+		const std::vector<PropertyOverride> size{{"n", n}};
+		ENGINE_REQUIRE(runtime.attach(id, "/Game/Scripts/Loop", size));
+	}
+	const auto instance = [&](EntityId id) {
+		const auto costs = runtime.costs();
+		const auto found = std::find_if(costs.instances.begin(), costs.instances.end(), [&](const auto& i) { return i.entity == id; });
+		ENGINE_REQUIRE(found != costs.instances.end());
+		return found->cost;
+	};
+	const auto run = [&](EntityId id) {
+		const auto before = instance(id).own;
+		runtime.call(id, "tick");
+		const auto after = instance(id).own;
+		return std::pair{after.instructions - before.instructions, after.library - before.library};
+	};
+	using Count = std::pair<std::uint64_t, std::uint64_t>;
+	const Count later = run(3);
+	ENGINE_CHECK(later.first > 90 && later.first < 1000);
+	ENGINE_CHECK(later.second >= 30 * 80000 / 64);
+	for (int phase = 0; phase < 60; ++phase) {
+		const std::vector<Value> shift{double(phase * 37 + 1)};
+		ENGINE_REQUIRE(runtime.call(2, "tick", shift));
+		const EntityId failing = EntityId(100 + phase);
+		ENGINE_REQUIRE(runtime.attach(failing, "/Game/Scripts/Fails"));
+		runtime.call(failing, "tick");
+		const Count empty = run(1), again = run(3);
+		ENGINE_CHECK_EQ(empty.first, std::uint64_t{1}); // Its return.
+		ENGINE_CHECK_EQ(empty.second, std::uint64_t{0});
+		ENGINE_CHECK(again == later);
+		std::uint64_t around = 0;
+		for (const auto& [id, n] : loops) {
+			const Count count = run(id);
+			if (!around) around = count.first - 1; // What the loop of one turn runs besides the turn.
+			ENGINE_CHECK_EQ(count.first, around + static_cast<std::uint64_t>(n));
+		}
+		ENGINE_CHECK_EQ(around, std::uint64_t{5}); // Where to start, n, the step; the loop's start; the return.
+	}
+	const CallCost failed = cost_of(runtime, "Fails", "tick");
+	ENGINE_CHECK_EQ(failed.calls, std::uint64_t{60});
+	ENGINE_CHECK_EQ(failed.failures, std::uint64_t{60});
+	ENGINE_CHECK_EQ(failed.own.instructions % 60, std::uint64_t{0}); // A call that fails counts the same each time too.
+	const auto costs = runtime.costs();
+	for (const auto& script : costs.scripts) ENGINE_CHECK(!script.about);
+}
+
+// The same instructions, two ways: the budget's thousands and the recorder's exact count never differ by a thousand, for
+// a script that looks up no long strings in tables (the next case).
+ENGINE_TEST(the_exact_count_agrees_with_the_budgets)
+{
+	const Scripts scripts{{"/Game/Scripts/Loop", "local S = {}\nfunction S:tick(n) for i = 1, n do end end\nreturn S\n"}};
+	ScriptRuntime runtime(memory_loader(scripts));
+	runtime.record(true);
+	ENGINE_REQUIRE(runtime.attach(1, "/Game/Scripts/Loop"));
+	const std::uint64_t before = cost_of(runtime, "Loop", "tick").own.instructions;
+	runtime.begin_tick();
+	std::uint64_t expected = 0;
+	for (int i = 1; i <= 300; ++i) {
+		const std::vector<Value> n{double((i * 7919) % 4001 + 1)};
+		ENGINE_REQUIRE(runtime.call(1, "tick", n));
+		expected += static_cast<std::uint64_t>((i * 7919) % 4001 + 1) + 5;
+		const std::uint64_t exact = cost_of(runtime, "Loop", "tick").own.instructions - before;
+		const std::uint64_t budget = runtime.tick_instructions();
+		ENGINE_REQUIRE(exact == expected);
+		// The script's top level ran a few instructions of the first thousand.
+		ENGINE_REQUIRE(budget < exact + 1000 && exact < budget + 1000);
+	}
+}
+
+// Comparing long strings in a table lookup sets the hook again, and the budget forgets what it had counted by then, up to
+// 999 instructions each time. The recorder does not. The gap is older than the recorder, whose slice was not to move a
+// budget stop; if it is ever closed, the last check here changes with it.
+ENGINE_TEST(long_string_lookups_are_counted_exactly_where_the_budget_loses_some)
+{
+	const Scripts scripts{{"/Game/Scripts/Lookup", "local a, b = string.rep('a', 80000), string.rep('a', 80000)\nlocal t = { [a] = 1 }\nlocal S = {}\n"
+												   "function S:tick(n) for i = 1, n do local x = t[b] for j = 1, 900 do end end end\nreturn S\n"}};
+	ScriptRuntime runtime(memory_loader(scripts));
+	runtime.record(true);
+	ENGINE_REQUIRE(runtime.attach(1, "/Game/Scripts/Lookup"));
+	const auto run = [&](int n) {
+		const WorkSum before = cost_of(runtime, "Lookup", "tick").own;
+		const std::vector<Value> turns{double(n)};
+		runtime.begin_tick();
+		ENGINE_REQUIRE(runtime.call(1, "tick", turns));
+		const WorkSum after = cost_of(runtime, "Lookup", "tick").own;
+		return std::pair{after.instructions - before.instructions, after.library - before.library};
+	};
+	const auto one = run(1), two = run(2), many = run(200);
+	const std::uint64_t turn = two.first - one.first, lookup = two.second - one.second;
+	ENGINE_CHECK(turn > 900 && turn < 920);
+	ENGINE_CHECK(lookup >= 80000 / 64);
+	ENGINE_CHECK_EQ(many.first, one.first + 199 * turn);
+	ENGINE_CHECK_EQ(many.second, one.second + 199 * lookup);
+	const std::uint64_t budget = runtime.tick_instructions();
+	ENGINE_CHECK(budget >= 199 * lookup);
+	ENGINE_CHECK(budget + 100 * 900 < many.first + many.second);
+}
+
+// Recording must not move a budget stop, an error or a count: the same scripts with it and without, with library work,
+// a coroutine, caught errors and ticks over their budget.
+ENGINE_TEST(recording_changes_nothing_the_budget_sees)
+{
+	const Scripts scripts{
+		{"/Game/Scripts/Busy", "local S = { properties = { n = 200000 } }\nfunction S:tick() local s = 0 for i = 1, self.n do s = s + i end self.done = (self.done or 0) + 1 end\nreturn S\n"},
+		{"/Game/Scripts/Sly", "local S = {}\nfunction S:tick() pcall(function() while true do end end) end\nfunction S:late_tick() print(#string.rep('ab', 20000)) end\nreturn S\n"},
+		{"/Game/Scripts/Co", "local S = {}\nfunction S:start()\n\tself.co = coroutine.wrap(function() local s = 0 while true do for i = 1, 700 do s = s + i end coroutine.yield(s) end end)\nend\n"
+							 "function S:tick() self.sum = self.co() end\nreturn S\n"},
+		{"/Game/Scripts/Later", "local a, b = string.rep('a', 80000), string.rep('a', 80000)\nlocal t = { [a] = 1 }\nlocal S = {}\nfunction S:tick() for i = 1, 40 do self.x = t[b] end end\nreturn S\n"},
+	};
+	const auto run = [&](bool record) {
+		ScriptRuntime runtime(memory_loader(scripts), RuntimeLimits{std::size_t{64} << 20, 700'000, 1'500'000});
+		if (record) runtime.record(true);
+		const char* names[] = {"Later", "Co", "Busy", "Sly"};
+		for (EntityId id = 1; id <= 12; ++id) ENGINE_REQUIRE(runtime.attach(id, std::string("/Game/Scripts/") + names[id % 4]));
+		std::vector<std::string> seen;
+		runtime.call("start");
+		for (int tick = 0; tick < 40; ++tick) {
+			runtime.begin_tick();
+			const auto ticked = runtime.call("tick"), late = runtime.call("late_tick");
+			seen.push_back(std::to_string(ticked) + " " + std::to_string(late) + " " + std::to_string(runtime.tick_instructions()) + " " + std::to_string(runtime.memory_used()));
+			for (const auto& error : runtime.take_errors()) seen.push_back(std::to_string(error.entity) + " " + error.callback + " " + error.located() + error.traceback);
+			for (const auto& line : runtime.take_output()) seen.push_back(line.text);
+		}
+		for (EntityId id = 1; id <= 12; ++id) seen.push_back(std::to_string(number_field(runtime, id, "done")) + " " + std::to_string(number_field(runtime, id, "sum")) + (runtime.enabled(id) ? " on" : " off"));
+		return seen;
+	};
+	const auto off = run(false), on = run(true);
+	ENGINE_CHECK(off == on);
+	ENGINE_CHECK(std::any_of(off.begin(), off.end(), [](const std::string& line) { return contains(line, "instructions in this tick"); }));
+	ENGINE_CHECK(std::any_of(off.begin(), off.end(), [](const std::string& line) { return contains(line, "instructions in one call"); }));
+}
+
+ENGINE_TEST(recorded_times_failures_skips_and_removals_go_to_their_rows)
+{
+	Scripts scripts{
+		{"/Game/Scripts/Wait", "local S = {}\nfunction S:tick(dt, slow) if self.slow or slow then require '/Game/Scripts/wait' end end\nreturn S\n"},
+		{"/Game/Scripts/wait", "return true\n"},
+		{"/Game/Scripts/Bad", "local S = {}\nfunction S:tick() error('no') end\nfunction S:start() end\nreturn S\n"},
+		{"/Game/Scripts/Hog", "local S = {}\nfunction S:late_tick() while true do end end\nfunction S:on_stop() end\nreturn S\n"},
+	};
+	const auto memory = memory_loader(scripts);
+	// Scripts have no clock, so what takes time here is the loader, which `require` asks each time.
+	const ScriptLoader loader = [&](std::string_view name) {
+		if (name == "/Game/Scripts/wait") test_time += std::chrono::milliseconds(5);
+		return memory(name);
+	};
+	ScriptRuntime runtime(loader, RuntimeLimits{std::size_t{64} << 20, 100'000, 90'000});
+	runtime.record(true, &test_clock);
+	for (EntityId id : {1, 2, 3}) ENGINE_REQUIRE(runtime.attach(id, "/Game/Scripts/Wait"));
+	ENGINE_REQUIRE(runtime.attach(4, "/Game/Scripts/Bad"));
+	ENGINE_REQUIRE(runtime.attach(5, "/Game/Scripts/Hog"));
+	ENGINE_REQUIRE(runtime.attach(6, "/Game/Scripts/Hog"));
+
+	using namespace std::chrono_literals;
+	const std::vector<Value> dt{0.5}, slow{0.5, true};
+	runtime.begin_tick();
+	runtime.call("tick", dt);
+	runtime.begin_tick();
+	runtime.call("tick", dt);
+	ENGINE_REQUIRE(runtime.call(2, "tick", slow));
+	runtime.call("late_tick"); // The first Hog spends the tick; the second is skipped.
+	const ScriptCosts costs = runtime.costs(10);
+	ENGINE_CHECK(costs.recording);
+	ENGINE_CHECK_EQ(costs.ticks, std::uint64_t{2});
+	const CallCost wait = callback_of(profile_of(costs, "Wait"), "tick");
+	ENGINE_CHECK_EQ(wait.calls, std::uint64_t{7});
+	ENGINE_CHECK(wait.own.time == 5ms + 7us); // One step of the clock a call, and the wait.
+	ENGINE_CHECK(wait.total == wait.own);
+	ENGINE_CHECK(wait.longest == 5ms + 1us);
+	ENGINE_CHECK_EQ(wait.longest_tick, std::uint64_t{2});
+	ENGINE_CHECK_EQ(profile_of(costs, "Wait").instances, std::size_t{3});
+	// Bad failed once, which switched it off: it is not called again, nor counted.
+	const CallCost bad = callback_of(profile_of(costs, "Bad"), "tick");
+	ENGINE_CHECK_EQ(bad.calls, std::uint64_t{1});
+	ENGINE_CHECK_EQ(bad.failures, std::uint64_t{1});
+	const CallCost hog = callback_of(profile_of(costs, "Hog"), "late_tick");
+	ENGINE_CHECK_EQ(hog.calls, std::uint64_t{1});
+	ENGINE_CHECK_EQ(hog.failures, std::uint64_t{1});
+	ENGINE_CHECK_EQ(hog.skipped, std::uint64_t{1});
+	ENGINE_CHECK_EQ(costs.heaviest_tick, std::uint64_t{2});
+	ENGINE_CHECK_EQ(costs.heaviest_budget_used, runtime.tick_instructions());
+	// Tick by tick, and by instance.
+	ENGINE_REQUIRE(costs.recent.size() == 2);
+	ENGINE_CHECK_EQ(costs.recent[0].tick, std::uint64_t{1});
+	ENGINE_CHECK_EQ(costs.recent[1].budget_used, runtime.tick_instructions());
+	const auto& recent = profile_of(costs, "Wait").recent;
+	ENGINE_REQUIRE(recent.size() == 2);
+	ENGINE_CHECK_EQ(recent[0].calls, std::uint64_t{3});
+	ENGINE_CHECK_EQ(recent[1].calls, std::uint64_t{4});
+	ENGINE_CHECK(recent[1].own.time == 5ms + 4us);
+	ENGINE_CHECK_EQ(profile_of(costs, "Hog").recent[1].skipped, std::uint64_t{1});
+	ENGINE_REQUIRE(costs.instances.size() == 6);
+	ENGINE_CHECK_EQ(costs.instances[1].entity, EntityId{2});
+	ENGINE_CHECK(costs.instances[1].cost.own.time == 5ms + 3us);
+	ENGINE_CHECK_EQ(costs.instances[5].cost.skipped, std::uint64_t{1});
+
+	// Instances that go, or are replaced, leave their part with their script; a new one starts from nothing.
+	runtime.detach(2);
+	ENGINE_REQUIRE(runtime.attach(1, "/Game/Scripts/Bad"));
+	const ScriptCosts later = runtime.costs();
+	const ScriptProfile& gone = profile_of(later, "Wait");
+	ENGINE_CHECK_EQ(gone.instances, std::size_t{1});
+	ENGINE_CHECK_EQ(gone.removed_instances, std::uint64_t{2});
+	ENGINE_CHECK_EQ(gone.removed.calls, std::uint64_t{5});
+	ENGINE_CHECK(gone.removed.own.time == 5ms + 5us);
+	ENGINE_CHECK(callback_of(gone, "tick") == wait);
+	ENGINE_REQUIRE(later.instances.size() == 5);
+	ENGINE_CHECK_EQ(later.instances[0].script, std::string("/Game/Scripts/Bad"));
+	ENGINE_CHECK_EQ(later.instances[0].cost.calls, std::uint64_t{0});
+
+	// Stopped, it keeps what it had; started again, it begins from nothing, with the instances there are.
+	ScriptCosts stopped = runtime.costs(10);
+	ENGINE_CHECK(stopped.recording);
+	stopped.recording = false;
+	runtime.record(false);
+	ENGINE_CHECK(runtime.costs(10) == stopped);
+	runtime.begin_tick();
+	runtime.call("tick", dt); // Nearly nothing of the budget, where the last recorded tick used all.
+	ENGINE_CHECK(runtime.tick_instructions() < stopped.heaviest_budget_used);
+	ENGINE_CHECK(runtime.costs(10) == stopped);
+	runtime.begin_tick();
+	runtime.call("late_tick"); // And the other Hog's, which spends it.
+	ENGINE_CHECK(runtime.tick_instructions() > 90'000);
+	ENGINE_CHECK(runtime.costs(10) == stopped);
+	runtime.record(false);
+	ENGINE_CHECK(runtime.costs(10) == stopped);
+	runtime.record(true, &test_clock);
+	const ScriptCosts fresh = runtime.costs();
+	ENGINE_CHECK_EQ(fresh.ticks, std::uint64_t{0});
+	ENGINE_CHECK_EQ(fresh.instances.size(), std::size_t{5});
+	ENGINE_CHECK(profile_of(fresh, "Wait").callbacks.empty());
+	runtime.begin_tick();
+	runtime.call("tick", dt);
+	ENGINE_CHECK_EQ(cost_of(runtime, "Wait", "tick").calls, std::uint64_t{1});
+}
+
+// A call right after another begins where that one ended, which saves a read of the clock; one that comes after an
+// instance without the callback, or after anything else, reads it.
+ENGINE_TEST(calls_in_turn_share_a_reading_of_the_clock)
+{
+	const Scripts scripts{
+		{"/Game/Scripts/Ticks", "local S = {}\nfunction S:tick() end\nreturn S\n"},
+		{"/Game/Scripts/Quiet", "return {}\n"},
+	};
+	ScriptRuntime runtime(memory_loader(scripts));
+	runtime.record(true, &test_clock);
+	for (EntityId id = 1; id <= 5; ++id) ENGINE_REQUIRE(runtime.attach(id, id == 3 ? "/Game/Scripts/Quiet" : "/Game/Scripts/Ticks"));
+	const auto started = test_time;
+	runtime.call("tick"); // 1 and 2 in turn, then 4 and 5: two starts and four ends.
+	ENGINE_CHECK(test_time - started == std::chrono::microseconds(6));
+	runtime.call(1, "tick");
+	ENGINE_CHECK(test_time - started == std::chrono::microseconds(8));
+	ENGINE_CHECK(cost_of(runtime, "Ticks", "tick").own.time == std::chrono::microseconds(5));
+}
+
+ENGINE_TEST(a_hot_reload_starts_the_scripts_costs_again)
+{
+	Scripts scripts{
+		{"/Game/Scripts/A", "local S = {}\nfunction S:tick() for i = 1, 100 do end end\nreturn S\n"},
+		{"/Game/Scripts/B", "local S = {}\nfunction S:tick() end\nreturn S\n"},
+	};
+	ScriptRuntime runtime([&](std::string_view name) { return memory_loader(scripts)(name); });
+	runtime.record(true, &test_clock);
+	for (EntityId id = 1; id <= 4; ++id) ENGINE_REQUIRE(runtime.attach(id, id < 4 ? "/Game/Scripts/A" : "/Game/Scripts/B"));
+	const auto tick_once = [&] {
+		const ScriptRuntime::Measuring measuring(runtime, ScriptRuntime::HostWork::Tick);
+		runtime.begin_tick();
+		runtime.call("tick");
+	};
+	for (int i = 0; i < 3; ++i) tick_once();
+	runtime.detach(3);
+	scripts["/Game/Scripts/A"] = "return 5\n"; // Refused: the old code runs on, and so do its numbers.
+	ENGINE_CHECK(!runtime.reload("/Game/Scripts/A"));
+	ENGINE_CHECK_EQ(cost_of(runtime, "A", "tick").calls, std::uint64_t{9});
+	scripts["/Game/Scripts/A"] = "local S = {}\nfunction S:tick() for i = 1, 200 do end end\nreturn S\n";
+	ENGINE_REQUIRE(runtime.reload("/Game/Scripts/A"));
+	const ScriptCosts reloaded = runtime.costs();
+	ENGINE_CHECK_EQ(profile_of(reloaded, "A").ticks, std::uint64_t{0});
+	ENGINE_CHECK(profile_of(reloaded, "A").tick_time == std::chrono::nanoseconds(0));
+	tick_once();
+	const ScriptCosts costs = runtime.costs(4);
+	const ScriptProfile& a = profile_of(costs, "A");
+	// Its share is of the one tick since, B's of all four.
+	ENGINE_REQUIRE(costs.recent.size() == 4);
+	ENGINE_CHECK_EQ(a.ticks, std::uint64_t{1});
+	ENGINE_CHECK(a.tick_time == costs.recent[3].time);
+	ENGINE_CHECK(a.tick_time > a.in_ticks().own.time && a.tick_time < costs.tick.time);
+	ENGINE_CHECK_EQ(profile_of(costs, "B").ticks, std::uint64_t{4});
+	ENGINE_CHECK(profile_of(costs, "B").tick_time == costs.tick.time);
+	ENGINE_CHECK_EQ(a.restarts, std::uint64_t{1});
+	ENGINE_CHECK_EQ(a.restarted_tick, std::uint64_t{3});
+	const CallCost tick = callback_of(a, "tick");
+	ENGINE_CHECK_EQ(tick.calls, std::uint64_t{2});
+	ENGINE_CHECK_EQ(tick.own.instructions, std::uint64_t{2 * 205});
+	ENGINE_CHECK_EQ(a.removed_instances, std::uint64_t{0});
+	ENGINE_REQUIRE(a.recent.size() == 4);
+	ENGINE_CHECK_EQ(a.recent[2].calls, std::uint64_t{0});
+	ENGINE_CHECK_EQ(a.recent[3].calls, std::uint64_t{2});
+	ENGINE_CHECK_EQ(costs.instances[0].cost.calls, std::uint64_t{1});
+	// Its loads: at the start, the refused one and the good one.
+	ENGINE_CHECK_EQ(a.loading_apart.calls, std::uint64_t{3});
+	ENGINE_CHECK_EQ(a.loading_apart.failures, std::uint64_t{1});
+	ENGINE_CHECK_EQ(a.loading.calls, std::uint64_t{0});
+	ENGINE_CHECK_EQ(callback_of(profile_of(costs, "B"), "tick").calls, std::uint64_t{4});
+}
+
+// A coroutine counts for itself, so a script that uses one is marked: by its text, by its modules' texts, also one
+// required while it runs, and when a step of the count ends in one.
+ENGINE_TEST(scripts_with_coroutines_are_marked_about)
+{
+	const Scripts scripts{
+		{"/Game/Scripts/Plain", "local S = {}\nfunction S:tick() end\nreturn S\n"},
+		{"/Game/Scripts/Names", "local S = {}\nfunction S:tick() coroutine.wrap(function() end)() end\nreturn S\n"},
+		{"/Game/Scripts/Through", "require '/Game/Scripts/middle'\nlocal S = {}\nreturn S\n"},
+		{"/Game/Scripts/Again", "require '/Game/Scripts/middle'\nreturn {}\n"}, // Loaded by then: the mark still comes.
+		{"/Game/Scripts/Late", "local S = {}\nfunction S:tick() require '/Game/Scripts/middle' end\nreturn S\n"},
+		{"/Game/Scripts/middle", "return require '/Game/Scripts/deep'\n"},
+		{"/Game/Scripts/deep", "return { step = coroutine.wrap(function() while true do for i = 1, 3000 do end coroutine.yield() end end) }\n"},
+		{"/Game/Scripts/Other", "require '/Game/Scripts/plain_module'\nlocal S = {}\nfunction S:tick(dt, step) if step then self.step() end end\nreturn S\n"},
+		{"/Game/Scripts/plain_module", "return 1\n"},
+	};
+	for (const bool late : {false, true}) { // Recording from the start, or after everything loaded.
+		ScriptRuntime runtime(memory_loader(scripts));
+		if (!late) runtime.record(true);
+		const char* names[] = {"Plain", "Names", "Through", "Again", "Late", "Other"};
+		EntityId id = 0;
+		for (const char* name : names) ENGINE_REQUIRE(runtime.attach(++id, std::string("/Game/Scripts/") + name));
+		if (late) runtime.record(true);
+		const auto about = [&](const char* name) {
+			const auto costs = runtime.costs();
+			return profile_of(costs, name).about;
+		};
+		ENGINE_CHECK(!about("Plain"));
+		ENGINE_CHECK(about("Names"));
+		ENGINE_CHECK(about("Through"));
+		ENGINE_CHECK(about("Again"));
+		ENGINE_CHECK(!about("Late"));
+		ENGINE_CHECK(!about("Other"));
+		runtime.call("tick");
+		ENGINE_CHECK(about("Late"));
+		ENGINE_CHECK(!about("Plain"));
+		ENGINE_CHECK(!about("Other"));
+		ENGINE_CHECK(runtime.take_errors().empty());
+	}
+	// Handed another script's coroutine, with nothing of it in its own text: known once a step ends in it.
+	const Scripts handed{
+		{"/Game/Scripts/Maker", "shared = nil\nlocal S = {}\nS.make = function() return coroutine.wrap(function() while true do for i = 1, 3000 do end coroutine.yield() end end) end\n"
+								"function S:start() string.step = S.make() end\nreturn S\n"},
+		{"/Game/Scripts/User", "local S = {}\nfunction S:tick() string.step() end\nreturn S\n"},
+	};
+	ScriptRuntime runtime(memory_loader(handed));
+	runtime.record(true);
+	ENGINE_REQUIRE(runtime.attach(1, "/Game/Scripts/Maker"));
+	ENGINE_REQUIRE(runtime.attach(2, "/Game/Scripts/User"));
+	runtime.call("start");
+	runtime.call("tick");
+	ENGINE_CHECK(runtime.take_errors().empty());
+	const auto costs = runtime.costs();
+	ENGINE_CHECK(profile_of(costs, "User").about);
+	const std::uint64_t used = callback_of(profile_of(costs, "User"), "tick").own.instructions;
+	ENGINE_CHECK(used >= 3000 && used < 3100); // The coroutine's whole thousands, and its own few.
+}
+
+// A game that spawns for hours does not grow the recorder: rows of the gone are used again, and past the limit the
+// living share one.
+ENGINE_TEST(the_recorder_stays_bounded_however_many_instances_come_and_go)
+{
+	const Scripts scripts{{"/Game/Scripts/Tiny", "local S = {}\nfunction S:tick() end\nreturn S\n"}};
+	ScriptRuntime runtime(memory_loader(scripts));
+	runtime.record(true);
+	const EntityId most = max_recorded_instances;
+	for (EntityId id = 1; id <= most + 3; ++id) ENGINE_REQUIRE(runtime.attach(id, "/Game/Scripts/Tiny"));
+	runtime.begin_tick();
+	runtime.call("tick");
+	auto costs = runtime.costs();
+	ENGINE_CHECK_EQ(costs.instances.size(), max_recorded_instances);
+	ENGINE_CHECK_EQ(costs.other_instances, std::size_t{3});
+	ENGINE_CHECK_EQ(costs.others.calls, std::uint64_t{3});
+	ENGINE_CHECK_EQ(callback_of(profile_of(costs, "Tiny"), "tick").calls, std::uint64_t{most + 3});
+	runtime.detach(most + 1); // One of the others: what it cost stays there.
+	runtime.detach(7);
+	ENGINE_REQUIRE(runtime.attach(most + 9, "/Game/Scripts/Tiny")); // Takes the free row.
+	costs = runtime.costs();
+	ENGINE_CHECK_EQ(costs.instances.size(), max_recorded_instances);
+	ENGINE_CHECK_EQ(costs.instances.back().entity, EntityId{most + 9});
+	ENGINE_CHECK_EQ(costs.instances.back().cost.calls, std::uint64_t{0});
+	ENGINE_CHECK_EQ(costs.other_instances, std::size_t{2});
+	ENGINE_CHECK_EQ(costs.others.calls, std::uint64_t{3});
+	ENGINE_CHECK_EQ(profile_of(costs, "Tiny").instances, std::size_t{most + 2});
+	ENGINE_CHECK_EQ(profile_of(costs, "Tiny").removed_instances, std::uint64_t{2});
+	ENGINE_CHECK_EQ(profile_of(costs, "Tiny").removed.calls, std::uint64_t{1}); // The other's is in `others`.
+	ENGINE_CHECK_EQ(costs.instance_rows, max_recorded_instances);
+	// The last 300 ticks are kept, no more.
+	for (EntityId id = 1; id <= most + 9; ++id) runtime.detach(id);
+	ENGINE_REQUIRE(runtime.attach(1, "/Game/Scripts/Tiny"));
+	for (int i = 0; i < 700; ++i) {
+		runtime.begin_tick();
+		runtime.call("tick");
+	}
+	costs = runtime.costs(5000);
+	ENGINE_CHECK_EQ(costs.ticks, std::uint64_t{701});
+	ENGINE_REQUIRE(costs.recent.size() == max_recorded_ticks);
+	ENGINE_CHECK_EQ(costs.recent.front().tick, std::uint64_t{402});
+	ENGINE_CHECK_EQ(costs.recent.back().tick, std::uint64_t{701});
+	for (const auto& tick : profile_of(costs, "Tiny").recent) ENGINE_REQUIRE(tick.calls == 1);
+}

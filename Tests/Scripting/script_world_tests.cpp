@@ -5,6 +5,7 @@
 #include <engine/scripting/script_loader.h>
 #include <engine/scripting/script_world.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <functional>
@@ -100,6 +101,8 @@ struct World {
 	std::shared_ptr<const gameplay::InputBindings> input_names; // The game's input names (Milestone 10); null: the defaults.
 	std::function<std::optional<GraphView>(EntityId)> graphs;   // The host's graph animators (Milestone 11); null: none.
 	RuntimeLimits limits;                                       // The scripts' budgets; the defaults unless a test sets them.
+	bool record = false;                                        // Records what the scripts cost (Milestone 13).
+	RecordClock record_clock = nullptr;
 
 	void begin()
 	{
@@ -116,6 +119,8 @@ struct World {
 		setup.input = input_names;
 		setup.graphs = graphs;
 		setup.limits = limits;
+		setup.record = record;
+		setup.record_clock = record_clock;
 		scripts = ScriptWorld::create(scene, bus, *physics, game.get(), fixed_step, std::move(setup));
 		ENGINE_REQUIRE(scripts != nullptr);
 	}
@@ -1280,4 +1285,193 @@ return S
 	w.tick();
 	ENGINE_CHECK(w.lines().empty());
 	ENGINE_CHECK(w.scripts->take_issues().empty());
+}
+
+// ---- What scripts cost (Milestone 13, slice 1a) ----
+
+namespace {
+
+std::chrono::nanoseconds test_time{0};
+std::chrono::nanoseconds test_clock() { return test_time += std::chrono::microseconds(1); }
+
+// Spawns that load a script in the middle of a tick, moves, removals, events, errors, library work and ticks over their
+// budget.
+void add_lively_scripts(World& w)
+{
+	w.script("Spark", R"lua(for i = 1, 1000 do end
+local S = {}
+function S:start() self.age = 0 self.entity.position = self.entity.position + Vec3(0, 1, 0) end
+function S:tick(dt) self.age = self.age + 1 if self.age > 5 and not self.entity.parent then self.entity:destroy() end end
+function S:on_stop() self.entity.position = Vec3(0, 0, 0) print("stopped") end
+return S
+)lua");
+	w.script("Spawner", R"lua(local S = {}
+function S:tick(dt)
+	self.entity.position = Vec3(engine.ticks() * 0.1, 0, 0)
+	if engine.ticks() % 3 == 0 then engine.spawn(engine.find("Prefab"):children()[1], Vec3(engine.ticks(), 2, 3)) end
+end
+function S:late_tick() self.text = string.rep("ab", 100 + math.random(50)) end
+return S
+)lua");
+	w.script("Hog", R"lua(local S = {}
+function S:tick() if engine.ticks() % 7 == 0 then local s = 0 for i = 1, 300000 do s = s + i end end end
+function S:late_tick() if engine.ticks() == 9 then error("late") end end
+return S
+)lua");
+	w.limits = RuntimeLimits{std::size_t{64} << 20, 1'000'000, 700'000};
+}
+
+} // namespace
+
+// A spawn's script only loads where it is spawned, so what the recorder sees there is a load inside a call.
+ENGINE_TEST(every_piece_of_a_tick_is_counted_once)
+{
+	using namespace std::chrono_literals;
+	World w;
+	w.script("Spark", "for i = 1, 1000 do end\nlocal S = {}\nfunction S:tick() end\nfunction S:on_stop() self.entity.position = Vec3(0, 0, 0) end\nreturn S\n");
+	w.script("Spawner", R"lua(local S = {}
+function S:tick()
+	self.entity.position = Vec3(engine.ticks(), 0, 0)
+	if engine.ticks() == 2 then engine.spawn(self.entity:children()[1], Vec3(0, 0, 0)) end
+end
+return S
+)lua");
+	const EntityId spawner = w.add("Spawner", {}, World::scripted("Spawner"));
+	const EntityId spark = w.add("Child", {}, {}, spawner);
+	w.record = true;
+	w.record_clock = &test_clock;
+	w.begin();
+	// The child's script comes with the scene but is not run yet: a copy of it is the first to load it.
+	const auto scripted = World::scripted("Spark");
+	ENGINE_REQUIRE(static_cast<bool>(w.bus.execute(w.context, w.bus.revision(), commands::Command(commands::SetScript{spark, scripted.script}))));
+	w.ticks(3);
+	const auto costs = w.scripts->runtime().costs(3);
+	ENGINE_REQUIRE(w.errors().empty());
+	ENGINE_CHECK_EQ(costs.ticks, std::uint64_t{3});
+	ENGINE_REQUIRE(costs.scripts.size() == 2);
+	const ScriptProfile spawning = costs.scripts[0], sparking = costs.scripts[1];
+	ENGINE_CHECK_EQ(sparking.script, std::string("/Game/Scripts/Spark"));
+	ENGINE_CHECK_EQ(spawning.loading_apart.calls, std::uint64_t{1});
+	ENGINE_CHECK_EQ(spawning.loading.calls, std::uint64_t{0});
+	ENGINE_CHECK_EQ(sparking.loading.calls, std::uint64_t{1});
+	ENGINE_CHECK_EQ(sparking.loading_apart.calls, std::uint64_t{0});
+	// The load's thousand turns are the load's own, and only in the spawner's total.
+	const CallCost ticks = spawning.in_ticks();
+	ENGINE_CHECK(sparking.loading.own.instructions > 1000);
+	ENGINE_CHECK(ticks.own.instructions < 200);
+	ENGINE_CHECK_EQ(ticks.total.instructions, ticks.own.instructions + sparking.loading.total.instructions);
+	ENGINE_CHECK(ticks.own.time < ticks.total.time);
+	// Everything adds up to the whole, in each kind of number.
+	WorkSum sum = costs.applying;
+	sum += costs.rest;
+	for (const auto& script : costs.scripts) {
+		sum += script.in_ticks().own;
+		sum += script.loading.own;
+	}
+	ENGINE_CHECK(sum == costs.tick);
+	ENGINE_CHECK_EQ(costs.rest.instructions, std::uint64_t{0});
+	ENGINE_CHECK(costs.applying.time >= 6us);
+	std::chrono::nanoseconds one_by_one{0};
+	ENGINE_REQUIRE(costs.recent.size() == 3);
+	for (std::size_t i = 0; i < 3; ++i) {
+		const TickProfile tick = costs.recent[i];
+		one_by_one += tick.time;
+		auto parts = tick.applying + tick.loading + tick.rest;
+		for (const auto& script : costs.scripts) parts += script.recent[i].own.time;
+		ENGINE_CHECK(parts == tick.time);
+		ENGINE_CHECK_EQ(tick.loading > 0ns, i == 1);
+	}
+	ENGINE_CHECK(one_by_one == costs.tick.time);
+	ENGINE_CHECK_EQ(costs.longest_tick, std::uint64_t{2});
+	// on_stop is shown apart: no tick's numbers change.
+	w.scripts->stop();
+	const auto stopped = w.scripts->runtime().costs(3);
+	ENGINE_CHECK(stopped.tick == costs.tick);
+	ENGINE_CHECK(stopped.applying == costs.applying);
+	ENGINE_CHECK_EQ(stopped.ticks, std::uint64_t{3});
+	ENGINE_CHECK_EQ(stopped.recent.back().tick, std::uint64_t{3});
+	ENGINE_CHECK(stopped.scripts[1].in_ticks() == costs.scripts[1].in_ticks());
+	ENGINE_CHECK(stopped.stopping.time > 0ns);
+	ENGINE_REQUIRE(stopped.scripts[1].callbacks.size() == 2);
+	ENGINE_CHECK_EQ(stopped.scripts[1].callbacks[1].callback, std::string("on_stop"));
+	ENGINE_CHECK_EQ(stopped.scripts[1].callbacks[1].cost.calls, std::uint64_t{2}); // The child and its copy.
+	ENGINE_CHECK_EQ(stopped.scripts[1].recent[2].calls, costs.scripts[1].recent[2].calls);
+}
+
+ENGINE_TEST(recording_gives_the_same_game_and_the_same_numbers_every_run)
+{
+	struct Run {
+		SceneSnapshot scene;
+		std::vector<std::string> seen;
+		ScriptCosts costs;
+	};
+	const auto run = [](bool record, bool look) {
+		World w;
+		add_lively_scripts(w);
+		w.floor();
+		const EntityId prefab = w.add("Prefab", at(0, 5, 0));
+		w.add("Spark", at(1, 2, 0), World::scripted("Spark"), prefab);
+		w.add("Spawner", {}, World::scripted("Spawner"));
+		const EntityId hog = w.add("Hog", {}, World::scripted("Hog"));
+		for (int i = 0; i < 3; ++i) w.add("Hog", {}, World::scripted("Hog"));
+		w.record = record;
+		w.begin();
+		Run out;
+		const auto note = [&] {
+			out.seen.push_back(std::to_string(w.scripts->runtime().tick_instructions()));
+			for (const auto& error : w.errors()) out.seen.push_back(std::to_string(error.entity) + error.callback + error.located() + error.traceback);
+			for (const auto& line : w.lines()) out.seen.push_back(line);
+			for (const auto& issue : w.scripts->take_issues()) out.seen.push_back(issue);
+		};
+		for (int tick = 0; tick < 60; ++tick) {
+			w.tick();
+			note();
+			// As the editor's Details does between ticks, which allocates in the scripts' state.
+			if (look) for (int i = 0; i < 20; ++i) (void)w.scripts->runtime().field(hog, "a field with a name too long to be kept as one short string");
+		}
+		w.scripts->stop();
+		note();
+		out.scene = w.scene.snapshot();
+		out.costs = w.scripts->runtime().costs(60);
+		return out;
+	};
+	const Run off = run(false, false), on = run(true, false), again = run(true, true);
+	ENGINE_CHECK(off.scene == on.scene);
+	ENGINE_CHECK(off.seen == on.seen);
+	ENGINE_CHECK(off.scene == again.scene);
+	ENGINE_CHECK(off.seen == again.seen);
+	const auto told = [&](const char* part) { return std::any_of(off.seen.begin(), off.seen.end(), [&](const std::string& s) { return contains(s, part); }); };
+	ENGINE_CHECK(told("instructions in this tick")); // The run did have what it is meant to try.
+	ENGINE_CHECK(told("late"));
+	ENGINE_CHECK(!told("Spawner"));
+	ENGINE_CHECK(told("stopped"));
+	ENGINE_CHECK(off.costs.scripts.empty());
+	ENGINE_CHECK_EQ(off.costs.ticks, std::uint64_t{0});
+
+	// Calls, instructions and library work are the same twice; time and bytes need not be.
+	const auto repeatable = [](const ScriptCosts& costs) {
+		std::vector<std::string> out;
+		const auto put = [&](const std::string& what, const CallCost& c) {
+			ENGINE_CHECK(c.own.instructions <= c.total.instructions);
+			out.push_back(what + " " + std::to_string(c.calls) + " " + std::to_string(c.failures) + " " + std::to_string(c.skipped) + " "
+				+ std::to_string(c.own.instructions) + " " + std::to_string(c.total.instructions) + " " + std::to_string(c.own.library) + " " + std::to_string(c.total.library));
+		};
+		for (const auto& script : costs.scripts) {
+			ENGINE_CHECK(!script.about);
+			for (const auto& callback : script.callbacks) put(script.script + callback.callback, callback.cost);
+			put("loading", script.loading);
+			put("apart", script.loading_apart);
+			put("removed " + std::to_string(script.removed_instances), script.removed);
+			for (const auto& tick : script.recent) put("tick", tick);
+		}
+		for (const auto& instance : costs.instances) put(std::to_string(instance.entity), instance.cost);
+		for (const auto& tick : costs.recent) out.push_back(std::to_string(tick.tick) + " " + std::to_string(tick.budget_used));
+		return out;
+	};
+	const auto first = repeatable(on.costs), second = repeatable(again.costs);
+	ENGINE_CHECK(first == second);
+	ENGINE_CHECK(first.size() > 200);
+	const auto spark = std::find_if(on.costs.scripts.begin(), on.costs.scripts.end(), [](const auto& s) { return s.script == "/Game/Scripts/Spark"; });
+	ENGINE_REQUIRE(spark != on.costs.scripts.end());
+	ENGINE_CHECK(spark->removed_instances > 10);
 }

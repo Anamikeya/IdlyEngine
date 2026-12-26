@@ -33,6 +33,10 @@ void engine_lua_raise (lua_State *L, const char *message, int *raising, lua_CFun
   luaD_throw(L, LUA_ERRRUN);  /* a script's handler (xpcall) is not called: the hook may be off here */
 }
 
+int engine_lua_counted (const lua_State *L) {
+  return L->basehookcount - L->hookcount;
+}
+
 void engine_lua_lock_gc (lua_State *L, int index) {
   if (lua_type(L, index) != LUA_TTABLE) return;
   /* lua_topointer gives a table's own address; the state owns it, so writing its flags is ours to do. */

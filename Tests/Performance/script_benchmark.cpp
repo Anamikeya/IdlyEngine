@@ -2,7 +2,7 @@
 // about them. The real scene, command bus, Box3D world and script runtime, ticked as a play session ticks them, with
 // cubes like those of the sample's script_stress scene, each running a script, and no game.
 //
-//   script_benchmark [--entities 500] [--ticks 600] [--script <file>]...
+//   script_benchmark [--entities 500] [--ticks 600] [--record] [--script <file>]...
 //
 // It times, per tick: the scripts' calls before physics (ScriptWorld::pre_physics, applying what they changed
 // included), physics (which syncs the scene and steps), and the calls after it (late_tick, which none of these
@@ -10,7 +10,9 @@
 // but keeps the result, one that reads its entity's position, one that moves it between its two points with no
 // arithmetic, the sample's own Mover.lua, and one with no tick at all: what a tick costs around the calls. It also times
 // a scene snapshot and one tick's moves sent through the command bus with no script, and, for Milestone 13's speed view,
-// a read of the clock and what recording one call would add at least: two reads and adding them to a row.
+// a read of the clock and what recording one call would add at least: two reads and adding them to a row. --record
+// records the scripts as the speed view does, so a run with it and one without tell what recording costs, and prints
+// what was recorded.
 #include <engine/scripting/script_loader.h>
 #include <engine/scripting/script_world.h>
 
@@ -76,6 +78,7 @@ std::string read_file(const std::string& path)
 struct Times {
 	double pre = 0, physics = 0, post = 0, pre_max = 0, first = 0;
 	std::size_t instances = 0, errors = 0;
+	ScriptCosts costs; // With --record.
 };
 
 void check(bool ok, const char* what)
@@ -111,7 +114,7 @@ void populate(commands::CommandBus& bus, const commands::Context& context, int c
 	flush();
 }
 
-Times run_scripts(const std::string& text, int count, int ticks)
+Times run_scripts(const std::string& text, int count, int ticks, bool record)
 {
 	Sources sources{{"/Game/Scripts/Bench", text}};
 	Scene scene;
@@ -126,6 +129,7 @@ Times run_scripts(const std::string& text, int count, int ticks)
 	ScriptWorld::Setup setup;
 	setup.loader = memory_loader(sources);
 	setup.names = [](const engine::AssetRef&) { return std::string("/Game/Scripts/Bench"); };
+	setup.record = record;
 	auto world = ScriptWorld::create(scene, bus, *physics, nullptr, fixed_step, std::move(setup));
 	check(world != nullptr, "no scripts attached");
 	Times times;
@@ -147,6 +151,7 @@ Times run_scripts(const std::string& text, int count, int ticks)
 		times.physics += ms(after_physics - before_physics);
 		times.post += ms(end - after_physics);
 	}
+	if (record) times.costs = world->runtime().costs();
 	times.errors = world->runtime().take_errors().size();
 	times.pre /= ticks;
 	times.physics /= ticks;
@@ -207,15 +212,17 @@ int main(int argc, char** argv)
 {
 	try {
 		int count = 500, ticks = 600;
+		bool record = false;
 		std::vector<std::string> extra; // --script <file>: times a script of your own too, with the Mover's properties.
 		for (int i = 1; i < argc; ++i) {
 			if (!std::strcmp(argv[i], "--entities") && i + 1 < argc) count = std::atoi(argv[++i]);
 			else if (!std::strcmp(argv[i], "--ticks") && i + 1 < argc) ticks = std::atoi(argv[++i]);
+			else if (!std::strcmp(argv[i], "--record")) record = true;
 			else if (!std::strcmp(argv[i], "--script") && i + 1 < argc) extra.emplace_back(argv[++i]);
-			else throw std::runtime_error("usage: script_benchmark [--entities N] [--ticks T] [--script <file>]...");
+			else throw std::runtime_error("usage: script_benchmark [--entities N] [--ticks T] [--record] [--script <file>]...");
 		}
 		if (count < 1 || count > 20000 || ticks < 1) throw std::runtime_error("--entities is 1 to 20000 and --ticks at least 1");
-		std::printf("entities %d\nticks %d\n", count, ticks);
+		std::printf("entities %d\nticks %d\nrecording %s\n", count, ticks, record ? "on" : "off");
 		time_the_clock();
 
 		// The command bus alone: a snapshot, and one tick's moves of every cube, with no script.
@@ -254,10 +261,21 @@ int main(int argc, char** argv)
 			{"empty", empty_script()}, {"math", math_script()}, {"read", read_script()}, {"write", write_script()}, {"mover", mover}, {"none", no_tick_script()}};
 		for (const auto& file : extra) scripts.emplace_back(file, read_file(file));
 		for (const auto& [name, text] : scripts) {
-			const Times t = run_scripts(text, count, ticks);
+			const Times t = run_scripts(text, count, ticks, record);
 			std::printf("%-5s instances %zu errors %zu | first tick %.3f ms | scripts before physics %.4f ms mean %.4f max | physics %.4f ms | "
 						"after %.4f ms | per instance %.2f us\n",
 				name.c_str(), t.instances, t.errors, t.first, t.pre, t.pre_max, t.physics, t.post, 1000.0 * (t.pre + t.post) / double(t.instances));
+			if (!record) continue;
+			const auto tick_ms = [&](std::chrono::nanoseconds time) { return ms(time) / double(t.costs.ticks); };
+			for (const auto& script : t.costs.scripts) {
+				const CallCost calls = script.in_ticks();
+				const double each = calls.calls ? 1.0 / double(calls.calls) : 0;
+				std::printf("  recorded: calls %llu | a call: %.3f instructions, %.3f library work, %.1f bytes, %.0f ns | ms a tick: scripts %.4f, "
+							"applying %.4f, rest %.4f (%.1f %%) of %.4f\n",
+					static_cast<unsigned long long>(calls.calls), double(calls.own.instructions) * each, double(calls.own.library) * each,
+					double(calls.own.allocated) * each, double(calls.own.time.count()) * each, tick_ms(calls.own.time), tick_ms(t.costs.applying.time),
+					tick_ms(t.costs.rest.time), 100.0 * double(t.costs.rest.time.count()) / double(t.costs.tick.time.count()), tick_ms(t.costs.tick.time));
+			}
 		}
 		return 0;
 	} catch (const std::exception& e) {

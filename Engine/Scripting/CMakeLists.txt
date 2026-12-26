@@ -3,10 +3,12 @@
 # compile here only.
 add_library(engine_scripting STATIC
 	include/engine/scripting/script_types.h
+	include/engine/scripting/script_profile.h
 	include/engine/scripting/script_runtime.h
 	include/engine/scripting/script_loader.h
 	include/engine/scripting/scene_values.h
 	include/engine/scripting/script_host.h
+	src/script_recorder.h
 	src/script_runtime.cpp
 	src/script_loader.cpp
 	src/scene_values.cpp

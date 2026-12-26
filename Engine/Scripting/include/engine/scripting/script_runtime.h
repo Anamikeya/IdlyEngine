@@ -22,6 +22,7 @@
 // fixed seed, and instances run in the order of their entity IDs (after any a spent tick skipped).
 
 #include <engine/scripting/script_host.h>
+#include <engine/scripting/script_profile.h>
 #include <engine/scripting/script_types.h>
 
 #include <cstddef>
@@ -96,6 +97,29 @@ public:
 	std::size_t call(std::string_view callback, std::span<const Value> args = {});
 	// Calls it on one instance. False when it has no such instance or function, is disabled, or the call failed.
 	bool call(EntityId entity, std::string_view callback, std::span<const Value> args = {});
+
+	// ---- What scripts cost (script_profile.h, Milestone 13) ----
+
+	// Starts recording from nothing, or stops it and keeps what was recorded. Off until asked. It changes nothing a
+	// script or the budget can see. Not from inside a call, nor while a Measuring lives.
+	void record(bool on, RecordClock clock = nullptr);
+	// What was recorded, with the last `recent_ticks` ticks (at most max_recorded_ticks) one by one.
+	[[nodiscard]] ScriptCosts costs(std::size_t recent_ticks = 0) const;
+	// The host's part of the scripts' time, from here to the end of the object. Tick is all of what one tick spends on
+	// scripts, in one piece or more (begin_tick() belongs inside the first); Stop is on_stop and what comes with it,
+	// begin_tick() included; Apply is putting what scripts changed into the scene, inside either or inside a call.
+	enum class HostWork : std::uint8_t { Tick, Apply, Stop };
+	class Measuring {
+	public:
+		Measuring(ScriptRuntime& runtime, HostWork work);
+		~Measuring();
+		Measuring(const Measuring&) = delete;
+		Measuring& operator=(const Measuring&) = delete;
+
+	private:
+		ScriptRuntime* runtime_; // Null when nothing is recorded.
+		std::uint64_t outer_library_ = 0;
+	};
 
 	// A field of an instance's `self`, when it holds a value of one of the plain types.
 	[[nodiscard]] std::optional<Value> field(EntityId entity, std::string_view name) const;

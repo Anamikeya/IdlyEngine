@@ -637,6 +637,38 @@ Started 2026-12-26, after Milestone 12's last slice (`8886570`). Each slice adds
 - Full suite 1,208 of 1,208 (1,196 before, 12 new), no warnings. On Android the benchmark builds without warnings (not run on a
   device); the trial is Windows only.
 
+**Slice 1a, the recorder and exact counts: done 2026-12-26.** Evidence in `docs/evidence/m13-profile/`. Measured on a Ryzen 7
+5800X (no GPU work), Release; the load of each series is beside its numbers there (8 % before the ones quoted here).
+- **What there is:** `ScriptRuntime::record()` and `costs()`, `ScriptWorld::Setup::record`, the report's plain data in
+  `script_profile.h` and the adding in `src/script_recorder.h`. `script_benchmark --record` prints it. **Nothing turns it on
+  yet:** the editor's Play and `--perf-log` do that in slice 1b, with the report.
+- **A call's count is exact** and the same whatever ran before it (tested at 60 places of the hook's thousand, after library
+  work, long-string lookups and failing calls). The budget's count, its hook and its stops are untouched.
+- **An older gap in the budget, found by this:** each time long strings compared in table lookups set the hook again, the
+  budget forgets up to 999 instructions. A script made for it ran 12.0 million (5.4 of them instructions) in one call under the
+  limit of 10. Without such lookups and coroutines the two counts stay within a thousand. Left as it was, since no stop may
+  move here; whether to close it is **the user's to decide**.
+- **On or off gives the same game:** scene, `tick_instructions()`, errors with their entities, printed lines. The three
+  reference games give the same JSON, off, and on in a trial that was taken out again (`recording_on.txt`).
+- **Cost of recording a call** (medians of 5, target 100 ns): **57 ns** on the empty script, **94 ns on Mover**. The same call
+  code gave 41 and 98 in another series of 5 and 43 and 71 in one of 20: chance moves Mover by about 20. Two earlier versions
+  missed it on Mover (119, whose series was not kept, and 124) and were made cheaper. Not recording costs nothing measurable:
+  every script is faster than with slice 0's program.
+- **Unexplained rest** on the Mover scene: 4.8 % (slice 1b's limit is 10 %).
+- **Choices.** In `tick` and `late_tick` a call's time begins where the one before ended, so the step between two instances
+  is in it. `on_stop` is counted, but outside the ticks. "May include clearing memory" is said of any call that freed bytes, as
+  2.1 has it, so a table that grew earns it too. Coroutines are marked by the texts, and also when a step of the count ends
+  in one; a script that only calls another's function which runs a short one is not known. A hot reload's restart is in already.
+- **For slice 1b:** a script's share is `ScriptProfile::in_ticks().own.time` of `ScriptProfile::tick_time`, the time of the
+  ticks since its totals began: after a hot reload that is not `ScriptCosts::tick`. `budget_used` must not be shown as if it
+  were the sum of the rows (the gap above). `Entity.script` calls are paid by the caller; fetching a script's text for a spawn
+  is in the caller's `own`; library work of `collectgarbage` follows the memory in use, so it is the one repeatable number an
+  editor reading values can move.
+- Eleven new tests; each of nineteen parts was broken once, and a test failed for it. No warnings; the Android library
+  builds without any (not run on a device). **Full suite 1,219 of 1,219** on the final code. Before the review, two of three full runs
+  failed 1 and 3 time-limited tests that run no script (`editing_` and `opening_and_saving_twenty_thousand_pieces_meets_its_times`,
+  `a_thousand_agents_step_quickly`) while other sessions' programs used the CPU; the third, on a quiet PC, passed 1,218 of 1,218.
+
 Not checked while drafting: what a clock read costs on this PC, script costs since Milestone 12's library charges,
 fibers in practice, how sol2's plain functions treat extra arguments, how LuaLS does on our scripts, the web claims
 (sizes and licences), the lines marked *(once)*, and anything on the phone.

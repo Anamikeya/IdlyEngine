@@ -1,0 +1,19 @@
+a hook set again forgets its count -> a_calls_instructions_are_exact_whatever_ran_before_it
+a finished thousand is not added -> a_calls_instructions_are_exact_whatever_ran_before_it, a_hot_reload_starts_the_scripts_costs_again, scripts_with_coroutines_are_marked_about, the_exact_count_agrees_with_the_budgets, every_piece_of_a_tick_is_counted_once
+recording starts the hook's count again -> calls_in_turn_share_a_reading_of_the_clock, the_exact_count_agrees_with_the_budgets, recording_gives_the_same_game_and_the_same_numbers_every_run
+recording is charged to the budget -> recording_changes_nothing_the_budget_sees, recording_gives_the_same_game_and_the_same_numbers_every_run
+library work done later is not recorded -> a_calls_instructions_are_exact_whatever_ran_before_it
+inner work stays in own -> every_piece_of_a_tick_is_counted_once
+a load in a tick counts as apart -> every_piece_of_a_tick_is_counted_once
+on_stop goes into the last tick -> every_piece_of_a_tick_is_counted_once
+a removed instance is not folded in -> recorded_times_failures_skips_and_removals_go_to_their_rows
+a reload keeps the old numbers -> a_hot_reload_starts_the_scripts_costs_again
+a module's coroutine marks nobody -> scripts_with_coroutines_are_marked_about
+a step in a coroutine marks nobody -> scripts_with_coroutines_are_marked_about
+applying is not measured -> every_piece_of_a_tick_is_counted_once
+a turn goes on past an instance without the callback -> calls_in_turn_share_a_reading_of_the_clock
+rows are never used again -> the_recorder_stays_bounded_however_many_instances_come_and_go
+stopping leaves the last tick open -> recorded_times_failures_skips_and_removals_go_to_their_rows
+a reload keeps the old denominator -> a_hot_reload_starts_the_scripts_costs_again
+a reload keeps counting its ticks from the start -> a_hot_reload_starts_the_scripts_costs_again
+one of the others goes uncounted -> the_recorder_stays_bounded_however_many_instances_come_and_go

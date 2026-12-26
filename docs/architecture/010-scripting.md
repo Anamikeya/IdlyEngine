@@ -192,6 +192,40 @@ script into a Lua error instead of a crash.
 `Tests/Performance/script_benchmark.cpp` times this without a window; `Tests/Performance/milestone6_performance.ps1` in the
 Release editor, where the perf log keeps scripts apart from gameplay.
 
+## What each script costs (Milestone 13)
+
+`ScriptRuntime::record(true)` (or `ScriptWorld::Setup::record`, from the loading on) adds up what every call costs, and
+`costs()` reports it: by script and callback, by living instance, and for the last 300 ticks (`script_profile.h`, which
+says what each number means; `src/script_recorder.h` does the adding). No host asks for it yet; the editor and the
+player come next.
+
+- **Instructions are exact**, where the budget counts in thousands. Lua counts down to its hook every instruction;
+  `engine_lua_counted` (`cmake/thirdparty/lua_budget`) reads how far it is, and `restart_hook` keeps what each
+  `lua_sethook` would throw away. The budget's own count is not touched, so a call is stopped where it always was. A
+  coroutine counts down for itself, so scripts that use one are marked `about`.
+- **The budget's count can be far lower.** Without coroutines and long-string lookups the two stay within a thousand.
+  But looking up a long string in a table (`t[b]`, tens of thousands of bytes) is charged later, by setting the hook
+  to come at once, and the budget has always lost the up to 999 instructions counted before that, each time. A script
+  that does it in a loop runs more than its limit says: 12.0 million in one call under the limit of 10 million, when
+  measured. So `budget_used` beside the rows of such a script does not match them; the rows are right. Older than the
+  recorder, and left as it was.
+- **Own and total.** A spawn applies waiting moves and may load a script inside the script that asked. That is in the
+  caller's `total` and not in its `own`; applying and loading have rows of their own, so the `own` numbers and the
+  unexplained rest add up to the scripts' time in the ticks, as long as no script was reloaded. Loading at the start or
+  for a reload and `on_stop` are outside the ticks. Fetching a script's text for a spawn is in the spawning call's `own`.
+- **Calls, instructions and library work repeat**, run after run. Time and bytes do not. One exception: the library work of
+  `collectgarbage` is charged by the memory in use, which reading a script's values from outside changes.
+- **A script that calls another's function** (`Entity.script`) pays for it itself: no engine code runs in between.
+- **The recorder never touches the Lua state**, has no binding, and nothing reads it to decide anything. A removed
+  instance's numbers are folded into its script's, and past 10,000 living instances new ones share one row, so it does not
+  grow with the length of a game (its cost stays in that row, also over a reload).
+- **A hot reload starts that script's numbers again**, and `ScriptProfile::ticks` and `tick_time` with them: the ticks since,
+  and the time of all scripts in those. A share is `in_ticks().own.time` of that `tick_time`, not of the whole run's.
+- **Cost:** under 100 ns a call while recording (`docs/evidence/m13-profile`; `script_benchmark --record`). About 20
+  of it is the one read of the clock; the rest was not measured apart; on scripts that touch much memory it is more,
+  as the recorder's rows then have to come back into the cache (reasoned). In `tick` and `late_tick` a call begins
+  where the one before ended, which saves one read; the step from one instance to the next is then in the call's time.
+
 ## Not built
 
 Node graphs (Blueprints), a step debugger with breakpoints, construction scripts that run while editing, networked

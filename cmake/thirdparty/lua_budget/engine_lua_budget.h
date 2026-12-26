@@ -56,6 +56,12 @@ inline void engine_lua_flush (lua_State *L) {
 ** stopped. */
 void engine_lua_raise (lua_State *L, const char *message, int *raising, lua_CFunction handler);
 
+/* The Lua instructions `L` has counted since its count hook last fired or was last set (lua_sethook starts the count
+** again): what the count hook will only report once its whole interval is over. Reading it changes nothing. Added to
+** the intervals that did end, and to what each lua_sethook threw away, it gives the instructions a state ran, exactly
+** (Milestone 13, slice 1a). `L` alone: a coroutine counts for itself. */
+int engine_lua_counted (const lua_State *L);
+
 /* What a script is told when it sets a finalizer, here or by the host's own setmetatable. */
 #define ENGINE_LUA_NO_GC "scripts cannot set __gc: Lua runs a finalizer outside the instruction budget, so a loop in it " \
   "would never be stopped"

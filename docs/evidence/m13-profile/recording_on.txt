@@ -1,0 +1,64 @@
+record_references.py (docs/evidence/m12-baseline/tools) with recording switched on inside PlaySession by this change,
+which was taken out again. "said" is the player's error output: what the recorder had at the end of the run.
+
+diff --git a/Engine/Runtime/src/play_session.cpp b/Engine/Runtime/src/play_session.cpp
+index 07082ad..663150b 100644
+--- a/Engine/Runtime/src/play_session.cpp
++++ b/Engine/Runtime/src/play_session.cpp
+@@ -1,3 +1,4 @@
++#include <cstdio>
+ #include <engine/runtime/play_session.h>
+ #include "matrix_tools.h"
+ #include <engine/assets/importers.h>
+@@ -19,7 +20,13 @@ bool names(std::string_view clip, std::string_view part) {
+ }
+ 
+ PlaySession::PlaySession(GameContent &content, Options options) : content_(content), options_(options) {}
+-PlaySession::~PlaySession() = default;
++PlaySession::~PlaySession() {
++    if (!scripts_) return;
++    const auto costs = scripts_->runtime().costs();
++    unsigned long long calls = 0;
++    for (const auto &script : costs.scripts) calls += script.in_ticks().calls;
++    std::fprintf(stderr, "recording %d: %llu ticks, %llu calls in them, %zu scripts", int(costs.recording), (unsigned long long)costs.ticks, calls, costs.scripts.size());
++}
+ 
+ Result<std::unique_ptr<PlaySession>> PlaySession::start(const SceneSnapshot &snapshot, GameContent &content, Options options) {
+     auto run = std::unique_ptr<PlaySession>(new PlaySession(content, options));
+@@ -46,6 +53,7 @@ Result<std::unique_ptr<PlaySession>> PlaySession::start(const SceneSnapshot &sna
+     setup.loader = content.script_loader();
+     setup.names = content.script_names();
+     setup.input = run->options_.input;
++    setup.record = true;
+     // What scripts read of the animation graphs (Milestone 11): the run's animation system as it stands.
+     setup.graphs = [raw = run.get()](EntityId id) { return raw->graph_view(id); };
+     run->scripts_ = scripting::ScriptWorld::create(run->scene_, run->bus_, *run->physics_, run->game_.get(), fixed_step, std::move(setup));
+
+---- recording on
+
+  physics_shooter.scene, 600 ticks, said: recording 1: 600 ticks, 1202 calls in them, 2 scripts
+f711c194a7d5b35e8a5edef929f94fa1330081a8a633077b3635fa5ba10aa01d    387516  shooter_idle
+e72c2db393d406f7566571c21bff5295e79ebd71121dc85a17950520c9572b5e    117098  horde_arena_idle
+  Scenes/level.scene, 600 ticks, said: recording 1: 600 ticks, 1802 calls in them, 2 scripts
+dac3a3e0644701c9caf969a3785199d9b27f2edf74412edf2d9c8cfde62185f2    128459  third_person_idle
+  physics_shooter.scene, 600 ticks, said: recording 1: 600 ticks, 1202 calls in them, 2 scripts
+9accbc133a7b6d493d460bf8aabbe35cf811a11ef05fd1db0366d991d794fa9c    196999  shooter_input
+  horde_arena.scene, 1800 ticks, said: Content: The scene has no primary camera; looking from above the origin instead
+b6671f1c91eee8d3887686d212313bc59ddbd40796d1da937ea5a93e430e00e6    168970  horde_arena_input
+  Scenes/level.scene, 900 ticks, said: recording 1: 900 ticks, 2702 calls in them, 2 scripts
+d49ce4ec352d45e0bdd3f9c2672e9c0e4e8b331c3dc1830aa26a4b3f3c4482c2     97835  third_person_walk
+  script_stress.scene, 600 ticks, said: recording 1: 600 ticks, 301702 calls in them, 3 scripts
+f2dadca147f78e13cf6c17283212df0f8f316a7317226860724d841afac9fb45   3434616  script_stress_idle (hash only)
+cb14938a12d37419770fe3d74678a30c026f26275e1f8b2c1162c8e9b0c7ce84    124383  dead_signal_idle (hash only)
+
+---- off, as it ships, the same player built again without the change
+
+f711c194a7d5b35e8a5edef929f94fa1330081a8a633077b3635fa5ba10aa01d    387516  shooter_idle
+e72c2db393d406f7566571c21bff5295e79ebd71121dc85a17950520c9572b5e    117098  horde_arena_idle
+dac3a3e0644701c9caf969a3785199d9b27f2edf74412edf2d9c8cfde62185f2    128459  third_person_idle
+9accbc133a7b6d493d460bf8aabbe35cf811a11ef05fd1db0366d991d794fa9c    196999  shooter_input
+  horde_arena.scene, 1800 ticks, said: Content: The scene has no primary camera; looking from above the origin instead
+b6671f1c91eee8d3887686d212313bc59ddbd40796d1da937ea5a93e430e00e6    168970  horde_arena_input
+d49ce4ec352d45e0bdd3f9c2672e9c0e4e8b331c3dc1830aa26a4b3f3c4482c2     97835  third_person_walk
+f2dadca147f78e13cf6c17283212df0f8f316a7317226860724d841afac9fb45   3434616  script_stress_idle (hash only)
+cb14938a12d37419770fe3d74678a30c026f26275e1f8b2c1162c8e9b0c7ce84    124383  dead_signal_idle (hash only)

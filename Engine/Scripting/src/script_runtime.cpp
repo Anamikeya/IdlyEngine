@@ -4,6 +4,8 @@
 
 #include <engine_lua_budget.h> // The patched C library's charges (cmake/thirdparty/lua_budget).
 
+#include "script_recorder.h"
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -15,6 +17,7 @@
 #include <new>
 #include <numbers>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -88,6 +91,7 @@ bool is_property_name(std::string_view name)
 struct Allocator {
 	std::size_t used = 0;
 	std::size_t limit = 0;
+	std::uint64_t grown = 0, shrunk = 0; // Every change of `used`, added up, for the recorder.
 };
 
 void* limited_alloc(void* data, void* block, std::size_t old_size, std::size_t new_size)
@@ -97,12 +101,15 @@ void* limited_alloc(void* data, void* block, std::size_t old_size, std::size_t n
 	if (new_size == 0) {
 		std::free(block);
 		allocator.used -= old_bytes;
+		allocator.shrunk += old_bytes;
 		return nullptr;
 	}
 	if (new_size > old_bytes && allocator.used - old_bytes + new_size > allocator.limit) return nullptr;
 	void* grown = std::realloc(block, new_size);
 	if (!grown) return new_size <= old_bytes ? block : nullptr;
 	allocator.used = allocator.used - old_bytes + new_size;
+	if (new_size > old_bytes) allocator.grown += new_size - old_bytes;
+	else allocator.shrunk += old_bytes - new_size;
 	return grown;
 }
 
@@ -157,11 +164,16 @@ struct ScriptRuntime::Impl {
 		ScriptInfo info;
 		sol::table cls;           // What the script returned.
 		sol::table instance_meta; // {__index = cls}, shared by its instances.
+		bool about = false;       // Uses coroutines (ScriptProfile::about).
+		int row = 0;              // The recorder's, while it records.
+		std::uint32_t callbacks = 0; // info.callbacks, as bits of callback_index().
 	};
 	struct Instance {
 		std::string script;
+		LoadedScript* loaded = nullptr; // Its script's, in `scripts`, which never loses one: a call looks nothing up.
 		sol::table self;
 		bool enabled = true;
+		int row = Recorder::no_row; // The recorder's, while it records.
 	};
 	// Where the last error happened, as the message handler saw the stack.
 	struct ErrorPlace {
@@ -178,6 +190,7 @@ struct ScriptRuntime::Impl {
 	// After the state: these hold references into it, so they go first.
 	std::map<std::string, LoadedScript> scripts;
 	std::map<std::string, sol::object> modules;
+	std::set<std::string> coroutine_modules; // Those that use coroutines, or require one that does.
 	std::vector<std::string> requiring;
 	std::map<EntityId, Instance> instances;
 	std::vector<std::string> chunk_names; // Every script and module ever compiled, for reading error messages.
@@ -195,12 +208,17 @@ struct ScriptRuntime::Impl {
 	std::uint64_t tick_serial = 0;                    // begin_tick()s so far.
 	std::map<EntityId, std::uint64_t> starved;        // Skipped by a spent tick, with the tick: they go first next.
 	ErrorPlace last_place;
+	// For the recorder; kept whether it records or not, and read by nothing else.
+	Recorder recorder;
+	std::uint64_t counted = 0; // The main thread's instructions up to where its hook's count last began, and coroutines' steps.
+	std::uint64_t library = 0; // Library work since the innermost frame opened.
+	bool coroutine_seen = false; // Since the call or the load that runs began: a text that names them, or a step in one.
 
 	Impl(ScriptLoader script_loader, RuntimeLimits runtime_limits, std::uint64_t seed, ScriptHost* world_host)
 		: loader(std::move(script_loader))
 		, limits(runtime_limits)
 		, host(world_host)
-		, allocator{0, runtime_limits.memory_bytes}
+		, allocator{0, runtime_limits.memory_bytes, 0, 0}
 		, lua(sol::default_at_panic, &limited_alloc, &allocator)
 	{
 		lua_State* L = lua.lua_state();
@@ -790,6 +808,22 @@ struct ScriptRuntime::Impl {
 		}
 	}
 
+	// Work outside the instructions: charged, and added up apart for the recorder.
+	static void charge_work(lua_State* L, std::uint64_t work)
+	{
+		Impl& self = of(L);
+		if (self.call_depth > 0) self.library = saturating_add(self.library, work);
+		charge(L, work);
+	}
+
+	// Sets the main thread's hook, which starts its count again; what it had counted is kept for the recorder.
+	void restart_hook(int every)
+	{
+		lua_State* L = lua.lua_state();
+		counted += static_cast<std::uint64_t>(engine_lua_counted(L));
+		lua_sethook(L, &count_instructions, LUA_MASKCOUNT, every);
+	}
+
 	// Calls no message handler of a script's: hooks are off inside the count hook, so a loop in one would never stop. The
 	// sandbox's xpcall passes the error on, and the engine's handler notes the place then.
 	static void raise(lua_State* L, const std::string& message)
@@ -802,7 +836,10 @@ struct ScriptRuntime::Impl {
 	{
 		const int every = lua_gethookcount(L);
 		if (every != hook_interval) lua_sethook(L, &count_instructions, LUA_MASKCOUNT, hook_interval);
-		of(L).hook_soon = false;
+		Impl& self = of(L);
+		self.hook_soon = false;
+		self.counted += static_cast<std::uint64_t>(every);
+		if (L != self.lua.lua_state()) self.coroutine_seen = true;
 		charge(L, static_cast<std::uint64_t>(every));
 	}
 
@@ -811,7 +848,7 @@ struct ScriptRuntime::Impl {
 	static void charge_library_work(lua_State* L, std::size_t work)
 	{
 		if (lua_gethook(L) != &count_instructions) return;
-		charge(L, work);
+		charge_work(L, work);
 	}
 
 	// Work done where there is no lua_State (comparing long strings in a table lookup). It is charged at the next
@@ -822,9 +859,10 @@ struct ScriptRuntime::Impl {
 		Impl* self = running;
 		if (!self || self->call_depth == 0) return;
 		self->pending = saturating_add(self->pending, work);
+		self->library = saturating_add(self->library, work);
 		if (self->pending >= hook_interval && !self->hook_soon) {
 			self->hook_soon = true;
-			lua_sethook(self->lua.lua_state(), &count_instructions, LUA_MASKCOUNT, 1);
+			self->restart_hook(1);
 		}
 	}
 
@@ -839,7 +877,7 @@ struct ScriptRuntime::Impl {
 			const std::size_t asked = kilobytes > 0 && kilobytes < (lua_Integer{1} << 40) ? static_cast<std::size_t>(kilobytes) << 10 : 0;
 			walked = std::min(walked, asked + (std::size_t{64} << 10));
 		}
-		charge(L, walked / 32);
+		charge_work(L, walked / 32);
 		return 0;
 	}
 
@@ -876,6 +914,75 @@ struct ScriptRuntime::Impl {
 		return 1;
 	}
 
+	// ---- Recording ----------------------------------------------------------------------------------------------
+
+	[[nodiscard]] WorkSum reading() const
+	{
+		return {{}, counted + static_cast<std::uint64_t>(engine_lua_counted(lua.lua_state())), 0, allocator.grown, allocator.shrunk};
+	}
+	// Opens a frame, and gives the library work of the frame around it, to hand back to close_reading().
+	std::uint64_t open_frame(Recorder::Kind kind, bool in_turn = false)
+	{
+		if (!in_turn || !recorder.open_in_turn()) recorder.open(kind, reading());
+		return std::exchange(library, 0);
+	}
+	WorkSum close_reading(std::uint64_t outer_library)
+	{
+		const auto time = recorder.now();
+		WorkSum now = reading();
+		now.time = time;
+		now.library = std::exchange(library, outer_library);
+		return now;
+	}
+	// A frame around one call or one load, closed however it is left; failed unless told otherwise.
+	struct Recording {
+		Impl& impl;
+		const bool on;
+		const Recorder::Kind kind;
+		int script, row;
+		std::size_t callback;
+		std::uint64_t outer_library = 0;
+		bool failed = true;
+		Recording(Impl& owner, Recorder::Kind what, int script_row, std::size_t callback_index = 0, int instance_row = 0, bool in_turn = false)
+			: impl(owner), on(owner.recorder.on()), kind(what), script(script_row), row(instance_row), callback(callback_index)
+		{
+			if (!on) return;
+			if (kind == Recorder::Kind::Call) impl.recorder.count(row);
+			outer_library = impl.open_frame(kind, in_turn);
+		}
+		~Recording()
+		{
+			if (!on) return;
+			const WorkSum now = impl.close_reading(outer_library);
+			if (kind == Recorder::Kind::Call) impl.recorder.close_call(now, script, callback, row, failed);
+			else impl.recorder.close_load(now, script, failed);
+		}
+		Recording(const Recording&) = delete;
+		Recording& operator=(const Recording&) = delete;
+	};
+	// Watches for coroutines while it lives, apart from the call or load around it.
+	struct CoroutineWatch {
+		bool& seen;
+		const bool outer = std::exchange(seen, false);
+		~CoroutineWatch() { seen = outer; }
+	};
+
+	void record(bool on, RecordClock clock)
+	{
+		if (!on) return recorder.stop(tick_used);
+		recorder.start(clock);
+		for (auto& [name, script] : scripts) {
+			script.row = recorder.script(name);
+			recorder.about(script.row, script.about);
+		}
+		for (auto& [entity, instance] : instances) instance.row = recorder.attach(entity, instance.loaded->row);
+	}
+
+	void forget(const Instance& instance)
+	{
+		if (recorder.on()) recorder.detach(instance.loaded->row, instance.row);
+	}
+
 	// Calls what is on the stack: a function and `nargs` arguments. The call's budget starts again; one inside another
 	// (a script's top level, run when a script spawns an entity) counts towards the outer one too.
 	int protected_call(int nargs, int nresults)
@@ -896,7 +1003,7 @@ struct ScriptRuntime::Impl {
 		instructions = saturating_add(outer, instructions);
 		if (call_depth == 0) {
 			pending = 0;
-			if (hook_soon) lua_sethook(L, &count_instructions, LUA_MASKCOUNT, hook_interval);
+			if (hook_soon) restart_hook(hook_interval);
 			hook_soon = false;
 		}
 		lua_remove(L, base);
@@ -958,6 +1065,7 @@ struct ScriptRuntime::Impl {
 	{
 		lua_State* L = lua.lua_state();
 		remember_chunk(source.name);
+		if (source.text.find("coroutine") != std::string::npos) coroutine_seen = true;
 		if (source.text.size() > max_script_bytes) {
 			ScriptError error;
 			error.script = source.name;
@@ -1000,7 +1108,7 @@ struct ScriptRuntime::Impl {
 		}
 		const std::size_t bytes = line.text.size();
 		output.push_back(std::move(line));
-		charge(L, bytes / 8); // Copied twice: a long line printed in a loop counts.
+		charge_work(L, bytes / 8); // Copied twice: a long line printed in a loop counts.
 	}
 
 	// `require`: runs a module once and keeps what it returned. Errors become Lua errors at the require.
@@ -1009,12 +1117,21 @@ struct ScriptRuntime::Impl {
 		auto source = loader(name);
 		if (!source) throw std::runtime_error("require \"" + name + "\": " + source.error().message);
 		const std::string canonical = source.value().name;
-		if (const auto known = modules.find(canonical); known != modules.end()) return known->second;
+		if (const auto known = modules.find(canonical); known != modules.end()) {
+			if (coroutine_modules.contains(canonical)) coroutine_seen = true;
+			return known->second;
+		}
 		if (std::find(requiring.begin(), requiring.end(), canonical) != requiring.end()) {
 			std::string chain;
 			for (const auto& step : requiring) chain += step + " -> ";
 			throw std::runtime_error("require cycle: " + chain + canonical);
 		}
+		// What this module names is its own, and then that of whatever requires it too.
+		struct Uses {
+			bool& seen;
+			const bool outer = std::exchange(seen, false);
+			~Uses() { seen = seen || outer; }
+		} uses{coroutine_seen};
 		if (auto failed = compile(source.value())) throw std::runtime_error(failed->located());
 		requiring.push_back(canonical);
 		struct Pop {
@@ -1026,6 +1143,8 @@ struct ScriptRuntime::Impl {
 		sol::object result = sol::stack::pop<sol::object>(L);
 		if (result.get_type() == sol::type::lua_nil) result = sol::make_object(lua, true);
 		modules.emplace(canonical, result);
+		if (coroutine_seen) coroutine_modules.insert(canonical);
+		else coroutine_modules.erase(canonical);
 		return result;
 	}
 
@@ -1039,19 +1158,21 @@ struct ScriptRuntime::Impl {
 		if (const auto known = scripts.find(script.name); known != scripts.end()) return known->second.info;
 		auto built = build_class(script);
 		if (!built) return built.error();
-		auto& [info, cls] = built.value();
+		auto& [info, cls, about, row] = built.value();
 		sol::table meta = lua.create_table();
 		meta["__index"] = cls;
 		meta.push(); // attach() puts it on every instance, and a script reaches it with getmetatable(self).
 		engine_lua_lock_gc(lua.lua_state(), -1);
 		lua_pop(lua.lua_state(), 1);
-		scripts[script.name] = LoadedScript{info, cls, meta};
+		scripts[script.name] = LoadedScript{info, cls, meta, about, row, callback_bits(info)};
 		return info;
 	}
 
 	struct Built {
 		ScriptInfo info;
 		sol::table cls;
+		bool about = false;
+		int row = 0;
 	};
 	// Runs a script's top level and reads the class it returns, storing nothing.
 	Result<Built> build_class(const ScriptSource& script)
@@ -1061,6 +1182,9 @@ struct ScriptRuntime::Impl {
 			int& depth;
 			~Done() { --depth; }
 		} done{loading};
+		CoroutineWatch watch{coroutine_seen};
+		const int row = recorder.on() ? recorder.script(script.name) : 0;
+		Recording recording(*this, Recorder::Kind::Load, row);
 		const auto failed_with = [this](ScriptError error) -> Result<Built> {
 			const std::string message = error.located();
 			errors.push_back(std::move(error));
@@ -1110,7 +1234,9 @@ struct ScriptRuntime::Impl {
 			if (function.get_type() != sol::type::function) return invalid(std::string("its '") + callback + "' must be a function");
 			info.callbacks.emplace_back(callback);
 		}
-		return Built{std::move(info), std::move(cls)};
+		recording.failed = false;
+		if (recorder.on()) recorder.about(row, coroutine_seen);
+		return Built{std::move(info), std::move(cls), coroutine_seen, row};
 	}
 
 	// Runs a script again and swaps its class under every instance (D8). Instances keep their `self`, and gain the
@@ -1119,7 +1245,7 @@ struct ScriptRuntime::Impl {
 	{
 		auto built = build_class(source);
 		if (!built) return built.error();
-		auto& [info, cls] = built.value();
+		auto& [info, cls, about, row] = built.value();
 		std::vector<const PropertyDecl*> added;
 		for (const auto& decl : info.properties)
 			if (!loaded.info.property(decl.name)) added.push_back(&decl);
@@ -1130,7 +1256,10 @@ struct ScriptRuntime::Impl {
 		}
 		loaded.cls = cls;
 		loaded.info = std::move(info);
+		loaded.callbacks = callback_bits(loaded.info);
 		loaded.instance_meta["__index"] = cls;
+		loaded.about = about;
+		if (recorder.on()) recorder.restart(loaded.row);
 		return loaded.info;
 	}
 
@@ -1183,21 +1312,39 @@ struct ScriptRuntime::Impl {
 		}
 		self["entity"] = EntityRef{entity};
 		self[sol::metatable_key] = script.instance_meta;
-		instances[entity] = Instance{script.info.name, std::move(self), true};
+		if (const auto old = instances.find(entity); old != instances.end()) forget(old->second);
+		instances[entity] = Instance{script.info.name, &script, std::move(self), true, recorder.on() ? recorder.attach(entity, script.row) : Recorder::no_row};
 		return {};
 	}
 
-	// `in_turn`: a call made on every instance (tick, late_tick), whose skipped and stopped instances go first next time.
-	bool call(EntityId entity, Instance& instance, std::string_view callback, std::span<const Value> args, bool in_turn)
+	// Of one of callback_names, which is all a script can define; anything else is past the last.
+	static std::size_t callback_index(std::string_view callback)
 	{
-		if (!instance.enabled) return false;
-		const LoadedScript& script = scripts.at(instance.script);
-		if (!script.info.defines(callback)) return false;
+		return static_cast<std::size_t>(std::find(std::begin(callback_names), std::end(callback_names), callback) - std::begin(callback_names));
+	}
+	static std::uint32_t callback_bits(const ScriptInfo& info)
+	{
+		std::uint32_t bits = 0;
+		for (const auto& callback : info.callbacks) bits |= std::uint32_t{1} << callback_index(callback);
+		return bits;
+	}
+
+	// `index` is the callback's. `in_turn`: a call made on every instance (tick, late_tick), whose skipped and stopped instances go first next time.
+	bool call(EntityId entity, Instance& instance, std::string_view callback, std::size_t index, std::span<const Value> args, bool in_turn)
+	{
+		LoadedScript& script = *instance.loaded;
+		if (!instance.enabled || !(script.callbacks >> index & 1)) {
+			recorder.break_turn();
+			return false;
+		}
 		if (tick_over()) {
 			// Skipped: this tick's budget is spent. The instance runs again next tick, among the first.
 			if (in_turn) starved.try_emplace(entity, tick_serial);
+			if (recorder.on()) recorder.skip(script.row, index, instance.row);
 			return false;
 		}
+		CoroutineWatch watch{coroutine_seen};
+		Recording recording(*this, Recorder::Kind::Call, script.row, index, instance.row, in_turn);
 		lua_State* L = lua.lua_state();
 		const int top = lua_gettop(L);
 		const sol::object function = script.cls.raw_get<sol::object>(callback);
@@ -1223,6 +1370,11 @@ struct ScriptRuntime::Impl {
 			errors.push_back(std::move(error));
 		}
 		if (status == LUA_OK && in_turn) starved.erase(entity);
+		if (coroutine_seen && !script.about) {
+			script.about = true;
+			if (recorder.on()) recorder.about(script.row, true);
+		}
+		recording.failed = status != LUA_OK;
 		lua_settop(L, top);
 		return status == LUA_OK;
 	}
@@ -1270,6 +1422,7 @@ Result<void> ScriptRuntime::attach(EntityId entity, std::string_view script, std
 
 void ScriptRuntime::detach(EntityId entity)
 {
+	if (const auto found = impl_->instances.find(entity); found != impl_->instances.end()) impl_->forget(found->second);
 	impl_->instances.erase(entity);
 	impl_->starved.erase(entity);
 }
@@ -1292,10 +1445,11 @@ std::vector<EntityId> ScriptRuntime::instances() const
 
 void ScriptRuntime::begin_tick()
 {
+	++impl_->tick_serial;
+	if (impl_->recorder.on()) impl_->recorder.begin_tick(impl_->tick_serial, impl_->tick_used);
 	impl_->tick_running = true;
 	impl_->tick_used = 0;
 	impl_->tick_by_entity.clear();
-	++impl_->tick_serial;
 }
 
 bool ScriptRuntime::tick_spent() const noexcept { return impl_->tick_over(); }
@@ -1315,10 +1469,12 @@ std::size_t ScriptRuntime::call(std::string_view callback, std::span<const Value
 		};
 		std::stable_sort(order.begin(), order.end(), [&](EntityId a, EntityId b) { return since(a) < since(b); });
 	}
+	const std::size_t index = Impl::callback_index(callback);
+	impl_->recorder.break_turn();
 	std::size_t succeeded = 0;
 	for (const EntityId entity : order) {
 		const auto found = impl_->instances.find(entity);
-		if (found != impl_->instances.end() && impl_->call(entity, found->second, callback, args, true)) ++succeeded;
+		if (found != impl_->instances.end() && impl_->call(entity, found->second, callback, index, args, true)) ++succeeded;
 	}
 	return succeeded;
 }
@@ -1326,7 +1482,23 @@ std::size_t ScriptRuntime::call(std::string_view callback, std::span<const Value
 bool ScriptRuntime::call(EntityId entity, std::string_view callback, std::span<const Value> args)
 {
 	const auto found = impl_->instances.find(entity);
-	return found != impl_->instances.end() && impl_->call(entity, found->second, callback, args, false);
+	return found != impl_->instances.end() && impl_->call(entity, found->second, callback, Impl::callback_index(callback), args, false);
+}
+
+void ScriptRuntime::record(bool on, RecordClock clock) { impl_->record(on, clock); }
+
+ScriptCosts ScriptRuntime::costs(std::size_t recent_ticks) const { return impl_->recorder.report(recent_ticks, impl_->tick_used); }
+
+ScriptRuntime::Measuring::Measuring(ScriptRuntime& runtime, HostWork work) : runtime_(runtime.impl_->recorder.on() ? &runtime : nullptr)
+{
+	if (!runtime_) return;
+	using Kind = Recorder::Kind;
+	outer_library_ = runtime.impl_->open_frame(work == HostWork::Tick ? Kind::Tick : work == HostWork::Apply ? Kind::Apply : Kind::Stop);
+}
+
+ScriptRuntime::Measuring::~Measuring()
+{
+	if (runtime_) runtime_->impl_->recorder.close_host(runtime_->impl_->close_reading(outer_library_));
 }
 
 std::optional<Value> ScriptRuntime::field(EntityId entity, std::string_view name) const
