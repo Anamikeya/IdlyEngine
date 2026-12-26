@@ -113,6 +113,8 @@ Read and built on 2026-11-06, approved by the user for Milestone 6 (scripting).
   `ltests.c`, `onelua.c` and the test suite.
 - Only the library is built (the 32 files listed in `cmake/GameEngineDependencies.cmake`), not `lua.c`, `onelua.c` or
   `ltests.c`. The repository has no license file; the MIT license is at the end of `lua.h`.
+- Its test suite, `testes/*.lua` (MIT too, the notice is at the end of `testes/all.lua`), is input for `script_check_tests`
+  (Milestone 13), read where it lies; nothing of it is copied, built or shipped.
 - **Compiled as C++** (`/TP`), so a Lua error is a C++ exception and unwinds engine frames, running their destructors,
   instead of `longjmp`ing over them. A consequence: Lua's functions have C++ names, so code including `lua.h` must not
   wrap it in `extern "C"`. sol2 is told with `SOL_USING_CXX_LUA`.

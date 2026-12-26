@@ -11,6 +11,8 @@ Engine/Scripting
                          script_loader.h   package_loader: "/Game/Scripts/Gate" through the VirtualFileSystem
                          scene_values.h    ScriptValue (scene) <-> Value (runtime)
                          script_host.h     ScriptHost: what scripts can do, as plain types; no Lua
+  engine::script_check   lua_syntax.h      Lua text -> a syntax tree, for the script checker (Milestone 13); no Lua, no
+                                           engine; only its tests link it yet, and the player must not
   engine::script_world   ScriptWorld : ScriptHost, over a play session's Scene, CommandBus, ScenePhysics and Game
 Engine/Scene             ScriptComponent (the script and the values that differ from its defaults), format 8
 Engine/Editor            EditorSession: play() makes the ScriptWorld, tick() calls it, Stop throws it away;

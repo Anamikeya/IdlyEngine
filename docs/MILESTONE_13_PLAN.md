@@ -720,6 +720,28 @@ Release; load sampled at 47 and 50 % around the runs.
   Windows or Android. **Full suite 1,237 of 1,237** (1,231 before) in 55 s, the reference JSON and Dead Signal in it.
 - **Not tried:** clicking in the panel with a real mouse.
 
+**Slice 2a, the checker's lexer and parser: done 2026-12-26.** Evidence in `docs/evidence/m13-check/`. Ryzen 7 5800X (no GPU
+work), Release, 6 to 8 % of the CPU used by others.
+- **What there is:** `parse()` in `lua_syntax.h` reads a script into a tree with the place of every name, operator and comment,
+  or says "not analysed" and why. A library of its own, `engine_script_check`, with neither Lua nor the engine in it.
+  **Nothing links it yet** but its tests, and there are no rules and no findings.
+- **Reads every shipped script and every file of `lua/testes` that Lua accepts: met.** The 7 scripts, the stub file and all 33
+  test files. More than read: each tree is written out as Lua again and compiles to the same code as the original. The same holds for
+  scripts cut off after every byte, 6,000 damaged ones and 200,000 texts of random words, and what Lua refuses for its form is
+  refused here too.
+- **Deep nesting, 1 MB and cut-off text neither crash nor hang: met.** Nesting has Lua's own limit of 200 levels, for which the
+  parser needs 320 KB of stack for the worst of the 27 shapes measured. Lua's test files are read in the resources folder; nothing of them is copied (MIT).
+- **A gap:** a chain of more than about 500 links (`a + b + ...`, `f()()...`) is Lua, but "nested too deeply" here, since the rules will
+  walk the tree by recursion and it may be 500 high. Nesting and suffixes add up: so is `f(f(...).a.b).a.b` from about 170 levels.
+- **Choices.** What Lua refuses for its meaning only (a goto without its label, a `<const>` assigned to) is read, as Lua
+  has judged it before. Which local a name means is not in the tree: that is slice 2b's. Columns count bytes, from 1.
+- **For slice 2b:** parsing takes 0.28 ms for 660 lines, 2.8 ms just under 256 KB and 10.0 ms for 1 MB (medians of 101), so the
+  rules have most of the 5 and 50 ms. Comments are kept with their places, for `disable-next-line` and for reading the stub.
+- **After the review:** `0.5` is read under a decimal-comma locale, as Lua reads it (no `setlocale` in the engine today); a message is
+  one line of printable ASCII, for JSON and the Message Log; the test of zero bytes, which had tested nothing, does.
+- Nineteen new tests; each of 43 parts was broken once, and a test failed for it. No warnings on Windows, nor for this library on Android
+  (not run on a device). **Full suite 1,256 of 1,256** (1,237 before) in 56 s, the reference JSON and Dead Signal in it.
+
 Not checked while drafting: what a clock read costs on this PC, script costs since Milestone 12's library charges,
 fibers in practice, how sol2's plain functions treat extra arguments, how LuaLS does on our scripts, the web claims
 (sizes and licences), the lines marked *(once)*, and anything on the phone.

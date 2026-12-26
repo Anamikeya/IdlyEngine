@@ -19,6 +19,17 @@ target_link_libraries(engine_scripting PUBLIC engine::assets engine::core PRIVAT
 gameengine_target_defaults(engine_scripting)
 set_target_properties(engine_scripting PROPERTIES FOLDER "Engine")
 
+# Reading scripts without running them, for the checker (Milestone 13). A library of its own: the editor will link it, the
+# player and its phone builds do not. It uses neither Lua nor the engine.
+add_library(engine_script_check STATIC
+	include/engine/scripting/lua_syntax.h
+	src/lua_syntax.cpp
+)
+add_library(engine::script_check ALIAS engine_script_check)
+target_include_directories(engine_script_check PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+gameengine_target_defaults(engine_script_check)
+set_target_properties(engine_script_check PROPERTIES FOLDER "Engine")
+
 # The engine API over a play session's scene, physics and game (script_host.h), for any host that runs scripts: the
 # editor now, the standalone player later. No Lua here: the runtime binds the interface.
 if(TARGET engine::gameplay)

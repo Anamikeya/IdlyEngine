@@ -94,6 +94,14 @@ if(TARGET engine::scripting)
 			SOURCES Scripting/script_stub_tests.cpp
 			LIBRARIES engine::scripting)
 		target_compile_definitions(script_stub_tests PRIVATE "GAMEENGINE_TEST_LUA_STUBS=\"${CMAKE_SOURCE_DIR}/docs/lua/engine.lua\"")
+		# The script checker (Milestone 13), against Lua's own compiler: reads the source tree and, where it is there, the
+		# Lua team's test suite in resources/lua/testes.
+		gameengine_add_test_executable(script_check_tests
+			LABELS scripting unit
+			SOURCES Scripting/script_check_tests.cpp
+			LIBRARIES engine::script_check gameengine::sol2)
+		target_compile_definitions(script_check_tests PRIVATE "GAMEENGINE_TEST_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\""
+			"GAMEENGINE_TEST_RESOURCES_DIR=\"${GAMEENGINE_RESOURCES_DIR}\"")
 	endif()
 endif()
 # Scripts in a running world: the real scene, Box3D and game.

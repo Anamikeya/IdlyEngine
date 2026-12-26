@@ -1,0 +1,44 @@
+words[] order                        fails: a_chain_too_long_to_walk_is_not_analysed, a_megabyte_of_anything_ends, damaged_scripts_are_read_as_lua_reads_them, every_file_of_luas_own_tests_is_read_as_lua_reads_it, every_form_of_the_language_gives_the_same_code, every_shipped_script_is_read_as_lua_reads_it, random_words_are_read_as_lua_reads_them, text_cut_off_anywhere_is_read_as_lua_reads_it, the_deepest_text_fits_half_the_editors_stack, what_is_not_lua_is_not_analysed_and_says_where, what_lua_nests_is_read_and_deeper_is_not_analysed
+\r\n is one line                     fails: comments_are_kept_with_their_places, places_are_the_line_and_the_byte_of_the_line, strings_hold_the_bytes_lua_makes, text_cut_off_anywhere_is_read_as_lua_reads_it
+number then letter                   fails: damaged_scripts_are_read_as_lua_reads_them, what_is_not_lua_is_not_analysed_and_says_where
+exponent sign                        fails: every_file_of_luas_own_tests_is_read_as_lua_reads_it, numbers_are_worth_what_lua_says
+hexadecimal exponent                 fails: every_file_of_luas_own_tests_is_read_as_lua_reads_it, numbers_are_worth_what_lua_says, numbers_do_not_depend_on_the_locale, text_cut_off_anywhere_is_read_as_lua_reads_it
+integer too large is a float         fails: every_file_of_luas_own_tests_is_read_as_lua_reads_it, numbers_are_worth_what_lua_says
+largest integer                      fails: numbers_are_worth_what_lua_says
+decimal escape's limit               fails: strings_hold_the_bytes_lua_makes
+\z passes line ends                  fails: every_file_of_luas_own_tests_is_read_as_lua_reads_it, text_cut_off_anywhere_is_read_as_lua_reads_it
+\u's limit                           fails: strings_hold_the_bytes_lua_makes
+UTF-8's first byte                   fails: every_file_of_luas_own_tests_is_read_as_lua_reads_it, strings_hold_the_bytes_lua_makes
+first line end of a long string      fails: every_file_of_luas_own_tests_is_read_as_lua_reads_it, strings_hold_the_bytes_lua_makes, text_cut_off_anywhere_is_read_as_lua_reads_it
+\r\n in a long string is \n          fails: strings_hold_the_bytes_lua_makes
+closing bracket's level              fails: a_megabyte_of_anything_ends, comments_are_kept_with_their_places, every_file_of_luas_own_tests_is_read_as_lua_reads_it, every_form_of_the_language_gives_the_same_code, strings_hold_the_bytes_lua_makes, text_cut_off_anywhere_is_read_as_lua_reads_it
+]=] inside ]==]                      fails: a_megabyte_of_anything_ends, every_file_of_luas_own_tests_is_read_as_lua_reads_it, strings_hold_the_bytes_lua_makes, text_cut_off_anywhere_is_read_as_lua_reads_it
+[= without a second [                fails: what_is_not_lua_is_not_analysed_and_says_where
+a zero byte ends the text            fails: strings_hold_the_bytes_lua_makes
+the locale's decimal point           fails: numbers_do_not_depend_on_the_locale
+bytes in a message                   fails: damaged_scripts_are_read_as_lua_reads_them, what_is_not_lua_is_not_analysed_and_says_where
+comment's text                       fails: comments_are_kept_with_their_places
+^ binds to the right                 fails: every_file_of_luas_own_tests_is_read_as_lua_reads_it, every_form_of_the_language_gives_the_same_code
+.. binds to the right                fails: every_file_of_luas_own_tests_is_read_as_lua_reads_it, every_form_of_the_language_gives_the_same_code, what_lua_nests_is_read_and_deeper_is_not_analysed
+| before ~                           fails: every_file_of_luas_own_tests_is_read_as_lua_reads_it, every_form_of_the_language_gives_the_same_code
+unary binds under ^                  fails: every_file_of_luas_own_tests_is_read_as_lua_reads_it, every_form_of_the_language_gives_the_same_code
+return ends its block                fails: damaged_scripts_are_read_as_lua_reads_them, forms_lua_refuses_are_refused, random_words_are_read_as_lua_reads_them, what_is_not_lua_is_not_analysed_and_says_where
+return's ;                           fails: every_file_of_luas_own_tests_is_read_as_lua_reads_it, every_form_of_the_language_gives_the_same_code, random_words_are_read_as_lua_reads_them
+only calls stand alone               fails: damaged_scripts_are_read_as_lua_reads_them, forms_lua_refuses_are_refused, random_words_are_read_as_lua_reads_them, text_cut_off_anywhere_is_read_as_lua_reads_it, what_is_not_lua_is_not_analysed_and_says_where
+what can be assigned to              fails: damaged_scripts_are_read_as_lua_reads_them, forms_lua_refuses_are_refused, random_words_are_read_as_lua_reads_them, what_is_not_lua_is_not_analysed_and_says_where
+a method's arguments                 fails: damaged_scripts_are_read_as_lua_reads_them
+name = in a table                    fails: damaged_scripts_are_read_as_lua_reads_them, every_file_of_luas_own_tests_is_read_as_lua_reads_it, every_form_of_the_language_gives_the_same_code, the_deepest_text_fits_half_the_editors_stack, what_lua_nests_is_read_and_deeper_is_not_analysed
+; in a table                         fails: every_file_of_luas_own_tests_is_read_as_lua_reads_it, every_form_of_the_language_gives_the_same_code, text_cut_off_anywhere_is_read_as_lua_reads_it
+... comes last                       fails: forms_lua_refuses_are_refused
+method flag                          fails: a_megabyte_of_anything_ends, damaged_scripts_are_read_as_lua_reads_them, every_file_of_luas_own_tests_is_read_as_lua_reads_it, every_form_of_the_language_gives_the_same_code, every_shipped_script_is_read_as_lua_reads_it, text_cut_off_anywhere_is_read_as_lua_reads_it
+unknown attribute                    fails: what_is_not_lua_is_not_analysed_and_says_where
+text after the last block            fails: damaged_scripts_are_read_as_lua_reads_them, forms_lua_refuses_are_refused, random_words_are_read_as_lua_reads_them, what_is_not_lua_is_not_analysed_and_says_where
+the nesting limit                    ends with an error
+a lower nesting limit                fails: what_lua_nests_is_read_and_deeper_is_not_analysed
+the height limit                     fails: a_chain_too_long_to_walk_is_not_analysed
+height of a table's fields           fails: a_chain_too_long_to_walk_is_not_analysed, every_file_of_luas_own_tests_is_read_as_lua_reads_it, every_form_of_the_language_gives_the_same_code, text_cut_off_anywhere_is_read_as_lua_reads_it, what_lua_nests_is_read_and_deeper_is_not_analysed
+the size limit                       fails: text_over_the_size_limit_is_not_analysed
+span's end                           fails: a_chain_too_long_to_walk_is_not_analysed, a_megabyte_of_anything_ends, damaged_scripts_are_read_as_lua_reads_them, every_file_of_luas_own_tests_is_read_as_lua_reads_it, every_form_of_the_language_gives_the_same_code, every_shipped_script_is_read_as_lua_reads_it, places_are_the_line_and_the_byte_of_the_line, random_words_are_read_as_lua_reads_them, strings_hold_the_bytes_lua_makes, text_cut_off_anywhere_is_read_as_lua_reads_it, what_lua_nests_is_read_and_deeper_is_not_analysed
+operator's place                     fails: a_chain_too_long_to_walk_is_not_analysed, a_megabyte_of_anything_ends, damaged_scripts_are_read_as_lua_reads_them, every_file_of_luas_own_tests_is_read_as_lua_reads_it, every_form_of_the_language_gives_the_same_code, every_shipped_script_is_read_as_lua_reads_it, random_words_are_read_as_lua_reads_them, text_cut_off_anywhere_is_read_as_lua_reads_it, what_lua_nests_is_read_and_deeper_is_not_analysed
+columns from 1                       fails: comments_are_kept_with_their_places, places_are_the_line_and_the_byte_of_the_line, what_is_not_lua_is_not_analysed_and_says_where, what_lua_nests_is_read_and_deeper_is_not_analysed
+43 of 43 noticed
