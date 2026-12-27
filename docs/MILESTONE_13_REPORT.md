@@ -144,7 +144,7 @@ A line can be silenced with a comment. The whole list is in `docs/SCRIPTING.md`,
 
 ## For CLAUDE.md
 
-It has the points of slices gc to 3e (`e2aa61b`, `b14f47a`). Slice 4 adds:
+It has the points of slices gc to 3e (`e2aa61b`, `b14f47a`). Slice 4's points, added after it:
 
 - **`Game.project`:** `phone_graphics scale 0.5 shadows 0 skinned 16` (also `msaa`, `fxaa`; optional): what a game changes of the phone's graphics. `Engine/Runtime/phone_graphics.h`
   puts together the defaults, that line and the intent's extras, tested on Windows; `docs/PLAYER.md`, "Graphics on a phone".

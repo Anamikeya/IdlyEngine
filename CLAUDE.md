@@ -104,7 +104,9 @@ APKs land in `build-m8-android-arm64/apk/` (`physics_shooter_apk`, `third_person
 `powershell -File cmake/scripts/run_android_tests.ps1 -BuildDir build-m8-android-arm64`. The phone is only reachable
 when the user has paired it; installing a new app needs the user's tap on the phone.
 `district_apk` (Milestone 12) packs districts of 2,000 to 20,000 pieces, generated into the build folder; intent extras
-`autopilot`, `scene` and `skinned` measure it (`docs/PLAYER.md`; steps in `docs/evidence/m12-phone/README.txt`). This
+`autopilot`, `scene` and `skinned` measure it (`docs/PLAYER.md`; steps in `docs/evidence/m12-phone/README.txt`,
+`docs/evidence/m13-phone/measure.py`); without extras it starts at the accepted budget: 6,000 pieces, half resolution, no
+shadows, 16 skinned. Device tests on 2026-12-27: 777 passed, 4 failed, each explained in `docs/evidence/m13-phone/README.txt`. This
 build also compiles the test programs: look for warnings in its log too.
 
 ## Tests
@@ -153,6 +155,7 @@ Pitfalls that have each cost a failed run:
   dangle. Copy into a local first.
 - `for (auto& x : f().value())` over a temporary `Result` dangles in C++20. Hold the `Result` in a local.
 - A brace list inside `ENGINE_CHECK` splits the macro at its commas: add a second pair of parentheses.
+- Never draw random numbers inside one call's arguments: their order differs between MSVC and clang.
 - `small`, `near` and `far` are Windows macros: never name anything that.
 - CMake's `file(WRITE)` writes CRLF on Windows; C++ reading such files must normalize line endings.
 - The player's `--game-log` is a text-mode stream: its lines end in CRLF. Readers keep only lines ending in `\r`
@@ -211,7 +214,8 @@ copy an existing file from `Samples/PhysicsShooter/Assets` as a starting point. 
 (names and bindings in `docs/PLAYER.md`, "Input"; none at all: the shooter's fixed actions and keys), and the phone's
 touch controls naming them (Milestone 11, optional; `gameplay/touch_controls.h`): `touch_stick left move_x move_y sprint
 "Sprint"`, `touch_look look_x look_y scale 1`, `touch_button "Roll" at 168 52 radius 28 label "ROLL"` (none: a layout
-made from the bindings; `docs/PLAYER.md`, "Touch controls").
+made from the bindings; `docs/PLAYER.md`, "Touch controls"), and what a phone's graphics change for this game (Milestone 13, optional):
+`phone_graphics scale 0.5 shadows 0 skinned 16`, also `msaa` and `fxaa` (`Engine/Runtime`, `phone_graphics.h`).
 
 **Templates**: `Templates/<id>/Template.txt` (`TEMPLATE 1`, `name`, `description`, `project`, optional `picture`,
 `order`, `start_scene`; see `project_templates.h`). A new project is a copy (`create_project_from_template`, or
