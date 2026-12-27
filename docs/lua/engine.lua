@@ -326,6 +326,11 @@ function engine.game.targets() end
 ---@return Entity?
 function engine.game.player() end
 
+--- The entity the person plays (Milestone 14): the built-in game's `player`, else what the third-person camera follows.
+--- nil when the scene has neither, or once it is gone.
+---@return Entity?
+function engine.game.controlled() end
+
 ---@return "ready"|"playing"|"paused"|"won"|"lost"
 function engine.game.phase() end
 

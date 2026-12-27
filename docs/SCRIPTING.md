@@ -196,6 +196,7 @@ the end of the ticks before physics, and at the end of the events and late ticks
 | `engine.game.score()`, `add_score(points[, message])`, `announce(message)` | |
 | `engine.game.time_left()`, `add_time(seconds)`, `give_ammo(rounds)`, `targets_left()` | A game of characters alone (no `game_mode` or `player`) has no time limit: `time_left()` is `math.huge` |
 | `engine.game.targets()` | The targets still standing, as entities in ID order: not destroyed, and not fallen into a ragdoll |
+| `engine.game.controlled()` | The entity the person plays, in either kind of game: the built-in game's `player`, else what the third-person camera follows, else nil; nil too once it is gone |
 | `engine.game.player()`, `phase()`, `win()`, `lose()` | `phase()` is `"ready"`, `"playing"`, `"paused"`, `"won"` or `"lost"` |
 | `engine.game.load_scene("levels/two.scene")` | Go on in another scene of the project, named as `Game.project` names scenes. See below |
 | `engine.horde.active()` | The scene has a horde: an entity has a `horde_spawner` behavior |

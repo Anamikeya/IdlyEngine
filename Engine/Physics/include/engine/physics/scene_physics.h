@@ -133,6 +133,9 @@ inline constexpr std::uint64_t ragdoll_category = std::uint64_t{1} << 62;
 inline constexpr std::uint64_t debris_category = std::uint64_t{1} << 63;
 inline constexpr std::size_t max_ragdolls = 64;
 inline constexpr std::size_t max_debris = 64;
+// How far a character may be inside something and still fit there, in m (Milestone 14): one that stands rests up to
+// Box3D's linear slop (5 mm) inside the ground.
+inline constexpr float fit_tolerance = 0.01f;
 // Debris asleep this long, in seconds of simulation, is removed.
 inline constexpr double debris_sleep_seconds = 2.0;
 
@@ -351,6 +354,13 @@ public:
 	// PhysicsWorld::collide_mover and cast_mover, skipping filter.ignore's body.
 	std::size_t collide_mover(Vec3 origin, const MoverCapsule& capsule, const RaycastFilter& filter, std::span<MoverPlane> out) const;
 	[[nodiscard]] float cast_mover(Vec3 origin, const MoverCapsule& capsule, Vec3 translation, const RaycastFilter& filter = {}) const;
+	// Whether the entity's capsule (character_capsule) has room with its body's origin at `origin` (Milestone 14): nothing
+	// solid but its own body, ragdolls and debris is more than fit_tolerance inside it. False without such a capsule, and
+	// for an origin that is not finite. A model's Mesh collider is its surface alone, so inside a closed one there is room.
+	// What was moved in `scene` since the last sync counts twice, where its body still is and where the scene has it now,
+	// so a door moved in this tick is in the way at both places. Bodies made, scaled or given other colliders since, and
+	// instance sets moved since, count only as the last sync left them.
+	[[nodiscard]] bool character_fits(const Scene& scene, EntityId entity, Vec3 origin) const;
 	// Every piece of the instance sets that collides, by set in ID order and by index: what the built-in horde walks round.
 	[[nodiscard]] std::vector<InstanceBounds> instance_bounds() const;
 	// From above, the solid colliders as built that no force moves: box, hull and mesh colliders of entities without a

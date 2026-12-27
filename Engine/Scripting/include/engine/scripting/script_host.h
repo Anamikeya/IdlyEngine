@@ -107,6 +107,8 @@ public:
 	// The targets still standing, ascending: not destroyed and not fallen into a ragdoll.
 	[[nodiscard]] virtual std::vector<EntityId> targets() const = 0;
 	[[nodiscard]] virtual EntityId player() const = 0;
+	// The entity the person plays (Milestone 14): the player, else what the third-person camera follows, else 0.
+	[[nodiscard]] virtual EntityId controlled() const = 0;
 	[[nodiscard]] virtual std::string phase() const = 0; // "ready", "playing", "paused", "won", "lost".
 	virtual void win() = 0;
 	virtual void lose() = 0;

@@ -13,6 +13,8 @@
 #include <engine/physics/scene_physics.h>
 #include <engine/scene/Scene.hpp>
 
+#include <optional>
+
 namespace engine::gameplay {
 
 // The third_person_camera behavior's values, with their defaults.
@@ -40,6 +42,7 @@ struct ThirdPersonState {
 	double free = 0;             // m the arm could reach this tick before touching something.
 	double side = 1;             // +1: over the right shoulder, -1: the left.
 	double shoulder = 0;         // m to the side now (eases between sides).
+	double height = 0;           // m above the target's origin now (eases to a posture's and back, Milestone 14).
 	double idle = 0;             // s since the last look input.
 	bool blocked = false;        // Something kept the arm short this tick.
 	bool started = false;        // Has had a tick.
@@ -59,6 +62,11 @@ public:
 	// The arm's length when nothing is in the way, in m, from 0 to max_distance (Milestone 11: an aim zoom). A shorter
 	// arm is pulled in on the next tick; a longer one eases out at return_rate, as after a wall.
 	void set_distance(double distance);
+	// While the target is held, sitting or lying say (Milestone 14): it looks from this many m above the target's origin
+	// in place of `height`, gliding there and back at follow_rate; nothing keeps `height`. Held, the target may be inside a
+	// chair or a table, so with or without a height the arm then starts straight above it as high as the camera looks from,
+	// at most at the upper end of its capsule's segment, and not at the capsule's middle.
+	void set_held(bool held, std::optional<double> height = std::nullopt);
 
 	// One fixed tick following `target`, whose origin is at `position` facing `facing` (radians about +Y; its +Z is
 	// forward) and moving at `speed` m/s across the ground. The target's own body is ignored by the arm.
@@ -75,6 +83,8 @@ public:
 private:
 	ThirdPersonSettings settings_;
 	ThirdPersonState state_;
+	std::optional<double> posture_height_;
+	bool held_ = false;
 };
 
 } // namespace engine::gameplay

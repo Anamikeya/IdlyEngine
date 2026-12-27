@@ -5,6 +5,7 @@
 #include "engine/gameplay/game.h"
 #include "engine/test/test.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -652,4 +653,122 @@ ENGINE_TEST(neither_the_camera_nor_what_hangs_under_it_can_be_its_target)
 	const auto& issues = authored.game->setup_issues();
 	ENGINE_REQUIRE(issues.size() == 1);
 	ENGINE_CHECK(issues[0].find("is the camera or hangs under it") != std::string::npos);
+}
+
+ENGINE_TEST(the_camera_comes_down_with_a_character_seated_at_a_table_and_back_up)
+{
+	Level l;
+	l.floor();
+	// Where the seated capsule's middle is there is a table: an arm started there would have no length at all.
+	const EntityId table = l.solid("Table", {0, 0.73, 0.6}, {0.7, 0.05, 0.4});
+	l.character({0, 0, -1.5});
+	l.orbit({{"shoulder", 0}});
+	l.begin();
+	for (int i = 0; i < 60; ++i) l.tick();
+	ENGINE_CHECK_NEAR(l.view().focus.y, 1.6, 0.01);
+	const double standing = l.view().arm;
+	ENGINE_REQUIRE(static_cast<bool>(l.game->hold_character(l.hero)));
+	ENGINE_REQUIRE(static_cast<bool>(l.game->step_character(l.hero, {{0, 0, 0.33f}, 0})));
+	CharacterView view;
+	view.height = 1.15;
+	ENGINE_REQUIRE(static_cast<bool>(l.game->set_character_view(l.hero, view)));
+	double last = l.view().focus.y, most = 0, shortest = 1e9;
+	for (int i = 0; i < 180; ++i) {
+		l.tick();
+		most = std::max(most, std::abs(l.view().focus.y - last));
+		last = l.view().focus.y;
+		shortest = std::min(shortest, l.view().arm);
+	}
+	std::printf("camera looks from %.4f m, at most %.1f mm a tick on the way, its arm never under %.3f of %.3f m\n", l.view().focus.y, most * 1000, shortest, standing);
+	ENGINE_CHECK_NEAR(l.view().focus.y, 1.15, 0.001);
+	ENGINE_CHECK(most < 0.08);
+	ENGINE_CHECK(shortest > 0.9 * standing);
+	ENGINE_CHECK(!l.camera_in_geometry());
+	ENGINE_CHECK(l.scene.inspect(table).has_value());
+	ENGINE_REQUIRE(static_cast<bool>(l.game->step_character(l.hero, {{0, 0, -1.5f}, 0})));
+	for (int i = 0; i < 150; ++i) l.tick();
+	ENGINE_REQUIRE(static_cast<bool>(l.game->release_character(l.hero)));
+	for (int i = 0; i < 90; ++i) l.tick();
+	ENGINE_CHECK_NEAR(l.view().focus.y, 1.6, 0.01);
+	ENGINE_CHECK(l.view().height == 1.6);
+}
+
+ENGINE_TEST(the_cameras_arm_keeps_its_length_at_the_table_whatever_the_held_characters_view)
+{
+	Level l;
+	l.floor();
+	l.solid("Table", {0, 0.73, 0.6}, {0.7, 0.05, 0.4});
+	l.character({0, 0, -1.5});
+	l.orbit({{"shoulder", 0}});
+	l.begin();
+	for (int i = 0; i < 60; ++i) l.tick();
+	const double standing = l.view().arm;
+	double shortest = 1e9;
+	const auto watch = [&](int ticks) {
+		for (int i = 0; i < ticks; ++i) {
+			l.tick();
+			shortest = std::min(shortest, l.view().arm);
+		}
+	};
+	// At its seat before it has a view, with one, with only an eye, and with none again as it is about to get up.
+	ENGINE_REQUIRE(static_cast<bool>(l.game->hold_character(l.hero)));
+	ENGINE_REQUIRE(static_cast<bool>(l.game->step_character(l.hero, {{0, 0, 0.33f}, 0})));
+	watch(150);
+	ENGINE_CHECK_NEAR(l.view().focus.y, 1.6, 0.001);
+	CharacterView view;
+	view.height = 1.15;
+	ENGINE_REQUIRE(static_cast<bool>(l.game->set_character_view(l.hero, view)));
+	watch(90);
+	ENGINE_CHECK_NEAR(l.view().focus.y, 1.15, 0.001);
+	CharacterView eye;
+	eye.eye = physics::Vec3{0, 1.2f, 0.4f};
+	ENGINE_REQUIRE(static_cast<bool>(l.game->set_character_view(l.hero, eye)));
+	watch(90);
+	ENGINE_CHECK_NEAR(l.view().focus.y, 1.6, 0.001);
+	ENGINE_REQUIRE(static_cast<bool>(l.game->set_character_view(l.hero, view)));
+	watch(90);
+	ENGINE_REQUIRE(static_cast<bool>(l.game->set_character_view(l.hero, std::nullopt)));
+	watch(90);
+	ENGINE_CHECK_NEAR(l.view().focus.y, 1.6, 0.001);
+	std::printf("camera at the table, five views: its arm never under %.3f of %.3f m\n", shortest, standing);
+	ENGINE_CHECK(shortest > 0.9 * standing);
+	ENGINE_CHECK(!l.camera_in_geometry());
+}
+
+ENGINE_TEST(a_camera_that_looks_from_above_a_held_characters_head_stays_under_the_ceiling)
+{
+	Level l;
+	l.floor();
+	l.solid("Ceiling", {0, 2.25, 0}, {6, 0.25, 6}); // Its underside is 2 m up.
+	l.character({0, 0, 0});
+	l.orbit({{"shoulder", 0}, {"height", 2.3}});
+	l.begin();
+	for (int i = 0; i < 60; ++i) l.tick();
+	const double standing = l.view().arm, focus = l.view().focus.y;
+	ENGINE_CHECK(standing > 1);
+	ENGINE_REQUIRE(static_cast<bool>(l.game->hold_character(l.hero)));
+	for (int i = 0; i < 60; ++i) l.tick();
+	ENGINE_CHECK_NEAR(l.view().arm, standing, 0.01);
+	ENGINE_CHECK_NEAR(l.view().focus.y, focus, 0.01);
+}
+
+ENGINE_TEST(the_controlled_entity_is_what_the_third_person_camera_follows)
+{
+	Level l;
+	l.floor();
+	const EntityId first = l.character({0, 0, 0});
+	const EntityId second = l.character({3, 0, 0});
+	l.orbit({{"target", double(second)}});
+	l.begin();
+	ENGINE_CHECK(l.game->controlled() == second);
+	ENGINE_CHECK(l.game->set_third_person_target(first));
+	ENGINE_CHECK(l.game->controlled() == first);
+	l.remove(first);
+	ENGINE_CHECK(l.game->controlled() == 0);
+	// Without such a camera and without a player, nobody is.
+	Level bare;
+	bare.floor();
+	bare.character({0, 0, 0});
+	bare.begin();
+	ENGINE_CHECK(bare.game->controlled() == 0);
 }

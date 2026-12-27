@@ -7,9 +7,12 @@
 #include <engine/core/Application.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <iostream>
+#include <limits>
+#include <memory>
 #include <numbers>
 #include <optional>
 #include <string>
@@ -1589,4 +1592,133 @@ ENGINE_TEST(a_tick_of_twenty_thousand_static_boxes_meets_its_time)
 	(void)still_changed;
 	(void)moving_changed;
 #endif
+}
+
+// Milestone 14: whether a character's capsule has room at a place. collide_mover alone cannot say: once the capsule's
+// segment is inside a box it gives no plane.
+ENGINE_TEST(a_character_fits_only_where_nothing_solid_is_inside_its_capsule)
+{
+	Scene scene;
+	commands::CommandBus bus{scene, 0};
+	const commands::Context context{"test", all_grants};
+	const auto add = [&](const char* name, Transform t, Components c) {
+		auto made = bus.execute(context, bus.revision(), commands::Command(commands::CreateEntity{name, t, 0, 0, std::move(c)}));
+		ENGINE_REQUIRE(static_cast<bool>(made));
+		return made.value().created.front();
+	};
+	add("Floor", at(0, -0.5, 0), physical({}, {box({20, 0.5f, 20})}));
+	add("Cupboard", at(5, 1.5, 0), physical({}, {box({1, 1.5f, 1})}));
+	add("Chair", at(-3, 0.225, 0), physical(body_of(BodyType::Kinematic), {box({0.22f, 0.225f, 0.22f})}));
+	add("Crate", at(0, 0.3, 4), physical(body_of(BodyType::Dynamic), {box({0.3f, 0.3f, 0.3f})}));
+	auto trigger = box({1, 1, 1});
+	trigger.sensor = true;
+	add("Trigger", at(0, 1, -5), physical({}, {trigger}));
+	ColliderComponent capsule;
+	capsule.shape = ColliderShape::Capsule;
+	capsule.radius = 0.3;
+	capsule.half_height = 0.6;
+	capsule.center = {0, 0.9, 0};
+	const auto hero = add("Hero", at(0, 0, 0), physical(body_of(BodyType::Kinematic), {capsule}));
+	auto physics = make_physics();
+	ENGINE_REQUIRE(static_cast<bool>(physics.sync(scene)));
+
+	ENGINE_CHECK(physics.character_fits(scene, hero, {0, 0, 0}));       // Where it stands: the floor and its own body do not count.
+	ENGINE_CHECK(physics.character_fits(scene, hero, {0, -0.005f, 0})); // As deep in the floor as one that stands rests.
+	ENGINE_CHECK(!physics.character_fits(scene, hero, {0, -0.05f, 0}));
+	ENGINE_CHECK(physics.character_fits(scene, hero, {0, 0, -5}));      // A trigger is nothing solid.
+	ENGINE_CHECK(!physics.character_fits(scene, hero, {-3, 0, 0}));     // On the chair,
+	ENGINE_CHECK(physics.character_fits(scene, hero, {-3, 0, 0.55f}));  // before it,
+	ENGINE_CHECK(!physics.character_fits(scene, hero, {0, 0, 4}));      // on the crate,
+	ENGINE_CHECK(!physics.character_fits(scene, hero, {4.5f, 0, 0}));   // and well inside the cupboard,
+	std::array<MoverPlane, 8> planes;
+	const auto mover = physics.character_capsule(hero);
+	ENGINE_REQUIRE(mover.has_value());
+	RaycastFilter filter;
+	filter.ignore = hero;
+	const std::size_t found = physics.collide_mover({4.5f, 0.05f, 0}, *mover, filter, planes);
+	ENGINE_CHECK(found == 0);                                    // where the mover's query finds nothing.
+	const auto floor_like = add("No capsule", at(9, 1, 9), physical({}, {box({0.1f, 0.1f, 0.1f})}));
+	ENGINE_REQUIRE(static_cast<bool>(physics.sync(scene)));
+	ENGINE_CHECK(!physics.character_fits(scene, floor_like, {0, 0, 0}));
+	ENGINE_CHECK(!physics.character_fits(scene, 12345, {0, 0, 0}));
+	// No place at all is no free place.
+	const float nan = std::numeric_limits<float>::quiet_NaN(), infinite = std::numeric_limits<float>::infinity();
+	ENGINE_CHECK(!physics.character_fits(scene, hero, {nan, 0, 0}));
+	ENGINE_CHECK(!physics.character_fits(scene, hero, {0, infinite, 0}));
+}
+
+// The world sees a move at the next sync. Until then a thing counts where it was and where the scene has it.
+ENGINE_TEST(a_character_fits_neither_where_a_moved_thing_was_nor_where_it_goes)
+{
+	Scene scene;
+	commands::CommandBus bus{scene, 0};
+	const commands::Context context{"test", all_grants};
+	const auto add = [&](const char* name, Transform t, Components c, EntityId parent = 0) {
+		auto made = bus.execute(context, bus.revision(), commands::Command(commands::CreateEntity{name, t, parent, 0, std::move(c)}));
+		ENGINE_REQUIRE(static_cast<bool>(made));
+		return made.value().created.front();
+	};
+	const auto move = [&](EntityId id, Transform t) {
+		ENGINE_REQUIRE(static_cast<bool>(bus.execute(context, bus.revision(), commands::Command(commands::SetTransform{id, t}))));
+	};
+	ColliderComponent capsule;
+	capsule.shape = ColliderShape::Capsule;
+	capsule.radius = 0.3;
+	capsule.half_height = 0.6;
+	capsule.center = {0, 0.9, 0};
+	ColliderComponent ball;
+	ball.shape = ColliderShape::Sphere;
+	ball.radius = 0.4;
+	auto trigger = box({0.5f, 0.5f, 0.5f});
+	trigger.sensor = true;
+	ColliderComponent model;
+	model.shape = ColliderShape::Mesh;
+	model.model = engine::AssetRef{0x77, "wall.obj"};
+	const auto hero = add("Hero", at(0, 0, 0), physical(body_of(BodyType::Kinematic), {capsule}));
+	const auto door = add("Door", at(10, 1, 0), physical({}, {box({0.05f, 1, 0.8f})}));
+	const auto chair = add("Chair", at(10, 0.5, 5), physical(body_of(BodyType::Kinematic), {ball}));
+	const auto other = add("Other", at(10, 0, 10), physical(body_of(BodyType::Kinematic), {capsule}));
+	const auto zone = add("Zone", at(10, 1, 15), physical({}, {trigger}));
+	const auto wall = add("Wall", at(10, 0, 20), physical({}, {model}));
+	const auto desk = add("Desk", at(20, 0, 0), {});
+	const auto drawer = add("Drawer", at(0, 0.6, 0), physical(body_of(BodyType::Kinematic), {box({0.2f, 0.1f, 0.2f})}), desk);
+	auto physics = make_physics();
+	// A square standing up, 2 m wide, seen from both sides.
+	const auto soup = make_triangle_soup({{-1, 0, 0}, {1, 0, 0}, {1, 2, 0}, {-1, 2, 0}}, {0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2});
+	physics.set_geometry_source([soup](const engine::AssetRef&, std::string&) { return soup; });
+	physics.set_simulation_enabled(true);
+	ENGINE_REQUIRE(static_cast<bool>(physics.sync(scene)));
+	ENGINE_CHECK(physics.issues().empty());
+	const Vec3 here{0, 0, 0};
+	ENGINE_CHECK(physics.character_fits(scene, hero, here));
+	for (const EntityId id : {door, chair, other, wall}) {
+		const Transform was = scene.inspect(id)->transform;
+		Transform to = was;
+		to.position.x = 0.1;
+		to.position.z = 0;
+		move(id, to);
+		ENGINE_CHECK(!physics.character_fits(scene, hero, here));
+		ENGINE_CHECK(!physics.character_fits(scene, hero, {float(was.position.x), 0, float(was.position.z)}));
+		move(id, was);
+		ENGINE_CHECK(physics.character_fits(scene, hero, here));
+	}
+	// Turned, not moved: a door that swings through the place.
+	Transform hinge = at(0, 1, 0.9);
+	move(door, hinge);
+	ENGINE_CHECK(!physics.character_fits(scene, hero, here));
+	hinge.rotation = {0, std::sin(std::numbers::pi / 4), 0, std::cos(std::numbers::pi / 4)};
+	move(door, hinge);
+	ENGINE_CHECK(physics.character_fits(scene, hero, here));
+	// Under a parent that moved; and neither a trigger nor the character's own new place counts.
+	move(desk, at(0, 0, 0));
+	ENGINE_CHECK(!physics.character_fits(scene, hero, here));
+	move(desk, at(20, 0, 0));
+	move(zone, at(0, 1, 0));
+	move(hero, at(0, 0, 0.1));
+	ENGINE_CHECK(physics.character_fits(scene, hero, here));
+	ENGINE_CHECK(scene.inspect(drawer).has_value());
+	// Asking moved nothing: the bodies are where they were.
+	const auto door_body = physics.body_state(door);
+	ENGINE_REQUIRE(door_body.has_value());
+	ENGINE_CHECK_NEAR(door_body->pose.position.x, 10.0f, 1e-6);
 }

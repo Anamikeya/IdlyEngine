@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <numbers>
@@ -2450,4 +2451,341 @@ ENGINE_TEST(spawn_horde_from_empty_past_the_cap_makes_4096_and_counts_the_rest)
 	ENGINE_CHECK(a.game->setup_issues().empty());
 	ENGINE_CHECK_EQ(a.game->spawn_horde(spawner, 10000), std::size_t(4096));
 	ENGINE_CHECK_EQ(a.game->horde()->stats().refused_full, std::uint64_t(10000 - 4096));
+}
+
+// ---- Held and guided players (Milestone 14, slice 1a) ----
+
+namespace {
+
+struct Seated : Arena {
+	EntityId player_id = 0;
+	Seated()
+	{
+		kinematic_player = true;
+		floor();
+		player_id = player();
+		rules(1000);
+	}
+	// As PlaySession ticks it: the characters after the scripts, a frame after each tick when `frames`.
+	void tick(const InputFrame& input = {}, bool frames = true)
+	{
+		game->set_input(input);
+		game->pre_physics();
+		game->move_characters();
+		ENGINE_REQUIRE(static_cast<bool>(world->fixed_update(fixed_step, scene, bus, context)));
+		game->post_physics();
+		if (frames) {
+			game->update_view();
+		}
+	}
+	void ticks(int count, const InputFrame& input = {})
+	{
+		for (int i = 0; i < count; ++i) {
+			tick(input);
+		}
+	}
+	CharacterStatus status() const
+	{
+		const auto s = game->character_status(player_id);
+		ENGINE_REQUIRE(s.has_value());
+		return *s;
+	}
+	// The direction the camera looks, as a facing (0 towards +Z), and its pitch, in degrees.
+	double seen_facing() const
+	{
+		const auto w = scene.world_transform(game->camera());
+		return std::atan2(-w->matrix[8], -w->matrix[10]) * 180 / std::numbers::pi;
+	}
+	double seen_pitch() const
+	{
+		const auto w = scene.world_transform(game->camera());
+		return std::asin(-w->matrix[9]) * 180 / std::numbers::pi;
+	}
+	void look_degrees(double right, double down) { game->look(right * std::numbers::pi / 180 / 0.0022, down * std::numbers::pi / 180 / 0.0022); }
+};
+
+InputFrame everything()
+{
+	InputFrame all;
+	all.held.fill(true);
+	all.held[std::size_t(Action::MoveBack)] = false; // Else the move actions cancel out.
+	all.held[std::size_t(Action::MoveLeft)] = false;
+	all.pressed = all.held;
+	return all;
+}
+
+} // namespace
+
+ENGINE_TEST(a_held_player_does_not_move_in_600_ticks_whatever_is_pressed)
+{
+	Seated a;
+	Components c;
+	c.colliders = {box({0.7, 0.02, 0.4})};
+	a.add("Table", at(0, 0.73, 1.0), c);
+	a.begin();
+	ENGINE_REQUIRE(static_cast<bool>(a.game->hold_character(a.player_id)));
+	const CharacterPlace seat{{0, 0, 0.6f}, 0};
+	ENGINE_REQUIRE(static_cast<bool>(a.game->step_character(a.player_id, seat)));
+	a.ticks(120);
+	ENGINE_CHECK(a.status().arrived);
+	ENGINE_CHECK(!a.game->character_fits(a.player_id, seat));
+	const Vec3 start = a.position(a.player_id);
+	double most = 0;
+	for (int i = 0; i < 600; ++i) {
+		a.look_degrees(1.7, i % 2 ? 1 : -1);
+		a.tick(everything());
+		const Vec3 p = a.position(a.player_id);
+		most = std::max(most, std::hypot(p.x - start.x, p.y - start.y, p.z - start.z));
+	}
+	std::printf("held player, 600 ticks: moved %.6f m\n", most);
+	ENGINE_CHECK(most == 0);
+	ENGINE_CHECK_NEAR(start.y, 0.9, 1e-6);
+	ENGINE_CHECK_NEAR(start.z, 0.6, 1e-6);
+	ENGINE_CHECK(a.game->grounded());
+	const auto refused = a.game->release_character(a.player_id);
+	ENGINE_REQUIRE(!refused);
+	ENGINE_CHECK(refused.error().code == ErrorCode::Conflict);
+	// Back where there is room it is let go, and walks the same tick.
+	ENGINE_REQUIRE(static_cast<bool>(a.game->step_character(a.player_id, {{0, 0, -1}, 0})));
+	a.ticks(120);
+	ENGINE_REQUIRE(static_cast<bool>(a.game->release_character(a.player_id)));
+	const Vec3 free = a.position(a.player_id);
+	// Held again, moved into the table by a script and let go in the same tick, it is where it was held.
+	ENGINE_REQUIRE(static_cast<bool>(a.game->hold_character(a.player_id)));
+	a.tick();
+	ENGINE_REQUIRE(static_cast<bool>(a.bus.execute(a.context, a.bus.revision(), commands::Command(commands::SetTransform{a.player_id, at(0, 0.9, 1)}))));
+	ENGINE_REQUIRE(static_cast<bool>(a.game->release_character(a.player_id)));
+	ENGINE_CHECK(a.position(a.player_id) == free);
+	a.tick(held({Action::MoveForward}));
+	ENGINE_CHECK(a.game->grounded());
+	ENGINE_CHECK(!(a.position(a.player_id) == free));
+}
+
+ENGINE_TEST(one_rule_for_facing_holds_for_both_kinds_of_character)
+{
+	Seated a;
+	Components c;
+	c.body = body(BodyKind::Kinematic);
+	ColliderComponent capsule;
+	capsule.shape = ColliderShape::Capsule;
+	capsule.radius = 0.3;
+	capsule.half_height = 0.6;
+	capsule.center = {0, 0.9, 0};
+	c.colliders = {capsule};
+	c.behaviors = {behavior("character_mover", {{"input", 0}})};
+	const EntityId other = a.add("Other", at(5, 0, 0), c);
+	a.begin();
+	for (const EntityId id : {a.player_id, other}) {
+		ENGINE_REQUIRE(static_cast<bool>(a.game->hold_character(id)));
+	}
+	for (const double degrees : {0.0, 90.0, -135.0, 180.0}) {
+		const double facing = degrees * std::numbers::pi / 180;
+		ENGINE_REQUIRE(static_cast<bool>(a.game->step_character(a.player_id, {{0, 0, 0}, facing})));
+		ENGINE_REQUIRE(static_cast<bool>(a.game->step_character(other, {{5, 0, 0}, facing})));
+		a.ticks(70);
+		// The player's camera looks where the other's +Z points.
+		const auto w = a.scene.world_transform(other);
+		const double front = std::atan2(w->matrix[8], w->matrix[10]);
+		ENGINE_CHECK_NEAR(std::remainder(front - facing, 2 * std::numbers::pi), 0.0, 1e-9);
+		ENGINE_CHECK_NEAR(std::remainder(a.seen_facing() - degrees, 360), 0.0, 1e-6);
+		ENGINE_CHECK_NEAR(std::remainder(a.status().place.facing - facing, 2 * std::numbers::pi), 0.0, 1e-9);
+		// Its body never turns.
+		const auto q = a.scene.inspect(a.player_id)->transform.rotation;
+		ENGINE_CHECK(q == Quaternion{});
+	}
+	// Feet are the floor under it, for a body whose origin is its middle as for one whose origin is its feet.
+	ENGINE_CHECK_NEAR(double(a.status().place.feet.y), 0.0, 1e-6);
+	ENGINE_CHECK_NEAR(double(a.game->character_status(other)->place.feet.y), 0.0, 1e-6);
+}
+
+ENGINE_TEST(a_held_player_is_turned_at_180_degrees_a_second_and_may_look_round_meanwhile)
+{
+	Seated a;
+	a.begin();
+	const double before = a.seen_facing(); // Along -Z: 180.
+	ENGINE_CHECK_NEAR(std::abs(before), 180.0, 1e-6);
+	ENGINE_REQUIRE(static_cast<bool>(a.game->hold_character(a.player_id)));
+	ENGINE_REQUIRE(static_cast<bool>(a.game->step_character(a.player_id, {{0, 0, 0}, std::numbers::pi / 2})));
+	double last = before, most = 0;
+	int ticks = 0;
+	while (!a.status().arrived && ticks < 200) {
+		a.tick();
+		++ticks;
+		const double now = a.seen_facing();
+		most = std::max(most, std::abs(std::remainder(now - last, 360)));
+		last = now;
+	}
+	std::printf("player turned 90 degrees in %d ticks, at most %.3f degrees a tick\n", ticks, most);
+	ENGINE_CHECK(ticks == 30 || ticks == 31); // Half a second.
+	ENGINE_CHECK(most < 3.01);
+	ENGINE_CHECK_NEAR(last, 90.0, 1e-6);
+	a.look_degrees(20, 0); // To the right: towards a smaller facing.
+	a.tick();
+	ENGINE_CHECK_NEAR(a.seen_facing(), 70.0, 1e-6);
+	ENGINE_CHECK_NEAR(a.status().place.facing, std::numbers::pi / 2, 1e-9);
+}
+
+ENGINE_TEST(a_seated_player_looks_round_only_within_its_cone)
+{
+	Seated a;
+	a.begin();
+	ENGINE_REQUIRE(static_cast<bool>(a.game->hold_character(a.player_id)));
+	const double at_once = std::numeric_limits<double>::infinity();
+	ENGINE_REQUIRE(static_cast<bool>(a.game->step_character(a.player_id, {{0, 0, 0}, 0}, at_once, at_once)));
+	a.look_degrees(100, 0);
+	a.look_degrees(0, 60);
+	a.tick();
+	ENGINE_CHECK_NEAR(a.seen_facing(), -100.0, 1e-6);
+	ENGINE_CHECK_NEAR(a.seen_pitch(), -60.0, 1e-6);
+	CharacterView view;
+	view.yaw_limit = 70;
+	view.pitch_min = -40;
+	view.pitch_max = 30;
+	ENGINE_REQUIRE(static_cast<bool>(a.game->set_character_view(a.player_id, view)));
+	// From outside the cone it glides in, no jump, and a look further out does nothing.
+	double last = a.seen_facing(), last_pitch = a.seen_pitch();
+	for (int i = 0; i < 20; ++i) {
+		a.look_degrees(50, 50);
+		a.tick();
+		ENGINE_CHECK(a.seen_facing() - last < 3.01 && a.seen_facing() >= last - 1e-6);
+		ENGINE_CHECK(a.seen_pitch() - last_pitch < 3.01 && a.seen_pitch() >= last_pitch - 1e-6);
+		last = a.seen_facing();
+		last_pitch = a.seen_pitch();
+	}
+	ENGINE_CHECK_NEAR(a.seen_facing(), -70.0, 1e-6);
+	ENGINE_CHECK_NEAR(a.seen_pitch(), -40.0, 1e-6);
+	a.look_degrees(-500, -500);
+	a.tick();
+	ENGINE_CHECK_NEAR(a.seen_facing(), 70.0, 1e-6);
+	ENGINE_CHECK_NEAR(a.seen_pitch(), 30.0, 1e-6);
+	// The cone goes round with the chair.
+	ENGINE_REQUIRE(static_cast<bool>(a.game->step_character(a.player_id, {{0, 0, 0}, 0.5}, at_once, at_once)));
+	a.tick();
+	ENGINE_CHECK_NEAR(a.seen_facing(), 70.0 + 0.5 * 180 / std::numbers::pi, 1e-6);
+	// Let go, it looks anywhere again.
+	ENGINE_REQUIRE(static_cast<bool>(a.game->release_character(a.player_id)));
+	a.look_degrees(-60, 0);
+	a.tick();
+	ENGINE_CHECK_NEAR(a.seen_facing(), 130.0 + 0.5 * 180 / std::numbers::pi, 1e-6);
+}
+
+ENGINE_TEST(the_first_person_eye_goes_to_the_postures_and_back)
+{
+	Seated a;
+	a.begin();
+	const EntityId camera = a.game->camera();
+	const auto eye = [&] { return a.position(camera); };
+	ENGINE_CHECK_NEAR(eye().y, 1.5, 0.01);
+	ENGINE_REQUIRE(static_cast<bool>(a.game->hold_character(a.player_id)));
+	a.tick();
+	CharacterView view;
+	view.height = 1.15;
+	ENGINE_REQUIRE(static_cast<bool>(a.game->set_character_view(a.player_id, view)));
+	double last = eye().y, most = 0;
+	for (int i = 0; i < 60; ++i) {
+		a.tick();
+		most = std::max(most, std::abs(eye().y - last));
+		last = eye().y;
+	}
+	std::printf("eye at %.4f m above the feet, at most %.1f mm a tick on the way\n", eye().y - double(a.status().place.feet.y), most * 1000);
+	ENGINE_CHECK_NEAR(eye().y - double(a.status().place.feet.y), 1.15, 1e-6);
+	ENGINE_CHECK(most < 0.06);
+	// A point in the world, for a chair whose eye is not above the feet, also while the look turns it.
+	view.eye = physics::Vec3{0.1f, 1.2f, 0.3f};
+	ENGINE_REQUIRE(static_cast<bool>(a.game->set_character_view(a.player_id, view)));
+	for (int i = 0; i < 60; ++i) {
+		a.look_degrees(1, 0);
+		a.tick();
+	}
+	ENGINE_CHECK_NEAR(eye().x, 0.1, 1e-6);
+	ENGINE_CHECK_NEAR(eye().y, 1.2, 1e-6);
+	ENGINE_CHECK_NEAR(eye().z, 0.3, 1e-6);
+	ENGINE_REQUIRE(static_cast<bool>(a.game->release_character(a.player_id)));
+	a.ticks(60);
+	const Vec3 rest = a.scene.inspect(camera)->transform.position;
+	ENGINE_CHECK((rest == Vec3{0, 0.6, 0}));
+}
+
+ENGINE_TEST(a_player_walks_to_a_point_and_is_told_when_it_is_blocked)
+{
+	Seated a;
+	Components wall;
+	wall.colliders = {box({5, 3, 0.5})};
+	a.add("Wall", at(0, 3, -3), wall);
+	a.begin();
+	ENGINE_REQUIRE(static_cast<bool>(a.game->walk_character_to(a.player_id, {2, 0, 1})));
+	int ticks = 0;
+	while (!a.status().arrived && ticks < 240) {
+		a.tick(everything());
+		++ticks;
+	}
+	a.ticks(30, everything());
+	ENGINE_CHECK(a.status().arrived && a.status().left <= guide_reach);
+	const Vec3 there = a.position(a.player_id);
+	ENGINE_CHECK_NEAR(there.x, 2.0, 0.05);
+	ENGINE_CHECK_NEAR(there.z, 1.0, 0.05);
+	ENGINE_REQUIRE(static_cast<bool>(a.game->walk_character_to(a.player_id, {2, 0, -5})));
+	double nearest = a.status().left;
+	int since = 0;
+	for (ticks = 0; a.status().control == CharacterControl::Guided && ticks < 300; ++ticks) {
+		a.tick();
+		const double left = std::abs(a.position(a.player_id).z + 5);
+		since = left < nearest - guide_least_speed / 60 ? 0 : since + 1;
+		nearest = std::min(nearest, left);
+	}
+	std::printf("player blocked %d ticks after its last step nearer\n", since);
+	ENGINE_CHECK(since <= 30);
+	ENGINE_CHECK(a.status().blocked);
+	// The keys are the person's again.
+	const double z = a.position(a.player_id).z;
+	a.ticks(20, held({Action::MoveBack}));
+	ENGINE_CHECK(a.position(a.player_id).z > z + 0.5);
+}
+
+ENGINE_TEST(a_player_on_a_dynamic_body_cannot_be_held_and_says_so)
+{
+	Arena a;
+	a.floor();
+	const auto player = a.player();
+	a.rules();
+	a.begin();
+	const auto refused = a.game->hold_character(player);
+	ENGINE_REQUIRE(!refused);
+	ENGINE_CHECK(refused.error().message == "Player 'Player' is on a dynamic body and cannot be held or guided: give it a kinematic body");
+	ENGINE_CHECK(!a.game->walk_character_to(player, {1, 0, 0}));
+	ENGINE_CHECK(!a.game->character_status(player).has_value());
+	ENGINE_CHECK(a.game->controlled() == player);
+}
+
+ENGINE_TEST(a_held_player_is_the_same_with_and_without_frames)
+{
+	const auto play = [](bool frames) {
+		Seated a;
+		a.begin();
+		std::vector<Vec3> path;
+		ENGINE_REQUIRE(static_cast<bool>(a.game->walk_character_to(a.player_id, {1, 0, -2})));
+		for (int i = 0; i < 300; ++i) {
+			if (i == 90) {
+				ENGINE_REQUIRE(static_cast<bool>(a.game->hold_character(a.player_id)));
+				ENGINE_REQUIRE(static_cast<bool>(a.game->step_character(a.player_id, {{1.2f, 0, -2.3f}, 1})));
+				CharacterView view;
+				view.height = 1.1;
+				view.yaw_limit = 60;
+				ENGINE_REQUIRE(static_cast<bool>(a.game->set_character_view(a.player_id, view)));
+			}
+			if (i == 200) {
+				ENGINE_REQUIRE(static_cast<bool>(a.game->release_character(a.player_id)));
+			}
+			a.look_degrees(0.7, 0.1);
+			a.tick(i > 200 ? held({Action::MoveForward}) : everything(), frames);
+			path.push_back(a.position(a.player_id));
+		}
+		a.game->update_view();
+		path.push_back(a.position(a.game->camera()));
+		path.push_back({a.seen_facing(), a.seen_pitch(), 0});
+		return path;
+	};
+	const auto with = play(true);
+	ENGINE_CHECK(with == play(false));
+	ENGINE_CHECK(with == play(true));
 }

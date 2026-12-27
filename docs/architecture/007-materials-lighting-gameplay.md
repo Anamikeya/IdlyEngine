@@ -193,6 +193,28 @@ setup issue that names what is missing (`game.h`, the `player` behavior). Since 
 (and so the Physics Shooter and Horde templates and the shooter APK) is kinematic, with the mover's default step height
 (0.35 m) and slope limit (45 degrees).
 
+Milestone 14 (`docs/MILESTONE_14_PLAN.md`, 2.2 and 2.6) lets one owner in the host take a character of either kind, a
+`character_mover` or a player on a kinematic body (`game.h`, "Holding characters"). A player on a dynamic body is refused with
+the reason. Games that hold nobody run as before.
+- **Guided** (`walk_character_to`): the mover walks in a straight line to a point and stands there, within 5 cm, until it is
+  held or stopped. After 0.5 s without getting nearer (at 6 cm/s or more), or 4 s in all, it is free again and `character_status` says
+  `blocked`.
+- **Held** (`hold_character`, `step_character`): no gravity, no sweep, no walking and no Jump. It goes to its place at up to
+  1 m/s and 360 degrees a second (180 in first person), through anything, or follows a moving place at once.
+- **Let go** (`release_character`) only where its whole capsule has room (`ScenePhysics::character_fits`). `collide_mover`
+  cannot answer that: it gives no plane for a box or hull the capsule's segment runs through, so the question is Box3D's
+  overlap query. A Mesh collider is its surface alone, so a capsule wholly inside a closed one counts as having room.
+  Physics sees a move one step later, so what was moved in this tick is asked about by itself, where the scene has it now,
+  and counts where it was too. It starts from where it was held, whatever a script did to it in that tick, and falls if
+  there is no ground within its snap distance.
+- **Facing** is one number for both kinds: 0 is +Z, a quarter turn is +X. A camera's yaw is the other way round, and
+  `facing_of_view` and `view_of_facing` turn one into the other.
+- **The view** (`set_character_view`): a height above the feet for the third-person camera and the first-person eye, or a
+  point for the eye, and for the first-person look a cone to either side and pitches. All of it glides there and back.
+  While its target is held, with a view or without, the third-person camera's arm starts above it, no higher than its
+  head: the capsule's middle may be inside a table.
+- A held or guided player moves in `move_characters()`, after the scripts, with the other characters, not in `pre_physics()`.
+
 **Input.** `InputMap` maps device codes to actions, and a press shorter than a tick still reaches the next one. The editor's
 `GameInput` reads GLFW and feeds it; gameplay never sees a device.
 

@@ -726,6 +726,12 @@ std::vector<EntityId> ScriptWorld::targets() const
 	return standing;
 }
 EntityId ScriptWorld::player() const { return game_ ? game_->player() : 0; }
+EntityId ScriptWorld::controlled() const
+{
+	// 0 (nil in Lua) once a script has destroyed it, too.
+	const EntityId entity = game_ ? game_->controlled() : 0;
+	return exists(entity) ? entity : 0;
+}
 std::string ScriptWorld::phase() const { return game_ ? gameplay::to_string(game_->phase()) : "none"; }
 void ScriptWorld::win() { game().win(); }
 void ScriptWorld::lose() { game().lose(); }

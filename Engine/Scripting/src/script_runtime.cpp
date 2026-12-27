@@ -843,6 +843,7 @@ struct ScriptRuntime::Impl {
 			return sol::as_table(std::move(standing));
 		});
 		game.set_function("player", [this] { return entity_or_nil(world().player()); });
+		game.set_function("controlled", [this] { return entity_or_nil(world().controlled()); });
 		game.set_function("phase", [this] { return world().phase(); });
 		game.set_function("win", [this] { world().win(); });
 		game.set_function("lose", [this] { world().lose(); });

@@ -1457,6 +1457,73 @@ float PhysicsWorld::cast_mover(Vec3 origin, const MoverCapsule& capsule, Vec3 tr
 	return b3World_CastMover(impl_->world, b3ToPos(to_b3(origin)), &mover, to_b3(translation), query, &MoverQuery::filter, &sink);
 }
 
+bool PhysicsWorld::overlap_capsule(Vec3 origin, const MoverCapsule& capsule, const RayFilter& filter) const
+{
+	if (!valid() || !is_finite(origin) || !valid_capsule(capsule)) {
+		return true;
+	}
+	b3QueryFilter query = b3DefaultQueryFilter();
+	query.categoryBits = filter.category_bits;
+	query.maskBits = filter.mask_bits;
+	struct Overlap {
+		Ignored ignore;
+		bool found = false;
+		static bool report(b3ShapeId shape, void* context)
+		{
+			auto& self = *static_cast<Overlap*>(context);
+			// Stopped, Box3D still asks about the bodies of the other types, so what was found stays found.
+			self.found = self.found || (!b3Shape_IsSensor(shape) && !self.ignore.contains(shape));
+			return !self.found;
+		}
+	} sink{Ignored(filter, impl_->body_keys)};
+	const b3Vec3 ends[2] = {to_b3(capsule.a), to_b3(capsule.b)};
+	const b3ShapeProxy proxy{ends, 2, capsule.radius};
+	b3World_OverlapShape(impl_->world, b3ToPos(to_b3(origin)), &proxy, query, &Overlap::report, &sink);
+	return sink.found;
+}
+
+bool PhysicsWorld::overlap_capsule_with(BodyHandle body, const Pose& pose, Vec3 origin, const MoverCapsule& capsule, const RayFilter& filter) const
+{
+	const b3BodyId id = decode(body);
+	Quat rotation;
+	if (!valid() || !impl_->owns(id) || !is_finite(origin) || !valid_capsule(capsule) || !is_finite(pose.position) || !normalized(pose.rotation, rotation)) {
+		return true;
+	}
+	if (!b3Body_IsEnabled(id)) {
+		return false;
+	}
+	const b3Vec3 ends[2] = {to_b3(capsule.a), to_b3(capsule.b)};
+	const b3ShapeProxy proxy{ends, 2, capsule.radius};
+	// Relative to the capsule's origin, as Box3D asks its own overlap query.
+	const b3Transform place{b3Sub(to_b3(pose.position), to_b3(origin)), to_b3(rotation)};
+	std::vector<b3ShapeId> shapes(static_cast<std::size_t>(b3Body_GetShapeCount(id)));
+	b3Body_GetShapes(id, shapes.data(), static_cast<int>(shapes.size()));
+	return std::any_of(shapes.begin(), shapes.end(), [&](b3ShapeId shape) {
+		const b3Filter own = b3Shape_GetFilter(shape);
+		if (b3Shape_IsSensor(shape) || (own.categoryBits & filter.mask_bits) == 0 || (own.maskBits & filter.category_bits) == 0) {
+			return false;
+		}
+		switch (b3Shape_GetType(shape)) {
+		case b3_sphereShape: {
+			const b3Sphere sphere = b3Shape_GetSphere(shape);
+			return b3OverlapSphere(&sphere, place, &proxy);
+		}
+		case b3_capsuleShape: {
+			const b3Capsule other = b3Shape_GetCapsule(shape);
+			return b3OverlapCapsule(&other, place, &proxy);
+		}
+		case b3_hullShape:
+			return b3OverlapHull(b3Shape_GetHull(shape), place, &proxy);
+		case b3_meshShape: {
+			const b3Mesh mesh = b3Shape_GetMesh(shape);
+			return b3OverlapMesh(&mesh, place, &proxy);
+		}
+		default:
+			return true; // No collider is built as another shape.
+		}
+	});
+}
+
 namespace {
 
 // Box3D's planes, rigid (no push limit) and clipping velocity, as the mover sample makes them. At most 64 at a time.

@@ -1,0 +1,49 @@
+The full suite on the final code, 2026-12-27, Ryzen 7 5800X, RTX 3080; the processor's load 11 to 16 % just before and 8 to 11 % just after.
+Two earlier full runs of the same code failed only while other work loaded the PC: one timed test of 1437 (opening and saving 20,000
+pieces, which then passed three times alone), and six with another session's cook_home.exe on about 31 threads (five timed tests, and one
+whose temporary folder was still in use: editor_remote_tests.the_users_breakpoint_reached_by_an_agents_step_opens_the_debugger).
+
+100% tests passed, 0 tests failed out of 1437
+
+Label Time Summary:
+animation;unit                    =   1.16 sec*proc (35 tests)
+assets;unit                       =  12.30 sec*proc (103 tests)
+dead_signal;unit                  =   0.76 sec*proc (16 tests)
+editor                            =   1.25 sec*proc (1 test)
+editor;animation;unit             =   0.53 sec*proc (10 tests)
+editor;assets;unit                =   0.43 sec*proc (8 tests)
+editor;effects;unit               =   0.45 sec*proc (11 tests)
+editor;gameplay;unit              =   5.23 sec*proc (7 tests)
+editor;integration                =  98.49 sec*proc (78 tests)
+editor;physics;unit               =   0.50 sec*proc (8 tests)
+editor;player;integration         =  13.47 sec*proc (7 tests)
+editor;scripting;integration      =  31.97 sec*proc (49 tests)
+editor;scripting;unit             =   2.63 sec*proc (29 tests)
+editor;smoke                      =   0.10 sec*proc (3 tests)
+editor;unit                       =  36.29 sec*proc (289 tests)
+effects;unit                      =   0.53 sec*proc (15 tests)
+gameplay;integration              =   5.94 sec*proc (93 tests)
+gameplay;physics;integration      =   2.09 sec*proc (59 tests)
+gameplay;unit                     =   0.62 sec*proc (21 tests)
+horde;unit                        =  14.48 sec*proc (29 tests)
+integration                       =   7.39 sec*proc (2 tests)
+integration;smoke                 =   0.04 sec*proc (1 test)
+networking;gns                    =  11.23 sec*proc (9 tests)
+networking;unit                   =   3.15 sec*proc (62 tests)
+online;unit                       =   0.22 sec*proc (7 tests)
+package                           =   1.25 sec*proc (1 test)
+package;integration               =   7.85 sec*proc (16 tests)
+physics;integration               =   6.01 sec*proc (80 tests)
+physics;unit                      =   2.02 sec*proc (58 tests)
+player                            =   6.15 sec*proc (1 test)
+player;integration                =  40.45 sec*proc (44 tests)
+renderer;integration              =  36.58 sec*proc (23 tests)
+runtime;integration               =   9.43 sec*proc (41 tests)
+scripting;gameplay;integration    =   7.23 sec*proc (72 tests)
+scripting;unit                    =  18.39 sec*proc (113 tests)
+unit                              =   2.00 sec*proc (35 tests)
+
+Total Test time (real) =  72.74 sec
+
+  29/1437 Test  #629: headless_tests.reference_json_unchanged ......................................................................................   Passed    4.07 sec
+ 109/1437 Test #1270: project_template_tests.a_third_person_project_walks_its_level_to_the_goal_with_its_recorded_input ............................   Passed    0.66 sec

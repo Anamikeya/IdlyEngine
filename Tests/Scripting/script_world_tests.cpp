@@ -1288,3 +1288,69 @@ ENGINE_TEST(recording_gives_the_same_game_and_the_same_numbers_every_run)
 	ENGINE_REQUIRE(spark != on.costs.scripts.end());
 	ENGINE_CHECK(spark->removed_instances > 10);
 }
+
+// Milestone 14: one call finds the entity the person plays, in either kind of game.
+ENGINE_TEST(controlled_is_the_player_else_what_the_third_person_camera_follows_else_nil)
+{
+	const char* script = R"lua(
+local Who = {}
+function Who:tick()
+	local c = engine.game.controlled()
+	self.who = c and c.name or "nobody"
+	if self.kill and c then c:destroy() self.after = engine.game.controlled() and "somebody" or "nobody" end
+end
+return Who
+)lua";
+	const auto capsule_on = [](const char* behavior) {
+		Components c;
+		c.body = body(BodyKind::Kinematic);
+		ColliderComponent capsule;
+		capsule.shape = ColliderShape::Capsule;
+		capsule.radius = 0.3;
+		capsule.half_height = 0.6;
+		capsule.center = {0, 0.9, 0};
+		c.colliders = {capsule};
+		c.behaviors = {{behavior, {}}};
+		return c;
+	};
+	const auto play = [&](bool player, bool camera, const char* wanted) {
+		World w;
+		w.script("Who", script);
+		w.floor();
+		const auto asks = w.add("Asks", at(9, 0, 9), World::scripted("Who"));
+		w.add("Hero", at(0, 0, 0), capsule_on("character_mover"));
+		if (player) w.add("Shooter", at(3, 0, 0), capsule_on("player"));
+		if (camera) {
+			Components view;
+			view.camera = CameraComponent{};
+			view.behaviors = {{"third_person_camera", {}}};
+			w.add("View", at(0, 2, 5), view);
+		}
+		w.begin();
+		w.tick();
+		ENGINE_CHECK_EQ(w.text(asks, "who"), std::string(wanted));
+		ENGINE_CHECK(w.errors().empty());
+	};
+	play(true, true, "Shooter");
+	play(false, true, "Hero");
+	play(false, false, "nobody");
+	// Without a game at all, and once a script has destroyed it.
+	World none;
+	none.script("Who", script);
+	const auto asks = none.add("Asks", {}, World::scripted("Who"));
+	none.begin();
+	none.tick();
+	ENGINE_CHECK_EQ(none.text(asks, "who"), std::string("nobody"));
+	ENGINE_CHECK(none.errors().empty());
+	World gone;
+	gone.script("Who", std::string(script).replace(std::string(script).find("self.kill"), 9, "true"));
+	const auto kills = gone.add("Kills", at(9, 0, 9), World::scripted("Who"));
+	gone.floor();
+	gone.add("Shooter", at(3, 0, 0), capsule_on("player"));
+	gone.begin();
+	gone.tick();
+	ENGINE_CHECK_EQ(gone.text(kills, "after"), std::string("nobody"));
+	gone.tick();
+	ENGINE_CHECK_EQ(gone.text(kills, "who"), std::string("nobody"));
+	ENGINE_CHECK(gone.errors().empty());
+}

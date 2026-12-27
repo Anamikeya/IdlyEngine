@@ -90,6 +90,21 @@ struct Query {
 		return best;
 	}
 
+	// The footing at most `snap` below p; found, p is on it.
+	Footing below(V& p, float snap) const
+	{
+		const V down{0, -snap, 0};
+		const float fraction = physics.cast_mover(p, capsule, down, filter);
+		if (fraction < 1.0f) {
+			const V snapped = p + down * fraction;
+			if (const Footing found = footing(snapped); found.grounded) {
+				p = snapped;
+				return found;
+			}
+		}
+		return {};
+	}
+
 	// Moves p towards p + delta, sliding along what it touches. Walking, surfaces too steep to stand on are walls: a
 	// rounded capsule would otherwise ride up them. Returns the planes of the last sweep, whose pushes say what stopped it.
 	std::size_t slide(V& p, V delta, bool walking, Planes& planes) const
@@ -140,7 +155,43 @@ struct Query {
 	}
 };
 
+Query query_for(ScenePhysics& physics, EntityId self, const MoverCapsule& capsule, const CharacterSettings& settings)
+{
+	// Ragdolls and debris are visual leftovers; the character walks through them. A slope of max_slope itself can be
+	// walked (Milestone 11): a normal Box3D gives for exactly that angle can be a rounding below its cosine, so the limit
+	// is a hundred-thousandth lower (under a thousandth of a degree).
+	return {physics, capsule, {~std::uint64_t{0}, ~(physics::ragdoll_category | physics::debris_category), self},
+		float(std::cos(settings.max_slope * std::numbers::pi / 180)) - 1e-5f, float(std::max(settings.step_height, 0.0))};
+}
+
 } // namespace
+
+double facing_of_view(double view_yaw) noexcept { return std::remainder(view_yaw + std::numbers::pi, 2 * std::numbers::pi); }
+double view_of_facing(double facing) noexcept { return std::remainder(facing + std::numbers::pi, 2 * std::numbers::pi); }
+
+HeldPose step_held(V position, double facing, V to, double to_facing, double speed, double turn_rate, double dt) noexcept
+{
+	HeldPose next{to, std::remainder(to_facing, 2 * std::numbers::pi), true};
+	const double x = double(position.x), y = double(position.y), z = double(position.z);
+	const double dx = double(to.x) - x, dy = double(to.y) - y, dz = double(to.z) - z;
+	const double left = std::hypot(dx, dy, dz), most = speed * dt;
+	if (left > most) {
+		const double share = most / left;
+		next.position = {float(x + dx * share), float(y + dy * share), float(z + dz * share)};
+		next.arrived = false;
+	}
+	const double turn = std::remainder(to_facing - facing, 2 * std::numbers::pi), most_turn = turn_rate * dt;
+	if (std::abs(turn) > most_turn) {
+		next.facing = std::remainder(facing + std::copysign(most_turn, turn), 2 * std::numbers::pi);
+		next.arrived = false;
+	}
+	return next;
+}
+
+double approach_speed(double left, double speed, double acceleration, double dt) noexcept
+{
+	return std::min({speed, std::sqrt(std::max(acceleration * left, 0.0)), left / dt});
+}
 
 CharacterMover::CharacterMover(CharacterSettings settings, double yaw) : settings_(settings)
 {
@@ -157,11 +208,7 @@ void CharacterMover::tick(ScenePhysics& physics, EntityId self, V position, V wi
 		return;
 	}
 	const float h = float(dt);
-	// Ragdolls and debris are visual leftovers; the character walks through them. A slope of max_slope itself can be
-	// walked (Milestone 11): a normal Box3D gives for exactly that angle can be a rounding below its cosine, so the limit
-	// is a hundred-thousandth lower (under a thousandth of a degree).
-	const Query q{physics, *capsule, {~std::uint64_t{0}, ~(physics::ragdoll_category | physics::debris_category), self},
-		float(std::cos(settings_.max_slope * std::numbers::pi / 180)) - 1e-5f, float(std::max(settings_.step_height, 0.0))};
+	const Query q = query_for(physics, self, *capsule, settings_);
 
 	// A jump needs the ground, or to have left it less than coyote_time ago; a press waits jump_buffer for the ground.
 	const bool was_grounded = s.grounded;
@@ -230,14 +277,8 @@ void CharacterMover::tick(ScenePhysics& physics, EntityId self, V position, V wi
 	// Going down slopes and steps, keep to the ground.
 	Footing footing = q.footing(p);
 	if (walking && !footing.grounded && settings_.snap_distance > 0) {
-		const V down{0, -float(settings_.snap_distance), 0};
-		const float fraction = physics.cast_mover(p, *capsule, down, q.filter);
-		if (fraction < 1.0f) {
-			const V snapped = p + down * fraction;
-			if (const Footing below = q.footing(snapped); below.grounded) {
-				p = snapped;
-				footing = below;
-			}
+		if (const Footing below = q.below(p, float(settings_.snap_distance)); below.grounded) {
+			footing = below;
 		}
 	}
 
@@ -306,6 +347,29 @@ void CharacterMover::teleport(V position)
 	s.air_time = 0;
 	s.ground = 0;
 	s.jumped = s.stepped = false;
+}
+
+void CharacterMover::hold(V position, V velocity, double facing)
+{
+	teleport(position);
+	state_.velocity = velocity;
+	state_.grounded = true;
+	if (settings_.turn) {
+		state_.yaw = facing;
+	}
+}
+
+void CharacterMover::let_go(ScenePhysics& physics, EntityId self, V position)
+{
+	teleport(position);
+	const auto capsule = physics.character_capsule(self);
+	if (!capsule) {
+		return;
+	}
+	// On the ground its next tick walks and keeps to it, with no tick of falling between. In the air it falls, and Jump
+	// has nothing to jump from.
+	const Query q = query_for(physics, self, *capsule, settings_);
+	state_.grounded = q.footing(position).grounded || (settings_.snap_distance > 0 && q.below(position, float(settings_.snap_distance)).grounded);
 }
 
 } // namespace engine::gameplay

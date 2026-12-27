@@ -4,8 +4,11 @@
 #include "engine/gameplay/game.h"
 #include "engine/test/test.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <limits>
 #include <memory>
 #include <numbers>
 #include <string>
@@ -815,4 +818,494 @@ ENGINE_TEST(teleport_clears_velocity_coyote_time_and_the_jump_buffer)
 		ENGINE_CHECK(!b.mover.state().jumped);
 	}
 	ENGINE_CHECK(b.mover.state().grounded);
+}
+
+// ---- Held and guided characters (Milestone 14, slice 1a) ----
+
+namespace {
+
+struct Room : Level {
+	EntityId chair = 0, table = 0, cup = 0;
+
+	// A chair (seat 0.45 m high, a back to 0.9 m) whose middle is the origin, its front to +Z, drawn up to a table 0.75 m
+	// high whose edge is above the knees; a cup stands on the table.
+	void furniture()
+	{
+		floor();
+		Components c;
+		c.body = body(BodyKind::Kinematic);
+		ColliderComponent base = box({0.22, 0.225, 0.22}), back = box({0.22, 0.225, 0.02});
+		base.center = {0, 0.225, 0};
+		back.center = {0, 0.675, -0.2};
+		c.colliders = {base, back};
+		chair = add("Chair", at(0, 0, 0), c);
+		Components t;
+		t.colliders = {box({0.7, 0.02, 0.4})};
+		table = add("Table", at(0, 0.73, 0.62), t);
+		Components loose;
+		loose.body = body(BodyKind::Dynamic);
+		loose.colliders = {box({0.04, 0.05, 0.04})};
+		cup = add("Cup", at(0.1, 0.8, 0.45), loose);
+	}
+
+	static constexpr CharacterPlace seat{{0, 0, 0.33f}, 0};
+
+	CharacterStatus status() const
+	{
+		const auto s = game->character_status(hero);
+		ENGINE_REQUIRE(s.has_value());
+		return *s;
+	}
+	double facing() const
+	{
+		const auto q = scene.inspect(hero)->transform.rotation;
+		return 2 * std::atan2(q.y, q.w);
+	}
+	// Every action held and pressed, and a script that moves it and makes it jump.
+	void tick_with_everything_pressed()
+	{
+		InputFrame all;
+		all.held.fill(true);
+		all.held[std::size_t(Action::MoveBack)] = false; // Else the move actions cancel out.
+		all.held[std::size_t(Action::MoveLeft)] = false;
+		all.pressed = all.held;
+		game->set_input(all);
+		game->pre_physics();
+		game->character_move(hero, 5, 3);
+		game->character_jump(hero);
+		game->move_characters();
+		ENGINE_REQUIRE(static_cast<bool>(world->fixed_update(fixed_step, scene, bus, context)));
+		game->post_physics();
+	}
+};
+
+double degrees(double radians) { return radians * 180 / std::numbers::pi; }
+
+} // namespace
+
+ENGINE_TEST(a_character_held_on_a_chair_at_a_table_does_not_move_in_600_ticks)
+{
+	Room r;
+	r.furniture();
+	r.character({1.2, 0, 0.33});
+	r.begin();
+	r.ticks(10);
+	ENGINE_REQUIRE(static_cast<bool>(r.game->hold_character(r.hero)));
+	ENGINE_REQUIRE(static_cast<bool>(r.game->step_character(r.hero, Room::seat)));
+	int steps = 0;
+	while (!r.status().arrived && steps < 200) {
+		r.tick();
+		++steps;
+	}
+	const Vec3 start = r.position(r.hero), cup = r.position(r.cup), chair = r.position(r.chair);
+	const double facing = r.facing();
+	ENGINE_CHECK_NEAR(start.x, 0.0, 1e-6);
+	ENGINE_CHECK_NEAR(start.z, 0.33, 1e-6);
+	// The seat is inside the chair and the table, which is the point: a mover would be pushed out of both.
+	ENGINE_CHECK(!r.game->character_fits(r.hero, Room::seat));
+	double most = 0, most_turn = 0, body_most = 0;
+	for (int i = 0; i < 600; ++i) {
+		r.tick_with_everything_pressed();
+		const Vec3 p = r.position(r.hero);
+		most = std::max(most, std::hypot(p.x - start.x, p.y - start.y, p.z - start.z));
+		most_turn = std::max(most_turn, std::abs(degrees(r.facing() - facing)));
+		const auto held = r.world->body_state(r.hero);
+		ENGINE_REQUIRE(held.has_value());
+		body_most = std::max(body_most, std::hypot(double(held->pose.position.x) - start.x, double(held->pose.position.y) - start.y, double(held->pose.position.z) - start.z));
+		ENGINE_CHECK(r.state().grounded && r.state().velocity.x == 0 && r.state().velocity.z == 0);
+	}
+	std::printf("held 600 ticks: moved %.6f m, turned %.6f degrees, its body %.6f m\n", most, most_turn, body_most);
+	ENGINE_CHECK(most == 0);
+	ENGINE_CHECK(most_turn == 0);
+	ENGINE_CHECK(body_most < 1e-5);
+	// It overlaps the table and stands beside the cup, which stays. (Physics never moves a kinematic chair.)
+	const Vec3 chair_now = r.position(r.chair), cup_now = r.position(r.cup);
+	ENGINE_CHECK(chair_now == chair);
+	ENGINE_CHECK_NEAR(cup_now.x, cup.x, 1e-3);
+	ENGINE_CHECK_NEAR(cup_now.y, cup.y, 5e-3);
+	ENGINE_CHECK_NEAR(cup_now.z, cup.z, 1e-3);
+}
+
+ENGINE_TEST(a_character_is_never_let_go_where_it_does_not_fit)
+{
+	Room r;
+	r.furniture();
+	// A block as large as a cupboard: held in its middle, the capsule's whole segment is inside, where the mover's own
+	// query finds no plane at all.
+	Components c;
+	c.colliders = {box({1, 1.5, 1})};
+	r.add("Cupboard", at(5, 1.5, 0), c);
+	r.character({0, 0, -3});
+	r.begin();
+	r.ticks(10);
+	ENGINE_REQUIRE(static_cast<bool>(r.game->hold_character(r.hero)));
+	const double at_once = std::numeric_limits<double>::infinity();
+	for (const CharacterPlace& place : {Room::seat, CharacterPlace{{5, 0, 0}, 0}, CharacterPlace{{5.9f, 0, 0.5f}, 0}, CharacterPlace{{0, -0.5f, -3}, 0}}) {
+		ENGINE_REQUIRE(static_cast<bool>(r.game->step_character(r.hero, place, at_once, at_once)));
+		r.tick();
+		ENGINE_CHECK(r.status().arrived);
+		// Put there, metres away in one tick: it did not run, which a graph would show.
+		ENGINE_CHECK((r.state().velocity == physics::Vec3{}));
+		ENGINE_CHECK(!r.game->character_fits(r.hero, place));
+		const auto refused = r.game->release_character(r.hero);
+		ENGINE_REQUIRE(!refused);
+		ENGINE_CHECK(refused.error().code == ErrorCode::Conflict);
+		r.tick_with_everything_pressed();
+		ENGINE_CHECK(r.status().control == CharacterControl::Held);
+		const Vec3 p = r.position(r.hero);
+		ENGINE_CHECK_NEAR(p.x, double(place.feet.x), 1e-6);
+		ENGINE_CHECK_NEAR(p.y, double(place.feet.y), 1e-6);
+	}
+	// Beside the chair there is room, and it is let go.
+	const CharacterPlace beside{{0.6f, 0, -0.5f}, 1};
+	ENGINE_CHECK(r.game->character_fits(r.hero, beside));
+	ENGINE_REQUIRE(static_cast<bool>(r.game->step_character(r.hero, beside, at_once, at_once)));
+	r.tick();
+	ENGINE_CHECK(static_cast<bool>(r.game->release_character(r.hero)));
+	ENGINE_CHECK(r.status().control == CharacterControl::Free);
+}
+
+ENGINE_TEST(let_go_a_character_stands_and_walks_again_from_the_same_tick)
+{
+	Level l;
+	l.floor();
+	l.character({0, 0, 0});
+	l.begin();
+	l.ticks(30, 3, 0);
+	ENGINE_REQUIRE(static_cast<bool>(l.game->hold_character(l.hero)));
+	l.ticks(20, 3, 0);
+	const Vec3 held = l.position(l.hero);
+	ENGINE_REQUIRE(static_cast<bool>(l.game->release_character(l.hero)));
+	// A jump pressed while it was held is not kept, and it does not fall for a tick, which a graph would show.
+	for (int i = 0; i < 30; ++i) {
+		l.tick(0, 3);
+		ENGINE_CHECK(l.state().grounded && !l.state().jumped);
+		if (i == 0) {
+			ENGINE_CHECK(l.position(l.hero).z > held.z);
+		}
+	}
+	ENGINE_CHECK_NEAR(l.position(l.hero).x, held.x, 1e-6);
+	ENGINE_CHECK(l.position(l.hero).z > held.z + 1);
+	l.tick(0, 0, true);
+	ENGINE_CHECK(l.state().jumped);
+	// Let go 5 cm above the floor, as at a point that was placed by hand, it is on it in the same tick.
+	l.ticks(90);
+	ENGINE_REQUIRE(static_cast<bool>(l.game->hold_character(l.hero)));
+	ENGINE_REQUIRE(static_cast<bool>(l.game->step_character(l.hero, {{0, 0.05f, 0}, 0}, 100)));
+	l.ticks(2);
+	ENGINE_REQUIRE(static_cast<bool>(l.game->release_character(l.hero)));
+	l.tick();
+	ENGINE_CHECK(l.state().grounded && l.state().air_time == 0);
+	ENGINE_CHECK_NEAR(l.position(l.hero).y, 0.0, 0.006);
+}
+
+ENGINE_TEST(a_held_character_steps_at_1_m_per_s_and_turns_360_degrees_a_second)
+{
+	Level l;
+	l.floor();
+	l.character({0, 0, 0});
+	l.begin();
+	l.ticks(10);
+	ENGINE_REQUIRE(static_cast<bool>(l.game->hold_character(l.hero)));
+	const double y = l.position(l.hero).y;
+	// Half a metre away and 0.3 up, the short way round to -90 degrees.
+	const CharacterPlace to{{0.5f, 0.3f, 0}, -std::numbers::pi / 2};
+	ENGINE_REQUIRE(static_cast<bool>(l.game->step_character(l.hero, to)));
+	Vec3 before = l.position(l.hero);
+	double yaw = l.state().yaw, fastest = 0, fastest_turn = 0;
+	int ticks = 0;
+	while (!l.game->character_status(l.hero)->arrived && ticks < 200) {
+		l.tick(4, 4);
+		++ticks;
+		const Vec3 p = l.position(l.hero);
+		const double gone = std::hypot(p.x - before.x, p.y - before.y, p.z - before.z) / 0.016666667;
+		fastest = std::max(fastest, gone);
+		fastest_turn = std::max(fastest_turn, std::abs(std::remainder(l.state().yaw - yaw, 2 * std::numbers::pi)) * 180 / std::numbers::pi / 0.016666667);
+		// The graph that shows it walking is fed by this.
+		const double told = std::hypot(double(l.state().velocity.x), double(l.state().velocity.y), double(l.state().velocity.z));
+		ENGINE_CHECK_NEAR(told, gone, 1e-3);
+		before = p;
+		yaw = l.state().yaw;
+	}
+	std::printf("stepped 0.583 m and turned 90 degrees in %d ticks, at most %.4f m/s and %.2f degrees/s\n", ticks, fastest, fastest_turn);
+	ENGINE_CHECK(ticks == 35 || ticks == 36); // 0.583 m at 1 m/s, and the few millimetres it stood in the floor.
+	ENGINE_CHECK(fastest < 1.001);
+	ENGINE_CHECK(fastest_turn < 360.1);
+	const Vec3 there = l.position(l.hero);
+	ENGINE_CHECK_NEAR(there.x, 0.5, 1e-6);
+	ENGINE_CHECK_NEAR(there.y, 0.3, 1e-6 + std::abs(y));
+	ENGINE_CHECK_NEAR(l.state().yaw, -std::numbers::pi / 2, 1e-9);
+	// Told a place at once each tick, it follows it exactly: a chair that slides takes its sitter along.
+	const double at_once = std::numeric_limits<double>::infinity();
+	for (int i = 1; i <= 40; ++i) {
+		const float x = 0.5f + 0.02f * float(i);
+		ENGINE_REQUIRE(static_cast<bool>(l.game->step_character(l.hero, {{x, 0.3f, 0}, 0.01 * i}, at_once, at_once)));
+		l.tick();
+		const Vec3 p = l.position(l.hero);
+		ENGINE_CHECK_NEAR(p.x, double(x), 1e-6);
+		ENGINE_CHECK_NEAR(l.state().yaw, 0.01 * i, 1e-9);
+	}
+}
+
+ENGINE_TEST(a_character_walks_to_a_point_and_waits_there_whatever_is_pressed)
+{
+	for (const Vec3 from : {Vec3{0, 0, -4}, Vec3{3, 0, 2}, Vec3{-0.4, 0, 0.1}}) {
+		Room r;
+		r.floor();
+		r.character(from);
+		r.begin();
+		r.ticks(10);
+		ENGINE_REQUIRE(static_cast<bool>(r.game->walk_character_to(r.hero, {0, 0, 0})));
+		int ticks = 0;
+		while (!r.status().arrived && ticks < 240) {
+			r.tick_with_everything_pressed();
+			++ticks;
+			ENGINE_CHECK(!r.state().jumped);
+		}
+		ENGINE_CHECK(r.status().control == CharacterControl::Guided);
+		ENGINE_CHECK(r.status().left <= guide_reach);
+		std::printf("walked %.2f m in %d ticks\n", std::hypot(from.x, from.z), ticks);
+		ENGINE_CHECK(ticks < 90);
+		for (int i = 0; i < 120; ++i) {
+			r.tick_with_everything_pressed();
+			const Vec3 p = r.position(r.hero);
+			ENGINE_CHECK(std::hypot(p.x, p.z) <= guide_reach);
+		}
+		ENGINE_CHECK(r.game->stop_walking(r.hero));
+		ENGINE_CHECK(!r.game->stop_walking(r.hero));
+		r.ticks(30, 3, 0);
+		ENGINE_CHECK(r.position(r.hero).x > 0.5);
+	}
+}
+
+ENGINE_TEST(a_walk_that_gets_no_nearer_is_told_within_half_a_second)
+{
+	// Against a wall head on, and already standing at it.
+	for (const double from : {4.0, 0.31}) {
+		Room r;
+		r.floor();
+		r.block(3, -1, -1.5);
+		r.character({0, 0, -1 + from});
+		r.begin();
+		r.ticks(10);
+		ENGINE_REQUIRE(static_cast<bool>(r.game->walk_character_to(r.hero, {0, 0, -4})));
+		int since = 0, ticks = 0;
+		double nearest = r.status().left;
+		while (r.status().control == CharacterControl::Guided && ticks < 300) {
+			r.tick();
+			++ticks;
+			const Vec3 p = r.position(r.hero);
+			const double left = std::hypot(p.x, p.z + 4);
+			since = left < nearest - guide_least_speed / 60 ? 0 : since + 1;
+			nearest = std::min(nearest, left);
+		}
+		std::printf("blocked %d ticks after the last step nearer, %d in all\n", since, ticks);
+		ENGINE_CHECK(since <= 30);
+		ENGINE_CHECK(r.status().blocked);
+		ENGINE_CHECK(r.status().control == CharacterControl::Free);
+		// Free again: the next tick is a script's or the input's.
+		r.ticks(30, 0, 3);
+		ENGINE_CHECK(r.position(r.hero).z > 0);
+		// A new walk forgets the old one's end.
+		ENGINE_REQUIRE(static_cast<bool>(r.game->walk_character_to(r.hero, {1, 0, 1})));
+		ENGINE_CHECK(!r.status().blocked);
+	}
+	// Under a point it cannot climb to, it has not arrived; and a walk of more than 4 s ends.
+	Room r;
+	r.floor();
+	r.character({0, 0, 0});
+	r.begin();
+	r.ticks(10);
+	ENGINE_REQUIRE(static_cast<bool>(r.game->walk_character_to(r.hero, {0, 2, 0})));
+	r.ticks(31);
+	ENGINE_CHECK(r.status().blocked);
+	ENGINE_REQUIRE(static_cast<bool>(r.game->walk_character_to(r.hero, {0, 0, 35})));
+	r.ticks(239);
+	ENGINE_CHECK(r.status().control == CharacterControl::Guided);
+	r.tick();
+	ENGINE_CHECK(r.status().blocked);
+}
+
+ENGINE_TEST(what_cannot_be_held_is_refused_with_its_reason)
+{
+	Room r;
+	r.furniture();
+	r.character({3, 0, 3});
+	r.begin();
+	ENGINE_CHECK(!r.game->hold_character(r.chair));
+	const auto chair = r.game->hold_character(r.chair);
+	ENGINE_CHECK(chair.error().message == "'Chair' is no character: give it a character_mover behavior");
+	ENGINE_CHECK(!r.game->hold_character(0) && !r.game->hold_character(9999));
+	ENGINE_CHECK(!r.game->character_status(r.chair).has_value());
+	// Free: nothing to step, to see otherwise or to let go.
+	ENGINE_CHECK(!r.game->step_character(r.hero, Room::seat));
+	ENGINE_CHECK(!r.game->set_character_view(r.hero, CharacterView{}));
+	ENGINE_CHECK(!r.game->release_character(r.hero));
+	ENGINE_REQUIRE(static_cast<bool>(r.game->hold_character(r.hero)));
+	ENGINE_CHECK(static_cast<bool>(r.game->hold_character(r.hero)));
+	ENGINE_CHECK(!r.game->walk_character_to(r.hero, {0, 0, 0}));
+	const float nan = std::numeric_limits<float>::quiet_NaN();
+	ENGINE_CHECK(!r.game->step_character(r.hero, {{nan, 0, 0}, 0}));
+	ENGINE_CHECK(!r.game->step_character(r.hero, Room::seat, -1));
+	// A place it could never be sent to is no free place either.
+	const float infinite = std::numeric_limits<float>::infinity();
+	ENGINE_CHECK(r.game->character_fits(r.hero, {{3, 0, 3}, 0}));
+	ENGINE_CHECK(!r.game->character_fits(r.hero, {{nan, 0, 3}, 0}));
+	ENGINE_CHECK(!r.game->character_fits(r.hero, {{3, infinite, 3}, 0}));
+	ENGINE_CHECK(!r.game->character_fits(r.hero, {{3, 0, 3}, double(nan)}));
+	// Destroyed while held: nobody is held, and the ticks go on.
+	ENGINE_REQUIRE(static_cast<bool>(r.bus.execute(r.context, r.bus.revision(), commands::Command(commands::DeleteEntity{r.hero}))));
+	r.game->pre_physics();
+	r.game->move_characters();
+	ENGINE_CHECK(!r.game->character_status(r.hero).has_value());
+	ENGINE_CHECK(!r.game->release_character(r.hero));
+}
+
+ENGINE_TEST(a_held_character_that_a_script_moves_is_back_at_once)
+{
+	Room r;
+	r.floor();
+	r.character({0, 0, 0});
+	r.begin();
+	r.ticks(10);
+	ENGINE_REQUIRE(static_cast<bool>(r.game->hold_character(r.hero)));
+	r.tick();
+	const Vec3 held = r.position(r.hero);
+	ENGINE_REQUIRE(static_cast<bool>(r.bus.execute(r.context, r.bus.revision(), commands::Command(commands::SetTransform{r.hero, at(7, 2, 1)}))));
+	r.tick();
+	ENGINE_CHECK(r.position(r.hero) == held);
+}
+
+ENGINE_TEST(let_go_in_the_tick_a_script_moved_it_a_character_starts_where_it_was_held)
+{
+	Room r;
+	r.floor();
+	Components c;
+	c.colliders = {box({1, 1.5, 1})};
+	r.add("Cupboard", at(5, 1.5, 0), c);
+	r.character({0, 0, 0});
+	r.begin();
+	r.ticks(10);
+	ENGINE_REQUIRE(static_cast<bool>(r.game->hold_character(r.hero)));
+	r.ticks(5);
+	const Vec3 held = r.position(r.hero);
+	// Into the cupboard, after which its owner lets it go: the room asked for is that of where it was held.
+	r.game->set_input({});
+	r.game->pre_physics();
+	ENGINE_REQUIRE(static_cast<bool>(r.bus.execute(r.context, r.bus.revision(), commands::Command(commands::SetTransform{r.hero, at(5, 0, 0)}))));
+	ENGINE_REQUIRE(static_cast<bool>(r.game->release_character(r.hero)));
+	ENGINE_CHECK(r.position(r.hero) == held);
+	r.game->move_characters();
+	ENGINE_REQUIRE(static_cast<bool>(r.world->fixed_update(fixed_step, r.scene, r.bus, r.context)));
+	r.game->post_physics();
+	r.ticks(10);
+	const Vec3 free = r.position(r.hero);
+	ENGINE_CHECK_NEAR(free.x, held.x, 1e-3);
+	ENGINE_CHECK_NEAR(free.z, held.z, 1e-3);
+	ENGINE_CHECK(r.state().grounded);
+}
+
+ENGINE_TEST(a_character_is_not_let_go_into_what_was_moved_in_the_same_tick)
+{
+	Room r;
+	r.furniture();
+	r.character({2, 0, -2});
+	r.begin();
+	r.ticks(10);
+	ENGINE_REQUIRE(static_cast<bool>(r.game->hold_character(r.hero)));
+	r.ticks(2);
+	const CharacterPlace here = r.status().place;
+	ENGINE_CHECK(r.game->character_fits(r.hero, here));
+	// The chair is pushed to where it stands, and it is let go before the physics have seen that.
+	ENGINE_REQUIRE(static_cast<bool>(r.bus.execute(r.context, r.bus.revision(), commands::Command(commands::SetTransform{r.chair, at(2, 0, -2)}))));
+	ENGINE_CHECK(!r.game->character_fits(r.hero, here));
+	const auto refused = r.game->release_character(r.hero);
+	ENGINE_REQUIRE(!refused);
+	ENGINE_CHECK(refused.error().code == ErrorCode::Conflict);
+	r.tick();
+	ENGINE_CHECK(!r.game->release_character(r.hero));
+	// Moved away, it is still in the way in that tick and no longer after it.
+	ENGINE_REQUIRE(static_cast<bool>(r.bus.execute(r.context, r.bus.revision(), commands::Command(commands::SetTransform{r.chair, at(0, 0, -2)}))));
+	ENGINE_CHECK(!r.game->release_character(r.hero));
+	r.tick();
+	ENGINE_CHECK(static_cast<bool>(r.game->release_character(r.hero)));
+}
+
+ENGINE_TEST(let_go_in_the_air_a_character_falls_and_cannot_jump_there)
+{
+	Level l;
+	l.floor();
+	l.character({0, 0, 0});
+	l.begin();
+	l.ticks(10);
+	ENGINE_REQUIRE(static_cast<bool>(l.game->hold_character(l.hero)));
+	ENGINE_REQUIRE(static_cast<bool>(l.game->step_character(l.hero, {{0, 1, 0}, 0}, 100)));
+	l.ticks(2);
+	ENGINE_REQUIRE(static_cast<bool>(l.game->release_character(l.hero)));
+	ENGINE_CHECK(!l.state().grounded);
+	double last = l.position(l.hero).y;
+	ENGINE_CHECK_NEAR(last, 1.0, 1e-6);
+	// Jump in the tick it is let go and in those of the coyote time after it.
+	for (int i = 0; i < 6; ++i) {
+		l.tick(0, 0, true);
+		ENGINE_CHECK(!l.state().jumped && !l.state().grounded);
+		ENGINE_CHECK(l.position(l.hero).y < last);
+		last = l.position(l.hero).y;
+	}
+	l.ticks(60);
+	ENGINE_CHECK(l.state().grounded);
+	ENGINE_CHECK_NEAR(l.position(l.hero).y, 0.0, 0.006);
+}
+
+ENGINE_TEST(a_walk_that_only_creeps_along_a_wall_is_told_too)
+{
+	// The point is 2 m behind the wall and to the side, so it slides along the wall ever slower.
+	for (const float side : {1.0f, 2.0f}) {
+		Room r;
+		r.floor();
+		r.block(3, -1, -1.5);
+		r.character({0, 0, 0});
+		r.begin();
+		r.ticks(10);
+		ENGINE_REQUIRE(static_cast<bool>(r.game->walk_character_to(r.hero, {side, 0, -3})));
+		std::vector<double> left{r.status().left};
+		while (r.status().control == CharacterControl::Guided && left.size() < 300) {
+			r.tick();
+			const Vec3 p = r.position(r.hero);
+			left.push_back(std::hypot(p.x - double(side), p.z + 3));
+		}
+		ENGINE_CHECK(r.status().blocked);
+		ENGINE_REQUIRE(left.size() > 31);
+		// In the half second before it is told it came 3 cm nearer at most, 6 cm/s, and in the one a tick earlier, more
+		// than that at its start: neither too early nor late.
+		const std::size_t end = left.size() - 1;
+		const double gained = left[end - 30] - left[end], before = (left[end - 31] - left[end - 30]) * 60;
+		std::printf("along a wall, %.0f m to the side: blocked after %zu ticks, %.1f mm nearer in the last 30, %.3f m/s before them\n",
+			double(side), end, gained * 1000, before);
+		ENGINE_CHECK(gained <= 0.03);
+		ENGINE_CHECK(before > guide_least_speed);
+	}
+}
+
+ENGINE_TEST(holding_one_character_leaves_another_as_it_was)
+{
+	// The second one's path, with the first held or walking about far away: the same to the bit.
+	const auto path = [](bool hold) {
+		Room r;
+		r.floor();
+		const EntityId other = r.character({5, 0, 0});
+		r.character({-5, 0, 0});
+		r.begin();
+		std::vector<Vec3> at_ticks;
+		if (hold) {
+			ENGINE_REQUIRE(static_cast<bool>(r.game->hold_character(r.hero)));
+		}
+		for (int i = 0; i < 120; ++i) {
+			r.game->character_move(other, 2, i % 40 < 20 ? 1 : -3);
+			r.tick(1, 1);
+			at_ticks.push_back(r.position(other));
+		}
+		return at_ticks;
+	};
+	ENGINE_CHECK(path(true) == path(false));
 }

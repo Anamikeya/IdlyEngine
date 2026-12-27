@@ -1,0 +1,2 @@
+Windows, windows-msvc-release, every changed source and test compiled again: last line "[146/146] Linking CXX executable bin\editor_remote_tests.exe", lines with "warning": 0
+Android, android-arm64-release: last line "D:/AI/GameEngine-Integration/build-m8-android-arm64/apk/FullRoom.apk: 51.5 MB", lines with "warning": 0

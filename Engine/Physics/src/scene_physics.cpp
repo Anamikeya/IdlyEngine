@@ -1648,6 +1648,39 @@ float ScenePhysics::cast_mover(Vec3 origin, const MoverCapsule& capsule, Vec3 tr
 	return impl_->world.cast_mover(origin, capsule, translation, query);
 }
 
+bool ScenePhysics::character_fits(const Scene& scene, EntityId entity, Vec3 origin) const
+{
+	auto capsule = character_capsule(entity);
+	if (!capsule) {
+		return false;
+	}
+	capsule->radius = std::max(capsule->radius - fit_tolerance, 0.5f * capsule->radius);
+	const RaycastFilter filter{~std::uint64_t{0}, ~(ragdoll_category | debris_category), entity};
+	const RayFilter query = impl_->ray_filter(filter);
+	if (impl_->world.overlap_capsule(origin, *capsule, query)) {
+		return false;
+	}
+	// The world has what moved since the last sync where it was. Where it goes counts as well.
+	if (!impl_->scene_moves || !impl_->scene_moves->of(scene)) {
+		return true;
+	}
+	for (const EntityId id : impl_->scene_moves->worlds) {
+		const auto* e = id == entity ? nullptr : impl_->find(id);
+		if (!e || !impl_->world.is_valid(e->handle)) {
+			continue;
+		}
+		const auto now = scene.world_transform(id);
+		if (!now || (e->synced_world && e->synced_world->matrix == now->matrix)) {
+			continue;
+		}
+		const auto d = decompose(*now);
+		if (d && impl_->world.overlap_capsule_with(e->handle, to_pose(*d), origin, *capsule, query)) {
+			return false;
+		}
+	}
+	return true;
+}
+
 bool ScenePhysics::apply_impulse(EntityId entity, Vec3 impulse, Vec3 world_point)
 {
 	if (const std::uint64_t ragdoll = ragdoll_of(entity)) {

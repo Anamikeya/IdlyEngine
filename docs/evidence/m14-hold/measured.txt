@@ -1,0 +1,21 @@
+== character_mover_tests
+held 600 ticks: moved 0.000000 m, turned 0.000000 degrees, its body 0.000000 m
+walked 4.00 m in 61 ticks
+walked 3.61 m in 56 ticks
+walked 0.41 m in 12 ticks
+stepped 0.583 m and turned 90 degrees in 36 ticks, at most 1.0000 m/s and 360.00 degrees/s
+blocked 30 ticks after the last step nearer, 84 in all
+blocked 30 ticks after the last step nearer, 32 in all
+along a wall, 1 m to the side: blocked after 74 ticks, 10.1 mm nearer in the last 30, 0.065 m/s before them
+along a wall, 2 m to the side: blocked after 94 ticks, 9.3 mm nearer in the last 30, 0.063 m/s before them
+37 cases, 0 failed
+== gameplay_tests
+held player, 600 ticks: moved 0.000000 m
+player turned 90 degrees in 30 ticks, at most 3.000 degrees a tick
+player blocked 30 ticks after its last step nearer
+eye at 1.1500 m above the feet, at most 53.7 mm a tick on the way
+93 cases, 0 failed
+== third_person_camera_tests
+camera looks from 1.1500 m, at most 69.1 mm a tick on the way, its arm never under 4.000 of 4.000 m
+camera at the table, five views: its arm never under 4.000 of 4.000 m
+22 cases, 0 failed

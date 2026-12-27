@@ -212,7 +212,10 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
   limit and sliding, ground snap, jump with coyote time and buffer, air control, turning, pushing with a capped
   force, riding platforms and lifts [M10]. `teleport` and turn off [M11]. Slopes exactly at the limit walkable
   (limit taken 1e-5 lower) [M11].
-- Lua `engine.character` [M10].
+- Characters held and guided (`Game::hold_character`, `step_character`, `walk_character_to`, `release_character`), both
+  kinds alike, let go only where they fit (`ScenePhysics::character_fits`); a posture's height for both cameras, a cone
+  for the first-person look [M14].
+- Lua `engine.character` [M10], `engine.game.controlled()` [M14].
 - `ThirdPersonCamera` and the `third_person_camera` behavior: orbit with pitch limits, shoulder swap, smoothed
   pivot, sphere-swept spring arm, drift round behind [M10]. `set_angles`, `set_distance` (capped at 1000 m),
   `Game::set_third_person_target`, Lua `engine.camera` (14 functions, degrees) [M11].

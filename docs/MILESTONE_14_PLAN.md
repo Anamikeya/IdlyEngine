@@ -1019,6 +1019,27 @@ Done. All figures, with the hardware beside them, are in `docs/evidence/m14-base
   `dumpsys` over five minutes and the ten minutes of heat were run once, not three times. The third way out of 2.11, one material instance for equal materials, was not tried: all
   materials of the room differ.
 
+### Slice 1a, 2026-12-27: a character can be held
+
+Done. Figures and tests: `docs/evidence/m14-hold/README.md`. How it works: `docs/architecture/007-materials-lighting-gameplay.md`.
+
+- **Built:** `Game::hold_character`, `step_character`, `release_character`, `walk_character_to`, `stop_walking`, `set_character_view`, `character_status`, `character_fits`
+  and `controlled`, the same for a `character_mover` and for a player on a kinematic body; a dynamic player is refused with the reason. One rule for
+  facing (0 is +Z). The third-person camera's height, the first-person eye with its cone. `engine.game.controlled()` in Lua. Nothing calls the rest yet: 1c does.
+- **Measured** (ticks and metres, no window): held 600 ticks on a chair at a table with everything pressed, 0.000000 m; the player the same. Blocked is told 30 ticks
+  (0.5 s) after the last tick that brought it nearer at 6 cm/s or more, sliding along a wall too. Let go inside something: refused in every place tried.
+- **Not as the plan says:** 1.1, row 6: the mover's queries are **not** enough to ask whether a character fits. Once the capsule's segment is inside a box or hull `collide_mover`
+  gives no plane, so the middle of a cupboard would have counted as free. `ScenePhysics::character_fits` asks Box3D's overlap query instead. A Mesh collider is only its surface: a capsule
+  wholly inside a closed one still counts as fitting, so furniture and walls want box or hull colliders.
+- **Added to the plan:** while the target is held, with or without a posture's height, the third-person camera's arm starts straight above it, no higher than its head. From the capsule's middle, as before, it would start inside the table.
+- **Confirmed** (2.2, was reasoned): a held body that overlaps a kinematic chair and a static table is not moved, and a loose cup beside it stays.
+- **From the review:** let go in the tick a script moved it, a character starts where it was held; let go in the air it falls and cannot jump; put metres away in one tick it reports no speed; a place that is not
+  finite is no free place.
+- **Tests:** 28 new; all 1437 pass with no compiler warning on Windows or Android (built, not run on the phone). JSON, scenes, Third Person's walk and the three packs unchanged.
+- **For later slices:** what the flow moves in a tick (a chair, a door) counts in that tick both where it was and where it goes, so a release beside something that moves out of the way is refused once and asked again a
+  tick later. Instance sets, and bodies made or scaled in that tick, count from the next one. A held player with a weapon can still fire it. While the engine turns or lowers the first-person view, looking about is drawn from tick to tick, up to one
+  tick late (reasoned); 1c's look will say whether it shows.
+
 **Not checked while drafting:** everything marked reasoned; the seat, grip and point numbers of the examples (only the drawer's reach was worked out from the clips); whether the lean of `PickUp_Table` lives above the
 `upper_body` joint; the
 encoder's speed and quality; what is really inside the paid clip libraries, and whether the second library's joints have our mannequin's names; and

@@ -1,0 +1,19 @@
+Each line: what was broken, whether it built (0), and the tests of gameplay_tests, character_mover_tests,
+third_person_camera_tests and physics_scene_tests that then failed. a_horde_level_of_twenty_thousand_pieces_is_ready_in_time
+asserts a time (200 ms), and none of these changes touches what it times.
+
+let go without asking for room: build 0, fails 3: a_held_player_does_not_move_in_600_ticks_whatever_is_pressed, a_character_is_never_let_go_where_it_does_not_fit, a_character_is_not_let_go_into_what_was_moved_in_the_same_tick
+the camera's arm starts at the capsule's middle while held: build 0, fails 3: a_horde_level_of_twenty_thousand_pieces_is_ready_in_time, the_camera_comes_down_with_a_character_seated_at_a_table_and_back_up, the_cameras_arm_keeps_its_length_at_the_table_whatever_the_held_characters_view
+the arm starts at the head only while the view has a height: build 0, fails 1: the_cameras_arm_keeps_its_length_at_the_table_whatever_the_held_characters_view
+the arm starts as high as the camera looks from, above the head too: build 0, fails 1: a_camera_that_looks_from_above_a_held_characters_head_stays_under_the_ceiling
+let go it is always in the air for its first tick: build 0, fails 1: let_go_a_character_stands_and_walks_again_from_the_same_tick
+let go it always counts as on the ground: build 0, fails 1: let_go_in_the_air_a_character_falls_and_cannot_jump_there
+let go it starts where a script put it: build 0, fails 2: a_held_player_does_not_move_in_600_ticks_whatever_is_pressed, let_go_in_the_tick_a_script_moved_it_a_character_starts_where_it_was_held
+a place that is not finite counts as free: build 0, fails 2: what_cannot_be_held_is_refused_with_its_reason, a_character_fits_only_where_nothing_solid_is_inside_its_capsule
+what was moved in this tick counts only where it was: build 0, fails 2: a_character_is_not_let_go_into_what_was_moved_in_the_same_tick, a_character_fits_neither_where_a_moved_thing_was_nor_where_it_goes
+coming nearer adds up over the ticks: build 0, fails 2: a_horde_level_of_twenty_thousand_pieces_is_ready_in_time, a_walk_that_only_creeps_along_a_wall_is_told_too
+put somewhere at once it reports the speed of that: build 0, fails 1: a_character_is_never_let_go_where_it_does_not_fit
+the player still moves in pre_physics while held: build 0, fails 2: a_horde_level_of_twenty_thousand_pieces_is_ready_in_time, a_player_walks_to_a_point_and_is_told_when_it_is_blocked
+blocked is told after 0.55 s: build 0, fails 4: a_horde_level_of_twenty_thousand_pieces_is_ready_in_time, a_player_walks_to_a_point_and_is_told_when_it_is_blocked, a_walk_that_gets_no_nearer_is_told_within_half_a_second, a_walk_that_only_creeps_along_a_wall_is_told_too
+a camera's yaw taken as a facing: build 0, fails 3: a_held_player_is_turned_at_180_degrees_a_second_and_may_look_round_meanwhile, a_seated_player_looks_round_only_within_its_cone, one_rule_for_facing_holds_for_both_kinds_of_character
+no cone: build 0, fails 1: a_seated_player_looks_round_only_within_its_cone

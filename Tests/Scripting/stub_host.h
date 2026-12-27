@@ -66,6 +66,7 @@ public:
 	int targets_left() const override { return 1; }
 	std::vector<EntityId> targets() const override { return children(1); }
 	EntityId player() const override { return some(); }
+	EntityId controlled() const override { return some(); }
 	std::string phase() const override { return "playing"; }
 	void win() override {}
 	void lose() override {}
