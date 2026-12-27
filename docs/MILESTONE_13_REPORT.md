@@ -120,7 +120,7 @@ A line can be silenced with a comment. The whole list is in `docs/SCRIPTING.md`,
 
 ## For CLAUDE.md
 
-**It has the points of parts 1 and 2 up to slice 2c since `e2aa61b`** (the first list below). What the slices crash and 3a to 3e add is the second list; it was not changed, as the slices were told.
+**It has the points of parts 1 and 2 up to slice 2c since `e2aa61b`** (the first list below). What the slices crash and 3a to 3e add (the second list) was added after slice 3e.
 
 From parts 1 and 2:
 

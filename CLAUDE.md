@@ -28,11 +28,11 @@ Reports `docs/MILESTONE_<N>_REPORT.md` say what was done and what was not.
 | `Engine/Effects` | CPU particles from `.effect` assets, visual only |
 | `Engine/Animation` | Skeletal animation on ozz (poses for skinning; never stored in the scene); `.animgraph` graphs run here (fade stack, 1D blend spaces, parameters, transitions; Milestone 11) |
 | `Engine/Horde` | Crowds simulated as one group, plain C++: the whole flow field with a spatial hash, or with a `horde_navigation` behavior the field in tiles (`flow_tiles.h`) with ORCA avoidance (`orca.h`) |
-| `Engine/Scripting` | Lua runtime, sandbox and per-entity script instances (`script_world.h`); bindings in `src/script_runtime.cpp`; what scripts cost (`script_profile.h`, `src/script_recorder.h`). `engine_script_check` is a library of its own without Lua or the engine: a Lua 5.4 parser (`lua_syntax.h`), the rules (`script_check.h`) and the engine's names (`src/api_model.cpp`, from `docs/lua/engine.lua`, built in). **The player and games must not link it** (`script_check_tests` looks) |
+| `Engine/Scripting` | Lua runtime, sandbox and per-entity script instances (`script_world.h`); bindings in `src/script_runtime.cpp`; what scripts cost (`script_profile.h`, `src/script_recorder.h`). `engine_script_check` is a library of its own without Lua or the engine: a Lua 5.4 parser (`lua_syntax.h`), the rules (`script_check.h`) and the engine's names (`src/api_model.cpp`, from `docs/lua/engine.lua`, built in). `engine_script_debug` is the debugger's library: `script_debugger.h` (breakpoints, steps, the stop) and `debug_values.h` (reading stack and values without making anything in the scripts' Lua state); the runtime holds only the null pointer of `script_debug_hook.h`. **The player and games must link neither** (`script_check_tests` and `script_debug_tests` look) |
 | `Engine/Runtime` | `play_session.h` (a running game, shared by the editor's Play and the player), `transform_history.h` (render interpolation: frames drawn between the last two ticks), `project_settings.h` (`Game.project`), `project_templates.h` |
 | `Engine/Package` | Cooking (`cook.h`) and Package Project (`package.h`): `<Game>.exe` + `<Game>.pak`; `script_names.h`, a project's names as the script checker needs them |
 | `Engine/Player` | `engine_player.exe`, the standalone player (`docs/PLAYER.md`) |
-| `Engine/Editor` | `engine_editor.exe`; `EditorSession` (no window, testable) in `include/engine/editor`, panels in `src/ui`. Panels only draw: what they show comes from classes testable without a window (`ScriptProfileView`, `ScriptCheckView`) |
+| `Engine/Editor` | `engine_editor.exe`; `EditorSession` (no window, testable) in `include/engine/editor`, panels in `src/ui`. Panels only draw: what they show comes from classes testable without a window (`ScriptProfileView`, `ScriptCheckView`, `ScriptDebugView`). `TickFiber.hpp` runs a tick on its own stack while the debugger is armed |
 | `Engine/Networking` | `engine::networking` (transports, connection manager, replication, LAN beacon); `engine::networking_gns` when GNS is on |
 | `Engine/Remote` | `engine::remote`: what programs outside the engine read (Milestone 10): JSON (writer, strict reader), PNG encoding, JSON-RPC, the MCP tool table, the named pipe and discovery files; `engine_mcp.exe`, the MCP relay (`docs/MCP.md`). Tests in `Tests/Remote`; the editor's end (`RemoteTools.hpp`) in `Tests/Editor/editor_remote_tests.cpp` |
 | `Engine/OnlineServices` | `engine::online_services`: identity interface, `NullOnlineService` only |
@@ -131,8 +131,9 @@ cmd /c "tools\msvc.cmd ctest --test-dir build-m8-windows-msvc-release -R editor_
   script fails it (mend the script); a deliberate mistake inside a test goes in its written list.
 - Time things with nothing else running: `engine_player --hidden --perf-run <s> --perf-ticks 3600 --perf-log <file>`
   (1080p), editing with `engine_editor --hidden --perf-run <s> --perf-edit [--perf-drag <entity>
-  [--perf-drag-instance <n>]]`. `script_benchmark` takes `--record` and `--only <name>`; five rounds cannot show a small
-  difference, `docs/evidence/m13-profile/record_series.py` can. Write the CPU, GPU and load beside every number.
+  [--perf-drag-instance <n>]]`. `script_benchmark` takes `--record`, `--only <name>` and `--debug
+  attached|armed|same_line|condition`; five rounds cannot show a small difference, `docs/evidence/m13-profile/record_series.py`
+  and `docs/evidence/m13-debug/debug_series.py` can. Timed tests fail when other programs load the PC: look at the load first. Write the CPU, GPU and load beside every number.
 
 Writing tests (`#include <engine/test/test.h>`):
 
@@ -239,12 +240,22 @@ before a report; PowerShell `Set-Content`/`>` rewrite them, so use the Edit and 
 - Instances have no ids: a removal renumbers the ones after it. Code that keeps indices follows the commands, as
   `EditorSession` does.
 - Never ask `ScenePhysics::diagnostics()` every frame (1 ms at 20,000 pieces); `body_count()` is free.
+- A script can be stopped in the middle of a tick (Milestone 13). A session function that changes the run, the scene, the
+  project or its assets starts with `not_stopped()`; `game()` and `animation_controls()` are null while stopped,
+  `shown_game()` and `animation()` are for reading; only `replace_run()` ends or replaces the run. A new MCP tool goes in
+  one of the two lists of `editor_debug_tests` (works or refused while stopped), and in `RemoteTools::call` if it changes
+  something and should still work; a new command that only looks goes in `runs_while_stopped` (`RemoteTools.cpp`).
+  Breakpoints have an owner, `Person` or `Agent`; a person's are kept in `breakpoints.txt` of their settings folder.
+- Shortcut contexts are asked in the order of `context_stack()`: the debugger's keys come before the viewport's when the
+  Script Editor or the Script Debugger has the keyboard.
 - A new panel's key goes at the end of `EditorUI::panel_keys`, in the order of `panel_flags()`.
 - `EditorSession` runs without a window, so editor behaviour is tested headless (`Tests/Editor/*`).
 - `engine_editor.exe` switches (`Engine/Editor/src/Main.cpp`):
   `--project <folder>`, `--scene <file>`, `--sample`, `--browser`, `--projects-dir <folder>`, `--config-dir <folder>`,
   `--screenshot <file.ppm>` (with `--screenshot-frame <n>`, `--select <entity name>` and `--select-instance <index>` of a set, `--panel <panel title>`,
   `--panel-size <width> <height>` with `--panel`, `--open-script <path in Assets>[:<line>]`,
+  `--break-at "<script>:<line>[ if <condition>]"` repeatable, `--ui-steps <file>` (tests, with `--hidden` and `--ui-map`:
+  clicks and keys given to ImGui alone, `UiSteps.hpp`; no substitute for real input),
   `--run <command id>` repeatable, e.g. `Window.Horde`; `--run` works in a timed run too), `--game-log <file>`, `--perf-log <file>`,
   `--perf-run <seconds>` (needs `--scene` and `--perf-log`; `--perf-scripts` also records what scripts cost), `--ui-map <file>`, `--dump-shortcuts <file>`,
   `--package <project> <folder>` (no window), `--smoke`, `--render-test <folder>`, `--horde-skinned <n>`,
@@ -286,10 +297,16 @@ Milestone 10) holds LuaLS type stubs for every binding; `script_stub_tests` comp
 update the stub with every binding you add or change. The script checker reads the same file, and the test tries every
 parameter, field and operator: `@param`, `@return` and `@field` must be right, with "Read only" first in the text of a
 field that cannot be set; the aliases `engine.ScriptName`, `AssetName` and `SceneName` mark texts that name something of
-the project. Scripts cannot set `__gc` (Milestone 13).
+the project. Scripts cannot set or call `__gc`, nor use a table or an engine value as the key of a type's
+field (Milestone 13). A newly bound type needs `guard_type<T>()`, and one that owns memory a finalizer like
+`finalize_asset`; afterwards run `python -I docs/evidence/m13-gc/crash_probe.py <bin folder>`, and again with `sweep`.
+`lua_getglobal` is a raw read in the engine's Lua. Change hook events only through `arm_hook()`: a plain `lua_sethook` loses
+up to 999 counted instructions.
 
 Over MCP (`docs/MCP.md`): `scripts_check` finds mistakes in all scripts, `script_check` and `script_write` answer with
-`findings` for one, and `script_profile` names the slowest script, callback and entity in Play and after Stop.
+`findings` for one, and `script_profile` names the slowest script, callback and entity in Play and after Stop. `debug_breakpoints`,
+`debug_state`, `debug_variables` and `debug_continue` stop a script, read it and step it; `play`, `step` and `game_input`
+then also answer `stopped`.
 
 ## Working rules
 
