@@ -3466,6 +3466,7 @@ void EditorSession::pause_when_finished() {
     if (script_stop()) pause_after_ = true;
 }
 void EditorSession::set_break_on_script_error(bool on, BreakpointOwner owner) {
+    ++breakpoints_revision_;
     break_on_error_[std::size_t(owner)] = on;
     debugger_.set_break_on_error(std::ranges::find(break_on_error_, true) != break_on_error_.end());
 }
@@ -3492,6 +3493,7 @@ Result<EditorSession::BreakpointReport> EditorSession::set_script_breakpoints(st
     return script_breakpoints(name);
 }
 void EditorSession::clear_script_breakpoints() {
+    ++breakpoints_revision_;
     breakpoints_.clear();
     debugger_.clear_breakpoints();
 }
@@ -3509,6 +3511,18 @@ std::vector<std::string> EditorSession::scripts_with_breakpoints() const {
     for (const auto &[name, points] : breakpoints_) names.push_back(name);
     return names;
 }
+std::vector<EditorSession::ScriptBreakpoint> EditorSession::wanted_breakpoints(std::string_view script, BreakpointOwner owner) const {
+    const auto known = breakpoints_.find(script);
+    return known == breakpoints_.end() ? std::vector<ScriptBreakpoint>{} : known->second[std::size_t(owner)];
+}
+EditorSession::ScriptTexts EditorSession::script_texts(std::string_view script) const {
+    ScriptTexts texts;
+    if (play_ && play_->scripts())
+        if (const auto running = play_->scripts()->runtime().text_of(script); running.text) texts.running = *running.text;
+    if (auto saved = scripting::package_loader(packages())(script)) texts.saved = std::move(saved.value().text);
+    return texts;
+}
+std::uint64_t EditorSession::script_texts_revision() const { return play_ && play_->scripts() ? play_->scripts()->runtime().texts_revision() + 1 : 0; }
 EditorSession::BreakpointReport EditorSession::script_breakpoints(std::string_view script) const {
     BreakpointReport report;
     report.script = script;
@@ -3541,6 +3555,7 @@ EditorSession::BreakpointReport EditorSession::script_breakpoints(std::string_vi
     return report;
 }
 void EditorSession::place_breakpoints(std::string_view script) {
+    ++breakpoints_revision_;
     std::vector<int> lines;
     std::multimap<int, scripting::DebugCondition> conditions;
     std::set<int> always;
@@ -3555,6 +3570,7 @@ void EditorSession::place_breakpoints(std::string_view script) {
     debugger_.set_breakpoints(script, std::move(lines), std::move(conditions));
 }
 void EditorSession::place_breakpoints() {
+    if (on_script_texts_changed) on_script_texts_changed();
     texts_placed_ = play_ && play_->scripts() ? play_->scripts()->runtime().texts_revision() : 0;
     for (const auto &[name, points] : breakpoints_) place_breakpoints(name);
 }

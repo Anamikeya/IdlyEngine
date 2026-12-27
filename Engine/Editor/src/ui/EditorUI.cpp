@@ -17,7 +17,9 @@ EditorUI::EditorUI(EditorSession &s, renderer::DesktopRenderer &r, GameInput &g,
     bind_console();
     log("Filament OpenGL initialized. All scene edits use typed commands.");
     if (const auto missing = registry.unbound(); !missing.empty()) throw std::runtime_error("Command with no behavior: " + missing.front());
+    session.on_script_texts_changed = [this] { script_debug.follow(session); }; // Before a tick runs the new text.
 }
+EditorUI::~EditorUI() { session.on_script_texts_changed = {}; }
 void EditorUI::spawn(const char *label, Components c, Transform t, EntityId parent) {
     auto r = session.execute(commands::CreateEntity{label, t, parent, 0, std::move(c)}, std::string("Create ") + label);
     if (!r) { log_error(r.error().message); return; }
@@ -192,6 +194,7 @@ void EditorUI::docking() {
         ImGui::DockBuilderDockWindow("Lighting", right);
         ImGui::DockBuilderDockWindow("Material Editor", right);
         ImGui::DockBuilderDockWindow("Effect Editor", right);
+        ImGui::DockBuilderDockWindow("Script Debugger", right);
         ImGui::DockBuilderDockWindow("###3D Viewport", center);
         ImGui::DockBuilderDockWindow("Asset Browser", assets);
         ImGui::DockBuilderDockWindow("Script Editor", assets);
@@ -314,6 +317,7 @@ void EditorUI::draw() {
         shown_document = session.document();
         if (!shown_document.empty()) set_scene_path(shown_document);
     }
+    watch_breakpoints();
     main_menu();
     // Before the viewport: it extracts the frame, whose handles must be those of the latest import or reload.
     // Each panel's time, for the perf log (Milestone 12, slice 0); the viewport's holds the frame it extracts.
@@ -328,7 +332,8 @@ void EditorUI::draw() {
     lighting(); material_editor(); effect_editor(); animation_panel(); horde_panel();
     timed("inspector", [this] { inspector(); });
     timed("asset_browser", [this] { assets(); });
-    script_editor();
+    timed("script_editor", [this] { script_editor(); });
+    if (show_debugger) timed("script_debugger", [this] { script_debug_panel(); });
     if (show_script_profile) timed("script_performance", [this] { script_profile_panel(); });
     timed("viewport", [this] { viewport(); });
     console_panel();
@@ -342,6 +347,7 @@ void EditorUI::draw() {
     scene_dialogs();
     package_dialog();
     layout_dialog();
+    breakpoint_menu();
     toast_windows();
     cheat_sheet_overlay();
     if (const auto link = std::exchange(link_clicked, std::nullopt)) open_link(*link);

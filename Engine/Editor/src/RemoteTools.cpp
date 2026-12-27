@@ -4,6 +4,7 @@
 #include <engine/assets/asset_database.h>
 #include <engine/assets/importers.h>
 #include <engine/editor/PropertyMeta.hpp>
+#include <engine/editor/ScriptDebugView.hpp>
 #include <engine/editor/TreeWalk.hpp>
 #include <engine/gameplay/game.h>
 #include <engine/player/headless.h>
@@ -452,10 +453,11 @@ std::vector<commands::Command> commands_between(const EntityRecord &before, cons
 std::optional<std::string> refusal(const CommandInfo &info) {
     if (read_directly(info)) return "it is a key the camera reads while held";
     if (info.label.ends_with("...")) return "it opens a dialog";
-    static constexpr std::string_view prefixes[] = {"File.", "Palette.", "Console.", "Help.", "Play."};
+    static constexpr std::string_view prefixes[] = {"File.", "Palette.", "Console.", "Help.", "Play.", "Debug."};
     for (const auto prefix : prefixes)
         if (info.id.starts_with(prefix)) {
             if (prefix == "File.") return "files are scene_open's and scene_save's; it may quit, ask about unsaved changes or open a dialog";
+            if (prefix == "Debug.") return "it acts as the user; debug_breakpoints and debug_continue are yours";
             if (prefix == "Play.") return "use the play, stop, pause and step tools, which do not take the user's mouse";
             return "it opens something to type into";
         }
@@ -492,7 +494,7 @@ bool runs_while_stopped(std::string_view id) {
         "Gizmo.Move", "Gizmo.Rotate", "Gizmo.Scale", "Gizmo.Cycle", "Gizmo.ToggleSpace", "Snap.ToggleGrid", "Snap.ToggleRotation", "Snap.ToggleScale",
         "Snap.GridSmaller", "Snap.GridLarger", "Window.UndoHistory", "Window.Toolbar", "Window.Hierarchy", "Window.Inspector", "Window.Lighting",
         "Window.MaterialEditor", "Window.EffectEditor", "Window.ScriptEditor", "Window.Animation", "Window.AssetBrowser", "Window.Console", "Window.MessageLog",
-        "Window.Horde", "Window.ScriptPerformance", "Window.ScriptPerformanceRecent",
+        "Window.Horde", "Window.ScriptPerformance", "Window.ScriptPerformanceRecent", "Window.ScriptDebugger",
     };
     return allowed.contains(id) || id.starts_with("Bookmark.Go");
 }
@@ -1897,21 +1899,11 @@ struct Tools {
     }
 
     static Json breakpoint_json(const EditorSession::PlacedBreakpoint &point, bool judged) {
-        using Spot = scripting::ScriptLines::Spot;
-        const auto line = std::to_string(point.wanted.line);
         Json result = Json::object({{"line", std::int64_t(point.wanted.line)}});
         if (!point.wanted.condition.empty()) result.set("condition", remote::escape_bytes(point.wanted.condition, false));
         result.set("stops_at", point.place.line ? Json(std::int64_t(point.place.line)) : Json());
-        std::string why;
-        if (!judged) why = "The script cannot be read: see its problem";
-        else if (point.place.spot == Spot::Moved) why = "Line " + line + " has no code a stop can be at: the next that has some is " + std::to_string(point.place.line);
-        else if (point.place.spot == Spot::TopLevel) why = "Line " + line + " runs only while the script loads, where nothing stops";
-        else if (point.place.spot == Spot::Nowhere) why = "From line " + line + " on there is no code a stop can be at";
-        if (point.place.on_stop) {
-            result.set("on_stop", true);
-            why += (why.empty() ? "" : ". ") + std::string("Only on_stop has that line, and a script is not stopped in it when the engine calls it");
-        }
-        if (!why.empty()) result.set("why", why);
+        if (point.place.on_stop) result.set("on_stop", true);
+        if (const auto why = breakpoint_why(point, judged); !why.empty()) result.set("why", why);
         if (!point.place.line) return result;
         // Of the line, whoever's breakpoints it has.
         result.set("reached", point.use.reached);

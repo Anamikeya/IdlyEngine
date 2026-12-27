@@ -7,6 +7,7 @@
 #include <imgui_impl_glfw.h>
 #include <ImGuizmo.h>
 #include "ui/EditorUI.hpp"
+#include "UiSteps.hpp"
 #include <engine/editor/EditorPrefs.hpp>
 #include "RenderTest.hpp"
 #include <engine/player/run_logs.h>
@@ -264,7 +265,7 @@ int main(int argc, char **argv) {
         int screenshot_frame = 240; // --screenshot-frame: the frame drawn before the capture.
         std::string select_name, front_panel, open_script; // With --screenshot: the entity selected and the panel brought to the front.
         std::optional<ImVec2> front_panel_size; // --panel-size: that panel's, in pixels, for one that floats.
-        std::vector<std::pair<std::string, int>> breakpoints; // --break-at: a script's package name and a line, for tests of a stopped run (Milestone 13).
+        std::map<std::string, std::vector<editor::EditorSession::ScriptBreakpoint>> breakpoints; // --break-at, by a script's package name: for tests of a stopped run (Milestone 13).
         std::vector<std::string> run_commands; // With --screenshot or --perf-run: editor commands run first, such as Window.Horde.
         double perf_run_seconds = 0; // --perf-run: plays the scene, untouched, for this long, then quits.
         bool perf_edit = false; // --perf-edit: the timed run stays in editing instead of starting Play (Milestone 12).
@@ -272,7 +273,7 @@ int main(int argc, char **argv) {
         std::string perf_drag;  // --perf-drag: with --perf-edit, the entity dragged a little every frame, as a gizmo drag does.
         std::optional<std::uint32_t> select_instance;
         std::optional<std::uint32_t> perf_drag_instance; // --perf-drag-instance: that entity is an instance set, and this one of its instances is dragged.
-        std::filesystem::path project = std::filesystem::current_path(), render_test_output, perf_log, game_log, start_scene, config_folder, ui_map_file, shortcuts_file, screenshot_file, projects_folder;
+        std::filesystem::path project = std::filesystem::current_path(), render_test_output, perf_log, game_log, start_scene, config_folder, ui_map_file, shortcuts_file, screenshot_file, projects_folder, ui_steps_file;
         std::filesystem::path package_project, package_folder, mcp_folder;
         for (int i = 1; i < argc; ++i) {
             const std::string_view arg = argv[i];
@@ -308,12 +309,14 @@ int main(int argc, char **argv) {
             else if (arg == "--panel-size" && i + 2 < argc) { const float w = std::stof(argv[++i]); front_panel_size = ImVec2(w, std::stof(argv[++i])); }
             else if (arg == "--open-script" && i + 1 < argc) open_script = argv[++i]; // With --screenshot: this script in the Script Editor, "Scripts/Gate.lua" or "Scripts/Gate.lua:12".
             else if (arg == "--break-at" && i + 1 < argc) {
-                const std::string at = argv[++i];
+                std::string at = argv[++i], condition;
+                if (const auto when = at.find(" if "); when != std::string::npos) condition = at.substr(when + 4), at.resize(when);
                 const auto colon = at.rfind(':');
                 const int line = colon == std::string::npos ? 0 : std::atoi(at.c_str() + colon + 1);
-                if (line < 1) throw std::runtime_error("--break-at takes a script and a line, /Game/Scripts/Gate:12");
-                breakpoints.emplace_back(at.substr(0, colon), line);
+                if (line < 1) throw std::runtime_error("--break-at takes a script and a line, /Game/Scripts/Gate:12, and a condition if there is one: \"/Game/Scripts/Gate:12 if self.hp < 10\"");
+                breakpoints[at.substr(0, colon)].push_back({line, std::move(condition)});
             }
+            else if (arg == "--ui-steps" && i + 1 < argc) ui_steps_file = utf8_path(argv[++i]); // Tests, with --hidden: UiSteps.hpp.
             else if (arg == "--run" && i + 1 < argc) run_commands.emplace_back(argv[++i]);
             else if (arg == "--package" && i + 2 < argc) { package_project = utf8_path(argv[++i]); package_folder = utf8_path(argv[++i]); }
             else throw std::runtime_error("Usage: engine_editor [--project <folder>] [--scene <file>] [--sample] [--smoke] [--render-test <folder>] [--perf-log <file>] [--perf-run <seconds> [--perf-scripts] [--perf-edit [--perf-drag <entity name> [--perf-drag-instance <index>]]] [--run <command id>]...] [--game-log <file>] [--config-dir <folder>] [--ui-map <file>] [--dump-shortcuts <file>] [--screenshot <file.ppm> [--select <entity name> [--select-instance <index>]] [--panel <panel title> [--panel-size <width> <height>]] [--open-script <path in Assets>[:<line>]] [--run <command id>]...] [--browser] [--projects-dir <folder>] [--mcp] [--mcp-dir <folder>] [--break-at <script>:<line>]... [--hidden] [--package <project> <folder>]");
@@ -384,7 +387,13 @@ int main(int argc, char **argv) {
         ui.templates_folder = ENGINE_TEMPLATES_DIR;
         ui.projects_folder = projects_folder;
         if (!config_folder.empty()) ui.recent_projects = std::make_unique<editor::RecentProjects>(config_folder / "projects.txt");
+        if (!automated && !config_folder.empty()) ui.remembered_breakpoints = std::make_unique<editor::RememberedBreakpoints>(config_folder / "breakpoints.txt");
         if (browser) ui.open_launcher();
+        editor::UiSteps ui_steps;
+        if (!ui_steps_file.empty()) {
+            if (!hidden || ui_map_file.empty()) throw std::runtime_error("--ui-steps works a hidden editor only, by its UI map: give --hidden and --ui-map too");
+            ui_steps.read(ui_steps_file);
+        }
         ui.ui_map.set_file(ui_map_file);
         if (!project_opened) ui.log_error(project_opened.error().message);
         if (open_sample_at_start) ui.open_sample(true);
@@ -395,9 +404,7 @@ int main(int argc, char **argv) {
         const bool sample_opened = open_sample_at_start && !session.document().empty();
         const EntityId cube = ui.start_up(start_scene, project_given && !smoke && !sample_opened);
         if (smoke && !cube) throw std::runtime_error("Smoke: the starter cube was not made");
-        std::map<std::string, std::vector<editor::EditorSession::ScriptBreakpoint>> wanted;
-        for (const auto &[script, line] : breakpoints) wanted[script].push_back({line, {}});
-        for (auto &[script, lines] : wanted)
+        for (auto &[script, lines] : breakpoints)
             if (const auto set = session.set_script_breakpoints(script, std::move(lines)); !set) throw std::runtime_error("--break-at " + script + ": " + set.error().message);
         ui.mcp_folder = mcp_folder;
         if (allow_mcp) ui.set_mcp(true);
@@ -471,7 +478,8 @@ int main(int argc, char **argv) {
                     ui.panel_time.clear();
                     ui.frames_timed = 0;
                     ui.script_profile_refreshes = ui.script_profile_over = 0;
-                    ui.script_profile_refresh_time = ui.script_profile_longest = {};
+                    ui.script_profile_refresh_time = ui.script_profile_longest = ui.script_debug_longest = {};
+                    ui.script_debug_frames = 0;
                     perf_run_start = std::chrono::steady_clock::now();
                 } else if (perf_run_start && now - *perf_run_start >= std::chrono::duration<double>(perf_run_seconds)) break;
             }
@@ -506,6 +514,7 @@ int main(int argc, char **argv) {
             const auto build_start = std::chrono::steady_clock::now();
             if (perf_run_start) title_took += build_start - update_start - update_took;
             ImGui_ImplGlfw_NewFrame();
+            if (ui_steps.any() && rendered > 90 && ui_steps.frame(ui)) break; // Its events are this frame's.
             ui.popup_before_frame = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
             ui.apply_pending_layout();
             ImGui::NewFrame(); ImGuizmo::BeginFrame();
@@ -548,6 +557,8 @@ int main(int argc, char **argv) {
             }
             // Once the panel a command opened is there, with the size it starts with.
             if (front_panel_size && !front_panel.empty() && rendered == 70) ImGui::SetWindowSize(front_panel.c_str(), *front_panel_size);
+            // A stop puts the Script Debugger in front, maybe over the panel the capture is of.
+            if (!screenshot_file.empty() && !front_panel.empty() && session.script_stop() && rendered == screenshot_frame - 10) ImGui::SetWindowFocus(front_panel.c_str());
             if (!screenshot_file.empty() && drawn && rendered == screenshot_frame) {
                 renderer.capture(screenshot_file, unsigned(width), unsigned(height));
                 break;
@@ -686,6 +697,9 @@ int main(int argc, char **argv) {
                 imports << "panel_script_performance_refreshes " << ui.script_profile_refreshes << "\npanel_script_performance_refresh_ms_mean "
                         << std::chrono::duration<double, std::milli>(ui.script_profile_refresh_time).count() / double(ui.script_profile_refreshes) << "\npanel_script_performance_ms_max "
                         << std::chrono::duration<double, std::milli>(ui.script_profile_longest).count() << "\npanel_script_performance_frames_over_half_ms " << ui.script_profile_over << "\npanel_script_performance_view " << (ui.script_profile.recent() ? "last_seconds" : "whole_run") << "\npanel_script_performance_rows " << ui.script_profile.rows().size() << '\n';
+            if (ui.script_debug_frames) // The Script Debugger panel, open once a script was stopped (--break-at).
+                imports << "panel_script_debugger_frames " << ui.script_debug_frames << "\npanel_script_debugger_ms_max " << std::chrono::duration<double, std::milli>(ui.script_debug_longest).count()
+                        << "\npanel_script_debugger_values " << ui.script_debug.values().size() << "\nscript_stopped_at " << (session.script_stop() ? session.script_stop_text() : std::string("-")) << '\n';
             if (perf_run_start) imports << "title_ms_mean " << std::chrono::duration<double, std::milli>(title_took).count() / double(std::max<std::uint64_t>(1, ui.frames_timed)) << '\n';
             if (drag_updates)
                 imports << "drag_updates " << drag_updates << "\ndrag_update_ms_mean " << std::chrono::duration<double, std::milli>(drag_took).count() / double(drag_updates) << '\n';

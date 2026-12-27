@@ -8,6 +8,7 @@
 
 #include <engine/editor/EditorSession.hpp>
 #include <engine/editor/RemoteTools.hpp>
+#include <engine/editor/ScriptDebugView.hpp>
 #include <engine/editor/TickFiber.hpp>
 #include <engine/player/headless.h>
 #include <engine/remote/pipe.h>
@@ -1145,7 +1146,7 @@ ENGINE_TEST(command_run_at_a_stop_runs_only_what_looks)
 		"Gizmo.Rotate", "Gizmo.Scale", "Gizmo.Cycle", "Gizmo.ToggleSpace", "Snap.ToggleGrid", "Snap.ToggleRotation", "Snap.ToggleScale", "Snap.GridSmaller", "Snap.GridLarger",
 		"Window.UndoHistory", "Window.Toolbar", "Window.Hierarchy", "Window.Inspector", "Window.Lighting", "Window.MaterialEditor", "Window.EffectEditor", "Window.ScriptEditor",
 		"Window.Animation", "Window.AssetBrowser", "Window.Console", "Window.MessageLog", "Window.Horde", "Window.ScriptPerformance", "Window.ScriptPerformanceRecent",
-		"Bookmark.Go0", "Bookmark.Go1", "Bookmark.Go2", "Bookmark.Go3", "Bookmark.Go4", "Bookmark.Go5", "Bookmark.Go6", "Bookmark.Go7", "Bookmark.Go8", "Bookmark.Go9"};
+		"Window.ScriptDebugger", "Bookmark.Go0", "Bookmark.Go1", "Bookmark.Go2", "Bookmark.Go3", "Bookmark.Go4", "Bookmark.Go5", "Bookmark.Go6", "Bookmark.Go7", "Bookmark.Go8", "Bookmark.Go9"};
 	std::size_t running = 0, refused = 0;
 	for (const auto& command : registry.commands()) {
 		const auto& id = command.info.id;
@@ -1789,6 +1790,450 @@ ENGINE_TEST(a_hundred_breaks_leave_third_person_as_it_would_be)
 	std::printf("Third Person, 200 ticks: %d breaks, state of %zu bytes %s\n", stopped.breaks, free.state.size(), free.state == stopped.state ? "the same" : "different");
 }
 
+// ---- What the Script Debugger panel shows (slice 3e) ----
+
+using Owner = EditorSession::BreakpointOwner;
+
+const DebugValueRow* row_named(const ScriptDebugView& view, std::string_view name)
+{
+	for (const auto& row : view.values())
+		if (row.kind == DebugValueRow::Kind::Value && row.name == name) return &row;
+	return nullptr;
+}
+std::vector<int> lines_wanted(const EditorSession& s, Owner owner = Owner::Person, const std::string& script = "/Game/Scripts/S")
+{
+	std::vector<int> lines;
+	for (const auto& point : s.wanted_breakpoints(script, owner)) lines.push_back(point.line);
+	return lines;
+}
+
+ENGINE_TEST(lines_are_followed_from_one_text_to_the_next)
+{
+	using Map = std::vector<int>;
+	ENGINE_CHECK((line_map("a\nb\nc", "a\nb\nc") == Map{1, 2, 3}));
+	ENGINE_CHECK((line_map("a\nb\nc", "x\ny\na\nb\nc") == Map{3, 4, 5}));  // Two above.
+	ENGINE_CHECK((line_map("a\nb\nc", "a\nc") == Map{1, 0, 2}));           // One gone.
+	ENGINE_CHECK((line_map("a\nb\nc", "a\nB\nc") == Map{1, 2, 3}));        // Changed in its place.
+	ENGINE_CHECK((line_map("a\nb\nc\nd", "a\nB\nnew\nc\nd") == Map{1, 2, 4, 5}));
+	ENGINE_CHECK((line_map("a\r\nb\r\nc\r\n", "new\na\nb\nc\n") == Map{2, 3, 4, 5})); // The line ends are not the line.
+	ENGINE_CHECK((line_map("a\nx\nb\nx\nc", "x\nb\nx\nc\nz") == Map{0, 1, 2, 3, 4}));
+	const auto map = line_map("a\nb\nc", "x\na\nc");
+	ENGINE_CHECK_EQ(line_before(map, 1), 0);
+	ENGINE_CHECK_EQ(line_before(map, 2), 1);
+	ENGINE_CHECK_EQ(line_before(map, 3), 3);
+	ENGINE_CHECK_EQ(line_before(map, 0), 0);
+	ENGINE_CHECK_EQ(line_before(map, 9), 0);
+	// Two texts with nothing in common, too long to compare each line with each: still an answer, and a quick one.
+	std::string one, two;
+	for (int i = 0; i < 20000; ++i) one += "a" + std::to_string(i) + "\n", two += "b" + std::to_string(i) + "\n";
+	const auto whole = line_map(one, two);
+	ENGINE_CHECK_EQ(whole.size(), std::size_t{20001});
+}
+
+ENGINE_TEST(the_debugger_shows_where_a_script_is_stopped_and_its_values)
+{
+	const std::string text = R"lua(local S = {}
+local limit = 3
+function S:start()
+	self.list = {}
+	for i = 1, 250 do self.list[i] = i end
+	self.say = 'two\nlines'
+	self.long = string.rep('x', 500)
+	self.deep = { inner = { value = 42 } }
+end
+function S:help(amount)
+	local twice = amount * 2
+	return twice + limit
+end
+function S:tick(dt)
+	local answer = self:help(4)
+	self.answer = answer
+end
+return S
+)lua";
+	Game g({{"S", text}});
+	const auto id = g.add("Front door");
+	ScriptDebugView view;
+	ENGINE_CHECK(view.update(g.s, 0));
+	ENGINE_CHECK(!view.stopped());
+	ENGINE_CHECK(mentions(view.message(), "then Play"));
+	g.at(12);
+	g.play_to_stop();
+	ENGINE_CHECK(view.update(g.s, 0.1));
+	ENGINE_CHECK(view.stopped());
+	ENGINE_CHECK(view.message().empty());
+	ENGINE_CHECK_EQ(view.headline(), std::string("Stopped at S:12 (breakpoint)"));
+	ENGINE_CHECK_EQ(view.where(), "In tick of Front door (entity " + std::to_string(id) + ")");
+	ENGINE_CHECK_EQ(view.source_script(), std::string("/Game/Scripts/S"));
+	ENGINE_CHECK_EQ(view.source(), text);
+	ENGINE_CHECK_EQ(view.source_line(), 12);
+	ENGINE_REQUIRE(view.frames().size() == 2);
+	ENGINE_CHECK_EQ(view.frames()[0].line, 12);
+	ENGINE_CHECK_EQ(view.frames()[1].line, 15);
+	ENGINE_CHECK(mentions(view.frames()[1].text, "tick  S:15"));
+	// The function's own come before `self`, which is open.
+	ENGINE_REQUIRE(view.values().size() > 3);
+	ENGINE_CHECK_EQ(view.values()[0].name, std::string("amount"));
+	ENGINE_CHECK_EQ(view.values()[1].name, std::string("twice"));
+	ENGINE_CHECK_EQ(view.values()[1].text, std::string("8"));
+	ENGINE_CHECK_EQ(view.values()[2].name, std::string("self"));
+	ENGINE_CHECK(view.values()[2].open);
+	const auto* say = row_named(view, "say");
+	ENGINE_REQUIRE(say);
+	ENGINE_CHECK_EQ(say->text, std::string("\"two\\nlines\"")); // One line.
+	ENGINE_CHECK_EQ(say->depth, 1);
+	const auto* whole = row_named(view, "long");
+	ENGINE_REQUIRE(whole);
+	ENGINE_CHECK(whole->text.size() < 200);
+	ENGINE_CHECK_EQ(whole->whole.size(), std::size_t{502});
+	// Nothing changed: nothing is read again.
+	const auto builds = view.builds();
+	for (int i = 0; i < 20; ++i) ENGINE_CHECK(!view.update(g.s, 0.11 + i * 0.001));
+	ENGINE_CHECK_EQ(view.builds(), builds);
+	// A table opens and closes, and a long one comes by the hundred.
+	const auto before = view.values().size();
+	const auto list = row_named(view, "list")->path;
+	view.toggle(g.s, list);
+	ENGINE_CHECK_EQ(view.values().size(), before + 101); // A hundred, and the row that offers more.
+	view.show_more(g.s, list);
+	ENGINE_CHECK_EQ(view.values().size(), before + 201);
+	view.show_more(g.s, list);
+	ENGINE_CHECK_EQ(view.values().size(), before + 250);
+	view.toggle(g.s, list);
+	ENGINE_CHECK_EQ(view.values().size(), before);
+	view.toggle(g.s, row_named(view, "deep")->path);
+	view.toggle(g.s, row_named(view, "inner")->path);
+	ENGINE_REQUIRE(row_named(view, "value"));
+	ENGINE_CHECK_EQ(row_named(view, "value")->depth, 3);
+	// The caller: its line, text and values.
+	const auto source = view.source_revision();
+	view.choose_frame(g.s, 1);
+	ENGINE_CHECK_EQ(view.frame(), 1);
+	ENGINE_CHECK_EQ(view.source_line(), 15);
+	ENGINE_CHECK(view.source_revision() > source);
+	ENGINE_CHECK(row_named(view, "dt") != nullptr);
+	ENGINE_CHECK(row_named(view, "twice") == nullptr);
+	ENGINE_CHECK(row_named(view, "value") != nullptr); // What was opened in self stays open.
+	view.choose_frame(g.s, 7);
+	ENGINE_CHECK_EQ(view.frame(), 1);
+	// A step: the new line, at the top function, with what was open.
+	ENGINE_CHECK(g.go_on(Resume::Out) == Went::Stopped);
+	ENGINE_CHECK(view.update(g.s, 0.2));
+	ENGINE_CHECK_EQ(view.frame(), 0);
+	ENGINE_CHECK_EQ(view.source_line(), 15 + (g.s.script_stop()->line == 16));
+	ENGINE_CHECK(row_named(view, "value") != nullptr);
+	g.no_breakpoints();
+	(void)g.go_on();
+	ENGINE_CHECK(view.update(g.s, 0.3));
+	ENGINE_CHECK(!view.stopped());
+	ENGINE_CHECK(view.frames().empty() && view.values().empty() && view.headline().empty());
+	ENGINE_CHECK(mentions(view.message(), "Break stops"));
+	ENGINE_REQUIRE(g.s.pause());
+	ENGINE_CHECK(view.update(g.s, 0.4));
+	ENGINE_CHECK(mentions(view.message(), "paused"));
+}
+
+ENGINE_TEST(a_stop_at_an_error_shows_the_error_and_a_newer_text_is_said)
+{
+	const std::string failing = "local S = {}\nfunction S:tick()\n\tlocal a = nil\n\terror('no\\nway')\nend\nreturn S\n";
+	Game g({{"S", failing}});
+	g.add("A");
+	g.s.set_break_on_script_error(true);
+	ScriptDebugView view;
+	g.play_to_stop();
+	view.update(g.s, 0);
+	ENGINE_CHECK(mentions(view.headline(), "Stopped at S:4 (script error)"));
+	ENGINE_CHECK(mentions(view.headline(), "way"));
+	ENGINE_CHECK_EQ(view.source_line(), 4); // Of the script's function, not of error() itself.
+	ENGINE_CHECK(!view.running_text_older());
+	ENGINE_REQUIRE(g.s.save_script(g.script("S"), "--\n" + failing));
+	view.follow(g.s);
+	view.update(g.s, 0.01);
+	ENGINE_CHECK(view.running_text_older());
+	ENGINE_CHECK_EQ(view.source(), failing); // What runs, not what the file holds.
+}
+
+ENGINE_TEST(a_click_sets_a_breakpoint_where_a_stop_can_be)
+{
+	Game g({{"S", "local S = {}\nfunction S:tick()\n\t-- a comment\n\n\tself.n = 1\n\tself.m = 2\nend\nreturn S\n"}});
+	g.add("A");
+	const std::string script = "/Game/Scripts/S";
+	ScriptDebugView view;
+	view.update(g.s, 0);
+	// Asked for at a comment: at the next line with code, and kept there.
+	const auto moved = view.toggle_breakpoint(g.s, script, 3);
+	ENGINE_REQUIRE(moved);
+	ENGINE_CHECK(moved.value().set);
+	ENGINE_CHECK_EQ(moved.value().line, 5);
+	ENGINE_CHECK((lines_wanted(g.s) == std::vector<int>{5}));
+	ENGINE_CHECK(view.update(g.s, 0.01));
+	auto marks = view.marks(script);
+	ENGINE_REQUIRE(marks.size() == 1);
+	ENGINE_CHECK(marks[0].line == 5 && marks[0].person && !marks[0].agent && marks[0].stops && !marks[0].conditional);
+	// Again at the comment: there is one already.
+	ENGINE_REQUIRE(view.toggle_breakpoint(g.s, script, 3));
+	ENGINE_CHECK((lines_wanted(g.s) == std::vector<int>{5}));
+	// Where nothing stops is refused with the reason, and nothing changes.
+	const auto top = view.toggle_breakpoint(g.s, script, 1);
+	ENGINE_REQUIRE(!top);
+	ENGINE_CHECK(mentions(top.error().message, "while the script loads"));
+	const auto nowhere = view.toggle_breakpoint(g.s, script, 400);
+	ENGINE_REQUIRE(!nowhere);
+	ENGINE_CHECK(mentions(nowhere.error().message, "no code"));
+	ENGINE_CHECK((lines_wanted(g.s) == std::vector<int>{5}));
+	// A condition takes the place of the one there; one that does not read changes nothing.
+	ENGINE_REQUIRE(view.set_condition(g.s, script, 3, "self.n == 1"));
+	ENGINE_CHECK((g.s.wanted_breakpoints(script, Owner::Person) == std::vector<EditorSession::ScriptBreakpoint>{{5, "self.n == 1"}}));
+	ENGINE_CHECK(!view.set_condition(g.s, script, 5, "self.n = 1"));
+	ENGINE_CHECK((g.s.wanted_breakpoints(script, Owner::Person) == std::vector<EditorSession::ScriptBreakpoint>{{5, "self.n == 1"}}));
+	// An agent's at the same line is another one: the person's click takes only their own.
+	ENGINE_REQUIRE(g.s.set_script_breakpoints(script, {{5, {}}, {6, {}}}, Owner::Agent));
+	view.update(g.s, 0.02);
+	marks = view.marks(script);
+	ENGINE_REQUIRE(marks.size() == 2);
+	ENGINE_CHECK(marks[0].person && marks[0].agent && !marks[0].conditional); // The agent's always stops.
+	ENGINE_CHECK(!marks[1].person && marks[1].agent);
+	const auto off = view.toggle_breakpoint(g.s, script, 5);
+	ENGINE_REQUIRE(off);
+	ENGINE_CHECK(!off.value().set);
+	ENGINE_CHECK(lines_wanted(g.s).empty());
+	ENGINE_CHECK((lines_wanted(g.s, Owner::Agent) == std::vector<int>{5, 6}));
+	view.remove(g.s, script, 6, Owner::Agent);
+	ENGINE_CHECK((lines_wanted(g.s, Owner::Agent) == std::vector<int>{5}));
+	// What each was reached and stopped is in its row, a condition that cannot be compared too.
+	ENGINE_REQUIRE(view.set_condition(g.s, script, 6, "self.nothing.there < 3"));
+	g.play_to_stop();
+	(void)g.go_on();
+	view.update(g.s, 10);
+	ENGINE_REQUIRE(view.breakpoints().size() == 2);
+	ENGINE_CHECK(view.breakpoints()[0].owner == Owner::Person); // Theirs first.
+	ENGINE_CHECK(mentions(view.breakpoints()[0].why, "could not be compared"));
+	ENGINE_CHECK_EQ(view.breakpoints()[0].text, std::string("S:6  if self.nothing.there < 3"));
+	ENGINE_CHECK(mentions(view.breakpoints()[1].use, "reached 1, stopped 1"));
+	// The counts are looked at again four times a second, not every frame.
+	for (int i = 0; i < 3 && !g.s.script_stop(); ++i) g.tick();
+	(void)g.go_on();
+	g.s.clear_script_breakpoints(Owner::Person);
+	ENGINE_REQUIRE(g.s.set_script_breakpoints(script, {{5, "self.n == 100"}}, Owner::Agent));
+	view.update(g.s, 20);
+	const auto use = view.breakpoints()[0].use;
+	g.tick(3);
+	view.update(g.s, 20.01);
+	ENGINE_CHECK_EQ(view.breakpoints()[0].use, use);
+	view.update(g.s, 20.5);
+	ENGINE_CHECK(view.breakpoints()[0].use != use);
+}
+
+ENGINE_TEST(a_persons_breakpoints_follow_their_lines_and_an_agents_do_not)
+{
+	Game g;
+	g.add("A");
+	const std::string script = "/Game/Scripts/S";
+	ENGINE_REQUIRE(g.s.set_script_breakpoints(script, {{4, {}}, {5, "self.count >= 0"}}));
+	ENGINE_REQUIRE(g.s.set_script_breakpoints(script, {{6, {}}}, Owner::Agent));
+	ScriptDebugView view;
+	view.update(g.s, 0);
+	// Edited, not running: the saved text is the one they go by.
+	ENGINE_REQUIRE(g.s.save_script(g.script("S"), "--\n--\n" + counter));
+	view.follow(g.s);
+	ENGINE_CHECK((g.s.wanted_breakpoints(script, Owner::Person) == std::vector<EditorSession::ScriptBreakpoint>{{6, {}}, {7, "self.count >= 0"}}));
+	ENGINE_CHECK((lines_wanted(g.s, Owner::Agent) == std::vector<int>{6}));
+	ENGINE_CHECK(view.take_notes().empty());
+	// While stopped the running text counts, and it is replaced when the tick has ended.
+	view.update(g.s, 1);
+	g.play_to_stop();
+	view.update(g.s, 2);
+	ENGINE_REQUIRE(g.s.save_script(g.script("S"), counter));
+	view.follow(g.s);
+	ENGINE_CHECK((lines_wanted(g.s) == std::vector<int>{6, 7}));
+	view.update(g.s, 2.1);
+	ENGINE_CHECK(view.running_text_older());
+	// A step on: what is shown is what runs, not what the file holds.
+	ENGINE_CHECK(g.go_on(Resume::Over) == Went::Stopped);
+	view.update(g.s, 2.2);
+	ENGINE_CHECK_EQ(view.source_line(), 7);
+	ENGINE_CHECK_EQ(view.source(), "--\n--\n" + counter);
+	g.s.clear_script_breakpoints(Owner::Agent);
+	while (g.s.script_stop()) (void)g.go_on();
+	view.follow(g.s);
+	ENGINE_CHECK((lines_wanted(g.s) == std::vector<int>{4, 5}));
+	g.tick();
+	ENGINE_CHECK_EQ(g.s.script_stop_text(), std::string("S:4"));
+	while (g.s.script_stop()) (void)g.go_on();
+	// One whose line is gone goes with it, and that is said.
+	std::string cut = counter;
+	const std::string line = "\tlocal before = self.count\n";
+	cut.replace(cut.find(line), line.size(), "");
+	cut.replace(cut.find("self.hp = before"), 16, "self.hp = 1");
+	view.update(g.s, 3);
+	view.update(g.s, 3.01);
+	ENGINE_REQUIRE(g.s.save_script(g.script("S"), cut));
+	view.update(g.s, 3.02); // The run took it: noticed at once, not when files are looked at again.
+	ENGINE_CHECK((lines_wanted(g.s) == std::vector<int>{4}));
+	const auto notes = view.take_notes();
+	ENGINE_REQUIRE(notes.size() == 1);
+	ENGINE_CHECK(mentions(notes[0], "S:4 went with its line"));
+	ENGINE_CHECK(view.take_notes().empty());
+}
+
+// The run takes a changed file and runs ticks in one update: the breakpoints have moved in between, with no frame drawn.
+ENGINE_TEST(no_tick_runs_a_new_text_with_breakpoints_at_the_old_lines)
+{
+	// Line 7 never runs. With three lines on top it is the `if`, which always does.
+	const std::string text = "local S = {}\nfunction S:start() self.n = 0 end\nfunction S:tick()\n\tself.n = self.n + 1\n\tself.m = self.n\n\tif self.n < 0 then\n\t\tself.dead = 1\n\tend\nend\nreturn S\n";
+	const std::string longer = "--\n--\n--\n" + text;
+	Game g({{"S", text}});
+	const auto id = g.add("A");
+	ScriptDebugView view;
+	g.s.on_script_texts_changed = [&] { view.follow(g.s); };
+	g.at(7);
+	view.update(g.s, 0);
+	ENGINE_REQUIRE(g.s.play());
+	g.tick(3);
+	view.update(g.s, 0.1);
+	// By another program, seen by the update that then runs ticks.
+	write_file(g.file("S"), longer);
+	for (int i = 0; i < 6; ++i) g.s.update(100ms);
+	ENGINE_CHECK(g.s.script_stop() == nullptr);
+	ENGINE_CHECK((lines_wanted(g.s) == std::vector<int>{10}));
+	ENGINE_CHECK(g.number(id, "n") > 10);
+	// The other way about: one that is reached is not missed in the first tick.
+	g.at(8);
+	view.update(g.s, 0.2);
+	while (g.s.script_stop()) (void)g.go_on();
+	g.no_breakpoints();
+	g.tick(2);
+	g.at(8);
+	view.update(g.s, 0.3);
+	write_file(g.file("S"), text);
+	g.s.update(500ms);
+	ENGINE_CHECK_EQ(g.s.script_stop_text(), std::string("S:5"));
+	// At a stop the text waits for the tick's end, which `continue_script` runs; the next tick stops at the line's new place.
+	ENGINE_REQUIRE(g.s.save_script(g.script("S"), longer));
+	ENGINE_CHECK((lines_wanted(g.s) == std::vector<int>{5}));
+	ENGINE_CHECK(g.go_on() == Went::GoesOn);
+	ENGINE_CHECK((lines_wanted(g.s) == std::vector<int>{8}));
+	g.tick();
+	ENGINE_CHECK_EQ(g.s.script_stop_text(), std::string("S:8"));
+	// Changed while editing and played before anything was drawn.
+	ENGINE_REQUIRE(g.s.stop());
+	view.update(g.s, 0.4);
+	write_file(g.file("S"), text);
+	g.play_to_stop();
+	ENGINE_CHECK_EQ(g.s.script_stop_text(), std::string("S:5"));
+}
+
+ENGINE_TEST(a_persons_breakpoints_are_remembered_and_an_agents_are_not)
+{
+	Folder settings, other;
+	const auto file = settings.path / "breakpoints.txt";
+	const std::string script = "/Game/Scripts/S", quoted = "self.name == \"a \\\"b\\\"\"";
+	write_file(other.path / "Assets" / "Scripts" / "S.lua", counter);
+	Game g({{"S", counter}, {"T", counter}});
+	{
+		RememberedBreakpoints remembered(file);
+		ENGINE_CHECK(remembered.sync(g.s).empty());
+		ENGINE_CHECK(!fs::exists(file)); // Nothing to remember.
+		ENGINE_REQUIRE(g.s.set_script_breakpoints(script, {{5, quoted}, {6, {}}}));
+		ENGINE_REQUIRE(g.s.set_script_breakpoints("/Game/Scripts/T", {{4, {}}}));
+		ENGINE_REQUIRE(g.s.set_script_breakpoints(script, {{4, {}}}, Owner::Agent));
+		g.s.set_break_on_script_error(true);
+		ENGINE_CHECK(remembered.sync(g.s).empty());
+		ENGINE_CHECK_EQ(remembered.of(g.folder.path).size(), std::size_t{3});
+		ENGINE_CHECK(!mentions(read_file(file), "\"/Game/Scripts/S\" 4"));
+		ENGINE_CHECK(!fs::exists(g.folder.path / "breakpoints.txt"));
+	}
+	// The next session, and another project in it: each has its own.
+	fs::remove(g.file("T"));
+	{
+		EditorSession s;
+		RememberedBreakpoints remembered(file);
+		ENGINE_REQUIRE(s.open_project(g.folder.path));
+		const auto said = remembered.sync(s);
+		ENGINE_REQUIRE(said.size() == 1);
+		ENGINE_CHECK(mentions(said[0], "The breakpoints in T are not set again"));
+		ENGINE_CHECK((s.wanted_breakpoints(script, Owner::Person) == std::vector<EditorSession::ScriptBreakpoint>{{5, quoted}, {6, {}}}));
+		ENGINE_CHECK(s.wanted_breakpoints(script, Owner::Agent).empty());
+		ENGINE_CHECK(!s.break_on_script_error(Owner::Person));
+		// One is taken away; T's, whose script may be back, stay in the file.
+		ENGINE_REQUIRE(s.set_script_breakpoints(script, {{6, {}}}));
+		ENGINE_CHECK(remembered.sync(s).empty());
+		ENGINE_CHECK_EQ(remembered.of(g.folder.path).size(), std::size_t{2});
+		ENGINE_REQUIRE(s.open_project(other.path));
+		ENGINE_CHECK(remembered.sync(s).empty());
+		ENGINE_CHECK(s.wanted_breakpoints(script, Owner::Person).empty());
+		ENGINE_REQUIRE(s.set_script_breakpoints(script, {{8, {}}}));
+		ENGINE_CHECK(remembered.sync(s).empty());
+		ENGINE_CHECK_EQ(remembered.of(other.path).size(), std::size_t{1});
+		ENGINE_CHECK_EQ(remembered.of(g.folder.path).size(), std::size_t{2});
+		// All removed: the project is not in the file any more.
+		s.clear_script_breakpoints(Owner::Person);
+		ENGINE_CHECK(remembered.sync(s).empty());
+		ENGINE_CHECK(remembered.of(other.path).empty());
+	}
+	// Those of a script that is gone are set again when it is back, beside what was set there meanwhile, or removed with the others.
+	{
+		const auto points = [](const EditorSession& s) { return s.wanted_breakpoints("/Game/Scripts/T", Owner::Person); };
+		EditorSession s;
+		RememberedBreakpoints remembered(file);
+		ENGINE_REQUIRE(s.open_project(g.folder.path));
+		ENGINE_CHECK_EQ(remembered.sync(s).size(), std::size_t{1});
+		ENGINE_CHECK(remembered.missing());
+		ENGINE_REQUIRE(s.rescan_assets());
+		ENGINE_CHECK(remembered.sync(s).empty()); // Said once.
+		write_file(g.file("T"), counter);
+		ENGINE_REQUIRE(s.rescan_assets());
+		ENGINE_CHECK(remembered.sync(s).empty());
+		ENGINE_CHECK(!remembered.missing());
+		ENGINE_CHECK((points(s) == std::vector<EditorSession::ScriptBreakpoint>{{4, {}}}));
+		ENGINE_CHECK_EQ(remembered.of(g.folder.path).size(), std::size_t{2});
+		fs::remove(g.file("T"));
+	}
+	{
+		EditorSession s;
+		RememberedBreakpoints remembered(file);
+		ENGINE_REQUIRE(s.open_project(g.folder.path));
+		ENGINE_CHECK_EQ(remembered.sync(s).size(), std::size_t{1});
+		remembered.forget_missing();
+		ENGINE_CHECK(!remembered.missing());
+		ENGINE_CHECK(remembered.sync(s).empty());
+		ENGINE_CHECK_EQ(remembered.of(g.folder.path).size(), std::size_t{1}); // S's.
+		RememberedBreakpoints next(file);
+		EditorSession again;
+		ENGINE_REQUIRE(again.open_project(g.folder.path));
+		ENGINE_CHECK(next.sync(again).empty()); // No warning any more.
+	}
+	// Lines that do not read are skipped, and another file is not taken for one.
+	const auto folder = remote::escape_bytes(fs::weakly_canonical(other.path).generic_string(), false);
+	write_file(file, "ENGINE_BREAKPOINTS 1\nat \"/Game/Scripts/S\" 3 \"\"\nproject \"" + folder + "\"\nat \"/Game/Scripts/S\" x \"\"\nat \"/Game/Scripts/S\" 0 \"\"\nwhat\nat \"/Game/Scripts/S\" 6 \"\"\n");
+	RememberedBreakpoints broken(file);
+	ENGINE_REQUIRE(broken.of(other.path).size() == 1);
+	ENGINE_CHECK_EQ(broken.of(other.path)[0].point.line, 6);
+	write_file(file, "ENGINE_BREAKPOINTS 2\nproject \"" + folder + "\"\nat \"/Game/Scripts/S\" 6 \"\"\n");
+	ENGINE_CHECK(broken.of(other.path).empty());
+}
+
+ENGINE_TEST(an_agent_cannot_run_the_users_debugger_commands)
+{
+	Game g;
+	g.add("A");
+	Tools t(g.s);
+	CommandRegistry registry;
+	int ran = 0;
+	for (auto command : default_command_table()) {
+		const auto id = command.id;
+		ENGINE_REQUIRE(registry.add(std::move(command)));
+		ENGINE_REQUIRE(registry.bind(id, [&] { ++ran; }));
+	}
+	t.host.commands = &registry;
+	for (const char* id : {"Debug.Continue", "Debug.StepInto", "Debug.ToggleBreakpoint", "Debug.BreakOnErrors", "Debug.ClearBreakpoints"}) {
+		const auto said = t.call("command_run", std::string("{\"id\":\"") + id + "\"}");
+		ENGINE_CHECK(said.starts_with("! "));
+		ENGINE_CHECK(mentions(said, "debug_breakpoints and debug_continue"));
+	}
+	ENGINE_CHECK_EQ(ran, 0);
+}
+
 // ---- The real editor, closed while stopped ----
 
 #if defined(ENGINE_EDITOR_EXE)
@@ -1847,5 +2292,112 @@ ENGINE_TEST(a_hidden_editor_closed_while_stopped_ends_cleanly)
 	const auto wrong = test::run_child(fs::path(ENGINE_EDITOR_EXE).wstring(), {L"--hidden", L"--config-dir", (folder.path / "cfg").wstring(), L"--break-at", L"S"}, {}, {}, 60000);
 	ENGINE_CHECK_EQ(wrong.exit_code, DWORD(1));
 	ENGINE_CHECK(mentions(wrong.err, "--break-at takes a script and a line"));
+}
+
+// The session of slice 3d's evidence by clicks and keys, in the hidden editor: they are given to ImGui alone, so nothing of the
+// user's mouse, keyboard or focus is used (Tests/RealInput/milestone13_scripts.ps1 does it with those).
+ENGINE_TEST(a_debugging_session_by_clicks_and_keys_keeps_unsaved_text)
+{
+	const Folder folder;
+	const auto script = folder.path / "Assets" / "Scripts" / "S.lua";
+	// With a function that the tick calls at line 7, for a step into it and out again.
+	std::string text = counter;
+	text.replace(text.find("before\nend"), 6, "before\n\tself:note()");
+	text.replace(text.find("return S"), 0, "function S:note()\n\tself.noted = self.count\nend\n");
+	write_file(script, text);
+	{
+		EditorSession s;
+		ENGINE_REQUIRE(s.open_project(folder.path));
+		const auto made = s.execute(commands::CreateEntity{"A", {}, 0, 0, {}});
+		ENGINE_REQUIRE(made);
+		ENGINE_REQUIRE(s.assign_script(made.value().created.front(), s.assets().front().id));
+		ENGINE_REQUIRE(s.save(folder.path / "one.scene"));
+	}
+	const auto work = [&](const std::string& steps, std::vector<std::wstring> more = {}) {
+		write_file(folder.path / "steps.txt", steps);
+		std::vector<std::wstring> arguments{L"--hidden", L"--config-dir", (folder.path / "cfg").wstring(), L"--project", folder.path.wstring(), L"--scene",
+			(folder.path / "one.scene").wstring(), L"--ui-map", (folder.path / "map.txt").wstring(), L"--ui-steps", (folder.path / "steps.txt").wstring()};
+		arguments.insert(arguments.end(), more.begin(), more.end());
+		return test::run_child(fs::path(ENGINE_EDITOR_EXE).wstring(), arguments, {}, {}, 90000);
+	};
+	const std::vector<std::wstring> opened{L"--select", L"A", L"--run", L"Window.ScriptEditor"};
+	const auto run = work(R"(# The script, by its asset.
+double_click Asset.Scripts/S.lua
+expect script_open=/Game/Scripts/S
+# A line typed above and not saved: the click is on the typed line 6, which is line 5 of what runs.
+click Script.Text
+key Ctrl+Home
+type --
+key Enter
+expect script_unsaved=1
+click Script.Break.6
+expect first_breakpoint=S:5
+expect breakpoints_mine=1
+# F9 takes the one at the cursor's line, and sets it again.
+click Script.Text
+key Ctrl+Home
+key Down
+key Down
+key Down
+key Down
+key Down
+key F9
+expect breakpoints_mine=0
+key F9
+expect first_breakpoint=S:5
+click Play.Simulate
+expect debug_stop=S:5
+expect debug_panel=1
+expect debug_older=0
+expect script_unsaved=1
+# Keys, in the Script Editor and in the panel.
+click Script.Text
+key F10
+expect debug_stop=S:6
+click Debug.Text
+key F11
+expect debug_stop=S:7
+key F11
+expect debug_stop=S:12
+key Shift+F11
+expect debug_stop=S:8
+expect debug_stops=5
+# A value opens and closes.
+click Debug.Value.self
+key F5
+expect debug_stop=S:5
+expect debug_stops=6
+# The buttons of the panel.
+click Debug.StepOver
+expect debug_stop=S:6
+click Debug.StepOut
+expect script_unsaved=1
+click Debug.BreakOnErrors
+expect break_on_errors=1
+# A condition by the right mouse button, in the panel's own column.
+expect debug_panel=1
+right_click Debug.Breakpoint.0
+click Breakpoint.Condition
+type self.count == 6
+key Enter
+expect breakpoint_conditions=1
+expect breakpoints_mine=1
+click Debug.Continue
+expect debug_stop=S:5
+click Debug.Breakpoint.0.Remove
+expect breakpoints=0
+click Debug.Continue
+expect debug_stop=-
+click Play.Stop
+expect script_unsaved=1
+)", opened);
+	ENGINE_REQUIRE(run.started);
+	ENGINE_CHECK(!run.timed_out);
+	if (run.exit_code != 0) test::report_failure(__FILE__, __LINE__, "exit " + std::to_string(run.exit_code) + ": " + run.err);
+	ENGINE_CHECK_EQ(read_file(script), text); // Nothing was saved by any of it.
+	// A step that cannot be done is a failure, and only a hidden editor takes steps.
+	const auto wrong = work("key NoSuchKey\n");
+	ENGINE_CHECK_EQ(wrong.exit_code, DWORD(1));
+	ENGINE_CHECK(mentions(wrong.err, "step 1"));
 }
 #endif

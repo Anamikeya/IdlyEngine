@@ -39,6 +39,8 @@ namespace context {
 inline constexpr std::string_view global = "Global", viewport = "Viewport", outliner = "Outliner", details = "Details", asset_browser = "AssetBrowser";
 // The Script Editor, whose text area has the keyboard while one types in it (Milestone 6).
 inline constexpr std::string_view script_editor = "ScriptEditor";
+// The debugger's keys (Milestone 13): asked in the Script Debugger and in the Script Editor.
+inline constexpr std::string_view script_debugger = "ScriptDebugger";
 // Keys held while flying with RMB. Never dispatched: the camera reads them, so the same keys can mean something else otherwise.
 inline constexpr std::string_view flying = "Flying";
 // Asked first while something is running, so Esc can mean "stop" there and "deselect" otherwise.
@@ -126,6 +128,10 @@ public:
 };
 // Whether something other than a shortcut reads this command's keys: it has no use in a palette or console.
 inline bool read_directly(const CommandInfo &info) noexcept { return info.context == context::flying || info.context == context::held; }
+// The contexts a key is asked in, the nearest first, for resolve() and cheat_sheet(). While something runs, its keys come first.
+// The viewport answers while the mouse is over it, other panels when they have the keyboard; but the debugger's keys follow the
+// keyboard before the viewport's, or a mouse left over the view would make F11 maximize it instead of stepping.
+std::vector<std::string_view> context_stack(bool playing, std::string_view hovered, std::string_view focused);
 // Every command the editor has, as data. The UI binds behavior to these by ID.
 std::vector<CommandInfo> default_command_table();
 // Mouse gestures, which belong to the camera and gizmo state machines rather than to chords, so they cannot be rebound yet.

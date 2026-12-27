@@ -270,6 +270,16 @@ The editor records it in every Play (Milestone 13): calls, time, Lua instruction
 **Window > Script Performance** shows it, during Play and after Stop (`docs/EDITOR_GUIDE.md`, "Write scripts"); an MCP client
 asks with `script_profile` (`docs/MCP.md`, "What scripts cost"); the player writes it at the end of its `--perf-log`. Recording changes nothing a script can see.
 
+## Stopping a script
+
+The editor can stop a script between two lines, show its values and go on line by line (Milestone 13): in the **Script Debugger**
+panel (`docs/EDITOR_GUIDE.md`, "Stopping in a script") or over MCP (`docs/MCP.md`, "Debugging a script"). The player and the phone cannot.
+
+- A script cannot tell that it was stopped: the run ends as one that was not (tested with 100 stops). The two exceptions are a script that overflows
+  Lua's stack, which does so some calls earlier while there is a breakpoint anywhere, and one that asks for the memory in use or has weak tables (reasoned).
+- Nothing stops in a coroutine, while a script loads, or in an `on_stop` that the engine calls. An error inside a coroutine is shown at the line that resumed it.
+- Values can be read, not changed. A condition compares one value with a constant (`self.hp < 10`) and runs no code of yours: no function is called and no `__index` function either.
+
 ## What the checker finds
 
 The engine has a checker of its own that reads a script without running it (Milestone 13). A finding is advice. It never

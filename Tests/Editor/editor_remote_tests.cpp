@@ -2152,6 +2152,95 @@ ENGINE_TEST(an_agent_debugs_a_script_in_a_hidden_editor)
 }
 #endif
 
+// Milestone 13, slice 3e: a stop is shared (decision 11), so one at the user's own breakpoint opens the Script Debugger for them though a
+// client's step ran into it; one at the client's does not. And a script a client writes while the game runs takes the user's
+// breakpoint along before a tick runs it.
+#if defined(ENGINE_EDITOR_EXE)
+ENGINE_TEST(the_users_breakpoint_reached_by_an_agents_step_opens_the_debugger)
+{
+	const auto folder = scratch("debug_shared"), discovery = folder / "mcp", project = folder / "project", state_log = folder / "game.log";
+	std::filesystem::create_directories(discovery);
+	std::filesystem::create_directories(project / "Assets" / "Scripts");
+	// Line 7 never runs; with three lines on top it is the `if`, which always does.
+	const std::string body = "local S = {}\\nfunction S:start() self.n = 0 end\\nfunction S:tick()\\n\\tself.n = self.n + 1\\n\\tself.m = self.n\\n\\tif self.n < 0 then\\n\\t\\tself.dead = 1\\n\\tend\\nend\\nreturn S\\n";
+	const std::string quoted = "\"" + body + "\"", longer = "\"--\\n--\\n--\\n" + body + "\"";
+	{
+		const auto text = remote::parse_json(quoted);
+		ENGINE_REQUIRE(text);
+		std::ofstream(project / "Assets" / "Scripts" / "S.lua", std::ios::binary) << text.value().as_string();
+		EditorSession s;
+		ENGINE_REQUIRE(s.open_project(project));
+		const auto made = s.execute(commands::CreateEntity{"A", {}, 0, 0, {MeshComponent{BuiltinMesh::Cube}, {}, {}}});
+		ENGINE_REQUIRE(made);
+		ENGINE_REQUIRE(s.assign_script(made.value().created.front(), s.assets().front().id));
+		ENGINE_REQUIRE(s.save(project / "one.scene"));
+	}
+	engine::test::BackgroundChild editor(std::filesystem::path(ENGINE_EDITOR_EXE).wstring(),
+		{L"--hidden", L"--config-dir", (folder / "cfg").wstring(), L"--mcp", L"--mcp-dir", discovery.wstring(), L"--project", project.wstring(), L"--scene", (project / "one.scene").wstring(),
+			L"--game-log", state_log.wstring(), L"--break-at", L"/Game/Scripts/S:5 if self.n == 1200", L"--break-at", L"/Game/Scripts/S:7"},
+		(folder / "editor.log").wstring());
+	ENGINE_REQUIRE(editor.started);
+	const auto file = discovery / (std::to_string(editor.pid()) + ".json");
+	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(90);
+	while (!std::filesystem::exists(file) && editor.running() && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+	if (!std::filesystem::exists(file)) engine::test::report_failure(__FILE__, __LINE__, "The hidden editor never allowed MCP control: " + read_file(folder / "editor.log"));
+	ENGINE_REQUIRE(std::filesystem::exists(file));
+	engine::test::TalkingChild client(relay.wstring(), {L"--discovery-dir", discovery.wstring(), L"--project", project.wstring()});
+	ENGINE_REQUIRE(client.started);
+	int number = 0;
+	const auto ask = [&](const std::string &tool, const std::string &arguments = "{}") {
+		const auto line = client.ask("{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(++number) + ",\"method\":\"tools/call\",\"params\":{\"name\":\"" + tool + "\",\"arguments\":" + arguments + "}}");
+		auto read = remote::rpc::read_message(line);
+		ENGINE_REQUIRE(std::holds_alternative<remote::rpc::Message>(read));
+		const auto &message = std::get<remote::rpc::Message>(read);
+		const Json *text = (*message.result.find("content"))[0].find("text");
+		const std::string said = text ? text->as_string() : std::string();
+		if (!(*message.result.find("isError") == Json(false))) engine::test::report_failure(__FILE__, __LINE__, tool + ": " + said);
+		return said;
+	};
+	// The first line of the log with that many stops says what the panel did at the last of them.
+	const auto panel_at_stop = [&](int stops) {
+		const std::string wanted = " debug_stops=" + std::to_string(stops) + " ";
+		for (const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20); std::chrono::steady_clock::now() < end; std::this_thread::sleep_for(std::chrono::milliseconds(20))) {
+			const auto text = read_file(state_log);
+			const auto at = text.find(wanted);
+			if (at == std::string::npos || text.find("\r\n", at) == std::string::npos) continue;
+			const auto from = text.rfind('\n', at) + 1;
+			const auto line = text.substr(from, text.find("\r\n", at) - from);
+			return mentions(line, " debug_panel=1") ? 1 : mentions(line, " debug_panel=0") ? 0 : -1;
+		}
+		return -2;
+	};
+	ask("debug_breakpoints", R"({"script":"Scripts/S.lua","breakpoints":[{"line":5,"condition":"self.n == 600"}]})");
+	ask("play");
+	ask("pause");
+	const auto step_to_stop = [&] {
+		for (int i = 0; i < 6; ++i)
+			if (const auto said = ask("step", R"({"ticks":300})"); mentions(said, "S:5")) return said;
+		return std::string();
+	};
+	ENGINE_CHECK(mentions(step_to_stop(), "\"you\""));
+	ENGINE_CHECK_EQ(panel_at_stop(1), 0);
+	ENGINE_CHECK(mentions(ask("debug_continue", R"({"how":"over"})"), "S:6")); // The end of the agent's own step: nobody's breakpoint.
+	ENGINE_CHECK_EQ(panel_at_stop(2), 0);
+	ask("debug_continue", R"({"how":"out"})");
+	ENGINE_CHECK(mentions(step_to_stop(), "\"the user\""));
+	ENGINE_CHECK_EQ(panel_at_stop(3), 1);
+	// Said once, by the tool.
+	ENGINE_CHECK(!mentions(ask("log_read", R"({"limit":500})"), "\"Stopped at S:"));
+	// Running again: each write is taken and may be followed by a tick at once.
+	ask("debug_continue", R"({"how":"continue"})");
+	ask("play");
+	for (int i = 0; i < 60; ++i) ask("script_write", "{\"asset\":\"Scripts/S.lua\",\"text\":" + (i % 2 ? quoted : longer) + ",\"confirm\":true}");
+	const auto state = ask("debug_state");
+	if (mentions(state, "stopped_at")) engine::test::report_failure(__FILE__, __LINE__, "It stopped where the user has no breakpoint: " + state);
+	ENGINE_CHECK(mentions(read_file(state_log), " first_breakpoint=S:8 ")); // They moved, and back.
+	ENGINE_CHECK(editor.running());
+	editor.stop();
+	std::filesystem::remove_all(folder);
+}
+#endif
+
 // Milestone 11 slice 3a: an Animator's Graph through entity_get and entity_set, one undo step each way, and the entities
 // asset_info says use the graph.
 ENGINE_TEST(an_animators_graph_is_set_through_entity_set_as_one_undo_step)

@@ -186,6 +186,47 @@ ENGINE_TEST(conflicts_are_found_in_overlapping_contexts_only) {
 	ENGINE_CHECK(r.conflicts("V.Two", key("Q")).empty());
 }
 
+ENGINE_TEST(the_debuggers_keys_work_in_its_two_panels_only) {
+	CommandRegistry r;
+	std::string ran;
+	bool can_step = true;
+	for (auto command : default_command_table()) {
+		const auto id = command.id;
+		ENGINE_REQUIRE(r.add(std::move(command)));
+		ENGINE_REQUIRE(r.bind(id, [&ran, id] { ran = id; }, id.starts_with("Debug.Step") ? std::function<bool()>([&] { return can_step; }) : std::function<bool()>{}));
+	}
+	const auto pressed = [&](const char *chord, bool playing, std::string_view hovered, std::string_view focused, InputBlock block = {}) {
+		ran.clear();
+		(void)r.dispatch(key(chord), context_stack(playing, hovered, focused), block);
+		return ran;
+	};
+	InputBlock typing;
+	typing.text_input = true;
+	const std::pair<const char *, const char *> keys[] = {{"F5", "Debug.Continue"}, {"F9", "Debug.ToggleBreakpoint"}, {"F10", "Debug.StepOver"}, {"F11", "Debug.StepInto"}, {"Shift+F11", "Debug.StepOut"}};
+	for (const auto &[chord, id] : keys) {
+		for (const auto panel : {context::script_editor, context::script_debugger}) {
+			ENGINE_CHECK_EQ(pressed(chord, true, {}, panel), std::string(id));
+			ENGINE_CHECK_EQ(pressed(chord, false, panel, panel), std::string(id));
+			ENGINE_CHECK_EQ(pressed(chord, true, panel, panel, typing), std::string(id)); // Their text has the keyboard.
+			ENGINE_CHECK_EQ(pressed(chord, true, context::viewport, panel), std::string(id)); // The mouse was left over the view.
+		}
+		for (const auto panel : {context::viewport, context::outliner, context::details, context::asset_browser, std::string_view{}})
+			ENGINE_CHECK(!pressed(chord, true, context::viewport, panel).starts_with("Debug."));
+		// The mouse over a panel does not give it the keys: the keyboard does.
+		ENGINE_CHECK(!pressed(chord, true, context::script_debugger, context::outliner).starts_with("Debug."));
+	}
+	ENGINE_CHECK_EQ(pressed("F11", false, context::viewport, context::outliner), std::string("Viewport.Maximize"));
+	// The ways out of a running game keep their keys.
+	ENGINE_CHECK(pressed("Esc", true, {}, context::script_debugger).starts_with("Play."));
+	// With nothing to step the key is what it is elsewhere.
+	can_step = false;
+	ENGINE_CHECK(!pressed("F11", false, context::viewport, context::script_editor).starts_with("Debug."));
+	using Stack = std::vector<std::string_view>;
+	ENGINE_CHECK((context_stack(false, {}, {}) == Stack{}));
+	ENGINE_CHECK((context_stack(true, context::viewport, context::viewport) == Stack{context::playing, context::viewport}));
+	ENGINE_CHECK((context_stack(false, context::viewport, context::script_editor) == Stack{context::script_debugger, context::viewport, context::script_editor}));
+}
+
 // ---- Keymap files ----
 ENGINE_TEST(keymap_saves_only_overrides_and_loads_them_back) {
 	CommandRegistry r;

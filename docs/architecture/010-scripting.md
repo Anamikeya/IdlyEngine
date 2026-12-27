@@ -260,7 +260,7 @@ says what each number means; `src/script_recorder.h` does the adding).
 
 ## Stopping in a script (Milestone 13, part 3)
 
-So far this is the runtime's half (slice 3a). Nothing in the editor uses it yet.
+The runtime's half first (slices 3a and 3b), then the editor's (3c to 3e).
 
 - **Two halves.** `engine_scripting`, which the player links, has a pointer to a `DebugHook` that is null
   (`script_debug_hook.h`), `watch()` and `abort_calls()`. `ScriptDebugger` (`script_debugger.h`), with the breakpoints, the
@@ -287,6 +287,16 @@ So far this is the runtime's half (slice 3a). Nothing in the editor uses it yet.
   (measured; `a_stack_overflow_comes_earlier_when_armed` holds the difference). So look at an endless recursion with break on
   error, which looks at no line. And one that asks for the memory in use (`collectgarbage`) or has weak tables: the stack can
   grow earlier, which moves a collection (reasoned).
+- **The editor stops on a stack of its own** (slice 3c). While the debugger is armed a tick runs on a Windows fiber (`TickFiber.hpp`,
+  editor only) with its caller's floating-point mode; at a stop the thread goes back to the editor's stack, which draws and answers
+  as ever, and everything that would change the run is refused (`EditorSession::not_stopped`).
+- **Breakpoints have an owner** (3d), the person or an agent: a list each for every script, one stop for both. The session keeps the lines as they were
+  given and places them by the text that runs.
+- **What the panel shows is `ScriptDebugView`** (3e), which needs no window. It reads the stop again only when there is another, or when something is opened. It
+  also moves the person's breakpoints with their lines when a text changes: by comparing the two texts line by line, not by watching what is
+  typed, so a change by another program counts too. The session calls it before it
+  places breakpoints by a new text (`on_script_texts_changed`), so no tick runs that text with the breakpoints at the old lines. An agent's stay where it put them, as it can count lines itself. `RememberedBreakpoints` keeps the person's in their settings folder.
+- **The debugger's keys** are a context of their own, asked before the viewport's when the Script Editor or the Script Debugger has the keyboard (`context_stack`).
 
 ## The checker
 
@@ -318,5 +328,5 @@ seven kinds of correct script with a false finding, now in `script_check_tests`.
 
 ## Not built
 
-Node graphs (Blueprints), a step debugger with breakpoints, construction scripts that run while editing, networked
+Node graphs (Blueprints), construction scripts that run while editing, networked
 scripts and scripted editor tools (D11). One Lua state runs every script of a session on the main thread.

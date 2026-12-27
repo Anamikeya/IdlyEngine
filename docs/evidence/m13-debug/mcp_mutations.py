@@ -9,6 +9,7 @@ ctypes.windll.kernel32.SetErrorMode(0x0001 | 0x0002)
 log = sys.argv[1]
 build = "build-m8-windows-msvc-release"
 session, tools, server = (f"Engine/Editor/src/{name}.cpp" for name in ("EditorSession", "RemoteTools", "McpServer"))
+view = "Engine/Editor/src/ScriptDebugView.cpp" # Since slice 3e: why a breakpoint stops elsewhere, for the tools and the panel.
 commands, ui = "Engine/Editor/src/ui/CommandUI.cpp", "Engine/Editor/src/ui/EditorUI.cpp"
 writer, table = "Engine/Remote/src/json_writer.cpp", "Engine/Remote/src/tools.cpp"
 debug, hidden, remote = ["editor_debug_tests"], ["editor_remote_tests", "--run", "an_agent_debugs_a_script_in_a_hidden_editor"], ["remote_tests"]
@@ -34,7 +35,7 @@ parts = [
 	("the person's break goes too", debug, session, "    if (std::ranges::find(break_asked_, true) == break_asked_.end()) debugger_", "    debugger_"),
 	("command_run is not refused", debug, tools, "        if (auto free = s.not_stopped(); !free && !runs_while_stopped(id)) return ToolResult::error(free.error().message);\n", ""),
 	("commands_list does not say so", debug, tools, "            else if (auto free = s.not_stopped(); !free && !runs_while_stopped(info.id)) entry", "            else if (auto free = s.not_stopped(); false) entry"),
-	("a command more is allowed", debug, tools, '"Window.ScriptPerformanceRecent",\n    };', '"Window.ScriptPerformanceRecent", "Edit.HideSelected", "Edit.Duplicate", "Edit.Delete",\n    };'),
+	("a command more is allowed", debug, tools, '"Window.ScriptPerformanceRecent", "Window.ScriptDebugger",\n    };', '"Window.ScriptPerformanceRecent", "Window.ScriptDebugger", "Edit.HideSelected", "Edit.Duplicate", "Edit.Delete",\n    };'),
 	("debug_continue is refused at a stop", debug, tools, '"debug_breakpoints", "debug_continue"};', '"debug_breakpoints"};'),
 	("debug_breakpoints is refused at a stop", debug, tools, '"command_run", "debug_breakpoints", ', '"command_run", '),
 	("into steps over", debug, tools, 'how == "into" ? Resume::Into', 'how == "into" ? Resume::Over'),
@@ -49,8 +50,8 @@ parts = [
 	("bytes are not escaped in paths", debug, tools, '{"path", remote::escape_bytes(value.path, false)}', '{"path", value.path}'),
 	("a text is cut within a character", debug, writer, "0xc0) == 0x80) --end;", "0xc0) == 0x100) --end;"),
 	("a cut is not told", debug, tools, '    if (cut) note("cut");\n', ""),
-	("a line that moved is not told", debug, tools, "point.place.spot == Spot::Moved)", "false)"),
-	("on_stop is not told", debug, tools, "        if (point.place.on_stop) {", "        if (false) {"),
+	("a line that moved is not told", debug, view, "point.place.spot == Spot::Moved)", "false)"),
+	("on_stop is not told", debug, view, "    if (point.place.on_stop) why", "    if (false) why"),
 	("a condition's failures are not told", debug, tools, '        if (point.use.failed) result.set("failed", point.use.failed);\n', ""),
 	("why a condition failed is not told", debug, tools, "        if (!point.use.problem.empty()) put_text", "        if (false) put_text"),
 	("the older running text is not told", debug, tools, '            if (report.running_text_older) entry.set("running_text_older", true);\n', ""),
@@ -58,7 +59,7 @@ parts = [
 	("a refused call sets the switch", debug, tools, "        std::string script;\n        if (arguments.find(\"script\")) {", "        std::string script;\n        if (on_error) s.set_break_on_script_error(on_error->as_bool(), Owner::Agent);\n        if (arguments.find(\"script\")) {"),
 	("a stop is in no tool's log line", debug, tools, '        return ", stopped at " + s.script_stop_line();', "        return {};"),
 	("a stop in a tool's line is logged again", hidden, ui, "    void stop_logged() override { ui.stops_logged = ui.session.script_stops(); }\n", ""),
-	("a stop between frames is not logged", hidden, commands, "    if (std::exchange(stops_logged, stops_seen) == stops_seen) return;", "    if (true) return;"),
+	("a stop between frames is not logged", hidden, commands, "    if (!logged) log(Severity::Info, \"Stopped at \"", "    if (false) log(Severity::Info, \"Stopped at \""),
 	("the last backslash is not doubled", remote, writer, "if (backslashes && u == '\\\\') out += '\\\\';", ""),
 	("bytes are cut out", remote, writer, "        if (!length) out += '\\\\', out += std::to_string(u);", "        if (!length) out += '\\\\';"),
 	("a tool is said to only read", remote, table, 'R"(},"required":["how"],"additionalProperties":false})",\n             true, true}', 'R"(},"required":["how"],"additionalProperties":false})",\n             false, true}'),

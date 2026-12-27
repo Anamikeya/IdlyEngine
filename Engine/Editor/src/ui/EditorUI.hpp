@@ -16,6 +16,7 @@
 #include <engine/editor/RecentProjects.hpp>
 #include <engine/editor/RemoteTools.hpp>
 #include <engine/editor/ScriptCheckView.hpp>
+#include <engine/editor/ScriptDebugView.hpp>
 #include <engine/editor/ScriptProfileView.hpp>
 #include <engine/runtime/project_templates.h>
 #include <engine/renderer/DesktopRenderer.hpp>
@@ -182,6 +183,7 @@ struct EditorUI {
     std::string effect_fields() const;
     // Registers every command and binds its behavior; throws if the table and the bindings disagree.
     void bind_commands();
+    static std::optional<ImGuiKey> imgui_key(Key key);
     void load_keymap();
     void save_keymap();
     // Set by the host before NewFrame, which is where Esc closes a popup: that press must not also act as a shortcut.
@@ -202,6 +204,7 @@ struct EditorUI {
     void finish_rebind();
     void move_selection_to_root();
     explicit EditorUI(EditorSession &s, renderer::DesktopRenderer &r, GameInput &g, GLFWwindow *w);
+    ~EditorUI();
     bool scroll_console = false, scroll_message_log = false;
     // Into the log only. Most messages are this: the user is looking at what they just did.
     void log(std::string text, LogLink link = {});
@@ -243,7 +246,7 @@ struct EditorUI {
     bool playing() const { return session.play_state() != PlayState::Editing; }
     // A script is stopped half way through a tick (Milestone 13): the run is only looked at until it goes on.
     bool stopped() const { return session.script_stop() != nullptr; }
-    void go_on_from_stop();
+    void go_on_from_stop(scripting::Resume how = scripting::Resume::Continue);
     // After each update: a new stop gives the mouse back and says where it is.
     void watch_script_stop();
     std::uint64_t stops_seen = 0, stops_logged = 0; // EditorSession::script_stops() then.
@@ -360,6 +363,44 @@ struct EditorUI {
     // how many took over 0.5 ms.
     std::uint64_t script_profile_refreshes = 0, script_profile_over = 0;
     std::chrono::nanoseconds script_profile_refresh_time{0}, script_profile_longest{0};
+    // ---- The Script Debugger panel and the breakpoint column (Milestone 13, slice 3e; ScriptDebugPanel.cpp) ----
+    ScriptDebugView script_debug;
+    std::unique_ptr<RememberedBreakpoints> remembered_breakpoints; // In the settings folder; none in test runs.
+    void bind_debug_commands();
+    void script_debug_panel();
+    void debug_source(float height);
+    void debug_stack();
+    void debug_values(float height);
+    void debug_breakpoints();
+    std::string script_debug_fields() const;
+    // Each frame, whatever is shown: the person's breakpoints are given back, follow their lines, and are kept.
+    void watch_breakpoints();
+    std::unique_ptr<TextEditor> debug_text; // The stopped script, read-only: what is typed in the Script Editor is never touched.
+    std::uint64_t debug_text_shown = ~std::uint64_t(0); // The view's source_revision() in it.
+    std::string debug_text_from;                        // The text in it.
+    float debug_rows_height = 300;                      // Of the panel's parts that do not stretch, last frame.
+    bool debug_text_focused = false;                    // It has the keyboard: Ctrl+C is its, not the scene's.
+    void show_script_line(const std::string &script, int line);
+    // What a text with a column draws beside its lines, made before it is rendered, and the click it got.
+    struct ColumnLine { int line = 0; BreakpointMark mark; bool stopped = false; };
+    std::vector<ColumnLine> column_lines;
+    const char *column_name = ""; // For the UI map: "Script" or "Debug".
+    int column_clicked = 0, column_menu = 0;
+    void draw_column(TextEditor::Decorator &line);
+    // Sets, takes away or opens the menu of the breakpoint at a line of a script's judged text.
+    void toggle_breakpoint(const std::string &script, int line);
+    void open_breakpoint_menu(const std::string &script, int line);
+    void breakpoint_menu();
+    std::string menu_script, menu_error;
+    int menu_line = 0;
+    bool menu_requested = false;
+    std::array<char, 512> menu_condition{};
+    // The Script Editor's side: its column for this frame, a click in it, F9 at its cursor.
+    void script_column();
+    void toggle_script_line(int typed_line, bool menu);
+    // Longest frame of the panel, for --perf-log, and how many it was drawn in.
+    std::chrono::nanoseconds script_debug_longest{0};
+    std::uint64_t script_debug_frames = 0;
     std::optional<std::pair<std::size_t, float>> event_drag; // An event's time being dragged: its index and value.
     std::array<char, 33> event_name{'s', 't', 'e', 'p'};
     float animation_blend = 0.2f;
@@ -506,6 +547,8 @@ struct EditorUI {
     // The Animation panel floats, closed until asked for: the right-hand dock's tabs would no longer fit.
     bool show_effect = true, show_animation = false, focus_animation = false, show_horde = false, focus_horde = false;
     bool show_script_profile = false, focus_script_profile = false; // Floats too, closed until asked for: its table is wide.
+    // Beside the Inspector, closed until a script is stopped. Raised: in front of the other tabs without taking the keyboard.
+    bool show_debugger = false, focus_debugger = false, raise_debugger = false;
     bool show_script = false, focus_script = false;
     // ---- The Script Editor (Milestone 6, D9): one script at a time, its text as typed, checked as it is. It opens
     // animation graphs too (Milestone 11), checked as they would be read ----
@@ -532,6 +575,12 @@ struct EditorUI {
         int go_to = 0;                                       // A line to show when next drawn, 1-based; 0 for none.
         int go_to_column = 1;                                // The byte of that line to put the cursor at, 1-based.
         bool focused = false;                                // The text area has the keyboard this frame.
+        // The breakpoint column's: where the lines of the text breakpoints are judged by are in what is typed.
+        std::vector<int> lines;
+        std::string lines_from;                              // That text, ...
+        std::size_t lines_undo = ~std::size_t(0);            // ... and what was typed then.
+        double lines_at = 0;                                 // When to look at that text again (ImGui time).
+        std::uint64_t lines_breakpoints = 0, lines_texts = 0; // Revisions of the breakpoints and the running texts then.
     } script_edit;
     // Errors scripts made in Play, by script name, newest last and a few each: markers in the Script Editor until saved.
     std::map<std::string, std::vector<scripting::ScriptError>, std::less<>> script_problems;
@@ -540,7 +589,7 @@ struct EditorUI {
     std::string pending_layout; // ImGui settings to load before the next frame.
     std::string saved_panels;   // Which panels were open when settings were last saved.
     // Their names in editor.ini, in panel_flags()' order. New ones go at the end: a saved layout tells them by place.
-    static constexpr std::array panel_keys{"toolbar", "hierarchy", "inspector", "lighting", "material", "assets", "console", "message_log", "effect", "animation", "script", "horde", "script_performance"};
+    static constexpr std::array panel_keys{"toolbar", "hierarchy", "inspector", "lighting", "material", "assets", "console", "message_log", "effect", "animation", "script", "horde", "script_performance", "script_debugger"};
     std::array<bool *, panel_keys.size()> panel_flags();
     void layout_dialog();
     std::vector<std::string> saved_layouts() const;

@@ -110,6 +110,7 @@ bool EditorUI::load_script_text(assets::AssetId id) {
     e.text->SetTabSize(4);
     // The widget skips a closing bracket it added only when it is typed at once: typing "f(x)" would give "f(x))".
     e.text->SetCompletePairedGlyphs(false);
+    if (!e.graph) e.text->SetLineDecorator(3, [this](TextEditor::Decorator &row) { draw_column(row); }); // Breakpoints (Milestone 13).
     e.text->SetText(text.value());
     e.saved_undo = e.seen_undo = e.text->GetUndoIndex();
     e.file_time = written_at(session.script_file(id));
@@ -140,6 +141,8 @@ void EditorUI::save_open_script() {
     // Errors Play reported were about the old text.
     script_problems.erase(script_name);
     e.markers_stale = true;
+    script_debug.follow(session); // Your breakpoints go with their lines; in Play they did as the run took the text.
+    e.lines_at = 0;
 }
 
 void EditorUI::open_script_externally() {
@@ -161,9 +164,11 @@ void EditorUI::script_findings_list() {
     ImGui::SetItemTooltip("From the script checker, which reads the text without running it. Advice: saving, Play and packaging work all the same.\n"
                           "Click a row to go there. A comment on the line above silences one: ---@diagnostic disable-next-line: <code>");
     mark("Script.Findings");
-    // A few rows at a time, and in a low panel fewer: the text keeps the room.
+    // A few rows at a time, close together, and in a low panel fewer: the text keeps the most room.
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {ImGui::GetStyle().ItemSpacing.x, px(1)});
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {ImGui::GetStyle().WindowPadding.x, px(3)});
     const float row_height = ImGui::GetTextLineHeightWithSpacing(), padding = ImGui::GetStyle().WindowPadding.y * 2;
-    const float room = std::max(1.0f, std::floor((ImGui::GetContentRegionAvail().y / 3 - padding) / row_height));
+    const float room = std::max(2.0f, std::floor((ImGui::GetContentRegionAvail().y * 0.4f - padding) / row_height));
     const float shown = std::min({float(e.finding_rows.size()), 5.0f, room});
     if (ImGui::BeginChild("##script-findings", {0, shown * row_height + padding}, ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar)) {
         ImGuiListClipper clipper;
@@ -186,6 +191,7 @@ void EditorUI::script_findings_list() {
             }
     }
     ImGui::EndChild();
+    ImGui::PopStyleVar(2);
 }
 
 void EditorUI::script_editor() {
@@ -319,19 +325,30 @@ void EditorUI::script_editor() {
         mark("Script.Graph");
     }
     if (!e.graph && e.declares) {
-        ImGui::TextDisabled("Properties:");
-        if (e.declares->properties.empty()) { ImGui::SameLine(); ImGui::TextDisabled("none"); }
-        for (const auto &p : e.declares->properties) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("%s (%s)", p.name.c_str(), scripting::to_string(scripting::type_of(p.default_value)));
-        }
+        // One line that wraps, for a low dock: the functions, which are links, then the properties, the rest of many in a tip.
         ImGui::TextDisabled("Functions:");
         if (e.declares->callbacks.empty()) { ImGui::SameLine(); ImGui::TextDisabled("none the engine calls"); }
         for (const auto &f : e.declares->callbacks) {
-            ImGui::SameLine();
+            flow(f.c_str(), true);
             if (ImGui::TextLink(f.c_str())) if (const int line = definition_line(*e.text, f)) e.go_to = line;
             mark("Script.Function." + f);
         }
+        constexpr std::size_t shown = 4;
+        const auto &properties = e.declares->properties;
+        std::string names = properties.empty() ? "Properties: none" : "Properties:", all;
+        for (std::size_t i = 0; i < properties.size(); ++i) {
+            const std::string one = properties[i].name + " (" + scripting::to_string(scripting::type_of(properties[i].default_value)) + ")";
+            if (i < shown) names += " " + one;
+            all += (i ? "\n" : "") + one;
+        }
+        if (properties.size() > shown) names += " +" + std::to_string(properties.size() - shown) + " more";
+        flow(names.c_str(), true);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("%s", names.c_str());
+        ImGui::PopStyleColor();
+        if (properties.size() > shown) ImGui::SetItemTooltip("%s", all.c_str());
+        mark("Script.Properties");
+        if (!e.finding_rows.empty()) flow(e.findings_line.c_str(), true);
     }
     if (!e.problem.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.45f, 0.35f, 1));
@@ -360,10 +377,14 @@ void EditorUI::script_editor() {
         e.go_to = 0;
         e.go_to_column = 1;
     }
+    script_column();
+    column_clicked = column_menu = 0;
     ImGui::PushFont(code_font(), 0); // Null keeps the interface's font.
     e.text->Render("##script-text", ImGui::GetContentRegionAvail());
     ImGui::PopFont();
     mark("Script.Text");
+    if (const int line = std::exchange(column_clicked, 0)) toggle_script_line(line, false);
+    if (const int line = std::exchange(column_menu, 0)) toggle_script_line(line, true);
     // The text area is a child window: focused while it is and the panel itself is not.
     e.focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) && !ImGui::IsWindowFocused();
     ImGui::End();

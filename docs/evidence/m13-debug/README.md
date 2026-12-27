@@ -199,3 +199,36 @@ between frames (reasoned). No target. The PC was quiet: its load was 6 to 8 % in
 **Broken on purpose:** all 49 are noticed. Ten were added after the review, with the tests for them, and the five whose code had changed ran again; the 34 others ran before those changes. Three were not at first (who decides on errors, `out` as `over`, a text cut within a character) and made a test stricter or a new one; two did not build and were written anew. `mcp_mutations.txt` has the later result of those that ran twice.
 
 **Not tried here:** Claude Code itself as the client (the test speaks its protocol), a person and an agent at one stop (tested in the session only), a device (the Android build has no warnings).
+
+# Slice 3e: the panel, the breakpoint column and the keys
+
+Run 2026-12-27 on the same PC (Ryzen 7 5800X, RTX 3080), Release, `build-m8-windows-msvc-release`. No window was shown: the editor ran with `--hidden`. Nobody's mouse or keyboard was used.
+
+| File | What it is |
+|---|---|
+| `panel_output.txt` | `editor_debug_tests`, all 49 cases, the test of the debugger's keys in `editor_ux_tests`, and that of a shared stop in `editor_remote_tests` |
+| `panel_mutations.py`, `panel_mutations.txt` | Forty-eight parts broken on purpose, one at a time, and the tests that failed for each |
+| `panel_bench.py`, `panel_bench.txt` | What a frame of the editor takes while a script is stopped, beside the same scene playing |
+| `panel_capture.py` | Makes the captures below, at the window's 2160x1350 with the default dock sizes |
+| `debugger_stopped.png`, `debugger_error.png`, `debugger_older.png`, `debugger_not_stopped.png` | The panel at a breakpoint; at an error; with the script saved again meanwhile and an MCP client's breakpoints (blue); with nothing stopped |
+| `findings_room.png` | The Script Editor's list of findings: three rows and six lines of text, where `../m13-check/editor_findings.png` had one row |
+
+**The same session by mouse and keys, unsaved text kept: met with clicks and keys given to ImGui alone, in a hidden editor; not yet with a real mouse and keyboard.** `a_debugging_session_by_clicks_and_keys_keeps_unsaved_text` opens the script, types a line above and
+does not save, sets a breakpoint by a click in the column, Simulates, and is stopped; steps with F10 in the Script Editor and F11 in the panel, there also into a function and out of it with Shift+F11; goes on with F5 and the buttons; gives a condition by the right button; removes the breakpoint; and stops. The
+typed text is still there and unsaved after each part, and the file is as it was, byte for byte. This shows what the panels do with a click or a key. That Windows delivers them is for `Tests/RealInput/milestone13_scripts.ps1`, which was **written and
+not run**; its steps were tried once the same hidden way, all but closing the editor and starting it again.
+
+**A frame at most 16.7 ms while stopped: met, the longest was 5.11 ms** of 30,587 in five runs of 10 s, stopped at line 56 of the Physics Shooter's Gate with both panels open. Medians: 1.63 ms a frame, 3.28 for the 99th percentile; the same scene playing took
+1.70 and 3.42, the longest 5.31. The debugger's panel takes 0.046 ms of it, at most 0.252. The PC was not quiet: its load was 46 % before and 62 % after. (A series before the review's fixes, at 19 to 40 %: the longest 4.33 of 29,852.) A hidden window does not wait for the screen.
+
+**The captures were looked at.** At first the panel was a little taller than its dock and scrolled as a whole, with its last line cut; the text and the values now share exactly what the rows leave. The stopped line's number could not be read on bright yellow. `self`, open and long, hid the
+function's own values, which now come first. Left as it is: with five tabs in the right dock each title is cut short ("Scri...").
+
+**Broken on purpose:** all 48 are noticed. Eight were added after the review, with the tests for them, and two whose code or test had changed ran again. Eight others were not at first, or did not build, and made a test stricter or were written anew. Three more lines were found on the way: two were not needed and are gone, and the third read the breakpoints' counts every frame, once there had been a stop, instead of four times a
+second. `mcp_mutations.py` was adapted to the code this slice moved or changed: four of its parts, which ran again and are noticed.
+
+**After the review** three things were mended. A script changed by another program or a client while the game runs took its breakpoints along only when the next frame was drawn, so ticks of that same update could stop at the old line (seen in the hidden editor: a stop
+at `S:7`, whose breakpoint was then at `S:10`); now they move before a tick runs the new text. The Script Debugger stayed closed when a client's step ran into the person's own breakpoint. The remembered breakpoints of a script that is gone could not be removed; now Remove All Breakpoints
+forgets them, and they are set when the script is back. A fourth has no test of its own: the column compared the sum of two revisions, which can stay the same while both change (reasoned), and now compares each.
+
+**Not tried here:** a real mouse and keyboard, a script with thousands of values open while frames are timed (the list ends at 5,000 rows and is read again only at a stop or a click), another window size.

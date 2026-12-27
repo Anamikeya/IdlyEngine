@@ -896,6 +896,20 @@ part of its README), `m13-profile/` (last part), `m13-agent/` and `m13-builds/`.
   `failed` and `problem` still start anew when anyone changes the script's breakpoints, which `docs/MCP.md` now says: kept, they would tell of a text that was since replaced.
 - Twelve new tests; each of 49 parts was broken once, and a test failed for it (three only after a test was made stricter or added). No warnings on Windows or Android (not run on a device). **Full suite 1,385 of 1,385** (1,373 before) in 62 s, the reference JSON and Dead Signal in it.
 
+**Slice 3e, the panel, the breakpoint column and the keys: done 2026-12-27.** Evidence in `docs/evidence/m13-debug/` (its sixth part). Ryzen 7 5800X, RTX 3080, Release; the editor only with `--hidden`.
+- **What there is:** the Script Debugger panel (the stopped script as it runs, stack, values that open, breakpoints, buttons), the column beside the Script Editor's line numbers, `F5`, `F9`, `F10`, `F11` and `Shift+F11` in these two panels, conditions by the
+  right mouse button, break on errors. `ScriptDebugView` makes what they show, without a window; `RememberedBreakpoints` keeps the person's in `breakpoints.txt` of their settings folder, the last 20 projects.
+- **The same session by mouse and keys, unsaved text kept: met by clicks and keys given to ImGui in a hidden editor** (`--ui-steps`, new, for tests). **Not yet with a real mouse:** `Tests/RealInput/milestone13_scripts.ps1` is written, for all three panels of this milestone, and not run.
+- **A frame at most 16.7 ms while stopped: met,** the longest of 30,587 was 5.11 ms; the panel takes 0.046 ms. The PC's load was 46 to 62 %.
+- **The list of findings** has three rows where it had one: functions, properties and the count of warnings take fewer lines, and the list may take 0.4 of the height.
+- **Choices.** A person's breakpoints follow their lines when a text changes, found by comparing the two texts; one whose line is deleted goes, with a line in the Message Log; an agent's stay where it put them. A click where no code is sets the next line that has some.
+  A typed line that is not saved cannot have one. The keyboard decides whose `F11` it is, before the mouse over the viewport. The panel does not open for a stop that only an agent asked for. A person may remove an agent's breakpoints. The switch for errors is not remembered.
+  `command_run` refuses every `Debug.` command: they act as the user. `--break-at` takes a condition too.
+- **Found while testing:** the counts of the breakpoints were read every frame once there had been a stop (fixed). A stop puts the panel in front of the Inspector, in the same dock; a capture of a named panel (`--panel`) brings that one back.
+- **Mended after the review:** a script changed by another program or a client in Play ran its first ticks with the breakpoints at the old lines (they now move before a tick runs the new text, `on_script_texts_changed`); the panel stayed closed when a client's step ran into the
+  person's own breakpoint; the remembered breakpoints of a script that is gone could not be removed, and were not set when it came back; the column compared the sum of two revisions. The real-input script and the hidden session now press `Shift+F11`; 3d's `mcp_mutations.py` runs again.
+- Eleven new tests; each of 48 parts was broken once, and a test failed for it (some only after a test was made stricter). No warnings on Windows or Android (not run on a device). **Full suite 1,396 of 1,396** (1,385 before) in 65 s, the reference JSON and Dead Signal in it.
+
 Not checked while drafting: what a clock read costs on this PC, script costs since Milestone 12's library charges,
 fibers in practice, how sol2's plain functions treat extra arguments, how LuaLS does on our scripts, the web claims
 (sizes and licences), the lines marked *(once)*, and anything on the phone.

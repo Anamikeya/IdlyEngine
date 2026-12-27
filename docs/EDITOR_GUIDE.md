@@ -287,8 +287,9 @@ the reference: what a script declares, what the engine calls, and what a script 
    shown in red with its line, and its line is marked. What the script checker advises (Milestone 13), such as a
    misspelled name of the engine, is listed in amber above the text, and its lines are marked amber: click a row to go
    there. The list follows the project too: name the missing action in Project Settings and its row goes. Advice stops nothing: such a script is saved, played and packaged like any other, and Play says once in the
-   Message Log how many warnings the scripts it runs have. The properties and functions it declares are listed above the
-   text; click a function to go to it. **Ctrl+S** saves the script while its text has the keyboard; elsewhere it saves
+   Message Log how many warnings the scripts it runs have. The functions and properties it declares are listed above the
+   text; click a function to go to it, and rest the pointer on **Properties** for all of them. Beside the line numbers is the column for
+   breakpoints ("Stopping in a script", below). **Ctrl+S** saves the script while its text has the keyboard; elsewhere it saves
    the scene. **Find** (or Ctrl+F in the text) finds and replaces. **Revert** goes back to the saved text.
 3. Select an entity and choose **Add Component > Script**, with the script selected in the Asset Browser, or drop the
    script on the Script field. Details then shows a field for each property; the arrow beside one takes it back to the
@@ -329,23 +330,58 @@ it went to. The table has a row for each script; click a column to sort by it.
 
 ### Stopping in a script
 
-The editor can stop a script between two of its lines, half way through a tick (Milestone 13). An MCP client such as Claude Code
-can set breakpoints, step and read values (`docs/MCP.md`, "Debugging a script"). There is no panel or key for it yet;
-`engine_editor --break-at /Game/Scripts/Gate:12` (repeatable) sets a breakpoint of your own at the start.
+The editor can stop a script between two of its lines, half way through a tick (Milestone 13).
+
+1. In the **Script Editor**, click beside a line's number, or press `F9` on the line. A red dot is a breakpoint. A line without code
+   has none: it goes to the next that has some. Where nothing can stop, a note says why.
+2. Press Play or Simulate. When the line is about to run, the game stops and the **Script Debugger** opens, a tab beside the
+   Inspector (also **Window > Script Debugger**). A yellow arrow marks the line.
+3. Look at the values, step, or go on.
+
+| Key | Button | What it does |
+|---|---|---|
+| `F5` | Continue | Goes on to the next stop |
+| `F10` | Over | To the next line, past the functions this one calls |
+| `F11` | Into | To the next line of any script |
+| `Shift+F11` | Out | On until this function has returned |
+| `F9` | | Sets or removes a breakpoint at the cursor's line |
+| | Break | In a running game: stops at the next line any script runs |
+
+The keys work in the Script Editor and in the Script Debugger only, whichever has the keyboard; `F11` elsewhere still maximizes the
+viewport. In a paused game `F10`, `F11` and `Shift+F11` run the next tick up to its first script line.
+
+- **The text** in the panel is the script as it runs, and cannot be changed there. What you have typed in the Script Editor and not saved is
+  never touched. **Edit** opens the script there at the line.
+- **Stack:** the functions that called each other, the innermost first. Click one for its line and its values.
+- **Values:** the function's own, then `self`, then what it has from outside and the globals. The arrow opens a table or an entity; a long table comes a hundred at a
+  time. Rest the pointer on a value for its type and its whole text. Values can only be read.
+- **A condition:** right-click the column, or a breakpoint in the panel's list: `self.hp < 10`, `self.open == true`, `self.target ~= nil`. One value by its path, one comparison and
+  a constant. Its dot has a bar in it.
+- **Break on errors** stops where a script's error happens when nothing in the script catches it. It is off each time the editor starts.
+- **Breakpoints** lists everyone's, with how often each was reached and stopped. Click one to go there, **x** removes it. Blue ones are an MCP client's
+  (`docs/MCP.md`, "Debugging a script"); a hollow one stops nowhere, and its tip says why.
+- **Breakpoints follow their lines.** Two lines typed above one move it down by two; one whose line you delete goes with it, and the Message
+  Log says so. They go by the text that runs, else by the saved one, so a line you have just typed can have one once the script is saved. A client's stay at the line it gave.
+- **Yours are remembered** for each project (the last 20), in `breakpoints.txt` of your own editor settings, never in the project. A client's are not.
+  Those of a script that is gone wait: the Message Log says so when the project opens, and they are set again once the script is back and the assets are rescanned. **Remove All Breakpoints** in the command palette forgets them too.
+- **Nothing stops in a coroutine,** while a script loads, or in an `on_stop` that the engine calls.
+
+`engine_editor --break-at "/Game/Scripts/Gate:12 if self.hp < 10"` (repeatable; the condition may be left out) sets a breakpoint of your own at the start.
 
 While a script is stopped, the window's title, the toolbar and the viewport say where, `STOPPED at Gate:12`, and the mouse is free.
 
-- **Continue**, where Play's button is, goes on. `Alt+P` does the same.
+- **Continue**, where Play's button is, goes on. `Alt+P` does the same outside a text.
 - **Stop, Restart** and closing the editor work: the rest of that tick runs without its scripts, no error is counted for them, and
   their `on_stop` runs as ever. `Esc` stops too; it does not pause.
 - You can look at everything: select, move the camera, read values. With one entity selected, the Inspector shows what its
   script has made of each property at that line, `Now 3`, under the value the scene gives it. What a script keeps besides its
-  properties is in no panel yet.
+  properties is in the Script Debugger.
 - Everything that would change the game, the scene, the project or its assets is refused: "stopped at Gate:12; continue or
   stop first". Keys and mouse for the game are dropped, and what was held is let go when the tick ends.
 - You can save a script. The running game takes it once the stopped tick has ended; until then a breakpoint's place is
-  that of the text that runs, which is then said to be older than the file.
+  that of the text that runs, which the Script Debugger then says is older than the file.
 - A step that comes to the end of the tick leaves the game paused.
+- The Script Debugger opens for a stop at your own breakpoint, also when a client let the game run into it. It does not open for a stop that only a client asked for.
 - The Message Log says where and why it stopped: `breakpoint set over MCP`, `script error, break set over MCP` and `break asked for over MCP` are a client's. You may go on from it, and a client may go on from
   yours. Turning **Edit > Allow MCP Control** off removes a client's breakpoints, its break on errors and a break it asked for, and leaves yours.
 

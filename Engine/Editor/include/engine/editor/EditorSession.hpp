@@ -692,6 +692,23 @@ public:
     Result<BreakpointReport> set_script_breakpoints(std::string_view script, std::vector<ScriptBreakpoint>, BreakpointOwner owner = BreakpointOwner::Person);
     BreakpointReport script_breakpoints(std::string_view script) const; // Everyone's; by package name.
     std::vector<std::string> scripts_with_breakpoints() const; // Anyone's.
+    // One owner's of a script as they were given, by package name: no text is read, unlike script_breakpoints().
+    std::vector<ScriptBreakpoint> wanted_breakpoints(std::string_view script, BreakpointOwner owner) const;
+    // Grows whenever breakpoints, where they are placed, or a switch for errors may have changed.
+    std::uint64_t breakpoints_revision() const { return breakpoints_revision_; }
+    // Of a script or module by package name: what the run has loaded, and what its file holds. Neither for one that is gone.
+    struct ScriptTexts {
+        std::optional<std::string> running, saved;
+        // The one breakpoints are judged by.
+        const std::optional<std::string> &judged() const { return running ? running : saved; }
+        bool operator==(const ScriptTexts &) const = default;
+    };
+    ScriptTexts script_texts(std::string_view script) const;
+    // Grows whenever a running text may have changed; 0 while nothing with scripts runs.
+    std::uint64_t script_texts_revision() const;
+    // Called when the texts breakpoints are judged by may be others, before breakpoints are placed by them and a tick runs them: the
+    // person's can be moved to their lines here (ScriptDebugView::follow). May call set_script_breakpoints(). Unset it before what it uses goes.
+    std::function<void()> on_script_texts_changed;
     void clear_script_breakpoints(); // Everyone's.
     void clear_script_breakpoints(BreakpointOwner owner);
     // All the owner asked for that could still stop a run: the breakpoints, the switch for errors and a break not come to yet.
@@ -1172,7 +1189,7 @@ private:
     static constexpr std::size_t breakpoint_owners = 2;
     std::map<std::string, std::array<std::vector<ScriptBreakpoint>, breakpoint_owners>, std::less<>> breakpoints_; // By script, then owner; never all empty.
     std::array<bool, breakpoint_owners> break_on_error_{}, break_asked_{}; // The latter until the next stop.
-    std::uint64_t script_stops_ = 0;
+    std::uint64_t script_stops_ = 0, breakpoints_revision_ = 0;
     std::vector<BreakpointOwner> stopped_by_; // Of the latest stop.
     std::uint64_t texts_placed_ = 0; // The runtime's texts_revision() they were placed by.
     // For the end of the stopped tick: a pause asked for, a reload that waits, input that was dropped.

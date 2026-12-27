@@ -48,3 +48,10 @@ the last backslash is not doubled -> bytes_that_are_no_utf8_are_written_as_lua_w
 bytes are cut out -> bytes_that_are_no_utf8_are_written_as_lua_writes_them
 a tool is said to only read -> tool_table_has_every_tool_of_the_plan_once
 all put back, no test may fail -> NOT NOTICED, NOT NOTICED, NOT NOTICED
+
+Ran again in slice 3e, which moved or changed their code:
+a command more is allowed -> command_run_at_a_stop_runs_only_what_looks, texts_of_any_bytes_reach_the_agent_and_their_paths_come_back
+a line that moved is not told -> debug_breakpoints_says_where_each_stops_or_why_it_cannot
+on_stop is not told -> debug_breakpoints_says_where_each_stops_or_why_it_cannot
+a stop between frames is not logged -> an_agent_debugs_a_script_in_a_hidden_editor
+all put back, no test may fail -> NOT NOTICED, NOT NOTICED, NOT NOTICED
