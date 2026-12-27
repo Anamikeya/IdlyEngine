@@ -30,6 +30,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <set>
@@ -71,7 +72,9 @@ class PlayerGame {
 public:
     // Opens the game's content and its start scene, and shows the start screen with a run waiting behind it.
     // `record_scripts`: every run records what its scripts cost (Milestone 13), for the perf log.
-    static Result<std::unique_ptr<PlayerGame>> open(GameFiles, bool record_scripts = false);
+    // `driver`: PlaySession::Options::driver, for every run (the interaction proof).
+    using DriverMaker = std::function<std::unique_ptr<runtime::RunDriver>(SceneSnapshot &)>;
+    static Result<std::unique_ptr<PlayerGame>> open(GameFiles, bool record_scripts = false, DriverMaker driver = {});
     ~PlayerGame();
     PlayerGame(const PlayerGame &) = delete;
     PlayerGame &operator=(const PlayerGame &) = delete;
@@ -167,6 +170,7 @@ private:
     bool quit_ = false;
     bool interpolate_ = true;
     bool record_scripts_ = false;
+    DriverMaker driver_;
     bool script_costs_kept_ = false; // A run was played before this one: with no script, it had none.
     std::optional<ScriptCostsOfRun> kept_script_costs_;
     std::uint64_t runs_ = 0, sessions_ = 0, frames_ = 0, script_errors_ = 0;

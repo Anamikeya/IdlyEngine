@@ -204,6 +204,7 @@ For development and tests; a person never needs them.
 | `--ui-map <file>` | Where the menus' controls are, for real-input runs |
 | `--capture-dir <folder>` | F12 saves the frame as the GPU drew it, `capture-<n>.ppm`. A screen capture cannot see a fullscreen window, which bypasses the desktop's compositor |
 | `--no-dialogs` | An error that stops the game goes to the log and stderr only |
+| `--interaction-proof` | Milestone 14's proof (slice 1c): plays the project in `interaction-proof\` beside the program at once, with a driver written in C++ for its chair, table, drawer and folder and hints on the screen instead of the HUD. It takes no `--pack` or `--project`; `--headless` works with it. With `--hidden`, `--perf-run` and `--capture-dir` it saves one picture by itself, a second in. The keys are in `docs/evidence/m14-proof/README.md`. It goes when slice 2c replaces it |
 
 ### What scripts cost
 
@@ -338,6 +339,7 @@ same value; nothing in it is a time of day, a path or a timing.
 | `issue_count`, `issues` | What the scene being played could not do (a ragdoll or clip that failed, a script's change that could not be made, a `load_scene` that could not load) and the limits it reached (the horde full, clip events dropped; once each, Milestone 12, fix F5): how many since the scene started, and the newest 64 |
 | `content_problems` | What the last tick's frame could not use from the content, sorted: a missing mesh, texture or material, an animator or emitter that cannot be used, an animator's graph that cannot be read or names a clip its model lacks (listed for as long as the animator keeps that graph), no primary camera, an entity physics could not give a body (`Physics: <name>: <why>`, such as a hull Box3D cannot make, with Box3D's reason, or a model that cannot be used; the first 32 by name, then `Physics: <n> more entities have no body`; Milestone 12, fix F3), more particles alive than a frame draws (`Effects: more than 200000 particles...`; fix F5). The same text as stderr's `Content:` lines, but there each problem is said once while it lasts, and here every line has all that last for that tick |
 | `physics_error` | The physics error that paused the run (empty when none) |
+| `driver` | Only with `--interaction-proof`: what its driver is doing |
 
 Strings are UTF-8; a byte that is not part of valid UTF-8 (from a script's text, for example) is written as U+FFFD.
 

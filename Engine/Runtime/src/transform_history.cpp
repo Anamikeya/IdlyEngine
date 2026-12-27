@@ -59,10 +59,18 @@ Transform TransformHistory::blend(const Transform &a, const Transform &b, double
 
 std::optional<Transform> TransformHistory::drawn_local(const Scene &scene, EntityId id, double alpha) const {
     if (const auto found = moved_.find(id); found != moved_.end()) {
-        // The scene may have moved it since (a host's write between ticks): the scene wins then.
+        // The scene may have moved it since (a host's write between ticks): the scene wins then. Only turned, as a look turns
+        // a camera that the tick turned too (Milestone 14), it goes on through the tick's blend with that turn on top.
         const auto now = scene.local_transform(id);
-        if (!now || *now != found->second.second) return now;
-        return blend(found->second.first, found->second.second, std::clamp(alpha, 0.0, 1.0));
+        const auto &[was, left] = found->second;
+        if (!now || now->position != left.position || now->scale != left.scale) return now;
+        auto drawn = blend(was, left, std::clamp(alpha, 0.0, 1.0));
+        if (now->rotation != left.rotation) {
+            const auto quat = [](const Quaternion &q) { return glm::dquat(q.w, q.x, q.y, q.z); };
+            const auto q = glm::normalize(quat(drawn.rotation) * glm::inverse(quat(left.rotation)) * quat(now->rotation));
+            drawn.rotation = {q.x, q.y, q.z, q.w};
+        }
+        return drawn;
     }
     return scene.local_transform(id);
 }

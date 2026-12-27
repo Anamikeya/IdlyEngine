@@ -445,6 +445,38 @@ ENGINE_TEST(two_bone_ik_puts_the_end_of_a_leg_on_its_target)
 	ENGINE_REQUIRE(static_cast<bool>(system.set_ik(9, {})));
 }
 
+// Milestone 14, slice 1c: a planted foot keeps its place and its turn while the body above it moves and turns.
+ENGINE_TEST(two_bone_ik_gives_the_end_joint_the_turn_it_is_asked_for)
+{
+	assets::MeshSkin leg;
+	leg.joints = {joint("hip", -1, {0, 2, 0}), joint("knee", 0, {0, -1, 0.05f}), joint("ankle", 1, {0, -1, -0.05f}), joint("toe", 2, {0, 0, 0.2f})};
+	const auto rig = rig_of(leg);
+	const auto clips = clips_of(rig, leg, {turn("stand", 3, 0, 0)});
+	AnimationSystem system;
+	auto in = animator(9, clips, "stand");
+	in.world[12] = 10;
+	system.set_animators({&in, 1});
+	TwoBoneIK chain;
+	chain.start = "hip";
+	chain.middle = "knee";
+	chain.end = "ankle";
+	chain.target = {10, 0.5, 0.3};
+	chain.pole = {0, 0, 1};
+	chain.bend_axis = {-1, 0, 0};
+	chain.end_rotation = {0, half, 0, half}; // A quarter turn about +Y: the toe, ahead at +Z, points to +X.
+	ENGINE_REQUIRE(static_cast<bool>(system.set_ik(9, {chain})));
+	system.update(0.016);
+	check_at(system.pose(9), 2, 0, 0.5, 0.3, 2e-3); // The ankle is where it was asked to be all the same.
+	check_at(system.pose(9), 3, 0.2, 0.5, 0.3, 2e-3);
+	// No turn asked for: the ankle goes along with the shin, as before.
+	chain.end_rotation.reset();
+	ENGINE_REQUIRE(static_cast<bool>(system.set_ik(9, {chain})));
+	system.update(0.016);
+	ENGINE_CHECK_NEAR(position(system.pose(9), 3)[0], 0.0, 2e-3);
+	chain.end_rotation = {0, 1, 0, 1}; // Not of unit length.
+	ENGINE_CHECK(!system.set_ik(9, {chain}));
+}
+
 ENGINE_TEST(the_scene_side_restarts_an_animator_only_when_its_authored_clip_changes)
 {
 	const auto clips = arm_clips();

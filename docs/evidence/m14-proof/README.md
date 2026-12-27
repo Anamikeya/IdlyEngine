@@ -1,3 +1,108 @@
+# Milestone 14, slice 1c: the proof
+
+## Try it
+
+In PowerShell:
+
+```powershell
+cd D:\AI\GameEngine-Integration\build-m8-windows-msvc-release\bin
+.\engine_player.exe --interaction-proof
+```
+
+A window opens and you stand in a room with a table and a chair, a chest with one drawer, and a red folder on a low sideboard. There is no menu and nothing to set up. The bottom of the screen always says which keys
+do something just now, and what; in the middle of an action it says what E does then, or what is being done.
+
+| Key | Gamepad | |
+|---|---|---|
+| W A S D | left stick | walk |
+| Mouse | right stick | look round |
+| Shift | press the left stick | walk faster |
+| E | A | do what the first line says: pull the chair out and sit down, sit on the table, open or close the drawer, take or put back the folder. Seated: get up |
+| R | X | pull the chair out, or push it in, without sitting down |
+| V | Y | the other view: from outside, or through your own eyes. Also while seated |
+| Q | right shoulder button | the camera over the other shoulder (from outside only) |
+| Esc | none | pause, settings, quit |
+
+About ten minutes, in this order: walk to the chair, E; look about seated; E or a step to get up; R to push the chair in. Walk to a free edge of the table, E. Go to the chest, E and E again. Take the folder and do the same with it: the
+other hand opens the drawer. Then V, and all of it once more.
+
+**Leaving.** Press E again, or let go of W and press it anew. On the way to something, and until the hand has it, you stop at once. A drawer, a folder or a chair that is in hand is finished first, which takes about a second.
+If that chair was meant to be sat on, it comes out and nobody sits down. Between the chair and the table you step back out. Once you are sitting down you sit, and get up again by yourself; the screen says so.
+
+`proof_hints.jpg` is the first picture with its hints.
+
+## What was measured
+
+2026-12-27 and, after the review, 2026-12-28, windows-msvc-release (GNS on), Ryzen 7 5800X, RTX 3080. Distances, angles and ticks (1/60 s) from `interaction_proof_tests`, which plays plans with keys, pad or touch and no window, so neither the processor nor its load changes them.
+`measured.txt` holds what the tests print.
+
+| Target of the gate | Measured | Test |
+|---|---|---|
+| Feet within 1 cm and 1 degree of the held point, from three starting places, one with the chair pushed in | **0.000 mm and 0.0000 degrees** over 12 starts (the chair pushed in and pulled out, the drawer, three edges of the table). That is the held point, which the driver sets, so it says little; the posed **ankles are 0.462 mm and 0.0000 degrees** at most from where the clip has them on that point | `feet_stand_on_the_held_point_from_three_places` |
+| The palm within 2 cm of the grip while it touches, also as the drawer moves, with 1 and 3 ticks a frame | **5.5 mm at most,** opening the drawer, by either hand; with 3 ticks a frame 5.5 (right) and 1.3 (left), each the worst of three runs a tick apart; 0.000 mm closing it, for the chair and for taking the folder | `the_palm_stays_on_its_grip_while_things_move` |
+| The same drawer with a folder in the left hand, opened by the right | **5.5 mm at most,** by the right hand. The folder goes **5.5 mm** at most into any furniture (a chair's post, walking past it), 0.0 mm in first person, and stays 115 mm from the bones of the legs | the same and `the_folder_goes_through_nothing` |
+| No joint further in a tick, in the world, than 1.5 times the clips' largest step beside the body's own turn and step | **1.32 times at most for legs, 1.29 for the rest;** every action below | `no_joint_jumps_in_any_action` |
+| E pressed while W is held, by keys, pad and touch: goes through and is not left at once | **held by all three:** still seated after 255 ticks with the push on; a new push gets up | `use_pressed_while_walking_goes_through` |
+| The same input twice gives the same state, with and without frames | **the same bytes** in 5 runs, in third person (2,583 ticks) and in first (2,370): 1 and 3 ticks a frame, with and without drawn frames | `the_same_input_gives_the_same_state` |
+
+Times the largest step, by action, without the folder / with it:
+
+| | Arms, body, head | Legs |
+|---|---|---|
+| Pull the chair out and sit down | 1.24 / 1.25 | 0.96 / 0.96 |
+| Get up | 1.20 / 1.20 | 0.77 / 0.77 |
+| Push the chair in | 0.86 / 1.02 | 1.08 / 1.32 |
+| Sit on the table | 1.29 / 1.27 | 1.23 / 1.28 |
+| Open the drawer | 1.00 / 1.20 | 0.84 / 1.06 |
+| Close the drawer | 0.98 / 0.94 | 0.76 / 1.13 |
+| Take the folder, put it back | 0.83, 0.55 | 0.77, 1.24 |
+
+What each is held to: sitting down to `Sitting_Enter`'s 30.3 mm, getting up to `Sitting_Exit`'s 35.3, an action with a reach to `PickUp_Table`'s 85.9, but legs never to that: a step the driver makes is held to a walking leg's 57.1 mm (`Walk_Loop`), and
+the way there to 67.0, a tenth of the jog mixed in. Measured so, the first version missed the target: a shin moved 119.9 mm, 1.83 times. Long steps take longer now.
+
+**Legs and furniture** (`legs_go_through_neither_chair_nor_table`): shins, feet and, at the table, thighs with their thickness against every part of the chair and the table, in and out again, from seven starts. At least **26 mm** of air. Before the review a shin went up to 65 mm into the seat while
+stepping in, and 53 mm into the chair's front leg while shuffling forward. Now they walk on past the seat's corner, turn before they step in, and shuffle with the feet first.
+
+Also held: every action can be left (`sitting_down_can_be_left_all_the_way`: free 7 ticks after a push while the hand takes the chair, 66 while it comes out, 97 between chair and table, 213 while sitting down; in first person 7, 60, 86 and 205), there is a hint at every moment, and getting up asks for room and takes the free side; the other view keeps the seat, the drawer and the folder; the engine's turn of the first-person view is drawn evenly at 41, 60 and 144 frames a second with
+a trembling mouse (169 degrees a second at most and 0.0 backwards. It was 370 with 34 backwards before `TransformHistory` was mended). A held player with a weapon neither fires nor reloads (`gameplay_tests`).
+
+**What a check had missed.** The first folder check asked the scene where the folder is; for a thing in a hand that leaves the hand out, so it measured a place on the floor and always said 0.0 mm. Measured in the hand the folder was 35 mm in the sideboard and 19 mm in the table's edge. Both are mended.
+In first person the driver read the view from the scene, which holds a look only after a frame: it asks the game now (`Game::player_view`).
+
+**Not the same:** pressing V in a frame of several ticks drops that frame's other ticks, as loading a scene always has. So the comparison above starts after the view was changed.
+
+## What was looked at
+
+Stills every 0.12 to 0.55 s, by `proof_stills.exe` in a window that is never shown: `proof_folder.jpg`, `proof_drawer.jpg`, `proof_sit_down.jpg`, `proof_step_in.jpg` (the legs passing the chair), `proof_get_up.jpg`, `proof_table.jpg`, `proof_table_folder.jpg` (the folder over the table's edge), each from two sides, one row per side, time from left to right,
+and `proof_first_person_a.jpg` (drawer), `_b` (chair, sitting down) and `_c` (getting up, table). They are JPEG copies of the PNG sheets. Nobody has seen it move yet: that is the user's part.
+
+**Right:** the hand is on the rail and the handle for the whole pull and push. The hips are on the seat and on the table's edge. The thighs clear the table and the shins the chair, going in and coming out. Feet stand while the body moves over them, and the heel comes up where the leg gets too short.
+The folder stays in the hand walking, at the drawer and seated beside the chair, and is lifted over the table's edge. In first person it lies on the table while you sit. The camera is in nothing.
+
+**Wrong, still:**
+
+1. **Fingers do not close,** neither on the handle, the rail nor the folder. The fingers of `PickUp_Table` stay half open over the handle.
+2. **Stepping up looks heavy.** There are no clips for turning on the spot or stepping back or sideways, so the driver places the feet itself while the idle clip goes on above: knees well bent, a wide stance, stiff hips. Pulling the chair and the drawer has this too.
+3. **The arm with the folder is stiff.** It is held at one place beside the leg and does not swing. Lifting the folder over the table's edge puts the elbow high out to the side. Seated, the open hand lies flat against the folder and holds nothing.
+4. **Sitting on the table** is `Sitting_Enter` lifted by 28.5 cm: the feet leave the floor at an even pace, without a push from the hands.
+5. **The chair slides** under a seated person, moved by nobody's hands.
+6. **First person has no body and no hands** (plan 2.6): handle, drawer and chair move by themselves, and the folder is a flat red shape in the lower left corner, hard to know for a folder, with a shadow but no person. Sitting down it floats to the table by itself.
+7. **It is slow.** From E to seated at the table takes 6.7 s with the chair pushed in: 0.8 s stepping up to it, 1.3 s for the hand and the pull, 2.4 s round it and in, 2.2 s sitting down and shuffling forward. The drawer takes 1.9 s to open, 1.0 of it stepping up.
+8. **The room is a box** without a ceiling, and who sits on the table's right edge looks at a bare wall.
+
+**Clips used,** all from the Physics Shooter's mannequin (CC0, already in the repository): `Idle_Loop`, `Walk_Loop`, `Jog_Fwd_Loop` (a tenth of it mixed into walking at 1.5 m/s, a third with Shift), `PickUp_Table` (as it is for the left hand and mirrored for the right), `Sitting_Enter`, `Sitting_Idle_Loop`, `Sitting_Exit`. `Interact` was left out because it points its finger.
+**Missing:** sitting down on and getting off a table, pulling and pushing a drawer and a chair, scooting a chair while seated, turning on the spot, stepping back and sideways, carrying something at the side, hands that close.
+
+## Where it stands beside the plan
+
+- The slice's tests are a program of their own, `interaction_proof_tests`, in `Tests/Player`, not in `play_parity_tests`: it goes with the driver when slice 2c replaces it.
+- Changing the view loads the other scene of the project, since a character with a drawn body and a player without one are two kinds of entity (2.6). What was open, pulled out, held or sat on goes along.
+- Slice 1b's times hold: the hand sets out 0.25 s before the touch and takes 0.2 s back.
+
+**Broken on purpose:** see `logs/broken_on_purpose_1c.txt`. Builds, the full suite and the packs: `logs/*_1c.txt`.
+
+---
+
 # Milestone 14, slice 1b: the action layer
 
 2026-12-27, windows-msvc-release (GNS on), Ryzen 7 5800X, RTX 3080. Distances, angles and ticks (1/60 s) come from tests with no

@@ -247,6 +247,12 @@ public:
 	void look(double dx, double dy);
 	// Writes the camera's aim into the scene; the host calls it once per rendered frame, and it is a no-op unless aim changed.
 	void update_view();
+	// How the player looks now, in radians, with every look() that no frame has written into the scene yet: what a tick has to
+	// go by, or its outcome would depend on the frames. Nothing without a first-person player.
+	struct PlayerView {
+		double yaw = 0, pitch = 0;
+	};
+	[[nodiscard]] std::optional<PlayerView> player_view() const;
 
 	void start();  // Ready to Playing.
 	void pause();  // Playing to Paused.

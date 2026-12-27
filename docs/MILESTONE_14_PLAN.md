@@ -1061,6 +1061,23 @@ Done. Figures, pictures and what looks wrong in them: `docs/evidence/m14-proof/R
 - **Tests:** 24 new; all 1461 pass with no compiler warning on Windows or Android (built, not run on the phone). JSON, scenes and the three packs unchanged.
 - **For later slices:** which clip goes with which height is the caller's choice; the movement itself has been looked at by nobody.
 
+### Slice 1c, 2026-12-27: the proof
+
+Built and measured; **the user has not tried it yet,** and that is the other half of the gate. How to start it, the keys, figures, pictures and what looks wrong: `docs/evidence/m14-proof/README.md`.
+
+- **Built:** `engine_player --interaction-proof`: a generated room (`Samples/InteractionProof`) with a chair at a table, a drawer and a folder, and a C++ driver (`interaction_proof.cpp`) that pulls the chair out, sits down, gets up, pushes it in, sits on
+  the table, opens and closes the drawer and takes and puts back the folder, in third and first person, with hints on the screen. `PlaySession` lets such a driver run in its ticks (`RunDriver`); without one nothing changes.
+- **Measured** (no window): the ankles 0.46 mm from the clip's stance on the held point at most, from 12 starts; the palm 5.5 mm from its grip at most, by either hand, with 1 or 3 ticks a frame; no joint over 1.32 times the largest step of what it is held to (legs: walking);
+  E with W held goes through by keys, pad and touch and is not left at once; the same bytes of state in 5 runs, with and without frames, in both views. **No measured target is missed,** by the stricter measure the review asked for; by it the first version was at 1.83 times.
+- **What the review found, mended:** the person walked through the chair's corner sitting down; the folder was sunk in the table in first person and, unnoticed by a check that measured the wrong place, in the sideboard and the table's edge in third; leaving during the pull was put off for 8 seconds; most of an action had no hint.
+- **Mended below it:** a held player no longer fires or reloads. A two-bone chain can say how its end is turned (`TwoBoneIK::end_rotation`), so that a planted foot stays flat. The doubt of 1a was right: a look while the engine turned the first-person view was
+  drawn up to a tick off and jumped back; it is drawn on top of the tick's turn now. A tick can ask the game how the player looks (`Game::player_view`); the scene knows it only after a frame.
+- **Not as the plan says:** the clips have no turning, no stepping back and no scooting, so the driver plants the feet by itself. The tests are a program of their own that goes with the driver. The other view is another scene, and the state is carried over.
+- **What looks wrong:** fingers do not close; stepping up is heavy and wide-legged; the arm with the folder is stiff; sitting on the table is the chair's clip lifted; the chair slides under a seated person by itself; first person shows no hands.
+  Better clips (decision 4) would mend most of it, placing and timing will not.
+- **Tests:** 19 new; all 1480 pass with no compiler warning on Windows or Android (built, not run on the phone). JSON, scenes and the three packs unchanged.
+- **For later slices:** a way into a seat needs the furniture's corners, and room to step back out. Who shuffles forward puts the feet first. A thing on a bone is not where `world_transform` says. A grip needs its arc (over an edge, past a table top) as well as its end. Feet need the body's place some ticks ahead to step in time. Letting go fails while a foot's step has the knees bent into the floor: straighten first, let go a tick later.
+
 **Not checked while drafting:** everything marked reasoned; the seat, grip and point numbers of the examples (only the drawer's reach was worked out from the clips); the
 encoder's speed and quality; what is really inside the paid clip libraries, and whether the second library's joints have our mannequin's names; and
 the lines Milestone 13's debugger is changing now. (Slice 0 has since measured which formats the phone and the PC offer, what the outline costs on the phone and how much memory one app may use there, and slice 1b where the lean of `PickUp_Table` is: above.)

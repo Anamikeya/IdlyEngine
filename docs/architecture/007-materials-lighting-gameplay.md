@@ -234,6 +234,13 @@ an animator's graph or clip, which goes on underneath and shows again when they 
 - **`check_reach`** says before an action whether the palm will be on its grip: neither too far nor with the elbow past 145 degrees.
   It moves only the arm; what the body does to help has to be in the pose it is given (`clip_pose`).
 
+**A run's driver** (Milestone 14, slice 1c; `RunDriver` in `play_session.h`). C++ of the program that makes the run may take part in its ticks: `before_characters` after the scripts and before the characters move, `before_animation`
+before poses are made. Only the player's `--interaction-proof` has one, and slice 2c's interactions replace it. What it taught:
+- **Planted feet:** a `TwoBoneIK` per leg with `end_rotation`, the turn the foot keeps in the world. Where the hip gets too far away the foot rolls over its ball instead of leaving the floor.
+- **A host's look on top of the tick's turn:** `TransformHistory::drawn_local` adds what the mouse turned since the tick to the tick's blend. A host that moved the entity too still has it drawn where it put it.
+- **How the player looks** is in the scene only after a frame has written it (`Game::update_view`). A tick asks `Game::player_view`, or its outcome depends on the frame rate.
+- **A held or guided player's weapon** neither fires nor reloads: its hands belong to whoever holds it.
+
 **Input.** `InputMap` maps device codes to actions, and a press shorter than a tick still reaches the next one. The editor's
 `GameInput` reads GLFW and feeds it; gameplay never sees a device.
 

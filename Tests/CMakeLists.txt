@@ -195,6 +195,15 @@ if(TARGET engine_player_core)
 		# another compiler and C library may round physics and trigonometry differently in the last digit.
 		target_compile_definitions(headless_tests PRIVATE "GAMEENGINE_REFERENCE_JSON_DIR=\"${CMAKE_SOURCE_DIR}/docs/evidence/m12-baseline/reference_json\"")
 	endif()
+	# The interaction proof against its gate (Milestone 14, slice 1c). It goes with the proof, when slice 2c replaces it.
+	if(TARGET engine_player)
+		gameengine_add_test_executable(interaction_proof_tests
+			LABELS player gameplay animation integration
+			SOURCES Player/interaction_proof_tests.cpp
+			LIBRARIES engine_player_core)
+		target_compile_definitions(interaction_proof_tests PRIVATE "GAMEENGINE_PROOF_PROJECT=\"${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/interaction-proof\"")
+		add_dependencies(interaction_proof_tests interaction_proof_project)
+	endif()
 	# engine_player --headless from a command line: the same JSON twice, from a file and from stdout, with and without
 	# --capture (a window that is never shown), the PNG's header, and errors on stderr with a non-zero exit code.
 	if(TARGET engine_player)
@@ -203,6 +212,10 @@ if(TARGET engine_player_core)
 				"-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Player/headless_input.txt" "-DFOLDER=${CMAKE_CURRENT_BINARY_DIR}/headless-command-line"
 				-P "${CMAKE_CURRENT_SOURCE_DIR}/Player/headless_command_line_test.cmake")
 		set_tests_properties(engine.player.headless_command_line PROPERTIES TIMEOUT 180 LABELS "player;integration")
+		add_test(NAME engine.player.interaction_proof_command_line
+			COMMAND "${CMAKE_COMMAND}" "-DPLAYER=$<TARGET_FILE:engine_player>" "-DFOLDER=${CMAKE_CURRENT_BINARY_DIR}/interaction-proof-command-line"
+				-P "${CMAKE_CURRENT_SOURCE_DIR}/Player/interaction_proof_command_line_test.cmake")
+		set_tests_properties(engine.player.interaction_proof_command_line PROPERTIES TIMEOUT 120 LABELS "player;integration")
 	endif()
 endif()
 # JSON and PNG for programs outside the engine (Milestone 10); PNGs are decoded again with the asset importer. From slice
@@ -431,6 +444,16 @@ if(WIN32 AND TARGET engine_desktop_renderer)
 			"GAMEENGINE_TEST_MANNEQUIN=\"${GAMEENGINE_TEST_MANNEQUIN}\"")
 		gameengine_target_defaults(action_stills)
 		set_target_properties(action_stills PROPERTIES FOLDER "Tests")
+	endif()
+	# Not a test either: pictures of the interaction proof as it plays (slice 1c). It goes with the proof.
+	if(TARGET engine_player_core)
+		add_executable(proof_stills Renderer/proof_stills.cpp)
+		target_link_libraries(proof_stills PRIVATE engine_desktop_renderer engine_player_core engine::remote gameengine_imgui_core)
+		target_include_directories(proof_stills SYSTEM PRIVATE "${ENGINE_DEPENDENCY_ROOT}/glm")
+		target_compile_definitions(proof_stills PRIVATE "GAMEENGINE_TEST_MATERIALS_DIR=\"${CMAKE_BINARY_DIR}/Engine/Editor/materials\"")
+		gameengine_target_defaults(proof_stills)
+		set_target_properties(proof_stills PROPERTIES FOLDER "Tests")
+		add_dependencies(proof_stills interaction_proof_project)
 	endif()
 endif()
 

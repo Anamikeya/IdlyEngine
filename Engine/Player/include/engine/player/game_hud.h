@@ -7,6 +7,8 @@
 #include <cfloat>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace engine::player {
 enum class HudAction { None, Start, Resume, Restart, Stop };
@@ -39,6 +41,10 @@ const char *hud_controls(const gameplay::HudState &);
 // HUD text, with a soft shadow that keeps it readable over a bright sky; `centered` shrinks a line wider than `width`.
 void hud_text(ImDrawList *, ImVec2 at, float size, ImU32 color, const char *value);
 void hud_centered(ImDrawList *, ImVec2 center, float size, ImU32 color, const char *value, float width = FLT_MAX);
+
+// What a run's driver says the person can do now (runtime::RunDriver::prompts), above the lower edge: each with the key, or the
+// gamepad's button, that the game's bindings give its action. A line with no action is only said.
+void draw_prompts(ImDrawList *, ImVec2 origin, ImVec2 size, const std::vector<std::pair<std::string, std::string>> &prompts, const gameplay::InputBindings &, bool gamepad);
 
 // The phone's touch controls as `controls` placed them (Milestone 11; the Android host draws them over the game): the
 // move stick where the thumb is, or its hint while none is, and the buttons, lit while held.

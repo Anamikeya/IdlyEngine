@@ -20,6 +20,8 @@
 //   --capture-dir <dir>  F12 saves the frame as the GPU drew it, capture-<n>.ppm: a screen capture cannot see a
 //                        fullscreen window that bypasses the desktop's compositor
 //   --no-dialogs         an error that stops the game goes to the log and stderr only
+//   --interaction-proof  plays the interaction proof from interaction-proof\ beside the exe, at once and with its hints on the
+//                        screen (Milestone 14, slice 1c; interaction_proof.h); with --headless too
 //
 // Headless (Milestone 10, docs/PLAYER.md): --headless [<project folder or .pak>] plays the game with no window for
 // --ticks fixed ticks, with --input's actions, and writes its state as JSON lines to --state (or stdout); --capture
@@ -28,6 +30,7 @@
 #include <engine/player/game_hud.h>
 #include <engine/player/game_input.h>
 #include <engine/player/headless.h>
+#include <engine/player/interaction_proof.h>
 #include <engine/player/log_file.h>
 #include <engine/player/picture_timing.h>
 #include <engine/player/player_game.h>
@@ -94,7 +97,7 @@ fs::path executable_path() {
 struct Arguments {
     fs::path pack, project, user_dir, game_log, perf_log, ui_map, capture_dir;
     double perf_run_seconds = 0;
-    bool no_dialogs = false, hidden = false;
+    bool no_dialogs = false, hidden = false, interaction_proof = false;
     // Headless (Milestone 10).
     bool headless = false;
     std::string scene;
@@ -104,7 +107,7 @@ struct Arguments {
     std::vector<std::uint64_t> time_pictures;
 };
 constexpr const char *usage =
-    "Usage: <game> [--pack <file> | --project <folder>] [--user-dir <folder>] [--game-log <file>] [--perf-log <file>] [--perf-run <seconds> [--perf-ticks <n> | --time-pictures <tick,...>] [--hidden]] [--ui-map <file>] [--capture-dir <folder>] [--no-dialogs]\n"
+    "Usage: <game> [--pack <file> | --project <folder>] [--user-dir <folder>] [--game-log <file>] [--perf-log <file>] [--perf-run <seconds> [--perf-ticks <n> | --time-pictures <tick,...>] [--hidden]] [--ui-map <file>] [--capture-dir <folder>] [--no-dialogs] [--interaction-proof]\n"
     "       <game> --headless [<project folder or .pak>] [--scene <file>] [--ticks <n>] [--input <file>] [--state <file.json>] [--state-every <n>] [--capture <file.png> [--capture-tick <n>]] [--user-dir <folder>]";
 // A whole number from 1 to `most`, or nothing.
 std::optional<std::uint64_t> count_argument(const wchar_t *text, std::uint64_t most) {
@@ -179,8 +182,10 @@ Result<Arguments> parse_arguments(int argc, wchar_t **argv) {
             a.time_pictures = std::move(ticks.value());
         } else if (arg == L"--no-dialogs") a.no_dialogs = true;
         else if (arg == L"--hidden") a.hidden = true;
+        else if (arg == L"--interaction-proof") a.interaction_proof = true;
         else return fail(ErrorCode::InvalidArgument, std::string("Unknown argument '") + narrow(arg) + "'. " + usage);
     }
+    if (a.interaction_proof && (!a.pack.empty() || !a.project.empty())) return second_game();
     if (a.perf_run_seconds > 0 && a.perf_log.empty()) return fail(ErrorCode::InvalidArgument, "--perf-run needs --perf-log");
     if (a.perf_ticks && !(a.perf_run_seconds > 0)) return fail(ErrorCode::InvalidArgument, "--perf-ticks needs --perf-run");
     if (!a.time_pictures.empty() && (!(a.perf_run_seconds > 0) || a.perf_ticks))
@@ -448,7 +453,7 @@ int run_headless_player(const Arguments &args, const fs::path &exe, LogFile &log
     }
     std::ostream &state = state_file.is_open() ? static_cast<std::ostream &>(state_file) : std::cout;
 
-    auto opened = PlayerGame::open(std::move(files.value()));
+    auto opened = PlayerGame::open(std::move(files.value()), false, args.interaction_proof ? interaction_proof() : PlayerGame::DriverMaker{});
     if (!opened) return failed(opened.error().message);
     auto &game = *opened.value();
 
@@ -503,7 +508,8 @@ int run_player(int argc, wchar_t **argv) {
 
     auto parsed = parse_arguments(argc, argv);
     if (!parsed) return fatal(parsed.error().message);
-    const Arguments args = parsed.value();
+    Arguments args = parsed.value();
+    if (args.interaction_proof) args.project = exe_folder / interaction_proof_folder;
     if (args.headless) return run_headless_player(args, exe, log);
     dialogs = dialogs && !args.no_dialogs;
     if (args.hidden) {
@@ -549,7 +555,8 @@ int run_player(int argc, wchar_t **argv) {
             return fatal("The game's materials folder (" + path_text(exe_folder / "materials") + ") has no " + std::string(name) + ". Copy the whole folder the game came in.");
     }
 
-    auto opened = PlayerGame::open(std::move(files.value()), !args.perf_log.empty()); // What scripts cost goes in the perf log alone.
+    auto opened = PlayerGame::open(std::move(files.value()), !args.perf_log.empty(), // What scripts cost goes in the perf log alone.
+                                   args.interaction_proof ? interaction_proof() : PlayerGame::DriverMaker{});
     if (!opened) return fatal(opened.error().message);
     auto &game = *opened.value();
     for (const auto &m : game.take_messages()) log.write("game", m);
@@ -645,6 +652,8 @@ int run_player(int argc, wchar_t **argv) {
     log.write("info", "Window " + std::to_string(settings.width) + "x" + std::to_string(settings.height) + (args.hidden ? ", hidden" : settings.fullscreen ? ", fullscreen" : ", windowed") +
                           (settings.vsync ? ", vsync on" : ", vsync off"));
 
+    bool pad_drives = false; // The gamepad was touched last, so the hints name its buttons.
+    if (args.interaction_proof) (void)game.choose(Choice::Play); // No menu to click through: the proof is the room.
     while (!game.quit()) {
         glfwPollEvents();
         if (glfwWindowShouldClose(host.window)) break; // The settings are saved as they change, so closing loses nothing.
@@ -676,7 +685,11 @@ int run_player(int argc, wchar_t **argv) {
                 break;
             } else if (perf_run_start && now - *perf_run_start >= std::chrono::duration<double>(args.perf_run_seconds)) break;
         }
-        if (input.captured) game.set_input(input.feed(host.window, game.game(), std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed)));
+        if (input.captured) {
+            const auto frame_input = input.feed(host.window, game.game(), std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed));
+            pad_drives = frame_input.gamepad;
+            game.set_input(frame_input);
+        }
         const auto update_start = std::chrono::steady_clock::now();
         const auto scripts_before = game.timing().scripts;
         if (!timing.measuring()) game.update(elapsed);
@@ -717,7 +730,9 @@ int run_player(int argc, wchar_t **argv) {
         const float unit = ImGui::GetFontSize() / 13;
         const ImVec2 center{origin.x + size.x / 2, origin.y + size.y / 2};
         const Screen screen = game.screen();
-        if (game.game() && screen != Screen::Start && screen != Screen::Settings) {
+        if (const auto *driver = game.run().driver(); driver && screen == Screen::Playing) {
+            draw_prompts(draw, origin, size, driver->prompts(), *game.input_bindings(), pad_drives);
+        } else if (game.game() && !driver && screen != Screen::Start && screen != Screen::Settings) {
             HudOptions hud;
             const std::string ready_title = hud_title(game.settings().name);
             hud.title = ready_title.c_str();
@@ -745,7 +760,8 @@ int run_player(int argc, wchar_t **argv) {
             hud_centered(draw, {center.x, center.y - 150 * unit}, 64 * unit, white, game.settings().name.c_str(), size.x * 0.9f);
             buttons(center.y - 70 * unit);
             hud_centered(draw, {center.x, origin.y + size.y - 40 * unit}, 17 * unit, dim,
-                         "W A S D move   |   Mouse look   |   Left mouse fire   |   Space jump   |   Shift sprint   |   R reload   |   E use   |   Esc pause", size.x * 0.94f);
+                         args.interaction_proof ? "W A S D walk   |   Mouse look   |   Shift faster   |   E and R act   |   V other view   |   Esc pause"
+                                                : "W A S D move   |   Mouse look   |   Left mouse fire   |   Space jump   |   Shift sprint   |   R reload   |   E use   |   Esc pause", size.x * 0.94f);
             const std::string version = "Version " + game.settings().version;
             hud_text(draw, {origin.x + 16 * unit, origin.y + size.y - 28 * unit}, 14 * unit, dim, version.c_str());
         } else if (screen == Screen::Paused) {
@@ -839,6 +855,9 @@ int run_player(int argc, wchar_t **argv) {
         }
         const auto render_start = std::chrono::steady_clock::now();
         const bool drawn = frame && renderer->render(*frame.value(), game.resources(), ImGui::GetDrawData(), unsigned(width), unsigned(height));
+        // The proof's hidden run has nobody to press F12: it takes one picture, a second in. No other timed run does, as reading a
+        // frame back would be in its times.
+        if (args.interaction_proof && args.hidden && !args.capture_dir.empty() && perf_run_start && captures == 0 && game.timing().ticks >= 60) capture_asked = true;
         if (capture_asked && drawn) {
             capture_asked = false;
             const auto file = args.capture_dir / ("capture-" + std::to_string(++captures) + ".ppm");

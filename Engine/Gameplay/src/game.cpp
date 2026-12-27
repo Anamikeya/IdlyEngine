@@ -1688,6 +1688,9 @@ struct Game::Impl {
 		if (state().phase != GamePhase::Playing) {
 			return;
 		}
+		if (holds.contains(player)) {
+			return; // Something else has the hands of a held or guided player (Milestone 14, slice 1c): no shot, no reload.
+		}
 		const bool can_reload = weapon->ammo < weapon->magazine_size && weapon->reserve != 0;
 		if (input.was_pressed(Action::Reload) && can_reload) {
 			weapon->reloading = weapon->reload_time;
@@ -1965,6 +1968,14 @@ void Game::update_view()
 	g.view_dirty = false;
 	g.batch.push_back(commands::SetTransform{g.camera, g.view_transform()});
 	g.submit();
+}
+
+std::optional<Game::PlayerView> Game::player_view() const
+{
+	if (!impl_->player || !impl_->alive(impl_->player)) {
+		return std::nullopt;
+	}
+	return PlayerView{impl_->yaw, impl_->pitch};
 }
 
 void Game::start()

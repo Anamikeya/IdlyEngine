@@ -1639,6 +1639,7 @@ struct AnimationSystem::Impl {
 			job.start_joint = &b.models[static_cast<std::size_t>(chain.start)];
 			job.mid_joint = &b.models[static_cast<std::size_t>(chain.middle)];
 			job.end_joint = &b.models[static_cast<std::size_t>(chain.end)];
+			const auto clip_end = detail::rotation_of(joint_matrix(b.models[static_cast<std::size_t>(chain.end)]));
 			ozz::math::SimdQuaternion start_correction, middle_correction;
 			bool reached = false;
 			job.start_joint_correction = &start_correction;
@@ -1657,6 +1658,17 @@ struct AnimationSystem::Impl {
 			again.output = ozz::make_span(b.models);
 			again.from = chain.start;
 			(void)again.Run();
+			if (const auto& wanted = chain.spec.end_rotation) {
+				const auto end = [&] { return joint_matrix(b.models[static_cast<std::size_t>(chain.end)]); };
+				const auto model = detail::multiply(detail::conjugate(detail::rotation_of(inst.world)), *wanted);
+				const auto turn = detail::slerped(clip_end, model, chain.spec.weight);
+				const auto by = detail::multiply(detail::conjugate(detail::rotation_of(end())), turn);
+				ozz::math::SimdQuaternion correction;
+				correction.xyzw = ozz::math::simd_float4::Load(float(by[0]), float(by[1]), float(by[2]), float(by[3]));
+				correct_rotation(ozz::make_span(b.blended), chain.end, correction);
+				again.from = chain.end;
+				(void)again.Run();
+			}
 		}
 	}
 
@@ -2098,6 +2110,9 @@ Result<void> AnimationSystem::set_ik(std::uint64_t entity, std::vector<TwoBoneIK
 		if (!finite_points || !std::isfinite(length) || length < 1e-6 || !(spec.weight >= 0 && spec.weight <= 1) ||
 			!(spec.soften > 0 && spec.soften <= 1)) {
 			return fail(ErrorCode::InvalidArgument, "an IK chain needs finite points, a bend axis, a weight within [0, 1] and soften within (0, 1]");
+		}
+		if (const auto& turn = spec.end_rotation; turn && !(std::abs(std::hypot(std::hypot((*turn)[0], (*turn)[1]), std::hypot((*turn)[2], (*turn)[3])) - 1) < 1e-3)) {
+			return fail(ErrorCode::InvalidArgument, "an IK chain's end_rotation is a rotation of unit length");
 		}
 		for (auto& v : chain.spec.bend_axis) {
 			v = static_cast<float>(double(v) / length);

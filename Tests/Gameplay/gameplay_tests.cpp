@@ -775,6 +775,47 @@ ENGINE_TEST(firing_rate_limits_shots_and_consumes_ammunition)
 	ENGINE_CHECK_EQ(a.game->hud().ammo, 7);
 }
 
+// Milestone 14, slice 1c: the hands of a held player belong to whoever holds it.
+ENGINE_TEST(a_held_player_neither_fires_nor_reloads_until_released)
+{
+	Arena a;
+	a.kinematic_player = true;
+	a.floor();
+	const EntityId player = a.player({{"fire_interval", 0}, {"magazine", 4}, {"reserve", 5}, {"reload_time", 1}});
+	a.rules();
+	a.begin();
+	a.tick(held({Action::Fire}));
+	ENGINE_CHECK_EQ(a.game->hud().ammo, 3);
+	ENGINE_REQUIRE(static_cast<bool>(a.game->hold_character(player)));
+	for (int i = 0; i < 30; ++i) {
+		a.tick(held({Action::Fire}));
+		ENGINE_CHECK(a.game->shots().empty());
+	}
+	a.tick(pressed({Action::Reload}));
+	ENGINE_CHECK(!a.game->hud().reloading);
+	ENGINE_CHECK_EQ(a.game->hud().ammo, 3);
+	ENGINE_REQUIRE(static_cast<bool>(a.game->release_character(player)));
+	a.tick(held({Action::Fire}));
+	ENGINE_CHECK_EQ(a.game->hud().ammo, 2);
+}
+
+// A look is in the scene once a frame has written it; the game tells it at once, so that a tick need not wait for frames.
+ENGINE_TEST(the_players_view_is_told_before_a_frame_writes_it)
+{
+	Arena a;
+	a.floor();
+	a.player();
+	a.rules();
+	a.begin();
+	const auto before = a.game->player_view();
+	ENGINE_REQUIRE(before.has_value());
+	a.game->look(100, -50); // To the right and up.
+	const auto after = a.game->player_view();
+	ENGINE_REQUIRE(after.has_value());
+	ENGINE_CHECK_NEAR(after->yaw - before->yaw, -0.22, 1e-9);
+	ENGINE_CHECK_NEAR(after->pitch - before->pitch, 0.11, 1e-9);
+}
+
 ENGINE_TEST(reload_takes_time_refills_from_reserve_and_blocks_firing)
 {
 	Arena a;

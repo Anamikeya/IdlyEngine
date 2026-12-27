@@ -1,0 +1,7 @@
+Windows, windows-msvc-release, GNS on: every object of Engine, Tests and Games deleted and built again, Filament's too ("[1093/1094] Linking CXX executable bin\proof_stills.exe").
+Warnings in the repository's own sources: 0. Filament's and other third parties' sources, built with their own flags, gave 380 and cl's note about two /std options (D9025), as before.
+After a change of ten lines that only clang had warned of: "[29/30] Linking CXX executable bin\editor_remote_tests.exe", 0 warnings. dead_signal.exe is among what was built.
+Android, android-arm64-release: ten warnings in interaction_proof.cpp at first (nine float to double, one unused constant), mended; the build after that: 0. Built, not run on the phone.
+Counts from the logs, which are not kept here.
+After the review, on the final code, every source of Engine, Tests and Games compiled again: Windows "[306/307] Linking CXX executable bin\editor_debug_tests.exe" (the last of 307 steps prints nothing), 0 warnings, dead_signal.exe among them;
+Android "[217/217] Linking CXX executable bin\asset_tests", 0 warnings. Filament was not compiled again.

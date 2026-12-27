@@ -217,6 +217,16 @@ void write_state(JsonWriter &w, const StateSource &source) {
         for (const auto &problem : *source.content_problems) w.string(problem);
     w.end_array();
     w.key("physics_error").string(run.physics_error());
+    // Only a run with a driver has this (the interaction proof), so other games' states stay as they were.
+    if (const auto *driver = run.driver()) {
+        w.key("driver").begin_object();
+        for (const auto &[name, now] : driver->state()) {
+            w.key(name);
+            if (const auto *number = std::get_if<double>(&now)) w.number(*number);
+            else w.string(std::get<std::string>(now));
+        }
+        w.end_object();
+    }
     w.end_object();
 }
 

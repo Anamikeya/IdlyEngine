@@ -118,9 +118,10 @@ PlayerGame::PlayerGame(GameFiles files)
       touch_(std::make_shared<const gameplay::TouchLayout>(gameplay::effective_touch_layout(files_.settings.touch, files_.settings.input))) {}
 PlayerGame::~PlayerGame() = default;
 
-Result<std::unique_ptr<PlayerGame>> PlayerGame::open(GameFiles files, bool record_scripts) {
+Result<std::unique_ptr<PlayerGame>> PlayerGame::open(GameFiles files, bool record_scripts, DriverMaker driver) {
     std::unique_ptr<PlayerGame> game(new PlayerGame(std::move(files)));
     game->record_scripts_ = record_scripts;
+    game->driver_ = std::move(driver);
     if (game->files_.assets)
         if (auto opened = game->content_.open(game->files_.assets); !opened)
             return fail(opened.error().code, "The game's assets in " + game->files_.where + " cannot be opened: " + opened.error().message);
@@ -155,6 +156,7 @@ Result<void> PlayerGame::new_run(bool waiting, bool from_start) {
     options.scene = name;
     options.input = input_;
     options.record_scripts = record_scripts_;
+    options.driver = driver_;
     auto started = runtime::PlaySession::start(scene, content_, options);
     if (!started) return fail(started.error().code, "The scene " + name + " cannot start: " + started.error().message);
     if (run_) {

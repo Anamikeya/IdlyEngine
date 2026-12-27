@@ -1,0 +1,28 @@
+Each line: what was broken and where, then the tests that failed, of interaction_proof_tests, gameplay_tests, animation_tests and runtime_tests (the last three lines: interaction_proof_tests alone).
+A foot left behind that waits its turn went unnoticed at first, since the heel then only comes up higher (54.7 mm instead of 31.3); the feet's test got its limit of 40 mm then.
+
+a held player can fire again (Engine/Gameplay/src/game.cpp): a_held_player_neither_fires_nor_reloads_until_released
+a planted foot turns with its shin (end_rotation ignored) (Engine/Animation/src/animation.cpp): no_joint_jumps_in_any_action, standing_feet_do_not_slide_and_the_folder_goes_through_nothing, two_bone_ik_gives_the_end_joint_the_turn_it_is_asked_for
+a look between ticks drops the tick's blend, as before (Engine/Runtime/src/transform_history.cpp): the_drawn_first_person_view_turns_evenly, a_look_between_ticks_is_drawn_on_top_of_the_ticks_own_turn
+the hand is said to touch after 0.1 s, while it is still on its way (Engine/Player/src/interaction_proof.cpp): the_palm_stays_on_its_grip_while_things_move
+a heel that does not come up (Engine/Player/src/interaction_proof.cpp): standing_feet_do_not_slide_and_the_folder_goes_through_nothing
+a foot taken over from the walk stays tilted (Engine/Player/src/interaction_proof.cpp): standing_feet_do_not_slide_and_the_folder_goes_through_nothing
+the hand keeps the grip's first place, not the moving one (Engine/Player/src/interaction_proof.cpp): no_joint_jumps_in_any_action, the_palm_stays_on_its_grip_while_things_move
+a W that was held already counts as a new push (Engine/Player/src/interaction_proof.cpp): use_pressed_while_walking_goes_through
+a foot behind waits for the other to be down (Engine/Player/src/interaction_proof.cpp): standing_feet_do_not_slide_and_the_folder_goes_through_nothing
+
+After the review, 2026-12-28, one at a time, interaction_proof_tests alone (14 cases; standing_feet_do_not_slide_and_the_folder_goes_through_nothing is two tests now, standing_feet_do_not_slide and the_folder_goes_through_nothing):
+the way in is cut short over the chair's corner again (Engine/Player/src/interaction_proof.cpp): legs_go_through_neither_chair_nor_table
+shuffling forward, the feet do not go first (Engine/Player/src/interaction_proof.cpp): legs_go_through_neither_chair_nor_table
+who comes from the side does not turn before stepping in (Engine/Player/src/interaction_proof.cpp): legs_go_through_neither_chair_nor_table
+leaving while the chair comes out is forgotten (Engine/Player/src/interaction_proof.cpp): sitting_down_can_be_left_all_the_way
+no way back from between the chair and the table (Engine/Player/src/interaction_proof.cpp): sitting_down_can_be_left_all_the_way
+in first person the folder stays before the eye of who sits (Engine/Player/src/interaction_proof.cpp): the_folder_goes_through_nothing
+the folder is not lifted over the table's edge (Engine/Player/src/interaction_proof.cpp): the_folder_goes_through_nothing
+the folder turns all the way while it is put down (Engine/Player/src/interaction_proof.cpp): the_folder_goes_through_nothing
+the look is read from the scene, a frame late (Engine/Player/src/interaction_proof.cpp): the_same_input_gives_the_same_state
+a long step takes no longer than a short one (Engine/Player/src/interaction_proof.cpp): no_joint_jumps_in_any_action
+no hint while an action cannot be stopped (Engine/Player/src/interaction_proof.cpp): sitting_down_can_be_left_all_the_way, the_hints_say_something_at_every_moment
+a posture is given up at once under a W that is still held (Engine/Player/src/interaction_proof.cpp): use_pressed_while_walking_goes_through
+
+The driver as it was before the review, against the new tests: 3 failed, legs_go_through_neither_chair_nor_table, the_folder_goes_through_nothing, the_same_input_gives_the_same_state (the last one, in that form, for the scene load that drops the rest of its frame).

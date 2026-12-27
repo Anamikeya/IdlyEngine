@@ -135,6 +135,10 @@ struct TwoBoneIK {
 	std::array<float, 3> bend_axis{0, 0, 1}; // In the middle joint's own space: turning about it opens the chain.
 	double weight = 1;              // 0 leaves the chain as animated; within [0, 1].
 	double soften = 1;              // Below 1 the chain stops short of straight; within (0, 1].
+	// Set, how the end joint is turned in the world (x, y, z, w), as far as `weight` says: a foot stays flat on the floor, and
+	// keeps its heading while the body above it turns (Milestone 14, slice 1c). Not set, it goes along with the joint above it,
+	// as a foot at the end of a shin.
+	std::optional<std::array<double, 4>> end_rotation;
 };
 
 // ---- The action layer (Milestone 14, slice 1b, plan 2.5) ----

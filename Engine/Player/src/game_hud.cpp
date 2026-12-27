@@ -25,6 +25,35 @@ void hud_centered(ImDrawList *draw, ImVec2 center, float size, ImU32 color, cons
     if (extent.x > width) { size *= width / extent.x; extent = measure(size, value); }
     hud_text(draw, {center.x - extent.x / 2, center.y - extent.y / 2}, size, color, value);
 }
+void draw_prompts(ImDrawList *draw, ImVec2 origin, ImVec2 size, const std::vector<std::pair<std::string, std::string>> &prompts, const gameplay::InputBindings &bindings, bool gamepad) {
+    const float unit = ImGui::GetFontSize() / 13, big = 24 * unit, line = 32 * unit;
+    // Keys in one column, words in the next, on a plate: over a body or a white wall they must be read just as well.
+    std::vector<std::pair<std::string, const char *>> rows;
+    float keys = 0, words = 0;
+    const auto wide = [&](const char *text) { return ImGui::GetFont()->CalcTextSizeA(big, FLT_MAX, 0, text).x; };
+    for (const auto &[action, what] : prompts) {
+        std::string key;
+        if (const auto index = bindings.action_index(action))
+            for (const auto &binding : bindings.actions[*index].bindings)
+                if ((binding.source == gameplay::InputSource::PadButton) == gamepad && key.empty()) {
+                    key = gameplay::write_input_binding(binding);
+                    key = "[ " + key.substr(key.find(':') + 1) + " ]";
+                }
+        keys = std::max(keys, wide(key.c_str()));
+        words = std::max(words, wide(what.c_str()));
+        rows.emplace_back(std::move(key), what.c_str());
+    }
+    if (rows.empty()) return;
+    const float gap = keys > 0 ? 16 * unit : 0, pad = 12 * unit;
+    const float left = origin.x + (size.x - keys - gap - words) / 2;
+    float y = origin.y + size.y - 34 * unit - line * float(rows.size());
+    draw->AddRectFilled({left - pad, y - pad}, {left + keys + gap + words + pad, y + line * float(rows.size()) + pad / 2}, IM_COL32(12, 16, 22, 165), 6 * unit);
+    for (const auto &[key, what] : rows) {
+        hud_text(draw, {left, y}, big, IM_COL32(255, 205, 90, 255), key.c_str());
+        hud_text(draw, {left + keys + gap, y}, big, key.empty() ? IM_COL32(255, 205, 90, 255) : IM_COL32(240, 244, 250, 255), what);
+        y += line;
+    }
+}
 std::string hud_title(std::string_view game_name) {
     std::string title;
     for (const char c : game_name) title += c >= 'a' && c <= 'z' ? char(c - 'a' + 'A') : c; // ASCII only: UTF-8 stays whole.
