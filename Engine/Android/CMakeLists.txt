@@ -21,7 +21,7 @@ add_library(engine_android_host STATIC
 	src/touch_input.h
 )
 target_include_directories(engine_android_host PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(engine_android_host PUBLIC engine::touch gameengine_native_app_glue android log)
+target_link_libraries(engine_android_host PUBLIC engine::touch engine::runtime gameengine_native_app_glue android log)
 gameengine_target_defaults(engine_android_host)
 set_target_properties(engine_android_host PROPERTIES FOLDER "Engine")
 
@@ -103,7 +103,7 @@ if(EXISTS "${GAMEENGINE_HOST_BUILD_DIR}/bin/engine_editor.exe")
 	gameengine_add_apk(third_person_apk NAME ThirdPerson LABEL "Third Person" PACKAGE "com.gameengine.thirdperson"
 		PROJECT "${GameEngine_SOURCE_DIR}/Templates/ThirdPerson/Project")
 	# Milestone 12: the generated district at four sizes with a horde, to measure what a phone can draw. Nothing of it is in
-	# git: tools/district/phone_district.py writes the project into the build folder. How to measure: docs/evidence/m12-phone.
+	# git: tools/district/phone_district.py writes the project into the build folder. How to measure: docs/evidence/m13-phone.
 	find_package(Python3 COMPONENTS Interpreter QUIET)
 	if(Python3_Interpreter_FOUND)
 		set(_district "${CMAKE_BINARY_DIR}/apk/district_project")

@@ -1,0 +1,14 @@
+# extras_win: district, autopilot 1, shadows 1, skinned 48, scale 0.6, scene district_2000.scene; 2026-12-27
+# before: battery 35.0 C, 100 %, plugged in, thermal status 0, cpu0 and cpu6 at [1804, 2054] MHz
+# in front at the end: com.gameengine.district
+# after: battery 35.0 C, 100 %, plugged in, thermal status 0, cpu0 and cpu6 at [1804, 1190] MHz
+# the first line after Play left out: 1 lines: mean 21.3 fps, lowest 21.3, slowest frame 60 ms, ticks 600 to 600, GPU 47 to 47 ms, agents 150 to 150
+--------- beginning of main
+12-27 09:40:45.859 18774 18830 I GameEngine: Graphics: scale 0.60, msaa 1, fxaa 1, shadows up to 1 within 30 m, autopilot, at most 48 agents skinned, scene district_2000.scene
+12-27 09:40:46.511 18774 18830 I GameEngine: Opened District 1.0, scene district_2000.scene, its run started in 641 ms
+12-27 09:40:46.645 18774 18830 I GameEngine: Renderer started on a 1640x720 window
+12-27 09:40:46.645 18774 18830 I GameEngine: The autopilot pressed Play
+12-27 09:40:48.818 18774 18830 I GameEngine: First frame after 2971 ms, 1640x720
+12-27 09:40:48.818 18774 18830 I GameEngine: The system bars are hidden
+12-27 09:40:56.646 18774 18830 I GameEngine: 16.1 fps; ms a frame: update 1.3, ui 1.2, build 16.1, render 31.0, slowest frame 393; 472 ticks in 10.0 s; 150 agents; last frame: 271 renderables, 335 instances drawn, GPU 45.8 ms
+12-27 09:41:06.648 18774 18830 I GameEngine: 21.3 fps; ms a frame: update 1.4, ui 1.1, build 16.0, render 16.5, slowest frame 60; 600 ticks in 10.0 s; 150 agents; last frame: 191 renderables, 118 instances drawn, GPU 47.3 ms

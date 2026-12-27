@@ -119,11 +119,26 @@ was. In a frame where both the screen and a key or pad button were touched, the 
 a drag in it is not used. The look reaches scripts as `look_x` and
 `look_y`, and the game turns the view from them as it does from the mouse.
 
-The phone's graphics can be set when the app is started with intent string extras (`adb shell am start -n
+### Graphics on a phone
+
+A game on the phone is drawn at 0.6 of the screen's resolution, with FXAA, no MSAA and low shadows to 30 m. `Game.project` may
+change that for a game that is too heavy for it, or light enough for more (Milestone 13):
+
+```
+phone_graphics scale 0.5 shadows 0 skinned 16
+```
+
+- `scale` 0.25 to 1; `msaa` 1 to 4; `fxaa` 0 or 1; `shadows` 0 (off) to 3 (high), the most a scene gets; `skinned` 0 to 4096, how many
+  of a horde's nearest agents get a skeleton of their own (48 when left out; Dead Signal's own host has no such horde and does not
+  use it). Each once, in any order, at least one; what is left out keeps the default. A value out of its range or an unknown word is an error with its line.
+- One line. The Windows player and the editor do not use it; settings saved by the editor keep it. An engine from before it refuses the file.
+- Of our games only the District has one: the budget accepted for the Adreno 611, with which it runs at about 32 fps there (`docs/evidence/m13-phone/README.txt`).
+
+These can also be set when the app is started with intent string extras (`adb shell am start -n
 <package>/android.app.NativeActivity --es scale 0.75 --es msaa 2`): `scale` (the drawn resolution against the screen's), `msaa`,
-`fxaa` (`0` turns it off) and `shadows` (the most shadow quality, 0 off to 3 high). Values past their range are taken as
+`fxaa` (`0` turns it off) and `shadows` (the most shadow quality, 0 off to 3 high). They win over the game's line. Values past their range are taken as
 the nearest end, with no error: `scale` 0.25 to 1, `msaa` 1 to 4, `shadows` 0 to 3; text that is not a number (`nan`
-included) reads as 0 and is clamped the same way. The `Graphics:` line the app writes to logcat as it starts says what was used.
+included) reads as 0 and is clamped the same way. The `Graphics:` line the app writes to logcat once the game's files are open says what was used; when they do not open, it says so, without the game's line.
 
 Three more are for measuring. `autopilot 1` keeps the screen on and presses Play once the app has the focus (Dead Signal plays
 itself instead, as before); it does not press Play again after the app lost the focus and paused. Games run by the engine's own
@@ -131,7 +146,7 @@ host, not Dead Signal, also take `scene` (a scene to open with instead of `start
 (how many of a horde's nearest agents get a skeleton of their own, 0 to 4096). Every 10 s the engine's host writes a line to logcat (tag
 `GameEngine`): frames a second; the milliseconds a frame spent in the update, the UI, building and rendering, and the slowest
 frame; the ticks run (600 in 10 s is full speed, fewer is slow motion); the horde's agents; and for the last frame the
-renderables, the instances drawn and the GPU's time (that one frame's, not a mean; `GPU time not known` when the driver does not say). `docs/evidence/m12-phone/README.txt` measures the District APK with them.
+renderables, the instances drawn and the GPU's time (that one frame's, not a mean; `GPU time not known` when the driver does not say). `docs/evidence/m13-phone/measure.py` runs an app with them and reads these lines; its README beside it, and `docs/evidence/m12-phone/README.txt` for the other sizes and settings, measure the District APK.
 
 ## Where it keeps things
 

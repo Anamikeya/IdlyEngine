@@ -1,11 +1,11 @@
 # Milestone 13 report: what scripts cost, the checker and the debugger
 
 Branch `milestone-13`, plan `docs/MILESTONE_13_PLAN.md`, on `milestone-12`'s tip `8886570`. Parts 1 and 2, the fiber trial and the `__gc` fix were
-approved and done on 2026-12-26. Part 3, the step debugger, was approved the same day, with the recommended options, and done on 2026-12-27. Nothing is pushed or merged.
+approved and done on 2026-12-26. Part 3, the step debugger, was approved the same day, with the recommended options, and done on 2026-12-27, and so was slice 4, the phone and this report. Nothing is merged, and none of the slices is pushed.
 
-Hot lines (1d) were left out by your decision. **Still open: the run with a real mouse and keyboard** (`Tests/RealInput/milestone13_scripts.ps1`, written, not run) and `CLAUDE.md` (see the end).
+Hot lines (1d) were left out by your decision. **Still open: the run with a real mouse and keyboard** (`Tests/RealInput/milestone13_scripts.ps1`, written, not yet run).
 
-Every time below was measured on this PC, an AMD Ryzen 7 5800X with an NVIDIA RTX 3080, Release build; the GPU took part only where the editor draws.
+Every time below was measured on this PC, an AMD Ryzen 7 5800X with an NVIDIA RTX 3080, Release build; the GPU took part only where the editor draws. What was measured on the phone (Xiaomi 24116RNC1I, SM4635, Adreno 611) says so.
 
 ## In short
 
@@ -15,7 +15,10 @@ Every time below was measured on this PC, an AMD Ryzen 7 5800X with an NVIDIA RT
 - **Scripts can no longer hang the engine through `__gc`,** and two more ways to do it that were found on the way are closed.
 - **You can stop a script and look inside.** Breakpoints, steps, values and a stop at errors, in the Script Debugger panel and over MCP; the editor stays usable, and the run ends as if it had not been stopped.
 - **Two targets were missed.** One frame of the Script Performance panel in 72,094 took 0.673 ms; the target was 0.5. And slice 3b alone made a call that no debugger looks at 12.1 ns dearer, where 9 counts as none; the whole debugger met it (3.8).
-- **Nobody has clicked in the new panels with a real mouse, and nothing ran on the phone.**
+- **On the phone the milestone cost nothing that shows:** Third Person 59.9 fps and the Physics Shooter 59.8, as before.
+- **The district now starts on the phone with the settings you accepted** and holds 32.2 to 32.6 fps in three runs of a minute and 32.1 to 32.6 in every minute of 12, with no slowing down from heat. Two 10 s lines of 89 were just under 30 (29.8, 29.9).
+- **Four device tests fail, 777 pass.** None shows a fault of the engine; one, of physics, stops before what it should check, and passes on the phone in a corrected copy. A fix for each is proposed (question 7).
+- **Nobody has clicked in the new panels with a real mouse.**
 
 ## Acceptance
 
@@ -23,8 +26,8 @@ The criteria are the plan's section 8. "E/" is `docs/evidence/`.
 
 | # | Criterion | Result |
 |---|---|---|
-| 1 | Windows and Android build with no warnings | **Met.** No warning in either build (E/m13-builds), at the end of part 2 and again after part 3. These were the working folders, with every source this slice changed compiled again, not builds from an empty folder. Not run on a device |
-| 2 | Every earlier test passes, none removed or weakened | **Met.** 1,396 of 1,396 in 65 s at the end of part 3; 1,291 at the end of part 2 (1,191 at Milestone 12's end). In part 3 `editor_animation_tests` calls a function by its new name, and one list grew by the new panel's command. At the end of part 2: every test name of Milestone 12's end is still there. A few tests were changed because they list something that grew (the MCP tools, 33 to 35; the findings expected in scripts inside tests) |
+| 1 | Windows and Android build with no warnings | **Met.** No warning in either build (E/m13-builds), at the end of parts 2 and 3 and of slice 4. These were the working folders, with every source a slice changed compiled again, not builds from an empty folder. The Android build ran on the phone |
+| 2 | Every earlier test passes, none removed or weakened | **Met on Windows.** 1,399 of 1,399 in 63 s at the end (1,191 at Milestone 12's end). In part 3 `editor_animation_tests` calls a function by its new name, and one list grew by the new panel's command. Every one of Milestone 12's 1,191 names is still there. On the phone: below. A few tests were changed because they list something that grew (the MCP tools, 33 to 35; the findings expected in scripts inside tests) |
 | 3 | The three reference games give the same JSON as in slice 0 | **Met** (`headless_tests`) |
 | 4 | The costliest script, callback and entity are named over MCP and in the panel, also after Stop | **Met** (`editor_remote_tests`; captures in E/m13-profile) |
 | 5 | The same run gives the same calls, instructions and library work twice | **Met** (`script_world_tests`), for scripts without coroutines |
@@ -36,7 +39,7 @@ The criteria are the plan's section 8. "E/" is `docs/evidence/`.
 | 11 | While stopped the editor draws, MCP answers, the table of 2.3 holds, and Stop, Restart and closing work with `on_stop` | **Met** (`editor_debug_tests`, `editor_remote_tests`): 51 calls refused in the session with nothing changed; every MCP tool in one of two lists; `command_run` tried with every command |
 | 12 | The unarmed debugger costs nothing; the player holds neither debugger nor checker | **The checker's half is met** (`the_player_does_not_hold_the_checker`, with `engine_player.exe` and `dead_signal.exe`). **The debugger's half too** (`the_player_does_not_hold_the_debugger`). **The unarmed cost: met by the whole debugger, missed by slice 3b alone.** Against the program without a debugger, 60 rounds, 14 % of the CPU in use: 3.8 ns a call more on the empty script (95 % interval 2.4 to 5.6; 9 counts as none) and 9.9 less on Mover (87). Slice by slice: 3a -6.9 and -47.2; **3b 12.1 (3.1 over the 9)** and 28.7; 3c -7.0 and -52.3. The code of a call is the same in 3a and 3b to the instruction (measured), so where the build put it is enough to explain it (reasoned) |
 | 13 | An agent finds and fixes a planted bug and a planted slow script with the MCP tools alone | **Done once,** in 23 calls (E/m13-agent). The agent did not see what was drawn, but had written the program that draws, so it is weaker than a run by a stranger |
-| 14 | The docs cover all three parts, limits included | **Met** (`SCRIPTING.md`, `MCP.md`, `EDITOR_GUIDE.md`, `PLAYER.md`, `architecture/010-scripting.md`). `CLAUDE.md` is not changed: see the end |
+| 14 | The docs cover all three parts, limits included | **Met** (`SCRIPTING.md`, `MCP.md`, `EDITOR_GUIDE.md`, `PLAYER.md`, `architecture/010-scripting.md`), and `CLAUDE.md` up to slice 3e |
 
 **Targets of the slices beside these:**
 
@@ -52,6 +55,7 @@ The criteria are the plan's section 8. "E/" is `docs/evidence/`.
 | 3d | An agent sets a breakpoint, plays, reads a value, steps with the answer in the same call, and stops, with no window shown | **Met;** a step answers within one frame, at most 16 ms |
 | 3e | The same session by mouse and keys; unsaved text kept | **Met in a hidden editor,** by clicks and keys given to its interface alone. **Not yet with a real mouse and keyboard** |
 | 3e | A frame at most 16.7 ms while stopped | **Met:** the longest of 30,587 was 5.11 ms, the mean 1.63; the panel takes 0.046 ms of it (Physics Shooter; Ryzen 7 5800X, RTX 3080; the PC 46 to 62 % busy) |
+| 4 | Report written against section 8 | **Met:** this one |
 
 ## What was built
 
@@ -66,12 +70,26 @@ The criteria are the plan's section 8. "E/" is `docs/evidence/`.
 | 2b | `7e828cc` | Its rules, from `docs/lua/engine.lua`; that file tested against every binding |
 | 2c | `3fd56fa` | The findings in the Script Editor, over MCP (`scripts_check` is new), at Play's start and in Package Project; this report |
 | crash | `45fa954` | Question 4 below: a script can no longer crash the game in the ways found: the engine's finalizers, sol2's own values, and writes to the engine's types |
-
 | 3a | `0fb8e55` | Stopping in the script runtime: breakpoints, steps, break on error, abort |
 | 3b | `219311e` | Reading a stopped script: stack, values, conditions, lines that can be hit |
 | 3c | `f17eaf3` | Stopping a run safely in the editor, on a stack of its own |
 | 3d | `05d1e9a` | `debug_breakpoints`, `debug_state`, `debug_variables` and `debug_continue` over MCP |
-| 3e | the commit after `05d1e9a` | The Script Debugger panel, the breakpoint column, the keys; this report's part 3 |
+| 3e | `d3a52f0` | The Script Debugger panel, the breakpoint column, the keys; this report's part 3 |
+| 4 | the commit after `b14f47a` | A game's own phone graphics (`phone_graphics` in `Game.project`), the district's budget by it, the measurements on the phone, this report |
+
+## On the phone
+
+Measured 2026-12-27 on the Xiaomi 24116RNC1I (SM4635, Adreno 611), plugged in; all of it in E/m13-phone/README.txt.
+
+| What | Result |
+|---|---|
+| District as it starts now (6,000 pieces, 150 agents, 16 skinned, no shadows, half resolution), three runs | 32.6, 32.2 and 32.5 fps, all ticks run; the lowest 10 s 30.5, **29.8** and 30.5 |
+| 12 minutes of it | 32.1 to 32.6 fps in every minute; battery 34 to 35 C; the lowest 10 s 29.9 |
+| Third Person, Physics Shooter | 59.9 and 59.8 fps (59.9 both on 2026-12-26, before this milestone but for its `__gc` slice) |
+| The most memory seen (PSS) | District 234 MB, Third Person 162, Physics Shooter 523 |
+| Device tests | 777 passed, 4 failed (Milestone 11: 598 and 2). Two are the known ones, two are Milestone 12's and had never run on a phone |
+
+The other games' graphics are as they were: only the district's project has the new line, and what is given at the start still wins.
 
 ## The fiber trial (for part 3)
 
@@ -96,7 +114,7 @@ A line can be silenced with a comment. The whole list is in `docs/SCRIPTING.md`,
 ## Not done, not tried
 
 - **Clicks with a real mouse** in the Script Performance panel, the Script Editor's list, the Script Debugger and Package Project's dialog. The script for the first three is `Tests/RealInput/milestone13_scripts.ps1`; it waits for a free desktop. What the clicks call is tested without a window.
-- **The phone:** no device test and no measurement. The phone never records script costs, and its packages do not hold the checker.
+- **On the phone:** nobody looked at the screen in these runs, Dead Signal was not run, and the chip's own temperature was not read. The phone never records script costs, and its packages hold neither checker nor debugger.
 - **`scripts_check` holds the editor still** while it works: about 134 ms with 200 scripts. No target was set.
 - **What the checker adds to the start of Play** was not measured on its own. Play of a scene that runs 200 scripts takes 80 ms in all.
 - **A script or asset another program adds** is unknown to the editor, and so to the checker there, until Rescan.
@@ -117,34 +135,19 @@ A line can be silenced with a comment. The whole list is in `docs/SCRIPTING.md`,
 5. **An extra or a wrong optional argument** (`add_score(5, 5)`) is passed over by the engine, and games run with that. The checker reports it now. Keep it so, or make the engine refuse it one day?
 
 6. **`load(text, name)` in a script, without its fourth argument, gives a function with no globals at all.** Older than this milestone, found by 3d; Lua itself would give it the script's. Mend it?
+7. **The four device tests** (causes in E/m13-phone/README.txt, the outputs behind them in failures.txt there). Nothing was changed. Proposed, and recommended:
+   - `an_animator_without_a_graph_is_posed_exactly_as_before`: ozz computes with SSE estimates on the PC and with exact formulas on arm64; the PC gives the phone's
+     numbers, digit for digit, when built that way. Record a second table for it, as strict as the first.
+   - `json_numbers_are_the_shortest_that_read_back_the_same`: read back with `strtod`; `stod` throws on Android for the smallest numbers, though they are read right.
+   - `following_random_edits_while_simulating_...`: draw its random numbers before the call that uses them, as their order is the compiler's choice now. A copy with that change is the same run on the PC and passes on the phone; until it is made, the test does not check this there.
+   - `a_horde_level_of_twenty_thousand_pieces_is_ready_in_time`: assert the PC's 200 ms on the PC only. The phone took 239 by mesh.
 
 ## For CLAUDE.md
 
-**It has the points of parts 1 and 2 up to slice 2c since `e2aa61b`** (the first list below). What the slices crash and 3a to 3e add (the second list) was added after slice 3e.
+It has the points of slices gc to 3e (`e2aa61b`, `b14f47a`). Slice 4 adds:
 
-From parts 1 and 2:
-
-- **Current milestone and branch:** Milestone 13, `milestone-13`; `milestone-13 now` in the working rules.
-- **`Engine/Scripting`:** `script_profile.h` and `src/script_recorder.h` (what scripts cost); `engine_script_check`, a library without Lua or the engine: `lua_syntax.h` (parser), `script_check.h` (rules), `src/api_model.cpp`.
-  The checker knows the engine from `docs/lua/engine.lua`, built into it. **The player and games must not link it** (`script_check_tests` looks).
-- **`Engine/Package`:** `script_names.h`, a project's names as the checker needs them. **`Engine/Editor`:** `ScriptProfileView`, `ScriptCheckView` (what the panels show, testable without a window).
-- **Rules:** a changed binding needs its stub, and `script_stub_tests` now tries every parameter, field and operator; the stub's aliases `engine.ScriptName`, `AssetName` and `SceneName` mark texts that name something of the project.
-  A shipped script, or one in a test, with a finding fails `script_check_tests`: mend it, or add a planted mistake to the list there. Scripts cannot set `__gc`.
-- **Editor switches:** `--perf-scripts` (record script costs in a timed run), `--panel-size <width> <height>` (with `--panel`), `--open-script <path in Assets>[:<line>]` (with `--screenshot`); `--run` works in every timed run.
-- **MCP:** `script_profile` and `scripts_check`; `findings` in `script_check` and `script_write`.
-- **`script_benchmark`:** `--record`, `--only <name>`; for a small difference `docs/evidence/m13-profile/record_series.py`, as 5 rounds cannot tell.
-- **Test programs:** `script_check_tests` and `fiber_trial_tests` (Windows) are new.
-
-From the slices crash and 3a to 3e:
-
-- **`Engine/Scripting`:** `engine_script_debug`, a library of its own: `script_debugger.h` (breakpoints, steps, the stop) and `debug_reader` (stack and values, read without making anything in the scripts' Lua state). The runtime has only the
-  null pointer of `script_debug_hook.h`. **The player and games must not link it** (`script_debug_tests` looks). `cmake/thirdparty/lua_budget` also patches how finalizers and hooks work: scripts cannot call a `__gc`, and a table or an engine value cannot be the key of a type's field.
-- **`Engine/Editor`:** `TickFiber.hpp` (a tick on its own stack while the debugger is armed), `ScriptDebugView.hpp` (what the Script Debugger shows, without a window; `RememberedBreakpoints`), `src/ui/ScriptDebugPanel.cpp`, `src/UiSteps.hpp`. `EditorSession::on_script_texts_changed` moves the person's breakpoints before a tick runs a new text.
-- **Rules for a stopped run:** `EditorSession::not_stopped()` is asked by everything that would change the run, the scene, the project or its assets. `game()` and `animation_controls()` are null while stopped; `shown_game()` and `animation()` are for reading.
-  A new MCP tool goes in one of the two lists of `editor_debug_tests` (works or refused while stopped), and a new command that only looks in `runs_while_stopped` (`RemoteTools.cpp`) and the test's list. Breakpoints have an owner, `Person` or `Agent`.
-- **Editor switches:** `--break-at "<script>:<line>[ if <condition>]"` (repeatable; `/Game/Scripts/Gate:12`); `--ui-steps <file>` (tests, with `--hidden` and `--ui-map`: clicks and keys given to ImGui alone; format in `UiSteps.hpp`). It does not replace a real-input run.
-- **MCP:** `debug_breakpoints`, `debug_state`, `debug_variables`, `debug_continue`; `play`, `step` and `game_input` also answer `stopped`. `command_run` refuses `Debug.*`.
-- **Settings folder:** `breakpoints.txt`, the person's breakpoints by project; never in a project.
-- **Keys:** a context is asked in the order of `context_stack()`; the debugger's keys come before the viewport's when the Script Editor or the Script Debugger has the keyboard.
-- **`script_benchmark`:** `--debug attached|armed|same_line`; for a small difference `docs/evidence/m13-debug/debug_series.py`.
-- **Test programs:** `script_debug_tests` and `editor_debug_tests` are new. **Real input:** `Tests/RealInput/milestone13_scripts.ps1`, not run yet.
+- **`Game.project`:** `phone_graphics scale 0.5 shadows 0 skinned 16` (also `msaa`, `fxaa`; optional): what a game changes of the phone's graphics. `Engine/Runtime/phone_graphics.h`
+  puts together the defaults, that line and the intent's extras, tested on Windows; `docs/PLAYER.md`, "Graphics on a phone".
+- **`district_apk`** starts with the accepted budget: 6,000 pieces, no shadows, half resolution, 16 skinned.
+- **Measuring on the phone:** `docs/evidence/m13-phone/measure.py`. **Device tests:** 777 passed, 4 failed, each explained in the README there.
+- The milestones ahead: 14 interactions, 15 story, 16 one very detailed house.

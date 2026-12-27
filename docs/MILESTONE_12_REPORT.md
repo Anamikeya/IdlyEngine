@@ -192,6 +192,8 @@ The criteria are the plan's section 8, shortened. "E/" is `docs/evidence/`.
 7. **Whether the district should use levels of detail at all,** since drawing gets 5 % slower with them and the run with a horde faster. **Recommended: leave them on, and decide on the phone.**
 8. **The phone's budget.** Proposed from the measurements: 6,000 pieces, 150 agents, 16 skinned, no shadows, drawn at half resolution, 30 fps (measured
    32.6, lowest 10 s 30.5). **Recommended: accept it for this phone,** and look at cheaper shadows before a real game needs them.
+   **Accepted by the user on 2026-12-26.** Since Milestone 13's slice 4 it is what `district_apk` does when it starts with no extras (a `phone_graphics` line in its
+   `Game.project`), measured again there: `docs/evidence/m13-phone/README.txt`.
 9. **A real-input test of the instance editing,** when the desktop is free: a new script, from slice 2c's list. And one shown run of the target scene, if you want to see it.
 10. **When slices 5 and 7 come back.** Slice 5 needs a Houdini export sample or your word on its conventions.
 11. **`CLAUDE.md`.** The additions below were not made, as the file is yours.

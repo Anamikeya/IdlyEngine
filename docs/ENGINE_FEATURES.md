@@ -12,18 +12,18 @@ standalone player runs packaged games; GameNetworkingSockets (GNS) carries LAN m
 text (scenes, materials, effects, animation graphs, project settings), so scripts and AI agents can read and write
 it, and a running editor can be driven over MCP.
 
-Status on 2026-12-26:
+Status on 2026-12-27:
 
-- Milestone 12 (district-scale levels) is done on branch `milestone-12`, but for two slices the user postponed:
-  placement import (5) and input fuzzing (7). Its commits are local, neither pushed nor merged. What was met and what was
+- Milestone 13 (what scripts cost, a script checker, a step debugger) is done on branch `milestone-13`, not merged, but for its run with a
+  real mouse and keyboard: [MILESTONE_13_REPORT.md](MILESTONE_13_REPORT.md). Next: 14 interactions, 15 story, 16 one very detailed house.
+- Milestone 12 (district-scale levels) is done, but for two slices the user postponed:
+  placement import (5) and input fuzzing (7). Merged into `main` with Milestone 11 on 2026-12-26 (`3c14c61`). What was met and what was
   missed is in [MILESTONE_12_REPORT.md](MILESTONE_12_REPORT.md).
 - Milestone 11 (the animation graph, the shooter's player on `CharacterMover`, drawing between ticks, touch
-  controls for a game's own input) is done and pushed to `origin/milestone-11`, but not merged into `main`: the merge
-  waits for the user's approval. `milestone-12` is built on it.
-- `main` is at `85fef1e` ("Merge milestone-10: the agent toolkit and a third-person core").
-- Latest totals: Windows CTest 1,191/1,191 in the working build `build-m8-windows-msvc-release` (GNS tests included);
-  Android build 0 warnings. The last device tests on the phone (Xiaomi 24116RNC1I) are Milestone 11's: 598 passed, 2 failed
-  (both arm64 numeric issues, listed in section 4). **Nothing of Milestone 12 has run on a phone.**
+  controls for a game's own input) is done and merged.
+- Latest totals: Windows CTest 1,399/1,399 in the working build `build-m8-windows-msvc-release` (GNS tests included);
+  Android build 0 warnings. The last device tests on the phone (Xiaomi 24116RNC1I) are Milestone 13's: 777 passed, 4 failed
+  (listed in section 4).
 - The user played Milestone 11's games on the phone by hand on 2026-12-16 ("played it works"); synthetic phone input was
   refused by the phone, so nothing past the title screens was checked by script there.
 
@@ -312,13 +312,15 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
 - `android-arm64` preset, NDK 29 cross build of every engine library with host tools from the Windows build [M8].
 - NativeActivity with no Java, touch sticks and buttons, pause and resume rebuilding the renderer, APKs assembled
   without Gradle (`cmake/scripts/build_apk.ps1`), landscape only [M8].
-- `phone_host` settings: scene at 60% of the window, no MSAA, low shadows to 30 m [M8].
+- `phone_host` settings: scene at 60% of the window, no MSAA, low shadows to 30 m [M8]; a game changes them with a
+  `phone_graphics` line in `Game.project` [M13].
 - Android host on the game's own input map; `third_person_apk` [M11].
 - `district_apk` packs generated districts of 2,000 to 20,000 pieces, for measuring (`tools/district/phone_district.py`);
   the intent extras `autopilot`, `scene` and `skinned`, and a logcat line every 10 s with where a frame's time went
-  ([PLAYER.md](PLAYER.md)) [M12]. Built, never run on a phone.
+  ([PLAYER.md](PLAYER.md)) [M12]. It starts with 6,000 pieces, 16 agents skinned, no shadows and half resolution: 32.2 to 32.6 fps in
+  one-minute runs, 32.1 to 32.6 in every minute of 12 [M13].
 - APKs today: ThirdPerson 19.2 MB, PhysicsShooter 35.0 MB, DeadSignal 29.7 MB, District 26.2 MB [M12].
-- On the phone: Third Person, the shooter and Dead Signal's menu at about 59.8-59.9 fps [M11].
+- On the phone: Third Person, the shooter and Dead Signal's menu at about 59.8-59.9 fps [M11]; the first two again [M13].
 - Signed with the debug keystore only.
 
 ### Remote control for AI agents (`Engine/Remote`)
@@ -497,7 +499,7 @@ headless player, character mover, orbit camera, named input, Third Person templa
 ### Milestone 11: animation graph, kinematic shooter, interpolation, touch
 
 [MILESTONE_11_REPORT.md](MILESTONE_11_REPORT.md) (plan: [MILESTONE_11_PLAN.md](MILESTONE_11_PLAN.md)). Closed
-2026-12-14; phone checks 2026-12-16. Not merged into `main`.
+2026-12-14; phone checks 2026-12-16. Merged into `main` 2026-12-26.
 
 - Delivered: GNS loopback binding, `.animgraph` assets and the graph runtime, `ANIMGRAPH` records, character feed,
   Third Person on its graph, kinematic shooter player, interpolation of poses, ragdolls, hordes and emitters,
@@ -512,15 +514,24 @@ headless player, character mover, orbit camera, named input, Third Person templa
 ### Milestone 12: district-scale levels
 
 [MILESTONE_12_REPORT.md](MILESTONE_12_REPORT.md) (plan: [MILESTONE_12_PLAN.md](MILESTONE_12_PLAN.md)). Closed 2026-12-26 with
-slices 5 and 7 postponed by the user and slice 8 not needed. Not pushed, not merged.
+slices 5 and 7 postponed by the user and slice 8 not needed. Merged into `main` the same day.
 
 - Delivered: scenes whose edits, ticks, opens and saves cost what changes; instance sets (data, drawing, editing, collision);
   levels of detail; horde navigation in tiles with avoidance; hidden 1080p measuring; `district_apk`. Before them, fixes for
   limits found while planning (F1 to F5).
 - Results: 1,191/1,191; Windows and Android 0 warnings; 20,000 pieces of 200 models with 500 agents at 1080p 170 to 173 fps
   (6.5 before); a gizmo step 0.012 ms at most (Ryzen 7 5800X / RTX 3080).
-- Not done or missed: placement import and fuzzing; nothing on the phone; the triangle target with shadows, Play start by mesh with
+- Not done or missed: placement import and fuzzing; the first phone budget; the triangle target with shadows, Play start by mesh with
   large models or a horde, 95 % of a horde arriving within 60 s, a dragged frame at 20,000 separate entities; no real input.
+
+### Milestone 13: tools for scripts
+
+[MILESTONE_13_REPORT.md](MILESTONE_13_REPORT.md) (plan: [MILESTONE_13_PLAN.md](MILESTONE_13_PLAN.md)). Done 2026-12-27, not merged.
+
+- Delivered: what each script costs (panel, `script_profile`); a checker of scripts before Play (Script Editor, `scripts_check`, Package Project); a step
+  debugger (Script Debugger panel, `debug_*` over MCP); scripts can no longer hang or crash the engine through `__gc`; a game's own phone graphics.
+- Results: 1,399/1,399; Windows and Android 0 warnings; 777 passed and 4 failed on the phone; Third Person and the shooter there as fast as before.
+- Not done or missed: no real mouse or keyboard yet; one panel frame in 72,094 over its 0.5 ms; no debugger in coroutines or in the player.
 
 ## 4. Open items across the engine
 
@@ -529,14 +540,14 @@ From the Milestone 11 report unless marked; Milestone 12's own are in [its repor
 
 Decisions waiting for the user:
 
-- Merge `milestone-11` into `main`; push `milestone-12` and merge it (M12).
+- Push `milestone-13` and merge it (M13).
 - Whether the dynamic player should report its unused mover keys.
 - Whether the 1e-5 slope tolerance should apply to every character.
 - The shooter's touch stick: analog (now, 0.15 dead zone, `engine.input.held("MoveForward")` false on the phone) or
   digital.
 - Bumping the Third Person template's `Game.project` from `engine 10` to 11.
 - Phone and gamepad follow-ups: turning on Xiaomi's "USB debugging (Security settings)" for recorded touch checks,
-  fixing the two arm64 test failures and Dead Signal's menu hint, a pad if one turns up.
+  fixing the four device test failures (M13 report, question 7) and Dead Signal's menu hint, a pad if one turns up.
 - MCP extras (packaging through MCP, MCP resources and prompts, other machines, a headless editor) were left for
   later by decision 7 of the M11 plan.
 - The colliders display drawing through models (open since M5).
@@ -544,9 +555,12 @@ Decisions waiting for the user:
 
 Known issues:
 
-- `animation_tests.an_animator_without_a_graph_is_posed_exactly_as_before` fails on arm64 by up to 1.79e-4.
+- `animation_tests.an_animator_without_a_graph_is_posed_exactly_as_before` fails on arm64 by up to 1.9e-4: ozz uses SSE estimates on
+  the PC and its portable maths there [M13].
 - `remote_tests.json_numbers_are_the_shortest_that_read_back_the_same` fails on arm64 ("stod: out of range" on
-  4.94e-324).
+  4.94e-324, which `strtod` reads right).
+- Two of Milestone 12's tests fail on the phone: `following_random_edits_while_simulating_...` draws other random numbers with clang, and
+  `a_horde_level_of_twenty_thousand_pieces_is_ready_in_time` has the PC's time limit [M13].
 - Dead Signal's menu hint covers part of Quit on a 720 px high screen.
 - Pose blending in model space shortens a bone about 0.4% at 10 degrees a tick.
 - The orbit camera is drawn from the tick's yaw, up to about two ticks behind the mouse.
@@ -589,7 +603,7 @@ Reference documents:
   dependencies.
 - Milestone plans: [4](MILESTONE_4_PLAN.md), [5](MILESTONE_5_PLAN.md), [6](MILESTONE_6_PLAN.md),
   [7](MILESTONE_7_PLAN.md), [8](MILESTONE_8_PLAN.md), [9](MILESTONE_9_PLAN.md), [10](MILESTONE_10_PLAN.md),
-  [11](MILESTONE_11_PLAN.md), [12](MILESTONE_12_PLAN.md) (and [3](MILESTONE_3_PLAN.md) above).
+  [11](MILESTONE_11_PLAN.md), [12](MILESTONE_12_PLAN.md), [13](MILESTONE_13_PLAN.md) (and [3](MILESTONE_3_PLAN.md) above).
 - `integration/`: Milestone 2 integration notes and contracts (`m2-integration-report.md` describes the old API).
 - `drafts/EDITOR_MCP_PLAN_DRAFT.md`: an early draft of the MCP plan.
 
@@ -621,3 +635,4 @@ Evidence folders (`evidence/`):
 | M10 | `m10-builds`, `m10-mcp`, `m10-realinput`, `m10-firewall` |
 | M11 | `m11-builds`, `m11-animgraph`, `m11-shooter`, `m11-interp`, `m11-touch`, `m11-mcp`, `m11-realinput`, `m11-firewall`, `m11-phone` |
 | M12 | `m12-audit`, `m12-limits`, `m12-baseline`, `m12-scale`, `m12-instances`, `m12-lod`, `m12-checkpoint`, `m12-collision`, `m12-nav`, `m12-phone`, `m12-builds` |
+| M13 | `m13-baseline`, `m13-gc`, `m13-profile`, `m13-check`, `m13-agent`, `m13-debug`, `m13-phone`, `m13-builds` |

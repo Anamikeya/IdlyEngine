@@ -1,0 +1,15 @@
+# final_thirdperson: thirdperson, autopilot 1; 2026-12-27
+# before: battery 32.0 C, 100 %, plugged in, thermal status 0, cpu0 and cpu6 at [672, 960] MHz
+# in front at the end: com.gameengine.thirdperson
+# after: battery 32.0 C, 100 %, plugged in, thermal status 0, cpu0 and cpu6 at [1804, 691] MHz
+# the first line after Play left out: 2 lines: mean 59.8 fps, lowest 59.8, slowest frame 29 ms, ticks 600 to 600, GPU 14 to 17 ms, agents 0 to 0
+--------- beginning of main
+12-27 10:00:26.113 24189 24249 I GameEngine: Graphics: scale 0.60, msaa 1, fxaa 1, shadows up to 1 within 30 m, autopilot
+12-27 10:00:26.414 24189 24249 I GameEngine: Opened Third Person 0.1, scene Scenes/level.scene, its run started in 292 ms
+12-27 10:00:26.640 24189 24249 I GameEngine: Renderer started on a 1640x720 window
+12-27 10:00:26.640 24189 24249 I GameEngine: The autopilot pressed Play
+12-27 10:00:28.792 24189 24249 I GameEngine: First frame after 2722 ms, 1640x720
+12-27 10:00:28.792 24189 24249 I GameEngine: The system bars are hidden
+12-27 10:00:36.641 24189 24249 I GameEngine: 45.9 fps; ms a frame: update 0.4, ui 1.2, build 2.5, render 7.2, slowest frame 212; 476 ticks in 10.0 s; 0 agents; last frame: 28 renderables, 0 instances drawn, GPU 18.0 ms
+12-27 10:00:46.642 24189 24249 I GameEngine: 59.8 fps; ms a frame: update 0.6, ui 1.4, build 3.0, render 3.2, slowest frame 26; 600 ticks in 10.0 s; 0 agents; last frame: 28 renderables, 0 instances drawn, GPU 16.6 ms
+12-27 10:00:56.644 24189 24249 I GameEngine: 59.9 fps; ms a frame: update 0.6, ui 1.4, build 3.0, render 3.2, slowest frame 29; 600 ticks in 10.0 s; 0 agents; last frame: 28 renderables, 0 instances drawn, GPU 14.4 ms

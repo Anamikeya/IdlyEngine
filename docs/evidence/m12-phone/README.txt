@@ -35,14 +35,18 @@ What it says:
 
 crowd.txt is a run in which pictures were taken (its fps are too low for that reason) and allcrowd.txt one with no agent skinned.
 
-NOT DONE: three runs of the best size, a run after ten minutes for heat, the level bias of 2, and the device tests
+DONE LATER, 2026-12-27, but for the level bias: docs/evidence/m13-phone/README.txt. The settings of the last district row are the APK's
+defaults since then; to get the older ones: --es shadows 1 --es skinned 48 --es scale 0.6.
+
+NOT DONE THEN: three runs of the best size, a run after ten minutes for heat, the level bias of 2, and the device tests
 (the build folder held Milestone 13's unfinished work).
 
 What was checked on the PC: the pack inside the built District.apk, played by the headless Windows player, 1,800 ticks of each of
 its four scenes twice: the same JSON both times, no script error, no issue, 150 agents alive (pack_check.txt).
 
 
-HOW TO MEASURE (as written before the runs)
+HOW TO MEASURE (as written before the runs; corrected 2026-12-27 where the District's defaults changed. docs/evidence/m13-phone/measure.py does
+steps 3, 4, 6 and 8 by itself)
 
 The APK: build-m8-android-arm64\apk\District.apk (tools\android.cmd cmake --build build-m8-android-arm64 --target district_apk).
 It holds four scenes with the same 200 models, instance sets, levels of detail, collision by box, 150 agents with
@@ -60,7 +64,9 @@ horde_navigation and a camera tour of 60 s: district_2000, district_6000, distri
 3. For each size, here 2000 (then 6000, 10000, 20000):
      adb shell am force-stop com.gameengine.district
      adb logcat -c
-     adb shell am start -n com.gameengine.district/android.app.NativeActivity --es autopilot 1 --es scene district_2000.scene
+     adb shell am start -n com.gameengine.district/android.app.NativeActivity --es autopilot 1 --es scene district_2000.scene --es scale 0.6 --es shadows 1 --es skinned 48
+   The last three are the engine's defaults, which the first four rows of the table above were measured with. Since 2026-12-27 the District starts with
+   scale 0.5, shadows 0 and 16 skinned instead, so without them the numbers do not compare with those rows.
    Wait 90 s with the phone untouched, then:
      adb logcat -d -s GameEngine > district_2000.txt
    The log must say "The autopilot pressed Play" and name the scene in its "Opened" and "Graphics:" lines. The tour repeats
@@ -70,11 +76,11 @@ horde_navigation and a camera tour of 60 s: district_2000, district_6000, distri
 4. Record for each size: the six lines, their mean fps, the slowest frame, the ticks, "its run started in N ms".
    CPU ms are means over the 10 s of each line. The GPU's is the time of one frame, the latest the driver reported, so compare the
    six lines; "GPU time not known" means that the driver does not say: write that, not 0.
-5. The budget's own settings are one shadow cascade and 16 skinned agents. The app's defaults are shadows 1 and 48 skinned agents, so
-   the runs of step 3 are not the budget's. Add to the command of step 3, at 6000:
-     --es skinned 16                    the budget's run: this one is judged against 30 fps and 600 ticks in every line
-     --es skinned 16 --es shadows 0     only to see what shadows cost
-   Then, with --es skinned 16, the largest of the four sizes that holds 30 fps with 600 ticks in every line.
+5. The first budget's settings were one shadow cascade and 16 skinned agents. In place of the last three extras of step 3, at 6000:
+     --es scale 0.6 --es shadows 1 --es skinned 16     the first budget's run, judged against 30 fps and 600 ticks in every line
+     --es scale 0.6 --es shadows 0 --es skinned 16     only to see what shadows cost
+   The budget accepted on 2026-12-26 (scale 0.5, shadows 0, 16 skinned) is the run with none of the three.
+   Then, with the first of these two, the largest of the four sizes that holds 30 fps with 600 ticks in every line.
 6. Repeat the best size three times, and once after ten minutes of play, for heat.
 7. For criterion 18, watch the agents: those beyond the nearest are the crowd, which reads its poses from a texture in the
    vertex stage. A crowd that stands in its bind pose or is missing is a failure; take a picture:

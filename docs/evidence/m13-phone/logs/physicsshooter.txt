@@ -1,0 +1,19 @@
+# physicsshooter: physicsshooter, autopilot 1; 2026-12-27
+# before: battery 32.0 C, 100 %, plugged in, thermal status 0, cpu0 and cpu6 at [1804, 2054] MHz
+# in front at the end: com.gameengine.physicsshooter
+# after: battery 33.0 C, 100 %, plugged in, thermal status 0, cpu0 and cpu6 at [1286, 1344] MHz
+# the first line after Play left out: 6 lines: mean 59.8 fps, lowest 59.8, slowest frame 28 ms, ticks 600 to 601, GPU 15 to 19 ms, agents 0 to 0
+--------- beginning of main
+12-27 09:21:14.729  6321  6388 I GameEngine: Graphics: scale 0.60, msaa 1, fxaa 1, shadows up to 1 within 30 m, autopilot
+12-27 09:21:15.042  6321  6388 I GameEngine: Opened Physics Shooter 1.0, scene physics_shooter.scene, its run started in 301 ms
+12-27 09:21:15.208  6321  6388 I GameEngine: Renderer started on a 1640x720 window
+12-27 09:21:15.208  6321  6388 I GameEngine: The autopilot pressed Play
+12-27 09:21:18.363  6321  6388 I GameEngine: First frame after 3675 ms, 1640x720
+12-27 09:21:18.363  6321  6388 I GameEngine: The system bars are hidden
+12-27 09:21:25.209  6321  6388 I GameEngine: 39.2 fps; ms a frame: update 0.9, ui 1.0, build 7.7, render 8.9, slowest frame 287; 416 ticks in 10.0 s; 0 agents; last frame: 81 renderables, 0 instances drawn, GPU 18.9 ms
+12-27 09:21:35.212  6321  6388 I GameEngine: 59.8 fps; ms a frame: update 0.8, ui 0.9, build 5.0, render 3.2, slowest frame 25; 600 ticks in 10.0 s; 0 agents; last frame: 81 renderables, 0 instances drawn, GPU 15.8 ms
+12-27 09:21:45.212  6321  6388 I GameEngine: 59.9 fps; ms a frame: update 0.9, ui 1.0, build 5.3, render 3.4, slowest frame 23; 600 ticks in 10.0 s; 0 agents; last frame: 81 renderables, 0 instances drawn, GPU 16.4 ms
+12-27 09:21:55.213  6321  6388 I GameEngine: 59.8 fps; ms a frame: update 0.8, ui 1.0, build 5.3, render 3.3, slowest frame 23; 600 ticks in 10.0 s; 0 agents; last frame: 81 renderables, 0 instances drawn, GPU 16.3 ms
+12-27 09:22:05.215  6321  6388 I GameEngine: 59.9 fps; ms a frame: update 0.8, ui 1.0, build 5.3, render 3.3, slowest frame 24; 600 ticks in 10.0 s; 0 agents; last frame: 81 renderables, 0 instances drawn, GPU 19.4 ms
+12-27 09:22:15.216  6321  6388 I GameEngine: 59.9 fps; ms a frame: update 0.8, ui 1.0, build 5.3, render 3.3, slowest frame 24; 600 ticks in 10.0 s; 0 agents; last frame: 81 renderables, 0 instances drawn, GPU 15.4 ms
+12-27 09:22:25.217  6321  6388 I GameEngine: 59.8 fps; ms a frame: update 0.9, ui 1.0, build 5.3, render 3.4, slowest frame 28; 601 ticks in 10.0 s; 0 agents; last frame: 81 renderables, 0 instances drawn, GPU 18.3 ms

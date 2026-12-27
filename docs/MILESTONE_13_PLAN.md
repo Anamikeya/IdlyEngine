@@ -7,8 +7,9 @@ decision 10. Hot lines (1d) are left out. **Part 3, the debugger, was approved a
 Before it, the two possible crashes of the report's question 4 are run and closed. Branch `milestone-13`, from `milestone-12`'s tip `8886570`. No merge
 and no push without the user's approval.
 
-The user confirmed the order on 2026-12-26: Milestone 14 is small procedural
-generation, Milestone 15 the story system (`docs/MILESTONE_15_PLAN.md`, a draft).
+The order, changed by the user on 2026-12-26: Milestone 14 is interactions, Milestone 15 the story system
+(`docs/MILESTONE_15_PLAN.md`, a draft), Milestone 16 one very detailed house. Procedural generation and open worlds come
+later, if they are needed.
 
 ## Why and the target
 
@@ -532,8 +533,8 @@ are asked at the checkpoint, with the trial's result.
 13. **One approval or two?**
     - **Recommended:** two: parts 1 and 2 with the fiber trial now, part 3 at the checkpoint.
     - Alternative: all at once.
-14. **What is Milestone 14?** Answered by the user on 2026-12-26: small procedural generation; the story system is
-    Milestone 15.
+14. **What is Milestone 14?** Answered by the user on 2026-12-26, and changed the same day: interactions. The story system is
+    Milestone 15, one very detailed house Milestone 16; procedural generation and open worlds later, if needed.
 
 ## 8. Acceptance
 
@@ -909,6 +910,19 @@ part of its README), `m13-profile/` (last part), `m13-agent/` and `m13-builds/`.
 - **Mended after the review:** a script changed by another program or a client in Play ran its first ticks with the breakpoints at the old lines (they now move before a tick runs the new text, `on_script_texts_changed`); the panel stayed closed when a client's step ran into the
   person's own breakpoint; the remembered breakpoints of a script that is gone could not be removed, and were not set when it came back; the column compared the sum of two revisions. The real-input script and the hidden session now press `Shift+F11`; 3d's `mcp_mutations.py` runs again.
 - Eleven new tests; each of 48 parts was broken once, and a test failed for it (some only after a test was made stricter). No warnings on Windows or Android (not run on a device). **Full suite 1,396 of 1,396** (1,385 before) in 65 s, the reference JSON and Dead Signal in it.
+
+**Slice 4, the phone and the report: done 2026-12-27.** Evidence in `docs/evidence/m13-phone/` (its README has every number) and `m13-builds/slice4.txt`. Phone: Xiaomi 24116RNC1I (SM4635, Adreno 611).
+- **The district's budget, accepted by the user, as data of its project:** a new optional line of `Game.project`, `phone_graphics scale 0.5 shadows 0 skinned 16`, written by `tools/district/phone_district.py`. The defaults, then the line, then the intent's extras. Its
+  start scene was `district_6000` already. No other project has the line, and one without it is saved as before.
+- **Choices.** A line of the project, beside its touch lines, not an option of the APK: the pack already carries the file, and the parser refuses mistakes with their line. The logic moved from the Android host to `Engine/Runtime/phone_graphics.h`, so Windows tests it.
+  Dead Signal's host reads the line too. The engine release stays 11. The host now says its `Graphics:` line after the pack is opened, or that it did not open.
+- **Measured:** the district 32.6, 32.2 and 32.5 fps, one 10 s line of 18 under 30 (29.8); 12 minutes at 32.1 to 32.6 with the battery at 34 to 35 C; Third Person 59.9 and the shooter 59.8, as before; the most memory 234, 162 and 523 MB.
+- **Device tests: 777 passed, 4 failed.** The two known ones are explained: ozz's SSE estimates against its portable maths (the PC gives the phone's numbers when built with the latter), and `stod` throwing where `strtod` reads right. Two of Milestone 12's are new
+  there: random numbers drawn in an order that the compiler chooses (a copy of the test with MSVC's order is the same run on the PC and passes on the phone), and the PC's 200 ms. The outputs are in `failures.txt`. Fixes proposed in the report, none made. `run_android_tests.ps1` copies three more folders that the tests read.
+- Three new tests; each of 17 parts was broken once, and a test failed for it. No warnings on Windows or Android. **Full suite 1,399 of 1,399** (1,396 before) in 63 s, again after the review, the reference JSON and Dead Signal in it.
+- **After the review:** the outputs behind the four causes are kept, three of them from runs made again; a start whose pack does not open logs its settings again (tried on the phone with a pack cut short; by hand, as no test runs the Android host); the 12 minutes' range is 32.1 to 32.6 everywhere;
+  Milestone 12's measuring steps name the settings that the District no longer starts with. The final APKs were run once more: 32.5, 59.8 and 59.8 fps.
+- **Not done:** the run with a real mouse and keyboard, not yet run; Dead Signal on the phone; nobody watched the screen.
 
 Not checked while drafting: what a clock read costs on this PC, script costs since Milestone 12's library charges,
 fibers in practice, how sol2's plain functions treat extra arguments, how LuaLS does on our scripts, the web claims

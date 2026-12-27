@@ -64,7 +64,7 @@ struct Host {
 	bool controls_live = false;
 	std::string fatal; // Shown in place of the game when it cannot run.
 	float density = 2;  // Android's density, 1 at 160 dpi.
-	PhoneGraphics graphics;
+	runtime::PhoneGraphics graphics;
 	bool visible = false, focused = false;
 	bool imgui = false;
 	std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now(), last = started;
@@ -503,8 +503,7 @@ void android_main(android_app *app)
 	}
 	host.touch.set_classifier([&host](float x, float y) { return classify_touch(host, x, y); });
 	keep_system_bars_hidden(app);
-	host.graphics = phone_graphics(app);
-	info(describe(host.graphics));
+	host.graphics = phone_graphics(app, {}); // The game's own numbers come with its pack, below.
 	host.autoplay = host.graphics.autopilot;
 	if (host.autoplay) {
 		// Nobody touches a game that plays itself: without this the phone's screen goes off after a while, and it pauses.
@@ -512,29 +511,38 @@ void android_main(android_app *app)
 	}
 	start_imgui(host);
 
+	bool graphics_said = false;
 	try {
 		if (auto problem = unpack(host); !problem.empty()) {
 			host.fatal = "Its files could not be unpacked: " + problem;
 		} else if (auto files = open_game_pack(host.storage / "Game.pak"); !files) {
 			host.fatal = files.error().message;
-		} else if (auto opened = PlayerGame::open(with_scene(std::move(files.value()), host.graphics.scene)); !opened) {
-			host.fatal = opened.error().message;
 		} else {
-			host.game = std::move(opened.value());
-			runtime::ScenePartsOptions limits;
-			limits.ambient_occlusion = false;
-			limits.bloom = false;
-			limits.max_shadow_quality = static_cast<ShadowQuality>(host.graphics.shadows);
-			limits.max_shadow_distance = host.graphics.shadow_distance;
-			host.game->set_view_limits(limits);
-			char started[160];
-			std::snprintf(started, sizeof started, ", its run started in %.0f ms", std::chrono::duration<double, std::milli>(host.game->run_start_time()).count());
-			info("Opened " + host.game->settings().name + " " + host.game->settings().version + ", scene " + host.game->scene_name() + started);
+			host.graphics = phone_graphics(app, files.value().settings.phone);
+			info(describe(host.graphics));
+			graphics_said = true;
+			if (auto opened = PlayerGame::open(with_scene(std::move(files.value()), host.graphics.scene)); !opened) {
+				host.fatal = opened.error().message;
+			} else {
+				host.game = std::move(opened.value());
+				runtime::ScenePartsOptions limits;
+				limits.ambient_occlusion = false;
+				limits.bloom = false;
+				limits.max_shadow_quality = static_cast<ShadowQuality>(host.graphics.shadows);
+				limits.max_shadow_distance = host.graphics.shadow_distance;
+				host.game->set_view_limits(limits);
+				char started[160];
+				std::snprintf(started, sizeof started, ", its run started in %.0f ms", std::chrono::duration<double, std::milli>(host.game->run_start_time()).count());
+				info("Opened " + host.game->settings().name + " " + host.game->settings().version + ", scene " + host.game->scene_name() + started);
+			}
 		}
 	} catch (const std::exception &e) {
 		host.fatal = std::string("The game stopped because of an error: ") + e.what();
 	}
 	if (!host.fatal.empty()) {
+		if (!graphics_said) {
+			info(describe(host.graphics) + " (without the game's own: its files did not open)");
+		}
 		error(host.fatal);
 	}
 
