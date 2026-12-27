@@ -104,6 +104,12 @@ public:
     // Frees the CPU data of every asset not in `used`; a later reference loads it again. Returns how many were freed.
     std::size_t release_unused(const std::set<assets::AssetId> &used);
 
+    // The main memory the decoded models, textures and environments take, of the catalogue's cache and the renderer's
+    // copies, which mostly are the same data and count once (Milestone 14, slice 0).
+    assets::HeldBytes held_bytes() const;
+    // An asset's path in the asset folder, or its id when it is not catalogued.
+    std::string asset_path(assets::AssetId) const;
+
     // ---- Scripts ----
     // Scripts by package name, through /Game, and the name a scene's script reference loads by.
     scripting::ScriptLoader script_loader() const;

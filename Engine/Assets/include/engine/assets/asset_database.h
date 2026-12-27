@@ -155,6 +155,8 @@ public:
 	// Drops cached data nobody outside the database references. Returns how many entries were freed.
 	std::size_t unload_unused();
 	[[nodiscard]] std::size_t cached_count() const noexcept;
+	// Adds the models, textures and environments in the cache to a count (Milestone 14, slice 0).
+	void count_held(HeldBytes& bytes) const;
 	// The folder the database writes to; empty for a content pack.
 	[[nodiscard]] const std::filesystem::path& root() const noexcept;
 	// Where its files come from.

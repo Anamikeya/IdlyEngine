@@ -1046,6 +1046,15 @@ std::size_t AssetDatabase::cached_count() const noexcept
 		std::count_if(impl_->by_id.begin(), impl_->by_id.end(), [](const auto& entry) { return entry.second.cached(); }));
 }
 
+void AssetDatabase::count_held(HeldBytes& bytes) const
+{
+	for (const auto& [id, entry] : impl_->by_id) {
+		bytes.add(entry.mesh);
+		bytes.add(entry.texture);
+		bytes.add(entry.environment);
+	}
+}
+
 const fs::path& AssetDatabase::root() const noexcept
 {
 	return impl_->root;

@@ -14,6 +14,8 @@
 //                        it may take (Milestone 12, slice 0)
 //   --hidden             with --perf-run: the run in a window that is never shown and never takes the focus, at
 //                        1920 x 1080 with vsync off, whatever the game or the person set (Milestone 12, slice 0)
+//   --time-pictures <t,..> with --perf-run: the game is played to each of these ticks, their frames are timed one by one
+//                        (picture_timing.h), and the program ends; the results go to the perf log (Milestone 14)
 //   --ui-map <file>      where the menus' buttons are, for real-input runs
 //   --capture-dir <dir>  F12 saves the frame as the GPU drew it, capture-<n>.ppm: a screen capture cannot see a
 //                        fullscreen window that bypasses the desktop's compositor
@@ -27,6 +29,7 @@
 #include <engine/player/game_input.h>
 #include <engine/player/headless.h>
 #include <engine/player/log_file.h>
+#include <engine/player/picture_timing.h>
 #include <engine/player/player_game.h>
 #include <engine/player/run_logs.h>
 #include <engine/player/ui_map.h>
@@ -98,9 +101,10 @@ struct Arguments {
     fs::path input, state, capture;
     std::uint64_t ticks = 600, state_every = 0, capture_tick = 0;
     std::uint64_t perf_ticks = 0; // 0: a timed run ends by its seconds alone.
+    std::vector<std::uint64_t> time_pictures;
 };
 constexpr const char *usage =
-    "Usage: <game> [--pack <file> | --project <folder>] [--user-dir <folder>] [--game-log <file>] [--perf-log <file>] [--perf-run <seconds> [--perf-ticks <n>] [--hidden]] [--ui-map <file>] [--capture-dir <folder>] [--no-dialogs]\n"
+    "Usage: <game> [--pack <file> | --project <folder>] [--user-dir <folder>] [--game-log <file>] [--perf-log <file>] [--perf-run <seconds> [--perf-ticks <n> | --time-pictures <tick,...>] [--hidden]] [--ui-map <file>] [--capture-dir <folder>] [--no-dialogs]\n"
     "       <game> --headless [<project folder or .pak>] [--scene <file>] [--ticks <n>] [--input <file>] [--state <file.json>] [--state-every <n>] [--capture <file.png> [--capture-tick <n>]] [--user-dir <folder>]";
 // A whole number from 1 to `most`, or nothing.
 std::optional<std::uint64_t> count_argument(const wchar_t *text, std::uint64_t most) {
@@ -169,12 +173,18 @@ Result<Arguments> parse_arguments(int argc, wchar_t **argv) {
             const auto asked = count_argument(argv[++i], most_ticks);
             if (!asked) return fail(ErrorCode::InvalidArgument, "--perf-ticks takes a whole number from 1 to " + std::to_string(most_ticks));
             a.perf_ticks = *asked;
+        } else if (arg == L"--time-pictures") {
+            auto ticks = runtime::parse_timed_ticks(more ? narrow(argv[++i]) : std::string());
+            if (!ticks) return fail(ErrorCode::InvalidArgument, "--time-pictures: " + ticks.error().message);
+            a.time_pictures = std::move(ticks.value());
         } else if (arg == L"--no-dialogs") a.no_dialogs = true;
         else if (arg == L"--hidden") a.hidden = true;
         else return fail(ErrorCode::InvalidArgument, std::string("Unknown argument '") + narrow(arg) + "'. " + usage);
     }
     if (a.perf_run_seconds > 0 && a.perf_log.empty()) return fail(ErrorCode::InvalidArgument, "--perf-run needs --perf-log");
     if (a.perf_ticks && !(a.perf_run_seconds > 0)) return fail(ErrorCode::InvalidArgument, "--perf-ticks needs --perf-run");
+    if (!a.time_pictures.empty() && (!(a.perf_run_seconds > 0) || a.perf_ticks))
+        return fail(ErrorCode::InvalidArgument, "--time-pictures needs --perf-run, and takes no --perf-ticks: it ends when the pictures are timed");
     if (a.hidden && !(a.perf_run_seconds > 0)) return fail(ErrorCode::InvalidArgument, "--hidden is for a timed run: it needs --perf-run and --perf-log");
     if (headless_only && !a.headless) return fail(ErrorCode::InvalidArgument, "--scene, --ticks, --input, --state, --state-every, --capture and --capture-tick need --headless");
     if (a.headless) {
@@ -621,6 +631,8 @@ int run_player(int argc, wchar_t **argv) {
     StateLog state_log;
     if (!args.game_log.empty()) state_log.out.open(args.game_log);
     PerformanceLog performance;
+    PictureTiming timing({.ticks = args.time_pictures});
+    std::size_t picture_width = 0, picture_height = 0; // What the pictures were timed at.
     std::optional<std::chrono::steady_clock::time_point> perf_run_start;
     bool ended_by_ticks = false;
     std::uint64_t rendered = 0;
@@ -659,12 +671,15 @@ int run_player(int argc, wchar_t **argv) {
             } else if (perf_run_start && args.perf_ticks && game.timing().ticks >= args.perf_ticks) {
                 ended_by_ticks = true;
                 break;
+            } else if (timing.measuring()) { // The run ends when they are all timed, whatever its seconds.
+            } else if (perf_run_start && !args.time_pictures.empty() && timing.done()) {
+                break;
             } else if (perf_run_start && now - *perf_run_start >= std::chrono::duration<double>(args.perf_run_seconds)) break;
         }
         if (input.captured) game.set_input(input.feed(host.window, game.game(), std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed)));
         const auto update_start = std::chrono::steady_clock::now();
         const auto scripts_before = game.timing().scripts;
-        game.update(elapsed);
+        if (!timing.measuring()) game.update(elapsed);
         const auto update_took = std::chrono::steady_clock::now() - update_start;
         const auto scripts_took = game.timing().scripts - scripts_before;
         if (auto *g = game.game()) g->update_view();
@@ -813,6 +828,15 @@ int run_player(int argc, wchar_t **argv) {
             last_frame_error = frame.error().message;
             log.write("error", "The frame could not be drawn: " + last_frame_error);
         }
+        if (frame && perf_run_start) timing.offer(frame.value(), game.timing().ticks);
+        if (timing.measuring()) {
+            picture_width = std::size_t(width); picture_height = std::size_t(height);
+            timing.step([&](const renderer::FrameSnapshot &shot, renderer::PicturePart part, unsigned count) {
+                return renderer->time_pictures(shot, game.resources(), ImGui::GetDrawData(), unsigned(width), unsigned(height), part, count);
+            });
+            if (timing.done()) renderer->end_timing();
+            continue;
+        }
         const auto render_start = std::chrono::steady_clock::now();
         const bool drawn = frame && renderer->render(*frame.value(), game.resources(), ImGui::GetDrawData(), unsigned(width), unsigned(height));
         if (capture_asked && drawn) {
@@ -851,7 +875,19 @@ int run_player(int argc, wchar_t **argv) {
         if (perf_run_start)
             more << "perf_run_s " << std::chrono::duration<double>(std::chrono::steady_clock::now() - *perf_run_start).count() << "\nphase "
                  << (game.game() ? gameplay::to_string(game.game()->phase()) : "none") << '\n';
+        write_memory(more, count_memory(renderer->stats(), renderer->largest_assets(game.resources(), max_largest_assets), game.content()), renderer->texture_formats());
+        if (!args.time_pictures.empty() && !timing.done()) more << "picture check: nothing was timed, the run ended before its last tick\n";
+        if (timing.done() && !args.time_pictures.empty())
+            for (const auto &line : timing.lines(std::to_string(picture_width) + "x" + std::to_string(picture_height), std::to_string(picture_width) + "x" + std::to_string(picture_height)))
+                more << line << '\n';
         if (const auto scripts = game.script_costs()) write_script_costs(more, scripts->scene, scripts->costs, scripts->limits, scripts->memory);
+        if (!args.time_pictures.empty() && !timing.done()) {
+            const std::string problem = "--time-pictures: nothing was timed, the run ended at tick " + std::to_string(game.timing().ticks) + ", before its last frame to time, " +
+                                        std::to_string(args.time_pictures.back()) + ". Give --perf-run more seconds";
+            std::fprintf(stderr, "%s\n", problem.c_str());
+            log.write("error", problem);
+            return 1;
+        }
     }
     log.write("stop", "The game ended normally");
     return 0;

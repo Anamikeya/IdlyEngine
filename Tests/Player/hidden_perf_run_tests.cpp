@@ -110,3 +110,46 @@ ENGINE_TEST(hidden_is_only_for_a_timed_run)
 	ENGINE_CHECK_EQ(run.exit_code, DWORD(1));
 	ENGINE_CHECK(run.err.find("--perf-run") != std::string::npos);
 }
+
+// Milestone 14, slice 0: the frames asked for timed one by one, by the real renderer; the run ends by itself. How long they
+// take is not judged here, only that each was timed.
+ENGINE_TEST(a_hidden_run_times_the_pictures_asked_for)
+{
+	const auto folder = fs::temp_directory_path() / "engine-player-timed-pictures";
+	fs::remove_all(folder);
+	fs::create_directories(folder);
+	const auto sample = (fs::path(GAMEENGINE_SAMPLES_DIR) / "PhysicsShooter").wstring();
+	const auto log = folder / "perf.txt";
+	Watch watch;
+	const auto run = engine::test::run_child(fs::path(ENGINE_PLAYER_EXE).wstring(),
+		{L"--project", sample, L"--user-dir", (folder / "user").wstring(), L"--hidden", L"--perf-run", L"40", L"--time-pictures", L"30", L"--perf-log", log.wstring()}, {},
+		[&] { watch.look(); }, 110000, &watch.pid);
+	ENGINE_REQUIRE(run.started);
+	ENGINE_CHECK(!run.timed_out);
+	if (run.exit_code != 0) engine::test::report_failure(__FILE__, __LINE__, "The player exited with " + std::to_string(run.exit_code) + ": " + run.err);
+	ENGINE_CHECK_EQ(watch.visible, 0);
+	ENGINE_CHECK_EQ(watch.focused, 0);
+	const auto text = text_of(log);
+	for (const char* part : {"picture tick 3", " scene 1920x1080: ", " whole 1920x1080: ", " outlined 1920x1080: ", " the outline adds ", "picture check: twice the pictures took ", "\ngpu_texture_bytes ",
+			"\ndecoded_asset_bytes ", "\ntexture_formats ASTC ", "models/WaterBottle.glb"})
+		if (text.find(part) == std::string::npos) engine::test::report_failure(__FILE__, __LINE__, std::string("the perf log has no \"") + part + "\"");
+	// What the timing drew into is gone from the count: the viewport and the mask of 1920 x 1080, the preview, the thumbnails' depth.
+	ENGINE_CHECK(text.find("\ngpu_target_bytes " + std::to_string(1920 * 1080 * 16 + 256 * 256 * 8 + 128 * 128 * 4)) != std::string::npos);
+	// A run that ends before its frame comes has timed nothing, and says so.
+	const auto short_run = engine::test::run_child(fs::path(ENGINE_PLAYER_EXE).wstring(),
+		{L"--project", sample, L"--user-dir", (folder / "user").wstring(), L"--hidden", L"--perf-run", L"1", L"--time-pictures", L"9000000", L"--perf-log", log.wstring()}, {}, {}, 60000);
+	ENGINE_REQUIRE(short_run.started);
+	ENGINE_CHECK_EQ(short_run.exit_code, DWORD(1));
+	ENGINE_CHECK(short_run.err.find("--time-pictures: nothing was timed") != std::string::npos);
+	// Asked for without a timed run, or with a number of ticks as well, or as no list, it is refused before a window opens.
+	for (const std::vector<std::wstring>& bad : {std::vector<std::wstring>{L"--time-pictures", L"30"}, {L"--perf-run", L"5", L"--perf-log", log.wstring(), L"--hidden", L"--time-pictures", L"9,3"},
+			 {L"--perf-run", L"5", L"--perf-log", log.wstring(), L"--hidden", L"--perf-ticks", L"60", L"--time-pictures", L"30"}}) {
+		std::vector<std::wstring> arguments{L"--project", sample, L"--no-dialogs"};
+		arguments.insert(arguments.end(), bad.begin(), bad.end());
+		const auto refused = engine::test::run_child(fs::path(ENGINE_PLAYER_EXE).wstring(), arguments, {}, {}, 20000);
+		ENGINE_REQUIRE(refused.started);
+		ENGINE_CHECK_EQ(refused.exit_code, DWORD(1));
+		ENGINE_CHECK(refused.err.find("--time-pictures") != std::string::npos);
+	}
+	fs::remove_all(folder);
+}

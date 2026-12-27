@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -282,6 +283,28 @@ struct EnvironmentData {
 	std::uint32_t width = 0;
 	std::uint32_t height = 0;
 	std::vector<float> pixels;
+};
+
+// The main memory decoded assets take (Milestone 14, slice 0): their pixels, vertices, indices, levels, skins and keys.
+[[nodiscard]] std::size_t byte_size(const TextureData& texture) noexcept;
+[[nodiscard]] std::size_t byte_size(const EnvironmentData& environment) noexcept;
+// Without the images inside it, which are data of their own.
+[[nodiscard]] std::size_t byte_size(const MeshData& mesh) noexcept;
+
+// Adds up what several caches hold. Data that more than one of them holds, or that two models share, counts once.
+class HeldBytes {
+public:
+	void add(const std::shared_ptr<const TextureData>& texture);
+	void add(const std::shared_ptr<const EnvironmentData>& environment);
+	void add(const std::shared_ptr<const MeshData>& mesh); // With its images.
+
+	std::size_t textures = 0; // Models' images too.
+	std::size_t meshes = 0;
+	std::size_t environments = 0;
+	[[nodiscard]] std::size_t total() const noexcept { return textures + meshes + environments; }
+
+private:
+	std::set<const void*> seen_;
 };
 
 // A texture a material names: stable id, and the path for when the id is gone. Both empty, or both set.

@@ -12,7 +12,11 @@
 #include <engine/gameplay/input.h>
 #include <engine/gameplay/touch_controls.h>
 #include <engine/player/game_hud.h>
+#include <engine/player/memory_fill.h>
+#include <engine/player/picture_timing.h>
 #include <engine/player/player_game.h>
+#include <engine/player/resume_when_back.h>
+#include <engine/player/run_logs.h>
 #include <engine/renderer/DesktopRenderer.hpp>
 
 #include <android/configuration.h>
@@ -20,17 +24,22 @@
 #include <android/native_window.h>
 #include <android/window.h>
 #include <android_native_app_glue.h>
+#include <sys/mman.h>
 #include <imgui.h>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstdarg>
 #include <filesystem>
+#include <fstream>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -45,6 +54,31 @@ void log_line(int priority, const std::string &text) { __android_log_write(prior
 void info(const std::string &text) { log_line(ANDROID_LOG_INFO, text); }
 void warn(const std::string &text) { log_line(ANDROID_LOG_WARN, text); }
 void error(const std::string &text) { log_line(ANDROID_LOG_ERROR, text); }
+
+// The memory test's side of Android. The app's own memory is its share as dumpsys counts TOTAL PSS, moved out pages included;
+// graphics memory is nearly all outside it, so MemoryFill adds what the renderer counts.
+long read_mib(const char *file, std::initializer_list<std::string_view> names)
+{
+	std::ifstream in(file);
+	long kib = 0;
+	for (std::string line; std::getline(in, line);) {
+		for (const auto name : names) {
+			if (line.starts_with(name)) {
+				kib += std::strtol(line.c_str() + name.size(), nullptr, 10);
+			}
+		}
+	}
+	return kib / 1024;
+}
+MemorySystem phone_memory()
+{
+	return {[] { return read_mib("/proc/self/smaps_rollup", {"Pss:", "SwapPss:"}); }, [] { return read_mib("/proc/meminfo", {"MemAvailable:"}); },
+		[](std::size_t bytes) {
+			void *block = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+			return block == MAP_FAILED ? nullptr : block;
+		},
+		[](void *block, std::size_t bytes) { munmap(block, bytes); }};
+}
 
 constexpr ImU32 white = IM_COL32(240, 244, 250, 255), dim = IM_COL32(190, 200, 215, 255);
 
@@ -77,6 +111,11 @@ struct Host {
 	std::uint64_t ticks_before = 0;
 	bool first_frame_logged = false;
 	bool autoplay = false; // The autopilot has yet to press Play.
+	// Milestone 14, slice 0: what the assets take, said when it changed; the frames timed one by one; the memory test.
+	std::size_t assets_said = 0;
+	std::optional<PictureTiming> timing;
+	MemoryFill fill{phone_memory()};
+	ResumeWhenBack resume; // Used with the extra resume only.
 
 	~Host()
 	{
@@ -221,7 +260,7 @@ void log_fps(Host &host)
 	if (stats.gpu_frame_ms > 0) {
 		std::snprintf(gpu, sizeof gpu, "GPU %.1f ms", stats.gpu_frame_ms);
 	}
-	char line[320];
+	char line[384];
 	std::snprintf(line, sizeof line,
 		"%.1f fps; ms a frame: update %.1f, ui %.1f, build %.1f, render %.1f, slowest frame %.0f; %llu ticks in %.1f s; %zu agents; last frame: %zu "
 		"renderables, %zu instances drawn, %s",
@@ -229,6 +268,37 @@ void log_fps(Host &host)
 		static_cast<unsigned long long>(ticks), seconds, agents, stats.renderables, stats.instances_drawn,
 		gpu);
 	info(line);
+	if (host.renderer && host.game) {
+		const auto memory = count_memory(stats, host.renderer->largest_assets(host.game->resources(), max_largest_assets), host.game->content());
+		info("memory: " + memory_text(memory));
+		if (const auto held = memory.gpu.texture_bytes + memory.gpu.mesh_bytes; held != host.assets_said) {
+			host.assets_said = held;
+			info("memory, " + largest_text(memory));
+		}
+	}
+}
+
+// The frames that time_pictures asked for, timed one after the other while the game waits; true while it does.
+bool time_pictures(Host &host, unsigned width, unsigned height)
+{
+	auto &timing = *host.timing;
+	if (!timing.measuring()) {
+		return false;
+	}
+	timing.step([&](const renderer::FrameSnapshot &shot, renderer::PicturePart part, unsigned count) {
+		return host.renderer->time_pictures(shot, host.game->resources(), ImGui::GetDrawData(), width, height, part, count);
+	});
+	if (timing.done()) {
+		const auto [w, h] = host.renderer->viewport_extent();
+		for (const auto &line : timing.lines(std::to_string(w) + "x" + std::to_string(h), std::to_string(width) + "x" + std::to_string(height))) {
+			info(line);
+		}
+		host.renderer->end_timing();
+		info("The pictures are timed");
+		host.last = std::chrono::steady_clock::now(); // The game goes on from where it waited.
+		begin_fps_window(host);
+	}
+	return true;
 }
 
 // One frame: the game advances, the UI is built over the scene, and the renderer draws both.
@@ -266,6 +336,19 @@ void frame(Host &host)
 		}
 		begin_fps_window(host);
 	}
+	if (game && host.graphics.resume && host.resume.wants(game->screen(), host.focused)) {
+		if (const auto resumed = game->choose(Choice::Resume); !resumed) {
+			warn("The game could not be resumed: " + resumed.error().message);
+		} else {
+			info("Resumed by itself, back in front");
+		}
+		begin_fps_window(host);
+	}
+	if (host.fill.running()) {
+		for (const auto &line : host.fill.step(std::size_t(host.renderer->stats().gpu_bytes()), now)) {
+			info(line);
+		}
+	}
 	if (game) {
 		use_game_input(host, *game);
 		if (host.graphics.skinned >= 0) {
@@ -286,7 +369,9 @@ void frame(Host &host)
 			feed_controls(host, *game, double(io.DeltaTime));
 		}
 		const auto updating = clock::now();
-		game->update(elapsed);
+		if (!host.timing || !host.timing->measuring()) {
+			game->update(elapsed);
+		}
 		host.update_ms += ms_since(updating);
 		if (auto *g = game->game()) {
 			g->update_view();
@@ -387,6 +472,12 @@ void frame(Host &host)
 		mark = clock::now();
 		auto f = game->frame(double(width) / double(height));
 		host.build_ms += ms_since(mark);
+		if (f && host.timing && game->screen() == Screen::Playing) {
+			host.timing->offer(f.value(), game->timing().ticks);
+			if (time_pictures(host, unsigned(width), unsigned(height))) {
+				return;
+			}
+		}
 		mark = clock::now();
 		drawn = f && host.renderer->render(*f.value(), game->resources(), ImGui::GetDrawData(), unsigned(width), unsigned(height));
 		host.render_ms += ms_since(mark);
@@ -427,9 +518,28 @@ void make_renderer(Host &host)
 		host.renderer->set_antialiasing(host.graphics.msaa, host.graphics.fxaa);
 		info("Renderer started on a " + std::to_string(ANativeWindow_getWidth(host.app->window)) + "x" +
 			 std::to_string(ANativeWindow_getHeight(host.app->window)) + " window");
+		info("Compressed textures: " + renderer::describe(host.renderer->texture_formats()));
 	} catch (const std::exception &e) {
 		host.fatal = std::string("The graphics could not start: ") + e.what();
 		error(host.fatal);
+	}
+}
+
+// Without a window no frame is drawn, so what the memory test holds is given back from here.
+void end_memory_test(Host &host, const char *why)
+{
+	for (const auto &line : host.fill.end(why)) {
+		info(line);
+	}
+}
+
+void went_away(Host &host, const char *why)
+{
+	end_memory_test(host, why);
+	host.touch.reset();
+	if (host.game) {
+		host.resume.away(host.game->screen());
+		host.game->focus_lost();
 	}
 }
 
@@ -446,22 +556,21 @@ void on_command(android_app *app, std::int32_t command)
 		// Filament's swap chain is the window's; the renderer goes with it and is made again for the next one.
 		host.visible = false;
 		host.renderer.reset();
-		host.touch.reset();
-		if (host.game) {
-			host.game->focus_lost();
-		}
+		went_away(host, "the app lost its window");
 		break;
 	case APP_CMD_LOST_FOCUS:
 	case APP_CMD_PAUSE:
 		host.focused = false;
-		host.touch.reset();
-		if (host.game) {
-			host.game->focus_lost();
-		}
+		went_away(host, "the app lost the front");
 		break;
 	case APP_CMD_GAINED_FOCUS:
 		host.focused = true;
 		host.last = std::chrono::steady_clock::now();
+		break;
+	case APP_CMD_LOW_MEMORY:
+		end_memory_test(host, "Android warned that memory is low"); // First of all.
+		warn("Android says the phone is low on memory" +
+			 (host.renderer && host.game ? ": " + memory_text(count_memory(host.renderer->stats(), {}, host.game->content())) : std::string()));
 		break;
 	case APP_CMD_CONFIG_CHANGED:
 	case APP_CMD_WINDOW_RESIZED:
@@ -531,6 +640,12 @@ void android_main(android_app *app)
 				limits.max_shadow_quality = static_cast<ShadowQuality>(host.graphics.shadows);
 				limits.max_shadow_distance = host.graphics.shadow_distance;
 				host.game->set_view_limits(limits);
+				if (!host.graphics.time_pictures.empty()) {
+					host.timing.emplace(PictureTimingOptions{.ticks = host.graphics.time_pictures});
+				}
+				if (host.graphics.fill_memory) {
+					host.fill.start(host.graphics.fill_memory, std::chrono::steady_clock::now());
+				}
 				char started[160];
 				std::snprintf(started, sizeof started, ", its run started in %.0f ms", std::chrono::duration<double, std::milli>(host.game->run_start_time()).count());
 				info("Opened " + host.game->settings().name + " " + host.game->settings().version + ", scene " + host.game->scene_name() + started);

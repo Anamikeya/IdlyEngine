@@ -52,6 +52,10 @@ private:
             for (const auto &entry : entries_) count += entry.data != nullptr;
             return count;
         }
+        void count_held(assets::HeldBytes &bytes) const { for (const auto &entry : entries_) bytes.add(entry.data); }
+        assets::AssetId id(std::uint32_t index) const {
+            return index < first_index || index - first_index >= entries_.size() ? assets::AssetId{} : entries_[index - first_index].id;
+        }
     };
     Table<MeshHandle, assets::MeshData> meshes_;
     Table<TextureHandle, assets::TextureData> textures_;
@@ -94,5 +98,10 @@ public:
     }
     std::size_t held_meshes() const { return meshes_.held(); }
     std::size_t held_textures() const { return textures_.held(); }
+    // Adds the CPU data held here to a count, in which data that another cache holds too counts once.
+    void count_held(assets::HeldBytes &bytes) const { meshes_.count_held(bytes); textures_.count_held(bytes); environments_.count_held(bytes); }
+    // The asset behind a handle's index; null for a built-in or unknown one.
+    assets::AssetId mesh_asset(std::uint32_t index) const { return meshes_.id(index); }
+    assets::AssetId texture_asset(std::uint32_t index) const { return textures_.id(index); }
 };
 } // namespace engine::renderer

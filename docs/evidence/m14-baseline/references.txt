@@ -1,0 +1,12 @@
+Today's games, for the later slices to compare with. Taken 2026-12-27 with slice 0's build (windows-msvc-release, GNS on).
+
+Headless JSON: the six files of ../m12-baseline/reference_json, recorded again with ../m12-baseline/tools/record_references.py, are the
+same byte for byte. headless_tests.reference_json_unchanged compares them in every run of the suite, so no second copy is kept here.
+Scenes: the repository's scenes saved again are compared with ../m12-baseline/reference_scenes by engine_core_tests, also in every run.
+
+Packs, `engine_editor --package <project> <folder>`, SHA-256 of the .pak. Slice 0 changed nothing that cooks or packs:
+c44ea6de03af33d060b08369051eabab34589d28356551cb1e5983db785c259c  Physics Shooter (holds the horde arena)
+63d4ab493621ea5ff89de84cb7a9380fa0a7265f982cf851073707154a8e1f2e  Third Person
+e5ea92b1df158116f84e350d760c69521c9f8541a31e880d0e13a08c88e5bea3  Dead Signal
+
+Without a `textures compressed` line in Game.project a later slice has to give these same packs, as long as the games' files are the same.

@@ -11,6 +11,7 @@ add_library(engine_assets STATIC
 	src/animgraph.cpp
 	src/virtual_paths.cpp
 	src/skeleton.cpp
+	src/held_bytes.cpp
 	src/gltf_importer.cpp
 	src/mesh_levels.cpp
 	src/asset_database.cpp

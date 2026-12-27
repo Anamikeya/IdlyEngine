@@ -686,6 +686,7 @@ int main(int argc, char **argv) {
             if (!performance.write(perf_log, session.timing(), session.script_instances().size(), &session.frame_timing()))
                 throw std::runtime_error("--perf-log could not be written to " + text_of(perf_log));
             std::ofstream imports(perf_log, std::ios::app);
+            player::write_memory(imports, player::count_memory(renderer.stats(), renderer.largest_assets(session.resources(), player::max_largest_assets), session.content()), renderer.texture_formats());
             for (const auto &[path, ms] : ui.import_times) imports << "import_ms " << ms << ' ' << path << '\n';
             int width = 0, height = 0;
             glfwGetFramebufferSize(host.window, &width, &height);

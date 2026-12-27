@@ -136,7 +136,8 @@ macro(gameengine_add_scene_renderer)
 	# The player copies them beside itself (Engine/Player); the Android game puts them in its APK.
 	set_target_properties(editor_materials PROPERTIES ENGINE_MATERIAL_FILES "${EDITOR_MATERIALS}")
 
-	set(_sr_sources "${_sr_renderer}/src/desktop/DesktopRenderer.cpp" "${_sr_renderer}/src/desktop/ImGuiRenderer.cpp")
+	set(_sr_sources "${_sr_renderer}/src/desktop/DesktopRenderer.cpp" "${_sr_renderer}/src/desktop/ImGuiRenderer.cpp"
+		"${_sr_renderer}/src/desktop/ThreadTime.cpp")
 	if(WIN32)
 		list(APPEND _sr_sources "${_sr_renderer}/src/desktop/WglPlatform.cpp")
 	endif()

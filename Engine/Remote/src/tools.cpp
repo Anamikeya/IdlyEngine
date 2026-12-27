@@ -14,7 +14,8 @@ constexpr std::array tools{
     // ---- Editor ----
     ToolSpec{"editor_status", "Editor",
              "What the editor has open and is doing: the project, the scene and its file, unsaved changes, the play state "
-             "and tick, the number of entities, the selection, the undo history, and whether the user is busy in the editor.",
+             "and tick, the number of entities, the selection, the undo history, whether the user is busy in the editor, and "
+             "the memory the assets take, with the largest of them.",
              R"({"type":"object","properties":{},"additionalProperties":false})",
              false, true},
     ToolSpec{"log_read", "Editor",

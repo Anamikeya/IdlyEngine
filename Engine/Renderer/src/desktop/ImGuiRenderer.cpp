@@ -49,6 +49,10 @@ ImGuiRenderer::~ImGuiRenderer() {
     ImGui::GetIO().BackendFlags &= ~ImGuiBackendFlags_RendererHasVtxOffset;
     ImGui::GetIO().BackendRendererName = nullptr;
 }
+std::size_t ImGuiRenderer::bytes() const {
+    return font_->getWidth() * font_->getHeight() * 4 + (vertices_ ? vertices_->getVertexCount() * sizeof(ImDrawVert) : 0) +
+           (indices_ ? indices_->getIndexCount() * sizeof(std::uint32_t) : 0);
+}
 void ImGuiRenderer::update(ImDrawData *data, unsigned width, unsigned height) {
     view_->setViewport({0, 0, width, height});
     engine_.getRenderableManager().destroy(renderable_);

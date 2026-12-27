@@ -8,6 +8,7 @@
 #include <engine/editor/TreeWalk.hpp>
 #include <engine/gameplay/game.h>
 #include <engine/player/headless.h>
+#include <engine/player/run_logs.h>
 #include <engine/remote/jsonrpc.h>
 #include <engine/remote/pipe.h>
 #include <engine/remote/png.h>
@@ -589,6 +590,21 @@ struct Tools {
             {"tools_ready", std::move(ready)},
         });
         if (s.script_stop()) status.set("stopped_at", s.script_stop_text());
+        // What the assets take, in bytes: decoded in main memory, and on the GPU where the editor draws.
+        Json memory = Json::object({{"decoded_assets", std::uint64_t(s.content().held_bytes().total())}});
+        if (const auto drawn = host.drawn_memory()) {
+            const auto count = player::count_memory(drawn->gpu, drawn->largest, s.content());
+            memory.set("gpu", std::uint64_t(count.gpu.gpu_bytes()));
+            memory.set("gpu_textures", std::uint64_t(count.gpu.texture_bytes));
+            memory.set("gpu_meshes", std::uint64_t(count.gpu.mesh_bytes));
+            memory.set("gpu_targets", std::uint64_t(count.gpu.target_bytes));
+            memory.set("gpu_other", std::uint64_t(count.gpu.other_bytes));
+            Json largest = Json::array();
+            for (const auto &[path, bytes] : count.largest) largest.push(Json::object({{"asset", path}, {"bytes", std::uint64_t(bytes)}}));
+            memory.set("largest", std::move(largest));
+            memory.set("texture_formats", renderer::describe(drawn->formats));
+        }
+        status.set("memory", std::move(memory));
         // Instances selected by themselves: `selection` names their sets, which are then not selected as wholes.
         if (const auto &sets = s.selected().instances(); !sets.empty()) {
             Json some = Json::array();

@@ -1258,3 +1258,182 @@ ENGINE_TEST(sets_with_levels_follow_edits_marks_and_their_look)
 	ENGINE_CHECK_EQ(stage.renderer.stats().instance_renderables, std::size_t(0));
 	ENGINE_CHECK_EQ(stage.renderer.stats().instance_triangles, std::uint64_t(0));
 }
+
+// Milestone 14, slice 0: the bytes the renderer counts are the sizes worked out by hand here, by kind; an image used as a
+// colour and as data is there twice; the largest come first; and what goes takes its bytes with it.
+ENGINE_TEST(the_bytes_counted_are_those_worked_out_by_hand)
+{
+	Stage stage;
+	stage.draw(2);
+	const auto before = stage.renderer.stats();
+	ENGINE_CHECK_EQ(before.texture_bytes, std::size_t(0));
+	ENGINE_CHECK_EQ(before.mesh_bytes, std::size_t(0));
+	// The viewport and the outline's mask, each 4 bytes of colour and 4 of depth a pixel; the preview's 256 x 256 the
+	// same; the thumbnails' depth of 128 x 128.
+	constexpr std::size_t targets = 640 * 360 * (4 + 4) * 2 + 256 * 256 * (4 + 4) + 128 * 128 * 4;
+	ENGINE_CHECK_EQ(before.target_bytes, targets);
+	ENGINE_CHECK(before.other_bytes > 512 * 512 * 4 * 6); // The sky's cube alone.
+
+	const auto image = [](std::uint32_t w, std::uint32_t h) {
+		return std::make_shared<const assets::TextureData>(assets::TextureData{w, h, assets::TextureFormat::Rgba8, true, std::vector<std::uint8_t>(std::size_t(w) * h * 4, 200)});
+	};
+	// 256 x 256 with its mips: 65536 + 16384 + 4096 + 1024 + 256 + 64 + 16 + 4 + 1 texels of 4 bytes. 64 x 16: 1024 + 256 + 64 +
+	// 16 (8 x 2) + 4 (4 x 1) + 2 + 1.
+	constexpr std::size_t square = 87381 * 4, strip = 1367 * 4;
+	// A triangle and a second level of detail are 3 vertices of 52 bytes and 6 indices of 4; with a 64 x 16 image inside it.
+	auto model = std::make_shared<assets::MeshData>();
+	model->vertices.resize(3);
+	model->vertices[1].position = {1, 0, 0};
+	model->vertices[2].position = {0, 1, 0};
+	for (auto& v : model->vertices) v.normal = {0, 0, 1};
+	model->indices = {0, 1, 2};
+	model->bounds = {{0, 0, 0}, {1, 1, 0}};
+	model->images.push_back(image(64, 16));
+	assets::SubMesh whole;
+	whole.index_count = 3;
+	whole.material.image = 0;
+	model->submeshes.push_back(whole);
+	model->levels.push_back({{0, 1, 2}, {{0, 3}}, 0.01f});
+	constexpr std::size_t geometry = 3 * 52 + 6 * 4;
+
+	const auto model_id = stage.asset(), once_id = stage.asset(), twice_id = stage.asset();
+	const auto mesh = stage.registry.mesh(model_id, 1, model);
+	const auto once = stage.registry.texture(once_id, 1, image(256, 256)), twice = stage.registry.texture(twice_id, 1, image(256, 256));
+	MaterialDesc material;
+	material.base_color_map = twice;
+	material.normal_map = once;
+	material.occlusion_map = twice; // Data now, so a second copy.
+	material.metallic_roughness_map = twice;
+	const auto handle = stage.registry.material(stage.asset(), material);
+	stage.frame.objects.push_back({2, mesh, builtin_lit, to_world(glm::dmat4(1)), {}, {}, {}});
+	stage.frame.objects.push_back({3, builtin_cube, handle, to_world(glm::translate(glm::dmat4(1), glm::dvec3(3, 1, 0))), {}, {}, {}});
+	stage.draw(2);
+	const auto held = stage.renderer.stats();
+	ENGINE_CHECK_EQ(held.texture_bytes, 3 * square + strip);
+	ENGINE_CHECK_EQ(held.mesh_bytes, geometry);
+	ENGINE_CHECK_EQ(held.target_bytes, targets);
+	ENGINE_CHECK_EQ(held.other_bytes, before.other_bytes);
+	ENGINE_CHECK_EQ(held.gpu_bytes(), 3 * square + strip + geometry + targets + before.other_bytes);
+	const auto largest = stage.renderer.largest_assets(stage.registry, 10);
+	ENGINE_REQUIRE(largest.size() == 3);
+	ENGINE_CHECK(largest[0].id == twice_id && largest[0].bytes == 2 * square && largest[0].type == assets::AssetType::Texture);
+	ENGINE_CHECK(largest[1].id == once_id && largest[1].bytes == square);
+	ENGINE_CHECK(largest[2].id == model_id && largest[2].bytes == geometry + strip && largest[2].type == assets::AssetType::Mesh);
+	ENGINE_CHECK_EQ(stage.renderer.largest_assets(stage.registry, 1).size(), std::size_t(1));
+	// Decoded, in main memory: 48 bytes a vertex, and no mips.
+	assets::HeldBytes decoded;
+	stage.registry.count_held(decoded);
+	stage.registry.count_held(decoded); // Counted once, whoever holds it.
+	ENGINE_CHECK_EQ(decoded.textures, std::size_t(2 * 256 * 256 * 4 + 64 * 16 * 4));
+	ENGINE_CHECK_EQ(decoded.meshes, 3 * sizeof(assets::MeshVertex) + 6 * 4 + sizeof(assets::SubMesh) + sizeof(assets::IndexRange));
+
+	// A placed set of it: 5 placements take a row of 15 texels of 16 bytes, and its list a row of 1024 of 4.
+	auto placements = std::vector<Transform>(5);
+	for (std::size_t i = 0; i < placements.size(); ++i) placements[i].position.x = double(i);
+	stage.frame.objects.push_back({4, builtin_cube, builtin_lit, to_world(glm::dmat4(1)), {}, {}, {}});
+	stage.frame.objects.back().instances = std::make_shared<const InstanceSet>(InstanceSet{InstanceList(placements), true});
+	stage.draw(2);
+	ENGINE_CHECK_EQ(stage.renderer.stats().other_bytes, before.other_bytes + 15 * 16 + 1024 * 4);
+
+	stage.frame.objects.resize(1);
+	stage.draw(2);
+	ENGINE_CHECK_EQ(stage.renderer.stats().texture_bytes, std::size_t(0));
+	ENGINE_CHECK_EQ(stage.renderer.stats().mesh_bytes, std::size_t(0));
+	stage.renderer.resize_viewport(320, 180);
+	ENGINE_CHECK_EQ(stage.renderer.stats().target_bytes, targets - (640 * 360 - 320 * 180) * 16);
+}
+
+// The kinds the case above has not: a skinned model, its copy at rest for a set, a crowd with its baked animation, particles.
+ENGINE_TEST(the_bytes_of_skins_crowds_and_particles_are_counted_too)
+{
+	Stage stage;
+	stage.draw(2);
+	const auto before = stage.renderer.stats();
+	const auto post = bent_post(); // 40 vertices, 96 indices.
+	const auto id = stage.asset();
+	const auto mesh = stage.registry.mesh(id, 1, post);
+	// A vertex is 52 bytes, and 24 more for its four bones (2 bytes each) and weights (4 each).
+	constexpr std::size_t skinned = 40 * (52 + 24) + 96 * 4, at_rest = 40 * 52 + 96 * 4;
+	stage.frame.objects.push_back({2, mesh, builtin_lit, to_world(glm::dmat4(1)), {}, {}, {}});
+	stage.draw(2);
+	ENGINE_CHECK_EQ(stage.renderer.stats().mesh_bytes, skinned);
+	ENGINE_CHECK_EQ(stage.renderer.stats().other_bytes, before.other_bytes);
+
+	// In a set it is drawn as it rests, from a second copy without bones; the set's own textures are as in the case above.
+	stage.frame.objects.push_back(set_of({3, mesh, builtin_lit, to_world(glm::dmat4(1)), {}, {}, {}}, {place(2, 0, 0), place(4, 0, 0)}));
+	stage.draw(2);
+	ENGINE_CHECK_EQ(stage.renderer.stats().mesh_bytes, skinned + at_rest);
+	const auto largest = stage.renderer.largest_assets(stage.registry, 10);
+	ENGINE_REQUIRE(largest.size() == 1);
+	ENGINE_CHECK(largest[0].id == id && largest[0].bytes == skinned + at_rest);
+	stage.frame.objects.pop_back();
+	stage.draw(2);
+	ENGINE_CHECK_EQ(stage.renderer.stats().mesh_bytes, skinned);
+	const auto without = stage.renderer.stats().other_bytes; // The sets' shared list keeps its row.
+
+	// Two baked frames of 40 vertices: a position of 8 bytes and a normal of 4 each. The crowd's places: 64 at the least, of 64 bytes.
+	auto baked = std::make_shared<VertexAnimation>();
+	baked->id = 77;
+	baked->vertex_count = baked->width = 40;
+	baked->rows_per_frame = 1;
+	baked->frames = 2;
+	baked->positions.resize(2 * 40 * 4);
+	baked->normals.resize(2 * 40 * 4);
+	auto crowd = std::make_shared<Crowd>();
+	crowd->animation = baked;
+	crowd->instances.resize(3);
+	stage.frame.objects.push_back({4, mesh, builtin_lit, to_world(glm::dmat4(1)), {}, {}, {}});
+	stage.frame.objects.back().crowd = crowd;
+	stage.draw(2);
+	constexpr std::size_t crowded = 2 * 40 * (8 + 4) + 64 * 64;
+	ENGINE_CHECK_EQ(stage.renderer.stats().crowds, std::size_t(1));
+	ENGINE_CHECK_EQ(stage.renderer.stats().other_bytes, without + crowded);
+
+	// Particles have room for 64 at the least: 4 corners of 36 bytes and 6 indices of 4 each.
+	RenderParticles sparks;
+	sparks.key = 5;
+	sparks.particles.resize(3);
+	for (auto& p : sparks.particles) p.size = 0.1f;
+	stage.frame.particles.push_back(sparks);
+	stage.draw(2);
+	ENGINE_CHECK_EQ(stage.renderer.stats().other_bytes, without + crowded + 64 * (4 * 36 + 6 * 4));
+
+	stage.frame.particles.clear();
+	stage.frame.objects.resize(1);
+	stage.draw(2);
+	ENGINE_CHECK_EQ(stage.renderer.stats().mesh_bytes, std::size_t(0));
+	ENGINE_CHECK_EQ(stage.renderer.stats().other_bytes, without);
+}
+
+// The pictures timed offscreen take time and leave the renderer as it was: the next picture is the same.
+ENGINE_TEST(pictures_are_timed_offscreen_and_change_nothing)
+{
+	Stage stage;
+	for (int i = 0; i < 20; ++i)
+		stage.frame.objects.push_back({EntityId(10 + i), builtin_sphere, builtin_lit, to_world(glm::translate(glm::dmat4(1), glm::dvec3(i - 10, 1, i % 5))), {}, {}, {}});
+	const auto before = stage.picture();
+	const auto time = [&](const FrameSnapshot& frame, PicturePart part, unsigned count) {
+		ImGui::NewFrame();
+		ImGui::Render();
+		return stage.renderer.time_pictures(frame, stage.registry, ImGui::GetDrawData(), width, height, part, count);
+	};
+	auto outlined = stage.frame;
+	outlined.objects.back().outline = Outline::Primary;
+	for (const auto part : {PicturePart::Scene, PicturePart::Whole})
+		for (const auto* frame : {&stage.frame, &outlined}) {
+			const auto batch = time(*frame, part, 8);
+			ENGINE_CHECK(batch.seconds > 0);
+			ENGINE_CHECK(batch.thread_seconds >= 0);
+		}
+	const auto none = time(stage.frame, PicturePart::Whole, 0);
+	ENGINE_CHECK_EQ(none.seconds, 0.0);
+	// Its own targets are counted: 8 bytes of colour and 4 of depth a pixel, and the window's 4. They go when the timing ends.
+	constexpr std::size_t targets = 640 * 360 * 16 + 256 * 256 * 8 + 128 * 128 * 4;
+	ENGINE_CHECK_EQ(stage.renderer.stats().target_bytes, targets + 640 * 360 * 16);
+	stage.renderer.end_timing();
+	ENGINE_CHECK_EQ(stage.renderer.stats().target_bytes, targets);
+	ENGINE_CHECK(same(compare(before, stage.picture()), 600));
+	const auto formats = describe(stage.renderer.texture_formats());
+	printf("%s\n", formats.c_str());
+	ENGINE_CHECK(formats.starts_with("ASTC "));
+}

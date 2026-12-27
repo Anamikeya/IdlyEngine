@@ -1,0 +1,132 @@
+# pc_third_person_pictures_3: the rest of the PC took 10 % of the processor just before; 17.4 s in all; most main memory used 174 MiB, most private memory 765 MiB
+startup_ms 384.737
+frames_drawn 2395
+loops 4930
+frame_ms_mean 2.08571
+frame_ms_p50 1.9664
+frame_ms_p95 5.3494
+frame_ms_p99 6.2135
+frame_ms_max 7.5756
+fps_mean 479.453
+fps_p99 160.94
+frames_over_100ms 0
+frames_over_100ms_at_s none
+slowest_frame_update_ms 0.0061
+slowest_frame_ui_and_snapshot_ms 0.6707
+slowest_frame_render_ms 0.2936
+update_ms_mean 0.00655448
+ui_and_snapshot_ms_mean 0.163789
+render_submit_ms_mean 0.154176
+cpu_frame_ms_mean 0.533583
+cpu_frame_ms_p99 1.2814
+cpu_frame_ms_max 2.4686
+gpu_frame_ms_mean 1.54507
+ticks 300
+slow_motion_updates 0
+slow_motion_dropped_s 0
+physics_step_ms_mean 0.0140347
+physics_step_ms_max 0.2206
+gameplay_tick_ms_mean 0.0389627
+script_instances 2
+script_tick_ms_mean 0.028526
+script_tick_ms_max 0.1108
+script_frame_ms_mean 0.00355763
+script_frame_ms_p99 0.0341
+script_frame_ms_max 0.1108
+animation_tick_ms_mean 0.0105807
+animation_tick_ms_max 0.1072
+horde_step_ms_mean 0
+horde_step_ms_max 0
+horde_navigation_ms_mean 0
+horde_navigation_ms_max 0
+particle_update_ms_mean 0.000220625
+particle_update_ms_max 0.0216
+particles_drawn_mean 0
+particles_drawn_peak 0
+skinned_objects_peak 1
+posed_objects_peak 1
+animators_peak 1
+command_stream_flushes_peak 0
+command_stream_flushes_total 0
+bodies 25
+objects 27
+primitives 28
+lights 1
+gpu_asset_meshes 2
+gpu_asset_textures 0
+material_instances 28
+ibl_builds 1
+counted_frames 2384
+counted_update_ms_mean 0.0133694
+counted_ui_and_snapshot_ms_mean 0.337414
+counted_render_submit_ms_mean 0.182799
+renderables_peak 28
+instance_sets 0
+instances 0
+instance_renderables_peak 0
+instances_drawn_mean 0
+instances_casting_mean 0
+instance_draws_mean 0
+instance_uploads 0
+object_triangles_mean 14124
+object_triangles_full_mean 14124
+instance_triangles_mean 0
+instance_triangles_full_mean 0
+instance_shadow_triangles_mean 0
+instance_shadow_triangles_full_mean 0
+level_switches 0
+session_frame_physics_ms_mean 0
+session_frame_snapshot_ms_mean 0.0167487
+session_frame_animators_ms_mean 0.00510787
+session_frame_parts_ms_mean 0.0178699
+session_frame_particles_ms_mean 0.00464152
+session_frame_extract_ms_mean 0.0124251
+session_frame_cleanup_ms_mean 0.00289639
+session_frame_ms_mean 0.0596895
+play_start_ms 2.7756
+play_first_frame_ms 3.2057
+play_counted_from_ms 25.5097
+window 1920x1080
+hidden 1
+vsync 0
+perf_run_s 16.4544
+phase playing
+gpu_texture_bytes 0
+gpu_mesh_bytes 827864
+gpu_target_bytes 66945024
+gpu_other_bytes 13837474
+decoded_asset_bytes 6707808
+texture_formats ASTC no, ETC2 yes, BC1 and BC3 yes, BC5 yes, BC7 no
+largest_asset 814424 models/Mannequin.glb
+largest_asset 13440 models/rock.obj
+picture tick 300 scene 1920x1080: 0.576 ms (middle half 0.557 to 0.592), thread 0.000 ms (middle half 0.000 to 0.115), 15 rounds of 136 pictures
+picture tick 300 whole 1920x1080: 1.117 ms (middle half 1.077 to 1.170), thread 0.134 ms (middle half 0.000 to 0.267), 15 rounds of 117 pictures
+picture tick 300 outlined 1920x1080: 1.345 ms (middle half 1.260 to 1.372), thread 0.289 ms (middle half 0.145 to 0.289), 15 rounds of 108 pictures
+picture tick 300 the outline adds 0.222 ms (middle half 0.167 to 0.247)
+picture check: twice the pictures took 1.970 times as long (2 is right; middle half 1.890 to 2.030 of 15)
+script_costs_scene Scenes/level.scene
+script_costs_ticks 300
+script_costs_all_ms_a_tick 0.026809
+script_costs_callbacks_ms_a_tick 0.0215467
+script_costs_applying_ms_a_tick 0.000575667
+script_costs_loading_ms_a_tick 0
+script_costs_rest_ms_a_tick 0.00468667
+script_costs_rest_percent 17.4817
+script_costs_outside_loading_ms 0.0928
+script_costs_outside_on_stop_ms 0
+script_costs_heaviest_tick 21
+script_costs_heaviest_tick_budget_used 1000
+script_costs_tick_budget 20000000
+script_costs_longest_tick 208
+script_costs_longest_tick_ms 0.1092
+script_costs_memory_bytes 143828
+script_costs_memory_limit_bytes 268435456
+script_cost callback=late_tick percent=41.7845 own_ms=3.3606 total_ms=3.3606 longest_ms=0.0929 longest_tick=208 calls=300 failures=0 skipped=0 instructions=7800 library_work=0 allocated=85500 freed=66229 about=0 script=/Game/Scripts/Goal
+script_cost callback=tick percent=34.0159 own_ms=2.7358 total_ms=2.7358 longest_ms=0.0364 longest_tick=156 calls=300 failures=0 skipped=0 instructions=5100 library_work=0 allocated=0 freed=0 about=0 script=/Game/Scripts/CharacterAnimation
+script_cost callback=late_tick percent=4.43508 own_ms=0.3567 total_ms=0.3567 longest_ms=0.0029 longest_tick=222 calls=300 failures=0 skipped=0 instructions=900 library_work=0 allocated=0 freed=0 about=0 script=/Game/Scripts/CharacterAnimation
+script_cost callback=start percent=0.0870354 own_ms=0.007 total_ms=0.007 longest_ms=0.007 longest_tick=1 calls=1 failures=0 skipped=0 instructions=9 library_work=0 allocated=79 freed=0 about=0 script=/Game/Scripts/Goal
+script_cost callback=start percent=0.0484912 own_ms=0.0039 total_ms=0.0039 longest_ms=0.0039 longest_tick=1 calls=1 failures=0 skipped=0 instructions=5 library_work=0 allocated=192 freed=96 about=0 script=/Game/Scripts/CharacterAnimation
+script_instance_cost entity=29 own_ms=3.3676 total_ms=3.3676 longest_ms=0.0929 longest_tick=208 calls=301 failures=0 skipped=0 instructions=7809 library_work=0 allocated=85579 freed=66229 about=0 script=/Game/Scripts/Goal
+script_instance_cost entity=8 own_ms=3.0964 total_ms=3.0964 longest_ms=0.0364 longest_tick=156 calls=601 failures=0 skipped=0 instructions=6005 library_work=0 allocated=192 freed=96 about=0 script=/Game/Scripts/CharacterAnimation
+script_costs_left_out 0
+script_costs_instances_left_out 0

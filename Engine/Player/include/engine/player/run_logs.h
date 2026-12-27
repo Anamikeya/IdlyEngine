@@ -1,9 +1,11 @@
 #pragma once
 // What acceptance runs read from a game as it plays, the same from the editor's Play and from the player (Milestone 7,
 // D6): the game's state as text (--game-log) and its timings (--perf-log). Measured where it runs, never estimated.
+#include <engine/assets/asset_types.h>
 #include <engine/gameplay/game.h>
 #include <engine/renderer/DesktopRenderer.hpp> // RendererStats only: no Filament here.
 #include <engine/runtime/frame_timing.h>
+#include <engine/runtime/game_content.h>
 #include <engine/runtime/play_session.h>
 #include <engine/scene/Scene.hpp>
 #include <engine/scripting/script_runtime.h>
@@ -18,6 +20,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace engine::player {
@@ -46,6 +49,23 @@ void write_scene_field(std::ostream &, std::string_view scene);
 // run names it, `memory` in bytes. Nothing when they were not recorded.
 inline constexpr std::size_t max_script_cost_lines = 20;
 void write_script_costs(std::ostream &, std::string_view scene, const scripting::ScriptCosts &, const scripting::RuntimeLimits &, std::size_t memory);
+
+// What a game's assets take (Milestone 14, slice 0): on the GPU as the renderer counts it, and decoded in main memory.
+struct MemoryCount {
+    renderer::RendererStats gpu;
+    assets::HeldBytes assets;
+    std::vector<std::pair<std::string, std::size_t>> largest; // The assets that take the most on the GPU, by path.
+};
+inline constexpr std::size_t max_largest_assets = 10;
+// `largest`: DesktopRenderer::largest_assets.
+MemoryCount count_memory(const renderer::RendererStats &, std::span<const renderer::AssetBytes> largest, const runtime::GameContent &);
+// "GPU 120.5 MiB: textures 100.0, meshes 3.1, targets 9.0, other 8.4; decoded assets 77.2 MiB".
+std::string memory_text(const MemoryCount &);
+// "largest: 21.3 MiB textures/a.png, 5.0 MiB models/b.glb"; empty when there are none.
+std::string largest_text(const MemoryCount &);
+// The perf log's lines: gpu_texture_bytes, gpu_mesh_bytes, gpu_target_bytes, gpu_other_bytes, decoded_asset_bytes,
+// texture_formats, and largest_asset <bytes> <path>, one a line.
+void write_memory(std::ostream &, const MemoryCount &, const renderer::TextureFormats &);
 
 // Frame, physics and render timings over a run.
 struct PerformanceLog {

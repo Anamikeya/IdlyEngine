@@ -10,12 +10,17 @@
 add_library(engine_player_core STATIC
 	include/engine/player/headless.h
 	include/engine/player/log_file.h
+	include/engine/player/memory_fill.h
+	include/engine/player/picture_timing.h
 	include/engine/player/player_game.h
+	include/engine/player/resume_when_back.h
 	include/engine/player/run_logs.h
 	include/engine/player/user_settings.h
 	src/headless.cpp
 	src/input_script.cpp
 	src/log_file.cpp
+	src/memory_fill.cpp
+	src/picture_timing.cpp
 	src/player_game.cpp
 	src/run_logs.cpp
 	src/user_settings.cpp

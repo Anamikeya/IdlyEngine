@@ -1,0 +1,77 @@
+# phone_fill_1200: fill, district, autopilot 1, scene textures_0.scene, fill_memory 1200
+# before: battery 36.0 C, 100 %, plugged in, thermal status 0, cpu0 and cpu6 at [1478, 1900] MHz; MemAvailable 1259 MiB
+#   0.5 s: Native Heap 2, Graphics 0, TOTAL PSS 19, TOTAL RSS 92, TOTAL SWAP PSS 1; MemAvailable 1247 MiB
+#   3.3 s: Native Heap 51, EGL mtrack 19, GL mtrack 3, Graphics 27, TOTAL PSS 140, TOTAL RSS 252, TOTAL SWAP PSS 0; MemAvailable 1136 MiB
+#   6.0 s: Native Heap 46, EGL mtrack 19, GL mtrack 3, Graphics 28, TOTAL PSS 126, TOTAL RSS 238, TOTAL SWAP PSS 0; MemAvailable 1139 MiB
+#   8.5 s: Native Heap 40, EGL mtrack 19, GL mtrack 3, Graphics 28, TOTAL PSS 120, TOTAL RSS 232, TOTAL SWAP PSS 0; MemAvailable 1144 MiB
+#  11.0 s: Native Heap 40, EGL mtrack 19, GL mtrack 3, Graphics 28, TOTAL PSS 221, TOTAL RSS 332, TOTAL SWAP PSS 0; MemAvailable 1045 MiB
+#  13.5 s: Native Heap 40, EGL mtrack 19, GL mtrack 3, Graphics 28, TOTAL PSS 321, TOTAL RSS 432, TOTAL SWAP PSS 0; MemAvailable 942 MiB
+#  16.2 s: Native Heap 40, EGL mtrack 19, GL mtrack 3, Graphics 28, TOTAL PSS 420, TOTAL RSS 532, TOTAL SWAP PSS 0; MemAvailable 858 MiB
+#  18.8 s: Native Heap 40, EGL mtrack 19, GL mtrack 3, Graphics 28, TOTAL PSS 559, TOTAL RSS 671, TOTAL SWAP PSS 0; MemAvailable 667 MiB
+#  21.4 s: Native Heap 40, EGL mtrack 19, GL mtrack 3, Graphics 28, TOTAL PSS 719, TOTAL RSS 830, TOTAL SWAP PSS 0; MemAvailable 584 MiB
+#  24.4 s: Native Heap 40, EGL mtrack 19, GL mtrack 3, Graphics 28, TOTAL PSS 820, TOTAL RSS 930, TOTAL SWAP PSS 0; MemAvailable 553 MiB
+#  27.0 s: Native Heap 9, EGL mtrack 19, GL mtrack 3, Graphics 28, TOTAL PSS 1020, TOTAL RSS 1091, TOTAL SWAP PSS 38; MemAvailable 419 MiB
+#  29.8 s: Native Heap 9, EGL mtrack 19, GL mtrack 3, Graphics 28, TOTAL PSS 1020, TOTAL RSS 1091, TOTAL SWAP PSS 38; MemAvailable 419 MiB
+#  32.5 s: Native Heap 10, EGL mtrack 19, GL mtrack 3, Graphics 28, TOTAL PSS 1020, TOTAL RSS 1092, TOTAL SWAP PSS 38; MemAvailable 418 MiB
+#  35.2 s: Native Heap 10, EGL mtrack 19, GL mtrack 3, Graphics 28, TOTAL PSS 1020, TOTAL RSS 1092, TOTAL SWAP PSS 38; MemAvailable 418 MiB
+#  37.8 s: Native Heap 10, EGL mtrack 19, GL mtrack 3, Graphics 28, TOTAL PSS 1020, TOTAL RSS 1092, TOTAL SWAP PSS 38; MemAvailable 417 MiB
+#  40.4 s: Native Heap 10, EGL mtrack 19, GL mtrack 3, Graphics 28, TOTAL PSS 1020, TOTAL RSS 1092, TOTAL SWAP PSS 38; MemAvailable 415 MiB
+#  42.9 s: Native Heap 10, EGL mtrack 19, GL mtrack 3, Graphics 28, TOTAL PSS 1019, TOTAL RSS 1090, TOTAL SWAP PSS 38; MemAvailable 415 MiB
+#  45.4 s: Native Heap 10, EGL mtrack 19, GL mtrack 3, Graphics 28, TOTAL PSS 1019, TOTAL RSS 1090, TOTAL SWAP PSS 38; MemAvailable 415 MiB
+#  48.0 s: Native Heap 10, EGL mtrack 19, GL mtrack 3, Graphics 28, TOTAL PSS 1019, TOTAL RSS 1091, TOTAL SWAP PSS 38; MemAvailable 413 MiB
+#  50.7 s: Native Heap 10, EGL mtrack 19, GL mtrack 3, Graphics 28, TOTAL PSS 1019, TOTAL RSS 1090, TOTAL SWAP PSS 38; MemAvailable 419 MiB
+#  53.8 s: Native Heap 9, EGL mtrack 19, GL mtrack 3, Graphics 28, TOTAL PSS 1018, TOTAL RSS 1090, TOTAL SWAP PSS 38; MemAvailable 418 MiB
+#  56.4 s: Native Heap 9, EGL mtrack 19, GL mtrack 3, Graphics 28, TOTAL PSS 1018, TOTAL RSS 1089, TOTAL SWAP PSS 38; MemAvailable 423 MiB
+#  59.1 s: Native Heap 9, EGL mtrack 19, GL mtrack 3, Graphics 28, TOTAL PSS 1018, TOTAL RSS 1089, TOTAL SWAP PSS 38; MemAvailable 421 MiB
+#  61.7 s: Native Heap 9, EGL mtrack 19, GL mtrack 3, Graphics 28, TOTAL PSS 1017, TOTAL RSS 1088, TOTAL SWAP PSS 38; MemAvailable 423 MiB
+#  64.4 s: Native Heap 9, EGL mtrack 19, GL mtrack 3, Graphics 28, TOTAL PSS 1017, TOTAL RSS 1088, TOTAL SWAP PSS 38; MemAvailable 424 MiB
+#  67.2 s: Native Heap 9, EGL mtrack 19, GL mtrack 3, Graphics 28, TOTAL PSS 1017, TOTAL RSS 1088, TOTAL SWAP PSS 38; MemAvailable 423 MiB
+#  69.8 s: Native Heap 9, EGL mtrack 19, GL mtrack 3, Graphics 28, TOTAL PSS 1017, TOTAL RSS 1088, TOTAL SWAP PSS 38; MemAvailable 427 MiB
+#  72.4 s: Native Heap 9, EGL mtrack 19, GL mtrack 3, Graphics 28, TOTAL PSS 1017, TOTAL RSS 1088, TOTAL SWAP PSS 38; MemAvailable 433 MiB
+#  75.4 s: Native Heap 9, EGL mtrack 19, GL mtrack 3, Graphics 28, TOTAL PSS 1017, TOTAL RSS 1088, TOTAL SWAP PSS 38; MemAvailable 431 MiB
+#  78.3 s: Native Heap 9, EGL mtrack 19, GL mtrack 3, Graphics 28, TOTAL PSS 1017, TOTAL RSS 1088, TOTAL SWAP PSS 38; MemAvailable 431 MiB
+#  80.8 s: Native Heap 9, EGL mtrack 19, GL mtrack 3, Graphics 28, TOTAL PSS 1017, TOTAL RSS 1088, TOTAL SWAP PSS 38; MemAvailable 436 MiB
+#  83.4 s: Native Heap 9, EGL mtrack 19, GL mtrack 3, Graphics 28, TOTAL PSS 1017, TOTAL RSS 1088, TOTAL SWAP PSS 38; MemAvailable 436 MiB
+#  86.2 s: Native Heap 9, EGL mtrack 19, GL mtrack 3, Graphics 28, TOTAL PSS 1017, TOTAL RSS 1088, TOTAL SWAP PSS 38; MemAvailable 435 MiB
+#  88.9 s: Native Heap 9, EGL mtrack 19, GL mtrack 3, Graphics 28, TOTAL PSS 1017, TOTAL RSS 1088, TOTAL SWAP PSS 38; MemAvailable 1334 MiB
+#  91.5 s: Native Heap 9, EGL mtrack 19, GL mtrack 3, Graphics 28, TOTAL PSS 117, TOTAL RSS 188, TOTAL SWAP PSS 38; MemAvailable 1334 MiB
+# most TOTAL PSS seen: 1020 MiB of 1200 wanted
+# after: battery 35.0 C, 100 %, plugged in, thermal status 0, cpu0 and cpu6 at [1804, 691] MHz; MemAvailable 1333 MiB
+--------- beginning of main
+12-27 12:14:06.223 11717 11793 I GameEngine: Graphics: scale 0.60, msaa 1, fxaa 1, shadows up to 1 within 30 m, autopilot, scene textures_0.scene, fills memory up to 1200 MiB
+12-27 12:14:06.269 11717 11793 I GameEngine: Opened Full Room 1.0, scene textures_0.scene, its run started in 17 ms
+12-27 12:14:06.450 11717 11793 I GameEngine: Renderer started on a 1640x720 window
+12-27 12:14:06.450 11717 11793 I GameEngine: Compressed textures: ASTC yes, ETC2 yes, BC1 and BC3 yes, BC5 yes, BC7 yes
+12-27 12:14:06.450 11717 11793 I GameEngine: The autopilot pressed Play
+12-27 12:14:08.512 11717 11793 I GameEngine: First frame after 2302 ms, 1640x720
+12-27 12:14:08.512 11717 11793 I GameEngine: The system bars are hidden
+12-27 12:14:16.384 11717 11793 I GameEngine: memory test: taken 100 MiB; the app holds 322 MiB and 19 MiB on the GPU; the phone has 1044 MiB available
+12-27 12:14:16.453 11717 11793 I GameEngine: 46.5 fps; ms a frame: update 0.6, ui 2.0, build 2.0, render 7.4, slowest frame 153; 480 ticks in 10.0 s; 0 agents; last frame: 14 renderables, 0 instances drawn, GPU 17.7 ms
+12-27 12:14:16.454 11717 11793 I GameEngine: memory: GPU 19.8 MiB: textures 0.0, meshes 0.0, targets 7.0, other 12.7; decoded assets 0.0 MiB
+12-27 12:14:18.371 11717 11793 I GameEngine: memory test: taken 200 MiB; the app holds 422 MiB and 19 MiB on the GPU; the phone has 945 MiB available
+12-27 12:14:20.399 11717 11793 I GameEngine: memory test: taken 300 MiB; the app holds 522 MiB and 19 MiB on the GPU; the phone has 864 MiB available
+12-27 12:14:22.431 11717 11793 I GameEngine: memory test: taken 400 MiB; the app holds 621 MiB and 19 MiB on the GPU; the phone has 779 MiB available
+12-27 12:14:24.400 11717 11793 I GameEngine: memory test: taken 500 MiB; the app holds 720 MiB and 19 MiB on the GPU; the phone has 676 MiB available
+12-27 12:14:26.423 11717 11793 I GameEngine: memory test: taken 600 MiB; the app holds 820 MiB and 19 MiB on the GPU; the phone has 581 MiB available
+12-27 12:14:26.454 11717 11793 I GameEngine: 56.7 fps; ms a frame: update 0.6, ui 1.7, build 1.7, render 2.7, slowest frame 172; 589 ticks in 10.0 s; 0 agents; last frame: 14 renderables, 0 instances drawn, GPU 16.1 ms
+12-27 12:14:26.454 11717 11793 I GameEngine: memory: GPU 19.8 MiB: textures 0.0, meshes 0.0, targets 7.0, other 12.7; decoded assets 0.0 MiB
+12-27 12:14:28.506 11717 11793 I GameEngine: memory test: taken 700 MiB; the app holds 920 MiB and 19 MiB on the GPU; the phone has 548 MiB available
+12-27 12:14:30.466 11717 11793 I GameEngine: memory test: taken 800 MiB; the app holds 1019 MiB and 19 MiB on the GPU; the phone has 504 MiB available
+12-27 12:14:32.450 11717 11793 I GameEngine: memory test: taken 900 MiB; the app holds 1119 MiB and 19 MiB on the GPU; the phone has 428 MiB available
+12-27 12:14:34.280 11717 11793 I GameEngine: memory test: stopped, 100 MiB more would pass 1200 MiB; taken 900 MiB; the app holds 1119 MiB and 19 MiB on the GPU; the phone has 420 MiB available; held for a minute
+12-27 12:14:36.455 11717 11793 I GameEngine: 56.5 fps; ms a frame: update 0.6, ui 1.8, build 1.7, render 2.7, slowest frame 241; 582 ticks in 10.0 s; 0 agents; last frame: 14 renderables, 0 instances drawn, GPU 15.9 ms
+12-27 12:14:36.456 11717 11793 I GameEngine: memory: GPU 19.8 MiB: textures 0.0, meshes 0.0, targets 7.0, other 12.7; decoded assets 0.0 MiB
+12-27 12:14:46.458 11717 11793 I GameEngine: 59.9 fps; ms a frame: update 0.6, ui 1.8, build 1.8, render 2.6, slowest frame 21; 600 ticks in 10.0 s; 0 agents; last frame: 14 renderables, 0 instances drawn, GPU 16.3 ms
+12-27 12:14:46.460 11717 11793 I GameEngine: memory: GPU 19.8 MiB: textures 0.0, meshes 0.0, targets 7.0, other 12.7; decoded assets 0.0 MiB
+12-27 12:14:56.461 11717 11793 I GameEngine: 59.9 fps; ms a frame: update 0.6, ui 1.8, build 1.8, render 2.7, slowest frame 20; 600 ticks in 10.0 s; 0 agents; last frame: 14 renderables, 0 instances drawn, GPU 17.1 ms
+12-27 12:14:56.461 11717 11793 I GameEngine: memory: GPU 19.8 MiB: textures 0.0, meshes 0.0, targets 7.0, other 12.7; decoded assets 0.0 MiB
+12-27 12:15:06.463 11717 11793 I GameEngine: 59.8 fps; ms a frame: update 0.6, ui 1.7, build 1.7, render 2.6, slowest frame 20; 600 ticks in 10.0 s; 0 agents; last frame: 14 renderables, 0 instances drawn, GPU 15.3 ms
+12-27 12:15:06.464 11717 11793 I GameEngine: memory: GPU 19.8 MiB: textures 0.0, meshes 0.0, targets 7.0, other 12.7; decoded assets 0.0 MiB
+12-27 12:15:16.466 11717 11793 I GameEngine: 59.9 fps; ms a frame: update 0.6, ui 1.8, build 1.8, render 2.7, slowest frame 21; 600 ticks in 10.0 s; 0 agents; last frame: 14 renderables, 0 instances drawn, GPU 16.0 ms
+12-27 12:15:16.467 11717 11793 I GameEngine: memory: GPU 19.8 MiB: textures 0.0, meshes 0.0, targets 7.0, other 12.7; decoded assets 0.0 MiB
+12-27 12:15:26.468 11717 11793 I GameEngine: 59.9 fps; ms a frame: update 0.6, ui 1.8, build 1.8, render 2.7, slowest frame 29; 600 ticks in 10.0 s; 0 agents; last frame: 14 renderables, 0 instances drawn, GPU 16.1 ms
+12-27 12:15:26.468 11717 11793 I GameEngine: memory: GPU 19.8 MiB: textures 0.0, meshes 0.0, targets 7.0, other 12.7; decoded assets 0.0 MiB
+12-27 12:15:34.479 11717 11793 I GameEngine: memory test: held to the end; taken 900 MiB; the app holds 1115 MiB and 19 MiB on the GPU; the phone has 433 MiB available
+12-27 12:15:34.479 11717 11793 I GameEngine: memory test: given back; taken 0 MiB; the app holds 216 MiB and 19 MiB on the GPU; the phone has 1333 MiB available
+12-27 12:15:36.469 11717 11793 I GameEngine: 58.7 fps; ms a frame: update 0.6, ui 1.9, build 1.9, render 2.8, slowest frame 214; 594 ticks in 10.0 s; 0 agents; last frame: 14 renderables, 0 instances drawn, GPU 17.0 ms
+12-27 12:15:36.470 11717 11793 I GameEngine: memory: GPU 19.8 MiB: textures 0.0, meshes 0.0, targets 7.0, other 12.7; decoded assets 0.0 MiB

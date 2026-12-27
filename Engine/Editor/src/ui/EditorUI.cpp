@@ -365,6 +365,9 @@ struct UiRemoteHost final : RemoteHost {
     void log(Severity severity, std::string text, LogLink link) override { ui.log(severity, std::move(text), std::move(link)); }
     void document_changed(const std::filesystem::path &file) override { ui.set_scene_path(file); }
     void stop_logged() override { ui.stops_logged = ui.session.script_stops(); }
+    std::optional<DrawnMemory> drawn_memory() const override {
+        return DrawnMemory{ui.renderer.stats(), ui.renderer.largest_assets(ui.session.resources(), player::max_largest_assets), ui.renderer.texture_formats()};
+    }
     // The viewport's own offscreen target, drawn again and read: no window pixels, so it works for a hidden window too.
     Result<std::vector<std::uint8_t>> capture_viewport(std::uint32_t max_width) override {
         const auto [width, height] = ui.renderer.viewport_extent();

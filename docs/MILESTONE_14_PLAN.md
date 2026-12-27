@@ -697,7 +697,7 @@ choices from published advice ([NVIDIA](https://developer.nvidia.com/astc-textur
 | For the full room on this phone | Provisional |
 |---|---|
 | Frame rate, at scale 0.6, one shadow cascade | 60 fps: mean at least 59, no 10 s under 57, 600 ticks in each |
-| Graphics time, by the lab's way of timing (3.5) | **no number yet.** Slice 0 times Third Person and the plain rooms with it; the target then leaves Milestone 16's baked light about 4 ms of the 16.7 |
+| Graphics time, by the lab's way of timing (3.5) | **12.7 ms** for a whole picture, which leaves Milestone 16's baked light 4 ms of the 16.7. Measured in slice 0 (section 11): Third Person 8.1, 100 objects 11.2, 200 15.3, 300 17.8, 300 without shadows 13.7 |
 | Textures | at most 250 MiB |
 | The whole app (`TOTAL PSS`) | at most 900 MiB, about a quarter of the phone |
 | From Play to playing | at most 10 s, with a bar that moves; no stop over 500 ms |
@@ -985,9 +985,41 @@ Not cut: slices 0 to 4 but for the items above, the MCP tools, remember and reca
 
 ## 11. Progress
 
-Nothing is done. Waiting for Milestone 13 to close and for the user's approval of this plan.
+Slices 0, 0b, 1a, 1b and 1c are approved, with the recommended options of decisions 1, 3, 5, 7, 10 and 14.
+
+### Slice 0, 2026-12-27: numbers
+
+Done. All figures, with the hardware beside them, are in `docs/evidence/m14-baseline/README.md`.
+
+- **Built:** the renderer counts its bytes by kind and names the ten largest assets, the assets count what they keep decoded; both are in the perf log, the phone's 10-second
+  line and `editor_status`. The compressed formats are logged at the start. The lab's way of timing is `--time-pictures` in the player and the extra
+  `time_pictures` on the phone. The extras `resume` and `fill_memory`. The full room's generator and `full_room_apk`. Milestone 15's draft corrected.
+- **Formats:** the phone takes ASTC (and BC1, BC3, BC5, BC7); the PC BC1, BC3 and BC5, but Filament does not offer BC7 there. The choices of 2.10 can stay.
+- **The full room on the PC today:** 1,440 MiB of textures on the card, as computed in 2.10, 1,089 MiB decoded, 2.1 to 2.3 GiB of main memory in all, 2.6 s from start to first frame (4.5 s the first time).
+- **The outline costs 3.1 to 3.4 ms on the phone** (0.2 on the PC), over the 1 ms of 2.3: so it is off there.
+- **The phone, one whole picture in the heaviest view, and the lowest 10 s of a lap** (0.6 of the screen, one shadow cascade, small textures):
+
+| Objects | Whole picture | Frame rate, mean and lowest line |
+|---|---|---|
+| Third Person | 8.1 ms | 59.9, 59.8 |
+| 100 | 11.2 ms | 59.9, 59.8 |
+| 200 | 15.3 ms | 59.9, 59.8 |
+| 250 | 16.5 ms | 59.5, 58.2 |
+| 275 | 16.9 ms | **58.8, 53.4: missed** |
+| 300 | 17.8 ms | **58.6, 54.2: the budget of 59 and 57 is missed** |
+| 300 without shadows | 13.7 ms | 59.9, 59.8 |
+| 300 at scale 0.5 | 14.8 ms | 59.9, 59.8 |
+
+- **The largest room that holds the budget: 250 objects**, in steps of 25: mean 59.4 to 59.6, no line under 58.2. 275 miss it (mean 58.6 to 59.1, lowest 53.4).
+- **The graphics time decision 8 asks for:** 16.7 less 4 for Milestone 16's light is **12.7 ms** for the whole picture. Today 100 objects with shadows are within it;
+  300 without shadows are 1 ms over (13.7).
+- **Memory on the phone:** 300 objects with small textures take 400 MiB in all. **1.2 GiB can be held:** three times for a minute at 1,217 to 1,233 MiB `TOTAL PSS`, without a warning, with at least 274 MiB left.
+- **The first frame comes 2.1 to 3.6 s after Play,** a freeze that Third Person and every room have: the budget's "no stop over 500 ms" is missed today, for slice 6b.
+- **Not as the plan says:** the hidden timed run of the player existed already (Milestone 12). The new app was refused by the phone, so the rooms were measured under the District's name.
+  `dumpsys` over five minutes and the ten minutes of heat were run once, not three times. The third way out of 2.11, one material instance for equal materials, was not tried: all
+  materials of the room differ.
 
 **Not checked while drafting:** everything marked reasoned; the seat, grip and point numbers of the examples (only the drawer's reach was worked out from the clips); whether the lean of `PickUp_Table` lives above the
-`upper_body` joint; which formats the phone and this PC's driver offer; the
-encoder's speed and quality; what the outline costs on the phone; how much memory one app may use there; what is really inside the paid clip libraries, and whether the second library's joints have our mannequin's names; and
-the lines Milestone 13's debugger is changing now.
+`upper_body` joint; the
+encoder's speed and quality; what is really inside the paid clip libraries, and whether the second library's joints have our mannequin's names; and
+the lines Milestone 13's debugger is changing now. (Slice 0 has since measured which formats the phone and the PC offer, what the outline costs on the phone and how much memory one app may use there: above.)

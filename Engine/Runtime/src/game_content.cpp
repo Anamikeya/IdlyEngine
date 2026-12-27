@@ -60,6 +60,16 @@ const assets::VirtualFileSystem &GameContent::packages() const {
     }
     return packages_;
 }
+assets::HeldBytes GameContent::held_bytes() const {
+    assets::HeldBytes bytes;
+    if (database_) database_->count_held(bytes);
+    resources_.count_held(bytes);
+    return bytes;
+}
+std::string GameContent::asset_path(assets::AssetId id) const {
+    const auto meta = database_ ? database_->find(id) : std::nullopt;
+    return meta ? meta->path : assets::to_string(id);
+}
 Result<assets::PackageResolution> GameContent::resolve_package(std::string_view name) const { return packages().resolve(name); }
 std::string GameContent::package_name_of(assets::AssetId id) const { return packages().name_of(id).value_or(std::string{}); }
 std::vector<std::string> GameContent::package_conflicts() const { packages(); return package_conflicts_; }

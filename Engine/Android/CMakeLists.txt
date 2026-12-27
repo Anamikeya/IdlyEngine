@@ -116,8 +116,21 @@ if(EXISTS "${GAMEENGINE_HOST_BUILD_DIR}/bin/engine_editor.exe")
 			COMMENT "Generating the phone's districts")
 		gameengine_add_apk(district_apk NAME District LABEL "District" PACKAGE "com.gameengine.district"
 			PROJECT "${_district}" PROJECT_DEPENDS "${_district}/Game.project")
+		# Milestone 14, slice 0: a room of 100 to 300 different objects, with small textures as a phone has to hold them
+		# uncompressed, to measure what it holds. tools/room/generate_full_room.py writes the project into the build folder.
+		# A phone asks its owner before it takes a new app: another package name here updates one of ours already there.
+		set(GAMEENGINE_FULL_ROOM_PACKAGE "com.gameengine.fullroom" CACHE STRING "The Java package of the full room's APK")
+		set(_room "${CMAKE_BINARY_DIR}/apk/full_room_project")
+		set(_room_tool "${GameEngine_SOURCE_DIR}/tools/room/generate_full_room.py")
+		add_custom_command(OUTPUT "${_room}/Game.project"
+			COMMAND "${CMAKE_COMMAND}" -E rm -rf "${_room}"
+			COMMAND "${Python3_EXECUTABLE}" -I "${_room_tool}" --out "${_room}" --objects 100 200 225 250 275 300 --divide 4 --checks
+			DEPENDS "${_room_tool}" "${_district_tools}/generate_district.py" VERBATIM
+			COMMENT "Generating the phone's full rooms")
+		gameengine_add_apk(full_room_apk NAME FullRoom LABEL "Full Room" PACKAGE "${GAMEENGINE_FULL_ROOM_PACKAGE}"
+			PROJECT "${_room}" PROJECT_DEPENDS "${_room}/Game.project")
 	else()
-		message(STATUS "Engine/Android: no district_apk, as Python 3, which writes its project, was not found")
+		message(STATUS "Engine/Android: no district_apk and full_room_apk, as Python 3, which writes their projects, was not found")
 	endif()
 else()
 	message(STATUS "Engine/Android: no APK, as GAMEENGINE_HOST_BUILD_DIR has no engine_editor.exe to package the game with")

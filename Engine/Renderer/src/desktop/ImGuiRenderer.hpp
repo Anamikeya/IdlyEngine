@@ -25,5 +25,6 @@ public:
     ~ImGuiRenderer();
     void update(ImDrawData *, unsigned width, unsigned height);
     filament::View *view() const { return view_; }
+    std::size_t bytes() const; // On the GPU: the font and the UI's geometry.
 };
 }

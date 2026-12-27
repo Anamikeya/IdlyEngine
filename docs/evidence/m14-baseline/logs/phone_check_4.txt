@@ -1,0 +1,34 @@
+# phone_check_4: memory, district, autopilot 1, scene textures_4.scene, resume 1
+# before: battery 34.0 C, 100 %, plugged in, thermal status 0, cpu0 and cpu6 at [1804, 2054] MHz; MemAvailable 1334 MiB
+#   0.5 s, starting: 
+#   1.1 s, after Play: Native Heap 4, GL mtrack 0, Graphics 0, TOTAL PSS 26, TOTAL RSS 111, TOTAL SWAP PSS 0
+# playing, 16 s: Native Heap 104, EGL mtrack 19, GL mtrack 89, Graphics 114, TOTAL PSS 273, TOTAL RSS 383, TOTAL SWAP PSS 0
+# in the background, 6 s: Native Heap 95, GL mtrack 0, Graphics 0, TOTAL PSS 139, TOTAL RSS 255, TOTAL SWAP PSS 0; in front: com.gameengine.physicsshooter
+# back in front, 12 s: Native Heap 105, EGL mtrack 19, GL mtrack 89, Graphics 114, TOTAL PSS 274, TOTAL RSS 385, TOTAL SWAP PSS 0; in front: com.gameengine.district
+# back in front, 24 s: Native Heap 106, EGL mtrack 19, GL mtrack 89, Graphics 114, TOTAL PSS 272, TOTAL RSS 385, TOTAL SWAP PSS 0
+# after: battery 34.0 C, 100 %, plugged in, thermal status 0, cpu0 and cpu6 at [1478, 2054] MHz; MemAvailable 1014 MiB
+--------- beginning of main
+12-27 11:17:27.555 17257 17353 I GameEngine: Graphics: scale 0.60, msaa 1, fxaa 1, shadows up to 1 within 30 m, autopilot, scene textures_4.scene, resumes by itself
+12-27 11:17:27.662 17257 17353 I GameEngine: Opened Full Room 1.0, scene textures_4.scene, its run started in 15 ms
+12-27 11:17:27.846 17257 17353 I GameEngine: Renderer started on a 1640x720 window
+12-27 11:17:27.846 17257 17353 I GameEngine: Compressed textures: ASTC yes, ETC2 yes, BC1 and BC3 yes, BC5 yes, BC7 yes
+12-27 11:17:27.846 17257 17353 I GameEngine: The autopilot pressed Play
+12-27 11:17:30.559 17257 17353 I GameEngine: First frame after 3065 ms, 1640x720
+12-27 11:17:30.559 17257 17353 I GameEngine: The system bars are hidden
+12-27 11:17:37.846 17257 17353 I GameEngine: 43.0 fps; ms a frame: update 0.6, ui 2.0, build 3.4, render 8.2, slowest frame 153; 443 ticks in 10.0 s; 0 agents; last frame: 14 renderables, 0 instances drawn, GPU 16.9 ms
+12-27 11:17:37.848 17257 17353 I GameEngine: memory: GPU 105.1 MiB: textures 85.3, meshes 0.0, targets 7.0, other 12.7; decoded assets 64.0 MiB
+12-27 11:17:37.848 17257 17353 I GameEngine: memory, largest: 21.3 MiB Check/check_0.png, 21.3 MiB Check/check_1.png, 21.3 MiB Check/check_3.png, 21.3 MiB Check/check_2.png
+12-27 11:17:43.910 17438 17492 I GameEngine: Graphics: scale 0.60, msaa 1, fxaa 1, shadows up to 1 within 30 m
+12-27 11:17:44.261 17438 17492 I GameEngine: Opened Physics Shooter 1.0, scene physics_shooter.scene, its run started in 349 ms
+12-27 11:17:44.483 17438 17492 I GameEngine: Renderer started on a 1640x720 window
+12-27 11:17:47.681 17438 17492 I GameEngine: First frame after 3798 ms, 1640x720
+12-27 11:17:47.681 17438 17492 I GameEngine: The system bars are hidden
+12-27 11:17:49.988 17257 17353 I GameEngine: Renderer started on a 1640x720 window
+12-27 11:17:49.988 17257 17353 I GameEngine: Compressed textures: ASTC yes, ETC2 yes, BC1 and BC3 yes, BC5 yes, BC7 yes
+12-27 11:17:52.083 17257 17353 I GameEngine: 29.2 fps; ms a frame: update 0.5, ui 2.0, build 2.1, render 8.3, slowest frame 7709; 336 ticks in 14.2 s; 0 agents; last frame: 14 renderables, 0 instances drawn, GPU time not known
+12-27 11:17:52.083 17257 17353 I GameEngine: memory: GPU 105.1 MiB: textures 85.3, meshes 0.0, targets 7.0, other 12.7; decoded assets 64.0 MiB
+12-27 11:17:52.083 17257 17353 I GameEngine: Resumed by itself, back in front
+12-27 11:18:02.085 17257 17353 I GameEngine: 59.1 fps; ms a frame: update 0.7, ui 2.1, build 2.1, render 3.4, slowest frame 141; 600 ticks in 10.0 s; 0 agents; last frame: 14 renderables, 0 instances drawn, GPU 16.3 ms
+12-27 11:18:02.086 17257 17353 I GameEngine: memory: GPU 105.1 MiB: textures 85.3, meshes 0.0, targets 7.0, other 12.7; decoded assets 64.0 MiB
+12-27 11:18:12.087 17257 17353 I GameEngine: 59.9 fps; ms a frame: update 0.6, ui 2.1, build 2.1, render 3.4, slowest frame 24; 600 ticks in 10.0 s; 0 agents; last frame: 14 renderables, 0 instances drawn, GPU 18.3 ms
+12-27 11:18:12.089 17257 17353 I GameEngine: memory: GPU 105.1 MiB: textures 85.3, meshes 0.0, targets 7.0, other 12.7; decoded assets 64.0 MiB

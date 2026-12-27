@@ -7,7 +7,10 @@
 #include <engine/package/cook.h>
 #include <engine/player/game_hud.h>
 #include <engine/player/log_file.h>
+#include <engine/player/memory_fill.h>
+#include <engine/player/picture_timing.h>
 #include <engine/player/player_game.h>
+#include <engine/player/resume_when_back.h>
 #include <engine/player/run_logs.h>
 #include <engine/player/user_settings.h>
 
@@ -623,6 +626,235 @@ ENGINE_TEST(the_perf_log_splits_the_counted_frames_and_times_the_start)
 	ENGINE_CHECK(!contains(plain, "play_start_ms"));
 	ENGINE_CHECK(!contains(plain, "session_frame"));
 	fs::remove_all(folder);
+}
+
+// Milestone 14, slice 0: what the assets take, in the perf log's lines and in the phone's.
+ENGINE_TEST(the_memory_count_names_the_largest_assets)
+{
+	const auto folder = fresh_folder("memory-count");
+	fs::create_directories(folder / "textures");
+	{
+		std::ofstream(folder / "textures" / "a.ppm", std::ios::binary) << "P6\n2 2\n255\n" << std::string(12, 'x');
+		std::ofstream(folder / "textures" / "a.ppm.meta", std::ios::binary) << "version = 1\nid = 00000000000000a1\n";
+	}
+	runtime::GameContent content;
+	ENGINE_REQUIRE(static_cast<bool>(content.open(folder)));
+	ENGINE_CHECK_EQ(content.held_bytes().total(), std::size_t(0));
+	const AssetRef picture{0xa1, "textures/a.ppm"};
+	ENGINE_REQUIRE(content.resolve(picture, assets::AssetType::Texture).texture.index != 0);
+	const auto held = content.held_bytes(); // In the catalogue's cache and in the renderer's copies: once.
+	ENGINE_CHECK_EQ(held.textures, std::size_t(16));
+	ENGINE_CHECK_EQ(held.total(), std::size_t(16));
+
+	renderer::RendererStats stats;
+	stats.texture_bytes = 3 * 1024 * 1024;
+	stats.mesh_bytes = 1024 * 1024;
+	stats.target_bytes = 512 * 1024;
+	stats.other_bytes = 256 * 1024;
+	const std::vector<renderer::AssetBytes> largest{{assets::AssetId{0xa1}, assets::AssetType::Texture, 2 * 1024 * 1024}, {assets::AssetId{0xb2}, assets::AssetType::Mesh, 1024 * 1024}};
+	const auto count = count_memory(stats, largest, content);
+	ENGINE_CHECK_EQ(memory_text(count), std::string("GPU 4.8 MiB: textures 3.0, meshes 1.0, targets 0.5, other 0.2; decoded assets 0.0 MiB"));
+	ENGINE_CHECK_EQ(largest_text(count), std::string("largest: 2.0 MiB textures/a.ppm, 1.0 MiB 00000000000000b2"));
+	ENGINE_CHECK_EQ(largest_text(MemoryCount{}), std::string());
+	std::ostringstream out;
+	renderer::TextureFormats formats;
+	formats.astc = true;
+	write_memory(out, count, formats);
+	ENGINE_CHECK_EQ(out.str(), std::string("gpu_texture_bytes 3145728\ngpu_mesh_bytes 1048576\ngpu_target_bytes 524288\ngpu_other_bytes 262144\ndecoded_asset_bytes 16\n"
+		"texture_formats ASTC yes, ETC2 no, BC1 and BC3 no, BC5 no, BC7 no\nlargest_asset 2097152 textures/a.ppm\nlargest_asset 1048576 00000000000000b2\n"));
+	fs::remove_all(folder);
+}
+
+// The one way of timing pictures, against a pretended graphics card: every batch costs 5 ms to begin and end, a picture its
+// own time, and once the numbers of pictures are found every seventh batch is held up by another program.
+ENGINE_TEST(pictures_are_timed_without_what_a_batch_costs)
+{
+	using renderer::PicturePart;
+	auto plain = std::make_shared<renderer::FrameSnapshot>();
+	plain->camera.view.matrix = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+	const auto object = [](EntityId id, double x, double z) {
+		renderer::RenderObject o;
+		o.entity = id;
+		o.world.matrix = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, z, 1};
+		return o;
+	};
+	plain->objects = {object(1, 3, -4), object(2, 0.5, -4), object(3, 0, 4)}; // Beside, nearly ahead, behind.
+	PictureTimingOptions options;
+	options.ticks = {10, 20};
+	options.rounds = 9;
+	PictureTiming timing(options);
+	timing.offer(plain, 9);
+	ENGINE_CHECK(!timing.measuring());
+	timing.offer(plain, 12);
+	timing.offer(plain, 19); // Not yet the next one's.
+	ENGINE_CHECK(!timing.measuring());
+	timing.offer(plain, 20);
+	ENGINE_REQUIRE(timing.measuring());
+
+	int batches = 0;
+	unsigned most = 0;
+	bool right_object = true;
+	std::vector<int> order; // The cases of the batches, to see that rounds are shuffled.
+	const auto measure = [&](const renderer::FrameSnapshot& frame, PicturePart part, unsigned count) {
+		const bool outlined = std::ranges::any_of(frame.objects, [](const auto& o) { return o.outline != renderer::Outline::None; });
+		if (outlined) right_object = right_object && frame.objects[1].outline == renderer::Outline::Primary && frame.objects[0].outline == renderer::Outline::None;
+		const double picture = part == PicturePart::Scene ? 0.004 : outlined ? 0.0075 : 0.007;
+		most = std::max(most, count);
+		order.push_back(part == PicturePart::Scene ? 0 : outlined ? 2 : 1);
+		return renderer::PictureBatch{0.005 + picture * count + (++batches > 6 * 4 && batches % 7 == 0 ? 0.02 : 0), 0.001 * count};
+	};
+	int steps = 0;
+	while (timing.measuring() && steps < 1000) {
+		timing.step(measure);
+		++steps;
+	}
+	ENGINE_CHECK(timing.done() && !timing.measuring());
+	ENGINE_CHECK(right_object);
+	// Six cases: found once, nine rounds, five checks.
+	ENGINE_CHECK_EQ(steps, 6 * (1 + 9 + 5));
+	ENGINE_CHECK(most == 4 + 2 * 30 || most == 4 + 2 * 31); // 0.12 s of 4 ms pictures, twice, and the lead; 31 by rounding up.
+	ENGINE_REQUIRE(timing.cases().size() == 6);
+	for (const auto& c : timing.cases()) {
+		ENGINE_CHECK_EQ(c.ms.size(), std::size_t(9));
+		const auto spread = spread_of(c.ms);
+		const double picture = c.name == "scene" ? 4 : c.name == "outlined" ? 7.5 : 7;
+		ENGINE_CHECK_NEAR(spread.median, picture, 0.01);
+		ENGINE_CHECK_NEAR(spread_of(c.thread_ms).median, 1, 1e-6);
+		ENGINE_CHECK_NEAR(spread_of(c.twice).median, 2, 0.35);
+	}
+	ENGINE_CHECK_NEAR(spread_of(timing.outline_ms(0)).median, 0.5, 0.01);
+	ENGINE_CHECK_EQ(timing.outline_ms(1).size(), std::size_t(9));
+	const auto lines = timing.lines("984x432", "1640x720");
+	ENGINE_CHECK_EQ(lines.size(), std::size_t(6 + 2 + 1));
+	ENGINE_CHECK(any_contains(lines, "picture tick 12 scene 984x432: 4.000 ms (middle half 4.000 to "));
+	ENGINE_CHECK(any_contains(lines, "picture tick 20 whole 1640x720: 7.000 ms"));
+	ENGINE_CHECK(any_contains(lines, "picture tick 12 the outline adds 0.500 ms"));
+	ENGINE_CHECK(lines.back().starts_with("picture check: twice the pictures took "));
+
+	// Nothing to time, nothing waited for; nothing to outline, two cases.
+	ENGINE_CHECK(PictureTiming({}).done());
+	auto empty = std::make_shared<renderer::FrameSnapshot>();
+	options.ticks = {1};
+	PictureTiming bare(options);
+	bare.offer(empty, 1);
+	ENGINE_CHECK_EQ(bare.cases().size(), std::size_t(2));
+	ENGINE_CHECK(bare.outline_ms(0).empty());
+	const auto quarters = spread_of({5, 1, 3, 2, 4});
+	ENGINE_CHECK(quarters.least == 1 && quarters.low == 2 && quarters.median == 3 && quarters.high == 4 && quarters.most == 5);
+	ENGINE_CHECK_EQ(spread_of({}).median, 0.0);
+}
+
+// The phone's memory test, on a pretended phone: it reaches what was asked for and not more, and at the first sign of trouble
+// everything is given back at once, also when no frame is drawn any more.
+ENGINE_TEST(the_memory_test_reaches_its_total_and_gives_back_at_the_first_trouble)
+{
+	using namespace std::chrono_literals;
+	struct Phone {
+		std::vector<std::vector<std::uint64_t>> blocks;
+		long own = 180, available = 1300, refuse_after = 100;
+		long taken() const
+		{
+			std::size_t words = 0;
+			for (const auto& b : blocks) words += b.size();
+			return long(words * 8 / (1024 * 1024));
+		}
+		MemorySystem system()
+		{
+			return {[this] { return own + taken(); }, [this] { return available - taken(); },
+				[this](std::size_t bytes) -> void* {
+					if (long(blocks.size()) >= refuse_after) return nullptr;
+					blocks.emplace_back(bytes / 8);
+					return blocks.back().data();
+				},
+				[this](void* block, std::size_t bytes) { std::erase_if(blocks, [&](const auto& b) { return b.data() == block && b.size() * 8 == bytes; }); }};
+		}
+	};
+	constexpr std::size_t gpu = 20 * 1024 * 1024;
+	const auto from = MemoryFill::Clock::time_point{} + 1h;
+	// Steps every half second until `until`, or the end of the test; what it said.
+	const auto play = [&](MemoryFill& fill, std::chrono::milliseconds begin, std::chrono::milliseconds until) {
+		std::vector<std::string> said;
+		for (auto t = begin; t <= until && fill.running(); t += 500ms)
+			for (auto& line : fill.step(gpu, from + t)) said.push_back(line);
+		return said;
+	};
+	{
+		Phone phone;
+		MemoryFill fill(phone.system());
+		ENGINE_CHECK(!fill.running() && fill.step(gpu, from).empty() && fill.end("no test").empty());
+		fill.start(530, from);
+		ENGINE_CHECK(play(fill, 0ms, 9500ms).empty()); // The game starts first.
+		ENGINE_CHECK_EQ(phone.taken(), 0L);
+		const auto filled = play(fill, 10s, 30s);
+		// 530 less 180 and the 20 on the GPU: three blocks of 100 and one of 30.
+		ENGINE_CHECK_EQ(phone.taken(), 330L);
+		ENGINE_CHECK_EQ(phone.blocks.size(), std::size_t(4));
+		ENGINE_CHECK(any_contains(filled, "full, 530 MiB were asked for; taken 330 MiB; the app holds 530 MiB, 20 of them on the GPU; the phone has 970 MiB available"));
+		(void)play(fill, 30500ms, 75s);
+		ENGINE_CHECK(fill.running() && phone.taken() == 330); // Full at 18 s, so held to 78 s.
+		const auto ended = play(fill, 75500ms, 90s);
+		ENGINE_CHECK(any_contains(ended, "held for a minute; taken 330 MiB"));
+		ENGINE_CHECK(any_contains(ended, "given back; taken 0 MiB"));
+		ENGINE_CHECK(!fill.running() && phone.blocks.empty());
+	}
+	{ // The app's window goes, or Android warns: the host says so and draws no frame after it.
+		Phone phone;
+		MemoryFill fill(phone.system());
+		fill.start(530, from);
+		(void)play(fill, 0ms, 13s);
+		ENGINE_CHECK_EQ(phone.taken(), 200L);
+		const auto said = fill.end("the app lost its window");
+		ENGINE_CHECK(phone.blocks.empty() && !fill.running());
+		ENGINE_CHECK(any_contains(said, "over, the app lost its window; taken 200 MiB"));
+		ENGINE_CHECK(play(fill, 14s, 40s).empty() && fill.step(gpu, from + 40s).empty());
+		ENGINE_CHECK_EQ(phone.taken(), 0L);
+	}
+	{ // Little is left, while it fills and while it holds.
+		Phone phone;
+		phone.available = 340;
+		MemoryFill fill(phone.system());
+		fill.start(1200, from);
+		ENGINE_CHECK(any_contains(play(fill, 0ms, 60s), "the phone has little left; taken 200 MiB"));
+		ENGINE_CHECK(phone.blocks.empty() && !fill.running());
+		phone.available = 1300;
+		fill.start(400, from);
+		(void)play(fill, 0ms, 30s);
+		ENGINE_CHECK(fill.running() && phone.taken() == 200);
+		phone.available = 300;
+		(void)play(fill, 30500ms, 33s);
+		ENGINE_CHECK(phone.blocks.empty() && !fill.running());
+	}
+	{ // It gives no more; and what is still held goes with the test.
+		Phone phone;
+		phone.refuse_after = 1;
+		{
+			MemoryFill fill(phone.system());
+			fill.start(1200, from);
+			ENGINE_CHECK(any_contains(play(fill, 0ms, 60s), "gave no more; taken 100 MiB"));
+			ENGINE_CHECK(phone.blocks.empty());
+			fill.start(1200, from);
+			(void)play(fill, 0ms, 10s);
+			ENGINE_CHECK_EQ(phone.taken(), 100L);
+		}
+		ENGINE_CHECK(phone.blocks.empty());
+	}
+}
+
+ENGINE_TEST(a_measured_game_resumes_by_itself_only_after_it_was_away)
+{
+	ResumeWhenBack resume;
+	ENGINE_CHECK(!resume.wants(Screen::Paused, true)); // Back or the pause button: it stays paused.
+	resume.away(Screen::Playing); // The focus goes, and the window after it, when the game is paused already.
+	resume.away(Screen::Paused);
+	ENGINE_CHECK(!resume.wants(Screen::Paused, false));
+	ENGINE_CHECK(resume.wants(Screen::Paused, true));
+	ENGINE_CHECK(!resume.wants(Screen::Paused, true)); // Once: a pause after it stays.
+	resume.away(Screen::Paused); // Paused by a person before it went away.
+	ENGINE_CHECK(!resume.wants(Screen::Paused, true));
+	resume.away(Screen::Start);
+	ENGINE_CHECK(!resume.wants(Screen::Start, true));
+	resume.away(Screen::Playing);
+	ENGINE_CHECK(!resume.wants(Screen::Ended, true)); // Nothing to resume.
 }
 
 // Milestone 13, slice 1b: the perf log's lines for what scripts cost, from numbers made up here.

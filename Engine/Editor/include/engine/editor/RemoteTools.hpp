@@ -9,6 +9,7 @@
 #include <engine/editor/Feedback.hpp>
 #include <engine/remote/json.h>
 #include <engine/remote/tools.h>
+#include <engine/renderer/DesktopRenderer.hpp> // What it counts only: no Filament here.
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -21,6 +22,13 @@
 #include <vector>
 
 namespace engine::editor {
+
+// What the viewport's renderer holds on the GPU (Milestone 14, slice 0), for editor_status.
+struct DrawnMemory {
+    renderer::RendererStats gpu;
+    std::vector<renderer::AssetBytes> largest;
+    renderer::TextureFormats formats;
+};
 
 // What the tools need from around the session.
 struct RemoteHost {
@@ -36,6 +44,8 @@ struct RemoteHost {
     virtual void log(Severity, std::string, LogLink = {}) {}
     // scene_open and scene_save opened or saved this file: the editor's Scene file field follows it.
     virtual void document_changed(const std::filesystem::path &) {}
+    // Nothing where there is no renderer (an editor with no window).
+    virtual std::optional<DrawnMemory> drawn_memory() const { return std::nullopt; }
     // log() was told of the latest script stop (EditorSession::script_stops), so nobody else has to.
     virtual void stop_logged() {}
     // The viewport as the last frame drew it, as a PNG at most `max_width` pixels wide. Fails where there is no viewport

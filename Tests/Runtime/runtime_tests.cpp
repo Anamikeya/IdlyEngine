@@ -332,6 +332,34 @@ ENGINE_TEST(phone_graphics_defaults_then_the_project_then_the_extras)
 	ENGINE_CHECK(odd.scale == 0.25f && odd.msaa == 4 && !odd.fxaa && odd.shadows == 0 && odd.skinned == 4096 && !odd.autopilot);
 }
 
+// Milestone 14, slice 0: the extras that measure.
+ENGINE_TEST(phone_extras_that_measure_are_read_and_bounded)
+{
+	std::map<std::string, std::string> extras;
+	const auto extra = [&](const char* name) {
+		const auto found = extras.find(name);
+		return found == extras.end() ? std::string() : found->second;
+	};
+	const auto plain = phone_graphics({}, extra);
+	ENGINE_CHECK(plain.time_pictures.empty() && !plain.resume && plain.fill_memory == 0);
+	extras = {{"time_pictures", "60,900,1800"}, {"resume", "1"}, {"fill_memory", "1200"}};
+	const auto asked = phone_graphics({}, extra);
+	ENGINE_CHECK((asked.time_pictures == std::vector<std::uint64_t>{60, 900, 1800}));
+	ENGINE_CHECK_EQ(describe(asked), std::string("Graphics: scale 0.60, msaa 1, fxaa 1, shadows up to 1 within 30 m, pictures timed at ticks 60,900,1800, resumes by itself, fills memory up to 1200 MiB"));
+	extras = {{"time_pictures", "soon"}, {"resume", "yes"}, {"fill_memory", "99999"}};
+	const auto odd = phone_graphics({}, extra);
+	ENGINE_CHECK(odd.time_pictures.empty() && !odd.resume && odd.fill_memory == max_fill_memory);
+	extras = {{"fill_memory", "-5"}};
+	ENGINE_CHECK_EQ(phone_graphics({}, extra).fill_memory, 0);
+	for (const char* bad : {"", "0", "5,5", "9,3", "5,", ",5", "5;6", "5 6", "-5", "1.5", "99999999999", "1,2,3,4,5,6,7,8,9"}) {
+		const auto refused = parse_timed_ticks(bad);
+		if (refused) engine::test::report_failure(__FILE__, __LINE__, std::string("taken: ") + bad);
+	}
+	const auto eight = parse_timed_ticks("1,2,3,4,5,6,7,8");
+	ENGINE_REQUIRE(static_cast<bool>(eight));
+	ENGINE_CHECK_EQ(eight.value().size(), max_timed_pictures);
+}
+
 ENGINE_TEST(only_the_district_changes_the_phones_graphics)
 {
 	const auto root = sample.parent_path().parent_path();

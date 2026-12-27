@@ -21,6 +21,7 @@
 #include <engine/runtime/project_templates.h>
 #include <engine/renderer/DesktopRenderer.hpp>
 #include <engine/player/game_input.h>
+#include <engine/player/run_logs.h>
 #include <engine/player/ui_map.h>
 #include <TextEditor.h>
 #include <glm/glm.hpp>

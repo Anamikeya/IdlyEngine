@@ -1,6 +1,7 @@
 #include <engine/player/run_logs.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <fstream>
 #include <functional>
 #include <string>
@@ -78,6 +79,37 @@ void write_bodies(std::ostream &out, const Scene &scene) {
             out << ' ' << name << '=' << p.x << ',' << p.y << ',' << p.z;
         }
     out << '\n';
+}
+
+namespace {
+std::string mib(std::size_t bytes) {
+    char text[32];
+    std::snprintf(text, sizeof text, "%.1f", double(bytes) / (1024.0 * 1024.0));
+    return text;
+}
+} // namespace
+
+MemoryCount count_memory(const renderer::RendererStats &gpu, std::span<const renderer::AssetBytes> largest, const runtime::GameContent &content) {
+    MemoryCount count{gpu, content.held_bytes(), {}};
+    for (const auto &asset : largest) count.largest.emplace_back(content.asset_path(asset.id), asset.bytes);
+    return count;
+}
+
+std::string memory_text(const MemoryCount &m) {
+    return "GPU " + mib(m.gpu.gpu_bytes()) + " MiB: textures " + mib(m.gpu.texture_bytes) + ", meshes " + mib(m.gpu.mesh_bytes) + ", targets " + mib(m.gpu.target_bytes) + ", other " +
+           mib(m.gpu.other_bytes) + "; decoded assets " + mib(m.assets.total()) + " MiB";
+}
+
+std::string largest_text(const MemoryCount &m) {
+    std::string text;
+    for (const auto &[path, bytes] : m.largest) text += (text.empty() ? "largest: " : ", ") + mib(bytes) + " MiB " + path;
+    return text;
+}
+
+void write_memory(std::ostream &out, const MemoryCount &m, const renderer::TextureFormats &formats) {
+    out << "gpu_texture_bytes " << m.gpu.texture_bytes << "\ngpu_mesh_bytes " << m.gpu.mesh_bytes << "\ngpu_target_bytes " << m.gpu.target_bytes << "\ngpu_other_bytes " << m.gpu.other_bytes
+        << "\ndecoded_asset_bytes " << m.assets.total() << "\ntexture_formats " << renderer::describe(formats) << '\n';
+    for (const auto &[path, bytes] : m.largest) out << "largest_asset " << bytes << ' ' << path << '\n';
 }
 
 void PerformanceLog::rendered(bool drawn, std::chrono::nanoseconds took, std::chrono::nanoseconds update, std::chrono::nanoseconds scripts,

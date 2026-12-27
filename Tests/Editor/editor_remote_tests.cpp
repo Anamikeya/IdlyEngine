@@ -45,6 +45,8 @@ struct FakeHost final : RemoteHost {
 	MessageLog lines;
 	CommandRegistry *commands = nullptr;
 	bool is_busy = false;
+	std::optional<DrawnMemory> drawn; // What a renderer would say; none without one.
+	std::optional<DrawnMemory> drawn_memory() const override { return drawn; }
 	std::function<bool()> busy_when; // Also busy while this says so (a drag in the session, say).
 	std::vector<std::filesystem::path> documents;
 	const MessageLog *messages() const override { return &lines; }
@@ -133,6 +135,40 @@ ENGINE_TEST(editor_status_says_what_is_open)
 	ENGINE_CHECK_EQ(status.find("selection")->size(), std::size_t(1));
 	ENGINE_CHECK(status.find("history")->find("latest")->size() >= 1); // "Load Scene".
 	ENGINE_CHECK(status.find("tools_ready")->size() >= 8);
+}
+
+// Milestone 14, slice 0: what the assets take, and more of it where there is a renderer.
+ENGINE_TEST(editor_status_counts_the_memory_of_the_assets)
+{
+	Editor e;
+	const auto alone = e.call("editor_status");
+	const auto *memory = alone.find("memory");
+	ENGINE_REQUIRE(memory != nullptr);
+	ENGINE_CHECK_EQ(count(*memory->find("decoded_assets")), std::uint64_t(e.s.content().held_bytes().total()));
+	ENGINE_CHECK(memory->find("gpu") == nullptr);
+	DrawnMemory drawn;
+	drawn.gpu.texture_bytes = 100;
+	drawn.gpu.mesh_bytes = 20;
+	drawn.gpu.target_bytes = 3;
+	drawn.gpu.other_bytes = 4;
+	drawn.formats.bc5 = true;
+	const auto bottle = e.s.content().database()->find("models/WaterBottle.glb");
+	ENGINE_REQUIRE(bottle.has_value());
+	drawn.largest.push_back({bottle->id, assets::AssetType::Mesh, 90});
+	e.host.drawn = drawn;
+	const auto status = e.call("editor_status");
+	memory = status.find("memory");
+	ENGINE_REQUIRE(memory != nullptr && memory->find("largest") != nullptr);
+	ENGINE_CHECK_EQ(count(*memory->find("gpu")), std::uint64_t(127));
+	ENGINE_CHECK_EQ(count(*memory->find("gpu_textures")), std::uint64_t(100));
+	ENGINE_CHECK_EQ(count(*memory->find("gpu_meshes")), std::uint64_t(20));
+	ENGINE_CHECK_EQ(count(*memory->find("gpu_targets")), std::uint64_t(3));
+	ENGINE_CHECK_EQ(count(*memory->find("gpu_other")), std::uint64_t(4));
+	ENGINE_REQUIRE(memory->find("largest")->size() == 1);
+	const auto &first = memory->find("largest")->items().front();
+	ENGINE_CHECK_EQ(first.find("asset")->as_string(), std::string("models/WaterBottle.glb"));
+	ENGINE_CHECK_EQ(count(*first.find("bytes")), std::uint64_t(90));
+	ENGINE_CHECK(mentions(memory->find("texture_formats")->as_string(), "BC5 yes"));
 }
 
 ENGINE_TEST(scene_entities_pages_and_filters)

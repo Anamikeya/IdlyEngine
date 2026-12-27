@@ -859,6 +859,7 @@ public:
     // Problems with the references in the last frame().
     const std::vector<std::string> &asset_problems() const { return asset_problems_; }
     const renderer::ResourceRegistry &resources() const { return content_.resources(); }
+    const runtime::GameContent &content() const { return content_; }
     // ---- Poses of skinned models: visual only, never in the scene, its file or its history (Milestone 5, D1) ----
     // Model-space joint transforms frames draw an entity's model with, in its skeleton's order. Null: its rest pose.
     void set_pose(EntityId, renderer::Pose);

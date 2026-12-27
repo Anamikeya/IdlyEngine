@@ -5,12 +5,14 @@
 #include <engine/assets/skeleton.h>
 #include "FilamentUtilities.hpp"
 #include "ImGuiRenderer.hpp"
+#include "ThreadTime.hpp"
 #ifdef _WIN32
 #include "WglPlatform.hpp"
 #endif
 #include <filament/Camera.h>
 #include <filament/Color.h>
 #include <filament/ColorGrading.h>
+#include <filament/Fence.h>
 #include <filament/IndexBuffer.h>
 #include <filament/IndirectLight.h>
 #include <filament/LightManager.h>
@@ -33,7 +35,9 @@
 #include <math/mat3.h>
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
+#include <deque>
 #include <functional>
 #include <map>
 #include <limits>
@@ -55,7 +59,17 @@ mat4 matrix(const WorldTransform &w) {
 }
 float3 vec(const Vec3 &v) { return {float(v.x), float(v.y), float(v.z)}; }
 struct Vertex { float3 position; quatf tangent; float4 color; float2 uv; };
-struct Mesh { VertexBuffer *vertices = nullptr; IndexBuffer *indices = nullptr; uint32_t count = 0; Box bounds; };
+struct Mesh { VertexBuffer *vertices = nullptr; IndexBuffer *indices = nullptr; uint32_t count = 0; Box bounds; std::size_t bytes = 0; };
+// The bytes of a texture on the GPU, by its format, all its mips and, for a cube, its six faces.
+std::size_t bytes_of(const Texture *texture) {
+    if (!texture) return 0;
+    std::size_t texel = 4; // RGBA8, sRGB or not, R11F_G11F_B10F, R32F, and DEPTH24, which drivers keep in 4 bytes.
+    if (texture->getFormat() == Texture::InternalFormat::RGBA16F) texel = 8;
+    if (texture->getFormat() == Texture::InternalFormat::RGBA32F) texel = 16;
+    std::size_t texels = 0;
+    for (std::size_t level = 0; level < texture->getLevels(); ++level) texels += texture->getWidth(level) * texture->getHeight(level);
+    return texels * texel * (texture->getTarget() == Texture::Sampler::SAMPLER_CUBEMAP ? 6 : 1);
+}
 enum Slot : std::size_t { BaseColorSlot, MetallicRoughnessSlot, NormalSlot, OcclusionSlot, EmissiveSlot, SlotCount };
 constexpr std::array<const char *, SlotCount> slot_names{"baseColorMap", "metallicRoughnessMap", "normalMap", "occlusionMap", "emissiveMap"};
 // Everything a material instance is set to; compared to skip writes when nothing changed.
@@ -87,6 +101,7 @@ struct GpuMesh : Mesh {
     uint32_t generation = 1;
     std::vector<Part> parts;
     std::vector<Texture *> images;
+    std::size_t image_bytes = 0;
     // Levels of detail (Milestone 12, slice 3): the ranges of the index buffer that draw each, by part. The first is the
     // model itself; most meshes have no other. A level the next one always comes before is left out. `thresholds`: LevelsOfDetail.hpp, one for each level after the first.
     struct Level { std::vector<assets::IndexRange> parts; std::uint32_t triangles = 0; };
@@ -127,7 +142,7 @@ void first_level(GpuMesh &mesh) {
     mesh.longest = 2 * double(max(mesh.bounds.halfExtent));
 }
 // A standalone image, uploaded once per color space it is used in.
-struct GpuTexture { Texture *srgb = nullptr, *linear = nullptr; uint32_t generation = 0; };
+struct GpuTexture { Texture *srgb = nullptr, *linear = nullptr; uint32_t generation = 0; std::size_t bytes = 0; };
 struct ParticleVertex { float3 position; float4 color; float2 uv; };
 // One particle batch on the GPU: a quad per particle, rewritten every frame. Capacity grows by doubling.
 struct GpuParticles {
@@ -150,6 +165,7 @@ Mesh mesh(Engine &engine, const std::vector<Vertex> &vertices, const std::vector
     result.indices = IndexBuffer::Builder().indexCount(static_cast<uint32_t>(indices.size())).bufferType(IndexBuffer::IndexType::USHORT).build(engine);
     result.count = static_cast<uint32_t>(indices.size());
     result.bounds = bounds;
+    result.bytes = vertices.size() * sizeof(Vertex) + indices.size() * sizeof(uint16_t);
     result.vertices->setBufferAt(engine, 0, detail::upload(vertices.data(), vertices.size() * sizeof(Vertex)));
     result.indices->setBuffer(engine, detail::upload(indices.data(), indices.size() * sizeof(uint16_t)));
     return result;
@@ -399,6 +415,29 @@ struct DesktopRenderer::Impl {
     std::uint64_t set_uploads = 0;
     std::unique_ptr<detail::ImGuiRenderer> ui;
     unsigned viewport_width = 0, viewport_height = 0;
+    // What time_pictures() draws into, made when it is first asked for: the scene alone with as many bits as the picture
+    // before tone mapping has, and the whole picture in the window's place.
+    struct TimedTarget { Texture *color = nullptr, *depth = nullptr; RenderTarget *target = nullptr; unsigned width = 0, height = 0; };
+    TimedTarget timed_scene, timed_window;
+    void destroy(TimedTarget &t) {
+        engine->destroy(t.target); destroy(t.color); destroy(t.depth);
+        t = {};
+    }
+    RenderTarget *timed(TimedTarget &t, unsigned width, unsigned height, Texture::InternalFormat format, bool depth_too) {
+        if (t.target && t.width == width && t.height == height) return t.target;
+        destroy(t);
+        t.width = width; t.height = height;
+        t.color = Texture::Builder().width(width).height(height).levels(1).sampler(Texture::Sampler::SAMPLER_2D)
+            .format(format).usage(Texture::Usage::COLOR_ATTACHMENT | Texture::Usage::SAMPLEABLE | Texture::Usage::BLIT_SRC).build(*engine);
+        RenderTarget::Builder builder;
+        builder.texture(RenderTarget::AttachmentPoint::COLOR, t.color);
+        if (depth_too) {
+            t.depth = Texture::Builder().width(width).height(height).levels(1).sampler(Texture::Sampler::SAMPLER_2D)
+                .format(Texture::InternalFormat::DEPTH24).usage(Texture::Usage::DEPTH_ATTACHMENT).build(*engine);
+            builder.texture(RenderTarget::AttachmentPoint::DEPTH, t.depth);
+        }
+        return t.target = builder.build(*engine);
+    }
     // Image-based lighting, rebuilt when its source changes.
     std::unique_ptr<IBLPrefilterContext> ibl_context;
     Texture *sky_cubemap = nullptr, *reflections = nullptr, *irradiance = nullptr;
@@ -500,6 +539,7 @@ struct DesktopRenderer::Impl {
         for (const auto k : used) index_count += data.levels[k].indices.size();
         result.indices = IndexBuffer::Builder().indexCount(static_cast<uint32_t>(index_count)).bufferType(IndexBuffer::IndexType::UINT).build(*engine);
         result.count = static_cast<uint32_t>(data.indices.size());
+        result.bytes = vertices.size() * (sizeof(Vertex) + (skinned ? sizeof(SkinVertex) : 0)) + index_count * sizeof(uint32_t);
         result.vertices->setBufferAt(*engine, 0, detail::upload(vertices.data(), vertices.size() * sizeof(Vertex)));
         if (used.empty()) result.indices->setBuffer(*engine, detail::upload(data.indices.data(), data.indices.size() * sizeof(uint32_t)));
         else {
@@ -528,7 +568,10 @@ struct DesktopRenderer::Impl {
             result.rest_palette = matrices(assets::skinning_palette(result.rig, assets::rest_pose(result.rig)));
         }
         result.bounds = box(data.bounds); // As it rests; a pose replaces it with the box of that pose.
-        for (const auto &image : data.images) result.images.push_back(upload(*image, image->srgb));
+        for (const auto &image : data.images) {
+            result.images.push_back(upload(*image, image->srgb));
+            result.image_bytes += bytes_of(result.images.back());
+        }
         const auto own_image = [&](int index) { return index >= 0 ? result.images.at(static_cast<std::size_t>(index)) : nullptr; };
         for (const auto &source : data.submeshes) {
             Part part{source.first_index, source.index_count, true, {}};
@@ -564,9 +607,9 @@ struct DesktopRenderer::Impl {
             for (auto *texture : {it->second.srgb, it->second.linear}) if (texture) retired_textures.push_back(texture);
             textures.erase(it); it = textures.end();
         }
-        if (it == textures.end()) it = textures.emplace(handle.index, GpuTexture{nullptr, nullptr, handle.generation}).first;
+        if (it == textures.end()) it = textures.emplace(handle.index, GpuTexture{nullptr, nullptr, handle.generation, 0}).first;
         auto *&variant = srgb ? it->second.srgb : it->second.linear;
-        if (!variant) if (const auto data = registry.find(handle)) variant = upload(*data, srgb);
+        if (!variant) if (const auto data = registry.find(handle)) { variant = upload(*data, srgb); it->second.bytes += bytes_of(variant); }
         return variant;
     }
     // What a part of an object looks like: part slot > object material > the part's own > the Surface.
@@ -799,11 +842,14 @@ struct DesktopRenderer::Impl {
         for (auto it = masks.begin(); it != masks.end();)
             if (!live.contains(it->first)) { remove_mask(it->second); it = masks.erase(it); } else ++it;
     }
-    // The viewport's views: the outline's mask first when anything is outlined, then the scene, then the outline over it.
-    void draw_viewport() {
-        const bool outlined = !masks.empty() || std::ranges::any_of(sets, [](const auto &entry) {
+    bool outlined() const {
+        return !masks.empty() || std::ranges::any_of(sets, [](const auto &entry) {
             return entry.second.outline != Outline::None || (entry.second.marks && !entry.second.marks->selected.empty());
         });
+    }
+    // The viewport's views: the outline's mask first when anything is outlined, then the scene, then the outline over it.
+    void draw_viewport() {
+        const bool outlined = this->outlined();
         if (outlined) renderer->render(mask_view);
         renderer->render(view);
         if (outlined) renderer->render(outline_view);
@@ -937,6 +983,7 @@ struct DesktopRenderer::Impl {
         engine->flushAndWait();
         ui.reset();
         engine->destroy(view);
+        destroy(timed_scene); destroy(timed_window);
         // Before the scene their masks are in.
         for (auto &[key, set] : sets) { (void)key; remove(set); }
         sets.clear();
@@ -2047,9 +2094,52 @@ RendererStats DesktopRenderer::stats() const {
     s.particle_batches = p.particles.size(); s.particles = p.particles_drawn;
     s.crowds = p.crowds_drawn; s.crowd_instances = p.crowd_instances_drawn;
     s.stream_flushes = p.last_stream_flushes;
+    for (const auto &[index, gpu] : p.meshes) {
+        (index >= ResourceRegistry::first_index ? s.mesh_bytes : s.other_bytes) += gpu.bytes;
+        s.texture_bytes += gpu.image_bytes;
+    }
+    for (const auto &[index, gpu] : p.rested_meshes) {
+        (void)index; s.mesh_bytes += gpu.bytes; s.texture_bytes += gpu.image_bytes;
+    }
+    for (const auto &[index, gpu] : p.textures) { (void)index; s.texture_bytes += gpu.bytes; }
+    for (const auto *texture : {p.color, p.depth, p.mask_color, p.mask_depth, p.preview_color, p.preview_depth, p.thumbnail_depth, p.timed_scene.color, p.timed_scene.depth,
+                                p.timed_window.color, p.timed_window.depth}) s.target_bytes += bytes_of(texture);
+    for (const auto *texture : {p.sky_cubemap, p.reflections, p.irradiance, p.slots, p.particle_dot}) s.other_bytes += bytes_of(texture);
+    for (const auto *texture : p.fallbacks) s.other_bytes += bytes_of(texture);
+    for (const auto &[key, image] : p.thumbnails) { (void)key; s.other_bytes += bytes_of(image.color); }
+    for (const auto &[key, set] : p.sets) { (void)key; s.other_bytes += bytes_of(set.placed); }
+    for (const auto &[key, crowd] : p.crowds) { (void)key; s.other_bytes += bytes_of(crowd.instances); }
+    for (const auto &[id, vat] : p.vat_textures) { (void)id; s.other_bytes += bytes_of(vat.positions) + bytes_of(vat.normals); }
+    for (const auto &[key, gpu] : p.particles) { (void)key; s.other_bytes += std::size_t(gpu.capacity) * (4 * sizeof(ParticleVertex) + 6 * sizeof(uint32_t)); }
+    s.other_bytes += p.grid_mesh.bytes + p.outline_mesh.bytes + p.ui->bytes();
     for (const auto &info : p.renderer->getFrameInfoHistory(4))
         if (info.gpuFrameDuration > 0) { s.gpu_frame_ms = double(info.gpuFrameDuration) / 1e6; break; }
     return s;
+}
+std::vector<AssetBytes> DesktopRenderer::largest_assets(const ResourceRegistry &registry, std::size_t count) const {
+    const auto &p = *impl_;
+    std::map<uint32_t, std::size_t> models;
+    for (const auto *held : {&p.meshes, &p.rested_meshes})
+        for (const auto &[index, gpu] : *held) {
+            if (index < ResourceRegistry::first_index) continue;
+            models[index] += gpu.bytes + gpu.image_bytes;
+        }
+    std::vector<AssetBytes> all;
+    for (const auto &[index, bytes] : models) all.push_back({registry.mesh_asset(index), assets::AssetType::Mesh, bytes});
+    for (const auto &[index, gpu] : p.textures) all.push_back({registry.texture_asset(index), assets::AssetType::Texture, gpu.bytes});
+    std::ranges::sort(all, [](const AssetBytes &a, const AssetBytes &b) { return a.bytes != b.bytes ? a.bytes > b.bytes : a.id < b.id; });
+    if (all.size() > count) all.resize(count);
+    return all;
+}
+TextureFormats DesktopRenderer::texture_formats() const {
+    using Format = Texture::InternalFormat;
+    const auto takes = [&](std::initializer_list<Format> formats) {
+        return std::ranges::all_of(formats, [&](Format format) { return Texture::isTextureFormatSupported(*impl_->engine, format); });
+    };
+    return {takes({Format::RGBA_ASTC_4x4, Format::SRGB8_ALPHA8_ASTC_4x4, Format::RGBA_ASTC_6x6, Format::SRGB8_ALPHA8_ASTC_6x6}),
+            takes({Format::ETC2_RGB8, Format::ETC2_SRGB8, Format::ETC2_EAC_RGBA8, Format::ETC2_EAC_SRGBA8, Format::EAC_RG11}),
+            takes({Format::DXT1_RGB, Format::DXT1_SRGB, Format::DXT5_RGBA, Format::DXT5_SRGBA}), takes({Format::RED_GREEN_RGTC2}),
+            takes({Format::RGBA_BPTC_UNORM, Format::SRGB_ALPHA_BPTC_UNORM})};
 }
 std::size_t DesktopRenderer::object_count() const { return impl_->objects.size(); }
 std::size_t DesktopRenderer::light_count() const { return impl_->lights.size(); }
@@ -2083,6 +2173,50 @@ bool DesktopRenderer::render(const FrameSnapshot &frame, const ResourceRegistry 
     p.destroy_retired_thumbnails();
     return true;
 }
+PictureBatch DesktopRenderer::time_pictures(const FrameSnapshot &frame, const ResourceRegistry &registry, ImDrawData *data, unsigned width, unsigned height, PicturePart part, unsigned count) {
+    auto &p = *impl_;
+    if (!width || !height || !p.target || !count) return {};
+    p.clear_thumbnail_object();
+    p.sync_environment(frame, registry);
+    p.sync_objects(frame, registry);
+    p.sync_lights(frame);
+    p.camera->setModelMatrix(matrix(frame.camera.world));
+    p.camera->setCustomProjection(matrix(frame.camera.projection), frame.camera.lens.near_plane, frame.camera.lens.far_plane);
+    p.ui->update(data, width, height);
+    std::vector<View *> views;
+    if (part == PicturePart::Scene) {
+        p.view->setRenderTarget(p.timed(p.timed_scene, p.viewport_width, p.viewport_height, Texture::InternalFormat::RGBA16F, true));
+        p.view->setPostProcessingEnabled(false);
+        views = {p.view};
+    } else {
+        const bool outlined = p.outlined();
+        if (outlined) views.push_back(p.mask_view);
+        views.push_back(p.view);
+        if (outlined) views.push_back(p.outline_view);
+        p.ui->view()->setRenderTarget(p.timed(p.timed_window, width, height, Texture::InternalFormat::RGBA8, false));
+        views.push_back(p.ui->view());
+    }
+    std::deque<Fence *> under_way;
+    p.engine->flushAndWait();
+    const auto from = std::chrono::steady_clock::now();
+    const double thread_from = detail::thread_seconds();
+    for (unsigned i = 0; i < count; ++i) {
+        for (auto *view : views) p.renderer->renderStandaloneView(view);
+        under_way.push_back(p.engine->createFence());
+        p.engine->flush();
+        if (under_way.size() > 3) { Fence::waitAndDestroy(under_way.front()); under_way.pop_front(); }
+    }
+    p.engine->flushAndWait();
+    const PictureBatch batch{std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count(), detail::thread_seconds() - thread_from};
+    for (auto *fence : under_way) p.engine->destroy(fence);
+    p.view->setRenderTarget(p.target);
+    p.view->setPostProcessingEnabled(true);
+    p.ui->view()->setRenderTarget(nullptr);
+    p.renderer->skipFrame(); // Lets Filament's caches age as a frame shown would.
+    p.end_stream_frame();
+    return batch;
+}
+void DesktopRenderer::end_timing() { impl_->destroy(impl_->timed_scene); impl_->destroy(impl_->timed_window); }
 std::vector<std::uint8_t> DesktopRenderer::readback(unsigned width, unsigned height) {
     auto &p = *impl_;
     std::vector<uint8_t> pixels(static_cast<std::size_t>(width) * height * 4);
