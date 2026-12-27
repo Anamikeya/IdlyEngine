@@ -246,7 +246,7 @@ struct EditorUI {
     void go_on_from_stop();
     // After each update: a new stop gives the mouse back and says where it is.
     void watch_script_stop();
-    std::string stop_shown;
+    std::uint64_t stops_seen = 0, stops_logged = 0; // EditorSession::script_stops() then.
     std::string running_text(const scripting::Value &value) const;
     // Creates and selects an entity in one command, so it is one undo step.
     void spawn(const char *label, Components c, Transform t = {{0,0.5,0}, {}, {1,1,1}}, EntityId parent = 0);

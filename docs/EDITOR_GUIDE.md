@@ -329,9 +329,9 @@ it went to. The table has a row for each script; click a column to sort by it.
 
 ### Stopping in a script
 
-The editor can stop a script between two of its lines, half way through a tick (Milestone 13). There is no panel, key or MCP
-tool for it yet: for now the session's functions do it, and tests, and `engine_editor --break-at /Game/Scripts/Gate:12`
-(repeatable) sets a breakpoint at the start.
+The editor can stop a script between two of its lines, half way through a tick (Milestone 13). An MCP client such as Claude Code
+can set breakpoints, step and read values (`docs/MCP.md`, "Debugging a script"). There is no panel or key for it yet;
+`engine_editor --break-at /Game/Scripts/Gate:12` (repeatable) sets a breakpoint of your own at the start.
 
 While a script is stopped, the window's title, the toolbar and the viewport say where, `STOPPED at Gate:12`, and the mouse is free.
 
@@ -346,6 +346,8 @@ While a script is stopped, the window's title, the toolbar and the viewport say 
 - You can save a script. The running game takes it once the stopped tick has ended; until then a breakpoint's place is
   that of the text that runs, which is then said to be older than the file.
 - A step that comes to the end of the tick leaves the game paused.
+- The Message Log says where and why it stopped: `breakpoint set over MCP`, `script error, break set over MCP` and `break asked for over MCP` are a client's. You may go on from it, and a client may go on from
+  yours. Turning **Edit > Allow MCP Control** off removes a client's breakpoints, its break on errors and a break it asked for, and leaves yours.
 
 The time it was stopped is in no measurement, and the game goes on as if it had not been stopped: what is left of the frame's time is dropped.
 

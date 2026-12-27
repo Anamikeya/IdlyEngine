@@ -2033,6 +2033,123 @@ ENGINE_TEST(relay_drives_a_hidden_editor_end_to_end)
 	editor.stop();
 	std::filesystem::remove_all(folder);
 }
+
+// Milestone 13, slice 3d: an agent's whole session with the script debugger, through the relay, in the real editor whose window
+// is never shown: a breakpoint, Play, the values, steps, every command tried at the stop, and what the Message Log says.
+ENGINE_TEST(an_agent_debugs_a_script_in_a_hidden_editor)
+{
+	const auto folder = scratch("debug_hidden"), discovery = folder / "mcp", project = folder / "project";
+	std::filesystem::create_directories(discovery);
+	std::filesystem::create_directories(project / "Assets" / "Scripts");
+	{
+		std::ofstream(project / "Assets" / "Scripts" / "S.lua", std::ios::binary) << "local S = {}\nfunction S:start() self.count = 0 end\nfunction S:tick(dt)\n\tlocal before = self.count\n"
+																					 "\tself.count = before + 1\n\tself.last = before\nend\nfunction S:on_stop() print('ended at ' .. self.count) end\nreturn S\n";
+		EditorSession s;
+		ENGINE_REQUIRE(s.open_project(project));
+		const auto made = s.execute(commands::CreateEntity{"A", {}, 0, 0, {MeshComponent{BuiltinMesh::Cube}, {}, {}}});
+		ENGINE_REQUIRE(made);
+		ENGINE_REQUIRE(s.assign_script(made.value().created.front(), s.assets().front().id));
+		ENGINE_REQUIRE(s.save(project / "one.scene"));
+	}
+	engine::test::BackgroundChild editor(std::filesystem::path(ENGINE_EDITOR_EXE).wstring(),
+		{L"--hidden", L"--config-dir", (folder / "cfg").wstring(), L"--mcp", L"--mcp-dir", discovery.wstring(), L"--project", project.wstring(), L"--scene", (project / "one.scene").wstring()},
+		(folder / "editor.log").wstring());
+	ENGINE_REQUIRE(editor.started);
+	const auto file = discovery / (std::to_string(editor.pid()) + ".json");
+	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(90);
+	while (!std::filesystem::exists(file) && editor.running() && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+	if (!std::filesystem::exists(file)) engine::test::report_failure(__FILE__, __LINE__, "The hidden editor never allowed MCP control: " + read_file(folder / "editor.log"));
+	ENGINE_REQUIRE(std::filesystem::exists(file));
+	const std::vector<std::wstring> to_editor{L"--discovery-dir", discovery.wstring(), L"--project", project.wstring()};
+	std::map<std::string, double> took; // The longest of each tool, with the relay and the pipe.
+	int number = 0;
+	const auto ask = [&](engine::test::TalkingChild &client, const std::string &tool, const std::string &arguments = "{}") -> std::pair<bool, std::string> {
+		const auto began = std::chrono::steady_clock::now();
+		const auto line = client.ask("{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(++number) + ",\"method\":\"tools/call\",\"params\":{\"name\":\"" + tool + "\",\"arguments\":" + arguments + "}}");
+		took[tool] = std::max(took[tool], std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
+		auto read = remote::rpc::read_message(line);
+		ENGINE_REQUIRE(std::holds_alternative<remote::rpc::Message>(read));
+		const auto &message = std::get<remote::rpc::Message>(read);
+		ENGINE_REQUIRE(message.id == Json(number));
+		const Json *text = (*message.result.find("content"))[0].find("text");
+		return {*message.result.find("isError") == Json(false), text ? text->as_string() : std::string()};
+	};
+	const auto good = [&](engine::test::TalkingChild &client, const std::string &tool, const std::string &arguments = "{}") {
+		const auto [ok, text] = ask(client, tool, arguments);
+		if (!ok) engine::test::report_failure(__FILE__, __LINE__, tool + ": " + text);
+		auto value = remote::parse_json(text);
+		ENGINE_REQUIRE(value);
+		return value.value();
+	};
+	const auto text_of = [](const Json &value, const char *key) { return value.find(key) ? value.find(key)->as_string() : std::string(); };
+	{
+		engine::test::TalkingChild client(relay.wstring(), to_editor);
+		ENGINE_REQUIRE(client.started);
+		const auto set = good(client, "debug_breakpoints", R"({"script":"Scripts/S.lua","breakpoints":[{"line":5,"condition":"self.count == 3"}]})");
+		ENGINE_CHECK(*(*(*set.find("scripts"))[0].find("breakpoints"))[0].find("stops_at") == Json(5));
+	}
+	// Another client, as after a restart: what was set is still there.
+	engine::test::TalkingChild client(relay.wstring(), to_editor);
+	ENGINE_REQUIRE(client.started);
+	ENGINE_CHECK_EQ(good(client, "debug_breakpoints").find("scripts")->size(), std::size_t(1));
+	good(client, "play");
+	Json state;
+	int asked = 0;
+	for (const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(30); std::chrono::steady_clock::now() < end; ++asked) {
+		state = good(client, "debug_state");
+		if (state.find("stopped")) break;
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	}
+	ENGINE_CHECK_EQ(text_of(state, "stopped_at"), std::string("S:5"));
+	const auto value = good(client, "debug_variables", R"({"path":"self.count"})");
+	ENGINE_CHECK_EQ(text_of(*value.find("value"), "text"), std::string("3"));
+	// The answer of the same call has the next place.
+	state = good(client, "debug_continue", R"({"how":"over"})");
+	ENGINE_CHECK_EQ(text_of(state, "went"), std::string("stopped"));
+	ENGINE_CHECK_EQ(text_of(state, "stopped_at"), std::string("S:6"));
+	ENGINE_CHECK_EQ(text_of(*good(client, "debug_variables", R"({"path":"self.count"})").find("value"), "text"), std::string("4"));
+	// The editor goes on around it: the view is drawn, and every command that may run leaves the game as it was.
+	ENGINE_CHECK(ask(client, "viewport_capture", R"({"width":64})").first);
+	const auto game = ask(client, "game_state").second;
+	int ran = 0, refused = 0;
+	for (const auto &info : default_command_table()) {
+		const auto [ok, said] = ask(client, "command_run", "{\"id\":\"" + info.id + "\"}");
+		if (ok) ++ran;
+		else ++refused;
+		if (!ok && !mentions(said, "stopped at S:6; continue or stop first") && !mentions(said, "does not run") && !mentions(said, "cannot run now")) engine::test::report_failure(__FILE__, __LINE__, info.id + ": " + said);
+		if (ask(client, "game_state").second != game) engine::test::report_failure(__FILE__, __LINE__, info.id + " changed the stopped game");
+	}
+	ENGINE_CHECK(ran > 40);
+	const auto status = good(client, "editor_status");
+	ENGINE_CHECK_EQ(text_of(status, "stopped_at"), std::string("S:6"));
+	ENGINE_CHECK(*status.find("dirty") == Json(false) && *status.find("history")->find("applied") == Json(0));
+	state = good(client, "debug_continue", R"({"how":"out"})");
+	ENGINE_CHECK_EQ(text_of(state, "went"), std::string("tick finished"));
+	ENGINE_CHECK_EQ(text_of(state, "play_state"), std::string("paused"));
+	state = good(client, "debug_continue", R"({"how":"into"})");
+	ENGINE_CHECK_EQ(text_of(state, "stopped_at"), std::string("S:4"));
+	ENGINE_CHECK_EQ(text_of(good(client, "stop"), "play_state"), std::string("editing"));
+	good(client, "debug_breakpoints", R"({"breakpoints":[]})");
+	// The Message Log: who did what, and each stop once, from the loop or from the tool that ran into it.
+	std::map<std::string, int> lines;
+	std::string all;
+	const auto log = good(client, "log_read", R"({"limit":500})");
+	for (const auto &entry : log.find("entries")->items()) {
+		++lines[text_of(entry, "text")];
+		all += text_of(entry, "text") + "\n";
+	}
+	for (const char *line : {"MCP: Breakpoints in S at 5 if self.count == 3", "MCP: Play", "Stopped at S:5 (breakpoint set over MCP)", "MCP: Step over from S:5, stopped at S:6 (step)",
+			 "MCP: Step out from S:6, tick finished", "MCP: Step into, stopped at S:4 (step)", "MCP: Stop", "MCP: No breakpoints"})
+		if (lines[line] != 1) engine::test::report_failure(__FILE__, __LINE__, "\"" + std::string(line) + "\" is " + std::to_string(lines[line]) + " times in the log:\n" + all);
+	ENGINE_CHECK(mentions(all, "ended at 4"));
+	ENGINE_CHECK(!mentions(all, "Stopped at S:6") && !mentions(all, "Stopped at S:4"));
+	ENGINE_CHECK(editor.running());
+	std::printf("an agent's session: %d calls, stopped after %d looks; at the stop %d commands ran, %d were refused; the longest call, ms:", number, asked + 1, ran, refused);
+	for (const auto &[tool, ms] : took) std::printf(" %s %.1f", tool.c_str(), ms);
+	std::printf("\n");
+	editor.stop();
+	std::filesystem::remove_all(folder);
+}
 #endif
 
 // Milestone 11 slice 3a: an Animator's Graph through entity_get and entity_set, one undo step each way, and the entities

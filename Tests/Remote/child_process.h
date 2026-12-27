@@ -138,6 +138,70 @@ struct BackgroundChild {
 	BackgroundChild& operator=(const BackgroundChild&) = delete;
 };
 
+// A console program that is asked and answers, a line each, as an MCP client talks to the relay (Milestone 13, slice 3d). No
+// window; its stderr goes nowhere. Closing its stdin ends it; what does not end within 10 s is killed.
+struct TalkingChild {
+	PROCESS_INFORMATION process{};
+	HANDLE to = nullptr, from = nullptr;
+	bool started = false;
+	std::string read;
+	TalkingChild(const std::wstring& program, const std::vector<std::wstring>& arguments)
+	{
+		SECURITY_ATTRIBUTES inherit{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+		HANDLE in = nullptr, out = nullptr;
+		if (!CreatePipe(&in, &to, &inherit, 0) || !CreatePipe(&from, &out, &inherit, 0)) return;
+		SetHandleInformation(to, HANDLE_FLAG_INHERIT, 0);
+		SetHandleInformation(from, HANDLE_FLAG_INHERIT, 0);
+		HANDLE nowhere = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+		std::wstring command = L"\"" + program + L"\"";
+		for (const auto& argument : arguments) command += L" \"" + argument + L"\"";
+		STARTUPINFOW startup{};
+		startup.cb = sizeof(startup);
+		startup.dwFlags = STARTF_USESTDHANDLES;
+		startup.hStdInput = in;
+		startup.hStdOutput = out;
+		startup.hStdError = nowhere;
+		started = CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process) != FALSE;
+		for (const HANDLE handle : {in, out, nowhere}) CloseHandle(handle);
+	}
+	// The line it answers with; empty when it has ended or says nothing for `timeout_ms`.
+	std::string ask(const std::string& line, int timeout_ms = 60000)
+	{
+		const std::string message = line + "\n";
+		DWORD count = 0;
+		if (!started || !WriteFile(to, message.data(), DWORD(message.size()), &count, nullptr)) return {};
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+		for (;;) {
+			if (const auto end = read.find('\n'); end != std::string::npos) {
+				std::string answer = read.substr(0, end);
+				read.erase(0, end + 1);
+				return answer;
+			}
+			DWORD waiting = 0;
+			if (!PeekNamedPipe(from, nullptr, 0, nullptr, &waiting, nullptr) || std::chrono::steady_clock::now() > deadline) return {};
+			if (!waiting) {
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+				continue;
+			}
+			char buffer[4096];
+			if (!ReadFile(from, buffer, sizeof(buffer), &count, nullptr)) return {};
+			read.append(buffer, count);
+		}
+	}
+	~TalkingChild()
+	{
+		if (to) CloseHandle(to);
+		if (started) {
+			if (WaitForSingleObject(process.hProcess, 10000) == WAIT_TIMEOUT) TerminateProcess(process.hProcess, 99);
+			CloseHandle(process.hThread);
+			CloseHandle(process.hProcess);
+		}
+		if (from) CloseHandle(from);
+	}
+	TalkingChild(const TalkingChild&) = delete;
+	TalkingChild& operator=(const TalkingChild&) = delete;
+};
+
 // The lines of a text, without their newlines; the last one only when it ended.
 inline std::vector<std::string> lines_of(const std::string& text)
 {

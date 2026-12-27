@@ -483,6 +483,35 @@ std::optional<std::string> refusal(const CommandInfo &info) {
     return std::nullopt;
 }
 
+// The commands that only look or select, which command_run runs while a script is stopped too; any other is refused then.
+bool runs_while_stopped(std::string_view id) {
+    static const std::set<std::string_view> allowed{
+        "Edit.SelectAll", "Edit.Deselect", "Assets.CloseDrawer", "Assets.FindInBrowser", "Viewport.FocusSelected", "Viewport.ToggleColliders", "Viewport.ShowGrid",
+        "Viewport.ShowMarkers", "Viewport.ShowSkybox", "Viewport.ShowShadows", "Viewport.ShowAmbientOcclusion", "Viewport.ShowBloom", "Viewport.ShowBones",
+        "Viewport.ShowRagdolls", "Viewport.GameView", "Viewport.Maximize", "Viewport.Perspective", "Viewport.Front", "Viewport.Top", "Viewport.Side", "Viewport.Lit",
+        "Gizmo.Move", "Gizmo.Rotate", "Gizmo.Scale", "Gizmo.Cycle", "Gizmo.ToggleSpace", "Snap.ToggleGrid", "Snap.ToggleRotation", "Snap.ToggleScale",
+        "Snap.GridSmaller", "Snap.GridLarger", "Window.UndoHistory", "Window.Toolbar", "Window.Hierarchy", "Window.Inspector", "Window.Lighting",
+        "Window.MaterialEditor", "Window.EffectEditor", "Window.ScriptEditor", "Window.Animation", "Window.AssetBrowser", "Window.Console", "Window.MessageLog",
+        "Window.Horde", "Window.ScriptPerformance", "Window.ScriptPerformanceRecent",
+    };
+    return allowed.contains(id) || id.starts_with("Bookmark.Go");
+}
+
+// Texts of a stopped script can hold any byte and be of any length. One that is no UTF-8 has its bytes escaped (and every
+// backslash doubled), and `escaped` then names the member; `cut` names those of which only the front is here.
+void put_text(Json &to, const char *key, std::string_view text, bool cut = false) {
+    cut = cut || text.size() > scripting::max_debug_text;
+    text = remote::cut_text(text, scripting::max_debug_text);
+    const bool plain = remote::is_utf8(text);
+    to.set(key, plain ? std::string(text) : remote::escape_bytes(text, true));
+    const auto note = [&](const char *list) {
+        if (Json *known = to.find(list)) known->push(key);
+        else to.set(list, Json::array({key}));
+    };
+    if (!plain) note("escaped");
+    if (cut) note("cut");
+}
+
 // The pixels shrunk to at most `width` wide, each a box average; the height keeps the shape.
 std::vector<std::uint8_t> shrink(const std::vector<std::uint8_t> &rgba, std::uint32_t w, std::uint32_t h, std::uint32_t width, std::uint32_t &out_h) {
     out_h = std::max<std::uint32_t>(1, std::uint32_t(std::uint64_t(h) * width / w));
@@ -557,6 +586,7 @@ struct Tools {
             {"busy", host.busy()},
             {"tools_ready", std::move(ready)},
         });
+        if (s.script_stop()) status.set("stopped_at", s.script_stop_text());
         // Instances selected by themselves: `selection` names their sets, which are then not selected as wholes.
         if (const auto &sets = s.selected().instances(); !sets.empty()) {
             Json some = Json::array();
@@ -622,6 +652,7 @@ struct Tools {
             entry.set("enabled", enabled);
             if (checked) entry.set("checked", true);
             if (const auto why = refusal(info)) entry.set("command_run", "refused: " + *why);
+            else if (auto free = s.not_stopped(); !free && !runs_while_stopped(info.id)) entry.set("command_run", "refused: " + free.error().message);
             else entry.set("command_run", "allowed");
             list.push(std::move(entry));
         };
@@ -1564,6 +1595,7 @@ struct Tools {
                 if (entry.id == id) { fallback = entry; info = &fallback; }
         if (!info) return ToolResult::error("No command " + id + "; commands_list names them");
         if (const auto why = refusal(*info)) return ToolResult::error("command_run does not run " + id + ": " + *why);
+        if (auto free = s.not_stopped(); !free && !runs_while_stopped(id)) return ToolResult::error(free.error().message);
         if (!registry) return ToolResult::error("This editor has no commands to run");
         if (!registry->enabled(id)) return ToolResult::error(id + " cannot run now (commands_list says which can)");
         return change(info->label, {}, [&]() -> Result<Json> {
@@ -1582,8 +1614,18 @@ struct Tools {
 
     Json play_json() const {
         auto result = Json::object({{"play_state", play_state_name(s.play_state())}, {"runtime_ticks", std::uint64_t(s.runtime_ticks())}, {"game_phase", phase_text()}});
-        if (s.script_stop()) result.set("stopped_at", s.script_stop_text()); // The last of the ticks is then unfinished.
+        if (s.script_stop()) { // The last of the ticks is then unfinished.
+            result.set("stopped_at", s.script_stop_text());
+            result.set("stopped", stop_json());
+        }
         return result;
+    }
+
+    // What a stop adds to a line of the Message Log about what led to it, so that it is there however soon the script goes on.
+    std::string stop_note() {
+        if (!s.script_stop()) return {};
+        host.stop_logged();
+        return ", stopped at " + s.script_stop_line();
     }
 
     ToolResult play() {
@@ -1639,7 +1681,7 @@ struct Tools {
         const int ticks = int(integer_argument(arguments, "ticks", 1));
         auto ran = run_ticks(ticks, true, {});
         if (!ran) return ToolResult::error(ran.error().message);
-        host.log(Severity::Info, "MCP: Step " + std::to_string(ran.value()) + (ran.value() == 1 ? " tick" : " ticks"));
+        host.log(Severity::Info, "MCP: Step " + std::to_string(ran.value()) + (ran.value() == 1 ? " tick" : " ticks") + stop_note());
         auto result = play_json();
         result.set("ticks", std::int64_t(ran.value()));
         return ToolResult::json(result);
@@ -1713,6 +1755,7 @@ struct Tools {
         });
         s.set_game_input({}); // Let go.
         if (!ran) return ToolResult::error(ran.error().message);
+        if (s.script_stop()) host.log(Severity::Info, "MCP: Game input for " + std::to_string(ran.value()) + (ran.value() == 1 ? " tick" : " ticks") + stop_note());
         auto result = play_json();
         result.set("ticks", std::int64_t(ran.value()));
         if (const auto *game = s.shown_game()) {
@@ -1723,6 +1766,209 @@ struct Tools {
             result.set("ammo", std::int64_t(hud.ammo));
         }
         result.set("note", "game_state has the whole state");
+        return ToolResult::json(result);
+    }
+
+    // ---- The script debugger (Milestone 13, docs/MCP.md "Debugging a script") ----
+
+    using Owner = EditorSession::BreakpointOwner;
+
+    // The stop there is now.
+    Json stop_json() const {
+        const auto &stop = *s.script_stop();
+        Json result = Json::object({{"reason", scripting::to_string(stop.reason)}});
+        if (stop.reason != scripting::StopReason::Step) { // A step is the answer's own, or the user's a moment ago.
+            Json owners = Json::array();
+            for (const auto owner : s.stopped_by()) owners.push(owner == Owner::Agent ? "you" : "the user");
+            result.set(stop.reason == scripting::StopReason::Breakpoint ? "breakpoint_of" : "asked_by", std::move(owners));
+        }
+        put_text(result, "script", stop.script);
+        result.set("line", std::int64_t(stop.line));
+        result.set("entity", std::uint64_t(stop.entity));
+        const auto record = s.scene().inspect(stop.entity); // It may be gone since earlier in the tick.
+        result.set("name", record ? Json(record->name) : Json());
+        put_text(result, "callback", stop.callback);
+        if (stop.reason == scripting::StopReason::Error) put_text(result, "message", stop.message);
+        return result;
+    }
+
+    static Json value_json(const scripting::DebugValue &value) {
+        // Names and paths are Lua as a script writes it, so a byte in them is an escape of Lua's: the path can be asked for.
+        Json result = Json::object({{"name", remote::escape_bytes(value.name, false)}, {"path", remote::escape_bytes(value.path, false)}, {"type", value.type}});
+        put_text(result, "text", value.text, value.cut);
+        using Kind = scripting::DebugValue::Kind;
+        if (value.kind != Kind::Entry) result.set("kind", value.kind == Kind::Local ? "local" : value.kind == Kind::Upvalue ? "upvalue" : "global");
+        if (value.opens) result.set("opens", true);
+        if (value.unknown) {
+            result.set("unknown", true);
+            result.set("note", "No variable this function uses and no global has that name: it is misspelt, or a local of the script this function does not use");
+        }
+        return result;
+    }
+    static Json values_json(const scripting::DebugPage &page) {
+        Json list = Json::array();
+        for (const auto &value : page.values) list.push(value_json(value));
+        return list;
+    }
+
+    // Where the run is: what play_json says, and at a stop the stack from `cursor`, with the values of the function that stopped.
+    Json debug_json(std::size_t cursor) const {
+        Json result = play_json();
+        if (!s.script_stop()) return result;
+        const auto &debugger = s.script_debugger();
+        if (s.script_breakpoints(s.script_stop()->script).running_text_older) result.set("running_text_older", true);
+        const auto stack = debugger.stack(cursor, 100);
+        if (!stack) result.set("stack_problem", stack.error().message);
+        else {
+            Json frames = Json::array();
+            for (std::size_t i = 0; i < stack.value().frames.size(); ++i) {
+                const auto &frame = stack.value().frames[i];
+                Json entry = Json::object({{"frame", std::uint64_t(cursor + i)}});
+                put_text(entry, "function", frame.function);
+                if (frame.script.empty()) entry.set("note", "The engine's or Lua's own: it has no values to read");
+                else {
+                    put_text(entry, "script", frame.script);
+                    entry.set("line", std::int64_t(frame.line));
+                    if (frame.begins) entry.set("begins", std::int64_t(frame.begins));
+                }
+                if (frame.tail) entry.set("tail_call", true);
+                frames.push(std::move(entry));
+            }
+            const auto end = cursor + frames.size();
+            result.set("stack", std::move(frames));
+            result.set("cursor", stack.value().more ? Json(std::uint64_t(end)) : Json());
+        }
+        if (cursor) return result;
+        const auto values = debugger.children(0, {}, 0, 100);
+        if (!values) result.set("values_problem", values.error().message);
+        else {
+            result.set("values", values_json(values.value()));
+            if (values.value().more) result.set("more_values", true);
+        }
+        return result;
+    }
+
+    ToolResult debug_state(const Json &arguments) const { return ToolResult::json(debug_json(std::size_t(integer_argument(arguments, "cursor", 0)))); }
+
+    ToolResult debug_variables(const Json &arguments) const {
+        if (!s.script_stop()) return ToolResult::error("No script is stopped: values can be read only then. debug_state says what the game does");
+        const auto path = string_argument(arguments, "path");
+        const auto frame = int(integer_argument(arguments, "frame", 0));
+        const auto cursor = std::size_t(integer_argument(arguments, "cursor", 0));
+        const auto limit = std::size_t(integer_argument(arguments, "limit", 100));
+        const auto &debugger = s.script_debugger();
+        Json result = Json::object({{"stopped_at", s.script_stop_text()}, {"frame", std::int64_t(frame)}});
+        if (!path.empty()) {
+            const auto value = debugger.value(frame, path);
+            if (!value) return ToolResult::error(remote::escape_bytes(value.error().message, false));
+            result.set("value", value_json(value.value()));
+        }
+        const auto page = debugger.children(frame, path, cursor, limit);
+        if (!page) return ToolResult::error(remote::escape_bytes(page.error().message, false));
+        result.set("values", values_json(page.value()));
+        result.set("cursor", page.value().more ? Json(std::uint64_t(cursor + page.value().values.size())) : Json());
+        return ToolResult::json(result);
+    }
+
+    ToolResult debug_continue(const Json &arguments) {
+        using scripting::Resume;
+        const auto how = string_argument(arguments, "how");
+        const auto from = s.script_stop() ? " from " + s.script_stop_text() : std::string();
+        if (how == "break") {
+            if (auto asked = s.break_script(Owner::Agent); !asked) return ToolResult::error(asked.error().message);
+            host.log(Severity::Info, "MCP: Break at the next script line");
+            Json result = play_json();
+            result.set("went", "asked");
+            result.set("note", s.play_state() == PlayState::Paused ? "The game is paused: it stops once ticks run again (step, play)" : "It stops at the next line of a script; ask debug_state");
+            return ToolResult::json(result);
+        }
+        const bool step = how != "continue";
+        const auto went = s.continue_script(how == "into" ? Resume::Into : how == "over" ? Resume::Over : how == "out" ? Resume::Out : Resume::Continue);
+        const char *const end = !went ? "" : went.value() == EditorSession::ScriptWent::Stopped ? "stopped" : went.value() == EditorSession::ScriptWent::TickFinished ? "tick finished" : "goes on";
+        // It went on, whatever came of it, but for a refusal: then nothing did.
+        if (went || !from.empty())
+            host.log(Severity::Info, (step ? "MCP: Step " + how : std::string("MCP: Continue")) + from + (went && went.value() == EditorSession::ScriptWent::TickFinished ? ", tick finished" : "") + stop_note());
+        if (!went) return ToolResult::error(went.error().message);
+        Json result = Json::object({{"went", end}});
+        const Json state = debug_json(0);
+        for (std::size_t i = 0; i < state.size(); ++i) result.set(state.key(i), state[i]);
+        if (went.value() == EditorSession::ScriptWent::TickFinished) result.set("note", "The game is paused at the tick's end: into, over or out run the next tick to its first script line; play goes on");
+        return ToolResult::json(result);
+    }
+
+    static Json breakpoint_json(const EditorSession::PlacedBreakpoint &point, bool judged) {
+        using Spot = scripting::ScriptLines::Spot;
+        const auto line = std::to_string(point.wanted.line);
+        Json result = Json::object({{"line", std::int64_t(point.wanted.line)}});
+        if (!point.wanted.condition.empty()) result.set("condition", remote::escape_bytes(point.wanted.condition, false));
+        result.set("stops_at", point.place.line ? Json(std::int64_t(point.place.line)) : Json());
+        std::string why;
+        if (!judged) why = "The script cannot be read: see its problem";
+        else if (point.place.spot == Spot::Moved) why = "Line " + line + " has no code a stop can be at: the next that has some is " + std::to_string(point.place.line);
+        else if (point.place.spot == Spot::TopLevel) why = "Line " + line + " runs only while the script loads, where nothing stops";
+        else if (point.place.spot == Spot::Nowhere) why = "From line " + line + " on there is no code a stop can be at";
+        if (point.place.on_stop) {
+            result.set("on_stop", true);
+            why += (why.empty() ? "" : ". ") + std::string("Only on_stop has that line, and a script is not stopped in it when the engine calls it");
+        }
+        if (!why.empty()) result.set("why", why);
+        if (!point.place.line) return result;
+        // Of the line, whoever's breakpoints it has.
+        result.set("reached", point.use.reached);
+        result.set("stopped", point.use.stopped);
+        if (point.use.failed) result.set("failed", point.use.failed);
+        if (!point.use.problem.empty()) put_text(result, "problem", point.use.problem);
+        return result;
+    }
+
+    ToolResult debug_breakpoints(const Json &arguments) {
+        const Json *list = arguments.find("breakpoints");
+        const Json *on_error = arguments.find("break_on_error");
+        const auto wanted = string_argument(arguments, "script");
+        std::string script;
+        if (arguments.find("script")) {
+            const auto meta = find_asset(wanted);
+            if (meta && meta->type != assets::AssetType::Script) return ToolResult::error(meta->path + " is not a script");
+            script = meta ? s.package_name_of(meta->id) : wanted;
+            // A script that is gone is known by the breakpoints it still has.
+            if (const auto with = s.scripts_with_breakpoints(); !meta && std::ranges::find(with, script) == with.end()) {
+                const auto named = s.script_named(script);
+                if (!named) return ToolResult::error("No script " + wanted + " in the project; assets_list names them");
+                script = s.package_name_of(named.value());
+            }
+        } else if (list && list->size()) return ToolResult::error("\"breakpoints\" needs the \"script\" they are in");
+        if (list && script.empty()) {
+            s.clear_script_breakpoints(Owner::Agent);
+            host.log(Severity::Info, "MCP: No breakpoints");
+        } else if (list) {
+            std::vector<EditorSession::ScriptBreakpoint> points;
+            std::string said;
+            for (const auto &item : list->items()) {
+                points.push_back({int(integer_argument(item, "line", 0)), string_argument(item, "condition")});
+                said += (said.empty() ? " at " : ", ") + std::to_string(points.back().line) + (points.back().condition.empty() ? "" : " if " + points.back().condition);
+            }
+            if (auto set = s.set_script_breakpoints(script, std::move(points), Owner::Agent); !set) return ToolResult::error(set.error().message);
+            host.log(Severity::Info, "MCP: " + std::string(said.empty() ? "No breakpoints" : "Breakpoints") + " in " + script.substr(script.rfind('/') + 1) + said);
+        }
+        if (on_error && on_error->as_bool() != s.break_on_script_error(Owner::Agent)) {
+            s.set_break_on_script_error(on_error->as_bool(), Owner::Agent);
+            host.log(Severity::Info, on_error->as_bool() ? "MCP: Break on script errors" : "MCP: No break on script errors");
+        }
+        Json result = Json::object({{"break_on_error", s.break_on_script_error(Owner::Agent)}});
+        if (s.break_on_script_error(Owner::Person)) result.set("users_break_on_error", true);
+        Json scripts = Json::array();
+        for (const auto &name : script.empty() ? s.scripts_with_breakpoints() : std::vector<std::string>{script}) {
+            const auto report = s.script_breakpoints(name);
+            Json yours = Json::array(), users = Json::array();
+            for (const auto &point : report.points) (point.owner == Owner::Agent ? yours : users).push(breakpoint_json(point, report.problem.empty()));
+            Json entry = Json::object({{"script", name}, {"breakpoints", std::move(yours)}});
+            if (users.size()) entry.set("users_breakpoints", std::move(users));
+            if (report.running_text_older) entry.set("running_text_older", true);
+            if (!report.problem.empty()) put_text(entry, "problem", report.problem);
+            scripts.push(std::move(entry));
+        }
+        result.set("scripts", std::move(scripts));
+        result.set("note", "Scripts are stopped in their callbacks in a tick: not in a coroutine (an error in one is shown at the line that resumed it), not while a script loads, and not in on_stop");
         return ToolResult::json(result);
     }
 
@@ -2005,8 +2251,8 @@ ToolResult RemoteTools::call(std::string_view name, const Json &arguments) {
         return ToolResult::error("The editor is busy: the user is dragging, typing in a field, answering a dialog or playing with the mouse held. "
                                  "Nothing was changed; try again in a moment.");
     // While a script is stopped nothing changes the run, the scene or the assets (Milestone 13), so a tool that changes
-    // something is refused unless it is named here. What a command changes is refused by the session.
-    static constexpr std::string_view while_stopped[] = {"stop", "script_write", "select", "camera_focus", "command_run"};
+    // something is refused unless it is named here. command_run has a list of its own (runs_while_stopped).
+    static constexpr std::string_view while_stopped[] = {"stop", "script_write", "select", "camera_focus", "command_run", "debug_breakpoints", "debug_continue"};
     if (spec->changes && std::ranges::find(while_stopped, name) == std::end(while_stopped))
         if (auto free = session_.not_stopped(); !free) return ToolResult::error(free.error().message);
     // A tool that throws (out of memory, a bug) answers with an error: it never takes the editor, and the user's unsaved
@@ -2053,6 +2299,10 @@ ToolResult RemoteTools::dispatch(std::string_view name, const Json &args) {
     if (name == "game_input") return tools.game_input(args);
     if (name == "game_state") return tools.game_state();
     if (name == "script_profile") return tools.script_profile(args);
+    if (name == "debug_breakpoints") return tools.debug_breakpoints(args);
+    if (name == "debug_state") return tools.debug_state(args);
+    if (name == "debug_variables") return tools.debug_variables(args);
+    if (name == "debug_continue") return tools.debug_continue(args);
     if (name == "viewport_capture") return tools.viewport_capture(args);
     if (name == "camera_focus") return tools.camera_focus(args);
     return ToolResult::error(std::string(name) + " is not available in this build of the editor");

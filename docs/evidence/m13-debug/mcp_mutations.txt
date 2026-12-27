@@ -1,0 +1,50 @@
+an agent's list replaces the person's -> an_agents_breakpoints_leave_the_persons_alone, turning_mcp_off_takes_the_agents_breakpoints_away
+an empty list takes everyone's away -> an_agents_breakpoints_leave_the_persons_alone, turning_mcp_off_takes_the_agents_breakpoints_away
+only the person's stop the run -> a_deep_stack_comes_in_pages, an_agent_steps_with_the_answer_in_the_same_call, an_agents_breakpoints_leave_the_persons_alone, debug_breakpoints_says_where_each_stops_or_why_it_cannot, texts_of_any_bytes_reach_the_agent_and_their_paths_come_back
+one switch for break on error -> an_agents_breakpoints_leave_the_persons_alone, script_errors_stop_the_run_while_either_asks_for_it, turning_mcp_off_takes_the_agents_breakpoints_away
+the last to ask decides on errors -> script_errors_stop_the_run_while_either_asks_for_it
+a stop does not say whose it is -> an_agent_steps_with_the_answer_in_the_same_call, an_agents_breakpoints_leave_the_persons_alone, script_errors_stop_the_run_while_either_asks_for_it, texts_of_any_bytes_reach_the_agent_and_their_paths_come_back, turning_mcp_off_takes_the_agents_breakpoints_away
+stops are not counted -> an_agent_steps_with_the_answer_in_the_same_call, an_agents_breakpoints_leave_the_persons_alone
+the agent's stay when MCP goes off -> turning_mcp_off_takes_the_agents_breakpoints_away
+its break on errors stays when MCP goes off -> another_project_takes_what_the_agent_set_away, turning_mcp_off_takes_the_agents_breakpoints_away
+MCP goes off and nothing goes with it -> turning_mcp_off_takes_the_agents_breakpoints_away
+whose condition holds is not asked -> an_agents_breakpoints_leave_the_persons_alone
+who breaks on errors is not told -> script_errors_stop_the_run_while_either_asks_for_it, texts_of_any_bytes_reach_the_agent_and_their_paths_come_back
+who asked for a break is not told -> an_agent_steps_with_the_answer_in_the_same_call, turning_mcp_off_takes_the_agents_breakpoints_away
+a stop's line lacks the error -> script_errors_stop_the_run_while_either_asks_for_it, texts_of_any_bytes_reach_the_agent_and_their_paths_come_back
+the place has raw bytes -> texts_of_any_bytes_reach_the_agent_and_their_paths_come_back
+the line has the error's raw bytes -> texts_of_any_bytes_reach_the_agent_and_their_paths_come_back
+another project keeps the agent's switch -> another_project_takes_what_the_agent_set_away
+a break asked for stays when MCP goes off -> turning_mcp_off_takes_the_agents_breakpoints_away
+the person's break goes too -> turning_mcp_off_takes_the_agents_breakpoints_away
+command_run is not refused -> command_run_at_a_stop_runs_only_what_looks
+commands_list does not say so -> command_run_at_a_stop_runs_only_what_looks
+a command more is allowed -> command_run_at_a_stop_runs_only_what_looks
+debug_continue is refused at a stop -> an_agent_steps_with_the_answer_in_the_same_call, an_agents_breakpoints_leave_the_persons_alone, every_mcp_tool_works_or_is_refused_while_stopped, texts_of_any_bytes_reach_the_agent_and_their_paths_come_back
+debug_breakpoints is refused at a stop -> an_agents_breakpoints_leave_the_persons_alone, debug_breakpoints_says_where_each_stops_or_why_it_cannot, every_mcp_tool_works_or_is_refused_while_stopped
+into steps over -> an_agent_steps_with_the_answer_in_the_same_call
+out steps over -> an_agent_steps_with_the_answer_in_the_same_call
+a finished tick is not told -> an_agent_steps_with_the_answer_in_the_same_call
+a step's answer has no place -> an_agent_steps_with_the_answer_in_the_same_call, every_mcp_tool_works_or_is_refused_while_stopped, texts_of_any_bytes_reach_the_agent_and_their_paths_come_back
+the frame is not used -> an_agent_steps_with_the_answer_in_the_same_call
+a page starts at the front -> texts_of_any_bytes_reach_the_agent_and_their_paths_come_back
+the stack starts at the front -> a_deep_stack_comes_in_pages
+a misspelt name is not told -> an_agent_steps_with_the_answer_in_the_same_call
+bytes are not escaped in texts -> texts_of_any_bytes_reach_the_agent_and_their_paths_come_back
+bytes are not escaped in paths -> texts_of_any_bytes_reach_the_agent_and_their_paths_come_back
+a text is cut within a character -> texts_of_any_bytes_reach_the_agent_and_their_paths_come_back
+a cut is not told -> texts_of_any_bytes_reach_the_agent_and_their_paths_come_back
+a line that moved is not told -> debug_breakpoints_says_where_each_stops_or_why_it_cannot
+on_stop is not told -> debug_breakpoints_says_where_each_stops_or_why_it_cannot
+a condition's failures are not told -> debug_breakpoints_says_where_each_stops_or_why_it_cannot
+why a condition failed is not told -> debug_breakpoints_says_where_each_stops_or_why_it_cannot
+the older running text is not told -> debug_breakpoints_says_where_each_stops_or_why_it_cannot
+the stop does not say it either -> debug_breakpoints_says_where_each_stops_or_why_it_cannot
+a refused call sets the switch -> an_agents_breakpoints_leave_the_persons_alone, debug_breakpoints_says_where_each_stops_or_why_it_cannot
+a stop is in no tool's log line -> an_agent_steps_with_the_answer_in_the_same_call, texts_of_any_bytes_reach_the_agent_and_their_paths_come_back
+a stop in a tool's line is logged again -> an_agent_debugs_a_script_in_a_hidden_editor
+a stop between frames is not logged -> an_agent_debugs_a_script_in_a_hidden_editor
+the last backslash is not doubled -> bytes_that_are_no_utf8_are_written_as_lua_writes_them
+bytes are cut out -> bytes_that_are_no_utf8_are_written_as_lua_writes_them
+a tool is said to only read -> tool_table_has_every_tool_of_the_plan_once
+all put back, no test may fail -> NOT NOTICED, NOT NOTICED, NOT NOTICED

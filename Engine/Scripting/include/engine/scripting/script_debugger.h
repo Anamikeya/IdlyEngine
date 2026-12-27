@@ -83,6 +83,8 @@ public:
 	// A step that goes on, past the end of its tick too. forget_step() ends it, so nothing stops for it; a break_next() stays.
 	[[nodiscard]] bool stepping() const noexcept { return step_ != Step::None && step_ != Step::Break; }
 	void forget_step();
+	// Takes a break_next() back that has not stopped a script yet.
+	void forget_break();
 	// Whether anything could stop a script: a breakpoint, a step, a break asked for, or break on error.
 	[[nodiscard]] bool armed() const noexcept;
 
@@ -103,6 +105,8 @@ public:
 	// 1,000 entries comes in the order of its keys, a larger one in its own. Something that has nothing in it gives an empty page.
 	[[nodiscard]] Result<DebugPage> children(int frame, std::string_view path = {}, std::size_t first = 0, std::size_t count = 100) const;
 	[[nodiscard]] Result<DebugValue> value(int frame, std::string_view path) const;
+	// Whether a condition holds where the script stopped; not when it cannot be compared, or no script is stopped.
+	[[nodiscard]] bool holds(const DebugCondition& condition) const;
 	// What ScriptRuntime::field() answers while no script is stopped.
 	[[nodiscard]] std::optional<Value> field(EntityId entity, std::string_view name) const;
 

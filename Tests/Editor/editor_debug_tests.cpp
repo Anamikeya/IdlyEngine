@@ -26,11 +26,13 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 using namespace engine;
 using namespace engine::editor;
 using namespace std::chrono_literals;
+using remote::Json;
 using scripting::Resume;
 using scripting::StopReason;
 using Went = EditorSession::ScriptWent;
@@ -175,11 +177,15 @@ std::string state_of(const EditorSession& s)
 }
 
 struct FakeHost final : RemoteHost {
+	std::string said; // To the Message Log, a line each.
+	int stops_logged = 0;
+	const CommandRegistry* commands = nullptr;
 	const MessageLog* messages() const override { return nullptr; }
-	const CommandRegistry* registry() const override { return nullptr; }
+	const CommandRegistry* registry() const override { return commands; }
 	bool busy() const override { return false; }
-	void log(Severity, std::string, LogLink) override {}
+	void log(Severity, std::string text, LogLink) override { said += text + "\n"; }
 	void document_changed(const fs::path&) override {}
+	void stop_logged() override { ++stops_logged; }
 };
 
 struct Tools {
@@ -195,7 +201,37 @@ struct Tools {
 		ENGINE_REQUIRE(!result.content.empty());
 		return (result.is_error ? "! " : "") + result.content[0].text;
 	}
+	// The same, which must be no error, read.
+	Json json(std::string_view tool, std::string_view arguments = "{}")
+	{
+		const auto text = call(tool, arguments);
+		if (text.starts_with("! ")) test::report_failure(__FILE__, __LINE__, std::string(tool) + ": " + text);
+		auto value = remote::parse_json(text);
+		ENGINE_REQUIRE(value);
+		return value.value();
+	}
 };
+
+// A member by its keys, a number being a place in a list: at(answer, "scripts", 0, "breakpoints"). Null when it is not there.
+Json at(const Json& value) { return value; }
+template <class Key, class... Rest>
+Json at(const Json& value, Key key, Rest... rest)
+{
+	if constexpr (std::is_integral_v<Key>) return std::size_t(key) < value.size() ? at(value[std::size_t(key)], rest...) : Json();
+	else {
+		const Json* found = value.find(key);
+		return found ? at(*found, rest...) : Json();
+	}
+}
+// A copy: ENGINE_CHECK_EQ only holds a reference, and at() gives a temporary.
+std::string str(const Json& value) { return value.as_string(); }
+// The value of that name in a page.
+Json named(const Json& values, std::string_view name)
+{
+	for (const auto& value : values.items())
+		if (value.find("name")->as_string() == name) return value;
+	return {};
+}
 
 } // namespace
 
@@ -675,8 +711,8 @@ ENGINE_TEST(an_entity_gone_earlier_in_the_stopped_tick_is_not_selected)
 	ENGINE_CHECK(g.s.selected().items().empty());
 }
 
-// Every tool of the table is in one of the two lists, so a new one has to be put in one. command_run needs a window's
-// commands, and is tried with each of them in slice 3d.
+// Every tool of the table is in one of the two lists, so a new one has to be put in one. command_run is tried with every
+// command below, and in the real editor in editor_remote_tests.
 ENGINE_TEST(every_mcp_tool_works_or_is_refused_while_stopped)
 {
 	Game g;
@@ -691,7 +727,8 @@ ENGINE_TEST(every_mcp_tool_works_or_is_refused_while_stopped)
 		{"entity_get", "{\"id\":" + id + "}"}, {"instances_get", "{\"id\":" + id + "}"}, {"select", "{\"ids\":[" + id + "]}"}, {"assets_list", "{}"},
 		{"asset_info", R"({"asset":"Scripts/S.lua"})"}, {"script_read", R"({"asset":"Scripts/S.lua"})"},
 		{"script_check", R"({"asset":"Scripts/S.lua","text":"return {}"})"}, {"scripts_check", "{}"}, {"game_state", "{}"}, {"script_profile", "{}"},
-		{"viewport_capture", "{}"}, {"camera_focus", "{\"ids\":[" + id + "]}"}, {"script_write", R"({"asset":"Scripts/S.lua","text":"return {}\n","confirm":true})"}, {"stop", "{}"}};
+		{"viewport_capture", "{}"}, {"camera_focus", "{\"ids\":[" + id + "]}"}, {"debug_breakpoints", "{}"}, {"debug_state", "{}"}, {"debug_variables", "{}"},
+		{"debug_continue", R"({"how":"over"})"}, {"script_write", R"({"asset":"Scripts/S.lua","text":"return {}\n","confirm":true})"}, {"stop", "{}"}};
 	const std::map<std::string, std::string, std::less<>> refused{{"entity_create", R"({"name":"New"})"}, {"entity_set", "{\"id\":" + id + ",\"name\":\"Other\"}"},
 		{"entity_delete", "{\"ids\":[" + id + "]}"}, {"entity_reparent", "{\"id\":" + id + ",\"parent\":0}"}, {"instances_set", "{\"id\":" + id + ",\"add\":[{\"position\":[0,0,0]}]}"},
 		{"undo", "{}"}, {"redo", "{}"}, {"scene_open", R"({"scene":"one.scene"})"}, {"scene_save", "{}"}, {"asset_assign", "{\"entity\":" + id + ",\"asset\":\"Scripts/S.lua\"}"},
@@ -710,15 +747,17 @@ ENGINE_TEST(every_mcp_tool_works_or_is_refused_while_stopped)
 	}
 	ENGINE_CHECK_EQ(state_of(g.s), before);
 	for (const auto& [tool, arguments] : works) {
-		if (tool == "stop" || tool == "script_write") continue;
+		if (tool == "stop" || tool == "script_write" || tool == "debug_continue") continue;
 		const auto said = t.call(tool, arguments);
-		if (mentions(said, refusal)) test::report_failure(__FILE__, __LINE__, tool + ": " + said);
+		// commands_list says of each command that is refused now why.
+		if (tool != "commands_list" && mentions(said, refusal)) test::report_failure(__FILE__, __LINE__, tool + ": " + said);
 		// These two need a window, and an instance set.
 		if (said.starts_with("! ") && tool != "viewport_capture" && tool != "instances_get") test::report_failure(__FILE__, __LINE__, tool + ": " + said);
 	}
 	ENGINE_CHECK_EQ(state_of(g.s), before);
 	ENGINE_CHECK(mentions(t.call("script_write", works.at("script_write")), "once the stopped tick has ended"));
 	ENGINE_CHECK_EQ(state_of(g.s), before);
+	ENGINE_CHECK(mentions(t.call("debug_continue", works.at("debug_continue")), "\"stopped_at\":\"S:6\""));
 	ENGINE_CHECK(!t.call("stop").starts_with("! "));
 	ENGINE_CHECK(g.s.play_state() == PlayState::Editing);
 }
@@ -1071,6 +1110,508 @@ ENGINE_TEST(ticks_asked_for_over_mcp_end_at_a_stop)
 	ENGINE_CHECK_EQ(g.number(a, "count"), double(from + 3));
 	ENGINE_CHECK(!mentions(t.call("step", R"({"ticks":2})"), "stopped_at"));
 	ENGINE_CHECK_EQ(g.s.runtime_ticks(), from + 5);
+}
+
+// ---- The debugger's tools (slice 3d) ----
+
+// Of every command, whether command_run runs it at a stop: those here only look, or select. The rest is refused, which
+// commands_list says too.
+ENGINE_TEST(command_run_at_a_stop_runs_only_what_looks)
+{
+	Game g;
+	g.add("A");
+	CommandRegistry registry;
+	std::string ran;
+	for (const auto& info : default_command_table()) {
+		ENGINE_REQUIRE(registry.add(info));
+		ENGINE_REQUIRE(registry.bind(info.id, [&ran, id = info.id] { ran = id; }));
+	}
+	Tools t(g.s);
+	t.host.commands = &registry;
+	const auto allowed = [&] {
+		std::map<std::string, std::string> all;
+		const auto list = t.json("commands_list");
+		for (const auto& command : list.find("commands")->items()) all[command.find("id")->as_string()] = command.find("command_run")->as_string();
+		return all;
+	};
+	const auto before = allowed();
+	g.at(5);
+	g.play_to_stop();
+	const auto now = allowed();
+	const std::string refusal = "stopped at S:5; continue or stop first";
+	const std::set<std::string> looks{"Edit.SelectAll", "Edit.Deselect", "Assets.CloseDrawer", "Assets.FindInBrowser", "Viewport.FocusSelected", "Viewport.ToggleColliders",
+		"Viewport.ShowGrid", "Viewport.ShowMarkers", "Viewport.ShowSkybox", "Viewport.ShowShadows", "Viewport.ShowAmbientOcclusion", "Viewport.ShowBloom", "Viewport.ShowBones",
+		"Viewport.ShowRagdolls", "Viewport.GameView", "Viewport.Maximize", "Viewport.Perspective", "Viewport.Front", "Viewport.Top", "Viewport.Side", "Viewport.Lit", "Gizmo.Move",
+		"Gizmo.Rotate", "Gizmo.Scale", "Gizmo.Cycle", "Gizmo.ToggleSpace", "Snap.ToggleGrid", "Snap.ToggleRotation", "Snap.ToggleScale", "Snap.GridSmaller", "Snap.GridLarger",
+		"Window.UndoHistory", "Window.Toolbar", "Window.Hierarchy", "Window.Inspector", "Window.Lighting", "Window.MaterialEditor", "Window.EffectEditor", "Window.ScriptEditor",
+		"Window.Animation", "Window.AssetBrowser", "Window.Console", "Window.MessageLog", "Window.Horde", "Window.ScriptPerformance", "Window.ScriptPerformanceRecent",
+		"Bookmark.Go0", "Bookmark.Go1", "Bookmark.Go2", "Bookmark.Go3", "Bookmark.Go4", "Bookmark.Go5", "Bookmark.Go6", "Bookmark.Go7", "Bookmark.Go8", "Bookmark.Go9"};
+	std::size_t running = 0, refused = 0;
+	for (const auto& command : registry.commands()) {
+		const auto& id = command.info.id;
+		ran.clear();
+		const auto said = t.call("command_run", "{\"id\":\"" + id + "\"}");
+		const bool works = looks.contains(id);
+		(works ? running : refused) += 1;
+		if (works != (ran == id) || works == said.starts_with("! ")) test::report_failure(__FILE__, __LINE__, id + ": " + said);
+		if (!before.contains(id)) continue; // A key the camera reads.
+		if (works != (now.at(id) == "allowed")) test::report_failure(__FILE__, __LINE__, id + " is listed as " + now.at(id));
+		// Only for the stop: one that is always refused says its own reason.
+		if (before.at(id) != "allowed") ENGINE_CHECK_EQ(now.at(id), before.at(id));
+		else if (!works && (!mentions(said, refusal) || !mentions(now.at(id), refusal))) test::report_failure(__FILE__, __LINE__, id + ": " + said);
+	}
+	ENGINE_CHECK_EQ(running, looks.size());
+	ENGINE_CHECK_EQ(running + refused, default_command_table().size());
+	std::printf("command_run at a stop: %zu commands run, %zu are refused\n", running, refused);
+	ENGINE_REQUIRE(g.s.stop());
+	ENGINE_CHECK((allowed() == before));
+}
+
+ENGINE_TEST(an_agents_breakpoints_leave_the_persons_alone)
+{
+	using Owner = EditorSession::BreakpointOwner;
+	Game g;
+	const auto a = g.add("A");
+	Tools t(g.s);
+	const std::string script = "/Game/Scripts/S";
+	const auto persons = [&] {
+		std::vector<int> lines;
+		for (const auto& point : g.s.script_breakpoints(script).points)
+			if (point.owner == Owner::Person) lines.push_back(point.wanted.line);
+		return lines;
+	};
+	g.at(6, "S", "self.count == 2");
+	// Given by path, by id and by name, each time in place of the agent's list before.
+	auto said = t.json("debug_breakpoints", R"({"script":"Scripts/S.lua","breakpoints":[{"line":5},{"line":7}]})");
+	ENGINE_CHECK_EQ(str(at(said, "scripts", 0, "script")), script);
+	ENGINE_CHECK_EQ(at(said, "scripts", 0, "breakpoints").size(), std::size_t{2});
+	ENGINE_CHECK_EQ(at(said, "scripts", 0, "users_breakpoints").size(), std::size_t{1});
+	ENGINE_CHECK_EQ(str(at(said, "scripts", 0, "users_breakpoints", 0, "condition")), std::string("self.count == 2"));
+	said = t.json("debug_breakpoints", "{\"script\":\"" + assets::to_string(g.script("S")) + "\",\"breakpoints\":[{\"line\":5}]}");
+	ENGINE_CHECK_EQ(at(said, "scripts", 0, "breakpoints").size(), std::size_t{1});
+	said = t.json("debug_breakpoints", R"({"script":"/Game/Scripts/S","breakpoints":[{"line":5,"condition":"self.count == 1"}]})");
+	ENGINE_CHECK_EQ(at(said, "scripts", 0, "breakpoints").size(), std::size_t{1});
+	ENGINE_CHECK((persons() == std::vector<int>{6}));
+	ENGINE_CHECK(mentions(t.host.said, "MCP: Breakpoints in S at 5 if self.count == 1\n"));
+	// Without a list it only says what there is.
+	const auto lines = t.host.said;
+	ENGINE_CHECK(t.json("debug_breakpoints") == said);
+	ENGINE_CHECK_EQ(t.host.said, lines);
+	// Each stops the run, and the stop says whose it is.
+	g.play_to_stop();
+	ENGINE_CHECK_EQ(g.s.script_stop_text(), std::string("S:5"));
+	ENGINE_CHECK((g.s.stopped_by() == std::vector<Owner>{Owner::Agent}));
+	ENGINE_CHECK_EQ(g.s.script_stop_line(), std::string("S:5 (breakpoint set over MCP)"));
+	ENGINE_CHECK_EQ(g.s.script_stops(), std::uint64_t{1});
+	auto state = t.json("debug_state");
+	ENGINE_CHECK_EQ(str(at(state, "stopped", "breakpoint_of", 0)), std::string("you"));
+	ENGINE_CHECK(g.go_on() == Went::Stopped); // The person goes on from the agent's stop, to their own in the same tick.
+	ENGINE_CHECK_EQ(g.s.script_stop_text(), std::string("S:6"));
+	ENGINE_CHECK((g.s.stopped_by() == std::vector<Owner>{Owner::Person}));
+	ENGINE_CHECK_EQ(g.s.script_stop_line(), std::string("S:6 (breakpoint)"));
+	ENGINE_CHECK_EQ(g.s.script_stops(), std::uint64_t{2});
+	ENGINE_CHECK_EQ(str(at(t.json("debug_state"), "stopped", "breakpoint_of", 0)), std::string("the user"));
+	ENGINE_CHECK_EQ(str(at(t.json("debug_continue", R"({"how":"continue"})"), "went")), std::string("goes on")); // And the agent from the person's.
+	ENGINE_CHECK(g.s.stopped_by().empty());
+	// On one line both conditions count, and one of the two without any always stops.
+	t.json("debug_breakpoints", R"({"script":"Scripts/S.lua","breakpoints":[{"line":6,"condition":"self.count == 4"}]})");
+	g.at(6, "S", "self.count == 5");
+	g.tick();
+	ENGINE_CHECK(g.s.script_stop() == nullptr); // The third tick.
+	for (const double count : {4.0, 5.0}) {
+		g.tick();
+		ENGINE_REQUIRE(g.s.script_stop() != nullptr);
+		ENGINE_CHECK_EQ(g.number(a, "count"), count);
+		const bool agents = count == 4; // Whose condition holds, not who has one on the line.
+		ENGINE_CHECK((g.s.stopped_by() == std::vector<Owner>{agents ? Owner::Agent : Owner::Person}));
+		ENGINE_CHECK(at(t.json("debug_state"), "stopped", "breakpoint_of") == Json::array({Json(agents ? "you" : "the user")}));
+		ENGINE_CHECK_EQ(g.s.script_stop_line(), std::string(agents ? "S:6 (breakpoint set over MCP)" : "S:6 (breakpoint)"));
+		ENGINE_CHECK(g.go_on() == Went::GoesOn);
+	}
+	g.at(6);
+	g.tick();
+	ENGINE_REQUIRE(g.s.script_stop() != nullptr);
+	ENGINE_CHECK((g.s.stopped_by() == std::vector<Owner>{Owner::Person})); // The agent's 4 is over.
+	{ // Of both when both would have stopped it.
+		const auto both = "{\"script\":\"Scripts/S.lua\",\"breakpoints\":[{\"line\":6,\"condition\":\"self.count > 5\"}]}";
+		(void)g.go_on();
+		t.json("debug_breakpoints", both);
+		g.tick();
+		ENGINE_CHECK((g.s.stopped_by() == std::vector<Owner>{Owner::Person, Owner::Agent}));
+		ENGINE_CHECK_EQ(g.s.script_stop_line(), std::string("S:6 (breakpoint)"));
+	}
+	ENGINE_CHECK_EQ(at(t.json("debug_breakpoints"), "scripts", 0, "breakpoints", 0, "stopped").as_number(), 5.0); // Of the line, however often its breakpoints were set anew.
+	// The agent's empty lists, for one script and for all, take only its own away.
+	t.json("debug_breakpoints", R"({"script":"Scripts/S.lua","breakpoints":[]})");
+	ENGINE_CHECK((persons() == std::vector<int>{6}));
+	ENGINE_CHECK_EQ(g.s.script_breakpoints(script).points.size(), std::size_t{1});
+	t.json("debug_breakpoints", R"({"script":"Scripts/S.lua","breakpoints":[{"line":5}]})");
+	said = t.json("debug_breakpoints", R"({"breakpoints":[]})");
+	ENGINE_CHECK_EQ(at(said, "scripts", 0, "breakpoints").size(), std::size_t{0});
+	ENGINE_CHECK_EQ(at(said, "scripts", 0, "users_breakpoints").size(), std::size_t{1});
+	(void)g.go_on();
+	g.tick();
+	ENGINE_CHECK_EQ(g.s.script_stop_text(), std::string("S:6")); // Not at 5, and the person's still stops.
+	// The person's empty list leaves the agent's.
+	t.json("debug_breakpoints", R"({"script":"Scripts/S.lua","breakpoints":[{"line":5}]})");
+	ENGINE_REQUIRE(g.s.set_script_breakpoints(script, {}));
+	ENGINE_CHECK((persons() == std::vector<int>{}));
+	ENGINE_CHECK_EQ(g.s.script_breakpoints(script).points.size(), std::size_t{1});
+	// Breaking on errors: while either wants it, and neither turns the other's off.
+	ENGINE_CHECK(!g.s.break_on_script_error(Owner::Person) && !g.s.break_on_script_error(Owner::Agent)); // Off at first.
+	g.s.set_break_on_script_error(true);
+	said = t.json("debug_breakpoints", R"({"break_on_error":false})");
+	ENGINE_CHECK(at(said, "break_on_error") == Json(false) && at(said, "users_break_on_error") == Json(true));
+	ENGINE_CHECK(g.s.break_on_script_error(Owner::Person));
+	ENGINE_CHECK(at(t.json("debug_breakpoints", R"({"break_on_error":true})"), "break_on_error") == Json(true));
+	g.s.set_break_on_script_error(false);
+	ENGINE_CHECK(g.s.break_on_script_error(Owner::Agent));
+	ENGINE_CHECK(mentions(t.host.said, "MCP: Break on script errors\n"));
+	// A script that is gone is named as the list names it.
+	ENGINE_REQUIRE(g.s.stop());
+	fs::remove(g.file("S"));
+	ENGINE_REQUIRE(g.s.rescan_assets());
+	said = t.json("debug_breakpoints");
+	ENGINE_CHECK(!at(said, "scripts", 0, "problem").as_string().empty());
+	ENGINE_CHECK(at(said, "scripts", 0, "breakpoints", 0, "stops_at").is_null());
+	t.json("debug_breakpoints", R"({"script":"/Game/Scripts/S","breakpoints":[]})");
+	ENGINE_CHECK(g.s.scripts_with_breakpoints().empty());
+}
+
+ENGINE_TEST(script_errors_stop_the_run_while_either_asks_for_it)
+{
+	using Owner = EditorSession::BreakpointOwner;
+	for (const bool person : {false, true})
+		for (const bool agent : {false, true}) {
+			Game g({{"S", "local S = {}\nfunction S:tick()\n\terror('no')\nend\nreturn S\n"}});
+			g.add("A");
+			g.s.set_break_on_script_error(agent, Owner::Agent); // The last to say so is the person.
+			g.s.set_break_on_script_error(person);
+			ENGINE_REQUIRE(g.s.play());
+			g.tick();
+			ENGINE_CHECK_EQ(g.s.script_stop() != nullptr, person || agent);
+			ENGINE_CHECK_EQ(g.s.script_stop_line(), std::string(person ? "S:3 (script error): no" : agent ? "S:3 (script error, break set over MCP): no" : ""));
+			std::vector<Owner> by;
+			if (person) by.push_back(Owner::Person);
+			if (agent) by.push_back(Owner::Agent);
+			ENGINE_CHECK((g.s.stopped_by() == by));
+			Tools t(g.s);
+			ENGINE_CHECK_EQ(at(t.json("debug_state"), "stopped", "asked_by").size(), by.size());
+		}
+}
+
+// What was set over MCP would stop the person's game with nobody to take it away.
+ENGINE_TEST(turning_mcp_off_takes_the_agents_breakpoints_away)
+{
+	using Owner = EditorSession::BreakpointOwner;
+	Game g;
+	g.add("A");
+	FakeHost host;
+	McpControl control(g.s, host, [](Severity, std::string) {});
+	control.discovery_folder = g.folder.path / "mcp";
+	control.set(true);
+	ENGINE_REQUIRE(control.on());
+	ENGINE_REQUIRE(g.s.set_script_breakpoints("/Game/Scripts/S", {{5, {}}}, Owner::Agent));
+	g.s.set_break_on_script_error(true, Owner::Agent);
+	g.at(6);
+	g.s.set_break_on_script_error(true);
+	control.pump();
+	ENGINE_CHECK_EQ(g.s.script_breakpoints("/Game/Scripts/S").points.size(), std::size_t{2});
+	control.set(false);
+	const auto left = g.s.script_breakpoints("/Game/Scripts/S").points;
+	ENGINE_REQUIRE(left.size() == 1);
+	ENGINE_CHECK(left[0].owner == Owner::Person);
+	ENGINE_CHECK(g.s.break_on_script_error(Owner::Person) && !g.s.break_on_script_error(Owner::Agent));
+	// A break it asked for that no script has come to yet, also in a paused game; the person's stays.
+	ENGINE_REQUIRE(g.s.set_script_breakpoints("/Game/Scripts/S", {}));
+	ENGINE_REQUIRE(g.s.play());
+	g.tick();
+	for (const bool persons : {false, true}) {
+		control.set(true);
+		ENGINE_REQUIRE(g.s.pause());
+		ENGINE_REQUIRE(g.s.break_script(Owner::Agent));
+		if (persons) ENGINE_REQUIRE(g.s.break_script());
+		control.set(false);
+		ENGINE_REQUIRE(g.s.play());
+		g.tick();
+		ENGINE_CHECK_EQ(g.s.script_stop() != nullptr, persons);
+	}
+	ENGINE_CHECK((g.s.stopped_by() == std::vector<Owner>{Owner::Person}));
+	ENGINE_CHECK_EQ(g.s.script_stop_line(), std::string("S:4 (break)"));
+}
+
+ENGINE_TEST(another_project_takes_what_the_agent_set_away)
+{
+	using Owner = EditorSession::BreakpointOwner;
+	Game g;
+	const Folder other;
+	ENGINE_REQUIRE(g.s.set_script_breakpoints("/Game/Scripts/S", {{5, {}}}, Owner::Agent));
+	g.s.set_break_on_script_error(true, Owner::Agent);
+	g.s.set_break_on_script_error(true);
+	ENGINE_REQUIRE(g.s.open_project(g.folder.path)); // The same again.
+	ENGINE_CHECK(g.s.break_on_script_error(Owner::Agent) && g.s.scripts_with_breakpoints().size() == 1);
+	ENGINE_REQUIRE(g.s.open_project(other.path));
+	ENGINE_CHECK(g.s.break_on_script_error(Owner::Person) && !g.s.break_on_script_error(Owner::Agent));
+	ENGINE_CHECK(g.s.scripts_with_breakpoints().empty());
+}
+
+ENGINE_TEST(debug_breakpoints_says_where_each_stops_or_why_it_cannot)
+{
+	// 1 the table, 2 and 4 of start, 3 a comment, 5 to 8 tick, 9 to 11 on_stop, 12 the top level's end.
+	const std::string text = "local S = { properties = { hp = 7 } }\nfunction S:start()\n\t-- nothing\n\tself.count = 0 end\nfunction S:tick(dt)\n\tself.count = self.count + 1\n"
+							 "\tself.count = self.count + 0\nend\nfunction S:on_stop()\n\tself.gone = true\nend\nreturn S\n";
+	Game g({{"S", text}});
+	g.add("A");
+	Tools t(g.s);
+	const auto ask = [&] {
+		return t.json("debug_breakpoints", R"({"script":"Scripts/S.lua","breakpoints":[{"line":6,"condition":"self.speed.x < 3"},{"line":3},{"line":1},{"line":12},{"line":10},{"line":900},{"line":7,"condition":"speed == 3"}]})");
+	};
+	auto said = ask();
+	const auto point = [&](int index, const char* key) { return at(said, "scripts", 0, "breakpoints", index, key); };
+	ENGINE_CHECK(point(0, "stops_at") == Json(6) && point(0, "why").is_null() && point(0, "reached") == Json(0));
+	ENGINE_CHECK(point(1, "stops_at") == Json(4) && mentions(point(1, "why").as_string(), "the next that has some is 4"));
+	ENGINE_CHECK(point(2, "stops_at").is_null() && mentions(point(2, "why").as_string(), "only while the script loads"));
+	ENGINE_CHECK(point(3, "stops_at").is_null());
+	ENGINE_CHECK(point(4, "stops_at") == Json(10) && point(4, "on_stop") == Json(true) && mentions(point(4, "why").as_string(), "on_stop"));
+	ENGINE_CHECK(point(5, "stops_at").is_null() && mentions(point(5, "why").as_string(), "no code"));
+	ENGINE_CHECK(mentions(at(said, "note").as_string(), "coroutine"));
+	ENGINE_REQUIRE(g.s.play());
+	g.tick();
+	ENGINE_CHECK_EQ(g.s.script_stop_text(), std::string("S:4")); // start, moved from the comment.
+	(void)g.go_on();
+	g.tick();
+	ENGINE_CHECK(g.s.script_stop() == nullptr);
+	// Why a condition does not stop: how often it could not be compared, and the last reason.
+	said = t.json("debug_breakpoints");
+	ENGINE_CHECK(point(0, "failed").as_number() >= 1 && point(0, "failed") == point(0, "reached"));
+	ENGINE_CHECK(mentions(point(0, "problem").as_string(), "self.speed is nil"));
+	ENGINE_CHECK(mentions(point(6, "problem").as_string(), "speed is no variable of this function"));
+	// Saved at a stop: the run has the old text until its tick ends, and the answers say so.
+	t.json("debug_breakpoints", R"({"script":"Scripts/S.lua","breakpoints":[{"line":6}]})");
+	g.tick();
+	ENGINE_REQUIRE(g.s.script_stop() != nullptr);
+	ENGINE_CHECK(at(t.json("debug_state"), "running_text_older").is_null());
+	ENGINE_REQUIRE(g.s.save_script(g.script("S"), "--\n" + text));
+	ENGINE_CHECK(at(t.json("debug_state"), "running_text_older") == Json(true));
+	said = t.json("debug_breakpoints");
+	ENGINE_CHECK(at(said, "scripts", 0, "running_text_older") == Json(true) && point(0, "stops_at") == Json(6));
+	ENGINE_REQUIRE(g.s.stop());
+	// A text that is no Lua.
+	write_file(g.file("S"), "local = 5\n");
+	said = t.json("debug_breakpoints");
+	ENGINE_CHECK(mentions(at(said, "scripts", 0, "problem").as_string(), "/Game/Scripts/S:1:"));
+	ENGINE_CHECK(point(0, "stops_at").is_null() && mentions(point(0, "why").as_string(), "cannot be read"));
+	// What is refused, with nothing changed, the switch beside it too.
+	const auto kept = t.call("debug_breakpoints");
+	for (const auto& [arguments, why] : std::map<std::string, std::string>{{R"({"script":"Scripts/None.lua","breakpoints":[{"line":1}],"break_on_error":true})", "No script Scripts/None.lua"},
+			 {R"({"breakpoints":[{"line":1}],"break_on_error":true})", "needs the \"script\""},
+			 {R"({"script":"Scripts/S.lua","breakpoints":[{"line":6},{"line":6,"condition":"self.count = 1"}],"break_on_error":true})", "'self.count = 1'"}}) {
+		const auto refused = t.call("debug_breakpoints", arguments);
+		if (!refused.starts_with("! ") || !mentions(refused, why)) test::report_failure(__FILE__, __LINE__, refused);
+	}
+	ENGINE_CHECK_EQ(t.call("debug_breakpoints"), kept);
+}
+
+ENGINE_TEST(an_agent_steps_with_the_answer_in_the_same_call)
+{
+	Game g({{"S", R"lua(local S = {}
+local function twice(n)
+	local twofold = n * 2
+	return twofold
+end
+function S:start() self.count = 1 end
+function S:tick(dt)
+	self.count = twice(self.count)
+	self.last = math.abs(self.count)
+end
+return S
+)lua"}});
+	const auto a = g.add("A");
+	Tools t(g.s);
+	// Nothing to go on with, and nothing to read.
+	ENGINE_CHECK_EQ(str(at(t.json("debug_state"), "play_state")), std::string("editing"));
+	ENGINE_CHECK(mentions(t.call("debug_variables"), "! No script is stopped"));
+	for (const char* how : {"continue", "into", "break"}) ENGINE_CHECK(t.call("debug_continue", "{\"how\":\"" + std::string(how) + "\"}").starts_with("! "));
+	ENGINE_CHECK(t.host.said.empty());
+	t.json("debug_breakpoints", R"({"script":"Scripts/S.lua","breakpoints":[{"line":8}]})");
+	t.json("play");
+	ENGINE_CHECK(mentions(t.call("debug_continue", R"({"how":"over"})"), "! The game is running"));
+	t.json("pause");
+	const auto went = [&](const char* how) { return t.json("debug_continue", "{\"how\":\"" + std::string(how) + "\"}"); };
+	auto state = t.json("step", R"({"ticks":5})"); // Its first tick stops, for `ticks` counts those that ended.
+	ENGINE_CHECK_EQ(str(at(state, "stopped_at")), std::string("S:8"));
+	ENGINE_CHECK(at(state, "ticks") == Json(0));
+	ENGINE_CHECK_EQ(str(at(state, "stopped", "reason")), std::string("breakpoint"));
+	ENGINE_CHECK(mentions(t.host.said, "MCP: Step 0 ticks, stopped at S:8 (breakpoint set over MCP)\n"));
+	ENGINE_CHECK_EQ(t.host.stops_logged, 1);
+	ENGINE_CHECK_EQ(str(at(t.json("editor_status"), "stopped_at")), std::string("S:8"));
+	state = went("into");
+	ENGINE_CHECK_EQ(str(at(state, "went")), std::string("stopped"));
+	ENGINE_CHECK_EQ(str(at(state, "stopped_at")), std::string("S:3"));
+	ENGINE_CHECK_EQ(str(at(state, "stopped", "reason")), std::string("step"));
+	ENGINE_CHECK_EQ(str(at(state, "stopped", "script")), std::string("/Game/Scripts/S"));
+	ENGINE_CHECK(at(state, "stopped", "line") == Json(3) && at(state, "stopped", "entity") == Json(std::uint64_t(a)));
+	ENGINE_CHECK_EQ(str(at(state, "stopped", "name")), std::string("A"));
+	ENGINE_CHECK_EQ(str(at(state, "stopped", "callback")), std::string("tick"));
+	// The stack from the function that stopped, and its values, in the same answer.
+	ENGINE_CHECK_EQ(at(state, "stack").size(), std::size_t{2});
+	ENGINE_CHECK_EQ(str(at(state, "stack", 0, "function")), std::string("twice"));
+	ENGINE_CHECK(at(state, "stack", 1, "line") == Json(8) && at(state, "stack", 1, "frame") == Json(1) && at(state, "stack", 1, "begins") == Json(7));
+	ENGINE_CHECK_EQ(str(at(named(at(state, "values"), "n"), "text")), std::string("1"));
+	ENGINE_CHECK_EQ(str(at(named(at(state, "values"), "n"), "kind")), std::string("local"));
+	{ // debug_state says the same.
+		const auto again = t.json("debug_state");
+		ENGINE_CHECK(at(again, "stack") == at(state, "stack") && at(again, "values") == at(state, "values"));
+	}
+	// The calling function's values, by its frame.
+	auto seen = t.json("debug_variables", R"({"frame":1,"path":"self"})");
+	ENGINE_CHECK_EQ(str(at(seen, "value", "type")), std::string("table"));
+	ENGINE_CHECK_EQ(str(at(named(at(seen, "values"), "count"), "text")), std::string("1"));
+	ENGINE_CHECK_EQ(str(at(named(at(seen, "values"), "count"), "path")), std::string("self.count"));
+	ENGINE_CHECK(mentions(t.call("debug_variables", R"({"frame":9})"), "! there is no function 9"));
+	ENGINE_CHECK(mentions(t.call("debug_variables", R"({"path":"self."})"), "! a name is missing"));
+	ENGINE_CHECK(at(t.json("debug_variables", R"({"path":"slef"})"), "value", "unknown") == Json(true));
+	ENGINE_CHECK_EQ(str(at(went("out"), "stopped_at")), std::string("S:9"));
+	ENGINE_CHECK(mentions(t.host.said, "MCP: Step out from S:3, stopped at S:9 (step)\n"));
+	ENGINE_CHECK(mentions(t.call("debug_continue", R"({"how":"break"})"), "! stopped at S:9"));
+	state = went("over"); // To line 10, the function's end, or the tick's.
+	if (at(state, "went").as_string() == "stopped") state = went("over");
+	ENGINE_CHECK_EQ(str(at(state, "went")), std::string("tick finished"));
+	ENGINE_CHECK_EQ(str(at(state, "play_state")), std::string("paused"));
+	ENGINE_CHECK(at(state, "stopped").is_null() && at(state, "stack").is_null());
+	ENGINE_CHECK(mentions(t.host.said, ", tick finished\n"));
+	ENGINE_CHECK_EQ(g.number(a, "count"), 2.0);
+	// From a paused game the next tick, up to its first line.
+	ENGINE_CHECK_EQ(str(at(went("over"), "stopped_at")), std::string("S:8"));
+	ENGINE_CHECK_EQ(str(at(went("over"), "stopped_at")), std::string("S:9"));
+	// continue leaves the game as it was; break asks for the next line there is.
+	ENGINE_CHECK_EQ(str(at(went("continue"), "went")), std::string("tick finished"));
+	t.json("debug_breakpoints", R"({"breakpoints":[]})");
+	ENGINE_CHECK(mentions(at(went("break"), "note").as_string(), "paused"));
+	t.json("play");
+	g.tick();
+	state = t.json("debug_state");
+	ENGINE_CHECK_EQ(str(at(state, "stopped", "reason")), std::string("break"));
+	ENGINE_CHECK_EQ(str(at(state, "stopped_at")), std::string("S:8"));
+	ENGINE_CHECK(at(state, "stopped", "asked_by") == Json::array({Json("you")}));
+	ENGINE_CHECK_EQ(g.s.script_stop_line(), std::string("S:8 (break asked for over MCP)")); // What the window logs.
+	ENGINE_CHECK_EQ(str(at(went("continue"), "went")), std::string("goes on"));
+	ENGINE_CHECK_EQ(str(at(t.json("debug_state"), "play_state")), std::string("playing"));
+	ENGINE_CHECK_EQ(g.errors(), std::string());
+	// Input's ticks end there too.
+	t.json("debug_breakpoints", R"({"script":"Scripts/S.lua","breakpoints":[{"line":8}]})");
+	state = t.json("game_input", R"({"ticks":9})");
+	ENGINE_CHECK_EQ(str(at(state, "stopped", "reason")), std::string("breakpoint"));
+	ENGINE_CHECK(mentions(t.host.said, "MCP: Game input for 0 ticks, stopped at S:8"));
+	// Every stop an answer told of was logged, and nothing else was.
+	ENGINE_CHECK_EQ(t.host.stops_logged + 1, int(g.s.script_stops())); // The break's stop came in an update.
+}
+
+ENGINE_TEST(texts_of_any_bytes_reach_the_agent_and_their_paths_come_back)
+{
+	Game g({{"S", R"lua(local S = {}
+function S:tick(dt)
+	self.odd = '\255\\1"\0\n\195'
+	self.plain = 'caf\195\169 \\1'
+	self.long = ('x'):rep(4095) .. '\195\169' .. ('y'):rep(10)
+	self.cut_odd = ('\255'):rep(5000)
+	self.keys = { ['\255 "\\'] = { deep = 1 }, ['\195\169'] = 2, [3] = 3 }
+	self.bad = 1
+	local made = load('local q = ...\nerror("gone! \\255" .. ("\\195\\169"):rep(9000))', '=odd\254 name', 't', { error = error })
+	made(5)
+end
+return S
+)lua"}});
+	g.add("A");
+	Tools t(g.s);
+	t.json("debug_breakpoints", R"({"script":"Scripts/S.lua","breakpoints":[{"line":8}],"break_on_error":true})");
+	g.play_to_stop();
+	const auto self = at(t.json("debug_variables", R"({"path":"self"})"), "values");
+	const auto lists = [](const Json& value, const char* list) { return at(value, list) == Json::array({Json("text")}); };
+	// No byte is lost: escaped, which the member "escaped" says.
+	auto value = named(self, "odd");
+	ENGINE_CHECK_EQ(str(at(value, "text")), std::string("\\255\\\\1\"\0\n\\195", 14));
+	ENGINE_CHECK(lists(value, "escaped") && at(value, "cut").is_null());
+	value = named(self, "plain"); // As it is, its backslash too.
+	ENGINE_CHECK_EQ(str(at(value, "text")), std::string("caf\xc3\xa9 \\1"));
+	ENGINE_CHECK(at(value, "escaped").is_null() && at(value, "cut").is_null());
+	value = named(self, "long"); // Cut, and not within a character.
+	ENGINE_CHECK_EQ(str(at(value, "text")), std::string(4095, 'x'));
+	ENGINE_CHECK(lists(value, "cut") && at(value, "escaped").is_null());
+	value = named(self, "cut_odd");
+	ENGINE_CHECK_EQ(at(value, "text").as_string().size(), std::size_t{4 * 4096});
+	ENGINE_CHECK(lists(value, "cut") && lists(value, "escaped"));
+	// A key of such bytes: the path given leads to it.
+	const auto keys = at(t.json("debug_variables", R"({"path":"self.keys"})"), "values");
+	ENGINE_CHECK_EQ(keys.size(), std::size_t{3});
+	bool found = false;
+	for (const auto& key : keys.items()) {
+		const auto path = at(key, "path").as_string();
+		const auto back = t.json("debug_variables", remote::to_json(Json::object({{"path", path}})));
+		ENGINE_CHECK_EQ(str(at(back, "value", "text")), str(at(key, "text")));
+		if (at(key, "opens") == Json(true)) {
+			found = true;
+			ENGINE_CHECK_EQ(path, std::string("self.keys[\"\\255 \\\"\\\\\"]"));
+			ENGINE_CHECK_EQ(str(at(back, "values", 0, "path")), path + ".deep");
+		}
+	}
+	ENGINE_CHECK(found);
+	// Pages.
+	auto page = t.json("debug_variables", R"({"path":"self.keys","limit":2})");
+	ENGINE_CHECK_EQ(at(page, "values").size(), std::size_t{2});
+	ENGINE_CHECK(at(page, "cursor") == Json(2));
+	page = t.json("debug_variables", R"({"path":"self.keys","limit":2,"cursor":2})");
+	ENGINE_CHECK_EQ(at(page, "values").size(), std::size_t{1});
+	ENGINE_CHECK(at(page, "cursor").is_null());
+	// An uncaught error, in a chunk of an odd name: where it happened, with the values there.
+	const auto state = t.json("debug_continue", R"({"how":"continue"})");
+	ENGINE_CHECK_EQ(str(at(state, "went")), std::string("stopped"));
+	ENGINE_CHECK_EQ(str(at(state, "stopped", "reason")), std::string("script error"));
+	ENGINE_CHECK_EQ(str(at(state, "stopped", "script")), std::string("odd\\254 name"));
+	ENGINE_CHECK_EQ(str(at(state, "stopped_at")), std::string("odd\\254 name:2"));
+	ENGINE_CHECK(at(state, "stopped", "escaped") == Json::array({Json("script"), Json("message")}));
+	ENGINE_CHECK(at(state, "stopped", "cut") == Json::array({Json("message")}));
+	const auto message = str(at(state, "stopped", "message"));
+	ENGINE_CHECK(message.starts_with("gone! \\255\xc3\xa9") && message.ends_with("\xc3\xa9")); // Not cut within a character.
+	ENGINE_CHECK_EQ(message.size(), std::size_t{4095 + 3});
+	ENGINE_CHECK_EQ(str(at(named(at(state, "values"), "q"), "text")), std::string("5"));
+	// The log has the error itself, and the place is written the same everywhere: there, in every refusal and in the lists.
+	const std::string place = "stopped at odd\\254 name:2";
+	ENGINE_CHECK(mentions(t.host.said, "MCP: Continue from S:8, " + place + " (script error, break set over MCP): gone! \\255\xc3\xa9"));
+	ENGINE_CHECK_EQ(t.call("undo"), "! " + place + "; continue or stop first");
+	ENGINE_CHECK_EQ(t.call("debug_continue", R"({"how":"break"})"), "! " + place + "; continue or stop first");
+	{
+		CommandRegistry registry;
+		for (const auto& info : default_command_table()) ENGINE_REQUIRE(registry.add(info));
+		t.host.commands = &registry;
+		ENGINE_CHECK_EQ(t.call("command_run", R"({"id":"Edit.Duplicate"})"), "! " + place + "; continue or stop first");
+		ENGINE_CHECK(mentions(t.call("commands_list"), "refused: stopped at odd\\\\254 name:2")); // As JSON has it.
+		t.host.commands = nullptr;
+	}
+	// The whole answer is JSON a strict reader takes, also inside the message that carries it.
+	const auto line = t.tools.handle(R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"debug_state","arguments":{}}})");
+	ENGINE_CHECK(remote::parse_json(line));
+	ENGINE_CHECK(!mentions(line, "\xEF\xBF\xBD"));
+	t.json("debug_continue", R"({"how":"over"})"); // From there.
+	ENGINE_CHECK(mentions(t.host.said, "MCP: Step over from odd\\254 name:2"));
+	ENGINE_CHECK(remote::is_utf8(t.host.said));
+}
+
+ENGINE_TEST(a_deep_stack_comes_in_pages)
+{
+	Game g({{"S", "local S = {}\nlocal function down(n)\n\tif n > 0 then return 1 + down(n - 1) end\n\treturn n\nend\nfunction S:tick(dt)\n\tself.x = down(150)\nend\nreturn S\n"}});
+	g.add("A");
+	Tools t(g.s);
+	t.json("debug_breakpoints", R"({"script":"Scripts/S.lua","breakpoints":[{"line":4}]})");
+	g.play_to_stop();
+	const auto first = t.json("debug_state");
+	ENGINE_CHECK_EQ(at(first, "stack").size(), std::size_t{100});
+	ENGINE_CHECK(at(first, "cursor") == Json(100));
+	const auto rest = t.json("debug_state", R"({"cursor":100})");
+	ENGINE_CHECK_EQ(at(rest, "stack").size(), std::size_t{52}); // 151 of down, and tick.
+	ENGINE_CHECK(at(rest, "stack", 0, "frame") == Json(100) && at(rest, "cursor").is_null() && at(rest, "values").is_null());
+	ENGINE_CHECK_EQ(str(at(rest, "stack", 51, "function")), std::string("tick"));
+	ENGINE_CHECK_EQ(str(at(t.json("debug_variables", R"({"frame":150,"path":"n"})"), "value", "text")), std::string("150"));
 }
 
 // ---- How a stopped run ends ----

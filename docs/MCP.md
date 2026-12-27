@@ -115,7 +115,7 @@ sentence saying why; an unknown tool or a broken message is a JSON-RPC error.
 | Editor | `editor_status` | The project, the scene and its file, unsaved changes, play state and tick, entity count, selection (and `selected_instances`, when some instances of a set are selected by themselves: the set's id, how many, and the first 100 indices), the latest undo steps, whether the user is busy |
 | | `log_read` | The Message Log from a `cursor` (each line has a sequence number; pass back the `cursor` returned), at most `limit` lines; lines that dropped out of the log are counted as `dropped`. Also the script errors since Play began, with their text. Limits reached with no error are `warning` lines, each once: the oldest undo step dropped (Undo History keeps 128 scene changes, and 128 each of material, effect and clip event edits; said once per kind), and in Play `Game: ...` for the horde full, clip events dropped and slow motion (Milestone 12, fix F5) |
 | | `commands_list` | The editor's commands: id, label, category, shortcut, whether each can run now, toggles that are on, and whether `command_run` takes it (`"allowed"` or `"refused: <why>"`); `filter` by text |
-| | `command_run` | Runs a command by `id` as its menu item would, as one undo step `MCP: <label>`. In Play, what it changes in the scene is the running game's, but what it changes in files stays, and the result says so. Refused: every `File.*` command (quitting, dialogs, unsaved-changes prompts: `scene_open` and `scene_save` do files), `Play.*` (the play tools do it without taking the mouse), commands whose label ends in "...", the keymap and layout (`Window.KeyboardShortcuts`, `Window.SaveLayout`, `Window.ResetLayout`), the clipboard and typing (`Edit.Copy`, `Edit.Paste`, `Edit.Rename`, `Asset.Rename`), commands that move the keyboard to a field or panel (`Outliner.NewFolder`, `Assets.ToggleDrawer`, `Assets.EditAsset`, `Asset.Edit`), the user's favorites (`Asset.ToggleFavorite`), `Edit.Undo`/`Edit.Redo` (the `undo`/`redo` tools), `Edit.AllowMcp`, `Script.Save`, `Script.OpenExternal`, `Assets.FixUpRedirectors`, the palette, console, help and the camera's held keys |
+| | `command_run` | Runs a command by `id` as its menu item would, as one undo step `MCP: <label>`. In Play, what it changes in the scene is the running game's, but what it changes in files stays, and the result says so. Refused: every `File.*` command (quitting, dialogs, unsaved-changes prompts: `scene_open` and `scene_save` do files), `Play.*` (the play tools do it without taking the mouse), commands whose label ends in "...", the keymap and layout (`Window.KeyboardShortcuts`, `Window.SaveLayout`, `Window.ResetLayout`), the clipboard and typing (`Edit.Copy`, `Edit.Paste`, `Edit.Rename`, `Asset.Rename`), commands that move the keyboard to a field or panel (`Outliner.NewFolder`, `Assets.ToggleDrawer`, `Assets.EditAsset`, `Asset.Edit`), the user's favorites (`Asset.ToggleFavorite`), `Edit.Undo`/`Edit.Redo` (the `undo`/`redo` tools), `Edit.AllowMcp`, `Script.Save`, `Script.OpenExternal`, `Assets.FixUpRedirectors`, the palette, console, help and the camera's held keys. While a script is stopped, only commands that look or select run (the view, the gizmo, snapping, the panels, `Bookmark.Go...`); `commands_list` says so of each |
 | Scene | `scene_entities` | The shown scene's entities in scene order, 200 at most a page from `cursor`: id, name, parent, components; `filter` by name, `component` by kind |
 | | `entity_get` | One entity by `id` or unique `name`: parent, children, world position, and each component as the Inspector's text (`COMPONENT Mesh Renderer`, then one `property value` a line; behaviors as `BEHAVIOR <type>`, scripts as `SCRIPT <ref>` with the scene file's value syntax). An instance set's entry also has its `count`, `instance_revision` and `bounds` (the box in the world round everything it places; `null` when empty) |
 | | `entity_create` | A new entity `name`, under `parent`, at `position`, with a built-in `mesh` (`cube` by default, or `sphere`, `plane`, `none`) and `components` as text (each Collider text adds a collider, in order); selected. Every text is checked before the entity is made. One step `MCP: Create <name>` |
@@ -141,8 +141,12 @@ sentence saying why; an unknown tool or a broken message is a JSON-RPC error.
 | | `script_profile` | What each script of the run costs, the costliest first, while it runs and after Stop until the next Play: `by` `script` (default; each row also names its costliest callback and entity), `callback` or `instance`; `sort` by `time` (default), `instructions` or `allocations`; only the last `ticks` (1 to 300, by script only), one `script`, at most `limit` rows (20). See "What scripts cost" below |
 | | `play` | Starts Play and the game, as the Play button does but without taking the mouse; resumes when paused |
 | | `stop`, `pause` | Stop (the editor scene is as it was) and Pause |
-| | `step` | Runs `ticks` fixed ticks (1/60 s each) of the game, then leaves it paused. A script that stops (`EDITOR_GUIDE.md`, "Stopping in a script") ends the ticks there: `stopped_at` says where, in the answers of `play` and `game_input` too, `ticks` counts those that ended, and the last tick of `runtime_ticks` is then unfinished. Until it goes on, every tool that would change something is refused with that place; reading, `script_check`, `stop` and saving a script work |
+| | `step` | Runs `ticks` fixed ticks (1/60 s each) of the game, then leaves it paused. A script that stops (`EDITOR_GUIDE.md`, "Stopping in a script") ends the ticks there: `stopped_at` and `stopped` say where and why, in the answers of `play` and `game_input` too, `ticks` counts those that ended, and the last tick of `runtime_ticks` is then unfinished. Until it goes on, every tool that would change something is refused with that place; reading, `script_check`, `stop`, saving a script and the Debugger tools work |
 | | `game_input` | `hold` actions for `ticks` ticks, `press` actions on the first, `axes` (an object of the game's axis names and values from -1000 to 1000, a stick giving -1 to 1) for all of them, and `look` (mouse x and y, `look_sensitivity` radians a unit) on the first; then lets go. The ticks run at once, between two frames; a game that was playing carries on, a paused one stays paused. The actions and axes are the game's own (`input_action` and `input_axis` in `Game.project`, `docs/PLAYER.md`); without any, `MoveForward`, `MoveBack`, `MoveLeft`, `MoveRight`, `Jump`, `Sprint`, `Fire`, `Reload`, `Interact`, `Shoulder` and the axes `move_x`, `move_y`, `look_x`, `look_y`. The fixed action names are always accepted. A `look_x` or `look_y` axis turns as a stick held there, `1000` units a second times its value. A scene with scripts and no built-in game takes it too |
+| Debugger | `debug_breakpoints` | Your breakpoints of one `script`, in place of those you set for it before: each a `line`, with a `condition` if it has one; `[]` takes them away, with no `script` everywhere. `break_on_error` also stops at script errors nothing catches. The answer says for each where it `stops_at`, or `why` it cannot, and how often it was reached. With no arguments it lists them all. See "Debugging a script" below |
+| | `debug_state` | Whether a script is stopped: `stopped` (reason, script, line, entity, callback, an error's message), the `stack` (100 functions a page from `cursor`) and the values of the function that stopped |
+| | `debug_variables` | What is in the value at `path`, `limit` (100) a page from `cursor`; without a path what the function `frame` sees |
+| | `debug_continue` | `how`: `into`, `over` and `out` answer with the new place, or that the tick finished, in the same call; `continue` goes on; `break` stops a running game at the next script line |
 | View | `viewport_capture` | The viewport as the last frame drew it: an MCP image (`type: "image"`, base64 PNG) at most `width` (at most 1024) pixels wide, and its size as text. Drawn again from the viewport's own target, so it works when the window is covered or hidden |
 | | `camera_focus` | Frames `ids` in the editor's view, as Focus Selected does; the selection is left as it was |
 
@@ -253,11 +257,41 @@ memory         of all scripts together, against its limit
 - `{"recorded": false}` with a `note`: nothing was played, no entity has a script, or the editor was started for a timed run
   (`--perf-run`) without `--perf-scripts`.
 
+### Debugging a script
+
+A client can stop the game between two lines of a script and read its values (Milestone 13). What stopping means for the editor
+is in `docs/EDITOR_GUIDE.md`, "Stopping in a script".
+
+```text
+debug_breakpoints {"script":"Scripts/Gate.lua","breakpoints":[{"line":12,"condition":"self.open == false"}]}
+play              then debug_state until it has "stopped"; or step, which answers with the stop itself
+debug_variables   {"path":"self"}
+debug_continue    {"how":"over"}      the answer has the next line, the stack and the values
+stop
+```
+
+- **Breakpoints have an owner.** A client sets and removes only its own; the user's are listed as `users_breakpoints`, and neither can take the
+  other's away. Both stop the same run, and either may go on: `breakpoint_of` in `stopped` says whose it was (`"you"`, `"the user"`):
+  on a line both have, whose has no condition or one that held. For a script error or a `break`, `asked_by` says who wanted it. All a client set, `break_on_error` and a `break`
+  not come to yet too, stays when it leaves and comes back, and goes when MCP control is turned off or another project is opened. Nothing is written to a file.
+- **`stops_at`** is the line it will stop at: a line without code goes to the next that has some. It is `null`, with `why`, for a line that
+  only runs while the script loads, or with no code from it on. `running_text_older`: the script was saved while stopped, and lines are still those of the text that runs.
+- **A condition** compares one value with a constant (`self.hp < 10`, `self.target.name == "Door"`). It runs no code. `failed` counts the times it could not
+  be compared, which do not stop; `problem` is the last reason. The counts are of the line, whoever set it. `reached` and `stopped` run since the line first got a breakpoint, for as long as it has one;
+  `failed` and `problem` start anew when anyone changes the script's breakpoints, at Play, and when scripts are reloaded.
+- **Where nothing stops:** in a coroutine (an error inside one is shown at the line that resumed it), while a script loads, and in `on_stop`.
+- **Values are only read.** Each has a `name`, a `path` to ask for it with, a `type` and a `text`; `opens` when there is something in it. `unknown` marks a name no
+  variable and no global has.
+- **Any byte.** In a `name` or `path`, a byte that is not UTF-8 is written as Lua does, `\255`, and the path works as given. A text with such bytes has them
+  written so too, with each backslash doubled, and the object's `escaped` names it (`["text"]`). `stopped_at`, refusals and the Message Log write them as in a name. `cut` names texts of which only the first 4,096 bytes are here.
+- **`debug_continue`** answers `went`: `stopped`, `tick finished` (the game is then paused; `into`, `over` and `out` run the next tick to its first script line) or `goes on`. `break` answers `asked`.
+- The Message Log has a line for every breakpoint change, step and stop, with an error's message, and says of each when it was a client that asked.
+
 ## Safety
 
 - **Only you, only this machine.** The pipe's access list lets in only the Windows user who started the editor, and it
   refuses clients on other machines (`PIPE_REJECT_REMOTE_CLIENTS`). Nothing listens on the network.
-- **Off unless you turn it on,** for one session; nothing is remembered.
+- **Off unless you turn it on,** for one session; nothing is remembered. Turned off, it takes what a client asked of the script debugger with it.
 - **One client at a time.** The pipe has one instance: a second relay is told another client is connected.
 - **Calls run between frames** on the editor's main thread; the pipe's thread only queues them. Calls of a client that
   has gone (killed, restarted, or a relay that gave up waiting) are dropped, not run, and an answer meant for one client

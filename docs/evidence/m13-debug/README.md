@@ -177,3 +177,25 @@ Faster than before is where the build puts the code, as in slice 3b (reasoned); 
 stricter; one did not build and was written anew. Two more showed code that was not needed, which is gone. The 34 others ran before those changes. Twelve were added after the review, with the tests for them, and `MCP plays on past a stop` ran again.
 
 **Not tried here:** a person at the editor (no real input), a device (the Android build has no warnings), a stop with a debugger of the C++ kind attached.
+
+# Slice 3d: the debugger over MCP
+
+Run 2026-12-27 on the same PC (Ryzen 7 5800X, RTX 3080), Release, `build-m8-windows-msvc-release`. No window was shown: the editor ran with `--hidden`, its discovery file in a scratch folder.
+
+| File | What it is |
+|---|---|
+| `mcp_output.txt` | `editor_debug_tests`, all 40 cases; the two new cases of `remote_tests`; an agent's session in the hidden editor, five times, with the PC's load before and after |
+| `mcp_mutations.py`, `mcp_mutations.txt` | Forty-nine parts of the tools broken on purpose, one at a time, and the tests that failed for each |
+
+**An agent sets a breakpoint, plays, reads a value, steps with the answer in the same call, and stops, with no window shown: met.** `an_agent_debugs_a_script_in_a_hidden_editor` does it with the real `engine_editor` and the real relay, one
+JSON-RPC line at a time: a breakpoint at `S:5` if `self.count == 3`; a second client finds it still there; Play stops there at the third look; `self.count` is 3; `over` answers with `S:6`, where it is 4; `out` answers that the tick finished; `into` runs the
+next tick to `S:4`; Stop. The Message Log then has each of these once, with who asked.
+
+**Time a call takes, with the relay and the pipe:** the longest `debug_continue` of each of five runs was 16 ms, and every other tool's 15 to 16 ms but `debug_breakpoints` (28 to 45 ms, the first call, in which the relay finds the editor). That is one frame at 60 a second: calls run
+between frames (reasoned). No target. The PC was quiet: its load was 6 to 8 % in five samples before and five after.
+
+**`command_run` with every command at a stop:** of the 154 commands 56 may run and 98 are refused. In the hidden editor 43 ran and 111 did not, 13 of them because they had nothing to act on; `game_state` was the same after each one, and nothing was unsaved.
+
+**Broken on purpose:** all 49 are noticed. Ten were added after the review, with the tests for them, and the five whose code had changed ran again; the 34 others ran before those changes. Three were not at first (who decides on errors, `out` as `over`, a text cut within a character) and made a test stricter or a new one; two did not build and were written anew. `mcp_mutations.txt` has the later result of those that ran twice.
+
+**Not tried here:** Claude Code itself as the client (the test speaks its protocol), a person and an agent at one stop (tested in the session only), a device (the Android build has no warnings).

@@ -115,6 +115,13 @@ void ScriptDebugger::forget_step()
 	arm();
 }
 
+void ScriptDebugger::forget_break()
+{
+	if (step_ != Step::Break) return;
+	step_ = Step::None;
+	arm();
+}
+
 bool ScriptDebugger::armed() const noexcept { return runtime_ && (step_ != Step::None || break_on_error_ || !breakpoints_.empty()); }
 
 void ScriptDebugger::resume(Resume how) noexcept
@@ -241,6 +248,13 @@ Result<DebugValue> ScriptDebugger::value(int frame, std::string_view path) const
 {
 	const auto read = reader();
 	return read ? read.value().value(frame, path) : read.error();
+}
+
+bool ScriptDebugger::holds(const DebugCondition& condition) const
+{
+	const auto read = reader();
+	std::string problem;
+	return read && read.value().holds(condition, problem);
 }
 
 std::optional<Value> ScriptDebugger::field(EntityId entity, std::string_view name) const

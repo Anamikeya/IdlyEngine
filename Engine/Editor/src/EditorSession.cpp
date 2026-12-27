@@ -4,6 +4,7 @@
 #include <engine/editor/EditorPrefs.hpp>
 #include <engine/editor/TreeWalk.hpp>
 #ifdef _WIN32
+#include <engine/remote/json.h>
 #include <engine/remote/pipe.h>
 #endif
 #include <engine/scripting/script_world.h>
@@ -2822,7 +2823,10 @@ Result<void> EditorSession::open_project(const std::filesystem::path &root) {
     if (const auto settings = runtime::read_project_settings(root); settings && settings.value().engine_release > runtime::current_engine_release)
         return fail(ErrorCode::InvalidState, "'" + settings.value().name + "' was saved by a newer engine (release " + std::to_string(settings.value().engine_release) +
                                                  "); this editor is release " + std::to_string(runtime::current_engine_release) + " and would lose what it does not know");
-    if (project_ != root) clear_script_breakpoints(); // They name the old project's scripts.
+    if (project_ != root) {
+        clear_script_breakpoints(); // They name the old project's scripts.
+        forget_debugging(BreakpointOwner::Agent); // Its switch too: the client may be gone, and the person has no way to turn it off.
+    }
     project_ = root;
     poses_.clear(); // Joint orders belong to the old project's models.
     // Material and effect edits belong to the old project's files.
@@ -3358,8 +3362,20 @@ std::string EditorSession::script_stop_text() const {
     const auto *stop = script_stop();
     if (!stop) return {};
     const auto name = stop->script.empty() ? std::string("a script") : stop->script.substr(stop->script.rfind('/') + 1);
-    return stop->line > 0 ? name + ":" + std::to_string(stop->line) : name;
+    return remote::escape_bytes(stop->line > 0 ? name + ":" + std::to_string(stop->line) : name, false);
 }
+std::string EditorSession::script_stop_line() const {
+    const auto *stop = script_stop();
+    if (!stop) return {};
+    const auto by = stopped_by();
+    std::string line = script_stop_text() + " (" + scripting::to_string(stop->reason);
+    if (by.size() == 1 && by.front() == BreakpointOwner::Agent)
+        line += stop->reason == scripting::StopReason::Error ? ", break set over MCP" : stop->reason == scripting::StopReason::Break ? " asked for over MCP" : " set over MCP";
+    line += ")";
+    if (!stop->message.empty()) line += ": " + remote::escape_bytes(remote::cut_text(stop->message, scripting::max_debug_text), false);
+    return line;
+}
+std::vector<EditorSession::BreakpointOwner> EditorSession::stopped_by() const { return script_stop() ? stopped_by_ : std::vector<BreakpointOwner>{}; }
 Result<void> EditorSession::not_stopped() const {
     if (script_stop()) return fail(ErrorCode::InvalidState, "stopped at " + script_stop_text() + "; continue or stop first");
     return {};
@@ -3367,6 +3383,7 @@ Result<void> EditorSession::not_stopped() const {
 void EditorSession::attach_debugger() {
     debugger_.attach(play_ && play_->scripts() ? &play_->scripts()->runtime() : nullptr);
     pause_after_ = reload_waits_ = input_dropped_ = false;
+    break_asked_ = {}; // attach() forgot it.
     place_breakpoints();
 }
 void EditorSession::replace_run(std::unique_ptr<runtime::PlaySession> next) {
@@ -3386,6 +3403,20 @@ void EditorSession::replace_run(std::unique_ptr<runtime::PlaySession> next) {
     attach_debugger();
 }
 void EditorSession::note_stop() {
+    ++script_stops_;
+    stopped_by_.clear();
+    std::array<bool, breakpoint_owners> by{};
+    if (const auto *stop = script_stop(); stop && stop->reason == scripting::StopReason::Breakpoint) {
+        for (const auto &[wanted, place, use, owner] : script_breakpoints(stop->script).points) {
+            if (place.line != stop->line || by[std::size_t(owner)]) continue;
+            const auto condition = scripting::DebugCondition::parse(wanted.condition); // Fails for none.
+            by[std::size_t(owner)] = wanted.condition.empty() || (condition && debugger_.holds(condition.value()));
+        }
+    } else if (stop && stop->reason == scripting::StopReason::Error) by = break_on_error_;
+    else if (stop && stop->reason == scripting::StopReason::Break) by = break_asked_;
+    for (std::size_t owner = 0; owner < breakpoint_owners; ++owner)
+        if (by[owner]) stopped_by_.push_back(BreakpointOwner(owner));
+    break_asked_ = {}; // Any stop is the end of a break asked for.
     transaction_depth_ = 0; drag_start_.clear(); // A drag in the run ends where it is.
     collect_script_messages(); // What was printed on the way here.
     reconcile(); // Entities may have gone earlier in the tick.
@@ -3397,6 +3428,7 @@ Result<EditorSession::ScriptWent> EditorSession::continue_script(scripting::Resu
         if (auto can = can_debug(); !can) return can.error();
         if (!play_->paused()) return fail(ErrorCode::InvalidState, "The game is running; pause it, or break into a script, before stepping");
         debugger_.step_next();
+        break_asked_ = {}; // The step takes its place.
         if (auto stepped = step(); !stepped) return stepped.error();
         return script_stop() ? ScriptWent::Stopped : ScriptWent::TickFinished;
     }
@@ -3423,21 +3455,29 @@ Result<void> EditorSession::can_debug() {
     if (!play_->scripts()) return fail(ErrorCode::InvalidState, "No script runs in this scene");
     return tick_fiber_.prepare();
 }
-Result<void> EditorSession::break_script() {
+Result<void> EditorSession::break_script(BreakpointOwner owner) {
     if (auto free = not_stopped(); !free) return free;
     if (auto can = can_debug(); !can) return can;
     debugger_.break_next();
+    break_asked_[std::size_t(owner)] = true;
     return {};
 }
 void EditorSession::pause_when_finished() {
     if (script_stop()) pause_after_ = true;
 }
-Result<EditorSession::BreakpointReport> EditorSession::set_script_breakpoints(std::string_view script, std::vector<ScriptBreakpoint> wanted) {
+void EditorSession::set_break_on_script_error(bool on, BreakpointOwner owner) {
+    break_on_error_[std::size_t(owner)] = on;
+    debugger_.set_break_on_error(std::ranges::find(break_on_error_, true) != break_on_error_.end());
+}
+Result<EditorSession::BreakpointReport> EditorSession::set_script_breakpoints(std::string_view script, std::vector<ScriptBreakpoint> wanted, BreakpointOwner owner) {
     auto source = scripting::package_loader(packages())(script);
     std::string name = source ? source.value().name : std::string(script);
     if (wanted.empty()) { // Also of a script that is gone, by the name it had.
-        breakpoints_.erase(name);
-        place_breakpoints(name);
+        if (const auto known = breakpoints_.find(name); known != breakpoints_.end()) {
+            known->second[std::size_t(owner)].clear();
+            if (std::ranges::all_of(known->second, [](const auto &list) { return list.empty(); })) breakpoints_.erase(known);
+            place_breakpoints(name);
+        }
         return script_breakpoints(name);
     }
     if (auto ready = tick_fiber_.prepare(); !ready) return ready.error();
@@ -3447,13 +3487,22 @@ Result<EditorSession::BreakpointReport> EditorSession::set_script_breakpoints(st
         if (point.condition.empty()) continue;
         if (auto parsed = scripting::DebugCondition::parse(point.condition); !parsed) return parsed.error();
     }
-    breakpoints_.insert_or_assign(name, std::move(wanted));
+    breakpoints_[name][std::size_t(owner)] = std::move(wanted);
     place_breakpoints(name);
     return script_breakpoints(name);
 }
 void EditorSession::clear_script_breakpoints() {
     breakpoints_.clear();
     debugger_.clear_breakpoints();
+}
+void EditorSession::clear_script_breakpoints(BreakpointOwner owner) {
+    for (const auto &name : scripts_with_breakpoints()) (void)set_script_breakpoints(name, {}, owner); // Taking away never fails.
+}
+void EditorSession::forget_debugging(BreakpointOwner owner) {
+    clear_script_breakpoints(owner);
+    set_break_on_script_error(false, owner);
+    break_asked_[std::size_t(owner)] = false;
+    if (std::ranges::find(break_asked_, true) == break_asked_.end()) debugger_.forget_break();
 }
 std::vector<std::string> EditorSession::scripts_with_breakpoints() const {
     std::vector<std::string> names;
@@ -3481,26 +3530,28 @@ EditorSession::BreakpointReport EditorSession::script_breakpoints(std::string_vi
         module = !info || info.value().callbacks.empty();
     }
     const auto uses = debugger_.uses(script);
-    for (const auto &point : known->second) {
-        auto &placed = report.points.emplace_back(PlacedBreakpoint{point, {}, {}});
-        if (!lines) continue;
-        placed.place = lines.value().place(point.line, module);
-        const auto use = std::ranges::find(uses, placed.place.line, &scripting::BreakpointUse::line);
-        if (placed.place.line && use != uses.end()) placed.use = *use;
-    }
+    for (std::size_t owner = 0; owner < breakpoint_owners; ++owner)
+        for (const auto &point : known->second[owner]) {
+            auto &placed = report.points.emplace_back(PlacedBreakpoint{point, {}, {}, BreakpointOwner(owner)});
+            if (!lines) continue;
+            placed.place = lines.value().place(point.line, module);
+            const auto use = std::ranges::find(uses, placed.place.line, &scripting::BreakpointUse::line);
+            if (placed.place.line && use != uses.end()) placed.use = *use;
+        }
     return report;
 }
 void EditorSession::place_breakpoints(std::string_view script) {
     std::vector<int> lines;
     std::multimap<int, scripting::DebugCondition> conditions;
     std::set<int> always;
-    for (const auto &[wanted, place, use] : script_breakpoints(script).points) {
+    const auto report = script_breakpoints(script);
+    for (const auto &[wanted, place, use, owner] : report.points) {
         if (!place.line) continue;
         lines.push_back(place.line);
         if (wanted.condition.empty()) always.insert(place.line);
         else if (auto condition = scripting::DebugCondition::parse(wanted.condition)) conditions.emplace(place.line, std::move(condition.value()));
     }
-    for (const int line : always) conditions.erase(line); // Of two on one line, one that always stops is enough.
+    for (const int line : always) conditions.erase(line); // Of two on one line, whoever's, one that always stops is enough.
     debugger_.set_breakpoints(script, std::move(lines), std::move(conditions));
 }
 void EditorSession::place_breakpoints() {

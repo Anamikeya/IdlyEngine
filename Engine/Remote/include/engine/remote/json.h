@@ -54,6 +54,12 @@ private:
 
 // The text of a JSON string, quotes included.
 std::string json_quote(std::string_view text);
+bool is_utf8(std::string_view text);
+// The front of the text, at most so many bytes (4 or more) and not ending within a UTF-8 character.
+std::string_view cut_text(std::string_view text, std::size_t at_most);
+// The text with every byte that is no part of a UTF-8 character as Lua writes it, \ddd, where JSON could only have U+FFFD.
+// `backslashes`: each backslash doubled too, so that the text can be told from one that held "\255" as it stands.
+std::string escape_bytes(std::string_view text, bool backslashes);
 // A number as JsonWriter::number writes it.
 std::string json_number(double value);
 std::string json_number(float value);

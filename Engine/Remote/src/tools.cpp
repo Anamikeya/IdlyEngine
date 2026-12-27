@@ -273,6 +273,46 @@ constexpr std::array tools{
              R"("limit":{"type":"integer","minimum":1,"maximum":200,"description":"At most this many rows (default 20)."})"
              R"(},"additionalProperties":false})",
              false, true},
+    // ---- Debugger (Milestone 13) ----
+    ToolSpec{"debug_breakpoints", "Debugger",
+             "Sets the lines of one script where Play stops, in place of those you set for it before; the user's own breakpoints "
+             "stay. The answer says for each the line it will stop at (one without code goes to the next that has some), or why it "
+             "cannot, and how often it was reached. With no arguments it only lists them. Can also stop at script errors nothing catches.",
+             R"({"type":"object","properties":{)"
+             R"("script":{"type":"string","description":"The script or module: its path (\"Scripts/Gate.lua\"), hex id or name (\"/Game/Scripts/Gate\")."},)"
+             R"("breakpoints":{"type":"array","maxItems":200,"items":{"type":"object","properties":{)"
+             R"("line":{"type":"integer","minimum":1,"maximum":10000000},)"
+             R"("condition":{"type":"string"})"
+             R"(},"required":["line"],"additionalProperties":false},"description":"All your breakpoints of the script; [] takes them away, and with no script all of yours. condition compares one value with a constant, such as self.hp < 10 or self.target.name == \"Door\"; without one it stops every time."},)"
+             R"("break_on_error":{"type":"boolean","description":"Stop where a script error happens that no pcall catches, before its values are gone. Stays until changed; off at first."})"
+             R"(},"additionalProperties":false})",
+             true, true},
+    ToolSpec{"debug_state", "Debugger",
+             "Whether a script is stopped: where, why, for which entity and callback, the functions that run (frame 0 is the "
+             "one that stopped) and frame 0's values. While the game plays, ask again until it stops.",
+             R"({"type":"object","properties":{)"
+             R"("cursor":{"type":"integer","minimum":0,"maximum":1000000,"description":"The frame the stack starts at: the cursor a previous call returned (default 0)."})"
+             R"(},"additionalProperties":false})",
+             false, true},
+    ToolSpec{"debug_variables", "Debugger",
+             "What is in one value of a stopped script, a page at a time: the fields of a table, or with no path what the function "
+             "sees (its locals, its variables from outside, the script's globals). Only reads: no code of the script runs.",
+             R"({"type":"object","properties":{)"
+             R"("path":{"type":"string","description":"The value as a script names it (self.target, list[3]), or a path another answer gave."},)"
+             R"("frame":{"type":"integer","minimum":0,"maximum":1000000,"description":"The function, numbered as in debug_state (default 0, the one that stopped)."},)"
+             R"("cursor":{"type":"integer","minimum":0,"description":"Where the page starts: the cursor a previous call returned (default 0)."},)"
+             R"("limit":{"type":"integer","minimum":1,"maximum":200,"description":"At most this many values (default 100)."})"
+             R"(},"additionalProperties":false})",
+             false, true},
+    ToolSpec{"debug_continue", "Debugger",
+             "Goes on with a stopped script. into, over and out stop again at a script's next line, and the answer has the new "
+             "place as debug_state gives it, or says that the tick finished, which leaves the game paused; on a paused game they run "
+             "the next tick up to its first script line. continue goes on; break stops a running game at the next script line. "
+             "After those two ask debug_state.",
+             R"({"type":"object","properties":{)"
+             R"("how":{"type":"string","enum":["continue","into","over","out","break"],"description":"over does not stop inside functions the line calls; out stops after this function returned."})"
+             R"(},"required":["how"],"additionalProperties":false})",
+             true, true},
     // ---- View ----
     ToolSpec{"viewport_capture", "View", "The viewport as a PNG image, at most 1024 pixels wide.",
              R"({"type":"object","properties":{)"

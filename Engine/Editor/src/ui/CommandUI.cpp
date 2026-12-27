@@ -909,20 +909,16 @@ std::string EditorUI::ragdoll_fields() const {
            " ragdolls_on=" + std::to_string(session.view_flags.ragdolls ? 1 : 0);
 }
 void EditorUI::go_on_from_stop() {
-    stop_shown.clear(); // The same line again is another stop.
     const auto went = session.continue_script(scripting::Resume::Continue);
     if (!went) log_error(went.error().message);
     else if (went.value() == EditorSession::ScriptWent::TickFinished) log("Tick finished; the game is paused");
     else if (went.value() == EditorSession::ScriptWent::GoesOn) log("Continued");
 }
 void EditorUI::watch_script_stop() {
-    const auto *stop = session.script_stop();
-    if (!stop) { stop_shown.clear(); return; }
-    const auto place = session.script_stop_text() + " (" + scripting::to_string(stop->reason) + ")";
-    if (stop_shown == place) return;
-    stop_shown = place;
+    if (!session.script_stop() || std::exchange(stops_seen, session.script_stops()) == session.script_stops()) return;
     if (game_input.captured) free_mouse();
-    log(Severity::Info, "Stopped at " + place + (stop->message.empty() ? std::string() : ": " + stop->message), LogLink{});
+    if (std::exchange(stops_logged, stops_seen) == stops_seen) return; // An MCP tool's line said it.
+    log(Severity::Info, "Stopped at " + session.script_stop_line(), LogLink{});
 }
 void EditorUI::ragdoll_selected() {
     std::size_t fell = 0, stood = 0;

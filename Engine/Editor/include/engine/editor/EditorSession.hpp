@@ -637,7 +637,12 @@ public:
     // play(), pause(), step(), assets, packaging, ragdolls. Those without an answer do nothing: imports wait, game() and
     // animation_controls() are null, input is dropped, and running scripts are reloaded once the tick has ended.
     const scripting::DebugStop *script_stop() const; // Null while none is stopped.
-    std::string script_stop_text() const;            // "Gate:12"; empty while none is.
+    // The two texts of a stop are empty while none is, and UTF-8 whatever the script's name and error hold (remote::escape_bytes).
+    std::string script_stop_text() const; // "Gate:12".
+    // For the Message Log: "Gate:12 (breakpoint)", "Gate:12 (script error): the message". A stop that only an agent asked for says
+    // so: "breakpoint set over MCP", "break asked for over MCP", "script error, break set over MCP".
+    std::string script_stop_line() const;
+    std::uint64_t script_stops() const { return script_stops_; } // How many there were: another number is another stop, at the same line too.
     // The refusal above.
     Result<void> not_stopped() const;
     enum class ScriptWent : std::uint8_t {
@@ -648,12 +653,16 @@ public:
     // Goes on with a stopped script. A step (Into, Over, Out) also starts the next tick of a paused game that is not
     // stopped, up to its first script line. Not Abort: that is stop() and restart().
     Result<ScriptWent> continue_script(scripting::Resume how);
-    // Stops at the next line any script of the run runs: this tick, or the next one that has any.
-    Result<void> break_script();
     // While stopped: the game pauses once the tick has ended, for a host that asked for ticks and then a pause.
     void pause_when_finished();
-    // Errors of scripts that nothing catches stop them, where they happened. Off at first.
-    void set_break_on_script_error(bool on) { debugger_.set_break_on_error(on); }
+    // Whose a breakpoint is, or a break asked for: the person's at the editor, or an agent's (over MCP). Each has a list and a switch of their own
+    // and stops the same run; either may go on from the other's stop.
+    enum class BreakpointOwner : std::uint8_t { Person, Agent };
+    // Stops at the next line any script of the run runs: this tick, or the next one that has any.
+    Result<void> break_script(BreakpointOwner owner = BreakpointOwner::Person);
+    // Errors of scripts that nothing catches stop them, where they happened, while either asks for it. Off at first.
+    void set_break_on_script_error(bool on, BreakpointOwner owner = BreakpointOwner::Person);
+    bool break_on_script_error(BreakpointOwner owner) const { return break_on_error_[std::size_t(owner)]; }
     // For reading a stopped script: its stack and values.
     const scripting::ScriptDebugger &script_debugger() const { return debugger_; }
 
@@ -667,22 +676,29 @@ public:
     struct PlacedBreakpoint {
         ScriptBreakpoint wanted;
         scripting::ScriptLines::Place place; // Where it stops, or why it cannot; Nowhere for a text that has a problem.
-        scripting::BreakpointUse use;        // Of that line, since the breakpoints were placed.
+        scripting::BreakpointUse use;        // Of that line, whoever's breakpoints it has.
+        BreakpointOwner owner = BreakpointOwner::Person;
     };
     struct BreakpointReport {
         std::string script; // By package name.
-        std::vector<PlacedBreakpoint> points; // As they were given.
+        std::vector<PlacedBreakpoint> points; // As they were given, the person's first.
         // The script runs another text than its file has now (one that did not load, or waits for the tick's end): "the
         // running text is older". The places are the running text's.
         bool running_text_older = false;
         std::string problem; // Why no line can be judged: the script is gone, or its text is no Lua.
     };
-    // Of one script or module, in place of those it had; none takes them away, also from a script whose file is gone (by the
-    // name scripts_with_breakpoints() gives). Otherwise its name in any form a script can be named by.
-    Result<BreakpointReport> set_script_breakpoints(std::string_view script, std::vector<ScriptBreakpoint>);
-    BreakpointReport script_breakpoints(std::string_view script) const; // By package name.
-    std::vector<std::string> scripts_with_breakpoints() const;
-    void clear_script_breakpoints();
+    // The owner's of one script or module, in place of those of theirs it had; none takes them away, also from a script whose
+    // file is gone (by the name scripts_with_breakpoints() gives). Otherwise its name in any form a script can be named by.
+    Result<BreakpointReport> set_script_breakpoints(std::string_view script, std::vector<ScriptBreakpoint>, BreakpointOwner owner = BreakpointOwner::Person);
+    BreakpointReport script_breakpoints(std::string_view script) const; // Everyone's; by package name.
+    std::vector<std::string> scripts_with_breakpoints() const; // Anyone's.
+    void clear_script_breakpoints(); // Everyone's.
+    void clear_script_breakpoints(BreakpointOwner owner);
+    // All the owner asked for that could still stop a run: the breakpoints, the switch for errors and a break not come to yet.
+    void forget_debugging(BreakpointOwner owner);
+    // Who asked for the stop there is: whose breakpoint has no condition or one that holds, who breaks on errors, or who asked
+    // for the break. None for a step.
+    std::vector<BreakpointOwner> stopped_by() const;
     // What the last frame drew of the horde (Milestone 9); nothing outside Play.
     runtime::HordeDrawStats horde_drawn() const;
     std::string horde_clip(EntityId spawner, horde::Clip kind) const;
@@ -1153,7 +1169,11 @@ private:
     void place_breakpoints();
     void place_breakpoints(std::string_view script);
     void place_breakpoints_if_changed();
-    std::map<std::string, std::vector<ScriptBreakpoint>, std::less<>> breakpoints_;
+    static constexpr std::size_t breakpoint_owners = 2;
+    std::map<std::string, std::array<std::vector<ScriptBreakpoint>, breakpoint_owners>, std::less<>> breakpoints_; // By script, then owner; never all empty.
+    std::array<bool, breakpoint_owners> break_on_error_{}, break_asked_{}; // The latter until the next stop.
+    std::uint64_t script_stops_ = 0;
+    std::vector<BreakpointOwner> stopped_by_; // Of the latest stop.
     std::uint64_t texts_placed_ = 0; // The runtime's texts_revision() they were placed by.
     // For the end of the stopped tick: a pause asked for, a reload that waits, input that was dropped.
     bool pause_after_ = false, reload_waits_ = false, input_dropped_ = false;

@@ -61,6 +61,34 @@ std::string json_quote(std::string_view text) {
     append_quoted(out, text);
     return out;
 }
+bool is_utf8(std::string_view text) {
+    for (std::size_t i = 0; i < text.size();) {
+        const std::size_t length = static_cast<unsigned char>(text[i]) < 0x80 ? 1 : utf8_sequence(text.substr(i));
+        if (!length) return false;
+        i += length;
+    }
+    return true;
+}
+std::string_view cut_text(std::string_view text, std::size_t at_most) {
+    if (text.size() <= at_most) return text;
+    std::size_t end = at_most;
+    while (end > at_most - 3 && (static_cast<unsigned char>(text[end]) & 0xc0) == 0x80) --end;
+    return text.substr(0, end);
+}
+std::string escape_bytes(std::string_view text, bool backslashes) {
+    std::string out;
+    for (std::size_t i = 0; i < text.size();) {
+        const auto u = static_cast<unsigned char>(text[i]);
+        const std::size_t length = u < 0x80 ? 1 : utf8_sequence(text.substr(i));
+        if (!length) out += '\\', out += std::to_string(u); // Three digits: it is 128 or more.
+        else {
+            if (backslashes && u == '\\') out += '\\';
+            out += text.substr(i, length);
+        }
+        i += length ? length : 1;
+    }
+    return out;
+}
 std::string json_number(double value) { return shortest(value); }
 std::string json_number(float value) { return shortest(value); }
 
