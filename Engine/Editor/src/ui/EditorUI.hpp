@@ -241,6 +241,13 @@ struct EditorUI {
     bool tip_small_button(const char *label, const char *tooltip);
     void cheat_sheet_overlay();
     bool playing() const { return session.play_state() != PlayState::Editing; }
+    // A script is stopped half way through a tick (Milestone 13): the run is only looked at until it goes on.
+    bool stopped() const { return session.script_stop() != nullptr; }
+    void go_on_from_stop();
+    // After each update: a new stop gives the mouse back and says where it is.
+    void watch_script_stop();
+    std::string stop_shown;
+    std::string running_text(const scripting::Value &value) const;
     // Creates and selects an entity in one command, so it is one undo step.
     void spawn(const char *label, Components c, Transform t = {{0,0.5,0}, {}, {1,1,1}}, EntityId parent = 0);
     static Transform aimed(Vec3 position, double pitch_degrees, double yaw_degrees);
@@ -382,8 +389,10 @@ struct EditorUI {
     void finish_imports();
     void viewport();
     // The game's HUD, and the choices it offers: a click on the view starts or resumes and takes the mouse.
-    void game_overlay(gameplay::Game &game, ImVec2 origin, ImVec2 size, bool hovered);
+    void game_overlay(const gameplay::Game &game, ImVec2 origin, ImVec2 size, bool hovered);
     void stop_play();
+    // The HUD's Restart: a new game, started at once, with the mouse. While a script is stopped too.
+    void restart_game();
     // Screen position of a world point in the current frame; empty behind the camera.
     std::optional<ImVec2> project(glm::dvec3 p, ImVec2 origin, ImVec2 size) const;
     // Collider wireframes from the physics bridge, drawn over the image without depth testing (contract C-4a).
@@ -491,7 +500,7 @@ struct EditorUI {
     // Gives the mouse back to the editor. The game, if it is running, gets no more input until it is taken again.
     void free_mouse();
     // The game has the view: its camera, its HUD, and no gizmo or picking.
-    bool possessed() const { return session.game() && !session.ejected(); }
+    bool possessed() const { return session.shown_game() && !session.ejected(); }
     // ---- Panels and layouts ----
     bool show_toolbar = true, show_hierarchy = true, show_inspector = true, show_lighting = true, show_material = true, show_assets = true, show_console = true;
     // The Animation panel floats, closed until asked for: the right-hand dock's tabs would no longer fit.

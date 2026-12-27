@@ -167,6 +167,7 @@ struct ScriptRuntime::Impl {
 		bool about = false;       // Uses coroutines (ScriptProfile::about).
 		int row = 0;              // The recorder's, while it records.
 		std::uint32_t callbacks = 0; // info.callbacks, as bits of callback_index().
+		std::string text;            // While texts are kept.
 	};
 	struct Instance {
 		std::string script;
@@ -226,6 +227,10 @@ struct ScriptRuntime::Impl {
 	DebugEvents watched = DebugEvents::None;
 	std::uint64_t debug_events = 0;
 	bool aborting = false; // abort_calls().
+	bool held = false;     // The debugger stopped the script that runs.
+	bool keep_texts = false;
+	std::map<std::string, std::string, std::less<>> module_texts; // Of those run last, while texts are kept.
+	std::uint64_t texts_revision = 0;
 	bool looked_at = false; // While the debugger is told of something: nothing may be made in the state.
 
 	Impl(ScriptLoader script_loader, RuntimeLimits runtime_limits, std::uint64_t seed, ScriptHost* world_host)
@@ -1359,6 +1364,27 @@ struct ScriptRuntime::Impl {
 			~Uses() { seen = seen || outer; }
 		} uses{coroutine_seen};
 		if (auto failed = compile(source.value())) throw std::runtime_error(failed->located());
+		// Its text is the running one from here on, as its top level can be stopped in; if that fails, what ran before still does.
+		struct Text {
+			Impl& r;
+			const std::string& name;
+			std::optional<std::string> before{};
+			bool ran = false;
+			~Text()
+			{
+				if (!r.keep_texts || ran) return;
+				const auto kept = r.module_texts.find(name);
+				if (before) kept->second.swap(*before);
+				else r.module_texts.erase(kept);
+				++r.texts_revision;
+			}
+		} text{*this, canonical};
+		if (keep_texts) {
+			const auto [kept, first] = module_texts.try_emplace(canonical);
+			if (!first) text.before = std::move(kept->second);
+			kept->second = std::move(source.value().text);
+			++texts_revision;
+		}
 		requiring.push_back(canonical);
 		struct Pop {
 			std::vector<std::string>& stack;
@@ -1369,6 +1395,7 @@ struct ScriptRuntime::Impl {
 		sol::object result = sol::stack::pop<sol::object>(L);
 		if (result.get_type() == sol::type::lua_nil) result = sol::make_object(lua, true);
 		modules.emplace(canonical, result);
+		text.ran = true;
 		if (coroutine_seen) coroutine_modules.insert(canonical);
 		else coroutine_modules.erase(canonical);
 		return result;
@@ -1390,7 +1417,8 @@ struct ScriptRuntime::Impl {
 		meta.push(); // attach() puts it on every instance, and a script reaches it with getmetatable(self).
 		engine_lua_lock_gc(lua.lua_state(), -1);
 		lua_pop(lua.lua_state(), 1);
-		scripts[script.name] = LoadedScript{info, cls, meta, about, row, callback_bits(info)};
+		scripts[script.name] = LoadedScript{info, cls, meta, about, row, callback_bits(info), keep_texts ? script.text : std::string()};
+		if (keep_texts) ++texts_revision;
 		return info;
 	}
 
@@ -1485,6 +1513,7 @@ struct ScriptRuntime::Impl {
 		loaded.callbacks = callback_bits(loaded.info);
 		loaded.instance_meta["__index"] = cls;
 		loaded.about = about;
+		if (keep_texts) loaded.text = source.text, ++texts_revision;
 		if (recorder.on()) recorder.restart(loaded.row);
 		return loaded.info;
 	}
@@ -1623,6 +1652,12 @@ struct ScriptRuntime::Impl {
 	}
 };
 
+namespace {
+
+Error stopped_error(const char* what) { return fail(ErrorCode::InvalidState, std::string(what) + ": a script is stopped in the debugger"); }
+
+} // namespace
+
 ScriptRuntime::ScriptRuntime(ScriptLoader loader, RuntimeLimits limits, std::uint64_t random_seed, ScriptHost* host)
 	: impl_(std::make_unique<Impl>(std::move(loader), limits, random_seed, host))
 {
@@ -1633,7 +1668,11 @@ ScriptRuntime::~ScriptRuntime()
 	if (impl_->debugger) impl_->debugger->on_runtime_gone();
 }
 
-Result<ScriptInfo> ScriptRuntime::load(std::string_view name) { return impl_->load(name); }
+Result<ScriptInfo> ScriptRuntime::load(std::string_view name)
+{
+	if (impl_->held) return stopped_error("cannot load a script");
+	return impl_->load(name);
+}
 
 std::vector<std::string> ScriptRuntime::loaded() const
 {
@@ -1644,15 +1683,21 @@ std::vector<std::string> ScriptRuntime::loaded() const
 	return names;
 }
 
-Result<void> ScriptRuntime::reload(std::string_view name) { return impl_->reload(name); }
+Result<void> ScriptRuntime::reload(std::string_view name)
+{
+	if (impl_->held) return stopped_error("cannot reload a script");
+	return impl_->reload(name);
+}
 
 Result<void> ScriptRuntime::attach(EntityId entity, std::string_view script, std::span<const PropertyOverride> overrides)
 {
+	if (impl_->held) return stopped_error("cannot give an entity a script");
 	return impl_->attach(entity, script, overrides);
 }
 
 void ScriptRuntime::detach(EntityId entity)
 {
+	if (impl_->held) return;
 	if (const auto found = impl_->instances.find(entity); found != impl_->instances.end()) impl_->forget(found->second);
 	impl_->instances.erase(entity);
 	impl_->starved.erase(entity);
@@ -1676,6 +1721,7 @@ std::vector<EntityId> ScriptRuntime::instances() const
 
 void ScriptRuntime::begin_tick()
 {
+	if (impl_->held) return;
 	++impl_->tick_serial;
 	if (impl_->recorder.on()) impl_->recorder.begin_tick(impl_->tick_serial, impl_->tick_used);
 	impl_->tick_running = true;
@@ -1689,6 +1735,7 @@ std::uint64_t ScriptRuntime::tick_instructions() const noexcept { return impl_->
 
 std::size_t ScriptRuntime::call(std::string_view callback, std::span<const Value> args)
 {
+	if (impl_->held) return 0;
 	// The instances there were when the call began: one a script attaches meanwhile (a spawned copy) waits for the next.
 	// Entity order, but those a spent tick skipped go first, the longest waiting first: while the scripts run over their
 	// tick's budget, each instance still gets its turn.
@@ -1712,11 +1759,15 @@ std::size_t ScriptRuntime::call(std::string_view callback, std::span<const Value
 
 bool ScriptRuntime::call(EntityId entity, std::string_view callback, std::span<const Value> args)
 {
+	if (impl_->held) return false;
 	const auto found = impl_->instances.find(entity);
 	return found != impl_->instances.end() && impl_->call(entity, found->second, callback, Impl::callback_index(callback), args, false);
 }
 
-void ScriptRuntime::record(bool on, RecordClock clock) { impl_->record(on, clock); }
+void ScriptRuntime::record(bool on, RecordClock clock)
+{
+	if (!impl_->held) impl_->record(on, clock);
+}
 
 ScriptCosts ScriptRuntime::costs(std::size_t recent_ticks) const { return costs(CostsScope{recent_ticks}); }
 
@@ -1766,6 +1817,27 @@ void ScriptRuntime::clear_abort()
 }
 
 bool ScriptRuntime::aborting() const noexcept { return impl_->aborting; }
+
+void ScriptRuntime::hold(bool stopped)
+{
+	if (stopped == std::exchange(impl_->held, stopped) || !impl_->recorder.on()) return;
+	if (stopped) impl_->recorder.hold();
+	else impl_->recorder.go_on();
+}
+
+bool ScriptRuntime::held() const noexcept { return impl_->held; }
+
+void ScriptRuntime::keep_texts() noexcept { impl_->keep_texts = true; }
+
+ScriptRuntime::RunningText ScriptRuntime::text_of(std::string_view name) const
+{
+	if (!impl_->keep_texts) return {};
+	if (const auto script = impl_->scripts.find(std::string(name)); script != impl_->scripts.end()) return {&script->second.text, false};
+	if (const auto module = impl_->module_texts.find(name); module != impl_->module_texts.end()) return {&module->second, true};
+	return {};
+}
+
+std::uint64_t ScriptRuntime::texts_revision() const noexcept { return impl_->texts_revision; }
 
 bool ScriptRuntime::push_self(EntityId entity) const
 {

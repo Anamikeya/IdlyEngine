@@ -56,7 +56,8 @@ void EditorUI::animation_panel() {
     std::string problem;
     const auto clips = session.clip_set(id, &problem);
     if (!problem.empty()) ImGui::TextColored({0.95f, 0.75f, 0.3f, 1}, "%s", problem.c_str());
-    auto &system = session.animation();
+    const auto &system = session.animation();
+    auto *controls = session.animation_controls(); // Null while a script is stopped: the panel then only shows.
     const auto status = clips ? system.status(id) : std::nullopt;
     if (!clips || !status) {
         if (clips) ImGui::TextDisabled("Starting...");
@@ -69,16 +70,18 @@ void EditorUI::animation_panel() {
         ImGui::TextColored({0.95f, 0.75f, 0.3f, 1}, "%s", !session.view_flags.animations ? "Animations are off in the viewport (View > Play Animations). Scrubbing still works."
                                                                                        : "This animator's preview is off. Scrubbing still works.");
     const auto quiet = [this](const Result<void> &r) { if (!r) log_error(r.error().message); };
+    if (!controls) ImGui::TextColored({0.95f, 0.75f, 0.3f, 1}, "Stopped at %s: the animations can only be looked at.", session.script_stop_text().c_str());
+    ImGui::BeginDisabled(!controls);
     // ---- Transport and timeline ----
     const bool running = !status->paused;
-    if (tip_button(running ? "Pause" : "Play", running ? "Hold the animation where it is" : "Play on from here")) quiet(system.set_paused(id, running));
+    if (tip_button(running ? "Pause" : "Play", running ? "Hold the animation where it is" : "Play on from here")) quiet(controls->set_paused(id, running));
     mark("Animation.PlayPause");
     ImGui::SameLine();
     if (tip_button("Restart", "Play the authored clip again from its start time")) {
         if (!authored.clip.empty() && clips->find(authored.clip)) {
-            quiet(system.play(id, authored.clip, 0, authored.loop));
-            quiet(system.set_time(id, authored.start_time));
-            quiet(system.set_paused(id, false));
+            quiet(controls->play(id, authored.clip, 0, authored.loop));
+            quiet(controls->set_time(id, authored.start_time));
+            quiet(controls->set_paused(id, false));
         }
     }
     mark("Animation.Restart");
@@ -92,8 +95,8 @@ void EditorUI::animation_panel() {
         ImGui::SetNextItemWidth(-FLT_MIN);
         if (ImGui::SliderFloat("##time", &t, 0, float(std::max(status->duration, 1e-3)), label, ImGuiSliderFlags_AlwaysClamp)) {
             // Scrubbing holds the animation where it is put.
-            quiet(system.set_paused(id, true));
-            quiet(system.set_time(id, t));
+            quiet(controls->set_paused(id, true));
+            quiet(controls->set_time(id, t));
         }
         mark("Animation.Timeline");
         // The clip's events as ticks along the timeline.
@@ -127,12 +130,12 @@ void EditorUI::animation_panel() {
             if (param.type == assets::AnimParamType::Float) {
                 float v = float(param.value);
                 ImGui::SetNextItemWidth(px(110));
-                if (ImGui::DragFloat(param.name.c_str(), &v, 0.02f, 0, 0, "%.2f")) quiet(system.set_param(id, param.name, double(v)));
+                if (ImGui::DragFloat(param.name.c_str(), &v, 0.02f, 0, 0, "%.2f")) quiet(controls->set_param(id, param.name, double(v)));
             } else if (param.type == assets::AnimParamType::Bool) {
                 bool v = param.value != 0;
-                if (ImGui::Checkbox(param.name.c_str(), &v)) quiet(system.set_param(id, param.name, v));
+                if (ImGui::Checkbox(param.name.c_str(), &v)) quiet(controls->set_param(id, param.name, v));
             } else {
-                if (ImGui::SmallButton(param.name.c_str())) quiet(system.trigger(id, param.name));
+                if (ImGui::SmallButton(param.name.c_str())) quiet(controls->trigger(id, param.name));
                 ImGui::SetItemTooltip("Fire the trigger: the next update uses it or drops it");
                 if (param.value != 0) { ImGui::SameLine(); ImGui::TextDisabled("(set)"); }
             }
@@ -149,7 +152,7 @@ void EditorUI::animation_panel() {
                 const bool current = state.name == graph->state;
                 if (current) ImGui::PushStyleColor(ImGuiCol_Text, live);
                 ImGui::PushID(state.name.c_str());
-                if (ImGui::SmallButton(state.name.c_str())) quiet(system.set_state(id, state.name));
+                if (ImGui::SmallButton(state.name.c_str())) quiet(controls->set_state(id, state.name));
                 ImGui::SetItemTooltip("Fade to this state over the graph's blend. Only the preview, or the run, changes.");
                 ImGui::PopID();
                 if (current) ImGui::PopStyleColor();
@@ -189,13 +192,13 @@ void EditorUI::animation_panel() {
             ImGui::TextDisabled("%.2f s", clips->duration(i));
             ImGui::TableNextColumn();
             if (ImGui::SmallButton("Play")) {
-                quiet(system.play(id, clip_name, animation_blend, authored.loop));
-                quiet(system.set_paused(id, false));
+                quiet(controls->play(id, clip_name, animation_blend, authored.loop));
+                quiet(controls->set_paused(id, false));
             }
             ImGui::SetItemTooltip("Crossfade to this clip over the time above. Only the preview changes.");
             mark("Animation.Play." + std::to_string(i));
             ImGui::SameLine();
-            if (ImGui::SmallButton("Layer")) quiet(system.play_layered(id, clip_name, 1, 0.1));
+            if (ImGui::SmallButton("Layer")) quiet(controls->play_layered(id, clip_name, 1, 0.1));
             ImGui::SetItemTooltip("Play it once on top of the current clip, as the difference from its first frame: a flinch over a walk.");
             mark("Animation.Layer." + std::to_string(i));
             ImGui::SameLine();
@@ -208,6 +211,7 @@ void EditorUI::animation_panel() {
         }
         ImGui::EndTable();
     }
+    ImGui::EndDisabled();
     // ---- Events of the current clip, in the model's .meta ----
     ImGui::SeparatorText("Events");
     const auto source = session.clip_source(id);
@@ -233,7 +237,7 @@ void EditorUI::animation_panel() {
             ImGui::AlignTextToFramePadding();
             ImGui::TextUnformatted(events[i].name.c_str());
             ImGui::SameLine();
-            if (ImGui::SmallButton("Go")) { quiet(system.set_paused(id, true)); quiet(system.set_time(id, events[i].time)); }
+            if (ImGui::SmallButton("Go")) { quiet(controls->set_paused(id, true)); quiet(controls->set_time(id, events[i].time)); }
             ImGui::SetItemTooltip("Move the timeline to this event");
             ImGui::SameLine();
             if (!changed && ImGui::SmallButton("Delete")) {

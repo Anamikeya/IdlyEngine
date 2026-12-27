@@ -319,6 +319,19 @@ if(TARGET engine_editor_session)
 		LIBRARIES engine_editor_session
 		SERIAL_CASES the_script_performance_panel_makes_its_rows_in_time)
 	target_compile_definitions(editor_script_tests PRIVATE "GAMEENGINE_TEST_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
+	# Stopping a run in a script (Milestone 13, slice 3c); the last two cases start the real editor with --hidden.
+	gameengine_add_test_executable(editor_debug_tests
+		TIMEOUT 180
+		LABELS editor scripting integration
+		SOURCES Editor/editor_debug_tests.cpp
+		LIBRARIES engine_editor_session
+		SERIAL_CASES time_stopped_is_in_no_measurement)
+	target_include_directories(editor_debug_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Remote")
+	target_compile_definitions(editor_debug_tests PRIVATE "GAMEENGINE_TEST_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+	if(TARGET engine_editor)
+		target_compile_definitions(editor_debug_tests PRIVATE "ENGINE_EDITOR_EXE=\"$<TARGET_FILE:engine_editor>\"")
+		add_dependencies(editor_debug_tests engine_editor)
+	endif()
 	# The MCP bridge's editor end (Milestone 10, slices 2 and 3): every tool on the sample's scenes with no window, the
 	# pipe and discovery file, engine_mcp.exe talking to it end to end, and to the real editor started with --hidden.
 	if(TARGET engine_mcp)

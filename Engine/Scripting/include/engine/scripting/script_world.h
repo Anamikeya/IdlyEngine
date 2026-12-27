@@ -77,6 +77,7 @@ public:
 		std::uint64_t random_seed = 1;
 		// The game's input names (Milestone 10): what engine.input knows besides the fixed actions. Null: the defaults.
 		std::shared_ptr<const gameplay::InputBindings> input;
+		bool keep_texts = false; // ScriptRuntime::keep_texts(), for a debugger's host.
 		// The host's graph animators (Milestone 11): an entity's as its animation system runs it now (`broken` when it
 		// runs but its graph could not be used), nullopt while it has no animator yet (spawned since the last frame).
 		// Null: none ever, so graph writes wait and reads give nil.

@@ -16,6 +16,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -49,6 +50,17 @@ struct SimulationTiming {
 // PlaySession::Options. Outside the class because a nested struct's member initializers cannot serve a default argument
 // of the class's own functions (clang rejects it).
 struct PlaySessionOptions {
+    // How a tick runs, for a host that can stop one half way and go on with it later (the editor's script debugger,
+    // Milestone 13); without one a tick is simply called. `run` runs the tick it is given, which must live until it has
+    // ended, and `go_on` one that stopped. Both answer true once the tick has ended and false when it stopped. What the tick
+    // throws comes out of them.
+    struct TickRunner {
+        std::function<bool(std::function<void()> tick)> run;
+        std::function<bool()> go_on;
+    };
+    TickRunner tick_runner;
+    // Keeps the scripts' texts as they run: scripts()->runtime().text_of().
+    bool keep_script_texts = false;
     // Poses a host set, which win over the run's own (tests and previews); none when null. Must outlive the run.
     const std::map<EntityId, renderer::Pose> *host_poses = nullptr;
     // Where tick times add up; none when null. Must outlive the run.
@@ -108,7 +120,8 @@ public:
 
     // ---- Render interpolation (Milestone 10): what a frame draws between the last two ticks. Ticks never read it ----
     // How far the clock is into the next tick, 0 to 1: what update() has not yet spent on ticks over the fixed step. 1
-    // while paused, so a paused or stepped run is drawn as its last tick left it.
+    // while paused, so a paused or stepped run is drawn as its last tick left it, and while a tick is unfinished, so that
+    // it is drawn as it stands.
     double interpolation_alpha() const;
     // Where the entity is drawn at interpolation_alpha(); empty when it is drawn at its scene transform (nothing on its
     // way up moved in the last tick, or a teleport).
@@ -135,7 +148,17 @@ public:
     void update(std::chrono::nanoseconds elapsed);
     // One fixed tick and its particles, while paused; none once a scene load is asked for.
     Result<void> step();
-    std::uint64_t ticks() const { return ticks_; }
+    std::uint64_t ticks() const { return ticks_; } // The unfinished one too.
+
+    // ---- An unfinished tick (Milestone 13): one that Options::tick_runner stopped half way ----
+    // update() and step() return at once when it does, with nothing done of what comes after a tick. The run is then as the
+    // stopped script left it: it may be read, but not ended or replaced, and update(), step(), pause(), resume() and
+    // set_input() do nothing (step() says so) until continue_tick() has run the tick to its end.
+    bool tick_unfinished() const { return owed_ != Owed::Nothing; }
+    // Goes on with it, to its end or its next stop. At its end does what the caller of the tick had still to do: after
+    // step() the particles, and its answer; after update() the time that was left for more ticks is dropped, and counted
+    // nowhere. Time stopped is not in the timing.
+    Result<void> continue_tick();
     // Actions for the game and the scripts, kept until a tick has seen them.
     void set_input(const gameplay::InputFrame &);
     // on_stop for the scripts, before the run ends.
@@ -184,6 +207,18 @@ public:
 private:
     PlaySession(GameContent &, Options);
     void tick();
+    // Who asked for the tick that is unfinished, and so what is owed after it.
+    enum class Owed { Nothing, Update, Step };
+    // Runs a tick through the runner; false when it stopped.
+    bool run_tick(Owed asked);
+    Result<void> after_step();
+    // What drawing between the last two ticks goes by: until the next tick ends everything is drawn where it is.
+    void forget_last_tick();
+    // A tick's clock: stands still while the tick is stopped.
+    std::chrono::steady_clock::time_point tick_clock() const { return std::chrono::steady_clock::now() - stopped_for_; }
+    Owed owed_ = Owed::Nothing;
+    std::chrono::steady_clock::time_point stopped_since_{};
+    std::chrono::steady_clock::duration stopped_for_{0};
     // Poses the ragdolls from their bodies; tick() calls it after physics.
     void pose_ragdolls();
     // Plays what the game asked for: Walk is the Animator's clip, Idle a clip named "idle", Flinch one named "hit",

@@ -106,6 +106,17 @@ void ScriptDebugger::break_next()
 	arm();
 }
 
+void ScriptDebugger::step_next() { step_into(); }
+
+void ScriptDebugger::forget_step()
+{
+	if (!stepping()) return;
+	step_ = Step::None;
+	arm();
+}
+
+bool ScriptDebugger::armed() const noexcept { return runtime_ && (step_ != Step::None || break_on_error_ || !breakpoints_.empty()); }
+
 void ScriptDebugger::resume(Resume how) noexcept
 {
 	if (stop_) resume_ = how;
@@ -248,10 +259,12 @@ void ScriptDebugger::stop(const DebugStop& stop, const DebugPlace& place, std::p
 	stop_ = &stop;
 	place_ = &place;
 	resume_ = Resume::Continue;
+	runtime_->hold(true);
 	try {
 		pause_(stop);
 	} catch (...) { // Not over Lua's stack.
 	}
+	if (runtime_) runtime_->hold(false);
 	stop_ = nullptr;
 	place_ = nullptr;
 	// A break asked for meanwhile stays, unless resume() says how to go on.

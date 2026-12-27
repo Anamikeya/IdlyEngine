@@ -140,3 +140,40 @@ is reached. A line without a condition costs about what it did in 3a (43 to 46 n
 a character). Seven of them ran again after the tests that compare runs were changed. In 3a's `mutations.py` two lines name the new code; those parts and two others were run again.
 
 **Not tried here:** reading from another stack than the script's (3c; trial 0b did it without the engine), a device (the Android build has no warnings).
+
+# Slice 3c: stopping a run in the editor
+
+Measured 2026-12-27 on the same PC (Ryzen 7 5800X), Release, `build-m8-windows-msvc-release`. No window was shown: the editor ran with `--hidden`.
+
+| File | What it is |
+|---|---|
+| `stopping_output.txt` | `editor_debug_tests`, all 31 cases |
+| `stopping_mutations.py`, `stopping_mutations.txt` | Fifty-four parts of the stopped run broken on purpose, one at a time, and the tests that failed for each |
+| `stopping_series.txt` | `debug_series.py` again: slice 3c's program against 3b's (`219311e`), and what it costs armed |
+| `stopped_editor.png` | The hidden editor, stopped at line 56 of the sample's Gate: `engine_editor --hidden --config-dir <scratch> --project Samples/PhysicsShooter --scene .../physics_shooter.scene --break-at /Game/Scripts/Gate:56 --run Play.Play --screenshot <file.ppm> --game-log <file>` |
+
+**100 breaks, each continued, the same state: met.** The Physics Shooter for 300 ticks with input, 100 breaks at `Gate:56`: the state JSON (19,681 bytes) and every entity equal those of the run without a break.
+Again with breakpoints at lines 15 and 56 and every other time a step into: the same. Third Person for 200 ticks, 100 breaks in `Goal`: the same (6,572 bytes). At every stop a frame was made, an update given, and the stack, the locals and the whole state read.
+
+**Stop, Restart and closing end cleanly: met.** `on_stop` ran each time, no error was counted, and the scene the stopped script had asked for was not loaded. The real editor, hidden, was closed at a stop: exit code 0, and its game log
+holds `closed_while_stopped=ok errors=0` and what `on_stop` printed. That `on_stop` also runs when only the session's destructor ends the run is read, not seen: it is the function that Stop uses; the test shows that the stopped tick ran to its end.
+
+**The table of 2.3 holds in the session: met,** row by row: 51 calls are refused with the place, and the state is the same after them; imports wait, drafts and poses stay, a drag has ended. **Over MCP, all but `command_run`:** every other tool is in one of
+two lists, works or refused, and a tool in neither fails the test; the 16 refused ones give the place. A tool that changes something is refused unless it is named as working. `command_run` with every command id is left for slice 3d.
+What the panels do (buttons greyed, Continue, Esc, the mouse let go, the game's own Restart) was seen only in captures or read; nobody clicked. A hidden editor's map of its panels shows that the Inspector has the running value of a property at a stop.
+
+**Stopped time:** after two stops of 300 ms in one tick the tick's script time in `SimulationTiming`, its gameplay time and the recorder's longest instance were each below the test's limit of 150 ms.
+
+**The unarmed cost: none.** 60 rounds, median of the differences, 95 % interval, ns a call; load 7 % before and after, 14 % while running:
+
+| Script | 3c less 3b | "Not measurable" is within |
+|---|---|---|
+| empty | -7.0 (-8.3 to -5.6) | 9 |
+| Mover | -52.3 (-61.0 to -43.0) | 87 |
+
+Faster than before is where the build puts the code, as in slice 3b (reasoned); before the review's changes, none of which is in a call, it was -1.4 and -19.4. Armed (5 rounds only): 30 ns more on the empty script, 308 on Mover. What running the tick on the other stack costs was not measured.
+
+**Broken on purpose:** all 54 are noticed. Of the first 42, five were not at first (the game handed out, a frame changing the run, the view not written at the tick's end, breakpoints not judged after a reload, frames blending) and made a test
+stricter; one did not build and was written anew. Two more showed code that was not needed, which is gone. The 34 others ran before those changes. Twelve were added after the review, with the tests for them, and `MCP plays on past a stop` ran again.
+
+**Not tried here:** a person at the editor (no real input), a device (the Android build has no warnings), a stop with a debugger of the C++ kind attached.

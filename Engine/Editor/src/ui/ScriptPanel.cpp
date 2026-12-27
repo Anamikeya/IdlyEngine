@@ -132,7 +132,7 @@ void EditorUI::save_open_script() {
     if (!e.text) return;
     const auto script_name = script_label(e.id);
     const char *done = e.graph ? (playing() ? "Animation graph saved: the animators using it start it again" : "Animation graph saved")
-                               : (playing() ? "Script saved: the running scripts use it now" : "Script saved");
+                               : (stopped() ? "Script saved: the running scripts use it once the stopped tick has ended" : playing() ? "Script saved: the running scripts use it now" : "Script saved");
     if (!report(session.save_script(e.id, e.text->GetText()), done)) return;
     e.saved_undo = e.text->GetUndoIndex();
     e.file_time = written_at(session.script_file(e.id));

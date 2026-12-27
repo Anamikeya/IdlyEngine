@@ -20,6 +20,7 @@ keeps its `self`, so what it has counted or stored carries on; a property that i
 functions run from the next call. A module that another script `require`s can be changed the same way: the scripts that
 require it are run again so that each uses the new one. A script saved with a mistake keeps the last good code running,
 and the error goes to the Message Log and stays marked in the Script Editor. Stop and Play again for a clean start.
+A script saved while one is stopped (`EDITOR_GUIDE.md`, "Stopping in a script") is taken when the stopped tick has ended.
 
 ## Types in your editor
 

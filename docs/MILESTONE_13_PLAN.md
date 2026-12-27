@@ -861,6 +861,25 @@ part of its README), `m13-profile/` (last part), `m13-agent/` and `m13-builds/`.
 - Fifteen new tests, and three that ask more; each of 45 parts was broken once, and a test failed for it (four only after a test was made stricter). No warnings on Windows or Android (not run on a device). **Full suite 1,342 of 1,342**
   (1,327 before) in 58 s, the reference JSON and Dead Signal in it.
 
+**Slice 3c, stopping a run in the editor: done 2026-12-27.** Evidence in `docs/evidence/m13-debug/` (its fourth part). Ryzen 7 5800X, Release; the editor only with `--hidden`.
+- **What there is:** `TickFiber` (editor only) runs a tick on its own stack while the debugger is armed, with the caller's floating-point mode copied at each tick; otherwise a tick is called as before. `PlaySession` has the seam
+  (`Options::tick_runner`) and knows an unfinished tick: who asked for it, what is owed after it, and a clock that leaves stopped time out. `EditorSession` has `script_stop()`, `continue_script()`, `break_script()`, `not_stopped()` and
+  breakpoints judged by the running text. There is no panel, key or MCP tool for it yet (3d, 3e); `engine_editor --break-at <script>:<line>` sets a breakpoint for tests.
+- **100 breaks, each continued, the same state: met.** The Physics Shooter (300 ticks, twice, once with steps between) and Third Person (200 ticks): state JSON and entities equal, with a frame, an update and a full reading at every stop. Criterion 10 is settled.
+- **Stop, Restart, closing: met,** `on_stop` included, with no error counted; closing also with the real editor, hidden (exit code 0). **The table of 2.3: met in the session,** 51 calls refused with the place, the state the same after them. Over MCP every tool is in one of two lists, works or refused (16), but `command_run`, whose test with every command id is left for 3d. The panels' part was only seen in captures; nobody clicked.
+- **Unarmed cost: none.** -7.0 ns a call on the empty script (limit 9), -52.3 on Mover (87), against 3b: faster by where the build puts the code (reasoned).
+- **Choices.** `game()` and `animation_controls()` are null while stopped; `shown_game()` and `animation()` are for reading. The runtime keeps the texts it runs, only where a host asks (never the player). A step forgets itself at the tick's end, a break waits for the next tick.
+  What an update had left is dropped, and drawing starts anew as after Resume. Input given while stopped is dropped, and everything held is let go at the tick's end. A frame drawn while stopped changes nothing in the run, not even the selection's tags. A drag open in the run ends at a stop.
+  Of two breakpoints that go to one line, one without a condition always stops. Finished imports wait. An animation graph cannot be saved while stopped: it is an asset the run reads. Breakpoints go when another project is opened.
+  `play`, `step` and `game_input` answer `stopped_at` already.
+- **For 3d:** breakpoints have no owner yet, and `set_script_breakpoints` replaces all of a script's; MCP refuses every changing tool at a stop but those named in `RemoteTools::call`, so the `debug_*` tools go in that list; `step` and `game_input` answer `ticks`, those that ended, and `runtime_ticks` has the unfinished one in it.
+  **For 3e:** the Inspector shows a script's declared properties as they are at a stop, for one selected entity; its other values are in no panel. Nothing is remembered between sessions; the Script Editor saves while stopped and says that the running scripts wait. **Not measured:** what running a tick on the fiber costs.
+- **After the review:** a module whose new text fails as it runs keeps the old text as the running one (its breakpoints went to lines of a text that did not run); breakpoints of a deleted script can be taken away; what a script destroyed earlier in the tick
+  is not selected at a stop; Step writes one line in the Message Log again; the game's own Restart starts the game at a stop too. **Older, not changed here:** after such a failed reload the module is no longer in the runtime's `loaded()`, so the editor takes its next text only when a
+  script that requires it is saved too, or at the next Play (read in the code). **Not solved:** a module that runs while the script requiring it then fails is judged by its new text, and that script still has the old functions.
+- Thirty-one new tests; each of 54 parts was broken once, and a test failed for it (five only after a test was made stricter). `editor_animation_tests` calls `animation_controls()` where it called `animation()` to change something; its checks are the same.
+  No warnings on Windows or Android (not run on a device). **Full suite 1,373 of 1,373** (1,342 before) in 62 s, the reference JSON and Dead Signal in it.
+
 Not checked while drafting: what a clock read costs on this PC, script costs since Milestone 12's library charges,
 fibers in practice, how sol2's plain functions treat extra arguments, how LuaLS does on our scripts, the web claims
 (sizes and licences), the lines marked *(once)*, and anything on the phone.

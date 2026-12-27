@@ -141,6 +141,22 @@ public:
 	void abort_calls();
 	void clear_abort();
 	[[nodiscard]] bool aborting() const noexcept;
+	// While a script is stopped (the debugger's pause function runs) the state is as the script left it, and nothing may run
+	// or be made in it. Then load(), reload() and attach() fail, call() calls nothing, and detach(), begin_tick() and
+	// record() do nothing; what only reads answers, but for field(). The debugger says so around its pause, whose time is
+	// then in nothing that is recorded.
+	void hold(bool stopped);
+	[[nodiscard]] bool held() const noexcept;
+	// Keeps the text of what is loaded from here on, for text_of(); off at first, and in the player.
+	void keep_texts() noexcept;
+	struct RunningText {
+		const std::string* text = nullptr; // Null when nothing of the name is loaded, or no texts are kept.
+		bool module = false;
+	};
+	// What a script or module runs: not its file's text once that changed and was not reloaded, or did not load.
+	[[nodiscard]] RunningText text_of(std::string_view name) const;
+	// Grows whenever a text_of() changes.
+	[[nodiscard]] std::uint64_t texts_revision() const noexcept;
 	// For the debugger, while it is told of something: puts an instance's `self` on the state's stack, making nothing. False,
 	// and nothing put there, for an entity with no instance.
 	bool push_self(EntityId entity) const;

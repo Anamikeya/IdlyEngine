@@ -32,7 +32,7 @@ target_include_directories(editor_imgui SYSTEM PUBLIC "${IMGUI_ROOT}" "${IMGUI_R
     "${GAMEENGINE_RESOURCES_DIR}/box3d/extern/imguizmo" "${GAMEENGINE_RESOURCES_DIR}/ImGuiColorTextEdit")
 target_link_libraries(editor_imgui PUBLIC gameengine_imgui_core glfw)
 
-add_library(engine_editor_session STATIC src/EditorSession.cpp src/EditorCommands.cpp src/EditorPrefs.cpp src/PropertyTables.cpp src/CameraController.cpp src/FuzzyMatch.cpp src/HierarchyRows.cpp src/ScriptProfileView.cpp src/ScriptCheckView.cpp src/ConsoleRegistry.cpp src/Feedback.cpp src/GizmoEntry.cpp src/RecentProjects.cpp
+add_library(engine_editor_session STATIC src/EditorSession.cpp src/EditorCommands.cpp src/EditorPrefs.cpp src/PropertyTables.cpp src/CameraController.cpp src/FuzzyMatch.cpp src/HierarchyRows.cpp src/ScriptProfileView.cpp src/ScriptCheckView.cpp src/ConsoleRegistry.cpp src/Feedback.cpp src/GizmoEntry.cpp src/RecentProjects.cpp src/tick_fiber.cpp
     src/RemoteTools.cpp src/McpServer.cpp) # The MCP bridge's tools and pipe (Milestone 10).
 target_include_directories(engine_editor_session PUBLIC include)
 target_include_directories(engine_editor_session SYSTEM PRIVATE "${GAMEENGINE_RESOURCES_DIR}/glm")
@@ -51,7 +51,7 @@ if(NOT TARGET engine::runtime OR NOT TARGET engine::package)
     message(FATAL_ERROR "Engine/Editor requires engine::runtime and engine::package; configure with scripting and animation on")
 endif()
 # Package Project (Milestone 7) is engine::package's.
-target_link_libraries(engine_editor_session PUBLIC engine::runtime engine::package engine::renderer engine::physics_scene engine::assets engine::gameplay engine::effects engine::animation engine::scripting engine::script_world)
+target_link_libraries(engine_editor_session PUBLIC engine::runtime engine::package engine::renderer engine::physics_scene engine::assets engine::gameplay engine::effects engine::animation engine::scripting engine::script_world engine::script_debug)
 # The MCP bridge (Milestone 10): JSON, the tool table and the pipe; game_state is the headless runner's state JSON.
 target_link_libraries(engine_editor_session PUBLIC engine::remote engine_player_core)
 if(WIN32)

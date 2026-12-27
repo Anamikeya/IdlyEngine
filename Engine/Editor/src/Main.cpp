@@ -195,16 +195,17 @@ struct StateLog {
             out << " primary_name=" << name;
             if (record->components.mesh && !record->components.mesh->material.empty()) out << " primary_material=" << record->components.mesh->material.path;
         }
+        if (session.script_stop()) out << " stopped=" << session.script_stop_text(); // Milestone 13: a script, half way through a tick.
         out << " tags=" << session.scene().ecs().native().count<editor::SelectedTag>() << " redirectors=" << session.redirectors().size();
         if (session.play_state() != editor::PlayState::Editing) player::write_scene_field(out, session.play_scene());
-        if (auto *game = session.game()) player::write_game_fields(out, session.scene(), *game);
+        if (const auto *game = session.shown_game()) player::write_game_fields(out, session.scene(), *game);
         // Milestone 6: the entities running scripts, where they are, and the script errors since Play began.
         if (session.play_state() != editor::PlayState::Editing) player::write_script_fields(out, session.scene(), session.script_instances(), session.script_errors_since_play());
         out << '\n';
         // Each script error's text once, on a line of its own; a new Play starts the count again.
         if (session.play_state() == editor::PlayState::Editing) errors_written = 0;
         else player::write_script_errors(out, session.recent_script_errors(), session.script_errors_since_play(), errors_written);
-        if (session.game() && now - last_bodies >= std::chrono::seconds(1)) {
+        if (session.shown_game() && now - last_bodies >= std::chrono::seconds(1)) {
             last_bodies = now;
             player::write_bodies(out, session.scene());
         }
@@ -263,6 +264,7 @@ int main(int argc, char **argv) {
         int screenshot_frame = 240; // --screenshot-frame: the frame drawn before the capture.
         std::string select_name, front_panel, open_script; // With --screenshot: the entity selected and the panel brought to the front.
         std::optional<ImVec2> front_panel_size; // --panel-size: that panel's, in pixels, for one that floats.
+        std::vector<std::pair<std::string, int>> breakpoints; // --break-at: a script's package name and a line, for tests of a stopped run (Milestone 13).
         std::vector<std::string> run_commands; // With --screenshot or --perf-run: editor commands run first, such as Window.Horde.
         double perf_run_seconds = 0; // --perf-run: plays the scene, untouched, for this long, then quits.
         bool perf_edit = false; // --perf-edit: the timed run stays in editing instead of starting Play (Milestone 12).
@@ -305,9 +307,16 @@ int main(int argc, char **argv) {
             else if (arg == "--panel" && i + 1 < argc) front_panel = argv[++i];
             else if (arg == "--panel-size" && i + 2 < argc) { const float w = std::stof(argv[++i]); front_panel_size = ImVec2(w, std::stof(argv[++i])); }
             else if (arg == "--open-script" && i + 1 < argc) open_script = argv[++i]; // With --screenshot: this script in the Script Editor, "Scripts/Gate.lua" or "Scripts/Gate.lua:12".
+            else if (arg == "--break-at" && i + 1 < argc) {
+                const std::string at = argv[++i];
+                const auto colon = at.rfind(':');
+                const int line = colon == std::string::npos ? 0 : std::atoi(at.c_str() + colon + 1);
+                if (line < 1) throw std::runtime_error("--break-at takes a script and a line, /Game/Scripts/Gate:12");
+                breakpoints.emplace_back(at.substr(0, colon), line);
+            }
             else if (arg == "--run" && i + 1 < argc) run_commands.emplace_back(argv[++i]);
             else if (arg == "--package" && i + 2 < argc) { package_project = utf8_path(argv[++i]); package_folder = utf8_path(argv[++i]); }
-            else throw std::runtime_error("Usage: engine_editor [--project <folder>] [--scene <file>] [--sample] [--smoke] [--render-test <folder>] [--perf-log <file>] [--perf-run <seconds> [--perf-scripts] [--perf-edit [--perf-drag <entity name> [--perf-drag-instance <index>]]] [--run <command id>]...] [--game-log <file>] [--config-dir <folder>] [--ui-map <file>] [--dump-shortcuts <file>] [--screenshot <file.ppm> [--select <entity name> [--select-instance <index>]] [--panel <panel title> [--panel-size <width> <height>]] [--open-script <path in Assets>[:<line>]] [--run <command id>]...] [--browser] [--projects-dir <folder>] [--mcp] [--mcp-dir <folder>] [--hidden] [--package <project> <folder>]");
+            else throw std::runtime_error("Usage: engine_editor [--project <folder>] [--scene <file>] [--sample] [--smoke] [--render-test <folder>] [--perf-log <file>] [--perf-run <seconds> [--perf-scripts] [--perf-edit [--perf-drag <entity name> [--perf-drag-instance <index>]]] [--run <command id>]...] [--game-log <file>] [--config-dir <folder>] [--ui-map <file>] [--dump-shortcuts <file>] [--screenshot <file.ppm> [--select <entity name> [--select-instance <index>]] [--panel <panel title> [--panel-size <width> <height>]] [--open-script <path in Assets>[:<line>]] [--run <command id>]...] [--browser] [--projects-dir <folder>] [--mcp] [--mcp-dir <folder>] [--break-at <script>:<line>]... [--hidden] [--package <project> <folder>]");
         }
         if (!package_project.empty()) return package_from_command_line(package_project, package_folder);
         if (perf_run_seconds > 0 && (start_scene.empty() || perf_log.empty())) throw std::runtime_error("--perf-run needs --scene and --perf-log");
@@ -386,6 +395,10 @@ int main(int argc, char **argv) {
         const bool sample_opened = open_sample_at_start && !session.document().empty();
         const EntityId cube = ui.start_up(start_scene, project_given && !smoke && !sample_opened);
         if (smoke && !cube) throw std::runtime_error("Smoke: the starter cube was not made");
+        std::map<std::string, std::vector<editor::EditorSession::ScriptBreakpoint>> wanted;
+        for (const auto &[script, line] : breakpoints) wanted[script].push_back({line, {}});
+        for (auto &[script, lines] : wanted)
+            if (const auto set = session.set_script_breakpoints(script, std::move(lines)); !set) throw std::runtime_error("--break-at " + script + ": " + set.error().message);
         ui.mcp_folder = mcp_folder;
         if (allow_mcp) ui.set_mcp(true);
         StateLog state_log;
@@ -484,6 +497,7 @@ int main(int argc, char **argv) {
             const auto scripts_took = session.timing().scripts - scripts_before;
             // Asked for again: a scene a script loaded in that update brings a game of its own.
             if (auto *game = session.game()) game->update_view();
+            ui.watch_script_stop();
             if (state_log.out.is_open()) state_log.write(session, ui.log_fields());
             if (const auto title = ui.title(); title != shown_title) { glfwSetWindowTitle(host.window, title.c_str()); shown_title = title; }
             host.follow_monitor();
@@ -680,11 +694,20 @@ int main(int argc, char **argv) {
             imports << "window " << width << 'x' << height << "\nviewport " << int(ui.viewport_size.x * scale.x) << 'x' << int(ui.viewport_size.y * scale.y) << '\n';
             if (perf_run_start)
                 imports << "perf_run_s " << std::chrono::duration<double>(std::chrono::steady_clock::now() - *perf_run_start).count() << "\nphase "
-                        << (session.game() ? gameplay::to_string(session.game()->phase()) : "none") << '\n';
+                        << (session.shown_game() ? gameplay::to_string(session.shown_game()->phase()) : "none") << '\n';
             if (const auto report = session.script_report(); report.scripts) player::write_script_costs(imports, report.scene, report.costs, report.limits, report.memory);
         }
         if (smoke && frame != 112) throw std::runtime_error("Smoke run closed before completing all checks");
         std::cout << "Editor stopped cleanly.\n";
+        // Closed while a script is stopped (Milestone 13): the run ends as with Stop, and what on_stop printed is logged.
+        if (session.script_stop()) {
+            (void)session.take_script_output();
+            const auto stopped_run = session.stop();
+            if (state_log.out.is_open()) {
+                state_log.out << "closed_while_stopped=" << (stopped_run ? "ok" : stopped_run.error().message) << " errors=" << session.take_script_errors().size() << '\n';
+                for (const auto &line : session.take_script_output()) state_log.out << "script_said " << line.text << '\n';
+            }
+        }
         return 0;
     } catch (const std::exception &e) { std::cerr << "Editor failed: " << e.what() << '\n'; return 1; }
 }

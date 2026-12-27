@@ -4,6 +4,7 @@
 #include <engine/commands/CommandBus.hpp>
 #include <engine/editor/CameraController.hpp>
 #include <engine/editor/Selection.hpp>
+#include <engine/editor/TickFiber.hpp>
 #include <engine/effects/particles.h>
 #include <engine/gameplay/game.h>
 #include <engine/package/package.h>
@@ -18,6 +19,7 @@
 #include <engine/runtime/project_settings.h>
 #include <engine/runtime/scene_view.h>
 #include <engine/scripting/scene_values.h>
+#include <engine/scripting/script_debugger.h>
 #include <engine/scripting/script_loader.h>
 #include <engine/scripting/script_runtime.h>
 #include <array>
@@ -141,6 +143,9 @@ class EditorSession {
     Scene scene_;
     commands::CommandBus bus_{scene_};
     commands::Context context_{"local-editor", 3};
+    // Stops the run's scripts, whose ticks then run on the fiber's stack (Milestone 13). Before the run, which uses both.
+    TickFiber tick_fiber_;
+    scripting::ScriptDebugger debugger_;
     std::unique_ptr<physics::ScenePhysics> edit_physics_;
     std::unique_ptr<runtime::PlaySession> play_; // The run of Play or Simulate; null while editing.
     // The scene the run started from and its name, which Restart starts again: the editor scene, or one a script loaded.
@@ -603,7 +608,7 @@ public:
     // the editor scene.
     void update(std::chrono::nanoseconds elapsed);
     std::uint64_t runtime_ticks() const;
-    // The run of Play or Simulate; null while editing. For reading only (the MCP bridge's game_state).
+    // The run of Play or Simulate; null while editing. For reading only (the MCP bridge's game_state), a stopped one too.
     const runtime::PlaySession *play_session() const { return play_.get(); }
     // The scene being played, as Game.project names scenes; empty while editing, or for an editor scene not saved in the
     // project.
@@ -620,7 +625,64 @@ public:
     // (Milestone 13). Its longest times are 0: see SimulationTiming::since.
     SimulationTiming run_timing() const { return timing_.since(timing_before_run_); }
     // The game the running scene's behaviors set up; null in edit mode and for scenes without one.
+    // Null too while a script is stopped: it is for changing the game. shown_game() is for reading, always.
     gameplay::Game *game() const;
+    const gameplay::Game *shown_game() const;
+
+    // ---- Stopping in a script (Milestone 13, slice 3c; docs/EDITOR_GUIDE.md, "Stopping in a script") ----
+    // A script of the run can be stopped between two of its lines, half way through a tick. play_state() stays what it was.
+    // Meanwhile the run is shown and read as the script left it, scripts can be saved and checked, and stop(), restart() and
+    // the session's end work as ever (the rest of the tick runs without scripts, then on_stop). Everything that would change
+    // the run, the scene, the project or its assets is refused with "stopped at Gate:12; continue or stop first": commands,
+    // play(), pause(), step(), assets, packaging, ragdolls. Those without an answer do nothing: imports wait, game() and
+    // animation_controls() are null, input is dropped, and running scripts are reloaded once the tick has ended.
+    const scripting::DebugStop *script_stop() const; // Null while none is stopped.
+    std::string script_stop_text() const;            // "Gate:12"; empty while none is.
+    // The refusal above.
+    Result<void> not_stopped() const;
+    enum class ScriptWent : std::uint8_t {
+        Stopped,      // At script_stop(), again.
+        TickFinished, // The tick ended and the game is paused: a step reached its end, or the game was being stepped.
+        GoesOn,       // The tick ended and the game plays.
+    };
+    // Goes on with a stopped script. A step (Into, Over, Out) also starts the next tick of a paused game that is not
+    // stopped, up to its first script line. Not Abort: that is stop() and restart().
+    Result<ScriptWent> continue_script(scripting::Resume how);
+    // Stops at the next line any script of the run runs: this tick, or the next one that has any.
+    Result<void> break_script();
+    // While stopped: the game pauses once the tick has ended, for a host that asked for ticks and then a pause.
+    void pause_when_finished();
+    // Errors of scripts that nothing catches stop them, where they happened. Off at first.
+    void set_break_on_script_error(bool on) { debugger_.set_break_on_error(on); }
+    // For reading a stopped script: its stack and values.
+    const scripting::ScriptDebugger &script_debugger() const { return debugger_; }
+
+    // Breakpoints stay from run to run, until another project is opened. Where each goes is judged by the text its script
+    // runs in Play and by the saved one otherwise, and judged again when Play starts and scripts are loaded again.
+    struct ScriptBreakpoint {
+        int line = 0;
+        std::string condition; // scripting::DebugCondition::parse: "self.hp < 10". Empty: always.
+        bool operator==(const ScriptBreakpoint &) const = default;
+    };
+    struct PlacedBreakpoint {
+        ScriptBreakpoint wanted;
+        scripting::ScriptLines::Place place; // Where it stops, or why it cannot; Nowhere for a text that has a problem.
+        scripting::BreakpointUse use;        // Of that line, since the breakpoints were placed.
+    };
+    struct BreakpointReport {
+        std::string script; // By package name.
+        std::vector<PlacedBreakpoint> points; // As they were given.
+        // The script runs another text than its file has now (one that did not load, or waits for the tick's end): "the
+        // running text is older". The places are the running text's.
+        bool running_text_older = false;
+        std::string problem; // Why no line can be judged: the script is gone, or its text is no Lua.
+    };
+    // Of one script or module, in place of those it had; none takes them away, also from a script whose file is gone (by the
+    // name scripts_with_breakpoints() gives). Otherwise its name in any form a script can be named by.
+    Result<BreakpointReport> set_script_breakpoints(std::string_view script, std::vector<ScriptBreakpoint>);
+    BreakpointReport script_breakpoints(std::string_view script) const; // By package name.
+    std::vector<std::string> scripts_with_breakpoints() const;
+    void clear_script_breakpoints();
     // What the last frame drew of the horde (Milestone 9); nothing outside Play.
     runtime::HordeDrawStats horde_drawn() const;
     std::string horde_clip(EntityId spawner, horde::Clip kind) const;
@@ -768,7 +830,7 @@ public:
     // Model-space joint transforms frames draw an entity's model with, in its skeleton's order. Null: its rest pose.
     void set_pose(EntityId, renderer::Pose);
     renderer::Pose pose(EntityId) const;
-    void clear_poses() { poses_.clear(); }
+    void clear_poses() { if (!script_stop()) poses_.clear(); }
 
     // ---- Background import: decoding happens on a worker; the catalogue and the GPU stay on this thread ----
     std::uint64_t begin_import(const std::filesystem::path &file);
@@ -944,10 +1006,11 @@ public:
     void advance_effects(std::chrono::nanoseconds elapsed);
 
     // ---- Animation: poses are visual only, never in the scene, its file or its history (Milestone 5, D1, D2) ----
-    // The shown scene's animation system: the edit-mode preview, or the play session's. Its run-time controls (play,
-    // play_layered, set_time, set_paused, set_ik) change nothing in the scene.
-    animation::AnimationSystem &animation();
+    // The shown scene's animation system: the edit-mode preview, or the play session's.
     const animation::AnimationSystem &animation() const;
+    // The same for its run-time controls (play, play_layered, set_time, set_paused, set_ik), which change nothing in the
+    // scene. Null while a script is stopped.
+    animation::AnimationSystem *animation_controls();
     // The clips an entity's animator plays, bound to its model's skeleton: from its clip source, or its own model.
     // Null when there are none, with the reason in `problem`.
     std::shared_ptr<const animation::ClipSet> clip_set(EntityId, std::string *problem = nullptr) const;
@@ -1082,6 +1145,18 @@ private:
     std::array<double, 16> attachment_correction(EntityId id, const std::function<std::optional<EntityRecord>(EntityId)> &records) const;
     void keep_events(std::vector<animation::AnimationEvent> events);
     std::optional<runtime::SceneView::RagdollBuild> ragdoll_build(EntityId, std::string &problem) const;
+    // Ends the run, stopped or not, and puts another in its place, or none: nothing else resets or replaces play_.
+    void replace_run(std::unique_ptr<runtime::PlaySession> next);
+    void attach_debugger(); // To the scripts of play_, whenever that is another run.
+    void note_stop();       // After a tick that came back unfinished.
+    Result<void> can_debug();
+    void place_breakpoints();
+    void place_breakpoints(std::string_view script);
+    void place_breakpoints_if_changed();
+    std::map<std::string, std::vector<ScriptBreakpoint>, std::less<>> breakpoints_;
+    std::uint64_t texts_placed_ = 0; // The runtime's texts_revision() they were placed by.
+    // For the end of the stopped tick: a pause asked for, a reload that waits, input that was dropped.
+    bool pause_after_ = false, reload_waits_ = false, input_dropped_ = false;
     // on_stop for the run's scripts, before the run ends, and what they cost kept for script_report().
     void stop_scripts();
     // One line for the Message Log about the warnings the checker has on the scripts a Play starts with; none without any.

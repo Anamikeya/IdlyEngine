@@ -144,8 +144,11 @@ public:
 	void count(int row) { ++cost_of(row).calls; }
 	[[nodiscard]] std::chrono::nanoseconds now() const
 	{
-		return clock_ ? clock_() : std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch());
+		return raw_now() - left_out_;
 	}
+	// A debugger stops the script that runs: the time until go_on() is in no number. Nothing is measured meanwhile.
+	void hold() { held_since_ = raw_now(); }
+	void go_on() { left_out_ += raw_now() - held_since_; }
 
 	// A closing `reading` is as of now too, its time read first, but for its library work: that is what the frame did
 	// itself, since the runtime starts that sum again for each frame. It saturates, so it cannot be a running total that
@@ -276,6 +279,11 @@ public:
 	}
 
 private:
+	[[nodiscard]] std::chrono::nanoseconds raw_now() const
+	{
+		return clock_ ? clock_() : std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch());
+	}
+
 	struct TickCost {
 		std::uint64_t tick = 0;
 		CallCost cost;
@@ -419,6 +427,7 @@ private:
 
 	bool on_ = false, stopping_ = false, tick_open_ = false;
 	RecordClock clock_ = nullptr;
+	std::chrono::nanoseconds left_out_{0}, held_since_{0}; // Of stops.
 	std::uint64_t tick_ = 0, ticks_ = 0; // The tick being recorded, 0 before the first; how many were.
 	std::size_t slot_ = 0;               // tick_ % max_recorded_ticks.
 	int calls_open_ = 0;

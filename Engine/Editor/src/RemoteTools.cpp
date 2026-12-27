@@ -834,6 +834,7 @@ struct Tools {
         // sorted as the headless runner gives it.
         const std::set<std::string> problems(s.asset_problems().begin(), s.asset_problems().end());
         source.content_problems = &problems;
+        source.field = [this](EntityId id, std::string_view name) { return s.script_field(id, name); };
         player::write_state(w, source);
         return ToolResult::text(w.text());
     }
@@ -1544,7 +1545,7 @@ struct Tools {
         result.set("path", meta->path);
         if (created) result.set("created", true);
         else result.set("previous_text", previous);
-        if (s.play_state() != PlayState::Editing) result.set("note", "Saved; the running scripts reload it");
+        if (s.play_state() != PlayState::Editing) result.set("note", s.script_stop() ? "Saved; the running scripts reload it once the stopped tick has ended" : "Saved; the running scripts reload it");
         else result.set("note", "Saving writes the file; it is not an undo step. previous_text is what it held");
         return ToolResult::json(result);
     }
@@ -1575,12 +1576,14 @@ struct Tools {
     // ---- Play ----
 
     std::string phase_text() const {
-        const auto *game = s.game();
+        const auto *game = s.shown_game();
         return game ? gameplay::to_string(game->phase()) : "none";
     }
 
     Json play_json() const {
-        return Json::object({{"play_state", play_state_name(s.play_state())}, {"runtime_ticks", std::uint64_t(s.runtime_ticks())}, {"game_phase", phase_text()}});
+        auto result = Json::object({{"play_state", play_state_name(s.play_state())}, {"runtime_ticks", std::uint64_t(s.runtime_ticks())}, {"game_phase", phase_text()}});
+        if (s.script_stop()) result.set("stopped_at", s.script_stop_text()); // The last of the ticks is then unfinished.
+        return result;
     }
 
     ToolResult play() {
@@ -1619,6 +1622,10 @@ struct Tools {
             if (before_tick) before_tick(done);
             const auto before = s.runtime_ticks();
             s.update(EditorSession::fixed_step);
+            if (s.script_stop()) { // In a script, half way: the rest is up to whoever continues it.
+                if (was_paused || stay_paused) s.pause_when_finished();
+                return done;
+            }
             if (auto *game = s.game()) game->update_view();
             if (s.runtime_ticks() == before && !s.physics_error().empty()) break; // A physics failure paused the run.
         }
@@ -1708,7 +1715,7 @@ struct Tools {
         if (!ran) return ToolResult::error(ran.error().message);
         auto result = play_json();
         result.set("ticks", std::int64_t(ran.value()));
-        if (const auto *game = s.game()) {
+        if (const auto *game = s.shown_game()) {
             const auto &hud = game->hud();
             result.set("score", std::int64_t(hud.score));
             result.set("targets_remaining", std::int64_t(hud.targets_remaining));
@@ -1997,6 +2004,11 @@ ToolResult RemoteTools::call(std::string_view name, const Json &arguments) {
     if (spec->changes && host_.busy())
         return ToolResult::error("The editor is busy: the user is dragging, typing in a field, answering a dialog or playing with the mouse held. "
                                  "Nothing was changed; try again in a moment.");
+    // While a script is stopped nothing changes the run, the scene or the assets (Milestone 13), so a tool that changes
+    // something is refused unless it is named here. What a command changes is refused by the session.
+    static constexpr std::string_view while_stopped[] = {"stop", "script_write", "select", "camera_focus", "command_run"};
+    if (spec->changes && std::ranges::find(while_stopped, name) == std::end(while_stopped))
+        if (auto free = session_.not_stopped(); !free) return ToolResult::error(free.error().message);
     // A tool that throws (out of memory, a bug) answers with an error: it never takes the editor, and the user's unsaved
     // work, down with it. The transactions it opened close as the exception leaves them.
     try {

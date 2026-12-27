@@ -55,7 +55,8 @@ enum class Resume : std::uint8_t { Continue, Into, Over, Out, Abort };
 
 class ScriptDebugger final : private DebugHook {
 public:
-	// `pause` must not throw; the script goes on if it does.
+	// `pause` must not throw; the script goes on if it does. While it runs the runtime refuses calls and reloads
+	// (ScriptRuntime::hold), and its time is not recorded.
 	using Pause = std::function<void(const DebugStop& stop)>;
 	explicit ScriptDebugger(Pause pause);
 	~ScriptDebugger() override;
@@ -77,6 +78,13 @@ public:
 	void set_break_on_error(bool on) noexcept { break_on_error_ = on; }
 	// Stops at the next line of any script.
 	void break_next();
+	// The same as a step: for a host that steps a run that is not inside a callback.
+	void step_next();
+	// A step that goes on, past the end of its tick too. forget_step() ends it, so nothing stops for it; a break_next() stays.
+	[[nodiscard]] bool stepping() const noexcept { return step_ != Step::None && step_ != Step::Break; }
+	void forget_step();
+	// Whether anything could stop a script: a breakpoint, a step, a break asked for, or break on error.
+	[[nodiscard]] bool armed() const noexcept;
 
 	// While stopped, how to go on once the pause function returns; Continue when it is not called. Else it does nothing.
 	void resume(Resume how) noexcept;

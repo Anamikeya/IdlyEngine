@@ -339,9 +339,10 @@ void EditorUI::bind_commands() {
     }
     // ---- Play ----
     bind("Play.Play", [this] {
+        if (stopped()) return go_on_from_stop();
         const bool paused = session.play_state() == PlayState::Paused;
         report(session.play(), paused ? "Resumed" : "Play mode: running a copy of the scene; changes are discarded on Stop");
-    }, [this] { return session.play_state() != PlayState::Playing; });
+    }, [this] { return stopped() || session.play_state() != PlayState::Playing; });
     bind("Play.Simulate", [this] { report(session.simulate(), "Simulating: the scene runs, and the view stays yours. Esc stops."); }, editing);
     bind("Play.Eject", [this] {
         if (session.ejected()) {
@@ -352,7 +353,7 @@ void EditorUI::bind_commands() {
             free_mouse();
             report(session.set_ejected(true), "Ejected: the game carries on, and the view is yours. F8 goes back.");
         }
-    }, [this] { return playing(); });
+    }, [this] { return playing() && !stopped(); });
     bind("Play.FreeMouse", [this] { free_mouse(); log("The mouse is free. Click the view to take it again."); }, [this] { return game_input.captured; });
     bind("Play.Escape", [this] {
         if (game_input.captured) {
@@ -369,16 +370,22 @@ void EditorUI::bind_commands() {
         ImGui::SetWindowFocus("Console");
         console_focus = true;
     });
-    bind("Play.Resume", [this] { report(session.play(), "Resumed"); }, [this] { return session.play_state() == PlayState::Paused; });
-    bind("Play.Pause", [this] { report(session.pause(), "Paused"); }, [this] { return session.play_state() == PlayState::Playing; });
-    bind("Play.Step", [this] { report(session.step(), "Stepped one tick"); }, [this] { return session.play_state() == PlayState::Paused; });
+    bind("Play.Resume", [this] {
+        if (stopped()) return go_on_from_stop();
+        report(session.play(), "Resumed");
+    }, [this] { return stopped() || session.play_state() == PlayState::Paused; });
+    bind("Play.Pause", [this] { report(session.pause(), "Paused"); }, [this] { return session.play_state() == PlayState::Playing && !stopped(); });
+    bind("Play.Step", [this] {
+        if (const auto stepped = session.step(); !stepped) log_error(stepped.error().message);
+        else if (!stopped()) log(Severity::Success, "Stepped one tick"); // Else watch_script_stop() says where.
+    }, [this] { return session.play_state() == PlayState::Paused && !stopped(); });
     bind("Play.Stop", [this] { stop_play(); }, [this] { return playing(); });
     bind("Play.Ragdoll", [this] { ragdoll_selected(); }, [this] {
-        return playing() && std::ranges::any_of(session.selected().items(), [this](EntityId id) { const auto r = session.scene().inspect(id); return r && r->components.ragdoll; });
+        return playing() && !stopped() && std::ranges::any_of(session.selected().items(), [this](EntityId id) { const auto r = session.scene().inspect(id); return r && r->components.ragdoll; });
     });
     bind("Play.DropDebris", [this] { drop_debris(); }, [this] {
         const auto r = session.scene().inspect(session.selection());
-        return playing() && r && r->components.mesh;
+        return playing() && !stopped() && r && r->components.mesh;
     });
     // ---- Window ----
     bind("Window.UndoHistory", [this] { show_history = !show_history; }, {}, [this] { return show_history; });
@@ -900,6 +907,22 @@ std::string EditorUI::ragdoll_fields() const {
            " ragdolled=" + std::to_string(session.ragdolled_entities().size()) + " ragdoll_parts=" + std::to_string(d.ragdoll_parts) +
            " skeleton_top=" + height + " debris=" + std::to_string(d.debris) + " debris_spawned=" + std::to_string(d.debris_spawned) +
            " ragdolls_on=" + std::to_string(session.view_flags.ragdolls ? 1 : 0);
+}
+void EditorUI::go_on_from_stop() {
+    stop_shown.clear(); // The same line again is another stop.
+    const auto went = session.continue_script(scripting::Resume::Continue);
+    if (!went) log_error(went.error().message);
+    else if (went.value() == EditorSession::ScriptWent::TickFinished) log("Tick finished; the game is paused");
+    else if (went.value() == EditorSession::ScriptWent::GoesOn) log("Continued");
+}
+void EditorUI::watch_script_stop() {
+    const auto *stop = session.script_stop();
+    if (!stop) { stop_shown.clear(); return; }
+    const auto place = session.script_stop_text() + " (" + scripting::to_string(stop->reason) + ")";
+    if (stop_shown == place) return;
+    stop_shown = place;
+    if (game_input.captured) free_mouse();
+    log(Severity::Info, "Stopped at " + place + (stop->message.empty() ? std::string() : ": " + stop->message), LogLink{});
 }
 void EditorUI::ragdoll_selected() {
     std::size_t fell = 0, stood = 0;

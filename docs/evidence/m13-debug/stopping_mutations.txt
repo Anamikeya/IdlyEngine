@@ -1,0 +1,59 @@
+the fiber keeps its own floating-point mode -> the_work_calculates_in_its_callers_floating_point_mode
+the refusal is never given -> a_break_stops_at_the_next_line_of_any_script, while_stopped_everything_that_changes_is_refused
+play is not refused -> while_stopped_everything_that_changes_is_refused
+pause is not refused -> while_stopped_everything_that_changes_is_refused
+step is not refused -> while_stopped_everything_that_changes_is_refused
+a command is not refused -> while_stopped_everything_that_changes_is_refused
+a group of commands is not refused -> while_stopped_everything_that_changes_is_refused
+a transaction is not refused -> while_stopped_everything_that_changes_is_refused
+what only editing allows is not refused -> while_stopped_everything_that_changes_is_refused
+a rescan is not refused -> while_stopped_everything_that_changes_is_refused
+packaging is not refused -> while_stopped_everything_that_changes_is_refused
+another project is not refused -> while_stopped_everything_that_changes_is_refused
+the game is handed out -> a_stopped_game_is_shown_and_not_handed_out
+a frame changes the run -> while_stopped_reading_selecting_frames_and_checks_are_allowed
+input reaches the stopped tick -> input_given_while_stopped_is_dropped_and_what_was_held_is_let_go
+what was held stays held -> input_given_while_stopped_is_dropped_and_what_was_held_is_let_go
+a saved script waits for nothing and is forgotten -> a_script_saved_while_stopped_is_reloaded_at_the_ticks_end
+fields are asked of the runtime -> a_stopped_script_is_read_from_the_loops_stack, breakpoints_are_judged_by_the_running_text, while_stopped_reading_selecting_frames_and_checks_are_allowed
+a stopped tick is not run to its end -> the program ended with 0xc0000409
+it goes on instead of being aborted -> a_hidden_editor_closed_while_stopped_ends_cleanly
+the session's end forgets the stopped tick -> the program ended with 0xc0000409
+a new run has no debugger -> the program ended with 0xc0000005
+a loaded scene has no debugger -> a_scene_a_script_loads_is_stopped_in_too
+a step at the tick's end plays on -> a_step_that_reaches_the_ticks_end_pauses_the_game
+a step goes on into the next tick -> a_step_that_reaches_the_ticks_end_pauses_the_game
+a pause asked for is forgotten -> a_break_stops_at_the_next_line_of_any_script, ticks_asked_for_over_mcp_end_at_a_stop
+the view is not written at the tick's end -> a_stopped_game_is_shown_and_not_handed_out
+breakpoints are not judged again -> breakpoints_are_judged_by_the_running_text
+breakpoints are judged by the saved text -> a_script_saved_while_stopped_is_reloaded_at_the_ticks_end, breakpoints_are_judged_by_the_running_text
+the running text is never older -> a_script_saved_while_stopped_is_reloaded_at_the_ticks_end, breakpoints_are_judged_by_the_running_text
+breakpoints outlive their project -> breakpoints_are_judged_by_the_running_text
+time left over is played -> what_an_update_had_left_is_dropped_and_not_called_slow
+a stopped update goes on with the next tick -> what_an_update_had_left_is_dropped_and_not_called_slow
+frames blend while it is stopped -> what_an_update_had_left_is_dropped_and_not_called_slow
+stopped time is the tick's -> time_stopped_is_in_no_measurement
+stopped time is recorded -> time_stopped_is_in_no_measurement
+the runtime may be called while stopped -> the_runtime_refuses_calls_and_reloads_while_stopped
+one instance may be called while stopped -> the_runtime_refuses_calls_and_reloads_while_stopped
+a script may be reloaded while stopped -> the_runtime_refuses_calls_and_reloads_while_stopped
+an instance may go while stopped -> the_runtime_refuses_calls_and_reloads_while_stopped
+MCP plays on past a stop -> ticks_asked_for_over_mcp_end_at_a_stop
+the window's end does not stop the run -> a_hidden_editor_closed_while_stopped_ends_cleanly
+all put back, no test may fail -> NOT NOTICED
+
+After the review, the parts it named, on the code of the commit:
+MCP plays on past a stop -> ticks_asked_for_over_mcp_end_at_a_stop
+MCP refuses nothing by itself -> every_mcp_tool_works_or_is_refused_while_stopped
+an animation graph may be saved -> while_stopped_imports_wait_drafts_and_poses_stay_and_a_drag_has_ended
+finished imports do not wait -> while_stopped_imports_wait_drafts_and_poses_stay_and_a_drag_has_ended
+a drag goes on past a stop -> while_stopped_imports_wait_drafts_and_poses_stay_and_a_drag_has_ended
+a pose may be set -> while_stopped_imports_wait_drafts_and_poses_stay_and_a_drag_has_ended
+a material's draft may be dropped -> while_stopped_imports_wait_drafts_and_poses_stay_and_a_drag_has_ended
+an effect's draft may be dropped -> while_stopped_imports_wait_drafts_and_poses_stay_and_a_drag_has_ended
+what is gone stays selected -> an_entity_gone_earlier_in_the_stopped_tick_is_not_selected
+a deleted script keeps its breakpoints -> breakpoints_of_a_script_that_is_gone_can_be_taken_away
+a module that failed is the running text -> a_module_that_never_ran_has_no_running_text, breakpoints_stay_in_a_module_whose_new_text_fails_as_it_runs
+the Inspector has no running value -> a_hidden_editor_closed_while_stopped_ends_cleanly
+a step writes an empty line in the log -> a_hidden_editor_closed_while_stopped_ends_cleanly
+all put back, no test may fail -> NOT NOTICED

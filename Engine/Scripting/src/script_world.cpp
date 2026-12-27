@@ -110,6 +110,7 @@ ScriptWorld::ScriptWorld(Scene& scene, commands::CommandBus& bus, physics::Scene
 	input_names_ = setup_.input ? setup_.input : gameplay::effective_bindings({});
 	runtime_ = std::make_unique<ScriptRuntime>(setup_.loader, setup_.limits, setup_.random_seed, this);
 	if (setup_.record) runtime_->record(true, setup_.record_clock);
+	if (setup_.keep_texts) runtime_->keep_texts();
 }
 
 ScriptWorld::~ScriptWorld() = default;

@@ -62,6 +62,7 @@ void EditorUI::create_menu() {
 std::string EditorUI::title() const {
     std::string t = "GameEngine Editor - " + std::filesystem::path(scene_path.data()).filename().string();
     if (session.dirty()) t += '*';
+    if (stopped()) return t + " [Stopped at " + session.script_stop_text() + "]";
     if (session.play_state() == editor::PlayState::Playing) t += " [Playing]";
     if (session.play_state() == editor::PlayState::Paused) t += " [Paused]";
     return t;
@@ -236,7 +237,8 @@ void EditorUI::toolbar() {
     // Play is green while editing, and Stop red while a run can be stopped: the two that change what the editor is doing.
     ImGui::PushStyleColor(ImGuiCol_Button, state == PlayState::Editing ? ImVec4{0.16f, 0.42f, 0.24f, 1} : ImGui::GetStyleColorVec4(ImGuiCol_Button));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, state == PlayState::Editing ? ImVec4{0.20f, 0.54f, 0.30f, 1} : ImGui::GetStyleColorVec4(ImGuiCol_ButtonHovered));
-    command_button(state == PlayState::Playing ? "Play.Pause" : state == PlayState::Paused ? "Play.Resume" : "Play.Play");
+    if (stopped()) command_button("Play.Resume", "Continue");
+    else command_button(state == PlayState::Playing ? "Play.Pause" : state == PlayState::Paused ? "Play.Resume" : "Play.Play");
     ImGui::PopStyleColor(2);
     if (state == PlayState::Editing) { ImGui::SameLine(); command_button("Play.Simulate"); }
     else { ImGui::SameLine(); command_button("Play.Eject", session.ejected() ? "Possess" : "Eject"); }
@@ -248,7 +250,8 @@ void EditorUI::toolbar() {
     ImGui::PopStyleColor(2);
     ImGui::SameLine(0, px(14)); ImGui::AlignTextToFramePadding();
     if (playing()) {
-        const char *what = state == PlayState::Paused ? "PAUSED" : session.simulating() ? "SIMULATING" : session.ejected() ? "EJECTED" : "PLAYING";
+        const std::string stop = stopped() ? "STOPPED at " + session.script_stop_text() : std::string();
+        const char *what = stopped() ? stop.c_str() : state == PlayState::Paused ? "PAUSED" : session.simulating() ? "SIMULATING" : session.ejected() ? "EJECTED" : "PLAYING";
         ImGui::TextColored({0.45f, 0.85f, 0.45f, 1}, "%s  tick %llu", what, static_cast<unsigned long long>(session.runtime_ticks()));
     }
     else ImGui::TextDisabled("Revision %llu%s", static_cast<unsigned long long>(session.commands().revision()), session.dirty() ? "  (unsaved)" : "");

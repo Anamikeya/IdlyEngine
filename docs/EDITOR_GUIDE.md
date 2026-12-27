@@ -327,6 +327,28 @@ it went to. The table has a row for each script; click a column to sort by it.
   because the script uses coroutines. Rest the pointer on a row for its totals and which tick had its longest call.
 - A script that calls another script's function pays for it itself. A script saved while it runs starts its row again.
 
+### Stopping in a script
+
+The editor can stop a script between two of its lines, half way through a tick (Milestone 13). There is no panel, key or MCP
+tool for it yet: for now the session's functions do it, and tests, and `engine_editor --break-at /Game/Scripts/Gate:12`
+(repeatable) sets a breakpoint at the start.
+
+While a script is stopped, the window's title, the toolbar and the viewport say where, `STOPPED at Gate:12`, and the mouse is free.
+
+- **Continue**, where Play's button is, goes on. `Alt+P` does the same.
+- **Stop, Restart** and closing the editor work: the rest of that tick runs without its scripts, no error is counted for them, and
+  their `on_stop` runs as ever. `Esc` stops too; it does not pause.
+- You can look at everything: select, move the camera, read values. With one entity selected, the Inspector shows what its
+  script has made of each property at that line, `Now 3`, under the value the scene gives it. What a script keeps besides its
+  properties is in no panel yet.
+- Everything that would change the game, the scene, the project or its assets is refused: "stopped at Gate:12; continue or
+  stop first". Keys and mouse for the game are dropped, and what was held is let go when the tick ends.
+- You can save a script. The running game takes it once the stopped tick has ended; until then a breakpoint's place is
+  that of the text that runs, which is then said to be older than the file.
+- A step that comes to the end of the tick leaves the game paused.
+
+The time it was stopped is in no measurement, and the game goes on as if it had not been stopped: what is left of the frame's time is dropped.
+
 ## Animate models
 
 Placing a model that has animations gives it an **Animator** component playing its first animation, and it plays while you
