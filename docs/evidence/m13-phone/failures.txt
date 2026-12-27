@@ -1,0 +1,181 @@
+Milestone 13, slice 4: what stands behind the causes given for the four device failures (README.txt), 2026-12-27
+PC: Ryzen 7 5800X, MSVC, Release. Phone: 24116RNC1I, Android 16, clang of NDK 29, Release. Paths are shortened to the repository; nothing else is changed.
+The programs were made from copies in a scratch folder. No test in the repository was changed.
+
+== 1. an_animator_without_a_graph_is_posed_exactly_as_before
+animation_tests on the PC, its sources, Engine/Animation and all of ozz compiled as in the build, with /DOZZ_BUILD_SIMD_REF added (the compiler printed
+"Ozz libraries were built with Reference (scalar) math implementation"). Its 76 failing lines are the phone's 76 in device_tests.txt, with the same
+digits in the same order (compared by a script: names, expected and found values).
+
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1195): failure: CHECK_NEAR(double(elbow[12]), r.elbow_x, 1e-6) (-0.156488 vs -0.156449)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1196): failure: CHECK_NEAR(double(elbow[13]), r.elbow_y, 1e-6) (0.98768 vs 0.987686)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1197): failure: CHECK_NEAR(double(hand[12]), r.hand_x, 1e-6) (-0.312934 vs -0.312854)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1198): failure: CHECK_NEAR(double(hand[13]), r.hand_y, 1e-6) (1.97537 vs 1.97538)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1195): failure: CHECK_NEAR(double(elbow[12]), r.elbow_x, 1e-6) (-0.309063 vs -0.30904)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1196): failure: CHECK_NEAR(double(elbow[13]), r.elbow_y, 1e-6) (0.951042 vs 0.951049)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1197): failure: CHECK_NEAR(double(hand[12]), r.hand_x, 1e-6) (-0.618085 vs -0.61804)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1198): failure: CHECK_NEAR(double(hand[13]), r.hand_y, 1e-6) (1.9021 vs 1.90211)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1195): failure: CHECK_NEAR(double(elbow[12]), r.elbow_x, 1e-6) (-0.453982 vs -0.453989)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1196): failure: CHECK_NEAR(double(elbow[13]), r.elbow_y, 1e-6) (0.891011 vs 0.891007)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1197): failure: CHECK_NEAR(double(hand[12]), r.hand_x, 1e-6) (-0.907925 vs -0.90794)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1198): failure: CHECK_NEAR(double(hand[13]), r.hand_y, 1e-6) (1.78204 vs 1.78203)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1195): failure: CHECK_NEAR(double(elbow[12]), r.elbow_x, 1e-6) (-0.587739 vs -0.587746)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1196): failure: CHECK_NEAR(double(elbow[13]), r.elbow_y, 1e-6) (0.80905 vs 0.809046)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1197): failure: CHECK_NEAR(double(hand[12]), r.hand_x, 1e-6) (-1.17544 vs -1.17546)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1198): failure: CHECK_NEAR(double(hand[13]), r.hand_y, 1e-6) (1.61813 vs 1.61812)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1195): failure: CHECK_NEAR(double(elbow[12]), r.elbow_x, 1e-6) (-0.707094 vs -0.707034)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1196): failure: CHECK_NEAR(double(elbow[13]), r.elbow_y, 1e-6) (0.707119 vs 0.70718)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1197): failure: CHECK_NEAR(double(hand[12]), r.hand_x, 1e-6) (-1.41416 vs -1.41404)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1198): failure: CHECK_NEAR(double(hand[13]), r.hand_y, 1e-6) (1.41427 vs 1.41439)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1195): failure: CHECK_NEAR(double(elbow[12]), r.elbow_x, 1e-6) (-0.890582 vs -0.890571)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1196): failure: CHECK_NEAR(double(elbow[13]), r.elbow_y, 1e-6) (0.454823 vs 0.454844)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1197): failure: CHECK_NEAR(double(hand[12]), r.hand_x, 1e-6) (-1.78114 vs -1.78112)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1198): failure: CHECK_NEAR(double(hand[13]), r.hand_y, 1e-6) (0.909684 vs 0.909727)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1195): failure: CHECK_NEAR(double(elbow[12]), r.elbow_x, 1e-6) (-0.972374 vs -0.972353)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1196): failure: CHECK_NEAR(double(elbow[13]), r.elbow_y, 1e-6) (0.233429 vs 0.233518)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1197): failure: CHECK_NEAR(double(hand[12]), r.hand_x, 1e-6) (-1.94474 vs -1.94469)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1198): failure: CHECK_NEAR(double(hand[13]), r.hand_y, 1e-6) (0.466899 vs 0.467078)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1195): failure: CHECK_NEAR(double(elbow[12]), r.elbow_x, 1e-6) (-0.983304 vs -0.983287)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1196): failure: CHECK_NEAR(double(elbow[13]), r.elbow_y, 1e-6) (0.181968 vs 0.182062)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1197): failure: CHECK_NEAR(double(hand[12]), r.hand_x, 1e-6) (-1.9666 vs -1.96657)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1198): failure: CHECK_NEAR(double(hand[13]), r.hand_y, 1e-6) (0.363978 vs 0.364166)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1195): failure: CHECK_NEAR(double(elbow[12]), r.elbow_x, 1e-6) (-0.836987 vs -0.836949)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1196): failure: CHECK_NEAR(double(elbow[13]), r.elbow_y, 1e-6) (0.547223 vs 0.54728)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1197): failure: CHECK_NEAR(double(hand[12]), r.hand_x, 1e-6) (-1.67395 vs -1.67388)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1198): failure: CHECK_NEAR(double(hand[13]), r.hand_y, 1e-6) (1.09448 vs 1.0946)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1195): failure: CHECK_NEAR(double(elbow[12]), r.elbow_x, 1e-6) (-0.547186 vs -0.547155)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1196): failure: CHECK_NEAR(double(elbow[13]), r.elbow_y, 1e-6) (0.837011 vs 0.837031)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1197): failure: CHECK_NEAR(double(hand[12]), r.hand_x, 1e-6) (-1.09434 vs -1.09427)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1198): failure: CHECK_NEAR(double(hand[13]), r.hand_y, 1e-6) (1.67405 vs 1.67409)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1195): failure: CHECK_NEAR(double(elbow[12]), r.elbow_x, 1e-6) (-0.235691 vs -0.235667)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1196): failure: CHECK_NEAR(double(elbow[13]), r.elbow_y, 1e-6) (0.971828 vs 0.971834)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1197): failure: CHECK_NEAR(double(hand[12]), r.hand_x, 1e-6) (-0.471325 vs -0.471277)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1198): failure: CHECK_NEAR(double(hand[13]), r.hand_y, 1e-6) (1.94367 vs 1.94368)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1195): failure: CHECK_NEAR(double(elbow[12]), r.elbow_x, 1e-6) (-0.21824 vs -0.218224)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1196): failure: CHECK_NEAR(double(elbow[13]), r.elbow_y, 1e-6) (0.975895 vs 0.975899)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1197): failure: CHECK_NEAR(double(hand[12]), r.hand_x, 1e-6) (-0.436409 vs -0.436376)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1198): failure: CHECK_NEAR(double(hand[13]), r.hand_y, 1e-6) (1.95181 vs 1.95181)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1195): failure: CHECK_NEAR(double(elbow[12]), r.elbow_x, 1e-6) (-0.324218 vs -0.324224)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1196): failure: CHECK_NEAR(double(elbow[13]), r.elbow_y, 1e-6) (0.945982 vs 0.94598)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1197): failure: CHECK_NEAR(double(hand[12]), r.hand_x, 1e-6) (-0.648367 vs -0.648378)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1198): failure: CHECK_NEAR(double(hand[13]), r.hand_y, 1e-6) (1.89199 vs 1.89198)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1195): failure: CHECK_NEAR(double(elbow[12]), r.elbow_x, 1e-6) (-0.426495 vs -0.4265)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1196): failure: CHECK_NEAR(double(elbow[13]), r.elbow_y, 1e-6) (0.90449 vs 0.904487)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1197): failure: CHECK_NEAR(double(hand[12]), r.hand_x, 1e-6) (-0.852925 vs -0.852934)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1198): failure: CHECK_NEAR(double(hand[13]), r.hand_y, 1e-6) (1.80901 vs 1.80901)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1195): failure: CHECK_NEAR(double(elbow[12]), r.elbow_x, 1e-6) (-0.523913 vs -0.523862)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1196): failure: CHECK_NEAR(double(elbow[13]), r.elbow_y, 1e-6) (0.851772 vs 0.851803)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1197): failure: CHECK_NEAR(double(hand[12]), r.hand_x, 1e-6) (-1.04776 vs -1.04766)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1198): failure: CHECK_NEAR(double(hand[13]), r.hand_y, 1e-6) (1.70358 vs 1.70364)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1195): failure: CHECK_NEAR(double(elbow[12]), r.elbow_x, 1e-6) (-0.615255 vs -0.615257)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1196): failure: CHECK_NEAR(double(elbow[13]), r.elbow_y, 1e-6) (0.788328 vs 0.788327)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1197): failure: CHECK_NEAR(double(hand[12]), r.hand_x, 1e-6) (-1.23045 vs -1.23046)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1198): failure: CHECK_NEAR(double(hand[13]), r.hand_y, 1e-6) (1.5767 vs 1.5767)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1195): failure: CHECK_NEAR(double(elbow[12]), r.elbow_x, 1e-6) (-0.699311 vs -0.699272)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1196): failure: CHECK_NEAR(double(elbow[13]), r.elbow_y, 1e-6) (0.714817 vs 0.714856)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1197): failure: CHECK_NEAR(double(hand[12]), r.hand_x, 1e-6) (-1.39857 vs -1.39849)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1198): failure: CHECK_NEAR(double(hand[13]), r.hand_y, 1e-6) (1.42969 vs 1.42976)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1195): failure: CHECK_NEAR(double(elbow[12]), r.elbow_x, 1e-6) (-0.775021 vs -0.77496)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1196): failure: CHECK_NEAR(double(elbow[13]), r.elbow_y, 1e-6) (0.631935 vs 0.63201)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1197): failure: CHECK_NEAR(double(hand[12]), r.hand_x, 1e-6) (-1.55 vs -1.54987)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1198): failure: CHECK_NEAR(double(hand[13]), r.hand_y, 1e-6) (1.26393 vs 1.26408)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1195): failure: CHECK_NEAR(double(elbow[12]), r.elbow_x, 1e-6) (-0.467397 vs -0.467374)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1196): failure: CHECK_NEAR(double(elbow[13]), r.elbow_y, 1e-6) (0.884047 vs 0.88406)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1197): failure: CHECK_NEAR(double(hand[12]), r.hand_x, 1e-6) (-0.934743 vs -0.934696)
+D:\AI\GameEngine-Integration\Tests\Animation\animation_tests.cpp(1198): failure: CHECK_NEAR(double(hand[13]), r.hand_y, 1e-6) (1.76812 vs 1.76815)
+[FAIL] an_animator_without_a_graph_is_posed_exactly_as_before (0.83 ms)
+35 cases, 1 failed
+
+== 2. json_numbers_are_the_shortest_that_read_back_the_same
+A program run on the phone:
+
+// Is the smallest number read right on this device, and what does each reader say of it?
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <exception>
+#include <string>
+int main() {
+	for (const char *text : {"5e-324", "4.9406564584124654e-324", "2.2250738585072014e-308", "-1.7976931348623157e+308", "0.1"}) {
+		errno = 0;
+		const double x = std::strtod(text, nullptr);
+		const int e = errno;
+		std::printf("strtod(\"%s\") = %a, errno %d%s; ", text, x, e, e == ERANGE ? " (ERANGE)" : "");
+		try { std::printf("stod = %a\n", std::stod(text)); }
+		catch (const std::exception &x) { std::printf("stod throws \"%s\"\n", x.what()); }
+	}
+	std::printf("4.9406564584124654e-324 == strtod(\"5e-324\"): %s\n", 4.9406564584124654e-324 == std::strtod("5e-324", nullptr) ? "true" : "false");
+}
+
+strtod("5e-324") = 0x1p-1074, errno 34 (ERANGE); stod throws "stod: out of range"
+strtod("4.9406564584124654e-324") = 0x1p-1074, errno 34 (ERANGE); stod throws "stod: out of range"
+strtod("2.2250738585072014e-308") = 0x1p-1022, errno 0; stod = 0x1p-1022
+strtod("-1.7976931348623157e+308") = -0x1.fffffffffffffp+1023, errno 0; stod = -0x1.fffffffffffffp+1023
+strtod("0.1") = 0x1.999999999999ap-4, errno 0; stod = 0x1.999999999999ap-4
+4.9406564584124654e-324 == strtod("5e-324"): true
+
+== 3. following_random_edits_while_simulating_gives_what_a_fresh_bridge_builds
+The test as it is, but printing why an entity is refused, on the phone:
+
+refused, creating "start": A Mesh collider only works on a static body (or no body): make it a Hull to move, or make the body static
+[FAIL] following_random_edits_while_simulating_gives_what_a_fresh_bridge_builds (7.92 ms)
+exit 1
+
+The same on the PC:
+
+68 swept, 2374 at rest, 14 placed where they were, 2208 poses published
+[PASS] following_random_edits_while_simulating_gives_what_a_fresh_bridge_builds
+
+With its random numbers drawn into variables first, in the order MSVC draws them now (the last argument first):
+
+--- the test, printing the refusal (probe)
++++ its numbers drawn into variables first (ordered)
+@@ -1339 +1339,2 @@
+-	const auto near_home = [&] { return at(double(roll(5)) * 0.25 - 0.5, double(roll(5)) * 0.25 - 0.5, double(roll(5)) * 0.25 - 0.5); };
++	const auto near_home = [&] { const double z = double(roll(5)) * 0.25 - 0.5, y = double(roll(5)) * 0.25 - 0.5, x = double(roll(5)) * 0.25 - 0.5;
++		return at(x, y, z); };
+@@ -1363,0 +1365,5 @@
++	const auto random_physical = [&] {
++		auto colliders = random_colliders();
++		auto body = random_body();
++		return physical(body, std::move(colliders));
++	};
+@@ -1371 +1377,4 @@
+-		f.create("start", near_home(), roll(2) ? groups[roll(3)] : 0, physical(random_body(), random_colliders()));
++		const auto parts = random_physical();
++		const EntityId parent = roll(2) ? groups[roll(3)] : 0;
++		const auto where = near_home();
++		f.create("start", where, parent, parts);
+@@ -1398 +1407 @@
+-				run(commands::CreateEntity{"brief", near_home(), groups[roll(3)], 0, physical(random_body(), random_colliders())});
++				run(commands::CreateEntity{"brief", near_home(), groups[roll(3)], 0, random_physical()});
+@@ -1405 +1414 @@
+-				if (pieces.size() < 24) run(commands::CreateEntity{"made", near_home(), roll(2) ? groups[roll(3)] : 0, 0, physical(random_body(), random_colliders())});
++				if (pieces.size() < 24) run(commands::CreateEntity{"made", near_home(), roll(2) ? groups[roll(3)] : 0, 0, random_physical()});
+
+On the PC: the same run as the test's (the same four counts):
+
+68 swept, 2374 at rest, 14 placed where they were, 2208 poses published
+[PASS] following_random_edits_while_simulating_gives_what_a_fresh_bridge_builds
+
+On the phone it passes, with the same counts:
+
+68 swept, 2374 at rest, 14 placed where they were, 2208 poses published
+[PASS] following_random_edits_while_simulating_gives_what_a_fresh_bridge_builds (168.01 ms)
+exit 0
+
+== 4. a_horde_level_of_twenty_thousand_pieces_is_ready_in_time
+What the test prints, three runs on the phone with nothing else of ours running (it asserts 200 ms):
+
+the whole Game::create, box: 157.1 ms (median of 5)
+the whole Game::create, hull: 151.8 ms (median of 5)
+the whole Game::create, mesh: 238.8 ms (median of 5)
+[FAIL] a_horde_level_of_twenty_thousand_pieces_is_ready_in_time (2969.86 ms)
+the whole Game::create, box: 155.4 ms (median of 5)
+the whole Game::create, hull: 151.4 ms (median of 5)
+the whole Game::create, mesh: 239.1 ms (median of 5)
+[FAIL] a_horde_level_of_twenty_thousand_pieces_is_ready_in_time (2950.95 ms)
+the whole Game::create, box: 156.0 ms (median of 5)
+the whole Game::create, hull: 152.4 ms (median of 5)
+the whole Game::create, mesh: 238.3 ms (median of 5)
+[FAIL] a_horde_level_of_twenty_thousand_pieces_is_ready_in_time (2952.87 ms)

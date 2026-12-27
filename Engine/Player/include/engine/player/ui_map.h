@@ -7,6 +7,7 @@
 #include <chrono>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -21,6 +22,11 @@ public:
     bool enabled() const { return !file_.empty(); }
     void begin_frame() { items_.clear(); }
     void mark(std::string_view name, ImVec2 min, ImVec2 max) { items_[std::string(name)] = {min.x, min.y, max.x, max.y}; }
+    // Where a control was marked this frame, or in the last one before begin_frame().
+    std::optional<std::array<float, 4>> find(std::string_view name) const {
+        const auto found = items_.find(std::string(name));
+        return found == items_.end() ? std::nullopt : std::optional(found->second);
+    }
     // Writes the marks, at most 20 times a second and only when they changed.
     void flush();
 };

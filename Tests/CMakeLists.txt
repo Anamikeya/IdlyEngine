@@ -80,13 +80,40 @@ if(TARGET engine::scripting)
 		LABELS scripting unit
 		SOURCES Scripting/lua_smoke_tests.cpp Scripting/script_runtime_tests.cpp
 		LIBRARIES gameengine::sol2 engine::scripting)
+	# Milestone 13, trial 0b: Lua and sol2 on a Windows fiber, for the debugger still to be decided. No engine code.
+	if(WIN32)
+		gameengine_add_test_executable(fiber_trial_tests
+			LABELS scripting unit
+			SOURCES Scripting/fiber_trial_tests.cpp
+			LIBRARIES gameengine::sol2)
+	endif()
 	# docs/lua/engine.lua, the LuaLS stubs, against the live bindings (Milestone 10): reads the source tree, so not on a device.
 	if(NOT CMAKE_CROSSCOMPILING)
 		gameengine_add_test_executable(script_stub_tests
 			LABELS scripting unit
 			SOURCES Scripting/script_stub_tests.cpp
-			LIBRARIES engine::scripting)
-		target_compile_definitions(script_stub_tests PRIVATE "GAMEENGINE_TEST_LUA_STUBS=\"${CMAKE_SOURCE_DIR}/docs/lua/engine.lua\"")
+			LIBRARIES engine::scripting engine::script_check)
+		target_compile_definitions(script_stub_tests PRIVATE "GAMEENGINE_TEST_LUA_STUBS=\"${CMAKE_SOURCE_DIR}/docs/lua/engine.lua\""
+			"GAMEENGINE_TEST_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
+		# The script checker (Milestone 13), against Lua's own compiler: reads the source tree and, where it is there, the
+		# Lua team's test suite in resources/lua/testes.
+		gameengine_add_test_executable(script_check_tests
+			LABELS scripting unit
+			SOURCES Scripting/script_check_tests.cpp
+			LIBRARIES engine::script_check gameengine::sol2
+			SERIAL_CASES a_script_is_checked_in_time)
+		target_compile_definitions(script_check_tests PRIVATE "GAMEENGINE_TEST_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\""
+			"GAMEENGINE_TEST_RESOURCES_DIR=\"${GAMEENGINE_RESOURCES_DIR}\"")
+		# The programs that must not hold it.
+		set(_players "")
+		foreach(program engine_player dead_signal)
+			if(TARGET ${program})
+				string(APPEND _players "\"$<TARGET_FILE:${program}>\",")
+				add_dependencies(script_check_tests ${program})
+			endif()
+		endforeach()
+		target_compile_definitions(script_check_tests PRIVATE "GAMEENGINE_TEST_THIS_PROGRAM=\"$<TARGET_FILE:script_check_tests>\""
+			"GAMEENGINE_TEST_PLAYERS=${_players}")
 	endif()
 endif()
 # Scripts in a running world: the real scene, Box3D and game.
@@ -95,9 +122,24 @@ if(TARGET engine::script_world)
 		LABELS scripting gameplay integration
 		SOURCES Scripting/script_world_tests.cpp
 		LIBRARIES engine::script_world)
+	# The script debugger (Milestone 13): the runtime alone, and a running world.
+	gameengine_add_test_executable(script_debug_tests
+		LABELS scripting gameplay integration
+		SOURCES Scripting/script_debug_tests.cpp
+		LIBRARIES engine::script_world engine::script_debug gameengine::lua)
+	if(NOT CMAKE_CROSSCOMPILING)
+		# The programs that must not hold it, as for the checker above.
+		foreach(program engine_player dead_signal)
+			if(TARGET ${program})
+				add_dependencies(script_debug_tests ${program})
+			endif()
+		endforeach()
+		target_compile_definitions(script_debug_tests PRIVATE "GAMEENGINE_TEST_THIS_PROGRAM=\"$<TARGET_FILE:script_debug_tests>\""
+			"GAMEENGINE_TEST_PLAYERS=${_players}")
+	endif()
 	# What scripts cost, without a window: a tool that prints times, not a test (Milestone 6, slice 6).
 	add_executable(script_benchmark Performance/script_benchmark.cpp)
-	target_link_libraries(script_benchmark PRIVATE engine::script_world)
+	target_link_libraries(script_benchmark PRIVATE engine::script_world engine::script_debug)
 	gameengine_target_defaults(script_benchmark)
 	target_compile_definitions(script_benchmark PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
 	set_target_properties(script_benchmark PROPERTIES FOLDER "Tests")
@@ -274,7 +316,22 @@ if(TARGET engine_editor_session)
 	gameengine_add_test_executable(editor_script_tests
 		LABELS editor scripting unit
 		SOURCES Editor/editor_script_tests.cpp
-		LIBRARIES engine_editor_session)
+		LIBRARIES engine_editor_session
+		SERIAL_CASES the_script_performance_panel_makes_its_rows_in_time)
+	target_compile_definitions(editor_script_tests PRIVATE "GAMEENGINE_TEST_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
+	# Stopping a run in a script (Milestone 13, slice 3c); the last two cases start the real editor with --hidden.
+	gameengine_add_test_executable(editor_debug_tests
+		TIMEOUT 180
+		LABELS editor scripting integration
+		SOURCES Editor/editor_debug_tests.cpp
+		LIBRARIES engine_editor_session
+		SERIAL_CASES time_stopped_is_in_no_measurement)
+	target_include_directories(editor_debug_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Remote")
+	target_compile_definitions(editor_debug_tests PRIVATE "GAMEENGINE_TEST_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+	if(TARGET engine_editor)
+		target_compile_definitions(editor_debug_tests PRIVATE "ENGINE_EDITOR_EXE=\"$<TARGET_FILE:engine_editor>\"")
+		add_dependencies(editor_debug_tests engine_editor)
+	endif()
 	# The MCP bridge's editor end (Milestone 10, slices 2 and 3): every tool on the sample's scenes with no window, the
 	# pipe and discovery file, engine_mcp.exe talking to it end to end, and to the real editor started with --hidden.
 	if(TARGET engine_mcp)
@@ -284,7 +341,7 @@ if(TARGET engine_editor_session)
 			LABELS editor integration
 			SOURCES Editor/editor_remote_tests.cpp
 			LIBRARIES engine_editor_session
-			SERIAL_CASES a_page_of_twenty_thousand_entities_meets_its_time)
+			SERIAL_CASES a_page_of_twenty_thousand_entities_meets_its_time scripts_leave_under_a_tenth_of_their_time_unexplained)
 		target_include_directories(editor_remote_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Remote")
 		target_compile_definitions(editor_remote_tests PRIVATE "GAMEENGINE_TEST_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\""
 			"ENGINE_MCP_EXE=\"$<TARGET_FILE:engine_mcp>\"")

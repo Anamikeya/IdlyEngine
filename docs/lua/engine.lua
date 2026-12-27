@@ -17,7 +17,17 @@
 --   - every global that is not Lua's own (print, require, log, engine, Vec3, ...), and every key under it, recursively;
 --   - for a usertype (a global made with new_usertype), every key of its values' metatable that is a plain name:
 --     fields, properties and methods alike. sol2's own `new` is not compared;
---   - EngineScript: `entity`, `properties` and every callback in callback_names.
+--   - EngineScript: `entity`, `properties` and every callback in callback_names;
+--   - the types (Milestone 13): each function is called with every kind of value its `@param`s do not name, and without
+--     each required one, and must refuse; what it gives back, and each field, must be of its `@return` or `@field` type.
+--
+-- The script checker (Engine/Scripting/src/script_check.cpp) knows the engine from this file alone, which is built into
+-- it. For it: a `@field` whose text begins with "Read only" cannot be assigned; a function has a `@param` for each of its
+-- parameters, in their order; and the aliases engine.Action, Axis, ScriptName, AssetName and SceneName mark the texts
+-- that name something of the project.
+--
+-- Two things the bindings let pass, which are never meant, so the checker reports them: arguments after the last one are
+-- ignored (types' constructors refuse them), and an optional argument of the wrong type counts as not given.
 
 -- ---- Globals ---------------------------------------------------------------------------------------------------
 
@@ -25,9 +35,11 @@
 ---@param ... any
 function print(...) end
 
+---@alias engine.ScriptName string
+
 --- Another script, by package name, run once; returns what it returned (true when it returned nothing).
 --- Errors in it become errors at the require.
----@param name string Such as "/Game/Scripts/util".
+---@param name engine.ScriptName Such as "/Game/Scripts/util".
 ---@return any
 function require(name) end
 
@@ -44,7 +56,8 @@ function log.warn(...) end
 
 -- ---- Values ----------------------------------------------------------------------------------------------------
 
---- A vector, a value: its fields cannot be assigned. `+ - * /` (by a number), unary `-`, `==` and tostring work.
+--- A vector, a value: its fields cannot be assigned. `+ - * /` (by a number, which for `*` may also come first), unary
+--- `-`, `==` and tostring work.
 ---@class Vec3
 ---@overload fun(): Vec3
 ---@overload fun(x: number, y: number, z: number): Vec3
@@ -119,10 +132,12 @@ function Quat:rotate(v) end
 ---@return Quat
 function Quat:inverse() end
 
+---@alias engine.AssetName string
+
 --- An asset by package name. `==` and tostring work.
 ---@class Asset
 ---@overload fun(): Asset
----@overload fun(name: string): Asset
+---@overload fun(name: engine.AssetName): Asset
 ---@field name string Read only; "" for no asset.
 Asset = {}
 
@@ -318,8 +333,10 @@ function engine.game.win() end
 
 function engine.game.lose() end
 
+---@alias engine.SceneName string
+
 --- Goes on in another scene of the project when this tick ends: a scene file relative to the project, `/`-separated.
----@param scene string Such as "levels/two.scene".
+---@param scene engine.SceneName Such as "levels/two.scene".
 function engine.game.load_scene(scene) end
 
 --- Hordes (Milestone 9), when the scene has a horde_spawner. Without one, all but active() are an error.

@@ -1,0 +1,20 @@
+[PASS] a_fiber_is_the_same_thread (0.02 ms)
+[PASS] a_fiber_starts_with_the_default_floating_point_mode (0.01 ms)
+500 ticks with 2452 stops; a fiber made, run and deleted 4.56 us; a stop and a continue 0.050 us
+[PASS] a_run_of_stopped_ticks_ends_as_one_that_was_not (21.60 ms)
+[PASS] a_script_stops_in_the_message_handler_of_an_error (0.94 ms)
+[PASS] a_script_stops_inside_a_call_from_cpp (0.36 ms)
+stops inside one table.sort: 187
+[PASS] a_script_stops_inside_table_sort (0.56 ms)
+[PASS] a_stop_inside_a_catch_block_is_seen_and_harmless (0.12 ms)
+[PASS] an_abort_ends_a_script_that_catches_errors (1.48 ms)
+[PASS] an_exception_that_leaves_the_tick_is_thrown_again_by_the_caller (0.07 ms)
+199 levels used 272 KB of the fiber's 1024 KB: C stack overflow
+199 levels used 184 KB of the fiber's 1024 KB: C stack overflow
+199 levels used 188 KB of the fiber's 1024 KB: C stack overflow
+199 levels used 504 KB of the fiber's 1024 KB: C stack overflow
+[PASS] calls_nested_to_luas_limit_fit_on_a_fiber (185.82 ms)
+[PASS] cpp_exceptions_pass_through_sol2_on_a_fiber (0.20 ms)
+[PASS] lua_errors_unwind_on_a_fiber_after_a_stop (0.29 ms)
+12 cases, 0 failed
+then run 30 more times in a row: 30 of 30 ended with "12 cases, 0 failed"

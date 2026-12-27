@@ -1,0 +1,67 @@
+script_benchmark --entities 500 --ticks 600 --only <script>, each round in a drawn order, one run after another
+
+UNARMED: the program before the slice, and the slice's
+
+empty, 60 rounds: CPU load 7 % just before, 6 % just after; while running median 14 %, most 21 %
+  before: median 410 ns a call, least 403, most 430
+  after: median 422 ns a call, least 417, most 437
+  before again: median 411 ns a call, least 406, most 433
+  after less before: 12.1 ns, 95 % interval 10.6 to 13.8
+  before again less before: 0.3 ns, 95 % interval -0.6 to 1.4
+  after less the mean of both before: 11.6 ns, 95 % interval 9.9 to 12.7
+
+mover, 60 rounds: CPU load 7 % just before, 7 % just after; while running median 14 %, most 17 %
+  before: median 3091 ns a call, least 3057, most 3179
+  after: median 3120 ns a call, least 3085, most 3160
+  before again: median 3091 ns a call, least 3033, most 3157
+  after less before: 28.7 ns, 95 % interval 19.0 to 34.2
+  before again less before: -2.8 ns, 95 % interval -13.6 to 5.2
+  after less the mean of both before: 23.3 ns, 95 % interval 17.5 to 33.4
+
+ARMED: the slice's program
+
+empty, 15 rounds: CPU load 8 % just before, 8 % just after; while running median 14 %, most 17 %
+  none: median 420 ns a call, least 416, most 422
+  attached: median 427 ns a call, least 423, most 440; 0.00 lines looked at
+  armed: median 465 ns a call, least 462, most 513; 1.00 lines looked at
+  same line numbers: median 499 ns a call, least 495, most 507; 1.00 lines looked at
+  condition: median 988 ns a call, least 980, most 997; 1.00 lines looked at
+  attached less none: 7.2 ns, 95 % interval 5.6 to 9.0
+  armed less none: 45.8 ns, 95 % interval 43.0 to 48.6
+  same line numbers less none: 79.8 ns, 95 % interval 79.0 to 81.4
+  condition less none: 568.0 ns, 95 % interval 565.8 to 572.0
+
+mover, 15 rounds: CPU load 7 % just before, 8 % just after; while running median 14 %, most 15 %
+  none: median 3115 ns a call, least 3091, most 3210
+  attached: median 3122 ns a call, least 3092, most 3161; 0.00 lines looked at
+  armed: median 3415 ns a call, least 3388, most 3446; 7.00 lines looked at
+  same line numbers: median 3697 ns a call, least 3677, most 3747; 7.00 lines looked at
+  condition: median 7156 ns a call, least 7115, most 7312; 7.00 lines looked at
+  attached less none: 0.2 ns, 95 % interval -22.8 to 29.0
+  armed less none: 301.0 ns, 95 % interval 287.0 to 320.8
+  same line numbers less none: 587.0 ns, 95 % interval 567.6 to 600.2
+  condition less none: 4052.6 ns, 95 % interval 4013.0 to 4063.8
+
+UNARMED: the program before the debugger (45fa954), and slice 3b's
+
+empty, 60 rounds: CPU load 7 % just before, 7 % just after; while running median 14 %, most 21 %
+  before: median 416 ns a call, least 413, most 429
+  after: median 421 ns a call, least 416, most 592
+  before again: median 418 ns a call, least 411, most 431
+  after less before: 3.8 ns, 95 % interval 2.4 to 5.6
+  before again less before: 1.0 ns, 95 % interval -0.9 to 2.4
+  after less the mean of both before: 3.6 ns, 95 % interval 2.6 to 4.8
+
+mover, 60 rounds: CPU load 7 % just before, 7 % just after; while running median 14 %, most 21 %
+  before: median 3133 ns a call, least 3094, most 3167
+  after: median 3119 ns a call, least 3086, most 3259
+  before again: median 3132 ns a call, least 3094, most 3301
+  after less before: -9.9 ns, 95 % interval -15.9 to -3.4
+  before again less before: 3.7 ns, 95 % interval -7.2 to 12.4
+  after less the mean of both before: -11.2 ns, 95 % interval -16.0 to -7.7
+
+A CONDITION ON A LARGE TABLE: a script of one line that uses `items`, a table of text keys, 500 entities, 20 ticks, one run each;
+"items.sword == 1", which no entry has, less the same with the line looked at only (armed). CPU load 8 % just before
+  10 entries: 1.06 us a call, armed 0.49
+  1,000 entries: 21.39 us a call, armed 0.48
+  10,000 entries: 263.49 us a call, armed 0.48

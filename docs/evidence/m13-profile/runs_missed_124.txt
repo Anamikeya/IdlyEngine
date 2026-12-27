@@ -1,0 +1,81 @@
+commands: script_benchmark --entities 500 --ticks 600 [--record]
+CPU load of the whole PC: 8 % before, 16 % during, 9 % after
+
+ms a tick (mean of a run's 600 ticks): the median of 5 runs, and their spread (max - min)
+
+                                       old               off                on |  off-old ns a call |   on-off ns a call
+empty: before physics      0.2089 (0.0045)   0.1908 (0.0022)   0.2134 (0.0078) |  -0.0181       -36 |  +0.0226        45
+empty: after physics       0.0251 (0.0010)   0.0154 (0.0005)   0.0158 (0.0007) |  -0.0097           |  +0.0004          
+math: before physics       0.7153 (0.0159)   0.6975 (0.0247)   0.7410 (0.0128) |  -0.0178       -36 |  +0.0435        87
+math: after physics        0.0304 (0.0028)   0.0204 (0.0017)   0.0210 (0.0006) |  -0.0100           |  +0.0006          
+read: before physics       0.4312 (0.0073)   0.4290 (0.0280)   0.4529 (0.0272) |  -0.0022        -4 |  +0.0239        48
+read: after physics        0.0313 (0.0017)   0.0220 (0.0074)   0.0231 (0.0016) |  -0.0093           |  +0.0011          
+write: before physics      1.0158 (0.0444)   0.9995 (0.0880)   1.0479 (0.0535) |  -0.0163       -33 |  +0.0484        97
+write: after physics       0.0417 (0.0009)   0.0366 (0.0011)   0.0368 (0.0007) |  -0.0051           |  +0.0002          
+mover: before physics      1.4421 (0.0320)   1.3975 (0.0219)   1.4596 (0.0430) |  -0.0446       -89 |  +0.0621       124
+mover: after physics       0.0412 (0.0006)   0.0361 (0.0007)   0.0366 (0.0011) |  -0.0051           |  +0.0005          
+none: before physics       0.0213 (0.0018)   0.0146 (0.0004)   0.0150 (0.0007) |  -0.0067           |  +0.0004          
+none: after physics        0.0213 (0.0016)   0.0146 (0.0004)   0.0148 (0.0006) |  -0.0067           |  +0.0002          
+
+every run
+
+empty: before physics    old  0.2080 0.2101 0.2125 0.2089 0.2086
+empty: before physics    off  0.1908 0.1900 0.1905 0.1922 0.1918
+empty: before physics    on   0.2130 0.2132 0.2208 0.2134 0.2155
+empty: after physics     old  0.0252 0.0251 0.0245 0.0255 0.0245
+empty: after physics     off  0.0154 0.0157 0.0152 0.0154 0.0153
+empty: after physics     on   0.0155 0.0156 0.0162 0.0158 0.0159
+math: before physics     old  0.7141 0.7153 0.7279 0.7194 0.7120
+math: before physics     off  0.6962 0.7187 0.6940 0.6975 0.7073
+math: before physics     on   0.7380 0.7410 0.7501 0.7373 0.7446
+math: after physics      old  0.0283 0.0304 0.0311 0.0308 0.0297
+math: after physics      off  0.0202 0.0204 0.0207 0.0210 0.0193
+math: after physics      on   0.0209 0.0215 0.0210 0.0213 0.0209
+read: before physics     old  0.4352 0.4322 0.4279 0.4312 0.4285
+read: before physics     off  0.4124 0.4308 0.4290 0.4404 0.4176
+read: before physics     on   0.4529 0.4528 0.4608 0.4522 0.4794
+read: after physics      old  0.0315 0.0324 0.0307 0.0313 0.0311
+read: after physics      off  0.0216 0.0220 0.0229 0.0282 0.0208
+read: after physics      on   0.0237 0.0228 0.0231 0.0226 0.0242
+write: before physics    old  1.0150 1.0421 1.0272 0.9977 1.0158
+write: before physics    off  0.9837 0.9950 0.9995 1.0717 1.0075
+write: before physics    on   1.0566 1.0224 1.0280 1.0479 1.0759
+write: after physics     old  0.0415 0.0409 0.0418 0.0417 0.0417
+write: after physics     off  0.0363 0.0366 0.0363 0.0374 0.0367
+write: after physics     on   0.0370 0.0368 0.0366 0.0368 0.0373
+mover: before physics    old  1.4409 1.4625 1.4510 1.4421 1.4305
+mover: before physics    off  1.3975 1.3931 1.4150 1.3941 1.3983
+mover: before physics    on   1.4596 1.4316 1.4746 1.4438 1.4699
+mover: after physics     old  0.0413 0.0411 0.0409 0.0415 0.0412
+mover: after physics     off  0.0368 0.0361 0.0361 0.0362 0.0361
+mover: after physics     on   0.0371 0.0360 0.0362 0.0366 0.0371
+none: before physics     old  0.0205 0.0223 0.0210 0.0213 0.0223
+none: before physics     off  0.0146 0.0145 0.0149 0.0148 0.0146
+none: before physics     on   0.0153 0.0150 0.0146 0.0148 0.0151
+none: after physics      old  0.0206 0.0222 0.0209 0.0213 0.0220
+none: after physics      off  0.0145 0.0146 0.0149 0.0146 0.0146
+none: after physics      on   0.0152 0.0150 0.0146 0.0148 0.0147
+
+the last recorded run's own output
+
+entities 500
+ticks 600
+recording on
+clock_read_ns 19.80
+clock_two_reads_and_a_row_ns 40.48
+clock_step_ns 100
+clock_check 263748736
+snapshot_ms 0.2911
+bus_moves_ms 0.4461
+empty instances 500 errors 0 | first tick 0.582 ms | scripts before physics 0.2155 ms mean 0.3237 max | physics 0.0004 ms | after 0.0159 ms | per instance 0.46 us
+  recorded: calls 301000 | a call: 1.002 instructions, 0.000 library work, 0.3 bytes, 398 ns | ms a tick: scripts 0.1992, applying 0.0001, rest 0.0327 (14.1 %) of 0.2319
+math  instances 500 errors 0 | first tick 1.093 ms | scripts before physics 0.7446 ms mean 1.4235 max | physics 0.0006 ms | after 0.0209 ms | per instance 1.53 us
+  recorded: calls 301000 | a call: 32.419 instructions, 0.000 library work, 348.7 bytes, 1443 ns | ms a tick: scripts 0.7229, applying 0.0001, rest 0.0429 (5.6 %) of 0.7659
+read  instances 500 errors 0 | first tick 0.819 ms | scripts before physics 0.4794 ms mean 1.7036 max | physics 0.0006 ms | after 0.0242 ms | per instance 1.01 us
+  recorded: calls 301000 | a call: 3.997 instructions, 0.000 library work, 95.2 bytes, 910 ns | ms a tick: scripts 0.4555, applying 0.0001, rest 0.0484 (9.6 %) of 0.5040
+write instances 500 errors 0 | first tick 1.877 ms | scripts before physics 1.0759 ms mean 2.0558 max | physics 0.0184 ms | after 0.0373 ms | per instance 2.23 us
+  recorded: calls 301000 | a call: 9.488 instructions, 0.000 library work, 0.3 bytes, 1002 ns | ms a tick: scripts 0.5020, applying 0.5396, rest 0.0726 (6.5 %) of 1.1143
+mover instances 500 errors 0 | first tick 2.097 ms | scripts before physics 1.4699 ms mean 2.6783 max | physics 0.0182 ms | after 0.0371 ms | per instance 3.01 us
+  recorded: calls 301000 | a call: 33.423 instructions, 0.000 library work, 348.7 bytes, 1973 ns | ms a tick: scripts 0.9880, applying 0.4484, rest 0.0715 (4.7 %) of 1.5079
+none  instances 500 errors 0 | first tick 0.403 ms | scripts before physics 0.0151 ms mean 0.0397 max | physics 0.0004 ms | after 0.0147 ms | per instance 0.06 us
+  recorded: calls 500 | a call: 2.000 instructions, 0.000 library work, 192.0 bytes, 561 ns | ms a tick: scripts 0.0005, applying 0.0001, rest 0.0298 (98.3 %) of 0.0303

@@ -339,9 +339,10 @@ void EditorUI::bind_commands() {
     }
     // ---- Play ----
     bind("Play.Play", [this] {
+        if (stopped()) return go_on_from_stop();
         const bool paused = session.play_state() == PlayState::Paused;
         report(session.play(), paused ? "Resumed" : "Play mode: running a copy of the scene; changes are discarded on Stop");
-    }, [this] { return session.play_state() != PlayState::Playing; });
+    }, [this] { return stopped() || session.play_state() != PlayState::Playing; });
     bind("Play.Simulate", [this] { report(session.simulate(), "Simulating: the scene runs, and the view stays yours. Esc stops."); }, editing);
     bind("Play.Eject", [this] {
         if (session.ejected()) {
@@ -352,7 +353,7 @@ void EditorUI::bind_commands() {
             free_mouse();
             report(session.set_ejected(true), "Ejected: the game carries on, and the view is yours. F8 goes back.");
         }
-    }, [this] { return playing(); });
+    }, [this] { return playing() && !stopped(); });
     bind("Play.FreeMouse", [this] { free_mouse(); log("The mouse is free. Click the view to take it again."); }, [this] { return game_input.captured; });
     bind("Play.Escape", [this] {
         if (game_input.captured) {
@@ -369,16 +370,22 @@ void EditorUI::bind_commands() {
         ImGui::SetWindowFocus("Console");
         console_focus = true;
     });
-    bind("Play.Resume", [this] { report(session.play(), "Resumed"); }, [this] { return session.play_state() == PlayState::Paused; });
-    bind("Play.Pause", [this] { report(session.pause(), "Paused"); }, [this] { return session.play_state() == PlayState::Playing; });
-    bind("Play.Step", [this] { report(session.step(), "Stepped one tick"); }, [this] { return session.play_state() == PlayState::Paused; });
+    bind("Play.Resume", [this] {
+        if (stopped()) return go_on_from_stop();
+        report(session.play(), "Resumed");
+    }, [this] { return stopped() || session.play_state() == PlayState::Paused; });
+    bind("Play.Pause", [this] { report(session.pause(), "Paused"); }, [this] { return session.play_state() == PlayState::Playing && !stopped(); });
+    bind("Play.Step", [this] {
+        if (const auto stepped = session.step(); !stepped) log_error(stepped.error().message);
+        else if (!stopped()) log(Severity::Success, "Stepped one tick"); // Else watch_script_stop() says where.
+    }, [this] { return session.play_state() == PlayState::Paused && !stopped(); });
     bind("Play.Stop", [this] { stop_play(); }, [this] { return playing(); });
     bind("Play.Ragdoll", [this] { ragdoll_selected(); }, [this] {
-        return playing() && std::ranges::any_of(session.selected().items(), [this](EntityId id) { const auto r = session.scene().inspect(id); return r && r->components.ragdoll; });
+        return playing() && !stopped() && std::ranges::any_of(session.selected().items(), [this](EntityId id) { const auto r = session.scene().inspect(id); return r && r->components.ragdoll; });
     });
     bind("Play.DropDebris", [this] { drop_debris(); }, [this] {
         const auto r = session.scene().inspect(session.selection());
-        return playing() && r && r->components.mesh;
+        return playing() && !stopped() && r && r->components.mesh;
     });
     // ---- Window ----
     bind("Window.UndoHistory", [this] { show_history = !show_history; }, {}, [this] { return show_history; });
@@ -396,15 +403,24 @@ void EditorUI::bind_commands() {
     panel("Window.ScriptEditor", show_script);
     bind("Window.Animation", [this] { show_animation = !show_animation; focus_animation = show_animation; }, {}, [this] { return show_animation; });
     bind("Window.Horde", [this] { show_horde = !show_horde; focus_horde = show_horde; }, {}, [this] { return show_horde; });
+    bind("Window.ScriptPerformance", [this] { show_script_profile = !show_script_profile; focus_script_profile = show_script_profile; }, {}, [this] { return show_script_profile; });
+    bind("Window.ScriptPerformanceRecent", [this] { script_profile.set_recent(!script_profile.recent()); }, [this] { return show_script_profile; }, [this] { return script_profile.recent(); });
+    bind("Window.ScriptDebugger", [this] { show_debugger = !show_debugger; focus_debugger = show_debugger; }, {}, [this] { return show_debugger; });
+    bind_debug_commands();
     panel("Window.AssetBrowser", show_assets);
     panel("Window.Console", show_console);
     panel("Window.MessageLog", show_message_log);
     bind("Window.SaveLayout", [this] { layout_prompt = true; }, [this] { return !config_folder.empty(); });
     bind("Window.ResetLayout", [this] {
         show_toolbar = show_hierarchy = show_inspector = show_lighting = show_material = show_assets = show_console = show_message_log = show_effect = true;
-        show_animation = show_script = show_horde = false;
+        show_animation = show_script = show_horde = show_script_profile = show_debugger = false;
         layout_reset_requested = true;
     });
+}
+std::optional<ImGuiKey> EditorUI::imgui_key(Key key) {
+    for (const auto &pair : key_pairs())
+        if (pair.key == key) return pair.imgui;
+    return std::nullopt;
 }
 void EditorUI::load_keymap() {
     if (config_folder.empty()) return;
@@ -429,21 +445,14 @@ void EditorUI::route_shortcuts(bool rebinding_at_frame_start) {
     const auto &io = ImGui::GetIO();
     InputBlock block;
     // The Script Editor's text area types without telling ImGui so: its keys are the text's, not the editor's.
-    block.text_input = io.WantTextInput || script_edit.focused;
+    block.text_input = io.WantTextInput || script_edit.focused || (show_debugger && debug_text_focused);
     block.modal = popup_before_frame || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
     block.captured = game_input.captured;
     // A field being typed in is active too, but that is `text_input`, not a drag.
     block.interacting = gizmo_active || (ImGui::IsAnyItemActive() && !io.WantTextInput) || camera_control.holds_cursor();
     block.rebinding = rebinding_at_frame_start || !rebind_command.empty();
     last_block = block;
-    // While something runs, its keys come first. The viewport answers while the mouse is over it; other panels when they
-    // have the focus.
-    std::array<std::string_view, 3> stack{};
-    std::size_t depth = 0;
-    if (playing()) stack[depth++] = context::playing;
-    if (hovered_context == context::viewport) stack[depth++] = context::viewport;
-    if (!focused_context.empty()) stack[depth++] = focused_context;
-    const auto contexts = std::span<const std::string_view>(stack.data(), depth);
+    const auto contexts = context_stack(playing(), hovered_context, focused_context);
     const auto modifiers = held_modifiers();
     for (const auto &[key, imgui] : key_pairs()) {
         if (!ImGui::IsKeyPressed(imgui, true)) continue;
@@ -545,7 +554,7 @@ void EditorUI::main_menu() {
     const bool open_window = ImGui::BeginMenu("Window");
     mark("Menu.Window");
     if (open_window) {
-        for (const auto *id : {"Window.Toolbar", "Window.Hierarchy", "Window.Inspector", "Window.Lighting", "Window.MaterialEditor", "Window.AssetBrowser", "Window.Console", "Window.MessageLog", "Window.Horde", "Window.UndoHistory", "Window.KeyboardShortcuts"}) command_item(id);
+        for (const auto *id : {"Window.Toolbar", "Window.Hierarchy", "Window.Inspector", "Window.Lighting", "Window.MaterialEditor", "Window.AssetBrowser", "Window.Console", "Window.MessageLog", "Window.Horde", "Window.ScriptPerformance", "Window.ScriptDebugger", "Window.UndoHistory", "Window.KeyboardShortcuts"}) command_item(id);
         ImGui::Separator();
         for (const auto *id : {"Assets.ToggleDrawer", "Palette.Commands", "Palette.QuickOpen", "Console.Toggle"}) command_item(id);
         ImGui::Separator();
@@ -765,7 +774,6 @@ void EditorUI::load_settings() {
     session.view_flags.animations = settings.flag("view.animations", session.view_flags.animations);
     session.view_flags.bones = settings.flag("view.bones", session.view_flags.bones);
     session.view_flags.ragdolls = settings.flag("view.ragdolls", session.view_flags.ragdolls);
-    constexpr const char *panel_keys[] = {"toolbar", "hierarchy", "inspector", "lighting", "material", "assets", "console", "message_log", "effect", "animation", "script", "horde"};
     const auto flags = panel_flags();
     for (std::size_t i = 0; i < flags.size(); ++i) *flags[i] = settings.flag(std::string("panel.") + panel_keys[i], *flags[i]);
     saved_panels.clear();
@@ -807,7 +815,6 @@ void EditorUI::save_settings() {
     settings.set("view.animations", session.view_flags.animations);
     settings.set("view.bones", session.view_flags.bones);
     settings.set("view.ragdolls", session.view_flags.ragdolls);
-    constexpr const char *panel_keys[] = {"toolbar", "hierarchy", "inspector", "lighting", "material", "assets", "console", "message_log", "effect", "animation", "script", "horde"};
     const auto flags = panel_flags();
     saved_panels.clear();
     for (std::size_t i = 0; i < flags.size(); ++i) {
@@ -846,7 +853,7 @@ std::string EditorUI::log_fields() const {
            " primary_scale=" + primary_scale + " primary_rot=" + primary_rot +
            " gizmo_typed=" + (gizmo_entry.active() ? gizmo_entry.text() : std::string("-")) + " tooltip=" + tooltip_for_log(shown_tooltip) +
            " thumbnails=" + std::to_string(std::ranges::count_if(thumbnails, [this](const auto &entry) { return renderer.thumbnail(entry.first.value).texture != 0; })) +
-           " selected_asset=" + assets::to_string(selected_asset) + scene_fields() + effect_fields() + animation_fields() + ragdoll_fields() + script_fields() + horde_fields();
+           " selected_asset=" + assets::to_string(selected_asset) + scene_fields() + effect_fields() + animation_fields() + ragdoll_fields() + script_fields() + horde_fields() + script_profile_fields() + script_debug_fields();
 }
 // The open scene and the scene dialogs, for real-input runs (Milestone 9, slice 0). Spaces in names become '|'.
 std::string EditorUI::horde_fields() const {
@@ -878,6 +885,7 @@ std::string EditorUI::script_fields() const {
     return " script_open=" + open + " script_unsaved=" + std::to_string(script_unsaved() ? 1 : 0) + " script_problem_line=" + std::to_string(e.problem_line) +
            " script_focused=" + std::to_string(e.focused ? 1 : 0) + " script_cursor=" + std::to_string(e.text ? e.text->GetMainCursorPosition().line + 1 : 0) +
            " script_lines=" + std::to_string(e.text ? e.text->GetLineCount() : 0) + " script_problems=" + std::to_string(problems == script_problems.end() ? 0 : problems->second.size()) +
+           " script_findings=" + std::to_string(e.checked.findings.size()) +
            " script_instances=" + std::to_string(session.script_instances().size()) + " script_panel=" + std::to_string(show_script ? 1 : 0) +
            " primary_script=" + primary_script + " primary_pos=" + primary_pos;
 }
@@ -899,6 +907,26 @@ std::string EditorUI::ragdoll_fields() const {
            " ragdolled=" + std::to_string(session.ragdolled_entities().size()) + " ragdoll_parts=" + std::to_string(d.ragdoll_parts) +
            " skeleton_top=" + height + " debris=" + std::to_string(d.debris) + " debris_spawned=" + std::to_string(d.debris_spawned) +
            " ragdolls_on=" + std::to_string(session.view_flags.ragdolls ? 1 : 0);
+}
+void EditorUI::go_on_from_stop(scripting::Resume how) {
+    const auto went = session.continue_script(how);
+    if (!went) log_error(went.error().message);
+    else if (went.value() == EditorSession::ScriptWent::TickFinished) log("Tick finished; the game is paused");
+    else if (went.value() == EditorSession::ScriptWent::GoesOn) log("Continued");
+}
+void EditorUI::watch_script_stop() {
+    if (!session.script_stop() || std::exchange(stops_seen, session.script_stops()) == session.script_stops()) return;
+    if (game_input.captured) free_mouse();
+    const bool logged = std::exchange(stops_logged, stops_seen) == stops_seen; // An MCP tool ran into it, and its line said so.
+    // The panel comes up for a stop of the person's, whoever let the game run into it, and for the end of their step; not for one
+    // that only an agent asked for, nor for the end of an agent's step. A step's end is nobody's in stopped_by().
+    if (const auto by = session.stopped_by(); by.empty() ? !logged : std::ranges::find(by, EditorSession::BreakpointOwner::Person) != by.end()) {
+        show_debugger = true;
+        // With the keyboard, for its keys, unless that is in the Script Editor, which has them too, or in a text field.
+        const bool typing = last_block.text_input || last_block.modal;
+        (typing || focused_context == context::script_editor ? raise_debugger : focus_debugger) = true;
+    }
+    if (!logged) log(Severity::Info, "Stopped at " + session.script_stop_line(), LogLink{});
 }
 void EditorUI::ragdoll_selected() {
     std::size_t fell = 0, stood = 0;
@@ -982,10 +1010,7 @@ void EditorUI::cheat_sheet_overlay() {
     cheat_sheet_open = down;
     if (!down) return;
     // ---- What to list: the same contexts route_shortcuts() asks, in the same order ----
-    std::vector<std::string_view> stack;
-    if (playing()) stack.push_back(context::playing);
-    if (hovered_context == context::viewport) stack.push_back(context::viewport);
-    if (!focused_context.empty()) stack.push_back(focused_context);
+    const auto stack = context_stack(playing(), hovered_context, focused_context);
     auto groups = registry.cheat_sheet(stack);
     std::string where;
     for (const auto &group : groups) where += (where.empty() ? "" : ", then ") + group.context;
@@ -1036,7 +1061,7 @@ void EditorUI::cheat_sheet_overlay() {
     }
     ImGui::End();
 }
-std::array<bool *, 12> EditorUI::panel_flags() { return {&show_toolbar, &show_hierarchy, &show_inspector, &show_lighting, &show_material, &show_assets, &show_console, &show_message_log, &show_effect, &show_animation, &show_script, &show_horde}; }
+std::array<bool *, EditorUI::panel_keys.size()> EditorUI::panel_flags() { return {&show_toolbar, &show_hierarchy, &show_inspector, &show_lighting, &show_material, &show_assets, &show_console, &show_message_log, &show_effect, &show_animation, &show_script, &show_horde, &show_script_profile, &show_debugger}; }
 void EditorUI::layout_dialog() {
     if (std::exchange(layout_prompt, false)) ImGui::OpenPopup("Save layout");
     if (!ImGui::BeginPopupModal("Save layout", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;

@@ -914,6 +914,23 @@ void EditorUI::behavior_sections() {
         ImGui::PopID();
     }
 }
+// A running script's value, for reading.
+std::string EditorUI::running_text(const scripting::Value &value) const {
+    const auto number = [](double v) { char text[32]; std::snprintf(text, sizeof text, "%.6g", v); return std::string(text); };
+    return std::visit([&](const auto &v) -> std::string {
+        using V = std::decay_t<decltype(v)>;
+        if constexpr (std::is_same_v<V, double>) return number(v);
+        else if constexpr (std::is_same_v<V, bool>) return v ? "true" : "false";
+        else if constexpr (std::is_same_v<V, std::string>) return '"' + v + '"';
+        else if constexpr (std::is_same_v<V, scripting::Vector3>) return number(v.x) + ", " + number(v.y) + ", " + number(v.z);
+        else if constexpr (std::is_same_v<V, scripting::Color>) return number(v.r) + ", " + number(v.g) + ", " + number(v.b) + ", " + number(v.a);
+        else if constexpr (std::is_same_v<V, scripting::EntityRef>) {
+            if (!v.id) return "(none)";
+            const auto entity = session.scene().view(v.id);
+            return entity ? std::string(entity->name()) : "(gone: " + std::to_string(v.id) + ")";
+        } else return v.name.empty() ? "(none)" : v.name;
+    }, value);
+}
 // A script's properties come from the script, so they are drawn from what it declares, by type, like behaviors. An
 // entity holds only the values that differ from the defaults; the arrow takes a value back to the default.
 void EditorUI::script_section() {
@@ -1076,6 +1093,12 @@ void EditorUI::script_section() {
                 }, current);
                 ImGui::EndGroup();
                 mark("Details.Script." + decl.name);
+                // Above is what the scene gives the script; at a stop, what the script has made of it (Milestone 13).
+                if (stopped() && details_targets.size() == 1)
+                    if (const auto running = session.script_field(primary.id, decl.name)) {
+                        ImGui::TextDisabled("Now %s", running_text(*running).c_str());
+                        mark("Details.Script.Now." + decl.name);
+                    }
                 ImGui::TableNextColumn();
                 if (own) {
                     if (ImGui::ArrowButton("##reset", ImGuiDir_Left)) apply("Reset " + decl.name, decl.name, std::nullopt, standard);

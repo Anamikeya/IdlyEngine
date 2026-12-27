@@ -32,7 +32,7 @@ target_include_directories(editor_imgui SYSTEM PUBLIC "${IMGUI_ROOT}" "${IMGUI_R
     "${GAMEENGINE_RESOURCES_DIR}/box3d/extern/imguizmo" "${GAMEENGINE_RESOURCES_DIR}/ImGuiColorTextEdit")
 target_link_libraries(editor_imgui PUBLIC gameengine_imgui_core glfw)
 
-add_library(engine_editor_session STATIC src/EditorSession.cpp src/EditorCommands.cpp src/EditorPrefs.cpp src/PropertyTables.cpp src/CameraController.cpp src/FuzzyMatch.cpp src/HierarchyRows.cpp src/ConsoleRegistry.cpp src/Feedback.cpp src/GizmoEntry.cpp src/RecentProjects.cpp
+add_library(engine_editor_session STATIC src/EditorSession.cpp src/EditorCommands.cpp src/EditorPrefs.cpp src/PropertyTables.cpp src/CameraController.cpp src/FuzzyMatch.cpp src/HierarchyRows.cpp src/ScriptProfileView.cpp src/ScriptCheckView.cpp src/ScriptDebugView.cpp src/ConsoleRegistry.cpp src/Feedback.cpp src/GizmoEntry.cpp src/RecentProjects.cpp src/tick_fiber.cpp
     src/RemoteTools.cpp src/McpServer.cpp) # The MCP bridge's tools and pipe (Milestone 10).
 target_include_directories(engine_editor_session PUBLIC include)
 target_include_directories(engine_editor_session SYSTEM PRIVATE "${GAMEENGINE_RESOURCES_DIR}/glm")
@@ -51,7 +51,7 @@ if(NOT TARGET engine::runtime OR NOT TARGET engine::package)
     message(FATAL_ERROR "Engine/Editor requires engine::runtime and engine::package; configure with scripting and animation on")
 endif()
 # Package Project (Milestone 7) is engine::package's.
-target_link_libraries(engine_editor_session PUBLIC engine::runtime engine::package engine::renderer engine::physics_scene engine::assets engine::gameplay engine::effects engine::animation engine::scripting engine::script_world)
+target_link_libraries(engine_editor_session PUBLIC engine::runtime engine::package engine::renderer engine::physics_scene engine::assets engine::gameplay engine::effects engine::animation engine::scripting engine::script_world engine::script_debug)
 # The MCP bridge (Milestone 10): JSON, the tool table and the pipe; game_state is the headless runner's state JSON.
 target_link_libraries(engine_editor_session PUBLIC engine::remote engine_player_core)
 if(WIN32)
@@ -68,7 +68,7 @@ add_test(NAME engine.editor.acceptance COMMAND engine_editor_tests)
 set_tests_properties(engine.editor.acceptance PROPERTIES TIMEOUT 60)
 add_executable(engine_editor src/Main.cpp src/RenderTest.cpp
     src/ui/EditorUI.cpp src/ui/HierarchyPanel.cpp src/ui/InspectorPanel.cpp src/ui/LightingPanel.cpp
-    src/ui/MaterialPanel.cpp src/ui/EffectPanel.cpp src/ui/ScriptPanel.cpp src/ui/AnimationPanel.cpp src/ui/HordePanel.cpp src/ui/ViewportPanel.cpp src/ui/AssetPanel.cpp src/ui/CommandUI.cpp src/ui/FileDialog.cpp src/ui/WorkflowPanels.cpp src/ui/FeedbackPanels.cpp src/ui/ProjectPanel.cpp src/ui/PackagePanel.cpp src/ui/LauncherPanel.cpp)
+    src/ui/MaterialPanel.cpp src/ui/EffectPanel.cpp src/ui/ScriptPanel.cpp src/ui/AnimationPanel.cpp src/ui/HordePanel.cpp src/ui/ScriptProfilePanel.cpp src/ui/ScriptDebugPanel.cpp src/ui/ViewportPanel.cpp src/ui/AssetPanel.cpp src/ui/CommandUI.cpp src/ui/FileDialog.cpp src/ui/WorkflowPanels.cpp src/ui/FeedbackPanels.cpp src/ui/ProjectPanel.cpp src/ui/PackagePanel.cpp src/ui/LauncherPanel.cpp)
 # The HUD, the game's input and the run logs are the standalone player's too (Engine/Player, Milestone 7).
 target_link_libraries(engine_editor PRIVATE engine_editor_session engine_desktop_renderer editor_imgui engine_play_frontend comdlg32)
 target_include_directories(engine_editor SYSTEM PRIVATE "${GAMEENGINE_RESOURCES_DIR}/glm")

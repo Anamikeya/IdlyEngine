@@ -21,7 +21,9 @@
 // Everything is deterministic: no clock reaches a script, math.random is seeded by the host, string hashing has a
 // fixed seed, and instances run in the order of their entity IDs (after any a spent tick skipped).
 
+#include <engine/scripting/script_debug_hook.h>
 #include <engine/scripting/script_host.h>
+#include <engine/scripting/script_profile.h>
 #include <engine/scripting/script_types.h>
 
 #include <cstddef>
@@ -97,7 +99,70 @@ public:
 	// Calls it on one instance. False when it has no such instance or function, is disabled, or the call failed.
 	bool call(EntityId entity, std::string_view callback, std::span<const Value> args = {});
 
-	// A field of an instance's `self`, when it holds a value of one of the plain types.
+	// ---- What scripts cost (script_profile.h, Milestone 13) ----
+
+	// Starts recording from nothing, or stops it and keeps what was recorded. Off until asked. It changes nothing a
+	// script or the budget can see. Not from inside a call, nor while a Measuring lives.
+	void record(bool on, RecordClock clock = nullptr);
+	// What was recorded, with the last `recent_ticks` ticks (at most max_recorded_ticks) one by one.
+	[[nodiscard]] ScriptCosts costs(std::size_t recent_ticks = 0) const;
+	[[nodiscard]] ScriptCosts costs(const CostsScope& scope) const;
+	// Of one script's living instances the `count` heaviest, heaviest first and by entity where they are alike.
+	[[nodiscard]] std::vector<InstanceProfile> heaviest_instances(std::string_view script, std::size_t count, CostWeight weight) const;
+	// The host's part of the scripts' time, from here to the end of the object. Tick is all of what one tick spends on
+	// scripts, in one piece or more (begin_tick() belongs inside the first); Stop is on_stop and what comes with it,
+	// begin_tick() included; Apply is putting what scripts changed into the scene, inside either or inside a call.
+	enum class HostWork : std::uint8_t { Tick, Apply, Stop };
+	class Measuring {
+	public:
+		Measuring(ScriptRuntime& runtime, HostWork work);
+		~Measuring();
+		Measuring(const Measuring&) = delete;
+		Measuring& operator=(const Measuring&) = delete;
+
+	private:
+		ScriptRuntime* runtime_; // Null when nothing is recorded.
+		std::uint64_t outer_library_ = 0;
+	};
+
+	// ---- Stopping in a script (script_debug_hook.h, Milestone 13) ----
+
+	// Tells a debugger, which must outlive the runtime or take itself out with null. One at a time: the one it replaces is
+	// told that the runtime is gone for it. Not from inside a call, but null.
+	void set_debug_hook(DebugHook* hook) noexcept;
+	// What it is told of besides errors: nothing until asked. From anywhere, inside a call too: the budget's count goes on
+	// where it was, and what a debugger is told charges nothing.
+	void watch(DebugEvents events);
+	// How often the hook came for them so far.
+	[[nodiscard]] std::uint64_t debug_events() const noexcept;
+	// Ends the call that runs, whatever it catches, and skips every later one until clear_abort(). That is no error of a
+	// script's: none is reported, and every instance stays as enabled as it was. What a tick's host had to call meanwhile is
+	// lost (ScriptWorld's starts and events): after an abort the world is stopped, not ticked on.
+	void abort_calls();
+	void clear_abort();
+	[[nodiscard]] bool aborting() const noexcept;
+	// While a script is stopped (the debugger's pause function runs) the state is as the script left it, and nothing may run
+	// or be made in it. Then load(), reload() and attach() fail, call() calls nothing, and detach(), begin_tick() and
+	// record() do nothing; what only reads answers, but for field(). The debugger says so around its pause, whose time is
+	// then in nothing that is recorded.
+	void hold(bool stopped);
+	[[nodiscard]] bool held() const noexcept;
+	// Keeps the text of what is loaded from here on, for text_of(); off at first, and in the player.
+	void keep_texts() noexcept;
+	struct RunningText {
+		const std::string* text = nullptr; // Null when nothing of the name is loaded, or no texts are kept.
+		bool module = false;
+	};
+	// What a script or module runs: not its file's text once that changed and was not reloaded, or did not load.
+	[[nodiscard]] RunningText text_of(std::string_view name) const;
+	// Grows whenever a text_of() changes.
+	[[nodiscard]] std::uint64_t texts_revision() const noexcept;
+	// For the debugger, while it is told of something: puts an instance's `self` on the state's stack, making nothing. False,
+	// and nothing put there, for an entity with no instance.
+	bool push_self(EntityId entity) const;
+
+	// A field of an instance's `self`, when it holds a value of one of the plain types. Nothing while a script is stopped, as
+	// asking takes memory of the state's: ScriptDebugger::field() answers then.
 	[[nodiscard]] std::optional<Value> field(EntityId entity, std::string_view name) const;
 	// The script an instance runs, by its canonical name; empty for an entity with no instance.
 	[[nodiscard]] std::string script_of(EntityId entity) const;

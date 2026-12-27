@@ -7,6 +7,7 @@
 #include <imgui_impl_glfw.h>
 #include <ImGuizmo.h>
 #include "ui/EditorUI.hpp"
+#include "UiSteps.hpp"
 #include <engine/editor/EditorPrefs.hpp>
 #include "RenderTest.hpp"
 #include <engine/player/run_logs.h>
@@ -15,6 +16,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <charconv>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -194,16 +196,17 @@ struct StateLog {
             out << " primary_name=" << name;
             if (record->components.mesh && !record->components.mesh->material.empty()) out << " primary_material=" << record->components.mesh->material.path;
         }
+        if (session.script_stop()) out << " stopped=" << session.script_stop_text(); // Milestone 13: a script, half way through a tick.
         out << " tags=" << session.scene().ecs().native().count<editor::SelectedTag>() << " redirectors=" << session.redirectors().size();
         if (session.play_state() != editor::PlayState::Editing) player::write_scene_field(out, session.play_scene());
-        if (auto *game = session.game()) player::write_game_fields(out, session.scene(), *game);
+        if (const auto *game = session.shown_game()) player::write_game_fields(out, session.scene(), *game);
         // Milestone 6: the entities running scripts, where they are, and the script errors since Play began.
         if (session.play_state() != editor::PlayState::Editing) player::write_script_fields(out, session.scene(), session.script_instances(), session.script_errors_since_play());
         out << '\n';
         // Each script error's text once, on a line of its own; a new Play starts the count again.
         if (session.play_state() == editor::PlayState::Editing) errors_written = 0;
         else player::write_script_errors(out, session.recent_script_errors(), session.script_errors_since_play(), errors_written);
-        if (session.game() && now - last_bodies >= std::chrono::seconds(1)) {
+        if (session.shown_game() && now - last_bodies >= std::chrono::seconds(1)) {
             last_bodies = now;
             player::write_bodies(out, session.scene());
         }
@@ -228,6 +231,10 @@ int package_from_command_line(const std::filesystem::path &project, const std::f
     const auto settings = read ? read.value() : runtime::default_project_settings(project);
     if (!read) std::cout << "The project has no Game.project: packaging it with its defaults, as " << settings.name << ", starting with " << settings.start_scene << ".\n";
     const auto plan = package::plan_package(project, settings, package::player_kit(package::program_folder()));
+    if (const auto lines = package::finding_lines(plan.cook.script_findings, plan.cook.script_findings.size() + 1000); !lines.empty()) {
+        std::cout << "The script checker says (advice: it stops no package):\n";
+        for (const auto &line : lines) std::cout << "  " << (line.warning ? "warning: " : line.line ? "hint: " : "") << line.text << '\n';
+    }
     if (!plan.ok()) {
         std::cerr << "Package Project: the game cannot be packaged:\n";
         for (const auto &problem : plan.problems) std::cerr << "  " << problem << '\n';
@@ -256,14 +263,17 @@ int main(int argc, char **argv) {
         bool smoke = false, open_sample_at_start = false, project_given = false, show_browser = false, allow_mcp = false, hidden = false;
         int horde_skinned = -1; // --horde-skinned: agents drawn with a skeleton; the rest in crowds.
         int screenshot_frame = 240; // --screenshot-frame: the frame drawn before the capture.
-        std::string select_name, front_panel; // With --screenshot: the entity selected and the panel brought to the front.
-        std::vector<std::string> run_commands; // With --screenshot or --perf-edit: editor commands run first, such as Window.Horde.
+        std::string select_name, front_panel, open_script; // With --screenshot: the entity selected and the panel brought to the front.
+        std::optional<ImVec2> front_panel_size; // --panel-size: that panel's, in pixels, for one that floats.
+        std::map<std::string, std::vector<editor::EditorSession::ScriptBreakpoint>> breakpoints; // --break-at, by a script's package name: for tests of a stopped run (Milestone 13).
+        std::vector<std::string> run_commands; // With --screenshot or --perf-run: editor commands run first, such as Window.Horde.
         double perf_run_seconds = 0; // --perf-run: plays the scene, untouched, for this long, then quits.
         bool perf_edit = false; // --perf-edit: the timed run stays in editing instead of starting Play (Milestone 12).
+        bool perf_scripts = false;
         std::string perf_drag;  // --perf-drag: with --perf-edit, the entity dragged a little every frame, as a gizmo drag does.
         std::optional<std::uint32_t> select_instance;
         std::optional<std::uint32_t> perf_drag_instance; // --perf-drag-instance: that entity is an instance set, and this one of its instances is dragged.
-        std::filesystem::path project = std::filesystem::current_path(), render_test_output, perf_log, game_log, start_scene, config_folder, ui_map_file, shortcuts_file, screenshot_file, projects_folder;
+        std::filesystem::path project = std::filesystem::current_path(), render_test_output, perf_log, game_log, start_scene, config_folder, ui_map_file, shortcuts_file, screenshot_file, projects_folder, ui_steps_file;
         std::filesystem::path package_project, package_folder, mcp_folder;
         for (int i = 1; i < argc; ++i) {
             const std::string_view arg = argv[i];
@@ -277,6 +287,7 @@ int main(int argc, char **argv) {
                 if (!(perf_run_seconds > 0 && perf_run_seconds <= 3600)) throw std::runtime_error("--perf-run takes seconds, above 0 and at most 3600");
             }
             else if (arg == "--perf-edit") perf_edit = true;
+            else if (arg == "--perf-scripts") perf_scripts = true; // Milestone 13: the timed run records what each script costs.
             else if (arg == "--perf-drag" && i + 1 < argc) perf_drag = argv[++i];
             else if (arg == "--perf-drag-instance" && i + 1 < argc) perf_drag_instance = std::uint32_t(std::strtoul(argv[++i], nullptr, 10));
             else if (arg == "--game-log" && i + 1 < argc) game_log = utf8_path(argv[++i]);
@@ -295,13 +306,25 @@ int main(int argc, char **argv) {
             else if (arg == "--select" && i + 1 < argc) select_name = argv[++i];
             else if (arg == "--select-instance" && i + 1 < argc) select_instance = std::uint32_t(std::strtoul(argv[++i], nullptr, 10)); // Of the set --select names.
             else if (arg == "--panel" && i + 1 < argc) front_panel = argv[++i];
+            else if (arg == "--panel-size" && i + 2 < argc) { const float w = std::stof(argv[++i]); front_panel_size = ImVec2(w, std::stof(argv[++i])); }
+            else if (arg == "--open-script" && i + 1 < argc) open_script = argv[++i]; // With --screenshot: this script in the Script Editor, "Scripts/Gate.lua" or "Scripts/Gate.lua:12".
+            else if (arg == "--break-at" && i + 1 < argc) {
+                std::string at = argv[++i], condition;
+                if (const auto when = at.find(" if "); when != std::string::npos) condition = at.substr(when + 4), at.resize(when);
+                const auto colon = at.rfind(':');
+                const int line = colon == std::string::npos ? 0 : std::atoi(at.c_str() + colon + 1);
+                if (line < 1) throw std::runtime_error("--break-at takes a script and a line, /Game/Scripts/Gate:12, and a condition if there is one: \"/Game/Scripts/Gate:12 if self.hp < 10\"");
+                breakpoints[at.substr(0, colon)].push_back({line, std::move(condition)});
+            }
+            else if (arg == "--ui-steps" && i + 1 < argc) ui_steps_file = utf8_path(argv[++i]); // Tests, with --hidden: UiSteps.hpp.
             else if (arg == "--run" && i + 1 < argc) run_commands.emplace_back(argv[++i]);
             else if (arg == "--package" && i + 2 < argc) { package_project = utf8_path(argv[++i]); package_folder = utf8_path(argv[++i]); }
-            else throw std::runtime_error("Usage: engine_editor [--project <folder>] [--scene <file>] [--sample] [--smoke] [--render-test <folder>] [--perf-log <file>] [--perf-run <seconds> [--perf-edit [--perf-drag <entity name> [--perf-drag-instance <index>]] [--run <command id>]...]] [--game-log <file>] [--config-dir <folder>] [--ui-map <file>] [--dump-shortcuts <file>] [--screenshot <file.ppm> [--select <entity name> [--select-instance <index>]] [--panel <panel title>] [--run <command id>]...] [--browser] [--projects-dir <folder>] [--mcp] [--mcp-dir <folder>] [--hidden] [--package <project> <folder>]");
+            else throw std::runtime_error("Usage: engine_editor [--project <folder>] [--scene <file>] [--sample] [--smoke] [--render-test <folder>] [--perf-log <file>] [--perf-run <seconds> [--perf-scripts] [--perf-edit [--perf-drag <entity name> [--perf-drag-instance <index>]]] [--run <command id>]...] [--game-log <file>] [--config-dir <folder>] [--ui-map <file>] [--dump-shortcuts <file>] [--screenshot <file.ppm> [--select <entity name> [--select-instance <index>]] [--panel <panel title> [--panel-size <width> <height>]] [--open-script <path in Assets>[:<line>]] [--run <command id>]...] [--browser] [--projects-dir <folder>] [--mcp] [--mcp-dir <folder>] [--break-at <script>:<line>]... [--hidden] [--package <project> <folder>]");
         }
         if (!package_project.empty()) return package_from_command_line(package_project, package_folder);
         if (perf_run_seconds > 0 && (start_scene.empty() || perf_log.empty())) throw std::runtime_error("--perf-run needs --scene and --perf-log");
         if (perf_edit && !(perf_run_seconds > 0)) throw std::runtime_error("--perf-edit needs --perf-run");
+        if (perf_scripts && (!(perf_run_seconds > 0) || perf_edit)) throw std::runtime_error("--perf-scripts needs --perf-run, without --perf-edit");
         if (!perf_drag.empty() && !perf_edit) throw std::runtime_error("--perf-drag needs --perf-edit");
         if (perf_drag_instance && perf_drag.empty()) throw std::runtime_error("--perf-drag-instance needs --perf-drag");
         // The logs are tried before anything starts, so a run whose numbers could not be kept fails at once, saying why,
@@ -349,6 +372,7 @@ int main(int argc, char **argv) {
             for (int i = 0; i < count; ++i) dropped_files.push_back(utf8_path(paths[i]));
         });
         editor::EditorSession session;
+        if (perf_run_seconds > 0) session.set_script_recording(perf_scripts); // Off, so its times compare with older versions'.
         // Started with nothing that says which project, a person gets the Project Browser (Milestone 9); test runs, and
         // anything given a project, sample or scene, open as before. --browser shows it anyway.
         const bool browser = show_browser || (!automated && !project_given && !open_sample_at_start && start_scene.empty());
@@ -363,7 +387,13 @@ int main(int argc, char **argv) {
         ui.templates_folder = ENGINE_TEMPLATES_DIR;
         ui.projects_folder = projects_folder;
         if (!config_folder.empty()) ui.recent_projects = std::make_unique<editor::RecentProjects>(config_folder / "projects.txt");
+        if (!automated && !config_folder.empty()) ui.remembered_breakpoints = std::make_unique<editor::RememberedBreakpoints>(config_folder / "breakpoints.txt");
         if (browser) ui.open_launcher();
+        editor::UiSteps ui_steps;
+        if (!ui_steps_file.empty()) {
+            if (!hidden || ui_map_file.empty()) throw std::runtime_error("--ui-steps works a hidden editor only, by its UI map: give --hidden and --ui-map too");
+            ui_steps.read(ui_steps_file);
+        }
         ui.ui_map.set_file(ui_map_file);
         if (!project_opened) ui.log_error(project_opened.error().message);
         if (open_sample_at_start) ui.open_sample(true);
@@ -374,6 +404,8 @@ int main(int argc, char **argv) {
         const bool sample_opened = open_sample_at_start && !session.document().empty();
         const EntityId cube = ui.start_up(start_scene, project_given && !smoke && !sample_opened);
         if (smoke && !cube) throw std::runtime_error("Smoke: the starter cube was not made");
+        for (auto &[script, lines] : breakpoints)
+            if (const auto set = session.set_script_breakpoints(script, std::move(lines)); !set) throw std::runtime_error("--break-at " + script + ": " + set.error().message);
         ui.mcp_folder = mcp_folder;
         if (allow_mcp) ui.set_mcp(true);
         StateLog state_log;
@@ -445,6 +477,9 @@ int main(int argc, char **argv) {
                     session.reset_frame_timing();
                     ui.panel_time.clear();
                     ui.frames_timed = 0;
+                    ui.script_profile_refreshes = ui.script_profile_over = 0;
+                    ui.script_profile_refresh_time = ui.script_profile_longest = ui.script_debug_longest = {};
+                    ui.script_debug_frames = 0;
                     perf_run_start = std::chrono::steady_clock::now();
                 } else if (perf_run_start && now - *perf_run_start >= std::chrono::duration<double>(perf_run_seconds)) break;
             }
@@ -470,6 +505,7 @@ int main(int argc, char **argv) {
             const auto scripts_took = session.timing().scripts - scripts_before;
             // Asked for again: a scene a script loaded in that update brings a game of its own.
             if (auto *game = session.game()) game->update_view();
+            ui.watch_script_stop();
             if (state_log.out.is_open()) state_log.write(session, ui.log_fields());
             if (const auto title = ui.title(); title != shown_title) { glfwSetWindowTitle(host.window, title.c_str()); shown_title = title; }
             host.follow_monitor();
@@ -478,6 +514,7 @@ int main(int argc, char **argv) {
             const auto build_start = std::chrono::steady_clock::now();
             if (perf_run_start) title_took += build_start - update_start - update_took;
             ImGui_ImplGlfw_NewFrame();
+            if (ui_steps.any() && rendered > 90 && ui_steps.frame(ui)) break; // Its events are this frame's.
             ui.popup_before_frame = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
             ui.apply_pending_layout();
             ImGui::NewFrame(); ImGuizmo::BeginFrame();
@@ -491,7 +528,7 @@ int main(int argc, char **argv) {
             if (rendered == 1 && drawn && !perf_run_start) performance.startup = std::chrono::steady_clock::now() - program_start;
             // --screenshot: the whole window as it stands once the scene's models and thumbnails have had time to load,
             // with the default layout and settings; then the editor closes.
-            if ((!screenshot_file.empty() || perf_edit) && drawn && rendered == 60 && !perf_run_start) {
+            if ((!screenshot_file.empty() || perf_run_seconds > 0) && drawn && rendered == 60 && !perf_run_start) {
                 if (!select_name.empty())
                     for (const auto &entity : session.scene().snapshot().entities)
                         if (entity.name == select_name) {
@@ -502,11 +539,26 @@ int main(int argc, char **argv) {
                 for (const auto &id : run_commands)
                     if (!ui.registry.run(id)) {
                         // A timed run without it would measure something else.
-                        if (perf_edit) throw std::runtime_error("--run: no command '" + id + "' can run now");
+                        if (perf_run_seconds > 0) throw std::runtime_error("--run: no command '" + id + "' can run now");
                         std::fprintf(stderr, "--run: no command '%s' can run now\n", id.c_str());
                     }
+                if (!open_script.empty()) {
+                    // As a click on a script's name in a panel or in the log opens it; "Scripts/Gate.lua:12" at that line.
+                    int line = 0;
+                    if (const auto colon = open_script.rfind(':'); colon != std::string::npos) {
+                        const auto *const end = open_script.data() + open_script.size();
+                        if (const auto read = std::from_chars(open_script.data() + colon + 1, end, line); read.ec == std::errc() && read.ptr == end) open_script.resize(colon);
+                        else line = 0;
+                    }
+                    if (const auto script = session.script_named(std::string(editor::EditorSession::game_mount) + "/" + open_script)) ui.open_script(script.value(), line);
+                    else std::fprintf(stderr, "--open-script: %s\n", script.error().message.c_str());
+                }
                 if (!front_panel.empty()) ImGui::SetWindowFocus(front_panel.c_str());
             }
+            // Once the panel a command opened is there, with the size it starts with.
+            if (front_panel_size && !front_panel.empty() && rendered == 70) ImGui::SetWindowSize(front_panel.c_str(), *front_panel_size);
+            // A stop puts the Script Debugger in front, maybe over the panel the capture is of.
+            if (!screenshot_file.empty() && !front_panel.empty() && session.script_stop() && rendered == screenshot_frame - 10) ImGui::SetWindowFocus(front_panel.c_str());
             if (!screenshot_file.empty() && drawn && rendered == screenshot_frame) {
                 renderer.capture(screenshot_file, unsigned(width), unsigned(height));
                 break;
@@ -641,6 +693,13 @@ int main(int argc, char **argv) {
             // session_frame), and what a --perf-edit run timed.
             for (const auto &[panel, took] : ui.panel_time)
                 imports << "panel_" << panel << "_ms_mean " << std::chrono::duration<double, std::milli>(took).count() / double(std::max<std::uint64_t>(1, ui.frames_timed)) << '\n';
+            if (ui.script_profile_refreshes) // The Script Performance panel, when it is open (--run Window.ScriptPerformance).
+                imports << "panel_script_performance_refreshes " << ui.script_profile_refreshes << "\npanel_script_performance_refresh_ms_mean "
+                        << std::chrono::duration<double, std::milli>(ui.script_profile_refresh_time).count() / double(ui.script_profile_refreshes) << "\npanel_script_performance_ms_max "
+                        << std::chrono::duration<double, std::milli>(ui.script_profile_longest).count() << "\npanel_script_performance_frames_over_half_ms " << ui.script_profile_over << "\npanel_script_performance_view " << (ui.script_profile.recent() ? "last_seconds" : "whole_run") << "\npanel_script_performance_rows " << ui.script_profile.rows().size() << '\n';
+            if (ui.script_debug_frames) // The Script Debugger panel, open once a script was stopped (--break-at).
+                imports << "panel_script_debugger_frames " << ui.script_debug_frames << "\npanel_script_debugger_ms_max " << std::chrono::duration<double, std::milli>(ui.script_debug_longest).count()
+                        << "\npanel_script_debugger_values " << ui.script_debug.values().size() << "\nscript_stopped_at " << (session.script_stop() ? session.script_stop_text() : std::string("-")) << '\n';
             if (perf_run_start) imports << "title_ms_mean " << std::chrono::duration<double, std::milli>(title_took).count() / double(std::max<std::uint64_t>(1, ui.frames_timed)) << '\n';
             if (drag_updates)
                 imports << "drag_updates " << drag_updates << "\ndrag_update_ms_mean " << std::chrono::duration<double, std::milli>(drag_took).count() / double(drag_updates) << '\n';
@@ -649,10 +708,20 @@ int main(int argc, char **argv) {
             imports << "window " << width << 'x' << height << "\nviewport " << int(ui.viewport_size.x * scale.x) << 'x' << int(ui.viewport_size.y * scale.y) << '\n';
             if (perf_run_start)
                 imports << "perf_run_s " << std::chrono::duration<double>(std::chrono::steady_clock::now() - *perf_run_start).count() << "\nphase "
-                        << (session.game() ? gameplay::to_string(session.game()->phase()) : "none") << '\n';
+                        << (session.shown_game() ? gameplay::to_string(session.shown_game()->phase()) : "none") << '\n';
+            if (const auto report = session.script_report(); report.scripts) player::write_script_costs(imports, report.scene, report.costs, report.limits, report.memory);
         }
         if (smoke && frame != 112) throw std::runtime_error("Smoke run closed before completing all checks");
         std::cout << "Editor stopped cleanly.\n";
+        // Closed while a script is stopped (Milestone 13): the run ends as with Stop, and what on_stop printed is logged.
+        if (session.script_stop()) {
+            (void)session.take_script_output();
+            const auto stopped_run = session.stop();
+            if (state_log.out.is_open()) {
+                state_log.out << "closed_while_stopped=" << (stopped_run ? "ok" : stopped_run.error().message) << " errors=" << session.take_script_errors().size() << '\n';
+                for (const auto &line : session.take_script_output()) state_log.out << "script_said " << line.text << '\n';
+            }
+        }
         return 0;
     } catch (const std::exception &e) { std::cerr << "Editor failed: " << e.what() << '\n'; return 1; }
 }

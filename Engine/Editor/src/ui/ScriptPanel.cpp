@@ -1,6 +1,7 @@
 #include "EditorUI.hpp"
 #include <engine/assets/importers.h>
 #include <algorithm>
+#include <cmath>
 #include <cctype>
 #include <cstdio>
 #include <string>
@@ -109,6 +110,7 @@ bool EditorUI::load_script_text(assets::AssetId id) {
     e.text->SetTabSize(4);
     // The widget skips a closing bracket it added only when it is typed at once: typing "f(x)" would give "f(x))".
     e.text->SetCompletePairedGlyphs(false);
+    if (!e.graph) e.text->SetLineDecorator(3, [this](TextEditor::Decorator &row) { draw_column(row); }); // Breakpoints (Milestone 13).
     e.text->SetText(text.value());
     e.saved_undo = e.seen_undo = e.text->GetUndoIndex();
     e.file_time = written_at(session.script_file(id));
@@ -131,7 +133,7 @@ void EditorUI::save_open_script() {
     if (!e.text) return;
     const auto script_name = script_label(e.id);
     const char *done = e.graph ? (playing() ? "Animation graph saved: the animators using it start it again" : "Animation graph saved")
-                               : (playing() ? "Script saved: the running scripts use it now" : "Script saved");
+                               : (stopped() ? "Script saved: the running scripts use it once the stopped tick has ended" : playing() ? "Script saved: the running scripts use it now" : "Script saved");
     if (!report(session.save_script(e.id, e.text->GetText()), done)) return;
     e.saved_undo = e.text->GetUndoIndex();
     e.file_time = written_at(session.script_file(e.id));
@@ -139,6 +141,8 @@ void EditorUI::save_open_script() {
     // Errors Play reported were about the old text.
     script_problems.erase(script_name);
     e.markers_stale = true;
+    script_debug.follow(session); // Your breakpoints go with their lines; in Play they did as the run took the text.
+    e.lines_at = 0;
 }
 
 void EditorUI::open_script_externally() {
@@ -149,6 +153,45 @@ void EditorUI::open_script_externally() {
     const auto command = EditorSession::external_command(settings.text_of("script.external_editor"), file, line);
     if (launch(command)) log("Opened in the external editor: " + command);
     else log_error("The external editor could not be started: " + command);
+}
+
+void EditorUI::script_findings_list() {
+    auto &e = script_edit;
+    if (e.findings_line.empty()) return;
+    const ImVec4 amber{0.95f, 0.75f, 0.3f, 1};
+    if (e.finding_rows.empty()) { ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled)); ImGui::TextWrapped("%s", e.findings_line.c_str()); ImGui::PopStyleColor(); return; }
+    ImGui::TextColored(amber, "%s", e.findings_line.c_str());
+    ImGui::SetItemTooltip("From the script checker, which reads the text without running it. Advice: saving, Play and packaging work all the same.\n"
+                          "Click a row to go there. A comment on the line above silences one: ---@diagnostic disable-next-line: <code>");
+    mark("Script.Findings");
+    // A few rows at a time, close together, and in a low panel fewer: the text keeps the most room.
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {ImGui::GetStyle().ItemSpacing.x, px(1)});
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {ImGui::GetStyle().WindowPadding.x, px(3)});
+    const float row_height = ImGui::GetTextLineHeightWithSpacing(), padding = ImGui::GetStyle().WindowPadding.y * 2;
+    const float room = std::max(2.0f, std::floor((ImGui::GetContentRegionAvail().y * 0.4f - padding) / row_height));
+    const float shown = std::min({float(e.finding_rows.size()), 5.0f, room});
+    if (ImGui::BeginChild("##script-findings", {0, shown * row_height + padding}, ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar)) {
+        ImGuiListClipper clipper;
+        clipper.Begin(int(e.finding_rows.size()));
+        while (clipper.Step())
+            for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+                const auto &finding = e.checked.findings[std::size_t(i)];
+                const auto &row = e.finding_rows[std::size_t(i)];
+                ImGui::PushID(i);
+                // The label is drawn by itself: as the Selectable's own it would end at a "##" in it.
+                const auto at = ImGui::GetCursorScreenPos();
+                if (ImGui::Selectable("##finding", false, ImGuiSelectableFlags_None, {std::max(ImGui::CalcTextSize(row.c_str()).x, ImGui::GetContentRegionAvail().x), 0})) {
+                    e.go_to = finding.line;
+                    e.go_to_column = finding.column;
+                }
+                ImGui::SetItemTooltip("%s", finding.code.c_str());
+                ImGui::GetWindowDrawList()->AddText(at, ImGui::GetColorU32(finding.severity == scripting::check::Severity::Hint ? ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled) : amber), row.c_str());
+                if (ui_map.enabled()) mark("Script.Finding." + std::to_string(i));
+                ImGui::PopID();
+            }
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleVar(2);
 }
 
 void EditorUI::script_editor() {
@@ -241,7 +284,13 @@ void EditorUI::script_editor() {
     // ---- What it declares, read from what is typed a moment after typing stops ----
     const auto undo = e.text->GetUndoIndex();
     if (undo != e.seen_undo) { e.seen_undo = undo; e.edited_at = ImGui::GetTime(); }
-    if (undo != e.checked_undo && ImGui::GetTime() - e.edited_at > 0.4) {
+    // Again, once a second, when the project has changed under the same text: a new action, a renamed asset, a scene made.
+    bool project_changed = false;
+    if (!e.graph && undo == e.checked_undo && ImGui::GetTime() >= e.look_again_at) {
+        e.look_again_at = ImGui::GetTime() + 1;
+        project_changed = session.script_findings_stale(e.asked);
+    }
+    if (project_changed || (undo != e.checked_undo && ImGui::GetTime() - e.edited_at > 0.4)) {
         e.checked_undo = undo;
         if (e.graph) {
             const auto checked = session.check_graph(e.text->GetText());
@@ -251,6 +300,11 @@ void EditorUI::script_editor() {
             const auto checked = session.check_script(e.id, e.text->GetText());
             if (checked) { e.declares = checked.value(); e.problem.clear(); e.problem_line = 0; }
             else { e.problem = checked.error().message; e.problem_line = line_in(e.problem, script_name); }
+            e.checked = session.script_findings(e.text->GetText(), &e.asked);
+            // Where Lua itself refuses the text, its error above says why.
+            e.findings_line = !checked && e.checked.findings.empty() ? std::string() : script_findings_line(e.checked);
+            e.finding_rows.clear();
+            for (const auto &finding : e.checked.findings) e.finding_rows.push_back(script_finding_row(finding));
         }
         e.markers_stale = true;
     }
@@ -271,19 +325,30 @@ void EditorUI::script_editor() {
         mark("Script.Graph");
     }
     if (!e.graph && e.declares) {
-        ImGui::TextDisabled("Properties:");
-        if (e.declares->properties.empty()) { ImGui::SameLine(); ImGui::TextDisabled("none"); }
-        for (const auto &p : e.declares->properties) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("%s (%s)", p.name.c_str(), scripting::to_string(scripting::type_of(p.default_value)));
-        }
+        // One line that wraps, for a low dock: the functions, which are links, then the properties, the rest of many in a tip.
         ImGui::TextDisabled("Functions:");
         if (e.declares->callbacks.empty()) { ImGui::SameLine(); ImGui::TextDisabled("none the engine calls"); }
         for (const auto &f : e.declares->callbacks) {
-            ImGui::SameLine();
+            flow(f.c_str(), true);
             if (ImGui::TextLink(f.c_str())) if (const int line = definition_line(*e.text, f)) e.go_to = line;
             mark("Script.Function." + f);
         }
+        constexpr std::size_t shown = 4;
+        const auto &properties = e.declares->properties;
+        std::string names = properties.empty() ? "Properties: none" : "Properties:", all;
+        for (std::size_t i = 0; i < properties.size(); ++i) {
+            const std::string one = properties[i].name + " (" + scripting::to_string(scripting::type_of(properties[i].default_value)) + ")";
+            if (i < shown) names += " " + one;
+            all += (i ? "\n" : "") + one;
+        }
+        if (properties.size() > shown) names += " +" + std::to_string(properties.size() - shown) + " more";
+        flow(names.c_str(), true);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("%s", names.c_str());
+        ImGui::PopStyleColor();
+        if (properties.size() > shown) ImGui::SetItemTooltip("%s", all.c_str());
+        mark("Script.Properties");
+        if (!e.finding_rows.empty()) flow(e.findings_line.c_str(), true);
     }
     if (!e.problem.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.45f, 0.35f, 1));
@@ -291,30 +356,35 @@ void EditorUI::script_editor() {
         ImGui::PopStyleColor();
         mark("Script.Problem");
     }
-    // ---- Markers: the typed text's problem, and what Play reported since the last save ----
+    if (!e.graph) script_findings_list();
+    // ---- Markers: the typed text's problem and findings, and what Play reported since the last save ----
     if (e.markers_stale) {
         e.markers_stale = false;
         e.text->ClearMarkers();
-        const ImU32 number = IM_COL32(240, 90, 80, 255), line_color = IM_COL32(240, 90, 80, 50);
-        if (e.problem_line > 0) e.text->AddMarker(std::size_t(e.problem_line - 1), number, line_color, "Line " + std::to_string(e.problem_line), e.problem);
-        if (const auto found = script_problems.find(script_name); found != script_problems.end())
-            for (const auto &error : found->second)
-                if (error.line > 0)
-                    e.text->AddMarker(std::size_t(error.line - 1), number, line_color, "Line " + std::to_string(error.line),
-                                      error.message + (error.callback.empty() ? std::string() : "  (in " + error.callback + ", while playing)"));
+        const auto found = script_problems.find(script_name);
+        const auto played = found == script_problems.end() ? std::span<const scripting::ScriptError>() : std::span<const scripting::ScriptError>(found->second);
+        for (const auto &line : script_marks(e.problem_line, e.problem, played, e.checked.findings)) {
+            const ImU32 number = line.error ? IM_COL32(240, 90, 80, 255) : IM_COL32(230, 170, 40, 255), line_color = line.error ? IM_COL32(240, 90, 80, 50) : IM_COL32(230, 170, 40, 40);
+            e.text->AddMarker(std::size_t(line.line - 1), number, line_color, "Line " + std::to_string(line.line), line.text);
+        }
     }
     // ---- The text ----
     if (e.go_to > 0) {
         const auto line = std::size_t(e.go_to - 1);
-        e.text->SetCursor({line, 0});
+        e.text->SetCursor({line, line < e.text->GetLineCount() ? character_of(e.text->GetLineText(line), e.go_to_column) : 0});
         e.text->ScrollToLine(line);
         e.text->SetFocus();
         e.go_to = 0;
+        e.go_to_column = 1;
     }
+    script_column();
+    column_clicked = column_menu = 0;
     ImGui::PushFont(code_font(), 0); // Null keeps the interface's font.
     e.text->Render("##script-text", ImGui::GetContentRegionAvail());
     ImGui::PopFont();
     mark("Script.Text");
+    if (const int line = std::exchange(column_clicked, 0)) toggle_script_line(line, false);
+    if (const int line = std::exchange(column_menu, 0)) toggle_script_line(line, true);
     // The text area is a child window: focused while it is and the panel itself is not.
     e.focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) && !ImGui::IsWindowFocused();
     ImGui::End();

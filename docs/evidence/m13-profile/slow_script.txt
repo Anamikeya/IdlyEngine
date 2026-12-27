@@ -1,0 +1,316 @@
+planted: Guard 7, entity 48, looks 2000 times in late_tick; the other nine 5 times
+
+script_profile, paused after 300 ticks (1.7 ms through the relay, the wait for the editor's next frame in it):
+{
+ "recorded": true,
+ "run": {
+  "number": 1,
+  "scene": "",
+  "state": "paused"
+ },
+ "by": "script",
+ "sort": "time",
+ "tick": {
+  "ticks": 300,
+  "all": {
+   "ms": 190.2802,
+   "ms_a_tick": 0.634267,
+   "share_percent": 100
+  },
+  "callbacks": {
+   "ms": 180.4582,
+   "ms_a_tick": 0.601527,
+   "share_percent": 94.84
+  },
+  "applying": {
+   "ms": 8.5224,
+   "ms_a_tick": 0.028408,
+   "share_percent": 4.48
+  },
+  "loading": {
+   "ms": 0,
+   "ms_a_tick": 0,
+   "share_percent": 0
+  },
+  "unexplained_rest": {
+   "ms": 1.2996,
+   "ms_a_tick": 0.004332,
+   "share_percent": 0.68
+  },
+  "longest": {
+   "tick": 215,
+   "ms": 0.8575
+  },
+  "heaviest": {
+   "tick": 1,
+   "budget_used": 13000,
+   "budget": 20000000,
+   "used_percent": 0.07
+  }
+ },
+ "rows": [
+  {
+   "script": "/Game/Scripts/Guard",
+   "instances": 10,
+   "ticks": 300,
+   "repeats": {
+    "calls": 6000,
+    "failures": 0,
+    "skipped": 0,
+    "own_instructions": 3711010,
+    "total_instructions": 3711010,
+    "own_library_work": 0,
+    "total_library_work": 0
+   },
+   "measured": {
+    "own_ms": 166.5385,
+    "total_ms": 166.5385,
+    "longest_ms": 0.755,
+    "longest_tick": 215,
+    "own_allocated_bytes": 48467460,
+    "own_freed_bytes": 48558435,
+    "calls_that_freed_memory": 317,
+    "own_ms_a_tick": 0.555128,
+    "share_percent": 87.52
+   },
+   "costliest_callback": {
+    "callback": "late_tick",
+    "repeats": {
+     "calls": 3000,
+     "failures": 0,
+     "skipped": 0,
+     "own_instructions": 3696000,
+     "total_instructions": 3696000,
+     "own_library_work": 0,
+     "total_library_work": 0
+    },
+    "measured": {
+     "own_ms": 165.1832,
+     "total_ms": 165.1832,
+     "longest_ms": 0.755,
+     "longest_tick": 215,
+     "own_allocated_bytes": 48466500,
+     "own_freed_bytes": 48557955,
+     "calls_that_freed_memory": 307,
+     "own_ms_a_tick": 0.550611,
+     "share_percent": 86.81
+    }
+   },
+   "costliest_instance": {
+    "entity": 48,
+    "name": "Guard 7",
+    "repeats": {
+     "calls": 600,
+     "failures": 0,
+     "skipped": 0,
+     "own_instructions": 3603001,
+     "total_instructions": 3603001,
+     "own_library_work": 0,
+     "total_library_work": 0
+    },
+    "measured": {
+     "own_ms": 160.2618,
+     "total_ms": 160.2618,
+     "longest_ms": 0.755,
+     "longest_tick": 215,
+     "own_allocated_bytes": 47400096,
+     "own_freed_bytes": 47687549,
+     "calls_that_freed_memory": 301
+    }
+   }
+  },
+  {
+   "script": "/Game/Scripts/Patrol",
+   "instances": 40,
+   "ticks": 300,
+   "repeats": {
+    "calls": 12000,
+    "failures": 0,
+    "skipped": 0,
+    "own_instructions": 180040,
+    "total_instructions": 180040,
+    "own_library_work": 0,
+    "total_library_work": 0
+   },
+   "measured": {
+    "own_ms": 13.9197,
+    "total_ms": 13.9197,
+    "longest_ms": 0.0757,
+    "longest_tick": 163,
+    "own_allocated_bytes": 1141920,
+    "own_freed_bytes": 995699,
+    "calls_that_freed_memory": 48,
+    "own_ms_a_tick": 0.046399,
+    "share_percent": 7.32
+   },
+   "costliest_callback": {
+    "callback": "tick",
+    "repeats": {
+     "calls": 12000,
+     "failures": 0,
+     "skipped": 0,
+     "own_instructions": 180040,
+     "total_instructions": 180040,
+     "own_library_work": 0,
+     "total_library_work": 0
+    },
+    "measured": {
+     "own_ms": 13.9197,
+     "total_ms": 13.9197,
+     "longest_ms": 0.0757,
+     "longest_tick": 163,
+     "own_allocated_bytes": 1141920,
+     "own_freed_bytes": 995699,
+     "calls_that_freed_memory": 48,
+     "own_ms_a_tick": 0.046399,
+     "share_percent": 7.32
+    }
+   },
+   "costliest_instance": {
+    "entity": 2,
+    "name": "Patrol 1",
+    "repeats": {
+     "calls": 300,
+     "failures": 0,
+     "skipped": 0,
+     "own_instructions": 4501,
+     "total_instructions": 4501,
+     "own_library_work": 0,
+     "total_library_work": 0
+    },
+    "measured": {
+     "own_ms": 0.553,
+     "total_ms": 0.553,
+     "longest_ms": 0.023,
+     "longest_tick": 1,
+     "own_allocated_bytes": 28548,
+     "own_freed_bytes": 24,
+     "calls_that_freed_memory": 1
+    }
+   }
+  }
+ ],
+ "left_out": {
+  "rows": 0
+ },
+ "outside_the_ticks": {
+  "loading_ms": 0.0481,
+  "on_stop_ms": 0
+ },
+ "memory": {
+  "bytes": 182473,
+  "limit_bytes": 268435456,
+  "used_percent": 0.07
+ }
+}
+
+script_profile by instance, limit 2, after stop:
+{
+ "recorded": true,
+ "run": {
+  "number": 1,
+  "scene": "",
+  "state": "stopped"
+ },
+ "by": "instance",
+ "sort": "time",
+ "tick": {
+  "ticks": 300,
+  "all": {
+   "ms": 190.2802,
+   "ms_a_tick": 0.634267,
+   "share_percent": 100
+  },
+  "callbacks": {
+   "ms": 180.4582,
+   "ms_a_tick": 0.601527,
+   "share_percent": 94.84
+  },
+  "applying": {
+   "ms": 8.5224,
+   "ms_a_tick": 0.028408,
+   "share_percent": 4.48
+  },
+  "loading": {
+   "ms": 0,
+   "ms_a_tick": 0,
+   "share_percent": 0
+  },
+  "unexplained_rest": {
+   "ms": 1.2996,
+   "ms_a_tick": 0.004332,
+   "share_percent": 0.68
+  },
+  "longest": {
+   "tick": 215,
+   "ms": 0.8575
+  },
+  "heaviest": {
+   "tick": 1,
+   "budget_used": 13000,
+   "budget": 20000000,
+   "used_percent": 0.07
+  }
+ },
+ "rows": [
+  {
+   "entity": 48,
+   "name": "Guard 7",
+   "script": "/Game/Scripts/Guard",
+   "repeats": {
+    "calls": 600,
+    "failures": 0,
+    "skipped": 0,
+    "own_instructions": 3603001,
+    "total_instructions": 3603001,
+    "own_library_work": 0,
+    "total_library_work": 0
+   },
+   "measured": {
+    "own_ms": 160.2618,
+    "total_ms": 160.2618,
+    "longest_ms": 0.755,
+    "longest_tick": 215,
+    "own_allocated_bytes": 47400096,
+    "own_freed_bytes": 47687549,
+    "calls_that_freed_memory": 301
+   }
+  },
+  {
+   "entity": 42,
+   "name": "Guard 1",
+   "script": "/Game/Scripts/Guard",
+   "repeats": {
+    "calls": 600,
+    "failures": 0,
+    "skipped": 0,
+    "own_instructions": 12001,
+    "total_instructions": 12001,
+    "own_library_work": 0,
+    "total_library_work": 0
+   },
+   "measured": {
+    "own_ms": 0.8261,
+    "total_ms": 0.8261,
+    "longest_ms": 0.0499,
+    "longest_tick": 72,
+    "own_allocated_bytes": 118596,
+    "own_freed_bytes": 124402,
+    "calls_that_freed_memory": 2
+   }
+  }
+ ],
+ "left_out": {
+  "rows": 48,
+  "removed_instances": 0
+ },
+ "outside_the_ticks": {
+  "loading_ms": 0.0481,
+  "on_stop_ms": 0.0064
+ },
+ "memory": {
+  "bytes": 182473,
+  "limit_bytes": 268435456,
+  "used_percent": 0.07
+ }
+}

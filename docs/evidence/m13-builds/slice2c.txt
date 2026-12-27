@@ -1,0 +1,53 @@
+Milestone 13, parts 1 and 2: the last build and test run (slice 2c), 2026-12-26, Ryzen 7 5800X. The working folders were used, with every
+source file slice 2c changed compiled again; not a build from an empty folder. Android: built, not run on a device.
+
+== Windows: cmake --build build-m8-windows-msvc-release; lines with "warning": 0
+(after the review's fixes; the slice's other files had been compiled just before, also without a warning)
+[33/34] Linking CXX executable bin\editor_instances_tests.exe
+[34/34] Linking CXX executable bin\editor_ux_tests.exe
+
+== Android: cmake --build build-m8-android-arm64; lines with "warning": 0
+[26/27] Linking CXX executable bin\player_tests
+[27/27] Linking CXX executable bin\package_tests
+
+== ctest --test-dir build-m8-windows-msvc-release -j 8
+100% tests passed, 0 tests failed out of 1291
+
+Label Time Summary:
+animation;unit                    =   1.10 sec*proc (35 tests)
+assets;unit                       =  11.97 sec*proc (103 tests)
+dead_signal;unit                  =   0.62 sec*proc (16 tests)
+editor                            =   1.23 sec*proc (1 test)
+editor;animation;unit             =   0.53 sec*proc (10 tests)
+editor;assets;unit                =   0.37 sec*proc (8 tests)
+editor;effects;unit               =   0.53 sec*proc (11 tests)
+editor;gameplay;unit              =   5.10 sec*proc (7 tests)
+editor;integration                =  66.09 sec*proc (75 tests)
+editor;physics;unit               =   0.50 sec*proc (8 tests)
+editor;player;integration         =  13.60 sec*proc (7 tests)
+editor;scripting;unit             =   2.48 sec*proc (29 tests)
+editor;smoke                      =   0.12 sec*proc (3 tests)
+editor;unit                       =  35.15 sec*proc (288 tests)
+effects;unit                      =   0.48 sec*proc (15 tests)
+gameplay;integration              =   5.77 sec*proc (85 tests)
+gameplay;physics;integration      =   1.53 sec*proc (42 tests)
+gameplay;unit                     =   0.65 sec*proc (21 tests)
+horde;unit                        =  15.09 sec*proc (29 tests)
+integration                       =   7.14 sec*proc (2 tests)
+integration;smoke                 =   0.04 sec*proc (1 test)
+networking;gns                    =  10.42 sec*proc (9 tests)
+networking;unit                   =   3.17 sec*proc (62 tests)
+online;unit                       =   0.20 sec*proc (7 tests)
+package                           =   1.23 sec*proc (1 test)
+package;integration               =   7.48 sec*proc (16 tests)
+physics;integration               =   6.06 sec*proc (78 tests)
+physics;unit                      =   1.80 sec*proc (58 tests)
+player                            =   5.91 sec*proc (1 test)
+player;integration                =  21.15 sec*proc (39 tests)
+renderer;integration              =  20.64 sec*proc (20 tests)
+runtime;integration               =   9.11 sec*proc (37 tests)
+scripting;gameplay;integration    =   0.99 sec*proc (26 tests)
+scripting;unit                    =  17.11 sec*proc (107 tests)
+unit                              =   1.89 sec*proc (33 tests)
+
+Total Test time (real) =  57.69 sec

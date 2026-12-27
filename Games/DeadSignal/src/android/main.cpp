@@ -53,7 +53,7 @@ struct Host {
 	std::uint64_t frames = 0, fps_frames = 0;
 	double update_ms = 0, ui_ms = 0, build_ms = 0, render_ms = 0; // Summed over the fps window.
 	bool first_frame_logged = false;
-	PhoneGraphics graphics;
+	engine::runtime::PhoneGraphics graphics;
 	bool aim_on_fire = false;  // The aim finger came down on the fire button: it fires as well as aims.
 
 	~Host()
@@ -340,16 +340,19 @@ void android_main(android_app *activity)
 	});
 	start_imgui(host);
 	keep_system_bars_hidden(activity);
-	host.graphics = phone_graphics(activity);
-	info(describe(host.graphics));
+	host.graphics = phone_graphics(activity, {}); // The game's own numbers come with its pack, below.
 	const bool autopilot = host.graphics.autopilot;
 
+	bool graphics_said = false;
 	try {
 		if (auto problem = unpack(host); !problem.empty()) {
 			host.fatal = "Its files could not be unpacked: " + problem;
 		} else if (auto files = engine::player::open_game_pack(host.storage / "Game.pak"); !files) {
 			host.fatal = files.error().message;
 		} else {
+			host.graphics = phone_graphics(activity, files.value().settings.phone);
+			info(describe(host.graphics));
+			graphics_said = true;
 			Platform platform;
 			platform.player_name = "Phone";
 			platform.touch = true;
@@ -375,6 +378,9 @@ void android_main(android_app *activity)
 		host.fatal = std::string("The game stopped because of an error: ") + e.what();
 	}
 	if (!host.fatal.empty()) {
+		if (!graphics_said) {
+			info(describe(host.graphics) + " (without the game's own: its files did not open)");
+		}
 		error(host.fatal);
 	}
 

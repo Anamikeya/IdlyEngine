@@ -18,6 +18,8 @@
 //   touch_stick left move_x move_y sprint "Sprint"        (Milestone 11: the phone's controls, naming the game's own
 //   touch_look look_x look_y scale 1                       actions and axes; see gameplay/touch_controls.h. Stick and
 //   touch_button "Roll" at 168 52 radius 28 label "ROLL"   look once each, buttons any number)
+//   phone_graphics scale 0.5 shadows 0 skinned 16         (Milestone 13: how heavy a picture a phone is given, where the
+//                                                          engine's defaults do not fit; see phone_graphics.h)
 //
 // name and start_scene are required; the others keep their defaults when left out. Unknown or repeated keys (but
 // package_scene, input_action, input_axis and touch_button) and values out of range are errors. A project with no input
@@ -26,6 +28,7 @@
 #include <engine/core/Result.hpp>
 #include <engine/gameplay/input.h>
 #include <engine/gameplay/touch_controls.h>
+#include <engine/runtime/phone_graphics.h>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -55,6 +58,8 @@ struct ProjectSettings {
     gameplay::InputBindings input;
     // The game's touch controls as its touch lines give them; empty for a layout made from the bindings.
     gameplay::TouchLayout touch;
+    // What the game changes of the phone's graphics; empty for the engine's defaults.
+    ProjectPhoneGraphics phone;
     bool operator==(const ProjectSettings &) const = default;
 };
 

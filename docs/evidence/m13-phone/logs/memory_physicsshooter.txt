@@ -1,0 +1,36 @@
+# memory_physicsshooter: physicsshooter, autopilot 1; 2026-12-27
+# before: battery 35.0 C, 100 %, plugged in, thermal status 0, cpu0 and cpu6 at [1804, 2054] MHz
+#   0.4 s {'Native Heap': 1680, 'Graphics': 0, 'TOTAL PSS': 18999, 'TOTAL RSS': 86928, 'TOTAL SWAP PSS': 650}
+#   2.9 s {'Native Heap': 292968, 'Graphics': 70980, 'TOTAL PSS': 418988, 'TOTAL RSS': 533084, 'TOTAL SWAP PSS': 234}
+#   4.4 s {'Native Heap': 292612, 'Graphics': 159920, 'TOTAL PSS': 504946, 'TOTAL RSS': 618704, 'TOTAL SWAP PSS': 247}
+#   6.0 s {'Native Heap': 182692, 'Graphics': 186604, 'TOTAL PSS': 422310, 'TOTAL RSS': 536380, 'TOTAL SWAP PSS': 246}
+#   7.5 s {'Native Heap': 181952, 'Graphics': 186644, 'TOTAL PSS': 421601, 'TOTAL RSS': 535668, 'TOTAL SWAP PSS': 246}
+#   9.0 s {'Native Heap': 182036, 'Graphics': 186788, 'TOTAL PSS': 421872, 'TOTAL RSS': 535932, 'TOTAL SWAP PSS': 246}
+#  10.4 s {'Native Heap': 182048, 'Graphics': 186876, 'TOTAL PSS': 421973, 'TOTAL RSS': 536036, 'TOTAL SWAP PSS': 246}
+#  12.2 s {'Native Heap': 182100, 'Graphics': 186880, 'TOTAL PSS': 422027, 'TOTAL RSS': 536092, 'TOTAL SWAP PSS': 246}
+#  13.5 s {'Native Heap': 182120, 'Graphics': 186968, 'TOTAL PSS': 422143, 'TOTAL RSS': 536208, 'TOTAL SWAP PSS': 246}
+#  14.9 s {'Native Heap': 182128, 'Graphics': 187056, 'TOTAL PSS': 422237, 'TOTAL RSS': 536304, 'TOTAL SWAP PSS': 246}
+#  16.5 s {'Native Heap': 182128, 'Graphics': 187164, 'TOTAL PSS': 422341, 'TOTAL RSS': 536408, 'TOTAL SWAP PSS': 246}
+#  18.5 s {'Native Heap': 182128, 'Graphics': 187292, 'TOTAL PSS': 422477, 'TOTAL RSS': 536544, 'TOTAL SWAP PSS': 246}
+#  20.6 s {'Native Heap': 182056, 'Graphics': 187412, 'TOTAL PSS': 422532, 'TOTAL RSS': 536596, 'TOTAL SWAP PSS': 246}
+#  22.9 s {'Native Heap': 182084, 'Graphics': 187428, 'TOTAL PSS': 422582, 'TOTAL RSS': 536644, 'TOTAL SWAP PSS': 246}
+#  24.9 s {'Native Heap': 182084, 'Graphics': 187428, 'TOTAL PSS': 422574, 'TOTAL RSS': 536644, 'TOTAL SWAP PSS': 246}
+#  27.1 s {'Native Heap': 182088, 'Graphics': 187428, 'TOTAL PSS': 422578, 'TOTAL RSS': 536644, 'TOTAL SWAP PSS': 246}
+#  29.3 s {'Native Heap': 182088, 'Graphics': 187428, 'TOTAL PSS': 422582, 'TOTAL RSS': 536648, 'TOTAL SWAP PSS': 246}
+#  31.4 s {'Native Heap': 182072, 'Graphics': 187428, 'TOTAL PSS': 422566, 'TOTAL RSS': 536632, 'TOTAL SWAP PSS': 246}
+#  33.3 s {'Native Heap': 182100, 'Graphics': 187428, 'TOTAL PSS': 422598, 'TOTAL RSS': 536664, 'TOTAL SWAP PSS': 246}
+#  35.4 s {'Native Heap': 182100, 'Graphics': 187428, 'TOTAL PSS': 422598, 'TOTAL RSS': 536664, 'TOTAL SWAP PSS': 246}
+#  37.5 s {'Native Heap': 182072, 'Graphics': 187428, 'TOTAL PSS': 422570, 'TOTAL RSS': 536636, 'TOTAL SWAP PSS': 246}
+#  39.8 s {'Native Heap': 182100, 'Graphics': 187428, 'TOTAL PSS': 422605, 'TOTAL RSS': 536664, 'TOTAL SWAP PSS': 246}
+# most seen in 212 samples, in KB: {'Native Heap': 292968, 'Graphics': 187480, 'TOTAL PSS': 523237, 'TOTAL RSS': 635748, 'TOTAL SWAP PSS': 650}
+# in front at the end: com.gameengine.physicsshooter
+--------- beginning of main
+12-27 09:40:04.216 17529 17599 I GameEngine: Graphics: scale 0.60, msaa 1, fxaa 1, shadows up to 1 within 30 m, autopilot
+12-27 09:40:04.520 17529 17599 I GameEngine: Opened Physics Shooter 1.0, scene physics_shooter.scene, its run started in 293 ms
+12-27 09:40:04.689 17529 17599 I GameEngine: Renderer started on a 1640x720 window
+12-27 09:40:04.689 17529 17599 I GameEngine: The autopilot pressed Play
+12-27 09:40:08.290 17529 17599 I GameEngine: First frame after 4131 ms, 1640x720
+12-27 09:40:08.290 17529 17599 I GameEngine: The system bars are hidden
+12-27 09:40:14.689 17529 17599 I GameEngine: 36.1 fps; ms a frame: update 0.8, ui 1.0, build 7.8, render 9.8, slowest frame 316; 389 ticks in 10.0 s; 0 agents; last frame: 82 renderables, 0 instances drawn, GPU 19.3 ms
+12-27 09:40:24.690 17529 17599 I GameEngine: 59.8 fps; ms a frame: update 0.6, ui 0.9, build 4.2, render 2.7, slowest frame 31; 600 ticks in 10.0 s; 0 agents; last frame: 81 renderables, 0 instances drawn, GPU 18.2 ms
+12-27 09:40:34.691 17529 17599 I GameEngine: 59.9 fps; ms a frame: update 0.6, ui 0.8, build 4.3, render 2.9, slowest frame 23; 600 ticks in 10.0 s; 0 agents; last frame: 81 renderables, 0 instances drawn, GPU 15.5 ms

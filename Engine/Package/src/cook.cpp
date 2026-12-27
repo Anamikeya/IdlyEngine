@@ -44,6 +44,7 @@ struct Cook {
     std::set<std::string> packaged;
     std::vector<std::string> waiting;
     std::set<std::string> scenes_asked; // By scripts' load_scene, each once.
+    scripting::check::ProjectNames known; // For the script checker.
 
     // What a reference finds, as the runtime finds it: by ID, then by path, then through the package names, which follow
     // redirectors. Found the last way, a packaged copy points at the asset itself, since no redirector is shipped.
@@ -191,6 +192,8 @@ struct Cook {
         } else if (meta->type == assets::AssetType::Script) {
             const auto text = read_text(file);
             if (!text) { problem(packed, "it cannot be read"); return; }
+            if (auto checked = scripting::check::check_script(text.value(), known); !checked.findings.empty() || !checked.not_analysed.empty())
+                plan.script_findings.push_back({path, std::move(checked)});
             // What it requires, the assets it names and the scenes it loads, when written as text: require "...",
             // Asset("...") and load_scene("...") (D7).
             static const std::regex named(R"rx(\b(require|Asset|load_scene)\s*\(?\s*(["'])([^"'\n]+)\2)rx");
@@ -237,10 +240,11 @@ CookPlan plan_cook(const std::filesystem::path &project, const runtime::ProjectS
     if (!opened) return refuse("the project has no asset folder: " + opened.error().message);
     auto &db = opened.value();
     if (auto scanned = db.scan(); !scanned) return refuse("its asset folder cannot be read: " + scanned.error().message);
-    Cook cook{project, db, {}, {}, {}, {}};
+    Cook cook{project, db, {}, {}, {}, {}, {}, {}};
     (void)cook.names.mount("/Game", db.root());
     const auto catalogue = db.assets();
     (void)cook.names.index("/Game", catalogue, db.redirectors());
+    cook.known = script_names(project, &db, cook.names, settings.input);
     cook.plan.files.push_back({std::string(runtime::project_file_name), bytes_of(runtime::write_project_settings(settings))});
     std::vector<std::string> scenes{settings.start_scene};
     scenes.insert(scenes.end(), settings.package_scenes.begin(), settings.package_scenes.end());
@@ -255,6 +259,7 @@ CookPlan plan_cook(const std::filesystem::path &project, const runtime::ProjectS
     for (const auto &meta : catalogue)
         if (!cook.packaged.contains(meta.path)) plan.unused.push_back(meta.path);
     std::sort(plan.fixed.begin(), plan.fixed.end());
+    std::ranges::sort(plan.script_findings, {}, &ScriptFindings::path);
     std::sort(plan.files.begin(), plan.files.end(), [](const assets::PackFile &a, const assets::PackFile &b) { return a.path < b.path; });
     for (const auto &f : plan.files) {
         if (const auto *bytes = std::get_if<std::vector<std::uint8_t>>(&f.content)) plan.bytes += bytes->size();

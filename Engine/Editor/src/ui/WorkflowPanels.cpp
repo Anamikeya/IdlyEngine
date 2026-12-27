@@ -255,7 +255,7 @@ void EditorUI::bind_console() {
         });
     };
     stat("stat fps", "Show frames per second over the viewport.", stat_fps);
-    stat("stat timings", "Show frame, GPU, physics and gameplay times over the viewport.", stat_timings);
+    stat("stat timings", "Show frame and GPU times, and the current Play's physics, gameplay and script times, over the viewport.", stat_timings);
     console.add_action("stat none", "Hide all stats.", [this](std::string_view) { stat_fps = stat_timings = false; return std::string("Stats off"); });
     console.add_action("show collision", "Toggle collider outlines.", [this](std::string_view) {
         show_colliders = !show_colliders;
@@ -306,7 +306,7 @@ void EditorUI::draw_stats(ImVec2 origin, ImVec2 size) {
         const auto stats = renderer.stats();
         std::snprintf(text, sizeof text, "GPU %.2f ms", stats.gpu_frame_ms);
         lines.emplace_back(text);
-        const auto &timing = session.timing();
+        const auto timing = session.run_timing(); // This Play's, or the last one's: a slow run before it says nothing of this one.
         const double ticks = double(std::max<std::uint64_t>(timing.ticks, 1));
         std::snprintf(text, sizeof text, "Physics %.3f ms  Gameplay %.3f ms a tick", std::chrono::duration<double, std::milli>(timing.physics).count() / ticks, std::chrono::duration<double, std::milli>(timing.gameplay).count() / ticks);
         lines.emplace_back(text);

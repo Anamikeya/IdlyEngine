@@ -1,0 +1,109 @@
+two types are neither                      fails: what_is_not_certain_is_not_a_finding
+nil and a type                             fails: each_mistake_is_found_at_its_line_and_column
+a or b keeps both                          fails: what_is_not_certain_is_not_a_finding
+writes to a variable are joined            fails: each_mistake_is_found_at_its_line_and_column, what_is_not_certain_is_not_a_finding
+a scope ends                               fails: each_mistake_is_found_at_its_line_and_column, findings_say_what_is_wrong, names_mean_the_locals_lua_takes_them_for
+repeat's condition sees its block          fails: names_mean_the_locals_lua_takes_them_for
+a local function sees itself               fails: names_mean_the_locals_lua_takes_them_for, scripts_inside_tests_have_the_findings_written_here
+a local's value is outside it              fails: each_mistake_is_found_at_its_line_and_column, evidence_scripts_have_no_findings, names_mean_the_locals_lua_takes_them_for, scripts_inside_tests_have_the_findings_written_here, shipped_scripts_have_no_findings, unusual_but_correct_scripts_have_no_findings, what_is_not_certain_is_not_a_finding
+_ENV                                       fails: unusual_but_correct_scripts_have_no_findings, what_is_not_certain_is_not_a_finding
+load                                       fails: what_is_not_certain_is_not_a_finding
+_G given away                              fails: what_is_not_certain_is_not_a_finding
+_G[k] =                                    fails: what_is_not_certain_is_not_a_finding
+_G.name =                                  fails: what_is_not_certain_is_not_a_finding
+getmetatable                               fails: what_is_not_certain_is_not_a_finding
+an engine table given away                 fails: unusual_but_correct_scripts_have_no_findings, what_is_not_certain_is_not_a_finding
+the script's table given away              fails: unusual_but_correct_scripts_have_no_findings, what_is_not_certain_is_not_a_finding
+self[k] =                                  fails: unusual_but_correct_scripts_have_no_findings, what_is_not_certain_is_not_a_finding
+the class makes instances                  fails: unusual_but_correct_scripts_have_no_findings, what_is_not_certain_is_not_a_finding
+Class.__index = Class makes none           fails: each_mistake_is_found_at_its_line_and_column
+a method in another's field                fails: what_is_not_certain_is_not_a_finding
+a method in a variable                     fails: what_is_not_certain_is_not_a_finding
+a method in a table                        fails: what_is_not_certain_is_not_a_finding
+a method, or something else                fails: what_is_not_certain_is_not_a_finding
+a method called with another self          fails: what_is_not_certain_is_not_a_finding
+a field may be nil still                   fails: what_is_not_certain_is_not_a_finding
+a field that is only false                 fails: what_is_not_certain_is_not_a_finding
+properties assigned                        fails: each_mistake_is_found_at_its_line_and_column, what_is_not_certain_is_not_a_finding
+properties among a call's results          fails: what_is_not_certain_is_not_a_finding
+properties changed later                   fails: what_is_not_certain_is_not_a_finding
+asked through another name                 fails: unusual_but_correct_scripts_have_no_findings, what_is_not_certain_is_not_a_finding
+asked through a variable assigned to       fails: unusual_but_correct_scripts_have_no_findings, what_is_not_certain_is_not_a_finding
+asked through a field                      fails: unusual_but_correct_scripts_have_no_findings, what_is_not_certain_is_not_a_finding
+nil asked through a variable               fails: what_is_not_certain_is_not_a_finding
+slips only, for Lua's tables               fails: what_is_not_certain_is_not_a_finding
+words that look like slips                 fails: what_is_not_certain_is_not_a_finding
+names of three letters                     fails: what_is_not_certain_is_not_a_finding
+a required script adds to Lua's tables     fails: what_is_not_certain_is_not_a_finding
+a required script adds near names          fails: what_is_not_certain_is_not_a_finding
+a name set on an engine table              fails: unusual_but_correct_scripts_have_no_findings, what_is_not_certain_is_not_a_finding
+a method set on a value                    fails: what_is_not_certain_is_not_a_finding
+a list that was changed                    fails: unusual_but_correct_scripts_have_no_findings
+a RaycastHit given away                    fails: what_is_not_certain_is_not_a_finding
+asked whether it is there: a global        fails: unusual_but_correct_scripts_have_no_findings, what_is_not_certain_is_not_a_finding
+asked whether it is there: a member        fails: unusual_but_correct_scripts_have_no_findings, what_is_not_certain_is_not_a_finding
+asked whether it is there: self            fails: unusual_but_correct_scripts_have_no_findings, what_is_not_certain_is_not_a_finding
+asked for its type                         fails: what_is_not_certain_is_not_a_finding
+a yes or no one letter off                 fails: each_mistake_is_found_at_its_line_and_column
+a callback the script calls itself         fails: what_is_not_certain_is_not_a_finding
+the class is replaced                      fails: what_is_not_certain_is_not_a_finding
+a key that is worked out                   fails: what_is_not_certain_is_not_a_finding
+a callback of a script's own objects       fails: what_is_not_certain_is_not_a_finding
+the entity of a script's own objects       fails: unusual_but_correct_scripts_have_no_findings, what_is_not_certain_is_not_a_finding
+properties that are worked out             fails: what_is_not_certain_is_not_a_finding
+a number property holds any number         fails: what_is_not_certain_is_not_a_finding
+another script's functions                 fails: what_is_not_certain_is_not_a_finding
+how many arguments a call gives            fails: what_is_not_certain_is_not_a_finding
+Lua's functions of many results            fails: unusual_but_correct_scripts_have_no_findings, what_is_not_certain_is_not_a_finding
+nil or false for what may be left out      fails: scripts_inside_tests_have_the_findings_written_here, unusual_but_correct_scripts_have_no_findings, what_is_not_certain_is_not_a_finding
+a required script adds to types            fails: what_is_not_certain_is_not_a_finding
+a module has no callbacks                  fails: unusual_but_correct_scripts_have_no_findings, what_is_not_certain_is_not_a_finding
+hints only where the engine calls          fails: what_is_not_certain_is_not_a_finding
+a callback's near name used elsewhere      fails: what_is_not_certain_is_not_a_finding
+both the callback and its near name        fails: what_is_not_certain_is_not_a_finding
+words near short callbacks                 fails: what_is_not_certain_is_not_a_finding
+a function that does not use its self      fails: what_is_not_certain_is_not_a_finding
+inside pcall(function() end)               fails: names_the_project_lacks_are_found
+entity.damage(entity, 5)                   fails: each_mistake_is_found_at_its_line_and_column, unusual_but_correct_scripts_have_no_findings, what_is_not_certain_is_not_a_finding
+rule: members                              fails: a_comment_silences_the_line_below_it, each_mistake_is_found_at_its_line_and_column, findings_say_what_is_wrong
+rule: read-only                            fails: each_mistake_is_found_at_its_line_and_column, findings_say_what_is_wrong, scripts_inside_tests_have_the_findings_written_here
+rule: a field set to another type          fails: each_mistake_is_found_at_its_line_and_column, findings_say_what_is_wrong
+rule: a field set to nil                   fails: each_mistake_is_found_at_its_line_and_column
+rule: too few arguments                    fails: each_mistake_is_found_at_its_line_and_column, findings_say_what_is_wrong
+rule: too few for a constructor            fails: each_mistake_is_found_at_its_line_and_column, findings_say_what_is_wrong
+rule: too many arguments                   fails: each_mistake_is_found_at_its_line_and_column, findings_say_what_is_wrong
+rule: argument types                       fails: each_mistake_is_found_at_its_line_and_column, findings_say_what_is_wrong, scripts_inside_tests_have_the_findings_written_here
+rule: nil for an argument                  fails: each_mistake_is_found_at_its_line_and_column
+rule: : for .                              fails: each_mistake_is_found_at_its_line_and_column
+rule: . for :                              ends with an error
+rule: . for : on its own function          fails: each_mistake_is_found_at_its_line_and_column
+rule: a field is called                    fails: each_mistake_is_found_at_its_line_and_column
+rule: globals                              fails: a_comment_silences_the_line_below_it, any_text_can_be_checked, each_mistake_is_found_at_its_line_and_column, findings_say_what_is_wrong, names_mean_the_locals_lua_takes_them_for
+rule: callbacks                            fails: each_mistake_is_found_at_its_line_and_column, findings_say_what_is_wrong
+rule: unset fields                         fails: each_mistake_is_found_at_its_line_and_column, findings_say_what_is_wrong, scripts_inside_tests_have_the_findings_written_here
+rule: project names                        fails: names_the_project_lacks_are_found
+rule: number has no fields                 fails: each_mistake_is_found_at_its_line_and_column
+the nearest name                           fails: each_mistake_is_found_at_its_line_and_column
+2 * Vec3                                   fails: each_mistake_is_found_at_its_line_and_column
+the order of findings                      fails: findings_say_what_is_wrong
+silencing one code                         fails: a_comment_silences_the_line_below_it
+silencing the line below                   fails: a_comment_silences_the_line_below_it
+far too slow                               hangs (killed after 120 s)
+Lua's table: a result's type               fails: luas_own_names_are_those_of_the_sandbox
+Lua's table: how many results              fails: luas_own_names_are_those_of_the_sandbox
+Lua's table: a name too many               fails: luas_own_names_are_those_of_the_sandbox
+Lua's table: a name missing                fails: luas_own_names_are_those_of_the_sandbox
+a parameter that can be left out           fails: every_function_refuses_the_arguments_its_stub_forbids
+Read only                                  fails: fields_can_be_set_as_their_stubs_say
+stub: a type too narrow                    fails: every_function_refuses_the_arguments_its_stub_forbids
+stub: a type too wide                      fails: every_function_refuses_the_arguments_its_stub_forbids
+stub: a result's type                      fails: functions_give_what_their_stubs_say
+stub: a result that may be nil             fails: functions_give_what_their_stubs_say
+stub: a result that is never nil           fails: functions_give_what_their_stubs_say
+stub: needed, though it is optional        fails: every_function_refuses_the_arguments_its_stub_forbids
+stub: optional, though it is needed        fails: every_function_refuses_the_arguments_its_stub_forbids
+stub: a field that cannot be set           fails: fields_can_be_set_as_their_stubs_say
+stub: a field that can be set              fails: fields_can_be_set_as_their_stubs_say
+stub: an operator that is not there        fails: operators_work_as_their_stubs_say
+stub: an operator missing                  fails: operators_work_as_their_stubs_say
+108 of 108 noticed

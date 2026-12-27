@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <functional>
 #include <string>
 
 namespace engine::player {
@@ -205,6 +206,65 @@ bool PerformanceLog::write(const std::filesystem::path &path, const runtime::Sim
     }
     out.flush();
     return static_cast<bool>(out);
+}
+
+void write_script_costs(std::ostream &out, std::string_view scene, const scripting::ScriptCosts &costs, const scripting::RuntimeLimits &limits, std::size_t memory) {
+    if (!costs.recording) return;
+    const auto ms = [](std::chrono::nanoseconds t) { return std::chrono::duration<double, std::milli>(t).count(); };
+    const auto each_tick = [&](std::chrono::nanoseconds t) { return costs.ticks ? ms(t) / double(costs.ticks) : 0.0; };
+    std::chrono::nanoseconds loading{0}, loading_apart{0};
+    for (const auto &script : costs.scripts) loading += script.loading.own.time, loading_apart += script.loading_apart.own.time;
+    const auto part = [&](std::string_view name, std::chrono::nanoseconds t) { out << "script_costs_" << name << "_ms_a_tick " << each_tick(t) << '\n'; };
+    out << "script_costs_scene " << (scene.empty() ? std::string_view("-") : scene) << "\nscript_costs_ticks " << costs.ticks << '\n';
+    part("all", costs.tick.time);
+    part("callbacks", costs.tick.time - costs.applying.time - loading - costs.rest.time);
+    part("applying", costs.applying.time);
+    part("loading", loading);
+    part("rest", costs.rest.time);
+    out << "script_costs_rest_percent " << (costs.tick.time.count() ? 100.0 * double(costs.rest.time.count()) / double(costs.tick.time.count()) : 0.0)
+        << "\nscript_costs_outside_loading_ms " << ms(loading_apart) << "\nscript_costs_outside_on_stop_ms " << ms(costs.stopping.time)
+        << "\nscript_costs_heaviest_tick " << costs.heaviest_tick << "\nscript_costs_heaviest_tick_budget_used " << costs.heaviest_budget_used
+        << "\nscript_costs_tick_budget " << limits.instructions_per_tick << "\nscript_costs_longest_tick " << costs.longest_tick
+        << "\nscript_costs_longest_tick_ms " << ms(costs.longest_time) << "\nscript_costs_memory_bytes " << memory << "\nscript_costs_memory_limit_bytes " << limits.memory_bytes << '\n';
+
+    const auto numbers = [&](const scripting::CallCost &cost) {
+        out << " own_ms=" << ms(cost.own.time) << " total_ms=" << ms(cost.total.time) << " longest_ms=" << ms(cost.longest) << " longest_tick=" << cost.longest_tick << " calls=" << cost.calls
+            << " failures=" << cost.failures << " skipped=" << cost.skipped << " instructions=" << cost.own.instructions << " library_work=" << cost.own.library
+            << " allocated=" << cost.own.allocated << " freed=" << cost.own.freed;
+    };
+    // A script's instructions may not be exact, and a hot reload starts its numbers again.
+    const auto marks = [&](const scripting::ScriptProfile &script) {
+        out << " about=" << (script.about ? 1 : 0);
+        if (script.restarts) out << " reloads=" << script.restarts << " since_tick=" << script.restarted_tick;
+    };
+    struct Row {
+        const scripting::ScriptProfile *script;
+        const scripting::CallbackProfile *callback;
+    };
+    std::vector<Row> rows;
+    for (const auto &script : costs.scripts)
+        for (const auto &callback : script.callbacks) rows.push_back({&script, &callback});
+    std::ranges::stable_sort(rows, std::greater{}, [](const Row &row) { return row.callback->cost.own.time; });
+    for (const auto &row : std::span(rows).first(std::min(rows.size(), max_script_cost_lines))) {
+        out << "script_cost callback=" << row.callback->callback;
+        // on_stop is outside the ticks: it has no part of their time.
+        if (row.callback->callback != "on_stop") out << " percent=" << 100.0 * row.script->share(row.callback->cost);
+        numbers(row.callback->cost);
+        marks(*row.script);
+        out << " script=" << row.script->script << '\n';
+    }
+    std::vector<const scripting::InstanceProfile *> instances;
+    for (const auto &instance : costs.instances) instances.push_back(&instance);
+    std::ranges::stable_sort(instances, std::greater{}, [](const auto *instance) { return instance->cost.own.time; });
+    for (const auto *instance : std::span(instances).first(std::min(instances.size(), max_script_cost_lines))) {
+        out << "script_instance_cost entity=" << instance->entity;
+        numbers(instance->cost); // Its on_stop apart, which is outside the ticks.
+        if (instance->on_stop.calls) out << " on_stop_ms=" << ms(instance->on_stop.own.time);
+        if (const auto script = std::ranges::find(costs.scripts, instance->script, &scripting::ScriptProfile::script); script != costs.scripts.end()) marks(*script);
+        out << " script=" << instance->script << '\n';
+    }
+    const auto over = [](std::size_t held) { return held > max_script_cost_lines ? held - max_script_cost_lines : 0; };
+    out << "script_costs_left_out " << over(rows.size()) << "\nscript_costs_instances_left_out " << over(instances.size()) + costs.other_instances << '\n';
 }
 
 void write_scene_field(std::ostream &out, std::string_view scene) {

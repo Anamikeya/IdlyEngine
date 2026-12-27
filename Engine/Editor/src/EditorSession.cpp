@@ -4,6 +4,7 @@
 #include <engine/editor/EditorPrefs.hpp>
 #include <engine/editor/TreeWalk.hpp>
 #ifdef _WIN32
+#include <engine/remote/json.h>
 #include <engine/remote/pipe.h>
 #endif
 #include <engine/scripting/script_world.h>
@@ -240,7 +241,7 @@ std::size_t apply_selection_tags(Scene &scene, const SelectionSet &selection) {
     }
     return changed;
 }
-EditorSession::EditorSession() : edit_physics_(make_physics(false)) {
+EditorSession::EditorSession() : debugger_([this](const scripting::DebugStop &) { if (tick_fiber_.inside()) tick_fiber_.stop(); }), edit_physics_(make_physics(false)) {
     bus_.on_change([this](EntityId id, const EntityRecord *before, const EntityRecord *after) { note_change(id, before, after); });
 #ifdef _WIN32
     elevated = remote::process_elevated();
@@ -257,7 +258,9 @@ EditorSession::EditorSession() : edit_physics_(make_physics(false)) {
         return found == effect_drafts_.end() ? nullptr : &found->second;
     };
 }
-EditorSession::~EditorSession() = default;
+EditorSession::~EditorSession() {
+    if (script_stop()) replace_run(nullptr); // Nothing may be lost on the stopped stack; on_stop runs as for Stop.
+}
 const Scene &EditorSession::scene() const { return play_ ? play_->scene() : scene_; }
 void EditorSession::reconcile() {
     // Nothing to drop while no entity came or went and the selection is the one last looked at.
@@ -618,6 +621,7 @@ std::vector<std::string> EditorSession::take_warnings() {
     return std::exchange(warnings_, {});
 }
 Result<void> EditorSession::begin_transaction(std::string name) {
+    if (auto free = not_stopped(); !free) return free;
     if (transaction_depth_++ == 0 && !play_) {
         transaction_cancelled_ = false;
         transaction_name_ = name;
@@ -672,10 +676,12 @@ Result<void> EditorSession::jump_history(std::size_t position) {
     return {};
 }
 Result<void> EditorSession::editing_only(const char *action) const {
+    if (auto free = not_stopped(); !free) return free;
     if (play_) return fail(ErrorCode::InvalidState, std::string(action) + " is unavailable in Play mode; press Stop first");
     return {};
 }
 Result<commands::Receipt> EditorSession::execute(commands::Command cmd, std::string_view label) {
+    if (auto free = not_stopped(); !free) return free.error();
     if (play_) {
         if (std::holds_alternative<commands::ReplaceScene>(cmd))
             return fail(ErrorCode::InvalidState, "Replacing the scene is unavailable in Play mode; press Stop first");
@@ -694,6 +700,7 @@ Result<commands::Receipt> EditorSession::execute(commands::Command cmd, std::str
     return result;
 }
 Result<commands::Receipt> EditorSession::execute(std::span<const commands::Command> batch, std::string_view label) {
+    if (auto free = not_stopped(); !free) return free.error();
     if (play_) {
         if (std::ranges::any_of(batch, [](const commands::Command &c) { return std::holds_alternative<commands::ReplaceScene>(c); }))
             return fail(ErrorCode::InvalidState, "Replacing the scene is unavailable in Play mode; press Stop first");
@@ -801,6 +808,10 @@ void EditorSession::note_change(EntityId id, const EntityRecord *before, const E
     if (it == unsaved_.end()) it = unsaved_.emplace(id, before ? std::optional<EntityRecord>(*before) : std::nullopt).first;
     const auto &saved = it->second;
     if (after ? saved && *saved == *after : !saved) unsaved_.erase(it);
+}
+void EditorSession::move_document(const std::filesystem::path &path) {
+    if (last_run_ && last_run_->document == document_) last_run_->document = path;
+    document_ = path;
 }
 bool EditorSession::dirty() const { return !unsaved_.empty(); }
 void EditorSession::mark_clean() { unsaved_.clear(); }
@@ -930,7 +941,7 @@ Result<void> EditorSession::save(const std::filesystem::path &path) {
     if (ec) return fail(ErrorCode::InvalidState, ec.message());
 #endif
     // Only once the file is there: a save that failed leaves the scene named as it was (Milestone 12, fix F3).
-    document_ = path;
+    move_document(path);
     mark_clean();
     filed_instances_.renumbered.clear(); // The file numbers every set as it is now.
     filed_instances_.all_renumbered = false;
@@ -2044,7 +2055,10 @@ Result<renderer::Frame> EditorSession::frame(double aspect) {
     // The selection as Flecs tags on what is shown, for systems and queries; the outlines below come from outlines(),
     // which reads the selection itself.
     Scene &tagged = play_ ? play_->scene() : scene_;
-    apply_selection_tags(tagged, selection_);
+    // A script stopped half way through a tick (Milestone 13) finds the run as it left it: such a frame reads it and
+    // changes nothing in it, so what a frame gives the run waits.
+    const bool stopped = script_stop() != nullptr;
+    if (!stopped) apply_selection_tags(tagged, selection_);
     // Components only: where things are comes from the scene itself, so a move does not copy the scene again.
     const auto &entities = frame_records();
     timer.to(FramePart::Snapshot);
@@ -2053,10 +2067,12 @@ Result<renderer::Frame> EditorSession::frame(double aspect) {
         if (std::find(asset_problems_.begin(), asset_problems_.end(), text) == asset_problems_.end()) asset_problems_.push_back(text);
     };
     // Animators first, so the meshes below draw this frame's poses.
-    auto &animated = animation();
-    const auto animators = animator_inputs(entities, problem);
-    animated.set_animators(animators);
-    (play_ ? play_graph_issues_ : edit_graph_issues_).update(animated, animators, entities, problem);
+    if (!stopped) {
+        auto &animated = play_ ? play_->animation() : edit_animation_;
+        const auto animators = animator_inputs(entities, problem);
+        animated.set_animators(animators);
+        (play_ ? play_graph_issues_ : edit_graph_issues_).update(animated, animators, entities, problem);
+    }
     timer.to(FramePart::Animators);
     // The nearest selected entity at or above a model decides its outline, so a selected group outlines its members.
     const auto &outlined = outlines();
@@ -2094,11 +2110,10 @@ Result<renderer::Frame> EditorSession::frame(double aspect) {
         play_->horde_drawing().add(parts, drawn, *play_->game(), problem, play_->interpolation_alpha());
     }
     timer.to(FramePart::Parts);
-    if (++frames_since_trim_ >= 240) { frames_since_trim_ = 0; release_unused_assets(); }
+    if (!stopped && ++frames_since_trim_ >= 240) { frames_since_trim_ = 0; release_unused_assets(); }
     // Particles: the shown scene's emitters, then what its particle system holds, ready to draw.
     auto &particles = shown_particles();
-    if (play_ || view_flags.effects) particles.set_emitters(emitter_inputs(entities, problem));
-    else particles.set_emitters({});
+    if (!stopped) particles.set_emitters(play_ || view_flags.effects ? emitter_inputs(entities, problem) : std::vector<effects::EmitterInput>{});
     auto particle_batches = runtime::particle_parts(particles, content_, problem);
     timer.to(FramePart::Particles);
 
@@ -2142,7 +2157,9 @@ void EditorSession::advance_effects(std::chrono::nanoseconds elapsed) {
     if (play_ || !view_flags.effects || elapsed.count() <= 0) return;
     edit_particles_.update(std::chrono::duration<double>(elapsed).count());
 }
-void EditorSession::restart_effects() { shown_particles().restart(); }
+void EditorSession::restart_effects() {
+    if (!script_stop()) shown_particles().restart();
+}
 effects::Stats EditorSession::effect_stats() const { return shown_particles().stats(); }
 std::uint64_t EditorSession::scene_identity() const { return play_ ? 1 + play_sessions_ : 1; }
 std::uint64_t EditorSession::scene_revision() const { return play_ ? play_->bus().revision() : bus_.revision(); }
@@ -2151,9 +2168,10 @@ PlayState EditorSession::play_state() const {
     return play_->paused() ? PlayState::Paused : PlayState::Playing;
 }
 bool EditorSession::scripts_take_input() const {
-    return play_ && !play_->paused() && play_->scripts() && !play_->game() && !simulating_ && !ejected_;
+    return play_ && !script_stop() && !play_->paused() && play_->scripts() && !play_->game() && !simulating_ && !ejected_;
 }
 Result<void> EditorSession::play() {
+    if (auto free = not_stopped(); !free) return free;
     if (in_transaction()) return fail(ErrorCode::InvalidState, "Finish the drag before Play");
     if (play_) {
         play_->resume();
@@ -2161,13 +2179,50 @@ Result<void> EditorSession::play() {
     }
     play_renumbered_.clear();
     play_other_scene_ = false;
-    return start_play(scene_.snapshot(), scene_name());
+    if (auto started = start_play(scene_.snapshot(), scene_name()); !started) return started;
+    note_script_findings();
+    return {};
+}
+void EditorSession::note_script_findings() {
+    if (!play_->scripts()) return;
+    const auto files = scripting::package_loader(packages());
+    const auto names = script_names();
+    std::size_t warnings = 0, scripts = 0;
+    scripting::ScriptOutput note{{}, 0, {}, true};
+    for (const auto &name : play_->scripts()->runtime().loaded()) {
+        const auto source = files(name);
+        if (!source) continue;
+        const auto checked = scripting::check::check_script(source.value().text, names);
+        const auto is_warning = [](const scripting::check::Finding &f) { return f.severity == scripting::check::Severity::Warning; };
+        const auto first = std::ranges::find_if(checked.findings, is_warning);
+        if (first == checked.findings.end()) continue;
+        if (!warnings) {
+            note.script = name;
+            note.line = first->line;
+            note.text = scripting::check::located(name, *first);
+        }
+        warnings += std::size_t(std::ranges::count_if(checked.findings, is_warning));
+        ++scripts;
+    }
+    if (!warnings) return;
+    note.text = "The script checker has " + (warnings == 1 ? std::string("a warning") : std::to_string(warnings) + " warnings") + " about " +
+                (scripts == 1 ? std::string("one") : std::to_string(scripts)) + " of the scripts this Play started with" + (warnings == 1 ? ": " : ", the first: ") + note.text;
+    script_output_.push_back(std::move(note));
 }
 Result<void> EditorSession::start_play(const SceneSnapshot &snapshot, const std::string &name) {
     runtime::PlaySession::Options options;
     options.host_poses = &poses_;
     options.timing = &timing_;
     options.scene = name;
+    options.record_scripts = record_scripts_;
+    // Ticks run on a stack of their own while the debugger could stop them, and as ever while it could not.
+    options.keep_script_texts = true;
+    options.tick_runner.run = [this](std::function<void()> tick) {
+        if (debugger_.armed() && tick_fiber_.prepare()) return tick_fiber_.run(std::move(tick));
+        tick();
+        return true;
+    };
+    options.tick_runner.go_on = [this] { return tick_fiber_.go_on(); };
     const auto settings = project_settings();
     play_input_ = gameplay::effective_bindings(settings.input);
     options.input = play_input_;
@@ -2181,6 +2236,11 @@ Result<void> EditorSession::start_play(const SceneSnapshot &snapshot, const std:
     if (!started) return started.error();
     collect_play_warnings();
     play_ = std::move(started.value());
+    attach_debugger();
+    timing_before_run_ = timing_;
+    ++play_runs_;
+    play_scene_loads_ = 0;
+    last_run_.reset();
     play_warnings_seen_ = 0;
     play_graph_issues_.clear(); // A new run's animation system binds afresh.
     play_start_ = snapshot;
@@ -2199,33 +2259,39 @@ Result<void> EditorSession::start_play(const SceneSnapshot &snapshot, const std:
     return {};
 }
 Result<void> EditorSession::simulate() {
+    if (auto free = not_stopped(); !free) return free;
     if (play_) return fail(ErrorCode::InvalidState, "Stop first");
     if (auto started = play(); !started) return started;
     ejected_ = simulating_ = true;
     return {};
 }
 Result<void> EditorSession::set_ejected(bool ejected) {
+    if (auto free = not_stopped(); !free) return free;
     if (!play_) return fail(ErrorCode::InvalidState, "Nothing is running");
     ejected_ = ejected;
     if (!ejected) simulating_ = false; // Possessing turns a simulation into a run.
     return {};
 }
 Result<void> EditorSession::pause() {
+    if (auto free = not_stopped(); !free) return free;
     if (!play_) return fail(ErrorCode::InvalidState, "Pause requires Play mode");
     play_->pause();
     return {};
 }
 Result<void> EditorSession::step() {
+    if (auto free = not_stopped(); !free) return free;
     if (!play_ || !play_->paused()) return fail(ErrorCode::InvalidState, "Step requires paused Play mode");
     auto stepped = play_->step();
-    after_ticks();
+    if (play_->tick_unfinished()) note_stop();
+    else {
+        debugger_.forget_step(); // One that no script's line came for.
+        after_ticks();
+    }
     return stepped;
 }
 Result<void> EditorSession::stop() {
     if (!play_) return fail(ErrorCode::InvalidState, "Not in Play mode");
-    stop_scripts();
-    collect_play_warnings();
-    play_.reset();
+    replace_run(nullptr);
     play_graph_issues_.clear();
     play_start_ = {};
     play_start_name_.clear();
@@ -2240,9 +2306,7 @@ Result<void> EditorSession::stop() {
 }
 Result<void> EditorSession::restart() {
     if (!play_) return fail(ErrorCode::InvalidState, "Not in Play mode");
-    stop_scripts();
-    collect_play_warnings();
-    play_.reset();
+    replace_run(nullptr);
     physics_error_.clear();
     transaction_depth_ = 0; drag_start_.clear();
     ejected_ = simulating_ = false;
@@ -2252,7 +2316,8 @@ Result<void> EditorSession::restart() {
     const auto name = std::move(play_start_name_);
     return start_play(snapshot, name);
 }
-gameplay::Game *EditorSession::game() const { return play_ ? play_->game() : nullptr; }
+gameplay::Game *EditorSession::game() const { return play_ && !script_stop() ? play_->game() : nullptr; }
+const gameplay::Game *EditorSession::shown_game() const { return play_ ? play_->game() : nullptr; }
 void EditorSession::update(std::chrono::nanoseconds elapsed) {
     advance_effects(elapsed);
     advance_animations(elapsed);
@@ -2261,9 +2326,10 @@ void EditorSession::update(std::chrono::nanoseconds elapsed) {
         script_watch_ = {};
         reload_changed_scripts();
     }
-    if (!play_ || play_->paused() || elapsed.count() <= 0) return;
+    if (!play_ || script_stop() || play_->paused() || elapsed.count() <= 0) return;
     const auto before = play_->ticks();
     play_->update(elapsed);
+    if (play_->tick_unfinished()) return note_stop();
     if (play_->ticks() != before || play_->scene_requested()) after_ticks();
 }
 std::uint64_t EditorSession::runtime_ticks() const { return play_ ? play_->ticks() : 0; }
@@ -2283,6 +2349,7 @@ void EditorSession::after_ticks() {
     collect_script_messages();
     physics_error_ = play_->physics_error();
     reconcile();
+    place_breakpoints_if_changed(); // A script or module loaded meanwhile.
     if (auto asked = play_->take_scene_request()) load_play_scene(*asked);
 }
 void EditorSession::load_play_scene(const std::string &name) {
@@ -2313,9 +2380,8 @@ void EditorSession::load_play_scene(const std::string &name) {
         refuse("the scene cannot start: " + next.error().message);
         return;
     }
-    stop_scripts();
-    collect_play_warnings();
-    play_ = std::move(next.value());
+    replace_run(std::move(next.value()));
+    ++play_scene_loads_;
     play_warnings_seen_ = 0;
     play_graph_issues_.clear();
     play_start_ = std::move(snapshot.value());
@@ -2349,6 +2415,7 @@ EditorSession::Picked EditorSession::pick_object(const renderer::FrameSnapshot &
     return {found.entity, found.instance};
 }
 Result<ImportedAsset> EditorSession::finish_import(const assets::PreparedImport &prepared) {
+    if (auto free = not_stopped(); !free) return free.error();
     if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");
     if (!content_.database()) {
         std::error_code ec;
@@ -2380,6 +2447,7 @@ bool EditorSession::cancel_import(std::uint64_t id) {
 }
 std::vector<FinishedImport> EditorSession::poll_imports() {
     std::vector<FinishedImport> finished;
+    if (script_stop()) return finished; // They change the project's assets: once the script goes on.
     for (std::size_t i = 0; i < imports_.size();) {
         if (imports_[i].wait_for(std::chrono::seconds(0)) != std::future_status::ready) { ++i; continue; }
         const auto &decoded = imports_[i].get();
@@ -2401,6 +2469,7 @@ package::PackageFolder EditorSession::inspect_package_folder(const std::filesyst
     return package::inspect_package_folder(folder, project_);
 }
 Result<void> EditorSession::begin_package(const std::filesystem::path &folder) {
+    if (auto free = not_stopped(); !free) return free;
     if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");
     if (package_job_) return fail(ErrorCode::InvalidState, "A package is being made already");
     if (folder.empty()) return fail(ErrorCode::InvalidArgument, "Choose a folder to package into");
@@ -2410,6 +2479,7 @@ Result<void> EditorSession::begin_package(const std::filesystem::path &folder) {
         FinishedPackage finished{folder, settings.name};
         const auto plan = package::plan_package(project, settings, kit);
         finished.problems = plan.problems;
+        finished.script_findings = plan.cook.script_findings;
         if (progress->cancel) {
             finished.cancelled = true;
             finished.result = fail(ErrorCode::InvalidState, std::string(package::package_cancelled));
@@ -2456,6 +2526,7 @@ std::size_t EditorSession::release_unused_assets() {
     return freed;
 }
 Result<assets::AssetId> EditorSession::create_material(const std::string &name, const assets::MaterialData &data) {
+    if (auto free = not_stopped(); !free) return free.error();
     if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");
     if (!content_.database()) {
         std::error_code ec;
@@ -2478,6 +2549,7 @@ Result<assets::AssetId> EditorSession::duplicate_material(assets::AssetId id) {
 }
 std::optional<assets::MaterialData> EditorSession::material(assets::AssetId id) const { return content_.material(id); }
 Result<void> EditorSession::preview_material(assets::AssetId id, const assets::MaterialData &data) {
+    if (auto free = not_stopped(); !free) return free;
     if (auto valid = assets::validate_material(data); !valid) return valid;
     if (!content_.database() || !content_.database()->find(id)) return fail(ErrorCode::NotFound, "Material is not in the asset folder");
     material_drafts_[id] = data;
@@ -2485,6 +2557,7 @@ Result<void> EditorSession::preview_material(assets::AssetId id, const assets::M
     return {};
 }
 Result<void> EditorSession::save_material(assets::AssetId id, const assets::MaterialData &data) {
+    if (auto free = not_stopped(); !free) return free;
     if (!content_.database()) return fail(ErrorCode::NotFound, "Material is not in the asset folder");
     auto saved_value = content_.database()->load_material(id);
     if (!saved_value) return saved_value.error();
@@ -2503,6 +2576,7 @@ Result<void> EditorSession::save_material(assets::AssetId id, const assets::Mate
     return {};
 }
 Result<assets::AssetId> EditorSession::create_effect(const std::string &name, const assets::EffectData &data) {
+    if (auto free = not_stopped(); !free) return free.error();
     if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");
     if (!content_.database()) {
         std::error_code ec;
@@ -2518,6 +2592,7 @@ Result<assets::AssetId> EditorSession::create_effect(const std::string &name, co
 }
 std::optional<assets::EffectData> EditorSession::effect(assets::AssetId id) const { return content_.effect(id); }
 Result<void> EditorSession::preview_effect(assets::AssetId id, const assets::EffectData &data) {
+    if (auto free = not_stopped(); !free) return free;
     if (auto valid = assets::validate_effect(data); !valid) return valid;
     const auto meta = content_.database() ? content_.database()->find(id) : std::nullopt;
     if (!meta || meta->type != assets::AssetType::Effect) return fail(ErrorCode::NotFound, "Effect is not in the asset folder");
@@ -2525,6 +2600,7 @@ Result<void> EditorSession::preview_effect(assets::AssetId id, const assets::Eff
     return {};
 }
 Result<void> EditorSession::save_effect(assets::AssetId id, const assets::EffectData &data) {
+    if (auto free = not_stopped(); !free) return free;
     if (!content_.database()) return fail(ErrorCode::NotFound, "Effect is not in the asset folder");
     auto saved_value = content_.database()->load_effect(id);
     if (!saved_value) return saved_value.error();
@@ -2542,7 +2618,9 @@ Result<void> EditorSession::save_effect(assets::AssetId id, const assets::Effect
     }
     return {};
 }
-void EditorSession::discard_effect_draft(assets::AssetId id) { effect_drafts_.erase(id); }
+void EditorSession::discard_effect_draft(assets::AssetId id) {
+    if (!script_stop()) effect_drafts_.erase(id);
+}
 Result<commands::Receipt> EditorSession::assign_effect(EntityId id, assets::AssetId asset) {
     const auto record = scene().inspect(id);
     if (!record) return fail(ErrorCode::NotFound, "Entity no longer exists");
@@ -2554,6 +2632,7 @@ Result<commands::Receipt> EditorSession::assign_effect(EntityId id, assets::Asse
     return execute(commands::SetParticleEmitter{id, emitter}, "Assign Effect");
 }
 Result<assets::AssetId> EditorSession::create_script(const std::string &name) {
+    if (auto free = not_stopped(); !free) return free.error();
     if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");
     if (!content_.database()) {
         std::error_code ec;
@@ -2651,6 +2730,7 @@ Result<commands::Receipt> EditorSession::reset_script_property(EntityId id, cons
     return execute(commands::SetScript{id, std::move(script)}, "Reset " + name);
 }
 void EditorSession::discard_material_draft(assets::AssetId id) {
+    if (script_stop()) return;
     if (material_drafts_.erase(id)) forget_materials();
 }
 Result<commands::Receipt> EditorSession::assign_material(EntityId id, assets::AssetId asset, std::optional<std::uint32_t> slot) {
@@ -2737,11 +2817,16 @@ Result<commands::Receipt> EditorSession::create_preset_lights(bool outdoor) {
     return execute(commands::CreateEntity{outdoor ? "Sun" : "Key Light", t, 0, 0, std::move(components)}, outdoor ? "Add Sun" : "Add Key Light");
 }
 Result<void> EditorSession::open_project(const std::filesystem::path &root) {
+    if (auto free = not_stopped(); !free) return free;
     std::error_code ec;
     if (!std::filesystem::is_directory(root, ec)) return fail(ErrorCode::NotFound, "Project folder not found: " + root.generic_string());
     if (const auto settings = runtime::read_project_settings(root); settings && settings.value().engine_release > runtime::current_engine_release)
         return fail(ErrorCode::InvalidState, "'" + settings.value().name + "' was saved by a newer engine (release " + std::to_string(settings.value().engine_release) +
                                                  "); this editor is release " + std::to_string(runtime::current_engine_release) + " and would lose what it does not know");
+    if (project_ != root) {
+        clear_script_breakpoints(); // They name the old project's scripts.
+        forget_debugging(BreakpointOwner::Agent); // Its switch too: the client may be gone, and the person has no way to turn it off.
+    }
     project_ = root;
     poses_.clear(); // Joint orders belong to the old project's models.
     // Material and effect edits belong to the old project's files.
@@ -2767,6 +2852,7 @@ std::string EditorSession::project_settings_problem() const {
     return read || read.error().code == ErrorCode::NotFound ? std::string{} : read.error().message;
 }
 Result<void> EditorSession::save_project_settings(const runtime::ProjectSettings &settings) {
+    if (auto free = not_stopped(); !free) return free;
     if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");
     auto stamped = settings;
     stamped.engine_release = std::max(stamped.engine_release, runtime::current_engine_release);
@@ -2839,7 +2925,7 @@ std::vector<EditorSession::HordeGuide> EditorSession::horde_guides() const {
 }
 EditorSession::HordeStats EditorSession::horde_stats() const {
     HordeStats stats;
-    const auto *g = game();
+    const auto *g = shown_game();
     const auto *h = g ? g->horde() : nullptr;
     if (!h) return stats;
     stats.playing = true;
@@ -2879,6 +2965,7 @@ Result<void> EditorSession::set_start_scene(const std::string &scene) {
     return save_project_settings(settings);
 }
 Result<std::string> EditorSession::duplicate_scene(const std::string &scene) {
+    if (auto free = not_stopped(); !free) return free.error();
     if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");
     const auto from = project_scene_path(scene);
     std::error_code ec;
@@ -2895,6 +2982,7 @@ Result<std::string> EditorSession::duplicate_scene(const std::string &scene) {
     return fail(ErrorCode::InvalidState, "Too many copies of '" + scene + "'");
 }
 Result<std::string> EditorSession::rename_scene(const std::string &scene, const std::string &new_name) {
+    if (auto free = not_stopped(); !free) return free.error();
     if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");
     std::string name = new_name;
     while (!name.empty() && std::isspace(static_cast<unsigned char>(name.back()))) name.pop_back();
@@ -2910,7 +2998,7 @@ Result<std::string> EditorSession::rename_scene(const std::string &scene, const 
     std::filesystem::rename(from, to, ec);
     if (ec) return fail(ErrorCode::Internal, "Cannot rename '" + scene + "': " + ec.message());
     const std::string renamed = to_utf8(std::filesystem::relative(to, project_, ec));
-    if (!document_.empty() && std::filesystem::absolute(document_, ec).lexically_normal() == std::filesystem::absolute(from, ec).lexically_normal()) document_ = to;
+    if (!document_.empty() && std::filesystem::absolute(document_, ec).lexically_normal() == std::filesystem::absolute(from, ec).lexically_normal()) move_document(to);
     if (has_project_settings()) {
         auto settings = project_settings();
         bool changed = false;
@@ -2921,6 +3009,7 @@ Result<std::string> EditorSession::rename_scene(const std::string &scene, const 
     return renamed;
 }
 Result<void> EditorSession::delete_scene(const std::string &scene, bool recycle) {
+    if (auto free = not_stopped(); !free) return free;
     if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");
     if (scene == scene_name()) return fail(ErrorCode::InvalidState, "'" + scene + "' is open; open another scene first");
     if (has_project_settings() && project_settings().start_scene == scene)
@@ -2965,6 +3054,7 @@ std::filesystem::path EditorSession::project_of(const std::filesystem::path &sce
     return {};
 }
 Result<ImportedAsset> EditorSession::import_asset(const std::filesystem::path &file) {
+    if (auto free = not_stopped(); !free) return free.error();
     if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");
     if (!content_.database()) {
         std::error_code ec;
@@ -2985,6 +3075,7 @@ Result<ImportedAsset> EditorSession::import_asset(const std::filesystem::path &f
     return imported;
 }
 Result<void> EditorSession::rescan_assets() {
+    if (auto free = not_stopped(); !free) return free;
     if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");
     if (!content_.database()) return open_project(project_);
     if (auto scanned = content_.database()->scan(); !scanned) return scanned.error();
@@ -2992,6 +3083,7 @@ Result<void> EditorSession::rescan_assets() {
     return {};
 }
 Result<void> EditorSession::reload_asset(assets::AssetId id) {
+    if (auto free = not_stopped(); !free) return free;
     if (!content_.database()) return fail(ErrorCode::NotFound, "No asset folder");
     auto reloaded = content_.database()->reload(id);
     content_.forget_resolved();
@@ -3052,6 +3144,7 @@ Result<commands::Receipt> EditorSession::place_asset_at(assets::AssetId asset, c
     return result;
 }
 void EditorSession::set_pose(EntityId id, renderer::Pose pose) {
+    if (script_stop()) return;
     if (pose) poses_[id] = std::move(pose);
     else poses_.erase(id);
 }
@@ -3067,7 +3160,7 @@ std::optional<ColliderComponent> EditorSession::model_collider(const AssetRef &r
     return physics::bounds_collider({{low[0], low[1], low[2]}, {high[0], high[1], high[2]}});
 }
 // ---- Animation ----
-animation::AnimationSystem &EditorSession::animation() { return play_ ? play_->animation() : edit_animation_; }
+animation::AnimationSystem *EditorSession::animation_controls() { return script_stop() ? nullptr : play_ ? &play_->animation() : &edit_animation_; }
 const animation::AnimationSystem &EditorSession::animation() const { return play_ ? play_->animation() : edit_animation_; }
 std::vector<animation::AnimatorInput> EditorSession::animator_inputs(const std::vector<EntityRecord> &entities,
                                                                      const std::function<void(const std::string &)> &problem) const {
@@ -3100,7 +3193,8 @@ void EditorSession::advance_animations(std::chrono::nanoseconds elapsed) {
     keep_events(edit_animation_.take_events());
 }
 void EditorSession::restart_animations() {
-    animation().restart();
+    if (script_stop()) return;
+    animation_controls()->restart();
     recent_events_.clear();
 }
 std::array<double, 16> EditorSession::attachment_correction(EntityId id, const std::function<std::optional<EntityRecord>(EntityId)> &records) const {
@@ -3201,10 +3295,12 @@ std::optional<physics::RagdollPlan> EditorSession::ragdoll_plan(EntityId id, std
     return std::move(build->plan);
 }
 Result<void> EditorSession::start_ragdoll(EntityId id, std::optional<std::pair<Vec3, Vec3>> impulse_at) {
+    if (auto free = not_stopped(); !free) return free;
     if (!play_) return fail(ErrorCode::InvalidState, "Ragdolls fall only while the scene runs");
     return play_->start_ragdoll(id, impulse_at);
 }
 Result<void> EditorSession::stop_ragdoll(EntityId id) {
+    if (auto free = not_stopped(); !free) return free;
     if (!play_) return fail(ErrorCode::InvalidState, "Ragdolls fall only while the scene runs");
     return play_->stop_ragdoll(id);
 }
@@ -3235,6 +3331,7 @@ std::vector<physics::DebugLine> EditorSession::ragdoll_lines(EntityId only) cons
 }
 Result<std::uint64_t> EditorSession::spawn_debris(EntityId look, const Vec3 &position, const Quaternion &rotation, const Vec3 &velocity,
                                                   const Vec3 &spin, double lifetime) {
+    if (auto free = not_stopped(); !free) return free.error();
     if (!play_) return fail(ErrorCode::InvalidState, "Debris falls only while the scene runs");
     const auto record = scene().inspect(look);
     if (!record || !record->components.mesh) return fail(ErrorCode::InvalidArgument, "Debris looks like an entity with a mesh renderer");
@@ -3260,10 +3357,311 @@ Result<std::uint64_t> EditorSession::spawn_debris(EntityId look, const Vec3 &pos
 std::vector<physics::DebrisState> EditorSession::debris() const {
     return play_ ? play_->physics().debris() : std::vector<physics::DebrisState>{};
 }
+const scripting::DebugStop *EditorSession::script_stop() const { return debugger_.stopped(); }
+std::string EditorSession::script_stop_text() const {
+    const auto *stop = script_stop();
+    if (!stop) return {};
+    const auto name = stop->script.empty() ? std::string("a script") : stop->script.substr(stop->script.rfind('/') + 1);
+    return remote::escape_bytes(stop->line > 0 ? name + ":" + std::to_string(stop->line) : name, false);
+}
+std::string EditorSession::script_stop_line() const {
+    const auto *stop = script_stop();
+    if (!stop) return {};
+    const auto by = stopped_by();
+    std::string line = script_stop_text() + " (" + scripting::to_string(stop->reason);
+    if (by.size() == 1 && by.front() == BreakpointOwner::Agent)
+        line += stop->reason == scripting::StopReason::Error ? ", break set over MCP" : stop->reason == scripting::StopReason::Break ? " asked for over MCP" : " set over MCP";
+    line += ")";
+    if (!stop->message.empty()) line += ": " + remote::escape_bytes(remote::cut_text(stop->message, scripting::max_debug_text), false);
+    return line;
+}
+std::vector<EditorSession::BreakpointOwner> EditorSession::stopped_by() const { return script_stop() ? stopped_by_ : std::vector<BreakpointOwner>{}; }
+Result<void> EditorSession::not_stopped() const {
+    if (script_stop()) return fail(ErrorCode::InvalidState, "stopped at " + script_stop_text() + "; continue or stop first");
+    return {};
+}
+void EditorSession::attach_debugger() {
+    debugger_.attach(play_ && play_->scripts() ? &play_->scripts()->runtime() : nullptr);
+    pause_after_ = reload_waits_ = input_dropped_ = false;
+    break_asked_ = {}; // attach() forgot it.
+    place_breakpoints();
+}
+void EditorSession::replace_run(std::unique_ptr<runtime::PlaySession> next) {
+    // A stopped tick runs to its end first, its scripts skipped, as its stack has C++ objects on it. on_stop follows
+    // in stop_scripts(), and a scene the tick asked for goes with the run.
+    while (play_ && play_->tick_unfinished()) {
+        debugger_.resume(scripting::Resume::Abort);
+        try {
+            (void)play_->continue_tick();
+        } catch (const std::exception &e) { // The tick is over all the same, and so is the run.
+            warnings_.push_back(std::string("The stopped tick did not end well: ") + e.what());
+        }
+    }
+    stop_scripts();
+    collect_play_warnings();
+    play_ = std::move(next);
+    attach_debugger();
+}
+void EditorSession::note_stop() {
+    ++script_stops_;
+    stopped_by_.clear();
+    std::array<bool, breakpoint_owners> by{};
+    if (const auto *stop = script_stop(); stop && stop->reason == scripting::StopReason::Breakpoint) {
+        for (const auto &[wanted, place, use, owner] : script_breakpoints(stop->script).points) {
+            if (place.line != stop->line || by[std::size_t(owner)]) continue;
+            const auto condition = scripting::DebugCondition::parse(wanted.condition); // Fails for none.
+            by[std::size_t(owner)] = wanted.condition.empty() || (condition && debugger_.holds(condition.value()));
+        }
+    } else if (stop && stop->reason == scripting::StopReason::Error) by = break_on_error_;
+    else if (stop && stop->reason == scripting::StopReason::Break) by = break_asked_;
+    for (std::size_t owner = 0; owner < breakpoint_owners; ++owner)
+        if (by[owner]) stopped_by_.push_back(BreakpointOwner(owner));
+    break_asked_ = {}; // Any stop is the end of a break asked for.
+    transaction_depth_ = 0; drag_start_.clear(); // A drag in the run ends where it is.
+    collect_script_messages(); // What was printed on the way here.
+    reconcile(); // Entities may have gone earlier in the tick.
+}
+Result<EditorSession::ScriptWent> EditorSession::continue_script(scripting::Resume how) {
+    if (how == scripting::Resume::Abort) return fail(ErrorCode::InvalidArgument, "Stop or Restart ends the run of a stopped script");
+    if (!script_stop()) {
+        if (how == scripting::Resume::Continue) return fail(ErrorCode::InvalidState, "No script is stopped");
+        if (auto can = can_debug(); !can) return can.error();
+        if (!play_->paused()) return fail(ErrorCode::InvalidState, "The game is running; pause it, or break into a script, before stepping");
+        debugger_.step_next();
+        break_asked_ = {}; // The step takes its place.
+        if (auto stepped = step(); !stepped) return stepped.error();
+        return script_stop() ? ScriptWent::Stopped : ScriptWent::TickFinished;
+    }
+    debugger_.resume(how);
+    const auto went = play_->continue_tick();
+    if (play_->tick_unfinished()) {
+        note_stop();
+        return ScriptWent::Stopped;
+    }
+    // The tick's end: what its caller would have done, in one place whoever that was.
+    const bool pause = debugger_.stepping() || std::exchange(pause_after_, false);
+    debugger_.forget_step();
+    const bool release = std::exchange(input_dropped_, false), reload = std::exchange(reload_waits_, false);
+    after_ticks();
+    if (release) play_->set_input({}); // What was let go of while it was stopped.
+    if (auto *running = play_->game()) running->update_view();
+    if (pause && !play_->paused()) play_->pause();
+    if (reload) reload_changed_scripts();
+    if (!went) return went.error();
+    return play_->paused() ? ScriptWent::TickFinished : ScriptWent::GoesOn;
+}
+Result<void> EditorSession::can_debug() {
+    if (!play_) return fail(ErrorCode::InvalidState, "Nothing is running");
+    if (!play_->scripts()) return fail(ErrorCode::InvalidState, "No script runs in this scene");
+    return tick_fiber_.prepare();
+}
+Result<void> EditorSession::break_script(BreakpointOwner owner) {
+    if (auto free = not_stopped(); !free) return free;
+    if (auto can = can_debug(); !can) return can;
+    debugger_.break_next();
+    break_asked_[std::size_t(owner)] = true;
+    return {};
+}
+void EditorSession::pause_when_finished() {
+    if (script_stop()) pause_after_ = true;
+}
+void EditorSession::set_break_on_script_error(bool on, BreakpointOwner owner) {
+    ++breakpoints_revision_;
+    break_on_error_[std::size_t(owner)] = on;
+    debugger_.set_break_on_error(std::ranges::find(break_on_error_, true) != break_on_error_.end());
+}
+Result<EditorSession::BreakpointReport> EditorSession::set_script_breakpoints(std::string_view script, std::vector<ScriptBreakpoint> wanted, BreakpointOwner owner) {
+    auto source = scripting::package_loader(packages())(script);
+    std::string name = source ? source.value().name : std::string(script);
+    if (wanted.empty()) { // Also of a script that is gone, by the name it had.
+        if (const auto known = breakpoints_.find(name); known != breakpoints_.end()) {
+            known->second[std::size_t(owner)].clear();
+            if (std::ranges::all_of(known->second, [](const auto &list) { return list.empty(); })) breakpoints_.erase(known);
+            place_breakpoints(name);
+        }
+        return script_breakpoints(name);
+    }
+    if (auto ready = tick_fiber_.prepare(); !ready) return ready.error();
+    if (!source && !(play_ && play_->scripts() && play_->scripts()->runtime().text_of(name).text)) return source.error();
+    for (const auto &point : wanted) {
+        if (point.line < 1) return fail(ErrorCode::InvalidArgument, "A breakpoint's line starts at 1");
+        if (point.condition.empty()) continue;
+        if (auto parsed = scripting::DebugCondition::parse(point.condition); !parsed) return parsed.error();
+    }
+    breakpoints_[name][std::size_t(owner)] = std::move(wanted);
+    place_breakpoints(name);
+    return script_breakpoints(name);
+}
+void EditorSession::clear_script_breakpoints() {
+    ++breakpoints_revision_;
+    breakpoints_.clear();
+    debugger_.clear_breakpoints();
+}
+void EditorSession::clear_script_breakpoints(BreakpointOwner owner) {
+    for (const auto &name : scripts_with_breakpoints()) (void)set_script_breakpoints(name, {}, owner); // Taking away never fails.
+}
+void EditorSession::forget_debugging(BreakpointOwner owner) {
+    clear_script_breakpoints(owner);
+    set_break_on_script_error(false, owner);
+    break_asked_[std::size_t(owner)] = false;
+    if (std::ranges::find(break_asked_, true) == break_asked_.end()) debugger_.forget_break();
+}
+std::vector<std::string> EditorSession::scripts_with_breakpoints() const {
+    std::vector<std::string> names;
+    for (const auto &[name, points] : breakpoints_) names.push_back(name);
+    return names;
+}
+std::vector<EditorSession::ScriptBreakpoint> EditorSession::wanted_breakpoints(std::string_view script, BreakpointOwner owner) const {
+    const auto known = breakpoints_.find(script);
+    return known == breakpoints_.end() ? std::vector<ScriptBreakpoint>{} : known->second[std::size_t(owner)];
+}
+EditorSession::ScriptTexts EditorSession::script_texts(std::string_view script) const {
+    ScriptTexts texts;
+    if (play_ && play_->scripts())
+        if (const auto running = play_->scripts()->runtime().text_of(script); running.text) texts.running = *running.text;
+    if (auto saved = scripting::package_loader(packages())(script)) texts.saved = std::move(saved.value().text);
+    return texts;
+}
+std::uint64_t EditorSession::script_texts_revision() const { return play_ && play_->scripts() ? play_->scripts()->runtime().texts_revision() + 1 : 0; }
+EditorSession::BreakpointReport EditorSession::script_breakpoints(std::string_view script) const {
+    BreakpointReport report;
+    report.script = script;
+    const auto known = breakpoints_.find(script);
+    const auto saved = scripting::package_loader(packages())(script);
+    scripting::ScriptRuntime::RunningText running;
+    if (play_ && play_->scripts()) running = play_->scripts()->runtime().text_of(script);
+    report.running_text_older = running.text && (!saved || *running.text != saved.value().text);
+    if (known == breakpoints_.end()) return report;
+    const std::string text = running.text ? *running.text : saved ? saved.value().text : std::string();
+    Result<scripting::ScriptLines> lines = fail(ErrorCode::NotFound, "");
+    if (running.text || saved) lines = scripting::ScriptLines::of({report.script, text});
+    else lines = saved.error();
+    if (!lines) report.problem = lines.error().message;
+    // Of a text that does not run yet: one that declares no callback is a module, whose top level can be stopped in.
+    bool module = running.module;
+    if (lines && !running.text) {
+        const auto info = check_script_named(report.script, text);
+        module = !info || info.value().callbacks.empty();
+    }
+    const auto uses = debugger_.uses(script);
+    for (std::size_t owner = 0; owner < breakpoint_owners; ++owner)
+        for (const auto &point : known->second[owner]) {
+            auto &placed = report.points.emplace_back(PlacedBreakpoint{point, {}, {}, BreakpointOwner(owner)});
+            if (!lines) continue;
+            placed.place = lines.value().place(point.line, module);
+            const auto use = std::ranges::find(uses, placed.place.line, &scripting::BreakpointUse::line);
+            if (placed.place.line && use != uses.end()) placed.use = *use;
+        }
+    return report;
+}
+void EditorSession::place_breakpoints(std::string_view script) {
+    ++breakpoints_revision_;
+    std::vector<int> lines;
+    std::multimap<int, scripting::DebugCondition> conditions;
+    std::set<int> always;
+    const auto report = script_breakpoints(script);
+    for (const auto &[wanted, place, use, owner] : report.points) {
+        if (!place.line) continue;
+        lines.push_back(place.line);
+        if (wanted.condition.empty()) always.insert(place.line);
+        else if (auto condition = scripting::DebugCondition::parse(wanted.condition)) conditions.emplace(place.line, std::move(condition.value()));
+    }
+    for (const int line : always) conditions.erase(line); // Of two on one line, whoever's, one that always stops is enough.
+    debugger_.set_breakpoints(script, std::move(lines), std::move(conditions));
+}
+void EditorSession::place_breakpoints() {
+    if (on_script_texts_changed) on_script_texts_changed();
+    texts_placed_ = play_ && play_->scripts() ? play_->scripts()->runtime().texts_revision() : 0;
+    for (const auto &[name, points] : breakpoints_) place_breakpoints(name);
+}
+void EditorSession::place_breakpoints_if_changed() {
+    if (play_ && play_->scripts() && play_->scripts()->runtime().texts_revision() != texts_placed_) place_breakpoints();
+}
 void EditorSession::stop_scripts() {
-    if (!play_ || !play_->scripts()) return;
-    play_->stop_scripts();
-    collect_script_messages();
+    if (!play_) return;
+    std::map<EntityId, std::string> names; // As the run ends: on_stop may destroy an entity.
+    if (play_->scripts()) {
+        names = script_report().names;
+        play_->stop_scripts();
+        collect_script_messages();
+    }
+    LastRun last;
+    last.report = script_report(scripting::max_recorded_ticks);
+    last.report.state = PlayState::Editing;
+    for (auto &script : last.report.costs.scripts) last.recent.push_back(std::exchange(script.recent, {}));
+    last.instances = std::exchange(last.report.costs.instances, {});
+    last.names = std::exchange(last.report.names, {});
+    last.names.merge(names);
+    last.of_open_scene = !play_other_scene_;
+    last.document = document_;
+    last_run_ = std::move(last);
+}
+ScriptReport EditorSession::script_report(const scripting::CostsScope &asked) const {
+    ScriptReport report;
+    if (!play_) {
+        if (!last_run_) return report;
+        report = last_run_->report;
+        auto &recent = report.costs.recent; // Each script's are as long.
+        const auto over = std::ptrdiff_t(recent.size() - std::min(recent.size(), asked.ticks));
+        recent.erase(recent.begin(), recent.begin() + over);
+        for (std::size_t i = 0; i < report.costs.scripts.size(); ++i) {
+            auto &script = report.costs.scripts[i];
+            const auto &ticks = last_run_->recent[i];
+            if (asked.every_script || script.script == asked.script) script.recent.assign(ticks.begin() + over, ticks.end());
+            if (asked.sums) std::for_each(ticks.begin() + over, ticks.end(), [&](const auto &tick) { script.recent_sum += tick; });
+        }
+        if (asked.instances) report.costs.instances = last_run_->instances, report.names = last_run_->names;
+        return report;
+    }
+    report.run = play_runs_;
+    report.scene_loads = play_scene_loads_;
+    report.scene = play_->scene_name();
+    report.state = play_state();
+    if (const auto *scripts = play_->scripts()) {
+        const auto &runtime = scripts->runtime();
+        report.scripts = true;
+        report.costs = runtime.costs(asked);
+        report.limits = runtime.limits();
+        report.memory = runtime.memory_used();
+        for (const auto &instance : report.costs.instances)
+            if (const auto entity = play_->scene().view(instance.entity)) report.names.emplace_hint(report.names.end(), instance.entity, std::string(entity->name()));
+    }
+    return report;
+}
+std::vector<scripting::InstanceProfile> EditorSession::heaviest_script_instances(std::string_view script, std::size_t count, scripting::CostWeight weight) const {
+    std::vector<scripting::InstanceProfile> found;
+    if (play_) {
+        if (const auto *scripts = play_->scripts()) found = scripts->runtime().heaviest_instances(script, count, weight);
+    } else if (last_run_) {
+        std::ranges::copy_if(last_run_->instances, std::back_inserter(found), [&](const auto &instance) { return instance.script == script; });
+        std::ranges::stable_sort(found, std::ranges::greater{}, [&](const auto &instance) { return weight(instance.cost); }); // By entity already.
+        if (found.size() > count) found.erase(found.begin() + std::ptrdiff_t(count), found.end());
+    }
+    return found;
+}
+std::string EditorSession::script_instance_name(EntityId id) const {
+    if (play_) {
+        const auto entity = play_->scene().view(id);
+        return entity ? std::string(entity->name()) : std::string{};
+    }
+    if (!last_run_) return {};
+    const auto name = last_run_->names.find(id);
+    return name == last_run_->names.end() ? std::string{} : name->second;
+}
+Result<void> EditorSession::select_script_instance(EntityId id, std::string_view name, std::string_view script) {
+    const std::string who = name.empty() ? "Entity " + std::to_string(id) : std::string(name);
+    if (!play_ && !(last_run_ && last_run_->of_open_scene && last_run_->document == document_)) {
+        const std::string scene = last_run_ ? last_run_->report.scene : std::string{};
+        return fail(ErrorCode::NotFound, who + " is not in the open scene: the run ended in " + (scene.empty() ? "another one" : scene));
+    }
+    const auto entity = scene().view(id);
+    const auto *component = entity ? entity->get<ScriptComponent>() : nullptr;
+    const auto runs = component ? resolve_package(script) : Result<assets::PackageResolution>(fail(ErrorCode::NotFound, ""));
+    // In the edited scene the id can have gone to an entity made since; in the run a name may have been changed by a script.
+    if (!runs || runs.value().id.value != component->script.id || (!play_ && entity->name() != name))
+        return fail(ErrorCode::NotFound, who + (play_ ? " is gone" : " is not in the open scene: it was spawned while playing, or the scene has changed since"));
+    select(id);
+    return {};
 }
 void EditorSession::collect_script_messages() {
     if (!play_ || !play_->scripts()) return;
@@ -3280,7 +3678,8 @@ void EditorSession::collect_script_messages() {
     if (script_output_.size() > keep) script_output_.erase(script_output_.begin(), script_output_.end() - keep);
 }
 void EditorSession::set_game_input(const gameplay::InputFrame &input) {
-    if (play_) play_->set_input(input);
+    if (script_stop()) input_dropped_ = true;
+    else if (play_) play_->set_input(input);
 }
 std::shared_ptr<const gameplay::InputBindings> EditorSession::game_input_bindings() const {
     if (play_ && play_input_) return play_input_;
@@ -3306,6 +3705,7 @@ Result<void> EditorSession::save_script(assets::AssetId id, std::string_view tex
     if (file.empty()) return fail(ErrorCode::NotFound, "The script is not in the asset folder");
     const auto meta = content_.database()->find(id);
     if (meta && meta->type == assets::AssetType::AnimGraph) {
+        if (auto free = not_stopped(); !free) return free; // An asset the run reads, unlike a script's file.
         // Checked, written and cached at once: the next frame binds the new revision, in the preview and in Play.
         auto saved = content_.database()->save_animgraph_text(id, text);
         content_.forget_resolved();
@@ -3348,6 +3748,7 @@ Result<EditorSession::GraphCheck> EditorSession::check_graph(std::string_view te
     return check;
 }
 Result<assets::AssetId> EditorSession::create_graph(std::string_view path, std::string_view text) {
+    if (auto free = not_stopped(); !free) return free.error();
     if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");
     if (!content_.database()) {
         std::error_code ec;
@@ -3419,6 +3820,13 @@ Result<commands::Receipt> EditorSession::assign_graph(EntityId id, assets::Asset
     }
     return execute(commands::SetAnimator{id, animator}, "Assign Graph");
 }
+namespace {
+std::filesystem::file_time_type project_file_time(const std::filesystem::path &project) {
+    std::error_code ec;
+    const auto time = std::filesystem::last_write_time(project / runtime::project_file_name, ec);
+    return ec ? std::filesystem::file_time_type{} : time;
+}
+} // namespace
 Result<scripting::ScriptInfo> EditorSession::check_script(assets::AssetId id, std::string_view text) const {
     const auto meta = content_.database() ? content_.database()->find(id) : std::nullopt;
     if (!meta || meta->type != assets::AssetType::Script) return fail(ErrorCode::NotFound, "The script is not in the asset folder");
@@ -3442,8 +3850,59 @@ Result<scripting::ScriptInfo> EditorSession::check_script_named(const std::strin
     };
     return scripting::inspect_script(name, loader);
 }
+scripting::check::Checked EditorSession::script_findings(std::string_view text, FindingsAsked *asked) const {
+    if (!asked) return scripting::check::check_script(text, script_names());
+    // Noted before the look: a change made meanwhile is then seen as one.
+    *asked = {project_, content_.database() ? content_.database()->scans() : 0, project_file_time(project_), {}};
+    auto names = script_names();
+    if (names.scenes.has)
+        names.scenes.has = [has = names.scenes.has, asked](std::string_view name) {
+            const bool there = has(name);
+            asked->scenes.emplace_back(name, there);
+            return there;
+        };
+    return scripting::check::check_script(text, names);
+}
+bool EditorSession::script_findings_stale(const FindingsAsked &asked) const {
+    if (asked.project != project_ || asked.scans != (content_.database() ? content_.database()->scans() : 0) || asked.settings != project_file_time(project_)) return true;
+    if (asked.scenes.empty()) return false;
+    const auto names = script_names();
+    return names.scenes.has && std::ranges::any_of(asked.scenes, [&](const auto &scene) { return names.scenes.has(scene.first) != scene.second; });
+}
+scripting::check::ProjectNames EditorSession::script_names() const {
+    // As Play reads them: a project without readable settings plays with the default actions and axes.
+    const auto settings = runtime::read_project_settings(project_);
+    return package::script_names(project_, content_.database() ? &*content_.database() : nullptr, packages(), settings ? settings.value().input : gameplay::InputBindings{});
+}
+std::vector<EditorSession::CheckedScript> EditorSession::check_project_scripts() const {
+    std::vector<CheckedScript> scripts;
+    if (!content_.database()) return scripts;
+    const auto names = script_names();
+    for (const auto &meta : content_.database()->assets()) {
+        if (meta.type != assets::AssetType::Script) continue;
+        CheckedScript script{meta.id, meta.path, {}, {}};
+        if (const auto text = script_text(meta.id)) {
+            if (const auto runs = check_script(meta.id, text.value()); !runs) script.error = runs.error().message;
+            script.checked = scripting::check::check_script(text.value(), names);
+        } else
+            script.error = text.error().message;
+        scripts.push_back(std::move(script));
+    }
+    std::ranges::sort(scripts, {}, &CheckedScript::path);
+    return scripts;
+}
+Result<assets::AssetId> EditorSession::script_named(const std::string &name) const {
+    const auto found = resolve_package(name);
+    if (!found) return fail(found.error().code, "The script " + name + " cannot be opened: " + found.error().message);
+    if (found.value().type != assets::AssetType::Script) return fail(ErrorCode::NotFound, "The script " + name + " cannot be opened: there is another asset of that name now");
+    return found.value().id;
+}
 void EditorSession::reload_changed_scripts() {
     if (!play_ || !play_->scripts()) return;
+    if (script_stop()) {
+        reload_waits_ = true;
+        return;
+    }
     auto &scripts = play_->scripts()->runtime();
     for (const auto &name : scripts.loaded()) {
         const auto found = packages().resolve(name);
@@ -3457,6 +3916,7 @@ void EditorSession::reload_changed_scripts() {
         // A failure keeps the old code running; the runtime reports it with its line.
         if (scripts.reload(name)) script_output_.push_back({name, 0, "Reloaded: the running scripts use it from now on", false});
     }
+    place_breakpoints_if_changed();
     collect_script_messages();
 }
 std::string EditorSession::external_command(std::string_view pattern, const std::filesystem::path &file, int line) {
@@ -3475,6 +3935,7 @@ std::vector<EntityId> EditorSession::script_instances() const {
 }
 std::optional<scripting::Value> EditorSession::script_field(EntityId id, std::string_view name) const {
     if (!play_ || !play_->scripts()) return std::nullopt;
+    if (script_stop()) return debugger_.field(id, name);
     return play_->scripts()->runtime().field(id, name);
 }
 const std::vector<std::string> &EditorSession::game_issues() const {

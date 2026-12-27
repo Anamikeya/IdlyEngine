@@ -1,0 +1,14 @@
+CPU load before: 46 %
+run 1, playing: a frame 1.71 ms, 99th percentile 3.42, longest 5.13 of 5833; the Script Editor 0.065 ms
+run 1, stopped at Gate:56: a frame 1.63 ms, 99th percentile 3.28, longest 5.11 of 6120; the Script Editor 0.065 ms; the debugger's panel 0.046 ms a frame, longest 0.251, 12 values
+run 2, playing: a frame 1.70 ms, 99th percentile 3.42, longest 5.15 of 5895; the Script Editor 0.066 ms
+run 2, stopped at Gate:56: a frame 1.63 ms, 99th percentile 3.28, longest 4.30 of 6122; the Script Editor 0.063 ms; the debugger's panel 0.046 ms a frame, longest 0.252, 12 values
+run 3, playing: a frame 1.72 ms, 99th percentile 3.44, longest 5.31 of 5827; the Script Editor 0.067 ms
+run 3, stopped at Gate:56: a frame 1.63 ms, 99th percentile 3.28, longest 4.49 of 6143; the Script Editor 0.068 ms; the debugger's panel 0.046 ms a frame, longest 0.242, 12 values
+run 4, playing: a frame 1.69 ms, 99th percentile 3.42, longest 5.11 of 5932; the Script Editor 0.066 ms
+run 4, stopped at Gate:56: a frame 1.62 ms, 99th percentile 3.25, longest 4.45 of 6162; the Script Editor 0.063 ms; the debugger's panel 0.046 ms a frame, longest 0.216, 12 values
+run 5, playing: a frame 1.69 ms, 99th percentile 3.48, longest 4.98 of 5899; the Script Editor 0.068 ms
+run 5, stopped at Gate:56: a frame 1.66 ms, 99th percentile 3.32, longest 3.69 of 6040; the Script Editor 0.067 ms; the debugger's panel 0.047 ms a frame, longest 0.214, 12 values
+playing, medians: a frame 1.70 ms, 99th percentile 3.42, longest 5.13 (longest of all 5.31); the debugger's panel 0.000 ms, the Script Editor 0.066 ms
+stopped, medians: a frame 1.63 ms, 99th percentile 3.28, longest 4.45 (longest of all 5.11); the debugger's panel 0.046 ms, the Script Editor 0.065 ms
+CPU load after: 62 %

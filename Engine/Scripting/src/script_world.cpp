@@ -109,6 +109,8 @@ ScriptWorld::ScriptWorld(Scene& scene, commands::CommandBus& bus, physics::Scene
 {
 	input_names_ = setup_.input ? setup_.input : gameplay::effective_bindings({});
 	runtime_ = std::make_unique<ScriptRuntime>(setup_.loader, setup_.limits, setup_.random_seed, this);
+	if (setup_.record) runtime_->record(true, setup_.record_clock);
+	if (setup_.keep_texts) runtime_->keep_texts();
 }
 
 ScriptWorld::~ScriptWorld() = default;
@@ -137,6 +139,7 @@ void ScriptWorld::set_input(const gameplay::InputFrame& input)
 
 void ScriptWorld::pre_physics()
 {
+	const ScriptRuntime::Measuring measuring(*runtime_, ScriptRuntime::HostWork::Tick);
 	++ticks_;
 	clips_.clear();
 	effects_.clear();
@@ -165,6 +168,7 @@ void ScriptWorld::pre_physics()
 
 void ScriptWorld::post_physics(std::span<const gameplay::AnimationNotice> notices)
 {
+	const ScriptRuntime::Measuring measuring(*runtime_, ScriptRuntime::HostWork::Tick);
 	// Each side hears the other, unless the game removed one of them after the step: as the game's own sensors do.
 	const auto both = [&](EntityId a, EntityId b, const char* callback, std::span<const Value> rest) {
 		if ((a && !exists(a)) || (b && !exists(b))) return;
@@ -206,6 +210,8 @@ void ScriptWorld::post_physics(std::span<const gameplay::AnimationNotice> notice
 
 void ScriptWorld::stop()
 {
+	const ScriptRuntime::Measuring measuring(*runtime_, ScriptRuntime::HostWork::Stop);
+	runtime_->clear_abort(); // A tick the debugger ended: on_stop runs all the same.
 	runtime_->begin_tick(); // on_stop has a budget of its own, whatever the last tick spent.
 	runtime_->call("on_stop");
 	apply();
@@ -232,6 +238,7 @@ void ScriptWorld::deliver(EntityId entity, std::string callback, std::vector<Val
 
 void ScriptWorld::apply()
 {
+	const ScriptRuntime::Measuring measuring(*runtime_, ScriptRuntime::HostWork::Apply);
 	// The moves, which come every tick, apart from the removals: a transaction of moves alone is the bus's quickest.
 	std::vector<commands::Command> moves, removals;
 	moves.reserve(moved_.size());

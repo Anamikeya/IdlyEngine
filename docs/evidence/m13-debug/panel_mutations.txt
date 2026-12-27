@@ -1,0 +1,52 @@
+Parts of the Script Debugger broken on purpose, and the tests that failed (panel_mutations.py, 2026-12-27, Ryzen 7 5800X, RTX 3080).
+Marked *: ran again after its test was made stricter, or its change written anew. **: added or ran again after the review; the others ran before its fixes.
+
+a changed line is a new one -> lines_are_followed_from_one_text_to_the_next
+line ends count * -> lines_are_followed_from_one_text_to_the_next
+breakpoints do not follow -> a_persons_breakpoints_follow_their_lines_and_an_agents_do_not
+an agent's follow too -> a_persons_breakpoints_follow_their_lines_and_an_agents_do_not
+a line that is gone is not told -> a_persons_breakpoints_follow_their_lines_and_an_agents_do_not
+made again every frame -> the_debugger_shows_where_a_script_is_stopped_and_its_values
+the running text is never older -> a_persons_breakpoints_follow_their_lines_and_an_agents_do_not, a_stop_at_an_error_shows_the_error_and_a_newer_text_is_said
+the saved text is shown * -> a_persons_breakpoints_follow_their_lines_and_an_agents_do_not
+the caller has the top's values -> the_debugger_shows_where_a_script_is_stopped_and_its_values
+self comes first -> the_debugger_shows_where_a_script_is_stopped_and_its_values
+self is closed -> the_debugger_shows_where_a_script_is_stopped_and_its_values
+a text keeps its line ends -> the_debugger_shows_where_a_script_is_stopped_and_its_values
+a long text is not cut -> the_debugger_shows_where_a_script_is_stopped_and_its_values
+more does not come * -> the_debugger_shows_where_a_script_is_stopped_and_its_values
+no row offers more -> the_debugger_shows_where_a_script_is_stopped_and_its_values
+a refused line keeps its breakpoint -> a_click_sets_a_breakpoint_where_a_stop_can_be
+one asked for at a comment stays there -> a_click_sets_a_breakpoint_where_a_stop_can_be
+a condition is put beside the one there -> a_debugging_session_by_clicks_and_keys_keeps_unsaved_text
+a click takes the agent's -> a_click_sets_a_breakpoint_where_a_stop_can_be, a_debugging_session_by_clicks_and_keys_keeps_unsaved_text
+a condition marks the whole line * -> a_click_sets_a_breakpoint_where_a_stop_can_be
+counts are not looked at * -> a_click_sets_a_breakpoint_where_a_stop_can_be
+counts are looked at every frame -> a_click_sets_a_breakpoint_where_a_stop_can_be
+an agent's are remembered -> a_persons_breakpoints_are_remembered_and_an_agents_are_not
+those of a missing script are dropped ** -> a_persons_breakpoints_are_remembered_and_an_agents_are_not
+one file for one project -> a_persons_breakpoints_are_remembered_and_an_agents_are_not
+another file is read as one * -> a_persons_breakpoints_are_remembered_and_an_agents_are_not
+an agent runs the user's commands -> an_agent_cannot_run_the_users_debugger_commands
+breakpoints do not say they changed -> a_click_sets_a_breakpoint_where_a_stop_can_be, a_debugging_session_by_clicks_and_keys_keeps_unsaved_text, a_persons_breakpoints_are_remembered_and_an_agents_are_not
+the keys are the Script Debugger's alone -> the_debuggers_keys_work_in_its_two_panels_only
+the view under the mouse comes first -> the_debuggers_keys_work_in_its_two_panels_only
+the keys work everywhere -> the_debuggers_keys_work_in_its_two_panels_only
+a key does not work while typing -> the_debuggers_keys_work_in_its_two_panels_only
+a stop does not open the panel ** -> a_debugging_session_by_clicks_and_keys_keeps_unsaved_text (step 24 "expect debug_panel=1": it is 0)
+Into continues -> a_debugging_session_by_clicks_and_keys_keeps_unsaved_text (step 32 "expect debug_stop=S:7": it is S:5)
+Over goes into nothing -> a_debugging_session_by_clicks_and_keys_keeps_unsaved_text (step 29 "expect debug_stop=S:6": it is S:5)
+a typed line is taken for a saved one -> a_debugging_session_by_clicks_and_keys_keeps_unsaved_text (step 9 "expect first_breakpoint=S:5": it is S:6)
+clicks in the column do nothing -> a_debugging_session_by_clicks_and_keys_keeps_unsaved_text (step 9 "expect first_breakpoint=S:5": it is -)
+the condition is not taken * -> a_debugging_session_by_clicks_and_keys_keeps_unsaved_text (step 49 "expect breakpoint_conditions=1": it is 0)
+the x removes nothing -> a_debugging_session_by_clicks_and_keys_keeps_unsaved_text (step 53 "expect breakpoints=0": it is 1)
+the stopped script is opened over the typed text -> a_debugging_session_by_clicks_and_keys_keeps_unsaved_text (step 26 "expect script_unsaved=1": it is 0)
+a new text is run before the breakpoints follow ** -> no_tick_runs_a_new_text_with_breakpoints_at_the_old_lines
+the window does not let them follow in time ** -> the_users_breakpoint_reached_by_an_agents_step_opens_the_debugger
+a stop an agent's step ran into opens nothing ** -> the_users_breakpoint_reached_by_an_agents_step_opens_the_debugger
+the end of an agent's step opens the panel ** -> the_users_breakpoint_reached_by_an_agents_step_opens_the_debugger
+an agent's own stop opens the panel ** -> the_users_breakpoint_reached_by_an_agents_step_opens_the_debugger
+those of a script that is back are not set ** -> a_persons_breakpoints_are_remembered_and_an_agents_are_not
+those of a missing script cannot be forgotten ** -> a_persons_breakpoints_are_remembered_and_an_agents_are_not
+Out steps into ** -> a_debugging_session_by_clicks_and_keys_keeps_unsaved_text (step 36 "expect debug_stop=S:8": it is S:13)
+all put back, no test may fail -> NOT NOTICED, NOT NOTICED, NOT NOTICED

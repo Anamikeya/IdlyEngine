@@ -1,0 +1,15 @@
+# final_physicsshooter: physicsshooter, autopilot 1; 2026-12-27
+# before: battery 32.0 C, 100 %, plugged in, thermal status 0, cpu0 and cpu6 at [921, 1900] MHz
+# in front at the end: com.gameengine.physicsshooter
+# after: battery 33.0 C, 100 %, plugged in, thermal status 0, cpu0 and cpu6 at [1804, 1651] MHz
+# the first line after Play left out: 2 lines: mean 59.8 fps, lowest 59.8, slowest frame 24 ms, ticks 600 to 600, GPU 16 to 20 ms, agents 0 to 0
+--------- beginning of main
+12-27 10:01:01.860 24588 24652 I GameEngine: Graphics: scale 0.60, msaa 1, fxaa 1, shadows up to 1 within 30 m, autopilot
+12-27 10:01:02.154 24588 24652 I GameEngine: Opened Physics Shooter 1.0, scene physics_shooter.scene, its run started in 280 ms
+12-27 10:01:02.328 24588 24652 I GameEngine: Renderer started on a 1640x720 window
+12-27 10:01:02.328 24588 24652 I GameEngine: The autopilot pressed Play
+12-27 10:01:05.405 24588 24652 I GameEngine: First frame after 3586 ms, 1640x720
+12-27 10:01:05.405 24588 24652 I GameEngine: The system bars are hidden
+12-27 10:01:12.330 24588 24652 I GameEngine: 39.6 fps; ms a frame: update 0.9, ui 1.0, build 7.7, render 8.9, slowest frame 301; 421 ticks in 10.0 s; 0 agents; last frame: 81 renderables, 0 instances drawn, GPU 15.2 ms
+12-27 10:01:22.332 24588 24652 I GameEngine: 59.9 fps; ms a frame: update 0.9, ui 1.0, build 5.3, render 3.3, slowest frame 24; 600 ticks in 10.0 s; 0 agents; last frame: 81 renderables, 0 instances drawn, GPU 16.4 ms
+12-27 10:01:32.332 24588 24652 I GameEngine: 59.8 fps; ms a frame: update 0.9, ui 1.0, build 5.4, render 3.3, slowest frame 24; 600 ticks in 10.0 s; 0 agents; last frame: 81 renderables, 0 instances drawn, GPU 20.1 ms

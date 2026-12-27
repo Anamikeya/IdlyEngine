@@ -1,0 +1,14 @@
+--------- beginning of main
+12-26 18:50:04.838 28022 28076 I GameEngine: Graphics: scale 0.60, msaa 1, fxaa 1, shadows up to 1 within 30 m, autopilot, scene district_20000.scene
+12-26 18:50:05.701 28022 28076 I GameEngine: Opened District 1.0, scene district_20000.scene, its run started in 813 ms
+12-26 18:50:05.941 28022 28076 I GameEngine: Renderer started on a 1640x720 window
+12-26 18:50:05.941 28022 28076 I GameEngine: The autopilot pressed Play
+12-26 18:50:08.093 28022 28076 I GameEngine: First frame after 3259 ms, 1640x720
+12-26 18:50:08.093 28022 28076 I GameEngine: The system bars are hidden
+12-26 18:50:15.943 28022 28076 I GameEngine: 11.5 fps; ms a frame: update 1.8, ui 1.3, build 16.0, render 55.5, slowest frame 787; 463 ticks in 10.0 s; 150 agents; last frame: 433 renderables, 3593 instances drawn, GPU 56.1 ms
+12-26 18:50:25.944 28022 28076 I GameEngine: 17.5 fps; ms a frame: update 1.5, ui 1.0, build 14.0, render 28.6, slowest frame 67; 600 ticks in 10.0 s; 150 agents; last frame: 448 renderables, 1326 instances drawn, GPU 53.3 ms
+12-26 18:50:35.948 28022 28076 I GameEngine: 14.6 fps; ms a frame: update 1.8, ui 1.2, build 15.8, render 35.7, slowest frame 93; 600 ticks in 10.0 s; 150 agents; last frame: 400 renderables, 4580 instances drawn, GPU 72.4 ms
+12-26 18:50:45.959 28022 28076 I GameEngine: 15.0 fps; ms a frame: update 2.0, ui 1.2, build 16.8, render 33.1, slowest frame 105; 600 ticks in 10.0 s; 150 agents; last frame: 434 renderables, 8771 instances drawn, GPU 79.7 ms
+12-26 18:50:55.960 28022 28076 I GameEngine: 12.8 fps; ms a frame: update 3.0, ui 1.5, build 20.6, render 39.0, slowest frame 103; 601 ticks in 10.0 s; 150 agents; last frame: 440 renderables, 10974 instances drawn, GPU 96.0 ms
+12-26 18:51:05.965 28022 28076 I GameEngine: 13.5 fps; ms a frame: update 2.0, ui 1.3, build 17.1, render 38.9, slowest frame 107; 600 ticks in 10.0 s; 150 agents; last frame: 446 renderables, 5643 instances drawn, GPU 73.5 ms
+12-26 18:51:15.966 28022 28076 I GameEngine: 15.0 fps; ms a frame: update 1.9, ui 1.2, build 16.1, render 34.1, slowest frame 91; 600 ticks in 10.0 s; 150 agents; last frame: 432 renderables, 3571 instances drawn, GPU 55.0 ms

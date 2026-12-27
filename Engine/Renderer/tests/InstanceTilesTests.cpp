@@ -25,11 +25,14 @@ struct Random {
     explicit Random(unsigned seed) : engine(seed) {}
     double operator()(double low, double high) { return low + (high - low) * double(engine()) / 4294967295.0; }
 };
+// Two numbers are never drawn in one call's arguments, nor on both sides of a matrix product: the compiler chooses which comes
+// first there. They go into variables, in the order MSVC took when this was written.
 // A placement on a district's ground; `mirror`: some are mirrored.
 Transform placement(Random &random, double size, bool mirror = false) {
     Transform t;
     t.position = {random(-size, size), random(0, 5), random(-size, size)};
-    const auto q = glm::normalize(glm::dquat(random(-1, 1), random(-1, 1), random(-1, 1), random(-1, 1)));
+    const double qz = random(-1, 1), qy = random(-1, 1), qx = random(-1, 1), qw = random(-1, 1);
+    const auto q = glm::normalize(glm::dquat(qw, qx, qy, qz));
     t.rotation = {q.x, q.y, q.z, q.w};
     t.scale = {random(0.3, 9), random(0.3, 20), random(0.3, 9)};
     if (mirror && random(0, 1) < 0.3) t.scale.x = -t.scale.x;
@@ -49,8 +52,10 @@ WorldTransform to_world(const glm::dmat4 &m) {
 RenderCamera camera(Random &random, bool orthographic) {
     RenderCamera c;
     c.lens.far_plane = 200;
-    const auto turn = glm::rotate(glm::dmat4(1), random(-3.1, 3.1), glm::dvec3(0, 1, 0)) * glm::rotate(glm::dmat4(1), random(-1.4, 1.4), glm::dvec3(1, 0, 0));
-    const auto world = glm::translate(glm::dmat4(1), glm::dvec3(random(-100, 100), random(1, 30), random(-100, 100))) * turn;
+    const double pitch = random(-1.4, 1.4), yaw = random(-3.1, 3.1);
+    const auto turn = glm::rotate(glm::dmat4(1), yaw, glm::dvec3(0, 1, 0)) * glm::rotate(glm::dmat4(1), pitch, glm::dvec3(1, 0, 0));
+    const double z = random(-100, 100), y = random(1, 30), x = random(-100, 100);
+    const auto world = glm::translate(glm::dmat4(1), glm::dvec3(x, y, z)) * turn;
     c.world = to_world(world);
     c.view = to_world(glm::inverse(world));
     c.projection = to_world(orthographic ? glm::orthoRH_NO(-16.0, 16.0, -9.0, 9.0, 0.1, 200.0) : glm::perspectiveRH_NO(1.0, 16.0 / 9, 0.1, 200.0));
@@ -129,8 +134,11 @@ void culling_keeps_what_is_seen() {
     for (int round = 0; round < 60; ++round) {
         const auto eye = camera(random, round % 5 == 4);
         // The set itself stands somewhere, turned and stretched.
-        const auto world = glm::translate(glm::dmat4(1), glm::dvec3(random(-20, 20), random(-3, 3), random(-20, 20))) *
-                           glm::rotate(glm::dmat4(1), random(-3, 3), glm::normalize(glm::dvec3(random(-1, 1), 1, random(-1, 1)))) * glm::scale(glm::dmat4(1), glm::dvec3(random(0.5, 2), 1, -random(0.5, 2)));
+        const double scale_z = -random(0.5, 2), scale_x = random(0.5, 2);
+        const double axis_z = random(-1, 1), axis_x = random(-1, 1), angle = random(-3, 3);
+        const double z = random(-20, 20), y = random(-3, 3), x = random(-20, 20);
+        const auto world = glm::translate(glm::dmat4(1), glm::dvec3(x, y, z)) *
+                           glm::rotate(glm::dmat4(1), angle, glm::normalize(glm::dvec3(axis_x, 1, axis_z))) * glm::scale(glm::dmat4(1), glm::dvec3(scale_x, 1, scale_z));
         const Vec3 light{random(-1, 1), random(-1, -0.1), random(-1, 1)};
         const double shadows = random(20, 90);
         const auto pick = [&](const CullVolume &volume) {

@@ -327,6 +327,85 @@ ENGINE_TEST(a_timed_editing_run_drags_and_times_the_panels)
 	fs::remove_all(folder);
 }
 
+// Milestone 13, slice 1b: a timed run records what scripts cost only when asked, so its times compare with older ones.
+ENGINE_TEST(a_timed_run_records_script_costs_only_when_asked)
+{
+	const auto folder = scratch("perf_scripts");
+	const auto scene = fs::path(GAMEENGINE_TEST_SAMPLES_DIR) / "PhysicsShooter" / "physics_shooter.scene";
+	const auto plain = perf_run(folder, scene, "1");
+	ENGINE_REQUIRE(plain.run.started);
+	if (plain.run.exit_code != 0) engine::test::report_failure(__FILE__, __LINE__, "The editor exited with " + std::to_string(plain.run.exit_code) + ": " + plain.run.err);
+	ENGINE_REQUIRE(plain.fields.contains("script_instances"));
+	ENGINE_CHECK(plain.fields.at("script_instances") != "0");
+	ENGINE_CHECK(!plain.fields.contains("script_costs_ticks") && !plain.fields.contains("script_cost"));
+	const auto recorded = perf_run(folder, scene, "1", {L"--perf-scripts"});
+	ENGINE_REQUIRE(recorded.run.started);
+	ENGINE_CHECK_EQ(recorded.run.exit_code, DWORD(0));
+	ENGINE_REQUIRE(recorded.fields.contains("script_costs_ticks"));
+	ENGINE_CHECK_EQ(recorded.fields.at("script_costs_ticks"), recorded.fields.at("ticks"));
+	ENGINE_CHECK_EQ(recorded.fields.at("script_costs_scene"), std::string("physics_shooter.scene"));
+	ENGINE_CHECK(recorded.fields.contains("script_cost") && recorded.fields.contains("script_instance_cost"));
+	// Slice 1c: with the Script Performance panel open, what it takes is in the log, and closed it is not.
+	const auto panel = perf_run(folder, scene, "1", {L"--perf-scripts", L"--run", L"Window.ScriptPerformance"});
+	ENGINE_CHECK_EQ(panel.run.exit_code, DWORD(0));
+	for (const char *key : {"panel_script_performance_ms_mean", "panel_script_performance_refreshes", "panel_script_performance_refresh_ms_mean", "panel_script_performance_ms_max", "panel_script_performance_view", "panel_script_performance_frames_over_half_ms", "panel_script_performance_rows"})
+		if (!panel.fields.contains(key)) engine::test::report_failure(__FILE__, __LINE__, std::string("the perf log has no ") + key);
+	ENGINE_REQUIRE(panel.fields.contains("panel_script_performance_rows"));
+	ENGINE_CHECK(std::stoi(panel.fields.at("panel_script_performance_rows")) > 3); // Scripts, not only the parts.
+	ENGINE_CHECK(std::stoi(panel.fields.at("panel_script_performance_refreshes")) <= 6); // Not every frame.
+	ENGINE_CHECK(!recorded.fields.contains("panel_script_performance_rows"));
+	const auto last = perf_run(folder, scene, "1", {L"--perf-scripts", L"--run", L"Window.ScriptPerformance", L"--run", L"Window.ScriptPerformanceRecent"});
+	ENGINE_CHECK_EQ(last.run.exit_code, DWORD(0));
+	ENGINE_CHECK_EQ(panel.fields.at("panel_script_performance_view"), std::string("whole_run"));
+	ENGINE_REQUIRE(last.fields.contains("panel_script_performance_view"));
+	ENGINE_CHECK_EQ(last.fields.at("panel_script_performance_view"), std::string("last_seconds"));
+	const auto mistaken = perf_run(folder, scene, "1", {L"--run", L"Window.NoSuchPanel"});
+	ENGINE_CHECK_EQ(mistaken.run.exit_code, DWORD(1));
+	const auto refused = perf_run(folder, scene, "1", {L"--perf-edit", L"--perf-scripts"});
+	ENGINE_CHECK_EQ(refused.run.exit_code, DWORD(1));
+	ENGINE_CHECK(refused.run.err.find("--perf-scripts needs --perf-run") != std::string::npos);
+	fs::remove_all(folder);
+}
+
+// Milestone 13, slice 2c: the real panel, in a window never shown, lists the findings of the script it opens and marks its
+// rows; and --package, with no window at all, prints them and packages the game. What they say is tested without either.
+ENGINE_TEST(the_hidden_editor_lists_a_scripts_findings_and_package_prints_them)
+{
+	const auto folder = scratch("script_findings");
+	write_file(folder / "Game.project", "ENGINE_PROJECT 1\nname \"Slip\"\nstart_scene \"main.scene\"\n");
+	write_file(folder / "main.scene", "ENGINE_SCENE 8 2 1\nENTITY 1 0 \"Gate\" 0 0 0 0 0 0 1 1 1 1\nCOMPONENTS 1\nSCRIPT 1 00000000000000aa \"Scripts/Gate.lua\" 0\n");
+	fs::create_directories(folder / "Assets" / "Scripts");
+	write_file(folder / "Assets" / "Scripts" / "Gate.lua", "local Gate = {}\nfunction Gate:tick(dt)\n\tengine.gmae.win()\nend\nreturn Gate\n");
+	write_file(folder / "Assets" / "Scripts" / "Gate.lua.meta", "version = 1\nid = 00000000000000aa\n");
+	const auto capture = [&](const std::wstring &script) {
+		const auto map = folder / "map.txt";
+		fs::remove(map);
+		const auto run = engine::test::run_child(fs::path(ENGINE_EDITOR_EXE).wstring(), {L"--hidden", L"--config-dir", (folder / "cfg").wstring(), L"--scene", (folder / "main.scene").wstring(),
+			L"--open-script", script, L"--ui-map", map.wstring(), L"--screenshot", (folder / "shot.ppm").wstring(), L"--screenshot-frame", L"240"}, {}, {}, 120000);
+		ENGINE_REQUIRE(run.started);
+		ENGINE_CHECK_EQ(run.exit_code, DWORD(0));
+		return std::pair{read_file(map), run.err};
+	};
+	const auto [marks, err] = capture(L"Scripts/Gate.lua:3");
+	ENGINE_CHECK(err.empty());
+	for (const char *mark : {"Script.Text", "Script.Findings", "Script.Finding.0"})
+		if (marks.find(mark) == std::string::npos) engine::test::report_failure(__FILE__, __LINE__, std::string("the panel has no ") + mark + ":\n" + marks);
+	ENGINE_CHECK(marks.find("Script.Finding.1") == std::string::npos);
+	const auto [none, missing] = capture(L"Scripts/Gone.lua");
+	ENGINE_CHECK(missing.find("--open-script") != std::string::npos && missing.find("/Game/Scripts/Gone.lua") != std::string::npos);
+	ENGINE_CHECK(none.find("Script.Findings") == std::string::npos);
+
+	const auto packaged = engine::test::run_child(fs::path(ENGINE_EDITOR_EXE).wstring(), {L"--package", folder.wstring(), (folder / "out").wstring()}, {}, {}, 120000);
+	ENGINE_REQUIRE(packaged.started);
+	if (packaged.err.find("not beside the editor") == std::string::npos) { // The player is built with everything, not with this test.
+		if (packaged.exit_code != 0) engine::test::report_failure(__FILE__, __LINE__, "--package exited with " + std::to_string(packaged.exit_code) + ": " + packaged.err);
+		ENGINE_CHECK(fs::exists(folder / "out" / "Slip.exe"));
+	}
+	ENGINE_CHECK(packaged.out.find("warning: Scripts/Gate.lua:3:9: ") != std::string::npos);
+	ENGINE_CHECK(packaged.out.find("did you mean 'game'?") != std::string::npos);
+	fs::remove_all(folder);
+}
+
 ENGINE_TEST(the_hidden_editor_draws_a_deep_chain_in_folders_nested_deep)
 {
 	// The editor's folders (its view state, never content) drew themselves recursively too. 1,000 folders each in the one

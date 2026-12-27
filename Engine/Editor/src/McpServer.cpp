@@ -120,6 +120,9 @@ void McpControl::set(bool on) {
         was_connected_ = false;
         if (cut_off) note_(Severity::Info, "The MCP client was disconnected: MCP control is off.");
         note_(Severity::Info, "MCP control is off: the pipe is closed.");
+        // What an agent set for the script debugger goes too: nobody could take it away, and it would stop the person's game.
+        // It stays while a client only leaves, as one comes back after a restart.
+        session_.forget_debugging(EditorSession::BreakpointOwner::Agent);
         return;
     }
     auto server = std::make_unique<McpServer>();

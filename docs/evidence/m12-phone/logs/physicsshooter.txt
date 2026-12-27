@@ -1,0 +1,14 @@
+--------- beginning of main
+12-26 19:00:31.854  6038  6124 I GameEngine: Graphics: scale 0.60, msaa 1, fxaa 1, shadows up to 1 within 30 m, autopilot
+12-26 19:00:32.299  6038  6124 I GameEngine: Opened Physics Shooter 1.0, scene physics_shooter.scene, its run started in 383 ms
+12-26 19:00:32.495  6038  6124 I GameEngine: Renderer started on a 1640x720 window
+12-26 19:00:32.495  6038  6124 I GameEngine: The autopilot pressed Play
+12-26 19:00:35.887  6038  6124 I GameEngine: First frame after 4036 ms, 1640x720
+12-26 19:00:35.888  6038  6124 I GameEngine: The system bars are hidden
+12-26 19:00:42.500  6038  6124 I GameEngine: 37.4 fps; ms a frame: update 1.0, ui 1.1, build 8.1, render 9.7, slowest frame 352; 402 ticks in 10.0 s; 0 agents; last frame: 81 renderables, 0 instances drawn, GPU 16.4 ms
+12-26 19:00:52.502  6038  6124 I GameEngine: 59.8 fps; ms a frame: update 0.9, ui 1.0, build 5.3, render 3.4, slowest frame 24; 600 ticks in 10.0 s; 0 agents; last frame: 81 renderables, 0 instances drawn, GPU 20.7 ms
+12-26 19:01:02.503  6038  6124 I GameEngine: 59.9 fps; ms a frame: update 0.9, ui 1.0, build 4.9, render 3.5, slowest frame 24; 600 ticks in 10.0 s; 0 agents; last frame: 81 renderables, 0 instances drawn, GPU 15.4 ms
+12-26 19:01:12.506  6038  6124 I GameEngine: 59.9 fps; ms a frame: update 0.8, ui 1.0, build 4.8, render 3.6, slowest frame 25; 600 ticks in 10.0 s; 0 agents; last frame: 81 renderables, 0 instances drawn, GPU 18.8 ms
+12-26 19:01:22.507  6038  6124 I GameEngine: 59.8 fps; ms a frame: update 0.8, ui 1.0, build 5.2, render 3.3, slowest frame 27; 601 ticks in 10.0 s; 0 agents; last frame: 81 renderables, 0 instances drawn, GPU 17.7 ms
+12-26 19:01:32.508  6038  6124 I GameEngine: 59.9 fps; ms a frame: update 0.7, ui 0.9, build 4.8, render 3.2, slowest frame 25; 600 ticks in 10.0 s; 0 agents; last frame: 81 renderables, 0 instances drawn, GPU 16.9 ms
+12-26 19:01:42.509  6038  6124 I GameEngine: 59.9 fps; ms a frame: update 0.8, ui 1.0, build 5.2, render 3.3, slowest frame 24; 600 ticks in 10.0 s; 0 agents; last frame: 81 renderables, 0 instances drawn, GPU 14.6 ms

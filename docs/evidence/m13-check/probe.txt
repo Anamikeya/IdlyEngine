@@ -1,0 +1,71 @@
+CPU load in percent, every program, just before the times:
+"12/26/2026 21:13:20.663","6.913395"
+"12/26/2026 21:13:21.668","7.115511"
+"12/26/2026 21:13:22.670","7.978314"
+"12/26/2026 21:13:23.680","6.038343"
+"12/26/2026 21:13:24.684","6.635493"
+lines       20322 bytes    660 lines: median   0.284 ms, least   0.237, most   0.394 (101 runs)
+256 KB     254025 bytes   8250 lines: median   2.820 ms, least   2.577, most   3.857 (101 runs)
+1 MB      1046583 bytes  33990 lines: median   9.962 ms, least   9.540, most  13.442 (101 runs)
+and just after:
+"12/26/2026 21:13:27.311","7.027175"
+"12/26/2026 21:13:28.314","5.743226"
+"12/26/2026 21:13:29.321","8.459654"
+"12/26/2026 21:13:30.325","6.658444"
+"12/26/2026 21:13:31.329","7.205633"
+Release:
+x=(                                  192 KB
+x={                                  192 KB
+x={[                                 192 KB
+x=a[                                 192 KB
+f(                                   256 KB
+f{                                   320 KB
+a:f(                                 256 KB
+x=not                                128 KB
+x=1^                                 128 KB
+do                                   128 KB
+while x do                           128 KB
+repeat                               128 KB
+for i=1,2 do                         128 KB
+for i in x do                        128 KB
+if x then                            192 KB
+if x then else                       192 KB
+function f()                         192 KB
+local function f()                   192 KB
+return function()                    128 KB
+f(function()                         192 KB
+x={function()                        192 KB
+x=(1+                                128 KB
+f{function()                         256 KB
+f{function() local function f()      256 KB
+x=f{f(                               320 KB
+f{function() return f(               192 KB
+a:f(function() local function f()    192 KB
+Debug:
+x=(                                  192 KB
+x={                                  192 KB
+x={[                                 192 KB
+x=a[                                 192 KB
+f(                                   256 KB
+f{                                   320 KB
+a:f(                                 256 KB
+x=not                                128 KB
+x=1^                                 128 KB
+do                                   128 KB
+while x do                           128 KB
+repeat                               128 KB
+for i=1,2 do                         192 KB
+for i in x do                        192 KB
+if x then                            192 KB
+if x then else                       192 KB
+function f()                         256 KB
+local function f()                   320 KB
+return function()                    192 KB
+f(function()                         256 KB
+x={function()                        192 KB
+x=(1+                                192 KB
+f{function()                         320 KB
+f{function() local function f()      320 KB
+x=f{f(                               256 KB
+f{function() return f(               256 KB
+a:f(function() local function f()    256 KB

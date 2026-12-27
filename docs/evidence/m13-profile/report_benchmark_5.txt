@@ -1,0 +1,21 @@
+script_benchmark --entities 500 --ticks 600 [--record], 5 runs each, in turn; ms a tick before and after physics
+ns: on less off, an instance: of the medians, and in brackets the least and most of one round
+CPU load before each round and after the last, %: 49 46 71 24 31 33
+empty: 57 ns [52 to 149]
+  off 0.2075 0.2095 0.2112 0.2109 0.2100
+  on  0.2822 0.2388 0.2373 0.2386 0.2364
+math: 83 ns [36 to 108]
+  off 0.7658 0.7577 0.7507 0.7742 0.7552
+  on  0.8082 0.8115 0.7936 0.7922 0.7994
+read: 84 ns [76 to 111]
+  off 0.4478 0.4421 0.4321 0.4457 0.4446
+  on  0.4880 0.4842 0.4875 0.4866 0.4827
+write: 79 ns [-16 to 93]
+  off 1.0638 1.0367 1.0259 1.0298 1.0891
+  on  1.0833 1.0722 1.0580 1.0761 1.0809
+mover: 121 ns [10 to 180]
+  off 1.5207 1.4653 1.4386 1.4603 1.5106
+  on  1.5257 1.5210 1.5287 1.5240 1.5652
+none: 1 ns [-0 to 11]
+  off 0.0301 0.0306 0.0305 0.0302 0.0302
+  on  0.0304 0.0307 0.0304 0.0306 0.0357

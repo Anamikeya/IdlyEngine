@@ -18,6 +18,22 @@ bool names(std::string_view clip, std::string_view part) {
 }
 }
 
+SimulationTiming SimulationTiming::since(const SimulationTiming &before) const {
+    SimulationTiming out;
+    out.ticks = ticks - before.ticks;
+    out.effect_updates = effect_updates - before.effect_updates;
+    out.physics = physics - before.physics;
+    out.gameplay = gameplay - before.gameplay;
+    out.animation = animation - before.animation;
+    out.effects = effects - before.effects;
+    out.scripts = scripts - before.scripts;
+    out.horde = horde - before.horde;
+    out.horde_navigation = horde_navigation - before.horde_navigation;
+    out.slow_updates = slow_updates - before.slow_updates;
+    out.dropped = dropped - before.dropped;
+    return out;
+}
+
 PlaySession::PlaySession(GameContent &content, Options options) : content_(content), options_(options) {}
 PlaySession::~PlaySession() = default;
 
@@ -46,6 +62,8 @@ Result<std::unique_ptr<PlaySession>> PlaySession::start(const SceneSnapshot &sna
     setup.loader = content.script_loader();
     setup.names = content.script_names();
     setup.input = run->options_.input;
+    setup.record = run->options_.record_scripts;
+    setup.keep_texts = run->options_.keep_script_texts;
     // What scripts read of the animation graphs (Milestone 11): the run's animation system as it stands.
     setup.graphs = [raw = run.get()](EntityId id) { return raw->graph_view(id); };
     run->scripts_ = scripting::ScriptWorld::create(run->scene_, run->bus_, *run->physics_, run->game_.get(), fixed_step, std::move(setup));
@@ -89,7 +107,7 @@ renderer::Pose PlaySession::drawn_ragdoll_pose(EntityId id) const {
     return run->second.drawn.at(run->second.previous, run->second.pose, alpha);
 }
 double PlaySession::interpolation_alpha() const {
-    if (paused_) return 1;
+    if (paused_ || tick_unfinished()) return 1;
     return std::clamp(double(accumulated_.count()) / double(fixed_step.count()), 0.0, 1.0);
 }
 std::optional<WorldTransform> PlaySession::drawn_world(EntityId id) const {
@@ -122,20 +140,25 @@ renderer::Pose PlaySession::host_pose(EntityId id) const {
 }
 
 void PlaySession::pause() {
+    if (tick_unfinished()) return;
     paused_ = true;
     if (game_) game_->pause();
 }
 void PlaySession::resume() {
+    if (tick_unfinished()) return;
     paused_ = false;
     // Paused frames showed where the last tick left things; drawing between that tick's two states now would step back.
-    // Everything is drawn where it is until the next tick ends, which then blends on from there.
+    forget_last_tick();
+    if (game_) game_->resume();
+}
+void PlaySession::forget_last_tick() {
     history_.clear();
     debris_before_.clear();
     horde_drawing_.forget_tick();
     poses_between_ = false;
-    if (game_) game_->resume();
 }
 void PlaySession::set_input(const gameplay::InputFrame &input) {
+    if (tick_unfinished()) return; // It would be seen by the rest of a tick that is half done.
     if (game_) game_->set_input(input);
     if (scripts_) scripts_->set_input(input);
 }
@@ -144,7 +167,7 @@ void PlaySession::stop_scripts() {
 }
 
 void PlaySession::update(std::chrono::nanoseconds elapsed) {
-    if (paused_ || elapsed.count() <= 0) return;
+    if (paused_ || elapsed.count() <= 0 || tick_unfinished()) return;
     const auto before_effects = std::chrono::steady_clock::now();
     particles_.update(std::chrono::duration<double>(elapsed).count());
     const auto effects_took = std::chrono::steady_clock::now() - before_effects;
@@ -156,7 +179,11 @@ void PlaySession::update(std::chrono::nanoseconds elapsed) {
     accumulated_ += elapsed;
     int ticks = 0;
     // A scene load asked for ends the run here: the next tick is the new scene's, which the host starts.
-    while (accumulated_ >= fixed_step && ticks < max_ticks_per_update && !paused_ && !scene_request_) { accumulated_ -= fixed_step; tick(); ++ticks; }
+    while (accumulated_ >= fixed_step && ticks < max_ticks_per_update && !paused_ && !scene_request_) {
+        accumulated_ -= fixed_step;
+        if (!run_tick(Owed::Update)) return;
+        ++ticks;
+    }
     // A long stall (breakpoint, window drag) drops the backlog instead of catching up in a burst.
     if (ticks == max_ticks_per_update && accumulated_ > fixed_step) {
         const auto dropped = accumulated_ - fixed_step;
@@ -199,9 +226,39 @@ void PlaySession::check_limits() {
     }
 }
 Result<void> PlaySession::step() {
+    if (tick_unfinished()) return fail(ErrorCode::InvalidState, "The last tick is unfinished");
     if (!paused_) return fail(ErrorCode::InvalidState, "Step requires a paused run");
     if (scene_request_) return {}; // The run ends here: the next tick is the new scene's.
-    tick();
+    if (!run_tick(Owed::Step)) return {};
+    return after_step();
+}
+bool PlaySession::run_tick(Owed asked) {
+    if (!options_.tick_runner.run) {
+        tick();
+        return true;
+    }
+    if (options_.tick_runner.run([this] { tick(); })) return true;
+    owed_ = asked;
+    stopped_since_ = std::chrono::steady_clock::now();
+    return false;
+}
+Result<void> PlaySession::continue_tick() {
+    if (!tick_unfinished()) return fail(ErrorCode::InvalidState, "No tick is unfinished");
+    stopped_for_ += std::chrono::steady_clock::now() - stopped_since_;
+    const Owed asked = std::exchange(owed_, Owed::Nothing); // Nothing is, should the tick throw.
+    if (!options_.tick_runner.go_on()) {
+        owed_ = asked;
+        stopped_since_ = std::chrono::steady_clock::now();
+        return {};
+    }
+    if (asked == Owed::Step) return after_step();
+    accumulated_ = {};
+    slow_updates_in_row_ = 0;
+    slow_time_in_row_ = {};
+    forget_last_tick(); // The frames while it was stopped showed things where they are.
+    return {};
+}
+Result<void> PlaySession::after_step() {
     particles_.update(std::chrono::duration<double>(fixed_step).count());
     if (!physics_error_.empty()) return fail(ErrorCode::InvalidState, physics_error_);
     return {};
@@ -211,34 +268,34 @@ Result<void> PlaySession::step() {
 // dynamic poses, C-3), animation and ragdolls, then the game's rules and the scripts' events and what both asked for.
 void PlaySession::tick() {
     ++ticks_;
-    const auto start = std::chrono::steady_clock::now();
+    const auto start = tick_clock();
     // Where everything was before the tick, for drawing between it and the next (Milestone 10). Only frames read it.
     history_.begin_tick(scene_);
     debris_before_.clear();
     for (const auto &piece : physics_->debris()) debris_before_.emplace(piece.id, piece.pose);
     horde_drawing_.begin_tick(game_ ? game_->horde() : nullptr);
     if (game_) game_->pre_physics();
-    const auto before_scripts = std::chrono::steady_clock::now();
+    const auto before_scripts = tick_clock();
     if (scripts_) {
         scripts_->pre_physics();
         // A graph write made in tick() acts on this tick's pose (Milestone 11).
         apply_graph_requests(scripts_->take_graph_requests());
     }
-    const auto after_scripts = std::chrono::steady_clock::now();
+    const auto after_scripts = tick_clock();
     // Characters move once scripts have asked (Milestone 10), so a script's move acts in this tick.
     if (game_) game_->move_characters();
-    const auto before_physics = std::chrono::steady_clock::now();
+    const auto before_physics = tick_clock();
     auto scripts_took = after_scripts - before_scripts;
     if (auto report = physics_->fixed_update(fixed_step, scene_, bus_, physics_context); !report) {
         physics_error_ = "Physics stopped: " + report.error().message;
         paused_ = true;
     }
-    const auto after_physics = std::chrono::steady_clock::now();
+    const auto after_physics = tick_clock();
     // The characters, final for this tick, to the graphs that read them: no tick of lag (Milestone 11).
     feed_graphs();
     // Poses advance with the tick, so a run's animation is the same however the frames fall.
     animation_.update(std::chrono::duration<double>(fixed_step).count());
-    auto animation_took = std::chrono::steady_clock::now() - after_physics;
+    auto animation_took = tick_clock() - after_physics;
     auto heard = animation_.take_events();
     // The game and scripts hear clip events where the entity's foot is: its lowest joint. A ragdoll's animator is not its pose.
     std::vector<gameplay::AnimationNotice> notices;
@@ -249,9 +306,9 @@ void PlaySession::tick() {
     }
     if (game_) game_->hear(notices);
     for (auto &event : heard) heard_.push_back(std::move(event));
-    const auto before_ragdolls = std::chrono::steady_clock::now();
+    const auto before_ragdolls = tick_clock();
     pose_ragdolls();
-    animation_took += std::chrono::steady_clock::now() - before_ragdolls;
+    animation_took += tick_clock() - before_ragdolls;
     if (game_) {
         game_->post_physics();
         // What the game asked of the animations and ragdolls.
@@ -265,7 +322,7 @@ void PlaySession::tick() {
         for (const auto &event : game_->effect_events()) fire_effect(event);
     }
     if (scripts_) {
-        const auto before_late_scripts = std::chrono::steady_clock::now();
+        const auto before_late_scripts = tick_clock();
         scripts_->post_physics(notices);
         // What scripts asked of the animations, ragdolls and effects, as for the game's.
         for (const auto &request : scripts_->clip_requests()) {
@@ -282,12 +339,12 @@ void PlaySession::tick() {
         for (auto &issue : scripts_->take_issues()) issues_.push_back(std::move(issue));
         // A scene a script asked to go on in, at the end of the tick (D7).
         if (auto asked = scripts_->take_scene_request()) scene_request_ = std::move(*asked);
-        scripts_took += std::chrono::steady_clock::now() - before_late_scripts;
+        scripts_took += tick_clock() - before_late_scripts;
     }
     check_limits();
     history_.end_tick(scene_);
     poses_between_ = true;
-    const auto end = std::chrono::steady_clock::now();
+    const auto end = tick_clock();
     if (auto *timing = options_.timing) {
         ++timing->ticks;
         timing->physics += after_physics - before_physics;

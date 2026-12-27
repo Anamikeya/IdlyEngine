@@ -1,0 +1,35 @@
+# memory_thirdperson: thirdperson, autopilot 1; 2026-12-27
+# before: battery 35.0 C, 100 %, plugged in, thermal status 0, cpu0 and cpu6 at [1804, 2054] MHz
+#   1.0 s {'Native Heap': 6384, 'Graphics': 424, 'TOTAL PSS': 35819, 'TOTAL RSS': 124076, 'TOTAL SWAP PSS': 538}
+#   2.7 s {'Native Heap': 55672, 'Graphics': 4380, 'TOTAL PSS': 124216, 'TOTAL RSS': 235216, 'TOTAL SWAP PSS': 244}
+#   4.2 s {'Native Heap': 75628, 'Graphics': 28624, 'TOTAL PSS': 161520, 'TOTAL RSS': 275944, 'TOTAL SWAP PSS': 244}
+#   5.5 s {'Native Heap': 57796, 'Graphics': 29084, 'TOTAL PSS': 144144, 'TOTAL RSS': 258568, 'TOTAL SWAP PSS': 244}
+#   7.3 s {'Native Heap': 57696, 'Graphics': 29056, 'TOTAL PSS': 144004, 'TOTAL RSS': 258428, 'TOTAL SWAP PSS': 244}
+#   8.9 s {'Native Heap': 57716, 'Graphics': 29044, 'TOTAL PSS': 144041, 'TOTAL RSS': 258472, 'TOTAL SWAP PSS': 244}
+#  10.2 s {'Native Heap': 57732, 'Graphics': 29072, 'TOTAL PSS': 144085, 'TOTAL RSS': 258516, 'TOTAL SWAP PSS': 244}
+#  12.0 s {'Native Heap': 57764, 'Graphics': 29112, 'TOTAL PSS': 144156, 'TOTAL RSS': 258588, 'TOTAL SWAP PSS': 243}
+#  14.5 s {'Native Heap': 57824, 'Graphics': 29168, 'TOTAL PSS': 144280, 'TOTAL RSS': 258712, 'TOTAL SWAP PSS': 243}
+#  16.7 s {'Native Heap': 57836, 'Graphics': 29216, 'TOTAL PSS': 144340, 'TOTAL RSS': 258772, 'TOTAL SWAP PSS': 243}
+#  18.9 s {'Native Heap': 57836, 'Graphics': 29268, 'TOTAL PSS': 144398, 'TOTAL RSS': 258824, 'TOTAL SWAP PSS': 243}
+#  20.9 s {'Native Heap': 57836, 'Graphics': 29312, 'TOTAL PSS': 144436, 'TOTAL RSS': 258868, 'TOTAL SWAP PSS': 243}
+#  22.9 s {'Native Heap': 57860, 'Graphics': 29356, 'TOTAL PSS': 144504, 'TOTAL RSS': 258936, 'TOTAL SWAP PSS': 243}
+#  24.9 s {'Native Heap': 57820, 'Graphics': 29400, 'TOTAL PSS': 144536, 'TOTAL RSS': 258968, 'TOTAL SWAP PSS': 243}
+#  27.0 s {'Native Heap': 57828, 'Graphics': 29448, 'TOTAL PSS': 144610, 'TOTAL RSS': 259036, 'TOTAL SWAP PSS': 243}
+#  29.0 s {'Native Heap': 57840, 'Graphics': 29496, 'TOTAL PSS': 144663, 'TOTAL RSS': 259092, 'TOTAL SWAP PSS': 243}
+#  30.7 s {'Native Heap': 57824, 'Graphics': 29532, 'TOTAL PSS': 144676, 'TOTAL RSS': 259112, 'TOTAL SWAP PSS': 243}
+#  33.1 s {'Native Heap': 57840, 'Graphics': 29584, 'TOTAL PSS': 144744, 'TOTAL RSS': 259180, 'TOTAL SWAP PSS': 243}
+#  35.0 s {'Native Heap': 57876, 'Graphics': 29628, 'TOTAL PSS': 144820, 'TOTAL RSS': 259256, 'TOTAL SWAP PSS': 243}
+#  37.3 s {'Native Heap': 57764, 'Graphics': 29644, 'TOTAL PSS': 144732, 'TOTAL RSS': 259160, 'TOTAL SWAP PSS': 243}
+#  39.7 s {'Native Heap': 57840, 'Graphics': 29700, 'TOTAL PSS': 144860, 'TOTAL RSS': 259292, 'TOTAL SWAP PSS': 243}
+# most seen in 203 samples, in KB: {'Native Heap': 75628, 'Graphics': 29708, 'TOTAL PSS': 161781, 'TOTAL RSS': 276212, 'TOTAL SWAP PSS': 538}
+# in front at the end: com.gameengine.thirdperson
+--------- beginning of main
+12-27 09:39:22.404 16429 16487 I GameEngine: Graphics: scale 0.60, msaa 1, fxaa 1, shadows up to 1 within 30 m, autopilot
+12-27 09:39:22.793 16429 16487 I GameEngine: Opened Third Person 0.1, scene Scenes/level.scene, its run started in 381 ms
+12-27 09:39:22.965 16429 16487 I GameEngine: Renderer started on a 1640x720 window
+12-27 09:39:22.966 16429 16487 I GameEngine: The autopilot pressed Play
+12-27 09:39:25.143 16429 16487 I GameEngine: First frame after 2819 ms, 1640x720
+12-27 09:39:25.143 16429 16487 I GameEngine: The system bars are hidden
+12-27 09:39:32.967 16429 16487 I GameEngine: 45.8 fps; ms a frame: update 0.4, ui 1.1, build 2.3, render 7.2, slowest frame 217; 475 ticks in 10.0 s; 0 agents; last frame: 28 renderables, 0 instances drawn, GPU 16.2 ms
+12-27 09:39:42.967 16429 16487 I GameEngine: 59.9 fps; ms a frame: update 0.4, ui 1.1, build 2.3, render 2.7, slowest frame 24; 600 ticks in 10.0 s; 0 agents; last frame: 28 renderables, 0 instances drawn, GPU 12.1 ms
+12-27 09:39:52.969 16429 16487 I GameEngine: 59.8 fps; ms a frame: update 0.4, ui 1.1, build 2.3, render 2.7, slowest frame 25; 600 ticks in 10.0 s; 0 agents; last frame: 28 renderables, 0 instances drawn, GPU 16.9 ms

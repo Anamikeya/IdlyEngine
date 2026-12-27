@@ -1,0 +1,42 @@
+The scene: 50 scripts, 500 instances. The committed code:
+CPU load before: 47 %
+run 1, whole_run: the panel 0.0568 ms a frame over 7232 frames; 0.2351 ms in the 60 that made its rows again; longest frame 0.6732 ms, 1 over 0.5 ms; scripts 2.846 ms a tick
+run 1, last_seconds: the panel 0.0564 ms a frame over 7230 frames; 0.2662 ms in the 60 that made its rows again; longest frame 0.4043 ms, 0 over 0.5 ms; scripts 2.812 ms a tick
+run 2, whole_run: the panel 0.0562 ms a frame over 7211 frames; 0.2388 ms in the 60 that made its rows again; longest frame 0.4420 ms, 0 over 0.5 ms; scripts 2.840 ms a tick
+run 2, last_seconds: the panel 0.0568 ms a frame over 7256 frames; 0.2798 ms in the 60 that made its rows again; longest frame 0.3931 ms, 0 over 0.5 ms; scripts 2.830 ms a tick
+run 3, whole_run: the panel 0.0565 ms a frame over 7207 frames; 0.2325 ms in the 60 that made its rows again; longest frame 0.3634 ms, 0 over 0.5 ms; scripts 2.819 ms a tick
+run 3, last_seconds: the panel 0.0571 ms a frame over 7160 frames; 0.2770 ms in the 60 that made its rows again; longest frame 0.3832 ms, 0 over 0.5 ms; scripts 2.867 ms a tick
+run 4, whole_run: the panel 0.0564 ms a frame over 7197 frames; 0.2405 ms in the 60 that made its rows again; longest frame 0.3215 ms, 0 over 0.5 ms; scripts 2.821 ms a tick
+run 4, last_seconds: the panel 0.0569 ms a frame over 7256 frames; 0.2735 ms in the 60 that made its rows again; longest frame 0.3694 ms, 0 over 0.5 ms; scripts 2.824 ms a tick
+run 5, whole_run: the panel 0.0566 ms a frame over 7176 frames; 0.2305 ms in the 60 that made its rows again; longest frame 0.4050 ms, 0 over 0.5 ms; scripts 2.827 ms a tick
+run 5, last_seconds: the panel 0.0569 ms a frame over 7169 frames; 0.2726 ms in the 60 that made its rows again; longest frame 0.4041 ms, 0 over 0.5 ms; scripts 2.862 ms a tick
+whole_run, medians: 0.0565 ms a frame, 0.2351 ms a frame that makes the rows again, longest 0.4050 (0.3215 to 0.6732); over 0.5 ms: 1 of 36023 frames
+last_seconds, medians: 0.0569 ms a frame, 0.2735 ms a frame that makes the rows again, longest 0.3931 (0.3694 to 0.4043); over 0.5 ms: 0 of 36071 frames
+CPU load after: 50 %
+
+The rows alone, without the window: editor_script_tests.exe --run the_script_performance_panel_makes_its_rows_in_time, three times
+whole run: 0.100 ms a refresh (median of 41)
+last ticks: 0.132 ms a refresh (median of 41)
+[PASS] the_script_performance_panel_makes_its_rows_in_time (534.69 ms)
+whole run: 0.100 ms a refresh (median of 41)
+last ticks: 0.131 ms a refresh (median of 41)
+[PASS] the_script_performance_panel_makes_its_rows_in_time (533.25 ms)
+whole run: 0.101 ms a refresh (median of 41)
+last ticks: 0.131 ms a refresh (median of 41)
+[PASS] the_script_performance_panel_makes_its_rows_in_time (526.22 ms)
+
+Just before, the same code but for the least width of the table (880 instead of 840):
+CPU load before: 49 %
+run 1, whole_run: the panel 0.0565 ms a frame over 7274 frames; 0.2351 ms in the 60 that made its rows again; longest frame 0.3301 ms, 0 over 0.5 ms; scripts 2.814 ms a tick
+run 1, last_seconds: the panel 0.0569 ms a frame over 7214 frames; 0.2728 ms in the 60 that made its rows again; longest frame 0.4316 ms, 0 over 0.5 ms; scripts 2.835 ms a tick
+run 2, whole_run: the panel 0.0564 ms a frame over 7183 frames; 0.2339 ms in the 60 that made its rows again; longest frame 0.3350 ms, 0 over 0.5 ms; scripts 2.847 ms a tick
+run 2, last_seconds: the panel 0.0567 ms a frame over 7136 frames; 0.2843 ms in the 60 that made its rows again; longest frame 0.4933 ms, 0 over 0.5 ms; scripts 2.840 ms a tick
+run 3, whole_run: the panel 0.0562 ms a frame over 7181 frames; 0.2323 ms in the 60 that made its rows again; longest frame 0.4080 ms, 0 over 0.5 ms; scripts 2.820 ms a tick
+run 3, last_seconds: the panel 0.0564 ms a frame over 7188 frames; 0.2711 ms in the 60 that made its rows again; longest frame 0.3818 ms, 0 over 0.5 ms; scripts 2.847 ms a tick
+run 4, whole_run: the panel 0.0560 ms a frame over 7166 frames; 0.2266 ms in the 60 that made its rows again; longest frame 0.3209 ms, 0 over 0.5 ms; scripts 2.827 ms a tick
+run 4, last_seconds: the panel 0.0567 ms a frame over 7182 frames; 0.2701 ms in the 60 that made its rows again; longest frame 0.3592 ms, 0 over 0.5 ms; scripts 2.826 ms a tick
+run 5, whole_run: the panel 0.0562 ms a frame over 7216 frames; 0.2369 ms in the 60 that made its rows again; longest frame 0.3839 ms, 0 over 0.5 ms; scripts 2.851 ms a tick
+run 5, last_seconds: the panel 0.0563 ms a frame over 7225 frames; 0.2758 ms in the 60 that made its rows again; longest frame 0.3598 ms, 0 over 0.5 ms; scripts 2.819 ms a tick
+whole_run, medians: 0.0562 ms a frame, 0.2339 ms a frame that makes the rows again, longest 0.3350 (0.3209 to 0.4080); over 0.5 ms: 0 of 36020 frames
+last_seconds, medians: 0.0567 ms a frame, 0.2728 ms a frame that makes the rows again, longest 0.3818 (0.3592 to 0.4933); over 0.5 ms: 0 of 35945 frames
+CPU load after: 23 %

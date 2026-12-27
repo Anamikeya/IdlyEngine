@@ -964,3 +964,1121 @@ return S
 	ENGINE_CHECK_EQ(first, second);
 	ENGINE_CHECK_EQ(first_used, second_used);
 }
+
+// Lua runs a __gc function with hooks off, so a loop in one hung the editor for good (Milestone 13, slice gc). Every way
+// a script has to set one is refused with the reason, and none it tried ever runs. The functions here only count, so a
+// way that opens again fails this test and hangs nothing.
+ENGINE_TEST(scripts_cannot_set_a_finalizer)
+{
+	const Scripts scripts{{"/Game/Scripts/Finalizers", R"lua(local S = {}
+local ran = 0
+local function finalizer() ran = ran + 1 end
+local ways = {
+	{"setmetatable", function() setmetatable({}, {__gc = finalizer}) end},
+	{"a placeholder", function() local m = {__gc = true} setmetatable({}, m) m.__gc = finalizer end},
+	{"false", function() local m = {__gc = false} setmetatable({}, m) m.__gc = finalizer end},
+	{"rawset", function() local m = {} rawset(m, "__gc", finalizer) setmetatable({}, m) end},
+	{"added, then set again", function() local m = {} local t = setmetatable({}, m) m.__gc = finalizer setmetatable(t, m) end},
+	{"with __metatable", function() setmetatable({}, {__gc = finalizer, __metatable = "locked"}) end},
+	{"a library function", function() setmetatable({}, {__gc = table.concat, __len = finalizer}) end},
+	{"a coroutine", function() coroutine.wrap(function() setmetatable({}, {__gc = finalizer}) end)() end},
+	{"loaded text", function() load("local f = ... setmetatable({}, {__gc = f})", "t", "t", {setmetatable = setmetatable})(finalizer) end},
+	{"Asset's metatable", function() getmetatable(Asset("a")).__gc = finalizer end},
+	{"Asset's, to nil", function() getmetatable(Asset("a")).__gc = nil end},
+	{"Asset's, by a variable", function() local key = "__" .. "gc" getmetatable(Asset("a"))[key] = finalizer end},
+	{"Asset's, by rawset", function() rawset(getmetatable(Asset("a")), "__gc", finalizer) end},
+	{"Asset's, as globals", function() local _ENV = getmetatable(Asset("a")) __gc = finalizer end},
+	{"Asset's, as an upvalue's", function() local _ENV = getmetatable(Asset("a")) local function set() __gc = finalizer end set() end},
+	{"Asset's, by __newindex", function() setmetatable({}, {__newindex = getmetatable(Asset("a"))}).__gc = finalizer end},
+	{"Vec3's metatable", function() getmetatable(Vec3()).__gc = finalizer end},
+	{"Vec3's, by __newindex", function() setmetatable({}, {__newindex = getmetatable(Vec3())}).__gc = finalizer end},
+	{"Color's metatable", function() getmetatable(Color()).__gc = finalizer end},
+	{"Quat's metatable", function() getmetatable(Quat.from_euler(0, 0, 0)).__gc = finalizer end},
+	{"Entity's metatable", function() getmetatable(Entity()).__gc = finalizer end},
+	{"the string metatable", function() getmetatable("").__gc = finalizer end},
+	{"the Asset type", function() Asset.__gc = finalizer end},
+	{"the Vec3 type", function() Vec3.__gc = finalizer end},
+	{"the Vec3 type, by rawset", function() rawset(Vec3, "__gc", finalizer) end},
+	{"the Asset type's metatable", function() getmetatable(Asset).__gc = finalizer end},
+	{"the Asset type's __newindex", function() getmetatable(Asset).__newindex(Asset, "__gc", finalizer) end},
+	{"an instance's metatable", function() getmetatable(S.instance).__gc = finalizer end},
+}
+function S:start()
+	S.instance = self
+	local open, storages = {}, 0
+	-- sol2's storage behind each type is a global too (another global of sol2's is a userdata with no metatable).
+	for name, value in pairs(_G) do
+		if type(value) == "userdata" and getmetatable(value) then
+			storages = storages + 1
+			ways[#ways + 1] = {"storage " .. storages, function() getmetatable(value).__gc = finalizer end}
+		end
+	end
+	for _, way in ipairs(ways) do
+		local ok, why = pcall(way[2])
+		if ok or not string.find(tostring(why), "scripts cannot set __gc: Lua runs a finalizer outside the instruction budget", 1, true) then
+			open[#open + 1] = way[1] .. " (" .. tostring(why) .. ")"
+		end
+	end
+	self.open = table.concat(open, ", ")
+	self.ways, self.storages = #ways, storages
+end
+function S:tick()
+	for i = 1, 100 do local a, v, c, e = Asset("/Game/A" .. i), Vec3(i, 0, 0), Color(), Entity() end
+	collectgarbage() collectgarbage()
+	self.ran = ran
+end
+return S
+)lua"},
+		{"/Game/Scripts/Plain", "local S = {}\nfunction S:start()\n\tsetmetatable({}, {__gc = function() end})\nend\nreturn S\n"}};
+	{
+		ScriptRuntime runtime(memory_loader(scripts));
+		ENGINE_REQUIRE(runtime.attach(1, "/Game/Scripts/Finalizers"));
+		ENGINE_REQUIRE(runtime.call(1, "start"));
+		ENGINE_REQUIRE(runtime.attach(2, "/Game/Scripts/Finalizers")); // Gets the metatable the first one tried to change.
+		runtime.detach(2);
+		ENGINE_REQUIRE(runtime.call(1, "tick"));
+		ENGINE_CHECK(runtime.take_errors().empty());
+		const auto open = runtime.field(1, "open");
+		ENGINE_REQUIRE(open && std::holds_alternative<std::string>(*open));
+		ENGINE_CHECK_EQ(std::get<std::string>(*open), std::string());
+		ENGINE_CHECK_NEAR(number_field(runtime, 1, "ran"), 0.0, 0);
+		ENGINE_CHECK(number_field(runtime, 1, "storages") >= 5); // Vec3, Color, Quat, Entity and Asset.
+		ENGINE_CHECK(number_field(runtime, 1, "ways") >= 33);
+
+		// Uncaught, it is an ordinary script error, at its line.
+		ENGINE_REQUIRE(runtime.attach(3, "/Game/Scripts/Plain"));
+		ENGINE_CHECK(!runtime.call(3, "start"));
+		const auto errors = runtime.take_errors();
+		ENGINE_REQUIRE(errors.size() == 1);
+		ENGINE_CHECK(contains(errors[0].message, "scripts cannot set __gc"));
+		ENGINE_CHECK_EQ(errors[0].script, std::string("/Game/Scripts/Plain"));
+		ENGINE_CHECK_EQ(errors[0].line, 3);
+	}
+	// Closing the runtime finalizes everything left, and that ended.
+}
+
+// What the refusal leaves alone: every other field of every metatable, setmetatable's own checks, and a __gc in a table
+// that is no metatable, or is added to one in use, where Lua never calls it.
+ENGINE_TEST(metatables_otherwise_work_as_before)
+{
+	const Scripts scripts{{"/Game/Scripts/Meta", R"lua(local S = {}
+local wrong = {}
+local function check(name, ok) if not ok then wrong[#wrong + 1] = name end end
+local function fails(text, f, ...)
+	local ok, why = pcall(f, ...)
+	return not ok and string.find(why, text, 1, true) ~= nil
+end
+function S:start()
+	local Base = {hello = function() return "base" end}
+	Base.__index = Base
+	local t = {}
+	check("returns its table", setmetatable(t, Base) == t)
+	check("inherits", t.hello() == "base" and getmetatable(t) == Base)
+	check("takes it off", getmetatable(setmetatable(t, nil)) == nil and t.hello == nil)
+	check("protected", getmetatable(setmetatable(t, {__metatable = "mine"})) == "mine"
+		and fails("cannot change a protected metatable", setmetatable, t, {}))
+	check("needs a table", fails("bad argument #1", setmetatable, 1, {}) and fails("table expected", setmetatable, 1, {}))
+	check("needs nil or a table", fails("bad argument #2", setmetatable, {}, 1) and fails("nil or table expected", setmetatable, {}))
+	check("no __gc by __index", setmetatable({}, setmetatable({}, {__index = {__gc = print}})) ~= nil)
+
+	-- A plain table's field, and one added too late, which Lua never calls.
+	local ran = false
+	local plain, late = {__gc = 1}, {}
+	setmetatable({}, late)
+	late.__gc = function() ran = true end
+	collectgarbage() collectgarbage()
+	check("a plain field", plain.__gc == 1 and not ran)
+
+	-- The library tables and the globals are no metatables: a __gc is a plain field there too.
+	for name, library in pairs({_G = _G, string = string, math = math, table = table, coroutine = coroutine, utf8 = utf8, log = log}) do
+		check(name .. "'s field", pcall(function() library.__gc = 5 end) and library.__gc == 5)
+		library.__gc = nil
+	end
+
+	-- The engine's metatables: a field that is there, a new one, and removing it; by name, by variable and raw.
+	local asset, vector = getmetatable(Asset("a")), getmetatable(Vec3())
+	local was = asset.__tostring
+	asset.__tostring = function(a) return "<" .. a.name .. ">" end
+	check("replaces a field", tostring(Asset("door")) == "<door>")
+	local key = "__tostring"
+	asset[key] = was
+	check("puts it back", tostring(Asset("door")) == "Asset(door)")
+	check("adds a field", fails("attempt to call", function() return Vec3()() end))
+	vector.__call = function(v, n) return v.x + n end
+	check("adds a field", Vec3(1, 0, 0)(2) == 3)
+	rawset(vector, "__call", nil)
+	check("removes it", fails("attempt to call", function() return Vec3()() end))
+	getmetatable("").__index.shout = function(s) return s:upper() .. "!" end
+	check("a string method", ("hey"):shout() == "HEY!")
+	string.shout = nil
+	getmetatable("").__add = function(a, b) return a .. b end
+	check("a string operator", ("a" + "b") == "ab")
+	getmetatable("").__add = nil
+	getmetatable(self).__call = function(s) return s.entity.id end
+	check("an instance's metatable", self() == 1)
+	Vec3.sum = function(v) return v.x + v.y + v.z end
+	check("a type's method", Vec3(1, 2, 3):sum() == 6)
+	-- A full field written through another table's __newindex.
+	setmetatable({}, {__newindex = asset}).__tostring = function() return "through" end
+	check("through __newindex", tostring(Asset("a")) == "through")
+	asset.__tostring = was
+	-- Integer and other keys of a locked table.
+	vector[1], vector[2.5], vector[true] = "one", "two and a half", "yes"
+	check("other keys", vector[1] == "one" and vector[2.5] == "two and a half" and vector[true] == "yes")
+	vector[1], vector[2.5], vector[true] = nil, nil, nil
+	check("operators", Vec3(1, 2, 3) + Vec3(1, 1, 1) == Vec3(2, 3, 4) and Asset("a") == Asset("a"))
+	self.wrong = table.concat(wrong, ", ")
+end
+return S
+)lua"}};
+	ScriptRuntime runtime(memory_loader(scripts));
+	ENGINE_REQUIRE(runtime.attach(1, "/Game/Scripts/Meta"));
+	ENGINE_CHECK(runtime.call(1, "start"));
+	for (const auto& error : runtime.take_errors()) {
+		std::printf("%s\n", error.located().c_str());
+		ENGINE_CHECK(false);
+	}
+	const auto wrong = runtime.field(1, "wrong");
+	ENGINE_REQUIRE(wrong && std::holds_alternative<std::string>(*wrong));
+	ENGINE_CHECK_EQ(std::get<std::string>(*wrong), std::string());
+}
+
+// The engine's own finalizers trust what they are given, so a script that called one by hand crashed the game (Milestone
+// 13, slice crash; docs/evidence/m13-gc). Every one a script reaches refuses, whatever it is given and however it is
+// called, and the values it was called with go on as before. A way that opens again crashes this test's process.
+ENGINE_TEST(scripts_cannot_call_a_finalizer)
+{
+	const Scripts scripts{{"/Game/Scripts/ByHand", R"lua(local S = {}
+local found, seen = {}, {}
+-- Every __gc of a table, a metatable or a value that a script gets to from here.
+local function walk(value)
+	local kind = type(value)
+	if kind ~= "table" and kind ~= "userdata" or seen[value] then return end
+	seen[value] = true
+	if kind == "table" then
+		local finalizer = rawget(value, "__gc")
+		if finalizer then found[#found + 1] = finalizer end
+		for _, inner in next, value do walk(inner) end
+	end
+	walk(getmetatable(value))
+end
+function S:start()
+	local name = string.rep("/Game/A name too long to be kept inside the string ", 3)
+	local asset, storage = Asset(name)
+	for _, value in ipairs({_G, Vec3(), Color(), Quat(), Entity(), asset, self, ""}) do walk(value) end
+	for _, value in pairs(_G) do if type(value) == "userdata" and getmetatable(value) then storage = value end end
+	local open, refused = {}, 0
+	local function try(what, f, ...)
+		local ok, why = pcall(f, ...)
+		if not ok and string.find(tostring(why), "scripts cannot call __gc", 1, true) then refused = refused + 1
+		else open[#open + 1] = what .. " (" .. tostring(why) .. ")" end
+	end
+	found[#found + 1] = asset.__gc -- Through sol2, as a field of the value.
+	for i, finalizer in ipairs(found) do
+		try(i .. " of nothing", finalizer)
+		for _, value in ipairs({asset, Vec3(1, 2, 3), Color(), Quat(), self.entity, storage, {}, "text", 5, print, coroutine.create(print)}) do
+			try(i .. " of a " .. type(value), finalizer, value)
+			try(i .. " of a " .. type(value) .. " again", finalizer, value)
+		end
+		try(i .. " in a coroutine", coroutine.wrap(finalizer), asset)
+		try(i .. " by __index", function() return setmetatable({}, {__index = finalizer}).x end)
+		try(i .. " by __close", function() local x <close> = setmetatable({}, {__close = finalizer}) end)
+		try(i .. " by a sort", table.sort, {3, 2, 1}, finalizer)
+	end
+	collectgarbage() collectgarbage()
+	self.open, self.found, self.refused = table.concat(open, ", "), #found, refused
+	self.unharmed = asset.name == name and tostring(Vec3(1, 2, 3)) == "Vec3(1, 2, 3)" and tostring(Asset("b")) == "Asset(b)"
+		and tostring(Color(1, 0, 0)) == "Color(1, 0, 0, 1)" and tostring(Quat()) == "Quat(0, 0, 0, 1)" and self.entity.id == 1
+end
+return S
+)lua"}};
+	ScriptRuntime runtime(memory_loader(scripts));
+	ENGINE_REQUIRE(runtime.attach(1, "/Game/Scripts/ByHand"));
+	runtime.call(1, "start");
+	for (const auto& error : runtime.take_errors()) {
+		std::printf("%s\n", error.located().c_str());
+		ENGINE_CHECK(false);
+	}
+	const auto open = runtime.field(1, "open");
+	ENGINE_REQUIRE(open && std::holds_alternative<std::string>(*open));
+	ENGINE_CHECK_EQ(std::get<std::string>(*open), std::string());
+	const double found = number_field(runtime, 1, "found"), refused = number_field(runtime, 1, "refused");
+	ENGINE_CHECK_NEAR(found, 7.0, 0); // Asset's, twice, and those of the storage behind each of the five types.
+	ENGINE_CHECK_NEAR(refused, found * 27, 0);
+	ENGINE_CHECK(bool_field(runtime, 1, "unharmed"));
+}
+
+// sol2 keeps the storage behind each type, and the function it calls with a C++ exception, among the globals, which
+// scripts have as _G. A storage taken from there was destroyed while its type still used it, and an address in the
+// function's place was called. A script may do what it likes with them now.
+ENGINE_TEST(scripts_cannot_take_sol2s_own_values_away)
+{
+	const char* takes[] = {
+		"G[key] = nil", "G[key] = false", "rawset(G, key, nil)", "G[key] = {}", "G[key] = Vec3()", "G[key] = other",
+		"G[key], other = other, value", "setmetatable(G, {__mode = 'v'})", "setmetatable(G, {__mode = 'kv'})"};
+	Scripts scripts;
+	for (std::size_t i = 0; i < std::size(takes); ++i)
+		scripts["/Game/Scripts/Takes" + std::to_string(i)] = std::string(R"lua(local S = {}
+function S:start()
+	local G, Vec3, Color, Quat, Asset, pairs, pcall = _G, Vec3, Color, Quat, Asset, pairs, pcall -- A weak _G lets go of them.
+	local require, string, getmetatable, setmetatable, collectgarbage = require, string, getmetatable, setmetatable, collectgarbage
+	local other, taken, addresses, seen = nil, 0, 0, {[G] = true}
+	-- Every userdata without a metatable is a bare address. The exception's function is one; a script finds no other.
+	local function walk(value)
+		if type(value) == "userdata" and not getmetatable(value) then addresses = addresses + 1 end
+		if type(value) ~= "table" and type(value) ~= "userdata" or seen[value] then return end
+		seen[value] = true
+		if type(value) == "table" then for key, inner in next, value do walk(key) walk(inner) end end
+		walk(getmetatable(value))
+	end
+	for _, value in pairs({Vec3, Color, Quat, Entity, Asset, Vec3(), Color(), Quat(), Entity(), Asset(), engine, log, self, S}) do walk(value) end
+	for key, value in pairs(G) do
+		if type(value) == "userdata" then
+			taken = taken + 1
+			)lua") + takes[i] + R"lua(
+			other = other or value
+		end
+	end
+	-- Enough cycles, and texts of every size a storage can have, to take the memory of one that went.
+	local texts = {}
+	for round = 1, 5 do
+		collectgarbage()
+		for size = 100, 1600 do texts[#texts + 1] = string.rep("x", size) .. round end
+	end
+	local ok, why = pcall(require, "/Game/Scripts/Nowhere")
+	Vec3.sum = function(v) return v.x + v.y + v.z end
+	self.taken, self.addresses = taken, addresses
+	self.works = not ok and string.find(why, 'require "/Game/Scripts/Nowhere": ', 1, true) ~= nil
+		and Vec3(1, 2, 3):sum() == 6 and Vec3(3, 4, 0):length() == 5 and Asset("b").name == "b" and Color(1, 0, 0).r == 1
+		and Quat():rotate(Vec3(1, 0, 0)) == Vec3(1, 0, 0) and self.entity.id == 1
+end
+return S
+)lua";
+	for (std::size_t i = 0; i < std::size(takes); ++i) {
+		ScriptRuntime runtime(memory_loader(scripts));
+		ENGINE_REQUIRE(runtime.attach(1, "/Game/Scripts/Takes" + std::to_string(i)));
+		const bool started = runtime.call(1, "start");
+		if (!started || !bool_field(runtime, 1, "works")) std::printf("after %s\n", takes[i]);
+		for (const auto& error : runtime.take_errors()) std::printf("%s\n", error.located().c_str());
+		ENGINE_CHECK(started);
+		ENGINE_CHECK_NEAR(number_field(runtime, 1, "taken"), 6.0, 0); // Five storages, and the exception's function.
+		ENGINE_CHECK_NEAR(number_field(runtime, 1, "addresses"), 0.0, 0);
+		ENGINE_CHECK(bool_field(runtime, 1, "works"));
+	}
+	// Closing each runtime destroyed the storages, those the script let go of too.
+}
+
+// sol2 looks its exception function up among the globals inside a C++ catch block. An __index a script gave _G ran there, and
+// one that raised another engine error put exception inside exception until the native stack ended, long before Lua's own
+// limit. The lookup is raw now (lua_budget.cmake, lapi.c).
+ENGINE_TEST(an_index_on_the_globals_is_not_called_for_an_engine_error)
+{
+	const Scripts scripts{{"/Game/Scripts/Globals", R"lua(local S = {}
+function S:start()
+	local none, G, pcall, require, string, pairs, type, setmetatable = Entity(), _G, pcall, require, string, pairs, type, setmetatable
+	local calls, raises = 0, nil
+	setmetatable(G, {__index = function() calls = calls + 1 return raises() end})
+	for key in pairs(G) do if type(key) == "string" and string.sub(key, 1, 4) == "sol." then G[key] = nil end end
+	raises = function() return none:param("speed") end
+	local ok, why = pcall(raises)
+	self.engine_error = not ok and why or "none"
+	raises = function() return require("Nowhere") end
+	ok, why = pcall(raises)
+	self.require_error = not ok and why or "none"
+	self.calls = calls
+	raises = function() return "found" end
+	self.of_a_script = nothing_of_this_name -- A script's own read of a global still asks.
+end
+return S
+)lua"}};
+	ScriptRuntime runtime(memory_loader(scripts));
+	ENGINE_REQUIRE(runtime.attach(1, "/Game/Scripts/Globals"));
+	ENGINE_CHECK(runtime.call(1, "start"));
+	for (const auto& error : runtime.take_errors()) std::printf("%s\n", error.located().c_str());
+	const auto text = [&](const char* name) {
+		const auto value = runtime.field(1, name);
+		return value && std::holds_alternative<std::string>(*value) ? std::get<std::string>(*value) : std::string("no text");
+	};
+	const std::string engine_error = text("engine_error"), require_error = text("require_error"), of_a_script = text("of_a_script");
+	ENGINE_CHECK(engine_error.find("this needs a running game") != std::string::npos);
+	ENGINE_CHECK(require_error.find("require \"Nowhere\"") != std::string::npos);
+	ENGINE_CHECK_EQ(of_a_script, std::string("found"));
+	ENGINE_CHECK_NEAR(number_field(runtime, 1, "calls"), 0.0, 0);
+}
+
+// Lua clears the key of a weak table only in the cycle after the one that finalized it, so a script can still find a
+// value whose finalizer ran, and keep it. An Asset is Asset() then. (It was a destroyed one before, whose name Windows'
+// library still reads as empty and others need not. So one of them has an id, as a scene's has: that shows it here too.)
+ENGINE_TEST(a_finalized_asset_a_script_still_finds_is_an_empty_one)
+{
+	const Scripts scripts{{"/Game/Scripts/Weak", R"lua(local S = {}
+S.properties = {sound = Asset()}
+function S:start()
+	local weak, kept, wrong = setmetatable({}, {__mode = "k"}), {}, 0
+	for i = 1, 200 do weak[Asset("/Game/A long name, which is on the heap, of asset " .. i)] = {Asset("/Game/And one that hangs on it, as long, " .. i)} end
+	(function() weak[self.sound] = {self.sound} self.sound = nil end)() -- Last, so that no cycle before the next clears it.
+	collectgarbage()
+	for asset, held in pairs(weak) do kept[#kept + 1] = asset kept[#kept + 1] = held[1] end
+	for i = 1, 500 do local a = Asset("/Game/Another long name, which is on the heap " .. i) end
+	collectgarbage() collectgarbage()
+	for _, asset in ipairs(kept) do
+		if asset.name ~= "" or asset ~= Asset() or tostring(asset) ~= "Asset(none)" then wrong = wrong + 1 end
+	end
+	self.kept, self.wrong = #kept, wrong
+end
+return S
+)lua"}};
+	ScriptRuntime runtime(memory_loader(scripts));
+	const PropertyOverride sound{"sound", AssetRef{7, "/Game/Sounds/A long name, which is on the heap"}};
+	ENGINE_REQUIRE(runtime.attach(1, "/Game/Scripts/Weak", std::span(&sound, 1)));
+	ENGINE_CHECK(runtime.call(1, "start"));
+	ENGINE_CHECK(runtime.take_errors().empty());
+	ENGINE_CHECK(number_field(runtime, 1, "kept") > 0);
+	ENGINE_CHECK_NEAR(number_field(runtime, 1, "wrong"), 0.0, 0);
+}
+
+// Writing to a type itself (Vec3.sum = f) is a script's right, and three things about it crashed: a function taken from
+// the type before it was replaced, a write by a coroutine that is gone, and a key whose __eq raises an error.
+ENGINE_TEST(a_type_can_be_written_to_in_any_way)
+{
+	const Scripts scripts{{"/Game/Scripts/Types", R"lua(local S = {}
+local wrong = {}
+local function check(name, ok) if not ok then wrong[#wrong + 1] = name end end
+local function churn()
+	for i = 1, 500 do local a = Asset("/Game/Another long name, which is on the heap " .. i) end
+	collectgarbage() collectgarbage()
+end
+-- Takes freed memory again: a coroutine's with texts of its size, a method's with the names of new fields.
+local texts = {}
+local function overwrite()
+	churn()
+	for i = 1, 3000 do texts[i] = string.rep("x", 100 + i % 200) .. i end
+	for i = 1, 300 do Color[string.format("a_new_field_%04d", i)] = i end
+end
+function S:start()
+	-- The engine's own methods, replaced many times and used all the while.
+	local length, children, e = Vec3().length, self.entity.valid ~= nil and getmetatable(self.entity).children, self.entity
+	for i = 1, 50 do
+		Vec3.length = function() return i end
+		Entity.children = function() return i end
+	end
+	overwrite()
+	check("the new one", Vec3(3, 4, 0):length() == 50 and e:children() == 50)
+	check("the old one", length(Vec3(3, 4, 0)) == 5)
+	local ok, why = pcall(children, e) -- It asks for the world, which this runtime has not: the engine's own answer.
+	check("the old one with the runtime in it", not ok and string.find(why, "this needs a running game", 1, true) ~= nil)
+	-- A script's own, taken as a value gives it, then replaced.
+	Vec3.twice = function(v) return v.x * 2 end
+	local twice = Vec3().twice
+	for i = 1, 50 do Vec3.twice = function() return i end end
+	overwrite()
+	check("a script's old one", twice(Vec3(4, 0, 0)) == 8 and Vec3():twice() == 50)
+	Vec3.gone = function(v) Vec3.gone = nil churn() return v.x end
+	check("one that replaces itself", Vec3(7, 0, 0):gone() == 7)
+
+	-- What a script wrote and wrote over is let go: kept, it would fill the memory and end the program.
+	local written, left = setmetatable({}, {__mode = "k"}), 0
+	for i = 1, 200 do
+		local value = {}
+		written[value], Vec3.changing = true, value
+	end
+	collectgarbage() collectgarbage()
+	for _ in pairs(written) do left = left + 1 end
+	check("a script's old ones are let go: " .. left, left <= 2)
+
+	-- Written in coroutines that end.
+	for i = 1, 50 do coroutine.wrap(function() Vec3["from" .. i % 10] = function(v) return v.x + i end end)() end
+	overwrite()
+	check("written in a coroutine", Vec3(1, 0, 0):from3() == 44)
+	-- The same through a value. Of a nil sol2 kept only the coroutine.
+	local function in_coroutines(write)
+		for i = 1, 100 do coroutine.wrap(write)(i) end
+		overwrite()
+	end
+	Entity.target = false
+	in_coroutines(function() e.target = nil end)
+	check("a nil through a value", e.target == nil)
+	e.target = 5
+	check("written again", e.target == 5 and self.entity.target == 5 and Entity().target == 5)
+	for i = 1, 100 do Vec3["shared" .. i] = i end
+	in_coroutines(function(i) Vec3()["shared" .. i] = nil end)
+	for i = 1, 100 do Vec3()["shared" .. i] = i * 2 end
+	check("many, written again", Vec3().shared7 == 14 and Vec3.shared100 == 200)
+	-- sol2 makes these two the target of every write to a field that is not there.
+	Vec3.__newindex = function() end
+	in_coroutines(function() Vec3().nothing = nil end)
+	check("a nil by __newindex", pcall(function() Vec3().nothing = 5 end))
+
+	-- Keys that are no text.
+	for i = 1, 40 do Color[i] = i * i end
+	Color[1.5], Color[true] = "half", "yes"
+	check("numbers and booleans", Color[7] == 49 and Color()[7] == 49 and Color[1.5] == "half" and Color[true] == "yes")
+	local meta = {__eq = function() error("unequal") end}
+	local refused = 0
+	for i = 1, 40 do
+		for _, key in ipairs({setmetatable({}, meta), {}, Color(), Vec3()}) do
+			local ok, why = pcall(function() Color[key] = i end)
+			if not ok and string.find(why, "cannot be the key of a field of a type", 1, true) then refused = refused + 1 end
+			check("reading one", Color[key] == nil)
+		end
+	end
+	check("keys with an __eq: " .. refused, refused == 160)
+
+	-- Last: from here a write to Color itself goes nowhere else.
+	Color["__sol.static_new_index"] = function() end
+	for i = 1, 100 do coroutine.wrap(function() Color.nothing = nil end)() end
+	churn()
+	for i = 1, 3000 do texts[i] = string.rep("y", 100 + i % 200) .. i end
+	check("a nil by a type's own", pcall(function() Color.nothing = 5 end))
+	self.wrong = table.concat(wrong, ", ")
+end
+return S
+)lua"}};
+	ScriptRuntime runtime(memory_loader(scripts));
+	ENGINE_REQUIRE(runtime.attach(1, "/Game/Scripts/Types"));
+	ENGINE_CHECK(runtime.call(1, "start"));
+	for (const auto& error : runtime.take_errors()) std::printf("%s\n", error.located().c_str());
+	const auto wrong = runtime.field(1, "wrong");
+	ENGINE_REQUIRE(wrong && std::holds_alternative<std::string>(*wrong));
+	ENGINE_CHECK_EQ(std::get<std::string>(*wrong), std::string());
+	// Closing the runtime destroys what was replaced, and that ended too.
+}
+
+// A closing variable's __close counts against the budget, also after the budget stopped the call it is in, and in a
+// coroutine, where Lua left the hook off after an error raised in it (found by slice gc: such a loop hung as a __gc's
+// did). Each __close here would end by itself, far past the budget, so a hole fails the test and hangs nothing.
+ENGINE_TEST(closing_functions_are_stopped_by_the_budget)
+{
+	const auto script = [](const char* body) {
+		return std::string("local S = {}\nfunction S:start()\n\tS.closed = 0\n"
+			"\tlocal function closing() return setmetatable({}, {__close = function() S.closed = S.closed + 1 for i = 1, 30000000 do end S.finished = true end}) end\n\t")
+			+ body + "\nend\nfunction S:look() self.closed, self.finished = S.closed, S.finished == true end\nS.on_stop = S.look\nreturn S\n";
+	};
+	const Scripts scripts{
+		{"/Game/Scripts/Plain", script("local x <close> = closing()")},
+		{"/Game/Scripts/Spent", script("local x <close> = closing() while true do end")},
+		{"/Game/Scripts/Caught", script("while true do pcall(function() local x <close> = closing() while true do end end) end")},
+		{"/Game/Scripts/Wrapped", script("coroutine.wrap(function() local x <close> = closing() while true do end end)()")},
+		{"/Game/Scripts/Library", script("coroutine.wrap(function() local x <close> = closing() string.rep(\"\", 1 << 62) end)()")},
+		{"/Game/Scripts/Suspended", script("local co = coroutine.create(function() local x <close> = closing() coroutine.yield() end)\n\tcoroutine.resume(co) coroutine.close(co)")},
+	};
+	for (const auto& [name, text] : scripts) {
+		ScriptRuntime runtime(memory_loader(scripts), RuntimeLimits{std::size_t{64} << 20, 100'000});
+		ENGINE_REQUIRE(runtime.attach(1, name));
+		ENGINE_REQUIRE(runtime.attach(2, name)); // Stopped instances are off: this one looks at what the first did.
+		ENGINE_CHECK(!runtime.call(1, "start"));
+		const auto errors = runtime.take_errors();
+		ENGINE_REQUIRE(errors.size() == 1);
+		if (!contains(errors[0].message, "took too long")) std::printf("%s: %s\n", name.c_str(), errors[0].message.c_str());
+		ENGINE_CHECK(contains(errors[0].message, "took too long: more than 100000 instructions in one call"));
+		ENGINE_CHECK(runtime.call(2, "on_stop"));
+		ENGINE_CHECK(number_field(runtime, 2, "closed") >= 1.0); // It did run.
+		ENGINE_CHECK(!bool_field(runtime, 2, "finished"));
+	}
+
+	// Stopped inside coroutine.resume and closed in a later call, with a budget of its own.
+	const Scripts later{{"/Game/Scripts/Later", R"lua(local S = {}
+function S:start()
+	S.co = coroutine.create(function()
+		local x <close> = setmetatable({}, {__close = function() S.closed = true for i = 1, 30000000 do end S.finished = true end})
+		while true do end
+	end)
+	coroutine.resume(S.co)
+end
+function S:tick() coroutine.close(S.co) end
+function S:on_stop() self.closed, self.finished = S.closed == true, S.finished == true end
+return S
+)lua"}};
+	ScriptRuntime runtime(memory_loader(later), RuntimeLimits{std::size_t{64} << 20, 100'000});
+	for (EntityId id = 1; id <= 3; ++id) ENGINE_REQUIRE(runtime.attach(id, "/Game/Scripts/Later"));
+	ENGINE_CHECK(!runtime.call(1, "start"));
+	ENGINE_CHECK(!runtime.call(2, "tick"));
+	const auto errors = runtime.take_errors();
+	ENGINE_REQUIRE(errors.size() == 2);
+	ENGINE_CHECK(contains(errors[1].message, "took too long"));
+	ENGINE_CHECK(runtime.call(3, "on_stop"));
+	ENGINE_CHECK(bool_field(runtime, 3, "closed"));
+	ENGINE_CHECK(!bool_field(runtime, 3, "finished"));
+}
+
+// The budget's error does not call the message handler a script gave xpcall: it is raised inside the count hook, with
+// hooks off, so a loop in the handler hung as a __gc's did (found in slice gc's review). A handler called for an ordinary
+// error runs with hooks on and counts. The handlers here would end by themselves, far past the budget.
+ENGINE_TEST(message_handlers_are_stopped_by_the_budget)
+{
+	const auto script = [](const char* body) {
+		return std::string("local S = {}\nfunction S:start()\n\tS.handled = 0\n"
+			"\tlocal function handler(e) S.handled = S.handled + 1 for i = 1, 30000000 do end S.finished = true return e end\n\t")
+			+ body + "\nend\nfunction S:on_stop() self.handled, self.finished = S.handled, S.finished == true end\nreturn S\n";
+	};
+	struct Case {
+		const char* name;
+		const char* body;
+		double handled;
+	};
+	const Case cases[] = {
+		{"/Game/Scripts/Loop", "xpcall(function() while true do end end, handler)", 0},
+		{"/Game/Scripts/Wrapped", "coroutine.wrap(function() xpcall(function() while true do end end, handler) end)()", 0},
+		{"/Game/Scripts/Library", "xpcall(function() string.rep(\"\", 1 << 62) end, handler)", 0},
+		{"/Game/Scripts/Again", "while true do xpcall(function() while true do end end, handler) end", 0},
+		// The sandbox's pcall passes the error on as an ordinary one, hooks on: the handler starts and is stopped.
+		{"/Game/Scripts/Inside", "xpcall(function() pcall(function() while true do end end) end, handler)", 1},
+		{"/Game/Scripts/Error", "xpcall(function() error(\"x\") end, handler)", 1},
+		{"/Game/Scripts/WrappedError", "coroutine.wrap(function() xpcall(function() error(\"x\") end, handler) end)()", 1},
+	};
+	for (const Case& one : cases) {
+		const Scripts scripts{{one.name, script(one.body)}};
+		ScriptRuntime runtime(memory_loader(scripts), RuntimeLimits{std::size_t{64} << 20, 100'000});
+		ENGINE_REQUIRE(runtime.attach(1, one.name));
+		ENGINE_REQUIRE(runtime.attach(2, one.name)); // Stopped instances are off: this one looks at what the first did.
+		ENGINE_CHECK(!runtime.call(1, "start"));
+		const auto errors = runtime.take_errors();
+		ENGINE_REQUIRE(errors.size() == 1);
+		if (!contains(errors[0].message, "took too long")) std::printf("%s: %s\n", one.name, errors[0].message.c_str());
+		ENGINE_CHECK(contains(errors[0].message, "took too long: more than 100000 instructions in one call"));
+		ENGINE_CHECK_EQ(errors[0].script, std::string(one.name)); // The place is still the script's.
+		ENGINE_CHECK(errors[0].line == 5);
+		ENGINE_CHECK(runtime.call(2, "on_stop"));
+		ENGINE_CHECK_NEAR(number_field(runtime, 2, "handled"), one.handled, 0);
+		ENGINE_CHECK(!bool_field(runtime, 2, "finished"));
+	}
+
+	// An ordinary error still reaches the handler, with its arguments and results.
+	const Scripts plain{{"/Game/Scripts/Plain", "local S = {}\nfunction S:start()\n"
+		"\tlocal ok, why = xpcall(function(a) error(a, 0) end, function(e) return e .. \"!\" end, \"boom\")\n"
+		"\tself.why, self.failed = why, not ok\nend\nreturn S\n"}};
+	ScriptRuntime runtime(memory_loader(plain));
+	ENGINE_REQUIRE(runtime.attach(1, "/Game/Scripts/Plain"));
+	ENGINE_CHECK(runtime.call(1, "start"));
+	const auto why = runtime.field(1, "why");
+	ENGINE_REQUIRE(why && std::holds_alternative<std::string>(*why));
+	ENGINE_CHECK_EQ(std::get<std::string>(*why), std::string("boom!"));
+	ENGINE_CHECK(bool_field(runtime, 1, "failed"));
+}
+
+// ---- What scripts cost (Milestone 13, slice 1a) ----
+
+namespace {
+
+// A clock the test moves: a microsecond a look, and more when something says so.
+std::chrono::nanoseconds test_time{0};
+std::chrono::nanoseconds test_clock() { return test_time += std::chrono::microseconds(1); }
+
+const ScriptProfile& profile_of(const ScriptCosts& costs, const std::string& script)
+{
+	const auto found = std::find_if(costs.scripts.begin(), costs.scripts.end(), [&](const auto& s) { return s.script == "/Game/Scripts/" + script; });
+	ENGINE_REQUIRE(found != costs.scripts.end());
+	return *found;
+}
+
+CallCost callback_of(const ScriptProfile& script, const std::string& callback)
+{
+	for (const auto& c : script.callbacks)
+		if (c.callback == callback) return c.cost;
+	return {};
+}
+
+CallCost cost_of(const ScriptRuntime& runtime, const std::string& script, const std::string& callback)
+{
+	const ScriptCosts costs = runtime.costs();
+	return callback_of(profile_of(costs, script), callback);
+}
+
+} // namespace
+
+// Lua's hook comes every 1,000 instructions, so the budget's count puts a short call at 0 or at 1,000. The recorder's is
+// exact, wherever in the thousand the call began, and also when long strings compared in a table lookup start the hook's
+// count again (engine_lua_charge_later).
+ENGINE_TEST(a_calls_instructions_are_exact_whatever_ran_before_it)
+{
+	const Scripts scripts{
+		{"/Game/Scripts/Empty", "local S = {}\nfunction S:tick() end\nreturn S\n"},
+		{"/Game/Scripts/Loop", "local S = { properties = { n = 0 } }\nfunction S:tick() for i = 1, self.n do end end\nreturn S\n"},
+		{"/Game/Scripts/Before", "local S = {}\nfunction S:tick(n) for i = 1, n do end end\nreturn S\n"},
+		// A lookup that compares two strings of 80,000 bytes, and work in the C library.
+		{"/Game/Scripts/Later", "local a, b = string.rep('a', 80000), string.rep('a', 80000)\nlocal t = { [a] = 1 }\nlocal S = {}\n"
+								"function S:tick()\n\tlocal sum = 0\n\tfor i = 1, 30 do sum = sum + t[b] end\n\tassert(sum == 30 and #string.rep('ab', 4000) == 8000)\nend\nreturn S\n"},
+		{"/Game/Scripts/Fails", "local S = {}\nfunction S:tick() for i = 1, 77 do end error('no') end\nreturn S\n"},
+	};
+	ScriptRuntime runtime(memory_loader(scripts));
+	runtime.record(true);
+	const std::vector<std::pair<EntityId, double>> loops{{10, 1}, {11, 10}, {12, 999}, {13, 1000}, {14, 5000}, {15, 123456}};
+	ENGINE_REQUIRE(runtime.attach(1, "/Game/Scripts/Empty"));
+	ENGINE_REQUIRE(runtime.attach(2, "/Game/Scripts/Before"));
+	ENGINE_REQUIRE(runtime.attach(3, "/Game/Scripts/Later"));
+	for (const auto& [id, n] : loops) {
+		const std::vector<PropertyOverride> size{{"n", n}};
+		ENGINE_REQUIRE(runtime.attach(id, "/Game/Scripts/Loop", size));
+	}
+	const auto instance = [&](EntityId id) {
+		const auto costs = runtime.costs();
+		const auto found = std::find_if(costs.instances.begin(), costs.instances.end(), [&](const auto& i) { return i.entity == id; });
+		ENGINE_REQUIRE(found != costs.instances.end());
+		return found->cost;
+	};
+	const auto run = [&](EntityId id) {
+		const auto before = instance(id).own;
+		runtime.call(id, "tick");
+		const auto after = instance(id).own;
+		return std::pair{after.instructions - before.instructions, after.library - before.library};
+	};
+	using Count = std::pair<std::uint64_t, std::uint64_t>;
+	const Count later = run(3);
+	ENGINE_CHECK(later.first > 90 && later.first < 1000);
+	ENGINE_CHECK(later.second >= 30 * 80000 / 64);
+	for (int phase = 0; phase < 60; ++phase) {
+		const std::vector<Value> shift{double(phase * 37 + 1)};
+		ENGINE_REQUIRE(runtime.call(2, "tick", shift));
+		const EntityId failing = EntityId(100 + phase);
+		ENGINE_REQUIRE(runtime.attach(failing, "/Game/Scripts/Fails"));
+		runtime.call(failing, "tick");
+		const Count empty = run(1), again = run(3);
+		ENGINE_CHECK_EQ(empty.first, std::uint64_t{1}); // Its return.
+		ENGINE_CHECK_EQ(empty.second, std::uint64_t{0});
+		ENGINE_CHECK(again == later);
+		std::uint64_t around = 0;
+		for (const auto& [id, n] : loops) {
+			const Count count = run(id);
+			if (!around) around = count.first - 1; // What the loop of one turn runs besides the turn.
+			ENGINE_CHECK_EQ(count.first, around + static_cast<std::uint64_t>(n));
+		}
+		ENGINE_CHECK_EQ(around, std::uint64_t{5}); // Where to start, n, the step; the loop's start; the return.
+	}
+	const CallCost failed = cost_of(runtime, "Fails", "tick");
+	ENGINE_CHECK_EQ(failed.calls, std::uint64_t{60});
+	ENGINE_CHECK_EQ(failed.failures, std::uint64_t{60});
+	ENGINE_CHECK_EQ(failed.own.instructions % 60, std::uint64_t{0}); // A call that fails counts the same each time too.
+	const auto costs = runtime.costs();
+	for (const auto& script : costs.scripts) ENGINE_CHECK(!script.about);
+}
+
+// The same instructions, two ways: the budget's thousands and the recorder's exact count never differ by a thousand, for
+// a script that looks up no long strings in tables (the next case).
+ENGINE_TEST(the_exact_count_agrees_with_the_budgets)
+{
+	const Scripts scripts{{"/Game/Scripts/Loop", "local S = {}\nfunction S:tick(n) for i = 1, n do end end\nreturn S\n"}};
+	ScriptRuntime runtime(memory_loader(scripts));
+	runtime.record(true);
+	ENGINE_REQUIRE(runtime.attach(1, "/Game/Scripts/Loop"));
+	const std::uint64_t before = cost_of(runtime, "Loop", "tick").own.instructions;
+	runtime.begin_tick();
+	std::uint64_t expected = 0;
+	for (int i = 1; i <= 300; ++i) {
+		const std::vector<Value> n{double((i * 7919) % 4001 + 1)};
+		ENGINE_REQUIRE(runtime.call(1, "tick", n));
+		expected += static_cast<std::uint64_t>((i * 7919) % 4001 + 1) + 5;
+		const std::uint64_t exact = cost_of(runtime, "Loop", "tick").own.instructions - before;
+		const std::uint64_t budget = runtime.tick_instructions();
+		ENGINE_REQUIRE(exact == expected);
+		// The script's top level ran a few instructions of the first thousand.
+		ENGINE_REQUIRE(budget < exact + 1000 && exact < budget + 1000);
+	}
+}
+
+// Comparing long strings in a table lookup sets the hook again, and the budget forgets what it had counted by then, up to
+// 999 instructions each time. The recorder does not. The gap is older than the recorder, whose slice was not to move a
+// budget stop; if it is ever closed, the last check here changes with it.
+ENGINE_TEST(long_string_lookups_are_counted_exactly_where_the_budget_loses_some)
+{
+	const Scripts scripts{{"/Game/Scripts/Lookup", "local a, b = string.rep('a', 80000), string.rep('a', 80000)\nlocal t = { [a] = 1 }\nlocal S = {}\n"
+												   "function S:tick(n) for i = 1, n do local x = t[b] for j = 1, 900 do end end end\nreturn S\n"}};
+	ScriptRuntime runtime(memory_loader(scripts));
+	runtime.record(true);
+	ENGINE_REQUIRE(runtime.attach(1, "/Game/Scripts/Lookup"));
+	const auto run = [&](int n) {
+		const WorkSum before = cost_of(runtime, "Lookup", "tick").own;
+		const std::vector<Value> turns{double(n)};
+		runtime.begin_tick();
+		ENGINE_REQUIRE(runtime.call(1, "tick", turns));
+		const WorkSum after = cost_of(runtime, "Lookup", "tick").own;
+		return std::pair{after.instructions - before.instructions, after.library - before.library};
+	};
+	const auto one = run(1), two = run(2), many = run(200);
+	const std::uint64_t turn = two.first - one.first, lookup = two.second - one.second;
+	ENGINE_CHECK(turn > 900 && turn < 920);
+	ENGINE_CHECK(lookup >= 80000 / 64);
+	ENGINE_CHECK_EQ(many.first, one.first + 199 * turn);
+	ENGINE_CHECK_EQ(many.second, one.second + 199 * lookup);
+	const std::uint64_t budget = runtime.tick_instructions();
+	ENGINE_CHECK(budget >= 199 * lookup);
+	ENGINE_CHECK(budget + 100 * 900 < many.first + many.second);
+}
+
+// Recording must not move a budget stop, an error or a count: the same scripts with it and without, with library work,
+// a coroutine, caught errors and ticks over their budget.
+ENGINE_TEST(recording_changes_nothing_the_budget_sees)
+{
+	const Scripts scripts{
+		{"/Game/Scripts/Busy", "local S = { properties = { n = 200000 } }\nfunction S:tick() local s = 0 for i = 1, self.n do s = s + i end self.done = (self.done or 0) + 1 end\nreturn S\n"},
+		{"/Game/Scripts/Sly", "local S = {}\nfunction S:tick() pcall(function() while true do end end) end\nfunction S:late_tick() print(#string.rep('ab', 20000)) end\nreturn S\n"},
+		{"/Game/Scripts/Co", "local S = {}\nfunction S:start()\n\tself.co = coroutine.wrap(function() local s = 0 while true do for i = 1, 700 do s = s + i end coroutine.yield(s) end end)\nend\n"
+							 "function S:tick() self.sum = self.co() end\nreturn S\n"},
+		{"/Game/Scripts/Later", "local a, b = string.rep('a', 80000), string.rep('a', 80000)\nlocal t = { [a] = 1 }\nlocal S = {}\nfunction S:tick() for i = 1, 40 do self.x = t[b] end end\nreturn S\n"},
+	};
+	const auto run = [&](bool record) {
+		ScriptRuntime runtime(memory_loader(scripts), RuntimeLimits{std::size_t{64} << 20, 700'000, 1'500'000});
+		if (record) runtime.record(true);
+		const char* names[] = {"Later", "Co", "Busy", "Sly"};
+		for (EntityId id = 1; id <= 12; ++id) ENGINE_REQUIRE(runtime.attach(id, std::string("/Game/Scripts/") + names[id % 4]));
+		std::vector<std::string> seen;
+		runtime.call("start");
+		for (int tick = 0; tick < 40; ++tick) {
+			runtime.begin_tick();
+			const auto ticked = runtime.call("tick"), late = runtime.call("late_tick");
+			seen.push_back(std::to_string(ticked) + " " + std::to_string(late) + " " + std::to_string(runtime.tick_instructions()) + " " + std::to_string(runtime.memory_used()));
+			for (const auto& error : runtime.take_errors()) seen.push_back(std::to_string(error.entity) + " " + error.callback + " " + error.located() + error.traceback);
+			for (const auto& line : runtime.take_output()) seen.push_back(line.text);
+		}
+		for (EntityId id = 1; id <= 12; ++id) seen.push_back(std::to_string(number_field(runtime, id, "done")) + " " + std::to_string(number_field(runtime, id, "sum")) + (runtime.enabled(id) ? " on" : " off"));
+		return seen;
+	};
+	const auto off = run(false), on = run(true);
+	ENGINE_CHECK(off == on);
+	ENGINE_CHECK(std::any_of(off.begin(), off.end(), [](const std::string& line) { return contains(line, "instructions in this tick"); }));
+	ENGINE_CHECK(std::any_of(off.begin(), off.end(), [](const std::string& line) { return contains(line, "instructions in one call"); }));
+}
+
+ENGINE_TEST(recorded_times_failures_skips_and_removals_go_to_their_rows)
+{
+	Scripts scripts{
+		{"/Game/Scripts/Wait", "local S = {}\nfunction S:tick(dt, slow) if self.slow or slow then require '/Game/Scripts/wait' end end\nreturn S\n"},
+		{"/Game/Scripts/wait", "return true\n"},
+		{"/Game/Scripts/Bad", "local S = {}\nfunction S:tick() error('no') end\nfunction S:start() end\nreturn S\n"},
+		{"/Game/Scripts/Hog", "local S = {}\nfunction S:late_tick() while true do end end\nfunction S:on_stop() end\nreturn S\n"},
+	};
+	const auto memory = memory_loader(scripts);
+	// Scripts have no clock, so what takes time here is the loader, which `require` asks each time.
+	const ScriptLoader loader = [&](std::string_view name) {
+		if (name == "/Game/Scripts/wait") test_time += std::chrono::milliseconds(5);
+		return memory(name);
+	};
+	ScriptRuntime runtime(loader, RuntimeLimits{std::size_t{64} << 20, 100'000, 90'000});
+	runtime.record(true, &test_clock);
+	for (const EntityId id : {EntityId{1}, EntityId{2}, EntityId{3}}) ENGINE_REQUIRE(runtime.attach(id, "/Game/Scripts/Wait"));
+	ENGINE_REQUIRE(runtime.attach(4, "/Game/Scripts/Bad"));
+	ENGINE_REQUIRE(runtime.attach(5, "/Game/Scripts/Hog"));
+	ENGINE_REQUIRE(runtime.attach(6, "/Game/Scripts/Hog"));
+
+	using namespace std::chrono_literals;
+	const std::vector<Value> dt{0.5}, slow{0.5, true};
+	runtime.begin_tick();
+	runtime.call("tick", dt);
+	runtime.begin_tick();
+	runtime.call("tick", dt);
+	ENGINE_REQUIRE(runtime.call(2, "tick", slow));
+	runtime.call("late_tick"); // The first Hog spends the tick; the second is skipped.
+	const ScriptCosts costs = runtime.costs(10);
+	ENGINE_CHECK(costs.recording);
+	ENGINE_CHECK_EQ(costs.ticks, std::uint64_t{2});
+	const CallCost wait = callback_of(profile_of(costs, "Wait"), "tick");
+	ENGINE_CHECK_EQ(wait.calls, std::uint64_t{7});
+	ENGINE_CHECK(wait.own.time == 5ms + 7us); // One step of the clock a call, and the wait.
+	ENGINE_CHECK(wait.total == wait.own);
+	ENGINE_CHECK(wait.longest == 5ms + 1us);
+	ENGINE_CHECK_EQ(wait.longest_tick, std::uint64_t{2});
+	ENGINE_CHECK_EQ(profile_of(costs, "Wait").instances, std::size_t{3});
+	// Bad failed once, which switched it off: it is not called again, nor counted.
+	const CallCost bad = callback_of(profile_of(costs, "Bad"), "tick");
+	ENGINE_CHECK_EQ(bad.calls, std::uint64_t{1});
+	ENGINE_CHECK_EQ(bad.failures, std::uint64_t{1});
+	const CallCost hog = callback_of(profile_of(costs, "Hog"), "late_tick");
+	ENGINE_CHECK_EQ(hog.calls, std::uint64_t{1});
+	ENGINE_CHECK_EQ(hog.failures, std::uint64_t{1});
+	ENGINE_CHECK_EQ(hog.skipped, std::uint64_t{1});
+	ENGINE_CHECK_EQ(costs.heaviest_tick, std::uint64_t{2});
+	ENGINE_CHECK_EQ(costs.heaviest_budget_used, runtime.tick_instructions());
+	// Tick by tick, and by instance.
+	ENGINE_REQUIRE(costs.recent.size() == 2);
+	ENGINE_CHECK_EQ(costs.recent[0].tick, std::uint64_t{1});
+	ENGINE_CHECK_EQ(costs.recent[1].budget_used, runtime.tick_instructions());
+	const auto& recent = profile_of(costs, "Wait").recent;
+	ENGINE_REQUIRE(recent.size() == 2);
+	ENGINE_CHECK_EQ(recent[0].calls, std::uint64_t{3});
+	ENGINE_CHECK_EQ(recent[1].calls, std::uint64_t{4});
+	ENGINE_CHECK(recent[1].own.time == 5ms + 4us);
+	ENGINE_CHECK_EQ(profile_of(costs, "Hog").recent[1].skipped, std::uint64_t{1});
+	ENGINE_REQUIRE(costs.instances.size() == 6);
+	ENGINE_CHECK_EQ(costs.instances[1].entity, EntityId{2});
+	ENGINE_CHECK(costs.instances[1].cost.own.time == 5ms + 3us);
+	ENGINE_CHECK_EQ(costs.instances[5].cost.skipped, std::uint64_t{1});
+
+	// Instances that go, or are replaced, leave their part with their script; a new one starts from nothing.
+	runtime.detach(2);
+	ENGINE_REQUIRE(runtime.attach(1, "/Game/Scripts/Bad"));
+	const ScriptCosts later = runtime.costs();
+	const ScriptProfile& gone = profile_of(later, "Wait");
+	ENGINE_CHECK_EQ(gone.instances, std::size_t{1});
+	ENGINE_CHECK_EQ(gone.removed_instances, std::uint64_t{2});
+	ENGINE_CHECK_EQ(gone.removed.calls, std::uint64_t{5});
+	ENGINE_CHECK(gone.removed.own.time == 5ms + 5us);
+	ENGINE_CHECK(callback_of(gone, "tick") == wait);
+	ENGINE_REQUIRE(later.instances.size() == 5);
+	ENGINE_CHECK_EQ(later.instances[0].script, std::string("/Game/Scripts/Bad"));
+	ENGINE_CHECK_EQ(later.instances[0].cost.calls, std::uint64_t{0});
+
+	// Stopped, it keeps what it had; started again, it begins from nothing, with the instances there are.
+	ScriptCosts stopped = runtime.costs(10);
+	ENGINE_CHECK(stopped.recording);
+	stopped.recording = false;
+	runtime.record(false);
+	ENGINE_CHECK(runtime.costs(10) == stopped);
+	runtime.begin_tick();
+	runtime.call("tick", dt); // Nearly nothing of the budget, where the last recorded tick used all.
+	ENGINE_CHECK(runtime.tick_instructions() < stopped.heaviest_budget_used);
+	ENGINE_CHECK(runtime.costs(10) == stopped);
+	runtime.begin_tick();
+	runtime.call("late_tick"); // And the other Hog's, which spends it.
+	ENGINE_CHECK(runtime.tick_instructions() > 90'000);
+	ENGINE_CHECK(runtime.costs(10) == stopped);
+	runtime.record(false);
+	ENGINE_CHECK(runtime.costs(10) == stopped);
+	runtime.record(true, &test_clock);
+	const ScriptCosts fresh = runtime.costs();
+	ENGINE_CHECK_EQ(fresh.ticks, std::uint64_t{0});
+	ENGINE_CHECK_EQ(fresh.instances.size(), std::size_t{5});
+	ENGINE_CHECK(profile_of(fresh, "Wait").callbacks.empty());
+	runtime.begin_tick();
+	runtime.call("tick", dt);
+	ENGINE_CHECK_EQ(cost_of(runtime, "Wait", "tick").calls, std::uint64_t{1});
+}
+
+// A call right after another begins where that one ended, which saves a read of the clock; one that comes after an
+// instance without the callback, or after anything else, reads it.
+ENGINE_TEST(calls_in_turn_share_a_reading_of_the_clock)
+{
+	const Scripts scripts{
+		{"/Game/Scripts/Ticks", "local S = {}\nfunction S:tick() end\nreturn S\n"},
+		{"/Game/Scripts/Quiet", "return {}\n"},
+	};
+	ScriptRuntime runtime(memory_loader(scripts));
+	runtime.record(true, &test_clock);
+	for (EntityId id = 1; id <= 5; ++id) ENGINE_REQUIRE(runtime.attach(id, id == 3 ? "/Game/Scripts/Quiet" : "/Game/Scripts/Ticks"));
+	const auto started = test_time;
+	runtime.call("tick"); // 1 and 2 in turn, then 4 and 5: two starts and four ends.
+	ENGINE_CHECK(test_time - started == std::chrono::microseconds(6));
+	runtime.call(1, "tick");
+	ENGINE_CHECK(test_time - started == std::chrono::microseconds(8));
+	ENGINE_CHECK(cost_of(runtime, "Ticks", "tick").own.time == std::chrono::microseconds(5));
+}
+
+ENGINE_TEST(a_hot_reload_starts_the_scripts_costs_again)
+{
+	Scripts scripts{
+		{"/Game/Scripts/A", "local S = {}\nfunction S:tick() for i = 1, 100 do end end\nreturn S\n"},
+		{"/Game/Scripts/B", "local S = {}\nfunction S:tick() end\nreturn S\n"},
+	};
+	ScriptRuntime runtime([&](std::string_view name) { return memory_loader(scripts)(name); });
+	runtime.record(true, &test_clock);
+	for (EntityId id = 1; id <= 4; ++id) ENGINE_REQUIRE(runtime.attach(id, id < 4 ? "/Game/Scripts/A" : "/Game/Scripts/B"));
+	const auto tick_once = [&] {
+		const ScriptRuntime::Measuring measuring(runtime, ScriptRuntime::HostWork::Tick);
+		runtime.begin_tick();
+		runtime.call("tick");
+	};
+	for (int i = 0; i < 3; ++i) tick_once();
+	runtime.detach(3);
+	scripts["/Game/Scripts/A"] = "return 5\n"; // Refused: the old code runs on, and so do its numbers.
+	ENGINE_CHECK(!runtime.reload("/Game/Scripts/A"));
+	ENGINE_CHECK_EQ(cost_of(runtime, "A", "tick").calls, std::uint64_t{9});
+	scripts["/Game/Scripts/A"] = "local S = {}\nfunction S:tick() for i = 1, 200 do end end\nreturn S\n";
+	ENGINE_REQUIRE(runtime.reload("/Game/Scripts/A"));
+	const ScriptCosts reloaded = runtime.costs();
+	ENGINE_CHECK_EQ(profile_of(reloaded, "A").ticks, std::uint64_t{0});
+	ENGINE_CHECK(profile_of(reloaded, "A").tick_time == std::chrono::nanoseconds(0));
+	tick_once();
+	const ScriptCosts costs = runtime.costs(4);
+	// Less of the last ticks (slice 1c): one script's, and the others' only together.
+	const std::string one = profile_of(costs, "A").script;
+	const ScriptCosts less = runtime.costs(CostsScope{4, false, one, true, false});
+	ENGINE_CHECK(less.recent == costs.recent);
+	ENGINE_REQUIRE(less.scripts.size() == costs.scripts.size());
+	for (std::size_t i = 0; i < costs.scripts.size(); ++i) {
+		CallCost sum;
+		for (const auto& tick : costs.scripts[i].recent) sum += tick;
+		ENGINE_CHECK(less.scripts[i].recent_sum == sum && sum.calls > 0);
+		ENGINE_CHECK(less.scripts[i].recent == (costs.scripts[i].script == one ? costs.scripts[i].recent : std::vector<CallCost>{}));
+		ENGINE_CHECK(costs.scripts[i].recent_sum == CallCost{});
+	}
+	ENGINE_CHECK(less.instances.empty() && !costs.instances.empty()); // Left out, as asked.
+	const ScriptProfile& a = profile_of(costs, "A");
+	// Its share is of the one tick since, B's of all four.
+	ENGINE_REQUIRE(costs.recent.size() == 4);
+	ENGINE_CHECK_EQ(a.ticks, std::uint64_t{1});
+	ENGINE_CHECK(a.tick_time == costs.recent[3].time);
+	ENGINE_CHECK(a.tick_time > a.in_ticks().own.time && a.tick_time < costs.tick.time);
+	ENGINE_CHECK_EQ(profile_of(costs, "B").ticks, std::uint64_t{4});
+	ENGINE_CHECK(profile_of(costs, "B").tick_time == costs.tick.time);
+	ENGINE_CHECK_EQ(a.restarts, std::uint64_t{1});
+	ENGINE_CHECK_EQ(a.restarted_tick, std::uint64_t{3});
+	const CallCost tick = callback_of(a, "tick");
+	ENGINE_CHECK_EQ(tick.calls, std::uint64_t{2});
+	ENGINE_CHECK_EQ(tick.own.instructions, std::uint64_t{2 * 205});
+	ENGINE_CHECK_EQ(a.removed_instances, std::uint64_t{0});
+	ENGINE_REQUIRE(a.recent.size() == 4);
+	ENGINE_CHECK_EQ(a.recent[2].calls, std::uint64_t{0});
+	ENGINE_CHECK_EQ(a.recent[3].calls, std::uint64_t{2});
+	ENGINE_CHECK_EQ(costs.instances[0].cost.calls, std::uint64_t{1});
+	// Its loads: at the start, the refused one and the good one.
+	ENGINE_CHECK_EQ(a.loading_apart.calls, std::uint64_t{3});
+	ENGINE_CHECK_EQ(a.loading_apart.failures, std::uint64_t{1});
+	ENGINE_CHECK_EQ(a.loading.calls, std::uint64_t{0});
+	ENGINE_CHECK_EQ(callback_of(profile_of(costs, "B"), "tick").calls, std::uint64_t{4});
+}
+
+// A coroutine counts for itself, so a script that uses one is marked: by its text, by its modules' texts, also one
+// required while it runs, and when a step of the count ends in one.
+ENGINE_TEST(scripts_with_coroutines_are_marked_about)
+{
+	const Scripts scripts{
+		{"/Game/Scripts/Plain", "local S = {}\nfunction S:tick() end\nreturn S\n"},
+		{"/Game/Scripts/Names", "local S = {}\nfunction S:tick() coroutine.wrap(function() end)() end\nreturn S\n"},
+		{"/Game/Scripts/Through", "require '/Game/Scripts/middle'\nlocal S = {}\nreturn S\n"},
+		{"/Game/Scripts/Again", "require '/Game/Scripts/middle'\nreturn {}\n"}, // Loaded by then: the mark still comes.
+		{"/Game/Scripts/Late", "local S = {}\nfunction S:tick() require '/Game/Scripts/middle' end\nreturn S\n"},
+		{"/Game/Scripts/middle", "return require '/Game/Scripts/deep'\n"},
+		{"/Game/Scripts/deep", "return { step = coroutine.wrap(function() while true do for i = 1, 3000 do end coroutine.yield() end end) }\n"},
+		{"/Game/Scripts/Other", "require '/Game/Scripts/plain_module'\nlocal S = {}\nfunction S:tick(dt, step) if step then self.step() end end\nreturn S\n"},
+		{"/Game/Scripts/plain_module", "return 1\n"},
+	};
+	for (const bool late : {false, true}) { // Recording from the start, or after everything loaded.
+		ScriptRuntime runtime(memory_loader(scripts));
+		if (!late) runtime.record(true);
+		const char* names[] = {"Plain", "Names", "Through", "Again", "Late", "Other"};
+		EntityId id = 0;
+		for (const char* name : names) ENGINE_REQUIRE(runtime.attach(++id, std::string("/Game/Scripts/") + name));
+		if (late) runtime.record(true);
+		const auto about = [&](const char* name) {
+			const auto costs = runtime.costs();
+			return profile_of(costs, name).about;
+		};
+		ENGINE_CHECK(!about("Plain"));
+		ENGINE_CHECK(about("Names"));
+		ENGINE_CHECK(about("Through"));
+		ENGINE_CHECK(about("Again"));
+		ENGINE_CHECK(!about("Late"));
+		ENGINE_CHECK(!about("Other"));
+		runtime.call("tick");
+		ENGINE_CHECK(about("Late"));
+		ENGINE_CHECK(!about("Plain"));
+		ENGINE_CHECK(!about("Other"));
+		ENGINE_CHECK(runtime.take_errors().empty());
+	}
+	// Handed another script's coroutine, with nothing of it in its own text: known once a step ends in it.
+	const Scripts handed{
+		{"/Game/Scripts/Maker", "shared = nil\nlocal S = {}\nS.make = function() return coroutine.wrap(function() while true do for i = 1, 3000 do end coroutine.yield() end end) end\n"
+								"function S:start() string.step = S.make() end\nreturn S\n"},
+		{"/Game/Scripts/User", "local S = {}\nfunction S:tick() string.step() end\nreturn S\n"},
+	};
+	ScriptRuntime runtime(memory_loader(handed));
+	runtime.record(true);
+	ENGINE_REQUIRE(runtime.attach(1, "/Game/Scripts/Maker"));
+	ENGINE_REQUIRE(runtime.attach(2, "/Game/Scripts/User"));
+	runtime.call("start");
+	runtime.call("tick");
+	ENGINE_CHECK(runtime.take_errors().empty());
+	const auto costs = runtime.costs();
+	ENGINE_CHECK(profile_of(costs, "User").about);
+	const std::uint64_t used = callback_of(profile_of(costs, "User"), "tick").own.instructions;
+	ENGINE_CHECK(used >= 3000 && used < 3100); // The coroutine's whole thousands, and its own few.
+}
+
+// A few of one script's instances, without a report of all of them (slice 1c); and whether the longest call is one that
+// freed memory, which others having done so does not say.
+std::chrono::nanoseconds stepped_time{0}, clock_step{1};
+ENGINE_TEST(the_heaviest_instances_and_what_the_longest_call_freed)
+{
+	const Scripts scripts{
+		{"/Game/Scripts/Work", "local S = { properties = { n = 1 } }\nfunction S:tick() local s = 0 for i = 1, self.n do s = s + i end end\nreturn S\n"},
+		{"/Game/Scripts/Waste", "local S = {}\nfunction S:tick() self.n = (self.n or 0) + 1 if self.n == 2 then for i = 1, 60000 do local t = { i } end end end\nreturn S\n"},
+	};
+	ScriptRuntime runtime(memory_loader(scripts));
+	stepped_time = {};
+	runtime.record(true, [] { return stepped_time += clock_step; });
+	for (EntityId id = 1; id <= 6; ++id) {
+		const PropertyOverride n[] = {{"n", id == 4 ? 900.0 : id == 2 ? 500.0 : 10.0}};
+		ENGINE_REQUIRE(runtime.attach(id, "/Game/Scripts/Work", n));
+	}
+	ENGINE_REQUIRE(runtime.attach(7, "/Game/Scripts/Waste"));
+	const auto wasted = [&] {
+		const auto costs = runtime.costs();
+		return callback_of(profile_of(costs, "Waste"), "tick");
+	};
+	clock_step = std::chrono::nanoseconds(1);
+	runtime.begin_tick();
+	runtime.call("tick");
+	const std::uint64_t before = wasted().freeing; // Setting its first field may free something already.
+	ENGINE_CHECK_EQ(wasted().longest_freed, before == 1);
+	clock_step = std::chrono::nanoseconds(10);
+	runtime.begin_tick();
+	runtime.call("tick");
+	ENGINE_CHECK_EQ(wasted().freeing, before + 1);
+	ENGINE_CHECK(wasted().longest_tick == 2 && wasted().longest_freed);
+	clock_step = std::chrono::nanoseconds(100);
+	runtime.begin_tick();
+	runtime.call("tick");
+	ENGINE_CHECK_EQ(wasted().freeing, before + 1);
+	ENGINE_CHECK(wasted().longest_tick == 3 && !wasted().longest_freed);
+	ENGINE_CHECK(runtime.take_errors().empty());
+
+	const auto by_instructions = [](const CallCost& cost) { return double(cost.total.instructions); };
+	const auto heaviest = runtime.heaviest_instances("/Game/Scripts/Work", 3, by_instructions);
+	ENGINE_REQUIRE(heaviest.size() == 3);
+	ENGINE_CHECK(heaviest[0].entity == 4 && heaviest[1].entity == 2 && heaviest[2].entity == 1); // The rest are alike: by entity.
+	const auto costs = runtime.costs();
+	ENGINE_CHECK(heaviest[0] == costs.instances[3]);
+	ENGINE_CHECK_EQ(runtime.heaviest_instances("/Game/Scripts/Work", 99, by_instructions).size(), std::size_t{6});
+	ENGINE_CHECK(runtime.heaviest_instances("/Game/Scripts/None", 3, by_instructions).empty());
+}
+
+// A game that spawns for hours does not grow the recorder: rows of the gone are used again, and past the limit the
+// living share one.
+ENGINE_TEST(the_recorder_stays_bounded_however_many_instances_come_and_go)
+{
+	const Scripts scripts{{"/Game/Scripts/Tiny", "local S = {}\nfunction S:tick() end\nreturn S\n"}};
+	ScriptRuntime runtime(memory_loader(scripts));
+	runtime.record(true);
+	const EntityId most = max_recorded_instances;
+	for (EntityId id = 1; id <= most + 3; ++id) ENGINE_REQUIRE(runtime.attach(id, "/Game/Scripts/Tiny"));
+	runtime.begin_tick();
+	runtime.call("tick");
+	auto costs = runtime.costs();
+	ENGINE_CHECK_EQ(costs.instances.size(), max_recorded_instances);
+	ENGINE_CHECK_EQ(costs.other_instances, std::size_t{3});
+	ENGINE_CHECK_EQ(costs.others.calls, std::uint64_t{3});
+	ENGINE_CHECK_EQ(callback_of(profile_of(costs, "Tiny"), "tick").calls, std::uint64_t{most + 3});
+	runtime.detach(most + 1); // One of the others: what it cost stays there.
+	runtime.detach(7);
+	ENGINE_REQUIRE(runtime.attach(most + 9, "/Game/Scripts/Tiny")); // Takes the free row.
+	costs = runtime.costs();
+	ENGINE_CHECK_EQ(costs.instances.size(), max_recorded_instances);
+	ENGINE_CHECK_EQ(costs.instances.back().entity, EntityId{most + 9});
+	ENGINE_CHECK_EQ(costs.instances.back().cost.calls, std::uint64_t{0});
+	ENGINE_CHECK_EQ(costs.other_instances, std::size_t{2});
+	ENGINE_CHECK_EQ(costs.others.calls, std::uint64_t{3});
+	ENGINE_CHECK_EQ(profile_of(costs, "Tiny").instances, std::size_t{most + 2});
+	ENGINE_CHECK_EQ(profile_of(costs, "Tiny").removed_instances, std::uint64_t{2});
+	ENGINE_CHECK_EQ(profile_of(costs, "Tiny").removed.calls, std::uint64_t{1}); // The other's is in `others`.
+	ENGINE_CHECK_EQ(costs.instance_rows, max_recorded_instances);
+	// The last 300 ticks are kept, no more.
+	for (EntityId id = 1; id <= most + 9; ++id) runtime.detach(id);
+	ENGINE_REQUIRE(runtime.attach(1, "/Game/Scripts/Tiny"));
+	for (int i = 0; i < 700; ++i) {
+		runtime.begin_tick();
+		runtime.call("tick");
+		if (i % 7) continue;
+		// The sum of the last ticks, asked for on the way, is that of the ticks one by one.
+		for (const std::size_t window : {std::size_t{1}, std::size_t{40}, max_recorded_ticks}) {
+			const auto asked = runtime.costs(CostsScope{window, true, {}, true, false});
+			CallCost sum;
+			for (const auto& tick : profile_of(asked, "Tiny").recent) sum += tick;
+			ENGINE_REQUIRE(sum.calls > 0 && profile_of(asked, "Tiny").recent_sum == sum);
+		}
+		if (i < 300) runtime.call("tick"); // The tick a report was asked in goes on.
+	}
+	costs = runtime.costs(5000);
+	ENGINE_CHECK_EQ(costs.ticks, std::uint64_t{701});
+	ENGINE_REQUIRE(costs.recent.size() == max_recorded_ticks);
+	ENGINE_CHECK_EQ(costs.recent.front().tick, std::uint64_t{402});
+	ENGINE_CHECK_EQ(costs.recent.back().tick, std::uint64_t{701});
+	for (const auto& tick : profile_of(costs, "Tiny").recent) ENGINE_REQUIRE(tick.calls == 1);
+}

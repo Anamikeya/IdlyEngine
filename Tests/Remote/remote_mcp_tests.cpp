@@ -298,8 +298,9 @@ ENGINE_TEST(tool_table_has_every_tool_of_the_plan_once)
 {
 	const std::set<std::string> planned{"editor_status", "log_read", "commands_list", "command_run", "scene_entities", "entity_get", "entity_create",
 		"entity_set", "entity_delete", "entity_reparent", "instances_get", "instances_set", "select", "undo", "redo", "scene_open", "scene_save", "assets_list", "asset_info",
-		"asset_assign", "material_create", "material_set", "script_read", "script_check", "script_write", "play", "stop", "pause", "step",
-		"game_input", "game_state", "viewport_capture", "camera_focus"}; // instances_get and instances_set: Milestone 12, slice 2a.
+		"asset_assign", "material_create", "material_set", "script_read", "script_check", "scripts_check", "script_write", "play", "stop", "pause", "step",
+		"game_input", "game_state", "script_profile", "debug_breakpoints", "debug_state", "debug_variables", "debug_continue", "viewport_capture",
+		"camera_focus"}; // instances_get and instances_set: Milestone 12, slice 2a; script_profile: 13, 1b; scripts_check: 13, 2c; debug_*: 13, 3d.
 	std::set<std::string> listed, ready;
 	for (const auto& tool : tool_table()) {
 		ENGINE_CHECK(listed.insert(std::string(tool.name)).second);
@@ -312,7 +313,7 @@ ENGINE_TEST(tool_table_has_every_tool_of_the_plan_once)
 	ENGINE_CHECK((ready == planned));
 	// The tools that only read say so to the client; the changes are those of the plan.
 	const std::set<std::string> reads{"editor_status", "log_read", "commands_list", "scene_entities", "entity_get", "instances_get", "assets_list", "asset_info",
-		"script_read", "script_check", "game_state", "viewport_capture"};
+		"script_read", "script_check", "scripts_check", "game_state", "script_profile", "debug_state", "debug_variables", "viewport_capture"};
 	for (const auto& tool : tool_table()) ENGINE_CHECK(tool.changes == !reads.contains(std::string(tool.name)));
 	ENGINE_CHECK(find_tool("nope") == nullptr);
 }
@@ -400,10 +401,11 @@ ENGINE_TEST(objects_inside_arguments_are_checked_against_the_schema)
 }
 
 // Milestone 11 slice 4: the script tools take animation graphs too. script_check gains an optional `model` (a string);
-// the other arguments stay as they were (31 tools then; Milestone 12's slice 2a added instances_get and instances_set).
+// the other arguments stay as they were (31 tools then; Milestone 12's slice 2a added instances_get and instances_set, and
+// Milestone 13's slices 1b, 2c and 3d script_profile, scripts_check and the four debug_* tools).
 ENGINE_TEST(script_check_takes_an_optional_model_for_animation_graphs)
 {
-	ENGINE_CHECK_EQ(tool_table().size(), std::size_t{33});
+	ENGINE_CHECK_EQ(tool_table().size(), std::size_t{39});
 	const auto& check = *find_tool("script_check");
 	auto schema = parse_json(check.input_schema);
 	ENGINE_REQUIRE(schema);
@@ -423,6 +425,44 @@ ENGINE_TEST(script_check_takes_an_optional_model_for_animation_graphs)
 	for (const char* name : {"script_read", "script_check", "script_write"}) ENGINE_CHECK(mentions(std::string(find_tool(name)->description), "animation graph"));
 	ENGINE_CHECK(parse_json(find_tool("script_read")->input_schema).value().find("properties")->size() == 1);
 	ENGINE_CHECK(parse_json(find_tool("script_write")->input_schema).value().find("properties")->size() == 3);
+}
+
+// Milestone 13, slice 3d: the script debugger's tools.
+ENGINE_TEST(the_debug_tools_check_their_arguments)
+{
+	const auto& breakpoints = *find_tool("debug_breakpoints");
+	ENGINE_CHECK(check_arguments(breakpoints, Json())); // Lists them.
+	ENGINE_CHECK(check_arguments(breakpoints, parsed(R"({"script":"Scripts/S.lua","breakpoints":[{"line":5},{"line":7,"condition":"self.hp < 10"}],"break_on_error":true})")));
+	ENGINE_CHECK(check_arguments(breakpoints, parsed(R"({"breakpoints":[]})")));
+	const auto refused = [&](const char* tool, std::string_view arguments, std::string_view why) {
+		const auto checked = check_arguments(*find_tool(tool), parsed(arguments));
+		ENGINE_REQUIRE(!checked);
+		if (!mentions(checked.error().message, why)) engine::test::report_failure(__FILE__, __LINE__, checked.error().message);
+	};
+	refused("debug_breakpoints", R"({"breakpoints":[{"line":0}]})", "at least 1");
+	refused("debug_breakpoints", R"({"breakpoints":[{"condition":"x == 1"}]})", "needs \"line\"");
+	refused("debug_breakpoints", R"({"breakpoints":[5]})", "must be an object");
+	refused("debug_continue", "{}", "needs the argument \"how\"");
+	refused("debug_continue", R"({"how":"abort"})", "must be one of");
+	refused("debug_variables", R"({"limit":201})", "at most 200");
+	refused("debug_variables", R"({"frame":-1})", "at least 0");
+}
+
+ENGINE_TEST(bytes_that_are_no_utf8_are_written_as_lua_writes_them)
+{
+	ENGINE_CHECK(is_utf8("") && is_utf8("a\\b\n") && is_utf8("\xc3\xa9") && is_utf8("\xf0\x9f\x98\x80"));
+	ENGINE_CHECK(!is_utf8("\xff") && !is_utf8("a\xc3") && !is_utf8("\xa9") && !is_utf8("\xed\xa0\x80") && !is_utf8("\xc0\x80"));
+	ENGINE_CHECK_EQ(escape_bytes("caf\xc3\xa9 \xff" "1\xc3", false), std::string("caf\xc3\xa9 \\2551\\195"));
+	ENGINE_CHECK_EQ(escape_bytes("a\\b\x80", false), std::string("a\\b\\128"));
+	ENGINE_CHECK_EQ(escape_bytes("a\\b\x80", true), std::string("a\\\\b\\128"));
+	ENGINE_CHECK(cut_text("abcd", 4) == "abcd" && cut_text("abcde", 4) == "abcd" && cut_text("abc\xc3\xa9", 4) == "abc" && cut_text("\xf0\x9f\x98\x80z", 4) == "\xf0\x9f\x98\x80");
+	ENGINE_CHECK_EQ(cut_text("\x80\x80\x80\x80\x80\x80", 4).size(), std::size_t{1}); // No character at all: some of it all the same.
+	std::string every;
+	for (int c = 0; c < 256; ++c) every += char(c);
+	const auto read = parse_json(json_quote(escape_bytes(every, true))); // Nothing is lost on the way through JSON.
+	ENGINE_REQUIRE(read);
+	ENGINE_CHECK_EQ(read.value().as_string(), escape_bytes(every, true));
+	ENGINE_CHECK(!mentions(read.value().as_string(), "\xEF\xBF\xBD"));
 }
 
 ENGINE_TEST(tool_results_and_base64)

@@ -87,6 +87,10 @@ ENGINE_TEST(a_hidden_timed_run_draws_1080p_and_shows_no_window)
 	ENGINE_CHECK_EQ(fields["perf_run_ended_by"], std::string("ticks"));
 	ENGINE_REQUIRE(fields.contains("ticks"));
 	ENGINE_CHECK(std::stoi(fields["ticks"]) >= 60 && std::stoi(fields["ticks"]) < 65);
+	// Milestone 13, slice 1b: with --perf-log the player records what the sample's scripts cost, over the same ticks.
+	ENGINE_CHECK_EQ(fields["script_costs_ticks"], fields["ticks"]);
+	ENGINE_CHECK_EQ(fields["script_costs_scene"], std::string("physics_shooter.scene"));
+	ENGINE_CHECK(fields.contains("script_cost") && fields.contains("script_instance_cost"));
 	for (const char* key : {"frame_ms_mean", "frame_ms_p95", "frame_ms_p99", "frame_ms_max", "counted_frames", "counted_update_ms_mean", "counted_ui_and_snapshot_ms_mean",
 			"counted_render_submit_ms_mean", "session_frame_snapshot_ms_mean", "session_frame_parts_ms_mean", "session_frame_extract_ms_mean", "session_frame_cleanup_ms_mean", "session_frame_ms_mean",
 			"play_start_ms", "play_first_frame_ms"})

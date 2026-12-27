@@ -77,10 +77,14 @@ public:
 		std::uint64_t random_seed = 1;
 		// The game's input names (Milestone 10): what engine.input knows besides the fixed actions. Null: the defaults.
 		std::shared_ptr<const gameplay::InputBindings> input;
+		bool keep_texts = false; // ScriptRuntime::keep_texts(), for a debugger's host.
 		// The host's graph animators (Milestone 11): an entity's as its animation system runs it now (`broken` when it
 		// runs but its graph could not be used), nullopt while it has no animator yet (spawned since the last frame).
 		// Null: none ever, so graph writes wait and reads give nil.
 		std::function<std::optional<GraphView>(EntityId)> graphs;
+		// Records what the scripts cost from their loading on (ScriptRuntime::record, costs()); the clock is a test's.
+		bool record = false;
+		RecordClock record_clock = nullptr;
 	};
 	// Null when no entity of the scene has a script to run. `game` may be null: a scene without one runs scripts too.
 	static std::unique_ptr<ScriptWorld> create(Scene& scene, commands::CommandBus& bus, physics::ScenePhysics& physics,
@@ -109,6 +113,7 @@ public:
 	// The scene a script asked to go on in, by engine.game.load_scene, since the last take; the last asked wins.
 	std::optional<std::string> take_scene_request() { return std::exchange(scene_request_, std::nullopt); }
 	ScriptRuntime& runtime() noexcept { return *runtime_; }
+	const ScriptRuntime& runtime() const noexcept { return *runtime_; }
 
 	// ---- ScriptHost ----
 	bool exists(EntityId entity) const override;

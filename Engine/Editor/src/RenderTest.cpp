@@ -682,8 +682,8 @@ void animation(Harness &h) {
     const auto background = [](const Color &c) { return c[0] < c[2] && c[1] < c[2] + 20; };
     const auto start_top = on_screen(h, {1.3, 0.8, 0}), start_cube = on_screen(h, {0, 1.3, 0}), later_cube = on_screen(h, {0.75, 1.3, 0});
     const auto at = [&](double seconds) {
-        if (auto set = h.session.animation().set_time(bar, seconds); !set) throw std::runtime_error("Set time failed: " + set.error().message);
-        (void)h.session.animation().set_paused(bar, true);
+        if (auto set = h.session.animation_controls()->set_time(bar, seconds); !set) throw std::runtime_error("Set time failed: " + set.error().message);
+        (void)h.session.animation_controls()->set_paused(bar, true);
     };
     at(0);
     const auto top0 = h.pixel(start_top[0], start_top[1]), cube0 = h.pixel(start_cube[0], start_cube[1]), away0 = h.pixel(later_cube[0], later_cube[1]);
@@ -714,12 +714,12 @@ void animated_model(Harness &h, const fs::path &model_file) {
     h.session.camera.yaw = 0.9; h.session.camera.pitch = 0.15;
     if (!h.session.assign_clip(entity, "Walk")) { h.check(false, "the animated model plays Walk", "no Walk clip"); return; }
     h.settle();
-    (void)h.session.animation().set_paused(entity, true);
-    (void)h.session.animation().set_time(entity, 0);
+    (void)h.session.animation_controls()->set_paused(entity, true);
+    (void)h.session.animation_controls()->set_time(entity, 0);
     h.settle();
     const auto first = h.renderer.readback(unsigned(h.width), unsigned(h.height));
     h.capture(model_file.stem().string() + "_walk_start");
-    (void)h.session.animation().set_time(entity, 0.35);
+    (void)h.session.animation_controls()->set_time(entity, 0.35);
     h.capture(model_file.stem().string() + "_walk_middle");
     h.settle();
     const auto second = h.renderer.readback(unsigned(h.width), unsigned(h.height));

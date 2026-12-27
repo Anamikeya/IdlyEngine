@@ -1,0 +1,43 @@
+script_benchmark --entities 500 --ticks 600 --only <script>, each round in a drawn order, one run after another
+
+UNARMED: the program before the slice, and the slice's
+
+empty, 60 rounds: CPU load 7 % just before, 7 % just after; while running median 14 %, most 19 %
+  before: median 432 ns a call, least 423, most 459
+  after: median 425 ns a call, least 411, most 435
+  before again: median 432 ns a call, least 421, most 453
+  after less before: -7.0 ns, 95 % interval -8.3 to -5.6
+  before again less before: -0.1 ns, 95 % interval -2.1 to 3.0
+  after less the mean of both before: -6.9 ns, 95 % interval -8.4 to -5.4
+
+mover, 60 rounds: CPU load 7 % just before, 7 % just after; while running median 14 %, most 22 %
+  before: median 3146 ns a call, least 3116, most 3293
+  after: median 3099 ns a call, least 3053, most 3235
+  before again: median 3144 ns a call, least 3102, most 3278
+  after less before: -52.3 ns, 95 % interval -61.0 to -43.0
+  before again less before: -4.1 ns, 95 % interval -10.0 to 2.4
+  after less the mean of both before: -48.8 ns, 95 % interval -58.0 to -42.8
+
+ARMED: the slice's program
+
+empty, 5 rounds: CPU load 8 % just before, 7 % just after; while running median 14 %, most 15 %
+  none: median 424 ns a call, least 421, most 425
+  attached: median 430 ns a call, least 430, most 435; 0.00 lines looked at
+  armed: median 453 ns a call, least 446, most 456; 1.00 lines looked at
+  same line numbers: median 503 ns a call, least 496, most 506; 1.00 lines looked at
+  condition: median 996 ns a call, least 990, most 1002; 1.00 lines looked at
+  attached less none: 6.4 ns, 95 % interval 5.6 to 11.0
+  armed less none: 29.8 ns, 95 % interval 21.4 to 35.0
+  same line numbers less none: 78.6 ns, 95 % interval 75.0 to 81.6
+  condition less none: 572.8 ns, 95 % interval 567.8 to 578.2
+
+mover, 5 rounds: CPU load 8 % just before, 7 % just after; while running median 14 %, most 14 %
+  none: median 3097 ns a call, least 3059, most 3127
+  attached: median 3083 ns a call, least 3071, most 3139; 0.00 lines looked at
+  armed: median 3413 ns a call, least 3360, most 3441; 7.00 lines looked at
+  same line numbers: median 3735 ns a call, least 3718, most 3741; 7.00 lines looked at
+  condition: median 7234 ns a call, least 7213, most 7272; 7.00 lines looked at
+  attached less none: -4.0 ns, 95 % interval -51.8 to 42.6
+  armed less none: 308.4 ns, 95 % interval 263.8 to 381.8
+  same line numbers less none: 639.6 ns, 95 % interval 591.0 to 682.6
+  condition less none: 4137.6 ns, 95 % interval 4102.6 to 4213.2

@@ -1,0 +1,77 @@
+command: script_benchmark --entities 500 --ticks 600
+CPU load of the whole PC: 6 % before, 13 % during, 7 % after
+programs: one, run as both A and B
+
+ms a tick (mean of a run's 600 ticks); all 10 runs, then the medians of A's 5 and B's 5
+
+                                 median      min      max  max-min |        A        B      B-A  B-A as ns a call
+clock_read_ns                   19.8400  19.6900  19.9000   0.2100 |  19.8000  19.8600  +0.0600  
+clock_two_reads_and_a_row_ns    40.3050  40.0600  40.7300   0.6700 |  40.2500  40.3400  +0.0900  
+clock_step_ns                  100.0000 100.0000 100.0000   0.0000 | 100.0000 100.0000  +0.0000  
+snapshot_ms                      0.1452   0.1330   0.2742   0.1412 |   0.1551   0.1333  -0.0218  
+bus_moves_ms                     0.4553   0.4408   0.4877   0.0469 |   0.4569   0.4516  -0.0053  
+empty: before physics            0.2051   0.2035   0.2117   0.0082 |   0.2051   0.2056  +0.0005                 1
+empty: after physics             0.0264   0.0249   0.0272   0.0023 |   0.0265   0.0263  -0.0002  
+math: before physics             0.7178   0.7114   0.7463   0.0349 |   0.7175   0.7238  +0.0063                13
+math: after physics              0.0300   0.0293   0.0312   0.0019 |   0.0301   0.0299  -0.0002  
+read: before physics             0.4256   0.4213   0.4316   0.0103 |   0.4261   0.4254  -0.0007                -1
+read: after physics              0.0321   0.0303   0.0330   0.0027 |   0.0321   0.0321  +0.0000  
+write: before physics            0.9952   0.9859   1.0085   0.0226 |   1.0042   0.9943  -0.0099               -20
+write: after physics             0.0423   0.0413   0.0429   0.0016 |   0.0425   0.0420  -0.0005  
+mover: before physics            1.4354   1.4055   1.4579   0.0524 |   1.4259   1.4362  +0.0103                21
+mover: after physics             0.0420   0.0414   0.0421   0.0007 |   0.0421   0.0418  -0.0003  
+none: before physics             0.0234   0.0227   0.0241   0.0014 |   0.0236   0.0232  -0.0004                -1
+none: after physics              0.0233   0.0225   0.0241   0.0016 |   0.0236   0.0231  -0.0005  
+
+every run, in the order run
+clock_read_ns                  A 19.7700 19.9000 19.6900 19.8000 19.8500
+clock_read_ns                  B 19.7300 19.8600 19.8700 19.8300 19.8800
+clock_two_reads_and_a_row_ns   A 40.0600 40.2000 40.3200 40.2500 40.7300
+clock_two_reads_and_a_row_ns   B 40.1800 40.3400 40.3400 40.6000 40.2900
+clock_step_ns                  A 100.0000 100.0000 100.0000 100.0000 100.0000
+clock_step_ns                  B 100.0000 100.0000 100.0000 100.0000 100.0000
+snapshot_ms                    A 0.1352 0.1338 0.2742 0.2708 0.1551
+snapshot_ms                    B 0.2729 0.2697 0.1331 0.1333 0.1330
+bus_moves_ms                   A 0.4877 0.4538 0.4408 0.4569 0.4584
+bus_moves_ms                   B 0.4469 0.4645 0.4583 0.4501 0.4516
+empty: before physics          A 0.2050 0.2052 0.2055 0.2047 0.2051
+empty: before physics          B 0.2035 0.2098 0.2117 0.2056 0.2048
+empty: after physics           A 0.0268 0.0249 0.0263 0.0266 0.0265
+empty: after physics           B 0.0263 0.0267 0.0272 0.0262 0.0251
+math: before physics           A 0.7114 0.7182 0.7175 0.7165 0.7273
+math: before physics           B 0.7301 0.7463 0.7238 0.7146 0.7152
+math: after physics            A 0.0305 0.0301 0.0293 0.0302 0.0296
+math: after physics            B 0.0299 0.0298 0.0294 0.0303 0.0312
+read: before physics           A 0.4263 0.4316 0.4221 0.4261 0.4213
+read: before physics           B 0.4273 0.4254 0.4258 0.4238 0.4246
+read: after physics            A 0.0321 0.0321 0.0310 0.0330 0.0317
+read: after physics            B 0.0321 0.0303 0.0319 0.0326 0.0324
+write: before physics          A 1.0085 0.9956 0.9859 1.0042 1.0084
+write: before physics          B 0.9943 0.9949 0.9943 0.9927 1.0016
+write: after physics           A 0.0425 0.0426 0.0424 0.0429 0.0422
+write: after physics           B 0.0422 0.0420 0.0418 0.0413 0.0425
+mover: before physics          A 1.4483 1.4174 1.4259 1.4055 1.4370
+mover: before physics          B 1.4579 1.4135 1.4347 1.4362 1.4440
+mover: after physics           A 0.0421 0.0414 0.0420 0.0421 0.0421
+mover: after physics           B 0.0418 0.0419 0.0420 0.0415 0.0418
+none: before physics           A 0.0240 0.0236 0.0227 0.0240 0.0231
+none: before physics           B 0.0238 0.0232 0.0229 0.0229 0.0241
+none: after physics            A 0.0240 0.0236 0.0225 0.0239 0.0229
+none: after physics            B 0.0238 0.0231 0.0228 0.0229 0.0241
+
+the first run's own output
+
+entities 500
+ticks 600
+clock_read_ns 19.77
+clock_two_reads_and_a_row_ns 40.06
+clock_step_ns 100
+clock_check 125424288
+snapshot_ms 0.1352
+bus_moves_ms 0.4877
+empty instances 500 errors 0 | first tick 0.527 ms | scripts before physics 0.2050 ms mean 0.3857 max | physics 0.0004 ms | after 0.0268 ms | per instance 0.46 us
+math  instances 500 errors 0 | first tick 0.995 ms | scripts before physics 0.7114 ms mean 1.1750 max | physics 0.0006 ms | after 0.0305 ms | per instance 1.48 us
+read  instances 500 errors 0 | first tick 0.774 ms | scripts before physics 0.4263 ms mean 0.9313 max | physics 0.0005 ms | after 0.0321 ms | per instance 0.92 us
+write instances 500 errors 0 | first tick 1.124 ms | scripts before physics 1.0085 ms mean 1.5783 max | physics 0.0186 ms | after 0.0425 ms | per instance 2.10 us
+mover instances 500 errors 0 | first tick 2.076 ms | scripts before physics 1.4483 ms mean 2.2491 max | physics 0.0175 ms | after 0.0421 ms | per instance 2.98 us
+none  instances 500 errors 0 | first tick 0.359 ms | scripts before physics 0.0240 ms mean 0.0485 max | physics 0.0004 ms | after 0.0240 ms | per instance 0.10 us

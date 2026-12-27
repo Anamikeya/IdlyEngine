@@ -118,8 +118,9 @@ PlayerGame::PlayerGame(GameFiles files)
       touch_(std::make_shared<const gameplay::TouchLayout>(gameplay::effective_touch_layout(files_.settings.touch, files_.settings.input))) {}
 PlayerGame::~PlayerGame() = default;
 
-Result<std::unique_ptr<PlayerGame>> PlayerGame::open(GameFiles files) {
+Result<std::unique_ptr<PlayerGame>> PlayerGame::open(GameFiles files, bool record_scripts) {
     std::unique_ptr<PlayerGame> game(new PlayerGame(std::move(files)));
+    game->record_scripts_ = record_scripts;
     if (game->files_.assets)
         if (auto opened = game->content_.open(game->files_.assets); !opened)
             return fail(opened.error().code, "The game's assets in " + game->files_.where + " cannot be opened: " + opened.error().message);
@@ -128,6 +129,20 @@ Result<std::unique_ptr<PlayerGame>> PlayerGame::open(GameFiles files) {
     game->start_ = std::move(scene.value());
     if (auto started = game->new_run(true, true); !started) return started.error();
     return game;
+}
+
+std::optional<ScriptCostsOfRun> PlayerGame::script_costs() const {
+    if (!run_->ticks() && script_costs_kept_) return kept_script_costs_;
+    const auto *scripts = run_->scripts();
+    if (!scripts) return std::nullopt;
+    const auto &runtime = scripts->runtime();
+    return ScriptCostsOfRun{run_->scene_name(), runtime.costs(), runtime.limits(), runtime.memory_used()};
+}
+
+void PlayerGame::keep_script_costs() {
+    if (!record_scripts_) return;
+    kept_script_costs_ = script_costs(); // One that has not run keeps those kept before it.
+    script_costs_kept_ = true;
 }
 
 Result<void> PlayerGame::new_run(bool waiting, bool from_start) {
@@ -139,11 +154,13 @@ Result<void> PlayerGame::new_run(bool waiting, bool from_start) {
     options.timing = &timing_;
     options.scene = name;
     options.input = input_;
+    options.record_scripts = record_scripts_;
     auto started = runtime::PlaySession::start(scene, content_, options);
     if (!started) return fail(started.error().code, "The scene " + name + " cannot start: " + started.error().message);
     if (run_) {
         run_->stop_scripts();
         collect();
+        keep_script_costs();
     }
     // The old run goes when this returns, so freeing it is not counted as starting the new one.
     const auto before = std::exchange(run_, std::move(started.value()));
@@ -185,6 +202,7 @@ void PlayerGame::load_scene(const std::string &name) {
     }
     run_->stop_scripts();
     collect();
+    keep_script_costs();
     run_ = std::move(next.value());
     physics_issues_revision_.reset();
     graph_issues_.clear();

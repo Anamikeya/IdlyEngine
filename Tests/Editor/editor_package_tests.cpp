@@ -214,6 +214,34 @@ ENGINE_TEST(package_project_writes_a_folder_the_game_runs_from)
 	fs::remove_all(root);
 }
 
+// Milestone 13, slice 2c: the script checker's findings come with the package, which is made all the same.
+ENGINE_TEST(package_project_lists_the_script_checkers_findings)
+{
+	const auto root = fs::temp_directory_path() / "engine-package-findings";
+	fs::remove_all(root);
+	const auto project = copy_sample(root / "project");
+	EditorSession s;
+	ENGINE_REQUIRE(s.open_project(project));
+	auto finished = package_into(s, root / "Clean");
+	ENGINE_REQUIRE(static_cast<bool>(finished.result));
+	ENGINE_CHECK(finished.script_findings.empty());
+	auto text = text_file(project / "Assets" / "Scripts" / "Gate.lua");
+	const std::string right = "engine.game.active()", wrong = "engine.gmae.active()";
+	const auto at = text.find(right);
+	ENGINE_REQUIRE(at != std::string::npos);
+	text.replace(at, right.size(), wrong);
+	std::ofstream(project / "Assets" / "Scripts" / "Gate.lua", std::ios::binary | std::ios::trunc) << text;
+	finished = package_into(s, root / "Slipped");
+	ENGINE_REQUIRE(static_cast<bool>(finished.result));
+	ENGINE_CHECK(finished.problems.empty());
+	ENGINE_REQUIRE(finished.script_findings.size() == 1);
+	const auto lines = package::finding_lines(finished.script_findings, 100);
+	ENGINE_REQUIRE(lines.size() == 1);
+	ENGINE_CHECK(lines[0].warning && lines[0].text.starts_with("Scripts/Gate.lua:") && contains(lines[0].text, "did you mean 'game'?"));
+	ENGINE_CHECK(s.script_named(std::string(EditorSession::game_mount) + "/" + lines[0].script)); // What the panel links the line to.
+	fs::remove_all(root);
+}
+
 ENGINE_TEST(package_project_writes_nothing_outside_its_folder)
 {
 	const auto root = fs::temp_directory_path() / "engine-package-outside";

@@ -1,0 +1,5 @@
+# District.apk built with the first 1,000,000 bytes of its pack only, started with autopilot 1 and scale 0.75; 2026-12-27
+--------- beginning of main
+12-27 09:58:44.721 22314 22426 I GameEngine: Graphics: scale 0.75, msaa 1, fxaa 1, shadows up to 1 within 30 m, autopilot (without the game's own: its files did not open)
+12-27 09:58:44.722 22314 22426 E GameEngine: The game's content, Game.pak, is damaged and cannot be used (content pack /data/user/0/com.gameengine.district/files/Game.pak is damaged: its header does not fit the file). Copy the game's folder again, or package the game again.
+12-27 09:58:45.409 22314 22426 I GameEngine: Renderer started on a 1640x720 window

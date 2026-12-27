@@ -6,6 +6,7 @@
 #include <engine/assets/content_pack.h>
 #include <engine/runtime/frame_parts.h>
 #include <engine/runtime/game_content.h>
+#include <engine/runtime/phone_graphics.h>
 #include <engine/runtime/play_session.h>
 #include <engine/runtime/project_settings.h>
 
@@ -14,7 +15,9 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -253,6 +256,108 @@ ENGINE_TEST(project_settings_with_touch_lines_round_trip_at_engine_release_11)
 	broken.touch.look.reset();
 	broken.touch.stick->y_axis = "look_y";
 	ENGINE_CHECK(!validate_project_settings(broken));
+}
+
+// Milestone 13: how heavy a picture a phone is given.
+ENGINE_TEST(phone_graphics_line_round_trips_and_is_checked)
+{
+	ProjectSettings s;
+	s.name = "District";
+	s.start_scene = "district.scene";
+	const auto plain = write_project_settings(s);
+	ENGINE_CHECK(plain.find("phone_graphics") == std::string::npos); // A project without the line is written as before.
+	s.phone.scale = 0.5f;
+	s.phone.shadows = 0;
+	s.phone.skinned = 16;
+	const auto text = write_project_settings(s);
+	ENGINE_CHECK_EQ(text, plain + "phone_graphics scale 0.5 shadows 0 skinned 16\n");
+	const auto read = parse_project_settings(text);
+	ENGINE_REQUIRE(static_cast<bool>(read));
+	ENGINE_CHECK(read.value() == s);
+	s.phone = {0.75f, 2, false, 3, 4096};
+	const auto all = write_project_settings(s);
+	ENGINE_CHECK(all.ends_with("\nphone_graphics scale 0.75 msaa 2 fxaa 0 shadows 3 skinned 4096\n"));
+	const auto again = parse_project_settings(all);
+	ENGINE_REQUIRE(static_cast<bool>(again));
+	ENGINE_CHECK(again.value() == s);
+	// Any order. The ends of each range are inside it.
+	ENGINE_CHECK(static_cast<bool>(parse_project_settings(plain + "phone_graphics skinned 0 fxaa 1 scale 0.25 msaa 4\n")));
+	for (const char* bad : {"", " ", " scale", " scale 0.5 shadows", " scale half", " scale nan", " scale 0.24", " scale 1.01", " msaa 0", " msaa 5", " msaa 1.5",
+		     " fxaa yes", " fxaa 2", " shadows -1", " shadows 4", " skinned -1", " skinned 4097", " bloom 1", " scale 0.5 scale 0.5", " fxaa 1 fxaa 1",
+		     " shadows 0 shadows 0", " skinned 1\nphone_graphics skinned 1"}) {
+		const auto refused = parse_project_settings(plain + "phone_graphics" + bad + "\n");
+		ENGINE_CHECK(!refused);
+		if (!refused) {
+			const std::string message = refused.error().message;
+			ENGINE_CHECK(message.find("line ") == 0 && message.find("phone_graphics") != std::string::npos);
+		}
+	}
+	// What a program sets is checked when it is saved, too.
+	s.phone = {};
+	s.phone.scale = 2.0f;
+	ENGINE_CHECK(!validate_project_settings(s));
+}
+
+ENGINE_TEST(phone_graphics_defaults_then_the_project_then_the_extras)
+{
+	std::map<std::string, std::string> extras;
+	const auto extra = [&](const char* name) {
+		const auto found = extras.find(name);
+		return found == extras.end() ? std::string() : found->second;
+	};
+	// Nothing said: what the games had before the line existed.
+	const auto plain = phone_graphics({}, extra);
+	ENGINE_CHECK(plain.scale == 0.6f && plain.msaa == 1 && plain.fxaa && plain.shadows == 1 && plain.shadow_distance == 30 && plain.skinned == -1);
+	ENGINE_CHECK(!plain.autopilot && plain.scene.empty());
+	ENGINE_CHECK_EQ(describe(plain), std::string("Graphics: scale 0.60, msaa 1, fxaa 1, shadows up to 1 within 30 m"));
+	// The project's numbers over them, and only those it names.
+	ProjectPhoneGraphics district;
+	district.scale = 0.5f;
+	district.shadows = 0;
+	district.skinned = 16;
+	const auto budget = phone_graphics(district, extra);
+	ENGINE_CHECK_EQ(describe(budget), std::string("Graphics: scale 0.50, msaa 1, fxaa 1, shadows up to 0 within 30 m, at most 16 agents skinned"));
+	const auto others = phone_graphics({std::nullopt, 4, false, std::nullopt, std::nullopt}, extra);
+	ENGINE_CHECK(others.msaa == 4 && !others.fxaa && others.scale == 0.6f && others.shadows == 1 && others.skinned == -1);
+	// An extra wins over both, one by one.
+	extras = {{"shadows", "1"}, {"skinned", "48"}, {"autopilot", "1"}, {"scene", "district_2000.scene"}};
+	const auto asked = phone_graphics(district, extra);
+	ENGINE_CHECK_EQ(describe(asked), std::string("Graphics: scale 0.50, msaa 1, fxaa 1, shadows up to 1 within 30 m, autopilot, at most 48 agents skinned, scene district_2000.scene"));
+	extras = {{"scale", "0.6"}, {"msaa", "2"}, {"fxaa", "1"}};
+	const auto more = phone_graphics({0.5f, 4, false, 0, 16}, extra);
+	ENGINE_CHECK(more.scale == 0.6f && more.msaa == 2 && more.fxaa && more.shadows == 0 && more.skinned == 16);
+	// Extras past their range are taken as the nearest end, and what is no number as 0, as before.
+	extras = {{"scale", "nan"}, {"msaa", "99"}, {"fxaa", "0"}, {"shadows", "-4"}, {"skinned", "9999"}, {"autopilot", "yes"}};
+	const auto odd = phone_graphics({}, extra);
+	ENGINE_CHECK(odd.scale == 0.25f && odd.msaa == 4 && !odd.fxaa && odd.shadows == 0 && odd.skinned == 4096 && !odd.autopilot);
+}
+
+ENGINE_TEST(only_the_district_changes_the_phones_graphics)
+{
+	const auto root = sample.parent_path().parent_path();
+	for (const char* project : {"Samples/PhysicsShooter", "Templates/ThirdPerson/Project", "Games/DeadSignal/project"}) {
+		const auto settings = read_project_settings(root / project);
+		ENGINE_REQUIRE(static_cast<bool>(settings));
+		ENGINE_CHECK(settings.value().phone.empty());
+	}
+	// The district's project is written by its script when the APK is built: the line there is one this engine reads, with the
+	// budget the user accepted.
+	std::ifstream in(root / "tools/district/phone_district.py", std::ios::binary);
+	std::ostringstream read;
+	read << in.rdbuf();
+	const auto script = read.str();
+	const std::string before = "lines.append(\"phone_graphics ";
+	const auto start = script.find(before);
+	ENGINE_REQUIRE(start != std::string::npos);
+	const auto end = script.find('"', start + before.size());
+	ENGINE_REQUIRE(end != std::string::npos);
+	const auto line = parse_phone_graphics(std::string_view(script).substr(start + before.size(), end - start - before.size()));
+	ENGINE_REQUIRE(static_cast<bool>(line));
+	ProjectPhoneGraphics budget;
+	budget.scale = 0.5f;
+	budget.shadows = 0;
+	budget.skinned = 16;
+	ENGINE_CHECK(line.value() == budget);
 }
 
 ENGINE_TEST(project_settings_refuse_what_a_package_could_not_use)

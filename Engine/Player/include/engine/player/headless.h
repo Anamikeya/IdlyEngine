@@ -130,6 +130,8 @@ struct StateSource {
     std::uint64_t script_error_count = 0;
     const std::vector<scripting::ScriptError> *recent_script_errors = nullptr; // Null: none.
     const std::set<std::string> *content_problems = nullptr;                  // Null: none.
+    // What a script's field holds, for a run stopped in a script, whose runtime does not say; null: asks the runtime.
+    std::function<std::optional<scripting::Value>(EntityId, std::string_view)> field;
 };
 void write_state(remote::JsonWriter &, const StateSource &);
 

@@ -1,0 +1,5 @@
+editor_status, which does next to nothing: median 1.0 ms, most 2.5 ms of 21
+script_check of 52 lines: median 1.5 ms, most 3.6 ms of 21
+{'checked': 200, 'clean': 100, 'errors': 0, 'warnings': 100, 'hints': 0}
+scripts_check of 200 scripts: median 134.1 ms, most 136.1 ms of 11
+play with 200 scripts: median 80.0 ms, most 82.3 ms of 11

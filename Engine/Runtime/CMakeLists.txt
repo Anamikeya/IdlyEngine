@@ -6,6 +6,7 @@ add_library(engine_runtime STATIC
 	include/engine/runtime/scene_view.h
 	include/engine/runtime/frame_parts.h
 	include/engine/runtime/frame_timing.h
+	include/engine/runtime/phone_graphics.h
 	include/engine/runtime/play_session.h
 	include/engine/runtime/project_settings.h
 	include/engine/runtime/transform_history.h
@@ -15,6 +16,7 @@ add_library(engine_runtime STATIC
 	src/frame_parts.cpp
 	src/horde_parts.cpp
 	src/vertex_animation.cpp
+	src/phone_graphics.cpp
 	src/play_session.cpp
 	src/project_settings.cpp
 	src/project_templates.cpp

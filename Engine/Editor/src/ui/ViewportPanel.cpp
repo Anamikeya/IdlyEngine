@@ -70,7 +70,7 @@ void EditorUI::viewport() {
         }
         ImGui::EndDragDropTarget();
     }
-    auto *game = possessed() ? session.game() : nullptr; // Ejected or simulating, the view is the editor's.
+    const auto *game = possessed() ? session.shown_game() : nullptr; // Ejected or simulating, the view is the editor's.
     if (game && game_input.captured) session.select(0); // The view belongs to the player: no gizmo, no picking.
     update_camera(hovered, size.y);
     session.view_flags.grid = show_grid && !game_view;
@@ -133,7 +133,8 @@ void EditorUI::viewport() {
         draw->AddText(ImGui::GetFont(), hint_size, at, IM_COL32(205, 212, 224, 215), hint);
     }
     if (playing()) {
-        const char *mode = session.play_state() == editor::PlayState::Paused ? "PLAY MODE (paused) - changes are discarded on Stop"
+        const std::string stop = stopped() ? "STOPPED at " + session.script_stop_text() + " - Continue in the toolbar, Esc stops the game" : std::string();
+        const char *mode = stopped() ? stop.c_str() : session.play_state() == editor::PlayState::Paused ? "PLAY MODE (paused) - changes are discarded on Stop"
                          : session.simulating() ? "SIMULATING - F8 possesses, Esc stops; changes are discarded"
                          : session.ejected() ? "EJECTED - the game runs on; F8 goes back, Esc stops"
                                              : "PLAY MODE - changes are discarded on Stop";
@@ -445,7 +446,7 @@ void EditorUI::gizmo(ImVec2 origin, ImVec2 size) {
     if (gizmo_active && !using_now) ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     gizmo_active = using_now;
 }
-void EditorUI::game_overlay(gameplay::Game &game, ImVec2 origin, ImVec2 size, bool hovered) {
+void EditorUI::game_overlay(const gameplay::Game &game, ImVec2 origin, ImVec2 size, bool hovered) {
     const auto hud = game.hud();
     const auto clicked_view = hovered && !game_input.captured && ImGui::IsMouseReleased(0);
     // The start screen is titled with the game's name, as the player's is: the open project's.
@@ -453,6 +454,13 @@ void EditorUI::game_overlay(gameplay::Game &game, ImVec2 origin, ImVec2 size, bo
     player::HudOptions options;
     options.title = title.c_str();
     auto action = player::draw_game_hud(hud, origin, size, game_input.captured, options);
+    if (stopped()) { // The game goes on with the toolbar's Continue, not with a click on it.
+        const auto text = "STOPPED at " + session.script_stop_text() + " - Continue in the toolbar, Esc stops the game";
+        ImGui::GetWindowDrawList()->AddText({origin.x + px(12), origin.y + px(12)}, IM_COL32(250, 200, 80, 255), text.c_str());
+        if (action == player::HudAction::Restart) restart_game();
+        if (action == player::HudAction::Stop) stop_play();
+        return;
+    }
     const bool on_button = ImGui::IsAnyItemHovered() && !hovered;
     if (action == player::HudAction::None && clicked_view && !on_button) {
         if (hud.phase == gameplay::GamePhase::Ready) action = player::HudAction::Start;
@@ -466,12 +474,11 @@ void EditorUI::game_overlay(gameplay::Game &game, ImVec2 origin, ImVec2 size, bo
     switch (action) {
     case player::HudAction::Start:
         report(session.play(), "Game started"); // The toolbar's Pause may have frozen the world before the start.
-        game.start(); game_input.capture(window);
+        if (auto *started = session.game()) started->start();
+        game_input.capture(window);
         break;
     case player::HudAction::Resume: report(session.play(), "Resumed"); game_input.capture(window); break;
-    case player::HudAction::Restart:
-        if (report(session.restart(), "Restarted")) { if (auto *fresh = session.game()) fresh->start(); game_input.capture(window); }
-        break;
+    case player::HudAction::Restart: restart_game(); break;
     case player::HudAction::Stop: stop_play(); break;
     default: break;
     }
@@ -480,6 +487,11 @@ void EditorUI::free_mouse() {
     game_input.release(window);
     // Whatever was held stays held in the game otherwise, and the player would walk on by itself.
     if (playing()) session.set_game_input({});
+}
+void EditorUI::restart_game() {
+    if (!report(session.restart(), "Restarted")) return;
+    if (auto *fresh = session.game()) fresh->start();
+    game_input.capture(window);
 }
 void EditorUI::stop_play() {
     game_input.release(window);

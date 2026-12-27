@@ -202,6 +202,8 @@ constexpr std::array tools{
              false, true},
     ToolSpec{"script_check", "Scripts",
              "Compiles Lua text as the script would be, without saving: its errors with lines, or the properties it declares. "
+             "findings are the script checker's: misspelled names, wrong arguments and names the project lacks, each with its "
+             "line, column and a suggestion; advice, so ok can be true beside them. "
              "An animation graph's text (.animgraph) is read as it would be saved: its error with the line, or its states, "
              "parameters and transitions; with model, the clips it names that the model lacks. A new Scripts/<name>.lua or "
              "<folder>/<name>.animgraph can be checked before script_write makes it.",
@@ -211,8 +213,16 @@ constexpr std::array tools{
              R"("model":{"type":"string","description":"For a graph: a model's path or hex id whose clips the graph's clip names are checked against."})"
              R"(},"required":["asset","text"],"additionalProperties":false})",
              false, true},
+    ToolSpec{"scripts_check", "Scripts",
+             "Checks every Lua script of the project as saved: those with an error (they would not run) or findings, as script_check "
+             "gives them, and how many are clean.",
+             R"({"type":"object","properties":{)"
+             R"("limit":{"type":"integer","minimum":1,"maximum":1000,"description":"At most this many findings in all (default 200); the counts are always of the whole project."})"
+             R"(},"additionalProperties":false})",
+             false, true},
     ToolSpec{"script_write", "Scripts",
-             "Checks Lua text, then saves it as the script's file; in Play the running scripts reload it. An animation graph's "
+             "Checks Lua text, then saves it as the script's file; in Play the running scripts reload it. Its findings (as "
+             "script_check gives them) do not stop the save. An animation graph's "
              "text is checked and saved the same way, and the animators using it start it again from the next frame. "
              "Overwriting an existing file needs confirm: true (its old text comes back in the result); a new "
              "Scripts/<name>.lua or <folder>/<name>.animgraph is created.",
@@ -250,6 +260,59 @@ constexpr std::array tools{
              "entity, script instances and their properties, script errors and issues.",
              R"({"type":"object","properties":{},"additionalProperties":false})",
              false, true},
+    ToolSpec{"script_profile", "Play",
+             "What the scripts of the running game cost, or those of the last run after stop: the costliest first, by script (each "
+             "with its costliest callback and entity), by callback or by entity. \"own\" leaves out applying scene changes and "
+             "loading scripts, which are in \"tick\" with the time nothing explains, so no time counts twice. \"repeats\" is the "
+             "same whenever the run is; \"measured\" (time and bytes) is not.",
+             R"({"type":"object","properties":{)"
+             R"("by":{"type":"string","enum":["script","callback","instance"],"description":"One row a script (default), a script's callback, or an entity."},)"
+             R"("sort":{"type":"string","enum":["time","instructions","allocations"],"description":"What the costliest is measured in, own cost only (default time)."},)"
+             R"("ticks":{"type":"integer","minimum":1,"maximum":300,"description":"Only the last so many ticks; by script only. None: since Play began."},)"
+             R"("script":{"type":"string","description":"Only this script: its path (\"Scripts/Mover.lua\"), hex id or name."},)"
+             R"("limit":{"type":"integer","minimum":1,"maximum":200,"description":"At most this many rows (default 20)."})"
+             R"(},"additionalProperties":false})",
+             false, true},
+    // ---- Debugger (Milestone 13) ----
+    ToolSpec{"debug_breakpoints", "Debugger",
+             "Sets the lines of one script where Play stops, in place of those you set for it before; the user's own breakpoints "
+             "stay. The answer says for each the line it will stop at (one without code goes to the next that has some), or why it "
+             "cannot, and how often it was reached. With no arguments it only lists them. Can also stop at script errors nothing catches.",
+             R"({"type":"object","properties":{)"
+             R"("script":{"type":"string","description":"The script or module: its path (\"Scripts/Gate.lua\"), hex id or name (\"/Game/Scripts/Gate\")."},)"
+             R"("breakpoints":{"type":"array","maxItems":200,"items":{"type":"object","properties":{)"
+             R"("line":{"type":"integer","minimum":1,"maximum":10000000},)"
+             R"("condition":{"type":"string"})"
+             R"(},"required":["line"],"additionalProperties":false},"description":"All your breakpoints of the script; [] takes them away, and with no script all of yours. condition compares one value with a constant, such as self.hp < 10 or self.target.name == \"Door\"; without one it stops every time."},)"
+             R"("break_on_error":{"type":"boolean","description":"Stop where a script error happens that no pcall catches, before its values are gone. Stays until changed; off at first."})"
+             R"(},"additionalProperties":false})",
+             true, true},
+    ToolSpec{"debug_state", "Debugger",
+             "Whether a script is stopped: where, why, for which entity and callback, the functions that run (frame 0 is the "
+             "one that stopped) and frame 0's values. While the game plays, ask again until it stops.",
+             R"({"type":"object","properties":{)"
+             R"("cursor":{"type":"integer","minimum":0,"maximum":1000000,"description":"The frame the stack starts at: the cursor a previous call returned (default 0)."})"
+             R"(},"additionalProperties":false})",
+             false, true},
+    ToolSpec{"debug_variables", "Debugger",
+             "What is in one value of a stopped script, a page at a time: the fields of a table, or with no path what the function "
+             "sees (its locals, its variables from outside, the script's globals). Only reads: no code of the script runs.",
+             R"({"type":"object","properties":{)"
+             R"("path":{"type":"string","description":"The value as a script names it (self.target, list[3]), or a path another answer gave."},)"
+             R"("frame":{"type":"integer","minimum":0,"maximum":1000000,"description":"The function, numbered as in debug_state (default 0, the one that stopped)."},)"
+             R"("cursor":{"type":"integer","minimum":0,"description":"Where the page starts: the cursor a previous call returned (default 0)."},)"
+             R"("limit":{"type":"integer","minimum":1,"maximum":200,"description":"At most this many values (default 100)."})"
+             R"(},"additionalProperties":false})",
+             false, true},
+    ToolSpec{"debug_continue", "Debugger",
+             "Goes on with a stopped script. into, over and out stop again at a script's next line, and the answer has the new "
+             "place as debug_state gives it, or says that the tick finished, which leaves the game paused; on a paused game they run "
+             "the next tick up to its first script line. continue goes on; break stops a running game at the next script line. "
+             "After those two ask debug_state.",
+             R"({"type":"object","properties":{)"
+             R"("how":{"type":"string","enum":["continue","into","over","out","break"],"description":"over does not stop inside functions the line calls; out stops after this function returned."})"
+             R"(},"required":["how"],"additionalProperties":false})",
+             true, true},
     // ---- View ----
     ToolSpec{"viewport_capture", "View", "The viewport as a PNG image, at most 1024 pixels wide.",
              R"({"type":"object","properties":{)"

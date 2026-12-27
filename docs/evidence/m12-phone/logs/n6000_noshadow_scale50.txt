@@ -1,0 +1,14 @@
+--------- beginning of main
+12-26 18:57:40.552   564   626 I GameEngine: Graphics: scale 0.50, msaa 1, fxaa 1, shadows up to 0 within 30 m, autopilot, at most 16 agents skinned, scene district_6000.scene
+12-26 18:57:41.280   564   626 I GameEngine: Opened District 1.0, scene district_6000.scene, its run started in 706 ms
+12-26 18:57:41.471   564   626 I GameEngine: Renderer started on a 1640x720 window
+12-26 18:57:41.471   564   626 I GameEngine: The autopilot pressed Play
+12-26 18:57:43.657   564   626 I GameEngine: First frame after 3110 ms, 1640x720
+12-26 18:57:43.657   564   626 I GameEngine: The system bars are hidden
+12-26 18:57:51.471   564   626 I GameEngine: 26.9 fps; ms a frame: update 0.9, ui 0.9, build 8.7, render 18.5, slowest frame 63; 474 ticks in 10.0 s; 150 agents; last frame: 221 renderables, 1018 instances drawn, GPU 28.5 ms
+12-26 18:58:01.472   564   626 I GameEngine: 36.2 fps; ms a frame: update 0.9, ui 0.8, build 8.1, render 9.8, slowest frame 35; 600 ticks in 10.0 s; 150 agents; last frame: 187 renderables, 383 instances drawn, GPU 26.6 ms
+12-26 18:58:11.473   564   626 I GameEngine: 31.5 fps; ms a frame: update 1.0, ui 0.9, build 9.1, render 11.7, slowest frame 44; 600 ticks in 10.0 s; 150 agents; last frame: 220 renderables, 1300 instances drawn, GPU 30.6 ms
+12-26 18:58:21.475   564   626 I GameEngine: 32.5 fps; ms a frame: update 0.9, ui 0.9, build 9.0, render 11.2, slowest frame 46; 600 ticks in 10.0 s; 150 agents; last frame: 221 renderables, 2610 instances drawn, GPU 32.9 ms
+12-26 18:58:31.480   564   626 I GameEngine: 30.5 fps; ms a frame: update 1.0, ui 0.9, build 9.4, render 12.1, slowest frame 43; 601 ticks in 10.0 s; 150 agents; last frame: 221 renderables, 3254 instances drawn, GPU 35.8 ms
+12-26 18:58:41.480   564   626 I GameEngine: 31.7 fps; ms a frame: update 1.0, ui 0.9, build 9.0, render 11.8, slowest frame 40; 600 ticks in 10.0 s; 150 agents; last frame: 221 renderables, 1640 instances drawn, GPU 31.8 ms
+12-26 18:58:51.484   564   626 I GameEngine: 33.0 fps; ms a frame: update 0.9, ui 0.9, build 8.8, render 11.2, slowest frame 40; 600 ticks in 10.0 s; 150 agents; last frame: 221 renderables, 1012 instances drawn, GPU 27.4 ms

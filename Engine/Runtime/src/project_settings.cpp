@@ -85,6 +85,7 @@ Result<void> validate_project_settings(const ProjectSettings &s) {
         return fail(ErrorCode::InvalidArgument, "A template's name is at most 64 bytes, with no quotes");
     if (auto input = gameplay::validate_input_bindings(s.input); !input) return input;
     if (auto touch = gameplay::validate_touch_layout(s.touch, *gameplay::effective_bindings(s.input)); !touch) return touch;
+    if (auto phone = validate_phone_graphics(s.phone); !phone) return phone;
     return {};
 }
 
@@ -177,6 +178,10 @@ Result<ProjectSettings> parse_project_settings(std::string_view text) {
         } else if (key == "fullscreen" || key == "vsync") {
             if (value != "0" && value != "1") return fail(ErrorCode::ParseError, where + "'" + key + "' is 0 or 1");
             (key == "fullscreen" ? s.fullscreen : s.vsync) = value == "1";
+        } else if (key == "phone_graphics") {
+            auto phone = parse_phone_graphics(value);
+            if (!phone) return fail(ErrorCode::ParseError, where + phone.error().message);
+            s.phone = phone.value();
         } else {
             return fail(ErrorCode::ParseError, where + "unknown key '" + key + "'");
         }
@@ -215,6 +220,7 @@ std::string write_project_settings(const ProjectSettings &s) {
     if (s.touch.stick) out += "touch_stick " + gameplay::write_touch_stick(*s.touch.stick) + '\n';
     if (s.touch.look) out += "touch_look " + gameplay::write_touch_look(*s.touch.look) + '\n';
     for (const auto &button : s.touch.buttons) out += "touch_button " + gameplay::write_touch_button(button) + '\n';
+    if (!s.phone.empty()) out += "phone_graphics " + write_phone_graphics(s.phone) + '\n';
     return out;
 }
 

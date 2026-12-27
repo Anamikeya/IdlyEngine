@@ -8,6 +8,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
 #include <string>
 #include <vector>
@@ -71,7 +72,8 @@ ENGINE_TEST(json_numbers_are_the_shortest_that_read_back_the_same)
 	// Every number reads back exactly.
 	for (const double x : {0.1, 1.0 / 3.0, 2.0 / 3.0, 6.02214076e23, -1.7976931348623157e308, 4.9406564584124654e-324, 16.666667}) {
 		const auto text = json_number(x);
-		ENGINE_CHECK(std::stod(text) == x);
+		// Not std::stod: Android's strtod reads the smallest number right and sets ERANGE, which stod turns into an exception.
+		ENGINE_CHECK(std::strtod(text.c_str(), nullptr) == x);
 	}
 }
 

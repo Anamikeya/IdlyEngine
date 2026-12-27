@@ -153,7 +153,7 @@ void write_state(JsonWriter &w, const StateSource &source) {
             w.key("properties").begin_object();
             for (const auto &p : runtime.properties(id)) {
                 w.key(p.name);
-                if (const auto now = runtime.field(id, p.name)) value(w, *now);
+                if (const auto now = source.field ? source.field(id, p.name) : runtime.field(id, p.name)) value(w, *now);
                 else w.null();
             }
             w.end_object();

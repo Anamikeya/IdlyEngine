@@ -36,6 +36,8 @@ struct RemoteHost {
     virtual void log(Severity, std::string, LogLink = {}) {}
     // scene_open and scene_save opened or saved this file: the editor's Scene file field follows it.
     virtual void document_changed(const std::filesystem::path &) {}
+    // log() was told of the latest script stop (EditorSession::script_stops), so nobody else has to.
+    virtual void stop_logged() {}
     // The viewport as the last frame drew it, as a PNG at most `max_width` pixels wide. Fails where there is no viewport
     // (an editor with no window).
     virtual Result<std::vector<std::uint8_t>> capture_viewport(std::uint32_t max_width) {

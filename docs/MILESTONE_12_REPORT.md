@@ -5,7 +5,8 @@ every decision on its recommended option; work closed on 2026-12-26. Slices 0, 1
 Nothing is pushed or merged. **Before anything else:**
 - **Slices 5 (placement import) and 7 (input fuzzing) were postponed by the user on 2026-12-26.** Their criteria are not judged:
   15 and 17, and the fuzzing parts of 5 and 14 and the Houdini guide of 20.
-- **Nothing of Milestone 12 has run on the phone.** It was not connected. Every phone number is missing.
+- **The phone was measured on 2026-12-26, after this report was first written.** The provisional budget is **missed**: 18.2 fps at 6,000 pieces with
+  shadows, against 30. Without shadows it is 30.4, and at half resolution too 32.6 with no 10 s under 30. See `docs/evidence/m12-phone/README.txt`.
 - **No real mouse or keyboard was used.** Editing instances was tested through the session behind the editor only.
 - **Six targets were missed** in whole or in part; they are listed under the verdict.
 
@@ -109,8 +110,8 @@ The criteria are the plan's section 8, shortened. "E/" is `docs/evidence/`.
 | 16 | Cost of an agent within 20 % | **Pass with avoidance, +15 %; missed with `avoidance 0`, +21 %** | the same, `timed_tests.txt` |
 | 16 | Level build under 200 ms | **Pass by box and hull (79, 77 ms); missed by mesh, about 400 ms** with models of 454 triangles. That is reasoned, Play start with a horde (515 to 518) less without (115 to 117); measured alone is 127, with a model of 8 triangles | `timed_tests.txt`; `E/m12-nav/player_1080p/start_navigation_mesh_*`, `E/m12-collision/player_1080p/start_models_mesh_*` |
 | 17 | The fuzzer | **Not judged: postponed** | none |
-| 18 | A texture read in the vertex stage | **Pass on the PC**: compiled for desktop and mobile, and the horde arena's crowd drawn. **Phone: not measured** | `E/m12-audit/vertex_texture_proof/` |
-| 19 | The district on the phone, and a budget | **Not measured: no phone connected.** The APK is built and the steps are written | `E/m12-phone/README.txt` |
+| 18 | A texture read in the vertex stage | **Pass on the PC**: compiled for desktop and mobile, and the horde arena's crowd drawn. **Phone: pass**, the crowd is drawn in its poses | `E/m12-audit/vertex_texture_proof/`, `E/m12-phone/crowd_only.png` |
+| 19 | The district on the phone, and a budget | **Measured 2026-12-26; the provisional budget is missed.** 6,000 pieces with shadows 18.2 fps, without 30.4; 20,000 14.7 and 25.0 | `E/m12-phone/README.txt` |
 | 20 | Docs | **Done** for the editor guide, MCP, scene format, player, engine overview and test guide. No script binding was added or changed by the slices. **The Houdini guide is postponed with slice 5** | `E/m12-builds/slice9/docs_diff_stat.txt` |
 
 ## Slice 9 in detail
@@ -129,7 +130,7 @@ The criteria are the plan's section 8, shortened. "E/" is `docs/evidence/`.
 ## Deviations from the plan and the brief
 
 - **The first baseline was not at 1080p** (plan 1.1): the brief asks for it. Slice 0 measured it again at 1080p, on `afa0733`, before any slice's change.
-- **The phone was not measured before the plan's decisions** (plan 1.9), nor in slice 9.
+- **The phone was not measured before the plan's decisions** (plan 1.9), nor in slice 9, but after it, on 2026-12-26.
 - **Slices 5 and 7 are missing** by the user's decision; slice 8 by the plan's own criterion.
 - **References made at `afa0733`,** after the fixes F1 to F5, not at `7469abc`. How far the two are known to be equal is in `docs/evidence/m12-baseline/references.txt`.
 - **Instance tiles are not squares of ground.** Drawing culls each placement (2b); collision puts at most 128 placements, by their order, on one body (4).
@@ -142,8 +143,8 @@ The criteria are the plan's section 8, shortened. "E/" is `docs/evidence/`.
 
 ## Not verified
 
-- **Anything on the phone:** the frame rate, slow motion, heat, instance sets and levels on its GPU, the level bias of 2, load times, the new extras and log
-  line, the budget. The device tests were not run again either. The steps are in `docs/evidence/m12-phone/README.txt`.
+- **On the phone:** heat over ten minutes, the level bias of 2, repeated runs, and the device tests. The rest was measured on 2026-12-26:
+  `docs/evidence/m12-phone/README.txt`.
 - **Real mouse and keyboard use of the instance editing.** Plan section 11, slice 2c, lists what a real-input script should cover. Also not run: the older
   scripts in `Tests/RealInput`, although slice 1a changed the lists they click in.
 - **How avoidance looks.** Nobody has watched it. Numbers say that agents do not enter walls or stall.
@@ -189,7 +190,10 @@ The criteria are the plan's section 8, shortened. "E/" is `docs/evidence/`.
 5. **Triangles with shadows** (2.65 to 2.95 against 3). **Recommended: accept it,** as triangles are not what limits this scene, and look again with real art.
 6. **A dragged frame at 20,000 separate entities** (36.7 ms against 33). **Recommended: accept it,** as instance sets are the way to such scenes.
 7. **Whether the district should use levels of detail at all,** since drawing gets 5 % slower with them and the run with a horde faster. **Recommended: leave them on, and decide on the phone.**
-8. **The phone.** Pair it and tap to install; the steps are written. Then choose the budget.
+8. **The phone's budget.** Proposed from the measurements: 6,000 pieces, 150 agents, 16 skinned, no shadows, drawn at half resolution, 30 fps (measured
+   32.6, lowest 10 s 30.5). **Recommended: accept it for this phone,** and look at cheaper shadows before a real game needs them.
+   **Accepted by the user on 2026-12-26.** Since Milestone 13's slice 4 it is what `district_apk` does when it starts with no extras (a `phone_graphics` line in its
+   `Game.project`), measured again there: `docs/evidence/m13-phone/README.txt`.
 9. **A real-input test of the instance editing,** when the desktop is free: a new script, from slice 2c's list. And one shown run of the target scene, if you want to see it.
 10. **When slices 5 and 7 come back.** Slice 5 needs a Houdini export sample or your word on its conventions.
 11. **`CLAUDE.md`.** The additions below were not made, as the file is yours.

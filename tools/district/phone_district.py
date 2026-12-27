@@ -7,7 +7,8 @@ Each scene, district_<pieces>.scene, is generate_district.py's: pieces of 200 mo
 sets that collide by box, a horde that finds its way in tiles, and the fixed 60 s camera tour. The models are the same for
 every size, so the scenes share one Assets folder. --start names the scene the game opens with; on the phone the intent's
 extra `scene` chooses another (docs/PLAYER.md). The horde is the one of the plan's provisional phone budget, not the 500
-agents of the PC's target.
+agents of the PC's target. The game's phone_graphics line holds the rest of the budget the user accepted for the Adreno 611 on
+2026-12-26: half resolution, no shadows, 16 agents skinned (docs/MILESTONE_12_REPORT.md, question 8).
 
 The same arguments give the same files, byte for byte. Nothing outside --out is written.
 """
@@ -48,6 +49,7 @@ def main():
         models = digest.digest()
     lines = ["ENGINE_PROJECT 1", 'name "District"', 'version "1.0"', f'start_scene "district_{args.start}.scene"']
     lines += [f'package_scene "district_{size}.scene"' for size in sizes if size != args.start]
+    lines.append("phone_graphics scale 0.5 shadows 0 skinned 16")
     (args.out / "Game.project").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
 

@@ -1,0 +1,57 @@
+# memory_district: district, autopilot 1; 2026-12-27
+# before: battery 35.0 C, 100 %, plugged in, thermal status 0, cpu0 and cpu6 at [1478, 2054] MHz
+#   0.6 s {'Native Heap': 1832, 'Graphics': 0, 'TOTAL PSS': 20279, 'TOTAL RSS': 89428, 'TOTAL SWAP PSS': 667}
+#   2.4 s {'Native Heap': 105196, 'Graphics': 16368, 'TOTAL PSS': 182118, 'TOTAL RSS': 284008, 'TOTAL SWAP PSS': 244}
+#   3.8 s {'Native Heap': 105220, 'Graphics': 16368, 'TOTAL PSS': 174171, 'TOTAL RSS': 276728, 'TOTAL SWAP PSS': 244}
+#   5.3 s {'Native Heap': 107408, 'Graphics': 64192, 'TOTAL PSS': 227860, 'TOTAL RSS': 342028, 'TOTAL SWAP PSS': 244}
+#   6.8 s {'Native Heap': 102940, 'Graphics': 64104, 'TOTAL PSS': 223338, 'TOTAL RSS': 337540, 'TOTAL SWAP PSS': 244}
+#   8.2 s {'Native Heap': 104228, 'Graphics': 64036, 'TOTAL PSS': 224602, 'TOTAL RSS': 338796, 'TOTAL SWAP PSS': 244}
+#  10.0 s {'Native Heap': 103052, 'Graphics': 64016, 'TOTAL PSS': 223462, 'TOTAL RSS': 337664, 'TOTAL SWAP PSS': 244}
+#  11.5 s {'Native Heap': 103092, 'Graphics': 64060, 'TOTAL PSS': 223554, 'TOTAL RSS': 337748, 'TOTAL SWAP PSS': 244}
+#  13.0 s {'Native Heap': 103100, 'Graphics': 64100, 'TOTAL PSS': 223602, 'TOTAL RSS': 337804, 'TOTAL SWAP PSS': 244}
+#  14.4 s {'Native Heap': 102992, 'Graphics': 64088, 'TOTAL PSS': 223489, 'TOTAL RSS': 337684, 'TOTAL SWAP PSS': 244}
+#  15.9 s {'Native Heap': 103824, 'Graphics': 64848, 'TOTAL PSS': 225078, 'TOTAL RSS': 339276, 'TOTAL SWAP PSS': 244}
+#  17.7 s {'Native Heap': 103068, 'Graphics': 64868, 'TOTAL PSS': 224338, 'TOTAL RSS': 338540, 'TOTAL SWAP PSS': 244}
+#  19.7 s {'Native Heap': 102968, 'Graphics': 64892, 'TOTAL PSS': 224274, 'TOTAL RSS': 338476, 'TOTAL SWAP PSS': 244}
+#  21.7 s {'Native Heap': 103048, 'Graphics': 64912, 'TOTAL PSS': 224374, 'TOTAL RSS': 338576, 'TOTAL SWAP PSS': 244}
+#  23.4 s {'Native Heap': 104220, 'Graphics': 66000, 'TOTAL PSS': 226641, 'TOTAL RSS': 340836, 'TOTAL SWAP PSS': 244}
+#  25.0 s {'Native Heap': 103292, 'Graphics': 66176, 'TOTAL PSS': 225882, 'TOTAL RSS': 340080, 'TOTAL SWAP PSS': 244}
+#  27.2 s {'Native Heap': 103000, 'Graphics': 66264, 'TOTAL PSS': 225690, 'TOTAL RSS': 339888, 'TOTAL SWAP PSS': 244}
+#  28.9 s {'Native Heap': 103272, 'Graphics': 66200, 'TOTAL PSS': 225902, 'TOTAL RSS': 340096, 'TOTAL SWAP PSS': 244}
+#  30.6 s {'Native Heap': 103344, 'Graphics': 66056, 'TOTAL PSS': 225834, 'TOTAL RSS': 340032, 'TOTAL SWAP PSS': 244}
+#  32.3 s {'Native Heap': 103180, 'Graphics': 65848, 'TOTAL PSS': 225462, 'TOTAL RSS': 339656, 'TOTAL SWAP PSS': 244}
+#  34.0 s {'Native Heap': 103136, 'Graphics': 65656, 'TOTAL PSS': 225229, 'TOTAL RSS': 339420, 'TOTAL SWAP PSS': 244}
+#  35.7 s {'Native Heap': 102984, 'Graphics': 65676, 'TOTAL PSS': 225082, 'TOTAL RSS': 339272, 'TOTAL SWAP PSS': 244}
+#  37.5 s {'Native Heap': 104312, 'Graphics': 66088, 'TOTAL PSS': 226830, 'TOTAL RSS': 341012, 'TOTAL SWAP PSS': 244}
+#  39.1 s {'Native Heap': 103344, 'Graphics': 66600, 'TOTAL PSS': 226366, 'TOTAL RSS': 340556, 'TOTAL SWAP PSS': 244}
+#  40.9 s {'Native Heap': 103320, 'Graphics': 66720, 'TOTAL PSS': 226462, 'TOTAL RSS': 340652, 'TOTAL SWAP PSS': 244}
+#  42.8 s {'Native Heap': 103220, 'Graphics': 66836, 'TOTAL PSS': 226478, 'TOTAL RSS': 340668, 'TOTAL SWAP PSS': 244}
+#  44.7 s {'Native Heap': 103284, 'Graphics': 66896, 'TOTAL PSS': 226609, 'TOTAL RSS': 340792, 'TOTAL SWAP PSS': 244}
+#  46.5 s {'Native Heap': 103136, 'Graphics': 66768, 'TOTAL PSS': 226326, 'TOTAL RSS': 340516, 'TOTAL SWAP PSS': 244}
+#  48.3 s {'Native Heap': 103304, 'Graphics': 66632, 'TOTAL PSS': 226365, 'TOTAL RSS': 340548, 'TOTAL SWAP PSS': 244}
+#  50.0 s {'Native Heap': 103400, 'Graphics': 66884, 'TOTAL PSS': 226713, 'TOTAL RSS': 340896, 'TOTAL SWAP PSS': 244}
+#  51.8 s {'Native Heap': 103308, 'Graphics': 66888, 'TOTAL PSS': 226618, 'TOTAL RSS': 340808, 'TOTAL SWAP PSS': 244}
+#  53.7 s {'Native Heap': 103416, 'Graphics': 66768, 'TOTAL PSS': 226610, 'TOTAL RSS': 340796, 'TOTAL SWAP PSS': 244}
+#  55.2 s {'Native Heap': 103396, 'Graphics': 66568, 'TOTAL PSS': 226394, 'TOTAL RSS': 340584, 'TOTAL SWAP PSS': 244}
+#  57.4 s {'Native Heap': 103704, 'Graphics': 66424, 'TOTAL PSS': 226558, 'TOTAL RSS': 340748, 'TOTAL SWAP PSS': 244}
+#  59.3 s {'Native Heap': 103072, 'Graphics': 66276, 'TOTAL PSS': 225785, 'TOTAL RSS': 339968, 'TOTAL SWAP PSS': 244}
+#  61.2 s {'Native Heap': 103540, 'Graphics': 66888, 'TOTAL PSS': 226858, 'TOTAL RSS': 341048, 'TOTAL SWAP PSS': 244}
+#  63.3 s {'Native Heap': 103344, 'Graphics': 66960, 'TOTAL PSS': 226734, 'TOTAL RSS': 340924, 'TOTAL SWAP PSS': 244}
+#  65.1 s {'Native Heap': 103444, 'Graphics': 66960, 'TOTAL PSS': 226838, 'TOTAL RSS': 341032, 'TOTAL SWAP PSS': 244}
+#  66.8 s {'Native Heap': 103360, 'Graphics': 66812, 'TOTAL PSS': 226606, 'TOTAL RSS': 340800, 'TOTAL SWAP PSS': 244}
+#  68.8 s {'Native Heap': 103372, 'Graphics': 66424, 'TOTAL PSS': 226230, 'TOTAL RSS': 340424, 'TOTAL SWAP PSS': 244}
+# most seen in 399 samples, in KB: {'Native Heap': 128276, 'Graphics': 67148, 'TOTAL PSS': 234417, 'TOTAL RSS': 348592, 'TOTAL SWAP PSS': 667}
+# in front at the end: com.gameengine.district
+--------- beginning of main
+12-27 09:38:10.720 14528 14599 I GameEngine: Graphics: scale 0.50, msaa 1, fxaa 1, shadows up to 0 within 30 m, autopilot, at most 16 agents skinned
+12-27 09:38:11.513 14528 14599 I GameEngine: Opened District 1.0, scene district_6000.scene, its run started in 716 ms
+12-27 09:38:11.739 14528 14599 I GameEngine: Renderer started on a 1640x720 window
+12-27 09:38:11.739 14528 14599 I GameEngine: The autopilot pressed Play
+12-27 09:38:13.914 14528 14599 I GameEngine: First frame after 3233 ms, 1640x720
+12-27 09:38:13.914 14528 14599 I GameEngine: The system bars are hidden
+12-27 09:38:21.740 14528 14599 I GameEngine: 25.1 fps; ms a frame: update 0.9, ui 1.0, build 8.9, render 19.2, slowest frame 165; 475 ticks in 10.0 s; 150 agents; last frame: 221 renderables, 1012 instances drawn, GPU 30.0 ms
+12-27 09:38:31.740 14528 14599 I GameEngine: 35.5 fps; ms a frame: update 0.8, ui 0.8, build 7.7, render 9.3, slowest frame 41; 600 ticks in 10.0 s; 150 agents; last frame: 187 renderables, 382 instances drawn, GPU 26.8 ms
+12-27 09:38:41.741 14528 14599 I GameEngine: 30.8 fps; ms a frame: update 0.9, ui 0.9, build 8.6, render 11.3, slowest frame 43; 600 ticks in 10.0 s; 150 agents; last frame: 220 renderables, 1297 instances drawn, GPU 33.4 ms
+12-27 09:38:51.743 14528 14599 I GameEngine: 31.7 fps; ms a frame: update 0.8, ui 0.9, build 8.3, render 10.9, slowest frame 43; 600 ticks in 10.0 s; 150 agents; last frame: 221 renderables, 2604 instances drawn, GPU 34.5 ms
+12-27 09:39:01.746 14528 14599 I GameEngine: 29.8 fps; ms a frame: update 0.9, ui 0.9, build 8.8, render 11.7, slowest frame 42; 600 ticks in 10.0 s; 150 agents; last frame: 221 renderables, 3254 instances drawn, GPU 35.4 ms
+12-27 09:39:11.748 14528 14599 I GameEngine: 31.0 fps; ms a frame: update 0.9, ui 0.9, build 8.4, render 11.5, slowest frame 58; 600 ticks in 10.0 s; 150 agents; last frame: 221 renderables, 1637 instances drawn, GPU 34.1 ms

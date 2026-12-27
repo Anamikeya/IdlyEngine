@@ -1,0 +1,33 @@
+script_benchmark --entities 10 --record, the program of e2aa61b against this slice's: calls, instructions, library work and bytes a call.
+Ryzen 7 5800X, Release, 2026-12-27. Seven ticks where a script spawns copies of itself, which double each tick. Collect, t5 and t1 were
+written for this and are not kept: Collect makes 40 Assets a tick and calls collectgarbage, t5 spawns two copies at its start, t1 spawns and destroys one a tick.
+
+Collect.lua                 200 ticks  same  calls 2010, a call: 809.234 instructions, 1529.404 library work, 12484.9 bytes
+t5.lua                        7 ticks  same  calls 2550, a call: 15.000 instructions, 0.051 library work, 535.4 bytes
+t1.lua                      200 ticks  same  calls 2010, a call: 8.000 instructions, 0.000 library work, 302.0 bytes
+BonusZone.lua               200 ticks  same  calls 10, a call: 3.000 instructions, 0.000 library work, 152.0 bytes
+Button.lua                  200 ticks  same  calls 2020, a call: 6.005 instructions, 0.000 library work, 0.5 bytes
+Gate.lua                    200 ticks  same  calls 2020, a call: 17.941 instructions, 0.000 library work, 66.1 bytes
+Mover.lua                   200 ticks  same  calls 2020, a call: 33.290 instructions, 0.000 library work, 348.2 bytes
+Pickup.lua                  200 ticks  same  calls 0, a call: 0.000 instructions, 0.000 library work, 0.0 bytes
+CharacterAnimation.lua      200 ticks  same  calls 20, a call: 5.500 instructions, 17.000 library work, 302.4 bytes
+Goal.lua                    200 ticks  same  calls 2020, a call: 5.050 instructions, 0.020 library work, 0.0 bytes
+additions.lua               200 ticks  same  calls 10, a call: 48.000 instructions, 28.000 library work, 1308.7 bytes
+assigned_properties.lua     200 ticks  same  calls 2020, a call: 23.965 instructions, 1.000 library work, 3.3 bytes
+changing_types.lua          200 ticks  same  calls 10, a call: 123.000 instructions, 12.000 library work, 2277.1 bytes
+closures.lua                200 ticks  same  calls 2020, a call: 24.124 instructions, 0.054 library work, 5.3 bytes
+coroutines.lua              200 ticks  same  calls 2020, a call: 11.861 instructions, 0.000 library work, 21.2 bytes
+environments.lua            200 ticks  same  calls 10, a call: 40.000 instructions, 0.000 library work, 563.3 bytes
+feature_tests.lua             7 ticks  same  calls 2550, a call: 59.000 instructions, 0.051 library work, 1557.5 bytes
+handed_on.lua               200 ticks  same  calls 10, a call: 77.100 instructions, 23.400 library work, 1283.9 bytes
+inheritance.lua             200 ticks  same  calls 10, a call: 150.000 instructions, 0.000 library work, 1125.6 bytes
+mixins.lua                  200 ticks  same  calls 10, a call: 79.000 instructions, 1.000 library work, 790.3 bytes
+module.lua                  200 ticks  same  calls 0, a call: 0.000 instructions, 0.000 library work, 0.0 bytes
+own_objects.lua             200 ticks  same  calls 10, a call: 3.000 instructions, 0.000 library work, 0.0 bytes
+plain_table.lua             200 ticks  same  calls 2020, a call: 18.931 instructions, 0.000 library work, 190.0 bytes
+shadows.lua                 200 ticks  same  calls 10, a call: 131.000 instructions, 0.000 library work, 1611.3 bytes
+syntax.lua                  200 ticks  same  calls 10, a call: 111.000 instructions, 21.000 library work, 883.9 bytes
+values.lua                  200 ticks  same  calls 10, a call: 128.000 instructions, 13.000 library work, 3824.3 bytes
+varargs.lua                 200 ticks  same  calls 10, a call: 65.000 instructions, 21.000 library work, 1173.9 bytes
+Stores.lua                  200 ticks  same  calls 2010, a call: 20009.020 instructions, 0.000 library work, 1.7 bytes
+28 of 28 the same, with the benchmark's own six scripts beside each

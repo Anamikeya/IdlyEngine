@@ -1210,7 +1210,9 @@ ENGINE_TEST(a_kinematic_body_under_a_moved_parent_is_swept_and_stops)
 ENGINE_TEST(following_random_edits_gives_what_a_fresh_bridge_builds)
 {
 	Fixture f;
-	std::uint32_t state = 12345; // Our own numbers, the same on every platform.
+	// Our own numbers, the same on every platform. Two of them are never drawn in one call's arguments: the compiler chooses
+	// which comes first there. Each into a variable, in the order MSVC took when this was written, so it is still that run.
+	std::uint32_t state = 12345;
 	const auto roll = [&](std::size_t n) {
 		state = state * 1664525u + 1013904223u;
 		return std::size_t(state >> 16) % n;
@@ -1218,7 +1220,9 @@ ENGINE_TEST(following_random_edits_gives_what_a_fresh_bridge_builds)
 	const auto random_transform = [&] {
 		static constexpr double sizes[] = {1, 1, 1, 0.5, 2};
 		const double s = sizes[roll(5)];
-		Transform t = scaled(double(roll(21)) - 10, double(roll(21)) - 10, double(roll(21)) - 10, s, roll(6) == 0 ? 2 * s : s, s);
+		const double sy = roll(6) == 0 ? 2 * s : s;
+		const double z = double(roll(21)) - 10, y = double(roll(21)) - 10, x = double(roll(21)) - 10;
+		Transform t = scaled(x, y, z, s, sy, s);
 		const double angle = double(roll(8)) * std::numbers::pi / 4;
 		if (roll(2) == 0) {
 			t.rotation = {0, std::sin(angle / 2), 0, std::cos(angle / 2)};
@@ -1236,8 +1240,14 @@ ENGINE_TEST(following_random_edits_gives_what_a_fresh_bridge_builds)
 		if (roll(4) == 0) out.push_back(sphere(0.5f));
 		return out;
 	};
+	const auto random_physical = [&] {
+		auto colliders = random_colliders();
+		const auto body = random_body();
+		return physical(body, std::move(colliders));
+	};
 	for (int i = 0; i < 12; ++i) {
-		f.create("start", random_transform(), 0, physical(random_body(), random_colliders()));
+		const auto parts = random_physical();
+		f.create("start", random_transform(), 0, parts);
 	}
 	int accepted = 0;
 	for (int step = 0; step < 900; ++step) {
@@ -1252,13 +1262,13 @@ ENGINE_TEST(following_random_edits_gives_what_a_fresh_bridge_builds)
 			break;
 		case 13:
 			if (ids.size() < 40) {
-				run(commands::CreateEntities{{{"one", random_transform(), to, 0, physical(random_body(), random_colliders())},
-					{"two", random_transform(), f.scene.next_id(), 0, physical(random_body(), random_colliders())}}});
+				run(commands::CreateEntities{{{"one", random_transform(), to, 0, random_physical()},
+					{"two", random_transform(), f.scene.next_id(), 0, random_physical()}}});
 			}
 			break;
 		case 14: {
 			const commands::Command batch[] = {commands::SetParent{id, to}, commands::SetTransform{id, random_transform()},
-				commands::DeleteEntity{ids[roll(ids.size())]}, commands::CreateEntity{"made", random_transform(), id, 0, physical(random_body(), random_colliders())}};
+				commands::DeleteEntity{ids[roll(ids.size())]}, commands::CreateEntity{"made", random_transform(), id, 0, random_physical()}};
 			accepted += static_cast<bool>(f.editor.execute(f.editor_ctx, f.editor.revision(), std::span<const commands::Command>(batch)));
 			break;
 		}
@@ -1270,7 +1280,7 @@ ENGINE_TEST(following_random_edits_gives_what_a_fresh_bridge_builds)
 				switch (roll(4)) {
 				case 0: run(commands::DeleteEntity{one}); break;
 				case 1: run(commands::SetParent{one, now[roll(now.size())]}); break;
-				case 2: run(commands::CreateEntity{"made", random_transform(), one, 0, physical(random_body(), random_colliders())}); break;
+				case 2: run(commands::CreateEntity{"made", random_transform(), one, 0, random_physical()}); break;
 				default: run(commands::SetTransform{one, random_transform()}); break;
 				}
 				if (f.scene.ids().empty()) break;
@@ -1279,7 +1289,7 @@ ENGINE_TEST(following_random_edits_gives_what_a_fresh_bridge_builds)
 			ENGINE_REQUIRE(static_cast<bool>(f.editor.abort_transaction(f.editor_ctx)));
 			break;
 		case 0:
-			if (ids.size() < 40) run(commands::CreateEntity{"made", random_transform(), to, 0, physical(random_body(), random_colliders())});
+			if (ids.size() < 40) run(commands::CreateEntity{"made", random_transform(), to, 0, random_physical()});
 			break;
 		case 1:
 			if (ids.size() > 8) run(commands::DeleteEntity{id});
@@ -1330,12 +1340,15 @@ ENGINE_TEST(following_random_edits_while_simulating_gives_what_a_fresh_bridge_bu
 	f.physics.set_geometry_source(models);
 	f.physics.set_simulation_enabled(true);
 
-	std::uint32_t state = 777;
+	std::uint32_t state = 777; // Drawn as in the case above: never two in one call's arguments.
 	const auto roll = [&](std::size_t n) {
 		state = state * 1664525u + 1013904223u;
 		return std::size_t(state >> 16) % n;
 	};
-	const auto near_home = [&] { return at(double(roll(5)) * 0.25 - 0.5, double(roll(5)) * 0.25 - 0.5, double(roll(5)) * 0.25 - 0.5); };
+	const auto near_home = [&] {
+		const double z = double(roll(5)) * 0.25 - 0.5, y = double(roll(5)) * 0.25 - 0.5, x = double(roll(5)) * 0.25 - 0.5;
+		return at(x, y, z);
+	};
 	const auto random_body = [&]() -> std::optional<RigidBodyComponent> {
 		static constexpr BodyType types[] = {BodyType::Static, BodyType::Kinematic, BodyType::Kinematic, BodyType::Dynamic};
 		const auto pick = roll(5);
@@ -1359,6 +1372,11 @@ ENGINE_TEST(following_random_edits_while_simulating_gives_what_a_fresh_bridge_bu
 		out.push_back(c);
 		return out;
 	};
+	const auto random_physical = [&] {
+		auto colliders = random_colliders();
+		const auto body = random_body();
+		return physical(body, std::move(colliders));
+	};
 
 	ColliderComponent floor = box({50, 0.5f, 50});
 	floor.category = 1;
@@ -1367,7 +1385,10 @@ ENGINE_TEST(following_random_edits_while_simulating_gives_what_a_fresh_bridge_bu
 	for (int i = 0; i < 3; ++i) groups.push_back(f.create("group", near_home()));
 	const auto is_group = [&](EntityId id) { return std::ranges::find(groups, id) != groups.end(); };
 	for (int i = 0; i < 12; ++i) {
-		f.create("start", near_home(), roll(2) ? groups[roll(3)] : 0, physical(random_body(), random_colliders()));
+		const auto parts = random_physical();
+		const EntityId parent = roll(2) ? groups[roll(3)] : 0;
+		const auto where = near_home();
+		f.create("start", where, parent, parts);
 	}
 	f.tick();
 
@@ -1394,14 +1415,14 @@ ENGINE_TEST(following_random_edits_while_simulating_gives_what_a_fresh_bridge_bu
 			case 17: // Several structural changes given up, sometimes after a tick that saw them.
 				f.ticks(2);
 				ENGINE_REQUIRE(static_cast<bool>(f.editor.begin_transaction("Given up")));
-				run(commands::CreateEntity{"brief", near_home(), groups[roll(3)], 0, physical(random_body(), random_colliders())});
+				run(commands::CreateEntity{"brief", near_home(), groups[roll(3)], 0, random_physical()});
 				run(commands::SetParent{id, roll(2) ? groups[roll(3)] : 0});
 				run(commands::DeleteEntity{pieces[roll(pieces.size())]});
 				if (roll(2)) f.tick();
 				ENGINE_REQUIRE(static_cast<bool>(f.editor.abort_transaction(f.editor_ctx)));
 				break;
 			case 0:
-				if (pieces.size() < 24) run(commands::CreateEntity{"made", near_home(), roll(2) ? groups[roll(3)] : 0, 0, physical(random_body(), random_colliders())});
+				if (pieces.size() < 24) run(commands::CreateEntity{"made", near_home(), roll(2) ? groups[roll(3)] : 0, 0, random_physical()});
 				break;
 			case 1:
 				if (pieces.size() > 8) run(commands::DeleteEntity{id});

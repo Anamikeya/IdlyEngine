@@ -1,0 +1,11 @@
+--package exits with 0
+The script checker says (advice: it stops no package):
+  warning: Scripts/Gate.lua:9:23: the project has no action 'Opne'; did you mean 'Open'? (unknown-name)
+  hint: Scripts/Gate.lua:10:10: self.score is read but never set in this script (unset-field)
+  warning: Scripts/Gate.lua:11:10: engine has no 'gmae'; did you mean 'game'? (undefined-field)
+  warning: Scripts/Gate.lua:13:21: 'heigth' is not set anywhere in this script, so it is nil here (undefined-global)
+  warning: Scripts/Gate.lua:16:15: the engine does not call 'on_triger_enter'; did you mean 'on_trigger_enter'? (near-callback)
+  warning: Scripts/Gate.lua:17:14: engine.game has no 'anounce'; did you mean 'announce'? (undefined-field)
+Packaging Slips 1.0 into <scratch>\out: 1 scenes, 1 assets (0 left out as unused), 4 runtime DLLs.
+Packaged Slips: 22 files, 10094052 bytes.
+ 

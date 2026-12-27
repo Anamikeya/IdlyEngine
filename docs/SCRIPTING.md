@@ -11,7 +11,8 @@ To run it, select an entity and use **Add Component > Script** (with the script 
 ## Editing and changing scripts while playing
 
 Double-click a script in the Asset Browser to open it in the **Script Editor**. Its text is checked a moment after you
-stop typing, and a mistake is marked at its line before anything is saved. **Ctrl+S** saves it. Any other editor works
+stop typing, and a mistake is marked at its line before anything is saved: in red what Lua refuses, in amber what the
+checker advises (below). **Ctrl+S** saves it. Any other editor works
 too: **Open in External Editor** opens the file at the cursor's line, VS Code by default.
 
 Saving while playing changes the running game within half a second, with no restart: every entity running the script
@@ -19,6 +20,7 @@ keeps its `self`, so what it has counted or stored carries on; a property that i
 functions run from the next call. A module that another script `require`s can be changed the same way: the scripts that
 require it are run again so that each uses the new one. A script saved with a mistake keeps the last good code running,
 and the error goes to the Message Log and stays marked in the Script Editor. Stop and Play again for a clean start.
+A script saved while one is stopped (`EDITOR_GUIDE.md`, "Stopping in a script") is taken when the stopped tick has ended.
 
 ## Types in your editor
 
@@ -26,8 +28,8 @@ and the error goes to the Message Log and stays marked in the Script Editor. Sto
 the `engine` table, `Vec3`, `Color`, `Quat`, `Entity`, `Asset`, `log`, and the functions the engine calls, with their
 types. Add the `docs/lua` folder to `workspace.library` in your project's `.luarc.json` (`docs/lua/.luarc.json` is an
 example), and annotate a script's class as `---@class Gate : EngineScript` so `self.entity` and the callbacks are typed
-too. `script_stub_tests` fails when a binding and the stubs differ, so a binding added or renamed must be added to the
-file; its first lines say how.
+too. `script_stub_tests` fails when a binding and the stubs differ, in a name or in a type, so a binding added or changed
+must be changed in the file; its first lines say how. The engine's own checker (below) reads the same file.
 
 ## A script is a class
 
@@ -262,13 +264,82 @@ The vault, through the west wall by the start, is the gate and the button. Its g
 holds the pillar's target and Enemy 1: shoot both and it slides open. Inside, E at the button gives 300 points and 20
 seconds, once.
 
+## What a script costs
+
+The editor records it in every Play (Milestone 13): calls, time, Lua instructions, memory, by script, callback and entity.
+**Window > Script Performance** shows it, during Play and after Stop (`docs/EDITOR_GUIDE.md`, "Write scripts"); an MCP client
+asks with `script_profile` (`docs/MCP.md`, "What scripts cost"); the player writes it at the end of its `--perf-log`. Recording changes nothing a script can see.
+
+## Stopping a script
+
+The editor can stop a script between two lines, show its values and go on line by line (Milestone 13): in the **Script Debugger**
+panel (`docs/EDITOR_GUIDE.md`, "Stopping in a script") or over MCP (`docs/MCP.md`, "Debugging a script"). The player and the phone cannot.
+
+- A script cannot tell that it was stopped: the run ends as one that was not (tested with 100 stops). The two exceptions are a script that overflows
+  Lua's stack, which does so some calls earlier while there is a breakpoint anywhere, and one that asks for the memory in use or has weak tables (reasoned).
+- Nothing stops in a coroutine, while a script loads, or in an `on_stop` that the engine calls. An error inside a coroutine is shown at the line that resumed it.
+- Values can be read, not changed. A condition compares one value with a constant (`self.hp < 10`) and runs no code of yours: no function is called and no `__index` function either.
+
+## What the checker finds
+
+The engine has a checker of its own that reads a script without running it (Milestone 13). A finding is advice. It never
+blocks a save, Play or a package. They are shown:
+
+- **in the Script Editor**, a moment after you stop typing: a list above the text, whose rows go to the place, and amber
+  lines. A line with an error too is red. The text is checked again within about a second when what the project has changes: an action or axis in `Game.project`, a
+  script or asset made, renamed or deleted, or a scene the script names. A script or asset that another program adds counts after **Rescan** in the Asset Browser;
+- **in the Message Log when Play or Simulate starts:** one line with the number of warnings in the scripts that run then, the modules they require included, and the
+  first of them. Hints are not counted, and Restart does not say it again;
+- **over MCP:** `script_check` and `script_write` give them for one text, `scripts_check` for the whole project (`docs/MCP.md`);
+- **by Package Project,** in the Message Log, and by `engine_editor --package` on its output: those of the scripts that go
+  into the package.
+
+| Code | What it finds |
+|---|---|
+| `undefined-field` | A name that `engine`, `log`, one of their tables, a type (`Vec3`...) or a value of a known type does not have, also through a local: `engine.gmae`, `self.entity.postion`, `hit.entity.nmae`. For Lua's own tables only a slip that makes no word (`math.flor`, `math.Floor`), or a name of an older Lua (`math.pow`): `math.tau` or `string.chars` may be another script's |
+| `undefined-global` | A global the script reads and never sets, or that the sandbox does not have (`io`, `os`). A local that is out of reach there is named |
+| `read-only-field`, `assign-type-mismatch` | `v.x = 1`; `self.entity.position = 5` |
+| `missing-parameter`, `redundant-parameter`, `param-type-mismatch` | Too few or too many arguments, or one of the wrong type. A whole number is needed for `points`, `rounds` and `count`, and `10 / 2` is a fraction to Lua: write `10 // 2` or `math.floor` |
+| `method-call` | `.` written for `:` (`self.entity.destroy()`), the reverse (`engine.game:win()`), or a field called (`entity:name()`) |
+| `near-callback` | A function whose name is nearly one the engine calls: `on_triger_enter`, `Tick` |
+| `unknown-name` | A script, asset, scene, action or axis, written out in the call, that the project does not have. Not inside a function given to `pcall` |
+| `unset-field` (a hint) | A field of `self` that the script reads and never sets |
+
+To silence a line, write `---@diagnostic disable-next-line: <code>` above it (several codes with commas, or none for
+all). LuaLS uses the same comment, and the same codes for `undefined-global`, `undefined-field`, `assign-type-mismatch` and the
+three about arguments; the others are the engine's own.
+
+**It says only what it is sure of**, so no findings does not mean no mistakes. It is silent when:
+
+- a value may be one of several things: a variable's type is taken over everything the script writes to it, wherever
+  that is, and a field of `self` may always be nil still. What the script's own functions take and give is not followed at all;
+- the script asks first: `if engine.sound then`, `x ~= nil`, `type(x)`, `assert(x)` anywhere in the file, also through a variable
+  (`local m = engine.sound`, then `if m then`). But `if entity.dynamc then`, close to a field's name, is reported;
+- names can arrive unseen: `load`, `_ENV` or `_G` as a value turn off the rule for globals; `self[key] = value` with a key that
+  is worked out, or `self` stored or given to any function but the engine's, those for `self`'s fields; `getmetatable` those for the
+  types; an engine table stored or given away, those for that table; `require`, all for Lua's own tables, and for the engine's tables and types
+  all but slips, as a module may add names (`Vec3.normalize`);
+- the script makes objects of its class (`setmetatable({}, Class)`), or its functions may be called with another `self`
+  (`button.on_click = self.open`): then nothing is taken to be known of `self`, not even `self.entity`, nor of what callbacks get.
+
+It looks at one file, so a correct script can still get a finding when another script has a part in it. A field that **only another script sets** (`door.script.locked =
+true`) gives the hint `unset-field` in the door's script. So set it there first, in `properties` or `start`, or silence the line; `false` or `nil` will do, and
+then nothing is said about what it holds. But a field that this script sets to one kind of thing (`self.target = 0`) and **another script to another**
+(an entity) is taken to hold the first. A name that
+another script adds to **the engine's own tables** (`engine.extra = {}`) is a finding where it is used, unless the script asks for it first; giving it to a function that asks, or returning it, does not count as asking.
+And a **callback that another script calls** with something else than the engine gives is still taken to get
+what the engine gives, unless it asks for the type. Not looked for: what may be `nil`, locals that are never used, and the arguments of
+`string.format` and Lua's other functions. Text over 256 KB, or nested very deeply (a chain of about 500 links such as `a + b + ...` too),
+is "not analysed", which is no finding.
+
 ## The sandbox
 
 Scripts cannot reach files, other programs or the network: there is no `io`, `os`, `debug` or `package`, `load` takes
 text only, and `require` finds only the project's scripts. Each script has its own globals.
 
 - **Runaway loops** are stopped: a call that runs more than 10 million Lua instructions (about 40 ms) fails, even if it
-  catches the error.
+  catches the error. The message handler you give `xpcall` is not called for that error (since Milestone 13): Lua would
+  run it uncounted, so a loop in it hung the game. For any other error it is called as usual, and counts.
 - **Work outside the instructions counts too** (Milestone 12, fix F2). Lua's hook sees only its own instructions, so
   the engine builds Lua with copies of some of its sources patched to charge the work a script decides, in about the
   Lua instructions it is worth: pattern matching (`string.find`, `match`, `gmatch`, `gsub`, plain `find`),
@@ -294,6 +365,19 @@ text only, and `require` finds only the project's scripts. Each script has its o
   running over, each still gets its turn. A script's top level (loading or hot reloading it, or the first `engine.spawn` of it) is spared the
   tick's budget, never the call's. Counted in instructions, not time, so a run still repeats exactly. `on_stop` has a
   budget of its own.
+- **No `__gc`** (Milestone 13). Lua runs a finalizer, a metatable's `__gc` function, with the hook that counts
+  instructions off, so a loop in one was never stopped and hung the editor or the game for good
+  (`docs/evidence/m13-gc`). So a script cannot set one: `setmetatable` with a metatable that has a `__gc` (whatever it
+  holds), and writing `__gc` into a metatable the engine made (a `Vec3`'s, an `Asset`'s or any other engine value's, a
+  type's own table such as `Asset`, a string's, or a script instance's), fail with "scripts cannot set __gc: Lua runs a
+  finalizer outside the instruction budget, so a loop in it would never be stopped". A `__gc` added to your own
+  metatable after `setmetatable` is no error, but Lua never calls it. Every other field of a metatable works as in plain
+  Lua. To clean up, use `on_stop`, or a closing variable (`local x <close>`): its `__close` function counts against the
+  budget like any other, also in a coroutine the budget stopped. Nor can a script **call** a `__gc` the engine has
+  (`Asset("a"):__gc()`): "scripts cannot call __gc: only Lua's garbage collector ends a value". An `Asset` that the
+  collector has ended, which a script can still meet as the key of a weak table, is `Asset()`.
+- **Changing the engine's types** (`Vec3.sum = function(v) ... end`) works as before, but a table or an engine value
+  cannot be the key of such a field ("a table cannot be the key of a field of a type"): text, numbers and the rest can.
 - **Memory**: the scripts of a game share 256 MB.
 - **Errors** stop only the instance that made them (a call stopped by the tick's budget alone stops no instance). The
   Message Log shows the script, line and function, and a toast appears; the other instances and the game go on. Stop

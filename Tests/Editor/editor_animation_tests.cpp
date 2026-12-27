@@ -159,7 +159,7 @@ ENGINE_TEST(a_placed_animated_model_plays_its_first_clip_while_editing_and_never
 	(void)frame_of(s);
 	s.update(250ms);
 	ENGINE_CHECK_NEAR(tip_x(frame_of(s), bar), 0.5, 2e-3);
-	ENGINE_REQUIRE(s.animation().set_time(bar, 0.25));
+	ENGINE_REQUIRE(s.animation_controls()->set_time(bar, 0.25));
 	ENGINE_CHECK_NEAR(tip_x(frame_of(s), bar), 0.25, 2e-3);
 	// Its box follows the pose: the top right corner moved from x = 1 to 1.25.
 	ENGINE_CHECK_NEAR(s.local_bounds(bar)->second.x, 1.25, 2e-3);
@@ -196,7 +196,7 @@ ENGINE_TEST(play_mode_animates_with_the_fixed_ticks_and_stop_returns_to_the_prev
 	// (alpha 0), so it shows where tick 29 left the bar, a tick behind the pose.
 	ENGINE_CHECK_NEAR(tip_x(frame_of(s), bar), 29.0 / 60, 2e-3);
 	// Gameplay's controls work in Play and touch no scene: a quarter-second crossfade to Hold, 6 ticks in.
-	ENGINE_REQUIRE(s.animation().play(bar, "Hold", 0.25));
+	ENGINE_REQUIRE(s.animation_controls()->play(bar, "Hold", 0.25));
 	s.update(std::chrono::nanoseconds(5 * EditorSession::fixed_step));
 	s.update(std::chrono::nanoseconds(EditorSession::fixed_step));
 	const auto fading = *s.animation().status(bar);
@@ -208,7 +208,7 @@ ENGINE_TEST(play_mode_animates_with_the_fixed_ticks_and_stop_returns_to_the_prev
 	ENGINE_CHECK_NEAR(tip_x(frame_of(s), bar), 0, 2e-3);
 	// Paused, nothing moves; a step advances one tick.
 	ENGINE_REQUIRE(s.pause());
-	ENGINE_REQUIRE(s.animation().play(bar, "Slide", 0));
+	ENGINE_REQUIRE(s.animation_controls()->play(bar, "Slide", 0));
 	s.update(250ms);
 	ENGINE_CHECK_NEAR(s.animation().status(bar)->time, 0, 1e-9);
 	ENGINE_REQUIRE(s.step());
@@ -262,7 +262,7 @@ ENGINE_TEST(an_entity_attached_to_a_joint_is_drawn_picked_and_moved_on_it) {
 	const auto [x, y] = ndc({0.5, 1.5, 0});
 	ENGINE_CHECK_EQ(s.pick(*f, x, y), held_id);
 	// Moving it where it is drawn keeps it on the joint: its transform is relative to the tip.
-	ENGINE_REQUIRE(s.animation().set_paused(bar, true));
+	ENGINE_REQUIRE(s.animation_controls()->set_paused(bar, true));
 	auto target = *s.drawn_world(held_id);
 	target.matrix[12] += 1;
 	ENGINE_REQUIRE(s.set_world(held_id, target));
@@ -434,7 +434,7 @@ ENGINE_TEST(an_animators_graph_is_an_inspector_field_and_picks_its_clips) {
 	ENGINE_REQUIRE(s.play());
 	(void)frame_of(s);
 	ENGINE_CHECK_EQ(std::string(s.animation().status(bar)->state), std::string("hold"));
-	ENGINE_REQUIRE(s.animation().set_param(bar, "go", true));
+	ENGINE_REQUIRE(s.animation_controls()->set_param(bar, "go", true));
 	for (int i = 0; i < 6; ++i) s.update(std::chrono::nanoseconds(5 * EditorSession::fixed_step));
 	status = *s.animation().status(bar);
 	ENGINE_CHECK_EQ(status.state, std::string("slide"));
@@ -613,9 +613,9 @@ ENGINE_TEST(a_graph_is_edited_as_text_and_its_animators_run_the_saved_text_at_on
 	ENGINE_REQUIRE(view->transitions.size() == 1);
 	ENGINE_CHECK_EQ(view->transitions[0].text, std::string("transition hold slide when go"));
 	ENGINE_CHECK(view->transitions[0].from_here && !view->transitions[0].holds);
-	ENGINE_REQUIRE(s.animation().set_param(bar, "go", true));
+	ENGINE_REQUIRE(s.animation_controls()->set_param(bar, "go", true));
 	ENGINE_CHECK(s.graph_overview(bar)->transitions[0].holds);
-	ENGINE_REQUIRE(s.animation().set_param(bar, "go", false));
+	ENGINE_REQUIRE(s.animation_controls()->set_param(bar, "go", false));
 	ENGINE_CHECK(!s.graph_overview(EntityId(9999)).has_value());
 
 	// Saved with a comment and a slower crossfade: kept as typed, and the preview runs it from the next frame.
@@ -637,10 +637,10 @@ ENGINE_TEST(a_graph_is_edited_as_text_and_its_animators_run_the_saved_text_at_on
 	ENGINE_CHECK(s.asset_problems().empty());
 
 	// Clips `play` started, one fading in over the other: each is its own entry, by its clip, not one "played" sum.
-	ENGINE_REQUIRE(s.animation().play(bar, "Hold", 0.5));
+	ENGINE_REQUIRE(s.animation_controls()->play(bar, "Hold", 0.5));
 	s.update(100ms);
 	(void)frame_of(s);
-	ENGINE_REQUIRE(s.animation().play(bar, "Slide", 0.5));
+	ENGINE_REQUIRE(s.animation_controls()->play(bar, "Slide", 0.5));
 	s.update(100ms);
 	(void)frame_of(s);
 	view = s.graph_overview(bar);

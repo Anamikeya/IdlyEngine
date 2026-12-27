@@ -1,0 +1,83 @@
+a hook set again forgets its count -> a_calls_instructions_are_exact_whatever_ran_before_it
+a finished thousand is not added -> a_calls_instructions_are_exact_whatever_ran_before_it, a_hot_reload_starts_the_scripts_costs_again, scripts_with_coroutines_are_marked_about, the_exact_count_agrees_with_the_budgets, every_piece_of_a_tick_is_counted_once
+recording starts the hook's count again -> calls_in_turn_share_a_reading_of_the_clock, the_exact_count_agrees_with_the_budgets, recording_gives_the_same_game_and_the_same_numbers_every_run
+recording is charged to the budget -> recording_changes_nothing_the_budget_sees, recording_gives_the_same_game_and_the_same_numbers_every_run
+library work done later is not recorded -> a_calls_instructions_are_exact_whatever_ran_before_it
+inner work stays in own -> every_piece_of_a_tick_is_counted_once
+a load in a tick counts as apart -> every_piece_of_a_tick_is_counted_once
+on_stop goes into the last tick -> every_piece_of_a_tick_is_counted_once
+a removed instance is not folded in -> recorded_times_failures_skips_and_removals_go_to_their_rows
+a reload keeps the old numbers -> a_hot_reload_starts_the_scripts_costs_again
+a module's coroutine marks nobody -> scripts_with_coroutines_are_marked_about
+a step in a coroutine marks nobody -> scripts_with_coroutines_are_marked_about
+applying is not measured -> every_piece_of_a_tick_is_counted_once
+a turn goes on past an instance without the callback -> calls_in_turn_share_a_reading_of_the_clock
+rows are never used again -> the_recorder_stays_bounded_however_many_instances_come_and_go
+stopping leaves the last tick open -> recorded_times_failures_skips_and_removals_go_to_their_rows
+a reload keeps the old denominator -> a_hot_reload_starts_the_scripts_costs_again
+a reload keeps counting its ticks from the start -> a_hot_reload_starts_the_scripts_costs_again
+one of the others goes uncounted -> the_recorder_stays_bounded_however_many_instances_come_and_go
+
+Slice 1b: thirteen parts broken one at a time, then ten cases of this slice run (not the timed one of the rest).
+First round:
+what is kept after Stop is not kept: what_scripts_cost_is_kept_after_stop_until_the_next_play, a_scene_a_script_loads_starts_its_costs_again_in_the_same_run, script_profile_names_the_slow_script_its_callback_and_its_entity, script_profile_counts_a_spawns_work_once, script_profile_says_why_it_has_no_numbers_and_what_is_not_exact
+the next Play does not start the run's timing again: what_scripts_cost_is_kept_after_stop_until_the_next_play
+the ticks kept are not cut to those asked for: what_scripts_cost_is_kept_after_stop_until_the_next_play
+Play does not record: what_scripts_cost_is_kept_after_stop_until_the_next_play, a_scene_a_script_loads_starts_its_costs_again_in_the_same_run, script_profile_names_the_slow_script_its_callback_and_its_entity, script_profile_counts_a_spawns_work_once, script_profile_looks_at_the_last_ticks_and_past_a_hot_reload, script_profile_says_why_it_has_no_numbers_and_what_is_not_exact, a_timed_run_records_script_costs_only_when_asked
+the window counts ticks before a hot reload: script_profile_looks_at_the_last_ticks_and_past_a_hot_reload
+on_stop is ranked with the ticks' callbacks: NOT NOTICED
+about instructions are said to repeat: DOES NOT BUILD
+loading is not taken out of the callbacks' part: NOT NOTICED
+the callbacks' own is their total: script_profile_counts_a_spawns_work_once
+a timed editor run always records: a_timed_run_records_script_costs_only_when_asked
+the player does not record for its perf log: a_hidden_timed_run_draws_1080p_and_shows_no_window
+the player always records: the_player_records_script_costs_only_when_asked
+the perf log gives on_stop a share: the_perf_log_names_the_costliest_callbacks_and_instances
+restored, build 0
+
+Two were not noticed and one mutation did not compile. Two tests were made stricter; those three, and one other again:
+on_stop is ranked with the ticks' callbacks: script_profile_names_the_slow_script_its_callback_and_its_entity
+about instructions are said to repeat: script_profile_says_why_it_has_no_numbers_and_what_is_not_exact
+loading is not taken out of the callbacks' part: script_profile_counts_a_spawns_work_once
+the callbacks' own is their total: script_profile_counts_a_spawns_work_once
+restored, build 0
+
+After the review, six more, with the two new cases and two of the ten:
+an entity's on_stop is in its cost: script_profile_after_stop_does_not_blame_an_entity_for_its_on_stop
+an entity on_stop destroys leaves the report: script_profile_after_stop_does_not_blame_an_entity_for_its_on_stop
+its name is lost: script_profile_after_stop_does_not_blame_an_entity_for_its_on_stop
+the run before the start screen is not kept: what_scripts_cost_is_of_the_run_that_was_played
+the perf log does not say a reload: the_perf_log_names_the_costliest_callbacks_and_instances
+a run not played takes its place: NOT NOTICED; the check it broke had no effect (the numbers kept before are taken again) and is gone
+
+Slice 1c, the panel, one at a time (editor_script_tests and scripting_tests; the last with editor_limits_tests). Three were
+not noticed at first (on_stop's place, the heaviest entities, the sums after Stop); the test was made stricter and they were
+broken again:
+refresh every update instead of four times a second: the_script_performance_panel_names_the_costliest_and_opens_its_row
+a run that is over is asked again and again: the_script_performance_panel_names_the_costliest_and_opens_its_row
+on_stop sorted among the callbacks: the_script_performance_panel_names_the_costliest_and_opens_its_row
+on_stop keeps numbers a tick: the_script_performance_panel_names_the_costliest_and_opens_its_row
+the heaviest instances taken by id, not cost: the_script_performance_panel_names_the_costliest_and_opens_its_row
+a hot reload's earlier ticks counted in the last ones: the_script_performance_panel_marks_reloads_coroutines_errors_and_removed_entities
+the headline names the first script: the_script_performance_panel_names_the_costliest_and_opens_its_row
+rows open in the last ticks: the_script_performance_panel_names_the_costliest_and_opens_its_row
+two scripts of one name shown alike: the_script_performance_panel_marks_reloads_coroutines_errors_and_removed_entities
+the graph stays with a script closed again: the_script_performance_panel_names_the_costliest_and_opens_its_row
+an entity selected by its id alone after Stop: an_entity_of_the_panel_is_selected_only_while_it_is_that_entity
+the last ticks' sums left out: the_script_performance_panel_marks_reloads_coroutines_errors_and_removed_entities, the_script_performance_panel_names_the_costliest_and_opens_its_row, a_hot_reload_starts_the_scripts_costs_again
+the sums after Stop left out: the_script_performance_panel_names_the_costliest_and_opens_its_row
+every script's ticks copied: the_script_performance_panel_makes_its_rows_in_time, a_hot_reload_starts_the_scripts_costs_again
+a mistaken --run command passed over in a timed Play run: a_timed_run_records_script_costs_only_when_asked
+
+The fixes after the review of slice 1c, one at a time (editor_script_tests and scripting_tests). The last was not noticed at
+first; the test was made stricter and it was broken again:
+a run that ended in another scene not told apart: an_entity_of_the_panel_is_not_looked_for_in_another_scene
+a scene opened after Stop not told apart: an_entity_of_the_panel_is_not_looked_for_in_another_scene
+a scene saved under another name no longer the one that ran: an_entity_of_the_panel_is_not_looked_for_in_another_scene
+an entity with another script selected: an_entity_of_the_panel_is_selected_only_while_it_is_that_entity
+the mark on Longest for any call that freed memory: the_heaviest_instances_and_what_the_longest_call_freed
+a block of earlier ticks taken for the later one in its place: the_recorder_stays_bounded_however_many_instances_come_and_go
+the heaviest instances last: the_script_performance_panel_names_the_costliest_and_opens_its_row, the_heaviest_instances_and_what_the_longest_call_freed
+the heaviest after Stop in the order of the entities: the_script_performance_panel_names_the_costliest_and_opens_its_row
+an entity's tooltip without its name: the_script_performance_panel_names_the_costliest_and_opens_its_row
+the running tick kept in a block of ticks: the_recorder_stays_bounded_however_many_instances_come_and_go

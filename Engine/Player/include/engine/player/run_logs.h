@@ -6,6 +6,7 @@
 #include <engine/runtime/frame_timing.h>
 #include <engine/runtime/play_session.h>
 #include <engine/scene/Scene.hpp>
+#include <engine/scripting/script_runtime.h>
 #include <engine/scripting/script_types.h>
 #include <array>
 #include <chrono>
@@ -38,6 +39,13 @@ void write_script_errors(std::ostream &, std::span<const scripting::ScriptError>
 void write_bodies(std::ostream &, const Scene &);
 // " scene=levels/two.scene": the scene being played (Milestone 7, D7), spaces as '_', "-" for one with no name.
 void write_scene_field(std::ostream &, std::string_view scene);
+
+// What each script cost (Milestone 13), the perf log's last lines when a run recorded it: "script_costs_<name> <value>" for
+// the ticks as a whole, then "script_cost <field>=<value>... script=<name>" for the callbacks that took the longest, at
+// most max_script_cost_lines, and "script_instance_cost ..." for the instances (docs/PLAYER.md). `scene` as the costs'
+// run names it, `memory` in bytes. Nothing when they were not recorded.
+inline constexpr std::size_t max_script_cost_lines = 20;
+void write_script_costs(std::ostream &, std::string_view scene, const scripting::ScriptCosts &, const scripting::RuntimeLimits &, std::size_t memory);
 
 // Frame, physics and render timings over a run.
 struct PerformanceLog {

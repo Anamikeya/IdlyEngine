@@ -17,7 +17,9 @@ EditorUI::EditorUI(EditorSession &s, renderer::DesktopRenderer &r, GameInput &g,
     bind_console();
     log("Filament OpenGL initialized. All scene edits use typed commands.");
     if (const auto missing = registry.unbound(); !missing.empty()) throw std::runtime_error("Command with no behavior: " + missing.front());
+    session.on_script_texts_changed = [this] { script_debug.follow(session); }; // Before a tick runs the new text.
 }
+EditorUI::~EditorUI() { session.on_script_texts_changed = {}; }
 void EditorUI::spawn(const char *label, Components c, Transform t, EntityId parent) {
     auto r = session.execute(commands::CreateEntity{label, t, parent, 0, std::move(c)}, std::string("Create ") + label);
     if (!r) { log_error(r.error().message); return; }
@@ -62,6 +64,7 @@ void EditorUI::create_menu() {
 std::string EditorUI::title() const {
     std::string t = "GameEngine Editor - " + std::filesystem::path(scene_path.data()).filename().string();
     if (session.dirty()) t += '*';
+    if (stopped()) return t + " [Stopped at " + session.script_stop_text() + "]";
     if (session.play_state() == editor::PlayState::Playing) t += " [Playing]";
     if (session.play_state() == editor::PlayState::Paused) t += " [Paused]";
     return t;
@@ -191,6 +194,7 @@ void EditorUI::docking() {
         ImGui::DockBuilderDockWindow("Lighting", right);
         ImGui::DockBuilderDockWindow("Material Editor", right);
         ImGui::DockBuilderDockWindow("Effect Editor", right);
+        ImGui::DockBuilderDockWindow("Script Debugger", right);
         ImGui::DockBuilderDockWindow("###3D Viewport", center);
         ImGui::DockBuilderDockWindow("Asset Browser", assets);
         ImGui::DockBuilderDockWindow("Script Editor", assets);
@@ -236,7 +240,8 @@ void EditorUI::toolbar() {
     // Play is green while editing, and Stop red while a run can be stopped: the two that change what the editor is doing.
     ImGui::PushStyleColor(ImGuiCol_Button, state == PlayState::Editing ? ImVec4{0.16f, 0.42f, 0.24f, 1} : ImGui::GetStyleColorVec4(ImGuiCol_Button));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, state == PlayState::Editing ? ImVec4{0.20f, 0.54f, 0.30f, 1} : ImGui::GetStyleColorVec4(ImGuiCol_ButtonHovered));
-    command_button(state == PlayState::Playing ? "Play.Pause" : state == PlayState::Paused ? "Play.Resume" : "Play.Play");
+    if (stopped()) command_button("Play.Resume", "Continue");
+    else command_button(state == PlayState::Playing ? "Play.Pause" : state == PlayState::Paused ? "Play.Resume" : "Play.Play");
     ImGui::PopStyleColor(2);
     if (state == PlayState::Editing) { ImGui::SameLine(); command_button("Play.Simulate"); }
     else { ImGui::SameLine(); command_button("Play.Eject", session.ejected() ? "Possess" : "Eject"); }
@@ -248,7 +253,8 @@ void EditorUI::toolbar() {
     ImGui::PopStyleColor(2);
     ImGui::SameLine(0, px(14)); ImGui::AlignTextToFramePadding();
     if (playing()) {
-        const char *what = state == PlayState::Paused ? "PAUSED" : session.simulating() ? "SIMULATING" : session.ejected() ? "EJECTED" : "PLAYING";
+        const std::string stop = stopped() ? "STOPPED at " + session.script_stop_text() : std::string();
+        const char *what = stopped() ? stop.c_str() : state == PlayState::Paused ? "PAUSED" : session.simulating() ? "SIMULATING" : session.ejected() ? "EJECTED" : "PLAYING";
         ImGui::TextColored({0.45f, 0.85f, 0.45f, 1}, "%s  tick %llu", what, static_cast<unsigned long long>(session.runtime_ticks()));
     }
     else ImGui::TextDisabled("Revision %llu%s", static_cast<unsigned long long>(session.commands().revision()), session.dirty() ? "  (unsaved)" : "");
@@ -311,6 +317,7 @@ void EditorUI::draw() {
         shown_document = session.document();
         if (!shown_document.empty()) set_scene_path(shown_document);
     }
+    watch_breakpoints();
     main_menu();
     // Before the viewport: it extracts the frame, whose handles must be those of the latest import or reload.
     // Each panel's time, for the perf log (Milestone 12, slice 0); the viewport's holds the frame it extracts.
@@ -325,7 +332,9 @@ void EditorUI::draw() {
     lighting(); material_editor(); effect_editor(); animation_panel(); horde_panel();
     timed("inspector", [this] { inspector(); });
     timed("asset_browser", [this] { assets(); });
-    script_editor();
+    timed("script_editor", [this] { script_editor(); });
+    if (show_debugger) timed("script_debugger", [this] { script_debug_panel(); });
+    if (show_script_profile) timed("script_performance", [this] { script_profile_panel(); });
     timed("viewport", [this] { viewport(); });
     console_panel();
     message_log_panel();
@@ -338,6 +347,7 @@ void EditorUI::draw() {
     scene_dialogs();
     package_dialog();
     layout_dialog();
+    breakpoint_menu();
     toast_windows();
     cheat_sheet_overlay();
     if (const auto link = std::exchange(link_clicked, std::nullopt)) open_link(*link);
@@ -354,6 +364,7 @@ struct UiRemoteHost final : RemoteHost {
     bool busy() const override { return ui.busy_for_mcp(); }
     void log(Severity severity, std::string text, LogLink link) override { ui.log(severity, std::move(text), std::move(link)); }
     void document_changed(const std::filesystem::path &file) override { ui.set_scene_path(file); }
+    void stop_logged() override { ui.stops_logged = ui.session.script_stops(); }
     // The viewport's own offscreen target, drawn again and read: no window pixels, so it works for a hidden window too.
     Result<std::vector<std::uint8_t>> capture_viewport(std::uint32_t max_width) override {
         const auto [width, height] = ui.renderer.viewport_extent();

@@ -1,0 +1,63 @@
+editor_debug_tests, all cases:
+[PASS] a_break_stops_at_the_next_line_of_any_script (9.12 ms)
+[PASS] a_breakpoint_stops_the_run_and_the_editor_goes_on (9.18 ms)
+[PASS] a_deep_stack_comes_in_pages (15.34 ms)
+[PASS] a_hidden_editor_closed_while_stopped_ends_cleanly (10035.30 ms)
+the Physics Shooter, 300 ticks: 100 and 100 breaks, state of 19681 bytes the same
+[PASS] a_hundred_breaks_leave_the_physics_shooter_as_it_would_be (1485.47 ms)
+Third Person, 200 ticks: 100 breaks, state of 6572 bytes the same
+[PASS] a_hundred_breaks_leave_third_person_as_it_would_be (291.98 ms)
+[PASS] a_module_that_never_ran_has_no_running_text (0.52 ms)
+[PASS] a_modules_breakpoint_is_placed_when_it_runs (15.11 ms)
+[PASS] a_scene_a_script_loads_is_stopped_in_too (17.54 ms)
+[PASS] a_script_saved_while_stopped_is_reloaded_at_the_ticks_end (25.23 ms)
+[PASS] a_session_that_ends_while_stopped_runs_the_tick_to_its_end (12.58 ms)
+[PASS] a_step_that_reaches_the_ticks_end_pauses_the_game (8.27 ms)
+[PASS] a_stopped_game_is_shown_and_not_handed_out (127.19 ms)
+[PASS] a_stopped_script_is_read_from_the_loops_stack (9.07 ms)
+[PASS] an_agent_steps_with_the_answer_in_the_same_call (11.90 ms)
+[PASS] an_agents_breakpoints_leave_the_persons_alone (20.57 ms)
+[PASS] an_entity_gone_earlier_in_the_stopped_tick_is_not_selected (10.60 ms)
+[PASS] another_project_takes_what_the_agent_set_away (6.57 ms)
+[PASS] breakpoints_are_judged_by_the_running_text (22.98 ms)
+[PASS] breakpoints_of_a_script_that_is_gone_can_be_taken_away (5.24 ms)
+[PASS] breakpoints_stay_in_a_module_whose_new_text_fails_as_it_runs (16.59 ms)
+command_run at a stop: 56 commands run, 98 are refused
+[PASS] command_run_at_a_stop_runs_only_what_looks (12.62 ms)
+[PASS] debug_breakpoints_says_where_each_stops_or_why_it_cannot (13.31 ms)
+[PASS] errors_stop_only_when_asked_to (9.32 ms)
+[PASS] every_mcp_tool_works_or_is_refused_while_stopped (23.72 ms)
+[PASS] input_given_while_stopped_is_dropped_and_what_was_held_is_let_go (11.91 ms)
+[PASS] script_errors_stop_the_run_while_either_asks_for_it (28.46 ms)
+[PASS] stop_and_restart_end_a_stopped_run_with_on_stop_and_no_error (24.08 ms)
+[PASS] texts_of_any_bytes_reach_the_agent_and_their_paths_come_back (10.25 ms)
+[PASS] the_runtime_refuses_calls_and_reloads_while_stopped (0.41 ms)
+[PASS] the_work_calculates_in_its_callers_floating_point_mode (0.02 ms)
+[PASS] ticks_asked_for_over_mcp_end_at_a_stop (6.89 ms)
+[PASS] time_stopped_is_in_no_measurement (609.40 ms)
+[PASS] turning_mcp_off_takes_the_agents_breakpoints_away (18.54 ms)
+[PASS] what_an_update_had_left_is_dropped_and_not_called_slow (10.48 ms)
+[PASS] what_the_work_throws_comes_out_where_it_was_called (0.06 ms)
+[PASS] while_stopped_everything_that_changes_is_refused (24.90 ms)
+[PASS] while_stopped_imports_wait_drafts_and_poses_stay_and_a_drag_has_ended (31.25 ms)
+[PASS] while_stopped_reading_selecting_frames_and_checks_are_allowed (9.36 ms)
+[PASS] work_stops_half_way_and_goes_on (0.02 ms)
+40 cases, 0 failed
+
+remote_tests, slice 3d's cases:
+[PASS] the_debug_tools_check_their_arguments (0.13 ms)
+[PASS] bytes_that_are_no_utf8_are_written_as_lua_writes_them (0.03 ms)
+
+editor_remote_tests --run an_agent_debugs_a_script_in_a_hidden_editor, five times, with the PC's load before and after:
+PC load, five 1 s samples, %: 7 8 6 7 7
+an agent's session: 325 calls, stopped after 3 looks; at the stop 43 commands ran, 111 were refused; the longest call, ms: command_run 16.0 debug_breakpoints 27.7 debug_continue 16.0 debug_state 16.0 debug_variables 15.9 editor_status 14.9 game_state 16.1 log_read 16.0 play 14.9 stop 15.9 viewport_capture 15.2
+[PASS] an_agent_debugs_a_script_in_a_hidden_editor (5442.63 ms)
+an agent's session: 325 calls, stopped after 3 looks; at the stop 43 commands ran, 111 were refused; the longest call, ms: command_run 16.0 debug_breakpoints 29.5 debug_continue 16.0 debug_state 15.4 debug_variables 15.5 editor_status 14.9 game_state 16.1 log_read 16.0 play 14.9 stop 14.9 viewport_capture 16.0
+[PASS] an_agent_debugs_a_script_in_a_hidden_editor (5440.19 ms)
+an agent's session: 325 calls, stopped after 3 looks; at the stop 43 commands ran, 111 were refused; the longest call, ms: command_run 16.0 debug_breakpoints 29.7 debug_continue 16.0 debug_state 16.0 debug_variables 15.9 editor_status 15.9 game_state 16.1 log_read 16.0 play 15.9 stop 16.0 viewport_capture 15.0
+[PASS] an_agent_debugs_a_script_in_a_hidden_editor (5409.79 ms)
+an agent's session: 325 calls, stopped after 3 looks; at the stop 43 commands ran, 111 were refused; the longest call, ms: command_run 16.0 debug_breakpoints 43.2 debug_continue 16.0 debug_state 16.0 debug_variables 16.0 editor_status 14.9 game_state 16.0 log_read 15.0 play 15.5 stop 16.0 viewport_capture 16.0
+[PASS] an_agent_debugs_a_script_in_a_hidden_editor (5424.33 ms)
+an agent's session: 325 calls, stopped after 3 looks; at the stop 43 commands ran, 111 were refused; the longest call, ms: command_run 16.1 debug_breakpoints 44.8 debug_continue 16.0 debug_state 16.1 debug_variables 16.0 editor_status 15.9 game_state 16.0 log_read 16.0 play 15.9 stop 15.9 viewport_capture 15.0
+[PASS] an_agent_debugs_a_script_in_a_hidden_editor (5447.64 ms)
+PC load, five 1 s samples, %: 7 7 7 8 6
