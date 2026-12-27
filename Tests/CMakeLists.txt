@@ -69,9 +69,11 @@ endif()
 if(TARGET engine::animation)
 	gameengine_add_test_executable(animation_tests
 		LABELS animation unit
-		SOURCES Animation/ozz_smoke_tests.cpp Animation/animation_tests.cpp
+		SOURCES Animation/ozz_smoke_tests.cpp Animation/animation_tests.cpp Animation/action_layer_tests.cpp
 		LIBRARIES gameengine::ozz engine::animation)
-	target_compile_definitions(animation_tests PRIVATE "GAMEENGINE_TEST_RESOURCES_DIR=\"${GAMEENGINE_RESOURCES_DIR}\"")
+	set(GAMEENGINE_TEST_MANNEQUIN "${PROJECT_SOURCE_DIR}/Templates/ThirdPerson/Project/Assets/models/Mannequin.glb")
+	target_compile_definitions(animation_tests PRIVATE "GAMEENGINE_TEST_RESOURCES_DIR=\"${GAMEENGINE_RESOURCES_DIR}\""
+		"GAMEENGINE_TEST_MANNEQUIN=\"${GAMEENGINE_TEST_MANNEQUIN}\"")
 endif()
 
 # Lua and sol2 as the engine builds them, and Engine/Scripting on them.
@@ -420,6 +422,16 @@ if(WIN32 AND TARGET engine_desktop_renderer)
 	target_include_directories(instanced_drawing_tests SYSTEM PRIVATE "${ENGINE_DEPENDENCY_ROOT}/glm")
 	target_compile_definitions(instanced_drawing_tests PRIVATE "GAMEENGINE_TEST_MATERIALS_DIR=\"${CMAKE_BINARY_DIR}/Engine/Editor/materials\""
 		"GAMEENGINE_TEST_MODELS_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/Renderer/models\"")
+	# Not a test: pictures of hands on grips and mirrored clips, for somebody to look at (Milestone 14, slice 1b).
+	if(TARGET engine::animation AND TARGET engine::remote)
+		add_executable(action_stills Renderer/action_stills.cpp)
+		target_link_libraries(action_stills PRIVATE engine_desktop_renderer engine::animation engine::remote gameengine_imgui_core)
+		target_include_directories(action_stills SYSTEM PRIVATE "${ENGINE_DEPENDENCY_ROOT}/glm")
+		target_compile_definitions(action_stills PRIVATE "GAMEENGINE_TEST_MATERIALS_DIR=\"${CMAKE_BINARY_DIR}/Engine/Editor/materials\""
+			"GAMEENGINE_TEST_MANNEQUIN=\"${GAMEENGINE_TEST_MANNEQUIN}\"")
+		gameengine_target_defaults(action_stills)
+		set_target_properties(action_stills PROPERTIES FOLDER "Tests")
+	endif()
 endif()
 
 if(TARGET engine::online_services)

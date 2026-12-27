@@ -215,6 +215,25 @@ the reason. Games that hold nobody run as before.
   head: the capsule's middle may be inside a table.
 - A held or guided player moves in `move_characters()`, after the scripts, with the other characters, not in `pre_physics()`.
 
+**The action layer** (Milestone 14, 2.5; `animation.h`, "The action layer", and `character_rig.h`). An `AnimationSystem` plays clips over
+an animator's graph or clip, which goes on underneath and shows again when they end. Nothing in a scene or script uses it yet.
+- **A character** (`CharacterRig`) is a skeleton with its upper body's first joint, its left arm and hand, and the marks that pair left and right
+  joints. The right arm comes from the left by the mirror, whatever axes the right joints have.
+- **Two slots**, `Body` and `UpperBody` (`play_action`, `stop_action`, `release_action`). Joints outside the upper body stay bit for bit. The upper
+  body is turned as its clip has it in the model, not on the hips below: the reaching clip leans from the hips. ozz's weights per joint
+  could do neither, so the layer blends joints itself, before ozz makes the matrices.
+- **A mirrored clip** (`ActionClip::mirrored`) swaps the pairs and mirrors each turn in the model, seen from the rest pose.
+- **Hands** (`reach`, `move_grip`, `release_hand`) put the palm on a grip in the world. A grip's rotation has -Z where the fingers point and
+  +Y at the back of the hand, for either hand. ozz's two-bone solver moves the arm, six rounds, since the hand's turn moves the wrist the palm needs. The elbow opens in the plane the clip
+  bends it, or about the rig's measured axis when straight, and hangs halfway between where the clip has it and down.
+- **Times:** let the hand set out 0.25 s before the clip touches; for `PickUp_Table`, which touches at 0.28 s, that is as it begins. In 0.15 s, amid the arm's own swing, it jerks.
+- **Changing its mind:** a hand goes on from where the last `update` posed it, so of several calls in a tick only the last counts, and frames between them change nothing.
+- **Stopping:** `stop_action` at the touch keeps the body bent while the hand pulls, also when the clip was already fading out because it ends.
+- **The model** stands with +Y up and faces +Z, its left at +X. A model imported again has a new skeleton, and its character has to be given again.
+- **Ticks, not frames:** `PlaySession` tells the system each tick where a reaching character is (`solved`, `place`), before `update`.
+- **`check_reach`** says before an action whether the palm will be on its grip: neither too far nor with the elbow past 145 degrees.
+  It moves only the arm; what the body does to help has to be in the pose it is given (`clip_pose`).
+
 **Input.** `InputMap` maps device codes to actions, and a press shorter than a tick still reaches the next one. The editor's
 `GameInput` reads GLFW and feeds it; gameplay never sees a device.
 

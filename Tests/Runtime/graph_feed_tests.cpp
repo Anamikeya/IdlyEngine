@@ -4,6 +4,8 @@
 // and Mannequin in a temporary copy, a real Scene, CommandBus, asset database, Box3D, ozz, Lua and game; no window.
 #include "engine/test/test.h"
 
+#include "../Animation/mannequin.h"
+
 #include <engine/assets/asset_database.h>
 #include <engine/runtime/game_content.h>
 #include <engine/runtime/play_session.h>
@@ -244,6 +246,66 @@ ENGINE_TEST(placed_pieces_of_a_skinned_model_collide_by_its_box)
 	const auto issues = started.value()->physics().issues();
 	ENGINE_REQUIRE(issues.size() == 1);
 	ENGINE_CHECK(issues.front().message.find("skinned") != std::string::npos);
+}
+
+// Milestone 14, slice 1b: a hand is put on its grip from where its character is in the tick, not where a frame last had it;
+// so it is the same with a frame every tick, every third, and none. The first ticks have the character walk.
+ENGINE_TEST(a_reaching_hand_is_posed_from_where_its_character_is_in_the_tick)
+{
+	GraphProject p("reach");
+	GameContent content;
+	ENGINE_REQUIRE(content.open(p.folder / "Assets"));
+	const auto play = [&](int ticks_a_frame, bool reach) {
+		auto started = PlaySession::start(p.scene, content);
+		ENGINE_REQUIRE(static_cast<bool>(started));
+		auto& run = *started.value();
+		run.game()->start();
+		const auto clips = run.view().clip_set(p.player);
+		ENGINE_REQUIRE(clips != nullptr);
+		const auto character = animation::CharacterRig::build(clips->rig(), test::mannequin_spec());
+		ENGINE_REQUIRE(static_cast<bool>(character));
+		gameplay::InputFrame walk;
+		walk.held[std::size_t(gameplay::Action::MoveForward)] = true;
+		const auto place = [&] { return run.scene().world_transform(p.player)->matrix; };
+		animation::HandTarget grip;
+		std::vector<animation::JointMatrix> trace;
+		double walked = 0;
+		for (int i = 1; i <= 60; ++i) {
+			const auto before = place();
+			if (i == 30 && reach) {
+				ENGINE_REQUIRE(static_cast<bool>(run.animation().set_character(p.player, character.value())));
+				// Ahead of its shoulder and a little lower; it walks and coasts 0.6 m on towards it.
+				const auto shoulder = run.view().joint_world(p.player, "DEF-upper_arm.L")->matrix;
+				grip.point = {shoulder[12] + 0.95 * before[8], shoulder[13] - 0.15, shoulder[14] + 0.95 * before[10]};
+				ENGINE_REQUIRE(static_cast<bool>(run.animation().reach(p.player, animation::Hand::Left, grip, 0.05)));
+			}
+			run.set_input(i < 34 ? walk : gameplay::InputFrame{});
+			run.update(PlaySession::fixed_step);
+			if (ticks_a_frame > 0 && i % ticks_a_frame == 0) bind(run);
+			const auto now = place();
+			if (i >= 30) walked += std::hypot(now[12] - before[12], now[14] - before[14]);
+			if (reach && i >= 36) {
+				// The palm, from the pose and from where the scene has the character after this very tick.
+				const auto hand = run.view().joint_world(p.player, "DEF-hand.L")->matrix;
+				const auto& palm = character.value()->arm(animation::Hand::Left).palm;
+				double miss = 0;
+				for (std::size_t k = 0; k < 3; ++k) {
+					const double at = hand[k] * palm[0] + hand[4 + k] * palm[1] + hand[8 + k] * palm[2] + hand[12 + k];
+					miss = std::hypot(miss, at - grip.point[k]);
+				}
+				ENGINE_CHECK(miss < 0.005);
+				ENGINE_CHECK_NEAR(miss, run.animation().status(p.player)->hands.at(0).miss, 1e-4);
+			}
+			const auto pose = run.animation().pose(p.player);
+			trace.insert(trace.end(), pose->begin(), pose->end());
+		}
+		ENGINE_CHECK(walked > 0.1);
+		return trace;
+	};
+	const auto none = play(0, true);
+	ENGINE_CHECK(none == play(1, true));
+	ENGINE_CHECK(none == play(3, true));
+	ENGINE_CHECK(none != play(0, false));
 }
 
 // The graph is fed the character's speed, vertical speed, grounded and air time after this tick's move, before this

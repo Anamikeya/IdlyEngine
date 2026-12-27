@@ -1,0 +1,95 @@
+action_stills.exe: what each picture's hand did (distance from the shoulder to where the wrist has to be, of the arm's length).
+heights.png
+  0.45 m, crouched, 0.45 m off       0.505 of 0.547 m, elbow bent  45 degrees, reaches, palm 0.0 mm from the grip, wrist bent 35 degrees
+  0.80 m, 0.60 m off                 0.548 of 0.547 m, elbow bent   0 degrees, reaches, palm 6.5 mm from the grip, wrist bent 58 degrees
+  1.00 m, 0.70 m off                 0.462 of 0.547 m, elbow bent  65 degrees, reaches, palm 0.0 mm from the grip, wrist bent 36 degrees
+  1.20 m, 0.50 m off                 0.463 of 0.547 m, elbow bent  64 degrees, reaches, palm 0.0 mm from the grip, wrist bent 21 degrees
+  1.50 m, 0.50 m off                 0.454 of 0.547 m, elbow bent  68 degrees, reaches, palm 0.0 mm from the grip, wrist bent 54 degrees
+distances.png
+  1.0 m high, 0.35 m off             0.282 of 0.547 m, elbow bent 118 degrees, reaches, palm 0.0 mm from the grip, wrist bent 76 degrees
+  1.0 m high, 0.50 m off             0.327 of 0.547 m, elbow bent 107 degrees, reaches, palm 0.0 mm from the grip, wrist bent 55 degrees
+  1.0 m high, 0.75 m off             0.502 of 0.547 m, elbow bent  47 degrees, reaches, palm 0.0 mm from the grip, wrist bent 31 degrees
+  1.0 m high, 0.95 m off: too far    0.677 of 0.547 m, elbow bent   0 degrees, OUT OF REACH, palm 130.7 mm from the grip, wrist bent 24 degrees
+  1.0 m high, 0.60 m off, 0.3 m aside 0.558 of 0.547 m, elbow bent   0 degrees, reaches, palm 13.8 mm from the grip, wrist bent 62 degrees
+mirrored.png
+  PickUp_Table
+  PickUp_Table mirrored
+  1.0 m, left                        0.462 of 0.547 m, elbow bent  65 degrees, reaches, palm 0.0 mm from the grip, wrist bent 36 degrees
+  1.0 m, right (mirrored)            0.462 of 0.547 m, elbow bent  65 degrees, reaches, palm 0.0 mm from the grip, wrist bent 36 degrees
+turns_and_slots.png
+  hand as the clip has it            0.515 of 0.636 m, elbow bent  73 degrees, reaches, palm 0.1 mm from the grip, wrist bent 13 degrees
+  upper body only                    0.423 of 0.547 m, elbow bent  79 degrees, reaches, palm 0.0 mm from the grip, wrist bent 37 degrees
+  grip rolled 90                     0.446 of 0.547 m, elbow bent  71 degrees, reaches, palm 0.0 mm from the grip, wrist bent 39 degrees
+  grip rolled -90                    0.448 of 0.547 m, elbow bent  70 degrees, reaches, palm 0.0 mm from the grip, wrist bent 44 degrees
+  seated, upper body only            0.431 of 0.547 m, elbow bent  76 degrees, reaches, palm 0.0 mm from the grip, wrist bent 62 degrees
+crouched.png
+  0.45 m, 0.45 m off, as in heights.png 0.505 of 0.547 m, elbow bent  45 degrees, reaches, palm 0.0 mm from the grip, wrist bent 35 degrees
+    forearm's bone to the left thigh's 0.068 m, to the shin's 0.068 m
+  0.45 m, 0.45 m off, to the middle  0.567 of 0.547 m, elbow bent   0 degrees, OUT OF REACH, palm 21.6 mm from the grip, wrist bent 53 degrees
+    forearm's bone to the left thigh's 0.120 m, to the shin's 0.120 m
+  0.45 m, 0.45 m off, outside the knee 0.487 of 0.547 m, elbow bent  54 degrees, reaches, palm 0.0 mm from the grip, wrist bent 26 degrees
+    forearm's bone to the left thigh's 0.191 m, to the shin's 0.191 m
+  0.65 m, 0.45 m off                 0.384 of 0.547 m, elbow bent  91 degrees, reaches, palm 0.0 mm from the grip, wrist bent 34 degrees
+    forearm's bone to the left thigh's 0.107 m, to the shin's 0.107 m
+  0.25 m, 0.45 m off                 0.666 of 0.547 m, elbow bent   0 degrees, OUT OF REACH, palm 118.7 mm from the grip, wrist bent 61 degrees
+    forearm's bone to the left thigh's 0.062 m, to the shin's 0.062 m
+
+animation_tests.exe, what the tests of the action layer print:
+PickUp_Table     1.00 m high, 0.70 m off, left  hand, 0.25 s to it: 109.0 mm a tick at most (DEF-f_ring.01.L, tick 67 of 17); inside the clips 85.9: 1.27 times; palm at most 0.00 mm off
+PickUp_Table     1.00 m high, 0.70 m off, left  hand, 0.15 s to it: 140.9 mm a tick at most (DEF-f_pinky.03.L, tick 9 of 17); inside the clips 85.9: 1.64 times; palm at most 0.00 mm off
+PickUp_Table     1.00 m high, 0.70 m off, right hand, 0.25 s to it: 116.7 mm a tick at most (DEF-f_pinky.03.R, tick 9 of 17); inside the clips 85.9: 1.36 times; palm at most 0.00 mm off
+PickUp_Table     1.00 m high, 0.70 m off, right hand, 0.15 s to it: 165.9 mm a tick at most (DEF-f_pinky.03.R, tick 9 of 17); inside the clips 85.9: 1.93 times; palm at most 0.00 mm off
+grips only just allowed (10 to 15 mm by the check): 461, at most 18.21 mm off, 3.51 mm more than the check says
+a drawer pulled 0.3 m: palm at most 0.00 mm from its handle, with no frames, 1 and 3 ticks a frame: 0.00, 0.00, 0.00
+palms: 1918 grips the check allows, at most 15.95 mm off and 0.00 degrees; 2366 refused; the check guesses the miss too small by at most 0.31 mm for a grip that turns the hand, 9.68 for one that does not, 3.49 for those it refuses as too far
+two calls in one tick: the hand moves at most 63.4 mm a tick
+a hand to its grip and between grips: at most 54.7 mm a tick (54.7 on the first way)
+interrupted actions: at most 131.9 mm a tick; inside the clips 85.9 mm, a fade between their poses 91.7 mm
+upper body: turned within 0.000 degrees of the clip's; PickUp_Table leans 14.1 degrees at the hips, 14.4 at the first spine joint; left shoulder at 1.34 m high, 0.25 forward (clip 1.31, 0.24)
+mirrored: joints within 0.0014 mm, skin 10 cm away within 0.0001 mm, 46 clips at 9 times; as an action within 0.0000 mm
+PickUp_Table     0.80 m high, 0.35 m off, left  hand, 0.25 s to it: 109.0 mm a tick at most (DEF-f_ring.01.L, tick 67 of 17); inside the clips 85.9: 1.27 times; palm at most 0.00 mm off
+PickUp_Table     0.80 m high, 0.55 m off, left  hand, 0.25 s to it: 109.0 mm a tick at most (DEF-f_ring.01.L, tick 67 of 17); inside the clips 85.9: 1.27 times; palm at most 0.00 mm off
+PickUp_Table     1.00 m high, 0.35 m off, left  hand, 0.25 s to it: 109.0 mm a tick at most (DEF-f_ring.01.L, tick 67 of 17); inside the clips 85.9: 1.27 times; palm at most 0.00 mm off
+PickUp_Table     1.00 m high, 0.50 m off, left  hand, 0.25 s to it: 109.0 mm a tick at most (DEF-f_ring.01.L, tick 67 of 17); inside the clips 85.9: 1.27 times; palm at most 0.00 mm off
+PickUp_Table     1.00 m high, 0.75 m off, left  hand, 0.25 s to it: 110.4 mm a tick at most (DEF-f_ring.02.L, tick 52 of 17); inside the clips 85.9: 1.28 times; palm at most 0.00 mm off
+Interact         1.20 m high, 0.35 m off, left  hand, 0.25 s to it:  66.6 mm a tick at most (DEF-f_index.03.L, tick 24 of 50); inside the clips 66.6: 1.00 times; palm at most 0.01 mm off
+Interact         1.20 m high, 0.35 m off, left  hand, 0.25 s to it, with the clip:  54.8 mm a tick at most (DEF-f_pinky.01.L, tick 6 of 50); inside the clips 66.6: 0.82 times; palm at most 0.01 mm off
+Interact         1.20 m high, 0.50 m off, left  hand, 0.25 s to it:  66.6 mm a tick at most (DEF-f_index.03.L, tick 24 of 50); inside the clips 66.6: 1.00 times; palm at most 0.00 mm off
+Interact         1.20 m high, 0.50 m off, left  hand, 0.25 s to it, with the clip:  59.7 mm a tick at most (DEF-f_pinky.01.L, tick 8 of 50); inside the clips 66.6: 0.90 times; palm at most 0.00 mm off
+Interact         1.20 m high, 0.57 m off, left  hand, 0.25 s to it:  66.6 mm a tick at most (DEF-f_index.03.L, tick 24 of 50); inside the clips 66.6: 1.00 times; palm at most 0.63 mm off
+Interact         1.20 m high, 0.57 m off, left  hand, 0.25 s to it, with the clip:  62.8 mm a tick at most (DEF-f_pinky.01.L, tick 8 of 50); inside the clips 66.6: 0.94 times; palm at most 0.63 mm off
+Interact         1.50 m high, 0.35 m off, left  hand, 0.25 s to it:  66.6 mm a tick at most (DEF-f_index.03.L, tick 24 of 50); inside the clips 66.6: 1.00 times; palm at most 0.01 mm off
+Interact         1.50 m high, 0.35 m off, left  hand, 0.25 s to it, with the clip:  82.7 mm a tick at most (DEF-f_ring.01.L, tick 2 of 50); inside the clips 66.6: 1.24 times; palm at most 0.01 mm off
+Interact         1.50 m high, 0.50 m off, left  hand, 0.25 s to it:  66.6 mm a tick at most (DEF-f_index.03.L, tick 24 of 50); inside the clips 66.6: 1.00 times; palm at most 0.00 mm off
+Interact         1.50 m high, 0.50 m off, left  hand, 0.25 s to it, with the clip:  80.0 mm a tick at most (DEF-f_pinky.01.L, tick 8 of 50); inside the clips 66.6: 1.20 times; palm at most 0.00 mm off
+Crouch_Idle_Loop 0.45 m high, 0.45 m off, left  hand, no reach:  67.7 mm a tick at most (DEF-head, tick 11 of 24); inside the clips 2.3: 28.82 times; palm at most 0.00 mm off
+Crouch_Idle_Loop 0.45 m high, 0.30 m off, left  hand, 0.25 s to it:  77.7 mm a tick at most (DEF-f_index.03.L, tick 51 of 24); inside the clips 2.3: 33.08 times; palm at most 0.00 mm off
+Crouch_Idle_Loop 0.45 m high, 0.40 m off, left  hand, 0.25 s to it:  85.5 mm a tick at most (DEF-f_middle.03.L, tick 51 of 24); inside the clips 2.3: 36.42 times; palm at most 0.00 mm off
+Crouch_Idle_Loop 0.45 m high, 0.45 m off, left  hand, 0.25 s to it:  90.2 mm a tick at most (DEF-f_middle.03.L, tick 51 of 24); inside the clips 2.3: 38.41 times; palm at most 7.12 mm off
+PickUp_Table     0.80 m high, 0.35 m off, right hand, 0.25 s to it: 115.3 mm a tick at most (DEF-f_ring.01.R, tick 67 of 17); inside the clips 85.9: 1.34 times; palm at most 0.00 mm off
+PickUp_Table     0.80 m high, 0.55 m off, right hand, 0.25 s to it: 115.3 mm a tick at most (DEF-f_ring.01.R, tick 67 of 17); inside the clips 85.9: 1.34 times; palm at most 0.00 mm off
+PickUp_Table     1.00 m high, 0.35 m off, right hand, 0.25 s to it: 115.3 mm a tick at most (DEF-f_ring.01.R, tick 67 of 17); inside the clips 85.9: 1.34 times; palm at most 0.00 mm off
+PickUp_Table     1.00 m high, 0.50 m off, right hand, 0.25 s to it: 115.3 mm a tick at most (DEF-f_ring.01.R, tick 67 of 17); inside the clips 85.9: 1.34 times; palm at most 0.00 mm off
+PickUp_Table     1.00 m high, 0.75 m off, right hand, 0.25 s to it: 119.4 mm a tick at most (DEF-f_pinky.03.R, tick 9 of 17); inside the clips 85.9: 1.39 times; palm at most 0.00 mm off
+Interact         1.20 m high, 0.35 m off, right hand, 0.25 s to it:  66.6 mm a tick at most (DEF-f_index.03.R, tick 24 of 50); inside the clips 66.6: 1.00 times; palm at most 0.01 mm off
+Interact         1.20 m high, 0.35 m off, right hand, 0.25 s to it, with the clip:  67.8 mm a tick at most (DEF-f_ring.01.R, tick 2 of 50); inside the clips 66.6: 1.02 times; palm at most 0.01 mm off
+Interact         1.20 m high, 0.50 m off, right hand, 0.25 s to it:  66.6 mm a tick at most (DEF-f_index.03.R, tick 24 of 50); inside the clips 66.6: 1.00 times; palm at most 0.00 mm off
+Interact         1.20 m high, 0.50 m off, right hand, 0.25 s to it, with the clip:  74.6 mm a tick at most (DEF-f_pinky.01.R, tick 6 of 50); inside the clips 66.6: 1.12 times; palm at most 0.00 mm off
+Interact         1.20 m high, 0.57 m off, right hand, 0.25 s to it:  66.6 mm a tick at most (DEF-f_index.03.R, tick 24 of 50); inside the clips 66.6: 1.00 times; palm at most 0.63 mm off
+Interact         1.20 m high, 0.57 m off, right hand, 0.25 s to it, with the clip:  76.7 mm a tick at most (DEF-f_pinky.01.R, tick 6 of 50); inside the clips 66.6: 1.15 times; palm at most 0.63 mm off
+Interact         1.50 m high, 0.35 m off, right hand, 0.25 s to it:  66.6 mm a tick at most (DEF-f_index.03.R, tick 24 of 50); inside the clips 66.6: 1.00 times; palm at most 0.01 mm off
+Interact         1.50 m high, 0.35 m off, right hand, 0.25 s to it, with the clip:  93.0 mm a tick at most (DEF-f_pinky.01.R, tick 2 of 50); inside the clips 66.6: 1.40 times; palm at most 0.01 mm off
+Interact         1.50 m high, 0.50 m off, right hand, 0.25 s to it:  66.6 mm a tick at most (DEF-f_index.03.R, tick 24 of 50); inside the clips 66.6: 1.00 times; palm at most 0.00 mm off
+Interact         1.50 m high, 0.50 m off, right hand, 0.25 s to it, with the clip:  94.2 mm a tick at most (DEF-f_pinky.01.R, tick 6 of 50); inside the clips 66.6: 1.42 times; palm at most 0.00 mm off
+Crouch_Idle_Loop 0.45 m high, 0.45 m off, right hand, no reach:  83.9 mm a tick at most (DEF-toe.R, tick 62 of 24); inside the clips 2.3: 35.73 times; palm at most 0.00 mm off
+Crouch_Idle_Loop 0.45 m high, 0.30 m off, right hand, 0.25 s to it:  84.0 mm a tick at most (DEF-f_middle.03.R, tick 9 of 24); inside the clips 2.3: 35.77 times; palm at most 0.00 mm off
+Crouch_Idle_Loop 0.45 m high, 0.40 m off, right hand, 0.25 s to it:  89.3 mm a tick at most (DEF-f_ring.03.R, tick 52 of 24); inside the clips 2.3: 38.04 times; palm at most 0.00 mm off
+Crouch_Idle_Loop 0.45 m high, 0.45 m off, right hand, 0.25 s to it:  94.4 mm a tick at most (DEF-f_ring.03.R, tick 51 of 24); inside the clips 2.3: 40.21 times; palm at most 7.12 mm off
+left elbow: opens about (-1.000, 0.000, 0.012) of the forearm in 515 poses, 0.66 degrees from the character's; one pose up to 52 off; bent 139 at most
+right elbow: opens about (-1.000, 0.000, -0.014) of the forearm in 503 poses, 0.78 degrees from the character's; one pose up to 76 off; bent 128 at most
+drawer: arm 0.547 m; handle at 1.0 m: 0.462; at 0.65 m: 0.727 (short by 180 mm); crouched, 0.5 m off: 0.469
+58 cases, 0 failed
+
+action_stills.exe --cost, three times, Ryzen 7 5800X, the processor's load 29 % before and 21 % after (other programs):
+ 1 character:   walking 2.0 to 2.1 us a tick, with an upper body action 3.4 to 3.5, and a hand on a grip 6.7
+16 characters:  walking 2.1 to 2.2 us each,   with an upper body action 3.6 to 3.7, and a hand on a grip 6.9 to 7.0

@@ -293,6 +293,12 @@ void PlaySession::tick() {
     const auto after_physics = tick_clock();
     // The characters, final for this tick, to the graphs that read them: no tick of lag (Milestone 11).
     feed_graphs();
+    // A hand that reaches does so from where its character is in this tick, not where the last frame drew it (Milestone 14).
+    if (const auto solved = animation_.solved(); !solved.empty()) {
+        const auto now = view();
+        for (const auto entity : solved)
+            if (const auto world = now.drawn_world(entity)) animation_.place(entity, world->matrix);
+    }
     // Poses advance with the tick, so a run's animation is the same however the frames fall.
     animation_.update(std::chrono::duration<double>(fixed_step).count());
     auto animation_took = tick_clock() - after_physics;

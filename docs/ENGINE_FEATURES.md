@@ -145,6 +145,8 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
 - ozz-animation 0.17 in the build [M5].
 - Animator component (clip, speed, loop, crossfades, a layered additive flinch), Attach To Bone, two-bone IK, clip
   events, Animation panel, bone overlay [M5].
+- An action layer over clips and graphs: whole body and upper body, mirrored clips, palms on grips that move, and a check
+  whether an arm reaches (`character_rig.h`); C++ only, nothing in a scene or script uses it yet [M14].
 - Ragdoll component (falls on death, on demand or never; swing, twist, joint friction) [M5].
 - `Entity:play(clip, blend, loop)` gained its loop argument [M10].
 - `.animgraph` graphs in `AnimationSystem`: a fade stack of up to three states with no pop on an interrupted fade,

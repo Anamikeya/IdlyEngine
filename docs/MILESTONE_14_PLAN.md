@@ -1040,7 +1040,27 @@ Done. Figures and tests: `docs/evidence/m14-hold/README.md`. How it works: `docs
   tick later. Instance sets, and bodies made or scaled in that tick, count from the next one. A held player with a weapon can still fire it. While the engine turns or lowers the first-person view, looking about is drawn from tick to tick, up to one
   tick late (reasoned); 1c's look will say whether it shows.
 
-**Not checked while drafting:** everything marked reasoned; the seat, grip and point numbers of the examples (only the drawer's reach was worked out from the clips); whether the lean of `PickUp_Table` lives above the
-`upper_body` joint; the
+### Slice 1b, 2026-12-27: the action layer
+
+Done. Figures, pictures and what looks wrong in them: `docs/evidence/m14-proof/README.md`. How it works: `docs/architecture/007-materials-lighting-gameplay.md`.
+
+- **Built:** two slots, whole body and upper body, over the graph (`play_action`, `stop_action`, `release_action`); mirrored clips; `reach`, `move_grip` and `release_hand`; `CharacterRig`, the skeleton with
+  its upper body, pairs and arms; `check_reach`; `clip_pose`. Nothing calls them yet: 1c does.
+- **Measured** (no window): every joint of 46 mirrored clips within 0.0014 mm; the palm at most 18.21 mm from any grip tried that the check allows, under 0.01 mm on a drawer while it is pulled, the same bit for bit with no
+  frames, 1 and 3 ticks a frame. Opening a front with `PickUp_Table` or `Interact`, near and far, by either hand, moves no joint more than 1.42 times the clip's largest step.
+- **The 0.15 s of 2.5 are too short:** the hand then moves 1.64 (left) and 1.93 times (right) that step, over the 1.5 allowed. It now sets out 0.25 s before the touch, and takes 0.2 s back. **This changes the plan's figure.**
+- **Missed as written: the crouch.** Its clip hardly moves (2.3 mm a tick), and going down is a fade, so 94.4 mm are 40 times its step; the fade with no hand is 83.9 mm already. A clip for going down would mend it.
+- **Just over 1.5 in a case made to be bad:** actions that interrupt each other every few ticks reach 1.54 times.
+- **Not as the plan says:** the lean of `PickUp_Table` is in the **hips**, below the `upper_body` joint. So the upper slot turns that joint as the clip has it in the model, and blends joints itself instead of by ozz's weights.
+  `play_session.cpp` changed too, not `animation.*` alone: it says each tick where a reaching character is.
+- **Added to the plan:** a clip can be stopped at its touch, since `PickUp_Table` straightens up again at once while the hand still pulls. The check also refuses a grip too near, with the elbow past 145 degrees.
+- **Measured, not assumed:** both elbows open about -X of the forearm's joint, but single poses are up to 76 degrees off, so a bent arm uses its own plane.
+- **Mended after the review:** a reach changed or let go in the tick it was asked for sent the hand to the character's feet; a clip stopped while it faded out by itself faded on. An animator that does not play now refuses actions.
+- **What looks wrong:** crouched, the forearm goes through the raised knee unless the grip is outside it: 1c has to choose the place for that. `Interact` points its index finger, some 7 cm through a front: good for a switch, not for a handle. Fingers do not close on the grip. A straight arm is a rod with a sharply bent wrist, and shoulder and body do not help.
+  Grips 0.35 m off cramp the arm. It looks best with the elbow bent 45 to 80 degrees: places to stand in 1c should be chosen for that.
+- **Tests:** 24 new; all 1461 pass with no compiler warning on Windows or Android (built, not run on the phone). JSON, scenes and the three packs unchanged.
+- **For later slices:** which clip goes with which height is the caller's choice; the movement itself has been looked at by nobody.
+
+**Not checked while drafting:** everything marked reasoned; the seat, grip and point numbers of the examples (only the drawer's reach was worked out from the clips); the
 encoder's speed and quality; what is really inside the paid clip libraries, and whether the second library's joints have our mannequin's names; and
-the lines Milestone 13's debugger is changing now. (Slice 0 has since measured which formats the phone and the PC offer, what the outline costs on the phone and how much memory one app may use there: above.)
+the lines Milestone 13's debugger is changing now. (Slice 0 has since measured which formats the phone and the PC offer, what the outline costs on the phone and how much memory one app may use there, and slice 1b where the lean of `PickUp_Table` is: above.)

@@ -1,0 +1,5 @@
+Windows, windows-msvc-release: every source that includes a changed header compiled again ("[105/105] Linking CXX executable bin\editor_remote_tests.exe"),
+then the last change to a test ("[2/2] Linking CXX executable bin\animation_tests.exe"); lines with "warning": 0 and 0.
+Android, android-arm64-release: "[49/49] Linking CXX executable bin\player_tests", one warning, in a test (a signed list given to an unsigned name);
+mended, "[2/2] Linking CXX executable bin\animation_tests", lines with "warning": 0. Built, not run on the phone.
+Counts from the logs, which are not kept here.
