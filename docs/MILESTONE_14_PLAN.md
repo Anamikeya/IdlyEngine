@@ -1,0 +1,993 @@
+# Milestone 14 plan: interactions
+
+**Status: slices 0, 0b, 1a, 1b and 1c approved** (the user, 2026-12-27: "ok"), with the recommended options of decisions 1, 3, 5, 7,
+10 and 14 and a yes to the phone's memory test (up to 1.2 GiB). **The other fifteen slices are not approved:** they are asked after the user
+has tried the proof of slice 1c, with decisions 2 and 4. Decision 8 is asked with slice 0's numbers, 6 with slice 0b's pictures. Branch
+`milestone-14`, from `milestone-13`'s tip `af0129c` (merged into `main` as `3f81eb5`). No merge and no push without the user's
+approval. Nothing is bought or downloaded without asking.
+
+The lab has an approved plan of its own, `docs/INTERACTIVE_ROOM_PLAN.md` in `D:\AI\AI_Filament`: how a room's **light** follows lamps, doors and
+loose things, with no people, textures or game rules. It feeds Milestone 16. This plan is about the character, the objects and the memory.
+
+Two older texts use the number 14 for something else: `docs/MILESTONE_13_PLAN.md` (lines 10 and 535: procedural
+generation) and the baked light draft in the main checkout. The user changed the order on 2026-12-26: 14 is interactions,
+15 the story system, 16 one very detailed house with baked indoor light. The baked light draft is also a file named
+`docs/MILESTONE_14_PLAN.md` (uncommitted there, on branch `baked-light`), so the two collide when the branches meet (decision 14).
+
+## Why and the target
+
+The user's game is one small house in which the player can do almost everything: sit at a table, sit on a table, handle a
+folder, sit on a chair, with an animation for each, and with a very large number of assets. It must be good on the phone.
+Today the engine can do none of it: a character cannot be held in place or turned, nothing decides which object a press
+is for, and textures are kept uncompressed twice.
+
+By the end of this milestone:
+- an object says in one text file what can be done with it, and hundreds of entities can share that file;
+- the player walks to the object, turns, does the action with an animation, stays if it is that kind, and gets out again,
+  whatever interrupts it;
+- things can be taken, carried, read and put down, and hands reach the thing they touch;
+- keys, gamepad and touch choose between several actions on one object;
+- a person does this in the editor, an agent over MCP, and a test without a window, with the same result every time;
+- textures are compressed for the phone and for the PC, and the engine counts its memory;
+- **one small room proves it:** a chair, a table to sit at and on, a folder, a drawer and a door;
+- **one very full room is measured on the phone:** 300 different objects with 900 textures, with a budget in numbers.
+
+**Scenes and games without interactive objects behave, save and pack exactly as before** (section 5).
+
+## 1. Audit: what is there now
+
+Four read-only passes on 2026-12-26 over `milestone-13` at `e2aa61b` (committed code only, since another agent was at
+work in the folder), and a second reading of the main places while writing this. No engine program was built or run, so
+**no number here is a new timing**. Line numbers move; slice 0 looks them up again. Labels:
+- **Read:** in the code, a file or a page at the cited place.
+- **Computed:** worked out from a file or by arithmetic.
+- **Measured:** from an evidence file that already exists.
+- **Reasoned:** inferred, not run. A slice has to confirm it.
+- **Extract:** only seen in a search engine's summary of the page. Weaker than read.
+
+Short names: `GAME` = `Engine/Gameplay/src/game.cpp`, `MOVER` = `Engine/Gameplay/src/character_mover.cpp`, `ANIM` =
+`Engine/Animation/src/animation.cpp`, `PS` = `Engine/Runtime/src/play_session.cpp`, `SW` =
+`Engine/Scripting/src/script_world.cpp`, `DR` = `Engine/Renderer/src/desktop/DesktopRenderer.cpp`, `GLTF` =
+`Engine/Assets/src/gltf_importer.cpp`, `FIL` = `D:\AI\GameEngine\resources\filament` (read-only), `M15` =
+`docs/MILESTONE_15_PLAN.md`.
+
+### 1.1 The character
+
+| # | Fact (read unless marked) | Where | What follows |
+|---|---|---|---|
+| 1 | The mover runs every tick: gravity, sweeping, pushing out of what it overlaps, and Jump | GAME:832-857 | A character cannot sit. A "held" state is needed first |
+| 2 | It writes its own yaw back each tick, and turns only while moving faster than 0.1 m/s | GAME:851-857; MOVER:281-287 | Nothing can turn it on the spot |
+| 3 | Lua can only give it a velocity for one tick (`engine.character.move`) and a jump | `docs/lua/engine.lua` | No "go there", no arrival, no blocked |
+| 4 | The first-person `player` is not in the characters' list, so `engine.character.*` refuses it; it has no look limits | GAME:1939-1984 | One hold interface for both kinds |
+| 5 | The third-person camera looks from a fixed height above the target's origin (1.6 m), not from the head | `third_person_camera.h` | It must come down when the character sits |
+| 6 | `ScenePhysics` already has capsule queries (`collide_mover`, `cast_mover`) | `scene_physics.h` | Enough to ask whether a character fits at a place |
+| 7 | The first-person `player` moves before scripts, the other characters after them. Its body never turns: its yaw is the camera's, and 0 looks along -Z, where the other kind's 0 faces +Z | GAME:689, 694-722, 854, 1718 | One rule for facing; a held character of either kind is moved in one place (2.8) |
+| 8 | No one call finds the person's character | M15 1.1, row 18 | `engine.game.controlled()` comes here instead of in Milestone 15 |
+
+### 1.2 Animation
+
+| # | Fact | Basis |
+|---|---|---|
+| 1 | Clips, 1D blend spaces, a graph with transitions, and fades that can be interrupted without a pop | read, `docs/architecture/006-scene-format.md` |
+| 2 | A clip played over a graph holds the animator until an `any` transition takes it away; no Lua call releases it | read, `animation.h:219-220` |
+| 3 | **No bone masks.** ozz takes a weight per joint for each layer (`blending_job.h:101`); we do not pass any | read, ANIM:1154-1187 |
+| 4 | Two-bone IK exists and is tested, but only tests call it. It places the hand and does not turn it | read, ANIM:1238-1281 |
+| 5 | IK uses where the entity was at the last drawn frame, not at the last tick | read, ANIM:1242; its effect reasoned |
+| 6 | Animators are bound when a frame is made, and poses are "visual only" by an old decision | read, `Scene.hpp` (AnimatorComponent) |
+| 7 | Attaching to a bone is authored, drawn only, and cannot change in a run from Lua. The commands for it exist | read, `CommandBus.hpp:43, 97` |
+
+**The mannequin** (CC0, 53 joints with fingers, 46 clips; computed from `Mannequin.glb`):
+- **Sitting is there and stays in place:** `Sitting_Enter` 1.30 s, `Sitting_Idle_Loop`, `Sitting_Talking_Loop`,
+  `Sitting_Exit` 1.03 s. They begin and end in the idle pose at the joints compared. The hips end 0.33 m **behind** the
+  root, so the root stands in front of the chair.
+- `Interact` (2.00 s) and `PickUp_Table` (0.83 s) both use the **left** hand.
+- **How far a hand reaches** decides where furniture can be. The arm is 0.547 m from shoulder to wrist; the palm adds about 0.08 (reasoned:
+  the knuckles are at 0.12). `Interact` stands upright, shoulder 1.40 m high: its wrist gets no lower than 0.85 m. `PickUp_Table` leans, at 0.28 s
+  shoulder 1.30 m high and 0.24 m forward: down to 0.76 m. In `Crouch_Idle_Loop` the shoulder is at 0.85 m: down to 0.31 m. So a drawer's handle at 1.0 m with the
+  feet 0.70 m from it is 0.56 m from the leaning shoulder and can be reached; one at 0.65 m cannot without crouching.
+- The sitting clips hold the hips at 0.54 m, a chair's height. A table's top at 0.75 m needs the body about 0.30 m higher (reasoned).
+- **No clip** for sitting on a table, lying, a door, a drawer, a folder, reading, washing, turning on the spot, carrying or putting down.
+
+### 1.3 Scripts, scene, physics and screen
+
+| # | Fact (read) | Where | What follows |
+|---|---|---|---|
+| 1 | Nothing chooses between objects: each `Button` measures its own distance, and two in reach both fire | `Button.lua:29-32, 55-74` | One chooser in the engine owns the press |
+| 2 | One script per entity, and script properties have no lists | `Scene.hpp`, `ScriptComponent`, `Components` | Points and actions need a home of their own |
+| 3 | No reusable object definition. `engine.spawn` copies an entity of the scene | `docs/lua/engine.lua` | A text file that many entities share |
+| 4 | Lua cannot hide anything, switch a light, reparent or draw | the same | Part of it moves into the object's file |
+| 5 | A kinematic body moved by its transform is swept and pushes dynamic things | `scene_physics.cpp:1042-1047` | Doors and drawers need no physics joint |
+| 6 | The HUD is one shared C++ function for the player, Android and the editor's Play | `game_hud.cpp`; its three callers | A prompt drawn there reaches all three |
+| 7 | Phone buttons are always visible with fixed labels, and changing the layout drops the fingers that are down | `touch_controls.h`; `android_main.cpp:158-160` | A state per button, not a new layout |
+| 8 | An outline for chosen objects works on both platforms, and only the editor uses it. It shows through walls. Its cost on the phone was never measured | DR:720-740, 802-809 | The highlight is nearly there |
+| 9 | Captures do not show the UI | `main.cpp`, `capture()` | An agent could not see a prompt |
+
+### 1.4 Textures and memory
+
+| # | Fact | Basis |
+|---|---|---|
+| 1 | Textures are RGBA8 only, with mips made on the graphics chip | read, DR:455-470 |
+| 2 | After the upload the pixels also stay in main memory. Android needs them when the app comes back, as its renderer is made anew | read, `ResourceRegistry.hpp`; `android_main.cpp:440-448` |
+| 3 | So one 2048 texture takes 21.3 + 16 = 37 MiB | computed |
+| 4 | Images inside GLB files are never shared between models and have no settings | read, GLTF:825-864 |
+| 5 | Everything is loaded at once, on the game's thread, when the first frame is made. No loading screen, no count of bytes | read, `frame_parts.cpp:38-58` |
+| 6 | Packing copies source files as they are; it knows no platform | read, `cook.cpp:172-220` |
+| 7 | How much memory the phone gives one app was never measured | `m12-limits/LIMITS.md:370` |
+
+**An ASTC encoder is already here, so nothing has to be downloaded.** Two audits disagreed on this. Filament's folder
+holds basis_universal, whose header says "any supported from 4x4-12x12" (read again for this plan:
+`FIL/third_party/basisu/encoder/basisu_astc_ldr_encode.h`), with a function that packs the blocks
+(`basisu_astc_helpers.h:242`). Its library is already built by our Windows build (`lib/basis_encoder.lib`). What offers
+only 4x4 is Filament's own KTX2 reader, which we would not use.
+
+**The PC cannot use BC7** with the pinned Filament: that part is compiled only for a header name its desktop headers lack
+(read, `GLUtils.h:602-615`). BC1, BC3 and BC5 have a code path; whether this PC's driver offers them to Filament is asked
+in slice 0.
+
+**The phone** is a Snapdragon 4s Gen 2 (SM4635) with an Adreno 611, OpenGL ES 3.2, 3.5 GB of memory and 1640x720: a
+low-end chip, not the 7s Gen 3's class. OpenGL ES 3.2 includes ASTC in all these sizes (read,
+[specification](https://registry.khronos.org/OpenGL/specs/es/3.2/es_spec_3.2.pdf)), so it should work; one log line in
+slice 0 confirms it.
+
+**What the phone is known to draw** (measured):
+
+| Run | Result | Where |
+|---|---|---|
+| Third Person, 28 renderables, with shadows, scale 0.6 | 60 fps, GPU 14 to 18 ms | `m12-phone/README.txt` |
+| Physics Shooter, 81 renderables | 60 fps, GPU 15 to 21 ms | the same |
+| The lab's town of 1,810 small things, shadows, 60 % size | 60 fps. One ambient light 6.7 ms a frame; baked light 8.0 to 9.4, of which 8.7 with a material instance for each thing | `D:\AI\AI_Filament\README.md`, "On a phone" |
+| Baked light in the lab, against one ambient light, 60 % size | the small room 3.2 to 3.9 ms more, the town 1.8 | the same |
+
+**The two pairs of rows cannot be compared:** the engine logs one frame's time, the lab times batches of pictures from idle to idle (3.5). The town's
+figures are its street view's. So 300 separate objects are not hopeless, but the lab's things are plain and untextured (reasoned from its README). A
+room with 900 textures has never been measured. Milestone 16's baked light needs about 4 ms of the 16.7, so this
+milestone must leave them.
+
+### 1.5 How others do it, and what clips exist
+
+- **The common pattern:** the object, not the player, holds what can be done with it: a condition, a place to stand, an
+  action, and what is left behind. A place is reserved, used and released, and every step can fail cleanly. Read in
+  [Forbus and Wright on The Sims](https://qrg.northwestern.edu/papers/Files/Programming_Objects_in_The_Sims.pdf);
+  Unreal's Smart Objects are described the same way (extract). A new object then never changes the player's code.
+- **What costs most** (reasoned; no published figure was found): animation that fits each object's size, getting out
+  again when interrupted, and combinations such as sitting and reading.
+- **Clips we may keep in a public repository:** Quaternius' two libraries are CC0 (read on their pages at itch.io).
+  The free part of the second (42 clips, 17 MB; its list is a picture on the page, read) has `Chest Open`, `Walk_Carry`, `Consume`, `Watering` and
+  `LayToIdle`; the full one (14.99 dollars, 50 MB) also `IdleToLay` and turning by 180 degrees. The full first one (9.99 dollars, 41 MB; 14.99 with the
+  Blender source, 46 MB) is said to add kneeling pick-up, sitting on the ground, turning and "on counter" clips, which may mean sitting on it or leaning on it
+  (extract: its page has no list).
+- **No source we read that may go in a public repository has a door, a drawer or a book.** Mixamo's and Fab's files may
+  not be put in one (Mixamo: a user's post that quotes its FAQ; Fab: reasoned from its licence text).
+
+So hands that reach by IK, and objects the engine moves, are the core of the work, not polish.
+
+## 2. Design
+
+### 2.1 The object file
+
+A new text asset, `.object`, says what one **kind** of thing is. An entity names the file, so 40 chairs share one, and a
+change in it reaches all 40. Positions are in the object's own space: metres, +Y up, +Z its front; `yaw 0` faces +Z for every
+kind of character. The height of a point to stand on is the floor's under it.
+
+```
+ENGINE_OBJECT 1
+name "Drawer"
+state drawer closed open                    # a state and its values; the first is the default
+state lock unlocked locked
+part tray "Tray"                            # the child entity of this name
+pose tray drawer closed at 0 0 0            # where the part is in this state, from where it was authored
+pose tray drawer open at 0 0 0.30 time 0.4
+point front on tray at 0 0 0.72 yaw 180     # where to stand. On the tray: the body steps back as it opens
+point grip on tray at 0 0 0.02
+place inside on tray at 0 0.03 -0.20 size 0.30 0.10 0.25 when drawer open
+
+action open "Open"
+  when drawer closed and lock unlocked
+  stand front
+  enter reach                               # the character's own clip for the grip's height
+  hand any grip
+  set drawer open at touch                  # the moment that clip touches
+action close "Close"
+  when drawer open
+  stand front
+  enter reach
+  hand any grip
+  set drawer closed at touch
+action try "Open"
+  when drawer closed and lock locked
+  stand front
+  enter reach
+  hand any grip
+  say "It is locked."
+```
+
+```
+ENGINE_OBJECT 1
+name "Chair"                                # authored pushed in, its front to the table
+state spot tucked out near                    # near: drawn up to the table with somebody on it
+pose self spot tucked at 0 0 0
+pose self spot out at 0 0 -0.65 time 0.7
+pose self spot near at 0 0 -0.15 time 0.5
+point back at 0 0 -0.60 yaw 0               # behind it, to pull or push
+point rail at 0 0.85 -0.22
+point front at 0 0 0.62 yaw 0               # to stand: the body must fit here
+point left at 0.60 0 0.05 yaw 0
+point right at -0.60 0 0.05 yaw 0
+point seat at 0 0 0.33 yaw 0                # to be held: the clip's hips are 0.33 m behind the feet
+point eye at 0 1.15 0.05                    # first person, while seated
+
+action sit "Sit"
+  kind stay
+  first pull                                # done before, if it can be done now; left out if not
+  stand front left right                    # the first that is free and can be reached in a straight line
+  hold seat
+  posture sitting
+  enter "Sitting_Enter"
+  set spot near at 0.9
+  loop "Sitting_Idle_Loop"
+  after spot out                            # when it is left, before the leave clip
+  leave "Sitting_Exit"
+  exit front left right                     # tried in this order when getting up
+action pull "Pull out"
+  when spot tucked
+  stand back
+  enter reach
+  hand any rail
+  set spot out at touch
+action push "Push in"
+  when spot out
+  stand back
+  enter reach
+  hand any rail
+  set spot tucked at touch
+```
+
+```
+ENGINE_OBJECT 1
+name "Table"                                # top at 0.75 m, 0.8 m deep
+place top at 0 0.75 0 size 1.4 0.4 0.8
+point edge at 0.4 0 0.80 yaw 0
+point on_top at 0.4 0.30 0.55 yaw 0         # the sitting clips, 0.30 m higher than on a chair
+
+action sit "Sit on the table"
+  kind stay
+  when clear 0.4 0.90 0.20 size 0.5 0.28 0.4   # nothing stands where one would sit
+  stand edge
+  hold on_top
+  posture sitting
+  enter "Sitting_Enter"
+  loop "Sitting_Idle_Loop"
+  leave "Sitting_Exit"
+  exit edge
+```
+
+```
+ENGINE_OBJECT 1
+name "Folder"
+tag paper
+state pages shut open
+part cover "Shut"
+part inside "Open"
+show cover pages shut
+show inside pages open
+size 0.24 0.02 0.32                         # the room it needs on a place
+carry hand at 0.02 0.05 0.08 rot 0 90 0     # in the left hand; mirrored in the right
+carry chest at 0 0.05 0.38 rot -50 0 0      # before the chest, while reading
+carry view at 0 -0.10 0.45 rot -40 0 0      # first person, before the camera
+point left_grip at 0.12 0 0
+point right_grip at -0.12 0 0
+page "Kitchen, 3 May. The key is in the blue cup."
+page "Nobody has asked about it since."
+
+action take "Take"
+  kind take
+  when self free
+  from standing sitting
+  uses hands
+  reach 0.9
+  enter reach
+  take any at touch
+action read "Read"
+  kind stay
+  when self held
+  from standing sitting
+  uses hands
+  hold_at chest
+  hand left left_grip
+  hand right right_grip
+  set pages open at 0.2
+  read                                      # shows the pages, large, on the screen
+  after pages shut
+action put "Put down"
+  kind put
+  when self held
+  from standing sitting
+  uses hands
+  enter reach
+  put at touch                              # onto the place the player looks at
+```
+
+The numbers are first guesses from section 1.2; slices 1c, 2b and 3a settle them.
+
+| Line | Means |
+|---|---|
+| `state <name> <value> <value>...` | A named state, 2 to 8 values. **All that lasts about an object is in its states and its place** (2.4) |
+| `part <name> "<child>" [model "<path>"] [collide box, hull or none]` | A child entity the lines below may use; `self` is the entity itself. Model and collider are only read by Place Object (end of 2.1) |
+| `pose <part> <state> <value> at <x y z> [rot <x y z>] [time <s>]` | The engine moves the part there when the state has that value |
+| `show <part> <state> <value>` | The part and all under it is drawn only in that value. Its lights go out and its emitters (a tap's water) stop with it. **Its colliders stay as they are** |
+| `point <name> [on <part>] at <x y z> [yaw <deg>] [rot <x y z>]` | A place to stand, look at, hold or grip. Without a point named `focus`, the player looks for the middle of the object's bounds |
+| `place <name> [on <part>] at ... size <x y z> [when ...]` | A surface things are put on. While its `when` is false, nothing in it is ever offered |
+| `carry <hand, chest or view> ...`, `size <x y z>` | This thing can be held: how it lies there, and how much room it needs on a place |
+| `tag <word>` | What an action elsewhere can ask for: `when holding key` |
+| `page "<text>"`, `page image "<path>"` | What `read` shows, one line for each page, at most 32 |
+| `based_on "<file>"` | First line after the head: all of that file, with lines of the same name here in place of its own. Ten chair shapes are one chair and nine short files; two folders differ only in their pages |
+| `action <id> "<text>"` | What can be done. The lines after it, up to the next `action`, belong to it |
+
+An action's own lines:
+
+| Line | Means |
+|---|---|
+| `kind once` (default), `stay`, `take`, `put` | Done when the clip is; stays until left; into the hand; out of it |
+| `when <condition> [and ...]` | When it can be done. Below |
+| `from standing sitting ...` | The postures it can be done in. Default: standing |
+| `uses body` (default) or `uses hands` | Hand actions play on the upper body only (2.5) |
+| `first <action>` | One action of the same object done before this one if its own `when` holds. Not nested; each has its own row in 2.2's table |
+| `stand`, `exit` | Points where the body must **fit** |
+| `hold <point>`, `posture <name>`, `reach <m>` | Where the body is kept, which may be inside furniture; what the body then is; how close for `uses hands` |
+| `enter`, `loop`, `leave "<clip>"`; `enter reach` | Clips by name, or the character's reach clip for the grip's height |
+| `hand <left, right or any> <point>... [from <s> to <s>]` | IK. `any` takes a free hand. Several points: the nth goes with the nth `stand`, so a door has a handle on each side. Without times: about the touch and until the parts have arrived; in a `stay`, all the time |
+| `set <state> <value> at <s or touch>`, `after <state> <value>` | A state change, at one tick; one made as a `stay` is left, however it is left. `set held ...` and `set actor ...` change the thing in the hand and the character |
+| `take <hand> at`, `put at`, `hold_at chest` | The tick in which the thing changes hands or is laid down; where it hangs during the action |
+| `read`, `say "<text>"` | The pages on the screen; one line on the HUD |
+
+Times are seconds of the `enter` clip. An action with no clip counts from its start and lasts to its last time.
+
+**Conditions**, joined only by `and`; no other words, no sums:
+
+| Condition | Example it is for |
+|---|---|
+| `<state> <value>` | a drawer that is closed |
+| `self free`, `self held` | a folder: take it, or read it |
+| `holding <tag> [<state> <value>]` | a lock and its key; an empty cup under a tap |
+| `actor <state> <value>` | washing dirty hands |
+| `clear <x y z> size <x y z>` | the cup on the table where one would sit. A physics overlap that ignores the object itself |
+| `var <name> <value>` | reserved: refused with "needs Milestone 15", whose store fills it. Then its `StoryDoor` can be an object file |
+
+`self`, `held`, `actor`, `holding`, `clear` and `var` cannot be names. An action whose only false condition is `clear` stays in
+the list, dimmed, and says "Something is in the way".
+
+**The character has a file too,** with the same first line. It says what its skeleton is and what it can do, so no object names a
+joint, and another rig needs one new file:
+
+```
+ENGINE_OBJECT 1
+character "Mannequin"
+upper_body "DEF-spine.001"
+arm left "DEF-upper_arm.L" "DEF-forearm.L" "DEF-hand.L"    # its elbow's bend axis is added in slice 1b
+mirror ".L" ".R"                            # joint pairs: a left-handed clip can be made right-handed
+reach low 0.00 to 0.70 "Crouch_Idle_Loop" left touch 0.40
+reach mid 0.70 to 1.10 "PickUp_Table" left touch 0.28
+reach high 1.10 to 1.60 "Interact" left touch 0.83
+state hands clean dirty
+posture sitting camera 1.15 cone 100 pitch 60
+posture lying camera 0.60 cone 90 pitch 80
+```
+
+Clip names in objects are the rig's own; another rig needs clips of the same names (out of scope: a table of names).
+
+**Checked when read,** each error with its line, as `.animgraph` is: unknown names, a point on a part that is not there, an action
+that can never be offered, a `stay` that uses the body and has no `exit`, a ring of `based_on`. What only the scene knows is a
+content problem of the run and a finding in the editor and over MCP:
+- no child of that name; a clip the character lacks; a chair with no free exit;
+- **a grip out of reach:** for each `hand`, how far the shoulder is from the grip at the touch, against the arm (1.2);
+- a moving part whose entity has no kinematic body: it would jump through things instead of being swept;
+- **uneven scale** on an interactive entity or on a part with points or places: what is put under it would be sheared. The shape goes
+  into a child; even scale is allowed and scales the points;
+- an object with a lasting state or a place and no key; a thing drawn inside a drawer that is not a child of its part; a held body
+  that would cut into something other than its own furniture.
+
+Limits: 16 states, 32 parts, 64 points, 32 actions, 64 KiB.
+
+**In the scene** there is one new record, and the version stays 8, as Milestone 12 did for `INSTANCES`:
+
+```
+INTERACT <entity> <object ref> "<key>" <n> [<state> <value>]... <m> [<state> "<key>" <state>]...
+```
+
+`key` is the object's own name in saves and tests, unique in the scene, or empty: then nothing about it is remembered. The first
+list holds the states that differ from the file's defaults: this drawer starts locked. The second holds **links**: this object's
+state follows another object's state of the same values, so a wall switch works a ceiling lamp with no script. Rings are refused.
+Duplicate gives the copy the next free key (`chair_2`) in the same undo step; `engine.spawn` gives none, and what it makes is not
+remembered. A scene without the record is written byte for byte as today. A program older than this refuses a scene that has it, as
+with `INSTANCES`. Milestone 15's draft promises no record of its own and version 8; both still hold.
+
+**A chest of three drawers** is three child entities that share one `drawer.object`, so the file needs no way to repeat lines.
+
+**Why not simply** scripts and child entities? One script per entity, no lists, no way back from a script that failed in
+the middle, and hundreds of copies to change by hand (1.3). **Why no prefabs?** A house needs shared behaviour first; an
+object's look is still an ordinary entity tree, copied by Duplicate or by a generator. To place one from nothing, `part` lines may
+name a model and a collider; "Place Object" then makes the entities in one undo step. Later changes to those model names do not
+reach copies already placed.
+
+### 2.2 One flow
+
+A new class `Interactions` in `Engine/Gameplay`, plain C++ over the scene, the physics queries and the clips' lengths. It
+exists only in scenes with an `INTERACT` record. **It is the only owner of an interaction:** nothing else holds the
+character, a reservation or a hand.
+
+A request is "actor A does action X on object B". The player's press makes one; so do Lua, MCP, an input file and, later, an
+NPC or a network message.
+
+| Step | What happens | How it ends |
+|---|---|---|
+| **1. Check** | Conditions, posture, a free hand for each `hand`, and the way the body and the parts will take. **What the action names is reserved:** its `hold` point, the parts and states it changes, the spot it puts on | A refusal with its reason: `unavailable`, `not_clear`, `in_use`, `busy`, `hands_full`, `no_room`, `too_far` |
+| **2. Approach** | The mover walks in a straight line to the first `stand` point whose way and place are free | Within 5 cm; or `blocked` after 0.5 s without getting nearer; or 4 s |
+| **3. Align** | The character is **held**. It turns, at most 360 degrees a second (180 in first person), and steps to the `hold` point at up to 1 m/s, its legs playing the graph's walk | At the point; at most 1.5 m |
+| **4. Enter** | The `enter` clip. `set`, `hand` and taking happen at their times. A `hold` point's height, as on a table, is reached during it | At the clip's length, or when the parts have arrived if that is later |
+| **5. Loop** | `stay` only. The `loop` clip, the posture's camera, and the actions allowed `from` this posture | The player leaves, or a script says so |
+| **6. Leave** | The first free `exit` point is found, `after` is applied, the `leave` clip plays, the body steps to the exit | The mover has the character again. **All** is released |
+
+- **Only what is named is reserved.** So a sofa with two `hold` points seats two, and somebody who sits on a table can still open its
+  drawer or be handed a cup from it.
+- **A character is held** by a new call for both kinds, `character_mover` and the kinematic `player`: no gravity, no sweep,
+  no Jump, no walking; it stands where it is told, facing where it is told. A `player` on a dynamic body is not supported and says so.
+- **A held body follows its point each tick.** That is why the chair takes its sitter along, and why a point *on* a drawer or a door
+  leaf makes the person step back or walk with it, always at the same distance from the grip. If there is no room behind them, the
+  action is refused with `no_room` before it starts.
+- **Fit.** `stand` and `exit` must be free for the whole capsule. `hold` need not be: a person on a chair at a table overlaps both.
+  Kinematic and static bodies do not push each other, and a character's colliders already ignore dynamic ones, so this does no harm
+  while the mover rests (reasoned; tested in 1a). The rule: **the character is never let go where it does not fit.**
+- **Leaving needs a free place.** If every exit is blocked, the character stays seated, the HUD says "No room to get up",
+  and it is tried again on the next press.
+- **From one posture to another** (sit on the bed, then lie): an action `from sitting` reserves its new `hold` point before the old one is
+  given back, and there is no Leave between.
+- **Time is counted in ticks,** from the clip's length in the asset, never from the animator. So a run without frames, or
+  a character whose clip is missing (0.5 s then, and a content problem), gives the same game.
+
+**The stick.** Only a **new** push counts as "moves the stick": the stick or the keys must have been let go once since the press. So E while
+running, or a thumb that rests on the phone's stick, does not cancel the action or make the player stand up at once.
+
+**Interrupted.** Every way out goes through one function, `release()`. The body's action and the hands' action each have their own row
+of steps and are looked at separately:
+
+| What happens | In Approach or Align | In Enter | In Loop | In Leave |
+|---|---|---|---|---|
+| A new push of the stick, or the way-out press | cancelled at once | `once`: the player is free as soon as the last `set` is made and the parts have arrived. `stay`: leaves when Enter ends | Leave, **the newest `stay` only** | ignored |
+| A script or a tool cancels | cancelled | a change not made yet is not made; one already made stands; then Leave without its clip | Leave | goes on |
+| The object is destroyed, or its action's place is gone | cancelled | the body goes to the nearest free place, else back to where step 3 began | the same | the same |
+| The character is destroyed, becomes a ragdoll, or dies | all released, nothing placed; a held thing lies down at its feet | the same | the same | the same |
+| Scene change, Restart, Stop | the run ends with everything in it | | | |
+
+So somebody who reads on a chair first stops reading, and gets up at the next press or push. Somebody who reads standing stops when
+they walk. During `first`, a cancel ends both actions; what the first has already changed stands.
+
+**The rule for states: a state changes at one tick or not at all.** There is no half-open drawer to remember. A part on its
+way to a pose is only a picture of a state that has already changed.
+
+**Doors.** A door turns about its own hinge entity, by a `pose` with a rotation. Its two `stand` points are on the leaf, one on each side
+with a handle each, so the opener walks with it and is never in its way. While **another** character's capsule is in the way
+the part waits, and after 2 s it goes back and the state with it. That is the one case in which a state changes back,
+and it is reported as a change like any other. Closing is the same action the other way.
+
+### 2.3 Choosing: which object, which action
+
+**One chooser per tick, in the engine.** For the controlled character it looks at every interactive object within reach
+and gives each a score from the distance to its `focus` and the angle from the view: the camera's in first person, halfway
+between the camera's and the character's in third. The camera is the one **of the tick**, never the drawn one. The four best are
+tested with a ray, and the first one seen wins. Equal scores go to the lower entity ID. The present target keeps a 15 % advantage, so
+the choice does not flicker. It is a plain loop: 300 objects are 300 distances.
+
+**It takes the press.** When there is a line to do, that tick's `Interact` press belongs to the chooser and scripts do not see
+it, so one press never does two things. Scenes with no interactive object keep today's input exactly.
+
+| | Keys and mouse | Gamepad | Touch |
+|---|---|---|---|
+| Do the marked action | `Interact` (E) | Y, as today | the first context button |
+| Another action | `InteractNext` (Tab) moves the mark | left bumper | each action has a button of its own |
+| Get up, stop reading | a new push to walk, or its own line in the list | the stick, or its line | its own button, always there; or the stick |
+| Put down what is held | `PutDown` (G) | X | a context button |
+| Point at an object directly | - | - | tap it |
+
+- **On screen:** a short list by the object, or at the bottom centre when that is off screen: "E Open", "Look inside". At most four
+  lines: the target's, then those of what is held. **The way out ("Stand up") is a line of its own below them, never counted and never
+  pushed out.** With no target, E does it.
+- **On the phone** up to four **context buttons** and the way out stand above the right thumb with the actions' texts. They are states of
+  buttons in `TouchControls`, so a finger already down keeps what it is doing. The layout made from a game's bindings gives every
+  action a fixed button (read, `effective_touch_layout`, at most six). It leaves out `InteractNext` and `PutDown`, and in a scene with
+  objects `Interact`'s button becomes the first context button. So nothing is shown twice.
+- **A tap on an object** (at most 200 ms and 10 dp, on open screen; anything more is a look) sends a direction from the camera as
+  input of that tick. One action: done at once, walking there if the straight way is free. Several: their buttons show.
+- **The highlight** is the existing outline, on the target only, with one colour a project can set. It is off on the phone
+  if slice 0 shows that it costs more than 1 ms there.
+- The action names are ordinary `input_action` lines in `Game.project`, so a game may bind them otherwise. The pad buttons above are free
+  in the Third Person template, where B is Roll and the D-pad walks; X is Reload in the shooter. **The project check reports two actions on
+  one key or button** in a game that has objects.
+- **`suspend(reason)`** switches chooser, list and buttons off together and `resume(reason)` on again. Milestone 15's conversations use it.
+
+### 2.4 What an object remembers
+
+**Everything that lasts is a named value:**
+
+| Name | Value, as text | Example |
+|---|---|---|
+| `object.<scene>.<key>.<state>` | one of the state's values | `object.Scenes/room.desk_drawer.drawer` = `open` |
+| `object.<scene>.<key>.at` | where a carried thing is, only once it has been moved | `in desk_drawer.inside 0.05 -0.02 90`; `floor 1.2 0 3.4 15`; `hand left` (the player's) |
+| `actor.<state>` | a state of the player's character | `actor.hands` = `dirty` |
+
+- `Interactions::remember()` gives the values that differ from the scene as authored, sorted by name, **and the names that are back at
+  their authored value,** which the keeper erases. Else a drawer that was saved open and then closed would come back open. A `stay` that is
+  running counts as left: its `after` values are given, so a folder saved while being read is shut.
+- `Interactions::recall(values)` puts them in place **at once**, before the first tick: parts stand in their poses, things lie where they
+  lay, no clip plays and no callback runs. Names of other scenes are passed over in silence. A key or value of this scene that is gone is
+  dropped with one message.
+- **Milestone 14 stores nothing.** It has no save file and no memory across scenes; it proves the two functions by carrying
+  the values from one run into another in a test. Milestone 15 puts them into its `GameMemory` as ordinary `engine.state` text values: its
+  rule "what lasts is a variable" then holds for doors and drawers without a script. ink cannot spell such names (reasoned), so its draft gets one
+  function a story can call: `object("desk_drawer", "drawer")`.
+- **A held thing does not go to another scene** (decision 13). Leaving, it is laid down at the player's feet and remembered there.
+- **Not remembered:** who sits where, reservations, a part on its way, a clip. A save made on a chair loads standing at
+  the scene's entry, as Milestone 15's decision 5 recommends. A folder in the hand is still in the hand.
+- **Things that can be carried do not roll about** (decision 9): they lie on a place or on the floor, with no dynamic body. What
+  lies in a drawer is a child of its tray, so it moves with it, and a table full of things costs no physics.
+
+### 2.5 Hands and the upper body
+
+**Two channels.** The *body* does one thing: walk, sit, open a door. The *hands* may do another: hold, take, read. So
+"sitting" and "reading" are two actions, not a clip for each pair.
+
+- **An action layer** in the animation runtime plays the interactions' clips **over** the graph, fades in and out, and gives
+  the character back to its graph with no transition to write. It has two slots, whole body and upper body. The second uses
+  ozz's weights per joint, from the character file's `upper_body` joint upwards. While the body steps, its clip plays in the upper slot
+  and the graph walks. A script's `Entity:play` still works, underneath: it is seen where the layer leaves room.
+- **Which hand.** Both reach clips are left-handed (1.2). `hand any` takes the clip's own hand if it is free, else the other with the clip
+  **mirrored** by the character file's joint pairs. So a drawer or a door can be opened with a folder in one hand. A hand that holds
+  something is never used for another grip: with both full the answer is `hands_full`.
+- **Hand IK** uses the solver that exists, and gains: a target that follows a point each tick, a weight that ramps over 0.15 s,
+  the hand turned as the point is turned, the palm and not the wrist on the grip, and the character's place taken at each tick instead of
+  each frame. The bend axis of each elbow is measured in slice 1b; it must not be assumed.
+- **Holding:** the thing becomes a child of the character and is drawn on its hand joint. `SetParent` keeps the local transform (read,
+  `CommandBus.cpp:142`), so each hand-over is one transaction with a `SetTransform`, in the run's copy of the scene. Its collider is
+  switched off meanwhile. Fingers: a fixed grip from a clip, if it looks needed.
+- **Reading:** for the action's time the thing hangs on the `chest` joint at an angle, and both hands reach its grips by IK. No reading clip is
+  needed. **What it says is a panel on the screen** (decision 12): `Interact` turns the page and shuts it after the last, `InteractNext` goes
+  back, and on the phone both are buttons. A page on a small texture on a 720-line phone cannot be read (reasoned). Until Milestone 15 brings its font, the text is plain letters without curly quotes.
+- **Putting down:** on the place the player looks at, at the free spot nearest to that look, found in a fixed order with a physics
+  overlap, so it sees a vase that nobody ever carried. When no spot is free the action is refused with `no_room`. The thing goes to that
+  **spot**, not to where the hand was drawn, and the hand reaches for the spot.
+
+**Drawing never decides anything.** Poses, IK and fades are pictures. States, places and times come from the file and the tick.
+
+**What a house needs, and what there is for it:**
+
+| Interaction | Clip | How it will look |
+|---|---|---|
+| Sit on a chair | real | right, with one seat height |
+| Sit on a table | the chair's, raised 0.30 m | faked: a small hop, feet in the air. In the proof |
+| Drawer, cupboard, door, switch, grips at 0.7 to 1.6 m | the two reach clips and IK | faked; no wrist or finger work. The drawer is in the proof |
+| Take and put at table height | real (`PickUp_Table`) | right |
+| Take from 0.3 to 0.7 m | `Crouch_Idle_Loop` and IK (shoulder at 0.85 m) | faked |
+| Take from the floor | **missing:** crouched, the palm ends about 0.2 m above it | it works, so nothing that lies there is lost, but the thing jumps the last bit to the hand |
+| Read, hold | IK | faked |
+| Lie on a bed | **missing** | expressible in the file; needs clips (decision 4) |
+| Wash hands, eat, drink, water | **missing** | a tap can be turned; the rest needs clips (decision 4) |
+
+### 2.6 Third person and first person
+
+Object, conditions, flow, states and choosing are the same for both. What differs:
+
+| | Third person | First person |
+|---|---|---|
+| Body | every clip is seen | nothing is drawn unless the game gives the player a model |
+| In a posture | the camera's height goes to the posture's | the eye goes to the `eye` point, or the posture's height; looking round is limited to its cone and pitch |
+| Hands | IK on the drawn body | the thing held is a child of the camera (`carry view`); no arms |
+| Facing | the character's yaw | the camera's yaw: this player's body never turns, and its yaw 0 looks along -Z (read, GAME:689, 854). One function converts, so files know only +Z |
+
+The room is built and proved in the view the user picks (decision 2). The other is tested with the chair and the door only.
+
+### 2.7 Scripts
+
+The simple cases need no script. A script is for what the file cannot say.
+
+```lua
+local Safe = { properties = { code_known = false } }
+function Safe:start() self.entity:set_object_state("lock", self.code_known and "unlocked" or "locked", true) end
+function Safe:on_object_state(name, value, before)
+  if name == "door" and value == "open" then engine.game.announce("Empty.") end
+end
+function Safe:on_interact(action, phase, actor) end   -- "begin", "loop", "end" or "cancelled"
+return Safe
+```
+
+- `engine.interact.can(actor, object, action)`: whether, and the reason if not. `use(actor, object, action)`: a request.
+  `cancel(actor)`; `current(actor)`: object, action and step; `target()`; `held(actor, hand)`; `suspend(reason)`, `resume(reason)`.
+- `Entity:object_state(name)`, `Entity:set_object_state(name, value[, at_once])`. `engine.game.controlled()`.
+- Callbacks on the object's script: `on_interact` and `on_object_state`, delivered with the tick's other events.
+- **A condition is a state, not a function.** A script that wants to forbid something sets `lock`. So the prompt, the check, the
+  headless run and MCP all see the same truth, and the engine never has to call a script for an answer.
+- Every new name goes into `docs/lua/engine.lua`, from which Milestone 13's checker learns it. The checker also learns object
+  and action names, as it knows the project's scenes and assets.
+
+### 2.8 The tick, repeating runs and headless
+
+One tick, in `PlaySession::tick()`; the two new steps are in bold:
+1. the game's input and rules; the first-person `player` moves here, as today, unless it is held or guided; 2. **the chooser: target and
+press**; 3. scripts' `tick`; 4. **requests and the flow, states and parts; a held or guided character of either kind is moved here**; 5. the other
+characters move; 6. physics; 7. animation with the action layer and IK; 8. events, with the two new callbacks.
+
+So a script's request acts in the same tick. Nothing in it reads the clock, a frame, a drawn pose or an unordered container.
+
+- **Input files** gain `tick 60: use "desk_drawer" open`, `tick 200: interact`, `tick 210: tap 0.1 -0.2`, and
+  `tick 90: expect object "desk_drawer" drawer open`, `expect actor sitting`, `expect held "folder"`. A failed `expect` stops the
+  run with what was wanted and what was there, and exit code 1. Milestone 15 planned `expect` for its lines and extends this one.
+- **The state JSON** gains `interactions` (target, the offered actions, each actor's step and action, states, what
+  `remember()` gives) **only in scenes that have objects**, so older references stay byte for byte.
+- **`--capture-ui`** for the headless player, and `"ui": true` for `viewport_capture`, draw the HUD into the picture, in a window
+  never shown. Milestone 15 had this in slice 6b; it is needed here first.
+
+### 2.9 The editor and MCP
+
+**Editor.** An *Interactive Object* component in the Inspector: file, key, starting states, links. In the viewport the selected object
+shows its points: an arrow for standing, a seated or standing outline for `hold`, dots for grips, boxes for places. A small
+**Interactions** panel lists the points and actions with what is wrong with each, and **previews** an action at a time of its clip
+with the mannequin in place, without Play. A point can be dragged with the gizmo; that changes its line in the `.object` file, keeps
+the comments, and is one undo step. `Create > Place Object` makes an object from its file. The scene itself changes only through
+the command bus.
+
+**An object file changed during Play** is taken in at the next tick. Whoever uses one of its objects is let go through `release()`; states
+whose names and values remain keep them, the others go to their default and are reported. A file with an error changes nothing.
+
+**MCP.** `.object` text goes through `script_read`, `script_check` and `script_write`, as graphs do. `entity_create` takes
+`object`. Four new tools:
+
+| Tool | Does | While Milestone 13's debugger has stopped the game |
+|---|---|---|
+| `interactions_list` | Objects near a place or all: states, points in the world, actions, and for an actor whether each can be done now, or why not. While editing and in Play | works |
+| `interaction_use` | In Play: does one action, runs ticks until it is finished, stays, or fails, and answers with the steps passed, the ticks and the changed states. If a breakpoint is hit on the way it answers "stopped at Safe:4"; the action goes on with `debug_continue` | refused |
+| `interaction_set` | In Play: sets a state, with or without its movement | refused |
+| `interaction_preview` | While editing: the character at an action's time, as a picture **and in numbers**: palm to grip, reach left over, feet above the floor, what the body cuts into. The way for an agent to fit a seat | refused |
+
+Milestone 13's test wants every tool in one of its two lists; the four go in with their slice.
+
+### 2.10 Textures, per platform
+
+**Asked for, never assumed:** a line `textures compressed` in `Game.project`. Without it a game packs the same bytes as today.
+Packing gets a platform: `--package <project> <folder> --textures astc|bc|none`; the APK build passes `astc`.
+
+| Map | Phone (ASTC) | PC | `.meta` can say |
+|---|---|---|---|
+| Colour | 6x6 | BC1; BC3 with alpha | `texture.compress = auto, high, small, off` |
+| Normal | 5x5 | BC5, z rebuilt in the shader | `texture.max_size = 1024` |
+| Roughness, metal, occlusion | 6x6 | BC1 | |
+
+`high` is 4x4 on the phone, `small` 8x8. The kind follows the material slot, so nobody has to set it. The sizes are first
+choices from published advice ([NVIDIA](https://developer.nvidia.com/astc-texture-compression-for-game-assets),
+[Google](https://developer.android.com/games/optimize/textures)); the user judges them in pictures (decision 6).
+
+- **The cook** makes every mip, since the graphics chip cannot make them for compressed formats, encodes, and writes ready blocks. The
+  player needs no decoder and links no new library. Encoders: basis_universal and `stb_dxt.h`, both in `resources`, linked by the
+  packing code only, which only the editor has.
+- **Images inside GLB files** become entries of their own, named by their content, so the same wood in ten models is stored and
+  loaded once. The packed GLB loses those image bytes; its meshes and clips do not change.
+- **A cache** in `<project>/Saved/TextureCache/`, by source, settings, format and encoder version. `Saved/` goes into `.gitignore` and out
+  of the APK's list of files, which Milestone 15 had planned.
+- **No second copy:** a compressed texture's bytes are let go after the upload and read again from the pack when Android makes the renderer
+  anew. RGBA8 textures behave as today.
+- A player that meets a format its driver lacks says so in one sentence, and does not start with a black room.
+
+**What it saves** (computed; mips included; an object has a colour, a normal and a half-size mask map):
+
+| 300 objects | Today, graphics + main memory | ASTC | BC |
+|---|---|---|---|
+| 60 with 1024 maps, 240 with 512 (**the full room**) | 1,440 + 1,080 = **2,520 MiB** | **194 MiB** | 260 MiB |
+| all with 1024 maps | 3,600 + 2,700 = 6,300 MiB | 482 MiB | 650 MiB |
+
+### 2.11 Counting, loading, and the phone's budget
+
+- **The renderer counts what it uploads,** by kind (textures, meshes, targets), and the asset cache what it keeps. The numbers go into
+  `RendererStats`, the perf log, the phone's 10-second line and `editor_status`, with the ten largest assets. This is exact, and a
+  test can hold it.
+- **Loading in steps:** a run's assets are listed first and loaded for about 30 ms a frame behind a loading screen with a bar; the game's
+  first tick comes after the last one. Headless loads all at once, so results do not change.
+- **Clips:** the second, "additive" build of each clip is made only when used, and the raw keys go once the clips are built (5.5 MiB for the
+  mannequin today, computed). A house will have hundreds of clips.
+- Android's low-memory warning is logged.
+
+**The budget, provisional until slice 0 has measured:**
+
+| For the full room on this phone | Provisional |
+|---|---|
+| Frame rate, at scale 0.6, one shadow cascade | 60 fps: mean at least 59, no 10 s under 57, 600 ticks in each |
+| Graphics time, by the lab's way of timing (3.5) | **no number yet.** Slice 0 times Third Person and the plain rooms with it; the target then leaves Milestone 16's baked light about 4 ms of the 16.7 |
+| Textures | at most 250 MiB |
+| The whole app (`TOTAL PSS`) | at most 900 MiB, about a quarter of the phone |
+| From Play to playing | at most 10 s, with a bar that moves; no stop over 500 ms |
+| Interactions, 300 objects | at most 0.2 ms a tick on the PC, 1 ms on the phone |
+
+**If 60 fps is missed,** these are tried in this order, each measured, and then the user chooses: no shadows; scale 0.5; one material
+instance for equal materials; fewer objects. Milestone 12 found that shadows cost most on this phone.
+
+## 3. Slices
+
+Each slice is one commit on `milestone-14`, built in the working folder with no warnings, with its tests, the full suite passing and
+section 11 updated. Evidence goes under `docs/evidence/`. **Every number under "done when" is a target, not a measurement.** PC means
+this PC (Ryzen 7 5800X, RTX 3080), Release; phone means the user's (SM4635).
+
+### 3.1 First: the numbers and the proof
+
+| # | Slice | Main files | Tests | Evidence | Done when |
+|---|---|---|---|---|---|
+| 0 | **Numbers.** Bytes counted; which compressed formats each machine takes, logged; the lab's way of timing pictures as a start extra of the engine's app, and one that presses Play again after Home; a generated full room (300 different objects, 900 textures, sizes as in 2.10, walls, one sun with shadows, the district's kind of camera tour) and its APK; references of today's games. Milestone 15's draft corrected as decision 10 says | `DesktopRenderer.*`, `ResourceRegistry.*`, `run_logs.cpp`, `android_main.cpp`, `tools/room/generate_full_room.py`, `Engine/Android/CMakeLists.txt`, `MILESTONE_15_PLAN.md` | `instanced_drawing_tests` (hidden drawing: the count equals sizes worked out by hand), `player_tests` | `m14-baseline/` | On the phone, or marked pending: Third Person and rooms of 100, 200 and 300 objects with small textures, all timed one way; ASTC yes or no; what the outline costs; whether 1.2 GiB can be held (3.5). On the PC: the full room's memory and load time today |
+| 0b | **Compressed textures in the lab** (`D:\AI\AI_Filament`, by the user's rule "lab first"; its own commit there) | lab only | lab's own | `m14-astc/` (pictures copied) | One wood, one fabric, one metal and one book cover at 4x4, 5x5, 6x6 and 8x8, drawn **on the phone** beside the original; encoding speed measured |
+| 1a | **A character can be held:** hold, release, turn, step to a point; both kinds of character, one rule for facing; the camera's height; the first-person eye with its cone; `engine.game.controlled()` | `character_mover.*`, `game.*`, `third_person_camera.*`, `scene_physics.*`, `script_runtime.cpp`, `engine.lua` | `character_mover_tests`, `gameplay_tests`, `script_stub_tests` | `m14-hold/` | Held 600 ticks on a chair at a table: moves 0.000 m, whatever is pressed; blocked is told within 0.5 s; never **let go** where its capsule does not fit |
+| 1b | **The action layer:** two slots, bone masks, mirrored clips, hand IK that follows, turns and reaches with the palm; the reach check | `animation.*` | `animation_tests` | `m14-proof/` | The measured limits below that need no scene; a mirrored clip mirrors every joint within 1 mm |
+| 1c | **The proof:** a small scene with a chair at a table and a drawer, and a plain C++ driver for them, reached only by `engine_player --interaction-proof`; the driver goes when 2c replaces it | `play_session.cpp`, `main.cpp` (player), `Tests/Gameplay/`, the scene's generator | `play_parity_tests`, `gameplay_tests` | `m14-proof/` | The gate below |
+
+**Go or no-go after 1c,** on two things.
+
+*What is measured:*
+- the feet within 1 cm and 1 degree of the held point, from three starting places, one of them with the chair pushed in;
+- the palm within 2 cm of the grip while it touches, also as the drawer moves, and with 1 and with 3 ticks a frame;
+- **the same drawer with a folder in the left hand**, opened by the right;
+- no pop, measured **in the world**: no joint moves further in one tick than 1.5 times the largest step inside the clips plus what the body's own
+  turn and step give it;
+- E pressed with W held down, by keys, pad and touch: the action goes through and is not left at once;
+- the same input twice gives the same state, with and without frames.
+
+*What is seen:* the user pulls the chair out, sits down and gets up, **sits on the table**, and opens the drawer, in the player on the PC, in third and in
+first person, and says whether it is good enough. No test can say that.
+
+| Result | Then |
+|---|---|
+| **Go** | The user picks the view (decision 2) and approves the rest (decision 1) |
+| **Measured well, looks poor** | Better clips first (decision 4), and slice 1c's look again. Slices 2a to 2e do not depend on the look |
+| **No-go** | First person with no body drawn: the flow, files and objects stay, and the body's clips fall away. Or stop here; 0, 1a and the textures stand on their own |
+
+**The phone's numbers have a gate too.** If 300 plain objects miss 60 fps after the steps of 2.11, the user gets the largest number that
+holds and decides before slice 6a.
+
+### 3.2 The system
+
+| # | Slice | Main files | Tests | Evidence | Done when |
+|---|---|---|---|---|---|
+| 2a | **The object file:** reader, writer, checks, `based_on`; asset type; `INTERACT` record and its command; packing | `Engine/Assets/src/object_file.cpp` (new), `Scene.hpp`, `Serialization.cpp`, `CommandBus.*`, `asset_database.cpp`, `cook.cpp`, `006-scene-format.md` | `object_file_tests` (new), `engine_core_tests`, `asset_tests`, `package_tests` | `m14-objects/` | Every error of 2.1 has a test with its line; scenes without the record are saved byte for byte as before; a copy gets the next key |
+| 2b | **The flow:** requests, reservations, the six steps, `first`, interruptions, states and conditions; `use` and `expect` in input files; the JSON | `Engine/Gameplay/src/interactions.cpp` (new), `play_session.cpp`, `headless.cpp`, `input_script.cpp` | `interaction_tests` (new), `headless_tests`, `play_parity_tests` | `m14-flow/` | Every cell of 2.2's table has a test, and after each one nothing is held or reserved; two characters and one chair: one sits, one is told `in_use`; a sofa seats two |
+| 2c | **Parts:** poses and `show`, bodies that follow them, doors, links, `clear`. The proof's scene now runs on object files | `interactions.cpp`, `scene_physics.*`, `frame_parts.cpp` | `interaction_tests`, `play_parity_tests` | `m14-parts/` | The door from both sides, with somebody behind it, and for ever; the switch and its lamp; no table-sitting on a cup |
+| 2d | **Choosing:** the chooser, the list and the way out, keys and pad, highlight, `suspend`, the clash report; the UI in captures | `interactions.cpp`, `game_hud.cpp`, `input.*`, `player_game.cpp`, `DesktopRenderer.cpp`, `project_settings.cpp` | `interaction_tests`, `player_tests`, `headless_tests` | `m14-choose/` | Twenty objects within reach: one target, never two actions on one press; the target changes once, not back and forth, along a slow turn; "Stand up" is always in the list |
+| 2e | **Touch:** context buttons, the automatic layout, the tap | `touch_controls.*`, `android_main.cpp`, `interactions.cpp` | `gameplay_tests` (touch) | `m14-choose/` | A finger on the stick is not dropped when buttons change; no action is shown twice; a tap and a look are never taken for each other at the limits |
+| 3a | **Hands:** take, hold, put, places, a drawer's contents, upper-body actions while seated | `interactions.cpp`, `scene_physics.*`, `animation.cpp` | `interaction_tests` | `m14-hands/` | The folder goes from table to drawer to hand to table, seated and standing; closed in the drawer it moves with it to the millimetre and is not offered; a drawer and a door are opened with the folder in hand |
+| 3b | **Reading and remembering:** pages, two stays at once, `remember` and `recall` | `interactions.cpp`, `game_hud.cpp` | `interaction_tests`, `player_tests` | `m14-hands/` | A page is read on a 1640x720 capture; first stop reading, then get up; remember, new run, recall: the same JSON for every object, also when remembered in the middle of reading |
+| 4 | **Scripts:** `engine.interact`, object states, the two callbacks, stub, checker, `docs/INTERACTIONS.md` | `script_runtime.cpp`, `script_world.cpp`, `engine.lua`, `script_check.cpp`, `SCRIPTING.md` | `script_world_tests`, `script_stub_tests`, `script_check_tests` | `m14-scripts/` | A script's request acts in its tick; the examples of the document run as tests; still no false finding on the shipped scripts |
+| | **The user looks:** the proof's scene, by now with door, lamp and folder, played on the PC | | | | Go on, change something, or stop |
+| 5a | **Editor:** Inspector, markers, Interactions panel with preview, dragging a point, Place Object; reload in Play. The logic is in `EditorSession`, which has no window | `EditorSession.*`, `InteractionsPanel.cpp` (new), `ViewportPanel.cpp`, `InspectorPanel.cpp`, `EditorCommands.cpp`, `EDITOR_GUIDE.md` | `editor_interaction_tests` (new, no window), `editor_ux_tests`; a real-input script | `m14-editor/` | A chair is made and fitted without typing a number; each change is one undo step; comments in the file survive |
+| 5b | **MCP:** the four tools, `entity_create` with `object`, `.object` text, `ui` in captures | `tools.cpp`, `RemoteTools.cpp`, `MCP.md` | `remote_tests`, `editor_remote_tests` | `m14-agent/` | An agent with only the tools and the documents makes a cupboard that was not there before, fits it by previews, uses it in Play, and writes its headless test; a breakpoint in `on_interact` does not hang it |
+
+### 3.3 Memory, the room, the phone
+
+| # | Slice | Main files | Tests | Evidence | Done when |
+|---|---|---|---|---|---|
+| 6a | **Compressing when packing:** encoders, images out of GLBs, `.meta` keys, platform switch, cache, `Saved/` left out | `Engine/Package/src/texture_cook.cpp` (new), `cook.cpp`, `gltf_importer.cpp`, `importers.cpp`, `GameEngineDependencies.cmake`, `Engine/Android/CMakeLists.txt`, `.gitignore` | `package_tests`, `asset_tests` | `m14-textures/` | Packed twice, the same bytes; each block size decoded again and compared with the original (mean error written down); ten models with one wood pack it once; the player links no encoder; a project without the line packs the bytes it packs today |
+| 6b | **Drawing them:** formats and mips in `TextureData`, no second copy, back after Android's Home. **The full room on the phone for the first time** | `asset_types.h`, `DesktopRenderer.cpp`, `pbr_surface.glsl`, `ResourceRegistry.*`, `game_content.cpp`, `android_main.cpp` | `asset_tests`, `instanced_drawing_tests` (hidden captures against RGBA8) | `m14-textures/` | The full room's textures use what 2.10 computes, within 5 %; the picture is the same after the renderer is made again; one line of 2.11's budget after the other measured on the phone, or marked pending. **A miss goes to the user now,** with 6c, 7 and 8 still to come |
+| 6c | **Loading in steps,** the bar, clips kept once | `player_game.*`, `game_content.cpp`, `game_hud.cpp`, `animation.cpp` | `player_tests`, `headless_tests` | `m14-loading/` | On the PC no frame over 100 ms while the full room loads; headless JSON as before; the mannequin's clips take at least 5 MiB less |
+| 7 | **The room:** `Templates/Room` with its generator, its objects, input lines, a recorded run; `room_apk` | `Templates/Room/`, `Engine/Android/CMakeLists.txt` | `project_template_tests`; the recorded run of 3.4 | `m14-room/` | Criterion 1 |
+| 8 | **The phone, documents, report** | `SCRIPTING.md`, `PLAYER.md`, `MCP.md`, `EDITOR_GUIDE.md`, `CLAUDE.md`, `MILESTONE_14_REPORT.md`, a correction in `MILESTONE_13_PLAN.md` | full suite, Android build, device tests if paired | `m14-phone/`, `m14-builds/` | The budget of 2.11 measured line by line, three runs; the report written against section 8, with what was not verified |
+
+**Nineteen commits here** (0, 1a to 1c, 2a to 2e, 3a, 3b, 4, 5a, 5b, 6a to 6c, 7, 8), and one in the lab (0b). Milestone 13 has fourteen. 6a to 6c do
+not depend on 1b to 5b and can go first if the phone is at hand early.
+
+### 3.4 The room
+
+One room of about 5 x 4 m, made of simple shapes by a script, as the other samples are, with one sun and one ambient light. It will look
+plain: the light is Milestone 16's. In it:
+
+| Object | What can be done |
+|---|---|
+| **Chair**, pushed in at the table | pull out, sit (which pulls it out first and draws it up again), get up, push in |
+| **Table** | sit on it, if nothing stands there; get down; put things on it, also while seated on the chair |
+| **Folder**, on the table | take, open and read two pages, shut, put on the table, put into the drawer |
+| **Drawer**, locked at first, in a chest with its handle at 1.0 m | try, open, close; holds the folder. A script unlocks it once the folder has been read |
+| **Door** | open, close from both sides, walk through; it waits while somebody else stands in its way |
+| **Lamp**, on the ceiling, with a switch by the door | on, off: `show` with a light, and a link |
+
+The recorded run does all of it in one go: open the door, come in, pull out the chair and sit down, take the folder, read it, put it on the table, get
+up, take it, **open the drawer with the folder in hand**, put it in, close it, switch the lamp off, sit on the table, get down, go out. It is played on
+every full test run, with an `expect` after each step.
+
+### 3.5 Measuring on the phone
+
+- **One way of timing for everything:** the lab's, pictures drawn off screen in batches from an idle graphics chip to an idle one. The engine's own figure is
+  one frame's (read, `PLAYER.md`), and cannot be compared with the lab's.
+- With the start extras (`autopilot`, `scene`, and slice 0's two), a run needs no touch: the camera's tour moves the view, and Play is pressed again after Home.
+- `adb shell dumpsys meminfo <package>` at the title screen, after Play, after 5 minutes, and after Home and back. **First a check of the tool itself:** one
+  known 2048 texture must raise its graphics lines by about 21 MiB, or our own count is used for graphics and `dumpsys` only for the total.
+- **How much memory one app may use** is not tried until Android ends it: that could close the user's other apps. The app fills 100 MiB at a time and stops at
+  1.2 GiB or at Android's first low-memory warning.
+- Each run three times, one after ten minutes for heat. A line with fewer than 600 ticks is slow motion, whatever the frame rate says.
+- The phone has to be paired by the user, and each install needs their tap: in slices 0, 0b, 6b and 8.
+
+## 4. Tests
+
+- **Games without interactive objects are unchanged:** the three games' JSON byte for byte, every repository scene saved byte for
+  byte, the three packs before and after.
+- **Same input, same result:** each interaction run twice, in the player and in the editor, with frames and without, and with 1 and
+  with 3 ticks a frame.
+- **Interruptions:** 2.2's table, cell by cell. After each: nobody held, nothing reserved, no thing in a hand that has no owner,
+  every state one of its values. Also with a body's and a hands' `stay` at once, during `first`, and from one posture to the next.
+- **A run at random:** 20 seeds of 3,600 ticks of random moves, presses and cancels in the room. The same checks after every tick,
+  and the character is never let go, or walking, inside a wall or a thing.
+- **Awkward cases:** the chair slid against a wall; all exits blocked; the drawer closed on the folder while another action wants it; a door
+  with somebody in its way for ever; an object destroyed by its own `on_interact`; a character without the clip; an object with a
+  name for a child that is not there; two objects at one place with equal scores; an object file changed in Play while somebody sits there.
+- **Remember and recall:** for each state and each kind of place; with a value, a key and a place that are gone; a drawer saved open and closed again; the same key in
+  two scenes; values of another scene; recall twice.
+- **Textures:** every size from 1x1 up, odd sizes, alpha, a normal map, one image used as colour and as normal; a pack for the
+  wrong platform; a damaged block.
+- **Every new Lua name** in the stub, **every new tool** in the lists `remote_tests` and Milestone 13's debugger test hold, every new command in the shortcuts file.
+- **Real input** only through `InputDriver.psm1`, with the desktop idle: one session with keys and mouse in the player, one
+  in the editor.
+- Parts are broken on purpose, as in Milestones 12 and 13, to see a test fail for each. Cases that assert a time are
+  `SERIAL_CASES`. No test shows a window or a dialog; each has its own temporary folder.
+
+## 5. Rules that hold
+
+| Rule | How it is held |
+|---|---|
+| Games that use nothing of this are unchanged | `Interactions` is made only for a scene with the record; compression only with its line in `Game.project`; the reference tests |
+| Drawing never decides the game | Times from the file, places from points; the "with and without frames" test |
+| Always a way out | One `release()`; the random run |
+| Scene changes in the editor go through the command bus | Component, Place Object and undo use it; a point's drag is a file change with its own undo, as a material's is |
+| No test removed or weakened | Fixed lists (tools, shortcuts, templates) gain the new names in the slice that adds them |
+| No warnings, on Windows and Android | each slice's logs |
+| **Nothing is downloaded or bought without the user's yes to that item**; `resources` stays read-only | None is needed for the recommended options; decision 4 has the one that may come |
+| Files that may not be public never enter the repository | Clips are CC0 or made by us; each has its line in `ASSET_LICENSES.md` |
+| Rendering ideas are proved in the lab first | slice 0b before 6a and 6b |
+| No visible window, dialog or sound from an automated run; no merge and no push without approval | as before |
+
+## 6. Risks
+
+| Risk | What we do |
+|---|---|
+| **It works and looks wrong:** feet slide, hips float, the hand misses | The proof is slices 1b and 1c, before the system is built, and the user judges it. Few furniture sizes: one seat height, one table height, one handle height that the arm reaches (1.2) |
+| Too few clips for "almost every interaction" | 2.5 lists what is real, faked and missing. Hand IK and engine-moved parts carry doors, drawers and folders. Lying, washing and a good pick-up from the floor need clips (decision 4) |
+| A character gets stuck in or behind furniture | It is never let go where it does not fit; approach is a straight line of at most about 1.5 m or it is refused; the random run |
+| There is no path finding, so "tap a thing across the room" fails behind a table | It is refused at once, not tried. A real way-finder is out of scope |
+| The object file grows into a language | No expressions, no loops: six fixed conditions and `and`. What does not fit is a script |
+| Combinations multiply | Body and hands are separate, and postures are named. Both rules are in from the start |
+| 60 fps with a full room | Measured in slice 0 before anything rests on it. Order of what gives way in 2.11 |
+| ASTC looks poor on some textures, or the phone lacks it | Slice 0b on the phone itself; `high`, `small` and `off` for each texture |
+| Encoding is slow: the full room is about 380 megapixels with mips (computed), and the encoder's speed is not known | Measured in 0b; a cache; the encoder can use all cores |
+| The pack is stored twice on the phone (in the APK and copied out) | Reported with its size. Reading it inside the APK is out of scope |
+| Milestone 13's debugger changes `PlaySession::tick()` and the script runtime at the same time | This starts after Milestone 13 is closed; the lines are read again |
+| The phone is not paired | Work goes on; everything of the phone is marked pending, and the budget stays provisional |
+
+## 7. Decisions for the user
+
+Decisions 1, 3, 5, 7, 10 and 14 are needed before the start, with a yes to the memory test on your phone. 2 and 4 come at the go or no-go, 6 with slice 0b's
+pictures, 8 with slice 0's numbers, 11 before slice 2d, 9 before 3a, 12 and 13 before 3b. "Recommended" is what happens if you simply say yes.
+
+1. **How is this approved?**
+   - **Recommended:** in two parts. Now slices 0, 0b, 1a, 1b and 1c: numbers and proof. The other fifteen after you have sat on the chair and the table yourself.
+   - Alternative: all nineteen at once. No waiting for you, but if sitting looks wrong, more has been built on it.
+2. **First or third person?** (at the go or no-go; you will have tried both)
+   - **Recommended:** **third person.** You want to see all the animations, and the character and sitting clips are there. It costs more:
+     every enter and exit must look right, and a camera in a small room needs room.
+   - Alternative: **first person.** Much cheaper: no body to animate, small things are easier to aim at. But most animations are then not seen.
+   - Alternative: **both, fully.** Every object must be fitted twice; about two more slices (reasoned). In each case the object files serve both.
+3. **Where is the proof made?** You said: always the lab first, then the engine.
+   - **Recommended:** textures in the lab, since that is rendering. The chair, table and drawer in the engine on the milestone's branch, because the lab has
+     no character, no physics and no game.
+   - Alternative: everything in the lab. A character, collision and clips would have to be built there first and thrown away.
+4. **Better animations.** (at the go or no-go; what is missing is in 2.5)
+   - **Recommended:** start with what is in the repository, for nothing. If the proof says that more is needed, first the **free** part of Quaternius' *Universal
+     Animation Library 2* (CC0, 17 MB, a **download**): walking while carrying, opening a chest, eating or drinking, getting up from lying. Then, if still needed, his
+     first library in full (**9.99 dollars**, CC0, 41 MB; he made our mannequin): kneeling pick-up, turning, "on counter". His free viewer shows whether the clips are what we
+     hope, before you pay. **You would buy it**; each licence file is read before anything is committed. For lying down in full: the second library's paid version (14.99 dollars, 50 MB).
+   - Alternative: our own clips in Cascadeur. Its Indie plan is 19 dollars a month or 96 a year, only for income under 100,000 dollars a year. The free plan is
+     non-commercial and cannot export to a format we read. Fits our furniture exactly, and somebody has to make them.
+   - Not possible in our public repository: Mixamo and Fab files.
+5. **What did you mean by "a folder"?**
+   - **Recommended:** a paper folder: taken from the table, opened, read, put in the drawer. The plan is written for this.
+   - Alternative: a folding chair, or something to sit on. That is a chair with one more state, `folded`; the file can say it, and the room changes.
+6. **How strongly are the phone's textures compressed?** (you will see pictures from the phone)
+   - **Recommended:** colour 6x6, normals 5x5, the rest 6x6: the full room in 194 MiB.
+   - Alternative: 4x4 for everything: better, but 360 MiB (computed), over the 250 of decision 8. Or 8x8 for small things: worse, and smaller.
+7. **Textures on the PC.**
+   - **Recommended:** compressed there too (BC1, BC3, BC5) when a game is packed. While editing nothing is compressed, so nothing waits.
+   - Alternative: leave the PC as it is. Less work, but the full room then takes 1.4 GiB of a player's graphics memory and 1 GiB of main memory.
+8. **The phone's budget** (after slice 0): 300 objects, 60 fps at 0.6 of the screen's size, 250 MiB of textures, 900 MiB in all, and a graphics time that slice 0 has to find.
+   - **Recommended:** these, corrected by what is measured.
+   - Alternative: 30 fps. It allows nearer the full size and more shadows, but turning the view is less smooth.
+9. **Do loose things roll about?**
+   - **Recommended:** no. They lie where they are put, on a table, in a drawer, on the floor. It always repeats, costs nothing and can be saved in one line.
+   - Alternative: real physics for things you drop or throw. Livelier; but a table with 50 things on it costs time on the phone, and where they lie has to
+     be saved for each. It can be added later for single things.
+10. **Pieces that move here from Milestone 15:** `engine.game.controlled()`, pictures with the HUD, `expect` in input files, `Saved/` left out of APKs.
+    `StoryItem` becomes an object file, `Talk` an action of a person, and `StoryDoor` an object file with `when var`, once Milestone 15 has its store.
+    - **Recommended:** yes. They are needed here first. The draft of Milestone 15 is changed in slice 0 and does not grow, but for one function by which a story reads an object.
+    - Alternative: leave its text as it is. Then two systems answer the same key.
+11. **Several actions on one object.**
+    - **Recommended:** a short list beside the object, one key does the marked line, Tab moves the mark; on the phone a button for each. Everything that can be
+      done is on the screen.
+    - Alternative: one action only, the engine picks. Cleaner to look at, but a table one can sit on, sit at and put things on needs more.
+12. **What does reading look like?**
+    - **Recommended:** the character holds the open folder, and its page is shown large on the screen, as text or as a picture. It can be read on the phone.
+    - Alternative: the camera goes close to the page itself. Nicer, but each page must be made as a picture, at a size that costs memory.
+13. **Can a thing in the hand go to another scene?**
+    - **Recommended:** no, it is laid down where you leave. Your game is one house in one scene.
+    - Alternative: it comes along, made anew from its object file there. That needs Milestone 15's memory, so it would be added there.
+14. **Two files are called `MILESTONE_14_PLAN.md`.**
+    - **Recommended:** the baked light draft in your main checkout becomes `MILESTONE_16_BAKED_LIGHT_DRAFT.md`, since its light is Milestone 16's. You say yes and it is renamed there.
+    - Alternative: this plan gets the longer name. Then `CLAUDE.md`'s rule for finding the current plan needs an exception.
+
+**Downloads and purchases, all of them.** None for the recommended start:
+
+| What | Needed? | Size, price | Licence |
+|---|---|---|---|
+| ASTC and BC encoders | **No download:** in `resources` (inside Filament) | - | Apache-2.0; public domain or MIT |
+| Universal Animation Library 2, free part | Only by decision 4 | free, 17 MB | CC0 |
+| Universal Animation Library, full ("Pro") | Only by decision 4 | 9.99 dollars, 41 MB; bought by you | CC0 |
+| Universal Animation Library 2, full ("Source") | Only for lying down | 14.99 dollars, 50 MB; bought by you | CC0 |
+| Cascadeur Indie | Only as decision 4's alternative | 19 dollars a month or 96 a year | its own terms; income under 100,000 dollars a year |
+
+**What needs you:**
+- the answers above;
+- **the phone,** paired and charged, for slices 0, 0b, 6b and 8, with a tap for each install, and left alone while it measures. **One test fills its memory** up to 1.2 GiB
+  (3.5); Android may close apps in the background. Say no and it is left out;
+- **the PC's mouse and keyboard** left alone for two real-input sessions, one in the player and one in the editor (section 4). They wait for an idle desktop;
+- about ten minutes after 1c to try sitting in both views, a look after slice 4, and one session in the room on the phone at the end.
+
+## 8. Acceptance
+
+| # | Criterion | How it is judged |
+|---|---|---|
+| 1 | In the room every line of 3.4's table works, on the PC and on the phone | the recorded run with its `expect`s; the user plays it on both |
+| 2 | Sitting, the drawer and the folder look right | **the user's word**, after the measured limits of 3.1 are met |
+| 3 | However it is interrupted, the character is free again and nothing is left reserved or held | `interaction_tests`: every cell of 2.2's table; 20 random runs |
+| 4 | The character is never let go inside a thing or a wall | the same runs, checked after every tick |
+| 5 | One press does one thing, with 20 objects in reach | `interaction_tests` |
+| 6 | The choice between several actions works with keys, gamepad and touch | tests for all three; the user on the phone; a real gamepad if there is one, else reported as not verified |
+| 7 | The same input gives the same JSON twice, in the player and the editor, with and without frames | `headless_tests`, `play_parity_tests` |
+| 8 | What `remember()` gives in one run, `recall()` puts back in another: the same states and places | `interaction_tests` |
+| 9 | One object file serves many: a change in it is seen on 40 chairs at once | `editor_interaction_tests` |
+| 10 | An agent given only the tools and the documents makes, fits, uses and tests a new object | recorded run in `m14-agent/` |
+| 11 | The same in the editor by hand, without typing a number | real-input script; `m14-editor/` |
+| 12 | The full room's textures take at most 250 MiB on the phone (194 computed), nothing kept twice | the engine's count, checked against `dumpsys` |
+| 13 | The full room meets the lines of 2.11's budget on the phone, as decision 8 set them | `m14-phone/`, three runs, one after ten minutes. A miss is reported with the largest room that holds |
+| 14 | After Home and back the room looks as before, and memory is within 5 % of before | `m14-phone/` |
+| 15 | Scenes and games without objects or the texture line: the same JSON, the same saves, the same packs | reference tests; packs compared |
+| 16 | Windows and Android build with no warnings; every earlier test passes, none removed or weakened | `m14-builds/` |
+| 17 | Documents: `INTERACTIONS.md` with examples that run as tests, the Lua stub, MCP, player, editor guide | slice 8 |
+
+Without the phone, 1, 6, 12, 13 and 14 are reported as **not verified** on it, never as passed.
+
+## 9. Cut list, in order
+
+1. Dragging a point with the gizmo; the panel's numbers and MCP stay. Criterion 11 then allows typed numbers.
+2. Tapping an object on the phone; the context buttons stay.
+3. `Place Object` and models in `part` lines, and with them `entity_create` with `object`; Duplicate and generators do it, and criterion 10's agent starts from a copy.
+4. Finger grips.
+5. The lamp in the room, and with it links.
+6. BC for the PC (decision 7's alternative).
+7. The loading bar; loading itself stays in steps.
+
+Not cut: slices 0 to 4 but for the items above, the MCP tools, remember and recall, ASTC with one copy, the phone's measurement, and the room without its lamp.
+
+## 10. Out of scope
+
+- **Milestone 15:** save files, memory across scenes, dialogue, sound (nothing here makes a noise), an inventory screen. **Milestone 16:** the house, baked light.
+- People other than the player using objects by themselves. The flow takes any character, and a test has a second one, but nothing decides for them.
+- Picking up from the floor that looks right, and lying down and washing hands as finished interactions, until there are clips (2.5).
+- Way-finding round furniture; climbing; crawling; two characters in one action.
+- Things that roll, stack or break; pouring, cooking, cloth; hinges and sliders in the physics.
+- Interactions in networked games. A request and a reservation are kept in one place, so they can be sent later.
+- Clips for rigs with other names or proportions; motion taken from a clip's root; inverse kinematics for feet.
+- Texture streaming, compressed HDR, smaller packs, packs read inside the APK, loading on another thread.
+- Prefabs whose copies follow their original's look.
+
+## 11. Progress
+
+Nothing is done. Waiting for Milestone 13 to close and for the user's approval of this plan.
+
+**Not checked while drafting:** everything marked reasoned; the seat, grip and point numbers of the examples (only the drawer's reach was worked out from the clips); whether the lean of `PickUp_Table` lives above the
+`upper_body` joint; which formats the phone and this PC's driver offer; the
+encoder's speed and quality; what the outline costs on the phone; how much memory one app may use there; what is really inside the paid clip libraries, and whether the second library's joints have our mannequin's names; and
+the lines Milestone 13's debugger is changing now.
