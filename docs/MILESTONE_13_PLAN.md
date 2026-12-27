@@ -924,6 +924,17 @@ part of its README), `m13-profile/` (last part), `m13-agent/` and `m13-builds/`.
   Milestone 12's measuring steps name the settings that the District no longer starts with. The final APKs were run once more: 32.5, 59.8 and 59.8 fps.
 - **Not done:** the run with a real mouse and keyboard, not yet run; Dead Signal on the phone; nobody watched the screen.
 
+**Slice close, the device tests and the run with a real mouse: done 2026-12-27.** Evidence in `docs/evidence/m13-realinput/`, `m13-phone/` (the README's end) and `m13-builds/slice_close.txt`. Ryzen 7 5800X, RTX 3080, Release; phone: Xiaomi 24116RNC1I.
+- **The run with a real mouse and keyboard passed, 23 of 23 checks:** the list of findings, the Script Debugger, breakpoints after a restart of the editor, Script Performance. The first run stopped after 19 passes by a fault of the script, which now brings the Asset Browser forward first. Never clicked in it: Package Project's dialog;
+  Script Performance's rows and column heads (only the panel's opening and "Last 5 seconds"); the Message Log's link to a finding; the Script Debugger's Into, Out and Break buttons and "Break on errors" (into and out by keys only).
+- **The four corrections of the report's question 7,** approved by the user: a second table of poses for arm64, at the same 1e-6; `strtod` for `stod`; random numbers drawn into variables before the call; the 200 ms of the horde's level asserted on the PC only (`#if !defined(__ANDROID__)`), its time printed everywhere.
+- **Device tests: 781 passed, 0 failed** (777 and 4 before).
+- **The same fault elsewhere:** seven other places, in seven test files, drew two or more random numbers in one call's arguments, or through an operator of glm or `std::string`, which is a call too. Mended the same way. For all of them a hash of what the numbers made (scenes, placements, cameras, scripts; of the renderer's shared placements in two of its cases) was the same on the PC before and after.
+- **Left as they are:** two horde tests and `CoreTests.cpp` draw two numbers on both sides of a plain `+` or `-`. That order is the compiler's too, but it is no call's arguments, which is what was approved.
+- **Choices.** The arm64 table was recorded on the PC from the test built with ozz's portable maths, not on the phone, so the phone checks it independently. The same build without that switch gave the old table to the last of its 10 digits.
+- **The review found no fault in the tests,** and five in the documents, all mended: the report said more of the real-mouse run than it covered, and `ENGINE_FEATURES.md`'s index, `m13-debug/README.md` and `docs/testing/README.md` did not know of it.
+- No engine change, no new test. No warnings on Windows or Android. **Full suite 1,399 of 1,399** in 68 s, the reference JSON and Dead Signal in it.
+
 Not checked while drafting: what a clock read costs on this PC, script costs since Milestone 12's library charges,
 fibers in practice, how sol2's plain functions treat extra arguments, how LuaLS does on our scripts, the web claims
 (sizes and licences), the lines marked *(once)*, and anything on the phone.

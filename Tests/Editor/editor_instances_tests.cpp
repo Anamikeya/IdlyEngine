@@ -150,7 +150,10 @@ ENGINE_TEST(picking_matches_the_same_pieces_as_entities) {
 	for (const auto mesh : {BuiltinMesh::Cube, BuiltinMesh::Sphere, BuiltinMesh::Plane}) {
 		std::vector<Transform> places;
 		for (int i = 0; i < 400; ++i) {
-			auto t = at(between(-15, 15), between(0, 4), between(-15, 15), {between(0.3, 2) * (i % 4 ? 1 : -1), between(0.3, 2), between(0.3, 2)});
+			// Into variables, in MSVC's order: within one call's arguments each compiler chooses its own.
+			const Vec3 scale{between(0.3, 2) * (i % 4 ? 1 : -1), between(0.3, 2), between(0.3, 2)};
+			const double z = between(-15, 15), y = between(0, 4), x = between(-15, 15);
+			auto t = at(x, y, z, scale);
 			const double half = between(-1.5, 1.5);
 			t.rotation = {std::sin(half) * 0.6, std::sin(half) * 0.8, 0, std::cos(half)};
 			places.push_back(t);

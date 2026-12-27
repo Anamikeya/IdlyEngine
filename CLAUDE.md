@@ -106,7 +106,7 @@ when the user has paired it; installing a new app needs the user's tap on the ph
 `district_apk` (Milestone 12) packs districts of 2,000 to 20,000 pieces, generated into the build folder; intent extras
 `autopilot`, `scene` and `skinned` measure it (`docs/PLAYER.md`; steps in `docs/evidence/m12-phone/README.txt`,
 `docs/evidence/m13-phone/measure.py`); without extras it starts at the accepted budget: 6,000 pieces, half resolution, no
-shadows, 16 skinned. Device tests on 2026-12-27: 777 passed, 4 failed, each explained in `docs/evidence/m13-phone/README.txt`. This
+shadows, 16 skinned. Device tests on 2026-12-27: 781 passed, 0 failed (`docs/evidence/m13-phone/README.txt`). This
 build also compiles the test programs: look for warnings in its log too.
 
 ## Tests

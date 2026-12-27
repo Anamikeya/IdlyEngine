@@ -191,6 +191,7 @@ try {
     Open-Editor 'm13_scripts_again'
     $kept = Wait-State @{ breakpoints_mine = '1'; first_breakpoint = 'Gate:5' }
     Check 'Started again it has the breakpoint' $kept (Said breakpoints_mine, first_breakpoint)
+    Click-Widget 'Tab.Asset Browser'; Start-Sleep -Milliseconds 400 # The layout is remembered too: the Script Editor's tab is in front.
     $null = Open-Script
     Click-Widget 'Script.Break.5'
     Check 'A click on it removes it' (Wait-State @{ breakpoints = '0' }) (Said breakpoints)

@@ -1,0 +1,40 @@
+Milestone 13, slice close: the last build and test run, 2026-12-27, Ryzen 7 5800X, RTX 3080. The working folders, with every source file
+the slice changed compiled again.
+
+== Windows: cmake --build build-m8-windows-msvc-release; lines with "warning": 0
+[19/19] Linking CXX executable bin\editor_instances_tests.exe
+
+== Android: cmake --build build-m8-android-arm64; lines with "warning": 0
+[13/13] Linking CXX executable bin/gameplay_tests
+
+== ctest --test-dir build-m8-windows-msvc-release -j 8 (the PC was 15 to 58 % busy just before it, by all programs)
+100% tests passed, 0 tests failed out of 1399
+Total Test time (real) =  68.39 sec
+
+== The random numbers: the same run on the PC as before
+A probe, not kept, hashed what the numbers of each test made: the whole scene at each step, each placement, camera and script.
+Before the change and after it (compared by diff, no difference):
+  camera 0460f46fc8ea1d1d over 60
+  edits 4f03d70bcefd424b over 900
+  edits_end 56b41d7e5b8af151 over 1
+  history bf1769933b6341dd over 300
+  names 42397904271ec4cb over 3000
+  picking c8db6ca21ac8829e over 1200
+  placement 3a6c48e0ebd873ee over 197968
+  scattered 0a85919b123ba067 over 900
+  scattered 4cb7ac37e8b9abac over 2390
+  sets fa59c42fb5751aab over 320
+  simulating 6d15e610f318402e over 600
+  world 03625b205c1684e2 over 60
+  edits, simulating: scene_physics_tests.cpp; sets: instance_collision_tests.cpp; picking: editor_instances_tests.cpp;
+  names: script_check_tests.cpp; history: interpolation_tests.cpp; camera, placement, world: InstanceTilesTests.cpp;
+  scattered: instanced_drawing_tests.cpp, two of its cases.
+
+== The table of poses for arm64
+animation_tests.cpp, Engine/Animation and all of ozz compiled on the PC as in the build, 42 files, in a scratch folder:
+  with /DOZZ_BUILD_SIMD_REF:  the numbers of the new table; against the old one 76 values fail
+  without it (the control):   the old table, equal to the last of its 10 digits; the test passes
+
+== After the review, which changed only documents: the same build ("ninja: no work to do") and the suite once more, the PC 63 % busy before it
+100% tests passed, 0 tests failed out of 1399
+Total Test time (real) =  67.71 sec

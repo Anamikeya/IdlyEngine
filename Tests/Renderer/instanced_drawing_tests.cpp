@@ -144,7 +144,10 @@ std::vector<Transform> scattered(std::size_t count, unsigned seed, double reach,
 	const auto between = [&](double low, double high) { return low + (high - low) * double(random()) / 4294967295.0; };
 	std::vector<Transform> out;
 	for (std::size_t i = 0; i < count; ++i) {
-		auto t = place(between(-reach, reach), between(0.3, 4), between(-reach, reach), between(-3, 3), {between(0.3, 1.6), between(0.3, 3), between(0.3, 1.6)});
+		// Into variables, in MSVC's order: within one call's arguments each compiler chooses its own.
+		const Vec3 scale{between(0.3, 1.6), between(0.3, 3), between(0.3, 1.6)};
+		const double yaw = between(-3, 3), z = between(-reach, reach), y = between(0.3, 4), x = between(-reach, reach);
+		auto t = place(x, y, z, yaw, scale);
 		if (mirrored && i % 2) t.scale.x = -t.scale.x;
 		if (mirrored && i % 5 == 0) t.scale.y = -t.scale.y;
 		out.push_back(t);

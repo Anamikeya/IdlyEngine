@@ -1615,21 +1615,26 @@ ENGINE_TEST(names_mean_the_locals_lua_takes_them_for)
 			for (std::size_t left = 1 + pick(5); left > 0; --left) {
 				++reads;
 				const std::size_t kind = depth > 4 ? pick(5) : pick(15);
+				// The names of a line, drawn into variables and the last one first, as MSVC did: within one expression each compiler
+				// chooses its own order, and would write other scripts.
+				std::string a, b, c;
+				const auto two = [&] { b = name(); a = name(); };
+				const auto three = [&] { c = name(); two(); };
 				switch (kind) {
 				case 0: case 1: line("print(" + name() + ")"); break;
-				case 2: line("local " + name() + " = " + name()); break;
-				case 3: line("local " + name() + ", " + name() + " = " + name()); break;
+				case 2: two(); line("local " + a + " = " + b); break;
+				case 3: three(); line("local " + a + ", " + b + " = " + c); break;
 				case 4: line("print({ a = " + name() + ", 1 })"); break;
 				case 5: line("do"); self(self, depth + 1); line("end"); break;
-				case 6: line("for " + name() + " = 1, " + name() + " do"); self(self, depth + 1); line("end"); break;
-				case 7: line("for " + name() + ", " + name() + " in pairs(" + name() + ") do"); self(self, depth + 1); line("end"); break;
-				case 8: line("local function " + name() + "(" + name() + ")"); self(self, depth + 1); line("end"); break;
+				case 6: two(); line("for " + a + " = 1, " + b + " do"); self(self, depth + 1); line("end"); break;
+				case 7: three(); line("for " + a + ", " + b + " in pairs(" + c + ") do"); self(self, depth + 1); line("end"); break;
+				case 8: two(); line("local function " + a + "(" + b + ")"); self(self, depth + 1); line("end"); break;
 				case 9: line("print(function(" + name() + ", ...)"); self(self, depth + 1); line("end)"); break;
 				case 10: line("repeat"); self(self, depth + 1); line("until 1 < " + name()); break;
 				case 11: line("while 1 < " + name() + " do"); self(self, depth + 1); line("end"); break;
 				case 12: line("if 1 < " + name() + " then"); self(self, depth + 1); line("elseif 2 < " + name() + " then"); self(self, depth + 1); line("else"); self(self, depth + 1); line("end"); break;
-				case 13: line("local " + name() + " = function() print(" + name() + ") end"); break;
-				default: line("print(" + name() + ".a[" + name() + "])"); break;
+				case 13: two(); line("local " + a + " = function() print(" + b + ") end"); break;
+				default: two(); line("print(" + a + ".a[" + b + "])"); break;
 				}
 			}
 		};

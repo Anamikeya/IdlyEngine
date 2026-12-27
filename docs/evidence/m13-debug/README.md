@@ -217,6 +217,7 @@ Run 2026-12-27 on the same PC (Ryzen 7 5800X, RTX 3080), Release, `build-m8-wind
 does not save, sets a breakpoint by a click in the column, Simulates, and is stopped; steps with F10 in the Script Editor and F11 in the panel, there also into a function and out of it with Shift+F11; goes on with F5 and the buttons; gives a condition by the right button; removes the breakpoint; and stops. The
 typed text is still there and unsaved after each part, and the file is as it was, byte for byte. This shows what the panels do with a click or a key. That Windows delivers them is for `Tests/RealInput/milestone13_scripts.ps1`, which was **written and
 not run**; its steps were tried once the same hidden way, all but closing the editor and starting it again.
+**Run since, later on 2026-12-27, with a real mouse and keyboard: 23 of 23 checks passed** (`../m13-realinput/`). It did not click Into, Out, Break or "Break on errors".
 
 **A frame at most 16.7 ms while stopped: met, the longest was 5.11 ms** of 30,587 in five runs of 10 s, stopped at line 56 of the Physics Shooter's Gate with both panels open. Medians: 1.63 ms a frame, 3.28 for the 99th percentile; the same scene playing took
 1.70 and 3.42, the longest 5.31. The debugger's panel takes 0.046 ms of it, at most 0.252. The PC was not quiet: its load was 46 % before and 62 % after. (A series before the review's fixes, at 19 to 40 %: the longest 4.33 of 29,852.) A hidden window does not wait for the screen.
@@ -231,4 +232,4 @@ second. `mcp_mutations.py` was adapted to the code this slice moved or changed: 
 at `S:7`, whose breakpoint was then at `S:10`); now they move before a tick runs the new text. The Script Debugger stayed closed when a client's step ran into the person's own breakpoint. The remembered breakpoints of a script that is gone could not be removed; now Remove All Breakpoints
 forgets them, and they are set when the script is back. A fourth has no test of its own: the column compared the sum of two revisions, which can stay the same while both change (reasoned), and now compares each.
 
-**Not tried here:** a real mouse and keyboard, a script with thousands of values open while frames are timed (the list ends at 5,000 rows and is read again only at a stop or a click), another window size.
+**Not tried here:** a real mouse and keyboard (run since, see above), a script with thousands of values open while frames are timed (the list ends at 5,000 rows and is read again only at a stop or a click), another window size.

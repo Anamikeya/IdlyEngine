@@ -294,12 +294,19 @@ ENGINE_TEST(the_history_says_what_comparing_the_whole_scene_says)
 	Edits e;
 	std::mt19937 random(7);
 	const auto roll = [&](std::size_t n) { return std::size_t(random() % n); };
-	const auto place = [&] { return at(double(roll(5)) * 0.4, double(roll(3)) * 0.4, double(roll(2)) * 5); };
+	// Never two in one call's arguments, where each compiler chooses its own order: into variables, in the one MSVC took.
+	const auto place = [&] {
+		const double z = double(roll(2)) * 5, y = double(roll(3)) * 0.4, x = double(roll(5)) * 0.4;
+		return at(x, y, z);
+	};
 	for (int i = 0; i < 10; ++i) e.add("Start", place());
 	TransformHistory h;
 	int moving = 0, still = 0;
 	for (int tick = 0; tick < 300; ++tick) {
-		if (roll(5) == 0) e.move(e.scene.ids()[roll(e.scene.size())], place()); // Between ticks: not the tick's.
+		if (roll(5) == 0) { // Between ticks: not the tick's.
+			const auto to = place();
+			e.move(e.scene.ids()[roll(e.scene.size())], to);
+		}
 		h.begin_tick(e.scene);
 		const auto whole = e.scene.snapshot();
 		std::map<EntityId, Transform> before;
@@ -309,7 +316,11 @@ ENGINE_TEST(the_history_says_what_comparing_the_whole_scene_says)
 			const auto ids = e.scene.ids();
 			const auto id = ids[roll(ids.size())];
 			switch (roll(8)) {
-			case 0: e.add("Born", place(), {}, roll(2) ? id : 0); break;
+			case 0: {
+				const EntityId parent = roll(2) ? id : 0;
+				e.add("Born", place(), {}, parent);
+				break;
+			}
 			case 1:
 				if (ids.size() > 6) ENGINE_REQUIRE(static_cast<bool>(e.bus.execute(e.context, e.bus.revision(), commands::Command(commands::DeleteEntity{id}))));
 				break;

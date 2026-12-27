@@ -14,16 +14,15 @@ it, and a running editor can be driven over MCP.
 
 Status on 2026-12-27:
 
-- Milestone 13 (what scripts cost, a script checker, a step debugger) is done on branch `milestone-13`, not merged, but for its run with a
-  real mouse and keyboard: [MILESTONE_13_REPORT.md](MILESTONE_13_REPORT.md). Next: 14 interactions, 15 story, 16 one very detailed house.
+- Milestone 13 (what scripts cost, a script checker, a step debugger) is done on branch `milestone-13`, not merged:
+  [MILESTONE_13_REPORT.md](MILESTONE_13_REPORT.md). Next: 14 interactions, 15 story, 16 one very detailed house.
 - Milestone 12 (district-scale levels) is done, but for two slices the user postponed:
   placement import (5) and input fuzzing (7). Merged into `main` with Milestone 11 on 2026-12-26 (`3c14c61`). What was met and what was
   missed is in [MILESTONE_12_REPORT.md](MILESTONE_12_REPORT.md).
 - Milestone 11 (the animation graph, the shooter's player on `CharacterMover`, drawing between ticks, touch
   controls for a game's own input) is done and merged.
 - Latest totals: Windows CTest 1,399/1,399 in the working build `build-m8-windows-msvc-release` (GNS tests included);
-  Android build 0 warnings. The last device tests on the phone (Xiaomi 24116RNC1I) are Milestone 13's: 777 passed, 4 failed
-  (listed in section 4).
+  Android build 0 warnings. The last device tests on the phone (Xiaomi 24116RNC1I) are Milestone 13's: 781 passed, 0 failed.
 - The user played Milestone 11's games on the phone by hand on 2026-12-16 ("played it works"); synthetic phone input was
   refused by the phone, so nothing past the title screens was checked by script there.
 
@@ -530,8 +529,8 @@ slices 5 and 7 postponed by the user and slice 8 not needed. Merged into `main` 
 
 - Delivered: what each script costs (panel, `script_profile`); a checker of scripts before Play (Script Editor, `scripts_check`, Package Project); a step
   debugger (Script Debugger panel, `debug_*` over MCP); scripts can no longer hang or crash the engine through `__gc`; a game's own phone graphics.
-- Results: 1,399/1,399; Windows and Android 0 warnings; 777 passed and 4 failed on the phone; Third Person and the shooter there as fast as before.
-- Not done or missed: no real mouse or keyboard yet; one panel frame in 72,094 over its 0.5 ms; no debugger in coroutines or in the player.
+- Results: 1,399/1,399; Windows and Android 0 warnings; 781/781 on the phone, after four tests were corrected; real input 23/23; Third Person and the shooter there as fast as before.
+- Not done or missed: some controls never clicked with a real mouse (Package Project's dialog, Script Performance's rows and columns, a finding's link in the Message Log, four of the debugger's); one panel frame in 72,094 over its 0.5 ms; no debugger in coroutines or in the player.
 
 ## 4. Open items across the engine
 
@@ -547,7 +546,7 @@ Decisions waiting for the user:
   digital.
 - Bumping the Third Person template's `Game.project` from `engine 10` to 11.
 - Phone and gamepad follow-ups: turning on Xiaomi's "USB debugging (Security settings)" for recorded touch checks,
-  fixing the four device test failures (M13 report, question 7) and Dead Signal's menu hint, a pad if one turns up.
+  fixing Dead Signal's menu hint, a pad if one turns up.
 - MCP extras (packaging through MCP, MCP resources and prompts, other machines, a headless editor) were left for
   later by decision 7 of the M11 plan.
 - The colliders display drawing through models (open since M5).
@@ -555,12 +554,7 @@ Decisions waiting for the user:
 
 Known issues:
 
-- `animation_tests.an_animator_without_a_graph_is_posed_exactly_as_before` fails on arm64 by up to 1.9e-4: ozz uses SSE estimates on
-  the PC and its portable maths there [M13].
-- `remote_tests.json_numbers_are_the_shortest_that_read_back_the_same` fails on arm64 ("stod: out of range" on
-  4.94e-324, which `strtod` reads right).
-- Two of Milestone 12's tests fail on the phone: `following_random_edits_while_simulating_...` draws other random numbers with clang, and
-  `a_horde_level_of_twenty_thousand_pieces_is_ready_in_time` has the PC's time limit [M13].
+- Poses on arm64 differ from the PC's by up to 1.9e-4: ozz uses SSE estimates on the PC and its portable maths there [M13].
 - Dead Signal's menu hint covers part of Quit on a 720 px high screen.
 - Pose blending in model space shortens a bone about 0.4% at 10 degrees a tick.
 - The orbit camera is drawn from the tick's yaw, up to about two ticks behind the mouse.
@@ -635,4 +629,4 @@ Evidence folders (`evidence/`):
 | M10 | `m10-builds`, `m10-mcp`, `m10-realinput`, `m10-firewall` |
 | M11 | `m11-builds`, `m11-animgraph`, `m11-shooter`, `m11-interp`, `m11-touch`, `m11-mcp`, `m11-realinput`, `m11-firewall`, `m11-phone` |
 | M12 | `m12-audit`, `m12-limits`, `m12-baseline`, `m12-scale`, `m12-instances`, `m12-lod`, `m12-checkpoint`, `m12-collision`, `m12-nav`, `m12-phone`, `m12-builds` |
-| M13 | `m13-baseline`, `m13-gc`, `m13-profile`, `m13-check`, `m13-agent`, `m13-debug`, `m13-phone`, `m13-builds` |
+| M13 | `m13-baseline`, `m13-gc`, `m13-profile`, `m13-check`, `m13-agent`, `m13-debug`, `m13-phone`, `m13-realinput`, `m13-builds` |

@@ -1,0 +1,28 @@
+Device: 24116RNC1I, Android 16; build: build-m8-android-arm64
+animation_tests: 35 passed, 0 failed, 0.1 s, ok
+asset_tests: 103 passed, 0 failed, 12.6 s, ok
+character_mover_tests: 24 passed, 0 failed, 0.3 s, ok
+dead_signal_tests: 16 passed, 0 failed, 0.3 s, ok
+effects_tests: 15 passed, 0 failed, 0.1 s, ok
+engine_core_tests: 0 passed, 0 failed, 13.4 s, ok
+engine_renderer_tests: 0 passed, 0 failed, 5.8 s, ok
+gameplay_tests: 85 passed, 0 failed, 5.8 s, ok
+headless_tests: 15 passed, 0 failed, 6.1 s, ok
+horde_tests: 29 passed, 0 failed, 21.6 s, ok
+input_tests: 11 passed, 0 failed, 0.1 s, ok
+networking_gns_tests: 8 passed, 0 failed, 14.5 s, ok
+networking_tests: 62 passed, 0 failed, 1.0 s, ok
+online_services_tests: 7 passed, 0 failed, 0.1 s, ok
+package_tests: 12 passed, 0 failed, 3.8 s, ok
+physics_scene_tests: 78 passed, 0 failed, 5.6 s, ok
+physics_tests: 58 passed, 0 failed, 0.2 s, ok
+player_tests: 20 passed, 0 failed, 6.2 s, ok
+remote_tests: 7 passed, 0 failed, 0.2 s, ok
+runtime_tests: 40 passed, 0 failed, 12.3 s, ok
+scripting_tests: 57 passed, 0 failed, 6.3 s, ok
+script_debug_tests: 44 passed, 0 failed, 5.5 s, ok
+script_world_tests: 26 passed, 0 failed, 0.4 s, ok
+systems_smoke_tests: 1 passed, 0 failed, 0.1 s, ok
+third_person_camera_tests: 18 passed, 0 failed, 0.3 s, ok
+touch_controls_tests: 10 passed, 0 failed, 0.1 s, ok
+Total: 781 passed, 0 failed; 0 of 26 programs failed

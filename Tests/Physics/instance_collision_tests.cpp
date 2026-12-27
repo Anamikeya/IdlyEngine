@@ -528,7 +528,10 @@ ENGINE_TEST(following_random_edits_of_sets_gives_what_a_fresh_bridge_builds)
 		const auto random_place = [&] {
 			static constexpr double sizes[] = {1, 1, 1, 0.5, 2, -1};
 			const double s = sizes[roll(6)];
-			Transform t = at(double(roll(20)) - 10, double(roll(6)) - 3, double(roll(20)) - 10, s, roll(4) == 0 ? 2 : std::abs(s), std::abs(s));
+			// Into variables, in MSVC's order: within one call's arguments each compiler chooses its own.
+			const double sy = roll(4) == 0 ? 2 : std::abs(s);
+			const double z = double(roll(20)) - 10, y = double(roll(6)) - 3, x = double(roll(20)) - 10;
+			Transform t = at(x, y, z, s, sy, std::abs(s));
 			return roll(2) ? turned(t, 45.0 * double(roll(8))) : t;
 		};
 		const auto places = [&](std::size_t n) {

@@ -52,7 +52,7 @@ MEMORY (dumpsys meminfo again and again for 70 s and 40 s from the start; the mo
   Physics Shooter     523 MB    636 MB    293 MB        187 MB
 In thousands of KB. A peak between two samples (0.1 to 0.5 s apart) is not seen. There is no older number to compare with.
 
-THE DEVICE TESTS (device_tests.txt): 777 passed, 4 failed; 22 of the 26 programs passed whole. Milestone 11: 598 and 2, in 25 programs.
+THE DEVICE TESTS, AS SLICE 4 FOUND THEM (device_tests.txt; corrected since, see the end): 777 passed, 4 failed; 22 of the 26 programs passed whole. Milestone 11: 598 and 2, in 25 programs.
 What stands behind the four causes, output by output: failures.txt.
 
 1. an_animator_without_a_graph_is_posed_exactly_as_before (known). 76 values differ by up to 1.9e-4 from numbers recorded on the PC,
@@ -73,10 +73,31 @@ What stands behind the four causes, output by output: failures.txt.
 4. a_horde_level_of_twenty_thousand_pieces_is_ready_in_time (Milestone 12's, never run on a phone). It asserts the PC's target of
    200 ms; the phone takes 156 by box, 152 by hull and 239 by mesh (three runs, to 2 ms). Not a fault: 20,000 pieces is the PC's level.
    PROPOSED: assert the time in Windows builds only, and print it elsewhere.
-None of the four was changed. The debugger's and the scripts' tests pass (44, 26 and 57). engine_core_tests and
+None of the four was changed in slice 4. The debugger's and the scripts' tests pass (44, 26 and 57). engine_core_tests and
 engine_renderer_tests count no cases; they passed. A first run had engine_renderer_tests failing, as the script did not copy
 Engine/Renderer/materials to the phone; run_android_tests.ps1 copies it now, and Games and tools too.
 
 LEFT ON THE PHONE: the three apps of this build. No app of ours is running. What the tests pushed was deleted; the
 small folders asset_tests_tmp and virtual_path_tests_tmp under /data/local/tmp/gameengine-tests, which the tests made themselves
 (some on 2026-12-16), are still there: 0.5 MB.
+
+THE FOUR TESTS CORRECTED, later on 2026-12-27, as the user approved (device_tests_corrected.txt; the same phone, plugged in)
+
+                          passed    failed    programs that passed whole
+  device_tests.txt        777       4         22 of 26
+  device_tests_corrected  781       0         26 of 26
+
+1. an_animator_without_a_graph_is_posed_exactly_as_before has a second table for arm64, at the same 1e-6. Its numbers were recorded on
+   the PC, from this test with ozz's portable maths, as above (../m13-builds/slice_close.txt), not on the phone; the phone gives them.
+2. json_numbers_are_the_shortest_that_read_back_the_same reads back with std::strtod.
+3. following_random_edits_while_simulating_gives_what_a_fresh_bridge_builds draws its numbers into variables, in MSVC's order. Seven other
+   places drew two or more in one call's arguments and were mended the same way: following_random_edits_gives_what_a_fresh_bridge_builds,
+   following_random_edits_of_sets_gives_what_a_fresh_bridge_builds, the_history_says_what_comparing_the_whole_scene_says, and
+   engine_renderer_tests' tiles and culling of sets (all of which run here too); and on Windows only
+   picking_matches_the_same_pieces_as_entities, names_mean_the_locals_lua_takes_them_for and the renderer's scattered placements.
+   Those that run here had passed before as well; clang was free to give them other numbers than the PC's.
+4. a_horde_level_of_twenty_thousand_pieces_is_ready_in_time asserts its 200 ms on the PC only. It ran here and prints its times, but
+   run_android_tests.ps1 keeps only failures, so there are no newer ones than the 156, 152 and 239 ms above.
+
+Only run_android_tests.ps1 was run, and the battery (100 %, 30 C) and the lock state read. No app was installed or started. What the
+script pushed is still under /data/local/tmp/gameengine-tests.

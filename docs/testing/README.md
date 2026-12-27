@@ -174,6 +174,9 @@ set from the start screen's Settings kept when the game is started again (see `d
 alone and checks its level opens with nothing in Undo History, walks the character to the goal in Play with real keys
 (W, Space, Shift, C), and holds a real gizmo drag while a change is sent through `engine_mcp`: the change waits for the
 drag, or is answered "busy" after 2 s while the button is still down (see `docs/evidence/m11-realinput/`).
+`Tests/RealInput/milestone13_scripts.ps1` (Milestone 13) clicks a finding in the Script Editor's list, debugs a script by
+mouse and keys (a breakpoint in the column, stepping, a condition, F9, text not saved kept, the breakpoint back after a
+restart of the editor), and opens Script Performance (see `docs/evidence/m13-realinput/`).
 
 `Tests/Performance/milestone5_performance.ps1` measures the Release editor playing the sample and its stress scene
 (`stress_test.scene`: ten enemies in view and ten fountains of 500 particles). Each run is `engine_editor --scene <file>
