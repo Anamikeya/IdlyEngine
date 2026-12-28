@@ -22,6 +22,11 @@ require it are run again so that each uses the new one. A script saved with a mi
 and the error goes to the Message Log and stays marked in the Script Editor. Stop and Play again for a clean start.
 A script saved while one is stopped (`EDITOR_GUIDE.md`, "Stopping in a script") is taken when the stopped tick has ended.
 
+## Testing scripts
+
+A project can keep tests of its scripts: text files that play a scene with input and say what must then be true.
+[SCRIPT_TESTS.md](SCRIPT_TESTS.md) says how to write them and run them with one command.
+
 ## Types in your editor
 
 `docs/lua/engine.lua` describes every binding below for the Lua Language Server (LuaLS, the VS Code "Lua" extension):

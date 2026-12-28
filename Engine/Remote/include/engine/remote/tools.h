@@ -18,6 +18,7 @@ struct ToolSpec {
     std::string_view input_schema; // JSON Schema text: an object with "properties", "required" and no other members.
     bool changes = false;          // Changes the scene, a file or the play state; read-only otherwise.
     bool ready = false;            // Runs in this build; the others answer that they are not there yet.
+    bool waits = false;            // Changes nothing, but holds the editor still for a while: waits for a busy user as a change does.
 };
 
 // Every tool, in the order tools/list gives them.

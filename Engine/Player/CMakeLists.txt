@@ -16,6 +16,7 @@ add_library(engine_player_core STATIC
 	include/engine/player/player_game.h
 	include/engine/player/resume_when_back.h
 	include/engine/player/run_logs.h
+	include/engine/player/script_test.h
 	include/engine/player/user_settings.h
 	src/headless.cpp
 	src/interaction_proof.cpp
@@ -25,6 +26,7 @@ add_library(engine_player_core STATIC
 	src/picture_timing.cpp
 	src/player_game.cpp
 	src/run_logs.cpp
+	src/script_test.cpp
 	src/user_settings.cpp
 )
 target_include_directories(engine_player_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")

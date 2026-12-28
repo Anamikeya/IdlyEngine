@@ -231,6 +231,13 @@ logs only with that in mind.
 
 `docs/MCP.md`, "What scripts cost", says how to read the numbers.
 
+## Script tests
+
+`engine_player --test [<project folder>]` plays the project's script tests, `Tests/*.test`, without a window and says what
+was not as expected: [SCRIPT_TESTS.md](SCRIPT_TESTS.md). It takes `--only <test file or name>` (repeatable) and
+`--results <file.json>` and nothing else. The exit code is 0 when all passed, 1 when one failed, 2 when a test has a mistake in
+it or could not be run. A pack has no tests and is refused.
+
 ## Headless
 
 `engine_player --headless [<project folder or .pak>]` plays a game with no window, no renderer and no wall clock, for a
@@ -371,7 +378,8 @@ player give the same folder, byte for byte.
 `Engine/Player` holds three targets. `engine_player_core` is the game behind the menus without a window: the files from
 a pack or a folder, the screens and what each choice does to the run, the settings file and the log; `player_tests`
 drive it. It holds the headless runner too (`headless.h`: the input file, the tick loop and the state JSON), which
-`headless_tests` run in-process; `engine.player.headless_command_line` runs the program itself, `--capture` included. `engine_play_frontend` is the HUD, the game's input and the UI map, on ImGui and GLFW, which the editor's Play
+`headless_tests` run in-process; `engine.player.headless_command_line` runs the program itself, `--capture` included.
+`script_test.h` reads and plays the script tests with it. `engine_play_frontend` is the HUD, the game's input and the UI map, on ImGui and GLFW, which the editor's Play
 uses too, so both show the same HUD and read the mouse the same way. `engine_player` is the program. Both run the game
 on `runtime::PlaySession`. The player finds its materials and its pack beside itself; no path from the build is
 compiled into it, and it does not link the packager.

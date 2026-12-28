@@ -27,6 +27,10 @@
 // --ticks fixed ticks, with --input's actions, and writes its state as JSON lines to --state (or stdout); --capture
 // draws one tick into a window that is never shown and saves it as a PNG. Errors go to stderr, never a dialog, and
 // the exit code is not 0.
+//
+// Script tests (Milestone 14, docs/SCRIPT_TESTS.md): --test [<project folder>] runs the project's tests the same way, those
+// --only names or all, says what failed on stdout and with --results as JSON. Exit code 0 when every test passed, 1 when
+// one failed, 2 when a test has a mistake in it or could not be run.
 #include <engine/player/game_hud.h>
 #include <engine/player/game_input.h>
 #include <engine/player/headless.h>
@@ -35,6 +39,7 @@
 #include <engine/player/picture_timing.h>
 #include <engine/player/player_game.h>
 #include <engine/player/run_logs.h>
+#include <engine/player/script_test.h>
 #include <engine/player/ui_map.h>
 #include <engine/player/user_settings.h>
 #include <engine/remote/png.h>
@@ -98,6 +103,10 @@ struct Arguments {
     fs::path pack, project, user_dir, game_log, perf_log, ui_map, capture_dir;
     double perf_run_seconds = 0;
     bool no_dialogs = false, hidden = false, interaction_proof = false;
+    // Script tests (Milestone 14).
+    bool test = false;
+    std::vector<std::string> only;
+    fs::path results;
     // Headless (Milestone 10).
     bool headless = false;
     std::string scene;
@@ -108,7 +117,8 @@ struct Arguments {
 };
 constexpr const char *usage =
     "Usage: <game> [--pack <file> | --project <folder>] [--user-dir <folder>] [--game-log <file>] [--perf-log <file>] [--perf-run <seconds> [--perf-ticks <n> | --time-pictures <tick,...>] [--hidden]] [--ui-map <file>] [--capture-dir <folder>] [--no-dialogs] [--interaction-proof]\n"
-    "       <game> --headless [<project folder or .pak>] [--scene <file>] [--ticks <n>] [--input <file>] [--state <file.json>] [--state-every <n>] [--capture <file.png> [--capture-tick <n>]] [--user-dir <folder>]";
+    "       <game> --headless [<project folder or .pak>] [--scene <file>] [--ticks <n>] [--input <file>] [--state <file.json>] [--state-every <n>] [--capture <file.png> [--capture-tick <n>]] [--user-dir <folder>]\n"
+    "       <game> --test [<project folder>] [--only <test file or name>]... [--results <file.json>]";
 // A whole number from 1 to `most`, or nothing.
 std::optional<std::uint64_t> count_argument(const wchar_t *text, std::uint64_t most) {
     if (!text || !std::iswdigit(text[0])) return std::nullopt;
@@ -134,7 +144,15 @@ Result<Arguments> parse_arguments(int argc, wchar_t **argv) {
             if (const auto n = more ? count_argument(argv[++i], most) : std::nullopt) return *n;
             return fail(ErrorCode::InvalidArgument, std::string(name) + " takes a whole number from 1 to " + std::to_string(most));
         };
-        if (arg == L"--headless") {
+        if (arg == L"--test") {
+            a.test = true;
+            if (more && !std::wstring_view(argv[i + 1]).starts_with(L"--")) {
+                if (!a.pack.empty() || !a.project.empty()) return second_game();
+                a.project = argv[++i];
+            }
+        } else if (arg == L"--only" && more) a.only.push_back(narrow(argv[++i]));
+        else if (arg == L"--results" && more) a.results = argv[++i];
+        else if (arg == L"--headless") {
             a.headless = true;
             // The game may follow: a project folder, or a pack.
             if (more && !std::wstring_view(argv[i + 1]).starts_with(L"--")) {
@@ -185,6 +203,17 @@ Result<Arguments> parse_arguments(int argc, wchar_t **argv) {
         else if (arg == L"--interaction-proof") a.interaction_proof = true;
         else return fail(ErrorCode::InvalidArgument, std::string("Unknown argument '") + narrow(arg) + "'. " + usage);
     }
+    if (a.test) {
+        const bool other = a.headless || headless_only || a.interaction_proof || a.hidden || a.perf_run_seconds > 0 || a.perf_ticks || !a.time_pictures.empty() || !a.user_dir.empty() ||
+                           !a.game_log.empty() || !a.perf_log.empty() || !a.ui_map.empty() || !a.capture_dir.empty();
+        if (other) return fail(ErrorCode::InvalidArgument, "--test takes only a project folder, --only and --results: a test's file says its scene, its input and how long it is played");
+        if (!a.pack.empty()) return fail(ErrorCode::InvalidArgument, "--test needs a project's folder: a packed game holds no tests");
+        std::error_code ec;
+        if (a.project.empty()) a.project = L".";
+        if (!fs::is_directory(a.project, ec)) return fail(ErrorCode::InvalidArgument, "--test needs a project's folder, and " + path_text(a.project) + " is not one");
+        return a;
+    }
+    if (!a.only.empty() || !a.results.empty()) return fail(ErrorCode::InvalidArgument, "--only and --results need --test");
     if (a.interaction_proof && (!a.pack.empty() || !a.project.empty())) return second_game();
     if (a.perf_run_seconds > 0 && a.perf_log.empty()) return fail(ErrorCode::InvalidArgument, "--perf-run needs --perf-log");
     if (a.perf_ticks && !(a.perf_run_seconds > 0)) return fail(ErrorCode::InvalidArgument, "--perf-ticks needs --perf-run");
@@ -475,6 +504,36 @@ int run_headless_player(const Arguments &args, const fs::path &exe, LogFile &log
     return 0;
 }
 
+// --test: the project's script tests, as script_test.h says.
+int run_test_player(const Arguments &args) {
+    const auto failed = [](const std::string &message) {
+        std::fprintf(stderr, "%s\n", message.c_str());
+        std::fflush(stderr);
+        return 2;
+    };
+    // The project is opened once first, so that what is wrong with it is said once and not for each test.
+    if (const auto files = open_game_folder(args.project); !files) return failed(files.error().message);
+    const auto tests = find_script_tests(args.project, args.only);
+    if (!tests) return failed(tests.error().message);
+    if (tests.value().empty()) return failed("The project " + path_text(args.project) + " has no tests: they are its Tests/*.test files (docs/SCRIPT_TESTS.md)");
+    std::vector<TestResult> results;
+    TestCounts counts;
+    for (const auto &test : tests.value()) {
+        results.push_back(run_script_test(args.project, test));
+        counts.add(results.back());
+        std::printf("%s\n", result_text(results.back()).c_str());
+        std::fflush(stdout);
+    }
+    std::printf("%s\n", counts.text().c_str());
+    std::fflush(stdout);
+    if (!args.results.empty()) {
+        std::ofstream out(args.results, std::ios::binary | std::ios::trunc);
+        out << remote::to_json(results_json(results)) << '\n';
+        if (!out.flush()) return failed("The results file " + path_text(args.results) + " cannot be written");
+    }
+    return counts.errors ? 2 : counts.failed ? 1 : 0;
+}
+
 int run_player(int argc, wchar_t **argv) {
     const auto program_start = std::chrono::steady_clock::now();
     const fs::path exe = executable_path();
@@ -503,12 +562,13 @@ int run_player(int argc, wchar_t **argv) {
     const auto given = [&](std::initializer_list<std::wstring_view> names) {
         return std::any_of(argv + 1, argv + argc, [&](const wchar_t *arg) { return std::ranges::find(names, std::wstring_view(arg)) != names.end(); });
     };
-    if (given({L"--headless"})) attach_console();
-    if (given({L"--headless", L"--no-dialogs", L"--hidden", L"--scene", L"--ticks", L"--input", L"--state", L"--state-every", L"--capture", L"--capture-tick"})) dialogs = false;
+    if (given({L"--headless", L"--test"})) attach_console();
+    if (given({L"--headless", L"--test", L"--only", L"--results", L"--no-dialogs", L"--hidden", L"--scene", L"--ticks", L"--input", L"--state", L"--state-every", L"--capture", L"--capture-tick"})) dialogs = false;
 
     auto parsed = parse_arguments(argc, argv);
-    if (!parsed) return fatal(parsed.error().message);
+    if (!parsed) return fatal(parsed.error().message) + (given({L"--test"}) ? 1 : 0); // 2: not a failed test.
     Arguments args = parsed.value();
+    if (args.test) return run_test_player(args);
     if (args.interaction_proof) args.project = exe_folder / interaction_proof_folder;
     if (args.headless) return run_headless_player(args, exe, log);
     dialogs = dialogs && !args.no_dialogs;
@@ -919,8 +979,8 @@ int wmain(int argc, wchar_t **argv) {
     } catch (const std::exception &e) {
         const std::string message = std::string("The game stopped because of an error: ") + e.what();
         std::fprintf(stderr, "%s\n", message.c_str());
-        if (std::none_of(argv + 1, argv + argc, [](const wchar_t *arg) { return std::wstring_view(arg) == L"--no-dialogs" || std::wstring_view(arg) == L"--headless" || std::wstring_view(arg) == L"--hidden"; }))
+        if (std::none_of(argv + 1, argv + argc, [](const wchar_t *arg) { return std::wstring_view(arg) == L"--no-dialogs" || std::wstring_view(arg) == L"--headless" || std::wstring_view(arg) == L"--test" || std::wstring_view(arg) == L"--hidden"; }))
             MessageBoxW(nullptr, wide(message).c_str(), L"Error", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
-        return 1;
+        return std::any_of(argv + 1, argv + argc, [](const wchar_t *arg) { return std::wstring_view(arg) == L"--test"; }) ? 2 : 1;
     }
 }

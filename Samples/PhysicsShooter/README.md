@@ -47,6 +47,7 @@ them.
 | `stress_test.scene` | The arena with ten enemies in view and ten fountains keeping 5,000 particles alive, for performance runs |
 | `script_stress.scene` | The arena with 500 small cubes overhead, each moved up and down by `Mover.lua`: 502 scripts with the vault's two, for measuring what scripts cost (Milestone 6) |
 | `lighting_test.scene` | Metallic, rough, non-metal, textured and transparent surfaces, for checking lighting |
+| `Tests/scripts.test`, `scripts.scene` | Script tests of the vault's button and gate and of the pickup, in a small scene of their own (`tools/make_test_scene.py` writes it): `engine_player.exe --test .`. See `docs/SCRIPT_TESTS.md` |
 | `Assets/materials/` | Material assets, editable in the Material Editor |
 | `Assets/Scripts/` | Lua scripts (Milestone 6): the vault's `Gate` and `Button`, and `Mover`, `Pickup` and `BonusZone`, which play the same as the C++ behaviors of those names. See `docs/SCRIPTING.md` |
 | `Assets/effects/` | Particle effects gameplay fires (sparks, muzzle flash, crate and footstep dust, glass slivers), editable in the Effect Editor. Their templates sit below the floor |

@@ -274,6 +274,17 @@ constexpr std::array tools{
              R"("limit":{"type":"integer","minimum":1,"maximum":200,"description":"At most this many rows (default 20)."})"
              R"(},"additionalProperties":false})",
              false, true},
+    ToolSpec{"tests_run", "Play",
+             "Runs the project's script tests (Tests/*.test: a scene, input and what must then be true; docs/SCRIPT_TESTS.md) and says "
+             "for each whether it passed, failed or has an error, with the file, line, tick, what was expected and what there was. Each "
+             "plays the project's files as saved in a game of its own: the open scene, its undo history and Play are untouched, and "
+             "unsaved changes are not tested (the answer says when there are any). The editor stands still meanwhile, so a "
+             "call stops after about two seconds: call again with next_cursor for the rest.",
+             R"({"type":"object","properties":{)"
+             R"("only":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":200,"description":"Only these test files (\"Tests/goal.test\") and tests by name; all of the project's when not given."},)"
+             R"("cursor":{"type":"integer","minimum":0,"description":"Where to go on: the next_cursor of the call before, with the same \"only\" (default 0)."})"
+             R"(},"additionalProperties":false})",
+             false, true, true},
     // ---- Debugger (Milestone 13) ----
     ToolSpec{"debug_breakpoints", "Debugger",
              "Sets the lines of one script where Play stops, in place of those you set for it before; the user's own breakpoints "

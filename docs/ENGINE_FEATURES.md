@@ -290,6 +290,8 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
 - `Game.project` gains `engine` and `template`; a project from a newer engine is refused [M9].
 - Headless player: `--headless` with `--scene`, `--ticks`, `--input`, `--state`, `--state-every`, `--capture`;
   deterministic JSON [M10]; touch and stick statements, animators in the JSON [M11].
+- Script tests: `--test` plays a project's `Tests/*.test` files (a scene, input, what must then be true) and says what
+  failed; `tests_run` over MCP ([SCRIPT_TESTS.md](SCRIPT_TESTS.md)) [M14].
 - Reference: [PLAYER.md](PLAYER.md).
 
 ### Networking and Dead Signal (`Engine/Networking`, `Games/DeadSignal`)

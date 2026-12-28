@@ -36,6 +36,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace engine::player {
@@ -143,6 +144,12 @@ public:
     // What went wrong since the last call, for the log: script errors and output, the game's and the content's problems,
     // and physics failures. Each problem of the content or the game is said once while it lasts.
     std::vector<std::string> take_messages();
+    // The scenes scripts asked for since the last call that could not be read or started, each with why: the game went on in
+    // the one it had. Among take_messages() too.
+    std::vector<std::string> take_refused_scenes() { return std::exchange(refused_scenes_, {}); }
+    // What the scripts print is in take_messages() up to so many lines, then this message once and no more of it.
+    static constexpr std::size_t max_output_lines = 2000;
+    static constexpr std::string_view output_cut = "Script output: more lines are not logged";
     // What the last frame() could not use from the content, sorted; take_messages says each only when it first comes.
     const std::set<std::string> &content_problems() const { return current_; }
 
@@ -175,7 +182,7 @@ private:
     std::optional<ScriptCostsOfRun> kept_script_costs_;
     std::uint64_t runs_ = 0, sessions_ = 0, frames_ = 0, script_errors_ = 0;
     runtime::ScenePartsOptions limits_;
-    std::vector<std::string> messages_;
+    std::vector<std::string> messages_, refused_scenes_;
     std::vector<scripting::ScriptError> recent_script_errors_;
     std::set<std::string> reported_; // Problems already said, said again only after they have gone.
     std::set<std::string> current_;

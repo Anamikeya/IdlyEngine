@@ -84,7 +84,8 @@ started in the new project's folder finds the relay wherever the project was mad
    play to the goal with `game_input` and show me a capture". The project's `README.md` has more, and what is where in
    the level.
 
-Each change is an undo step named `MCP: ...`. The project's `Tests/walk_to_goal.txt` is a recorded walk to the goal for
+Each change is an undo step named `MCP: ...`. After saving, `tests_run` plays the project's own tests (`Tests/level.test`) and
+says what a change broke. The project's `Tests/walk_to_goal.txt` is a recorded walk to the goal for
 `engine_player --headless` (`docs/PLAYER.md`): rerun it after a change to see that the goal is still reached
 (`"phase":"won"` in the last state line). `--input` is a path from the current folder, not from the project, so run it
 from the project folder (`engine_player.exe --headless . --input Tests/walk_to_goal.txt --ticks 900`, the project's
@@ -139,6 +140,7 @@ sentence saying why; an unknown tool or a broken message is a JSON-RPC error.
 | | `script_write` | Checks `text`, then saves it; in Play the running scripts reload it. A new `Scripts/<name>.lua` is created; overwriting an existing script needs `confirm: true`, and the result holds its `previous_text`. Text that does not compile is not saved; text with `findings` (below) is. Not an undo step. A graph is written the same way, comments kept: a new one is created by its extension (`"Animation/Hero.animgraph"`, any folders), text that does not read is not saved, and the animators using it start it again from the next frame, in Play too |
 | Play | `game_state` | In Play, the running game's state as the headless runner writes it (`docs/PLAYER.md`, "Headless"), with its `animators` (each graph's state, clip and parameters) and with `content_problems` from the last frame the editor drew (an animator that cannot play, an animator's graph that cannot be read or names a clip its model lacks); while editing, `{"play_state":"editing"}` |
 | | `script_profile` | What each script of the run costs, the costliest first, while it runs and after Stop until the next Play: `by` `script` (default; each row also names its costliest callback and entity), `callback` or `instance`; `sort` by `time` (default), `instructions` or `allocations`; only the last `ticks` (1 to 300, by script only), one `script`, at most `limit` rows (20). See "What scripts cost" below |
+| | `tests_run` | Runs the project's script tests ([SCRIPT_TESTS.md](SCRIPT_TESTS.md)): all, or `only` the files (`"Tests/goal.test"`) and tests named. Counts `passed`, `failed` and `errors` (a mistake in a test, or one that could not run), then each test with its `problems`: line, tick, what was expected and what there was. Each plays the files **as saved**, in a game of its own: the open scene, Undo History, Play and a stopped script are left as they are. An unsaved scene or script is therefore not tested, and `unsaved` names it. The editor stands still meanwhile, so a call begins no further test after two seconds: `next_cursor` goes on; a test that takes over ten seconds is given up |
 | | `play` | Starts Play and the game, as the Play button does but without taking the mouse; resumes when paused |
 | | `stop`, `pause` | Stop (the editor scene is as it was) and Pause |
 | | `step` | Runs `ticks` fixed ticks (1/60 s each) of the game, then leaves it paused. A script that stops (`EDITOR_GUIDE.md`, "Stopping in a script") ends the ticks there: `stopped_at` and `stopped` say where and why, in the answers of `play` and `game_input` too, `ticks` counts those that ended, and the last tick of `runtime_ticks` is then unfinished. Until it goes on, every tool that would change something is refused with that place; reading, `script_check`, `stop`, saving a script and the Debugger tools work |
@@ -299,7 +301,8 @@ stop
 - **The user wins.** While you drag a gizmo, type in a field, answer a dialog, have the Project Browser open or play
   the game with the mouse held, a tool that changes something waits, up to two seconds, then answers "the editor is
   busy" and changes nothing. A call that waits holds the client's later calls, so they still run in the order sent.
-  Tools that only read answer at once, with `busy` in `editor_status`.
+  Tools that only read answer at once, with `busy` in `editor_status`; only `tests_run` changes nothing and waits too, as the
+  editor stands still while it runs.
 - **Every change can be taken back.** Each change to the scene or a material is one step in Undo History named
   `MCP: <what>`, and the Message Log gets a line for every change, save, Play control and undo. Opening a scene over
   unsaved changes and overwriting a file (a scene other than the open one's, an existing script) need `confirm: true`.

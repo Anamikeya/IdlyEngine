@@ -8,6 +8,7 @@
 #include <engine/editor/TreeWalk.hpp>
 #include <engine/gameplay/game.h>
 #include <engine/player/headless.h>
+#include <engine/player/script_test.h>
 #include <engine/player/run_logs.h>
 #include <engine/remote/jsonrpc.h>
 #include <engine/remote/pipe.h>
@@ -1787,6 +1788,43 @@ struct Tools {
         return ToolResult::json(result);
     }
 
+    // The project's script tests (Milestone 14, slice T1), each played from the saved files in a game of its own: nothing of
+    // the session is touched, so it works in Play and while a script is stopped too. The editor waits meanwhile, so a call
+    // begins no further test after `tests_time`, and gives up one that takes longer than `test_time`.
+    ToolResult tests_run(const Json &arguments, std::chrono::milliseconds tests_time, std::chrono::milliseconds test_time) {
+        if (s.project().empty()) return ToolResult::error("No project is open");
+        std::vector<std::string> only;
+        if (const Json *names = arguments.find("only"))
+            for (const auto &name : names->items()) only.push_back(name.as_string());
+        const auto tests = player::find_script_tests(s.project(), only);
+        if (!tests) return ToolResult::error(tests.error().message);
+        const auto &all = tests.value();
+        const auto cursor = std::size_t(integer_argument(arguments, "cursor", 0));
+        if (cursor && cursor >= all.size()) return ToolResult::error("There is no test at cursor " + std::to_string(cursor) + ": there are " + std::to_string(all.size()));
+        std::vector<player::TestResult> results;
+        player::TestCounts counts;
+        const auto began = std::chrono::steady_clock::now();
+        std::size_t next = cursor;
+        while (next < all.size() && (results.empty() || std::chrono::steady_clock::now() - began < tests_time)) {
+            const auto test_began = std::chrono::steady_clock::now();
+            results.push_back(player::run_script_test(s.project(), all[next++], [&] { return std::chrono::steady_clock::now() - test_began > test_time; }));
+            counts.add(results.back());
+        }
+        Json result = player::results_json(results);
+        result.set("of", std::uint64_t(all.size()));
+        if (next < all.size()) result.set("next_cursor", std::uint64_t(next));
+        if (all.empty()) result.set("note", "The project has no tests: they are its Tests/*.test files");
+        Json unsaved = Json::array();
+        if (s.dirty()) unsaved.push("the open scene: scene_save writes it");
+        if (const auto script = host.unsaved_script(); !script.empty()) unsaved.push(script + ", in the user's Script Editor");
+        if (unsaved.size()) {
+            result.set("unsaved", std::move(unsaved));
+            result.set("unsaved_note", "The tests played the files as saved, without these changes");
+        }
+        if (!results.empty()) host.log(counts.passed == results.size() ? Severity::Info : Severity::Warning, "MCP: Ran " + counts.text());
+        return ToolResult::json(result);
+    }
+
     // ---- The script debugger (Milestone 13, docs/MCP.md "Debugging a script") ----
 
     using Owner = EditorSession::BreakpointOwner;
@@ -2255,7 +2293,7 @@ ToolResult RemoteTools::call(std::string_view name, const Json &arguments) {
     const Json args = arguments.is_null() ? Json::object() : arguments;
     if (auto checked = remote::check_arguments(*spec, args); !checked) return ToolResult::error(checked.error().message);
     // The user wins: nothing changes under a drag, a field being typed in or an open dialog.
-    if (spec->changes && host_.busy())
+    if ((spec->changes || spec->waits) && host_.busy())
         return ToolResult::error("The editor is busy: the user is dragging, typing in a field, answering a dialog or playing with the mouse held. "
                                  "Nothing was changed; try again in a moment.");
     // While a script is stopped nothing changes the run, the scene or the assets (Milestone 13), so a tool that changes
@@ -2306,6 +2344,7 @@ ToolResult RemoteTools::dispatch(std::string_view name, const Json &args) {
     if (name == "step") return tools.step(args);
     if (name == "game_input") return tools.game_input(args);
     if (name == "game_state") return tools.game_state();
+    if (name == "tests_run") return tools.tests_run(args, tests_time, test_time);
     if (name == "script_profile") return tools.script_profile(args);
     if (name == "debug_breakpoints") return tools.debug_breakpoints(args);
     if (name == "debug_state") return tools.debug_state(args);
@@ -2322,7 +2361,7 @@ std::optional<std::string> RemoteTools::handle_when_free(std::string_view line, 
         auto read = remote::rpc::read_message(line);
         if (const auto *message = std::get_if<remote::rpc::Message>(&read); message && message->is_request() && message->method == "tools/call")
             if (const Json *name = message->params.find("name"); name && name->is_string())
-                if (const auto *spec = remote::find_tool(name->as_string()); spec && spec->changes) return std::nullopt;
+                if (const auto *spec = remote::find_tool(name->as_string()); spec && (spec->changes || spec->waits)) return std::nullopt;
     }
     return handle(line);
 }

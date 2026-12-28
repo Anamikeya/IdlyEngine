@@ -1,0 +1,2 @@
+Templates/ThirdPerson/Project: 5 tests: 5 passed, 0 failed; 1554 ticks (25.9 s of play); 20 runs: median 0.83 s, 0.79 to 0.90 s; 1 different results file: 6b8f147ea1aaae00
+Samples/PhysicsShooter: 4 tests: 4 passed, 0 failed; 1130 ticks (18.8 s of play); 20 runs: median 0.31 s, 0.30 to 0.34 s; 1 different results file: 93b416cf1cd1e6d4

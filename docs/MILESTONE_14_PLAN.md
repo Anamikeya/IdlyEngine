@@ -2,7 +2,8 @@
 
 **Status: slices 0, 0b, 1a, 1b and 1c approved** (the user, 2026-12-27: "ok"), with the recommended options of decisions 1, 3, 5, 7,
 10 and 14 and a yes to the phone's memory test (up to 1.2 GiB). **The other fifteen slices are not approved:** they are asked after the user
-has tried the proof of slice 1c, with decisions 2 and 4. Decision 8 is asked with slice 0's numbers, 6 with slice 0b's pictures. Branch
+has tried the proof of slice 1c, with decisions 2 and 4. The user tried 1c on 2026-12-28 ("Interaction works"); the view and the other slices are still to be answered.
+**Slices T1, T2 and T3 (tools for agents, 3.1b) approved** (the user, 2026-12-27: "we will make it because it will increase our development speed"). Decision 8 is asked with slice 0's numbers, 6 with slice 0b's pictures. Branch
 `milestone-14`, from `milestone-13`'s tip `af0129c` (merged into `main` as `3f81eb5`). No merge and no push without the user's
 approval. Nothing is bought or downloaded without asking.
 
@@ -745,6 +746,17 @@ first person, and says whether it is good enough. No test can say that.
 **The phone's numbers have a gate too.** If 300 plain objects miss 60 fps after the steps of 2.11, the user gets the largest number that
 holds and decides before slice 6a.
 
+### 3.1b Tools for agents (approved 2026-12-27, built after the trial of 1c)
+
+Not part of the interactions, and nothing in them needs a later slice. They come first because every later slice and the house use them.
+Stricter types across files and automatic fixes are not in them.
+
+| # | Slice | Tests | Evidence | Done when |
+|---|---|---|---|---|
+| T1 | **Script tests:** a test is a text file of the project that starts a scene, gives input and says what must then be true ("press E, the drawer is open"). One command runs them without a window, MCP runs them too, and a failure names the file, the line, the tick, what was expected and what was there | `script_test_tests` (new), `headless_tests`, `remote_tests`, `editor_remote_tests` | `m14-script-tests/` | Third Person ships tests of its own that pass; the same run gives the same result twice; each kind of mistake in a test has a clear message; a packed game does not contain them |
+| T2 | **Starter instructions:** every new project gets a short guide for agents, the list of Lua functions and an `.mcp.json` that finds the relay | `project_template_tests` | `m14-agent-start/` | A project made from each template has them, every command and path in them works as written, and a person's own files are never overwritten |
+| T3 | **The guide over MCP:** an agent asks by topic or word and gets a short, correct answer with an example, offline | `remote_tests`, `script_stub_tests`, `editor_remote_tests` | `m14-agent-guide/` | Every example is run or checked by a test, every function an answer names exists, an unknown word gives the nearest topics |
+
 ### 3.2 The system
 
 | # | Slice | Main files | Tests | Evidence | Done when |
@@ -1077,6 +1089,31 @@ Built and measured; **the user has not tried it yet,** and that is the other hal
   Better clips (decision 4) would mend most of it, placing and timing will not.
 - **Tests:** 19 new; all 1480 pass with no compiler warning on Windows or Android (built, not run on the phone). JSON, scenes and the three packs unchanged.
 - **For later slices:** a way into a seat needs the furniture's corners, and room to step back out. Who shuffles forward puts the feet first. A thing on a bone is not where `world_transform` says. A grip needs its arc (over an edge, past a table top) as well as its end. Feet need the body's place some ticks ahead to step in time. Letting go fails while a foot's step has the knees bent into the floor: straighten first, let go a tick later.
+
+### The gate after 1c, 2026-12-28
+
+The user tried the proof on the PC and said: "Interaction works." So it is a **go** on how it looks, with the clips of the repository (decision 4, recommended option).
+Not answered yet: the view (decision 2), the approval of the other fifteen slices, and decisions 6 and 8.
+
+### Slice T1, 2026-12-28: script tests
+
+Done. How to write them: `docs/SCRIPT_TESTS.md`. Figures: `docs/evidence/m14-script-tests/README.md`.
+
+- **Built:** a project's `Tests/*.test` files. A test names a scene, gives input as the headless player's input files do, and says what must be true after a tick, after some tick of the next ones, or on every tick of a range:
+  an entity is there, gone or near something, a script's field, an animation's state, a value of the game, a line of the log, an error in a script. `engine_player --test` runs one, some or all and exits with 0, 1 (failed)
+  or 2 (a mistake in a test); `--results` writes JSON. `tests_run` does it over MCP.
+- **Text, not Lua:** the input already is text by ticks, a person who does not program can read it, and a mistake has its line before anything runs. Lua checks would need the game's own Lua, whose budgets they would use and whose state they could change, or a
+  second one with every binding. What is too complicated for a line goes in a field of the script, and the test looks at that.
+- **`tests_run` plays the files as saved,** in games of their own: the open scene, Undo History, Play and a stopped script stay as they are, and the answer names what is unsaved. The editor stands still meanwhile, so a call begins no further test after 2 s
+  and it waits for a busy user, the only tool that does so without changing anything.
+- **A slip does not pass as a check:** an entity no scene has, a field the entity's own script does not have, a table in a field and a tick out of range are mistakes. A script or scene file that is not there fails a test, and so does an
+  error after the check that expects one. A log cut at 2,000 lines answers nothing. The review found these holes; each has a test.
+- **Measured** (Ryzen 7 5800X, 27 to 76 % other load): Third Person's 5 tests, 25.9 s of play, take 0.83 s; the Physics Shooter's 4, 18.8 s of play, 0.31 s (at 8 to 10 % load, before the review's changes, 0.78 s and 0.31 s). 20 runs gave the same results file each. **No target of the row is missed.**
+- **They catch bugs:** nine ways to break a shipped script, in a scratch copy, were all noticed, each with file, line, tick, what was expected and what was there. 18 ways to break the code that runs the tests were all noticed by its own tests.
+- **Not as first written:** a check for an error in a script reads `expect error`, not `expect script error`: `the_player_does_not_hold_the_debugger` looks for the debugger's own words "script error" in the player's program. The Physics Shooter's tests have a small scene
+  of their own, since the vault in the arena opens only after shooting; the editor lists that scene with the project's others, and no pack has it.
+- **Tests:** 16 new; all 1496 pass with no compiler warning on Windows or Android (built, not run on the phone). JSON, scenes and the three packs unchanged.
+- **For later slices:** T2's guide can point to `tests_run`; the interaction system's states should be fields that a check can read. `CLAUDE.md` does not speak of the tests yet: T3 adds it.
 
 **Not checked while drafting:** everything marked reasoned; the seat, grip and point numbers of the examples (only the drawer's reach was worked out from the clips); the
 encoder's speed and quality; what is really inside the paid clip libraries, and whether the second library's joints have our mannequin's names; and

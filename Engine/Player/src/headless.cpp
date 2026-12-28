@@ -93,6 +93,11 @@ void write_game(JsonWriter &w, const runtime::PlaySession &run, const gameplay::
 
 } // namespace
 
+void write_game_state(JsonWriter &w, const runtime::PlaySession &run) {
+    if (const auto *g = run.game()) write_game(w, run, *g);
+    else w.null();
+}
+
 void write_state(JsonWriter &w, std::uint64_t tick, const PlayerGame &game) {
     StateSource source;
     source.tick = tick;
@@ -114,8 +119,7 @@ void write_state(JsonWriter &w, const StateSource &source) {
     w.key("screen").string(source.screen);
     w.key("paused").boolean(run.paused());
     w.key("game");
-    if (const auto *g = run.game()) write_game(w, run, *g);
-    else w.null();
+    write_game_state(w, run);
 
     // Every named entity, in the scene's order: its own transform (relative to its parent) and where it is in the world.
     const auto snapshot = run.scene().snapshot();
@@ -236,6 +240,23 @@ std::string state_json(std::uint64_t tick, const PlayerGame &game) {
     return w.text();
 }
 
+Result<void> begin_headless(PlayerGame &game) {
+    // Each frame follows a whole tick: drawn as that tick left it, not between it and the one before.
+    game.set_interpolation(false);
+    if (game.screen() == Screen::Start)
+        if (const auto played = game.choose(Choice::Play); !played) return played.error();
+    return {};
+}
+
+Result<renderer::Frame> headless_tick(PlayerGame &game, const TickInput &given, double aspect) {
+    // As the window's loop: the mouse's look and the keys, the update, then the view and the frame.
+    if (auto *g = game.game(); g && game.screen() == Screen::Playing && (given.look_x != 0 || given.look_y != 0)) g->look(given.look_x, given.look_y);
+    game.set_input(given.input);
+    game.update(runtime::PlaySession::fixed_step);
+    if (auto *g = game.game()) g->update_view();
+    return game.frame(aspect);
+}
+
 Result<void> run_headless(PlayerGame &game, const HeadlessOptions &options, std::ostream &state_lines) {
     if (options.ticks == 0) return fail(ErrorCode::InvalidArgument, "A headless run needs at least one tick");
     if (options.capture && (options.capture_tick == 0 || options.capture_tick > options.ticks))
@@ -244,19 +265,10 @@ Result<void> run_headless(PlayerGame &game, const HeadlessOptions &options, std:
         for (const auto &m : game.take_messages())
             if (options.message) options.message(m);
     };
-    // Each frame follows a whole tick: drawn as that tick left it, not between it and the one before.
-    game.set_interpolation(false);
-    if (game.screen() == Screen::Start)
-        if (const auto played = game.choose(Choice::Play); !played) return played.error();
+    if (const auto begun = begin_headless(game); !begun) return begun;
     said();
     for (std::uint64_t tick = 1; tick <= options.ticks; ++tick) {
-        const auto given = options.input.at(tick);
-        // As the window's loop: the mouse's look and the keys, the update, then the view and the frame.
-        if (auto *g = game.game(); g && game.screen() == Screen::Playing && (given.look_x != 0 || given.look_y != 0)) g->look(given.look_x, given.look_y);
-        game.set_input(given.input);
-        game.update(runtime::PlaySession::fixed_step);
-        if (auto *g = game.game()) g->update_view();
-        auto frame = game.frame(options.aspect);
+        auto frame = headless_tick(game, options.input.at(tick), options.aspect);
         said();
         if ((options.state_every > 0 && tick % options.state_every == 0) || tick == options.ticks) {
             state_lines << state_json(tick, game) << '\n';

@@ -1856,6 +1856,33 @@ std::optional<Value> ScriptRuntime::field(EntityId entity, std::string_view name
 	return Impl::to_value(found->second.self.raw_get<sol::object>(name));
 }
 
+ScriptRuntime::FieldNow ScriptRuntime::field_now(EntityId entity, std::string_view name) const
+{
+	FieldNow now;
+	if (impl_->looked_at) return now;
+	const auto found = impl_->instances.find(entity);
+	if (found == impl_->instances.end()) return now;
+	lua_State* L = impl_->lua.lua_state();
+	const int top = lua_gettop(L), table = top + 1;
+	found->second.self.push(L);
+	// The instance, its class, and what a class may stand on: raw reads, so no script runs. A ring of them ends.
+	for (int depth = 0; depth < 16; ++depth) {
+		lua_pushlstring(L, name.data(), name.size());
+		if (lua_rawget(L, table) != LUA_TNIL) {
+			now.type = luaL_typename(L, -1);
+			now.value = Impl::to_value(sol::object(L, -1));
+			break;
+		}
+		if (!lua_getmetatable(L, table)) break;
+		lua_pushliteral(L, "__index");
+		if (lua_rawget(L, -2) != LUA_TTABLE) break;
+		lua_replace(L, table);
+		lua_settop(L, table);
+	}
+	lua_settop(L, top);
+	return now;
+}
+
 std::string ScriptRuntime::script_of(EntityId entity) const
 {
 	const auto found = impl_->instances.find(entity);

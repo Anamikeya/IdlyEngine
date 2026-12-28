@@ -56,6 +56,21 @@ std::string known_axes(const gameplay::InputBindings &bindings) {
 
 } // namespace
 
+Result<TickLine> parse_tick_line(std::string_view line) {
+    const auto error = [](const std::string &what) { return fail(ErrorCode::ParseError, what); };
+    const auto colon = line.find(':');
+    const auto head = words(line.substr(0, std::min(colon, line.size())));
+    if (colon == std::string_view::npos || head.size() != 2 || head[0] != "tick")
+        return error("expected 'tick <n>: <hold|press|release|look|axis|touch|stick> ...' or 'tick <first>-<last>: ...'");
+    const auto dash = head[1].find('-');
+    const auto first = whole_number(head[1].substr(0, dash));
+    const auto last = dash == std::string_view::npos ? first : whole_number(head[1].substr(dash + 1));
+    if (!first || !last) return error("'" + std::string(head[1]) + "' is not a tick or a range of ticks such as 30 or 30-90");
+    if (*first == 0) return error("ticks count from 1, the first tick the game runs");
+    if (*last < *first) return error("the range " + std::string(head[1]) + " ends before it starts");
+    return TickLine{*first, *last, dash != std::string_view::npos, head[1], trim(line.substr(colon + 1))};
+}
+
 Result<InputScript> InputScript::parse(std::string_view text, std::uint64_t last_tick, std::shared_ptr<const gameplay::InputBindings> bindings,
                                        std::shared_ptr<const gameplay::TouchLayout> touch) {
     InputScript script;
@@ -82,29 +97,22 @@ Result<InputScript> InputScript::parse(std::string_view text, std::uint64_t last
         if (line.empty()) continue;
 
         // tick <first>[-<last>]: <verb> <arguments>
-        const auto colon = line.find(':');
-        const auto head = words(line.substr(0, std::min(colon, line.size())));
-        if (colon == std::string_view::npos || head.size() != 2 || head[0] != "tick")
-            return error("expected 'tick <n>: <hold|press|release|look|axis|touch|stick> ...' or 'tick <first>-<last>: ...'");
-        const auto dash = head[1].find('-');
-        const auto first = whole_number(head[1].substr(0, dash));
-        const auto last = dash == std::string_view::npos ? first : whole_number(head[1].substr(dash + 1));
-        if (!first || !last) return error("'" + std::string(head[1]) + "' is not a tick or a range of ticks such as 30 or 30-90");
-        if (*first == 0) return error("ticks count from 1, the first tick the game runs");
-        if (*last < *first) return error("the range " + std::string(head[1]) + " ends before it starts");
-        if (*last > last_tick) return error("tick " + std::to_string(*last) + " is after the last tick, " + std::to_string(last_tick) + " (--ticks)");
-        if (*first < previous) return error("tick " + std::to_string(*first) + " comes after tick " + std::to_string(previous) + ": statements go in tick order");
-        previous = *first;
-        const bool range = dash != std::string_view::npos;
+        const auto statement = parse_tick_line(line);
+        if (!statement) return error(statement.error().message);
+        const std::uint64_t first = statement.value().first, last = statement.value().last;
+        const bool range = statement.value().range;
+        if (last > last_tick) return error("tick " + std::to_string(last) + " is after the last tick, " + std::to_string(last_tick) + " (--ticks)");
+        if (first < previous) return error("tick " + std::to_string(first) + " comes after tick " + std::to_string(previous) + ": statements go in tick order");
+        previous = first;
 
-        const auto body = words(line.substr(colon + 1));
-        if (body.empty()) return error("nothing after 'tick " + std::string(head[1]) + ":'");
+        const auto body = words(statement.value().body);
+        if (body.empty()) return error("nothing after 'tick " + std::string(statement.value().ticks) + ":'");
         const std::string_view verb = body[0];
         if (verb == "look") {
             const auto x = body.size() == 3 ? real_number(body[1]) : std::nullopt;
             const auto y = body.size() == 3 ? real_number(body[2]) : std::nullopt;
             if (!x || !y) return error("look takes two numbers, the mouse's movement across and down: 'look 2.5 0'");
-            script.looks_.push_back({*first, *last, *x, *y});
+            script.looks_.push_back({first, last, *x, *y});
             continue;
         }
         if (verb == "axis") {
@@ -117,9 +125,9 @@ Result<InputScript> InputScript::parse(std::string_view text, std::uint64_t last
                 if (!value || std::abs(*value) > 1000) return error("an axis's value is a number from -1000 to 1000 (sticks give -1 to 1): 'axis " + std::string(body[i]) + " 0.6'");
                 // Without a range it lasts until the axis's next statement.
                 for (auto &span : script.axes_)
-                    if (span.axis == *index && span.last == no_limit && span.first < *first) span.last = *first - 1;
-                std::erase_if(script.axes_, [&](const AxisSpan &span) { return span.axis == *index && span.first == *first; });
-                script.axes_.push_back({*index, *first, range ? *last : no_limit, *value});
+                    if (span.axis == *index && span.last == no_limit && span.first < first) span.last = first - 1;
+                std::erase_if(script.axes_, [&](const AxisSpan &span) { return span.axis == *index && span.first == first; });
+                script.axes_.push_back({*index, first, range ? last : no_limit, *value});
             }
             continue;
         }
@@ -134,7 +142,7 @@ Result<InputScript> InputScript::parse(std::string_view text, std::uint64_t last
                     for (const auto &b : layout.buttons) buttons += (buttons.empty() ? "" : ", ") + b.action;
                     return error("there is no touch button for '" + std::string(name) + "': the game's are " + (buttons.empty() ? std::string("none") : buttons));
                 }
-                script.touches_.push_back({std::string(name), *first, *last, !range});
+                script.touches_.push_back({std::string(name), first, last, !range});
             }
             continue;
         }
@@ -146,9 +154,9 @@ Result<InputScript> InputScript::parse(std::string_view text, std::uint64_t last
             if (body.size() != 4 || body[1] != "move" || !x || !y || std::abs(*x) > 1 || std::abs(*y) > 1)
                 return error("stick takes the stick's name and where the thumb is, across (right) and forward, each -1 to 1: 'stick move 0 0.5'");
             for (auto &span : script.sticks_)
-                if (span.last == no_limit && span.first < *first) span.last = *first - 1;
-            std::erase_if(script.sticks_, [&](const StickSpan &span) { return span.first == *first; });
-            script.sticks_.push_back({*first, range ? *last : no_limit, float(*x), float(*y)});
+                if (span.last == no_limit && span.first < first) span.last = first - 1;
+            std::erase_if(script.sticks_, [&](const StickSpan &span) { return span.first == first; });
+            script.sticks_.push_back({first, range ? last : no_limit, float(*x), float(*y)});
             continue;
         }
         if (verb != "hold" && verb != "press" && verb != "release") return error("'" + std::string(verb) + "' is not hold, press, release or look, nor axis for the game's axes, nor touch or stick for its touch controls");
@@ -182,19 +190,19 @@ Result<InputScript> InputScript::parse(std::string_view text, std::uint64_t last
             bool released = false;
             for (const auto &action : groups[g]) {
                 if (verb == "press") {
-                    script.presses_.push_back({action, *first});
-                    script.holds_.push_back({action, *first, *first});
+                    script.presses_.push_back({action, first});
+                    script.holds_.push_back({action, first, first});
                 } else if (verb == "hold") {
-                    script.holds_.push_back({action, *first, range ? *last : no_limit});
+                    script.holds_.push_back({action, first, range ? last : no_limit});
                 } else { // release: ends the holds still going; one already over is left as it was.
                     for (auto &span : script.holds_)
-                        if (span.action == action && span.first < *first && span.last >= *first) {
-                            span.last = *first - 1;
+                        if (span.action == action && span.first < first && span.last >= first) {
+                            span.last = first - 1;
                             released = true;
                         }
                     // A hold that starts on this very tick is over before it began.
                     std::erase_if(script.holds_, [&](const Span &span) {
-                        const bool now = span.action == action && span.first == *first && span.last >= *first;
+                        const bool now = span.action == action && span.first == first && span.last >= first;
                         released = released || now;
                         return now;
                     });
@@ -203,7 +211,7 @@ Result<InputScript> InputScript::parse(std::string_view text, std::uint64_t last
             if (verb == "release" && !released) {
                 std::string name = groups[g].front();
                 if (groups[g].size() > 1) name = groups[g].front() == "MoveRight" ? "move_x" : "move_y";
-                return error(name + " is not held on tick " + std::to_string(*first) + ", so it cannot be released");
+                return error(name + " is not held on tick " + std::to_string(first) + ", so it cannot be released");
             }
         }
     }

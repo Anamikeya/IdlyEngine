@@ -44,6 +44,8 @@ struct RemoteHost {
     virtual void log(Severity, std::string, LogLink = {}) {}
     // scene_open and scene_save opened or saved this file: the editor's Scene file field follows it.
     virtual void document_changed(const std::filesystem::path &) {}
+    // The script or graph whose text in the Script Editor is not saved yet; empty when there is none.
+    virtual std::string unsaved_script() const { return {}; }
     // Nothing where there is no renderer (an editor with no window).
     virtual std::optional<DrawnMemory> drawn_memory() const { return std::nullopt; }
     // log() was told of the latest script stop (EditorSession::script_stops), so nobody else has to.
@@ -78,6 +80,8 @@ public:
     // How long a change waits for a busy user, and the clock that measures it (tests set their own).
     std::chrono::milliseconds busy_wait{2000};
     std::function<Clock::time_point()> clock = [] { return Clock::now(); };
+    // How long tests_run goes on to a further test, and after how long it gives up one: the editor stands still meanwhile.
+    std::chrono::milliseconds tests_time{2000}, test_time{10000};
 
 private:
     remote::ToolResult dispatch(std::string_view name, const remote::Json &arguments);

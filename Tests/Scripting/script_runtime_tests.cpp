@@ -93,6 +93,24 @@ ENGINE_TEST(a_script_declares_its_properties_in_its_own_order)
 	ENGINE_CHECK(runtime.take_errors().empty());
 }
 
+// Milestone 14, slice T1: a script test reads a field as the script would, from the class and its base too, and running nothing.
+ENGINE_TEST(field_now_finds_what_a_class_and_its_base_give)
+{
+	const Scripts scripts{{"/Game/Scripts/Lamp", "local Base = { colour = 'warm' }\nlocal Lamp = setmetatable({ power = 3 }, { __index = Base })\n"
+		"function Lamp:start() self.own = 1; self.power = nil end\nreturn Lamp\n"},
+		{"/Game/Scripts/Ring", "local A, B = {}, {}\nsetmetatable(A, { __index = B })\nsetmetatable(B, { __index = A })\nreturn A\n"},
+		{"/Game/Scripts/Asks", "return setmetatable({}, { __index = function() error('asked') end })\n"}};
+	ScriptRuntime runtime(memory_loader(scripts));
+	ENGINE_REQUIRE(runtime.attach(1, "/Game/Scripts/Lamp") && runtime.attach(2, "/Game/Scripts/Ring") && runtime.attach(3, "/Game/Scripts/Asks"));
+	ENGINE_CHECK_EQ(runtime.call("start"), std::size_t{1});
+	const auto own = runtime.field_now(1, "own"), power = runtime.field_now(1, "power"), colour = runtime.field_now(1, "colour");
+	ENGINE_REQUIRE(own.value && power.value && colour.value);
+	ENGINE_CHECK(std::get<double>(*own.value) == 1 && std::get<double>(*power.value) == 3 && std::get<std::string>(*colour.value) == "warm");
+	ENGINE_CHECK(!runtime.field(1, "power")); // Of the instance alone.
+	for (const auto id : {EntityId{1}, EntityId{2}, EntityId{3}}) ENGINE_CHECK_EQ(std::string(runtime.field_now(id, "missing").type), std::string("nil"));
+	ENGINE_CHECK(runtime.take_errors().empty());
+}
+
 ENGINE_TEST(instances_get_defaults_overrides_and_their_entity)
 {
 	const Scripts scripts{{"/Game/Scripts/Gate", gate_script}};
@@ -121,6 +139,13 @@ ENGINE_TEST(instances_get_defaults_overrides_and_their_entity)
 	const auto entity = runtime.field(7, "entity");
 	ENGINE_REQUIRE(entity.has_value());
 	ENGINE_CHECK(std::get<EntityRef>(*entity) == EntityRef{7});
+	// field_now() says of a field what the script gets, its class's too, and of what kind it is.
+	ENGINE_CHECK(std::string(runtime.field_now(7, "start").type) == "function" && !runtime.field_now(7, "start").value);
+	ENGINE_CHECK(std::string(runtime.field_now(7, "properties").type) == "table" && !runtime.field(7, "properties"));
+	ENGINE_CHECK(std::string(runtime.field_now(7, "nothing").type) == "nil" && std::string(runtime.field_now(9, "height").type) == "nil");
+	const auto now = runtime.field_now(7, "message");
+	ENGINE_REQUIRE(now.value.has_value());
+	ENGINE_CHECK(std::get<std::string>(*now.value) == "Open!" && std::string(now.type) == "string");
 	// A callback no script defines calls nothing.
 	ENGINE_CHECK_EQ(runtime.call("on_hit"), std::size_t{0});
 	runtime.detach(3);

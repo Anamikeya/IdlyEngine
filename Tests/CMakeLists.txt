@@ -195,6 +195,21 @@ if(TARGET engine_player_core)
 		# another compiler and C library may round physics and trigonometry differently in the last digit.
 		target_compile_definitions(headless_tests PRIVATE "GAMEENGINE_REFERENCE_JSON_DIR=\"${CMAKE_SOURCE_DIR}/docs/evidence/m12-baseline/reference_json\"")
 	endif()
+	# Script tests (Milestone 14, slice T1): the files' format, every check and mistake, and the tests the projects ship. The
+	# package library is there to show that a pack holds none.
+	if(TARGET engine::package)
+		gameengine_add_test_executable(script_test_tests
+			LABELS player scripting integration
+			SOURCES Player/script_test_tests.cpp
+			LIBRARIES engine_player_core engine::package)
+		target_compile_definitions(script_test_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+	endif()
+	if(TARGET engine_player)
+		add_test(NAME engine.player.script_test_command_line
+			COMMAND "${CMAKE_COMMAND}" "-DPLAYER=$<TARGET_FILE:engine_player>" "-DPROJECT=${CMAKE_SOURCE_DIR}/Samples/PhysicsShooter"
+				"-DFOLDER=${CMAKE_CURRENT_BINARY_DIR}/script-test-command-line" -P "${CMAKE_CURRENT_SOURCE_DIR}/Player/script_test_command_line_test.cmake")
+		set_tests_properties(engine.player.script_test_command_line PROPERTIES TIMEOUT 120 LABELS "player;scripting;integration")
+	endif()
 	# The interaction proof against its gate (Milestone 14, slice 1c). It goes with the proof, when slice 2c replaces it.
 	if(TARGET engine_player)
 		gameengine_add_test_executable(interaction_proof_tests

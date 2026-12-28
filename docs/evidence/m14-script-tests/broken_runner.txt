@@ -1,0 +1,20 @@
+a range need hold on its last tick only: a_failed_check_names_file_line_tick_what_was_expected_and_what_was_there
+"within" looks at its first tick only: a_failed_check_names_file_line_tick_what_was_expected_and_what_was_there, a_script_error_fails_a_test_that_does_not_expect_it, each_kind_of_check_is_met, the_physics_shooters_script_tests_pass, the_third_person_templates_tests_pass
+an unknown name passes "is gone": a_mistake_in_a_test_is_told_apart_and_named_with_its_line
+an unknown id passes "is gone": a_mistake_in_a_test_is_told_apart_and_named_with_its_line
+errors in scripts are not counted: a_script_error_fails_a_test_that_does_not_expect_it, a_script_or_a_scene_that_is_not_there_fails_a_test
+an expected error excuses all later ones: a_script_error_fails_a_test_that_does_not_expect_it
+mistakes are told in the order they are found: a_mistake_in_a_test_is_told_apart_and_named_with_its_line
+a check decided too early is a mistake for good: each_kind_of_check_is_met
+a tick over the limit is added to: a_mistake_in_a_test_is_told_apart_and_named_with_its_line
+checks never decided are passed over: a_mistake_in_a_test_is_told_apart_and_named_with_its_line
+a field no script has is none: a_mistake_in_a_test_is_told_apart_and_named_with_its_line, a_script_error_fails_a_test_that_does_not_expect_it
+a table is none: a_mistake_in_a_test_is_told_apart_and_named_with_its_line
+whole numbers nearly alike are the same: a_failed_check_names_file_line_tick_what_was_expected_and_what_was_there
+a cut log is trusted: a_log_that_was_cut_answers_no_check_wrongly
+a scene that is refused is only logged: a_script_or_a_scene_that_is_not_there_fails_a_test
+a script that is not there is not told: a_script_or_a_scene_that_is_not_there_fails_a_test
+the project's folder stays in the results: a_script_or_a_scene_that_is_not_there_fails_a_test, the_same_tests_give_the_same_results_twice_and_change_no_file
+Tests must be written so: the_same_tests_give_the_same_results_twice_and_change_no_file
+as it is: every case passes
+18 of 18 noticed

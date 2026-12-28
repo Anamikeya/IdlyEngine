@@ -13,8 +13,6 @@ namespace fs = std::filesystem;
 namespace {
 // A scene as long as read_scene takes, and no longer.
 constexpr std::uint64_t max_settings_bytes = 1 << 20, max_scene_bytes = max_scene_file_bytes;
-// Script output a run logs before it stops logging more: a script printing every tick would fill the disk.
-constexpr std::size_t max_output_lines = 2000;
 // Entities without a body named one by one in the content problems; the rest are counted.
 constexpr std::size_t max_physics_problems = 32;
 
@@ -190,16 +188,20 @@ Result<void> PlayerGame::play_afresh() {
 }
 
 void PlayerGame::load_scene(const std::string &name) {
+    const auto refuse = [&](std::string why) {
+        refused_scenes_.push_back(why);
+        run_->report_issue(std::move(why));
+    };
     auto scene = read_game_scene(*files_.root, name);
     if (!scene) {
-        run_->report_issue("load_scene(\"" + name + "\"): " + scene.error().message +
-                           ". A scene a script names only by a variable must be in Game.project's package_scene list. The game goes on in this one");
+        refuse("load_scene(\"" + name + "\"): " + scene.error().message +
+               ". A scene a script names only by a variable must be in Game.project's package_scene list. The game goes on in this one");
         return;
     }
     // The new run first: should it not start, the old one goes on untouched. Then on_stop for the old one's scripts.
     auto next = runtime::PlaySession::load(*run_, scene.value(), name);
     if (!next) {
-        run_->report_issue("load_scene(\"" + name + "\"): the scene cannot start: " + next.error().message + "; the game goes on in this one");
+        refuse("load_scene(\"" + name + "\"): the scene cannot start: " + next.error().message + "; the game goes on in this one");
         return;
     }
     run_->stop_scripts();
@@ -384,7 +386,7 @@ void PlayerGame::collect() {
             if (recent_script_errors_.size() > 64) recent_script_errors_.erase(recent_script_errors_.begin());
         }
         for (const auto &line : scripts->runtime().take_output()) {
-            if (output_lines_ == max_output_lines) messages_.push_back("Script output: more lines are not logged");
+            if (output_lines_ == max_output_lines) messages_.emplace_back(output_cut);
             if (output_lines_++ >= max_output_lines) continue;
             messages_.push_back(std::string(line.warning ? "Script warning: " : "Script: ") + line.script + (line.line > 0 ? ":" + std::to_string(line.line) : std::string()) +
                                 ": " + line.text);

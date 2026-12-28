@@ -115,6 +115,11 @@ struct HeadlessOptions {
 // headless run plays as a windowed one with the same input. State lines go to `state_lines`, one JSON object each.
 Result<void> run_headless(PlayerGame &, const HeadlessOptions &, std::ostream &state_lines);
 
+// The two steps run_headless is made of, for a host that looks at the game between ticks (script_test.h): Play on the start
+// screen, and one tick with its input, its frame made as each tick's is.
+Result<void> begin_headless(PlayerGame &);
+Result<renderer::Frame> headless_tick(PlayerGame &, const TickInput &, double aspect = 16.0 / 9.0);
+
 // The state after `tick` ticks as one JSON object, keys in a fixed order (docs/PLAYER.md): never a time, path or
 // timing, so it repeats byte for byte.
 void write_state(remote::JsonWriter &, std::uint64_t tick, const PlayerGame &);
@@ -134,5 +139,15 @@ struct StateSource {
     std::function<std::optional<scripting::Value>(EntityId, std::string_view)> field;
 };
 void write_state(remote::JsonWriter &, const StateSource &);
+// Its "game" by itself: null for a scene without the built-in game.
+void write_game_state(remote::JsonWriter &, const runtime::PlaySession &);
+
+// The front of an input statement, "tick 30: ..." or "tick 30-90: ...", which script tests' checks have too.
+struct TickLine {
+    std::uint64_t first = 0, last = 0;
+    bool range = false;
+    std::string_view ticks, body; // "30-90", and what follows the colon.
+};
+Result<TickLine> parse_tick_line(std::string_view line);
 
 } // namespace engine::player

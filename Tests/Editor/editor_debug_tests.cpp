@@ -720,6 +720,10 @@ ENGINE_TEST(every_mcp_tool_works_or_is_refused_while_stopped)
 	const auto a = g.add("A");
 	ENGINE_REQUIRE(g.s.save(g.folder.path / "one.scene"));
 	ENGINE_REQUIRE(g.s.create_material("Stone"));
+	// A script test of the project's, so that tests_run starts a second game with the same script beside the stopped one.
+	write_file(g.folder.path / "Game.project", "ENGINE_PROJECT 1\nname \"One\"\nstart_scene \"one.scene\"\n");
+	fs::create_directories(g.folder.path / "Tests");
+	write_file(g.folder.path / "Tests" / "a.test", "test \"it counts\"\ntick 9: expect \"A\" script count is 9\n");
 	g.at(5);
 	g.play_to_stop();
 	Tools t(g.s);
@@ -727,7 +731,7 @@ ENGINE_TEST(every_mcp_tool_works_or_is_refused_while_stopped)
 	const std::map<std::string, std::string, std::less<>> works{{"editor_status", "{}"}, {"log_read", "{}"}, {"commands_list", "{}"}, {"scene_entities", "{}"},
 		{"entity_get", "{\"id\":" + id + "}"}, {"instances_get", "{\"id\":" + id + "}"}, {"select", "{\"ids\":[" + id + "]}"}, {"assets_list", "{}"},
 		{"asset_info", R"({"asset":"Scripts/S.lua"})"}, {"script_read", R"({"asset":"Scripts/S.lua"})"},
-		{"script_check", R"({"asset":"Scripts/S.lua","text":"return {}"})"}, {"scripts_check", "{}"}, {"game_state", "{}"}, {"script_profile", "{}"},
+		{"script_check", R"({"asset":"Scripts/S.lua","text":"return {}"})"}, {"scripts_check", "{}"}, {"game_state", "{}"}, {"script_profile", "{}"}, {"tests_run", "{}"},
 		{"viewport_capture", "{}"}, {"camera_focus", "{\"ids\":[" + id + "]}"}, {"debug_breakpoints", "{}"}, {"debug_state", "{}"}, {"debug_variables", "{}"},
 		{"debug_continue", R"({"how":"over"})"}, {"script_write", R"({"asset":"Scripts/S.lua","text":"return {}\n","confirm":true})"}, {"stop", "{}"}};
 	const std::map<std::string, std::string, std::less<>> refused{{"entity_create", R"({"name":"New"})"}, {"entity_set", "{\"id\":" + id + ",\"name\":\"Other\"}"},
@@ -752,6 +756,11 @@ ENGINE_TEST(every_mcp_tool_works_or_is_refused_while_stopped)
 		const auto said = t.call(tool, arguments);
 		// commands_list says of each command that is refused now why.
 		if (tool != "commands_list" && mentions(said, refusal)) test::report_failure(__FILE__, __LINE__, tool + ": " + said);
+		if (tool == "tests_run") {
+			if (!mentions(said, "\"passed\":1,\"failed\":0,\"errors\":0")) test::report_failure(__FILE__, __LINE__, tool + ": " + said);
+			ENGINE_REQUIRE(g.s.script_stop() != nullptr);
+			ENGINE_CHECK_EQ(state_of(g.s), before);
+		}
 		// These two need a window, and an instance set.
 		if (said.starts_with("! ") && tool != "viewport_capture" && tool != "instances_get") test::report_failure(__FILE__, __LINE__, tool + ": " + said);
 	}
