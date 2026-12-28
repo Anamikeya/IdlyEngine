@@ -399,14 +399,23 @@ if(TARGET engine_editor_session)
 		SOURCES Editor/editor_shooter_tests.cpp
 		LIBRARIES engine_editor_session)
 	target_compile_definitions(editor_shooter_tests PRIVATE "GAMEENGINE_TEST_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+	# project_starter_tests.cpp (Milestone 14, slice T2) runs the commands of a new project's AGENTS.md as they stand there, and
+	# engine_mcp and a hidden editor as its .mcp.json and guide start them.
 	gameengine_add_test_executable(project_template_tests
+		TIMEOUT 180
 		LABELS editor unit
-		SOURCES Editor/project_template_tests.cpp
+		SOURCES Editor/project_template_tests.cpp Editor/project_starter_tests.cpp
 		LIBRARIES engine_editor_session engine_play_hud)
-	target_compile_definitions(project_template_tests PRIVATE "GAMEENGINE_TEST_TEMPLATES_DIR=\"${CMAKE_SOURCE_DIR}/Templates\"")
+	target_include_directories(project_template_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Remote")
+	target_compile_definitions(project_template_tests PRIVATE "GAMEENGINE_TEST_TEMPLATES_DIR=\"${CMAKE_SOURCE_DIR}/Templates\""
+		"GAMEENGINE_TEST_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
 	if(TARGET player_kit)
 		add_dependencies(project_template_tests player_kit)
 		target_compile_definitions(project_template_tests PRIVATE GAMEENGINE_HAVE_PLAYER_KIT=1)
+		if(TARGET engine_editor AND TARGET engine_mcp)
+			add_dependencies(project_template_tests engine_editor engine_mcp)
+			target_compile_definitions(project_template_tests PRIVATE GAMEENGINE_HAVE_PROGRAMS=1)
+		endif()
 	endif()
 	gameengine_add_test_executable(editor_scene_file_tests
 		LABELS editor unit

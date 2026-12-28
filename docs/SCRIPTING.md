@@ -31,8 +31,9 @@ A project can keep tests of its scripts: text files that play a scene with input
 
 `docs/lua/engine.lua` describes every binding below for the Lua Language Server (LuaLS, the VS Code "Lua" extension):
 the `engine` table, `Vec3`, `Color`, `Quat`, `Entity`, `Asset`, `log`, and the functions the engine calls, with their
-types. Add the `docs/lua` folder to `workspace.library` in your project's `.luarc.json` (`docs/lua/.luarc.json` is an
-example), and annotate a script's class as `---@class Gate : EngineScript` so `self.entity` and the callbacks are typed
+types. A project made since Milestone 14 has a copy, `EngineApi/engine.lua`, and a `.luarc.json` that names it, so it works
+at once; the copy is of the day the project was made. In an older project add the `docs/lua` folder to `workspace.library` in
+its `.luarc.json` (`docs/lua/.luarc.json` is an example). Annotate a script's class as `---@class Gate : EngineScript` so `self.entity` and the callbacks are typed
 too. `script_stub_tests` fails when a binding and the stubs differ, in a name or in a type, so a binding added or changed
 must be changed in the file; its first lines say how. The engine's own checker (below) reads the same file.
 

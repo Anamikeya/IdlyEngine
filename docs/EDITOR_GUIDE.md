@@ -500,6 +500,13 @@ The sample opens from its folder in the source tree, so saving changes those tra
 engine_editor.exe --project <copy> --scene <copy>\physics_shooter.scene
 ```
 
+### What a new project has for an assistant
+
+A project made from any template in **File > Project Browser...** has an `AGENTS.md` (and a `CLAUDE.md` that points to it): a
+short guide for AI assistants, and for you, with commands that can be run as they stand. With it come the list of Lua functions,
+`EngineApi/engine.lua`, a `.luarc.json` for your Lua editor and a `.mcp.json` for Claude Code (`docs/MCP.md`, "In a new project"). They are
+yours to change, and no packaged game holds them.
+
 ### The Third Person template
 
 **File > Project Browser...** makes new projects from the engine's templates: Blank, Physics Shooter, Horde and Third

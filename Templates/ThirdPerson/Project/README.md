@@ -53,6 +53,9 @@ editor says so. An assistant reads, checks and changes the graph with MCP's `scr
 
 ## Asking an assistant to extend it
 
+A project made in the editor has an `AGENTS.md`, the assistant's guide: the commands above with their full paths, the tools, the
+mistakes to avoid. What is said here is about this level.
+
 This folder has a `.mcp.json` for Claude Code: it starts the engine's MCP relay, `engine_mcp.exe`, which drives the
 editor that has this project open (the engine's `docs/MCP.md`).
 

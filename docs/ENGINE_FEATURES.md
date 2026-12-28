@@ -349,6 +349,8 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
   12 targets [M5]; scripted vault [M6]; stress scenes [M5, M6]; horde arena [M9]; kinematic player [M11].
 - `Templates/`: Blank, Physics Shooter, Horde [M9]; Third Person with its own level, scripts, `.mcp.json`,
   `README.md` and recorded walk `Tests/walk_to_goal.txt` [M10], driven by `Animation/Character.animgraph` [M11].
+- Every new project gets `AGENTS.md`, `CLAUDE.md`, `EngineApi/engine.lua`, `.luarc.json` and `.mcp.json` from
+  `Templates/Starter`, with the paths of the engine that made it; `project_template_tests` runs the guide's commands [M14].
 - `Games/DeadSignal` [M8].
 
 ### Testing and real input (`Tests/`)

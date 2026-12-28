@@ -1115,6 +1115,25 @@ Done. How to write them: `docs/SCRIPT_TESTS.md`. Figures: `docs/evidence/m14-scr
 - **Tests:** 16 new; all 1496 pass with no compiler warning on Windows or Android (built, not run on the phone). JSON, scenes and the three packs unchanged.
 - **For later slices:** T2's guide can point to `tests_run`; the interaction system's states should be fields that a check can read. `CLAUDE.md` does not speak of the tests yet: T3 adds it.
 
+### Slice T2, 2026-12-28: starter instructions
+
+Done. What a new project has: `docs/MCP.md`, "In a new project". Figures: `docs/evidence/m14-agent-start/README.md`.
+
+- **Built:** a project made from any template gets `AGENTS.md` (the guide, about 1,120 words), a `CLAUDE.md` that only takes it in, `EngineApi/engine.lua` (the list of Lua functions), a `.luarc.json` that shows the list to a Lua
+  editor, `.mcp.json` with the relay's full path, and an empty `Saved` folder for what the guide's commands write.
+- **One source:** `Templates/Starter`, beside the templates but without a `Template.txt`, so it is none itself. A file named `*.in` loses that ending and has six words filled in (the project's name, the template's name and description, the player, the
+  editor, the engine's documents), so its commands run as they stand and no tracked file has a path of a PC. The ending also keeps assistants that work on the engine from taking the guide for theirs. The list is copied from `docs/lua/engine.lua` itself.
+- **Kept:** what a template has itself; Third Person's own `.mcp.json` must be the same as the shared one. Projects made earlier get nothing by themselves.
+- **Checked as an agent would use it:** the guide's three windowless commands run by PowerShell in a project of each template, 12 of 12 with exit code 0; its script played over the tools; its `.mcp.json` reaching a hidden editor; every switch, tool, path, function,
+  action and key looked up. 27 ways to break it were all noticed. **No target of the row is missed.**
+- **Limits:** the paths and the list are of the day the project was made; the guide says what to change when the engine moves or is newer. Without the editor open, scripts are checked only by packing the game, and then only those that go into it.
+- **Not tried:** an AI agent working from the guide.
+- **After the review:** the guide says that packing ends with 0 even when the checker found mistakes, how to put a script on an entity in a scene file, and how quote marks in a path are written in Git Bash (a path with an apostrophe failed
+  there); curly quote marks in the engine's path no longer break the PowerShell commands; the starter files are read before the project is made, so a missing one leaves no half-made project that stops a second try; the
+  sample's `README.md`, which Horde and Physics Shooter projects get, speaks of the Horde level and no longer of an old build folder.
+- **Tests:** 11 new; all 1507 pass with no compiler warning on Windows or Android (built, not run on the phone). JSON, scenes and the three packs unchanged.
+- **For T3:** the guide can name the tool that answers questions, in its table of tools and under "More". `CLAUDE.md` does not speak of `Templates/Starter` yet: T3 adds it.
+
 **Not checked while drafting:** everything marked reasoned; the seat, grip and point numbers of the examples (only the drawer's reach was worked out from the clips); the
 encoder's speed and quality; what is really inside the paid clip libraries, and whether the second library's joints have our mannequin's names; and
 the lines Milestone 13's debugger is changing now. (Slice 0 has since measured which formats the phone and the PC offer, what the outline costs on the phone and how much memory one app may use there, and slice 1b where the lean of `PickUp_Table` is: above.)

@@ -70,10 +70,25 @@ with MCP control on, and ask Claude to call `editor_status`.
 The relay finds the editor when the first tool is called, not at start, so it can be started before the editor. If the
 editor quits, the next call finds whichever editor is running then.
 
+## In a new project
+
+A project made from any template (**File > Project Browser...**, Milestone 14) has all an assistant needs to start, from
+`Templates/Starter`, one place for all templates:
+
+| File | |
+|---|---|
+| `AGENTS.md` | A short guide: the files, how to test, play and check the game without a window, the tools below, a script as it should be, the mistakes agents make most. Its commands have the full paths of this engine's programs, so they can be run as they stand |
+| `CLAUDE.md` | For Claude Code: takes in `AGENTS.md` and says nothing of its own |
+| `EngineApi/engine.lua`, `.luarc.json` | Every function a script can call, for the assistant and the Lua editor (`docs/SCRIPTING.md`, "Types in your editor") |
+| `.mcp.json` | Starts the relay beside the editor that made the project |
+
+They are the project's to change. A file that a template has itself is kept, and nothing is added to projects that are there
+already: copy the files in by hand if you want them. No packed game holds them. When the engine moves, change its paths in `AGENTS.md` and `.mcp.json`.
+
 ## Try it with the Third Person template
 
-The Third Person template (Milestone 10) carries a `.mcp.json` like the one above, with `"command": "engine_mcp.exe"`.
-A project made from it in the editor (**File > Project Browser...**, or `create_project_from_template` given the relay's
+The Third Person template (Milestone 10) carries a `.mcp.json` like the one above, with `"command": "engine_mcp.exe"`; the
+other templates' projects get the same one. A project made from it in the editor (**File > Project Browser...**, or `create_project_from_template` given the relay's
 path) gets the full path of the `engine_mcp.exe` beside that editor in its copy, with forward slashes, so Claude Code
 started in the new project's folder finds the relay wherever the project was made. A copy made by hand keeps
 `engine_mcp.exe`: put the editor's `bin` folder on `PATH`, or write the full path into `command`.
