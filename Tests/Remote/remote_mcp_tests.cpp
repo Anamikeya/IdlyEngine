@@ -296,11 +296,11 @@ ENGINE_TEST(line_reader_splits_a_stream_into_messages)
 
 ENGINE_TEST(tool_table_has_every_tool_of_the_plan_once)
 {
-	const std::set<std::string> planned{"editor_status", "log_read", "commands_list", "command_run", "scene_entities", "entity_get", "entity_create",
+	const std::set<std::string> planned{"guide", "editor_status", "log_read", "commands_list", "command_run", "scene_entities", "entity_get", "entity_create",
 		"entity_set", "entity_delete", "entity_reparent", "instances_get", "instances_set", "select", "undo", "redo", "scene_open", "scene_save", "assets_list", "asset_info",
 		"asset_assign", "material_create", "material_set", "script_read", "script_check", "scripts_check", "script_write", "play", "stop", "pause", "step",
 		"game_input", "game_state", "script_profile", "tests_run", "debug_breakpoints", "debug_state", "debug_variables", "debug_continue", "viewport_capture",
-		"camera_focus"}; // instances_get and instances_set: Milestone 12, slice 2a; script_profile: 13, 1b; scripts_check: 13, 2c; debug_*: 13, 3d; tests_run: 14, T1.
+		"camera_focus"}; // instances_get and instances_set: Milestone 12, slice 2a; script_profile: 13, 1b; scripts_check: 13, 2c; debug_*: 13, 3d; tests_run: 14, T1; guide: 14, T3.
 	std::set<std::string> listed, ready;
 	for (const auto& tool : tool_table()) {
 		ENGINE_CHECK(listed.insert(std::string(tool.name)).second);
@@ -312,7 +312,7 @@ ENGINE_TEST(tool_table_has_every_tool_of_the_plan_once)
 	// Slice 2 ran the read tools, slice 3 the rest: every tool runs now.
 	ENGINE_CHECK((ready == planned));
 	// The tools that only read say so to the client; the changes are those of the plan.
-	const std::set<std::string> reads{"editor_status", "log_read", "commands_list", "scene_entities", "entity_get", "instances_get", "assets_list", "asset_info",
+	const std::set<std::string> reads{"guide", "editor_status", "log_read", "commands_list", "scene_entities", "entity_get", "instances_get", "assets_list", "asset_info",
 		"script_read", "script_check", "scripts_check", "game_state", "script_profile", "tests_run", "debug_state", "debug_variables", "viewport_capture"};
 	for (const auto& tool : tool_table()) ENGINE_CHECK(tool.changes == !reads.contains(std::string(tool.name)));
 	// Only running tests changes nothing and still waits for a busy user, as it holds the editor still.
@@ -404,10 +404,10 @@ ENGINE_TEST(objects_inside_arguments_are_checked_against_the_schema)
 
 // Milestone 11 slice 4: the script tools take animation graphs too. script_check gains an optional `model` (a string);
 // the other arguments stay as they were (31 tools then; Milestone 12's slice 2a added instances_get and instances_set, and
-// Milestone 13's slices 1b, 2c and 3d script_profile, scripts_check and the four debug_* tools; Milestone 14's T1 tests_run).
+// Milestone 13's slices 1b, 2c and 3d script_profile, scripts_check and the four debug_* tools; Milestone 14's T1 tests_run and T3 guide).
 ENGINE_TEST(script_check_takes_an_optional_model_for_animation_graphs)
 {
-	ENGINE_CHECK_EQ(tool_table().size(), std::size_t{40});
+	ENGINE_CHECK_EQ(tool_table().size(), std::size_t{41});
 	const auto& check = *find_tool("script_check");
 	auto schema = parse_json(check.input_schema);
 	ENGINE_REQUIRE(schema);
@@ -724,6 +724,12 @@ ENGINE_TEST(relay_answers_the_handshake_and_lists_the_tools)
 	ENGINE_CHECK_EQ(init.find("protocolVersion")->as_string(), std::string("2025-06-18"));
 	ENGINE_CHECK(init.find("capabilities")->find("tools") != nullptr);
 	ENGINE_CHECK_EQ(init.find("serverInfo")->find("name")->as_string(), std::string("engine_mcp"));
+	// What it tells an assistant first: ask the guide, and which changes can be taken back. Files written cannot.
+	const auto& instructions = init.find("instructions")->as_string();
+	ENGINE_CHECK(mentions(instructions, "Ask guide how to do something"));
+	ENGINE_CHECK(mentions(instructions, "Each change to the scene or to a material's values is one undo step"));
+	ENGINE_CHECK(mentions(instructions, "scene_save, script_write and material_create cannot be undone"));
+	ENGINE_CHECK(!mentions(instructions, "Every change is one undo step"));
 	ENGINE_CHECK(list[1].id == Json("p"));
 	ENGINE_CHECK(list[1].result.is_object() && list[1].result.size() == 0);
 	ENGINE_CHECK(list[2].id == Json(2));
@@ -752,6 +758,31 @@ ENGINE_TEST(relay_without_an_editor_says_how_to_start_one)
 	// Arguments are checked before any editor is looked for.
 	ENGINE_CHECK(*list[1].result.find("isError") == Json(true));
 	ENGINE_CHECK(mentions(result_text(list[1].result), "\"limit\" must be an integer"));
+	std::filesystem::remove_all(folder);
+}
+
+// Milestone 14, slice T3: the guide is in the relay itself.
+ENGINE_TEST(relay_answers_the_guide_without_an_editor)
+{
+	const auto folder = scratch("relay_guide");
+	const auto ask = [](int id, std::string_view arguments) {
+		return "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(id) + ",\"method\":\"tools/call\",\"params\":{\"name\":\"guide\",\"arguments\":" + std::string(arguments) + "}}\n";
+	};
+	const auto run = test::run_child(relay.wstring(), {L"--discovery-dir", folder.wstring()},
+		ask(1, "{}") + ask(2, R"({"about":"engine.raycast"})") + ask(3, R"({"about":"phisics"})") + ask(4, R"({"about":"headless"})") + ask(5, R"({"topic":"physics"})") + ask(6, R"({"about":"T\u00fcr"})"));
+	ENGINE_REQUIRE(run.started);
+	ENGINE_CHECK(!run.timed_out);
+	const auto list = responses(run.out);
+	ENGINE_REQUIRE(list.size() == 6);
+	for (const int i : {0, 1, 2, 3, 5}) ENGINE_CHECK(*list[std::size_t(i)].result.find("isError") == Json(false));
+	ENGINE_CHECK(mentions(result_text(list[0].result), "- `physics`: "));
+	ENGINE_CHECK(result_text(list[1].result).starts_with("`engine.raycast(origin: Vec3, direction: Vec3, distance?: number, ignore?: Entity): RaycastHit?`\n"));
+	ENGINE_CHECK(mentions(result_text(list[2].result), "- `physics`: "));
+	// Its commands name the player beside this relay, as PowerShell takes it.
+	const auto player = (relay.parent_path() / "engine_player.exe").generic_string();
+	ENGINE_CHECK(mentions(result_text(list[3].result), "\n& '" + player + "' --headless . "));
+	// An argument it does not have is refused, as with every tool.
+	ENGINE_CHECK(!list[4].result.is_object() || *list[4].result.find("isError") == Json(true));
 	std::filesystem::remove_all(folder);
 }
 

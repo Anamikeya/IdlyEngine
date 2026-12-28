@@ -1,0 +1,43 @@
+# One call of every MCP tool, as the tool `guide` shows it: the tool's name and its arguments (docs/MCP.md, "The guide").
+# agent_guide_tests makes them all, in this order, in a new Third Person project: 31 is the id of the entity made here.
+guide {"about": "engine.raycast"}
+editor_status {}
+log_read {"limit": 20}
+commands_list {"filter": "snap"}
+scene_entities {"component": "script"}
+entity_get {"name": "Goal"}
+entity_create {"name": "Crate", "position": [2, 0.5, -3], "components": ["COMPONENT Collider\nshape choice 1\n"]}
+entity_set {"id": 31, "component": "COMPONENT Instance Set\ncollide choice 1\n"}
+instances_set {"id": 31, "add": [{"position": [0, 0, 0]}, {"position": [0, 0, -2], "rotation": [0, 45, 0]}]}
+instances_get {"id": 31}
+select {"ids": [31]}
+camera_focus {"ids": [31]}
+command_run {"id": "Edit.SnapToFloor"}
+entity_reparent {"id": 30, "parent": 29}
+assets_list {"type": "material"}
+asset_info {"asset": "materials/crate.material"}
+asset_assign {"entity": 31, "asset": "materials/crate.material"}
+material_create {"name": "Red", "text": "base_color 0.8 0.1 0.1 1\n"}
+material_set {"asset": "materials/Red.material", "text": "roughness 0.3\n"}
+script_read {"asset": "Scripts/Goal.lua"}
+script_check {"asset": "Scripts/Spin.lua", "text": "local Spin = {}\nfunction Spin:tick(dt)\n  self.entity.rotation = Quat.axis_angle(Vec3(0, 1, 0), engine.time() * 90)\nend\nreturn Spin\n"}
+script_write {"asset": "Scripts/Spin.lua", "text": "local Spin = {}\nfunction Spin:tick(dt)\n  self.entity.rotation = Quat.axis_angle(Vec3(0, 1, 0), engine.time() * 90)\nend\nreturn Spin\n"}
+scripts_check {}
+scene_save {}
+tests_run {"only": ["Standing still, nothing happens"]}
+play {}
+pause {}
+step {"ticks": 30}
+game_state {}
+viewport_capture {"width": 640}
+debug_breakpoints {"script": "Scripts/Goal.lua", "breakpoints": [{"line": 32, "condition": "self.radius > 1"}]}
+game_input {"hold": ["MoveForward"], "press": ["Jump"], "ticks": 60}
+debug_state {}
+debug_variables {"path": "self"}
+debug_continue {"how": "over"}
+stop {}
+script_profile {"by": "callback"}
+entity_delete {"ids": [31]}
+undo {}
+redo {}
+scene_open {"scene": "Scenes/level.scene", "confirm": true}

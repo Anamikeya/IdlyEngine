@@ -13,7 +13,7 @@ namespace engine::remote {
 
 struct ToolSpec {
     std::string_view name;
-    std::string_view group;       // Editor, Scene, Assets, Scripts, Play, View: how docs/MCP.md groups them.
+    std::string_view group;       // Guide, Editor, Scene, Assets, Scripts, Play, Debugger, View: how docs/MCP.md groups them.
     std::string_view description; // What a model reads to choose the tool.
     std::string_view input_schema; // JSON Schema text: an object with "properties", "required" and no other members.
     bool changes = false;          // Changes the scene, a file or the play state; read-only otherwise.

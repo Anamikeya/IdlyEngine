@@ -73,8 +73,9 @@ runs until the editor is closed. Then the server `gameengine` of `.mcp.json` has
 
 | To | Tools |
 |---|---|
+| ask how | `guide`: a topic, a word, a Lua function or a tool; with nothing it lists the topics. It answers without an open editor too |
 | look | `editor_status` (first), `scene_entities`, `entity_get`, `assets_list`, `asset_info`, `log_read` |
-| build | `entity_create`, `entity_set`, `entity_reparent`, `entity_delete`, `instances_set`, `asset_assign`, `material_create`, `material_set`; `undo` takes back a step |
+| build | `entity_create`, `entity_set`, `entity_reparent`, `entity_delete`, `instances_set`, `asset_assign`, `material_create`, `material_set`; `undo` takes back a change to the scene, not a file written |
 | script | `script_read`, `script_check` before `script_write`, `scripts_check` for all |
 | try | `play`, `step`, `game_input`, `game_state`, `viewport_capture`, `script_profile`, `stop` |
 | find a bug | `debug_breakpoints`, `debug_state`, `debug_variables`, `debug_continue` |
@@ -109,7 +110,7 @@ goes up by one:
 3 is the entity's number from its `ENTITY` line; then come an id of 16 hex digits that no other asset has, the path in `Assets` and the count of properties set
 here. Give the script the same id in `Assets/Scripts/Lift.lua.meta`: a line `version = 1` and a line `id = 5d1c0e7a94b2f638`.
 
-Metres, Y is up, a camera or character that is not turned looks along -Z.
+Metres, Y is up. A camera looks along its -Z; a character and its model face their +Z, so one that is not turned looks along +Z.
 
 ## Mistakes agents make
 

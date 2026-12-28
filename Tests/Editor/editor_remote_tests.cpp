@@ -13,6 +13,7 @@
 #include <engine/editor/PropertyMeta.hpp>
 #include <engine/editor/RemoteTools.hpp>
 #include <engine/gameplay/game.h>
+#include <engine/remote/guide.h>
 #include <engine/remote/jsonrpc.h>
 #include <engine/remote/pipe.h>
 #include <engine/remote/png.h>
@@ -120,6 +121,29 @@ std::uint64_t count(const Json &value) { return std::uint64_t(value.as_integer()
 } // namespace
 
 // ---- The read tools ----
+
+// Milestone 14, slice T3: a client of the pipe itself gets the guide too, with no project open and in Play, and nothing changes by it.
+ENGINE_TEST(the_editor_answers_the_guide_as_the_relay_does)
+{
+	EditorSession s;
+	RemoteHost host;
+	RemoteTools tools(s, host);
+	const auto asked = [&](const std::string &about) {
+		const auto result = tools.call("guide", about.empty() ? Json::object() : Json::object({{"about", about}}));
+		ENGINE_CHECK(!result.is_error);
+		ENGINE_REQUIRE(result.content.size() == 1);
+		ENGINE_CHECK_EQ(result.content[0].text, remote::guide::answer(about, package::program_folder()));
+		return result.content[0].text;
+	};
+	ENGINE_CHECK(mentions(asked(""), "- `triggers`: "));
+	const auto steps = s.commands().undo_size();
+	ENGINE_REQUIRE(s.play());
+	ENGINE_CHECK(mentions(asked("engine.game.win"), "`engine.game.win()`"));
+	ENGINE_CHECK(mentions(asked("phisics"), "The nearest topics:\n- `physics`: "));
+	ENGINE_CHECK(mentions(asked("nonsense word"), "No topic is near it. All of them:\n- `basics`: "));
+	s.stop();
+	ENGINE_CHECK_EQ(s.commands().undo_size(), steps);
+}
 
 ENGINE_TEST(editor_status_says_what_is_open)
 {

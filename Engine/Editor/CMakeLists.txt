@@ -52,8 +52,8 @@ if(NOT TARGET engine::runtime OR NOT TARGET engine::package)
 endif()
 # Package Project (Milestone 7) is engine::package's.
 target_link_libraries(engine_editor_session PUBLIC engine::runtime engine::package engine::renderer engine::physics_scene engine::assets engine::gameplay engine::effects engine::animation engine::scripting engine::script_world engine::script_debug)
-# The MCP bridge (Milestone 10): JSON, the tool table and the pipe; game_state is the headless runner's state JSON.
-target_link_libraries(engine_editor_session PUBLIC engine::remote engine_player_core)
+# The MCP bridge (Milestone 10): JSON, the tool table and the pipe; the guide's texts; game_state is the headless runner's state JSON.
+target_link_libraries(engine_editor_session PUBLIC engine::remote engine::guide engine_player_core)
 if(WIN32)
     target_link_libraries(engine_editor_session PRIVATE shell32 ole32) # The Recycle Bin (delete_scene); Documents (default_projects_folder).
 endif()

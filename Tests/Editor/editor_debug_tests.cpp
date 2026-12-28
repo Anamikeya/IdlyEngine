@@ -728,7 +728,7 @@ ENGINE_TEST(every_mcp_tool_works_or_is_refused_while_stopped)
 	g.play_to_stop();
 	Tools t(g.s);
 	const std::string id = std::to_string(a), refusal = "stopped at S:5; continue or stop first";
-	const std::map<std::string, std::string, std::less<>> works{{"editor_status", "{}"}, {"log_read", "{}"}, {"commands_list", "{}"}, {"scene_entities", "{}"},
+	const std::map<std::string, std::string, std::less<>> works{{"guide", R"({"about":"physics"})"}, {"editor_status", "{}"}, {"log_read", "{}"}, {"commands_list", "{}"}, {"scene_entities", "{}"},
 		{"entity_get", "{\"id\":" + id + "}"}, {"instances_get", "{\"id\":" + id + "}"}, {"select", "{\"ids\":[" + id + "]}"}, {"assets_list", "{}"},
 		{"asset_info", R"({"asset":"Scripts/S.lua"})"}, {"script_read", R"({"asset":"Scripts/S.lua"})"},
 		{"script_check", R"({"asset":"Scripts/S.lua","text":"return {}"})"}, {"scripts_check", "{}"}, {"game_state", "{}"}, {"script_profile", "{}"}, {"tests_run", "{}"},

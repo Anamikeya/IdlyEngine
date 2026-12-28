@@ -331,11 +331,13 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
 
 ### Remote control for AI agents (`Engine/Remote`)
 
-- JSON writer and strict reader, PNG encoding, JSON-RPC 2.0, a table of 33 MCP tools with input schemas [M10; the two for instance sets M12].
+- JSON writer and strict reader, PNG encoding, JSON-RPC 2.0, a table of 41 MCP tools with input schemas [M10; the two for instance sets M12;
+  `script_profile`, `scripts_check` and the four `debug_*` M13; `tests_run` and `guide` M14].
 - `engine_mcp.exe` relay: stdio to the editor's named pipe `\\.\pipe\GameEngine.Editor.<pid>`, current user only,
   no remote clients, one client; discovery files in `%LOCALAPPDATA%\GameEngine\mcp` [M10].
-- Tools for the editor, scene, assets, scripts, Play and the view; each change one undo step `MCP: <what>`; changes
-  wait up to 2 s while the user is busy [M10].
+- `guide`: how to build with the engine, by topic, word, Lua function or tool, from text built in; no editor needed [M14].
+- Tools for the editor, scene, assets, scripts, Play and the view; each change to the scene or a material one undo step
+  `MCP: <what>`, files written none; changes wait up to 2 s while the user is busy [M10].
 - Graphs through `script_read`, `script_check` (with `missing_clips`), `script_write`, `asset_assign`; elevated
   editor message [M11].
 - Claude Code built a platform, ramp and door and won Third Person through MCP (M10 on 2026-12-14, again in M11).

@@ -1,5 +1,6 @@
 #include <engine/runtime/project_templates.h>
 
+#include <engine/core/PowerShell.hpp>
 #include <engine/runtime/project_settings.h>
 
 #include <algorithm>
@@ -142,24 +143,6 @@ std::string generic(const fs::path &path)
 	return std::string(reinterpret_cast<const char *>(text.data()), text.size());
 }
 
-// How PowerShell starts a program: & 'D:/a folder/it''s here/program.exe'. It ends a text in single quotes at a curly
-// one too (U+2018 to U+201B, in UTF-8 E2 80 98 to 9B), so those are written twice like the straight one.
-std::string powershell_command(const fs::path &program)
-{
-	const std::string path = generic(program);
-	std::string command = "& '";
-	for (std::size_t at = 0; at < path.size();) {
-		const bool curly = path.compare(at, 2, "\xe2\x80") == 0 && at + 2 < path.size() && path[at + 2] >= '\x98' && path[at + 2] <= '\x9b';
-		const std::string piece = path.substr(at, curly ? 3 : 1);
-		command += piece;
-		if (curly || piece == "'") {
-			command += piece;
-		}
-		at += piece.size();
-	}
-	return command + "'";
-}
-
 using Words = std::array<std::pair<std::string_view, std::string>, 6>;
 
 // `text` with each word replaced, in one pass, so that a project named "@DOCS@" stays that.
@@ -193,8 +176,8 @@ Result<std::vector<StarterFile>> read_starter_files(const ProjectTemplate &t, co
 	}
 	std::error_code ec;
 	const fs::path docs = (fs::absolute(t.starter, ec) / ".." / ".." / "docs").lexically_normal(), programs = mcp_relay.parent_path();
-	const Words words{{{"@NAME@", name}, {"@TEMPLATE@", t.name}, {"@ABOUT@", t.description}, {"@PLAYER@", powershell_command(programs / "engine_player.exe")},
-		{"@EDITOR@", powershell_command(programs / "engine_editor.exe")}, {"@DOCS@", generic(docs)}}};
+	const Words words{{{"@NAME@", name}, {"@TEMPLATE@", t.name}, {"@ABOUT@", t.description}, {"@PLAYER@", powershell_command(generic(programs / "engine_player.exe"))},
+		{"@EDITOR@", powershell_command(generic(programs / "engine_editor.exe"))}, {"@DOCS@", generic(docs)}}};
 	std::vector<std::pair<fs::path, fs::path>> files; // From, and its path in the project.
 	for (fs::directory_iterator it(t.starter, ec), end; !ec && it != end; it.increment(ec)) {
 		if (it->is_regular_file(ec)) {

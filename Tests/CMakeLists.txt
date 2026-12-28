@@ -94,7 +94,7 @@ if(TARGET engine::scripting)
 		gameengine_add_test_executable(script_stub_tests
 			LABELS scripting unit
 			SOURCES Scripting/script_stub_tests.cpp
-			LIBRARIES engine::scripting engine::script_check)
+			LIBRARIES engine::scripting engine::script_check engine::guide)
 		target_compile_definitions(script_stub_tests PRIVATE "GAMEENGINE_TEST_LUA_STUBS=\"${CMAKE_SOURCE_DIR}/docs/lua/engine.lua\""
 			"GAMEENGINE_TEST_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
 		# The script checker (Milestone 13), against Lua's own compiler: reads the source tree and, where it is there, the
@@ -416,6 +416,18 @@ if(TARGET engine_editor_session)
 			add_dependencies(project_template_tests engine_editor engine_mcp)
 			target_compile_definitions(project_template_tests PRIVATE GAMEENGINE_HAVE_PROGRAMS=1)
 		endif()
+	endif()
+	# Everything the MCP tool `guide` answers (Milestone 14, slice T3): its names against what exists, its examples run, through
+	# engine_mcp and a hidden editor where they are calls.
+	if(TARGET player_kit AND TARGET engine_editor AND TARGET engine_mcp)
+		gameengine_add_test_executable(agent_guide_tests
+			TIMEOUT 180
+			LABELS editor scripting unit
+			SOURCES Editor/agent_guide_tests.cpp
+			LIBRARIES engine_editor_session engine::guide)
+		target_include_directories(agent_guide_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Remote")
+		target_compile_definitions(agent_guide_tests PRIVATE "GAMEENGINE_TEST_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
+		add_dependencies(agent_guide_tests player_kit engine_editor engine_mcp)
 	endif()
 	gameengine_add_test_executable(editor_scene_file_tests
 		LABELS editor unit

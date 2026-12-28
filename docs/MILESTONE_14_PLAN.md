@@ -1134,6 +1134,25 @@ Done. What a new project has: `docs/MCP.md`, "In a new project". Figures: `docs/
 - **Tests:** 11 new; all 1507 pass with no compiler warning on Windows or Android (built, not run on the phone). JSON, scenes and the three packs unchanged.
 - **For T3:** the guide can name the tool that answers questions, in its table of tools and under "More". `CLAUDE.md` does not speak of `Templates/Starter` yet: T3 adds it.
 
+### Slice T3, 2026-12-28: the guide over MCP
+
+Done. What it answers: `docs/MCP.md`, "The guide". Figures: `docs/evidence/m14-agent-guide/README.md`.
+
+- **Built:** the tool `guide`, the 41st. Asked for a topic, a word, a Lua function or a tool it gives a short text with an example; asked nothing, the 27 topics. The texts are `docs/guide/topics.md`, one line of Lua for each of 120 names and one call of
+  every tool, with signatures from `docs/lua/engine.lua`, all built into the programs. A misspelled word gives the three nearest topics and Lua names spelled nearly so; a word like none it knows, every topic.
+- **The relay answers it itself,** so it works without an editor; the editor has the same for a client of its pipe, also while a script is stopped. The player does not hold it.
+- **Every name and example in it is tried,** not its sentences: each line of Lua is checked and run, each tool called through the relay in a hidden editor, and what the topics' examples build in a new Third Person project is played by 16 script tests. Each name, switch and call in an answer is looked up.
+  38 ways to break it, 38 noticed. **No target of the row is missed.**
+- **Mended after a review:** the first version said a character that is not turned looks along -Z (it is +Z; T2's starter guide had it too), hardly named the engine's behaviors, and led words such as "drawer" and "lamp" astray. Now a test walks and
+  compares, the topics `behaviors`, `shooter`, `lights` and `models` are new, and every behavior must be named. `pickup` and `weapon` serve only the first-person `player`; the guide says so.
+- **Mended:** the relay told every client that every change is one undo step. That is true for the scene and a material's values; `scene_save`, `script_write` and `material_create` write files, which undo does not bring back. The instructions, the tools'
+  descriptions, `docs/MCP.md`, the starter guide and Third Person's `README.md` say so now.
+- **Found by trying the examples:** `Game.project` takes no comments, so the file of an example stands beside its fence and not in it; a trigger tells nothing, and no error, unless both colliders have `events` on, which Third Person's Player has not;
+  no tool writes an effect or a script test, nor makes an open editor look for new files.
+- **`CLAUDE.md`** speaks of T1 to T3 and of what slices 0 to 1c left out.
+- **Not tried:** an AI agent working with the guide. Whether its sentences are right beyond names and examples was checked by reading code and trying the tools, so a new sentence needs the same.
+- **Tests:** 16 new; all 1523 pass with no compiler warning on Windows or Android (built, not run on the phone). JSON, scenes and the three packs unchanged.
+
 **Not checked while drafting:** everything marked reasoned; the seat, grip and point numbers of the examples (only the drawer's reach was worked out from the clips); the
 encoder's speed and quality; what is really inside the paid clip libraries, and whether the second library's joints have our mannequin's names; and
 the lines Milestone 13's debugger is changing now. (Slice 0 has since measured which formats the phone and the PC offer, what the outline costs on the phone and how much memory one app may use there, and slice 1b where the lean of `PickUp_Table` is: above.)

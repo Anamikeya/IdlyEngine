@@ -11,6 +11,15 @@ namespace {
 
 // Every tool of plan section 2.3. Slice 2 ran the read tools, slice 3 the rest; all run now.
 constexpr std::array tools{
+    // ---- Guide (Milestone 14, slice T3): the relay answers it itself, with or without an editor ----
+    ToolSpec{"guide", "Guide",
+             "How to build a game with this engine: a short answer with an example, for a topic or a word (\"triggers\", \"door\"), a Lua "
+             "function (\"engine.raycast\", with its signature) or a tool (\"entity_set\"). Ask before guessing a name. With nothing asked it "
+             "lists the topics. Works without an open editor.",
+             R"({"type":"object","properties":{)"
+             R"("about":{"type":"string","description":"The topic, word, Lua function or tool."})"
+             R"(},"additionalProperties":false})",
+             false, true},
     // ---- Editor ----
     ToolSpec{"editor_status", "Editor",
              "What the editor has open and is doing: the project, the scene and its file, unsaved changes, the play state "
@@ -149,7 +158,7 @@ constexpr std::array tools{
              true, true},
     ToolSpec{"scene_save", "Scene",
              "Saves the open scene to its file, or to another scene file of the project. Overwriting a file other than the "
-             "open scene's needs confirm: true.",
+             "open scene's needs confirm: true. Writing a file is not an undo step, and it saves the user's unsaved changes too.",
              R"({"type":"object","properties":{)"
              R"("scene":{"type":"string","description":"Save as this scene of the project instead."},)"
              R"("confirm":{"type":"boolean","description":"Overwrite an existing file."})"
@@ -182,7 +191,7 @@ constexpr std::array tools{
              R"(},"required":["entity","asset"],"additionalProperties":false})",
              true, true},
     ToolSpec{"material_create", "Assets",
-             "Creates a material file under materials/ and returns its path and id.",
+             "Creates a material file under materials/ and returns its path and id. A new file, not an undo step.",
              R"({"type":"object","properties":{)"
              R"("name":{"type":"string","description":"The file's name, without .material."},)"
              R"("text":{"type":"string","description":"Values as the .material file holds them, one \"key value\" a line."})"
@@ -226,7 +235,7 @@ constexpr std::array tools{
              "script_check gives them) do not stop the save. An animation graph's "
              "text is checked and saved the same way, and the animators using it start it again from the next frame. "
              "Overwriting an existing file needs confirm: true (its old text comes back in the result); a new "
-             "Scripts/<name>.lua or <folder>/<name>.animgraph is created.",
+             "Scripts/<name>.lua or <folder>/<name>.animgraph is created. Writing a file is not an undo step.",
              R"({"type":"object","properties":{)"
              R"("asset":{"type":"string","description":"The script's or graph's path or hex id."},)"
              R"("text":{"type":"string","description":"The new text."},)"
@@ -436,7 +445,7 @@ Json tool_list() {
     Json list = Json::array();
     for (const auto &tool : tools) {
         Json annotations = Json::object({{"readOnlyHint", !tool.changes}, {"openWorldHint", false}});
-        // Every scene change is one undo step; saving a scene or a script writes over a file, and needs confirm: true.
+        // Every scene change is one undo step. Saving a scene or a script writes over a file, which undo does not bring back.
         if (tool.changes) annotations.set("destructiveHint", tool.name == "scene_save" || tool.name == "script_write");
         list.push(Json::object({{"name", tool.name},
                                 {"description", tool.ready ? std::string(tool.description) : std::string(tool.description) + " (Not available yet in this build.)"},

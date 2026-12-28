@@ -10,7 +10,7 @@ Claude Code --stdio--> engine_mcp.exe --named pipe--> engine_editor.exe (--mcp, 
 ```
 
 - `engine_mcp.exe` is the MCP server the client starts. It speaks MCP's stdio transport (JSON-RPC 2.0, one message a
-  line), answers `initialize`, `ping` and `tools/list` itself, and forwards each `tools/call` to the editor. Only
+  line), answers `initialize`, `ping`, `tools/list` and the tool `guide` itself, and forwards every other `tools/call` to the editor. Only
   protocol goes to its stdout; what it says goes to stderr.
 - The editor runs the tools, on its main thread between frames, so a call never races the UI. You keep your own editor
   window; the client works in the same scene you see.
@@ -99,7 +99,7 @@ started in the new project's folder finds the relay wherever the project was mad
    play to the goal with `game_input` and show me a capture". The project's `README.md` has more, and what is where in
    the level.
 
-Each change is an undo step named `MCP: ...`. After saving, `tests_run` plays the project's own tests (`Tests/level.test`) and
+Each change to the scene is an undo step named `MCP: ...`; saving, and writing a script, are not. After saving, `tests_run` plays the project's own tests (`Tests/level.test`) and
 says what a change broke. The project's `Tests/walk_to_goal.txt` is a recorded walk to the goal for
 `engine_player --headless` (`docs/PLAYER.md`): rerun it after a change to see that the goal is still reached
 (`"phase":"won"` in the last state line). `--input` is a path from the current folder, not from the project, so run it
@@ -128,6 +128,7 @@ sentence saying why; an unknown tool or a broken message is a JSON-RPC error.
 
 | Group | Tool | What it does |
 |---|---|---|
+| Guide | `guide` | How to build something with the engine: a short answer with an example, for a topic or a word (`about`: "triggers", "door"), a Lua function ("engine.raycast", with its signature) or a tool ("entity_set"). With nothing asked it lists the topics. Works without an editor, and while a script is stopped ("The guide", below) |
 | Editor | `editor_status` | The project, the scene and its file, unsaved changes, play state and tick, entity count, selection (and `selected_instances`, when some instances of a set are selected by themselves: the set's id, how many, and the first 100 indices), the latest undo steps, whether the user is busy, and `memory`, in bytes: `decoded_assets` in main memory, and from an editor that draws `gpu` with its parts (`gpu_textures`, `gpu_meshes`, `gpu_targets`, `gpu_other`), the ten `largest` assets on the GPU and the `texture_formats` the graphics card takes |
 | | `log_read` | The Message Log from a `cursor` (each line has a sequence number; pass back the `cursor` returned), at most `limit` lines; lines that dropped out of the log are counted as `dropped`. Also the script errors since Play began, with their text. Limits reached with no error are `warning` lines, each once: the oldest undo step dropped (Undo History keeps 128 scene changes, and 128 each of material, effect and clip event edits; said once per kind), and in Play `Game: ...` for the horde full, clip events dropped and slow motion (Milestone 12, fix F5) |
 | | `commands_list` | The editor's commands: id, label, category, shortcut, whether each can run now, toggles that are on, and whether `command_run` takes it (`"allowed"` or `"refused: <why>"`); `filter` by text |
@@ -318,10 +319,10 @@ stop
   busy" and changes nothing. A call that waits holds the client's later calls, so they still run in the order sent.
   Tools that only read answer at once, with `busy` in `editor_status`; only `tests_run` changes nothing and waits too, as the
   editor stands still while it runs.
-- **Every change can be taken back.** Each change to the scene or a material is one step in Undo History named
-  `MCP: <what>`, and the Message Log gets a line for every change, save, Play control and undo. Opening a scene over
+- **Changes to the scene and to materials can be taken back; files written cannot.** Each change to the scene or to a
+  material's values is one step in Undo History named `MCP: <what>`, and the Message Log gets a line for every change, save, Play control and undo. Opening a scene over
   unsaved changes and overwriting a file (a scene other than the open one's, an existing script) need `confirm: true`.
-  Saving a scene or a script writes a file and is not an undo step; `script_write` returns the text it replaced. Nothing
+  Saving a scene or a script and making a material write a file and are no undo step; `script_write` returns the text it replaced. Nothing
   deletes a file. In Play, changes to the scene go to the running game and are gone at Stop, and the result says so;
   `material_set` is refused in Play, and `command_run` says that what it changed in files stays.
 - **A failed change changes nothing.** Each change is checked whole and made with one command or one batch, so a
@@ -349,6 +350,31 @@ id, and script links (`e <id>`) stay right. After an undo, a new entity gets a n
 "\"id\" must be an integer"); the relay passes such numbers on unchanged. Only entity ids take whole numbers past 2^63 - 1 (their schemas' `maximum` is
 18446744073709551615); every other integer argument (`index`, `slot`, `cursor`...) refuses one, "must be at most
 9223372036854775807".
+
+## The guide
+
+`guide` answers from text that is built into `engine_mcp.exe` and the editor: no network, no language model, no project. The relay
+answers it itself, so an assistant that has no open editor can ask too. The same question always gets the same answer.
+
+| Asked | Answered |
+|---|---|
+| nothing | The topics, a line each, and Lua's tables and types |
+| a topic or a word (`triggers`, `zone`, `door`) | The topic, with an example |
+| a Lua function, field, event, table or type (`engine.raycast`, `raycast`, `on_hit`, `Entity`) | Its signature, what it does and a line that uses it; of a table or type, everything in it |
+| a tool (`entity_set`) | Its arguments and a call that works in a new Third Person project; where it holds that project's ids, the answer says so |
+| several words (`notice when the player enters a zone`) | The topic with the most to do with them, and the names of the next ones |
+| a word spelled nearly like one it knows (`phisics`) | The three nearest topics, and Lua names spelled nearly so |
+| anything else | That there is nothing, and every topic |
+
+It is for looking up: it does not read the project, and it says only what is in these files, which are built in:
+
+- `docs/guide/topics.md`: the topics. Its first lines say how a section is written.
+- `docs/guide/functions.txt`: one line of Lua for every name; the signatures and descriptions come from `docs/lua/engine.lua`.
+- `docs/guide/calls.txt`: one call of every tool; the descriptions come from the tool table.
+
+A new binding needs a line in `functions.txt`, a new tool one in `calls.txt`, and a new behavior a place in a topic: `agent_guide_tests` fails without. It also checks that
+every name and tool in an answer exists and every switch is one of the program named before it, runs every line of Lua, makes every call through the relay in a hidden editor on a new Third Person
+project, and plays what the topics' examples built there. It cannot tell whether a sentence is right: read the code before you write one.
 
 ## Testing
 

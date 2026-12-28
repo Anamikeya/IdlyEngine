@@ -1,0 +1,40 @@
+a tool that is not there: agent_guide_tests.every_name_in_an_answer_exists
+a function that is not there: agent_guide_tests.every_name_in_an_answer_exists
+a function misspelled outside quote marks: agent_guide_tests.every_name_in_an_answer_exists
+a switch that is not there: agent_guide_tests.every_name_in_an_answer_exists
+a component that is not there: agent_guide_tests.every_name_in_an_answer_exists
+a behavior key that is not there: agent_guide_tests.every_name_in_an_answer_exists
+a topic that is not there: agent_guide_tests.every_name_in_an_answer_exists
+a word of a file that is not there: agent_guide_tests.every_name_in_an_answer_exists
+an example names an entity that is not the one it means: agent_guide_tests.the_topics_examples_work_as_written
+an example call with an argument the tool does not have: agent_guide_tests.every_name_in_an_answer_exists, agent_guide_tests.the_topics_examples_work_as_written
+a component property that is not there: agent_guide_tests.the_topics_examples_work_as_written
+a script with a misspelled field: agent_guide_tests.the_topics_examples_work_as_written
+a script that runs and does not do what it says: agent_guide_tests.the_topics_examples_work_as_written
+an example scene with a wrong count: agent_guide_tests.the_topics_examples_work_as_written
+an example graph with a clip the model does not have: agent_guide_tests.the_topics_examples_work_as_written
+an example effect that does not read: agent_guide_tests.the_topics_examples_work_as_written
+an example test that fails: agent_guide_tests.the_topics_examples_work_as_written
+a command with its folders turned round: agent_guide_tests.the_topics_examples_work_as_written
+a word that stands for two topics: agent_guide_tests.the_guide_s_texts_are_read_whole_and_its_answers_are_short, agent_guide_tests.what_is_asked_finds_its_answer
+a switch of the other program: agent_guide_tests.every_name_in_an_answer_exists
+a behavior that no topic names: agent_guide_tests.every_behavior_is_told_of
+a character that faces the other way, in words: agent_guide_tests.ahead_is_where_a_character_walks_and_a_camera_looks
+a lift that goes somewhere else: agent_guide_tests.the_topics_examples_work_as_written
+words of a house that lead nowhere: agent_guide_tests.what_is_asked_finds_its_answer
+a character that faces the other way, in Lua: agent_guide_tests.ahead_is_where_a_character_walks_and_a_camera_looks
+a function without an example: agent_guide_tests.every_lua_name_and_every_tool_has_an_example
+an example that fails when it runs: agent_guide_tests.every_line_of_lua_is_checked_and_runs
+an example of something else: agent_guide_tests.every_line_of_lua_is_checked_and_runs
+a tool without a call: agent_guide_tests.every_lua_name_and_every_tool_has_an_example, agent_guide_tests.every_name_in_an_answer_exists, agent_guide_tests.one_call_of_every_tool_works_as_the_guide_shows_it
+a call with a wrong value: agent_guide_tests.every_lua_name_and_every_tool_has_an_example, agent_guide_tests.every_name_in_an_answer_exists, agent_guide_tests.one_call_of_every_tool_works_as_the_guide_shows_it
+optional parameters are not marked: script_stub_tests.the_guide_knows_every_function_with_its_parameters, remote_tests.relay_answers_the_guide_without_an_editor
+an unknown word gives nothing: remote_tests.relay_answers_the_guide_without_an_editor, agent_guide_tests.an_unknown_word_gives_the_nearest_topics
+three topics at random for a word like none of them: agent_guide_tests.an_unknown_word_gives_the_nearest_topics
+a tool does not say whose ids it shows: agent_guide_tests.an_example_that_fits_one_project_says_so
+an invented function is taken for a near one: agent_guide_tests.an_unknown_word_gives_the_nearest_topics
+the relay asks the editor: remote_tests.relay_answers_the_guide_without_an_editor
+the instructions say again that every change can be undone: remote_tests.relay_answers_the_handshake_and_lists_the_tools
+the guide counts as a change: remote_tests.tool_table_has_every_tool_of_the_plan_once
+as it is: every case passes
+38 of 38 noticed

@@ -10,6 +10,8 @@
 #include <engine/player/headless.h>
 #include <engine/player/script_test.h>
 #include <engine/player/run_logs.h>
+#include <engine/package/package.h>
+#include <engine/remote/guide.h>
 #include <engine/remote/jsonrpc.h>
 #include <engine/remote/pipe.h>
 #include <engine/remote/png.h>
@@ -2312,6 +2314,10 @@ ToolResult RemoteTools::call(std::string_view name, const Json &arguments) {
 
 ToolResult RemoteTools::dispatch(std::string_view name, const Json &args) {
     Tools tools{session_, host_};
+    if (name == "guide") { // For a client of the pipe itself: the relay answers without asking the editor.
+        const Json *about = args.find("about");
+        return ToolResult::text(remote::guide::answer(about ? about->as_string() : std::string(), package::program_folder()));
+    }
     if (name == "editor_status") return tools.editor_status();
     if (name == "log_read") return tools.log_read(args);
     if (name == "commands_list") return tools.commands_list(args);

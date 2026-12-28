@@ -1,0 +1,9 @@
+CPU load before 23 %
+first answer of a new relay, ms, 5 relays: median 0.30, most 0.31
+asked | questions | bytes, median and most | ms, median and most of the medians of 5
+topics | 27 | 1099, 1535 | 0.055, 0.072
+Lua names | 120 | 142, 1586 | 0.043, 0.067
+tools | 41 | 380, 1160 | 0.040, 0.063
+unknown words | 3 | 1545, 1612 | 0.501, 5.963
+nothing asked | 1 | 1831, 1831 | 0.045, 0.045
+CPU load after 70 %

@@ -2,7 +2,7 @@
 
     python -I docs/evidence/m14-agent-start/break_guide.py <build folder>
 
-Changes to Templates/Starter and the sample's README are read at run time; those to project_templates.cpp are built first. Each is taken back, also
+Changes to Templates/Starter and the sample's README are read at run time; those to the C++ files are built first. Each is taken back, also
 when the script is stopped. Do not work on these files meanwhile. Exit code 1 when a change went unnoticed."""
 import os
 import re
@@ -12,6 +12,7 @@ import sys
 repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 build = os.path.abspath(sys.argv[1])
 guide, code = 'Templates/Starter/AGENTS.md.in', 'Engine/Runtime/src/project_templates.cpp'
+quoting = 'Engine/Core/include/engine/core/PowerShell.hpp'  # Out of project_templates.cpp since slice T3, which uses it too.
 readme = 'Samples/PhysicsShooter/README.md'
 changes = [
     (guide, 'a switch the player does not have', '--state-every', None),
@@ -36,8 +37,8 @@ changes = [
     (readme, "the sample's README leaves out the Horde template's level", '`horde_arena.scene`', '`horde.scene`'),
     (code, "a template's own files are replaced", 'if (fs::exists(t.project / relative, ec)) {', 'if (false) {'),
     (code, 'the list of functions is put among the assets', 'fs::path("EngineApi")', 'fs::path("Assets/EngineApi")'),
-    (code, 'a quote in a path is not doubled', "if (curly || piece == \"'\") {", 'if (curly) {'),
-    (code, 'a curly quote in a path is not doubled', "if (curly || piece == \"'\") {", 'if (piece == "\'") {'),
+    (quoting, 'a quote in a path is not doubled', "if (curly || piece == \"'\") {", 'if (curly) {'),
+    (quoting, 'a curly quote in a path is not doubled', "if (curly || piece == \"'\") {", 'if (piece == "\'") {'),
     (code, 'the project is begun before the starter files are read', '\tconst auto starter = read_starter_files(', '\tfs::create_directories(target / "Assets", ec);\n\tconst auto starter = read_starter_files('),
     (code, 'names are filled in too', 'at += word->first.size();', 'at += word->first.size(); if (word->first == "@NAME@") return fill_in(out + text.substr(at), words);'),
     (code, 'no Saved folder', 'fs::create_directories(target / "Saved", ec); ec', 'ec'),
@@ -54,7 +55,8 @@ def write(name, text):
         f.write(text)
 
 
-assert [c[0] == code for c in changes] == sorted(c[0] == code for c in changes)  # Those that build come last: their program stays until the next build.
+built_ones = (code, quoting)
+assert [c[0] in built_ones for c in changes] == sorted(c[0] in built_ones for c in changes)  # Those that build come last: their program stays until the next build.
 texts = {name: read(name) for name, *_ in changes}
 
 
@@ -76,7 +78,7 @@ try:
             assert old in texts[name], (what, old)
             broken = texts[name].replace(old, new, -1 if name == readme else 1)
         write(name, broken)
-        failed, log = run_tests(name == code)
+        failed, log = run_tests(name in built_ones)
         write(name, texts[name])
         said = 'DID NOT BUILD\n' + log if failed is None else ', '.join(failed) or 'NOT NOTICED'
         missed += not failed

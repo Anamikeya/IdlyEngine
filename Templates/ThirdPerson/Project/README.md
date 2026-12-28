@@ -71,8 +71,8 @@ editor that has this project open (the engine's `docs/MCP.md`).
    - "Add a door across the corridor that slides open when the Player comes within 3 m: a script on the door."
    - "Move the goal to the top of the new platform, then play to it with game_input and show me a capture."
 
-   Every change the assistant makes is a named undo step (`MCP: Create Platform`...), so **Edit > Undo** takes it back;
-   it saves only when asked (`scene_save`). It can play the game in your editor (`play`, `game_input`,
+   Every change the assistant makes to the level is a named undo step (`MCP: Create Platform`...), so **Edit > Undo** takes it
+   back; the scripts it writes are files, which undo does not change. It saves the level only when asked (`scene_save`). It can play the game in your editor (`play`, `game_input`,
    `game_state`) and look at it (`viewport_capture`).
 5. Afterwards, ask it to save and to run the tests (`tests_run`), and to add one for what it built.
 
