@@ -291,6 +291,7 @@ struct DesktopRenderer::Impl {
     std::map<uint32_t, GpuTexture> textures;
     std::vector<GpuMesh> retired_meshes; // Replaced this sync; freed once no object draws them.
     std::vector<Texture *> retired_textures;
+    TextureHandle ui_shown; // ui_picture()'s.
     std::vector<std::string> issues;
     // Filament's command stream (Milestone 12 limits, issue 1). Commands for its render thread go into a ring buffer,
     // and only when a batch is handed over (Engine::flush, or the end of a frame) does Filament check that the batch
@@ -1149,6 +1150,7 @@ struct DesktopRenderer::Impl {
         level_eye = level_view(frame.camera, viewport_height, level_bias);
         std::set<Key> live, live_crowds;
         std::set<uint32_t> used_meshes, used_textures;
+        if (ui_shown.index) used_textures.insert(ui_shown.index);
         std::set<Key> live_sets;
         std::set<uint32_t> used_rested;
         std::set<std::uint64_t> used_animations;
@@ -2038,6 +2040,15 @@ void DesktopRenderer::set_antialiasing(unsigned msaa_samples, bool fxaa) {
     view.setAntiAliasing(fxaa ? View::AntiAliasing::FXAA : View::AntiAliasing::NONE);
 }
 std::uint64_t DesktopRenderer::viewport_texture() const { return reinterpret_cast<std::uint64_t>(impl_->color); }
+DesktopRenderer::UiPicture DesktopRenderer::ui_picture(TextureHandle handle, const ResourceRegistry &registry) {
+    auto &p = *impl_;
+    if (p.ui_shown != handle) p.ui->let_go_of_pictures(); // The next render() destroys the one before.
+    p.ui_shown = handle;
+    std::set<uint32_t> used;
+    const auto *texture = p.image(handle, false, registry, used);
+    if (!texture) return {};
+    return {reinterpret_cast<std::uint64_t>(texture), unsigned(texture->getWidth()), unsigned(texture->getHeight())};
+}
 void DesktopRenderer::set_material_preview(MaterialHandle handle) { impl_->preview_material = handle; }
 std::uint64_t DesktopRenderer::preview_texture() const { return reinterpret_cast<std::uint64_t>(impl_->preview_color); }
 void DesktopRenderer::request_thumbnail(std::uint64_t key, MeshHandle mesh, MaterialHandle material) {

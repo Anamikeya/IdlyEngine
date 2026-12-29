@@ -136,6 +136,9 @@ public:
     // Draws one material on a sphere for the next render(); the token shows it in the UI. Zero handle: no preview.
     void set_material_preview(MaterialHandle);
     std::uint64_t preview_texture() const;
+    // An asset's picture for the UI, at once, and kept until another is asked for or none (a zero handle). Texture 0: there is none.
+    struct UiPicture { std::uint64_t texture = 0; unsigned width = 0, height = 0; };
+    UiPicture ui_picture(TextureHandle, const ResourceRegistry &);
     // ---- Thumbnails: small images kept on the GPU, by a key the host chooses ----
     // Draws a mesh with a material (builtin_lit: its own) during a later render(), one a frame. Replaces any older one.
     void request_thumbnail(std::uint64_t key, MeshHandle, MaterialHandle);

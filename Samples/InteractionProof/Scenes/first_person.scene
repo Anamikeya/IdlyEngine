@@ -1,4 +1,4 @@
-ENGINE_SCENE 8 81 80
+ENGINE_SCENE 8 93 92
 ENTITY 1 0 "Environment" 0 0 0 0 0 0 1 1 1 1
 ENTITY 2 0 "Sun" 0 20 0 -0.4144880622958475 0.29261871889070007 0.14271968522738726 0.8498264664139349 1 1 1
 ENTITY 3 0 "Floor" 0 -0.1 0 0 0 0 1 6.8 0.2 5.6
@@ -79,7 +79,19 @@ ENTITY 77 75 "Folder" 0 0.81 0.075 0 0 0 1 1 1 1
 ENTITY 78 77 "Folder Cover" 0 0 0 0 0 0 1 0.23 0.02 0.31
 ENTITY 79 0 "Player" 1.35 0 1 0 0 0 1 1 1 1
 ENTITY 80 79 "Eye" 0 1.62 0 0 0 0 1 1 1 1
-COMPONENTS 111
+ENTITY 81 77 "Folder Open" 0 0 0 0 0 0 1 1 1 1
+ENTITY 82 81 "Folder Back" 0 -0.006 0 0 0 0 1 0.23 0.008 0.31
+ENTITY 83 81 "Paper" 0 0 0 0 0 0 1 0.205 0.004 0.285
+ENTITY 84 81 "Writing" -0.05 0.0022 -0.115 0 0 0 1 0.07 0.0008 0.004
+ENTITY 85 81 "Writing" -0.005 0.0022 -0.073 0 0 0 1 0.16 0.0008 0.004
+ENTITY 86 81 "Writing" -0.01 0.0022 -0.052 0 0 0 1 0.15 0.0008 0.004
+ENTITY 87 81 "Writing" -0.005 0.0022 -0.031 0 0 0 1 0.16 0.0008 0.004
+ENTITY 88 81 "Writing" -0.06 0.0022 -0.01 0 0 0 1 0.05 0.0008 0.004
+ENTITY 89 81 "Writing" -0.005 0.0022 0.032 0 0 0 1 0.16 0.0008 0.004
+ENTITY 90 81 "Writing" -0.015 0.0022 0.053 0 0 0 1 0.14 0.0008 0.004
+ENTITY 91 81 "Writing" -0.005 0.0022 0.074 0 0 0 1 0.16 0.0008 0.004
+ENTITY 92 81 "Writing" -0.04 0.0022 0.095 0 0 0 1 0.09 0.0008 0.004
+COMPONENTS 122
 ENVIRONMENT 1 procedural - 0.32 0.5 0.82 0.78 0.84 0.92 0.45 0.4 0.34 26000 0 1 14.6 aces high 14 1 1
 BEHAVIOR 1 game_mode 1 time_limit 1000000
 LIGHT 2 directional 1 0.95 0.86 70000 10 25 35 1
@@ -191,3 +203,14 @@ COLLIDER 79 capsule 0 0.9 0 0 0 0 1 0.5 0.5 0.5 0.3 0.6 1000 0.8 0 0 0 184467440
 BEHAVIOR 79 player 4 walk_speed 1.5 sprint_speed 2.6 jump_speed 2.4 acceleration 18
 INTERACT 79 2d5316b96872538f "objects/mannequin.object" "" 0 0
 CAMERA 80 65 0.03 60 1
+MESH 82 cube 1 1 1 0.65 0 - - 2fb2db896ef3deb4 "materials/folder.material" 1 1
+MESH 83 cube 1 1 1 0.65 0 - - 4fb88e703f0285e0 "materials/paper.material" 1 1
+MESH 84 cube 1 1 1 0.65 0 - - 8fb6b7c194ab575c "materials/ink.material" 1 1
+MESH 85 cube 1 1 1 0.65 0 - - 8fb6b7c194ab575c "materials/ink.material" 1 1
+MESH 86 cube 1 1 1 0.65 0 - - 8fb6b7c194ab575c "materials/ink.material" 1 1
+MESH 87 cube 1 1 1 0.65 0 - - 8fb6b7c194ab575c "materials/ink.material" 1 1
+MESH 88 cube 1 1 1 0.65 0 - - 8fb6b7c194ab575c "materials/ink.material" 1 1
+MESH 89 cube 1 1 1 0.65 0 - - 8fb6b7c194ab575c "materials/ink.material" 1 1
+MESH 90 cube 1 1 1 0.65 0 - - 8fb6b7c194ab575c "materials/ink.material" 1 1
+MESH 91 cube 1 1 1 0.65 0 - - 8fb6b7c194ab575c "materials/ink.material" 1 1
+MESH 92 cube 1 1 1 0.65 0 - - 8fb6b7c194ab575c "materials/ink.material" 1 1

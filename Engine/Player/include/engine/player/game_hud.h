@@ -6,6 +6,7 @@
 #include <engine/gameplay/touch_controls.h>
 #include <imgui.h>
 #include <cfloat>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -58,6 +59,17 @@ struct InteractionHud {
     std::optional<ImVec2> at;                          // Where the target's focus is on the screen, when it is before the camera.
 };
 HudBox draw_interactions(ImDrawList *, ImVec2 origin, ImVec2 size, const gameplay::InteractionOffer &, const InteractionHud &);
+
+// The page somebody reads (Milestone 14, slice 3b), large: dark letters on paper, as large as the page has room for, with its number
+// and, where keys are named, what they do. Text far longer than about 900 characters gets small on a phone.
+struct HudPage {
+    std::optional<HudBox> room; // Where it may be, clear of a phone's buttons; none: the middle of the picture.
+    std::uint64_t picture = 0;  // For a page that is one: the renderer's token (page_picture.h), and its size in pixels.
+    ImVec2 picture_size{};
+};
+HudBox draw_page(ImDrawList *, ImVec2 origin, ImVec2 size, const gameplay::InteractionOffer &, const InteractionHud &, const HudPage & = {});
+// The room between the stick and the buttons that are there now, and the pause button.
+HudBox page_room(const gameplay::TouchControls &, ImVec2 origin, ImVec2 size);
 
 // Where the target of what can be done is on the screen; nothing without a target, or when it is behind the camera.
 std::optional<ImVec2> target_on_screen(const PlayerGame &, ImVec2 origin, ImVec2 size);

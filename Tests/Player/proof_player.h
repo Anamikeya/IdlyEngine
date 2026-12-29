@@ -75,6 +75,8 @@ public:
 	}
 
 	[[nodiscard]] player::PlayerGame& game() { return *game_; }
+	[[nodiscard]] std::size_t order_number() const { return next_; }
+	[[nodiscard]] std::size_t orders() const { return orders_.size(); }
 	[[nodiscard]] bool finished() const { return next_ >= orders_.size(); }
 	[[nodiscard]] bool gave_up() const { return gave_up_; }
 	// Where in the plan it gave up.

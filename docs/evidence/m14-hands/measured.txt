@@ -346,3 +346,251 @@ something in the hand before a free table nobody gets to: 0.0880 ms a tick, 0.73
 asking for a seat with a way round a chair and two tables: 0.146 ms
 [PASS] three_hundred_things_cost_less_than_a_fifth_of_a_millisecond_a_tick (32.36 ms)
 load %: 62 47 27 52 57
+
+== slice 3b, 2026-12-30: reading and remembering (interaction_tests, interaction_memory_tests.cpp) ==
+[PASS] pages_turn_with_keys_and_buttons_and_the_last_press_stops (11.37 ms)
+[PASS] put_down_and_a_push_stop_reading_and_a_double_press_does_nothing_more (6.17 ms)
+[PASS] a_reader_on_a_chair_stops_reading_first_and_then_gets_up (40.96 ms)
+[PASS] two_stays_end_by_every_way_out (64.56 ms)
+[PASS] the_other_hand_does_it_where_the_first_is_full (14.95 ms)
+[PASS] a_scene_nobody_touched_remembers_nothing (4.00 ms)
+[PASS] what_one_run_remembers_another_recalls (90.40 ms)
+remembered and recalled at 217 ticks; the book was at: "" "hand left" "in cabinet.inside"
+[PASS] remembered_in_the_middle_of_anything (513.02 ms)
+[PASS] remembered_while_reading_is_as_after_it (15.95 ms)
+[PASS] who_leaves_lays_what_they_hold_at_their_feet (7.72 ms)
+[PASS] names_values_and_places_that_are_gone_are_left_out (33.14 ms)
+[PASS] a_place_that_is_smaller_now_does_not_have_it (10.32 ms)
+[PASS] two_scenes_with_the_same_keys_keep_apart (16.92 ms)
+[PASS] a_drawer_opened_and_closed_again_is_erased (8.53 ms)
+== interaction_proof_tests ==
+read standing: palms 0.000 and 0.002 mm off over 35 ticks; 240 to 246 mm before the head and 220 to 227 mm below it, the page 4 degrees from the face, 42.9 mm at most in a tick on the way
+on the way its middle is never less than 219 mm below the head
+read seated: palms 0.000 and 0.000 mm off over 35 ticks; 226 to 229 mm before the head and 206 to 209 mm below it, the page 3 degrees from the face, 64.5 mm at most in a tick on the way
+on the way its middle is never less than 21 mm below the head
+[PASS] what_is_read_is_before_the_chest_in_both_hands (804.61 ms)
+[PASS] the_folder_is_read_standing_and_seated_by_every_device (2025.27 ms)
+remembered at "reading, seated": {"object.Scenes/third_person.chair.spot":"out","object.Scenes/third_person.folder.at":"hand left"}
+remembered at "reading, standing": {"object.Scenes/third_person.folder.at":"hand left"}
+remembered at "the way to reading": {"object.Scenes/third_person.folder.at":"hand left"}
+remembered at "the folder shut in the drawer": {"object.Scenes/third_person.folder.at":"in drawer.inside 0.15103184381843612 0.06499999999999995 -0.22000000000000058 0 0 0 1"}
+remembered at "the folder on the table, the door open, the light on": {"object.Scenes/third_person.door.door":"open","object.Scenes/third_person.folder.at":"in table.top 0.37674136182481105 0.76 0.24500000000000005 0 0 0 1","object.Scenes/third_person.hall_lamp.light":"on","object.Scenes/third_person.lamp.light":"on","object.Scenes/third_person.switch.light":"on"}
+[PASS] what_is_remembered_gives_the_same_json_in_another_run (2574.01 ms)
+palm: 1 tick a frame, close the drawer, left hand                  0.000 mm at most in 43 frames
+palm: 1 tick a frame, open the drawer, left hand                   0.000 mm at most in 43 frames
+palm: 1 tick a frame, pull the chair out, left hand                0.000 mm at most in 58 frames
+palm: 1 tick a frame, push the chair in, left hand                 0.000 mm at most in 58 frames
+palm: 3 ticks a frame, close the drawer, left hand                  0.000 mm at most in 42 frames
+palm: 3 ticks a frame, open the drawer, left hand                   0.000 mm at most in 45 frames
+palm: 3 ticks a frame, pull the chair out, left hand                0.000 mm at most in 58 frames
+palm: 3 ticks a frame, push the chair in, left hand                 0.000 mm at most in 57 frames
+palm: 1 tick a frame, close the drawer, right hand                 0.000 mm at most in 43 frames
+palm: 1 tick a frame, open the drawer, right hand                  0.000 mm at most in 43 frames
+palm: 1 tick a frame, pull the chair out, right hand               0.000 mm at most in 58 frames
+palm: 1 tick a frame, push the chair in, right hand                0.000 mm at most in 58 frames
+palm: 1 tick a frame, put the folder down, left hand               0.037 mm at most in 3 frames
+palm: 1 tick a frame, take the folder, left hand                   0.036 mm at most in 1 frames
+palm: 1 tick a frame, the folder, all the while it is held         0.037 mm at most in 2346 frames
+palm: 3 ticks a frame, close the drawer, right hand                 0.000 mm at most in 42 frames
+palm: 3 ticks a frame, open the drawer, right hand                  0.000 mm at most in 43 frames
+palm: 3 ticks a frame, pull the chair out, right hand               0.000 mm at most in 57 frames
+palm: 3 ticks a frame, push the chair in, right hand                0.000 mm at most in 57 frames
+palm: 3 ticks a frame, put the folder down, left hand               0.037 mm at most in 3 frames
+palm: 3 ticks a frame, take the folder, left hand                   0.036 mm at most in 2 frames
+palm: 3 ticks a frame, the folder, all the while it is held         0.037 mm at most in 2619 frames
+palm: 1 tick a frame, close the drawer, left hand                  0.000 mm at most in 43 frames
+palm: 1 tick a frame, close the drawer, right hand                 0.000 mm at most in 43 frames
+palm: 1 tick a frame, open the drawer, left hand                   0.000 mm at most in 43 frames
+palm: 1 tick a frame, open the drawer, right hand                  0.000 mm at most in 43 frames
+palm: 1 tick a frame, put the folder down, left hand               1.128 mm at most in 6 frames
+palm: 1 tick a frame, take the folder, left hand                   0.036 mm at most in 2 frames
+palm: 1 tick a frame, the folder, all the while it is held         0.037 mm at most in 1129 frames
+palm: 3 ticks a frame, close the drawer, left hand                  0.000 mm at most in 45 frames
+palm: 3 ticks a frame, close the drawer, right hand                 0.000 mm at most in 45 frames
+palm: 3 ticks a frame, open the drawer, left hand                   0.000 mm at most in 42 frames
+palm: 3 ticks a frame, open the drawer, right hand                  0.000 mm at most in 43 frames
+palm: 3 ticks a frame, put the folder down, left hand               0.037 mm at most in 6 frames
+palm: 3 ticks a frame, take the folder, left hand                   0.036 mm at most in 2 frames
+palm: 3 ticks a frame, the folder, all the while it is held         0.037 mm at most in 1219 frames
+palm: 1 tick a frame, close the door from the hall, right hand     0.000 mm at most in 120 frames
+palm: 1 tick a frame, close the door from the room, left hand      0.000 mm at most in 120 frames
+palm: 1 tick a frame, open the door from the hall, right hand      0.000 mm at most in 120 frames
+palm: 1 tick a frame, open the door from the room, left hand       0.000 mm at most in 120 frames
+palm: 1 tick a frame, turn the light off, left hand                0.029 mm at most in 3 frames
+palm: 1 tick a frame, turn the light on, left hand                 0.029 mm at most in 3 frames
+palm: 3 ticks a frame, close the door from the hall, right hand     0.000 mm at most in 120 frames
+palm: 3 ticks a frame, close the door from the room, left hand      0.000 mm at most in 120 frames
+palm: 3 ticks a frame, open the door from the hall, right hand      0.000 mm at most in 120 frames
+palm: 3 ticks a frame, open the door from the room, left hand       0.000 mm at most in 120 frames
+palm: 3 ticks a frame, turn the light off, left hand                0.029 mm at most in 3 frames
+palm: 3 ticks a frame, turn the light on, left hand                 0.029 mm at most in 3 frames
+palm: 1 tick a frame, close the door from the hall, right hand     0.000 mm at most in 120 frames
+palm: 1 tick a frame, close the door from the room, right hand     0.000 mm at most in 120 frames
+palm: 1 tick a frame, open the door from the hall, right hand      0.000 mm at most in 120 frames
+palm: 1 tick a frame, open the door from the room, right hand      0.000 mm at most in 120 frames
+palm: 1 tick a frame, take the folder, left hand                   0.036 mm at most in 1 frames
+palm: 1 tick a frame, the folder, all the while it is held         0.037 mm at most in 2003 frames
+palm: 1 tick a frame, turn the light off, right hand               0.029 mm at most in 3 frames
+palm: 1 tick a frame, turn the light on, right hand                0.029 mm at most in 3 frames
+palm: 3 ticks a frame, close the door from the hall, right hand     0.000 mm at most in 120 frames
+palm: 3 ticks a frame, close the door from the room, right hand     0.000 mm at most in 120 frames
+palm: 3 ticks a frame, open the door from the hall, right hand      0.000 mm at most in 120 frames
+palm: 3 ticks a frame, open the door from the room, right hand      0.000 mm at most in 120 frames
+palm: 3 ticks a frame, take the folder, left hand                   0.036 mm at most in 2 frames
+palm: 3 ticks a frame, the folder, all the while it is held         0.037 mm at most in 2276 frames
+palm: 3 ticks a frame, turn the light off, right hand               0.029 mm at most in 3 frames
+palm: 3 ticks a frame, turn the light on, right hand                0.029 mm at most in 3 frames
+[PASS] the_palm_stays_on_its_grip_while_things_move (10578.59 ms)
+inside Idle_Loop          2.3 mm a tick at most, a leg's joint 1.3
+inside Interact           66.6 mm a tick at most, a leg's joint 1.7
+inside Jog_Fwd_Loop       166.0 mm a tick at most, a leg's joint 166.0
+inside PickUp_Table       85.9 mm a tick at most, a leg's joint 5.9
+inside Sitting_Enter      30.3 mm a tick at most, a leg's joint 28.8
+inside Sitting_Exit       35.3 mm a tick at most, a leg's joint 35.3
+inside Sitting_Idle_Loop  0.5 mm a tick at most, a leg's joint 0.0
+inside Walk_Loop          57.1 mm a tick at most, a leg's joint 57.1
+no pop, rest: close the drawer       1.00 times 85.9 mm: DEF-f_pinky.02.L moved 85.7 mm, the body 0.0 (take)
+no pop, rest: get up                 1.21 times 35.3 mm: DEF-head moved 42.6 mm, the body 0.0 (rise)
+no pop, rest: open the drawer        1.08 times 85.9 mm: DEF-f_ring.03.L moved 93.1 mm, the body 0.0 (take)
+no pop, rest: push the chair in      1.00 times 85.9 mm: DEF-f_ring.03.L moved 85.7 mm, the body 0.0 (take)
+no pop, rest: sit down               1.29 times 30.3 mm: DEF-f_middle.03.R moved 39.0 mm, the body 0.0 (sit)
+no pop, rest: sit on the table       1.22 times 30.3 mm: DEF-f_middle.03.R moved 37.0 mm, the body 0.0 (sit)
+no pop, legs: close the drawer       0.77 times 67.0 mm: DEF-toe.R moved 76.5 mm, the body 25.0 (afterwards)
+no pop, legs: get up                 0.84 times 57.1 mm: DEF-toe.R moved 48.1 mm, the body 0.0 (step out)
+no pop, legs: open the drawer        0.64 times 57.1 mm: DEF-shin.R moved 45.8 mm, the body 9.4 (pull)
+no pop, legs: push the chair in      0.77 times 67.0 mm: DEF-toe.R moved 76.5 mm, the body 25.0 (afterwards)
+no pop, legs: sit down               0.97 times 57.1 mm: DEF-shin.L moved 62.3 mm, the body 6.9 (step in)
+no pop, legs: sit on the table       1.25 times 57.1 mm: DEF-shin.R moved 74.1 mm, the body 2.7 (step in)
+no pop, rest: close the door         1.09 times 85.9 mm: DEF-f_pinky.03.R moved 93.8 mm, the body 0.0 (take)
+no pop, rest: open the door          1.20 times 85.9 mm: DEF-f_pinky.03.R moved 102.9 mm, the body 0.0 (take)
+no pop, rest: turn the light off     1.00 times 66.6 mm: DEF-f_index.03.L moved 66.6 mm, the body 0.0 (take)
+no pop, rest: turn the light on      1.00 times 66.6 mm: DEF-f_index.03.L moved 66.6 mm, the body 0.0 (take)
+no pop, legs: close the door         1.30 times 57.1 mm: DEF-shin.R moved 77.0 mm, the body 2.8 (step up)
+no pop, legs: open the door          1.13 times 57.1 mm: DEF-shin.R moved 64.9 mm, the body 0.3 (step up)
+no pop, legs: turn the light off     0.64 times 57.1 mm: DEF-toe.R moved 37.8 mm, the body 1.2 (step up)
+no pop, legs: turn the light on      1.12 times 57.1 mm: DEF-shin.R moved 67.0 mm, the body 3.0 (step up)
+no pop, rest: close the drawer       1.17 times 85.9 mm: DEF-f_pinky.02.R moved 100.2 mm, the body 0.0 (take)
+no pop, rest: get up                 1.21 times 35.3 mm: DEF-head moved 42.6 mm, the body 0.0 (rise)
+no pop, rest: open the drawer        1.37 times 85.9 mm: DEF-f_ring.03.R moved 117.5 mm, the body 0.0 (take)
+no pop, rest: push the chair in      1.14 times 85.9 mm: DEF-f_ring.03.R moved 98.3 mm, the body 0.0 (take)
+no pop, rest: put the folder down    1.00 times 85.9 mm: DEF-f_ring.01.L moved 85.9 mm, the body 0.0 (pull)
+no pop, rest: sit down               1.29 times 30.3 mm: DEF-f_middle.03.R moved 39.0 mm, the body 0.0 (sit)
+no pop, rest: sit on the table       1.22 times 30.3 mm: DEF-f_middle.03.R moved 37.0 mm, the body 0.0 (sit)
+no pop, rest: take the folder        0.91 times 85.9 mm: DEF-f_ring.03.L moved 78.6 mm, the body 0.0 (take)
+no pop, legs: close the drawer       0.77 times 67.0 mm: DEF-toe.R moved 76.5 mm, the body 25.0 (afterwards)
+no pop, legs: get up                 0.84 times 57.1 mm: DEF-toe.R moved 48.1 mm, the body 0.0 (step out)
+no pop, legs: open the drawer        0.75 times 57.1 mm: DEF-shin.R moved 53.9 mm, the body 11.2 (pull)
+no pop, legs: push the chair in      0.77 times 67.0 mm: DEF-toe.R moved 69.1 mm, the body 17.2 (afterwards)
+no pop, legs: put the folder down    0.79 times 57.1 mm: DEF-toe.R moved 45.1 mm, the body 0.0 (step up)
+no pop, legs: sit down               0.97 times 57.1 mm: DEF-shin.L moved 62.3 mm, the body 6.9 (step in)
+no pop, legs: sit on the table       1.25 times 57.1 mm: DEF-shin.R moved 74.1 mm, the body 2.7 (step in)
+no pop, legs: take the folder        0.77 times 67.0 mm: DEF-toe.R moved 76.5 mm, the body 25.0 (afterwards)
+no pop, rest: close the drawer       1.36 times 85.9 mm: DEF-f_ring.03.R moved 117.1 mm, the body 0.0 (take)
+no pop, rest: open the drawer        1.37 times 85.9 mm: DEF-f_ring.03.R moved 117.5 mm, the body 0.0 (take)
+no pop, rest: put the folder down    1.01 times 85.9 mm: DEF-f_pinky.02.R moved 89.5 mm, the body 2.7 (step up)
+no pop, rest: take the folder        0.91 times 85.9 mm: DEF-f_ring.03.L moved 78.6 mm, the body 0.0 (take)
+no pop, legs: close the drawer       0.77 times 67.0 mm: DEF-toe.R moved 76.5 mm, the body 25.0 (afterwards)
+no pop, legs: open the drawer        0.75 times 57.1 mm: DEF-shin.R moved 53.9 mm, the body 11.2 (pull)
+no pop, legs: put the folder down    1.02 times 57.1 mm: DEF-shin.R moved 60.8 mm, the body 2.7 (step up)
+no pop, legs: take the folder        0.77 times 67.0 mm: DEF-toe.R moved 76.5 mm, the body 25.0 (afterwards)
+no pop, rest: close the door         1.29 times 85.9 mm: DEF-f_ring.03.R moved 110.9 mm, the body 0.0 (take)
+no pop, rest: open the door          1.31 times 85.9 mm: DEF-f_ring.03.R moved 112.4 mm, the body 0.0 (take)
+no pop, rest: take the folder        0.91 times 85.9 mm: DEF-f_ring.03.L moved 78.6 mm, the body 0.0 (take)
+no pop, rest: turn the light off     1.00 times 66.6 mm: DEF-f_index.03.R moved 66.6 mm, the body 0.0 (take)
+no pop, rest: turn the light on      1.00 times 66.6 mm: DEF-f_index.03.R moved 66.6 mm, the body 0.0 (take)
+no pop, legs: close the door         1.30 times 57.1 mm: DEF-shin.R moved 77.2 mm, the body 3.1 (step up)
+no pop, legs: open the door          1.13 times 57.1 mm: DEF-shin.R moved 64.9 mm, the body 0.3 (step up)
+no pop, legs: take the folder        0.77 times 67.0 mm: DEF-toe.R moved 76.5 mm, the body 25.0 (afterwards)
+no pop, legs: turn the light off     0.73 times 67.0 mm: DEF-shin.R moved 49.0 mm, the body 0.0 (afterwards)
+no pop, legs: turn the light on      0.99 times 57.1 mm: DEF-toe.R moved 56.6 mm, the body 0.0 (step up)
+no pop, rest: get up                 0.92 times 35.3 mm: DEF-head moved 37.6 mm, the body 5.1 (rise)
+no pop, rest: sit down               1.29 times 30.3 mm: DEF-f_middle.03.R moved 39.0 mm, the body 0.0 (sit)
+no pop, rest: take the folder        0.91 times 85.9 mm: DEF-f_ring.03.L moved 78.6 mm, the body 0.0 (take)
+no pop, legs: get up                 0.83 times 57.1 mm: DEF-toe.R moved 47.4 mm, the body 0.0 (step out)
+no pop, legs: sit down               0.97 times 57.1 mm: DEF-shin.L moved 62.3 mm, the body 6.9 (step in)
+no pop, legs: take the folder        0.77 times 67.0 mm: DEF-toe.R moved 76.5 mm, the body 25.0 (afterwards)
+[PASS] no_joint_jumps_in_any_action (2603.98 ms)
+folder, third person, all the way round: 0.0 mm at most inside the furniture, over 2346 ticks
+folder: never nearer to the bones of a leg than 155.6 mm (sit on the table / sit, tick 2152)
+folder, third person, into the drawer: 0.0 mm at most inside the furniture, over 1129 ticks
+folder: never nearer to the bones of a leg than 173.2 mm (close the drawer / pull, tick 1288)
+folder, third person, through the door: 0.0 mm at most inside the furniture, over 2003 ticks
+folder: never nearer to the bones of a leg than 121.2 mm ( / , tick 1601)
+folder, third person, read: 0.0 mm at most inside the furniture, over 1535 ticks
+folder: never nearer to the bones of a leg than 173.2 mm (sit down / take, tick 575)
+folder, first person, all the way round: 0.0 mm at most inside the furniture, over 1966 ticks
+folder, first person, into the drawer: 0.0 mm at most inside the furniture, over 925 ticks
+folder, first person, through the door: 6.8 mm inside the door ( / , tick 861)
+folder, first person, through the door: 6.8 mm at most inside the furniture, over 1587 ticks
+folder, first person, read: 0.0 mm at most inside the furniture, over 1332 ticks
+[PASS] the_folder_goes_through_nothing (11631.22 ms)
+legs: chair in, with the folder            -12.8 mm into it at most (foot.L and chair front leg, sit down / sit, tick 899)
+legs: chair in, from behind on the right   -12.8 mm into it at most (foot.L and chair front leg, sit down / sit, tick 481)
+legs: chair in, from behind on the left    -12.8 mm into it at most (foot.L and chair front leg, sit down / sit, tick 525)
+legs: chair in, from the right             -12.8 mm into it at most (foot.L and chair front leg, sit down / sit, tick 467)
+legs: chair out, from the right            -12.8 mm into it at most (foot.L and chair front leg, sit down / sit, tick 568)
+legs: chair out, from close on its right   -12.8 mm into it at most (foot.L and chair front leg, sit down / sit, tick 578)
+legs: chair out, from the left             -12.8 mm into it at most (foot.L and chair front leg, sit down / sit, tick 551)
+[PASS] legs_go_through_neither_chair_nor_table (2624.89 ms)
+[PASS] a_page_fits_on_every_screen_and_leaves_the_phones_buttons_free (15.37 ms)
+== costs, three rounds; load % before: 7  7  7  7  7   ==
+301 things, one used: 0.0026 ms a tick, 0.1447 at most; asking for it 0.086 ms
+asking for a seat with a way round a chair and two tables: 0.147 ms
+[PASS] three_hundred_things_cost_less_than_a_fifth_of_a_millisecond_a_tick (32.76 ms)
+choosing among 300 things, 20 within reach: 0.0465 ms a tick, 0.1055 at most
+a tick with a tap that hits nothing among 300 things: 0.1440 ms
+a tick with a tap on a thing 3 to 9 m off: 0.1126 ms that begins the way there (6), 0.4412 that shows its buttons (14), 3.8355 at most
+a tick with a tapped thing's buttons kept: 0.0257 ms, 1.6757 at most
+the same with something in the hand: 0.0524 ms a tick, 0.1526 at most
+[PASS] choosing_among_three_hundred_things_costs_less_than_a_fifth_of_a_millisecond (331.18 ms)
+301 things, one used: 0.0025 ms a tick, 0.1168 at most; asking for it 0.087 ms
+asking for a seat with a way round a chair and two tables: 0.151 ms
+[PASS] three_hundred_things_cost_less_than_a_fifth_of_a_millisecond_a_tick (32.09 ms)
+choosing among 300 things, 20 within reach: 0.0464 ms a tick, 0.1178 at most
+a tick with a tap that hits nothing among 300 things: 0.1433 ms
+a tick with a tap on a thing 3 to 9 m off: 0.1139 ms that begins the way there (6), 0.4240 that shows its buttons (14), 3.8102 at most
+a tick with a tapped thing's buttons kept: 0.0254 ms, 1.6616 at most
+the same with something in the hand: 0.0515 ms a tick, 0.1293 at most
+[PASS] choosing_among_three_hundred_things_costs_less_than_a_fifth_of_a_millisecond (329.14 ms)
+301 things, one used: 0.0026 ms a tick, 0.1170 at most; asking for it 0.086 ms
+asking for a seat with a way round a chair and two tables: 0.146 ms
+[PASS] three_hundred_things_cost_less_than_a_fifth_of_a_millisecond_a_tick (32.75 ms)
+choosing among 300 things, 20 within reach: 0.0470 ms a tick, 0.1472 at most
+a tick with a tap that hits nothing among 300 things: 0.1468 ms
+a tick with a tap on a thing 3 to 9 m off: 0.1132 ms that begins the way there (6), 0.4484 that shows its buttons (14), 3.8223 at most
+a tick with a tapped thing's buttons kept: 0.0260 ms, 1.6735 at most
+the same with something in the hand: 0.0500 ms a tick, 0.1385 at most
+[PASS] choosing_among_three_hundred_things_costs_less_than_a_fifth_of_a_millisecond (331.32 ms)
+load % after: 7  6  7  8  7
+
+== slice 3b, after the review, 2026-12-30: the folder's own way while seated, and double presses ==
+(the joints' largest step is still 1.37 times the clips', opening the drawer)
+read standing: palms 0.000 and 0.002 mm off over 35 ticks; 240 to 246 mm before the head and 220 to 227 mm below it, the page 4 degrees from the face, 42.9 mm at most in a tick on the way
+on the way its middle is never less than 219 mm below the head, its highest corner 205 mm below the skull's middle, and no point of it nearer to that than 374 mm
+read seated: palms 0.000 and 0.000 mm off over 35 ticks; 226 to 229 mm before the head and 206 to 209 mm below it, the page 3 degrees from the face, 49.3 mm at most in a tick on the way
+on the way its middle is never less than 162 mm below the head, its highest corner 164 mm below the skull's middle, and no point of it nearer to that than 197 mm
+read on the table: palms 0.000 and 0.000 mm off over 35 ticks; 226 to 229 mm before the head and 206 to 209 mm below it, the page 3 degrees from the face, 25.6 mm at most in a tick on the way
+on the way its middle is never less than 206 mm below the head, its highest corner 194 mm below the skull's middle, and no point of it nearer to that than 360 mm
+[PASS] what_is_read_is_before_the_chest_in_both_hands (1152.16 ms)
+[PASS] a_double_press_that_stops_the_reading_does_nothing_more (4167.94 ms)
+[PASS] no_joint_jumps_in_any_action (2580.68 ms)
+folder, third person, all the way round: 0.0 mm at most inside the furniture, over 2346 ticks
+folder: never nearer to the bones of a leg than 155.6 mm (sit on the table / sit, tick 2152)
+folder, third person, into the drawer: 0.0 mm at most inside the furniture, over 1129 ticks
+folder: never nearer to the bones of a leg than 173.2 mm (close the drawer / pull, tick 1288)
+folder, third person, through the door: 0.0 mm at most inside the furniture, over 2003 ticks
+folder: never nearer to the bones of a leg than 121.2 mm ( / , tick 1601)
+folder, third person, read: 0.0 mm at most inside the furniture, over 1535 ticks
+folder: never nearer to the bones of a leg than 173.2 mm (sit down / take, tick 575)
+folder, first person, all the way round: 0.0 mm at most inside the furniture, over 1966 ticks
+folder, first person, into the drawer: 0.0 mm at most inside the furniture, over 925 ticks
+folder, first person, through the door: 6.8 mm inside the door ( / , tick 861)
+folder, first person, through the door: 6.8 mm at most inside the furniture, over 1587 ticks
+folder, first person, read: 0.0 mm at most inside the furniture, over 1332 ticks
+[PASS] the_folder_goes_through_nothing (12146.82 ms)
+[PASS] a_second_press_of_any_way_out_does_nothing_behind_the_page (1033.92 ms)
+[PASS] what_has_no_key_follows_what_is_recalled (11.48 ms)
+== costs, three rounds; load %: 41 to 68 before, 57 to 68 after, by other programs ==
+301 things, one used: 0.0025, 0.0025, 0.0025 ms a tick
+choosing among 300 things, 20 within reach: 0.0462, 0.0466, 0.0463 ms a tick
+the same with something in the hand: 0.0514, 0.0490, 0.0504 ms a tick

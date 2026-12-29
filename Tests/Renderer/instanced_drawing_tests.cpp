@@ -273,6 +273,40 @@ TextureHandle texture(Stage& stage, bool srgb, const auto& pixel)
 			for (const int value : std::array<int, 4>(pixel(x, y))) data->pixels.push_back(std::uint8_t(value));
 	return stage.registry.texture(stage.asset(), 1, data);
 }
+// A page that is a picture (Milestone 14, slice 3b): ready at once, kept through frames that do not show it in the scene, and given
+// back when another is asked for or none.
+ENGINE_TEST(a_picture_for_the_screen_is_kept_until_another)
+{
+	Stage stage;
+	const auto one = texture(stage, true, [](int, int) { return std::array{200, 40, 40, 255}; }), two = texture(stage, true, [](int, int) { return std::array{40, 200, 40, 255}; });
+	const auto shown = stage.renderer.ui_picture(one, stage.registry);
+	ENGINE_CHECK(shown.texture != 0 && shown.width == 64 && shown.height == 64);
+	const auto draw = [&](const DesktopRenderer::UiPicture& picture) {
+		auto& io = ImGui::GetIO();
+		io.DisplaySize = {float(width), float(height)};
+		ImGui::NewFrame();
+		ImGui::GetForegroundDrawList()->AddImage(ImTextureRef(ImTextureID(picture.texture)), {10, 10}, {100, 100});
+		ImGui::Render();
+		++stage.frame.stamp.frame;
+		for (int tries = 0; !stage.renderer.render(stage.frame, stage.registry, ImGui::GetDrawData(), width, height) && tries < 500; ++tries) Sleep(2);
+	};
+	for (int i = 0; i < 6; ++i) {
+		const auto again = stage.renderer.ui_picture(one, stage.registry);
+		ENGINE_CHECK_EQ(again.texture, shown.texture);
+		draw(again);
+	}
+	for (int i = 0; i < 6; ++i) {
+		const auto other = stage.renderer.ui_picture(two, stage.registry);
+		ENGINE_CHECK(other.texture != 0);
+		draw(other);
+	}
+	const auto none = stage.renderer.ui_picture({}, stage.registry);
+	ENGINE_CHECK_EQ(none.texture, std::uint64_t{0});
+	const auto held = stage.renderer.stats().texture_bytes;
+	stage.draw(4);
+	ENGINE_CHECK(held > 0);
+	ENGINE_CHECK_EQ(stage.renderer.stats().texture_bytes, std::size_t{0});
+}
 // The stage's last object, a set, as a renderer that never saw it draws it: the set is gone for two frames, and comes back.
 Pixels drawn_anew(Stage& stage)
 {

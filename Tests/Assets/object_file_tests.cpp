@@ -232,6 +232,26 @@ ENGINE_TEST(everything_the_format_has_is_written_and_read_again)
 	ENGINE_CHECK(again == object);
 }
 
+// Slice 3b: one hand, or the other at its own points where that one is not free.
+ENGINE_TEST(a_hand_line_names_the_other_hand_too)
+{
+	const std::string start = "ENGINE_OBJECT 1\nname \"Switch\"\npoint front at 0 0 1\npoint back at 0 0 -1\npoint p at 0 1 0\npoint q at 0 1 0\naction on \"On\"\n  stand front back\n";
+	const ObjectData object = parsed(start + "  hand right p q or left q p from 0.5 to 1.5\n");
+	const auto& hand = object.actions[0].hands[0];
+	ENGINE_CHECK(hand.hand == ObjectHand::Right && (hand.points == std::vector<std::string>{"p", "q"}) && (hand.other == std::vector<std::string>{"q", "p"}) && hand.times.has_value());
+	const ObjectData again = parsed(write_object(object));
+	ENGINE_CHECK(again == object);
+	refused(start + "  hand any p or left q\n", 9, "or is for one hand line of left or right");
+	refused(start + "  hand left p or left q\n", 9, "after or comes the other hand");
+	refused(start + "  hand left p or any q\n", 9, "after or comes the other hand");
+	refused(start + "  hand left p or right\n", 9, "expected a point");
+	refused(start + "  hand left p or right nowhere\n", 9, "nowhere");
+	refused(start + "  hand left p q or right p\n", 9, "the other hand needs as many points as the first");
+	refused(start + "  hand left p or right q\n  hand right q\n", 9, "or is for one hand line of left or right");
+	refused("ENGINE_OBJECT 1\nname \"A\"\nstate at a b\n", 3, "a state cannot be called at");
+	refused("ENGINE_OBJECT 1\nname \"A\"\npoint or at 0 0 0\n", 3, "or");
+}
+
 ENGINE_TEST(a_file_that_is_no_object_file_says_so)
 {
 	refused("", 1, "the file is empty");

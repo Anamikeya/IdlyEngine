@@ -241,7 +241,7 @@ Result<void> read_condition(const std::vector<Word> &words, TestCheck &check) {
         if (i < words.size() && words[i].quoted) check.entity = words[i++].text;
         if (object && check.entity.empty()) return wrong("'object' needs the object's key in quotes: object \"desk_drawer\" drawer is open");
         if (i >= words.size()) return wrong(object ? "'object' needs one of the object's states: object \"desk_drawer\" drawer is open"
-                                                   : "'actor' needs posture, action, object, step, refused, hands_action, hands_object, hands_step, target, marked, way_out or a state of the character: actor posture is sitting");
+                                                   : "'actor' needs posture, action, object, step, refused, hands_action, hands_object, hands_step, page, target, marked, way_out or a state of the character: actor posture is sitting");
         check.name = words[i++].text;
         return compared();
     }
@@ -1045,7 +1045,8 @@ private:
             return compare_word(check, check.name == "target" ? text(offer.target && offer.key.empty() ? scene().inspect(offer.target)->name : offer.key)
                                        : check.name == "marked" ? (line != offer.lines.end() ? text(line->action) : Json()) : text(offer.way_out));
         }
-        const std::map<std::string, Json> fields{{"posture", now.posture}, {"action", text(now.body.action)}, {"object", text(now.body.key)}, {"step", step(now.body)},
+        const auto page = run().interactions()->reading(*id);
+        const std::map<std::string, Json> fields{{"page", page ? Json(std::int64_t(page->number)) : Json()}, {"posture", now.posture}, {"action", text(now.body.action)}, {"object", text(now.body.key)}, {"step", step(now.body)},
                                                  {"hands_action", text(now.hands.action)}, {"hands_object", text(now.hands.key)}, {"hands_step", step(now.hands)},
                                                  {"left_hand", in_hand(now.holding[0])}, {"right_hand", in_hand(now.holding[1])},
                                                  {"refused", now.last ? Json() : Json(gameplay::to_string(now.last.refusal))}};

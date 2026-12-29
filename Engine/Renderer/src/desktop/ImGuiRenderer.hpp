@@ -24,6 +24,9 @@ public:
     ImGuiRenderer(filament::Engine &, const std::filesystem::path &);
     ~ImGuiRenderer();
     void update(ImDrawData *, unsigned width, unsigned height);
+    // No material holds a picture any more, so one of them may be destroyed before the next update(): Filament ends the program over
+    // a destroyed texture that is still bound, also in a material nothing is drawn with now.
+    void let_go_of_pictures();
     filament::View *view() const { return view_; }
     std::size_t bytes() const; // On the GPU: the font and the UI's geometry.
 };

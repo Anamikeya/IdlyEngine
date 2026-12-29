@@ -612,7 +612,7 @@ words: sit, sitting, chair, sofa, seat, crouch, carry, take, pick up, item, item
 - **Saved games:** scripts cannot write files or remember anything after the game ends. Between scenes nothing is carried over either.
 - **Files, programs and the network** from scripts: none.
 - **Sitting down, crouching, carrying things, an inventory** as something ready-made: not yet. A door, a drawer or a thing to take is a script of yours, as in the topics `scripts` and `rules`.
-  The engine plays doors, seats and lamps from object files already, but no key, script or tool starts them yet, only a line of a script test.
+  The engine plays doors, seats, lamps, things to carry and pages to read from object files already, for the player's keys and script tests; no script or tool starts them yet.
   The behavior `pickup` is only for the first-person `player` (topic `shooter`).
 - **Prefabs:** copy an entity that is in the scene with `engine.spawn`.
 - **Ways round obstacles for one character:** none; only hordes find their way.

@@ -106,13 +106,13 @@ tick 400: expect object "kitchen_chair" spot is near
   name>"` has another do it. One that is refused does not fail the test by itself: check for what should have happened.
 - **`interact`** is the press of the key that does the marked line of what can be done (`Interact`), and **`interact next`** the one that marks the
   next line: `tick 60: interact`. A game with `input_action` lines of its own needs one named `Interact`, and for `interact next` one named `InteractNext`. What is in the hand is put down by `press PutDown`. Walk and look so that the thing is the target first.
-- **As on a phone:** `interact "sit"` is a finger on that action's own button, `interact leave` one on the way out's, and `tap 0.1 -0.2` a tap on the screen, right and up of its middle in halves of its
+- **As on a phone:** `interact "sit"` is a finger on that action's own button, `interact leave` one on the way out's (while something is read `interact "next_page"` and `interact "page_back"`), and `tap 0.1 -0.2` a tap on the screen, right and up of its middle in halves of its
   height ([PLAYER.md](PLAYER.md), "The input file").
 - **`object "<key>" <state>`** is what one of the object's states is, by the names of its file: `drawer is open`. Of a thing that can be carried also `held` (`yes` or `no`) and
   `place`, the key of the object it lies on or in and the place's name: `expect object "folder" place is "desk_drawer inside"`, or `none`.
 - **`actor`** is the character that is played, `actor "Ann"` another one: `posture` (`standing`, `sitting`...); `action`, `object`
   (its key) and `step` (`approach`, `align`, `enter`, `loop`, `leave`) of what the body does, `hands_action`, `hands_object` and `hands_step` of
-  what the hands do meanwhile, each `none` when nothing; `left_hand` and `right_hand`, the key of what is in it, or `none`; `refused`, why the last `use` was not begun or was broken off
+  what the hands do meanwhile, each `none` when nothing; `left_hand` and `right_hand`, the key of what is in it, or `none`; `page`, the number of the page that is read, from 1, or `none`; `refused`, why the last `use` was not begun or was broken off
   (`unavailable`, `not_clear`, `in_use`, `busy`, `hands_full`, `no_room`, `too_far`, `blocked`, `cancelled`), or `none`; and the
   character's own states. Of the character that is played also what the list on the screen has: `target`, the key of the thing it is about,
   `marked`, the action a press would do (`none` also when every line only says why not), and `way_out`, such as `"Stand up"`; each `none` when there is none.

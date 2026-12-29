@@ -41,6 +41,8 @@ private:
     std::shared_ptr<const Body> body_of(EntityId character, EntityId animator);
     void draw(EntityId actor, Figure &);
     void carry(EntityId actor, Figure &, std::size_t hand, const gameplay::InteractionPicture &);
+    // Where what is read is, in the character's own space from its feet, and where a hand has it.
+    std::array<double, 16> before_chest(const Figure &, const gameplay::InteractionPicture &) const;
     void before_eyes(EntityId actor, Figure &, const gameplay::InteractionPicture &);
     // Whether nothing stands where a thing would be, the character and what they hold apart; `more` metres of air to each side.
     bool room_for(EntityId actor, EntityId thing, const std::array<double, 16> &world, double more) const;

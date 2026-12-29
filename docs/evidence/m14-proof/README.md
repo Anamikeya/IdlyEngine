@@ -20,9 +20,9 @@ line has the key in front. In the middle of an action the list says what is bein
 | W A S D | left stick | walk |
 | Mouse | right stick | look round |
 | Shift | press the left stick | walk faster |
-| E | Y | do the marked line: sit down (the chair is pulled out first), sit on the table, open or close the drawer or the door, turn the light on or off, take the folder. Seated: stand up |
-| Tab | left shoulder button | mark the next line, when there is more than one: pull the chair out or push it in without sitting down |
-| G | X | put down what is in the hand, on the place you look at |
+| E | Y | do the marked line: sit down (the chair is pulled out first), sit on the table, open or close the drawer or the door, turn the light on or off, take the folder, read it once it is in the hand. Seated: stand up. While reading: the next page, and after the last stop |
+| Tab | left shoulder button | mark the next line, when there is more than one: pull the chair out or push it in without sitting down. While reading: the page back |
+| G | X | put down what is in the hand, on the place you look at. While reading: stop |
 | V | Back | the other view: from outside, or through your own eyes. Also while seated |
 | Q | right shoulder button | the camera over the other shoulder (from outside only) |
 | Esc | none | pause, settings, quit |
@@ -37,7 +37,13 @@ Walk to a free edge of the table, E; the edge with the cup is grey and says that
 3. Sit on the table's free edge with it; go through the door with it.
 4. V, and the same through your own eyes: the folder is low on the left, and goes where you look.
 
-With the folder in the left hand the light switch says "The hands are full": its file asks for the left hand, whose finger its point is measured for.
+**To read it** (slice 3b), three short pages:
+
+1. Standing: take the folder, and the list says "Read the folder", at the sideboard at once and else where nothing is outlined: E. It comes up before the chest in both hands, opens, and the first page is large on the screen. E turns on, Tab turns back, E after the last page or G stops at any time. To walk away with W closes it too; if you are already walking when you press E, you walk on and read. A second press in haste does nothing.
+2. Seated: with the folder in the hand sit down at the table (E), Tab until "Read the folder" is marked, E. G stops reading and you are still seated; the next E stands up.
+3. The other view (V) while you hold it: the same through your own eyes, with the folder low before you. On a phone the page stands between the stick and the buttons "Next page", "Page back" and "Stop reading".
+
+With the folder in the left hand the right one turns the light on and off, its finger on the switch.
 G where there is nothing to put it on does nothing. What to look at: whether the arm swings as you walk, whether the folder goes through the table, the chair or your legs, and how it gets over the drawer's front. Pictures: `docs/evidence/m14-hands/`.
 
 **Leaving.** Press E again, or let go of W and press it anew. On the way to something, and until the hand has arrived, you stop at once and nothing has changed. Once the hand has the chair, the drawer or the door, that is finished

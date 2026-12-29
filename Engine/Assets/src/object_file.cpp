@@ -232,7 +232,7 @@ private:
 		return valid_object_name(name) ||
 			bad(where, what, name,
 				"this cannot be a name: use letters, digits and _, not a digit first, at most 64 bytes, and none of the words self, held, "
-				"actor, holding, clear, var, and, from, when");
+				"actor, holding, clear, var, and, or, from, when");
 	}
 	bool good_text(Where where, std::string_view what, std::string_view name, std::string_view text, std::string_view of)
 	{
@@ -323,6 +323,9 @@ private:
 		for (std::size_t i = 0; i < d_.states.size(); ++i) {
 			const ObjectState& state = d_.states[i];
 			const Where where = at(&Lines::states, i);
+			if (state.name == "at") {
+				return bad(where, "state", state.name, "a state cannot be called at: where a thing is, is remembered by that word");
+			}
 			if (state.values.size() < 2 || state.values.size() > max_object_state_values) {
 				return bad(where, "state", state.name, "a state has 2 to 8 values; found " + std::to_string(state.values.size()));
 			}
@@ -703,8 +706,14 @@ private:
 			if (hand.points.empty()) {
 				return wrong(where, "hand needs a point");
 			}
-			if (!known_points(where, a.id, hand.points)) {
+			if (!known_points(where, a.id, hand.points) || !known_points(where, a.id, hand.other)) {
 				return false;
+			}
+			if (!hand.other.empty() && (hand.hand == ObjectHand::Any || a.hands.size() != 1)) {
+				return wrong(where, "or is for one hand line of left or right, whose place the other hand can take");
+			}
+			if (!hand.other.empty() && hand.other.size() != hand.points.size()) {
+				return wrong(where, "the other hand needs as many points as the first");
 			}
 			if (hand.points.size() != 1 && hand.points.size() != a.stand.size()) {
 				return wrong(where, "hand names " + std::to_string(hand.points.size()) + " points and stand " + std::to_string(a.stand.size()) +
@@ -1007,7 +1016,7 @@ constexpr std::array action_forms{
 	Form{"enter", "enter \"<clip>\" or enter reach"},
 	Form{"loop", "loop \"<clip>\""},
 	Form{"leave", "leave \"<clip>\""},
-	Form{"hand", "hand <left, right or any> <point>... [from <seconds> to <seconds>]"},
+	Form{"hand", "hand <left, right or any> <point>... [or <the other hand> <point>...] [from <seconds> to <seconds>]"},
 	Form{"set", "set [held or actor] <state> <value> at <seconds or touch>"},
 	Form{"after", "after <state> <value>"},
 	Form{"take", "take <left, right or any> at <seconds or touch>"},
@@ -1148,14 +1157,14 @@ private:
 		return std::all_of(out.begin(), out.end(), [&](double& v) { return number(v, what); });
 	}
 	bool value(ObjectValue& out) { return name(out.state, "a state") && name(out.value, "a value of the state " + quoted(out.state)); }
-	bool names(std::vector<std::string>& out, std::string_view what, std::string_view until = {})
+	bool names(std::vector<std::string>& out, std::string_view what, std::string_view until = {}, std::string_view or_until = {})
 	{
 		out.clear();
 		do {
 			if (!name(out.emplace_back(), what)) {
 				return false;
 			}
-		} while (more() && (until.empty() || !next_is(until)));
+		} while (more() && (until.empty() || !next_is(until)) && (or_until.empty() || !next_is(or_until)));
 		return true;
 	}
 	template <class T>
@@ -1629,8 +1638,21 @@ private:
 		}
 		if (head == "hand") {
 			ObjectReachFor reach;
-			if (!hand(reach.hand) || !names(reach.points, "a point", "from")) {
+			if (!hand(reach.hand) || !names(reach.points, "a point", "from", "or")) {
 				return false;
+			}
+			if (next_is("or")) {
+				++next_;
+				ObjectHand other{};
+				if (!hand(other)) {
+					return false;
+				}
+				if (other == ObjectHand::Any || other == reach.hand) {
+					return malformed("after or comes the other hand");
+				}
+				if (!names(reach.other, "a point", "from")) {
+					return false;
+				}
 			}
 			if (next_is("from")) {
 				++next_;
@@ -1805,6 +1827,9 @@ struct Writer {
 		}
 		for (const ObjectReachFor& hand : a.hands) {
 			line("hand").word(token(hand.hand)).words(hand.points);
+			if (!hand.other.empty()) {
+				word("or").word(token(hand.hand == ObjectHand::Left ? ObjectHand::Right : ObjectHand::Left)).words(hand.other);
+			}
 			if (hand.times) {
 				word("from").number((*hand.times)[0]).word("to").number((*hand.times)[1]);
 			}
@@ -1851,7 +1876,7 @@ bool valid_object_name(std::string_view name) noexcept
 	if (name.empty() || name.size() > max_object_name) {
 		return false;
 	}
-	for (const std::string_view word : {"self", "held", "actor", "holding", "clear", "var", "and", "from", "when"}) {
+	for (const std::string_view word : {"self", "held", "actor", "holding", "clear", "var", "and", "or", "from", "when"}) {
 		if (name == word) {
 			return false;
 		}

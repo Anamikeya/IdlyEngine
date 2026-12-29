@@ -139,6 +139,7 @@ struct ObjectMoment {
 struct ObjectReachFor {
 	ObjectHand hand = ObjectHand::Any;
 	std::vector<std::string> points;            // One, or one for each point to stand on.
+	std::vector<std::string> other;             // As many, for the other hand where this one is not free. Empty: it does not do.
 	std::optional<std::array<double, 2>> times; // From, to.
 	friend bool operator==(const ObjectReachFor&, const ObjectReachFor&) = default;
 };

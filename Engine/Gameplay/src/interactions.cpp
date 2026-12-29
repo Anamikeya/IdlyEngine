@@ -5,6 +5,7 @@
 #include "interaction_way.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -129,6 +130,11 @@ struct Interactions::Impl {
 			std::uint64_t request = 0; // 0: nobody waits for it.
 		};
 		std::vector<Move> moves;
+		// As the scene was authored, or somebody made it: what is not remembered.
+		std::vector<std::size_t> authored;
+		EntityId home = 0; // Its parent.
+		Transform home_place;
+		ObjectVector scale{1, 1, 1}; // In the world.
 	};
 	enum class Met : std::uint8_t { No, NotClear, Yes };
 
@@ -164,6 +170,7 @@ struct Interactions::Impl {
 		bool mirrored = false;
 		std::vector<bool> made; // Its sets.
 		bool said = false;
+		std::size_t page = 0;
 		std::array<std::string, 2> grips; // By hand: the point it takes, or empty.
 		// Leave.
 		Out out = Out::Clip;
@@ -329,6 +336,16 @@ struct Interactions::Impl {
 			}
 		}
 		submit(batch);
+		for (const EntityId id : made) {
+			Thing& thing = things.at(id);
+			const auto world = scene.world_transform(id);
+			thing.authored = thing.values;
+			thing.home = scene.parent_of(id).value_or(0);
+			thing.home_place = scene.view(id)->transform();
+			for (std::size_t i = 0; world && i < 3; ++i) {
+				thing.scale[i] = length_of(world->matrix, i);
+			}
+		}
 	}
 	// A state that follows another's starts with that one's value.
 	void follow_from_the_start(const std::vector<EntityId>& made)
@@ -507,7 +524,7 @@ struct Interactions::Impl {
 	}
 
 	// A state has another value from here on, and so have those that follow it. Its parts set out, or are there at once.
-	void change_to(EntityId id, std::size_t state, std::size_t to, bool now, EntityId actor, std::uint64_t request, bool for_good)
+	void change_to(EntityId id, std::size_t state, std::size_t to, bool now, EntityId actor, std::uint64_t request, bool for_good, bool followed = true)
 	{
 		Thing& thing = things.at(id);
 		const std::size_t before = std::exchange(thing.values[state], to);
@@ -543,7 +560,9 @@ struct Interactions::Impl {
 			thing.moves.push_back(std::move(move));
 			moving.insert(id);
 		}
-		follow(id, state, now, for_good);
+		if (followed) {
+			follow(id, state, now, for_good);
+		}
 	}
 	void follow(EntityId id, std::size_t state, bool now, bool for_good)
 	{
@@ -898,7 +917,8 @@ struct Interactions::Impl {
 				problem(id, wrong);
 			}
 			const ObjectData& data = *thing.data;
-			if (!data.character && interact.key.empty() && (!data.states.empty() || !data.places.empty())) {
+			const auto follows = [&](const auto& state) { return std::ranges::find(thing.links, state.name, &ObjectLink::state) != thing.links.end(); };
+			if (!data.character && interact.key.empty() && (!std::ranges::all_of(data.states, follows) || !data.places.empty())) {
 				problem(id, "it has a state or a place and no key, so nothing about it is remembered");
 			}
 			for (const auto& [part, entity] : thing.parts) {
@@ -1194,19 +1214,21 @@ struct Interactions::Impl {
 		}
 		t.grips = {};
 		t.mirrored = false;
-		const auto name_of = [&](const assets::ObjectReachFor& hand) { return hand.points[hand.points.size() > 1 ? std::min(t.stand, hand.points.size() - 1) : 0]; };
+		const auto nth = [&](const std::vector<std::string>& points) { return points[points.size() > 1 ? std::min(t.stand, points.size() - 1) : 0]; };
+		const auto name_of = [&](const assets::ObjectReachFor& hand) { return nth(hand.points); };
 		const auto* reach = t.action->enter_reach && !t.action->hands.empty() ? reach_for(id, t.object, name_of(t.action->hands[0]), feet) : nullptr;
 		const std::size_t clips = reach && reach->hand == ObjectHand::Right ? 1 : 0;
 		for (const auto& hand : t.action->hands) {
 			std::size_t h = hand.hand == ObjectHand::Left ? 0 : hand.hand == ObjectHand::Right ? 1 : side_of(id, t, name_of(hand)).value_or(clips);
-			if (hand.hand == ObjectHand::Any && used[h]) {
+			const bool instead = used[h] && !hand.other.empty();
+			if (instead || (hand.hand == ObjectHand::Any && used[h])) {
 				h = 1 - h;
 			}
 			if (used[h]) {
 				return false;
 			}
 			used[h] = true;
-			t.grips[h] = name_of(hand);
+			t.grips[h] = instead ? nth(hand.other) : name_of(hand);
 		}
 		t.mirrored = t.action->enter_reach && t.grips[clips].empty() && !t.grips[1 - clips].empty();
 		return true;
@@ -2305,8 +2327,22 @@ struct Interactions::Impl {
 		Transform to;
 		to.position = {local.at[0], local.at[1], local.at[2]};
 		to.rotation = {local.turn[0], local.turn[1], local.turn[2], local.turn[3]};
-		to.scale = {length_of(now->matrix, 0) / (above ? length_of(above->matrix, 0) : 1), length_of(now->matrix, 1) / (above ? length_of(above->matrix, 1) : 1),
-			length_of(now->matrix, 2) / (above ? length_of(above->matrix, 2) : 1)};
+		return put_under(thing, parent, to);
+	}
+	// The same with the place as it will stand in the scene, but for the size, which stays what it is.
+	bool put_under(EntityId thing, EntityId parent, Transform to)
+	{
+		const auto now = scene.world_transform(thing);
+		const auto above = parent ? scene.world_transform(parent) : std::nullopt;
+		if (!now || (parent && !above)) {
+			return false;
+		}
+		const auto size = [&](std::size_t i) {
+			// As it was made, unless somebody has changed that: taken and put down a hundred times it is still the same to the bit.
+			const double is = length_of(now->matrix, i), was = things.at(thing).scale[i];
+			return (std::abs(is - was) < 1e-9 * was ? was : is) / (above ? length_of(above->matrix, i) : 1);
+		};
+		to.scale = {size(0), size(1), size(2)};
 		std::vector<commands::Command> both;
 		if (scene.parent_of(thing) != std::optional(parent)) {
 			both.push_back(commands::SetParent{thing, parent});
@@ -2429,7 +2465,7 @@ struct Interactions::Impl {
 			out_of_hand(a, thing, 0, floor_spot(id, a, thing, going ? going : id));
 		}
 	}
-	PartOffset floor_spot(EntityId id, const Actor& a, EntityId thing, EntityId going) const
+	PartOffset floor_spot(EntityId id, const Actor& a, EntityId thing, EntityId going, const std::vector<std::pair<EntityId, PartOffset>>& laid = {}) const
 	{
 		const auto status = game ? game->character_status(id) : std::nullopt;
 		const CharacterPlace at = status ? status->place : a.last_seen;
@@ -2463,6 +2499,12 @@ struct Interactions::Impl {
 					continue;
 				}
 				const PartOffset spot{{x, *here + half[1], z}, turn};
+				if (std::ranges::any_of(laid, [&](const auto& other) {
+						const ObjectVector its = half_size(other.first);
+						return overlap(spot, half[0], half[2], other.second, its[0], its[2]);
+					})) {
+					continue;
+				}
 				if (physics.box_free(scene, {{float(x), float(spot.at[1] + 0.002), float(z)}, {float(turn[0]), float(turn[1]), float(turn[2]), float(turn[3])}},
 						{float(half[0]), float(std::max(half[1] - 0.002, 0.001)), float(half[2])}, beside) &&
 					std::ranges::none_of(things, [&](const auto& entry) {
@@ -3221,6 +3263,12 @@ struct Interactions::Impl {
 			leave_hands(id, a, true);
 			return;
 		}
+		const bool of_held = t.action->kind == Kind::Stay && std::ranges::any_of(t.action->when, [](const ObjectCondition& c) { return c.kind == ObjectCondition::Kind::SelfHeld; });
+		if (const auto by = held.find(t.object); of_held && t.step != Step::Leave && (by == held.end() || by->second.actor != id)) {
+			a.last = no(Refusal::Cancelled, "It is not in the hand any more");
+			leave_hands(id, a, true);
+			return;
+		}
 		switch (t.step) {
 		case Step::Enter:
 			if (const auto done = hand_over(id, a, t); !done) {
@@ -3242,7 +3290,7 @@ struct Interactions::Impl {
 		case Step::Loop:
 			++t.n;
 			// Walked away from it without a new push.
-			if (const auto status = game->character_status(id); status && !t.action->hands.empty()) {
+			if (const auto status = game->character_status(id); status && !of_held && !t.action->hands.empty()) {
 				const auto p = point(t.object, t.action->hands[0].points[0]);
 				if (p && flat(p->at, status->place.feet) > t.action->reach.value_or(hand_reach) + 0.3) {
 					leave_hands(id, a, false);
@@ -3548,6 +3596,279 @@ struct Interactions::Impl {
 		}
 	}
 
+	// ---- What lasts ----
+
+	static std::string text_of(const Transform& t)
+	{
+		std::string out;
+		for (const double v : {t.position.x, t.position.y, t.position.z, t.rotation.x, t.rotation.y, t.rotation.z, t.rotation.w}) {
+			char number[32]; // The shortest text that is read back as the very same number.
+			const auto end = std::to_chars(number, number + sizeof number, v == 0 ? 0.0 : v).ptr;
+			out += ' ';
+			out.append(number, end);
+		}
+		return out;
+	}
+	static std::optional<Transform> read_place(const std::vector<std::string_view>& words, std::size_t first)
+	{
+		std::array<double, 7> v{};
+		if (words.size() != first + v.size()) {
+			return std::nullopt;
+		}
+		for (std::size_t i = 0; i < v.size(); ++i) {
+			const std::string_view w = words[first + i];
+			const auto [end, failure] = std::from_chars(w.data(), w.data() + w.size(), v[i]);
+			if (failure != std::errc{} || end != w.data() + w.size() || !std::isfinite(v[i]) || std::abs(v[i]) > 1e6) {
+				return std::nullopt;
+			}
+		}
+		if (std::abs(v[3] * v[3] + v[4] * v[4] + v[5] * v[5] + v[6] * v[6] - 1) > 1e-6) {
+			return std::nullopt; // No turn.
+		}
+		Transform out;
+		out.position = {v[0], v[1], v[2]};
+		out.rotation = {v[3], v[4], v[5], v[6]};
+		return out;
+	}
+	static Transform transform_of(const PartOffset& p)
+	{
+		Transform out;
+		out.position = {p.at[0], p.at[1], p.at[2]};
+		out.rotation = {p.turn[0], p.turn[1], p.turn[2], p.turn[3]};
+		return out;
+	}
+	static bool carried(const Thing& thing) { return thing.data && thing.data->carry(assets::ObjectCarry::Where::Hand); }
+
+	// Where a thing is, for `at`; empty: where it was authored.
+	std::string where_is(EntityId id, const Thing& thing, bool leaving, std::vector<std::pair<EntityId, PartOffset>>& laid) const
+	{
+		if (const auto by = held.find(id); by != held.end()) {
+			if (by->second.actor == game->controlled() && !leaving) {
+				return std::string(by->second.hand == 0 ? "hand left" : "hand right") + (by->second.quarter ? ' ' + std::to_string(by->second.quarter) : "");
+			}
+			laid.emplace_back(id, floor_spot(by->second.actor, actors.at(by->second.actor), id, by->second.actor, laid));
+			return "floor" + text_of(transform_of(laid.back().second));
+		}
+		const EntityId parent = scene.parent_of(id).value_or(0);
+		const Transform here = scene.view(id)->transform();
+		if (parent == thing.home && here.position == thing.home_place.position && here.rotation == thing.home_place.rotation) {
+			return {};
+		}
+		if (const Lies in = lies(id); in.place && !things.at(in.object).key.empty()) {
+			const Thing& on = things.at(in.object);
+			const EntityId part = on.parts.find(in.part_name)->second;
+			return "in " + on.key + '.' + in.place->name + text_of(parent == part ? here : transform_of(out_of_world(scene.world_transform(part)->matrix, place_now(id))));
+		}
+		return "floor" + text_of(parent ? transform_of(place_now(id)) : here);
+	}
+	InteractionMemory remember(bool leaving) const
+	{
+		// The states as they will be once every `stay` is over.
+		std::map<EntityId, Thing> later;
+		for (const auto& [id, thing] : things) {
+			if (thing.data) {
+				later[id].values = thing.values;
+			}
+		}
+		const auto set = [&](const auto& self, EntityId id, std::string_view name, std::string_view to) -> void {
+			const Thing* thing = usable(id);
+			const auto state = thing ? std::ranges::find(thing->data->states, name, &assets::ObjectState::name) : decltype(thing->data->states.end()){};
+			if (!thing || state == thing->data->states.end()) {
+				return;
+			}
+			const auto which = std::ranges::find(state->values, to);
+			std::size_t& value = later[id].values[std::size_t(state - thing->data->states.begin())];
+			const std::size_t v = std::size_t(which - state->values.begin());
+			if (which == state->values.end() || std::exchange(value, v) == v || thing->key.empty()) {
+				return;
+			}
+			for (const auto& [other, follower] : things) {
+				for (const ObjectLink& link : follower.data ? follower.links : std::vector<ObjectLink>{}) {
+					if (link.key == thing->key && link.other == name) {
+						self(self, other, link.state, to);
+					}
+				}
+			}
+		};
+		const auto left = [&](const Activity& t) {
+			if (t.action->kind == Kind::Stay && (t.step == Step::Enter || t.step == Step::Loop)) {
+				for (const auto& after : t.action->after) {
+					set(set, t.object, after.state, after.value);
+				}
+			}
+		};
+		for (const auto& [id, a] : actors) {
+			std::ranges::for_each(a.body, left);
+			if (a.hands) {
+				left(*a.hands);
+			}
+		}
+
+		InteractionMemory out;
+		const EntityId person = game ? game->controlled() : 0;
+		std::vector<std::pair<EntityId, PartOffset>> laid;
+		for (const auto& [id, thing] : things) {
+			if (!thing.data || (id != person && thing.key.empty())) {
+				continue;
+			}
+			const std::string whose = id == person ? "actor." : "object." + setup.scene + '.' + thing.key + '.';
+			const auto& values = later.at(id).values;
+			for (std::size_t i = 0; i < values.size(); ++i) {
+				const auto& state = thing.data->states[i];
+				if (values[i] != thing.authored[i]) {
+					out.values.emplace_back(whose + state.name, state.values[values[i]]);
+				} else {
+					out.back.push_back(whose + state.name);
+				}
+			}
+			if (carried(thing) && !thing.key.empty()) {
+				if (std::string at = where_is(id, thing, leaving, laid); !at.empty()) {
+					out.values.emplace_back(whose + "at", std::move(at));
+				} else {
+					out.back.push_back(whose + "at");
+				}
+			}
+		}
+		std::ranges::sort(out.values);
+		std::ranges::sort(out.back);
+		return out;
+	}
+
+	void recall(const std::vector<std::pair<std::string, std::string>>& values)
+	{
+		if (scene.structure_revision() != structure) {
+			look_round();
+		}
+		std::vector<EntityId> people;
+		for (const auto& [id, a] : actors) {
+			if (a.busy() || a.holds()) {
+				people.push_back(id);
+			}
+		}
+		for (const EntityId id : people) {
+			lost(id);
+			actors.at(id).last = {};
+		}
+		const auto gone = [&](const std::string& name, const std::string& value) {
+			std::string text = "Interactions: " + named(name) + " was remembered as " + named(value) + ", and the scene has no such thing any more: it is left out";
+			if (told.insert(text).second) {
+				problems.push_back(std::move(text));
+			}
+		};
+		const EntityId person = game ? game->controlled() : 0;
+		const std::string own = "object." + setup.scene + '.';
+		std::vector<std::pair<EntityId, const std::pair<std::string, std::string>*>> places; // After all states, which move parts.
+		for (const auto& entry : values) {
+			const auto& [name, value] = entry;
+			std::string_view rest = name;
+			EntityId id = 0;
+			if (rest.starts_with("actor.")) {
+				rest.remove_prefix(6);
+				id = person;
+				const Thing* thing = usable(id);
+				if (!thing || !thing->data->state(rest)) {
+					continue; // Another scene's character has it.
+				}
+			} else {
+				if (!rest.starts_with(own)) {
+					continue;
+				}
+				rest.remove_prefix(own.size());
+				const auto dot = rest.find('.');
+				if (dot == std::string_view::npos || rest.find('.', dot + 1) != std::string_view::npos) {
+					continue; // Of a scene whose name goes on with a dot.
+				}
+				id = scene.find_by_key(rest.substr(0, dot));
+				rest.remove_prefix(dot + 1);
+				const Thing* thing = usable(id);
+				if (thing && rest == "at" && carried(*thing)) {
+					places.emplace_back(id, &entry);
+					continue;
+				}
+			}
+			const Thing* thing = usable(id);
+			const auto state = thing ? std::ranges::find(thing->data->states, rest, &assets::ObjectState::name) : decltype(thing->data->states.end()){};
+			if (!thing || state == thing->data->states.end() || !state->has(value)) {
+				gone(name, value);
+				continue;
+			}
+			change_to(id, std::size_t(state - thing->data->states.begin()), std::size_t(std::ranges::find(state->values, value) - state->values.begin()), true, 0, 0, false, false);
+		}
+		// What follows another's state and has no key is in no memory: it goes by what it follows. Nothing follows it in turn.
+		for (const auto& [id, thing] : things) {
+			if (!thing.data || !thing.key.empty() || id == person) {
+				continue;
+			}
+			for (const ObjectLink& link : thing.links) {
+				const Thing* other = usable(scene.find_by_key(link.key));
+				const auto to = other ? value(*other, link.other) : std::nullopt;
+				if (to) {
+					(void)set_value(id, link.state, std::string(*to), true, 0, 0);
+				}
+			}
+		}
+		for (const auto& [id, entry] : places) {
+			if (!put_back(id, person, entry->second)) {
+				gone(entry->first, entry->second);
+			}
+		}
+	}
+	bool put_back(EntityId id, EntityId person, std::string_view at)
+	{
+		std::vector<std::string_view> words;
+		while (!at.empty()) {
+			const auto end = std::min(at.find(' '), at.size());
+			if (end) {
+				words.push_back(at.substr(0, end));
+			}
+			at.remove_prefix(std::min(end + 1, at.size()));
+		}
+		if (words.empty()) {
+			return false;
+		}
+		if (words[0] == "hand") {
+			const bool quarters = words.size() == 3 && words[2].size() == 1 && words[2][0] >= '0' && words[2][0] <= '3';
+			return (words.size() == 2 || quarters) && (words[1] == "left" || words[1] == "right") && hold(person, id, words[1] == "left" ? 0 : 1, quarters ? words[2][0] - '0' : 0);
+		}
+		EntityId parent = 0;
+		std::optional<Transform> to;
+		if (words[0] == "floor") {
+			to = read_place(words, 1);
+		} else if (const auto dot = words.size() > 1 ? words[1].find('.') : std::string_view::npos; words[0] == "in" && dot != std::string_view::npos) {
+			const Thing* on = usable(scene.find_by_key(words[1].substr(0, dot)));
+			const auto* place = on ? on->data->place(words[1].substr(dot + 1)) : nullptr;
+			const auto part = place ? on->parts.find(place->part) : decltype(on->parts.end()){};
+			to = read_place(words, 2);
+			if (!place || part == on->parts.end() || !part->second || !to || is_under(part->second, id)) {
+				return false;
+			}
+			parent = part->second;
+			// A place that is smaller now, or elsewhere, does not have it any more.
+			const auto world = scene.world_transform(parent)->matrix;
+			if (!inside(*place, world, in_world(world, {{to->position.x, to->position.y, to->position.z}, {0, 0, 0, 1}}).at)) {
+				return false;
+			}
+		}
+		if (!to || !put_under(id, parent, *to)) {
+			return false;
+		}
+		at_once(id);
+		return true;
+	}
+
+	// ---- Reading ----
+
+	const Activity* reader(EntityId id) const
+	{
+		const auto found = actors.find(id);
+		if (found == actors.end()) {
+			return nullptr;
+		}
+		const auto reads = [](const Activity& t) { return t.action->read && t.step == Step::Loop && !t.leave_asked; };
+		const Actor& a = found->second;
+		return a.hands && reads(*a.hands) ? &*a.hands : !a.body.empty() && reads(a.body.back()) ? &a.body.back() : nullptr;
+	}
+
 	// ---- What there is to see ----
 
 	InteractionActivity activity(const Activity& t) const
@@ -3587,6 +3908,21 @@ struct Interactions::Impl {
 		if (t.step != Step::Enter && t.step != Step::Loop) {
 			return;
 		}
+		if (t.action->hold_at_chest && held.contains(t.object)) {
+			const auto* carry = t.data->carry(assets::ObjectCarry::Where::Chest);
+			const PartOffset place{carry->at, from_euler(carry->rotation)}, thing = place_now(t.object);
+			out.chest.thing = t.object;
+			out.chest.place = {place.at, place.turn};
+			// The eyes are a quarter of a metre above the shoulders, and a little before them.
+			out.chest.view = {{place.at[0], place.at[1] - 0.12, place.at[2] + 0.06}, place.turn};
+			for (std::size_t h = 0; h < 2; ++h) {
+				if (const auto p = t.grips[h].empty() ? std::nullopt : point(t.object, t.grips[h])) {
+					const PartOffset grip = undone(thing) * PartOffset{{double(p->at.x), double(p->at.y), double(p->at.z)}, p->rotation.value_or(thing.turn)};
+					out.chest.grips[h] = {grip.at, grip.turn};
+				}
+			}
+			return;
+		}
 		bool any = false;
 		if (hands_over(*t.action) && t.n <= t.touch + 2 && (t.action->kind == Kind::Put || !t.handed)) {
 			const bool put = t.action->kind == Kind::Put;
@@ -3606,7 +3942,7 @@ struct Interactions::Impl {
 			}
 			std::optional<std::array<double, 2>> times;
 			for (const auto& hand : t.action->hands) {
-				if (std::ranges::find(hand.points, t.grips[h]) != hand.points.end()) {
+				if (std::ranges::find(hand.points, t.grips[h]) != hand.points.end() || std::ranges::find(hand.other, t.grips[h]) != hand.other.end()) {
 					times = hand.times;
 				}
 			}
@@ -3654,6 +3990,27 @@ bool Interactions::leave(EntityId actor) { return impl_->leave(actor); }
 bool Interactions::cancel(EntityId actor) { return impl_->cancel(actor); }
 void Interactions::lost(EntityId actor) { impl_->lost(actor); }
 bool Interactions::hold(EntityId actor, EntityId thing, std::size_t hand, int quarter) { return impl_->hold(actor, thing, hand, quarter); }
+InteractionMemory Interactions::remember(bool leaving) const { return impl_->remember(leaving); }
+void Interactions::recall(const std::vector<std::pair<std::string, std::string>>& values) { impl_->recall(values); }
+std::optional<InteractionPage> Interactions::reading(EntityId actor) const
+{
+	const auto* t = impl_->reader(actor);
+	if (!t || t->page >= t->data->pages.size()) {
+		return std::nullopt;
+	}
+	const auto& page = t->data->pages[t->page];
+	return InteractionPage{t->object, t->data->name, t->page + 1, t->data->pages.size(), page.text, page.image};
+}
+bool Interactions::turn_page(EntityId actor, int by)
+{
+	auto* t = const_cast<Impl::Activity*>(impl_->reader(actor));
+	const auto to = t ? std::ptrdiff_t(t->page) + by : -1;
+	if (to < 0 || to >= std::ssize(t->data->pages)) {
+		return false;
+	}
+	t->page = std::size_t(to);
+	return true;
+}
 void Interactions::removing(EntityId entity)
 {
 	if (impl_->held.empty()) {

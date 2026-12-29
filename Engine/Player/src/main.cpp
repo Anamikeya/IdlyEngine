@@ -32,6 +32,7 @@
 // --only names or all, says what failed on stdout and with --results as JSON. Exit code 0 when every test passed, 1 when
 // one failed, 2 when a test has a mistake in it or could not be run.
 #include <engine/player/game_hud.h>
+#include <engine/player/page_picture.h>
 #include <engine/player/game_input.h>
 #include <engine/player/headless.h>
 #include <engine/player/interaction_proof.h>
@@ -333,7 +334,7 @@ constexpr ImU32 white = IM_COL32(240, 244, 250, 255), dim = IM_COL32(190, 200, 2
 
 // The game's own drawing over the view while it is played: its HUD and what can be done now. The window's and the captures'; with
 // `touch` a phone's, whose buttons say what can be done.
-void draw_play(ImDrawList *draw, const PlayerGame &game, ImVec2 origin, ImVec2 size, bool captured, bool gamepad, const gameplay::TouchControls *touch = nullptr) {
+void draw_play(ImDrawList *draw, const PlayerGame &game, ImVec2 origin, ImVec2 size, bool captured, bool gamepad, HudPage page, const gameplay::TouchControls *touch = nullptr) {
     const auto *g = game.game();
     if (!g) return;
     HudOptions hud;
@@ -342,7 +343,11 @@ void draw_play(ImDrawList *draw, const PlayerGame &game, ImVec2 origin, ImVec2 s
     hud.overlays = false;
     if (const auto *chooser = game.run().chooser(); chooser && !touch && game.screen() == Screen::Playing) {
         const InteractionHud with{game.input_bindings().get(), gamepad, target_on_screen(game, origin, size)};
-        hud.list = draw_interactions(draw, origin, size, chooser->offer(), with);
+        hud.list = chooser->offer().page ? draw_page(draw, origin, size, chooser->offer(), with, page) : draw_interactions(draw, origin, size, chooser->offer(), with);
+    }
+    if (const auto *chooser = game.run().chooser(); chooser && touch && game.screen() == Screen::Playing) {
+        page.room = page_room(*touch, origin, size);
+        hud.list = draw_page(draw, origin, size, chooser->offer(), {}, page);
     }
     auto state = g->hud();
     if (game.keys()) state.timed = false; // The proof has no clock, targets or shots, though its first person is the shooter's.
@@ -490,7 +495,7 @@ struct HeadlessCapture {
             ImGui::Begin("##game", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground);
             ImGui::PopStyleVar(2);
             ImGui::Image(ImTextureRef(renderer->viewport_texture()), io.DisplaySize, {0, 1}, {1, 0});
-            draw_play(ImGui::GetWindowDrawList(), game, {0, 0}, io.DisplaySize, true, false, controls ? &*controls : nullptr);
+            draw_play(ImGui::GetWindowDrawList(), game, {0, 0}, io.DisplaySize, true, false, page_picture(*renderer, game.content(), game.run().chooser()), controls ? &*controls : nullptr);
             ImGui::End();
             ImGui::Render();
             over = ImGui::GetDrawData();
@@ -879,7 +884,7 @@ int run_player(int argc, wchar_t **argv) {
         const float unit = ImGui::GetFontSize() / 13;
         const ImVec2 center{origin.x + size.x / 2, origin.y + size.y / 2};
         const Screen screen = game.screen();
-        if (screen != Screen::Start && screen != Screen::Settings) draw_play(draw, game, origin, size, input.captured, input.gamepad);
+        if (screen != Screen::Start && screen != Screen::Settings) draw_play(draw, game, origin, size, input.captured, input.gamepad, page_picture(*renderer, game.content(), game.run().chooser()));
         // The menus: a dimmed scene, a title, and a column of buttons.
         std::optional<Choice> chosen;
         float y = center.y;
@@ -901,7 +906,7 @@ int run_player(int argc, wchar_t **argv) {
             hud_centered(draw, {center.x, center.y - 150 * unit}, 64 * unit, white, game.settings().name.c_str(), size.x * 0.9f);
             buttons(center.y - 70 * unit);
             hud_centered(draw, {center.x, origin.y + size.y - 40 * unit}, 17 * unit, dim,
-                         args.interaction_proof ? "W A S D walk   |   Mouse look   |   Shift faster   |   E use   |   Tab next   |   V other view   |   Esc pause"
+                         args.interaction_proof ? "W A S D walk   |   Mouse look   |   Shift faster   |   E use   |   Tab next   |   G put down   |   V other view   |   Esc pause"
                                                 : "W A S D move   |   Mouse look   |   Left mouse fire   |   Space jump   |   Shift sprint   |   R reload   |   E use   |   Esc pause", size.x * 0.94f);
             const std::string version = "Version " + game.settings().version;
             hud_text(draw, {origin.x + 16 * unit, origin.y + size.y - 28 * unit}, 14 * unit, dim, version.c_str());

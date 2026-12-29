@@ -56,3 +56,44 @@ By `proof_stills.exe`, in a window that is never shown; time goes from left to r
 - `walk_before.jpg`, `walk_after.jpg`: the arm with the folder. "Before" is today's program with the arm held at one place beside the leg, which is how 1c did it, not a picture of 1c. "After", the hand keeps the walking clip's own swing.
 
 **Better than 1c:** the arm swings with the steps. **Still to be seen:** the open fingers lie on the folder and do not close round it (no clip for it); lifting it over an edge raises the elbow to the side, most when seated; in first person it is a red board without a hand. Seen in stills only, on the PC: how it moves is for the user to judge.
+
+---
+
+# Slice 3b: reading and remembering
+
+2026-12-30, the same PC and build. Distances and ticks come from tests without a window; `measured.txt`, from "slice 3b" on, is what they print. How it works: `docs/architecture/007-materials-lighting-gameplay.md`, "Reading" and "Remembering".
+
+| Target of row 3b | Measured | Test |
+|---|---|---|
+| A page is read on a 1640x720 capture | **yes,** standing and seated, looked at: `page_phone_standing.jpg`, `page_phone_seated.jpg`. The sheet is clear of the stick, the buttons and the pause button | `a_page_fits_on_every_screen_and_leaves_the_phones_buttons_free` |
+| By keys, gamepad and touch | the pages turned and the reading stopped by each, standing and seated; stopped early with a second press 5 and 10 ticks later, they sit or stand as before and still hold it | `the_folder_is_read_standing_and_seated_by_every_device`, `a_double_press_that_stops_the_reading_does_nothing_more` |
+| First stop reading, then get up | by a press, `PutDown` and a push to walk | `a_reader_on_a_chair_stops_reading_first_and_then_gets_up`, `two_stays_end_by_every_way_out`; `room.test` |
+| Remember, new run, recall: the same JSON for every object | **the same text** at five moments of the proof: reading seated, reading standing, on the way to it, the folder shut in the drawer, the folder on the table with the door open and the lights on | `what_is_remembered_gives_the_same_json_in_another_run` |
+| Also in the middle of an action | the rules' own room, remembered and recalled at **217 ticks** of a day's work | `remembered_in_the_middle_of_anything` |
+
+| While it is read | Standing | Seated |
+|---|---|---|
+| Palms from their points on the folder (limit 20 mm) | 0.000 and 0.002 mm | 0.000 mm |
+| The folder before the head, and below it | 240 to 246 mm, 220 to 227 mm | 226 to 229 mm, 206 to 209 mm |
+| The page turned away from the face | 4 degrees | 3 degrees |
+| The folder's fastest tick on the way (70 mm) | 42.9 mm | 49.3 mm |
+| Its middle below the head's joint (the chin) on the way, at the least | 219 mm | 162 mm |
+| Its highest corner below the middle of the skull, at the least | 205 mm | 164 mm |
+| Any point of it from the middle of the skull, at the least | 374 mm | 197 mm |
+
+Read on the table's edge: the page 3 degrees from the face, 25.6 mm at most in a tick, its highest corner 194 mm below the middle of the skull.
+
+The folder on a round with reading in it: **0.0 mm** inside furniture in both views. The joints' largest step of all rounds is 1.37 times the clips' (1.5), as in 3a, and it is still the drawer's.
+
+**The light switch** goes with the folder in the left hand: the right hand does it, the palm 0.029 mm from its point, as the left one's. `Interact` mirrored, so no new clip.
+
+**Cost,** three rounds, 7 % of the processor in use before and after: 301 things, one used, 0.0025 to 0.0026 ms a tick; choosing among 300, 0.0464 to 0.0470; with something in the hand 0.0500 to 0.0524 (target 0.2). Again on the code after the review, with other programs at 30 to 70 % of the processor: 0.0025, 0.0462 to 0.0466 and 0.0490 to 0.0514. What drawing a page costs was not measured, nor anything on the phone.
+
+**Broken on purpose,** each noticed: names of another scene recalled (1 case), `after` values not remembered (3), things not remembered (7), no other hand (3), the look ahead without the slide of the hand (1), a page's picture not let go (the program ends), the folder lifted high while seated (1), no pause after the reading was stopped (3), lamps without a key left as they are (1).
+
+**What the checks and stills showed on the way.** The folder went 19.9 mm into the table's top while read seated; its place is 5 cm higher and the look ahead counts how the hand slides. Then it went up before the face on the way, as the stills showed; it went lower and further back past the table's edge. The review found that this still took it up beside the cheek (its highest corner 28 mm above the middle of the skull), which a check of its middle alone did not see. The way is now the folder's own, at the chest's height, and the check has every part of it.
+The proof's test said "shut in the drawer" of a folder that lay on the table; it has both now.
+
+Pictures, time from left to right: `read_standing.jpg`, `read_stop.jpg`, `read_seated.jpg`, `read_seated_stop.jpg` (a still every 0.1 s, from two sides; seated every 0.12), `switch_right_hand.jpg`, `page_pc.jpg` (1280x720 with keys) and `page_first_person.jpg`.
+
+**Still to be seen:** seated, the elbow goes up behind to the shoulder's height while the folder comes and goes; the hands lie open under the folder; the letters are the engine's small UI font made large, so they have steps; the page covers the person who reads. Nobody turns a page by hand: only the text changes. Seen in stills only.

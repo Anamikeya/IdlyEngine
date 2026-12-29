@@ -1,5 +1,6 @@
 #include "EditorUI.hpp"
 #include <engine/player/game_hud.h>
+#include <engine/player/page_picture.h>
 #include <ImGuizmo.h>
 #include <glm/gtc/type_ptr.hpp>
 #include <algorithm>
@@ -34,6 +35,7 @@ void EditorUI::report_assets() {
     reported_asset_problems = std::move(current);
 }
 void EditorUI::viewport() {
+    read_picture = player::page_picture(renderer, session.content(), session.chooser()); // Without a run the last one is given back.
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0,0});
     bool visible;
     if (viewport_maximized) {
@@ -460,7 +462,9 @@ void EditorUI::game_overlay(const gameplay::Game &game, ImVec2 origin, ImVec2 si
         const auto &offer = chooser->offer();
         player::InteractionHud with{session.game_input_bindings().get(), game_input.gamepad, {}};
         if (offer.target) with.at = project({offer.focus.x, offer.focus.y, offer.focus.z}, origin, size);
-        options.list = player::draw_interactions(ImGui::GetWindowDrawList(), origin, size, offer, with);
+        auto *draw = ImGui::GetWindowDrawList();
+        options.list = offer.page ? player::draw_page(draw, origin, size, offer, with, read_picture)
+                                  : player::draw_interactions(draw, origin, size, offer, with);
     }
     auto action = player::draw_game_hud(hud, origin, size, game_input.captured, options);
     if (stopped()) { // The game goes on with the toolbar's Continue, not with a click on it.

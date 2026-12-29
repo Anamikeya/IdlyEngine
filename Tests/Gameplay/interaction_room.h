@@ -247,6 +247,7 @@ struct Room {
 	std::set<EntityId> fallen;
 	EntityId hero = 0;
 	double push = 0; // The stick, forward.
+	std::string scene_name = "Scenes/room";
 	double speed = 0; // m/s the characters walk at; 0: as a character_mover does unless told.
 	double health = 0; // Of who is made from here on; 0: none.
 	bool stays_dead = false; // Killed, they fall and stay, as with a ragdoll; else the rules remove them.
@@ -381,7 +382,7 @@ struct Room {
 		if (!follows.empty()) {
 			c.interact->links = {{"light", follows, "light"}};
 		}
-		const EntityId lamp = add(key, t, c);
+		const EntityId lamp = add(key.empty() ? "Lamp" : key, t, c);
 		Components glow;
 		glow.light = LightComponent{};
 		add("Bulb", placed(0, 0, 0), {}, add("Glow", placed(0, 0, 0), glow, lamp));
@@ -458,6 +459,7 @@ struct Room {
 			game->start();
 		}
 		gameplay::InteractionSetup setup;
+		setup.scene = scene_name;
 		setup.object = [this](const AssetRef& file, std::string& problem) -> std::shared_ptr<const assets::ObjectData> {
 			if (const auto known = read.find(file.path); known != read.end()) {
 				return known->second;

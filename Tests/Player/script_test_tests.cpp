@@ -447,7 +447,7 @@ ENGINE_TEST(the_physics_shooters_script_tests_pass) { all_pass(shooter, 4); }
 
 #if defined(GAMEENGINE_PROOF_PROJECT)
 // The interaction proof's room: a door, a switch with two lamps, a chair, a cup in the way and a drawer, from object files alone.
-ENGINE_TEST(the_interaction_proofs_script_tests_pass) { all_pass(GAMEENGINE_PROOF_PROJECT, 6); }
+ENGINE_TEST(the_interaction_proofs_script_tests_pass) { all_pass(GAMEENGINE_PROOF_PROJECT, 10); }
 #endif
 
 ENGINE_TEST(no_pack_holds_a_test)

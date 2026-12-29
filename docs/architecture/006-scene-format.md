@@ -269,15 +269,16 @@ The object's own lines, before its first action:
 - `size <x y z>` is the box of a thing that can be carried, and its middle is the object's own zero. +Z is its front, the side it is gripped at: put down, that side is towards the person. It can also be gripped and laid turned by quarters.
 - `carry hand at <x y z> [rot <x y z>]`: where the thing is in the **left** hand; the right has it mirrored. The axes are the grip's: its zero is the palm, the fingers point along -Z and +Y is the back of the hand. So a folder with its
   near edge 2.5 cm inside the palm has `at 0 0 -0.13`; `rot 35 0 0` has the fingers point 35 degrees down onto it, for reaching over an edge, and `at` turns with it. `carry view at ... [rot ...]`: before a first person's eyes and turned with the look, +X to the left and +Z ahead
-  (without the line: low on the left); `carry chest`: for reading (slice 3b). A thing that is taken needs `size` and `carry hand`. `tag <word>` is what `holding <tag>` asks for.
-- `page "<text>"` (`\n` for a new line) or `page image "<path>"`.
+  (without the line: low on the left); `carry chest at ... [rot ...]` (slice 3b): where it is while an action with `hold_at chest` runs, from the middle between the shoulders, +X to the left and +Z ahead. A thing that is taken needs `size` and `carry hand`. `tag <word>` is what `holding <tag>` asks for.
+- `page "<text>"` (`\n` for a new line) or `page image "<path>"`, a picture of the project's assets. An action with `read` shows them large on the screen, one at a time, in the file's order. Text far longer than about 900 characters gets small on a phone.
 - `action <name> "<text>"`, and after it that action's lines, each at most once except `hand`, `set` and `after`:
   `kind <once, stay, take or put>`, `when <condition> [and <condition>]...`, `from <posture>...`, `uses <body or hands>`,
   `first <action>`, `stand <point>...`, `exit <point>...`, `hold <point>`, `posture <name>`, `reach <metres>`,
   `enter "<clip>"` or `enter reach`, `loop "<clip>"`, `leave "<clip>"`, `hand <left, right or any> <point>... [from <seconds>
-  to <seconds>]`, `set [held or actor] <state> <value> at <seconds or touch>`, `after <state> <value>`, `take <left, right or
+  to <seconds>]`, `hand left <point>... or right <point>... [from ... to ...]` (slice 3b: the first where it is free, else the other with its own points, as many), `set [held or actor] <state> <value> at <seconds or touch>`, `after <state> <value>`, `take <left, right or
   any> at <seconds or touch>`, `put at <seconds or touch>`, `hold_at chest`, `read`, `say "<text>"`.
 - An action of `kind take` needs `take <hand> at ...`, one of `kind put` needs `put at ...`. With `uses hands`, as the examples have it, neither needs a `stand` or a `hand` line, also for who stands: where to stand and which side to grip follow from where the thing lies. With `hand` a grip is named.
+- An action that reads is a `stay` that `uses hands`, `when self held`: `hold_at chest`, a `hand` line for each hand with its point on the thing, and `read`. `set <state> <value> at ...` opens the thing and `after` shuts it. The folder of `Samples/InteractionProof` is an example.
 - A condition is `<state> <value>`, `self free`, `self held`, `holding <tag> [<state> <value>]`, `actor <state> <value>` or
   `clear <x y z> size <x y z>` (the middle of a box in the object's space with nothing solid in it but the object and who asks). `var` is refused: it needs Milestone 15.
 
@@ -290,7 +291,7 @@ feet of somebody who steps up to a thing are set down and stay where they are, e
 <seconds>`, `state`, and `posture <name> camera <height> cone <degrees> pitch <degrees>`.
 
 Names are letters, digits and `_`, not starting with a digit, at most 64 bytes; `self`, `held`, `actor`, `holding`, `clear`,
-`var`, `and`, `from` and `when` are reserved. At most 64 KiB, 16 states, 32 parts, 64 points, 32 places, 32 actions, 32 pages,
+`var`, `and`, `or`, `from` and `when` are reserved, and no state is called `at` (that is where a thing is, in what `Interactions::remember` gives). At most 64 KiB, 16 states, 32 parts, 64 points, 32 places, 32 actions, 32 pages,
 16 tags, 8 conditions in a `when` and 16 `set` lines in an action.
 
 Every error names its line, what it found and what it expected: `line 14: action 'open': unknown point 'handle'; the points are

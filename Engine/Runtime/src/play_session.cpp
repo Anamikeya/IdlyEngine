@@ -79,6 +79,7 @@ Result<std::unique_ptr<PlaySession>> PlaySession::start(const SceneSnapshot &sna
 std::array<bool, 2> PlaySession::feet_down(EntityId character) const { return figures_ ? figures_->feet_down(character) : std::array<bool, 2>{}; }
 void PlaySession::start_interactions() {
     gameplay::InteractionSetup setup;
+    setup.scene = options_.scene.ends_with(".scene") ? options_.scene.substr(0, options_.scene.size() - 6) : options_.scene;
     setup.object = [this](const AssetRef &file, std::string &problem) { return content_.object(file, problem); };
     // From the asset, never the animator, so a run is the same whether it is drawn or not.
     setup.clip_seconds = [this](EntityId actor, const std::string &name) -> std::optional<double> {

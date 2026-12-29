@@ -109,7 +109,7 @@ void write_interactions(JsonWriter &w, const Scene &scene, const gameplay::Inter
             for (const auto &state : data->states) w.key(state.name).string(things.state(id, state.name).value_or(""));
         w.end_object();
     };
-    const auto activity = [&](const gameplay::InteractionActivity &a) {
+    const auto activity = [&](const gameplay::InteractionActivity &a, const std::optional<gameplay::InteractionPage> &page) {
         if (!a.object) {
             w.null();
             return;
@@ -121,6 +121,10 @@ void write_interactions(JsonWriter &w, const Scene &scene, const gameplay::Inter
         w.key("step").string(gameplay::to_string(a.step));
         w.key("ticks").unsigned_integer(a.ticks);
         w.key("leaving").boolean(a.leaving);
+        if (page && page->object == a.object) { // Slice 3b: only of what is being read.
+            w.key("page").unsigned_integer(page->number);
+            w.key("pages").unsigned_integer(page->count);
+        }
         w.end_object();
     };
     std::set<EntityId> people;
@@ -136,9 +140,10 @@ void write_interactions(JsonWriter &w, const Scene &scene, const gameplay::Inter
         named(id);
         w.key("posture").string(actor.posture);
         w.key("body");
-        activity(actor.body);
+        const auto page = things.reading(id);
+        activity(actor.body, page);
         w.key("hands");
-        activity(actor.hands);
+        activity(actor.hands, page);
         w.key("holding").begin_object(); // Slice 3a: what is in the hands, by its key.
         for (std::size_t h = 0; h < 2; ++h) {
             w.key(h == 0 ? "left" : "right");
@@ -185,6 +190,10 @@ void write_interactions(JsonWriter &w, const Scene &scene, const gameplay::Inter
         w.end_object();
     }
     w.end_array();
+    // What a keeper would keep of the scene now (slice 3b): Interactions::remember().
+    w.key("remembered").begin_object();
+    for (const auto &[name, value] : things.remember().values) w.key(name).string(value);
+    w.end_object();
     // What the played character's Interact is for, and the lines a player reads (slice 2d).
     if (chooser) {
         const auto &offer = chooser->offer();

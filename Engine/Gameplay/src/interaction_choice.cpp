@@ -98,6 +98,9 @@ InteractionChooser::Taken InteractionChooser::tick(const InputFrame& input)
 		lately_.clear();
 	}
 	const auto look = [&] {
+		if (read_on(person)) {
+			return;
+		}
 		choose(person);
 		add_neighbours(person);
 		add_held(person);
@@ -111,6 +114,24 @@ InteractionChooser::Taken InteractionChooser::tick(const InputFrame& input)
 	} else if (input.tap) {
 		do_tap(person, *input.tap);
 		look();
+	}
+	if (offer_.page) {
+		taken = {input.went_down(interact_action).value_or(false), input.went_down(interact_next_action).value_or(false), input.went_down(put_down_action).value_or(false)};
+		if (taken.put_down) {
+			shut(person);
+		} else if (taken.next) {
+			turn(person, -1);
+		} else if (taken.interact && offer_.page->number < offer_.page->count) {
+			turn(person, 1);
+		} else if (taken.interact) {
+			shut(person);
+		}
+		look();
+		return taken;
+	}
+	if (just_shut()) {
+		// The second of two that were to shut it, whichever it is: not for what is behind the page.
+		return {input.went_down(interact_action).value_or(false), input.went_down(interact_next_action).value_or(false), input.went_down(put_down_action).value_or(false)};
 	}
 	if (input.went_down(interact_next_action).value_or(false)) {
 		taken.next = next();
@@ -591,7 +612,7 @@ EntityId InteractionChooser::tapped(EntityId person, const ScreenPoint& tap)
 void InteractionChooser::do_tap(EntityId person, const ScreenPoint& tap)
 {
 	const auto doing = things_.actor(person).body;
-	if (doing.object && doing.step != Step::Loop) {
+	if ((doing.object && doing.step != Step::Loop) || offer_.page) {
 		return; // One thing at a time; the way out has its button.
 	}
 	if (pressed_ && ticks_ - pressed_ <= choice_haste) {
@@ -622,6 +643,17 @@ void InteractionChooser::do_tap(EntityId person, const ScreenPoint& tap)
 
 void InteractionChooser::do_line(EntityId person, const TouchedLine& line)
 {
+	if (offer_.page) {
+		if (line.action.empty()) {
+			end(person); // A button of its own: no double press of what began it.
+		} else if (line.action == next_page_line || line.action == page_back_line) {
+			turn(person, line.action == next_page_line ? 1 : -1);
+		}
+		return;
+	}
+	if (just_shut()) {
+		return; // "Stop reading" has become "Stand up" under the finger.
+	}
 	if (line.action.empty()) {
 		if (!offer_.way_out.empty()) {
 			end(person); // A button of its own: no double press of what began it.
@@ -658,8 +690,16 @@ void InteractionChooser::begin(EntityId person, EntityId object, const std::stri
 
 void InteractionChooser::end(EntityId person)
 {
+	const auto stays = [&] {
+		const auto hands = things_.actor(person).hands;
+		return hands.object && hands.step != Step::Leave && !hands.leaving;
+	};
+	const bool stayed = stays();
 	(void)things_.leave(person);
 	pressed_ = ticks_;
+	if (stayed && !stays()) {
+		shut_ = ticks_; // Also before the page was there.
+	}
 	marked_.reset();
 }
 
@@ -691,6 +731,48 @@ void InteractionChooser::ways_out(EntityId person)
 	} else if (now.body.object) {
 		offer_.way_out = now.posture == "sitting" ? "Stand up" : now.posture == "standing" ? "Stop" : "Get up";
 	}
+}
+
+bool InteractionChooser::read_on(EntityId person)
+{
+	auto page = things_.reading(person);
+	if (!page) {
+		return false;
+	}
+	offer_ = {};
+	shown_.clear();
+	picked_.reset();
+	marked_.reset();
+	const bool first = page->number == 1, last = page->number == page->count;
+	if (page->count > 1) {
+		offer_.lines.push_back({std::string(next_page_line), "Next page", last ? "This is the last page" : "", !last, page->object});
+		offer_.lines.push_back({std::string(page_back_line), "Page back", first ? "This is the first page" : "", false, page->object});
+	}
+	offer_.way_out = "Stop reading";
+	offer_.way_out_marked = last;
+	offer_.page = std::move(page);
+	return true;
+}
+
+// The second of two presses in haste was for beginning to read: nobody has seen this page yet.
+void InteractionChooser::turn(EntityId person, int by)
+{
+	if (began_ && ticks_ - began_ <= choice_haste) {
+		return;
+	}
+	if (!things_.turn_page(person, by)) {
+		game_.announce(by > 0 ? "This is the last page" : "This is the first page");
+	}
+}
+
+bool InteractionChooser::just_shut() const { return shut_ && ticks_ - shut_ <= choice_haste; }
+
+void InteractionChooser::shut(EntityId person)
+{
+	if (began_ && ticks_ - began_ <= choice_haste) {
+		return;
+	}
+	end(person);
 }
 
 void InteractionChooser::mark()

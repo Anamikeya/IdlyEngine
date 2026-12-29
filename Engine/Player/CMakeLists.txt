@@ -40,6 +40,7 @@ set_target_properties(engine_player_core PROPERTIES FOLDER "Engine")
 # The HUD and the UI map need only ImGui's core, so the Android game draws them too (Milestone 8).
 add_library(engine_play_hud STATIC
 	include/engine/player/game_hud.h
+	include/engine/player/page_picture.h
 	include/engine/player/ui_map.h
 	src/game_hud.cpp
 	src/ui_map.cpp

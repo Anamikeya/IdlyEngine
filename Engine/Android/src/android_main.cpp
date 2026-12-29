@@ -12,6 +12,7 @@
 #include <engine/gameplay/input.h>
 #include <engine/gameplay/touch_controls.h>
 #include <engine/player/game_hud.h>
+#include <engine/player/page_picture.h>
 #include <engine/player/memory_fill.h>
 #include <engine/player/picture_timing.h>
 #include <engine/player/player_game.h>
@@ -414,6 +415,13 @@ void frame(Host &host)
 			HudOptions hud;
 			hud.title = game->settings().name.c_str();
 			hud.overlays = false;
+			if (const auto *chooser = game->run().chooser()) {
+				auto page = page_picture(*host.renderer, game->content(), chooser);
+				page.room = page_room(host.controls, origin, size);
+				if (screen == Screen::Playing) {
+					hud.list = draw_page(draw, origin, size, chooser->offer(), {}, page);
+				}
+			}
 			(void)draw_game_hud(game->game()->hud(), origin, size, false, hud);
 		}
 		const auto buttons = [&](float top) {

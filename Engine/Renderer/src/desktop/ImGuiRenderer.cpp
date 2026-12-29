@@ -53,6 +53,9 @@ std::size_t ImGuiRenderer::bytes() const {
     return font_->getWidth() * font_->getHeight() * 4 + (vertices_ ? vertices_->getVertexCount() * sizeof(ImDrawVert) : 0) +
            (indices_ ? indices_->getIndexCount() * sizeof(std::uint32_t) : 0);
 }
+void ImGuiRenderer::let_go_of_pictures() {
+    for (auto *m : materials_) m->setParameter("albedo", font_, TextureSampler(TextureSampler::MinFilter::LINEAR, TextureSampler::MagFilter::LINEAR));
+}
 void ImGuiRenderer::update(ImDrawData *data, unsigned width, unsigned height) {
     view_->setViewport({0, 0, width, height});
     engine_.getRenderableManager().destroy(renderable_);

@@ -1041,6 +1041,74 @@ ENGINE_TEST(the_list_of_what_can_be_done_fits_on_every_screen)
 	ENGINE_CHECK_EQ(hud_key(bindings, "Nothing", false), std::string());
 }
 
+// Slice 3b: a page is whole on every screen, in letters that can be read on a phone, and clear of the phone's buttons.
+ENGINE_TEST(a_page_fits_on_every_screen_and_leaves_the_phones_buttons_free)
+{
+	auto* context = ImGui::CreateContext();
+	auto& io = ImGui::GetIO();
+	io.IniFilename = nullptr;
+	io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+	const std::string brief = "Kitchen, 3 May\n\nThe tap drips again. I have put the blue cup under it.";
+	std::string full;
+	while (full.size() < 700) full += "The lamp in the hall was on this morning, and I had turned it off. ";
+	const auto reading = [](const std::string& text, std::size_t number, std::size_t count, const std::string& image = {}) {
+		gameplay::InteractionOffer offer;
+		offer.page = gameplay::InteractionPage{5, "A letter with a name that is far longer than any page is wide, as people write them", number, count, text, image};
+		if (count > 1) offer.lines = {{"next_page", "Next page", number == count ? "This is the last page" : ""}, {"page_back", "Page back", number == 1 ? "This is the first page" : ""}};
+		offer.way_out = "Stop reading";
+		return offer;
+	};
+	const auto bindings = gameplay::InputBindings::shooter_defaults();
+	gameplay::TouchControls controls(gameplay::effective_touch_layout({}, bindings));
+	for (const ImVec2 screen : {ImVec2{1640, 720}, ImVec2{1280, 720}, ImVec2{2400, 1080}, ImVec2{1920, 1080}, ImVec2{3840, 2160}, ImVec2{640, 360}, ImVec2{200, 120}}) {
+		for (const bool touch : {false, true}) {
+			if (touch && screen.y < 720) continue;
+			const float density = screen.y / 360;
+			io.DisplaySize = screen;
+			ImGui::GetStyle().FontScaleDpi = touch ? density : std::clamp(screen.y / 900, 0.5f, 4.f);
+			ImGui::NewFrame();
+			auto* draw = ImGui::GetBackgroundDrawList();
+			for (const auto& offer : {reading(brief, 1, 3), reading(full, 3, 3), reading("One.", 1, 1), reading("Unbreakablewordwithoutanyspaces", 2, 3), reading("", 1, 2, "pages/map.png")}) {
+				HudPage page;
+				if (touch) {
+					controls.arrange(screen.x, screen.y, density);
+					controls.show_offer(&offer, false);
+					page.room = page_room(controls, {0, 0}, screen);
+				}
+				const int before = draw->VtxBuffer.Size;
+				const auto box = draw_page(draw, {0, 0}, screen, offer, touch ? InteractionHud{} : InteractionHud{&bindings, false, {}}, page);
+				ENGINE_CHECK(box.low.x >= 0 && box.low.y >= 0 && box.high.x <= screen.x && box.high.y <= screen.y);
+				ENGINE_CHECK(draw->VtxBuffer.Size > before);
+				// Letters are quads of their own: the tallest of them, and none outside the sheet but its shadow.
+				float tallest = 0;
+				const float shadow = 4 * std::max(ImGui::GetFontSize() / 13, screen.y / 420) + 2;
+				for (int i = before; i < draw->VtxBuffer.Size; ++i) {
+					const auto p = draw->VtxBuffer[i].pos;
+					if (p.x < box.low.x - 2 || p.x > box.high.x + shadow || p.y < box.low.y - 2 || p.y > box.high.y + shadow) {
+						engine::test::report_failure(__FILE__, __LINE__, "something is drawn outside the page");
+						break;
+					}
+					if (i + 3 < draw->VtxBuffer.Size && draw->VtxBuffer[i].uv.x != draw->VtxBuffer[i + 2].uv.x) tallest = std::max(tallest, draw->VtxBuffer[i + 2].pos.y - p.y);
+				}
+				ENGINE_CHECK(tallest > 0);
+				if (!touch) continue;
+				ENGINE_CHECK((box.high.x - box.low.x) * (box.high.y - box.low.y) > screen.x * screen.y * 0.3f); // Large.
+				const auto apart = [&](float x, float y, float w, float h) { return x + w <= box.low.x || x - w >= box.high.x || y + h <= box.low.y || y - h >= box.high.y; };
+				for (const auto& b : controls.context_buttons()) ENGINE_CHECK(!b.shown || apart(b.x, b.y, b.width / 2, b.height / 2));
+				for (const auto& b : controls.buttons()) ENGINE_CHECK(!b.shown || apart(b.x, b.y, b.radius, b.radius));
+				ENGINE_CHECK(apart(controls.stick_hint().x, controls.stick_hint().y, controls.stick_radius(), controls.stick_radius()));
+				const float pause = (gameplay::touch_pause_size + gameplay::touch_pause_margin) * density;
+				ENGINE_CHECK(apart(screen.x - pause / 2, pause / 2, pause / 2, pause / 2));
+				ENGINE_CHECK_EQ(std::size_t(std::ranges::count_if(controls.context_buttons(), [](const auto& b) { return b.shown; })), offer.lines.size() + 1);
+			}
+			const auto nothing = draw_page(draw, {0, 0}, screen, {}, {});
+			ENGINE_CHECK(nothing.high.x == 0 && nothing.high.y == 0);
+			ImGui::EndFrame();
+		}
+	}
+	ImGui::DestroyContext(context);
+}
+
 // Slice 2e: the same on a phone, where each line is a button: every letter of every text inside its own button.
 ENGINE_TEST(what_the_phones_buttons_say_fits_on_them)
 {

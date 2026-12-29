@@ -20,6 +20,7 @@
 #include <engine/editor/ScriptProfileView.hpp>
 #include <engine/runtime/project_templates.h>
 #include <engine/renderer/DesktopRenderer.hpp>
+#include <engine/player/game_hud.h>
 #include <engine/player/game_input.h>
 #include <engine/player/run_logs.h>
 #include <engine/player/ui_map.h>
@@ -430,6 +431,7 @@ struct EditorUI {
     void import_file(const std::filesystem::path &file);
     void finish_imports();
     void viewport();
+    player::HudPage read_picture; // Of the page that is read in Play.
     // The game's HUD, and the choices it offers: a click on the view starts or resumes and takes the mouse.
     void game_overlay(const gameplay::Game &game, ImVec2 origin, ImVec2 size, bool hovered);
     void stop_play();

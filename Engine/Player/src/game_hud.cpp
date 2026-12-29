@@ -292,6 +292,133 @@ HudAction draw_game_hud(const gameplay::HudState &hud, ImVec2 origin, ImVec2 siz
     return action;
 }
 
+namespace {
+constexpr float page_widest = 1.9f; // Times its height.
+} // namespace
+HudBox page_room(const gameplay::TouchControls &controls, ImVec2 origin, ImVec2 size) {
+    const float u = controls.density(), gap = 10 * u;
+    std::vector<HudBox> taken;
+    const auto keep_off = [&](float x, float y, float w, float h) { taken.push_back({{x - w - gap, y - h - gap}, {x + w + gap, y + h + gap}}); };
+    if (controls.layout().stick) keep_off(controls.stick_hint().x, controls.stick_hint().y, controls.stick_radius(), controls.stick_radius());
+    for (const auto &b : controls.buttons())
+        if (b.shown) keep_off(b.x, b.y, b.radius, b.radius);
+    for (const auto &b : controls.context_buttons())
+        if (b.shown) keep_off(b.x, b.y, b.width / 2, b.height / 2);
+    const float pause = (gameplay::touch_pause_size + gameplay::touch_pause_margin) * u;
+    keep_off(size.x - pause / 2, pause / 2, pause / 2, pause / 2);
+    // From the top down to the line that says what happened, or only to where the buttons begin: whichever gives the larger sheet.
+    const float top = gap, bottom = size.y - 34 * u;
+    HudBox best{{size.x * 0.2f, top}, {size.x * 0.8f, bottom}};
+    float most = 0;
+    std::vector<float> ends{bottom};
+    for (const auto &box : taken)
+        if (box.low.y < bottom) ends.push_back(box.low.y);
+    std::vector<ImVec2> across;
+    for (const float end : ends) {
+        if (end - top < size.y * 0.25f) continue;
+        across.clear();
+        for (const auto &box : taken)
+            if (box.low.y < end && box.high.y > top) across.push_back({box.low.x, box.high.x});
+        across.push_back({size.x - gap, size.x});
+        std::sort(across.begin(), across.end(), [](ImVec2 a, ImVec2 b) { return a.x < b.x; });
+        float free = gap;
+        for (const ImVec2 span : across) {
+            const float area = std::min(span.x - free, (end - top) * page_widest) * (end - top);
+            if (area > most) {
+                most = area;
+                best = {{free, top}, {span.x, end}};
+            }
+            free = std::max(free, span.y);
+        }
+    }
+    return {{origin.x + best.low.x, origin.y + best.low.y}, {origin.x + best.high.x, origin.y + best.high.y}};
+}
+
+HudBox draw_page(ImDrawList *draw, ImVec2 origin, ImVec2 size, const gameplay::InteractionOffer &offer, const InteractionHud &with, const HudPage &how) {
+    if (!offer.page) return {};
+    const auto &page = *offer.page;
+    constexpr ImU32 paper = IM_COL32(243, 238, 224, 250), ink = IM_COL32(28, 28, 34, 255), faint = IM_COL32(105, 100, 92, 255), ghost = IM_COL32(170, 164, 150, 255);
+    HudBox room = how.room.value_or(HudBox{{origin.x + size.x * 0.17f, origin.y + size.y * 0.09f}, {origin.x + size.x * 0.83f, origin.y + size.y * 0.89f}});
+    // No wider than lines are read well.
+    if (const float widest = (room.high.y - room.low.y) * page_widest, wide = room.high.x - room.low.x; wide > widest) {
+        room.low.x += (wide - widest) / 2;
+        room.high.x -= (wide - widest) / 2;
+    }
+    room.low = {std::floor(room.low.x), std::floor(room.low.y)};
+    room.high = {std::floor(room.high.x), std::floor(room.high.y)};
+    const float tall = room.high.y - room.low.y, unit = std::clamp(ImGui::GetFontSize() / 13, tall / 420, tall / 160), margin = 16 * unit, small = 14 * unit;
+    draw->AddRectFilled({room.low.x + 3 * unit, room.low.y + 4 * unit}, {room.high.x + 3 * unit, room.high.y + 4 * unit}, IM_COL32(0, 0, 0, 110), 4 * unit);
+    draw->AddRectFilled(room.low, room.high, paper, 4 * unit);
+    const auto plain = [&](ImVec2 at, float letters, ImU32 color, const std::string &value, float wrap = 0) {
+        draw->AddText(ImGui::GetFont(), letters, {std::floor(at.x), std::floor(at.y)}, color, value.c_str(), nullptr, wrap);
+    };
+    const std::string number = page.count > 1 ? "Page " + std::to_string(page.number) + " of " + std::to_string(page.count) : std::string();
+    const float number_wide = measure(small, number.c_str()).x;
+    draw->PushClipRect(room.low, {room.high.x - margin - number_wide - margin, room.high.y}, true);
+    plain({room.low.x + margin, room.low.y + 9 * unit}, small, faint, page.name);
+    draw->PopClipRect();
+    plain({room.high.x - margin - number_wide, room.low.y + 9 * unit}, small, faint, number);
+    const float head = room.low.y + 9 * unit + small + 6 * unit;
+    draw->AddLine({room.low.x + margin, head}, {room.high.x - margin, head}, ghost, std::max(1.0f, unit));
+
+    // The keys, below another line. A phone has buttons for them.
+    float foot = room.high.y - margin * 0.6f;
+    if (with.bindings) {
+        struct Hint {
+            std::string key, text;
+            bool on = true;
+        };
+        const auto key = [&](std::string_view action) { return hud_key(*with.bindings, action, with.gamepad); };
+        const bool last = page.number == page.count;
+        std::vector<Hint> hints{{key(gameplay::interact_action), last ? "Stop reading" : "Next page"}};
+        if (page.count > 1) hints.push_back({key(gameplay::interact_next_action), "Page back", page.number > 1});
+        if (!last) hints.push_back({key(gameplay::put_down_action), "Stop reading"});
+        std::erase_if(hints, [](const Hint &h) { return h.key.empty(); });
+        float letters = 15 * unit, total = 0;
+        const auto lay = [&] {
+            total = -22 * unit;
+            for (const auto &h : hints) total += measure(letters, h.key.c_str()).x + measure(letters, h.text.c_str()).x + 42 * unit;
+        };
+        lay();
+        for (int tries = 0; tries < 4 && total > room.high.x - room.low.x - 2 * margin; ++tries) {
+            letters *= std::max(0.3f, (room.high.x - room.low.x - 2 * margin) / total * 0.95f);
+            lay();
+        }
+        foot = room.high.y - letters - 18 * unit;
+        draw->AddLine({room.low.x + margin, foot}, {room.high.x - margin, foot}, ghost, std::max(1.0f, unit));
+        float x = room.low.x + margin;
+        const float y = foot + 9 * unit;
+        for (const auto &h : hints) {
+            const float wide = measure(letters, h.key.c_str()).x + 12 * unit;
+            draw->AddRect({x, y - 3 * unit}, {x + wide, y + letters + 3 * unit}, h.on ? ink : ghost, 4 * unit, std::max(1.0f, 1.2f * unit));
+            plain({x + 6 * unit, y}, letters, h.on ? ink : ghost, h.key);
+            plain({x + wide + 8 * unit, y}, letters, h.on ? ink : ghost, h.text);
+            x += wide + 30 * unit + measure(letters, h.text.c_str()).x;
+        }
+        foot -= 6 * unit;
+    }
+
+    const ImVec2 low{room.low.x + margin, head + 10 * unit}, high{room.high.x - margin, foot};
+    if (!page.image.empty()) {
+        if (how.picture && how.picture_size.x > 0 && how.picture_size.y > 0) {
+            const float fits = std::min((high.x - low.x) / how.picture_size.x, (high.y - low.y) / how.picture_size.y);
+            const ImVec2 half{how.picture_size.x * fits / 2, how.picture_size.y * fits / 2}, middle{(low.x + high.x) / 2, (low.y + high.y) / 2};
+            draw->AddImage(ImTextureRef(ImTextureID(how.picture)), {middle.x - half.x, middle.y - half.y}, {middle.x + half.x, middle.y + half.y});
+        } else plain(low, 18 * unit, faint, "This picture cannot be shown: " + page.image, high.x - low.x);
+        return room;
+    }
+    // As large as it fits, up to letters that are read from a sofa.
+    float letters = 24 * unit;
+    const float wrap = high.x - low.x;
+    for (int tries = 0; tries < 60; ++tries) {
+        const auto extent = ImGui::GetFont()->CalcTextSizeA(letters, FLT_MAX, wrap, page.text.c_str());
+        if (extent.y <= high.y - low.y && extent.x <= wrap + 1) break;
+        letters *= 0.95f;
+    }
+    plain(low, letters, ink, page.text, wrap);
+    return room;
+}
+
 std::optional<ImVec2> target_on_screen(const PlayerGame &game, ImVec2 origin, ImVec2 size) {
     const auto *chooser = game.run().chooser();
     if (!chooser || !chooser->offer().target) return std::nullopt;

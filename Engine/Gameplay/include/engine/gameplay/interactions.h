@@ -18,6 +18,11 @@
 // to where the character looks, and is a child of the part that has the place. Who takes or puts walks to where the hand gets to
 // it and need not have a point to stand on; from a posture the hands do it alone. A holder who falls, dies or is removed leaves it
 // on the floor by them.
+//
+// Reading (slice 3b) is a `stay` of the hands, of a body that sits or stands: what has begun later ends first. Its page is a
+// number here; the text on the screen, and where the hands have the thing meanwhile, are pictures.
+//
+// What lasts of a scene is a list of named texts (remember, recall): every state, and where the things are that can be carried.
 
 #include <engine/assets/object_file.h>
 #include <engine/commands/CommandBus.hpp>
@@ -59,6 +64,7 @@ struct InteractionAnswer {
 };
 
 struct InteractionSetup {
+	std::string scene; // The scene's name in what is remembered: "Scenes/room", without `.scene`.
 	// The object or character file a reference names; null with the reason in `problem`.
 	std::function<std::shared_ptr<const assets::ObjectData>(const AssetRef& file, std::string& problem)> object;
 	// How long an actor's clip is, in seconds. Nothing when the actor has clips and this is not one; 0 for an actor without any
@@ -139,6 +145,17 @@ struct InteractionPicture {
 	Clip body, upper;
 	std::array<Grip, 2> hands; // Left, right.
 	std::string seat_clip;     // While in a posture or on the way in or out of it: the clip whose feet are the ones to have.
+	// What is held before the chest, to be read.
+	struct Place {
+		std::array<double, 3> at{};
+		std::array<double, 4> turn{0, 0, 0, 1};
+	};
+	struct Chest {
+		EntityId thing = 0; // 0: nothing. One of the hands holds it.
+		Place place;        // From the middle between the shoulders, in the body's own directions: +X to the left, +Z ahead.
+		Place view;         // Before a first person's eyes, in the same directions.
+		std::array<std::optional<Place>, 2> grips; // Left, right: of the thing, where that hand has it.
+	} chest;
 	bool standing = true;      // The hips are up: a step lifts the feet further.
 	double raised = 0;         // How far the body is above the floor it stood on, 0 to 1 of the way to its point; m in `rise`.
 	double rise = 0;
@@ -163,6 +180,22 @@ struct InteractionHeld {
 struct InteractionLies {
 	EntityId object = 0;
 	std::string place;
+};
+
+// What somebody reads.
+struct InteractionPage {
+	EntityId object = 0;
+	std::string name;           // The object's, for a person: "Folder".
+	std::size_t number = 0, count = 0; // From 1.
+	std::string text, image;    // One of them: the page's words, or a picture's path in the project's assets.
+};
+// What a scene's keeper keeps of it, sorted by name: `object.<scene>.<key>.<state>` with one of the state's values,
+// `object.<scene>.<key>.at` for a thing that can be carried and has been moved, and `actor.<state>` of the played character.
+// `at` is `in <key>.<place> <x y z> <qx qy qz qw>` in the space of the part that has the place, `floor` with the same numbers in the
+// world for what lies in no place, and `hand left` or `hand right`, with the quarter turns it is gripped at when they are not 0.
+struct InteractionMemory {
+	std::vector<std::pair<std::string, std::string>> values; // What differs from the scene as authored.
+	std::vector<std::string> back; // The other names of this scene: at their authored value again, or still. A keeper erases them.
 };
 
 class Interactions {
@@ -202,6 +235,23 @@ public:
 	// Puts a thing into a hand at once, whoever is where: for a host that goes on with a game elsewhere. False when the hand or the
 	// thing is not free, or the thing's file has no `carry hand`.
 	bool hold(EntityId actor, EntityId thing, std::size_t hand, int quarter = 0);
+	// ---- What lasts ----
+
+	// Changes nothing. A `stay` that runs counts as left: its `after` values are given. `leaving`: the character goes to another scene,
+	// where nothing goes with them, so what they hold is given as laid down at their feet; else it is in their hand. What somebody else
+	// holds is always given as laid down. Who sits where, a part on its way and the page are not remembered, nor an object without a key.
+	[[nodiscard]] InteractionMemory remember(bool leaving = false) const;
+	// Puts it all in place at once, for before the first tick: parts in their poses, things where they lay, with no clip and no
+	// callback. Names of other scenes are passed over; what this one has no longer is dropped, each with one of take_problems().
+	// A state that follows another's has its own name, so it does not follow here; only an object without a key goes by what it follows.
+	// One with a key that `values` does not name stays as authored, also when it was put into the scene since: give it no key for that.
+	// Whoever is doing something is stopped first.
+	void recall(const std::vector<std::pair<std::string, std::string>>& values);
+
+	// ---- Reading ----
+	[[nodiscard]] std::optional<InteractionPage> reading(EntityId actor) const; // From when it is before the eyes until it is left.
+	bool turn_page(EntityId actor, int by); // False when there is no such page, or nothing is read.
+
 	// Before an entity is removed with all under it: what somebody among them holds is laid down first, or it would go too.
 	void removing(EntityId entity);
 

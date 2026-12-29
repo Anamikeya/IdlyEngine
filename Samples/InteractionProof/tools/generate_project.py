@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes the interaction proof's room (Milestone 14, slices 1c, 2c and 3a): its materials, its object files, its .meta files and
+"""Writes the interaction proof's room (Milestone 14, slices 1c, 2c, 3a and 3b): its materials, its object files, its .meta files and
 one scene twice, played in third person and in first person. Run from anywhere: python -I generate_project.py
 
 Everything it writes is committed. The mannequin is not here: the build copies the Physics Shooter's into the folder beside
@@ -66,6 +66,8 @@ PAINT = material("paint", 0.33, 0.45, 0.47, 0.6)
 INSIDE = material("inside", 0.7, 0.6, 0.45, 0.8)
 METAL = material("metal", 0.75, 0.73, 0.7, 0.35, 1)
 FOLDER = material("folder", 0.72, 0.14, 0.1, 0.6)
+PAPER = material("paper", 0.88, 0.86, 0.78, 0.9)
+INK = material("ink", 0.12, 0.12, 0.15, 0.9)
 SHADE = material("shade", 0.62, 0.58, 0.5, 0.9)
 SHADE_LIT = material("shade_lit", 1, 0.82, 0.5, 0.9, glow=3)
 CUP = material("cup", 0.86, 0.87, 0.9, 0.3)
@@ -193,18 +195,19 @@ pose rocker light off at 0 0 0
 pose rocker light on at 0 0 0 rot 14 0 0 time 0.05
 point front at 0 0 0.58 yaw 180
 point button at -0.07 1.15 0.11             # the left palm: the clip points a finger, and its tip is on the switch
+point button_right at 0.07 1.15 0.11        # the right one, for who has something in the left
 
 action on "Turn the light on"
   when light off
   stand front
   enter reach
-  hand left button
+  hand left button or right button_right
   set light on at touch
 action off "Turn the light off"
   when light on
   stand front
   enter reach
-  hand left button
+  hand left button or right button_right
   set light off at touch
 """)
 TABLE = object_file("table", """name "Table"                                # nothing to do with it but to put things there
@@ -215,9 +218,20 @@ place top at 0 0.80 0.015 size 1.2 0.4 0.43  # 3 cm over its front, where a hand
 """)
 FOLDER_FILE = object_file("folder", """name "Folder"                               # its middle is its own zero; +Z is the side to take it by
 tag paper
+state pages shut open
+part cover "Folder Cover"
+part inside "Folder Open"                    # its cover is folded back under it, so it is no wider
+show cover pages shut
+show inside pages open
 size 0.23 0.02 0.31
 carry hand at 0 0.0746 -0.1065 rot 35 0 0   # the palm 2.5 cm in from its near edge, the fingers 35 degrees down: over a drawer's front
 carry view at 0.36 -0.36 0.52 rot 35 205 0   # first person: +X to the left, +Z ahead
+carry chest at 0 -0.10 0.33 rot 45 180 0     # to read: from between the shoulders, +X to the left, +Z ahead; its near edge down and to the reader
+point left_grip at -0.095 -0.022 0.03 rot 0 35 180   # under it, the palms up; its own +X is to the reader's right
+point right_grip at 0.095 -0.022 0.03 rot 0 -35 180
+page "Kitchen, 3 May\\n\\nThe tap drips again. I have put the blue cup under it.\\n\\nThe key is not where it was."
+page "5 May\\n\\nNobody has asked about the key. The lamp in the hall was on this morning, and I had turned it off. I am sure of that."
+page "6 May\\n\\nWhoever reads this: shut the drawer behind you."
 
 action take "Take the folder"
   kind take
@@ -227,6 +241,17 @@ action take "Take the folder"
   reach 0.9
   enter reach
   take any at touch
+action read "Read the folder"
+  kind stay
+  when self held
+  from standing sitting
+  uses hands
+  hold_at chest
+  hand left left_grip
+  hand right right_grip
+  set pages open at 0.6                      # when it is there
+  read                                       # its pages, large, on the screen
+  after pages shut
 action put "Put the folder down"
   kind put
   when self held
@@ -428,6 +453,13 @@ def room(first_person):
         eye = s.add("Eye", (1.35, 2.2, 3.2), turn=(-0.121869, 0, 0, 0.992546))  # 14 degrees down.
         s.record(eye, 1, f"CAMERA {eye} 55 0.05 60 1")
         s.behavior(eye, "third_person_camera", distance=2.6, height=1.45, shoulder=0.35)
+    # The folder as it is while it is read; last, so that nothing else gets another number.
+    inside = s.add("Folder Open", parent=folder)
+    s.block("Folder Back", (0, -0.006, 0), (0.23, 0.008, 0.31), FOLDER, inside)
+    s.block("Paper", (0, 0.0, 0.0), (0.205, 0.004, 0.285), PAPER, inside)
+    for line, wide in enumerate((0.07, 0, 0.16, 0.15, 0.16, 0.05, 0, 0.16, 0.14, 0.16, 0.09)):
+        if wide:
+            s.block("Writing", ((wide - 0.17) / 2, 0.0022, -0.115 + 0.021 * line), (wide, 0.0008, 0.004), INK, inside)
     s.write(ROOT / "Scenes" / ("first_person.scene" if first_person else "third_person.scene"))
     return len(s.entities)
 

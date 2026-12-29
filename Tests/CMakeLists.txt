@@ -46,7 +46,7 @@ if(TARGET engine::gameplay)
 	# Milestone 14, slice 2b: what characters do with things, step by step, and whatever interrupts it.
 	gameengine_add_test_executable(interaction_tests
 		LABELS gameplay physics integration
-		SOURCES Gameplay/interaction_tests.cpp Gameplay/interaction_choice_tests.cpp Gameplay/interaction_hands_tests.cpp
+		SOURCES Gameplay/interaction_tests.cpp Gameplay/interaction_choice_tests.cpp Gameplay/interaction_hands_tests.cpp Gameplay/interaction_memory_tests.cpp
 		LIBRARIES engine::gameplay
 		SERIAL_CASES three_hundred_things_cost_less_than_a_fifth_of_a_millisecond_a_tick choosing_among_three_hundred_things_costs_less_than_a_fifth_of_a_millisecond
 			no_room_for_what_is_held_costs_less_than_a_fifth_of_a_millisecond_a_tick)

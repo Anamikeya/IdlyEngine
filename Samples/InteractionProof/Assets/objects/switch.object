@@ -6,16 +6,17 @@ pose rocker light off at 0 0 0
 pose rocker light on at 0 0 0 rot 14 0 0 time 0.05
 point front at 0 0 0.58 yaw 180
 point button at -0.07 1.15 0.11             # the left palm: the clip points a finger, and its tip is on the switch
+point button_right at 0.07 1.15 0.11        # the right one, for who has something in the left
 
 action on "Turn the light on"
   when light off
   stand front
   enter reach
-  hand left button
+  hand left button or right button_right
   set light on at touch
 action off "Turn the light off"
   when light on
   stand front
   enter reach
-  hand left button
+  hand left button or right button_right
   set light off at touch

@@ -18,6 +18,10 @@
 // width off. What has one line is done at once, also from across the room, walking there; what has several, or cannot be done
 // just now, becomes the target until the person walks away from it, looks elsewhere or taps on nothing. For a moment after a press
 // began or ended something taps do nothing: the second of two in haste was for the button that has gone.
+//
+// While somebody reads (slice 3b) there is no target and all presses are the page's: `Interact` turns it, and stops after the last;
+// `InteractNext` turns back and `PutDown` stops at once. The two lines keep their places on the first and the last page, grey.
+// For a moment after a press that stopped it no key and no button does anything: the second of two in haste was for the page.
 
 #include <engine/gameplay/interactions.h>
 
@@ -36,6 +40,8 @@ namespace engine::gameplay {
 inline constexpr std::string_view interact_action = "Interact";          // Does the marked line.
 inline constexpr std::string_view interact_next_action = "InteractNext"; // Marks the next one.
 inline constexpr std::string_view put_down_action = "PutDown";           // Puts down what was taken last.
+// The lines of a page, as an object's action is named for the others.
+inline constexpr std::string_view next_page_line = "next_page", page_back_line = "page_back";
 
 // How far off a target's focus may be, in metres across the ground.
 inline constexpr double choice_reach = 1.9;
@@ -76,6 +82,7 @@ struct InteractionOffer {
 	std::string way_out;
 	bool way_out_marked = false;
 	std::string doing; // What goes on by itself, only said: "Getting up". Empty: nothing.
+	std::optional<InteractionPage> page; // To be shown large. There is no target then, and the lines are its two.
 	[[nodiscard]] bool empty() const noexcept { return lines.empty() && way_out.empty() && doing.empty(); }
 };
 
@@ -133,6 +140,10 @@ private:
 	void begin(EntityId person, EntityId object, const std::string& action);
 	void end(EntityId person);
 	void ways_out(EntityId person);
+	bool read_on(EntityId person); // Offers the page's lines; false when nothing is read.
+	void turn(EntityId person, int by);
+	void shut(EntityId person);
+	bool just_shut() const;
 	void mark();
 	bool next(); // False where there is nothing to choose between.
 	void act(EntityId person);
@@ -172,6 +183,7 @@ private:
 	std::set<EntityId> shown_;
 	std::set<std::string, std::less<>> reasons_;
 	std::uint64_t ticks_ = 0, began_ = 0, pressed_ = 0; // The presses that began something, and those and the ones that ended something.
+	std::uint64_t shut_ = 0; // When reading, or another stay of the hands, was ended by a press.
 };
 
 } // namespace engine::gameplay
