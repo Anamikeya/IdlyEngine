@@ -235,7 +235,7 @@ ENGINE_TEST(a_mistake_in_a_test_is_told_apart_and_named_with_its_line)
 	mistake("tick 1: expect \"Crate\" animation state is idle\n", "\"Crate\" has no Animator");
 	mistake("tick 1: expect \"Actor\" script title above 3\n", "it is \"one\", which is not a number");
 	mistake("tick 1: expect game score is 1\n", "the scene has no built-in game");
-	mistake("tick 1: expct \"Actor\" exists\n", "'expct' is neither expect nor input (hold, press, release, look, axis, touch, stick, use or interact); did you mean \"expect\"?");
+	mistake("tick 1: expct \"Actor\" exists\n", "'expct' is neither expect nor input (hold, press, release, look, axis, touch, stick, tap, use or interact); did you mean \"expect\"?");
 	mistake("tick 1: expect \"Actor\" exsts\n", "'exsts' is not something of an entity");
 	mistake("tick 1: expect Actor exists\n", "'Actor' is not something to look at: an entity's name in quotes");
 	mistake("tick 1: expect \"Actor\" x over 3\n", "'over' is not a comparison: is, is not, above");

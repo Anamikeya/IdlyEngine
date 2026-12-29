@@ -10,7 +10,7 @@ GameNetworkingSockets (GNS). All content is plain text, so code can read and wri
 
 Milestones run in order; the current one is Milestone 14, interactions: sitting, opening, taking and
 reading in one room, and compressed textures (`docs/MILESTONE_14_PLAN.md`; all slices are approved; 0 to 1c, T1 to T3 and
-2a to 2d are built, its section 11 says how far it is). The
+2a to 2e are built, its section 11 says how far it is). The
 last one merged is Milestone 13 (tools for scripts: what they cost, a checker, a step debugger).
 Reports `docs/MILESTONE_<N>_REPORT.md` say what was done and what was not.
 
@@ -24,7 +24,7 @@ Reports `docs/MILESTONE_<N>_REPORT.md` say what was done and what was not.
 | `Engine/Commands` | `CommandBus`: typed, validated scene changes with undo and redo |
 | `Engine/Renderer` | `RenderSnapshot` (`engine::renderer`), the Filament desktop renderer (`DesktopRenderer`, WGL, ImGui backend) and `materials/` |
 | `Engine/Physics` | `engine::physics` on Box3D, `scene_physics.h` (`engine::physics_scene`, the scene bridge), ragdolls |
-| `Engine/Gameplay` | `game.h`: the built-in rules driven by `BEHAVIOR` records (player, weapon, enemy, pickup, mover, horde_spawner...); `character_mover.h` (a kinematic capsule on Box3D's mover queries, the `character_mover` behavior); `third_person_camera.h` (orbit, shoulder and spring arm, the `third_person_camera` behavior); holding, turning and stepping a character from the host (`Game::hold_character`, `step_character`, `character_fits`; `Game::player_view()` is where the first-person player looks, for a tick to go by; Milestone 14); `object_use.h` (whether an `INTERACT` record fits its object file and its scene; packaging asks it); `interactions.h` (Milestone 14, slice 2b): "this character does this with that object" from the check to the release. It alone holds a character, a reservation or a hand; every way out goes through `release()`; it reads no clock, frame or drawn pose; `interaction_choice.h` (slice 2d): the one target a tick for the played character, its list, and the press, which scripts then do not see (`suspend(reason)` switches it off); `input.h` (actions, axes, `Game.project` bindings, `InputMap` from keys, mouse and a gamepad; `src/input.cpp`) |
+| `Engine/Gameplay` | `game.h`: the built-in rules driven by `BEHAVIOR` records (player, weapon, enemy, pickup, mover, horde_spawner...); `character_mover.h` (a kinematic capsule on Box3D's mover queries, the `character_mover` behavior); `third_person_camera.h` (orbit, shoulder and spring arm, the `third_person_camera` behavior); holding, turning and stepping a character from the host (`Game::hold_character`, `step_character`, `character_fits`; `Game::player_view()` is where the first-person player looks, for a tick to go by; Milestone 14); `object_use.h` (whether an `INTERACT` record fits its object file and its scene; packaging asks it); `interactions.h` (Milestone 14, slice 2b): "this character does this with that object" from the check to the release. It alone holds a character, a reservation or a hand; every way out goes through `release()`; it reads no clock, frame or drawn pose; `interaction_choice.h` (slice 2d): the one target a tick for the played character, its list, and the press, which scripts then do not see (`suspend(reason)` switches it off); a phone's buttons and taps reach it as `InputFrame::line` and `tap` (slice 2e); `input.h` (actions, axes, `Game.project` bindings, `InputMap` from keys, mouse and a gamepad; `src/input.cpp`) |
 | `Engine/Assets` | `engine::assets`: asset database, `.meta` ids, importers (glTF, OBJ, images, `.material`, `.effect`), object files (`object_file.h`: reader, writer, checks; Milestone 14), content packs, virtual paths |
 | `Engine/Effects` | CPU particles from `.effect` assets, visual only |
 | `Engine/Animation` | Skeletal animation on ozz (poses for skinning; never stored in the scene); `.animgraph` graphs run here (fade stack, 1D blend spaces, parameters, transitions; Milestone 11). The action layer (Milestone 14) plays a clip over them on the whole or upper body, also mirrored, and puts palms on grips (`play_action`, `reach`); it needs what `character_rig.h` says of the model's arms and sides |
@@ -300,9 +300,9 @@ before a report; PowerShell `Set-Content`/`>` rewrite them, so use the Edit and 
 - Headless player, no window (`docs/PLAYER.md`, "Headless"): `engine_player.exe --headless [<project folder or .pak>]`
   with `--scene <file>`, `--ticks <n>` (default 600), `--input <file>` (`tick 30-90: hold MoveForward Fire`,
   `tick 40: press Jump`, `tick 1-60: look 2.5 0`, `tick 50: axis move_y 0.5`, `tick 60: touch "Roll"`,
-  `tick 70: stick move 0 0.5`, `tick 80: use "chair" sit`, `tick 85: interact` or `interact next` (the keys of the list), `tick 90: expect ...` as in a script test: one not met ends the run,
+  `tick 70: stick move 0 0.5`, `tick 80: use "chair" sit`, `tick 85: interact` or `interact next` (the keys of the list), `interact "sit"`, `interact leave` and `tap 0.1 -0.2` (a phone's buttons and a tap on the picture), `tick 90: expect ...` as in a script test: one not met ends the run,
   exit code 1), `--state <file.json>` (else stdout), `--state-every <n>`,
-  `--capture <file.png>` with `--capture-tick <n>`, `--capture-size 1280x720` and `--capture-ui` (the HUD too) (drawn in a window created hidden, never shown or focused).
+  `--capture <file.png>` with `--capture-tick <n>`, `--capture-size 1280x720` and `--capture-ui` (the HUD too) or `--capture-touch` (a phone's controls instead; look at them at 1640x720) (drawn in a window created hidden, never shown or focused).
   Deterministic: the same game, input and ticks give the same JSON. Errors on stderr, exit code 1, no dialogs. From
   PowerShell pipe its output (`| Out-Null`) or it is not waited for.
 - Every editor mode but `--package` and `--dump-shortcuts`, and every player mode but `--test` and `--headless` without

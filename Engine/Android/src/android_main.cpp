@@ -202,9 +202,9 @@ void use_game_input(Host &host, const PlayerGame &game)
 void layout_controls(Host &host, float width, float height)
 {
 	const float u = host.density; // One dp.
-	host.controls.arrange(width, height, u);
+	host.controls.arrange(width, height, u); // Changes nothing while the window stays as it is.
 	host.touch.set_stick_radius(host.controls.stick_radius());
-	const float s = 44 * u, margin = 12 * u;
+	const float s = gameplay::touch_pause_size * u, margin = gameplay::touch_pause_margin * u;
 	host.pause_min = {width - s - margin, margin};
 	host.pause_max = {width - margin, margin + s};
 }
@@ -224,6 +224,7 @@ TouchRole classify_touch(const Host &host, float x, float y)
 // Windows player's GameInput::apply does.
 void feed_controls(Host &host, PlayerGame &game, double seconds)
 {
+	host.touch.pass(std::chrono::steady_clock::now().time_since_epoch()); // Android stamps its touches by the same clock.
 	host.controls.feed(host.touch, host.map);
 	const auto input = host.map.take(seconds);
 	if (auto *g = game.game()) {
@@ -376,6 +377,9 @@ void frame(Host &host)
 		if (auto *g = game->game()) {
 			g->update_view();
 		}
+		// What can be done now, on buttons: drawn below, and pressed from the next frame on.
+		const auto *chooser = game->run().chooser();
+		host.controls.show_offer(chooser ? &chooser->offer() : nullptr, game->run().scripts() != nullptr);
 		for (const auto &m : game->take_messages()) {
 			info("game: " + m);
 		}
@@ -410,16 +414,6 @@ void frame(Host &host)
 			HudOptions hud;
 			hud.title = game->settings().name.c_str();
 			hud.overlays = false;
-			// What can be done, said without keys: slice 2e makes its lines buttons.
-			if (const auto *chooser = game->run().chooser(); chooser && screen == Screen::Playing) {
-				InteractionHud with;
-				if (chooser->offer().target) {
-					if (const auto at = game->on_screen(chooser->offer().focus, double(size.x) / double(size.y))) {
-						with.at = ImVec2{origin.x + float((*at)[0]) * size.x, origin.y + float((*at)[1]) * size.y};
-					}
-				}
-				hud.list = draw_interactions(draw, origin, size, chooser->offer(), with);
-			}
 			(void)draw_game_hud(game->game()->hud(), origin, size, false, hud);
 		}
 		const auto buttons = [&](float top) {
@@ -445,11 +439,11 @@ void frame(Host &host)
 			buttons(center.y - 50 * unit);
 		} else if (screen == Screen::Playing) {
 			if (host.controls_live) {
-				draw_touch_controls(draw, host.controls, host.touch.move());
+				draw_touch_controls(draw, host.controls, host.touch.move(), target_on_screen(*game, origin, size));
 			}
 			// The pause button, top right.
-			const float s = 44 * unit;
-			ImGui::SetCursorScreenPos({origin.x + size.x - s - 12 * unit, origin.y + 12 * unit});
+			const float s = gameplay::touch_pause_size * unit, margin = gameplay::touch_pause_margin * unit;
+			ImGui::SetCursorScreenPos({origin.x + size.x - s - margin, origin.y + margin});
 			if (ImGui::Button("II", {s, s})) {
 				game->escape();
 			}

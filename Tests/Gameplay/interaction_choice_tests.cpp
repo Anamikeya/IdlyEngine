@@ -6,6 +6,8 @@
 #include <chrono>
 #include <cstdio>
 #include <numbers>
+#include <optional>
+#include <utility>
 
 using namespace engine;
 using namespace engine::gameplay;
@@ -65,7 +67,12 @@ struct Chosen : Room {
 	std::shared_ptr<const InputBindings> names = std::make_shared<const InputBindings>(InputBindings::shooter_defaults());
 	InteractionChooser::Taken taken;
 
-	Chosen() { files["radio.object"] = radio_text; }
+	Chosen()
+	{
+		files["radio.object"] = radio_text;
+		auto& button = files["switch.object"]; // It has no mesh to have a middle.
+		button.insert(button.find("action on"), "point focus at 0 1.0 0.02\n");
+	}
 	EntityId radio(const std::string& key, const Transform& t)
 	{
 		Components c;
@@ -81,9 +88,13 @@ struct Chosen : Room {
 		play();
 	}
 	// A tick as a play session has it, with presses of these actions.
+	std::optional<TouchedLine> finger; // For the next tick, as a screen gives them.
+	std::optional<ScreenPoint> tap;
 	void play(std::initializer_list<std::string_view> pressed = {})
 	{
 		InputFrame input;
+		input.line = std::exchange(finger, {});
+		input.tap = std::exchange(tap, {});
 		input.names = names;
 		input.named_held.assign(names->actions.size(), 0);
 		input.named_pressed.assign(names->actions.size(), 0);
@@ -98,6 +109,21 @@ struct Chosen : Room {
 		ENGINE_REQUIRE(static_cast<bool>(world->fixed_update(std::chrono::nanoseconds{16'666'667}, scene, bus, context)));
 		game->post_physics();
 		acts->after_tick();
+	}
+	// Where a point of the world is in the picture, by the camera as it stands in the scene.
+	[[nodiscard]] ScreenPoint seen_at(Vec3 p) const
+	{
+		const auto id = first_person ? game->camera() : game->third_person_camera_entity();
+		const auto m = scene.world_transform(id)->matrix;
+		const double half = std::tan(scene.view(id)->get<CameraComponent>()->vertical_fov_degrees * std::numbers::pi / 360);
+		const double x = p.x - m[12], y = p.y - m[13], z = p.z - m[14], depth = -(x * m[8] + y * m[9] + z * m[10]);
+		ENGINE_REQUIRE(depth > 0);
+		return {(x * m[0] + y * m[1] + z * m[2]) / depth / half, (x * m[4] + y * m[5] + z * m[6]) / depth / half};
+	}
+	void tap_on(Vec3 p)
+	{
+		tap = seen_at(p);
+		play();
 	}
 	void look(double across)
 	{
@@ -496,6 +522,263 @@ ENGINE_TEST(in_first_person_what_is_looked_at_is_chosen)
 	ENGINE_CHECK_EQ(room.target(), std::string("low"));
 }
 
+// ---- Slice 2e: a screen's buttons and taps ----
+
+ENGINE_TEST(a_lines_button_does_that_line_whatever_is_marked)
+{
+	Chosen room;
+	const EntityId chair = room.chair("chair", placed(0, 0, 0));
+	room.start(0, -1.4, 0);
+	room.look_to(180);
+	ENGINE_REQUIRE(room.target() == "chair");
+	ENGINE_REQUIRE(room.marked() == "sit" && room.offer().lines.size() > 1);
+	room.finger = TouchedLine{chair, "pull"};
+	room.play();
+	ENGINE_CHECK_EQ(room.who().body.action, std::string("pull"));
+	ENGINE_CHECK(room.until_idle() >= 0);
+	for (int n = 0; n < 20; ++n) room.play();
+	// Two fingers in a hurry begin one thing, and nothing is said about the second.
+	room.finger = TouchedLine{chair, "sit"};
+	room.play();
+	const auto request = room.who().body.object;
+	room.finger = TouchedLine{chair, "push"};
+	room.play();
+	ENGINE_CHECK_EQ(room.who().body.object, request);
+	ENGINE_CHECK_EQ(room.who().body.action, std::string("sit"));
+	const std::string said = room.game->hud().last_event;
+	ENGINE_CHECK_EQ(said, std::string());
+	// The way out has its own button, so it works at once, on the way there and seated.
+	room.finger = TouchedLine{};
+	room.play();
+	ENGINE_CHECK(room.until_idle(120) >= 0);
+	ENGINE_CHECK_EQ(room.state("chair", "spot"), std::string("out"));
+	for (int n = 0; n < 20; ++n) room.play();
+	room.finger = TouchedLine{chair, "sit"};
+	room.play();
+	room.until_seated();
+	room.finger = TouchedLine{};
+	room.play();
+	ENGINE_CHECK(room.step() == Step::Leave);
+	ENGINE_CHECK(room.until_idle() >= 0);
+	// With nothing to leave it does nothing.
+	room.finger = TouchedLine{};
+	room.play();
+	ENGINE_CHECK(room.idle());
+}
+
+ENGINE_TEST(a_tap_on_a_thing_with_one_line_does_it_from_across_the_room)
+{
+	Chosen room;
+	room.drawer("drawer", placed(1.5, 0, -4));
+	room.start(0, 2);
+	ENGINE_CHECK_EQ(room.target(), std::string()); // Too far for a key.
+	room.tap_on({1.5, 0.75, -4});
+	ENGINE_CHECK_EQ(room.who().body.key, std::string("drawer"));
+	ENGINE_CHECK_EQ(room.who().body.action, std::string("open"));
+	ENGINE_CHECK(room.until_idle(1500) >= 0);
+	ENGINE_CHECK_EQ(room.state("drawer", "drawer"), std::string("open"));
+	// A tap in the middle of something does nothing: the way out has its button.
+	for (std::uint64_t n = 0; n <= choice_haste; ++n) room.play(); // The chooser has not ticked meanwhile.
+	room.tap_on({1.5, 0.75, -4});
+	ENGINE_REQUIRE(room.who().body.action == "close");
+	room.tap_on({1.5, 0.75, -4});
+	ENGINE_CHECK(room.who().body.action == "close" && !room.who().body.leaving);
+}
+
+ENGINE_TEST(a_tap_on_a_thing_with_several_lines_shows_their_buttons)
+{
+	Chosen room;
+	const EntityId chair = room.chair("chair", placed(0, 0, -3));
+	room.plaque("plaque", placed(0.5, 0.2, 1.2));
+	room.start(0, 2);
+	ENGINE_REQUIRE(room.target() == "plaque");
+	room.tap_on({0, 0.7, -3.2});
+	ENGINE_CHECK(room.idle());
+	ENGINE_CHECK_EQ(room.target(), std::string("chair")); // Though the plaque is nearer.
+	ENGINE_CHECK_EQ(room.offer().lines.size(), std::size_t{2});
+	for (int n = 0; n < 300; ++n) room.play();
+	ENGINE_CHECK_EQ(room.target(), std::string("chair"));
+	room.finger = TouchedLine{chair, "pull"};
+	room.play();
+	ENGINE_CHECK_EQ(room.who().body.action, std::string("pull"));
+	ENGINE_CHECK(room.until_idle(1500) >= 0);
+
+	// It is let go of by walking away from it, by a tap on nothing, by turning away and in the end by itself.
+	for (int how = 0; how < 4; ++how) {
+		Chosen again;
+		again.chair("chair", placed(0, 0, -3));
+		again.plaque("plaque", placed(0.5, 0.2, 1.2));
+		again.start(0, 2);
+		again.tap_on({0, 0.7, -3.2});
+		ENGINE_REQUIRE(again.target() == "chair");
+		if (how == 0) {
+			for (std::uint64_t n = 0; n <= tap_settles; ++n) again.play();
+			ENGINE_REQUIRE(again.target() == "chair");
+			again.push = -1;
+			for (int n = 0; n < 20; ++n) again.play();
+			again.push = 0;
+			again.play();
+		} else if (how == 1) {
+			again.tap = ScreenPoint{-1.5, 0.95};
+			again.play();
+		} else if (how == 2) {
+			again.look_to(180);
+		} else {
+			for (std::uint64_t n = 0; n <= tap_keeps + 1; ++n) again.play();
+		}
+		const std::string target = again.target();
+		if (target == "chair") std::fprintf(stderr, "still the chair, way %d\n", how);
+		ENGINE_CHECK(target != "chair" && again.idle());
+	}
+}
+
+// A thumb walks while another finger taps, as one plays on a phone: the buttons stay long enough to be pressed.
+ENGINE_TEST(what_was_tapped_while_walking_keeps_its_buttons)
+{
+	for (const double side : {-1.2, 1.2}) {
+		Chosen room;
+		const EntityId chair = room.chair("chair", placed(side, 0, -2));
+		room.plaque("plaque", placed(-side * 0.4, 0.2, -1.5));
+		room.start(0, 2);
+		room.push = 0.6;
+		for (int n = 0; n < 10; ++n) room.play();
+		ENGINE_REQUIRE(room.target() != "chair");
+		room.tap_on({side, 0.7, -2.2});
+		for (int n = 0; n < 60; ++n) {
+			ENGINE_REQUIRE(room.target() == "chair" && room.idle());
+			ENGINE_REQUIRE(room.offer().lines.size() == 2);
+			room.play();
+		}
+		room.finger = TouchedLine{chair, "pull"};
+		room.play();
+		ENGINE_CHECK_EQ(room.who().body.action, std::string("pull"));
+	}
+}
+
+// The second tap of a hasty hand was for the button that has gone, whatever is behind it.
+ENGINE_TEST(a_tap_right_after_the_way_out_begins_nothing)
+{
+	Chosen room;
+	room.light_switch("switch", placed(1, 0, -4));
+	room.drawer("drawer", placed(-1.5, 0, -4));
+	room.start(0, 2);
+	for (const bool hasty : {true, false}) {
+		room.tap_on({1, 1.0, -3.98});
+		ENGINE_REQUIRE(room.who().body.key == "switch");
+		for (int n = 0; n < 5; ++n) room.play();
+		room.finger = TouchedLine{};
+		room.play();
+		ENGINE_REQUIRE(room.idle());
+		for (std::uint64_t n = 1; n < (hasty ? choice_haste : choice_haste + 1); ++n) room.play();
+		room.tap_on({-1.5, 0.75, -4});
+		ENGINE_CHECK_EQ(room.idle(), hasty);
+		for (std::uint64_t n = 0; n <= choice_haste; ++n) room.play();
+	}
+}
+
+// A finger takes a moment to lift, and the picture it was put on has moved by then.
+ENGINE_TEST(a_tap_goes_out_from_the_camera_the_finger_came_down_to)
+{
+	for (const bool told : {true, false}) {
+		Chosen room;
+		room.light_switch("switch", placed(0.6, 0, -2));
+		room.start(0, 1);
+		auto aimed = room.seen_at({0.6, 1.0, -1.98});
+		for (int n = 0; n < 9; ++n) room.look(20); // A finger that turns the view.
+		const auto now = room.seen_at({0.6, 1.0, -1.98});
+		ENGINE_REQUIRE(std::abs(now.right - aimed.right) > 2 * tap_width);
+		if (told) aimed.ago = 9.0 / 60;
+		room.tap = aimed;
+		room.play();
+		ENGINE_CHECK_EQ(room.idle(), !told);
+	}
+	// However long ago it says, there is a camera.
+	Chosen room;
+	room.light_switch("switch", placed(0.6, 0, -2));
+	room.start(0, 1);
+	auto aimed = room.seen_at({0.6, 1.0, -1.98});
+	aimed.ago = 1e9;
+	room.tap = aimed;
+	room.play();
+	ENGINE_CHECK_EQ(room.who().body.key, std::string("switch"));
+}
+
+ENGINE_TEST(a_tap_goes_to_what_is_seen_there_and_says_why_not)
+{
+	// Beside the thing by a finger's width still means it; further off is nothing.
+	Chosen room;
+	room.light_switch("switch", placed(1, 0, -2));
+	room.start(0, 1);
+	const auto at = room.seen_at({1, 1.0, -1.98});
+	for (const auto& [off, hit] : {std::pair{tap_width * 0.9, true}, {tap_width * 1.3, false}}) {
+		room.tap = ScreenPoint{at.right + off, at.up};
+		room.play();
+		ENGINE_CHECK_EQ(room.idle(), !hit);
+		(void)room.acts->cancel(room.hero);
+		ENGINE_REQUIRE(room.until_idle() >= 0);
+	}
+
+	// Behind a wall there is nothing to tap on.
+	Chosen walled;
+	walled.light_switch("switch", placed(0.6, 0, -3));
+	walled.box("Wall", placed(0.6, 1.5, -2), {1, 1.5, 0.05});
+	walled.start(0, 1);
+	walled.tap_on({0.6, 1.0, -2.98});
+	ENGINE_CHECK(walled.idle() && walled.offer().target == 0);
+
+	// What is in the way is said, once, and stays to be read on its button.
+	Chosen laid;
+	laid.table("table", placed(0, 0, -2));
+	laid.box("Vase", placed(0.4, 0.9, -1.8), {0.1, 0.14, 0.1});
+	laid.start(0, 2);
+	laid.tap_on({0.4, 0.7, -1.62});
+	ENGINE_CHECK(laid.idle());
+	const std::string said = laid.game->hud().last_event;
+	ENGINE_CHECK_EQ(said, std::string("Something is in the way"));
+	ENGINE_CHECK_EQ(laid.target(), std::string("table"));
+
+	// Too far to walk.
+	Chosen away;
+	away.light_switch("switch", placed(0.6, 0, -9));
+	away.start(0, 2.5);
+	away.tap_on({0.6, 1.0, -8.98});
+	const std::string far_said = away.game->hud().last_event;
+	ENGINE_CHECK_EQ(far_said, std::string("It is too far away"));
+	ENGINE_CHECK(away.idle());
+
+	// While somebody else has the word a tap is nobody's.
+	Chosen talked;
+	talked.light_switch("switch", placed(0.6, 0, -1));
+	talked.start(0, 1);
+	talked.chooser->suspend("talk");
+	talked.tap_on({0.6, 1.0, -0.98});
+	ENGINE_CHECK(talked.idle());
+}
+
+ENGINE_TEST(in_first_person_a_tap_goes_where_the_person_looks_now)
+{
+	Chosen room;
+	room.first_person = true;
+	room.plaque("read", placed(-0.6, 0.6, -1.5));
+	room.light_switch("switch", placed(0.6, 0.5, -1.5));
+	room.start(0, 0, 0);
+	room.game->update_view();
+	const Transform back = room.scene.inspect(room.game->camera())->transform;
+	// The person has turned, and no frame has drawn it: the tap is where the thing is after the turn.
+	room.game->look(150, -40);
+	const auto view = room.game->player_view();
+	ENGINE_REQUIRE(view.has_value());
+	const auto before = room.scene.world_transform(room.game->camera())->matrix;
+	room.game->update_view();
+	const auto turned = room.seen_at({0.6, 1.5, -1.48});
+	ENGINE_REQUIRE(static_cast<bool>(room.bus.execute(room.context, room.bus.revision(), commands::Command(commands::SetTransform{room.game->camera(), back}))));
+	const auto now = room.scene.world_transform(room.game->camera())->matrix;
+	ENGINE_REQUIRE(std::abs(now[8] - before[8]) < 1e-6); // As the last frame but one left it.
+	room.tap = turned;
+	room.play();
+	ENGINE_CHECK_EQ(room.who().body.key, std::string("switch"));
+}
+
 ENGINE_TEST(choosing_among_three_hundred_things_costs_less_than_a_fifth_of_a_millisecond)
 {
 	Chosen room;
@@ -525,4 +808,53 @@ ENGINE_TEST(choosing_among_three_hundred_things_costs_less_than_a_fifth_of_a_mil
 	}
 	std::printf("choosing among 300 things, 20 within reach: %.4f ms a tick, %.4f at most\n", all / ticks, most);
 	ENGINE_CHECK(all / ticks < 0.2);
+	// A tap beside everything looks at each of them once: one tick of it.
+	double tapped = 0;
+	for (int n = 0; n < 100; ++n) {
+		room.look(4);
+		input.tap = ScreenPoint{0.01 * n, 0.9};
+		const auto before = Clock::now();
+		(void)room.chooser->tick(input);
+		tapped += std::chrono::duration<double, std::milli>(Clock::now() - before).count();
+		(void)room.acts->cancel(room.hero);
+		for (int k = 0; k < 200 && !room.idle(); ++k) room.play();
+	}
+	std::printf("a tick with a tap that hits nothing among 300 things: %.4f ms\n", tapped / 100);
+	ENGINE_CHECK(tapped / 100 < 0.4);
+	// Taps on things across the room: one that begins a way there, one that only shows its buttons, and the ticks with these shown.
+	double began = 0, showed = 0, kept = 0, slowest = 0, slowest_kept = 0;
+	int begins = 0, shows = 0;
+	for (int i = 20; i < 300; ++i) {
+		const Vec3 at{-13.5 + 1.8 * (i % 16), 0.7, -13.5 + 1.4 * (i / 16)};
+		if (std::hypot(at.x, at.z) < 3 || std::hypot(at.x, at.z) > 9) continue;
+		for (std::uint64_t n = 0; n <= choice_haste; ++n) room.play();
+		room.look_to(std::atan2(-at.x, -at.z) * 180 / std::numbers::pi);
+		input.tap = room.seen_at(at);
+		auto before = Clock::now();
+		(void)room.chooser->tick(input);
+		const double took = std::chrono::duration<double, std::milli>(Clock::now() - before).count();
+		input.tap.reset();
+		slowest = std::max(slowest, took);
+		if (!room.idle()) {
+			began += took;
+			++begins;
+			(void)room.acts->cancel(room.hero);
+			for (int k = 0; k < 200 && !room.idle(); ++k) room.play();
+		} else if (room.offer().lines.size() > 1) {
+			showed += took;
+			++shows;
+			for (int n = 0; n < 60; ++n) {
+				before = Clock::now();
+				(void)room.chooser->tick(input);
+				const double one = std::chrono::duration<double, std::milli>(Clock::now() - before).count();
+				kept += one;
+				slowest_kept = std::max(slowest_kept, one);
+			}
+		}
+	}
+	ENGINE_REQUIRE(begins >= 5 && shows >= 10);
+	std::printf("a tick with a tap on a thing 3 to 9 m off: %.4f ms that begins the way there (%d), %.4f that shows its buttons (%d), %.4f at most\n", began / begins, begins, showed / shows, shows, slowest);
+	std::printf("a tick with a tapped thing's buttons kept: %.4f ms, %.4f at most\n", kept / (60 * shows), slowest_kept);
+	ENGINE_CHECK(began / begins < 1 && showed / shows < 1);
+	ENGINE_CHECK(kept / (60 * shows) < 0.2);
 }

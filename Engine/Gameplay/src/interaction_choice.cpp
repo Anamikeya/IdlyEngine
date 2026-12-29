@@ -19,6 +19,7 @@ constexpr double ahead_at_least = 0.2; // The cosine of how far to the side one 
 constexpr double blocked = 0.4;        // Added to the score of a thing nothing can be done with just now.
 constexpr float hips = 0.9f;            // m above the floor.
 constexpr float into = 0.10f;          // m a focus may lie inside something: a switch in its wall.
+constexpr float tap_far = 20;           // m a tap is followed: the longest way to a thing, and the camera's distance.
 
 struct Box {
 	double low[3]{1e30, 1e30, 1e30}, high[3]{-1e30, -1e30, -1e30};
@@ -78,7 +79,21 @@ InteractionChooser::Taken InteractionChooser::tick(const InputFrame& input)
 		shown_.clear();
 		before_ = 0;
 		marked_.reset();
+		picked_.reset();
+		lately_.clear();
 		return taken;
+	}
+	if (whose_ != person) {
+		lately_.clear();
+		whose_ = person;
+	}
+	if (const auto now = lens(person)) {
+		if (lately_.size() == tap_cameras) {
+			lately_.pop_back();
+		}
+		lately_.insert(lately_.begin(), *now);
+	} else {
+		lately_.clear();
 	}
 	const auto look = [&] {
 		choose(person);
@@ -86,6 +101,13 @@ InteractionChooser::Taken InteractionChooser::tick(const InputFrame& input)
 		mark();
 	};
 	look();
+	if (input.line) {
+		do_line(person, *input.line);
+		look();
+	} else if (input.tap) {
+		do_tap(person, *input.tap);
+		look();
+	}
 	if (input.went_down(interact_next_action).value_or(false)) {
 		taken.next = next();
 	}
@@ -256,6 +278,10 @@ void InteractionChooser::choose(EntityId person)
 	if (!look || (doing.body.object && doing.body.step != Step::Loop)) {
 		return; // The target is kept in mind meanwhile.
 	}
+	if (picked_ && keep_picked(person, *status)) {
+		return;
+	}
+	picked_.reset();
 	struct Candidate {
 		double score = 0;
 		EntityId object = 0;
@@ -296,52 +322,265 @@ void InteractionChooser::choose(EntityId person)
 	std::ranges::sort(found, [](const Candidate& a, const Candidate& b) { return a.score != b.score ? a.score < b.score : a.object < b.object; });
 	std::size_t rays = 0;
 	double best = std::numeric_limits<double>::max();
+	const Candidate* chosen = nullptr;
+	std::vector<InteractionLine> its;
 	for (const Candidate& c : found) {
 		if (rays == choice_rays || c.score >= best) {
 			break;
 		}
-		if (std::ranges::none_of(c.data->actions, [&](const auto& action) { return things_.may(person, c.object, action.id); })) {
+		if (!usable(person, c.object, *c.data)) {
 			continue; // Nothing to do with it, so it is in nobody's way.
 		}
 		++rays;
 		if (!seen(*look, person, c.object, *c.data, c.focus)) {
 			continue;
 		}
-		std::vector<InteractionLine> lines;
-		for (const auto& action : c.data->actions) {
-			if (lines.size() == choice_lines) {
-				break;
-			}
-			const auto answer = things_.can(person, c.object, action.id);
-			using enum InteractionRefusal;
-			if (answer.refusal != Unavailable && answer.refusal != Busy && answer.refusal != TooFar) {
-				lines.push_back({action.id, action.text, answer.text, false});
-			}
-		}
+		auto lines = lines_of(person, c.object, *c.data).lines;
 		// What only says why not stands back for something that can be done, unless it is clearly the nearer.
 		const double score = c.score + (std::ranges::any_of(lines, [](const auto& line) { return line.why.empty(); }) ? 0 : blocked);
 		if (lines.empty() || score >= best) {
 			continue;
 		}
 		best = score;
-		offer_.target = c.object;
-		offer_.focus = c.focus;
-		offer_.lines = std::move(lines);
+		chosen = &c;
+		its = std::move(lines);
 	}
-	if (offer_.target) {
-		offer_.key = scene_.view(offer_.target)->get<InteractComponent>()->key;
-		std::vector<EntityId> waiting{offer_.target};
-		for (std::size_t i = 0; i < waiting.size(); ++i) {
-			if (i && scene_.view(waiting[i])->get<InteractComponent>()) {
-				continue;
-			}
-			shown_.insert(waiting[i]);
-			if (const auto* children = scene_.children_of(waiting[i])) {
-				waiting.insert(waiting.end(), children->begin(), children->end());
-			}
-		}
+	if (chosen) {
+		set_target(chosen->object, chosen->focus, std::move(its));
 	}
 	before_ = offer_.target;
+}
+
+bool InteractionChooser::usable(EntityId person, EntityId object, const assets::ObjectData& data) const
+{
+	return std::ranges::any_of(data.actions, [&](const auto& action) { return things_.may(person, object, action.id); });
+}
+
+InteractionChooser::Lines InteractionChooser::lines_of(EntityId person, EntityId object, const assets::ObjectData& data) const
+{
+	Lines out;
+	for (const auto& action : data.actions) {
+		if (out.lines.size() == choice_lines) {
+			break;
+		}
+		const auto answer = things_.can(person, object, action.id);
+		using enum InteractionRefusal;
+		if (answer.refusal == TooFar) {
+			out.too_far = answer.text;
+		} else if (answer.refusal != Unavailable && answer.refusal != Busy) {
+			out.lines.push_back({action.id, action.text, answer.text, false});
+		}
+	}
+	return out;
+}
+
+void InteractionChooser::set_target(EntityId object, PVec3 focus, std::vector<InteractionLine> lines)
+{
+	offer_.target = object;
+	offer_.key = scene_.view(object)->get<InteractComponent>()->key;
+	offer_.focus = focus;
+	offer_.lines = std::move(lines);
+	std::vector<EntityId> waiting{object};
+	for (std::size_t i = 0; i < waiting.size(); ++i) {
+		if (i && scene_.view(waiting[i])->get<InteractComponent>()) {
+			continue;
+		}
+		shown_.insert(waiting[i]);
+		if (const auto* children = scene_.children_of(waiting[i])) {
+			waiting.insert(waiting.end(), children->begin(), children->end());
+		}
+	}
+}
+
+// What was tapped is the target whatever is nearer, until the person has turned to something else.
+bool InteractionChooser::keep_picked(EntityId person, const CharacterStatus& status)
+{
+	const auto data = things_.data(picked_->object);
+	const auto focus = data && scene_.contains(picked_->object) ? focus_of(picked_->object, *data) : std::nullopt;
+	if (!focus || lately_.empty() || ticks_ - picked_->tick > tap_keeps) {
+		return false;
+	}
+	const auto* camera = &lately_.front();
+	const double away = std::hypot(double(focus->x - status.place.feet.x), double(focus->z - status.place.feet.z));
+	picked_->nearest = std::min(picked_->nearest, away);
+	if (ticks_ - picked_->tick > tap_settles && away > picked_->nearest + tap_walk) {
+		return false;
+	}
+	const double x = double(focus->x) - double(camera->at.x), y = double(focus->y) - double(camera->at.y), z = double(focus->z) - double(camera->at.z);
+	if (-(x * camera->back[0] + y * camera->back[1] + z * camera->back[2]) < 0.5 * std::sqrt(x * x + y * y + z * z)) {
+		return false; // More than 60 degrees off the middle of the picture.
+	}
+	if (const auto moved = things_.parts_moved(picked_->object); picked_->asked != ticks_ && (away <= choice_reach || moved != picked_->moved || ticks_ - picked_->asked >= tap_asks)) {
+		picked_->lines = lines_of(person, picked_->object, *data).lines;
+		picked_->asked = ticks_;
+		picked_->moved = moved;
+	}
+	if (picked_->lines.empty()) {
+		return false;
+	}
+	set_target(picked_->object, *focus, picked_->lines);
+	before_ = offer_.target;
+	return true;
+}
+
+std::optional<InteractionChooser::Lens> InteractionChooser::lens(EntityId person) const
+{
+	const auto own = game_.player() == person ? game_.player_view() : std::nullopt;
+	const EntityId camera = own ? game_.camera() : game_.third_person_camera_entity();
+	const auto world = scene_.world_transform(camera);
+	const auto view = scene_.view(camera);
+	const auto* component = view ? view->get<CameraComponent>() : nullptr;
+	if (!world || !component) {
+		return std::nullopt;
+	}
+	const auto& m = world->matrix;
+	Lens out;
+	out.at = {float(m[12]), float(m[13]), float(m[14])};
+	out.half = std::tan(component->vertical_fov_degrees * std::numbers::pi / 360);
+	if (own) { // Where the last frame left the camera's turn is not the tick's.
+		const double sy = std::sin(own->yaw), cy = std::cos(own->yaw), sp = std::sin(own->pitch), cp = std::cos(own->pitch);
+		out.right = {cy, 0, -sy};
+		out.up = {sy * sp, cp, cy * sp};
+		out.back = {sy * cp, -sp, cy * cp};
+		return out;
+	}
+	const auto axis = [&](std::size_t from) {
+		const double l = std::max(std::sqrt(m[from] * m[from] + m[from + 1] * m[from + 1] + m[from + 2] * m[from + 2]), 1e-12);
+		return std::array{m[from] / l, m[from + 1] / l, m[from + 2] / l};
+	};
+	out.right = axis(0);
+	out.up = axis(4);
+	out.back = axis(8);
+	return out;
+}
+
+EntityId InteractionChooser::tapped(EntityId person, const ScreenPoint& tap)
+{
+	if (lately_.empty()) {
+		return 0;
+	}
+	// The host's ticks are a sixtieth of a second.
+	const auto* camera = &lately_[std::min(std::size_t(std::clamp(tap.ago, 0.0, 1.0) * 60 + 0.5), lately_.size() - 1)];
+	const auto along = [&](std::size_t i) { return (camera->right[i] * tap.right + camera->up[i] * tap.up) * camera->half - camera->back[i]; };
+	const double x = along(0), y = along(1), z = along(2), length = std::sqrt(x * x + y * y + z * z);
+	physics::RaycastFilter others;
+	others.ignore = person;
+	if (const auto hit = physics_.raycast(camera->at, {float(x / length), float(y / length), float(z / length)}, tap_far, others)) {
+		// The nearest thing up from what was hit; what lies in a drawer is not the drawer.
+		for (std::optional<EntityId> at = hit->entity; at && *at; at = scene_.parent_of(*at)) {
+			if (const auto view = scene_.view(*at); !view || !view->get<InteractComponent>()) {
+				continue;
+			}
+			if (const auto data = things_.data(*at); data && !data->character && usable(person, *at, *data)) {
+				return *at;
+			}
+			break;
+		}
+	}
+	// Beside it, or a thing with nothing to hit, such as a table's edge.
+	struct Near {
+		double off = 0;
+		EntityId object = 0;
+		PVec3 focus;
+		std::shared_ptr<const assets::ObjectData> data;
+	};
+	std::vector<Near> near_it;
+	for (const EntityId id : things_.objects()) {
+		auto data = things_.data(id);
+		const auto focus = data && usable(person, id, *data) ? focus_of(id, *data) : std::nullopt;
+		if (!focus) {
+			continue;
+		}
+		const std::array way{double(focus->x) - double(camera->at.x), double(focus->y) - double(camera->at.y), double(focus->z) - double(camera->at.z)};
+		const auto part = [&](const std::array<double, 3>& axis) { return way[0] * axis[0] + way[1] * axis[1] + way[2] * axis[2]; };
+		const double depth = -part(camera->back) * camera->half;
+		if (depth < 0.05 || -part(camera->back) > double(tap_far)) {
+			continue;
+		}
+		const double off = std::hypot(part(camera->right) / depth - tap.right, part(camera->up) / depth - tap.up);
+		if (off <= tap_width) {
+			near_it.push_back({off, id, *focus, std::move(data)});
+		}
+	}
+	std::ranges::sort(near_it, [](const Near& a, const Near& b) { return a.off != b.off ? a.off < b.off : a.object < b.object; });
+	Eyes from;
+	from.at = camera->at;
+	for (std::size_t i = 0; i < near_it.size() && i < choice_rays; ++i) {
+		if (seen(from, person, near_it[i].object, *near_it[i].data, near_it[i].focus)) {
+			return near_it[i].object;
+		}
+	}
+	return 0;
+}
+
+void InteractionChooser::do_tap(EntityId person, const ScreenPoint& tap)
+{
+	const auto doing = things_.actor(person).body;
+	if (doing.object && doing.step != Step::Loop) {
+		return; // One thing at a time; the way out has its button.
+	}
+	if (pressed_ && ticks_ - pressed_ <= choice_haste) {
+		return; // The second of a double tap, on a button that has gone.
+	}
+	picked_.reset();
+	const EntityId object = tapped(person, tap);
+	const auto data = object ? things_.data(object) : nullptr;
+	if (!data) {
+		return;
+	}
+	auto found = lines_of(person, object, *data);
+	if (found.lines.empty()) {
+		if (!found.too_far.empty()) {
+			game_.announce(found.too_far);
+		}
+		return;
+	}
+	if (found.lines.size() == 1 && found.lines.front().why.empty()) {
+		begin(person, object, found.lines.front().action);
+		return;
+	}
+	if (std::ranges::none_of(found.lines, [](const auto& line) { return line.why.empty(); })) {
+		game_.announce(found.lines.front().why);
+	}
+	picked_ = Picked{object, std::numeric_limits<double>::max(), ticks_, std::move(found.lines), ticks_, things_.parts_moved(object)};
+}
+
+void InteractionChooser::do_line(EntityId person, const TouchedLine& line)
+{
+	if (line.action.empty()) {
+		if (!offer_.way_out.empty()) {
+			end(person); // A button of its own: no double press of what began it.
+		}
+		return;
+	}
+	const EntityId object = line.object ? line.object : offer_.target;
+	if (began_ && ticks_ - began_ <= choice_haste) {
+		return; // The second finger of a hasty hand.
+	}
+	if (object) {
+		begin(person, object, line.action);
+	} else {
+		game_.announce("There is nothing to use here"); // Only an input file can ask for that.
+	}
+}
+
+void InteractionChooser::begin(EntityId person, EntityId object, const std::string& action)
+{
+	const auto answer = things_.use(person, object, action);
+	if (answer) {
+		began_ = pressed_ = ticks_;
+		marked_.reset();
+		picked_.reset();
+	} else {
+		game_.announce(answer.text);
+	}
+}
+
+void InteractionChooser::end(EntityId person)
+{
+	(void)things_.leave(person);
+	pressed_ = ticks_;
+	marked_.reset();
 }
 
 void InteractionChooser::ways_out(EntityId person)
@@ -431,18 +670,10 @@ bool InteractionChooser::next()
 void InteractionChooser::act(EntityId person)
 {
 	if (const auto line = std::ranges::find(offer_.lines, true, &InteractionLine::marked); line != offer_.lines.end()) {
-		const auto answer = things_.use(person, offer_.target, line->action);
-		if (answer) {
-			began_ = pressed_ = ticks_;
-			marked_.reset();
-		} else {
-			game_.announce(answer.text);
-		}
+		begin(person, offer_.target, line->action);
 	} else if (offer_.way_out_marked) {
 		if (!began_ || ticks_ - began_ > choice_haste) {
-			(void)things_.leave(person);
-			pressed_ = ticks_;
-			marked_.reset();
+			end(person);
 		}
 	} else if (!offer_.lines.empty()) {
 		game_.announce(offer_.lines.front().why);

@@ -58,3 +58,34 @@ tick 640: expect actor way_out is "Stand up"
 tick 641: interact
 tick 641: expect actor posture is standing within 300 ticks
 tick 641: expect object "chair" spot is out within 300 ticks
+
+test "On a phone: a tap on the chair shows its buttons, and each does what it says"
+tick 4: expect actor target is not chair
+tick 5: tap -1.39 -0.36                               # its back, by where it is in the picture
+tick 6: expect actor target is chair
+tick 6: expect actor action is none
+tick 10: interact "sit"                               # a finger on that line's button, whatever is marked
+tick 10: expect actor posture is sitting within 600 ticks
+tick 640: interact leave                              # and on the way out's
+tick 640: expect actor posture is standing within 300 ticks
+
+test "On a phone: a tap on the light switch walks there and turns the light on"
+tick 5: tap 1.49 -0.125
+tick 6: expect actor object is switch
+tick 6: expect object "lamp" light is on within 400 ticks
+
+test "On a phone: a tap while the thumb is on the stick leaves time to press"
+tick 1-100: stick move 0 0.4
+tick 5: tap -1.39 -0.36
+tick 89: expect actor target is chair
+tick 90: interact "pull"
+tick 90: expect object "chair" spot is out within 600 ticks
+
+test "On a phone: a double tap on the way out begins nothing behind it"
+tick 5: tap 1.49 -0.125
+tick 30: interact leave
+tick 37: tap 1.9 -0.82                                # the middle of that button, where the door is seen
+tick 38: expect actor action is none
+tick 60: expect actor action is none
+tick 61: tap 1.9 -0.82
+tick 62: expect actor object is door

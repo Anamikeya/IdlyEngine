@@ -108,7 +108,7 @@ struct Arguments {
     std::vector<std::string> only;
     fs::path results;
     // Headless (Milestone 10).
-    bool headless = false, capture_ui = false;
+    bool headless = false, capture_ui = false, capture_touch = false;
     std::uint64_t capture_width = 1024, capture_height = 576; // The headless frames' 16:9.
     std::string scene;
     fs::path input, state, capture;
@@ -118,7 +118,7 @@ struct Arguments {
 };
 constexpr const char *usage =
     "Usage: <game> [--pack <file> | --project <folder>] [--user-dir <folder>] [--game-log <file>] [--perf-log <file>] [--perf-run <seconds> [--perf-ticks <n> | --time-pictures <tick,...>] [--hidden]] [--ui-map <file>] [--capture-dir <folder>] [--no-dialogs] [--interaction-proof]\n"
-    "       <game> --headless [<project folder or .pak>] [--scene <file>] [--ticks <n>] [--input <file>] [--state <file.json>] [--state-every <n>] [--capture <file.png> [--capture-tick <n>] [--capture-size <width>x<height>] [--capture-ui]] [--user-dir <folder>]\n"
+    "       <game> --headless [<project folder or .pak>] [--scene <file>] [--ticks <n>] [--input <file>] [--state <file.json>] [--state-every <n>] [--capture <file.png> [--capture-tick <n>] [--capture-size <width>x<height>] [--capture-ui | --capture-touch]] [--user-dir <folder>]\n"
     "       <game> --test [<project folder>] [--only <test file or name>]... [--results <file.json>]";
 // A whole number from 1 to `most`, or nothing.
 std::optional<std::uint64_t> count_argument(const wchar_t *text, std::uint64_t most) {
@@ -183,6 +183,9 @@ Result<Arguments> parse_arguments(int argc, wchar_t **argv) {
         } else if (arg == L"--capture-ui") {
             a.capture_ui = true;
             headless_only = true;
+        } else if (arg == L"--capture-touch") {
+            a.capture_touch = true;
+            headless_only = true;
         } else if (arg == L"--capture-size") {
             headless_only = true;
             const std::wstring size = more ? argv[++i] : L"";
@@ -233,12 +236,13 @@ Result<Arguments> parse_arguments(int argc, wchar_t **argv) {
     if (!a.time_pictures.empty() && (!(a.perf_run_seconds > 0) || a.perf_ticks))
         return fail(ErrorCode::InvalidArgument, "--time-pictures needs --perf-run, and takes no --perf-ticks: it ends when the pictures are timed");
     if (a.hidden && !(a.perf_run_seconds > 0)) return fail(ErrorCode::InvalidArgument, "--hidden is for a timed run: it needs --perf-run and --perf-log");
-    if (headless_only && !a.headless) return fail(ErrorCode::InvalidArgument, "--scene, --ticks, --input, --state, --state-every, --capture, --capture-tick, --capture-size and --capture-ui need --headless");
+    if (headless_only && !a.headless) return fail(ErrorCode::InvalidArgument, "--scene, --ticks, --input, --state, --state-every, --capture, --capture-tick, --capture-size, --capture-ui and --capture-touch need --headless");
     if (a.headless) {
         if (!a.game_log.empty() || !a.perf_log.empty() || !a.ui_map.empty() || !a.capture_dir.empty())
             return fail(ErrorCode::InvalidArgument, "--headless writes its state with --state; --game-log, --perf-log, --perf-run, --ui-map and --capture-dir need a window");
         if (a.capture_tick && a.capture.empty()) return fail(ErrorCode::InvalidArgument, "--capture-tick needs --capture <file.png>");
-        if ((a.capture_ui || sized) && a.capture.empty()) return fail(ErrorCode::InvalidArgument, "--capture-ui and --capture-size need --capture <file.png>");
+        if ((a.capture_ui || a.capture_touch || sized) && a.capture.empty()) return fail(ErrorCode::InvalidArgument, "--capture-ui, --capture-touch and --capture-size need --capture <file.png>");
+        if (a.capture_ui && a.capture_touch) return fail(ErrorCode::InvalidArgument, "--capture-ui draws the screen of a PC and --capture-touch a phone's: give one of them");
         if (!a.capture.empty() && !a.capture_tick) a.capture_tick = a.ticks; // The last tick.
         if (a.capture_tick > a.ticks)
             return fail(ErrorCode::InvalidArgument, "--capture-tick " + std::to_string(a.capture_tick) + " is after the last tick, " + std::to_string(a.ticks) + (ticks_given ? "" : " (--ticks' default)"));
@@ -327,23 +331,32 @@ const char *screen_id(Screen s) {
 
 constexpr ImU32 white = IM_COL32(240, 244, 250, 255), dim = IM_COL32(190, 200, 215, 255);
 
-// The game's own drawing over the view while it is played: its HUD and what can be done now. The window's and the captures'.
-void draw_play(ImDrawList *draw, const PlayerGame &game, ImVec2 origin, ImVec2 size, bool captured, bool gamepad) {
+// The game's own drawing over the view while it is played: its HUD and what can be done now. The window's and the captures'; with
+// `touch` a phone's, whose buttons say what can be done.
+void draw_play(ImDrawList *draw, const PlayerGame &game, ImVec2 origin, ImVec2 size, bool captured, bool gamepad, const gameplay::TouchControls *touch = nullptr) {
     const auto *g = game.game();
     if (!g) return;
     HudOptions hud;
     const std::string ready_title = hud_title(game.settings().name);
     hud.title = ready_title.c_str();
     hud.overlays = false;
-    if (const auto *chooser = game.run().chooser(); chooser && game.screen() == Screen::Playing) {
-        InteractionHud with{game.input_bindings().get(), gamepad, {}};
-        if (chooser->offer().target)
-            if (const auto at = game.on_screen(chooser->offer().focus, double(size.x) / double(size.y))) with.at = ImVec2{origin.x + float((*at)[0]) * size.x, origin.y + float((*at)[1]) * size.y};
+    if (const auto *chooser = game.run().chooser(); chooser && !touch && game.screen() == Screen::Playing) {
+        const InteractionHud with{game.input_bindings().get(), gamepad, target_on_screen(game, origin, size)};
         hud.list = draw_interactions(draw, origin, size, chooser->offer(), with);
     }
     auto state = g->hud();
     if (game.keys()) state.timed = false; // The proof has no clock, targets or shots, though its first person is the shooter's.
     (void)draw_game_hud(state, origin, size, captured, hud);
+    if (touch) {
+        if (game.screen() != Screen::Playing) return;
+        draw_touch_controls(draw, *touch, {}, target_on_screen(game, origin, size));
+        // The Android host's pause button is one of ImGui's; here a picture of it.
+        const float u = touch->density(), s = gameplay::touch_pause_size * u, margin = gameplay::touch_pause_margin * u;
+        const ImVec2 low{origin.x + size.x - margin - s, origin.y + margin};
+        draw->AddRectFilled(low, {low.x + s, low.y + s}, IM_COL32(33, 59, 87, 235), 6 * u);
+        hud_centered(draw, {low.x + s / 2, low.y + s / 2}, 13 * u, white, "II");
+        return;
+    }
     if (game.keys() && game.screen() == Screen::Playing) {
         const float unit = ImGui::GetFontSize() / 13;
         const std::string view = hud_key(*game.input_bindings(), "View", gamepad) + "  other view";
@@ -410,10 +423,11 @@ std::optional<std::string> read_text_file(const fs::path &file) {
 }
 
 // --capture: the tick's frame drawn into a window that is never shown and never takes the focus, read back from the
-// renderer's own offscreen target, and saved as a PNG. With `ui`, what the player draws over the game as well.
+// renderer's own offscreen target, and saved as a PNG. With `ui`, what the player draws over the game as well; with `touch` what
+// the Android host draws over it, on a screen 360 dp high, as most phones' are.
 struct HeadlessCapture {
     unsigned capture_width = 1024, capture_height = 576;
-    bool ui = false;
+    bool ui = false, touch = false;
     Host host;
     std::unique_ptr<renderer::DesktopRenderer> renderer;
     fs::path file;
@@ -456,10 +470,18 @@ struct HeadlessCapture {
         // until two more than the first are drawn, then read.
         int drawn = 0;
         ImDrawData *over = nullptr;
-        if (ui) { // As the window's loop draws it: the picture, then what is over it.
+        if (ui || touch) { // As the window's loop draws it: the picture, then what is over it.
             auto &io = ImGui::GetIO();
             io.DisplaySize = {float(capture_width), float(capture_height)};
-            ImGui::GetStyle().FontScaleDpi = std::clamp(float(capture_height) / 900, 0.5f, 4.f);
+            const float density = float(capture_height) / 360;
+            ImGui::GetStyle().FontScaleDpi = touch ? density : std::clamp(float(capture_height) / 900, 0.5f, 4.f);
+            std::optional<gameplay::TouchControls> controls;
+            if (touch) {
+                controls.emplace(gameplay::effective_touch_layout(game.settings().touch, game.settings().input));
+                controls->arrange(io.DisplaySize.x, io.DisplaySize.y, density);
+                const auto *chooser = game.run().chooser();
+                controls->show_offer(chooser ? &chooser->offer() : nullptr, game.run().scripts() != nullptr);
+            }
             ImGui::NewFrame();
             ImGui::SetNextWindowPos({0, 0});
             ImGui::SetNextWindowSize(io.DisplaySize);
@@ -468,7 +490,7 @@ struct HeadlessCapture {
             ImGui::Begin("##game", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground);
             ImGui::PopStyleVar(2);
             ImGui::Image(ImTextureRef(renderer->viewport_texture()), io.DisplaySize, {0, 1}, {1, 0});
-            draw_play(ImGui::GetWindowDrawList(), game, {0, 0}, io.DisplaySize, true, false);
+            draw_play(ImGui::GetWindowDrawList(), game, {0, 0}, io.DisplaySize, true, false, controls ? &*controls : nullptr);
             ImGui::End();
             ImGui::Render();
             over = ImGui::GetDrawData();
@@ -482,7 +504,7 @@ struct HeadlessCapture {
         for (const auto &issue : renderer->take_issues()) std::fprintf(stderr, "Capture: %s\n", issue.c_str());
         std::vector<std::uint8_t> pixels;
         for (int attempt = 0; attempt < 600 && pixels.empty(); ++attempt) {
-            pixels = ui ? renderer->readback_with_ui(capture_width, capture_height) : renderer->readback_viewport();
+            pixels = ui || touch ? renderer->readback_with_ui(capture_width, capture_height) : renderer->readback_viewport();
             if (pixels.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         if (pixels.empty()) return fail(ErrorCode::Internal, "--capture: the frame could not be read back");
@@ -549,10 +571,12 @@ int run_headless_player(const Arguments &args, const fs::path &exe, LogFile &log
     capture.capture_width = unsigned(args.capture_width);
     capture.capture_height = unsigned(args.capture_height);
     capture.ui = args.capture_ui;
+    capture.touch = args.capture_touch;
     if (!args.capture.empty()) {
         if (auto started = capture.start(exe.parent_path()); !started) return failed(started.error().message);
         capture.file = args.capture;
         if (const auto &c = game.settings().highlight) capture.renderer->set_outline_color(float((*c)[0]), float((*c)[1]), float((*c)[2]));
+        if (args.capture_touch) game.set_highlight(false); // As the Android host.
         options.capture_tick = args.capture_tick;
         options.capture = [&](PlayerGame &g, const renderer::Frame &frame) { return capture.capture(g, frame); };
     }
@@ -628,7 +652,7 @@ int run_player(int argc, wchar_t **argv) {
         return std::any_of(argv + 1, argv + argc, [&](const wchar_t *arg) { return std::ranges::find(names, std::wstring_view(arg)) != names.end(); });
     };
     if (given({L"--headless", L"--test"})) attach_console();
-    if (given({L"--headless", L"--test", L"--only", L"--results", L"--no-dialogs", L"--hidden", L"--scene", L"--ticks", L"--input", L"--state", L"--state-every", L"--capture", L"--capture-tick", L"--capture-size", L"--capture-ui"})) dialogs = false;
+    if (given({L"--headless", L"--test", L"--only", L"--results", L"--no-dialogs", L"--hidden", L"--scene", L"--ticks", L"--input", L"--state", L"--state-every", L"--capture", L"--capture-tick", L"--capture-size", L"--capture-ui", L"--capture-touch"})) dialogs = false;
 
     auto parsed = parse_arguments(argc, argv);
     if (!parsed) return fatal(parsed.error().message) + (given({L"--test"}) ? 1 : 0); // 2: not a failed test.

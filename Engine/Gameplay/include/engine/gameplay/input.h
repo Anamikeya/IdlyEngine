@@ -131,6 +131,22 @@ std::string write_input_binding(const InputBinding&);
 
 // ---- One fixed tick's worth of input ----
 
+// What only a screen says of things that can be used (Milestone 14, slice 2e); interaction_choice.h does it. A finger on the button
+// of one line of what can be done, as the button said: the object, 0 for the one that is the target in that tick, and the action's
+// id, empty for the way out.
+struct TouchedLine {
+	std::uint64_t object = 0;
+	std::string action;
+	bool operator==(const TouchedLine&) const = default;
+};
+// A tap on the open screen: a direction from the camera, by where it is in the picture, right and up of its middle in halves of
+// its height. 0 1 is the upper edge whatever the screen's shape, and the side edges of a 1640x720 screen are at 2.28.
+struct ScreenPoint {
+	double right = 0, up = 0;
+	double ago = 0; // Seconds since the finger came down: it was aimed at the picture of that moment.
+	bool operator==(const ScreenPoint&) const = default;
+};
+
 struct InputFrame {
 	std::array<bool, action_count> held{};
 	std::array<bool, action_count> pressed{}; // Went down since the previous frame, even if already released.
@@ -148,6 +164,9 @@ struct InputFrame {
 	// InputMap::stick_look_speed units a second.
 	double look_x = 0, look_y = 0;
 	bool gamepad = false; // The gamepad drove this frame (it was touched last).
+	// As presses: kept until a tick has seen them. Scripts are not told of them.
+	std::optional<TouchedLine> line;
+	std::optional<ScreenPoint> tap;
 
 	[[nodiscard]] bool is_held(Action action) const noexcept { return held[static_cast<std::size_t>(action)]; }
 	[[nodiscard]] bool was_pressed(Action action) const noexcept { return pressed[static_cast<std::size_t>(action)]; }
@@ -165,6 +184,8 @@ struct InputFrame {
 	void merge_later(const InputFrame& later);
 	// Takes the mouse movement out of the axes once a tick has read it, so the next tick sees only newer movement.
 	void use_motion();
+	// The same for all that is read once: presses, the line and the tap of a screen, and the movement.
+	void use_once();
 	// Neither held nor pressed, by its name, the fixed action of that name with it: somebody else had the press (Milestone 14).
 	void take_out(std::string_view name) noexcept;
 	// Fills the fixed actions from named actions of the same names, and move_x/move_y from the axes of those names.
@@ -198,6 +219,9 @@ struct ScreenTouch {
 	std::vector<std::pair<std::string, float>> axes;
 	// Movement on an axis (a drag), in mouse units, as mouse:X and mouse:Y give it.
 	std::vector<std::pair<std::string, double>> motion;
+	// Of things that can be used: a line's button a finger came down on, and a tap on the open screen, since the last one.
+	std::optional<TouchedLine> line;
+	std::optional<ScreenPoint> tap;
 };
 
 // Turns device state into actions and axes. A press shorter than a frame still reaches the next take(). Whichever
@@ -267,6 +291,8 @@ private:
 	// (screen_retake) takes the screen back, so a thumb resting on the stick is not ignored for good.
 	std::vector<float> screen_anchor_;
 	std::vector<double> screen_motion_;
+	std::optional<TouchedLine> screen_line_;
+	std::optional<ScreenPoint> screen_tap_;
 	Device device_ = Device::KeyboardMouse;
 };
 

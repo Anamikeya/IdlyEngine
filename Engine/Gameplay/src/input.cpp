@@ -417,6 +417,8 @@ void InputFrame::merge_later(const InputFrame& later)
 	look_x = later.look_x;
 	look_y = later.look_y;
 	gamepad = later.gamepad;
+	if (later.line) line = later.line;
+	if (later.tap) tap = later.tap;
 }
 
 void InputFrame::take_out(std::string_view name) noexcept
@@ -431,6 +433,15 @@ void InputFrame::use_motion()
 {
 	for (std::size_t i = 0; i < axis_motion.size() && i < axes.size(); ++i) axes[i] -= axis_motion[i];
 	axis_motion.clear();
+}
+
+void InputFrame::use_once()
+{
+	pressed = {};
+	std::fill(named_pressed.begin(), named_pressed.end(), std::uint8_t{0});
+	line.reset();
+	tap.reset();
+	use_motion();
 }
 
 void InputFrame::fill_fixed()
@@ -648,7 +659,9 @@ void InputMap::set_screen_touch(const ScreenTouch& screen)
 			screen_motion_[*i] += value;
 			touched = true;
 		}
-	if (touched) touch(Device::Screen);
+	if (screen.line) screen_line_ = screen.line;
+	if (screen.tap) screen_tap_ = screen.tap;
+	if (touched || screen.line || screen.tap) touch(Device::Screen);
 	for (std::size_t i = 0; i < screen_axes_.size(); ++i)
 		if (device_ == Device::Screen || screen_axes_[i] == 0) screen_anchor_[i] = screen_axes_[i];
 }
@@ -661,6 +674,8 @@ void InputMap::release_all()
 	std::fill(screen_axes_.begin(), screen_axes_.end(), 0.0f);
 	std::fill(screen_anchor_.begin(), screen_anchor_.end(), 0.0f);
 	std::fill(screen_motion_.begin(), screen_motion_.end(), 0.0);
+	screen_line_.reset();
+	screen_tap_.reset();
 	mouse_dx_ = mouse_dy_ = 0;
 	mouse_travel_ = 0;
 	std::fill(pressed_.begin(), pressed_.end(), std::uint8_t{0});
@@ -671,6 +686,8 @@ InputFrame InputMap::take(double seconds)
 	InputFrame frame;
 	frame.names = bindings_;
 	frame.gamepad = device_ == Device::Gamepad;
+	frame.line = std::exchange(screen_line_, std::nullopt);
+	frame.tap = std::exchange(screen_tap_, std::nullopt);
 	const auto& actions = bindings_->actions;
 	frame.named_held.assign(actions.size(), 0);
 	frame.named_pressed = pressed_;

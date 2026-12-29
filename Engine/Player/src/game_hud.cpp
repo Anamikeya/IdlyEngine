@@ -1,10 +1,12 @@
 #include <engine/player/game_hud.h>
+#include <engine/player/player_game.h>
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace engine::player {
 using gameplay::GamePhase;
@@ -280,7 +282,39 @@ HudAction draw_game_hud(const gameplay::HudState &hud, ImVec2 origin, ImVec2 siz
     return action;
 }
 
-void draw_touch_controls(ImDrawList *draw, const gameplay::TouchControls &controls, const gameplay::Stick &move) {
+std::optional<ImVec2> target_on_screen(const PlayerGame &game, ImVec2 origin, ImVec2 size) {
+    const auto *chooser = game.run().chooser();
+    if (!chooser || !chooser->offer().target) return std::nullopt;
+    const auto at = game.on_screen(chooser->offer().focus, double(size.x) / double(size.y));
+    if (!at) return std::nullopt;
+    return ImVec2{origin.x + float((*at)[0]) * size.x, origin.y + float((*at)[1]) * size.y};
+}
+
+namespace {
+// Words in a box, on at most `lines` lines and smaller where they would not fit. Gives how high they came.
+float words_in(ImDrawList *draw, ImVec2 low, float width, float size, std::size_t lines, ImU32 color, const std::string &value) {
+    std::vector<std::string> rows;
+    for (float smaller = 1; smaller > 0.3f; smaller *= 0.93f) {
+        rows.assign(1, "");
+        for (std::size_t at = 0; at < value.size();) {
+            const auto end = std::min(value.find(' ', at), value.size());
+            const std::string word = value.substr(at, end - at), longer = rows.back().empty() ? word : rows.back() + ' ' + word;
+            if (rows.back().empty() || measure(size * smaller, longer.c_str()).x <= width) rows.back() = longer;
+            else rows.push_back(word);
+            at = end + 1;
+        }
+        if (rows.size() <= lines && std::all_of(rows.begin(), rows.end(), [&](const std::string &row) { return measure(size * smaller, row.c_str()).x <= width; })) {
+            size *= smaller;
+            break;
+        }
+    }
+    if (draw)
+        for (std::size_t i = 0; i < rows.size(); ++i) hud_text(draw, {low.x + (width - measure(size, rows[i].c_str()).x) / 2, low.y + size * float(i)}, size, color, rows[i].c_str());
+    return size * float(rows.size());
+}
+} // namespace
+
+void draw_touch_controls(ImDrawList *draw, const gameplay::TouchControls &controls, const gameplay::Stick &move, std::optional<ImVec2> at) {
     const float u = controls.density(), r = controls.stick_radius();
     constexpr ImU32 white = IM_COL32(240, 244, 250, 255);
     if (controls.layout().stick) {
@@ -297,7 +331,32 @@ void draw_touch_controls(ImDrawList *draw, const gameplay::TouchControls &contro
             hud_centered(draw, {h.x, h.y + r + 10 * u}, 11 * u, IM_COL32(230, 236, 245, 110), "MOVE");
         }
     }
+    if (at) {
+        draw->AddCircle(*at, 7 * u, IM_COL32(0, 0, 0, 150), 24, 3.5f * u);
+        draw->AddCircle(*at, 7 * u, IM_COL32(255, 205, 90, 235), 24, 2 * u);
+    }
+    for (const auto &b : controls.context_buttons()) {
+        const float width = b.width - 12 * u;
+        const ImVec2 low{b.x - b.width / 2, b.y - b.height / 2}, high{b.x + b.width / 2, b.y + b.height / 2};
+        const auto write = [&](const std::string &text, const std::string &why, ImU32 color) {
+            const float size = 13 * u * std::min(b.height / (gameplay::context_button_height * u), 1.0f), small = size * 0.77f;
+            const std::size_t lines = why.empty() ? 2 : 1;
+            const float tall = words_in(nullptr, {}, width, size, lines, 0, text) + (why.empty() ? 0 : words_in(nullptr, {}, width, small, 2, 0, why) + 2 * u);
+            const float top = b.y - tall / 2, below = words_in(draw, {low.x + 6 * u, top}, width, size, lines, color, text);
+            if (!why.empty()) (void)words_in(draw, {low.x + 6 * u, top + below + 2 * u}, width, small, 2, color, why);
+        };
+        if (b.shown) {
+            const bool can = b.why.empty();
+            draw->AddRectFilled(low, high, b.held ? IM_COL32(70, 110, 160, 215) : IM_COL32(20, 26, 36, can ? 190 : 150), 12 * u);
+            draw->AddRect(low, high, b.way_out ? IM_COL32(255, 205, 90, b.held ? 255 : 190) : IM_COL32(230, 236, 245, !can ? 60 : b.held ? 230 : 140), 12 * u, 2 * u);
+            write(b.text, b.why, can ? white : IM_COL32(175, 183, 195, 255));
+        } else if (b.way_out && !controls.doing().empty()) {
+            draw->AddRectFilled(low, high, IM_COL32(20, 26, 36, 110), 12 * u); // Only said: no edge, and nothing to press.
+            write(controls.doing(), {}, IM_COL32(205, 213, 224, 255));
+        }
+    }
     for (const auto &b : controls.buttons()) {
+        if (!b.shown) continue;
         const ImVec2 c{b.x, b.y};
         draw->AddCircleFilled(c, b.radius, b.held ? IM_COL32(70, 110, 160, 190) : IM_COL32(20, 26, 36, 120), 40);
         draw->AddCircle(c, b.radius, IM_COL32(230, 236, 245, b.held ? 230 : 140), 40, 2 * u);

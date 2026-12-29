@@ -65,3 +65,49 @@ By `engine_player --headless --interaction-proof --capture <file> --capture-ui -
 ## Broken on purpose
 
 Nine parts of the chooser, one at a time, then `interaction_tests` and the headless case with the script: the target's advantage, the ray, the order of equal scores, the way out counted among the four, haste, `suspend`, one reason resuming all, the press left to scripts, the mark not kept. **All nine were noticed.**
+
+# Slice 2e: touch
+
+2026-12-29, the same PC and build. **Nobody has touched a phone for this:** fingers are given to the code the phone runs, with times and places, and the pictures are the PC's of what the phone's code draws. The Android part is built, without a warning, and was not run.
+
+| Target of the row | Measured | Test |
+|---|---|---|
+| A finger on the stick is not dropped when buttons change | 60 frames in which the buttons change every time: the thumb walks on in each, and a finger on JUMP holds it without pressing it again | `fingers_that_are_down_keep_what_they_do_while_the_buttons_change` |
+| No action is shown twice | 0 to 4 lines, with and without a way out and scripts, on two layouts of which one names `InteractNext`: every line on one button, the way out on its own, `Interact` and `InteractNext` never beside them | `no_action_is_shown_twice` |
+| A tap and a look are never taken for each other at the limits | 200 ms and 10.0 dp is a tap; 201 ms or 10.25 dp is a look, and so is a finger that went out and came back. 713 pairs of time and way round the limits: always one of the two, never both. A look loses nothing of what was kept back | `a_tap_and_a_look_are_told_apart_at_the_limits`, `what_a_look_was_kept_back_is_not_lost` |
+| Buttons cover neither each other nor the stick nor the fixed controls, at 1640x720 | all five at their full 116 x 44 dp on the proof, both templates with controls (Blank, Third Person), the shooter, a layout of six buttons and one with the stick on the right; also clear at 1600x720, 2400x1080, 1920x1080 and 1280x720, where they may be smaller | `context_buttons_cover_neither_each_other_nor_anything_else` |
+
+**Cost** among 300 things, seven runs on the Ryzen 7 5800X, 5 to 8 % of it in use by others; the phone's time was not measured:
+
+| A tick of the chooser | Mean, ms | Worst, ms |
+|---|---|---|
+| without a tap | 0.036 to 0.039 | 0.45 |
+| with a tap that hits nothing, which looks at every thing | 0.130 to 0.137 | not recorded |
+| with a tap that begins the way to a thing 3 to 9 m off (6 of them) | 0.059 to 0.061 | with the next row |
+| with a tap that shows the buttons of a thing 3 to 9 m off (14) | 0.298 to 0.313 | 3.86 |
+| while these buttons are kept | 0.019 to 0.020 | 1.69 |
+
+What costs is finding the way there, once for each line, and most where there is none. So a tap in a crowded room can take one tick of 4 ms on this PC. The kept buttons of a thing out of reach are asked for again every 15 ticks: asked every tick they took 0.25 ms in the mean, and the tap 0.58 ms and 7.5 at worst.
+
+**The pictures,** by `engine_player --headless --capture <file> --capture-touch --capture-size 1640x720`:
+
+| | |
+|---|---|
+| `touch_chair.jpg` | two lines, two buttons; the ring marks the chair |
+| `touch_tap.jpg` | the chair tapped from where the game begins: its buttons, though the table's edge is nearer |
+| `touch_cup.jpg` | the edge with the cup: grey with its reason, and the answer to a finger on it |
+| `touch_seat.jpg` | the way out, always in this place |
+| `touch_third_person.jpg`, `touch_shooter.jpg` | the fullest case, four lines and the way out, over the Third Person template's and the shooter's fixed buttons. Both are scratch copies with an object put in for the picture: the projects themselves have none |
+
+**Seen in them:** nothing overlaps, and every text is inside its button. The shooter's ammunition count runs under FIRE and JUMP, as it did before this slice. The four lines fill two columns in the shooter and Third Person, and the second reaches to 0.7 of the width: a full list hides that much of the picture.
+
+**Broken on purpose:** fourteen parts, one at a time (the tap's way and time, the look kept back, the fixed and the pause button in the layout, `Interact` beside the lines, a finger pressing what comes under it, a line pressed as long as a finger stays, walls, several lines, the kept target, the drawn camera, the wrong line, haste). **All fourteen were noticed.**
+
+**After a review** (its findings were played as input files on the proof before and after):
+
+- The second of a double tap on "Stop" was a tap on what is behind the button and opened the door. The place of a button that has gone is now a dead button for 0.3 s, and the chooser takes no tap for 15 ticks after a press.
+- A thing tapped while the thumb was on the stick lost its buttons after 0.3 m, under 0.2 s. Walking past the chair at full speed it now keeps them until it leaves the picture, 1 s later; at 0.4 of the stick for 2.9 s.
+- A short touch in the stick's drawn circle was a tap; it is none now. On the rest of the stick's side it still is.
+- A tap goes out from the camera of the tick in which the finger came down, not of the one in which it lifted.
+
+Nine parts of these broken on purpose, nine noticed.

@@ -71,6 +71,9 @@ the screen when the thing is out of the picture. At most four lines are the thin
   itself ("Getting up"), but for a second press within 15 ticks. A scene with no interactive object has its input as before.
 - A game with `input_action` lines of its own needs both: `input_action "Interact" key:E pad:Y` and `input_action "InteractNext" key:Tab pad:LeftBumper`.
   Without them, or with two actions on one key, button or trigger, the run says so in its issues and Package Project in its notes. Neither stops anything.
+- **On a phone** (slice 2e) every line is a button with its text, and so is the way out, framed in yellow and always in the same place, the lowest; a small ring marks the thing. A finger does that line at once, whatever is marked; on a grey one it has the
+  reason said. **A tap on the thing itself** (at most 200 ms and 10 dp, not on a button nor in the circle where the stick is drawn; anything more turns the view or walks) does what it has one line for, also from across the room: the character walks there, round
+  corners too, at most 10 m. With several lines, or one that cannot be done now, the thing's buttons show and stay until the person walks away from it (0.3 m, but not in the first 2 s, so a thumb may stay on the stick), turns away, taps on something else or 10 s are over. A tap within 25 dp of a thing means it, unless something hides it.
 - `highlight 1 0.667 0.157` in `Game.project` is the outline's colour (red, green, blue, 0 to 1; this orange when the line is left out), `highlight none`
   draws none. A phone never draws it: there it costs more than 1 ms a frame. An engine from before it refuses the file.
 
@@ -127,6 +130,13 @@ With no touch line the layout is made from the bindings: a left stick on `move_x
 in an arc at the bottom right in the order the actions are named (the first is the largest). The Third Person template
 gets JUMP, ROLL and SHOULDER. A game with no input lines at all keeps the phone's layout from before: FIRE, JUMP,
 RELOAD and USE (`Interact`), no button for `Shoulder`. The pause button stays at the top right.
+
+In a scene with things to use (Milestone 14, slice 2e; "Using things" above) up to four buttons of 116 x 44 dp for what can be done and one for the way out stand beside the free thumb,
+wherever the layout's own buttons, the pause button and the stick's side leave room, in columns from the edge inward. They are made smaller, to 0.7 of that, where a game's layout leaves less, and lie over its buttons only when even
+that does not fit. `Interact` and `InteractNext` have no button of their own there, whatever the layout says: `Interact`'s comes back while nothing can be done, if the scene has scripts that may want it.
+The buttons come and go without touching a finger that is down: the thumb on the stick walks on, and a finger resting where a new button appears does not press it. For 0.3 s after a button has gone
+a finger that comes down in its place does nothing, so a double tap on "Stop" is one press. There a finger's first movement counts from the moment it is no tap any more, with all it moved until then: after 10 dp or 200 ms, up to 250 ms
+(and a frame) for one that rests. A thumb that comes down in the stick's drawn circle walks at once; elsewhere on the stick's side a short touch is a tap.
 
 While a finger drives (an action going down or tapped, the stick leaving the centre, a drag), only the screen's holds
 and axes count, as with the gamepad; a key or pad button takes over again. A thumb that stays on the stick meanwhile
@@ -273,6 +283,7 @@ the same JSON, byte for byte, on every run.
 | `--capture-tick <n>` | The tick `--capture` draws; the last tick when not given |
 | `--capture-size <width>x<height>` | Another size for `--capture`, such as `1280x720`, or `1640x720` for a phone's shape (Milestone 14) |
 | `--capture-ui` | `--capture` also draws what the player draws over the game: its HUD and the list of what can be done (Milestone 14). Without it the picture is the scene alone, with the outline of what can be used |
+| `--capture-touch` | Instead of `--capture-ui`: what a phone draws over the game, its stick, buttons and pause button, for a screen 360 dp high, and no outline: `--capture-touch --capture-size 1640x720` (Milestone 14) |
 | `--user-dir <folder>` | A log there; without it a headless run writes nothing but its state and capture |
 
 `--game-log`, `--perf-log`, `--perf-run`, `--ui-map` and `--capture-dir` need a window and are refused with
@@ -320,6 +331,9 @@ tick 182: touch "Jump"              # the phone: JUMP tapped within the tick
 tick 184-188: touch "Fire" Reload   # fingers on two buttons on those ticks
 tick 190: stick move 0 0.5          # the touch stick half way forward, until the next stick statement
 tick 196: stick move 0 0            # the thumb lifted
+tick 197: tap 0.1 -0.2              # a tap on the open screen, a little right of its middle and below it
+tick 198: interact "sit"            # a finger on the button of that line of what can be done
+tick 200: interact leave            # and on the way out's
 ```
 
 - `hold`, `press` and `release` take one or more of the game's actions (its `input_action` names, or without any the
@@ -350,6 +364,9 @@ tick 196: stick move 0 0            # the thumb lifted
 - `interact` (Milestone 14, slice 2d) presses `Interact` for one tick (a game with input lines of its own must have that action, and `InteractNext` for `interact next`), so the marked line of what can be done is done, and `interact next`
   presses `InteractNext`, which marks the next line: `tick 60: interact`. The same as `press Interact`, whatever key it is on. What
   the list has is in the state (`target`, `offers`, `way_out`) and in `expect actor target is chair`.
+- `interact "<action>"` (slice 2e) is a finger on that line's own button on a phone, whatever is marked: the action's name, in quotes, of the thing that is the target. `interact leave` is one on the way out's. Neither needs an input action.
+- `tap <right> <up>` (slice 2e) is a tap on the screen, away from every button: right and up of the picture's middle, in halves of its height, so `tap 0 1` is the middle of the upper edge whatever the shape. In a picture 720 pixels high
+  the pixel `x`, `y` is `(x - width / 2) / 360` and `(360 - y) / 360`. It takes one tick and is used only in a scene with things to use.
 - `expect ...` says what must be true, with the checks of a script test ([SCRIPT_TESTS.md](SCRIPT_TESTS.md), "What can be expected"),
   also over a range of ticks and `within <n> ticks`: `tick 90: expect object "desk_drawer" drawer is open`. The first one that
   is not met ends the run after that tick, writes that tick's state, says what was expected and what there was

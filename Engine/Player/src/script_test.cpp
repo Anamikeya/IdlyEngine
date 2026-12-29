@@ -422,9 +422,9 @@ std::vector<ScriptTest> parse_script_tests(std::string file, std::string_view te
                 test.checks.push_back(std::move(check.value()));
                 continue;
             }
-            const std::vector<std::string> verbs{"expect", "hold", "press", "release", "look", "axis", "touch", "stick", "use", "interact"};
+            const std::vector<std::string> verbs{"expect", "hold", "press", "release", "look", "axis", "touch", "stick", "tap", "use", "interact"};
             if (std::ranges::find(verbs, verb) == verbs.end()) {
-                wrong("'" + std::string(verb) + "' is neither expect nor input (hold, press, release, look, axis, touch, stick, use or interact)" + did_you_mean(verb, verbs));
+                wrong("'" + std::string(verb) + "' is neither expect nor input (hold, press, release, look, axis, touch, stick, tap, use or interact)" + did_you_mean(verb, verbs));
                 continue;
             }
             // On the line it has in the file, so that InputScript names that line.

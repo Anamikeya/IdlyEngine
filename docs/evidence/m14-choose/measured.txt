@@ -132,3 +132,19 @@ the door changed 74 times, 2 of them in the middle of its way; walked into a mov
 walking at a chair that comes out: 12 times in it for one tick, 19.9 mm at most
 choosing among 300 things, 20 within reach, seven runs: 0.0317 to 0.0333 ms a tick, 0.0620 to 0.4479 at most (Ryzen 7 5800X, other programs at 7 %)
 the same after the review's changes, seven runs: 0.0367 to 0.0386 ms a tick, 0.0645 to 0.1191 at most (other programs at 26 to 38 %)
+
+Slice 2e, 2026-12-29, Ryzen 7 5800X, RTX 3080:
+proof                      1640x720: buttons 116 x 44 dp
+shooter                    1640x720: buttons 116 x 44 dp
+six buttons                1640x720: buttons 116 x 44 dp
+stick on the right         1640x720: buttons 116 x 44 dp
+Blank/Project              1640x720: buttons 116 x 44 dp
+ThirdPerson/Project        1640x720: buttons 116 x 44 dp
+Samples/PhysicsShooter     1640x720: buttons 116 x 44 dp
+Samples/InteractionProof   1640x720: buttons 116 x 44 dp
+Among 300 things, seven runs, 5 to 8 % of the processor in use by others:
+choosing, 20 within reach: 0.0362 to 0.0385 ms a tick, 0.0937 to 0.4536 at most
+a tick with a tap that hits nothing, the mean of 100: 0.1297 to 0.1371 ms
+a tick with a tap on a thing 3 to 9 m off: 0.0587 to 0.0614 ms that begins the way there (6), 0.2983 to 0.3127 that shows its buttons (14), 3.7522 to 3.8569 at most
+a tick with a tapped thing's buttons kept: 0.0188 to 0.0199 ms, 1.6755 to 1.6921 at most
+One run before the lines of a thing out of reach were kept: 0.5782 ms that shows its buttons, 7.5297 at most; 0.2475 while they are kept, 1.8585 at most

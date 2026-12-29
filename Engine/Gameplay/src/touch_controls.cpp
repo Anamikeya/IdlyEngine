@@ -129,6 +129,8 @@ constexpr Slot auto_slots[max_auto_touch_buttons] = {
 	{78, 92, 42}, {168, 52, 28}, {162, 138, 28}, {78, 182, 28}, {250, 48, 26}, {236, 132, 26},
 };
 
+bool inside(const TouchControls::ContextButton &b, Point p) { return std::abs(p.x - b.x) <= b.width / 2 && std::abs(p.y - b.y) <= b.height / 2; }
+
 bool inside(const TouchControls::PlacedButton &b, Point p)
 {
 	const float dx = p.x - b.x, dy = p.y - b.y, reach = b.radius * 1.2f;
@@ -383,6 +385,8 @@ ScreenTouch screen_touch_for(const TouchLayout &layout, std::optional<Point> sti
 
 void TouchControls::arrange(float width, float height, float pixels_per_dp)
 {
+	const bool same = width == width_ && height == height_ && (pixels_per_dp > 0 ? pixels_per_dp : 1) == density_;
+	if (same && buttons_.size() == layout_.buttons.size() && context_.back().width > 0) return;
 	width_ = width;
 	height_ = height;
 	density_ = pixels_per_dp > 0 ? pixels_per_dp : 1;
@@ -392,19 +396,119 @@ void TouchControls::arrange(float width, float height, float pixels_per_dp)
 	stick_hint_ = {right ? width - 95 * u : 95 * u, height - 95 * u};
 	buttons_.clear();
 	for (const auto &b : layout_.buttons)
-		buttons_.push_back({b.action, b.label, b.left ? b.x * u : width - b.x * u, b.top ? b.y * u : height - b.y * u, b.radius * u, false});
+		buttons_.push_back({b.action, b.label, b.left ? b.x * u : width - b.x * u, b.top ? b.y * u : height - b.y * u, b.radius * u, false, true});
+	place_context();
+	show_buttons();
+}
+
+// Columns from the edge by the free thumb inward, each filled from below, wherever nothing else is. The first place, the lowest,
+// is the way out's, as in the list on a PC; the lines go on from it.
+void TouchControls::place_context()
+{
+	struct Box {
+		float left, top, right, bottom;
+	};
+	const float u = density_, wide = width_ / u, high = height_ / u; // In dp from here on.
+	const bool mirrored = layout_.stick && layout_.stick->right; // The stick is on the right, so this thumb is the left one.
+	constexpr float edge = 10, gap = 6, clear = 2;
+	const Box pause{wide - touch_pause_margin - touch_pause_size - gap, touch_pause_margin - gap, wide - touch_pause_margin + gap, touch_pause_margin + touch_pause_size + gap};
+	const auto taken = [&](const Box &b) {
+		if (b.left < pause.right && b.right > pause.left && b.top < pause.bottom && b.bottom > pause.top) return true;
+		return std::any_of(buttons_.begin(), buttons_.end(), [&](const PlacedButton &round) {
+			if (round.action == interact_action || round.action == interact_next_action) return false; // Never there together.
+			const float x = round.x / u, y = round.y / u, reach = round.radius / u * 1.2f + clear;
+			const float dx = x - std::clamp(x, b.left, b.right), dy = y - std::clamp(y, b.top, b.bottom);
+			return dx * dx + dy * dy < reach * reach;
+		});
+	};
+	std::vector<Box> places;
+	// Smaller where they do not all fit; at last over a game's own buttons rather than not at all.
+	for (const float size : {1.0f, 0.85f, 0.7f, 0.0f}) {
+		const bool anywhere = size == 0;
+		const float w = std::min(context_button_width * (anywhere ? 0.7f : size), std::max(wide - 2 * edge, 1.0f));
+		const float h = std::min(context_button_height * (anywhere ? 0.7f : size), std::max((high - 2 * edge) / float(max_context_buttons) - gap, 1.0f));
+		places.clear();
+		const float room = layout_.stick ? wide * 0.58f : wide - edge;
+		for (float x = edge; places.size() < max_context_buttons && (x + w <= room || x == edge); x += w + gap) {
+			const float left = mirrored ? x : wide - x - w;
+			for (float y = edge; places.size() < max_context_buttons && y + h <= high - edge + 0.01f;) {
+				const Box b{left, high - y - h, left + w, high - y};
+				if (!anywhere && taken(b)) {
+					y += 2;
+					continue;
+				}
+				places.push_back(b);
+				y += h + gap;
+			}
+		}
+		if (places.size() == max_context_buttons) break;
+	}
+	for (std::size_t i = 0; i < places.size(); ++i) {
+		auto &to = context_[i == 0 ? max_context_buttons - 1 : i - 1];
+		const Box &b = places[i];
+		to.x = (b.left + b.right) / 2 * u;
+		to.y = (b.top + b.bottom) / 2 * u;
+		to.width = (b.right - b.left) * u;
+		to.height = (b.bottom - b.top) * u;
+		to.gone.reset(); // From another place.
+	}
+	context_.back().way_out = true;
+}
+
+void TouchControls::show_buttons()
+{
+	for (auto &b : buttons_) {
+		const bool interact = b.action == interact_action, was = b.shown;
+		b.shown = !things_ || (!interact && b.action != interact_next_action) || (interact && scripts_ && !offers_);
+		if (was && !b.shown) b.gone = now_;
+	}
+}
+
+void TouchControls::show_offer(const InteractionOffer *offer, bool scripts)
+{
+	things_ = offer != nullptr;
+	offers_ = offer && !offer->empty();
+	scripts_ = scripts;
+	doing_ = offer && offer->way_out.empty() ? offer->doing : std::string();
+	for (std::size_t i = 0; i < max_context_buttons; ++i) {
+		auto &b = context_[i];
+		const bool was = b.shown;
+		b.shown = offer && (b.way_out ? !offer->way_out.empty() : i < offer->lines.size());
+		if (!b.shown) {
+			if (was) b.gone = now_;
+			b.held = false;
+			continue;
+		}
+		b.line = b.way_out ? TouchedLine{} : TouchedLine{offer->target, offer->lines[i].action};
+		b.text = b.way_out ? offer->way_out : offer->lines[i].text;
+		b.why = b.way_out ? std::string() : offer->lines[i].why;
+	}
+	show_buttons();
+}
+
+std::optional<std::size_t> TouchControls::context_at(Point p) const
+{
+	for (std::size_t i = 0; i < context_.size(); ++i)
+		if (context_[i].shown && inside(context_[i], p)) return i;
+	return std::nullopt;
+}
+
+bool TouchControls::just_gone(Point p) const
+{
+	const auto here = [&](const auto &b) { return !b.shown && b.gone && now_ - *b.gone <= touch_gone_time && inside(b, p); };
+	return std::any_of(context_.begin(), context_.end(), here) || std::any_of(buttons_.begin(), buttons_.end(), here);
 }
 
 std::optional<std::size_t> TouchControls::button_at(Point p) const
 {
 	for (std::size_t i = 0; i < buttons_.size(); ++i)
-		if (inside(buttons_[i], p)) return i;
+		if (buttons_[i].shown && inside(buttons_[i], p)) return i;
 	return std::nullopt;
 }
 
 TouchRole TouchControls::classify(float x, float y) const
 {
-	if (button_at({x, y})) return TouchRole::Button;
+	if (context_at({x, y}) || button_at({x, y}) || just_gone({x, y})) return TouchRole::Button;
 	if (layout_.stick) {
 		const bool right = layout_.stick->right;
 		if (right ? x > width_ * 0.58f : x < width_ * 0.42f) return TouchRole::MoveStick;
@@ -414,17 +518,46 @@ TouchRole TouchControls::classify(float x, float y) const
 
 ScreenTouch TouchControls::read(TouchFingers &fingers)
 {
-	const auto held_at = fingers.buttons_held();
-	const auto taps = fingers.take_button_taps();
+	// Where the stick is drawn a thumb takes hold of it: no tap, and it pushes at once.
+	fingers.watch_taps(things_ ? touch_tap_reach * density_ : 0, stick_hint_, layout_.stick ? stick_radius_ : 0);
+	const auto on = fingers.button_fingers();
+	auto downs = fingers.take_button_downs();
+	std::optional<TouchedLine> line;
+	for (const auto &f : downs)
+		if (const auto i = context_at(f.at)) {
+			line = context_[*i].line;
+			spent_.insert(f.touch);
+		} else if (just_gone(f.at)) {
+			spent_.insert(f.touch); // Not Interact either, which may have come there.
+		}
+	now_ = fingers.now(); // Only now: by the time these fingers were sorted with.
+	std::erase_if(spent_, [&](std::uint64_t touch) {
+		const auto is = [&](const TouchFingers::ButtonFinger &f) { return f.touch == touch; };
+		return std::none_of(on.begin(), on.end(), is) && std::none_of(downs.begin(), downs.end(), is);
+	});
+	// A finger left on a place whose button has gone does not press the one that comes there later.
+	for (const auto &b : buttons_)
+		if (!b.shown)
+			for (const auto &f : on)
+				if (inside(b, f.at)) spent_.insert(f.touch);
+	for (auto &b : context_)
+		b.held = b.shown && std::any_of(on.begin(), on.end(), [&](const TouchFingers::ButtonFinger &f) { return inside(b, f.at); });
 	std::vector<std::string> held, tapped;
 	for (auto &b : buttons_) {
-		b.held = std::any_of(held_at.begin(), held_at.end(), [&](const Point &p) { return inside(b, p); });
+		const auto pressed = [&](const TouchFingers::ButtonFinger &f) { return b.shown && !spent_.contains(f.touch) && inside(b, f.at); };
+		b.held = std::any_of(on.begin(), on.end(), pressed);
 		if (b.held) held.push_back(b.action);
-		if (std::any_of(taps.begin(), taps.end(), [&](const Point &p) { return inside(b, p); })) tapped.push_back(b.action);
+		if (std::any_of(downs.begin(), downs.end(), pressed)) tapped.push_back(b.action);
 	}
 	std::optional<Point> stick;
 	if (const auto &s = fingers.move(); s.held) stick = Point{s.dx, -s.dy};
 	auto touch = screen_touch_for(layout_, stick, held, tapped);
+	touch.line = std::move(line);
+	if (const auto taps = fingers.take_taps(); !taps.empty() && height_ > 0) {
+		const auto &[at, down_at] = taps.back();
+		touch.tap = ScreenPoint{(double(at.x) - double(width_) / 2) / (double(height_) / 2), (double(height_) / 2 - double(at.y)) / (double(height_) / 2),
+			std::chrono::duration<double>(fingers.now() - down_at).count()};
+	}
 	// The drag (and a button finger sliding) to mouse units: a drag across a 160 dp hand-width turns about 50 degrees.
 	const Point turn = fingers.take_look();
 	if (layout_.look && (turn.x != 0 || turn.y != 0)) {

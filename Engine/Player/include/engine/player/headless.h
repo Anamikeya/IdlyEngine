@@ -54,6 +54,9 @@ struct TickInput {
 //   tick 60: use "chair" sit as "Ann"    or somebody else does. One that is refused is told of, and the run goes on
 //   tick 60: interact                 the press for the marked line of what can be done, as press Interact; 'interact
 //                                        next' marks another line, as press InteractNext
+//   tick 60: interact "sit"           a finger on the button of that action of the target, whatever is marked;
+//   tick 200: interact leave             'interact leave' one on the way out's button
+//   tick 60: tap 0.1 -0.2                a tap on the screen there, right and up of its middle in halves of its height
 //   tick 90: expect object "desk_drawer" drawer is open    as in a script test (docs/SCRIPT_TESTS.md): one that does not
 //                                        come true ends the run
 // Actions are the game's own (Game.project's input_action lines) and the fixed ones; axes the game's input_axis lines,
@@ -72,7 +75,7 @@ public:
     TickInput at(std::uint64_t tick) const;
     // Its `expect` lines, in order.
     const std::vector<TestCheck> &checks() const { return checks_; }
-    bool empty() const { return uses_.empty() && checks_.empty() && holds_.empty() && presses_.empty() && looks_.empty() && axes_.empty() && touches_.empty() && sticks_.empty(); }
+    bool empty() const { return uses_.empty() && checks_.empty() && holds_.empty() && presses_.empty() && looks_.empty() && axes_.empty() && touches_.empty() && sticks_.empty() && lines_.empty() && taps_.empty(); }
 
 private:
     struct Span {
@@ -109,6 +112,8 @@ private:
     std::vector<TouchSpan> touches_;
     std::vector<StickSpan> sticks_;
     std::vector<std::pair<std::uint64_t, TickInput::Use>> uses_;
+    std::vector<std::pair<std::uint64_t, gameplay::TouchedLine>> lines_;
+    std::vector<std::pair<std::uint64_t, gameplay::ScreenPoint>> taps_;
     std::vector<TestCheck> checks_;
 };
 

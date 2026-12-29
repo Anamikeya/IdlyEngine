@@ -331,11 +331,7 @@ void PlaySession::tick() {
     const auto before_interactions = tick_clock();
     if (interactions_) interactions_->tick(tick_input_);
     const auto after_interactions = tick_clock();
-    if (interactions_) {
-        tick_input_.pressed = {};
-        std::ranges::fill(tick_input_.named_pressed, std::uint8_t{0});
-        tick_input_.use_motion();
-    }
+    if (interactions_) tick_input_.use_once();
     // Characters move once scripts have asked (Milestone 10), so a script's move acts in this tick.
     if (game_) game_->move_characters();
     const auto before_physics = tick_clock();

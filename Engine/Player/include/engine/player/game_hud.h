@@ -11,6 +11,7 @@
 #include <string_view>
 
 namespace engine::player {
+class PlayerGame;
 enum class HudAction { None, Start, Resume, Restart, Stop };
 struct HudBox {
     ImVec2 low{}, high{}; // Both 0: nothing was drawn.
@@ -58,7 +59,12 @@ struct InteractionHud {
 };
 HudBox draw_interactions(ImDrawList *, ImVec2 origin, ImVec2 size, const gameplay::InteractionOffer &, const InteractionHud &);
 
+// Where the target of what can be done is on the screen; nothing without a target, or when it is behind the camera.
+std::optional<ImVec2> target_on_screen(const PlayerGame &, ImVec2 origin, ImVec2 size);
+
 // The phone's touch controls as `controls` placed them (Milestone 11; the Android host draws them over the game): the
-// move stick where the thumb is, or its hint while none is, and the buttons, lit while held.
-void draw_touch_controls(ImDrawList *, const gameplay::TouchControls &controls, const gameplay::Stick &move);
+// move stick where the thumb is, or its hint while none is, and the buttons, lit while held; in a scene with things to use a
+// button for each line of what can be done, and for the way out (Milestone 14, slice 2e). `at`: where the target's focus is on the
+// screen, for a small ring there: a phone draws no outline round what the buttons speak of.
+void draw_touch_controls(ImDrawList *, const gameplay::TouchControls &controls, const gameplay::Stick &move, std::optional<ImVec2> at = {});
 } // namespace engine::player

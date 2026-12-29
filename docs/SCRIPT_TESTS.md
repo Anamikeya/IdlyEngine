@@ -89,8 +89,8 @@ tick 10: expect entity 24 exists
 ```
 
 Things that can be used (Milestone 14; `INTERACT` in the scene and an `.object` file) have lines of their own. The tests of
-the engine play them, and `Samples/InteractionProof/Tests/room.test` has six: a switch and its lamps, a door, a chair, a cup in the way,
-a drawer, and a chair used with the keys alone. The projects made from templates have no such thing yet. For example:
+the engine play them, and `Samples/InteractionProof/Tests/room.test` has ten: a switch and its lamps, a door, a chair, a cup in the way,
+a drawer, a chair used with the keys alone, and a chair and a switch used as on a phone, one of them while walking and one with a double tap. The projects made from templates have no such thing yet. For example:
 
 ```test
 test "Sitting down, and only one at a time"
@@ -106,6 +106,8 @@ tick 400: expect object "kitchen_chair" spot is near
   name>"` has another do it. One that is refused does not fail the test by itself: check for what should have happened.
 - **`interact`** is the press of the key that does the marked line of what can be done (`Interact`), and **`interact next`** the one that marks the
   next line: `tick 60: interact`. A game with `input_action` lines of its own needs one named `Interact`, and for `interact next` one named `InteractNext`. Walk and look so that the thing is the target first.
+- **As on a phone:** `interact "sit"` is a finger on that action's own button, `interact leave` one on the way out's, and `tap 0.1 -0.2` a tap on the screen, right and up of its middle in halves of its
+  height ([PLAYER.md](PLAYER.md), "The input file").
 - **`object "<key>" <state>`** is what one of the object's states is, by the names of its file: `drawer is open`.
 - **`actor`** is the character that is played, `actor "Ann"` another one: `posture` (`standing`, `sitting`...); `action`, `object`
   (its key) and `step` (`approach`, `align`, `enter`, `loop`, `leave`) of what the body does, `hands_action`, `hands_object` and `hands_step` of

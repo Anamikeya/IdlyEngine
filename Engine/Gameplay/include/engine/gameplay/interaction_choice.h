@@ -11,10 +11,18 @@
 //
 // A press there is a line or a way out for is the chooser's: the host takes it out of what scripts see (Taken). `InteractNext` is
 // only where there are two lines to choose from. While something only goes on by itself ("Getting up") presses are the scripts'.
+//
+// A screen (slice 2e) has a button for each line, which does that line whatever is marked (TouchedLine), and a tap on the thing
+// itself (ScreenPoint): it is followed from the camera of the tick in which the finger came down to the first thing there, or to the one whose focus is a finger's
+// width off. What has one line is done at once, also from across the room, walking there; what has several, or cannot be done
+// just now, becomes the target until the person walks away from it, looks elsewhere or taps on nothing. For a moment after a press
+// began or ended something taps do nothing: the second of two in haste was for the button that has gone.
 
 #include <engine/gameplay/interactions.h>
 
+#include <array>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -35,6 +43,16 @@ inline constexpr double choice_keep = 0.85;
 inline constexpr std::size_t choice_rays = 4, choice_lines = 4;
 // A second press so many ticks after one that began something is the same person in a hurry, not a wish to stop.
 inline constexpr std::uint64_t choice_haste = 15;
+// A tap this near a thing's focus means it, in halves of the picture's height: 25 dp on a screen 360 dp high.
+inline constexpr double tap_width = 0.14;
+// What was tapped stays the target for so many ticks, unless the person walks away from it first: once it has been the target for
+// tap_settles ticks, by this many metres from the nearest they have been. Who walks past it on the way has that long to press.
+inline constexpr std::uint64_t tap_keeps = 600, tap_settles = 120;
+inline constexpr double tap_walk = 0.3;
+// Of a thing out of reach what can be done is asked again only so often: it means finding the way there for each line.
+inline constexpr std::uint64_t tap_asks = 15;
+// So many ticks back the camera is known for a tap: longer than a tap is.
+inline constexpr std::size_t tap_cameras = 18;
 
 struct InteractionLine {
 	std::string action; // Its id in the object's file.
@@ -88,6 +106,28 @@ private:
 	[[nodiscard]] bool seen(const Eyes& eyes, EntityId person, EntityId object, const assets::ObjectData& data, physics::Vec3 focus) const;
 	[[nodiscard]] bool reaches(const Eyes& eyes, EntityId person, EntityId object, physics::Vec3 point) const;
 	void choose(EntityId person);
+	struct Lines {
+		std::vector<InteractionLine> lines;
+		std::string too_far; // Why, when one is only too far away.
+	};
+	[[nodiscard]] Lines lines_of(EntityId person, EntityId object, const assets::ObjectData& data) const;
+	void set_target(EntityId object, physics::Vec3 focus, std::vector<InteractionLine> lines);
+	bool keep_picked(EntityId person, const CharacterStatus& status);
+	[[nodiscard]] bool usable(EntityId person, EntityId object, const assets::ObjectData& data) const;
+	// The camera a tap goes out from.
+	struct Lens {
+		physics::Vec3 at;
+		std::array<double, 3> right, up, back;
+		double half = 1; // The tangent of half its vertical angle.
+	};
+	[[nodiscard]] std::optional<Lens> lens(EntityId person) const;
+	std::vector<Lens> lately_; // The last ticks', the newest first; all the same person's.
+	EntityId whose_ = 0;
+	[[nodiscard]] EntityId tapped(EntityId person, const ScreenPoint& tap); // 0: nothing that can be used.
+	void do_tap(EntityId person, const ScreenPoint& tap);
+	void do_line(EntityId person, const TouchedLine& line);
+	void begin(EntityId person, EntityId object, const std::string& action);
+	void end(EntityId person);
 	void ways_out(EntityId person);
 	void mark();
 	bool next(); // False where there is nothing to choose between.
@@ -106,6 +146,14 @@ private:
 		std::string action; // Empty: the way out.
 	};
 	std::optional<Mark> marked_;
+	struct Picked { // By a tap.
+		EntityId object = 0;
+		double nearest = 0; // How near the person has been since, across the ground.
+		std::uint64_t tick = 0;
+		std::vector<InteractionLine> lines; // As they were at the tick `asked`.
+		std::uint64_t asked = 0, moved = 0;
+	};
+	std::optional<Picked> picked_;
 	struct Middle {
 		physics::Vec3 at; // In the object's own space.
 		std::uint64_t moved = 0;

@@ -529,6 +529,8 @@ ENGINE_TEST(the_input_file_example_in_player_md_is_accepted)
 	// Milestone 11: the touch statements, on the shooter's layout.
 	ENGINE_CHECK(script.at(182).input.was_pressed(Action::Jump) && script.at(186).input.is_held(Action::Reload));
 	ENGINE_CHECK_NEAR(script.at(192).input.axis("move_y").value_or(0), 0.5, 1e-6);
+	// Milestone 14: a phone's tap and buttons.
+	ENGINE_CHECK(script.at(197).input.tap.has_value() && script.at(198).input.line.has_value() && script.at(200).input.line.has_value());
 }
 
 // Milestone 11, slice 3b: the state lists every animator with its graph's state, clip, fading clip and parameters. The
@@ -815,6 +817,43 @@ ENGINE_TEST(the_keys_use_what_is_in_front_and_scripts_see_only_what_is_left)
 	ENGINE_CHECK(contains(twice, "interact stands alone, or with next"));
 	const auto range = parse_error("tick 5-9: interact\n");
 	ENGINE_CHECK(contains(range, "interact takes one tick"));
+}
+
+// Slice 2e: a finger on a line's own button, on the way out's, and a tap on the thing itself.
+ENGINE_TEST(buttons_and_taps_of_a_screen_come_from_an_input_file)
+{
+	const test::FlowProject project("engine-headless-touch", GAMEENGINE_PROOF_PROJECT, GAMEENGINE_MANNEQUIN_FILE);
+	const std::string input = "tick 25-60: axis move_x -1\n"
+							  "tick 80: expect actor target is chair\n"
+							  "tick 81: interact \"sit\"\n"
+							  "tick 81: expect actor posture is sitting within 400 ticks\n"
+							  "tick 500: interact leave\n"
+							  "tick 502: expect actor step is leave\n"
+							  "tick 502: expect actor posture is standing within 300 ticks\n"
+							  "tick 850: interact \"fly\"\n"
+							  "tick 852: expect actor action is none\n";
+	const auto first = play_flow(project, input, 860), second = play_flow(project, input, 860);
+	if (!first.error.empty()) std::fprintf(stderr, "%s\n", first.error.c_str());
+	ENGINE_CHECK(first.error.empty());
+	ENGINE_CHECK(first.state == second.state);
+
+	const auto parsed = InputScript::parse("tick 7: tap 0.1 -0.2\ntick 8: interact leave\ntick 9: interact \"sit\"\n", 20);
+	ENGINE_REQUIRE(static_cast<bool>(parsed));
+	const auto& script = parsed.value();
+	ENGINE_CHECK(!script.empty());
+	const auto tapped = script.at(7).input, left = script.at(8).input, sat = script.at(9).input, after = script.at(10).input;
+	ENGINE_REQUIRE(tapped.tap.has_value() && left.line.has_value() && sat.line.has_value());
+	ENGINE_CHECK((*tapped.tap == gameplay::ScreenPoint{0.1, -0.2}));
+	ENGINE_CHECK((*left.line == gameplay::TouchedLine{}));
+	ENGINE_CHECK((*sat.line == gameplay::TouchedLine{0, "sit"}));
+	ENGINE_CHECK(!after.tap && !after.line);
+	const auto one = parse_error("tick 5: tap 0.1\n"), above = parse_error("tick 5: tap 0 1.5\n"), range = parse_error("tick 5-9: tap 0 0\n");
+	ENGINE_CHECK(contains(one, "tap takes a place in the picture"));
+	ENGINE_CHECK(contains(above, "up is -1 to 1"));
+	ENGINE_CHECK(contains(range, "tap takes one tick"));
+	const auto two = parse_error("tick 5: interact \"sit\" now\n"), empty = parse_error("tick 5: interact \"\"\n");
+	ENGINE_CHECK(contains(two, "interact stands alone"));
+	ENGINE_CHECK(contains(empty, "interact stands alone"));
 }
 
 ENGINE_TEST(an_expectation_that_fails_ends_a_headless_run_and_says_what_was_there)

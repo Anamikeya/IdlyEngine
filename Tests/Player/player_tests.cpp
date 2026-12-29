@@ -15,6 +15,7 @@
 #include <engine/player/user_settings.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -1038,6 +1039,55 @@ ENGINE_TEST(the_list_of_what_can_be_done_fits_on_every_screen)
 	ENGINE_CHECK_EQ(hud_key(bindings, "InteractNext", false), std::string("Tab"));
 	ENGINE_CHECK_EQ(hud_key(bindings, "InteractNext", true), std::string("LB"));
 	ENGINE_CHECK_EQ(hud_key(bindings, "Nothing", false), std::string());
+}
+
+// Slice 2e: the same on a phone, where each line is a button: every letter of every text inside its own button.
+ENGINE_TEST(what_the_phones_buttons_say_fits_on_them)
+{
+	auto* context = ImGui::CreateContext();
+	auto& io = ImGui::GetIO();
+	io.IniFilename = nullptr;
+	io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+	gameplay::InteractionOffer full, rising;
+	full.target = 5;
+	full.lines = {{"a", "Take the cup", "", true}, {"b", "Pull the chair out from under the table", "Something is in the way there", false}, {"c", "Read the letter from the bank", "", false}, {"d", "Unbreakablewordwithoutanyspaces", "Not while sitting", false}};
+	full.way_out = "Stand up";
+	rising.doing = "Getting up from the table by the window";
+	gameplay::TouchControls controls(gameplay::effective_touch_layout({}, gameplay::InputBindings::shooter_defaults()));
+	for (const ImVec2 screen : {ImVec2{1640, 720}, ImVec2{1280, 720}, ImVec2{2400, 1080}}) {
+		const float density = screen.y / 360;
+		io.DisplaySize = screen;
+		ImGui::GetStyle().FontScaleDpi = density;
+		controls.arrange(screen.x, screen.y, density);
+		ImGui::NewFrame();
+		auto* draw = ImGui::GetBackgroundDrawList();
+		for (const auto* offer : {&full, &rising}) {
+			controls.show_offer(offer, false);
+			const int before = draw->VtxBuffer.Size;
+			draw_touch_controls(draw, controls, {}, ImVec2{screen.x / 2, screen.y / 2});
+			ENGINE_CHECK(draw->VtxBuffer.Size > before);
+			int astray = 0;
+			std::array<int, gameplay::max_context_buttons> drawn{};
+			for (int i = before; i < draw->VtxBuffer.Size; ++i) {
+				const auto p = draw->VtxBuffer[i].pos;
+				const auto within = [&](float x, float y, float w, float h) { return std::abs(p.x - x) <= w + 2 && std::abs(p.y - y) <= h + 2; };
+				bool inside = within(screen.x / 2, screen.y / 2, 10 * density, 10 * density) || p.x < screen.x * 0.42f; // The ring, and the stick.
+				for (const auto& b : controls.buttons()) inside = inside || (b.shown && within(b.x, b.y, b.radius * 1.2f, b.radius * 1.2f));
+				for (std::size_t n = 0; n < drawn.size(); ++n) {
+					const auto& b = controls.context_buttons()[n];
+					if (within(b.x, b.y, b.width / 2, b.height / 2)) {
+						inside = true;
+						++drawn[n];
+					}
+				}
+				astray += !inside;
+			}
+			ENGINE_CHECK_EQ(astray, 0);
+			for (std::size_t n = 0; n < drawn.size(); ++n) ENGINE_CHECK_EQ(drawn[n] > 0, offer == &full || n + 1 == drawn.size());
+		}
+		ImGui::EndFrame();
+	}
+	ImGui::DestroyContext(context);
 }
 
 ENGINE_TEST(a_point_of_the_world_is_found_in_the_picture)
