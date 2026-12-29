@@ -1,0 +1,118 @@
+texture_times, 2026-12-27. AMD Ryzen 7 5800X (8 cores, 16 threads), RTX 3080 not used. "load" is the whole processor's load by other programs, in percent,
+five seconds just before the run below it. Last column: decibels, of normals the mean angle in degrees; the mean over the four materials. A mip's texels count too.
+Arm's encoder is built for AVX2. basis_universal is the library that Filament built, without its SSE option (its ASTC encoder has no SSE code of its own); its time holds the making of a
+second, smaller stream, which its function always makes and nobody uses here.
+
+23:15 to 23:30, everything twice, one round after the other:
+encoder,map,format,mpix_a_second_1_thread,mpix_a_second_16_threads,psnr_db_or_degrees
+load: 20 19 24 19 53
+arm_fast,colour,astc4x4,2.630,19.031,47.429
+arm_fast,colour,astc5x5,3.467,24.100,43.642
+arm_fast,colour,astc6x6,3.592,23.979,40.784
+arm_fast,colour,astc8x8,4.243,25.444,36.884
+arm_fast,normal,astc4x4,0.684,5.678,1.673
+arm_fast,normal,astc5x5,0.661,5.784,2.992
+arm_fast,normal,astc6x6,0.684,5.795,3.897
+arm_fast,normal,astc8x8,0.694,5.601,5.305
+arm_fast,mask,astc4x4,1.757,14.753,43.930
+arm_fast,mask,astc5x5,1.786,14.696,39.204
+arm_fast,mask,astc6x6,1.685,13.465,36.635
+arm_fast,mask,astc8x8,1.684,12.841,33.505
+load: 8 9 8 8 8
+stb,colour,bc1,48.610,239.055,38.584
+stb,mask,bc1,49.386,239.040,36.021
+stb,normal,bc5,115.784,311.217,1.221
+load: 8 7 7 7 7
+bc7f,colour,bc7,17.052,140.652,46.814
+bc7f,mask,bc7,14.136,103.892,43.536
+load: 8 6 6 7 8
+arm_medium,colour,astc4x4,0.988,8.725,48.594
+arm_medium,colour,astc5x5,1.178,9.858,44.595
+arm_medium,colour,astc6x6,1.245,10.169,41.500
+arm_medium,colour,astc8x8,1.080,8.315,37.630
+arm_medium,normal,astc4x4,0.408,3.623,1.393
+arm_medium,normal,astc5x5,0.388,3.350,2.762
+arm_medium,normal,astc6x6,0.419,3.642,3.730
+arm_medium,normal,astc8x8,0.359,3.056,5.122
+arm_medium,mask,astc4x4,0.833,7.277,44.779
+arm_medium,mask,astc5x5,0.816,7.053,40.249
+arm_medium,mask,astc6x6,0.823,6.770,37.367
+arm_medium,mask,astc8x8,0.658,5.310,34.139
+the full room's 380 megapixels, Arm's medium, colour 6x6, normal 5x5, mask 6x6, 16 threads: 73 s
+load: 8 8 8 9 6
+arm_thorough,colour,astc4x4,0.367,3.121,48.959
+arm_thorough,colour,astc5x5,0.360,3.156,44.982
+arm_thorough,colour,astc6x6,0.358,3.027,41.977
+arm_thorough,colour,astc8x8,0.384,3.172,38.251
+arm_thorough,normal,astc4x4,0.229,2.027,1.376
+arm_thorough,normal,astc5x5,0.217,1.897,2.643
+arm_thorough,normal,astc6x6,0.215,1.884,3.685
+arm_thorough,normal,astc8x8,0.202,1.714,5.055
+arm_thorough,mask,astc4x4,0.401,3.600,45.442
+arm_thorough,mask,astc5x5,0.403,3.545,41.181
+arm_thorough,mask,astc6x6,0.395,3.386,38.594
+arm_thorough,mask,astc8x8,0.312,2.567,35.088
+load: 7 6 8 7 8
+arm_fast,colour,astc4x4,2.660,21.334,47.429
+arm_fast,colour,astc5x5,3.558,26.198,43.642
+arm_fast,colour,astc6x6,3.613,25.509,40.784
+arm_fast,colour,astc8x8,4.251,26.630,36.884
+arm_fast,normal,astc4x4,0.695,6.103,1.673
+arm_fast,normal,astc5x5,0.668,5.812,2.992
+arm_fast,normal,astc6x6,0.685,5.788,3.897
+arm_fast,normal,astc8x8,0.693,5.691,5.305
+arm_fast,mask,astc4x4,1.762,14.776,43.930
+arm_fast,mask,astc5x5,1.788,14.974,39.204
+arm_fast,mask,astc6x6,1.690,13.851,36.635
+arm_fast,mask,astc8x8,1.678,12.876,33.505
+load: 7 8 7 7 6
+stb,colour,bc1,48.130,240.297,38.584
+stb,mask,bc1,49.106,235.567,36.021
+stb,normal,bc5,116.446,305.125,1.221
+load: 6 7 7 6 7
+bc7f,colour,bc7,17.058,149.694,46.814
+bc7f,mask,bc7,14.152,98.370,43.536
+load: 9 7 6 7 7
+arm_medium,colour,astc4x4,0.987,8.736,48.594
+arm_medium,colour,astc5x5,1.176,9.838,44.595
+arm_medium,colour,astc6x6,1.242,10.181,41.500
+arm_medium,colour,astc8x8,1.077,8.302,37.630
+arm_medium,normal,astc4x4,0.405,3.636,1.393
+arm_medium,normal,astc5x5,0.385,3.396,2.762
+arm_medium,normal,astc6x6,0.417,3.576,3.730
+arm_medium,normal,astc8x8,0.358,3.011,5.122
+arm_medium,mask,astc4x4,0.831,7.300,44.779
+arm_medium,mask,astc5x5,0.813,7.054,40.249
+arm_medium,mask,astc6x6,0.819,6.924,37.367
+arm_medium,mask,astc8x8,0.655,5.333,34.139
+the full room's 380 megapixels, Arm's medium, colour 6x6, normal 5x5, mask 6x6, 16 threads: 72 s
+load: 6 6 8 7 8
+arm_thorough,colour,astc4x4,0.370,3.331,48.959
+arm_thorough,colour,astc5x5,0.359,3.118,44.982
+arm_thorough,colour,astc6x6,0.358,3.052,41.977
+arm_thorough,colour,astc8x8,0.382,3.164,38.251
+arm_thorough,normal,astc4x4,0.228,2.034,1.376
+arm_thorough,normal,astc5x5,0.216,1.940,2.643
+arm_thorough,normal,astc6x6,0.215,1.876,3.685
+arm_thorough,normal,astc8x8,0.202,1.718,5.055
+arm_thorough,mask,astc4x4,0.399,3.594,45.442
+arm_thorough,mask,astc5x5,0.401,3.488,41.181
+arm_thorough,mask,astc6x6,0.393,3.406,38.594
+arm_thorough,mask,astc8x8,0.311,2.602,35.088
+load: 7 7 6 9 7
+
+basis_universal, effort 1 of 10, one pass, about 22:50:
+load: 8 7 10 7 7
+basis_1,colour,astc4x4,0.484,1.268,46.985
+basis_1,colour,astc5x5,0.458,0.943,43.052
+basis_1,colour,astc6x6,0.446,1.177,40.252
+basis_1,colour,astc8x8,0.303,0.665,36.566
+basis_1,normal,astc4x4,0.399,1.163,1.551
+basis_1,normal,astc5x5,0.291,0.819,3.001
+basis_1,normal,astc6x6,0.265,0.969,4.189
+basis_1,normal,astc8x8,0.226,0.607,5.600
+basis_1,mask,astc4x4,0.561,1.353,40.299
+basis_1,mask,astc5x5,0.511,0.979,38.235
+basis_1,mask,astc6x6,0.545,1.270,36.504
+basis_1,mask,astc8x8,0.315,0.672,33.579
+load: 7 6 8 6 11

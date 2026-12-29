@@ -2,8 +2,8 @@
 
 **All slices are approved.** On 2026-12-29 the user said yes ("use it") to building the other fifteen with: third person (decision 2), up to 300 objects in a
 room on the phone without real-time shadows (8), a short list for several actions and a button for each on the phone (11), the page shown large (12), loose things that stay
-where they are put (9). Decision 13 was not put to the user by name; its recommended option holds. **Decision 6 (how strongly textures are compressed) is open** until the
-user has seen pictures from the phone. The user takes a look after slice 4. How it was approved before:
+where they are put (9). Decision 13 was not put to the user by name; its recommended option holds. **Decision 6** (the user, 2026-12-29: "yes"):
+colour and masks 6x6, normals 5x5, and normals 4x4 for shiny metal and things held close, with Arm's encoder at medium. The user takes a look after slice 4. How it was approved before:
 
 **Status: slices 0, 0b, 1a, 1b and 1c approved** (the user, 2026-12-27: "ok"), with the recommended options of decisions 1, 3, 5, 7,
 10 and 14 and a yes to the phone's memory test (up to 1.2 GiB). **The other fifteen slices are not approved:** they are asked after the user
@@ -667,10 +667,12 @@ Packing gets a platform: `--package <project> <folder> --textures astc|bc|none`;
 
 `high` is 4x4 on the phone, `small` 8x8. The kind follows the material slot, so nobody has to set it. The sizes are first
 choices from published advice ([NVIDIA](https://developer.nvidia.com/astc-texture-compression-for-game-assets),
-[Google](https://developer.android.com/games/optimize/textures)); the user judges them in pictures (decision 6).
+[Google](https://developer.android.com/games/optimize/textures)); the user judged them in the phone's pictures and
+said yes (decision 6). **Normals of shiny metal and of things held close are 4x4:** slice 6a needs a way to say that of the normals alone, for images inside a GLB too.
 
 - **The cook** makes every mip, since the graphics chip cannot make them for compressed formats, encodes, and writes ready blocks. The
-  player needs no decoder and links no new library. Encoders: basis_universal and `stb_dxt.h`, both in `resources`, linked by the
+  player needs no decoder and links no new library. Encoders: Arm's for ASTC at medium
+  (`third_party/tinyexr/deps/astcenc` in the Filament checkout; faster and nearer than basis_universal, slice 0b) and `stb_dxt.h` for BC, both in `resources`, linked by the
   packing code only, which only the editor has.
 - **Images inside GLB files** become entries of their own, named by their content, so the same wood in ten models is stored and
   loaded once. The packed GLB loses those image bytes; its meshes and clips do not change.
@@ -904,7 +906,7 @@ pictures, 8 with slice 0's numbers, 11 before slice 2d, 9 before 3a, 12 and 13 b
 5. **What did you mean by "a folder"?**
    - **Recommended:** a paper folder: taken from the table, opened, read, put in the drawer. The plan is written for this.
    - Alternative: a folding chair, or something to sit on. That is a chair with one more state, `folded`; the file can say it, and the room changes.
-6. **How strongly are the phone's textures compressed?** (you will see pictures from the phone)
+6. **How strongly are the phone's textures compressed?** **Answered 2026-12-29:** the recommended sizes, with normals at 4x4 for shiny metal and things held close.
    - **Recommended:** colour 6x6, normals 5x5, the rest 6x6: the full room in 194 MiB.
    - Alternative: 4x4 for everything: better, but 360 MiB (computed), over the 250 of decision 8. Or 8x8 for small things: worse, and smaller.
 7. **Textures on the PC.**
@@ -1036,6 +1038,15 @@ Done. All figures, with the hardware beside them, are in `docs/evidence/m14-base
   `dumpsys` over five minutes and the ten minutes of heat were run once, not three times. The third way out of 2.11, one material instance for equal materials, was not tried: all
   materials of the room differ.
 
+### Slice 0b, 2026-12-27 and 2026-12-29: compressed textures in the lab
+
+Done, in the lab (its commits `93e3a7b` and `7a6d951`, not pushed). Pictures, lists and what they say: `docs/evidence/m14-astc/README.md`.
+
+- **On the phone:** its card reads all four block sizes, and its errors agree with the PC's within 1.4 steps of 255.
+- **Quality:** colour and masks at 6x6 are good enough for all four materials, with a slight tint in patterned cotton when enlarged. Normals at 5x5 are too, but for rough, shiny metal, whose sparkle changes; 4x4 mends most of that.
+- **Speed:** Arm's encoder at medium would take 72 s for the full room (380 megapixels, 16 threads, Ryzen 7 5800X), basis_universal 383 s; worked out from their speeds. So 6a takes Arm's, not the plan's first choice.
+- **Not done:** the engine draws nothing compressed yet (6a, 6b). Only still pictures were judged.
+
 ### Slice 1a, 2026-12-27: a character can be held
 
 Done. Figures and tests: `docs/evidence/m14-hold/README.md`. How it works: `docs/architecture/007-materials-lighting-gameplay.md`.
@@ -1098,7 +1109,7 @@ Built and measured; **the user has not tried it yet,** and that is the other hal
 ### The gate after 1c, 2026-12-28
 
 The user tried the proof on the PC and said: "Interaction works." So it is a **go** on how it looks, with the clips of the repository (decision 4, recommended option).
-The view, the other fifteen slices and decision 8 were answered on 2026-12-29 (see the status at the top); decision 6 waits for the phone's pictures.
+The view, the other fifteen slices and decision 8 were answered on 2026-12-29 (see the status at the top); decision 6 the same day, after the phone's pictures.
 
 ### Slice T1, 2026-12-28: script tests
 
