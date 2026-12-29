@@ -229,6 +229,7 @@ engine = {}
 function engine.find(name) end
 
 --- A copy of the entity and what is under it, at the root, at its place unless given; its scripts start next tick.
+--- A copied interactive object has no key, and its links to objects copied with it are dropped.
 ---@param entity Entity
 ---@param position? Vec3
 ---@param rotation? Quat

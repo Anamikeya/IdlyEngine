@@ -315,6 +315,7 @@ void GameContent::add_references(const Scene &scene, std::set<assets::AssetId> &
         if (const auto *p = e.get<ParticleEmitterComponent>()) add(p->effect);
         if (const auto *a = e.get<AnimatorComponent>()) { add(a->clips); add(a->graph); }
         for (const auto &k : e.colliders()) add(k.model);
+        if (const auto *i = e.get<InteractComponent>()) add(i->object);
     });
 }
 std::shared_ptr<const physics::TriangleSoup> GameContent::collision_geometry(const AssetRef &ref, std::string &problem) const {

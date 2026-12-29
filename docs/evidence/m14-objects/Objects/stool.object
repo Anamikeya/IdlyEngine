@@ -1,0 +1,11 @@
+ENGINE_OBJECT 1
+based_on "chair.object"                     # all of the chair but what is said here
+name "Stool"
+point rail at 0 0.44 -0.16                  # no back: it is pulled by its seat
+point eye at 0 1.10 0.05
+action push "Push under"                    # in place of the chair's, all of its lines
+  when spot out
+  stand back
+  enter reach
+  hand any rail
+  set spot tucked at touch

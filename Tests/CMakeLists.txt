@@ -510,6 +510,13 @@ if(TARGET engine::assets)
 	# Fixtures are read in place from the source tree; mutating cases copy them to the working directory.
 	target_compile_definitions(asset_tests PRIVATE "GAMEENGINE_TEST_ASSETS_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/Assets\""
 		"GAMEENGINE_TEST_RESOURCES_DIR=\"${GAMEENGINE_RESOURCES_DIR}\"" "GAMEENGINE_TEST_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+	# Object files (Milestone 14, slice 2a); its examples are in docs/evidence/m14-objects/Objects.
+	gameengine_add_test_executable(object_file_tests
+		LABELS assets unit
+		SOURCES Assets/object_file_tests.cpp
+		LIBRARIES engine::assets
+		SERIAL_CASES five_hundred_object_files_are_read_in_time)
+	target_compile_definitions(object_file_tests PRIVATE "GAMEENGINE_TEST_ASSETS_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/Assets\"")
 endif()
 
 if(TARGET engine::physics_scene AND TARGET engine::assets AND TARGET engine::renderer)

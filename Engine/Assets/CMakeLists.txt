@@ -2,6 +2,7 @@
 add_library(engine_assets STATIC
 	include/engine/assets/asset_types.h
 	include/engine/assets/importers.h
+	include/engine/assets/object_file.h
 	include/engine/assets/asset_database.h
 	include/engine/assets/skeleton.h
 	include/engine/assets/virtual_paths.h
@@ -9,6 +10,7 @@ add_library(engine_assets STATIC
 	include/engine/assets/content_pack.h
 	src/importers.cpp
 	src/animgraph.cpp
+	src/object_file.cpp
 	src/virtual_paths.cpp
 	src/skeleton.cpp
 	src/held_bytes.cpp

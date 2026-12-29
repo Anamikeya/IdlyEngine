@@ -1,0 +1,16 @@
+ENGINE_OBJECT 1
+name "Table"                                # top at 0.75 m, 0.8 m deep
+place top at 0 0.75 0 size 1.4 0.4 0.8
+point edge at 0.4 0 0.80 yaw 0
+point on_top at 0.4 0.30 0.55 yaw 0         # the sitting clips, 0.30 m higher than on a chair
+
+action sit "Sit on the table"
+  kind stay
+  when clear 0.4 0.90 0.20 size 0.5 0.28 0.4   # nothing stands where one would sit
+  stand edge
+  hold on_top
+  posture sitting
+  enter "Sitting_Enter"
+  loop "Sitting_Idle_Loop"
+  leave "Sitting_Exit"
+  exit edge

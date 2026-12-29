@@ -1,5 +1,10 @@
 # Milestone 14 plan: interactions
 
+**All slices are approved.** On 2026-12-29 the user said yes ("use it") to building the other fifteen with: third person (decision 2), up to 300 objects in a
+room on the phone without real-time shadows (8), a short list for several actions and a button for each on the phone (11), the page shown large (12), loose things that stay
+where they are put (9). Decision 13 was not put to the user by name; its recommended option holds. **Decision 6 (how strongly textures are compressed) is open** until the
+user has seen pictures from the phone. The user takes a look after slice 4. How it was approved before:
+
 **Status: slices 0, 0b, 1a, 1b and 1c approved** (the user, 2026-12-27: "ok"), with the recommended options of decisions 1, 3, 5, 7,
 10 and 14 and a yes to the phone's memory test (up to 1.2 GiB). **The other fifteen slices are not approved:** they are asked after the user
 has tried the proof of slice 1c, with decisions 2 and 4. The user tried 1c on 2026-12-28 ("Interaction works"); the view and the other slices are still to be answered.
@@ -1093,7 +1098,7 @@ Built and measured; **the user has not tried it yet,** and that is the other hal
 ### The gate after 1c, 2026-12-28
 
 The user tried the proof on the PC and said: "Interaction works." So it is a **go** on how it looks, with the clips of the repository (decision 4, recommended option).
-Not answered yet: the view (decision 2), the approval of the other fifteen slices, and decisions 6 and 8.
+The view, the other fifteen slices and decision 8 were answered on 2026-12-29 (see the status at the top); decision 6 waits for the phone's pictures.
 
 ### Slice T1, 2026-12-28: script tests
 
@@ -1152,6 +1157,23 @@ Done. What it answers: `docs/MCP.md`, "The guide". Figures: `docs/evidence/m14-a
 - **`CLAUDE.md`** speaks of T1 to T3 and of what slices 0 to 1c left out.
 - **Not tried:** an AI agent working with the guide. Whether its sentences are right beyond names and examples was checked by reading code and trying the tools, so a new sentence needs the same.
 - **Tests:** 16 new; all 1523 pass with no compiler warning on Windows or Android (built, not run on the phone). JSON, scenes and the three packs unchanged.
+
+### Slice 2a, 2026-12-29: the object file
+
+Done. The format as built: `docs/architecture/006-scene-format.md`, "Object files" and `INTERACT`. Figures and the examples of 2.1 as files: `docs/evidence/m14-objects/`. **Nothing plays an object yet;** that is slice 2b.
+
+- **Built:** `.object` as an asset type (reader, writer, checks, `based_on`, listed, imported, reloaded and saved as typed); the `INTERACT` record, still version 8; the command `SetInteract`, the 25th; packing with the files an object is based on and its pages' pictures.
+- **Every target of the row is met.** Each error 2.1 names, and nearly every other one, has a test with its line. The repository's scenes, the games' JSON and the three packs are byte for byte as before. A copy gets the next free key in the same undo step, also twice in one batch.
+- **Errors** say the line, what was found and what was expected, with the names there are: `line 10: action 'a': unknown point 'back'; the points are front, side and grip`. What breaks through a base's line is told with the line of `based_on` and the base's name.
+- **Settled where 2.1 left room:** `yaw d` is `rot 0 d 0`, one of the two. The arm line has slice 1b's axes as `bend`, `palm`, `fingers` and `faces`, all required. `and`, `from` and `when` are reserved too. A page's text takes `\n`. Lists are capped where 2.1 gave no number (places 32, tags 16, conditions 8,
+  `set` lines 16, links 16). A `show` here replaces the base's for that part and state, the first `page` all of its pages.
+- **Rings of links are looked for state by state,** so two objects may follow each other in different states.
+- **A link to a key nobody has, a missing child and a start value the file does not have** are allowed in a scene, so that it can be made in any order, and stop Package Project (`object_use.h`), as does a state that both follows another and has a start value of its own. **The run tells of them from slice 2b on, the editor from 5a and MCP from 5b;** until then an entity with a missing or broken object file plays without a word.
+- **`kind put` must ask `when self held`,** as `hold_at` does: without it "Put down" would be offered on a thing lying on a table.
+- **Paste** keeps a key nothing in the scene has and else takes the next free one. Links follow the copies also between objects selected and duplicated together; a script's entity values do so on Paste but, as before this slice, not on Duplicate of several roots. `engine.spawn` gives no keys, so links inside what it copies are dropped.
+- **Renaming** an asset in the editor and Fix Up Redirectors write the new path into the scenes and into the object files, which name others by path alone.
+- **Left to later slices:** the scene's other findings of 2.1 (uneven scale, no kinematic body, no key, a clip the character lacks, a grip out of reach, a chair with no free exit), in the run with 2b, in the editor with 5a and over MCP with 5b; the component in the Inspector (5a) and as MCP's text (5b: `scene_entities` names and filters `interact` already, `entity_get` does not show it), and editing object files there; Place Object (5a), for which `part` keeps a model and a collider.
+- **Tests:** 25 new, three more cases in `engine_core_tests`, and the random comparison of commits now makes, links and copies interactive objects; all 1548 pass with no compiler warning on Windows or Android (built, not run on the phone).
 
 **Not checked while drafting:** everything marked reasoned; the seat, grip and point numbers of the examples (only the drawer's reach was worked out from the clips); the
 encoder's speed and quality; what is really inside the paid clip libraries, and whether the second library's joints have our mannequin's names; and

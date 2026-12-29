@@ -42,6 +42,7 @@ enum class AssetType : std::uint8_t {
 	Effect, // .effect: text, see parse_effect
 	Script, // .lua: text that Engine/Scripting runs; the database only catalogues it
 	AnimGraph, // .animgraph: text, see parse_animgraph
+	Object,    // .object: text, what a kind of thing or a character is, see object_file.h
 };
 
 [[nodiscard]] const char* to_string(AssetType type) noexcept;

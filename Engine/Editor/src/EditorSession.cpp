@@ -1056,11 +1056,35 @@ Result<void> EditorSession::duplicate_selection() {
     const auto placed = selected_instances();
     if (roots.empty() && placed.empty()) return fail(ErrorCode::InvalidState, "Nothing is selected");
     ScopedTransaction transaction(*this, selection_step("Duplicate"));
-    std::vector<EntityId> copies;
+    std::vector<EntityId> copies, made_under;
     for (const auto id : roots) {
         auto copied = duplicate(id);
         if (!copied) { transaction.cancel(); return copied.error(); }
         copies.push_back(copied.value().created.front());
+        made_under.insert(made_under.end(), copied.value().created.begin(), copied.value().created.end());
+    }
+    // Each copy's links follow the copies made with it; those to an object copied under another root still name the original.
+    if (roots.size() > 1) {
+        std::vector<EntityId> originals; // In the order of the copies: DuplicateEntity goes breadth first too.
+        for (const auto root : roots) {
+            auto at = originals.size();
+            originals.push_back(root);
+            for (; at < originals.size(); ++at)
+                if (const auto *children = scene().children_of(originals[at])) originals.insert(originals.end(), children->begin(), children->end());
+        }
+        const auto interact_of = [&](EntityId id) { return scene().view(id)->get<InteractComponent>(); };
+        std::map<std::string, std::string, std::less<>> keys;
+        for (std::size_t i = 0; i < originals.size(); ++i)
+            if (const auto *interact = interact_of(originals[i]); interact && !interact->key.empty()) keys.emplace(interact->key, interact_of(made_under[i])->key);
+        for (const auto id : made_under) {
+            const auto *interact = interact_of(id);
+            if (!interact) continue;
+            auto linked = *interact;
+            for (auto &link : linked.links)
+                if (const auto copy = keys.find(link.key); copy != keys.end()) link.key = copy->second;
+            if (linked == *interact) continue;
+            if (auto set = execute(commands::SetInteract{id, std::move(linked)}); !set) { transaction.cancel(); return set.error(); }
+        }
     }
     // Copies of placements go at the end of their set, where they stand.
     std::vector<std::pair<EntityId, std::vector<std::uint32_t>>> added;
@@ -1635,11 +1659,29 @@ Result<void> EditorSession::paste(std::string_view text) {
     // Parents first, however the IDs happen to be ordered.
     std::vector<const EntityRecord *> waiting;
     for (const auto &e : entities) waiting.push_back(&e);
+    // Interactive objects get the next free keys, as Duplicate's copies do, but keep one that nothing here has.
+    std::map<std::string, std::string> keys;
+    for (const auto &e : entities)
+        if (const auto &i = e.components.interact; i && !i->key.empty()) {
+            const auto taken = [&](const std::string &key) {
+                return scene().find_by_key(key) || std::ranges::any_of(keys, [&](const auto &given) { return given.second == key; }) ||
+                       std::ranges::any_of(entities, [&](const EntityRecord &other) { return other.components.interact && other.components.interact->key == key; });
+            };
+            keys[i->key] = scene().find_by_key(i->key) ? next_free_key(i->key, taken) : i->key;
+        }
+    const auto with_keys = [&](Components components) {
+        if (auto &i = components.interact) {
+            if (!i->key.empty()) i->key = keys.at(i->key);
+            for (auto &link : i->links)
+                if (const auto given = keys.find(link.key); given != keys.end()) link.key = given->second;
+        }
+        return components;
+    };
     while (!waiting.empty()) {
         const auto before = waiting.size();
         std::erase_if(waiting, [&](const EntityRecord *e) {
             if (e->parent && !created.contains(e->parent)) return false;
-            const auto made = execute(commands::CreateEntity{e->name, e->transform, e->parent ? created.at(e->parent) : 0, 0, e->components});
+            const auto made = execute(commands::CreateEntity{e->name, e->transform, e->parent ? created.at(e->parent) : 0, 0, with_keys(e->components)});
             if (!made) return false;
             created[e->id] = made.value().created.front();
             if (!e->parent) roots.push_back(made.value().created.front());
@@ -1707,6 +1749,7 @@ std::vector<commands::Command> EditorSession::reference_edits(const std::functio
         bool collider_changed = false;
         for (auto &k : colliders) collider_changed |= fix(k.model);
         if (collider_changed) edits.emplace_back(commands::SetColliders{e.id, std::move(colliders)});
+        if (auto interact = e.components.interact; interact && fix(interact->object)) edits.emplace_back(commands::SetInteract{e.id, std::move(interact)});
     }
     return edits;
 }
@@ -1759,6 +1802,8 @@ Result<void> EditorSession::rename_asset(assets::AssetId id, const std::string &
         if (auto saved = content_.database()->save_effect(other.id, *data); !saved) return saved;
         effect_drafts_.erase(other.id);
     }
+    // Object files name by path alone what they are based on, their pictures and their parts' models (Milestone 14).
+    if (auto fixed = content_.database()->fix_object_paths([&](const std::string &path) { return path == before->path ? meta->path : path; }); !fixed) return fixed.error();
     forget_materials();
     return {};
 }
@@ -1832,6 +1877,7 @@ Result<EditorSession::FixUpReport> EditorSession::fix_up_redirectors() {
             if (c.animator) changed += fix(c.animator->clips) + fix(c.animator->graph);
             if (c.script) changed += fix_script_references(*c.script, fix);
             for (auto &k : c.colliders) changed += fix(k.model);
+            if (c.interact) changed += fix(c.interact->object);
         }
         if (!changed) continue;
         auto temporary = file; temporary += ".tmp";
@@ -1885,6 +1931,15 @@ Result<EditorSession::FixUpReport> EditorSession::fix_up_redirectors() {
             ++report.assets;
         }
     }
+    const auto objects = content_.database()->fix_object_paths([&](const std::string &path) {
+        // Another asset may have taken the old name since: then that is the one meant.
+        if (content_.database()->find(std::string_view(path))) return path;
+        for (const auto &m : moves)
+            if (assets::fold_case(path) == assets::fold_case(m.old_path)) return m.now.path;
+        return path;
+    });
+    if (!objects) return objects.error();
+    report.assets += objects.value();
     forget_materials();
     auto removed = content_.database()->remove_redirectors(resolved_paths);
     content_.forget_resolved();
@@ -3101,6 +3156,7 @@ Result<commands::Receipt> EditorSession::assign_asset(EntityId id, assets::Asset
     if (!record) return fail(ErrorCode::NotFound, "Entity no longer exists");
     const auto meta = content_.database() ? content_.database()->find(asset) : std::nullopt;
     if (!meta) return fail(ErrorCode::NotFound, "Asset is not in the asset folder");
+    if (meta->type == assets::AssetType::Object) return fail(ErrorCode::InvalidArgument, meta->path + " is an object file, not a model or an image");
     auto mesh = record->components.mesh.value_or(MeshComponent{});
     mesh.color = {1, 1, 1};
     (meta->type == assets::AssetType::Mesh ? mesh.mesh_asset : mesh.texture) = reference(*meta);
@@ -3125,6 +3181,7 @@ Result<commands::Receipt> EditorSession::place_asset_at(assets::AssetId asset, c
         if (result) selection_.set(result.value().created.front());
         return result;
     }
+    if (meta->type == assets::AssetType::Object) return fail(ErrorCode::InvalidArgument, meta->path + " is an object file; the editor cannot place one yet");
     if (meta->type != assets::AssetType::Mesh) return fail(ErrorCode::InvalidArgument, meta->path + " is not a model or an effect; assign it to an entity instead");
     const AssetRef ref = reference(*meta);
     const auto data = model(ref);

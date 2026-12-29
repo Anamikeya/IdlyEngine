@@ -9,8 +9,8 @@ ozz-animation, Lua 5.4 through sol2, an ImGui editor, a standalone player, packa
 GameNetworkingSockets (GNS). All content is plain text, so code can read and write it.
 
 Milestones run in order; the current one is Milestone 14, interactions: sitting, opening, taking and
-reading in one room, and compressed textures (`docs/MILESTONE_14_PLAN.md`; slices 0 to 1c and T1 to T3 are approved and
-built, 2a to 8 are not approved). The
+reading in one room, and compressed textures (`docs/MILESTONE_14_PLAN.md`; all slices are approved; 0 to 1c, T1 to T3 and 2a
+are built, its section 11 says how far it is). The
 last one merged is Milestone 13 (tools for scripts: what they cost, a checker, a step debugger).
 Reports `docs/MILESTONE_<N>_REPORT.md` say what was done and what was not.
 
@@ -24,8 +24,8 @@ Reports `docs/MILESTONE_<N>_REPORT.md` say what was done and what was not.
 | `Engine/Commands` | `CommandBus`: typed, validated scene changes with undo and redo |
 | `Engine/Renderer` | `RenderSnapshot` (`engine::renderer`), the Filament desktop renderer (`DesktopRenderer`, WGL, ImGui backend) and `materials/` |
 | `Engine/Physics` | `engine::physics` on Box3D, `scene_physics.h` (`engine::physics_scene`, the scene bridge), ragdolls |
-| `Engine/Gameplay` | `game.h`: the built-in rules driven by `BEHAVIOR` records (player, weapon, enemy, pickup, mover, horde_spawner...); `character_mover.h` (a kinematic capsule on Box3D's mover queries, the `character_mover` behavior); `third_person_camera.h` (orbit, shoulder and spring arm, the `third_person_camera` behavior); holding, turning and stepping a character from the host (`Game::hold_character`, `step_character`, `character_fits`; `Game::player_view()` is where the first-person player looks, for a tick to go by; Milestone 14); `input.h` (actions, axes, `Game.project` bindings, `InputMap` from keys, mouse and a gamepad; `src/input.cpp`) |
-| `Engine/Assets` | `engine::assets`: asset database, `.meta` ids, importers (glTF, OBJ, images, `.material`, `.effect`), content packs, virtual paths |
+| `Engine/Gameplay` | `game.h`: the built-in rules driven by `BEHAVIOR` records (player, weapon, enemy, pickup, mover, horde_spawner...); `character_mover.h` (a kinematic capsule on Box3D's mover queries, the `character_mover` behavior); `third_person_camera.h` (orbit, shoulder and spring arm, the `third_person_camera` behavior); holding, turning and stepping a character from the host (`Game::hold_character`, `step_character`, `character_fits`; `Game::player_view()` is where the first-person player looks, for a tick to go by; Milestone 14); `object_use.h` (whether an `INTERACT` record fits its object file and its scene; packaging asks it); `input.h` (actions, axes, `Game.project` bindings, `InputMap` from keys, mouse and a gamepad; `src/input.cpp`) |
+| `Engine/Assets` | `engine::assets`: asset database, `.meta` ids, importers (glTF, OBJ, images, `.material`, `.effect`), object files (`object_file.h`: reader, writer, checks; Milestone 14), content packs, virtual paths |
 | `Engine/Effects` | CPU particles from `.effect` assets, visual only |
 | `Engine/Animation` | Skeletal animation on ozz (poses for skinning; never stored in the scene); `.animgraph` graphs run here (fade stack, 1D blend spaces, parameters, transitions; Milestone 11). The action layer (Milestone 14) plays a clip over them on the whole or upper body, also mirrored, and puts palms on grips (`play_action`, `reach`); it needs what `character_rig.h` says of the model's arms and sides |
 | `Engine/Horde` | Crowds simulated as one group, plain C++: the whole flow field with a spatial hash, or with a `horde_navigation` behavior the field in tiles (`flow_tiles.h`) with ORCA avoidance (`orca.h`) |
@@ -193,6 +193,8 @@ BEHAVIOR <id> <type> <n> <key value>...                 built-in game rules (Eng
 SCRIPT <id> <script ref> <n> <name value>...            values: n 1.5 | b 1 | t "text" | v x y z | c r g b a | e <entity id> | a <ref>
 INSTANCES <id> <none|box|hull|mesh> <shadows 0|1> <n>    then n lines I <px py pz> <qx qy qz qw> <sx sy sz>: the entity's MESH placed n times;
                                                         one record in COMPONENTS, its I lines not counted (M12)
+INTERACT <id> <object ref> "<key>" <n> [<state> <value>]... <m> [<state> "<key>" <state>]...    an interactive object: its .object, its own name
+                                                        (unique, or empty), states it starts with, states that follow another's (M14)
 ```
 
 A set's pieces collide as its record says (`none`, `box`, `hull`, `mesh`). `BEHAVIOR <id> horde_navigation 5 tile 16 cell 0.5
@@ -212,7 +214,10 @@ detail are opt-in there: `lod.count` (1 to 4, default 1), `lod.ratio`, `lod.erro
 `rate`, `burst`, `lifetime`, `speed`, `size`, `color` keys and so on. Both parsed in `Engine/Assets/src/importers.cpp`;
 copy an existing file from `Samples/PhysicsShooter/Assets` as a starting point. **`.animgraph`** (Milestone 11):
 `ENGINE_ANIMGRAPH 1`, then `param`, `blend`, `start`, `state`, `point` and `transition` lines naming clips by name
-(`Engine/Assets/src/animgraph.cpp`; the format and an example in `docs/architecture/006-scene-format.md`).
+(`Engine/Assets/src/animgraph.cpp`; the format and an example in `docs/architecture/006-scene-format.md`). **`.object`** (Milestone 14):
+`ENGINE_OBJECT 1`, then what a kind of thing is: `state`, `part`, `pose`, `point`, `place` and `action` lines and more, or `based_on "<file>"` and
+what differs (`Engine/Assets/src/object_file.cpp`; same document; examples in `docs/evidence/m14-objects/Objects`). It names other files by path
+alone, so moving one by hand breaks it; the editor's rename mends it. Nothing plays object files before slice 2b.
 
 **`Game.project`** (`Engine/Runtime/src/project_settings.cpp`): `ENGINE_PROJECT 1`, then `name "..."` and
 `start_scene "..."` (required), `version`, `package_scene` (repeatable), `credits`, `window <w> <h>`,

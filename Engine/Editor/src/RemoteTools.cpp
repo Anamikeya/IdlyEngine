@@ -115,6 +115,7 @@ constexpr ComponentName component_table[] = {
     {"ragdoll", has_component<RagdollComponent>},
     {"script", has_component<ScriptComponent>},
     {"instances", has_component<InstancesComponent>},
+    {"interact", has_component<InteractComponent>},
 };
 
 std::string ref_text(const AssetRef &ref) {
@@ -210,6 +211,7 @@ bool references(const EntityView &e, std::uint64_t id) {
     if (const auto *environment = e.get<EnvironmentComponent>(); environment && is(environment->image)) return true;
     if (const auto *script = e.get<ScriptComponent>(); script && is(script->script)) return true;
     if (std::ranges::any_of(e.colliders(), [&](const ColliderComponent &k) { return is(k.model); })) return true;
+    if (const auto *interact = e.get<InteractComponent>(); interact && is(interact->object)) return true;
     return false;
 }
 
@@ -449,6 +451,7 @@ std::vector<commands::Command> commands_between(const EntityRecord &before, cons
     if (b.ragdoll != a.ragdoll) out.emplace_back(commands::SetRagdoll{id, a.ragdoll});
     if (b.script != a.script) out.emplace_back(commands::SetScript{id, a.script});
     if (b.instances != a.instances) out.emplace_back(commands::SetInstances{id, a.instances});
+    if (b.interact != a.interact) out.emplace_back(commands::SetInteract{id, a.interact});
     return out;
 }
 

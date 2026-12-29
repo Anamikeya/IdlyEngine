@@ -333,3 +333,50 @@ ENGINE_TEST(fix_up_keeps_redirectors_that_lead_nowhere)
 	ENGINE_CHECK(!p.s.fix_up_redirectors());
 	ENGINE_REQUIRE(p.s.stop());
 }
+
+// Milestone 14, slice 2a: object files are named by scenes, and name others by path alone.
+ENGINE_TEST(renaming_what_object_files_name_keeps_scenes_and_files_right)
+{
+	Project p("objects");
+	const auto page = p.path_of(p.brick);
+	write_text(p.folder / "Assets" / "chair.object", "ENGINE_OBJECT 1\nname \"Chair\"\npage image \"" + page + "\"\n");
+	write_text(p.folder / "Assets" / "stool.object", "ENGINE_OBJECT 1\nbased_on \"chair.object\"\nname \"Stool\"\n");
+	ENGINE_REQUIRE(p.s.rescan_assets());
+	const auto id_of = [&](const std::string& path) {
+		for (const auto& meta : p.s.assets())
+			if (meta.path == path) return meta.id;
+		return assets::AssetId{};
+	};
+	const auto chair = id_of("chair.object");
+	ENGINE_REQUIRE(chair.value != 0);
+	const auto refused = p.s.assign_asset(p.wall, chair); // Dropped on an entity it is no picture and no model.
+	ENGINE_REQUIRE(!refused);
+	ENGINE_CHECK(refused.error().message.find("is an object file") != std::string::npos);
+	const auto unplaced = p.s.place_asset_at(chair, {});
+	ENGINE_REQUIRE(!unplaced);
+	ENGINE_CHECK_EQ(unplaced.error().message, std::string("chair.object is an object file; the editor cannot place one yet"));
+	ENGINE_REQUIRE(p.s.execute(commands::SetInteract{p.wall, InteractComponent{{chair.value, "chair.object"}, "chair", {}, {}}}));
+	const auto named = [&] {
+		const auto record = p.s.scene().inspect(p.wall);
+		ENGINE_REQUIRE(record && record->components.interact);
+		return record->components.interact->object.path;
+	};
+	ENGINE_REQUIRE(p.s.save(p.folder / "Closed.scene"));
+	ENGINE_REQUIRE(p.s.save(p.folder / "Main.scene"));
+	// The chair moves: the open scene and the stool name it anew; the picture moves: the chair does.
+	ENGINE_REQUIRE(p.s.rename_asset(chair, "Seats/chair.object"));
+	ENGINE_CHECK_EQ(named(), std::string("Seats/chair.object"));
+	ENGINE_CHECK_EQ(read_text(p.folder / "Assets" / "stool.object"), std::string("ENGINE_OBJECT 1\nbased_on \"Seats/chair.object\"\nname \"Stool\"\n"));
+	ENGINE_REQUIRE(p.s.rename_asset(p.brick, "Pages/one.ppm"));
+	ENGINE_CHECK_EQ(read_text(p.folder / "Assets" / "Seats" / "chair.object"), std::string("ENGINE_OBJECT 1\nname \"Chair\"\npage image \"Pages/one.ppm\"\n"));
+	// A closed scene and a file written since still name the old paths until Fix Up Redirectors.
+	write_text(p.folder / "Assets" / "bench.object", "ENGINE_OBJECT 1\nbased_on \"chair.object\" # as before\nname \"Bench\"\n");
+	ENGINE_REQUIRE(p.s.rescan_assets());
+	ENGINE_REQUIRE(p.s.save(p.folder / "Main.scene"));
+	const auto fixed = p.s.fix_up_redirectors();
+	ENGINE_REQUIRE(fixed);
+	ENGINE_CHECK_EQ(fixed.value().assets, std::size_t{1});
+	ENGINE_CHECK_EQ(read_text(p.folder / "Assets" / "bench.object"), std::string("ENGINE_OBJECT 1\nbased_on \"Seats/chair.object\" # as before\nname \"Bench\"\n"));
+	ENGINE_CHECK(read_text(p.folder / "Closed.scene").find("\"Seats/chair.object\" \"chair\"") != std::string::npos);
+	ENGINE_CHECK(p.s.redirectors().empty());
+}

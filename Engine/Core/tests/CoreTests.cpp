@@ -2,6 +2,7 @@
 #include <array>
 #include <bit>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -57,7 +58,7 @@ void creation_and_flecs() {
         ++count;
     });
     check(count == 1, "Entity not stored in Flecs");
-    check(registry().size() == 24, "Registry incomplete");
+    check(registry().size() == 25, "Registry incomplete");
     check(describe(Command{DeleteEntity{id}}).name == "entity.delete", "Typed registry mismatch");
     check(describe(Command{SetScript{id, std::nullopt}}).name == "component.script.set", "Typed registry mismatch for scripts");
 }
@@ -352,6 +353,22 @@ void structural_matches_whole_scene(std::size_t history, std::uint64_t seed) {
             c.script = ScriptComponent{AssetRef{5, "a.lua"}, {{"target", EntityLink{any()}}, {"speed", number()}}};
         if (roll(40) == 0)
             c.mesh = MeshComponent{BuiltinMesh::Cube, {2, 0, 0}};
+        if (roll(4) == 0) { // Few keys, so that some are taken, and links enough to make rings.
+            const auto key = [&](std::uint64_t below) { return "k" + std::to_string(roll(below)); };
+            const auto state = [&] { return std::string(roll(2) ? "a" : "b"); };
+            InteractComponent interact{AssetRef{7, "a.object"}, roll(5) ? key(8) : std::string(), {}, {}};
+            if (roll(2))
+                interact.states.push_back({state(), "on"});
+            for (auto n = roll(3); n; --n) {
+                auto mine = state();
+                auto named = key(3);
+                auto other = state();
+                interact.links.push_back({std::move(mine), std::move(named), std::move(other)});
+            }
+            if (roll(40) == 0)
+                interact.key = "7th";
+            c.interact = std::move(interact);
+        }
         if (roll(c.mesh ? 3 : 40) == 0) // Refused without a mesh.
             c.instances = InstancesComponent{InstanceCollision(roll(4)), roll(2) != 0, InstanceList(placements(roll(5) ? roll(6) : 100 + roll(200)))};
         return c;
@@ -378,11 +395,28 @@ void structural_matches_whole_scene(std::size_t history, std::uint64_t seed) {
         }
         case 3: return DeleteEntity{any()};
         case 4: case 5: case 6: return SetParent{any(), parent()};
-        case 7: return DuplicateEntity{any(), roll(2) ? name() : std::string()};
+        case 7: {
+            const EntityId id = any();
+            const auto called = roll(2) ? name() : std::string();
+            return DuplicateEntity{id, called, roll(4) != 0};
+        }
         case 8: return RenameEntity{any(), name()};
         case 9: return SetColliders{any(), std::vector<ColliderComponent>(roll(3))};
         case 10: return SetScript{any(), parts().script};
         case 11: return SetLight{any(), roll(2) ? std::optional(LightComponent{}) : std::nullopt};
+        case 12: {
+            // One there is follows another there is: with the links they have, some close a ring.
+            if (const auto objects = fast.scene.with<InteractComponent>(); !objects.empty() && roll(2)) {
+                const EntityId id = objects[roll(objects.size())];
+                auto interact = *fast.scene.inspect(id)->components.interact;
+                const auto other = fast.scene.inspect(objects[roll(objects.size())])->components.interact->key;
+                if (!other.empty())
+                    interact.links = {{"a", other, "a"}};
+                return SetInteract{id, interact};
+            }
+            const EntityId id = any();
+            return SetInteract{id, parts().interact};
+        }
         case 14: return SetInstances{any(), parts().instances};
         case 15: case 16: return AddInstances{any_set(), placements(roll(12) ? 1 + roll(3) : roll(300))};
         case 17: return RemoveInstances{any_set(), indices()};
@@ -396,7 +430,8 @@ void structural_matches_whole_scene(std::size_t history, std::uint64_t seed) {
         }
     };
     std::map<ErrorCode, int> refused;
-    int accepted = 0, undone = 0, taken_back = 0, placed_too_far = 0;
+    int accepted = 0, undone = 0, taken_back = 0, placed_too_far = 0, keys_taken = 0, state_rings = 0;
+    std::size_t most_keys = 0;
     std::size_t most_instances = 0;
     std::map<EntityId, std::pair<std::uint64_t, std::uint64_t>> numbered; // Each set's instance revision in the two scenes.
     auto shape = fast.scene.snapshot(); // The scene without its transforms, and its structure revision then.
@@ -413,6 +448,15 @@ void structural_matches_whole_scene(std::size_t history, std::uint64_t seed) {
             check((was.first == revisions.first) == (was.second == revisions.second), "One way numbers a set anew and the other does not");
         }
         most_instances = std::max(most_instances, instances);
+        std::size_t keyed = 0;
+        for (int k = 0; k < 24; ++k) {
+            const std::string key = k < 8 ? "k" + std::to_string(k) : "k" + std::to_string(k % 8) + "_" + std::to_string(k / 8 + 1);
+            const auto holds = std::ranges::find_if(a.entities, [&](const EntityRecord &e) { return e.components.interact && e.components.interact->key == key; });
+            const EntityId id = holds == a.entities.end() ? 0 : holds->id;
+            keyed += id != 0;
+            check(fast.scene.find_by_key(key) == id && full.scene.find_by_key(key) == id, "An entity is found by its key, and no key that is gone is");
+        }
+        most_keys = std::max(most_keys, keyed);
         check(fast.scene.instance_count() == instances && full.scene.instance_count() == instances, "The scene counts its instances");
         const std::vector<EntityId> nobody;
         const auto kids = [&](const Scene &s, EntityId id) { const auto *list = s.children_of(id); return list ? *list : nobody; };
@@ -452,6 +496,8 @@ void structural_matches_whole_scene(std::size_t history, std::uint64_t seed) {
         else {
             check(a.error().code == b.error().code && a.error().message == b.error().message && a.error().operation == b.error().operation, what);
             ++refused[a.error().code];
+            keys_taken += a.error().message.starts_with("Key '") && a.error().message.ends_with("a key is unique in its scene");
+            state_rings += a.error().message.starts_with("States follow each other in a ring");
             placed_too_far += a.error().message.starts_with("Instance ") && a.error().message.ends_with("World transform overflow");
         }
         same(what);
@@ -488,7 +534,7 @@ void structural_matches_whole_scene(std::size_t history, std::uint64_t seed) {
             break;
         }
         case 5:
-            if (roll(8) == 0) { // Past the history: some undo after it is refused, or finds a parent gone.
+            if (roll(4) == 0) { // Past the history: some undo after it is refused, or finds a parent gone.
                 const Command c = command();
                 const auto a = fast.outside.execute(owner, fast.outside.revision(), c), b = full.outside.execute(owner, full.outside.revision(), c);
                 alike(a, b, "A change from another bus");
@@ -509,6 +555,8 @@ void structural_matches_whole_scene(std::size_t history, std::uint64_t seed) {
     }
     check(accepted > 500 && refused[ErrorCode::InvalidArgument] > 100 && refused[ErrorCode::NotFound] > 100 && refused[ErrorCode::Cycle] > 20, "Too few batches of a kind to compare");
     check(most_instances > 300 && placed_too_far > 3, ("Too few instances to compare: " + std::to_string(most_instances) + ", " + std::to_string(placed_too_far)).c_str());
+    check(most_keys > 5 && keys_taken > 30 && state_rings > 5,
+          ("Too few interactive objects to compare: " + std::to_string(most_keys) + ", " + std::to_string(keys_taken) + ", " + std::to_string(state_rings)).c_str());
     check(!history || (undone > 100 && taken_back > 100 && refused[ErrorCode::Conflict] > 0), "Too little undone to compare");
 }
 void structural_commits_match_whole_scenes() {
@@ -2101,6 +2149,168 @@ void format_v8_animgraph() {
     check(!refused && refused.error().message.find("no ANIMATOR") != std::string::npos, "A graph without an animator says so");
 }
 
+// An interactive object (Milestone 14): an INTERACT record, still version 8, written only when there is one.
+void format_v8_interact() {
+    Scene scene;
+    CommandBus b(scene);
+    const auto box = create(b, "Box");
+    std::ostringstream plain;
+    ok(write_scene(plain, scene.snapshot()));
+    const InteractComponent chair{{0xab, "Objects/my \"best\" chair.object"}, "chair_left", {{"spot", "out"}, {"worn", "yes"}}, {{"lock", "desk", "lock"}}};
+    ok(b.execute(owner, b.revision(), SetInteract{box, chair}));
+    check(scene.inspect(box)->components.interact == chair && scene.find_by_key("chair_left") == box, "The command sets it");
+    std::ostringstream out;
+    ok(write_scene(out, scene.snapshot()));
+    const std::string text = out.str();
+    check(text == "ENGINE_SCENE 8 2 1\nENTITY 1 0 \"Box\" 0 0 0 0 0 0 1 1 1 1\nCOMPONENTS 1\n"
+                  "INTERACT 1 00000000000000ab \"Objects/my \\\"best\\\" chair.object\" \"chair_left\" 2 spot out worn yes 1 lock \"desk\" lock\n",
+          text.c_str());
+    std::istringstream in(text);
+    const auto parsed = read_scene(in);
+    ok(parsed);
+    check(parsed.value() == scene.snapshot(), "It round trips");
+    std::ostringstream again;
+    ok(write_scene(again, parsed.value()));
+    check(again.str() == text, "The same text twice");
+    // The least there is: no file yet, no key, nothing of its own.
+    ok(b.execute(owner, b.revision(), SetInteract{box, InteractComponent{}}));
+    std::ostringstream bare;
+    ok(write_scene(bare, scene.snapshot()));
+    check(bare.str().ends_with("INTERACT 1 - \"\" 0 0\n"), bare.str().c_str());
+    std::istringstream bare_in(bare.str());
+    const auto bare_read = read_scene(bare_in);
+    ok(bare_read);
+    check(bare_read.value() == scene.snapshot(), "An empty one round trips");
+    // Taken away, and undone to the start: the text is as before to the byte.
+    ok(b.execute(owner, b.revision(), SetInteract{box, std::nullopt}));
+    std::ostringstream without;
+    ok(write_scene(without, scene.snapshot()));
+    check(without.str() == plain.str(), "A scene without one is written as before");
+    ok(b.undo(owner, b.revision()));
+    ok(b.undo(owner, b.revision()));
+    check(scene.inspect(box)->components.interact == chair && scene.find_by_key("chair_left") == box, "Undo gives it back, and its key");
+    ok(b.undo(owner, b.revision()));
+    check(!scene.inspect(box)->components.interact && !scene.find_by_key("chair_left"), "Undone, its key is free");
+}
+// Keys (Milestone 14): one entity each, a copy gets the next free one, and what follows a copied object follows its copy.
+void keys_of_interactive_objects() {
+    std::set<std::string> taken;
+    const auto next = [&](const char *key) { return next_free_key(key, [&](const std::string &k) { return taken.contains(k); }); };
+    check(next("chair") == "chair_2" && next("chair_7") == "chair_8" && next("room_1_chair") == "room_1_chair_2", "The next key");
+    check(next("chair_") == "chair__2" && next("chair_07") == "chair_07_2" && next("chair_123456789") == "chair_123456789_2", "What is no count is part of the name");
+    taken = {"chair_2", "chair_3", "chair_8"};
+    check(next("chair") == "chair_4" && next("chair_7") == "chair_9", "Those taken are passed over");
+    const std::string longest(64, 'k');
+    check(next(longest.c_str()) == std::string(62, 'k') + "_2" && valid_interact_name(next(longest.c_str())), "A long one is cut");
+
+    Scene s;
+    CommandBus b(s);
+    const auto keyed = [](std::string key, std::vector<ObjectLink> links = {}) {
+        Components c;
+        c.interact = InteractComponent{{5, "a.object"}, std::move(key), {}, std::move(links)};
+        return c;
+    };
+    const auto made = b.execute(owner, 0, CreateEntity{"Desk", {}, 0, 0, keyed("desk")});
+    ok(made);
+    const auto desk = made.value().created.front();
+    const auto inside = b.execute(owner, b.revision(), CreateEntity{"Drawer", {}, desk, 0, keyed("drawer", {{"lock", "desk", "lock"}, {"light", "lamp", "light"}})});
+    ok(inside);
+    const auto drawer = inside.value().created.front();
+    ok(b.execute(owner, b.revision(), CreateEntity{"Lamp", {}, 0, 0, keyed("lamp")}));
+    const auto copy = b.execute(owner, b.revision(), DuplicateEntity{desk, ""});
+    ok(copy);
+    const auto of = [&](EntityId id) { return *s.inspect(id)->components.interact; };
+    const auto desk2 = copy.value().created[0], drawer2 = copy.value().created[1];
+    check(of(desk2).key == "desk_2" && of(drawer2).key == "drawer_2", "A copy gets the next key");
+    check(of(drawer2).links == std::vector<ObjectLink>{{"lock", "desk_2", "lock"}, {"light", "lamp", "light"}}, "A link inside the copied subtree follows the copy, one outside is kept");
+    check(of(desk).key == "desk" && of(drawer).links[0].key == "desk" && s.find_by_key("desk") == desk && s.find_by_key("desk_2") == desk2, "The originals are untouched");
+    ok(b.undo(owner, b.revision()));
+    check(!s.find_by_key("desk_2") && s.find_by_key("desk") == desk, "Undo frees the copies' keys");
+    ok(b.redo(owner, b.revision()));
+    check(s.find_by_key("drawer_2") == drawer2, "Redo gives the same ones");
+    // Twice in one batch: each copy sees the ones before it.
+    const Command twice[] = {DuplicateEntity{desk, ""}, DuplicateEntity{desk, ""}};
+    ok(b.execute(owner, b.revision(), std::span<const Command>(twice)));
+    check(s.find_by_key("desk_3") && s.find_by_key("desk_4") && s.find_by_key("drawer_4"), "Copies made in one batch");
+    // Without keys, as a script's spawn makes them: nothing in the scene follows or finds them.
+    const auto bare = b.execute(owner, b.revision(), DuplicateEntity{desk, "", false});
+    ok(bare);
+    check(of(bare.value().created[0]).key.empty() && of(bare.value().created[1]).key.empty(), "Copies without keys");
+    check(of(bare.value().created[1]).links == std::vector<ObjectLink>{{"light", "lamp", "light"}}, "A link to one without a key is dropped");
+    // A key is one entity's: refused, naming both; two change keys in one batch.
+    const auto refused = [&](std::vector<Command> batch, ErrorCode code, const std::string &words) {
+        const auto before = s.snapshot();
+        const auto r = b.execute(owner, b.revision(), std::span<const Command>(batch));
+        check(!r && r.error().code == code && r.error().message.find(words) != std::string::npos, (words + ", and: " + (r ? "accepted" : r.error().message)).c_str());
+        check(s.snapshot() == before, "Refused whole");
+    };
+    refused({SetInteract{drawer, keyed("desk").interact}}, ErrorCode::InvalidArgument, "Key 'desk' is that of entity 1 and of entity 2: a key is unique in its scene");
+    refused({CreateEntity{"Other", {}, 0, 0, keyed("lamp")}}, ErrorCode::InvalidArgument, "Key 'lamp' is that of entity 3 and of entity");
+    const Command swap[] = {SetInteract{desk2, keyed("drawer_2").interact}, SetInteract{drawer2, keyed("desk_2").interact}};
+    ok(b.execute(owner, b.revision(), std::span<const Command>(swap)));
+    check(s.find_by_key("drawer_2") == desk2 && s.find_by_key("desk_2") == drawer2, "Two change keys at once");
+    // Rings of states: of one, of two; two states of one pair of objects that follow opposite ways are none.
+    const auto follows = [&](std::string key, std::vector<ObjectLink> links) { return keyed(std::move(key), std::move(links)).interact; };
+    refused({SetInteract{desk, follows("desk", {{"lock", "desk", "lock"}})}}, ErrorCode::Cycle, "States follow each other in a ring: 'lock' of 'desk' follows 'lock' of 'desk'");
+    refused({SetInteract{desk, follows("desk", {{"lock", "drawer", "lock"}})}}, ErrorCode::Cycle, "States follow each other in a ring");
+    ok(b.execute(owner, b.revision(), SetInteract{desk, follows("desk", {{"dirt", "drawer", "dirt"}})}));
+    // A link may name a key nobody has yet, so that the parts of a scene can be made in any order.
+    ok(b.execute(owner, b.revision(), SetInteract{desk, follows("desk", {{"dirt", "nobody", "dirt"}})}));
+    // Names and counts.
+    refused({SetInteract{desk, follows("7up", {})}}, ErrorCode::InvalidArgument, "Key '7up': a key is 1 to 64 letters, digits or '_', not starting with a digit, or empty");
+    auto twice_said = *keyed("desk").interact;
+    twice_said.states = {{"lock", "on"}, {"lock", "off"}};
+    refused({SetInteract{desk, twice_said}}, ErrorCode::InvalidArgument, "State 'lock' appears twice");
+    refused({SetInteract{desk, follows("desk", {{"lock", "lamp", "a"}, {"lock", "lamp", "b"}})}}, ErrorCode::InvalidArgument, "State 'lock' follows two others");
+    auto many = *keyed("desk").interact;
+    for (int i = 0; i < 17; ++i)
+        many.states.push_back({"s" + std::to_string(i), "on"});
+    refused({SetInteract{desk, many}}, ErrorCode::InvalidArgument, "at most 16 states");
+}
+// What a house of objects costs in a large scene: 20,000 entities, 2,000 of them keyed and each linked to the one before it.
+// Printed, not asserted (docs/evidence/m14-objects/README.md has the figures); what is asserted is that all is found.
+void many_keys_in_a_large_scene() {
+    Scene s;
+    CommandBus b(s);
+    CreateEntities all;
+    for (int i = 0; i < 20000; ++i) {
+        CreateEntity e{"E" + std::to_string(i), {}, 0, 0, {}};
+        if (i % 10 == 0) {
+            const int k = i / 10;
+            e.components.interact = InteractComponent{{5, "a.object"}, "k" + std::to_string(k), {}, {}};
+            if (k)
+                e.components.interact->links = {{"on", "k" + std::to_string(k - 1), "on"}};
+        }
+        all.entities.push_back(std::move(e));
+    }
+    ok(b.execute(owner, 0, all));
+    const auto time = [](const char *what, int times, auto &&run) {
+        const auto start = std::chrono::steady_clock::now();
+        for (int i = 0; i < times; ++i)
+            run(i);
+        std::cout << "  " << what << ": " << std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() / times << " us\n";
+    };
+    std::size_t found = 0;
+    std::vector<std::string> keys;
+    for (int k = 0; k < 2000; ++k)
+        keys.push_back("k" + std::to_string(k));
+    time("find_by_key", 200000, [&](int i) { found += s.find_by_key(keys[std::size_t(i) % keys.size()]) == EntityId(i % 2000) * 10 + 1; });
+    check(found == 200000, "Every key finds its entity");
+    time("moving one keyed entity", 500, [&](int i) {
+        Transform t;
+        t.position.x = i + 1;
+        ok(b.execute(owner, b.revision(), SetTransform{EntityId(i) * 10 + 1, t}));
+    });
+    time("changing one interactive object", 500, [&](int i) {
+        auto interact = *s.inspect(EntityId(i) * 10 + 1)->components.interact;
+        interact.states = {{"on", "yes"}};
+        ok(b.execute(owner, b.revision(), SetInteract{EntityId(i) * 10 + 1, interact}));
+    });
+    time("changing one that has none", 500, [&](int i) { ok(b.execute(owner, b.revision(), RenameEntity{EntityId(i) * 10 + 2, "Other"})); });
+    // The longest way round there is: the first now follows the last.
+    error(b.execute(owner, b.revision(), SetInteract{1, InteractComponent{{5, "a.object"}, "k0", {}, {{"on", "k1999", "on"}}}}), ErrorCode::Cycle);
+}
+
 // ---- Milestone 12, slice 1d: the reader and writer without a stream's cost for each number ----
 // A scene of one entity whose behaviors hold these numbers: any finite one may be there.
 SceneSnapshot scene_of_numbers(const std::vector<double> &numbers) {
@@ -2356,6 +2566,15 @@ void refusals_keep_their_words() {
         {head + "1 SCRIPT 1 - 1 speed q 1", "Malformed SCRIPT record"},
         {head + "2 MESH 1 cube 1 1 1 0.5 0 - - - 1 1 MESH 1 cube 1 1 1 0.5 0 - - - 1 1", "Duplicate MESH record for one entity"},
         {head + "2 ATTACH 1 \"a\" ATTACH 1 \"b\"", "Duplicate ATTACH record for one entity"},
+        {"ENGINE_SCENE 7 2 1 " + entity + "COMPONENTS 1 INTERACT 1 - \"\" 0 0", "Unsupported component kind 'INTERACT'"},
+        {head + "1 INTERACT 2 - \"\" 0 0", "INTERACT record names a missing entity"},
+        {head + "1 INTERACT 1 -", "Malformed INTERACT record"},
+        {head + "1 INTERACT 1 - key 0 0", "Malformed INTERACT record"},
+        {head + "1 INTERACT 1 - \"\" 17 0", "Malformed INTERACT record"},
+        {head + "1 INTERACT 1 - \"\" 1 spot 0", "Malformed INTERACT record"},
+        {head + "1 INTERACT 1 - \"\" 0 1 lock desk lock", "Malformed INTERACT record"},
+        {head + "2 INTERACT 1 - \"\" 0 0 INTERACT 1 - \"\" 0 0", "Duplicate INTERACT record for one entity"},
+        {head + "1 INTERACT 1 - \"a b\" 0 0", "Key 'a b': a key is 1 to 64 letters, digits or '_', not starting with a digit, or empty"},
         {head + "0 more", "Trailing scene content or input limit exceeded"},
         {"ENGINE_SCENE 8 3 2 " + entity + entity + "COMPONENTS 0", "IDs must be sorted, unique, nonzero and below next_id"},
         {"ENGINE_SCENE 8 2 1 ENTITY 1 5 \"A\" 0 0 0 0 0 0 1 1 1 1 COMPONENTS 0", "Parent entity does not exist"},
@@ -2942,6 +3161,9 @@ int main(int argc, char **argv) {
         {"format_v7_ragdoll", format_v7_ragdoll},
         {"format_v8_scripts", format_v8_scripts},
         {"format_v8_animgraph", format_v8_animgraph},
+        {"format_v8_interact", format_v8_interact},
+        {"keys_of_interactive_objects", keys_of_interactive_objects},
+        {"many_keys_in_a_large_scene", many_keys_in_a_large_scene},
         {"permissions_and_revision", permissions_and_revision},
         {"atomic_batch", atomic_batch},
         {"hierarchy_and_cycles", hierarchy_and_cycles},

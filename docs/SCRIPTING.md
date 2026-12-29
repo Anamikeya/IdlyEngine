@@ -193,7 +193,7 @@ the end of the ticks before physics, and at the end of the events and late ticks
 | | |
 |---|---|
 | `engine.find(name)` | The first entity, by ID, with this name, or `nil`. Keep the result: finding looks through the scene |
-| `engine.spawn(entity[, position[, rotation]])` | A copy of the entity and what is under it, at the root; its scripts start on the next tick |
+| `engine.spawn(entity[, position[, rotation]])` | A copy of the entity and what is under it, at the root; its scripts start on the next tick. A copied interactive object has no key, and its links to objects copied with it are dropped |
 | `engine.raycast(origin, direction[, distance[, ignore]])` | The first collider along the ray, as `{entity, point, normal, distance}`, or `nil`. A piece of an instance set gives the set's entity, and `ignore` leaves out all of a set's pieces |
 | `engine.ticks()`, `engine.time()` | Steps, and seconds, since Play began |
 | `engine.input.held(action)` (or `down(action)`), `engine.input.pressed(action)` | The game's actions, as `Game.project` names them (`input_action`, `docs/PLAYER.md`); without any, `MoveForward`, `MoveBack`, `MoveLeft`, `MoveRight`, `Jump`, `Sprint`, `Fire`, `Reload`, `Interact` (E), `Shoulder` (Q). The fixed names are always known. `pressed` is true on the tick an action went down. Only while the game has the mouse |

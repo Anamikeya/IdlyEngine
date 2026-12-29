@@ -11,6 +11,8 @@
 #include <set>
 #include <string_view>
 #include <system_error>
+#include <tuple>
+#include <utility>
 
 namespace engine::assets {
 namespace fs = std::filesystem;
@@ -87,8 +89,13 @@ struct AssetDatabase::Impl {
 		std::shared_ptr<const EnvironmentData> environment;
 		std::shared_ptr<const EffectData> effect;
 		std::shared_ptr<const AnimGraphData> animgraph;
+		std::shared_ptr<const ObjectData> object;
+		// What an object file was based on when it was last read, also when that failed: the path in it, empty for none, and
+		// the asset found there, null for none.
+		std::string base_path;
+		AssetId base;
 
-		[[nodiscard]] bool cached() const noexcept { return mesh || texture || material || environment || effect || animgraph; }
+		[[nodiscard]] bool cached() const noexcept { return mesh || texture || material || environment || effect || animgraph || object; }
 		void drop() noexcept
 		{
 			mesh.reset();
@@ -97,6 +104,7 @@ struct AssetDatabase::Impl {
 			environment.reset();
 			effect.reset();
 			animgraph.reset();
+			object.reset();
 		}
 	};
 
@@ -108,6 +116,7 @@ struct AssetDatabase::Impl {
 	std::vector<AssetIssue> issues;
 	std::vector<Redirector> redirectors; // Ascending by path.
 	std::uint64_t scans = 0;
+	std::vector<AssetId> reading; // The object files being read, each based on the next.
 
 	fs::path source_of(const AssetMetadata& meta) const { return root / from_utf8(meta.path); }
 	fs::path redirector_file(const std::string& path) const { return root / from_utf8(path + std::string(redirector_extension)); }
@@ -193,6 +202,108 @@ struct AssetDatabase::Impl {
 		return std::make_shared<const AnimGraphData>(std::move(graph.value()));
 	}
 
+	// The asset at a path, or where the redirectors there lead. Null: none.
+	AssetId follow(const std::string& path) const
+	{
+		std::string now = path;
+		for (std::size_t step = 0; step <= VirtualFileSystem::max_redirects; ++step) {
+			if (const auto it = by_path.find(now); it != by_path.end()) {
+				return it->second;
+			}
+			const auto moved = std::lower_bound(redirectors.begin(), redirectors.end(), now, [](const Redirector& r, const std::string& p) { return r.path < p; });
+			if (moved == redirectors.end() || moved->path != now) {
+				break;
+			}
+			if (by_id.contains(moved->id)) {
+				return moved->id;
+			}
+			now = moved->target;
+		}
+		return {};
+	}
+
+	// The file an object file is based on, for parse_object().
+	Result<std::shared_ptr<const ObjectData>> load_base(AssetId of, const std::string& path)
+	{
+		const AssetId base = follow(path);
+		Entry& entry = by_id.at(of);
+		entry.base_path = path;
+		entry.base = base;
+		if (base.is_null()) {
+			return fail(ErrorCode::NotFound, "there is no file \"" + path + "\" in the asset folder");
+		}
+		// A ring closes at a file being read, also when the way there leads over files read before.
+		std::string ring;
+		std::set<AssetId> seen;
+		for (AssetId at = base; !at.is_null() && seen.insert(at).second;) {
+			const auto it = by_id.find(at);
+			if (it == by_id.end()) {
+				break;
+			}
+			ring += " is based on " + it->second.meta.path;
+			if (auto start = std::find(reading.begin(), reading.end(), at); start != reading.end()) {
+				// Told from there: the files being read since, the last of them `of`, and then the way walked here.
+				std::string told = it->second.meta.path;
+				while (++start != reading.end()) {
+					told += " is based on " + by_id.at(*start).meta.path + ", which";
+				}
+				return fail(ErrorCode::ParseError, "a ring: " + told + ring);
+			}
+			ring += ", which";
+			at = it->second.base;
+		}
+		auto loaded = load_object(base);
+		if (!loaded) {
+			return loaded.error();
+		}
+		return loaded.value().data;
+	}
+
+	Result<std::shared_ptr<const ObjectData>> parse_object_of(AssetId id, std::string_view text)
+	{
+		Entry& entry = by_id.at(id);
+		entry.base_path.clear();
+		entry.base = {};
+		reading.push_back(id);
+		auto object = parse_object(text, [&](const std::string& path) { return load_base(id, path); });
+		reading.pop_back();
+		if (!object) {
+			return object.error();
+		}
+		return std::make_shared<const ObjectData>(std::move(object.value()));
+	}
+
+	Result<std::shared_ptr<const ObjectData>> import_object(const AssetMetadata& meta)
+	{
+		auto bytes = read(meta.path, 1024 * 1024);
+		if (!bytes) {
+			return bytes.error();
+		}
+		const auto& b = bytes.value();
+		return parse_object_of(meta.id, std::string_view(reinterpret_cast<const char*>(b.data()), b.size()));
+	}
+
+	Result<ObjectAsset> load_object(AssetId id)
+	{
+		return load<ObjectData>(id, AssetType::Object, &Entry::object, [this](const AssetMetadata& meta) { return import_object(meta); });
+	}
+
+	// The object files based on these, over any number of files, are read again when next asked for.
+	void outdate_based_on(std::set<AssetId> changed)
+	{
+		for (bool grew = !changed.empty(); grew;) {
+			grew = false;
+			for (auto& [id, entry] : by_id) {
+				if (!entry.base.is_null() && changed.contains(entry.base) && changed.insert(id).second) {
+					entry.drop();
+					entry.state = AssetState::Unloaded;
+					++entry.revision;
+					grew = true;
+				}
+			}
+		}
+	}
+
 	// Writes a new text asset of `type` under a free name based on `path`, with a .meta holding a new random id.
 	Result<AssetId> create_text(AssetDatabase& db, std::string_view path, AssetType type, const char* noun,
 		const char* extension, const std::string& content)
@@ -205,7 +316,7 @@ struct AssetDatabase::Impl {
 			return fail(ErrorCode::InvalidArgument, std::string("the ") + noun + " name cannot be used: " + normalized.error().message);
 		}
 		if (asset_type_for(normalized.value()) != type) {
-			return fail(ErrorCode::InvalidArgument, std::string("a ") + noun + "'s file name must end in " + extension);
+			return fail(ErrorCode::InvalidArgument, std::string(*noun == 'o' ? "an " : "a ") + noun + "'s file name must end in " + extension);
 		}
 		const fs::path target = free_name(root / from_utf8(normalized.value()));
 		std::error_code ec;
@@ -394,7 +505,7 @@ Result<std::size_t> AssetDatabase::scan()
 		meta.path = std::move(path.value());
 		meta.type = asset_type_for(meta.path);
 		if (meta.type == AssetType::Unknown) {
-			issues.push_back({meta.path, "unsupported format (supported: .glb, .obj, .png, .jpg, .jpeg, .tga, .ppm, .material, .effect, .lua, .animgraph, .hdr)"});
+			issues.push_back({meta.path, "unsupported format (supported: .glb, .obj, .png, .jpg, .jpeg, .tga, .ppm, .material, .effect, .lua, .animgraph, .hdr, .object)"});
 			continue;
 		}
 		meta.source_bytes = file.size;
@@ -464,6 +575,11 @@ Result<std::size_t> AssetDatabase::scan()
 			// Imported another way from now on: a renderer that has the asset must take it again.
 			entry.revision = previous->second.revision + 1;
 		}
+		if (previous != db.by_id.end() && entry.base_path.empty()) {
+			// Read again when next asked for, but what is based on this file still follows what this one is based on.
+			entry.base_path = previous->second.base_path;
+			entry.base = previous->second.base;
+		}
 		entry.meta = meta;
 		paths.emplace(meta.path, meta.id);
 		entries.emplace(meta.id, std::move(entry));
@@ -475,6 +591,19 @@ Result<std::size_t> AssetDatabase::scan()
 	db.by_path = std::move(paths);
 	db.issues = std::move(issues);
 	db.redirectors = std::move(redirectors);
+	// Object files whose base is another asset now: it came, went, or left its path.
+	std::set<AssetId> outdated;
+	for (auto& [id, entry] : db.by_id) {
+		if (!entry.base_path.empty() && db.follow(entry.base_path) != entry.base) {
+			entry.drop();
+			entry.state = AssetState::Unloaded;
+			entry.base_path.clear(); // Known again once it is read.
+			entry.base = {};
+			++entry.revision;
+			outdated.insert(id);
+		}
+	}
+	db.outdate_based_on(std::move(outdated));
 	++db.scans;
 	return db.by_id.size();
 }
@@ -511,6 +640,12 @@ std::optional<AssetMetadata> AssetDatabase::find(std::string_view path) const
 	return it == impl_->by_path.end() ? std::nullopt : find(it->second);
 }
 
+std::optional<AssetMetadata> AssetDatabase::find_moved(std::string_view path) const
+{
+	auto normalized = normalize_asset_path(path);
+	return normalized ? find(impl_->follow(normalized.value())) : std::nullopt;
+}
+
 Result<MeshAsset> AssetDatabase::load_mesh(AssetId id)
 {
 	return impl_->load<MeshData>(id, AssetType::Mesh, &Impl::Entry::mesh,
@@ -539,6 +674,11 @@ Result<AnimGraphAsset> AssetDatabase::load_animgraph(AssetId id)
 {
 	return impl_->load<AnimGraphData>(id, AssetType::AnimGraph, &Impl::Entry::animgraph,
 		[this](const AssetMetadata& meta) { return impl_->import_animgraph(meta); });
+}
+
+Result<ObjectAsset> AssetDatabase::load_object(AssetId id)
+{
+	return impl_->load_object(id);
 }
 
 Result<EnvironmentAsset> AssetDatabase::load_environment(AssetId id)
@@ -786,6 +926,84 @@ Result<void> AssetDatabase::save_animgraph_text(AssetId id, std::string_view tex
 	return {};
 }
 
+Result<AssetId> AssetDatabase::create_object_text(std::string_view path, std::string_view text)
+{
+	const auto base = [this](const std::string& name) -> Result<std::shared_ptr<const ObjectData>> {
+		const AssetId id = impl_->follow(name);
+		if (id.is_null()) {
+			return fail(ErrorCode::NotFound, "there is no file \"" + name + "\" in the asset folder");
+		}
+		auto loaded = load_object(id);
+		if (!loaded) {
+			return loaded.error();
+		}
+		return loaded.value().data;
+	};
+	if (auto parsed = parse_object(text, base); !parsed) {
+		return parsed.error();
+	}
+	return impl_->create_text(*this, path, AssetType::Object, "object", ".object", std::string(text));
+}
+
+Result<void> AssetDatabase::save_object_text(AssetId id, std::string_view text)
+{
+	if (!impl_->writable()) {
+		return impl_->read_only();
+	}
+	const auto it = impl_->by_id.find(id);
+	if (it == impl_->by_id.end()) {
+		return fail(ErrorCode::NotFound, "unknown asset id " + to_string(id));
+	}
+	if (it->second.meta.type != AssetType::Object) {
+		return fail(ErrorCode::InvalidArgument, it->second.meta.path + " is not an object file");
+	}
+	const auto before = std::pair{it->second.base_path, it->second.base};
+	const auto unchanged = [&](const Error& error) {
+		std::tie(it->second.base_path, it->second.base) = before;
+		return error;
+	};
+	auto parsed = impl_->parse_object_of(id, text);
+	if (!parsed) {
+		return unchanged(parsed.error());
+	}
+	if (auto written = impl_->write_atomic(impl_->source_of(it->second.meta), text); !written) {
+		return unchanged(written.error());
+	}
+	it->second.object = std::move(parsed.value());
+	it->second.state = AssetState::Loaded;
+	++it->second.revision;
+	impl_->outdate_based_on({id});
+	return {};
+}
+
+Result<std::size_t> AssetDatabase::fix_object_paths(const std::function<std::string(const std::string& path)>& path)
+{
+	std::size_t written = 0;
+	for (const auto& [id, entry] : impl_->by_id) {
+		if (entry.meta.type != AssetType::Object) {
+			continue;
+		}
+		const auto bytes = impl_->read(entry.meta.path, 1024 * 1024);
+		if (!bytes) {
+			continue; // Told of when it is loaded.
+		}
+		const std::string text(bytes.value().begin(), bytes.value().end());
+		const std::string now = assets::rewrite_object_paths(text, [&](ObjectPathUse, const std::string& named) { return path(named); });
+		if (now == text) {
+			continue;
+		}
+		if (!impl_->writable()) {
+			return impl_->read_only();
+		}
+		if (auto done = impl_->write_atomic(impl_->source_of(entry.meta), now); !done) {
+			return done.error();
+		}
+		(void)reload(id); // At once: a later file may not be writable.
+		++written;
+	}
+	return written;
+}
+
 Result<void> AssetDatabase::set_clip_events(AssetId id, std::vector<ClipEvent> events)
 {
 	if (!impl_->writable()) {
@@ -839,10 +1057,10 @@ Result<AssetId> AssetDatabase::import_source(const fs::path& source, const Prepa
 		const std::string extension = utf8(source.extension());
 		return fail(ErrorCode::InvalidArgument, "unsupported file type '" + extension + "'" +
 			(lowercase(extension) == ".gltf" ? " (re-export the model as a self-contained .glb)" : "") +
-			"; supported: .glb, .obj, .png, .jpg, .jpeg, .tga, .ppm, .material, .effect, .lua, .animgraph, .hdr");
+			"; supported: .glb, .obj, .png, .jpg, .jpeg, .tga, .ppm, .material, .effect, .lua, .animgraph, .hdr, .object");
 	}
 	const auto load = [&](AssetId id) -> Result<void> {
-		if (prepared && prepared->type == type) {
+		if (prepared && prepared->type == type && type != AssetType::Object) {
 			// Decoded already; the settings are the defaults a fresh import uses.
 			auto& entry = impl_->by_id.at(id);
 			if (entry.meta.settings == ImportSettings{}) {
@@ -866,6 +1084,8 @@ Result<AssetId> AssetDatabase::import_source(const fs::path& source, const Prepa
 			return done(load_effect(id));
 		case AssetType::AnimGraph:
 			return done(load_animgraph(id));
+		case AssetType::Object:
+			return done(load_object(id));
 		case AssetType::Environment:
 			return done(load_environment(id));
 		case AssetType::Script:
@@ -968,6 +1188,9 @@ std::vector<AssetIssue> AssetDatabase::validate_all()
 		case AssetType::AnimGraph:
 			check(impl_->import_animgraph(meta));
 			break;
+		case AssetType::Object:
+			check(impl_->import_object(meta));
+			break;
 		case AssetType::Environment:
 			check(impl_->import_environment(meta));
 			break;
@@ -1015,6 +1238,7 @@ Result<void> AssetDatabase::reload(AssetId id)
 	it->second.drop();
 	++it->second.revision;
 	it->second.state = AssetState::Unloaded;
+	impl_->outdate_based_on({id});
 	return {};
 }
 
@@ -1029,7 +1253,8 @@ std::size_t AssetDatabase::unload_unused()
 		const bool environment_unused = e.environment && e.environment.use_count() == 1;
 		const bool effect_unused = e.effect && e.effect.use_count() == 1;
 		const bool animgraph_unused = e.animgraph && e.animgraph.use_count() == 1;
-		if (mesh_unused || texture_unused || material_unused || environment_unused || effect_unused || animgraph_unused) {
+		const bool object_unused = e.object && e.object.use_count() == 1;
+		if (mesh_unused || texture_unused || material_unused || environment_unused || effect_unused || animgraph_unused || object_unused) {
 			e.drop();
 			if (e.state == AssetState::Loaded) {
 				e.state = AssetState::Unloaded;
@@ -1137,6 +1362,8 @@ Result<PreparedImport> prepare_import(const fs::path& source, const ImportLimits
 	}
 	case AssetType::Script:
 		break; // Copied as it is: nothing to decode.
+	case AssetType::Object:
+		break; // Read once it is in the asset folder, where what it is based on is.
 	default: {
 		auto texture = has_extension(name, ".ppm")   ? import_ppm(bytes, {}, limits)
 			: has_extension(name, ".tga") ? import_tga(bytes, {}, limits)

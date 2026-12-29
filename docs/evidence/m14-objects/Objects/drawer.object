@@ -1,0 +1,29 @@
+ENGINE_OBJECT 1
+name "Drawer"
+state drawer closed open                    # a state and its values; the first is the default
+state lock unlocked locked
+part tray "Tray"                            # the child entity of this name
+pose tray drawer closed at 0 0 0            # where the part is in this state, from where it was authored
+pose tray drawer open at 0 0 0.30 time 0.4
+point front on tray at 0 0 0.72 yaw 180     # where to stand. On the tray: the body steps back as it opens
+point grip on tray at 0 0 0.02
+place inside on tray at 0 0.03 -0.20 size 0.30 0.10 0.25 when drawer open
+
+action open "Open"
+  when drawer closed and lock unlocked
+  stand front
+  enter reach                               # the character's own clip for the grip's height
+  hand any grip
+  set drawer open at touch                  # the moment that clip touches
+action close "Close"
+  when drawer open
+  stand front
+  enter reach
+  hand any grip
+  set drawer closed at touch
+action try "Open"
+  when drawer closed and lock locked
+  stand front
+  enter reach
+  hand any grip
+  say "It is locked."

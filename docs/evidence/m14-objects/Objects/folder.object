@@ -1,0 +1,43 @@
+ENGINE_OBJECT 1
+name "Folder"
+tag paper
+state pages shut open
+part cover "Shut"
+part inside "Open"
+show cover pages shut
+show inside pages open
+size 0.24 0.02 0.32                         # the room it needs on a place
+carry hand at 0.02 0.05 0.08 rot 0 90 0     # in the left hand; mirrored in the right
+carry chest at 0 0.05 0.38 rot -50 0 0      # before the chest, while reading
+carry view at 0 -0.10 0.45 rot -40 0 0      # first person, before the camera
+point left_grip at 0.12 0 0
+point right_grip at -0.12 0 0
+page "Kitchen, 3 May. The key is in the blue cup."
+page "Nobody has asked about it since."
+
+action take "Take"
+  kind take
+  when self free
+  from standing sitting
+  uses hands
+  reach 0.9
+  enter reach
+  take any at touch
+action read "Read"
+  kind stay
+  when self held
+  from standing sitting
+  uses hands
+  hold_at chest
+  hand left left_grip
+  hand right right_grip
+  set pages open at 0.2
+  read                                      # shows the pages, large, on the screen
+  after pages shut
+action put "Put down"
+  kind put
+  when self held
+  from standing sitting
+  uses hands
+  enter reach
+  put at touch                              # onto the place the player looks at

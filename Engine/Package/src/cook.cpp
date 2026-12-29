@@ -1,7 +1,9 @@
 #include <engine/package/cook.h>
 #include <engine/assets/asset_database.h>
 #include <engine/assets/importers.h>
+#include <engine/assets/object_file.h>
 #include <engine/assets/virtual_paths.h>
+#include <engine/gameplay/object_use.h>
 #include <algorithm>
 #include <fstream>
 #include <map>
@@ -125,7 +127,17 @@ struct Cook {
                 for (auto &property : c.script->properties)
                     if (auto *value = std::get_if<AssetRef>(&property.value)) follow(*value, "Script", "value '" + property.name + "'");
             }
+            if (c.interact) { // Milestone 14. As for a graph: something else named as an object file is that problem alone.
+                const auto &object = c.interact->object;
+                if (const auto found = find(object.id, object.path); object.empty())
+                    problem(file, "it names no object file", &e, "Interactive Object");
+                else if (found.meta && found.meta->type != assets::AssetType::Object)
+                    problem(file, "object file '" + object.path + "' is not an object file (.object)", &e, "Interactive Object");
+                else
+                    follow(c.interact->object, "Interactive Object", "object file");
+            }
         }
+        objects(file, snapshot);
         if (changed) {
             std::ostringstream out;
             if (auto written = write_scene(out, snapshot); !written) { problem(file, "the scene cannot be written: " + written.error().message); return; }
@@ -134,6 +146,49 @@ struct Cook {
             plan.files.push_back({file, bytes_of(text.value())});
         }
         plan.scenes.push_back(file);
+    }
+    // Whether each interactive object of a scene fits its file and what is around it (Milestone 14). One whose file is not
+    // there or cannot be read is told of elsewhere.
+    void objects(const std::string &file, const SceneSnapshot &scene) {
+        struct Object {
+            const EntityRecord *entity;
+            std::shared_ptr<const assets::ObjectData> data;
+        };
+        std::vector<Object> all;
+        std::map<std::string_view, std::size_t> keys;
+        for (const auto &e : scene.entities) {
+            if (!e.components.interact) continue;
+            const auto &interact = *e.components.interact;
+            Object object{&e, {}};
+            if (const auto found = find(interact.object.id, interact.object.path); found.meta && found.meta->type == assets::AssetType::Object)
+                if (const auto loaded = db.load_object(found.meta->id)) object.data = loaded.value().data;
+            if (!interact.key.empty()) keys.emplace(interact.key, all.size());
+            all.push_back(std::move(object));
+        }
+        if (all.empty()) return;
+        std::map<EntityId, std::vector<const EntityRecord *>> children;
+        for (const auto &e : scene.entities) children[e.parent].push_back(&e);
+        for (const auto &[entity, data] : all) {
+            if (!data) continue;
+            gameplay::ObjectSurroundings around;
+            around.has_child = [&, top = entity](std::string_view name) {
+                std::vector<const EntityRecord *> waiting{top};
+                for (std::size_t i = 0; i < waiting.size(); ++i) {
+                    if (i && waiting[i]->name == name) return true;
+                    if (i && waiting[i]->components.interact) continue;
+                    if (const auto under = children.find(waiting[i]->id); under != children.end())
+                        waiting.insert(waiting.end(), under->second.begin(), under->second.end());
+                }
+                return false;
+            };
+            around.by_key = [&](std::string_view key) -> gameplay::ObjectSurroundings::Other {
+                const auto found = keys.find(key);
+                if (found == keys.end()) return {};
+                return {&*all[found->second].entity->components.interact, all[found->second].data.get()};
+            };
+            for (auto &wrong : gameplay::check_object_use(*entity->components.interact, *data, around))
+                problem(file, std::move(wrong), entity, "Interactive Object");
+        }
     }
     // A scene a script loads by name: packaged with what it uses, once, like those Game.project lists.
     void loaded_scene(const std::string &script, const std::string &name) {
@@ -189,6 +244,21 @@ struct Cook {
         } else if (meta->type == assets::AssetType::AnimGraph) {
             // Copied as it is, once it reads: a broken graph is not shipped.
             if (const auto loaded = db.load_animgraph(meta->id); !loaded) { problem(packed, "it cannot be read: " + loaded.error().message); return; }
+        } else if (meta->type == assets::AssetType::Object) {
+            // As it is, with the files it is based on and its pages' pictures. A part's model is only for placing one in the
+            // editor: the scene names what it draws.
+            if (const auto loaded = db.load_object(meta->id); !loaded) { problem(packed, "it cannot be read: " + loaded.error().message); return; }
+            const auto text = read_text(file);
+            if (!text) { problem(packed, "it cannot be read"); return; }
+            auto now = assets::rewrite_object_paths(text.value(), [&](assets::ObjectPathUse use, const std::string &named) {
+                if (use == assets::ObjectPathUse::PartModel) return named;
+                const auto found = db.find_moved(named);
+                if (!found) { problem(packed, "its picture '" + named + "' is not in the asset folder"); return named; }
+                add(*found);
+                if (found->path != named) plan.fixed.push_back(packed + ": " + named + " -> " + found->path);
+                return found->path;
+            });
+            if (now != text.value()) rewritten = bytes_of(now);
         } else if (meta->type == assets::AssetType::Script) {
             const auto text = read_text(file);
             if (!text) { problem(packed, "it cannot be read"); return; }

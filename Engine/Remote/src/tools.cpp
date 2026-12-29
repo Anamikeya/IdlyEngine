@@ -56,7 +56,7 @@ constexpr std::array tools{
              "and which components each has. Filter by name and by component.",
              R"({"type":"object","properties":{)"
              R"("filter":{"type":"string","description":"Only entities whose name contains this text (any case)."},)"
-             R"("component":{"type":"string","enum":["mesh","camera","light","body","collider","environment","behavior","emitter","animator","attach","ragdoll","script","instances"],"description":"Only entities with this component."},)"
+             R"("component":{"type":"string","enum":["mesh","camera","light","body","collider","environment","behavior","emitter","animator","attach","ragdoll","script","instances","interact"],"description":"Only entities with this component."},)"
              R"("cursor":{"type":"integer","minimum":0,"description":"Where the page starts: the cursor a previous call returned (default 0)."},)"
              R"("limit":{"type":"integer","minimum":1,"maximum":200,"description":"At most this many entities (default and most 200)."})"
              R"(},"additionalProperties":false})",
@@ -168,7 +168,7 @@ constexpr std::array tools{
     ToolSpec{"assets_list", "Assets",
              "The project's assets, a page at a time: id, path (relative to Assets/) and type.",
              R"({"type":"object","properties":{)"
-             R"("type":{"type":"string","enum":["mesh","texture","material","environment","effect","script","animgraph","unknown"],"description":"Only assets of this type."},)"
+             R"("type":{"type":"string","enum":["mesh","texture","material","environment","effect","script","animgraph","object","unknown"],"description":"Only assets of this type."},)"
              R"("filter":{"type":"string","description":"Only assets whose path contains this text (any case)."},)"
              R"("cursor":{"type":"integer","minimum":0,"description":"Where the page starts (default 0)."},)"
              R"("limit":{"type":"integer","minimum":1,"maximum":500,"description":"At most this many (default 200)."})"

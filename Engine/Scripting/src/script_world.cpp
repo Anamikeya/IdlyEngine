@@ -394,7 +394,7 @@ EntityId ScriptWorld::spawn(EntityId original, const Vector3& position, const Qu
 {
 	// What scripts changed first, so the copy is of the entity as they see it.
 	apply();
-	auto copied = bus_.execute(script_context, bus_.revision(), commands::Command(commands::DuplicateEntity{original, ""}));
+	auto copied = bus_.execute(script_context, bus_.revision(), commands::Command(commands::DuplicateEntity{original, "", false}));
 	if (!copied) throw std::runtime_error("cannot copy entity " + std::to_string(original) + ": " + copied.error().message);
 	const EntityId copy = copied.value().created.front();
 	auto placed = record(copy)->transform;

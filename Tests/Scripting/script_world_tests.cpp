@@ -113,6 +113,32 @@ return S
 	ENGINE_CHECK(w.errors().empty());
 }
 
+// Milestone 14: a key names one entity that a save or another object asks for. What a script spawns has none.
+ENGINE_TEST(a_spawned_copy_of_an_interactive_object_has_no_key)
+{
+	World w;
+	w.script("Spawner", R"lua(local S = {}
+function S:tick()
+	if engine.ticks() == 1 then self.copy = engine.spawn(engine.find("Cup"), Vec3(1, 2, 3)) end
+end
+return S
+)lua");
+	Components cup;
+	cup.interact = InteractComponent{{5, "cup.object"}, "cup", {{"fill", "full"}}, {}};
+	const auto original = w.add("Cup", {}, cup);
+	const auto spawner = w.add("Spawner", {}, World::scripted("Spawner"));
+	w.begin();
+	w.tick();
+	const auto copy = w.scripts->runtime().field(spawner, "copy");
+	ENGINE_REQUIRE(copy.has_value());
+	const auto spawned = w.scene.inspect(std::get<EntityRef>(*copy).id);
+	ENGINE_REQUIRE(spawned && spawned->components.interact);
+	ENGINE_CHECK(spawned->components.interact->key.empty());
+	ENGINE_CHECK(spawned->components.interact->states == cup.interact->states);
+	ENGINE_CHECK(w.scene.find_by_key("cup") == original);
+	ENGINE_CHECK(w.errors().empty());
+}
+
 ENGINE_TEST(spawned_copies_run_their_scripts_and_destroyed_ones_stop)
 {
 	World w;

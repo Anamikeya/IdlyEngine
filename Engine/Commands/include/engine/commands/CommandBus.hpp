@@ -63,10 +63,13 @@ struct SetLight {
 // Copies the entity and its whole subtree, components included, under the same parent. Copies get new
 // stable IDs in breadth-first order (Receipt::created, the copy of `id` first). An empty name keeps the
 // original name for the copied root; descendants always keep theirs. Script properties naming an entity of the
-// subtree name its copy; those naming anything else are kept.
+// subtree name its copy; those naming anything else are kept. An interactive object's copy gets the next free key
+// (next_free_key), and links to a key of the subtree follow that copy; without `keys` the copies have no key, and such
+// links go.
 struct DuplicateEntity {
     EntityId id;
     std::string name;
+    bool keys = true;
 };
 struct SetRigidBody {
     EntityId id;
@@ -130,11 +133,17 @@ struct SetInstanceTransforms {
     std::vector<std::uint32_t> indices;
     std::vector<Transform> transforms;
 };
+// ---- Interactive objects (Milestone 14, slice 2a) ----
+// A key another entity has, and links that make a ring, are refused.
+struct SetInteract {
+    EntityId id;
+    std::optional<InteractComponent> interact;
+};
 using Command = std::variant<CreateEntity, DeleteEntity, RenameEntity, SetTransform, SetParent,
                              ReplaceScene, SetMesh, SetCamera, SetLight, DuplicateEntity,
                              SetRigidBody, SetColliders, SetEnvironment, SetBehaviors, SetParticleEmitter,
                              SetAnimator, SetAttachToBone, SetRagdoll, SetScript, CreateEntities,
-                             SetInstances, AddInstances, RemoveInstances, SetInstanceTransforms>;
+                             SetInstances, AddInstances, RemoveInstances, SetInstanceTransforms, SetInteract>;
 struct CommandDescriptor {
     std::string_view name;
     Capability permission;

@@ -94,14 +94,14 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
 - `engine::ecs::World`, an owner-thread wrapper over flecs; `EntityRecord` components mirrored into flecs [M2, M3].
 - Components: mesh renderer, camera, light [M3]; rigid body and colliders [M3]; environment, behaviors, material
   slots [M4]; emitter, animator, attach to bone, ragdoll [M5]; script [M6]; animation graph on an animator [M11];
-  instance set [M12].
+  instance set [M12]; interactive object: an object file, a key unique in the scene, start states and links [M14].
 - Instance sets: an entity's mesh placed up to 65,536 times (200,000 a scene) without an entity each, addressed by index;
   copies and undo steps share the placements that did not change. Drawn instanced, and only what is in view or shadows it;
   edited in the viewport one placement at a time; they collide [M12].
 - Selection held as flecs tags `SelectedTag` and `PrimarySelectedTag`, never saved or undone [M5].
 - The `.scene` text format: version 1 [M2], 2-5 [M3], 6 [M4], 7 [M5], 8 [M6]; every older version still loads.
-  `ANIMGRAPH` records came in M11 and `INSTANCES` records in M12 without a version bump; scenes without a graph or an
-  instance set save byte-identical.
+  `ANIMGRAPH` records came in M11, `INSTANCES` records in M12 and `INTERACT` records in M14 without a version bump; scenes
+  without a graph, an instance set or an interactive object save byte-identical.
   Documented in `docs/architecture/006-scene-format.md`.
 - A scene of 20,000 entities opens in 185 to 215 ms and saves in 53 to 69 (medians; Ryzen 7 5800X), a third of the time before
   and less [M12].
@@ -119,6 +119,7 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
 - `CreateEntities` (20 commands): many entities as one command, one commit and one undo step [M12].
 - `SetInstances`, `AddInstances`, `RemoveInstances` and `SetInstanceTransforms` (24 commands) edit instance sets in place; an
   undo step holds the blocks of at most 128 placements it changed, not the set [M12].
+- `SetInteract` (25 commands); a duplicated interactive object gets the next free key in the same step [M14].
 - `CommandBus::clear_history` [M11].
 - Entity ids are never reused; the next id only grows.
 
@@ -139,6 +140,9 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
   `lod.error` in a model's `.meta`; no vertex of the model strays further from a level than `lod.error` [M12].
 - `.animgraph` assets: parser, writer and checks (`Engine/Assets/src/animgraph.cpp`), errors naming their line,
   cooked into packs [M11].
+- `.object` assets: what a kind of thing is and what can be done with it; reader, writer and checks
+  (`Engine/Assets/src/object_file.cpp`), errors naming their line, `based_on` another file, cooked into packs with what they
+  use. Nothing plays them yet [M14].
 
 ### Animation and the animation graph (`Engine/Animation`)
 

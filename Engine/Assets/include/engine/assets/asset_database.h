@@ -6,6 +6,7 @@
 
 #include "engine/assets/asset_types.h"
 #include "engine/assets/content_source.h"
+#include "engine/assets/object_file.h"
 #include "engine/assets/virtual_paths.h"
 
 #include <engine/core/Result.hpp>
@@ -13,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -52,8 +54,10 @@ using MaterialAsset = LoadedAsset<MaterialData>;
 using EnvironmentAsset = LoadedAsset<EnvironmentData>;
 using EffectAsset = LoadedAsset<EffectData>;
 using AnimGraphAsset = LoadedAsset<AnimGraphData>;
+using ObjectAsset = LoadedAsset<ObjectData>;
 
-// A file decoded away from the database, ready for AssetDatabase::commit_import. Holds no database state.
+// A file decoded away from the database, ready for AssetDatabase::commit_import. Holds no database state. An object file is
+// not decoded here: it may be based on another file of the database.
 struct PreparedImport {
 	std::filesystem::path source;
 	AssetType type = AssetType::Unknown;
@@ -93,6 +97,8 @@ public:
 	[[nodiscard]] std::optional<AssetMetadata> find(AssetId id) const;
 	// The path is normalized first.
 	[[nodiscard]] std::optional<AssetMetadata> find(std::string_view path) const;
+	// The same, and from a path an asset has moved away from, the redirectors there are followed.
+	[[nodiscard]] std::optional<AssetMetadata> find_moved(std::string_view path) const;
 
 	// Imports on first use, then returns the cached data. NotFound for unknown ids and missing files,
 	// InvalidArgument for a type mismatch, ParseError for invalid content.
@@ -102,6 +108,9 @@ public:
 	Result<EnvironmentAsset> load_environment(AssetId id);
 	Result<EffectAsset> load_effect(AssetId id);
 	Result<AnimGraphAsset> load_animgraph(AssetId id);
+	// An object file as it is after `based_on`: the files it is based on are loaded with it, and the revision of each file
+	// based on one that changes (reload, save, or another asset at its path) increases too.
+	Result<ObjectAsset> load_object(AssetId id);
 
 	// Writes a new .material under a free name based on `path`, with a .meta holding a new random id, and rescans.
 	Result<AssetId> create_material(std::string_view path, const MaterialData& material);
@@ -119,6 +128,12 @@ public:
 	// written when it does not read, and the error names its line), then written as it is, comments and all.
 	Result<AssetId> create_animgraph_text(std::string_view path, std::string_view text);
 	Result<void> save_animgraph_text(AssetId id, std::string_view text);
+	// The same for object files (.object), with the text as it is.
+	Result<AssetId> create_object_text(std::string_view path, std::string_view text);
+	Result<void> save_object_text(AssetId id, std::string_view text);
+	// Gives every path in every object file (rewrite_object_paths) to `path` and writes the files where its answer differs;
+	// one that does not read is changed too. Returns how many were written.
+	Result<std::size_t> fix_object_paths(const std::function<std::string(const std::string& path)>& path);
 	// Replaces a model's clip events in its .meta (see normalize_clip_events). The model is not re-imported and its
 	// revision stays; find() returns the new events at once.
 	Result<void> set_clip_events(AssetId id, std::vector<ClipEvent> events);

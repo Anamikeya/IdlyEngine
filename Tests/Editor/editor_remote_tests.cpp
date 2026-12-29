@@ -226,6 +226,14 @@ ENGINE_TEST(scene_entities_pages_and_filters)
 		for (const auto &c : entity.find("components")->items()) has = has || c.as_string() == "camera";
 		ENGINE_CHECK(has);
 	}
+	// An interactive object says so (Milestone 14).
+	ENGINE_CHECK_EQ(count(*e.call("scene_entities", "{\"component\":\"interact\"}").find("total")), std::uint64_t(0));
+	ENGINE_REQUIRE(e.s.execute(commands::SetInteract{all.front().id, InteractComponent{{5, "chair.object"}, "chair", {}, {}}}));
+	const auto objects = e.call("scene_entities", "{\"component\":\"interact\"}");
+	ENGINE_REQUIRE(objects.find("entities")->size() == 1);
+	const auto &object = objects.find("entities")->items().front();
+	ENGINE_CHECK_EQ(count(*object.find("id")), std::uint64_t(all.front().id));
+	ENGINE_CHECK_EQ(object.find("components")->items().back().as_string(), std::string("interact"));
 	// By name, in any case.
 	const auto &named = all.front().name;
 	std::string upper = named;
@@ -544,11 +552,11 @@ ENGINE_TEST(assets_list_filters_by_every_asset_type)
 	ENGINE_REQUIRE(allowed != nullptr);
 	std::vector<std::string> names;
 	for (const auto &name : allowed->items()) names.emplace_back(name.as_string());
-	for (int t = 0; t <= int(assets::AssetType::AnimGraph); ++t) {
+	for (int t = 0; t <= int(assets::AssetType::Object); ++t) {
 		const std::string name = assets::to_string(assets::AssetType(t));
 		ENGINE_CHECK(std::count(names.begin(), names.end(), name) == 1);
 	}
-	ENGINE_CHECK_EQ(names.size(), std::size_t(int(assets::AssetType::AnimGraph) + 1));
+	ENGINE_CHECK_EQ(names.size(), std::size_t(int(assets::AssetType::Object) + 1));
 
 	// An animation graph is listed under its type and described.
 	const auto folder = scratch("animgraph");
