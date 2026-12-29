@@ -785,6 +785,11 @@ struct ScriptRuntime::Impl {
 			const auto state = world_of(e).graph_state(e.id);
 			return state ? sol::make_object(lua, *state) : sol::make_object(lua, sol::lua_nil);
 		};
+		// Its states as its object file names them (Milestone 14, slice 4).
+		entity["object_state"] = [this](const EntityRef& e, const std::string& name) { return world_of(e).object_state(e.id, name); };
+		entity["set_object_state"] = [this](const EntityRef& e, const std::string& name, const std::string& value, sol::optional<bool> at_once) {
+			world_of(e).set_object_state(e.id, name, value, at_once.value_or(false));
+		};
 		entity["damage"] = [this](const EntityRef& e, double amount) {
 			auto& w = world_of(e);
 			w.damage(e.id, amount, w.world_position(e.id));
@@ -849,6 +854,53 @@ struct ScriptRuntime::Impl {
 		game.set_function("lose", [this] { world().lose(); });
 		game.set_function("load_scene", [this](const std::string& scene) { world().load_scene(scene); });
 		engine["game"] = game;
+		// What characters do with things (Milestone 14, slice 4): engine.interact.
+		sol::table interact = lua.create_table();
+		const auto answered = [this](const InteractAnswer& answer) {
+			const auto text = [this](const std::string& s) { return s.empty() ? sol::make_object(lua, sol::lua_nil) : sol::make_object(lua, s); };
+			return std::make_tuple(answer.ok, text(answer.reason), text(answer.text));
+		};
+		// What engine.find and engine.interact.find gave is nil for a name that is not there: said so, where it is used.
+		const auto given = [](const sol::object& value, const char* who) {
+			if (value.is<EntityRef>()) return value.as<EntityRef>();
+			const std::string type = value.valid() ? sol::type_name(value.lua_state(), value.get_type()) : "nil";
+			throw std::runtime_error("the " + std::string(who) + " must be an entity, not " + (type == "nil" ? "nil: nothing has the name or the key it was looked up by, or it was left out" : "a " + type));
+		};
+		interact.set_function("can", [this, answered, given](const sol::object& who, const sol::object& what, const std::string& action) {
+			const EntityRef actor = given(who, "actor"), object = given(what, "object");
+			(void)world_of(object);
+			return answered(world_of(actor).interact_can(actor.id, object.id, action));
+		});
+		interact.set_function("use", [this, answered, given](const sol::object& who, const sol::object& what, const std::string& action) {
+			const EntityRef actor = given(who, "actor"), object = given(what, "object");
+			(void)world_of(object);
+			return answered(world_of(actor).interact_use(actor.id, object.id, action));
+		});
+		interact.set_function("cancel", [this, given](const sol::object& who) {
+			const EntityRef actor = given(who, "actor");
+			return world_of(actor).interact_cancel(actor.id);
+		});
+		interact.set_function("current", [this, given](const sol::object& who, sol::optional<std::string> channel) -> sol::object {
+			const EntityRef actor = given(who, "actor");
+			const auto now = world_of(actor).interact_current(actor.id, channel.value_or(std::string()));
+			if (!now) return sol::make_object(lua, sol::lua_nil);
+			sol::table result = lua.create_table();
+			result["object"] = entity_or_nil(now->object);
+			result["action"] = now->action;
+			result["step"] = now->step;
+			result["posture"] = now->posture;
+			result["leaving"] = now->leaving;
+			return result;
+		});
+		interact.set_function("target", [this] { return entity_or_nil(world().interact_target()); });
+		interact.set_function("held", [this, given](const sol::object& who, sol::optional<std::string> hand) {
+			const EntityRef actor = given(who, "actor");
+			return entity_or_nil(world_of(actor).interact_held(actor.id, hand.value_or(std::string())));
+		});
+		interact.set_function("suspend", [this](const std::string& reason) { world().interact_suspend(reason); });
+		interact.set_function("resume", [this](const std::string& reason) { world().interact_resume(reason); });
+		interact.set_function("find", [this](const std::string& key) { return entity_or_nil(world().interact_find(key)); });
+		engine["interact"] = interact;
 		// Hordes (Milestone 9): engine.horde.
 		sol::table horde = lua.create_table();
 		horde.set_function("active", [this] { return host && host->has_horde(); });

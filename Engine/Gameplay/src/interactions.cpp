@@ -90,6 +90,11 @@ const char* to_string(InteractionRefusal refusal) noexcept
 	constexpr std::array names{"none", "unavailable", "not_clear", "in_use", "busy", "hands_full", "no_room", "too_far", "blocked", "cancelled"};
 	return names[std::size_t(refusal)];
 }
+const char* to_string(InteractionEvent::What what) noexcept
+{
+	constexpr std::array names{"begin", "loop", "end", "cancelled", "state"};
+	return names[std::size_t(what)];
+}
 // Parts taken to be elsewhere than they are: all of what moves so many ticks on, or one object's as given.
 struct Ahead {
 	int ticks = 0;
@@ -183,6 +188,9 @@ struct Interactions::Impl {
 		std::optional<Spot> spot; // Where it is put.
 		bool handed = false; // It has changed hands.
 		int lead = 0;        // Ticks before its clip begins.
+		// What scripts are told of it.
+		EntityId actor = 0;
+		bool looped = false, done = false, failed = false; // It got to its Loop; all it does was done; a part found somebody in its way.
 	};
 	struct Held {
 		EntityId actor = 0;
@@ -235,6 +243,8 @@ struct Interactions::Impl {
 	std::vector<std::string> problems;
 	std::set<std::string> told;
 	std::uint64_t requests = 0, serials = 0, structure = 0;
+	std::vector<InteractionEvent> events;
+	bool keeps_events = false;
 	std::set<EntityId> undrawn;
 	std::uint64_t undrawn_at = 0;
 	bool looks_changed = true;
@@ -253,6 +263,32 @@ struct Interactions::Impl {
 		std::string text = "Interactions: '" + name + "': " + what;
 		if (told.insert(text).second) {
 			problems.push_back(std::move(text));
+		}
+	}
+
+	void happened(InteractionEvent event)
+	{
+		if (!keeps_events) {
+			return;
+		}
+		if (events.size() < max_events) {
+			events.push_back(std::move(event));
+			return;
+		}
+		if (const std::string text = "Interactions: more than " + std::to_string(max_events) + " things happened in one tick; scripts are not told of the later ones"; told.insert(text).second) {
+			problems.push_back(text);
+		}
+	}
+	void happened(InteractionEvent::What what, const Activity& t)
+	{
+		if (keeps_events) {
+			happened({what, t.object, t.actor, t.action->id, {}, {}});
+		}
+	}
+	void state_changed(EntityId id, const assets::ObjectState& state, std::size_t to, std::size_t before)
+	{
+		if (keeps_events && to != before) {
+			happened({InteractionEvent::What::State, id, 0, state.name, state.values[to], state.values[before]});
 		}
 	}
 
@@ -530,6 +566,7 @@ struct Interactions::Impl {
 		const std::size_t before = std::exchange(thing.values[state], to);
 		looks_changed = true;
 		const auto& values = thing.data->states[state];
+		state_changed(id, values, to, before);
 		Thing::Move move;
 		move.state = state;
 		move.before = before;
@@ -691,6 +728,7 @@ struct Interactions::Impl {
 		move.back = true;
 		std::swap(thing.values[move.state], move.before);
 		looks_changed = true;
+		state_changed(id, thing.data->states[move.state], thing.values[move.state], move.before);
 		// What was there at once is back at once: a bolt whose pose has no time.
 		for (const std::string& part : parts_moved_by(*thing.data, thing.data->states[move.state].name)) {
 			const auto placed = thing.placed.find(part);
@@ -712,6 +750,7 @@ struct Interactions::Impl {
 				if (t.request == move.request) {
 					t.made.assign(t.made.size(), true); // What was still to change is not changed.
 					t.then = nullptr;
+					t.failed = true;
 					actor->second.last = no(Refusal::Blocked, somebody_there);
 					tell(move.actor, somebody_there);
 				}
@@ -1095,8 +1134,20 @@ struct Interactions::Impl {
 				}
 			}
 		}
+		const auto over_with = [&](const Activity& t) {
+			// What was changed stays changed, also when they were stopped right after it: it was done then.
+			const bool changed = !t.made.empty() && std::ranges::all_of(t.made, [](bool made) { return made; });
+			const bool did = t.action->kind == Kind::Stay ? t.looped : hands_over(*t.action) ? t.handed : (t.done || changed) && !t.failed;
+			happened(did ? InteractionEvent::What::End : InteractionEvent::What::Cancelled, t);
+		};
+		for (const Activity& t : a.body) {
+			if (t.request == request) {
+				over_with(t);
+			}
+		}
 		std::erase_if(a.body, [&](const Activity& t) { return t.request == request; });
 		if (a.hands && a.hands->request == request) {
+			over_with(*a.hands);
 			a.hands.reset();
 			a.upper = {};
 		}
@@ -1408,6 +1459,24 @@ struct Interactions::Impl {
 		// `clear` costs a look at the physics, and says no more here than that there is no room.
 		return !action->first.empty() || std::ranges::all_of(action->when, [&](const ObjectCondition& c) { return c.kind == ObjectCondition::Kind::Clear || meets({c}, *thing, id) != Met::No; });
 	}
+	// What comes first, if it can be done now; then the rest is looked at as it will be after it.
+	const ObjectAction* first_now(EntityId id, const Actor& a, const Thing& thing, const ObjectAction& action) const
+	{
+		const ObjectAction* first = action.first.empty() ? nullptr : thing.data->action(action.first);
+		const bool can = first && !action.hands_only && !first->hands_only && a.body.empty() &&
+			std::ranges::find(first->from, a.posture) != first->from.end() && meets(first->when, thing, id) == Met::Yes;
+		return can ? first : nullptr;
+	}
+	// A thing with its states as an action leaves them.
+	static Thing after(Thing thing, const ObjectAction& action)
+	{
+		for (const auto& set : action.sets) {
+			if (set.of == assets::ObjectSet::Of::Self) {
+				(void)put_state(thing, set.to.state, set.to.value);
+			}
+		}
+		return thing;
+	}
 	// Whether an action can be begun, and what it is then. Changes nothing.
 	InteractionAnswer check(EntityId id, const Actor& a, const CharacterStatus& status, EntityId object, std::string_view name, Activity& t) const
 	{
@@ -1434,11 +1503,7 @@ struct Interactions::Impl {
 			return no(Refusal::Unavailable, "Not while " + a.posture);
 		}
 		const bool standing = a.body.empty();
-		// What comes first, if it can be done now; then the rest is looked at as it will be after it.
-		const ObjectAction* first = action->first.empty() ? nullptr : thing->data->action(action->first);
-		if (first && (channel == Channel::Hands || first->hands_only || !standing || !from_here(*first) || meets(first->when, *thing, id) != Met::Yes)) {
-			first = nullptr;
-		}
+		const ObjectAction* first = first_now(id, a, *thing, *action);
 		t.object = object;
 		t.data = thing->data;
 		t.request = requests + 1;
@@ -1446,12 +1511,7 @@ struct Interactions::Impl {
 			std::optional<Thing> later;
 			PartPlaces places;
 			if (first) {
-				later = *thing;
-				for (const auto& set : first->sets) {
-					if (set.of == assets::ObjectSet::Of::Self) {
-						(void)put_state(*later, set.to.state, set.to.value);
-					}
-				}
+				later = after(*thing, *first);
 				places = places_with(*thing, sets_of(*first), 1);
 			}
 			switch (meets(action->when, later ? *later : *thing, id, places)) {
@@ -1515,12 +1575,138 @@ struct Interactions::Impl {
 		}
 		return {};
 	}
+	// Why check() has just said no, in more words than a player needs.
+	std::string explain(EntityId id, EntityId object, std::string_view name, const InteractionAnswer& answer) const
+	{
+		const Thing* thing = usable(object);
+		const ObjectAction* action = thing ? thing->data->action(name) : nullptr;
+		if (answer || !action) {
+			return answer.text;
+		}
+		const auto found = actors.find(id);
+		const Actor nobody;
+		const Actor& a = found == actors.end() ? nobody : found->second;
+		const auto called = [&](EntityId entity) {
+			const auto view = scene.view(entity);
+			return view ? '\'' + std::string(view->name()) + '\'' : "entity " + std::to_string(entity);
+		};
+		const std::string why = answer.text + ": ", its = named(name);
+		if (answer.refusal == Refusal::InUse) {
+			const ObjectAction* first = action->first.empty() ? nullptr : thing->data->action(action->first);
+			for (const auto& r : reserved) {
+				if (r.object == object && r.actor != id && (mine(r, *thing->data, *action) || (first && mine(r, *thing->data, *first)))) {
+					return why + called(r.actor);
+				}
+			}
+			return answer.text;
+		}
+		if (answer.refusal == Refusal::Busy) {
+			const Activity* t = a.hands && (action->hands_only || a.body.empty()) ? &*a.hands : a.body.empty() ? nullptr : &a.body.back();
+			return t ? why + called(id) + " does " + named(t->action->id) + " with " + called(t->object) + "; wait for its end, or engine.interact.cancel(actor)" : answer.text;
+		}
+		if (answer.refusal == Refusal::HandsFull) {
+			for (std::size_t h = 0; h < 2; ++h) {
+				if (a.holding[h]) {
+					return why + "the " + (h ? "right" : "left") + " one has " + called(a.holding[h]);
+				}
+			}
+			return answer.text;
+		}
+		if (answer.refusal != Refusal::Unavailable) {
+			return answer.text;
+		}
+		if (game && game->phase() != GamePhase::Playing) {
+			return why + "the game's phase is " + to_string(game->phase()) + ", not playing";
+		}
+		if (setup.fallen && setup.fallen(id)) {
+			return why + called(id) + " lies as a ragdoll";
+		}
+		if (const auto by = held.find(object); by != held.end() && by->second.actor != id) {
+			return why + called(by->second.actor) + " holds " + called(object);
+		}
+		if (std::ranges::find(action->from, a.posture) == action->from.end()) {
+			std::string from;
+			for (const std::string& posture : action->from) {
+				from += (from.empty() ? "" : " or ") + posture;
+			}
+			return why + its + " is done " + from + " ('from' in its file), and " + called(id) + " is " + a.posture;
+		}
+		// The first condition that does not hold: "lock unlocked, and it is locked". Empty: none, or only one for room.
+		const auto lacks = [&](const ObjectAction& of, const Thing& as) -> std::string {
+			for (const ObjectCondition& c : of.when) {
+				using When = ObjectCondition::Kind;
+				if (c.kind == When::Clear || meets({c}, as, id) != Met::No) {
+					continue;
+				}
+				switch (c.kind) {
+				case When::State:
+					return c.when.state + ' ' + c.when.value + ", and it is " + value(as, c.when.state).value_or("nothing");
+				case When::Actor: {
+					const Thing* person = usable(id);
+					const auto is = person ? value(*person, c.when.state) : std::nullopt;
+					return "actor " + c.when.state + ' ' + c.when.value + ", and " + called(id) + (is ? "'s is " + *is : " has no such state");
+				}
+				case When::SelfFree:
+					return "it to be in nobody's hand";
+				case When::SelfHeld:
+					return "it to be in the hand of " + called(id);
+				case When::Holding:
+					return called(id) + " to hold a thing with the tag " + c.tag + (c.when.state.empty() ? "" : " and " + c.when.state + ' ' + c.when.value);
+				case When::Clear:
+					break;
+				}
+			}
+			return {};
+		};
+		// As check() went: with what its `first` changes, and without that where it cannot be done.
+		const ObjectAction* first = hands_over(*action) ? nullptr : first_now(id, a, *thing, *action);
+		if (first) {
+			if (const std::string lack = lacks(*action, after(*thing, *first)); !lack.empty()) {
+				return why + its + " needs " + lack;
+			}
+		}
+		if (const std::string lack = lacks(*action, *thing); !lack.empty()) {
+			std::string text = why + its + " needs " + lack;
+			const ObjectAction* before = hands_over(*action) || action->first.empty() ? nullptr : thing->data->action(action->first);
+			if (first) {
+				// It was dropped for want of a place to stand.
+				Activity t;
+				t.object = object;
+				t.data = thing->data;
+				t.action = first;
+				t.stand = first->stand.size();
+				const auto status = game ? game->character_status(id) : std::nullopt;
+				const auto place = status ? find_stand(id, t, status->place) : InteractionAnswer{};
+				text += "; " + named(first->id) + " comes first, and that cannot be done" + (place ? "" : ": " + place.text);
+			} else if (before && !a.body.empty()) {
+				text += "; " + named(before->id) + " comes first only for somebody who does nothing else yet, and " + called(id) + " does " + named(a.body.back().action->id);
+			} else if (before) {
+				const std::string needs = lacks(*before, *thing);
+				text += "; " + named(before->id) + " comes first, and " + (needs.empty() ? "that cannot be done now" : "it needs " + needs);
+			}
+			return text;
+		}
+		if (action->kind == Kind::Take && shut_away(object)) {
+			return why + "it lies in a place that is shut";
+		}
+		return answer.text;
+	}
+	// Whether a reservation keeps an action from being begun.
+	static bool mine(const InteractionReservation& r, const ObjectData& data, const ObjectAction& action)
+	{
+		using What = InteractionReservation::What;
+		const auto states = states_of(action);
+		return r.what == What::State ? states.contains(r.name) : r.what == What::Part ? parts_of(data, states).contains(r.name) || r.name == assets::object_self
+			: r.name == action.hold || std::ranges::find(action.stand, r.name) != action.stand.end();
+	}
 	void begin(EntityId id, Actor& a, Activity t)
 	{
 		const bool standing = a.body.empty();
 		// Who stands takes and puts with the whole body: they step up to it first.
 		const Channel channel = t.action->hands_only && !(standing && hands_over(*t.action)) ? Channel::Hands : Channel::Body;
 		++requests;
+		t.actor = id;
+		happened(InteractionEvent::What::Begin, t);
 		reserve_all(id, channel, t, *t.action);
 		if (hands_over(*t.action)) {
 			reserve(id, channel, t, InteractionReservation::What::Part, std::string(assets::object_self));
@@ -2900,6 +3086,7 @@ struct Interactions::Impl {
 		shown.stopped = t.action->enter_reach && t.n >= t.touch && !arrived;
 		const bool all = arrived && t.said && (t.handed || !hands_over(*t.action)) && std::ranges::all_of(t.made, [](bool made) { return made; });
 		if (all && (t.n >= t.length || (t.leave_asked && t.action->kind != Kind::Stay))) {
+			t.done = true;
 			return true;
 		}
 		++t.n;
@@ -2910,6 +3097,9 @@ struct Interactions::Impl {
 	{
 		t.step = Step::Loop;
 		t.n = 0;
+		if (!std::exchange(t.looped, true)) {
+			happened(InteractionEvent::What::Loop, t);
+		}
 		if (!t.action->loop.empty()) {
 			clip(shown, t.action->loop, 0.3, true);
 		} else if (shown.name != t.clip || t.clip.empty()) {
@@ -3116,7 +3306,7 @@ struct Interactions::Impl {
 	// The body is free again. What it did first may only have been that.
 	void over(EntityId id, Actor& a)
 	{
-		Activity t = std::move(a.body.back());
+		const Activity t = a.body.back(); // A copy: release() still asks what it changed.
 		release(a, t.request);
 		if (!t.then || t.leave_asked || t.cancelled || t.gone) {
 			if (t.then && !t.gone) {
@@ -3149,6 +3339,8 @@ struct Interactions::Impl {
 			tell(id, answer.text);
 			return;
 		}
+		next.actor = id;
+		happened(InteractionEvent::What::Begin, next);
 		reserve_all(id, Channel::Body, next, *next.action);
 		a.body.push_back(std::move(next));
 		a.let_go = let_go_before;
@@ -3739,6 +3931,7 @@ struct Interactions::Impl {
 		if (scene.structure_revision() != structure) {
 			look_round();
 		}
+		const std::size_t before = events.size(); // Nothing happens here that a script is told of.
 		std::vector<EntityId> people;
 		for (const auto& [id, a] : actors) {
 			if (a.busy() || a.holds()) {
@@ -3812,6 +4005,7 @@ struct Interactions::Impl {
 				gone(entry->first, entry->second);
 			}
 		}
+		events.resize(before);
 	}
 	bool put_back(EntityId id, EntityId person, std::string_view at)
 	{
@@ -4031,7 +4225,22 @@ void Interactions::after_tick()
 	for (const EntityId dead : impl_->game->deaths()) {
 		impl_->lost(dead);
 	}
+	// Removed by a script or the rules: nothing stays reserved for them until the next tick.
+	for (const auto& [id, a] : impl_->actors) {
+		if ((a.busy() || a.holds()) && !impl_->scene.contains(id)) {
+			impl_->lost(id);
+		}
+	}
 }
+void Interactions::keep_events() { impl_->keeps_events = true; }
+std::vector<InteractionEvent> Interactions::take_events() { return std::exchange(impl_->events, {}); }
+void Interactions::refresh()
+{
+	if (impl_->scene.structure_revision() != impl_->structure) {
+		impl_->look_round();
+	}
+}
+std::string Interactions::explain(EntityId actor, EntityId object, std::string_view action, const InteractionAnswer& answer) const { return impl_->explain(actor, object, action, answer); }
 
 EntityId Interactions::find(std::string_view key) const
 {
@@ -4071,9 +4280,9 @@ std::optional<std::string> Interactions::state(EntityId entity, std::string_view
 	const auto* thing = impl_->usable(entity);
 	return thing ? Impl::value(*thing, name) : std::nullopt;
 }
-bool Interactions::set_state(EntityId entity, std::string_view name, std::string_view value)
+bool Interactions::set_state(EntityId entity, std::string_view name, std::string_view value, bool at_once)
 {
-	return impl_->set_value(entity, name, value, true, 0, 0);
+	return impl_->set_value(entity, name, value, at_once, 0, 0);
 }
 std::vector<InteractionActor> Interactions::actors() const
 {

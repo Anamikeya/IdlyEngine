@@ -70,11 +70,11 @@ entity_set {"id": 31, "component": "COMPONENT Mesh Renderer\ncolor vector 0.5 0.
 
 ## scripts
 A Lua script: a class whose functions the engine calls
-words: script, lua, class, code, door, drawer, cupboard, wardrobe, fridge, lid, hinge, gate, open, close, move, tick, callback, callbacks, event, function, logic, timer, wait, delay
+words: script, lua, class, code, gate, move, tick, callback, callbacks, event, function, logic, timer, wait, delay
 
 A script returns a table. Each entity that has the script gets its own `self`, with the properties' values and `self.entity`. The engine calls
 `start` once, `tick` 60 times a second before physics, `late_tick` after it, and the events `on_hit`, `on_trigger_enter`, `on_trigger_exit`, `on_damage`, `on_death`,
-`on_clip_event` and `on_stop`. Keep what changes in `self`; the top of the file only declares. A timer is a number in `self` that `tick` adds `dt` to.
+`on_clip_event` and `on_stop` (of interactive objects: topic `interactions`). Keep what changes in `self`; the top of the file only declares. A timer is a number in `self` that `tick` adds `dt` to.
 
 Check the text with `script_check`, save it with `script_write`, and put it on an entity with `asset_assign`: a script without one never runs.
 A script saved during Play goes on with its `self`. An error stops that instance only; `log_read` and `game_state` show it.
@@ -103,6 +103,131 @@ function Door:tick(dt)
 end
 
 return Door
+```
+
+## interactions
+Doors, drawers and other things that characters use
+words: interaction, interact, interactive, object file, door, drawer, cupboard, wardrobe, fridge, lid, hinge, open, close, use
+
+An `.object` file says what a thing is: states, parts that move, points to stand and grip, actions. An `INTERACT` line in the scene makes an entity one, with a key of its own.
+The engine outlines it, lists its actions, and has the character walk there, use its hands and let go. No tool writes these lines yet: write the files with the editor closed.
+Entity 3 is the box below by `INTERACT 3 00000000000000b0 "objects/box.object" "box" 0 0`. **Topic `seats` has a chair, `carrying` a note to take and read.** A whole small game of them is `docs/INTERACTIONS.md` in the engine's folder.
+
+Its script hears `on_interact` and `on_object_state`. A script has somebody use it with `engine.interact.use`: walking there takes many ticks. What cannot be
+done now is an answer that says why; a wrong name is an error that lists the right ones. A condition is a state: change one with `Entity:set_object_state`.
+A child that moves and has a collider needs a kinematic body.
+
+```text Assets/objects/box.object
+ENGINE_OBJECT 1
+name "Box"
+state lid shut open
+part lid "Lid"
+pose lid lid shut at 0 0 0
+pose lid lid open at 0 0 0 rot -80 0 0 time 0.6
+point front at 0 0 0.8 yaw 180
+action open "Open the box"
+  when lid shut
+  stand front
+  set lid open at 0.3
+```
+
+```text Assets/objects/box.object.meta
+version = 1
+id = 00000000000000b0
+```
+
+```lua Assets/Scripts/Box.lua
+local Box = { properties = { opened_by = "" } }
+
+function Box:on_interact(action, phase, actor)
+  if action == "open" and phase == "end" and actor.valid then self.opened_by = actor.name end
+end
+
+return Box
+```
+
+## seats
+A chair, a sofa or a bed: what a character stays in
+words: sit, sitting, chair, sofa, seat, bench, stool, bed, lie, lying, posture
+
+A seat is an interactive object (topic `interactions`) whose action is `kind stay`: `enter` leads into it, `loop` goes on until they get up, `leave` leads out.
+It needs a point to stand on before it, one where the feet are while seated, and an `exit`: free floor to get up to.
+The entity is the chair: its zero is on the floor, +Z is where one looks when seated, and what one sees are children with a scale of their own.
+Entity 6 is one by `INTERACT 6 00000000000000c1 "objects/chair.object" "chair" 0 0`.
+
+The clips are those of the character's model; without them the body only goes there. The player gets up by walking on, a script lets somebody get up with
+`engine.interact.cancel`. Several points in `stand` or `exit` are several ways: the first that is free is taken.
+`on_interact` says "loop" once they sit and "end" when they are up again.
+
+```text Assets/objects/chair.object
+ENGINE_OBJECT 1
+name "Chair"
+point before at 0 0 0.62 yaw 0
+point seat at 0 0 0.33 yaw 0
+point focus at 0 0.7 0
+action sit "Sit down"
+  kind stay
+  stand before
+  hold seat
+  posture sitting
+  enter "Sitting_Enter"
+  loop "Sitting_Idle_Loop"
+  leave "Sitting_Exit"
+  exit before
+```
+
+```text Assets/objects/chair.object.meta
+version = 1
+id = 00000000000000c1
+```
+
+## carrying
+Things to take, to read and to put down
+words: carry, take, pick up, item, items, book, read, note, letter, hold, hand, hands, put down, shelf, table
+
+What can be carried is an interactive object (topic `interactions`) with a `size` and `carry hand`; it needs no body and no collider. `uses hands` leaves the legs free: one walks and
+sits meanwhile. It is put down on a `place` of another object: `place top at 0 0.75 0 size 0.8 0.4 0.6` in a table's file is the middle of its top and the room over it.
+In the scene the thing is a child of the table: entity 8 is the note by `INTERACT 8 00000000000000c2 "objects/note.object" "note" 0 0`.
+
+`engine.interact.held` gives what is in a hand. `on_object_state` hears `seen yes` once it is read. Whoever is destroyed lays down what they carry.
+
+```text Assets/objects/note.object
+ENGINE_OBJECT 1
+name "Note"
+size 0.15 0.01 0.2
+carry hand at 0 0.02 -0.08
+carry chest at 0 -0.1 0.33 rot 45 180 0
+state seen no yes
+page "The key is under the mat."
+action take "Take the note"
+  kind take
+  when self free
+  from standing sitting
+  uses hands
+  reach 1.2
+  enter reach
+  take any at touch
+action read "Read the note"
+  kind stay
+  when self held
+  from standing sitting
+  uses hands
+  hold_at chest
+  read
+  set seen yes at 0.3
+action put "Put the note down"
+  kind put
+  when self held
+  from standing sitting
+  uses hands
+  reach 1.2
+  enter reach
+  put at touch
+```
+
+```text Assets/objects/note.object.meta
+version = 1
+id = 00000000000000c2
 ```
 
 ## properties
@@ -605,15 +730,13 @@ return Bob
 
 ## missing
 What the engine does not have, so do not look for it
-words: sit, sitting, chair, sofa, seat, crouch, carry, take, pick up, item, items, interaction, inventory, sound, audio, music, voice, menu, ui, button on screen, save game, savegame, load game, file, files, http, internet, prefab, video, navmesh, navigation, pathfinding, path
+words: crouch, inventory, sound, audio, music, voice, menu, ui, button on screen, save game, savegame, load game, file, files, http, internet, prefab, video, navmesh, navigation, pathfinding, path
 
 - **Sound:** none at all.
 - **Things on the screen from scripts:** only a message, `engine.game.announce`. No buttons, pictures or menus.
 - **Saved games:** scripts cannot write files or remember anything after the game ends. Between scenes nothing is carried over either.
 - **Files, programs and the network** from scripts: none.
-- **Sitting down, crouching, carrying things, an inventory** as something ready-made: not yet. A door, a drawer or a thing to take is a script of yours, as in the topics `scripts` and `rules`.
-  The engine plays doors, seats, lamps, things to carry and pages to read from object files already, for the player's keys and script tests; no script or tool starts them yet.
-  The behavior `pickup` is only for the first-person `player` (topic `shooter`).
+- **Crouching, and an inventory:** none. A character carries what is in its two hands (topic `carrying`). The behavior `pickup` is only for the first-person `player` (topic `shooter`).
 - **Prefabs:** copy an entity that is in the scene with `engine.spawn`.
 - **Ways round obstacles for one character:** none; only hordes find their way.
 - **Tools for making models or pictures,** and an MCP tool that brings them in (topic `models`).

@@ -130,7 +130,7 @@ end
 
 -- The engine also calls, when a script has them: late_tick(dt) after physics, on_hit(other, speed, point, normal),
 -- on_trigger_enter(other), on_trigger_exit(other), on_damage(amount, cause, point), on_death(),
--- on_clip_event(name, point) and on_stop().
+-- on_clip_event(name, point), on_interact(action, phase, actor), on_object_state(name, value, before) and on_stop().
 
 return Script
 )lua";
@@ -3917,24 +3917,39 @@ scripting::check::Checked EditorSession::script_findings(std::string_view text, 
     // Noted before the look: a change made meanwhile is then seen as one.
     *asked = {project_, content_.database() ? content_.database()->scans() : 0, project_file_time(project_), {}};
     auto names = script_names();
-    if (names.scenes.has)
-        names.scenes.has = [has = names.scenes.has, asked](std::string_view name) {
-            const bool there = has(name);
-            asked->scenes.emplace_back(name, there);
-            return there;
-        };
+    const auto note = [](scripting::check::NameList &list, std::vector<std::pair<std::string, bool>> &answers) {
+        if (list.has)
+            list.has = [has = list.has, &answers](std::string_view name) {
+                const bool there = has(name);
+                answers.emplace_back(name, there);
+                return there;
+            };
+    };
+    note(names.scenes, asked->scenes);
+    note(names.object_keys, asked->object_keys);
+    note(names.object_actions, asked->object_actions);
+    note(names.object_states, asked->object_states);
+    note(names.object_values, asked->object_values);
     return scripting::check::check_script(text, names);
 }
 bool EditorSession::script_findings_stale(const FindingsAsked &asked) const {
     if (asked.project != project_ || asked.scans != (content_.database() ? content_.database()->scans() : 0) || asked.settings != project_file_time(project_)) return true;
-    if (asked.scenes.empty()) return false;
+    if (asked.scenes.empty() && asked.object_keys.empty() && asked.object_actions.empty() && asked.object_states.empty() && asked.object_values.empty()) return false;
     const auto names = script_names();
-    return names.scenes.has && std::ranges::any_of(asked.scenes, [&](const auto &scene) { return names.scenes.has(scene.first) != scene.second; });
+    const auto differs = [](const scripting::check::NameList &list, const std::vector<std::pair<std::string, bool>> &answers) {
+        return list.has && std::ranges::any_of(answers, [&](const auto &one) { return list.has(one.first) != one.second; });
+    };
+    return differs(names.scenes, asked.scenes) || differs(names.object_keys, asked.object_keys) || differs(names.object_actions, asked.object_actions) ||
+           differs(names.object_states, asked.object_states) || differs(names.object_values, asked.object_values);
 }
 scripting::check::ProjectNames EditorSession::script_names() const {
     // As Play reads them: a project without readable settings plays with the default actions and axes.
     const auto settings = runtime::read_project_settings(project_);
-    return package::script_names(project_, content_.database() ? &*content_.database() : nullptr, packages(), settings ? settings.value().input : gameplay::InputBindings{});
+    auto names = package::script_names(project_, content_.database() ? &*content_.database() : nullptr, packages(), settings ? settings.value().input : gameplay::InputBindings{}, object_names_);
+    // A key given in the open scene counts before the scene is saved.
+    if (names.object_keys.has)
+        names.object_keys.has = [this, has = names.object_keys.has](std::string_view key) { return (!key.empty() && scene_.find_by_key(key) != 0) || has(key); };
+    return names;
 }
 std::vector<EditorSession::CheckedScript> EditorSession::check_project_scripts() const {
     std::vector<CheckedScript> scripts;

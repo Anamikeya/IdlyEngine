@@ -1698,6 +1698,10 @@ private:
 		case NameKind::Script: list = &project_.scripts; what = "script"; break;
 		case NameKind::Asset: list = &project_.assets; what = "asset"; break;
 		case NameKind::Scene: list = &project_.scenes; what = "scene"; break;
+		case NameKind::ObjectKey: list = &project_.object_keys; what = "interactive object with the key"; break;
+		case NameKind::ObjectAction: list = &project_.object_actions; what = "object file with the action"; break;
+		case NameKind::ObjectState: list = &project_.object_states; what = "object file with the state"; break;
+		case NameKind::ObjectValue: list = &project_.object_values; what = "object file with a state that can be"; break;
 		case NameKind::None: return;
 		}
 		// Inside pcall(function() ... end) a name that is not there is allowed for.

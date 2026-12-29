@@ -69,6 +69,8 @@ Result<std::unique_ptr<PlaySession>> PlaySession::start(const SceneSnapshot &sna
     setup.input = run->options_.input;
     setup.record = run->options_.record_scripts;
     setup.keep_texts = run->options_.keep_script_texts;
+    setup.interactions = run->interactions_.get();
+    setup.chooser = run->chooser_.get();
     if (run->interactions_) setup.removing = [raw = run.get()](EntityId id) { raw->interactions_->removing(id); };
     // What scripts read of the animation graphs (Milestone 11): the run's animation system as it stands.
     setup.graphs = [raw = run.get()](EntityId id) { return raw->graph_view(id); };

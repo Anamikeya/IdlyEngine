@@ -1303,6 +1303,23 @@ Done, not tried on the phone. The folder is read, standing and seated, with its 
 - **Tests:** 23 more, and four of the proof's script tests; all 1720 pass with no compiler warning on Windows or Android (built, not run on the phone). 3a's checks for joints and furniture have a round with reading too. Nine parts broken on purpose, all noticed.
 - **Not tried:** the phone, and how it looks moving: seen in stills only.
 
+### Slice 4, 2026-12-30: scripts
+
+Done. Scripts hear what is done with a thing, change its states and have characters use things; and one document says how to make a thing from nothing. How to: `docs/INTERACTIONS.md`; the functions: `docs/SCRIPTING.md`, "Interactive objects"; figures: `docs/evidence/m14-scripts/`.
+
+- **Every target of the row is met.** A request made in `tick` takes the first step of the walk, and tells "begin", in that tick. The document is a whole small project (a cabinet that is locked until a note is read, a chair, somebody who shuts what was left open): a test writes its files out, plays its three script tests, with boxes and with the mannequin, and plans its package. No finding on the shipped scripts.
+- **Refusals and mistakes:** what cannot be done now is an answer with a reason and a sentence that names what is missing; a wrong name, or an entity that is no such thing, is an error that lists what there is. One for nil says where it comes from.
+- **Nobody stays held:** a script that fails, destroys the thing or the character, cancels or asks for more, in every callback of a chair; one stopped in the debugger, also when its tick is given up there.
+- **An old fault mended:** since Milestone 6 a script could not destroy what has children: the whole removal of that tick failed with "Entity does not exist". Now all of it goes, and what a destroyed character carried is laid down. The review found it; the first tests used things of one entity.
+- **Costs:** 300 changes of state with their 300 callbacks 0.88 ms a tick, `can` 5.8 us (Ryzen 7 5800X, other programs at 34 to 53 %).
+- **Added to 2.7:** `engine.interact.find(key)`, without which a script could not get at a thing by its key. `can` and `use` give three values, and `use` begins at once when asked in `tick`. An action that comes `first` has its own begin and end. "end" also comes when somebody is called away after the change was made: the door is open, the note in the hand. A refusal says so when it is what comes `first` that cannot be done. What callbacks change is told in the next tick, so two things that change each other never keep a tick from ending.
+- **Differs from 2.7:** its example sets the lock in `start`. That comes again after each load, over what was remembered, so the document puts start values into the `INTERACT` record.
+- **The checker** knows keys, actions, states and values, by reading the object files' and scenes' own lines. It does not know which object a name is asked of: an action that only another object has passes.
+- **Guide:** the topics `interactions`, `seats` and `carrying`, each with an object file to copy that a test plays, and a line for each function: an agent in a game's project has the guide, not the engine's documents. Doors, seats and things to take lead there now, no longer to `scripts` or `missing`.
+- **Left:** no tool writes an `INTERACT` record yet (5b), nor shows one in the editor (5a). The proof's room has no script of its own.
+- **Tests:** 36 more; all 1756 pass with no compiler warning on Windows or Android (built, not run on the phone). Existing cases that follow the change: the guide's questions about doors and seats, its number of topics, and the test of the stubs, which now looks at every value a function gives. Of five parts broken on purpose three were noticed at once; one had no test and got one; the last, looking again for new things in `find`, makes no difference today, since a copy has no key.
+- **Not tried:** the phone, and how the document's room looks moving: two stills with the mannequin only.
+
 **Not checked while drafting:** everything marked reasoned; the seat, grip and point numbers of the examples (only the drawer's reach was worked out from the clips); the
 encoder's speed and quality; what is really inside the paid clip libraries, and whether the second library's joints have our mannequin's names; and
 the lines Milestone 13's debugger is changing now. (Slice 0 has since measured which formats the phone and the PC offer, what the outline costs on the phone and how much memory one app may use there, and slice 1b where the lean of `PickUp_Table` is: above.)

@@ -223,6 +223,8 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
   kinds alike, let go only where they fit (`ScenePhysics::character_fits`); a posture's height for both cameras, a cone
   for the first-person look [M14].
 - Lua `engine.character` [M10], `engine.game.controlled()` [M14].
+- Interactive objects from scripts: `engine.interact` (`use`, `can`, `cancel`, `current`, `target`, `held`, `find`, `suspend`, `resume`), `Entity:object_state` and
+  `set_object_state`, and the callbacks `on_interact` and `on_object_state`; the checker knows keys, actions, states and values. How to make one from nothing: [INTERACTIONS.md](INTERACTIONS.md) [M14].
 - `ThirdPersonCamera` and the `third_person_camera` behavior: orbit with pitch limits, shoulder swap, smoothed
   pivot, sphere-swept spring arm, drift round behind [M10]. `set_angles`, `set_distance` (capped at 1000 m),
   `Game::set_third_person_target`, Lua `engine.camera` (14 functions, degrees) [M11].

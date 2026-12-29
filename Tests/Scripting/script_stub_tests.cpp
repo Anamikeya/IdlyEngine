@@ -626,9 +626,13 @@ ENGINE_TEST(functions_give_what_their_stubs_say)
 		std::vector<Try> silent;
 		for (const ApiFunction* function : engine_functions(api)) {
 			const std::string body = "return " + call(function->name, right_arguments(api, function->signature.params));
-			ENGINE_CHECK(function->returns.size() <= 1);
 			if (function->returns.empty()) silent.push_back({function->name, body});
-			else add(function->name, body, function->returns[0]);
+			else add(function->name, function->returns.size() == 1 ? body : "return (" + body.substr(7) + ")", function->returns[0]);
+			// Each of several values, and no more of them than the stub says.
+			for (std::size_t i = 1; i < function->returns.size(); ++i)
+				add(function->name + '#' + std::to_string(i + 1), "return (select(" + std::to_string(i + 1) + ", " + body.substr(7) + "))", function->returns[i]);
+			if (function->returns.size() > 1)
+				silent.push_back({function->name, "assert(select('#', " + body.substr(7) + ") == " + std::to_string(function->returns.size()) + ")"});
 		}
 		for (const Owner& owner : api.owners) {
 			if (owner.kind != Owner::Kind::Type) continue;
@@ -649,7 +653,7 @@ ENGINE_TEST(functions_give_what_their_stubs_say)
 		if (type.nil && !type.any && !nil_seen.contains(name)) engine::test::report_failure(__FILE__, __LINE__, name + " is never nil");
 	};
 	for (const ApiFunction* function : engine_functions(api))
-		if (!function->returns.empty()) check_nil(function->name, function->returns[0]);
+		for (std::size_t i = 0; i < function->returns.size(); ++i) check_nil(function->name + (i ? '#' + std::to_string(i + 1) : ""), function->returns[i]);
 	for (const Owner& owner : api.owners)
 		if (owner.kind == Owner::Kind::Type || owner.kind == Owner::Kind::Shape)
 			for (const auto& [name, member] : owner.members) check_nil(owner.name + "." + name, member.type);

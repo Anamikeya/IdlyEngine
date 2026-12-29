@@ -107,6 +107,8 @@ their tick's budget, those a tick skipped go first: see "The sandbox").
 | `on_damage(amount, cause, point)` | This entity's health was hurt: cause `"weapon"`, `"impact"`, `"script"` or `"horde"` |
 | `on_death()` | Its health ran out. The entity may already be gone, so this should not use `self.entity` |
 | `on_clip_event(name, point)` | Its animation crossed a clip event, such as a footstep, at `point`. At most 1,024 clip events are heard a tick, for all animators together: past that the oldest are dropped, and the run says so once among its issues (1,100 animators stepping together cross 1,100 events in one tick: 76 are dropped; 1,000 are all heard) |
+| `on_interact(action, phase, actor)` | A character does something with this interactive object: `phase` is `"begin"`, `"loop"` (it stays in it now), `"end"` (it was done, also when it was broken off after its change) or `"cancelled"` (Milestone 14; "Interactive objects") |
+| `on_object_state(name, value, before)` | A state of this interactive object or character has changed, whoever changed it |
 | `on_stop()` | Play is stopping |
 
 A collision or sensor event is not passed on when the game removed one of its two entities in the same tick, as the
@@ -139,7 +141,7 @@ error at that line; `entity.valid` says whether it is still there.
 | `world_position` | In the world; can be set |
 | `world_rotation` | Read only |
 | `parent`, `children()` | `nil` for no parent |
-| `destroy()` | Removes it and what is under it, at the end of the phase |
+| `destroy()` | Removes it and what is under it, at the end of the phase. What a character carries is not removed with them but laid down |
 | `velocity` | Its body's speed and direction, `nil` without one; can be set on one that moves |
 | `dynamic` | It has a body that physics moves |
 | `apply_impulse(impulse[, point])` | A push in N·s, at its position or a world point |
@@ -247,6 +249,27 @@ a game may load one too. The last call in a tick wins.
 The editor's Play and the player run a game the same way, tick for tick, scene loads included, so what plays in one plays
 in the other.
 
+### Interactive objects
+
+What characters do with chairs, doors and things to carry (Milestone 14). How to make such a thing, with its scripts, from nothing: [INTERACTIONS.md](INTERACTIONS.md).
+
+| | |
+|---|---|
+| `engine.interact.use(actor, object, action)` | The character does it: walks there, and all that follows. `true`, or `false`, why not (`"unavailable"`, `"not_clear"`, `"in_use"`, `"busy"`, `"hands_full"`, `"no_room"`, `"too_far"`) and what is missing, for you to read. Begins in this tick when asked in `tick`, else in the next |
+| `engine.interact.can(actor, object, action)` | The same answer, and nothing is begun |
+| `engine.interact.cancel(actor)` | Ends what it does with body and hands: it gets up, or stops. `false` when it did nothing |
+| `engine.interact.current(actor[, "body" or "hands"])` | What it does now: `object`, `action`, `step` (`"approach"`, `"align"`, `"enter"`, `"loop"`, `"leave"`), `posture`, `leaving`; `nil` for nothing |
+| `engine.interact.held(actor[, "left" or "right"])` | The thing in a hand, or `nil` |
+| `engine.interact.target()` | The thing the player's list is about now, or `nil` |
+| `engine.interact.suspend(reason)`, `resume(reason)` | No list and no outline until every reason was given back, or the scene ends |
+| `engine.interact.find(key)` | The object with this key, or `nil` |
+| `entity:object_state(name)` | A state of an interactive object or a character, now |
+| `entity:set_object_state(name, value[, at_once])` | Changes one. Its parts take their time, or are there at once with `true` |
+
+An `actor` is a character: `engine.game.controlled()`, or any entity with a `character_mover`. What cannot be done now is an answer; what never could, an action or a state that the
+object's file does not have, an entity that is no object or no character, is an error that lists what there is. At most 4,096 things that happened to objects are told of in a tick; the
+run says so among its issues if there were more. Two callbacks that change each other's states go on for ever, one change a tick: the tick itself always ends.
+
 ## The shooter's scripts
 
 The Physics Shooter sample has five, in `Samples/PhysicsShooter/Assets/Scripts`, to read and copy:
@@ -294,7 +317,7 @@ blocks a save, Play or a package. They are shown:
 
 - **in the Script Editor**, a moment after you stop typing: a list above the text, whose rows go to the place, and amber
   lines. A line with an error too is red. The text is checked again within about a second when what the project has changes: an action or axis in `Game.project`, a
-  script or asset made, renamed or deleted, or a scene the script names. A script or asset that another program adds counts after **Rescan** in the Asset Browser;
+  script or asset made, renamed or deleted, a scene the script names, or an object file or a key in a scene when it names an action, state, value or key. A script or asset that another program adds counts after **Rescan** in the Asset Browser;
 - **in the Message Log when Play or Simulate starts:** one line with the number of warnings in the scripts that run then, the modules they require included, and the
   first of them. Hints are not counted, and Restart does not say it again;
 - **over MCP:** `script_check` and `script_write` give them for one text, `scripts_check` for the whole project (`docs/MCP.md`);
@@ -309,7 +332,7 @@ blocks a save, Play or a package. They are shown:
 | `missing-parameter`, `redundant-parameter`, `param-type-mismatch` | Too few or too many arguments, or one of the wrong type. A whole number is needed for `points`, `rounds` and `count`, and `10 / 2` is a fraction to Lua: write `10 // 2` or `math.floor` |
 | `method-call` | `.` written for `:` (`self.entity.destroy()`), the reverse (`engine.game:win()`), or a field called (`entity:name()`) |
 | `near-callback` | A function whose name is nearly one the engine calls: `on_triger_enter`, `Tick` |
-| `unknown-name` | A script, asset, scene, action or axis, written out in the call, that the project does not have. Not inside a function given to `pcall` |
+| `unknown-name` | A script, asset, scene, action or axis, written out in the call, that the project does not have. Of interactive objects: a key no scene has, and an action, state or value that no object file has (which object it is asked of is not known, so one that another object has passes). Not inside a function given to `pcall` |
 | `unset-field` (a hint) | A field of `self` that the script reads and never sets |
 
 To silence a line, write `---@diagnostic disable-next-line: <code>` above it (several codes with commas, or none for
@@ -366,7 +389,7 @@ text only, and `require` finds only the project's scripts. Each script has its o
   instructions in this tick, ... of them in this call; the calls left in this tick are skipped; the most this tick:
   entity 5 (/Game/Scripts/Spawner), 9800000 instructions"). Its own instance only crossed the line, so it is **not**
   disabled. The calls left in that tick are skipped without an error: a skipped `start`, `on_hit`, trigger,
-  `on_damage`, `on_death` or `on_clip_event` comes the next tick, in order, before anything new (at most 4,096 wait;
+  `on_damage`, `on_death`, `on_clip_event`, `on_interact` or `on_object_state` comes the next tick, in order, before anything new (at most 4,096 wait;
   past that they are dropped and the Message Log says so); a skipped `tick` or `late_tick` is simply missed. In `tick`
   and `late_tick` the instances a tick skipped, and the one stopped, go first the next tick, so while the scripts keep
   running over, each still gets its turn. A script's top level (loading or hot reloading it, or the first `engine.spawn` of it) is spared the

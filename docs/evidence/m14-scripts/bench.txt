@@ -1,0 +1,6 @@
+300 things with a script each, 3000 ticks, median of 7 rounds (least to most), ms a tick
+nothing                        0.2657 (0.2051 to 0.2864)  over nothing: +0.0000
+can, 30 a tick                 0.4407 (0.3655 to 0.4447)  over nothing: +0.1750
+object_state, 300 a tick       0.3820 (0.3324 to 0.4264)  over nothing: +0.1163
+set_object_state, 1 a tick     0.2505 (0.2239 to 0.2606)  over nothing: -0.0151
+set_object_state, 300 a tick   1.1449 (1.1207 to 1.1767)  over nothing: +0.8792

@@ -450,6 +450,84 @@ ENGINE_TEST(the_physics_shooters_script_tests_pass) { all_pass(shooter, 4); }
 ENGINE_TEST(the_interaction_proofs_script_tests_pass) { all_pass(GAMEENGINE_PROOF_PROJECT, 10); }
 #endif
 
+// docs/INTERACTIONS.md is a whole project in pieces, a file under the bold path above it: written out, it must play as it says.
+ENGINE_TEST(the_examples_in_interactions_md_are_played)
+{
+	std::ifstream in(root / "docs" / "INTERACTIONS.md", std::ios::binary);
+	const std::string doc((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+	const fs::path folder = fs::temp_directory_path() / "engine-script-tests-interactions-md";
+	fs::remove_all(folder);
+	std::string path, body, looks; // `looks`: the records of "Making it look right".
+	bool inside = false, mine = false, records = false;
+	std::size_t files = 0, objects = 0, scripts = 0;
+	std::istringstream lines(doc);
+	for (std::string line; std::getline(lines, line);) {
+		if (!line.empty() && line.back() == '\r') line.pop_back();
+		if (line.starts_with("```")) {
+			if (inside && mine) {
+				ENGINE_CHECK(!fs::exists(folder / path)); // Each file once, and whole.
+				write(folder / path, body);
+				++files;
+				objects += path.ends_with(".object");
+				scripts += path.ends_with(".lua");
+			}
+			if (inside && records) looks += body;
+			inside = !inside;
+			mine = inside && !path.empty();
+			records = inside && line == "```scene";
+			if (inside && path.empty()) ENGINE_CHECK(records || line == "```powershell"); // What is no file is a command, or records.
+			if (!inside) path.clear();
+			body.clear();
+		} else if (inside) {
+			body += line + "\n";
+		} else if (line.starts_with("**`") && line.find("`**", 3) != std::string::npos) {
+			path = line.substr(3, line.find("`**", 3) - 3);
+		}
+	}
+	ENGINE_CHECK(!inside);
+	ENGINE_CHECK(files >= 15 && objects >= 4 && scripts >= 3);
+	all_pass(folder, 3);
+	// Its scene and objects fit together, and the checker has nothing against its scripts.
+	const auto settings = runtime::read_project_settings(folder);
+	ENGINE_REQUIRE(static_cast<bool>(settings));
+	const auto plan = package::plan_cook(folder, settings.value());
+	ENGINE_CHECK(plan.ok());
+	for (const auto& script : plan.script_findings)
+		for (const auto& finding : script.checked.findings) engine::test::report_failure(__FILE__, __LINE__, script.path + ": " + finding.message);
+
+	// The same with people for the boxes, by the steps of "Making it look right": the document's own lines and counts.
+	const auto assets = root / "Samples" / "InteractionProof" / "Assets";
+	for (const char* file : {"objects/mannequin.object", "Animation/Proof.animgraph"})
+		for (const char* end : {"", ".meta"}) {
+			fs::create_directories((folder / "Assets" / file).parent_path());
+			fs::copy_file(assets / (std::string(file) + end), folder / "Assets" / (std::string(file) + end));
+		}
+	fs::create_directories(folder / "Assets" / "models");
+	for (const char* file : {"Mannequin.glb", "Mannequin.glb.meta"}) fs::copy_file(shooter / "Assets" / "models" / file, folder / "Assets" / "models" / file);
+	std::ifstream old(folder / "Scenes" / "room.scene", std::ios::binary);
+	std::string scene;
+	const auto told = [&](const std::string& start) { // "`ENGINE_SCENE 8 19 16`" of the steps.
+		const auto at = doc.find("`" + start, doc.find("## Making it look right"));
+		ENGINE_REQUIRE(at != std::string::npos);
+		return doc.substr(at + 1, doc.find('`', at + 1) - at - 1);
+	};
+	for (std::string line; std::getline(old, line);) {
+		if (line.starts_with("ENGINE_SCENE ")) line = told("ENGINE_SCENE ");
+		if (line.starts_with("COMPONENTS ")) line = told("COMPONENTS ");
+		bool out = false;
+		for (const char* gone : {"ENTITY 15", "MESH 15", "ENTITY 17", "MESH 17"}) {
+			ENGINE_CHECK_EQ(told(gone), std::string(gone));
+			out = out || line.starts_with(std::string(gone) + " ");
+		}
+		if (!out) scene += line + "\n";
+	}
+	old.close();
+	ENGINE_CHECK_EQ(std::ranges::count(looks, '\n'), std::ptrdiff_t(8));
+	write(folder / "Scenes" / "room.scene", scene + looks);
+	all_pass(folder, 3);
+	fs::remove_all(folder);
+}
+
 ENGINE_TEST(no_pack_holds_a_test)
 {
 	for (const auto& project : {third_person, shooter}) {

@@ -149,7 +149,7 @@ std::string first_line(const std::string &text) { return text.substr(0, text.fin
 ENGINE_TEST(the_guide_s_texts_are_read_whole_and_its_answers_are_short)
 {
 	for (const auto &what : guide::problems()) problem(what);
-	ENGINE_CHECK_EQ(guide::topics().size(), std::size_t(27));
+	ENGINE_CHECK_EQ(guide::topics().size(), std::size_t(30));
 	std::map<std::string, std::string> meant;
 	for (const auto &topic : guide::topics()) {
 		if (topic.about.empty() || topic.about.size() > 80) problem(topic.name + ": its line in the list");
@@ -259,6 +259,14 @@ ENGINE_TEST(every_name_in_an_answer_exists)
 		{"self.entity", {"docs/lua/engine.lua", "---@field entity Entity"}},
 		{"self.<name>", {"docs/lua/engine.lua", "---@field properties"}},
 		{"door.script.open", {"docs/lua/engine.lua", "---@field script"}},
+		{".object", {"docs/architecture/006-scene-format.md", "## Object files"}},
+		{"INTERACT", {"Engine/Scene/src/Serialization.cpp", "\"INTERACT \""}},
+		{"INTERACT 3 00000000000000b0 \"objects/box.object\" \"box\" 0 0", {"Tests/Editor/agent_guide_tests.cpp", "the_topics_examples_work_as_written"}}, // Played there.
+		{"INTERACT 6 00000000000000c1 \"objects/chair.object\" \"chair\" 0 0", {"Tests/Editor/agent_guide_tests.cpp", "the_topics_examples_work_as_written"}}, // Played there.
+		{"INTERACT 8 00000000000000c2 \"objects/note.object\" \"note\" 0 0", {"Tests/Editor/agent_guide_tests.cpp", "the_topics_examples_work_as_written"}}, // Played there.
+		{"place top at 0 0.75 0 size 0.8 0.4 0.6", {"Tests/Editor/agent_guide_tests.cpp", "the_topics_examples_work_as_written"}}, // Played there.
+		{"place", {"Engine/Assets/src/object_file.cpp", "\"place\""}},
+		{"docs/INTERACTIONS.md", {"docs/INTERACTIONS.md", "**`Assets/objects/cabinet.object`**"}},
 		{"(a.world_position - b.world_position):length()", {"docs/lua/engine.lua", "function Vec3:length("}},
 		{"param speed float 0 from character.speed", {"Templates/ThirdPerson/Project/Assets/Animation/Character.animgraph", "param speed float 0 from character.speed"}},
 		{"*.effect", {"Engine/Assets/src/asset_database.cpp", "\".effect\""}},
@@ -320,6 +328,10 @@ ENGINE_TEST(every_name_in_an_answer_exists)
 			if (name.starts_with("BEHAVIOR ") && behaviors.contains(rest)) continue;
 			if (std::ranges::any_of(blocks, [&](const auto &block) { // "distance n 4", of the topic's own script.
 				    return block.language == "lua" && has(block.text, "\n    " + first + " = ") && rest.size() > 2 && std::string_view("nbtvcea").find(rest[0]) != std::string_view::npos && rest[1] == ' ';
+			    }))
+				continue;
+			if (std::ranges::any_of(blocks, [&](const auto &block) { // "kind stay", of the topic's own object file.
+				    return block.text.starts_with("ENGINE_OBJECT 1\n") && (has(block.text, "\n" + name + " ") || has(block.text, " " + name + " ") || has(block.text, " " + name + "\n"));
 			    }))
 				continue;
 			if (name.starts_with("engine_player.exe") || name.starts_with("engine_editor.exe") || name.starts_with("--")) continue; // Switches: below, with those in the examples.
@@ -414,13 +426,13 @@ ENGINE_TEST(what_is_asked_finds_its_answer)
 	ENGINE_CHECK(has(guide::answer("undo", {}), "\nAlso an MCP tool: `undo`\n"));
 	ENGINE_CHECK(has(guide::answer("trigger", {}), "- `Entity:trigger(name: string)`"));
 	// A question.
-	for (const auto &[asked, topic] : std::vector<std::pair<std::string, std::string>>{{"how do I open a door", "scripts"}, {"notice when the player enters a zone", "triggers"},
-			 {"make a wooden material", "materials"}, {"play a sound", "missing"}, {"take a picture without a window", "headless"}, {"my script does nothing, find the error", "debugging"}, {"write a test for my script", "tests"}, {"sit on a chair", "missing"}, {"collision between player and wall", "physics"},
+	for (const auto &[asked, topic] : std::vector<std::pair<std::string, std::string>>{{"how do I open a door", "interactions"}, {"notice when the player enters a zone", "triggers"},
+			 {"make a wooden material", "materials"}, {"play a sound", "missing"}, {"take a picture without a window", "headless"}, {"my script does nothing, find the error", "debugging"}, {"write a test for my script", "tests"}, {"sit on a chair", "seats"}, {"collision between player and wall", "physics"},
 			 {"many trees", "instances"}, {"which key is pressed", "input"}, {"package the game for windows", "packaging"}, {"smoke from a chimney", "effects"}, {"walk animation blend", "animation"},
 			 // Words of a house, and of what stands in it.
-			 {"open a drawer", "scripts"}, {"a cupboard with a lid", "scripts"}, {"wait five seconds", "scripts"}, {"turn on a lamp", "lights"}, {"switch the light off", "lights"}, {"the shadow is missing", "lights"},
+			 {"open a drawer", "interactions"}, {"a cupboard with a lid", "interactions"}, {"wait five seconds", "scripts"}, {"turn on a lamp", "lights"}, {"switch the light off", "lights"}, {"the shadow is missing", "lights"},
 			 {"import a model", "models"}, {"where do I put a glb file", "models"}, {"teleport the player", "characters"}, {"climb stairs", "characters"}, {"which way does the character face", "characters"},
-			 {"a platform that moves up and down", "behaviors"}, {"take a book from the shelf into the inventory", "missing"}, {"sit on the sofa", "missing"}, {"pick up an item", "missing"}, {"open the fridge", "scripts"}, {"build a room with walls", "entities"}, {"enemy with a gun", "shooter"}})
+			 {"a platform that moves up and down", "behaviors"}, {"take a book from the shelf into the inventory", "carrying"}, {"sit on the sofa", "seats"}, {"pick up an item", "carrying"}, {"open the fridge", "interactions"}, {"an inventory", "missing"}, {"a sliding gate", "scripts"}, {"build a room with walls", "entities"}, {"enemy with a gun", "shooter"}})
 		if (!has(guide::answer(asked, {}), "\n# " + topic + ":")) problem("\"" + asked + "\" is answered with \"" + first_line(guide::answer(asked, {})) + "\"");
 }
 
@@ -489,6 +501,7 @@ ENGINE_TEST(every_line_of_lua_is_checked_and_runs)
 {
 	const Scratch scratch("lua");
 	write(scratch.project / "Assets/effects/puff.effect", "ENGINE_EFFECT 1\nburst 5\n");
+	write(scratch.project / "Assets/objects/line.object", "ENGINE_OBJECT 1\nname \"Box\"\nstate lid shut open\npoint front at 0 0 0.8 yaw 180\naction open \"Open\"\n  stand front\n  set lid open at 0.3\n");
 	write(scratch.project / "Assets/Animation/Mood.animgraph", "ENGINE_ANIMGRAPH 1\nparam mood float 0\nstart idle\nstate idle clip \"Idle_Loop\"\n");
 	EditorSession s;
 	ENGINE_REQUIRE(s.open_project(scratch.project));
@@ -516,9 +529,18 @@ ENGINE_TEST(every_line_of_lua_is_checked_and_runs)
 	call("entity_create", R"({"name":"Target","position":[-8,1,0],"components":["COMPONENT Collider\n","BEHAVIOR health\nmax 50\n"]})");
 	call("entity_create", R"({"name":"Spawner","position":[9,0,-9],"mesh":"none","components":["BEHAVIOR horde_spawner\n"]})");
 
+	const auto box = std::stoull(id_of(call("entity_create", R"({"name":"Box","position":[-8,0,8],"mesh":"none"})")));
+	const auto assets = s.assets();
+	const auto kind = std::ranges::find(assets, "objects/line.object", &assets::AssetMetadata::path);
+	ENGINE_REQUIRE(kind != assets.end());
+	InteractComponent interact;
+	interact.object = {kind->id.value, kind->path};
+	interact.key = "box";
+	ENGINE_REQUIRE(s.execute(commands::Command(commands::SetInteract{EntityId(box), interact}))); // No tool gives one yet.
+
 	// How the engine calls each event, for the lines that define one.
 	const std::map<std::string, std::string> events{{"start", ""}, {"tick", "1 / 60"}, {"late_tick", "1 / 60"}, {"on_hit", "self.entity, 5, Vec3(), Vec3(0, 1, 0)"}, {"on_trigger_enter", "self.entity"},
-		{"on_trigger_exit", "self.entity"}, {"on_damage", "10, \"weapon\", Vec3()"}, {"on_death", ""}, {"on_clip_event", "\"footstep\", Vec3()"}, {"on_stop", ""}};
+		{"on_trigger_exit", "self.entity"}, {"on_damage", "10, \"weapon\", Vec3()"}, {"on_death", ""}, {"on_clip_event", "\"footstep\", Vec3()"}, {"on_interact", "\"open\", \"end\", self.entity"}, {"on_object_state", "\"door\", \"open\", \"closed\""}, {"on_stop", ""}};
 	std::size_t ran = 0;
 	bool first = true;
 	for (const auto &name : guide::lua_names()) {
@@ -535,7 +557,7 @@ ENGINE_TEST(every_line_of_lua_is_checked_and_runs)
 		// The line itself must use the name: `.yaw`, `:play`, `Vec3(`. A RaycastHit is what engine.raycast gives, and a class has its properties.
 		const auto separator = name.name.find_last_of(".:");
 		const auto last = name.name.substr(separator + 1);
-		const bool used = name.name == "RaycastHit" ? has(name.example, "engine.raycast(") : name.name == "EngineScript.properties" ? has(name.example, "{ properties = {") :
+		const bool used = name.name == "RaycastHit" ? has(name.example, "engine.raycast(") : name.name == "Interaction" ? has(name.example, "engine.interact.current(") : name.name == "EngineScript.properties" ? has(name.example, "{ properties = {") :
 			separator == std::string::npos ? has(name.example, last + "(") : has(name.example, "." + last) || has(name.example, ":" + last);
 		if (!used) problem("the example of " + name.name + " does not use it: " + name.example);
 		const auto checked = call("script_check", remote::to_json(Json::object({{"asset", "Scripts/Line.lua"}, {"text", script}})));
@@ -780,7 +802,7 @@ ENGINE_TEST(the_topics_examples_work_as_written)
 					problem(topic.name + " has an example in " + block.language);
 				}
 			}
-		ENGINE_CHECK((written == std::set<std::string>{"Door.lua", "Sign.lua", "Zone.lua", "Follower.lua", "Zoom.lua", "Treasure.lua", "Bob.lua", "Note.lua", "Lamp.lua"}));
+		ENGINE_CHECK((written == std::set<std::string>{"Door.lua", "Sign.lua", "Zone.lua", "Follower.lua", "Zoom.lua", "Treasure.lua", "Bob.lua", "Note.lua", "Lamp.lua", "Box.lua"}));
 		// The ids the examples speak of are those they made.
 		for (const auto &[id, name] : std::vector<std::pair<int, std::string>>{{8, "Player"}, {31, "Door"}, {32, "Heavy crate"}, {33, "Lamp"}, {34, "Lift"}, {35, "Barrel"}, {37, "Posts"}})
 			ENGINE_CHECK(has(assistant.call("entity_get", "{\"id\":" + std::to_string(id) + "}"), "\"name\":\"" + name + "\""));
@@ -835,6 +857,32 @@ return Hand
 		ENGINE_CHECK_EQ(std::ranges::count(values, '\n'), std::ptrdiff_t(8));
 		assistant.call("entity_set", remote::to_json(Json::object({{"id", std::int64_t(std::stoll(sign))}, {"component", script_line + values}})));
 		assistant.call("scene_save");
+
+		// The box, the chair and the note of the topics on interactive objects, by their own lines for the scene; the table by its `place`.
+		const auto quoted_in = [&](const std::string &topic, const std::string &start) {
+			std::string topic_prose;
+			blocks_of(std::ranges::find(guide::topics(), topic, &guide::Topic::name)->text, &topic_prose);
+			for (const auto &value : in_backticks(topic_prose))
+				if (value.starts_with(start)) return value;
+			problem(topic + " has no line " + start);
+			return std::string();
+		};
+		const std::string box_line = quoted_in("interactions", "INTERACT 3 "), chair_line = quoted_in("seats", "INTERACT 6 "), note_line = quoted_in("carrying", "INTERACT 8 ");
+		write(project / "Assets/objects/table.object", "ENGINE_OBJECT 1\nname \"Table\"\n" + quoted_in("carrying", "place top ") + "\n");
+		write(project / "Assets/objects/table.object.meta", "version = 1\nid = 00000000000000c3\n");
+		const auto id_in = [&](const std::string &asset) {
+			const auto meta = file_text(project / "Assets" / (asset + ".meta"));
+			const auto at = meta.find("id = ");
+			ENGINE_REQUIRE(at != std::string::npos);
+			return meta.substr(at + 5, 16);
+		};
+		ENGINE_REQUIRE(!box_line.empty());
+		const std::string solid = " 0.5 0.5 1000 0.6 0 0 0 18446744073709551615 18446744073709551615\n";
+		write(project / "Scenes/box.scene", "ENGINE_SCENE 8 10 9\nENTITY 1 0 \"Floor\" 0 -0.5 0 0 0 0 1 1 1 1\nENTITY 2 0 \"Player\" 0 0 3 0 1 0 0 1 1 1\nENTITY 3 0 \"Box\" 0 0 0 0 0 0 1 1 1 1\n"
+			"ENTITY 4 3 \"Lid\" 0 0.5 -0.2 0 0 0 1 1 1 1\nENTITY 5 0 \"Eye\" 0 2 6 0 0 0 1 1 1 1\nENTITY 6 0 \"Chair\" -2 0 0 0 0 0 1 1 1 1\n"
+			"ENTITY 7 0 \"Table\" 2 0 0 0 0 0 1 1 1 1\nENTITY 8 7 \"Note\" 0 0.757 0.15 0 0 0 1 1 1 1\nENTITY 9 7 \"Table Block\" 0 0.375 0 0 0 0 1 0.8 0.75 0.6\nCOMPONENTS 12\nCOLLIDER 1 box 0 0 0 0 0 0 1 10 0.5 10" + solid +
+			"BODY 2 kinematic 0 0 0 0 0 0 0 0 1 0 0 0\nCOLLIDER 2 capsule 0 0.9 0 0 0 0 1 0.5 0.5 0.5 0.3 0.6 1000 0.6 0 0 0 18446744073709551615 18446744073709551615\nBEHAVIOR 2 character_mover 0\n" + box_line + "\n" + chair_line + "\n" + note_line +
+			"\nINTERACT 7 00000000000000c3 \"objects/table.object\" \"table\" 0 0\nCOLLIDER 9 box 0 0 0 0 0 0 1 0.5 0.5 0.5" + solid + "SCRIPT 3 " + id_in("Scripts/Box.lua") + " \"Scripts/Box.lua\" 0\nCAMERA 5 60 0.05 300 1\nBEHAVIOR 5 third_person_camera 0\n");
 
 		write(project / "Tests/examples.test", R"(test "The sign's reader is the player, and its text is the entity's own"
 tick 2: expect "Sign" script text is "Hello"
@@ -900,6 +948,29 @@ scene "Scenes/room.scene"
 tick 1: expect "Crate" y below 0.6 within 120 ticks
 tick 120: expect "Crate" y above 0.4
 tick 120: expect log has no "Content:"
+
+test "The box is opened, and its script knows who did it"
+scene "Scenes/box.scene"
+tick 5: use "box" open
+tick 5: expect object "box" lid is open within 300 ticks
+tick 5: expect "Box" script opened_by is "Player" within 400 ticks
+
+test "One sits down on the chair, and gets up again"
+scene "Scenes/box.scene"
+tick 5: use "chair" sit
+tick 5: expect actor posture is sitting within 400 ticks
+tick 400: press MoveForward
+tick 400: expect actor posture is standing within 200 ticks
+
+test "The note is taken, read and put down"
+scene "Scenes/box.scene"
+tick 5: use "note" take
+tick 5: expect actor left_hand is note within 400 ticks
+tick 420: use "note" read
+tick 420: expect object "note" seen is yes within 100 ticks
+tick 530: interact leave
+tick 560: use "note" put
+tick 560: expect actor left_hand is none within 200 ticks
 )");
 		// One call plays as many as fit in its time; the next begins where it left off.
 		std::int64_t passed = 0;
@@ -914,7 +985,7 @@ tick 120: expect log has no "Content:"
 			const Json *next = read.value().find("next_cursor");
 			from = next ? next->as_integer() : std::nullopt;
 		}
-		ENGINE_CHECK_EQ(passed, std::int64_t(16)); // The template's five, one of the topic `tests`, and the ten above.
+		ENGINE_CHECK_EQ(passed, std::int64_t(19)); // The template's five, one of the topic `tests`, and the thirteen above.
 		ENGINE_CHECK(has(names, "E opens the door, and it stays open"));
 		assistant.call("play");
 		assistant.call("pause");

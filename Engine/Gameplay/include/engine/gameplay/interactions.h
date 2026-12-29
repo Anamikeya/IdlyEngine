@@ -63,6 +63,25 @@ struct InteractionAnswer {
 	explicit operator bool() const noexcept { return refusal == InteractionRefusal::None; }
 };
 
+// Something that happened, for scripts (slice 4), in the order it did. Every Begin is followed by one End or one Cancelled of the
+// same action, however it ends; `first`'s action has its own, before those of the one it comes before.
+struct InteractionEvent {
+	enum class What : std::uint8_t {
+		Begin,     // An action was begun: the character sets out.
+		Loop,      // A `stay` has come to where it stays: they sit.
+		End,       // It is over and was done, and the character is free of it: also one that was broken off once all it changes was
+		           // changed, or the thing was in the hand or put down; a `stay` that was left after its Loop.
+		Cancelled, // It is over and was not done: broken off before that, or its part went back.
+		State,     // A state has another value.
+	};
+	What what = What::Begin;
+	EntityId object = 0;
+	EntityId actor = 0;        // Not of a State.
+	std::string name;          // The action's, or the state's.
+	std::string value, before; // Of a State.
+};
+[[nodiscard]] const char* to_string(InteractionEvent::What what) noexcept; // "begin", "loop", "end", "cancelled", "state".
+
 struct InteractionSetup {
 	std::string scene; // The scene's name in what is remembered: "Scenes/room", without `.scene`.
 	// The object or character file a reference names; null with the reason in `problem`.
@@ -215,6 +234,9 @@ public:
 	InteractionAnswer use(EntityId actor, EntityId object, std::string_view action);
 	// Whether use() would begin it now, or why not. Changes nothing.
 	[[nodiscard]] InteractionAnswer can(EntityId actor, EntityId object, std::string_view action);
+	// Why can() or use() has just refused, for whoever makes the game: its sentence, and which condition does not hold, or who is
+	// in the way. Only for what they do refuse.
+	[[nodiscard]] std::string explain(EntityId actor, EntityId object, std::string_view action, const InteractionAnswer& answer) const;
 	// Whether the character's posture and the states allow it, without asking for room, a free hand or a way there: cheap, and
 	// true of whatever can() may allow. What its `first` would change first is not asked.
 	[[nodiscard]] bool may(EntityId actor, EntityId object, std::string_view action) const;
@@ -257,10 +279,18 @@ public:
 
 	// One tick, after the scripts and before Game::move_characters(). `input` is the person's, for the character they play.
 	void tick(const InputFrame& input);
-	// After the tick's rules: who died in it.
+	// After the tick's rules and scripts: who died or was removed in it.
 	void after_tick();
 
+	// ---- What happened (slice 4) ----
+	// Events are kept from here on, at most max_events until they are taken: then the later ones are lost, and a problem says so.
+	void keep_events();
+	[[nodiscard]] std::vector<InteractionEvent> take_events();
+	static constexpr std::size_t max_events = 4096;
+
 	// ---- What there is ----
+	// Entities made or removed since the last tick are known from here on; use(), can() and tick() see to it themselves.
+	void refresh();
 	[[nodiscard]] EntityId find(std::string_view key) const; // 0 for none.
 	[[nodiscard]] std::vector<EntityId> objects() const;     // Ascending; characters are not among them.
 	// The file of an object or a character; null for an entity without one that can be read.
@@ -270,7 +300,9 @@ public:
 	[[nodiscard]] std::uint64_t parts_moved(EntityId entity) const;
 	// At once, whatever is being done and whoever is in the way, and so what follows it. False for a state or a value it does
 	// not have. A state that follows another's may be set by itself; it keeps that until the other changes again.
-	bool set_state(EntityId entity, std::string_view name, std::string_view value);
+	// Without `at_once` the state changes now and its parts take their poses' time, as when a character does it: one that finds
+	// somebody in its way for two seconds goes back, and the state with it.
+	bool set_state(EntityId entity, std::string_view name, std::string_view value, bool at_once = true);
 	// Those who are doing something or were last refused something, ascending.
 	[[nodiscard]] std::vector<InteractionActor> actors() const;
 	[[nodiscard]] InteractionActor actor(EntityId entity) const;

@@ -70,6 +70,21 @@ public:
 	std::string phase() const override { return "playing"; }
 	void win() override {}
 	void lose() override {}
+	InteractAnswer interact_can(EntityId, EntityId, std::string_view) override { return some() ? InteractAnswer{} : InteractAnswer{false, "in_use", "Somebody else is using it"}; }
+	InteractAnswer interact_use(EntityId actor, EntityId object, std::string_view action) override { return interact_can(actor, object, action); }
+	bool interact_cancel(EntityId) override { return true; }
+	std::optional<InteractNow> interact_current(EntityId, std::string_view) override
+	{
+		if (has == Has::Nothing) return std::nullopt;
+		return InteractNow{has == Has::Debris ? 0u : 1u, "sit", "loop", "sitting", false};
+	}
+	EntityId interact_target() const override { return some(); }
+	EntityId interact_held(EntityId, std::string_view) override { return some(); }
+	void interact_suspend(std::string_view) override {}
+	void interact_resume(std::string_view) override {}
+	EntityId interact_find(std::string_view) override { return some(); }
+	std::string object_state(EntityId, std::string_view) override { return "open"; }
+	void set_object_state(EntityId, std::string_view, std::string_view, bool) override {}
 	bool has_horde() const override { return true; }
 	std::size_t horde_alive() const override { return 1; }
 	std::uint64_t horde_kills() const override { return 1; }

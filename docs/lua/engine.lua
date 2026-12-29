@@ -23,8 +23,8 @@
 --
 -- The script checker (Engine/Scripting/src/script_check.cpp) knows the engine from this file alone, which is built into
 -- it. For it: a `@field` whose text begins with "Read only" cannot be assigned; a function has a `@param` for each of its
--- parameters, in their order; and the aliases engine.Action, Axis, ScriptName, AssetName and SceneName mark the texts
--- that name something of the project.
+-- parameters, in their order; and the aliases engine.Action, Axis, ScriptName, AssetName, SceneName, ObjectKey,
+-- ObjectAction, ObjectState and ObjectValue mark the texts that name something of the project.
 --
 -- Two things the bindings let pass, which are never meant, so the checker reports them: arguments after the last one are
 -- ignored (types' constructors refuse them), and an optional argument of the wrong type counts as not given.
@@ -214,6 +214,24 @@ function Entity:param(name) end
 ---@return string?
 function Entity:anim_state() end
 
+---@alias engine.ObjectState string
+---@alias engine.ObjectValue string
+
+--- What a state of this interactive object is now (Milestone 14; docs/INTERACTIONS.md): "open". Also of a character whose
+--- file has states. An entity without an object file, or a state its file does not have, is an error.
+---@param name engine.ObjectState
+---@return string
+function Entity:object_state(name) end
+
+--- Gives a state of this interactive object another value, now; states that follow it change too, and on_object_state comes at
+--- the end of the tick. Its parts take their poses' time, and it goes back by itself when somebody stands in their way for two
+--- seconds. With `at_once` they are there now, whoever is in the way. Whether an action's conditions hold is not asked. An
+--- entity without an object file, a state or a value its file does not have is an error.
+---@param name engine.ObjectState
+---@param value engine.ObjectValue
+---@param at_once? boolean
+function Entity:set_object_state(name, value, at_once) end
+
 --- Hurts it through the game's rules, at its position: needs a health behavior.
 ---@param amount number
 function Entity:damage(amount) end
@@ -344,6 +362,79 @@ function engine.game.lose() end
 --- Goes on in another scene of the project when this tick ends: a scene file relative to the project, `/`-separated.
 ---@param scene engine.SceneName Such as "levels/two.scene".
 function engine.game.load_scene(scene) end
+
+--- What characters do with the interactive things of the scene (Milestone 14; docs/INTERACTIONS.md): entities with an INTERACT
+--- record that names an .object file. An actor is a character: engine.game.controlled(), or any with a character_mover.
+--- What cannot be done now is an answer; a mistake is an error that says what there is: an entity that is no character or no such
+--- thing, an action its file does not have.
+---@class engine.interact
+engine.interact = {}
+
+---@alias engine.ObjectKey string
+---@alias engine.ObjectAction string
+
+--- Whether engine.interact.use would begin it now; when not, the reason and what is missing. Changes nothing.
+---@param actor Entity
+---@param object Entity
+---@param action engine.ObjectAction As its object file names it: "open".
+---@return boolean
+---@return "unavailable"|"not_clear"|"in_use"|"busy"|"hands_full"|"no_room"|"too_far"|nil
+---@return string? The same for whoever writes the script: "It cannot be done now: 'open' needs lock unlocked, and it is locked".
+function engine.interact.can(actor, object, action) end
+
+--- Has the character do it: walk there, and all that follows, over many ticks. Asked for in `tick` it begins in this tick, in
+--- `late_tick` or a callback in the next. Gives whether it was begun, else why not, as `can` does. How it goes on: `current`, and
+--- on_interact on the object's script.
+---@param actor Entity
+---@param object Entity
+---@param action engine.ObjectAction
+---@return boolean
+---@return "unavailable"|"not_clear"|"in_use"|"busy"|"hands_full"|"no_room"|"too_far"|nil
+---@return string?
+function engine.interact.use(actor, object, action) end
+
+--- Ends what the character does, with the body and the hands: they get up, or stop where they are. That takes a moment. False when
+--- they did nothing.
+---@param actor Entity
+---@return boolean
+function engine.interact.cancel(actor) end
+
+--- What a character does now.
+---@class Interaction
+---@field object Entity? nil once it is gone.
+---@field action string Of its file. An action that comes first, such as pulling the chair out, has its own turn here.
+---@field step "approach"|"align"|"enter"|"loop"|"leave" Walks there, turns to it, does it, stays, comes away.
+---@field posture string "standing", "sitting"...
+---@field leaving boolean It was asked to end.
+
+--- What the character does now with the body, or with the hands meanwhile; without `channel` what was begun last. nil: nothing.
+---@param actor Entity
+---@param channel? "body"|"hands"
+---@return Interaction?
+function engine.interact.current(actor, channel) end
+
+--- The thing a press of the played character would be for: it is outlined, and the list is about it.
+---@return Entity?
+function engine.interact.target() end
+
+--- What the character has in a hand; without `hand` what was taken last.
+---@param actor Entity
+---@param hand? "left"|"right"
+---@return Entity?
+function engine.interact.held(actor, hand) end
+
+--- The interactive object with this key, the name its INTERACT record gives it.
+---@param key engine.ObjectKey
+---@return Entity?
+function engine.interact.find(key) end
+
+--- Turns the played character's choice off, its outline and its list, for a conversation or a menu. Presses are the scripts' then.
+--- It stays off until each reason given here was given to `resume`, or the scene ends.
+---@param reason string Such as "talking".
+function engine.interact.suspend(reason) end
+
+---@param reason string As `suspend` had it.
+function engine.interact.resume(reason) end
 
 --- Hordes (Milestone 9), when the scene has a horde_spawner. Without one, all but active() are an error.
 ---@class engine.horde
@@ -521,6 +612,21 @@ function EngineScript:on_death() end
 ---@param name string
 ---@param point Vec3
 function EngineScript:on_clip_event(name, point) end
+
+--- A character does something with this interactive object (Milestone 14): "begin", for what one stays in "loop" once they are
+--- there, then "end" when it is over and was done, or "cancelled" when it was not. Every "begin" gets one of the two. Done is what
+--- has changed its states, taken or put down its thing: broken off after that it still ends with "end".
+---@param action string As its object file names it.
+---@param phase "begin"|"loop"|"end"|"cancelled"
+---@param actor Entity The character; it may be gone by then (`actor.valid`).
+function EngineScript:on_interact(action, phase, actor) end
+
+--- A state of this interactive object, or character, has changed, whoever changed it. Not for the values it starts with, nor
+--- for those a saved game puts back.
+---@param name string
+---@param value string
+---@param before string
+function EngineScript:on_object_state(name, value, before) end
 
 --- Play is stopping.
 function EngineScript:on_stop() end

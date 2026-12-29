@@ -1018,10 +1018,11 @@ public:
         std::uint64_t scans = 0;                            // Of the asset catalogue: scripts and assets.
         std::filesystem::file_time_type settings{};         // Game.project's, for its actions and axes.
         std::vector<std::pair<std::string, bool>> scenes;   // Each scene the text names, and whether it was there.
+        std::vector<std::pair<std::string, bool>> object_keys, object_actions, object_states, object_values; // The same of interactive objects.
     };
     scripting::check::Checked script_findings(std::string_view text, FindingsAsked *asked = nullptr) const;
     // True when the project has changed so that the same text may now have other findings. Reads the time of Game.project
-    // and looks for the scenes named: for once in a while, not for every frame.
+    // and looks for the scenes named, and at the object files when one of their names is: for once in a while, not for every frame.
     bool script_findings_stale(const FindingsAsked &asked) const;
     // The project's scripts as saved, by path, each checked both ways.
     struct CheckedScript {
@@ -1206,6 +1207,7 @@ private:
     // One line for the Message Log about the warnings the checker has on the scripts a Play starts with; none without any.
     void note_script_findings();
     scripting::check::ProjectNames script_names() const; // What the project has, for the checker.
+    std::shared_ptr<package::ObjectNames> object_names_ = std::make_shared<package::ObjectNames>(); // What it has read for that.
     void collect_script_messages();
     std::vector<scripting::ScriptError> script_errors_;
     std::vector<scripting::ScriptError> recent_script_errors_;

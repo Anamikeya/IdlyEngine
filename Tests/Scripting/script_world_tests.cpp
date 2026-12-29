@@ -1380,3 +1380,25 @@ return Who
 	ENGINE_CHECK_EQ(gone.text(kills, "who"), std::string("nobody"));
 	ENGINE_CHECK(gone.errors().empty());
 }
+
+// A script destroys what has children, and something else in the same tick: all of it goes, each once, and nothing else does.
+ENGINE_TEST(what_is_destroyed_goes_with_all_that_is_under_it)
+{
+	World w;
+	w.script("Reaper", "local S = {}\nfunction S:start()\n"
+					   "\tengine.find('Leg'):destroy() engine.find('Table'):destroy() engine.find('Crate'):destroy()\n" // A child first, by itself.
+					   "\tengine.spawn(engine.find('Lamp'), Vec3(1, 2, 3)):destroy()\n"
+					   "\tself.left = tostring(engine.find('Foot')) .. tostring(engine.find('Top'))\n"
+					   "end\nreturn S\n");
+	const auto reaper = w.add("Reaper", {}, World::scripted("Reaper"));
+	const auto table = w.add("Table", {}), leg = w.add("Leg", {}, {}, table), foot = w.add("Foot", {}, {}, leg), top = w.add("Top", {}, {}, table);
+	const auto crate = w.add("Crate", {}), lamp = w.add("Lamp", {}), bulb = w.add("Bulb", {}, {}, lamp);
+	w.begin();
+	w.tick();
+	ENGINE_CHECK(w.errors().empty());
+	for (const auto& issue : w.scripts->take_issues()) engine::test::report_failure(__FILE__, __LINE__, issue);
+	ENGINE_CHECK_EQ(w.text(reaper, "left"), std::string("nilnil"));
+	for (const auto id : {table, leg, foot, top, crate}) ENGINE_CHECK(!w.scene.contains(id));
+	for (const auto id : {reaper, lamp, bulb}) ENGINE_CHECK(w.scene.contains(id));
+	ENGINE_CHECK_EQ(w.scene.ids().size(), std::size_t(3)); // And no copy of the lamp.
+}

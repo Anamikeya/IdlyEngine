@@ -1105,6 +1105,44 @@ ENGINE_TEST(findings_are_stale_once_the_project_they_go_by_has_changed)
 	fs::remove_all(p.s.project());
 }
 
+// The words of object files and the keys of scenes (Milestone 14, slice 4), as the files are now and as the open scene has them.
+ENGINE_TEST(names_of_interactive_objects_are_those_of_the_files_and_scenes)
+{
+	Project p("object_names");
+	const auto in_tick = [&](const std::string& line) { return found(p.s, "local Gate = {}\nfunction Gate:tick(dt)\n" + line + "\nend\nreturn Gate\n"); };
+	const std::string use = "engine.interact.use(self.entity, self.entity, 'open')", state = "self.entity:set_object_state('lid', 'shut')", key = "print(engine.interact.find('tin'))";
+	// No file has any of them.
+	ENGINE_CHECK_EQ(in_tick(use), std::string("3:47 unknown-name"));
+	ENGINE_CHECK_EQ(in_tick(state), std::string("3:30 unknown-name, 3:37 unknown-name"));
+	ENGINE_CHECK_EQ(in_tick(key), std::string("3:28 unknown-name"));
+	const fs::path file = p.s.project() / "Assets" / "objects" / "box.object";
+	write_file(file, "ENGINE_OBJECT 1\nname \"Box\"\nstate lid shut open # not ajar\naction open \"Open it\"\n  set lid open at 0.1\n");
+	ENGINE_REQUIRE(p.s.rescan_assets());
+	ENGINE_CHECK_EQ(in_tick(use) + in_tick(state), std::string());
+	ENGINE_CHECK_EQ(in_tick("self.entity:set_object_state('lid', 'ajar')"), std::string("3:37 unknown-name"));
+	ENGINE_CHECK_EQ(in_tick("engine.interact.use(self.entity, self.entity, 'opne')"), std::string("3:47 unknown-name -> open"));
+	// The file is written by another program; the text goes by it a moment later, though no asset came or went.
+	const std::string text = "local Gate = {}\nfunction Gate:tick(dt)\n" + use + "\nend\nreturn Gate\n";
+	EditorSession::FindingsAsked asked;
+	ENGINE_CHECK_EQ(places(p.s.script_findings(text, &asked)), std::string());
+	ENGINE_CHECK(!p.s.script_findings_stale(asked));
+	write_file(file, "ENGINE_OBJECT 1\nname \"Box\"\nstate lid shut open\naction unlock \"Unlock it\"\n  set lid open at 0.1\n");
+	ENGINE_CHECK(p.s.script_findings_stale(asked));
+	ENGINE_CHECK_EQ(places(p.s.script_findings(text, &asked)), std::string("3:47 unknown-name"));
+	ENGINE_CHECK(!p.s.script_findings_stale(asked));
+	// Keys: of a saved scene, and of the open one before it is saved.
+	write_file(p.s.project() / "levels" / "two.scene", "ENGINE_SCENE 8 2 1\nENTITY 1 0 \"Tin\" 0 0 0 0 0 0 1 1 1 1\nCOMPONENTS 1\nINTERACT 1 0000000000000001 \"objects/my \\\"box\\\".object\" \"tin\" 0 0\n");
+	ENGINE_CHECK_EQ(in_tick(key), std::string());
+	ENGINE_CHECK_EQ(in_tick("print(engine.interact.find('tni'), engine.interact.find('jar'))"), std::string("3:28 unknown-name -> tin, 3:57 unknown-name"));
+	const auto jar = make_entity(p.s, "Jar");
+	InteractComponent interact;
+	interact.object = {1, "objects/box.object"};
+	interact.key = "jar";
+	ENGINE_REQUIRE(p.s.execute(commands::Command(commands::SetInteract{jar, interact})));
+	ENGINE_CHECK_EQ(in_tick("print(engine.interact.find('jar'))"), std::string());
+	fs::remove_all(p.s.project());
+}
+
 // The names a finding is about are the ones the engine refuses: each line is checked and run.
 ENGINE_TEST(what_the_checker_says_of_a_projects_names_is_what_play_says)
 {
