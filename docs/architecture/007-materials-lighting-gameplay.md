@@ -234,7 +234,7 @@ an animator's graph or clip, which goes on underneath and shows again when they 
 - **`check_reach`** says before an action whether the palm will be on its grip: neither too far nor with the elbow past 145 degrees.
   It moves only the arm; what the body does to help has to be in the pose it is given (`clip_pose`).
 
-**What slice 1c's proof taught** (its driver in C++ is gone since 2c; `Options::before_interactions` of `play_session.h` is what a host has left, to ask for actions in a tick):
+**What slice 1c's proof taught** (its driver in C++ is gone since 2c; `Options::before_interactions` of `play_session.h` is what a host has left, to ask for actions in a tick; the proof uses it for its change of view alone since 2d):
 - **Planted feet:** a `TwoBoneIK` per leg with `end_rotation`, the turn the foot keeps in the world. Where the hip gets too far away the foot rolls over its ball instead of leaving the floor.
 - **A host's look on top of the tick's turn:** `TransformHistory::drawn_local` adds what the mouse turned since the tick to the tick's blend. A host that moved the entity too still has it drawn where it put it.
 - **How the player looks** is in the scene only after a frame has written it (`Game::update_view`). A tick asks `Game::player_view`, or its outcome depends on the frame rate.
@@ -265,8 +265,20 @@ of "actor A does action X on object B": Check, Approach, Align, Enter, Loop, Lea
 - **`InteractionFigures`** (`Engine/Runtime/src`) draws it: clips on the action layer, palms on grips, a two-bone solver per leg that keeps a standing foot where it stands and lets it step when the body
   has gone too far. It reads the interactions and is read by nothing in the game: the state is the same with and without frames.
 - **`first`** (pull the chair out, then sit) is one request; both halves are reserved together, and a way out during the first ends both, until the second begins.
+- **A way out in Enter** (slice 2d) does not wait for what has not happened: before the first `set` the hand comes back and nothing changes; in a `stay` the body goes up again from as low as it is
+  (`leave` begins part way, `ActionClip::start`); with no exit free just then it sits down and tries once more. Once a state has changed, its part arrives first, as before.
 - **What is wrong with the scene's objects** goes into the run's issues, each once: a clip the character does not have, a grip out of reach, a moving part without a kinematic body, a
   seat with no free exit, an object with states and no key.
+
+**Choosing** (slice 2d; `interaction_choice.h`, plan 2.3). `InteractionChooser` picks one target a tick for the character that is played and turns `Interact` and `InteractNext` into one request.
+- **In the tick:** after the game, before the scripts, which do not see a press it took (`ScriptWorld::take_out_input`), nor the rest of that key's hold. It goes by the tick's camera, never the drawn one.
+- **Score:** metres to the object's `focus` point (else the middle of its bounds, measured again when a pose moves a part of it) and the angle it is off the look; the smallest wins, the present target counts 15 % less, equal ones go to the lower entity id. In third
+  person the look is the camera's and the body's while they agree, the camera's alone once the body faces a right angle away or more. A thing whose every line is blocked counts 0.4 more, so a free one beside it wins. The four best are tried with a ray to the focus and, when something hides that, to the points hands go to
+  (without any, 0.9 m above where one stands): a drawer's middle is inside the desk around it, its handle is not.
+- **The offer** (`InteractionOffer`): at most four lines that the character could begin now, one that is refused just now with its reason (something in the way, no room, somebody else using it), and the way out apart from them. `draw_interactions` (`game_hud.h`) draws it for the player, the editor and the phone.
+- **The mark** is only on what a press does, never on a grey line. A press the chooser has no use for is the scripts': `InteractNext` with fewer than two lines, `Interact` while something only goes on by itself.
+- **Haste:** a second press within 15 ticks of one that began something is taken and does nothing, so a double press does not stop what it began.
+- **`suspend(reason)`**, `resume(reason)`: no target, no list, and presses go to the scripts, until every reason is gone.
 
 **Input.** `InputMap` maps device codes to actions, and a press shorter than a tick still reaches the next one. The editor's
 `GameInput` reads GLFW and feeds it; gameplay never sees a device.

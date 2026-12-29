@@ -2028,6 +2028,9 @@ void DesktopRenderer::resize_viewport(unsigned width, unsigned height) {
 }
 void DesktopRenderer::set_level_bias(double bias) { impl_->level_bias = std::isfinite(bias) ? std::clamp(bias, 0.0, 64.0) : default_level_bias; }
 void DesktopRenderer::set_outline_width(float pixels) { impl_->set_outline_width(pixels); }
+void DesktopRenderer::set_outline_color(float r, float g, float b) {
+    impl_->outline_instance->setParameter("primaryColor", float3{std::clamp(r, 0.f, 1.f), std::clamp(g, 0.f, 1.f), std::clamp(b, 0.f, 1.f)});
+}
 void DesktopRenderer::set_antialiasing(unsigned msaa_samples, bool fxaa) {
     auto &view = *impl_->view;
     const auto samples = uint8_t(msaa_samples >= 4 ? 4 : msaa_samples >= 2 ? 2 : 1);
@@ -2244,6 +2247,25 @@ std::vector<std::uint8_t> DesktopRenderer::readback_viewport() {
     p.renderer->readPixels(p.target, 0, 0, width, height, Texture::PixelBufferDescriptor(pixels.data(), pixels.size(),
         Texture::Format::RGBA, Texture::Type::UBYTE, [](void *, std::size_t, void *user) { static_cast<std::atomic<bool> *>(user)->store(true); }, &done));
     p.renderer->endFrame(); p.engine->flushAndWait();
+    if (!done) return {};
+    return pixels;
+}
+std::vector<std::uint8_t> DesktopRenderer::readback_with_ui(unsigned width, unsigned height) {
+    auto &p = *impl_;
+    if (!p.target || !width || !height) return {};
+    std::vector<uint8_t> pixels(static_cast<std::size_t>(width) * height * 4);
+    std::atomic<bool> done = false;
+    p.engine->flushAndWait();
+    if (!p.renderer->beginFrame(p.swap)) return {};
+    auto *target = p.timed(p.timed_window, width, height, Texture::InternalFormat::RGBA8, false);
+    p.ui->view()->setRenderTarget(target);
+    p.draw_viewport();
+    p.renderer->render(p.ui->view());
+    p.renderer->readPixels(target, 0, 0, width, height, Texture::PixelBufferDescriptor(pixels.data(), pixels.size(),
+        Texture::Format::RGBA, Texture::Type::UBYTE, [](void *, std::size_t, void *user) { static_cast<std::atomic<bool> *>(user)->store(true); }, &done));
+    p.renderer->endFrame(); p.engine->flushAndWait();
+    p.ui->view()->setRenderTarget(nullptr);
+    p.destroy(p.timed_window);
     if (!done) return {};
     return pixels;
 }

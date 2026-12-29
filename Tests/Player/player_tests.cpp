@@ -982,3 +982,86 @@ ENGINE_TEST(what_scripts_cost_is_of_the_run_that_was_played)
 	ENGINE_CHECK(last->memory > 0);
 	ENGINE_CHECK(std::ranges::any_of(last->costs.scripts, [](const auto& script) { return script.in_ticks().calls > 0; }));
 }
+
+// Milestone 14, slice 2d: what can be done is on the screen whole, at the sizes games are played in and in smaller ones, wherever
+// the thing is. No window or GPU: ImGui lays the text out into a list that nobody draws.
+ENGINE_TEST(the_list_of_what_can_be_done_fits_on_every_screen)
+{
+	auto* context = ImGui::CreateContext();
+	auto& io = ImGui::GetIO();
+	io.IniFilename = nullptr;
+	io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+	gameplay::InteractionOffer seated;
+	seated.target = 5;
+	seated.lines = {{"a", "Take the cup", "", false}, {"b", "Pull the chair out from under the table", "Something is in the way", false}, {"c", "Read the letter from the bank", "", true}, {"d", "Open", "", false}};
+	seated.way_out = "Stand up";
+	gameplay::InteractionOffer one;
+	one.target = 5;
+	one.lines = {{"a", "Open", "", true}};
+	gameplay::InteractionOffer walking;
+	walking.doing = "Pull the chair out";
+	walking.way_out = "Stop";
+	walking.way_out_marked = true;
+	const auto bindings = gameplay::InputBindings::shooter_defaults();
+	for (const ImVec2 screen : {ImVec2{1280, 720}, ImVec2{1640, 720}, ImVec2{1920, 1080}, ImVec2{3840, 2160}, ImVec2{640, 360}, ImVec2{200, 120}}) {
+		io.DisplaySize = screen;
+		ImGui::GetStyle().FontScaleDpi = std::clamp(screen.y / 900, 0.5f, 4.f);
+		ImGui::NewFrame();
+		auto* draw = ImGui::GetBackgroundDrawList();
+		for (const auto* offer : {&seated, &one, &walking}) {
+			for (const bool gamepad : {false, true}) {
+				for (const auto& at : {std::optional<ImVec2>{}, std::optional(ImVec2{0, 0}), std::optional(screen), std::optional(ImVec2{screen.x / 2, screen.y / 2}), std::optional(ImVec2{-500, 9000})}) {
+					const int before = draw->VtxBuffer.Size;
+					const auto box = draw_interactions(draw, {0, 0}, screen, *offer, {&bindings, gamepad, at});
+					ENGINE_CHECK(box.low.x >= 0 && box.low.y >= 0 && box.high.x <= screen.x && box.high.y <= screen.y);
+					ENGINE_CHECK(box.high.x > box.low.x && draw->VtxBuffer.Size > before);
+					// Every letter inside its plate.
+					for (int i = before; i < draw->VtxBuffer.Size; ++i) {
+						const auto p = draw->VtxBuffer[i].pos;
+						if (p.x < box.low.x - 1.5f || p.x > box.high.x + 1.5f || p.y < box.low.y - 1.5f || p.y > box.high.y + 1.5f) {
+							engine::test::report_failure(__FILE__, __LINE__, "something is drawn outside the plate");
+							break;
+						}
+					}
+					// It leaves the picture to be seen.
+					if (screen.y >= 720) ENGINE_CHECK(box.high.y - box.low.y < screen.y * 0.4f && box.high.x - box.low.x < screen.x * 0.6f);
+				}
+			}
+		}
+		const auto nothing = draw_interactions(draw, {0, 0}, screen, {}, {&bindings, false, {}});
+		ENGINE_CHECK(nothing.high.x == 0 && nothing.high.y == 0);
+		ImGui::EndFrame();
+	}
+	ImGui::DestroyContext(context);
+	ENGINE_CHECK_EQ(hud_key(bindings, "Interact", false), std::string("E"));
+	ENGINE_CHECK_EQ(hud_key(bindings, "Interact", true), std::string("Y"));
+	ENGINE_CHECK_EQ(hud_key(bindings, "InteractNext", false), std::string("Tab"));
+	ENGINE_CHECK_EQ(hud_key(bindings, "InteractNext", true), std::string("LB"));
+	ENGINE_CHECK_EQ(hud_key(bindings, "Nothing", false), std::string());
+}
+
+ENGINE_TEST(a_point_of_the_world_is_found_in_the_picture)
+{
+	auto files = open_game_folder(sample);
+	ENGINE_REQUIRE(static_cast<bool>(files));
+	auto opened = PlayerGame::open(std::move(files.value()));
+	ENGINE_REQUIRE(static_cast<bool>(opened));
+	auto& game = *opened.value();
+	ENGINE_REQUIRE(static_cast<bool>(game.choose(Choice::Play)));
+	play(game, 2);
+	const auto camera = game.run().scene().world_transform(game.game()->camera());
+	ENGINE_REQUIRE(camera.has_value());
+	const auto& m = camera->matrix;
+	const auto point = [&](double right, double up, double ahead) {
+		const auto one = [&](std::size_t i) { return float(m[12 + i] + m[i] * right + m[4 + i] * up - m[8 + i] * ahead); };
+		return physics::Vec3{one(0), one(1), one(2)};
+	};
+	const auto middle = game.on_screen(point(0, 0, 3), 16.0 / 9);
+	ENGINE_REQUIRE(middle.has_value());
+	ENGINE_CHECK_NEAR((*middle)[0], 0.5, 2e-3); // Points are of the last tick, the picture up to one before it.
+	ENGINE_CHECK_NEAR((*middle)[1], 0.5, 2e-3);
+	const auto beside = game.on_screen(point(0.5, 0.5, 3), 16.0 / 9);
+	ENGINE_REQUIRE(beside.has_value());
+	ENGINE_CHECK((*beside)[0] > 0.55 && (*beside)[1] < 0.45); // Right, and up.
+	ENGINE_CHECK(!game.on_screen(point(0, 0, -3), 16.0 / 9).has_value());
+}

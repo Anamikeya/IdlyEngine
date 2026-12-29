@@ -241,7 +241,7 @@ Result<void> read_condition(const std::vector<Word> &words, TestCheck &check) {
         if (i < words.size() && words[i].quoted) check.entity = words[i++].text;
         if (object && check.entity.empty()) return wrong("'object' needs the object's key in quotes: object \"desk_drawer\" drawer is open");
         if (i >= words.size()) return wrong(object ? "'object' needs one of the object's states: object \"desk_drawer\" drawer is open"
-                                                   : "'actor' needs posture, action, object, step, refused, hands_action, hands_object, hands_step or a state of the character: actor posture is sitting");
+                                                   : "'actor' needs posture, action, object, step, refused, hands_action, hands_object, hands_step, target, marked, way_out or a state of the character: actor posture is sitting");
         check.name = words[i++].text;
         return compared();
     }
@@ -422,9 +422,9 @@ std::vector<ScriptTest> parse_script_tests(std::string file, std::string_view te
                 test.checks.push_back(std::move(check.value()));
                 continue;
             }
-            const std::vector<std::string> verbs{"expect", "hold", "press", "release", "look", "axis", "touch", "stick", "use"};
+            const std::vector<std::string> verbs{"expect", "hold", "press", "release", "look", "axis", "touch", "stick", "use", "interact"};
             if (std::ranges::find(verbs, verb) == verbs.end()) {
-                wrong("'" + std::string(verb) + "' is neither expect nor input (hold, press, release, look, axis, touch, stick or use)" + did_you_mean(verb, verbs));
+                wrong("'" + std::string(verb) + "' is neither expect nor input (hold, press, release, look, axis, touch, stick, use or interact)" + did_you_mean(verb, verbs));
                 continue;
             }
             // On the line it has in the file, so that InputScript names that line.
@@ -1016,12 +1016,24 @@ private:
         const auto now = run().interactions()->actor(*id);
         const auto text = [](const std::string &s) { return s.empty() ? Json() : Json(s); };
         const auto step = [](const gameplay::InteractionActivity &a) { return a.object ? Json(gameplay::to_string(a.step)) : Json(); };
+        // What the list on the screen has: the played character's alone.
+        if (check.name == "target" || check.name == "marked" || check.name == "way_out") {
+            const auto *chooser = run().chooser();
+            if (!chooser || run().game()->controlled() != *id) {
+                v.mistake = "only the character that is played has a " + check.name + ", and " + entity_text(*id) + " is not";
+                return v;
+            }
+            const auto &offer = chooser->offer();
+            const auto line = std::ranges::find(offer.lines, true, &gameplay::InteractionLine::marked);
+            return compare_word(check, check.name == "target" ? text(offer.target && offer.key.empty() ? scene().inspect(offer.target)->name : offer.key)
+                                       : check.name == "marked" ? (line != offer.lines.end() ? text(line->action) : Json()) : text(offer.way_out));
+        }
         const std::map<std::string, Json> fields{{"posture", now.posture}, {"action", text(now.body.action)}, {"object", text(now.body.key)}, {"step", step(now.body)},
                                                  {"hands_action", text(now.hands.action)}, {"hands_object", text(now.hands.key)}, {"hands_step", step(now.hands)},
                                                  {"refused", now.last ? Json() : Json(gameplay::to_string(now.last.refusal))}};
         if (const auto field = fields.find(check.name); field != fields.end()) v = compare_word(check, field->second);
         else {
-            std::vector<std::string> names;
+            std::vector<std::string> names{"target", "marked", "way_out"};
             for (const auto &[name, value] : fields) names.push_back(name);
             v = state_value(check, *id, entity_text(*id), std::move(names));
         }

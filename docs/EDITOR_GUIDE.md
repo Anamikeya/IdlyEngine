@@ -490,7 +490,8 @@ Open **Project... > Open Physics Shooter Sample**, press **Play**, then click th
 | `Space` | Jump |
 | `Shift` | Sprint |
 | `R` | Reload, or restart once the game has ended |
-| `E` | Interact: what a script makes of it, such as pressing a button |
+| `E` | Interact: what a script makes of it, such as pressing a button; near a thing that can be used, the marked line of its list |
+| `Tab` | The next line of that list |
 | `Q` | Shoulder: a third-person camera changes sides |
 
 The sample opens from its folder in the source tree, so saving changes those tracked files. To experiment freely, copy

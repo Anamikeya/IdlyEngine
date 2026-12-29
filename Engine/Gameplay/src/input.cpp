@@ -221,6 +221,7 @@ InputBindings InputBindings::shooter_defaults()
 		{"Reload", {key(code::r), pad(2)}},
 		{"Interact", {key(code::e), pad(3)}},
 		{"Shoulder", {key(code::q), pad(5)}},
+		{"InteractNext", {key(258), pad(4)}}, // Tab, left bumper: another line of what can be done (Milestone 14).
 	};
 	b.axes = {
 		{"move_x", {key(code::a, -1), key(code::d), stick(0)}},
@@ -418,6 +419,14 @@ void InputFrame::merge_later(const InputFrame& later)
 	gamepad = later.gamepad;
 }
 
+void InputFrame::take_out(std::string_view name) noexcept
+{
+	if (const auto fixed = action_named(name)) held[static_cast<std::size_t>(*fixed)] = pressed[static_cast<std::size_t>(*fixed)] = false;
+	const auto index = names ? names->action_index(name) : std::nullopt;
+	if (index && *index < named_held.size()) named_held[*index] = 0;
+	if (index && *index < named_pressed.size()) named_pressed[*index] = 0;
+}
+
 void InputFrame::use_motion()
 {
 	for (std::size_t i = 0; i < axis_motion.size() && i < axes.size(); ++i) axes[i] -= axis_motion[i];
@@ -444,6 +453,27 @@ InputMap::InputMap() : bindings_(std::make_shared<const InputBindings>()) {}
 InputMap::InputMap(InputBindings bindings) : bindings_(std::make_shared<const InputBindings>(std::move(bindings)))
 {
 	rebuild();
+}
+
+std::vector<std::string> interaction_input_problems(const InputBindings& b)
+{
+	std::vector<std::string> out;
+	const auto share = [](const InputBinding& a, const InputBinding& c) { return a.source == c.source && a.code == c.code && (a.source != InputSource::PadAxis || a.sign == c.sign); };
+	const auto told = [&](const std::string& one, const std::string& other, const std::vector<InputBinding>& of_one, const std::vector<InputBinding>& of_other) {
+		for (const auto& binding : of_one) {
+			if (std::ranges::any_of(of_other, [&](const InputBinding& c) { return share(binding, c); }))
+				out.push_back("Input: \"" + one + "\" and \"" + other + "\" are both on " + write_input_binding(binding) + ", so one press does both");
+		}
+	};
+	const auto of_the_list = [](const std::string& name) { return name == "Interact" || name == "InteractNext" || name == "PutDown"; };
+	for (std::size_t i = 0; i < b.actions.size(); ++i) {
+		for (std::size_t j = i + 1; j < b.actions.size(); ++j) told(b.actions[i].name, b.actions[j].name, b.actions[i].bindings, b.actions[j].bindings);
+		if (of_the_list(b.actions[i].name))
+			for (const auto& axis : b.axes) told(b.actions[i].name, axis.name, b.actions[i].bindings, axis.bindings);
+	}
+	if (!b.action_index("Interact")) out.push_back("Input: the game has things to use and no action for it: add input_action \"Interact\" key:E pad:Y to Game.project");
+	if (!b.action_index("InteractNext")) out.push_back("Input: where a thing has several uses only the first can be chosen: add input_action \"InteractNext\" key:Tab pad:LeftBumper to Game.project");
+	return out;
 }
 
 InputMap InputMap::shooter_defaults()

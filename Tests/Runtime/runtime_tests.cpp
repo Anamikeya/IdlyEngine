@@ -765,3 +765,31 @@ ENGINE_TEST(particles_past_what_a_frame_draws_are_a_content_problem)
 	ENGINE_REQUIRE(eleven_problems.size() == 1);
 	ENGINE_CHECK_EQ(eleven_problems[0], std::string("Effects: more than 200000 particles are alive at once; a frame draws 200000 and leaves the rest out"));
 }
+
+// Milestone 14, slice 2d: the colour round what can be used.
+ENGINE_TEST(the_highlight_line_round_trips_and_is_checked)
+{
+	ProjectSettings s;
+	s.name = "House";
+	s.start_scene = "house.scene";
+	const auto plain = write_project_settings(s);
+	ENGINE_CHECK(plain.find("highlight") == std::string::npos); // Left at its colour, the file is as before.
+	s.highlight = std::array{0.0, 0.5, 1.0};
+	const auto text = write_project_settings(s);
+	ENGINE_CHECK_EQ(text, plain + "highlight 0 0.5 1\n");
+	const auto read = parse_project_settings(text);
+	ENGINE_REQUIRE(static_cast<bool>(read));
+	ENGINE_CHECK(read.value() == s);
+	s.highlight.reset();
+	ENGINE_CHECK_EQ(write_project_settings(s), plain + "highlight none\n");
+	const auto none = parse_project_settings(plain + "highlight none\n");
+	ENGINE_REQUIRE(static_cast<bool>(none));
+	ENGINE_CHECK(!none.value().highlight.has_value());
+	for (const char* bad : {"", " red", " 1 1", " 1 1 1 1", " 1 1 1.5", " -0.1 0 0", " nan 0 0", " none 1", " 1 1 1\nhighlight none"}) {
+		const auto refused = parse_project_settings(plain + "highlight" + bad + "\n");
+		ENGINE_CHECK(!refused);
+		if (refused) std::fprintf(stderr, "taken: 'highlight%s'\n", bad);
+	}
+	s.highlight = std::array{0.0, 2.0, 0.0};
+	ENGINE_CHECK(!validate_project_settings(s));
+}

@@ -199,7 +199,8 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
 - `InputMap`, `Game` with player, weapon, health, targets, movers, impact damage, bonus zones, pickups, rules and a
   plain `HudState`, all driven by `BEHAVIOR` records [M4].
 - Enemies that patrol, flinch and fall as ragdolls [M5].
-- Interact action on E [M6].
+- Interact action on E [M6]; with interactive objects near, the engine chooses one, outlines it in the project's `highlight` colour and lists what can be
+  done with it and the way out, by keys or gamepad; the press is then not the scripts' ([PLAYER.md](PLAYER.md), "Using things") [M14].
 - Named input in `Game.project`: `input_action` and `input_axis` lines with key, mouse and pad bindings, dead zones,
   scale and inversion; projects without lines keep the shooter's fixed keys [M10].
 - Gamepads through GLFW; the last device touched drives [M10].

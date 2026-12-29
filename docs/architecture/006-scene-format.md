@@ -261,7 +261,8 @@ The object's own lines, before its first action:
   `at` and `rot` are a shift and a turn from where the scene has the part, along the part's own axes there, in its scale; a value without a `pose` is that place. A part turns the shorter
   way round. Without `time` a pose takes as long as the one it leaves, so one `time` does for a door; with neither it is there at once. A part that moves and has colliders needs a kinematic body. A part with `show` lines is
   seen, lit and emitting only in a state one of them names; its colliders stay.
-- `point <name> [on <part>] at <x y z> [yaw <degrees> or rot <x y z>]`; `yaw d` is `rot 0 d 0`.
+- `point <name> [on <part>] at <x y z> [yaw <degrees> or rot <x y z>]`; `yaw d` is `rot 0 d 0`. A point named `focus` is what the player looks at to choose the thing and where
+  its list stands (Milestone 14, slice 2d), on a part that moves if it should go along; without one that is the middle of what is drawn of it, measured again when a part moves.
 - `place <name> [on <part>] at <x y z> [yaw or rot] size <x y z> [when <state> <value> [and ...]]`.
 - `carry <hand, chest or view> at <x y z> [rot <x y z>]`, `size <x y z>`, `tag <word>`.
 - `page "<text>"` (`\n` for a new line) or `page image "<path>"`.

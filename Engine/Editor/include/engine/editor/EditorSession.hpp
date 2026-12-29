@@ -127,6 +127,7 @@ struct FinishedPackage {
     Result<package::PackageReport> result = fail(ErrorCode::InvalidState, "Not packaged");
     std::vector<std::string> problems; // Every problem of the plan, when it had any; result names the first few.
     std::vector<package::ScriptFindings> script_findings; // The checker's advice on the packaged scripts; it stops nothing.
+    std::vector<std::string> notes; // Advice on the project besides, as two actions on one key (Milestone 14).
     bool cancelled = false;            // Cancel stopped it, and the folder is as it was.
 };
 
@@ -153,6 +154,7 @@ class EditorSession {
     std::string play_start_name_;
     std::string play_game_name_; // game_name(), read when Play starts.
     std::shared_ptr<const gameplay::InputBindings> play_input_;
+    std::optional<std::array<double, 3>> play_highlight_; // The project's, read when Play starts.
     std::string physics_error_; // Last runtime physics failure; Play is paused when one occurs.
     std::uint64_t play_sessions_ = 0;
     SimulationTiming timing_, timing_before_run_; // The second as the last Play began.
@@ -628,6 +630,10 @@ public:
     // Null too while a script is stopped: it is for changing the game. shown_game() is for reading, always.
     gameplay::Game *game() const;
     const gameplay::Game *shown_game() const;
+    // What the played character can use now (Milestone 14, slice 2d), for reading; null without interactive objects.
+    const gameplay::InteractionChooser *chooser() const;
+    // The colour round it in the running game; empty for none.
+    const std::optional<std::array<double, 3>> &play_highlight() const { return play_highlight_; }
 
     // ---- Stopping in a script (Milestone 13, slice 3c; docs/EDITOR_GUIDE.md, "Stopping in a script") ----
     // A script of the run can be stopped between two of its lines, half way through a tick. play_state() stays what it was.

@@ -2196,6 +2196,7 @@ Result<void> AnimationSystem::play_action(std::uint64_t entity, ActionSlot slot,
 	e.loop = action.loop;
 	e.hold = action.hold;
 	e.mirrored = action.mirrored;
+	e.time = std::clamp(action.start, 0.0, clip_duration(*inst, e.clip));
 	e.slot = std::make_unique<Slot>(*rig_of(*inst).skeleton);
 	if (!(action.blend > 0)) {
 		layer = {};

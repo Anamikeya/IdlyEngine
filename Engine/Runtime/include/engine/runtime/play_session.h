@@ -6,6 +6,7 @@
 #include <engine/commands/CommandBus.hpp>
 #include <engine/effects/particles.h>
 #include <engine/gameplay/game.h>
+#include <engine/gameplay/interaction_choice.h>
 #include <engine/gameplay/interactions.h>
 #include <engine/physics/scene_physics.h>
 #include <engine/renderer/RenderSnapshot.hpp>
@@ -81,8 +82,8 @@ struct PlaySessionOptions {
     // Records what each script costs (Milestone 13): scripts()->runtime().costs(). It changes nothing in the game. A run
     // that goes on in another scene (load) records there from the start again.
     bool record_scripts = false;
-    // Called in each tick of a scene that has interactive objects, after the scripts and before the objects are used, with the
-    // input the tick has: for a host that says what the person uses (the player's proof, until the engine chooses by itself).
+    // Called in each tick of a scene that has interactive objects, after the scripts and before what was asked of the objects is
+    // done, with the input the tick has: for a host that asks for something itself (the player's proof changes the view).
     std::function<void(PlaySession &, const gameplay::InputFrame &)> before_interactions;
 };
 
@@ -127,6 +128,8 @@ public:
     const animation::AnimationSystem &animation() const { return animation_; }
     // What characters do with the scene's interactive objects (Milestone 14); null in a scene that has none.
     gameplay::Interactions *interactions() const { return interactions_.get(); }
+    // Which of them the played character's Interact is for, and what can be done with it (slice 2d); null without a game too.
+    gameplay::InteractionChooser *chooser() const { return chooser_.get(); }
     // Left, right: the foot stands where an interaction set it down (for tests of how it looks).
     std::array<bool, 2> feet_down(EntityId character) const;
     // False for what an object's state hides (a `show` line): a host draws nothing of it, lights nothing with it and lets it throw no
@@ -283,6 +286,8 @@ private:
     std::vector<std::string> issues_;
     std::unique_ptr<gameplay::Interactions> interactions_;
     std::unique_ptr<InteractionFigures> figures_; // Draws what they do.
+    std::unique_ptr<gameplay::InteractionChooser> chooser_;
+    bool interact_taken_ = false, next_taken_ = false; // The key was the chooser's when it went down.
     void start_interactions();
     std::vector<std::string> warnings_;
     void warn(std::string warning);

@@ -82,6 +82,8 @@ struct InteractionActivity {
 	InteractionStep step = InteractionStep::None;
 	std::uint64_t ticks = 0; // In this step.
 	bool leaving = false;    // It was asked to end.
+	bool changed = false;    // Something it sets has been set: from here on a `once` goes on to its end.
+	std::uint64_t request = 0; // The later one was begun later.
 };
 
 struct InteractionActor {
@@ -110,6 +112,7 @@ struct InteractionPicture {
 		double blend = 0.2;
 		bool loop = false, mirrored = false;
 		bool stopped = false; // It waits where it is, while a part is on its way.
+		double start = 0;     // Seconds into it where it begins: getting up from half way down.
 	};
 	struct Grip {
 		bool on = false;
@@ -146,6 +149,9 @@ public:
 	InteractionAnswer use(EntityId actor, EntityId object, std::string_view action);
 	// Whether use() would begin it now, or why not. Changes nothing.
 	[[nodiscard]] InteractionAnswer can(EntityId actor, EntityId object, std::string_view action);
+	// Whether the character's posture and the states allow it, without asking for room, a free hand or a way there: cheap, and
+	// true of whatever can() may allow. What its `first` would change first is not asked.
+	[[nodiscard]] bool may(EntityId actor, EntityId object, std::string_view action) const;
 	// The person's way out, as a new push of the stick is: plan 2.2's first row. False when there was nothing to leave.
 	bool leave(EntityId actor);
 	// A script's or a tool's: the second row, for what the body and the hands do both. What is on its way out already goes on.
@@ -171,6 +177,8 @@ public:
 	// The file of an object or a character; null for an entity without one that can be read.
 	[[nodiscard]] std::shared_ptr<const assets::ObjectData> data(EntityId entity) const;
 	[[nodiscard]] std::optional<std::string> state(EntityId entity, std::string_view name) const;
+	// Another number after each tick in which a pose moved a part of it: for whoever keeps something measured of it.
+	[[nodiscard]] std::uint64_t parts_moved(EntityId entity) const;
 	// At once, whatever is being done and whoever is in the way, and so what follows it. False for a state or a value it does
 	// not have. A state that follows another's may be set by itself; it keeps that until the other changes again.
 	bool set_state(EntityId entity, std::string_view name, std::string_view value);

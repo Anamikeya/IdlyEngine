@@ -2,21 +2,26 @@
 // The game's HUD, drawn with ImGui from plain data: the editor's Play and the standalone player draw the same one
 // (Milestone 7, D6). Gameplay knows nothing of this; another host can draw the same HudState its own way.
 #include <engine/gameplay/game.h>
+#include <engine/gameplay/interaction_choice.h>
 #include <engine/gameplay/touch_controls.h>
 #include <imgui.h>
 #include <cfloat>
+#include <optional>
 #include <string>
 #include <string_view>
-#include <utility>
-#include <vector>
 
 namespace engine::player {
 enum class HudAction { None, Start, Resume, Restart, Stop };
+struct HudBox {
+    ImVec2 low{}, high{}; // Both 0: nothing was drawn.
+};
 struct HudOptions {
     // The Ready screen's title: the game's name as hud_title() writes it. A host that knows the game passes it.
     const char *title = "GAME";
     // The overlays for Ready, Paused, Won and Lost, with their buttons. A host with menus of its own leaves them out.
     bool overlays = true;
+    // Where draw_interactions() drew before this: the latest event goes under it rather than through it.
+    HudBox list;
 };
 // Draws the game's state over the view. `captured`: the mouse is held by the game, so nothing here can be clicked.
 HudAction draw_game_hud(const gameplay::HudState &, ImVec2 origin, ImVec2 size, bool captured, const HudOptions & = {});
@@ -42,9 +47,16 @@ const char *hud_controls(const gameplay::HudState &);
 void hud_text(ImDrawList *, ImVec2 at, float size, ImU32 color, const char *value);
 void hud_centered(ImDrawList *, ImVec2 center, float size, ImU32 color, const char *value, float width = FLT_MAX);
 
-// What the person can do now (the interaction proof's ProofKeys::prompts), above the lower edge: each with the key, or the
-// gamepad's button, that the game's bindings give its action. A line with no action is only said.
-void draw_prompts(ImDrawList *, ImVec2 origin, ImVec2 size, const std::vector<std::pair<std::string, std::string>> &prompts, const gameplay::InputBindings &, bool gamepad);
+// How a player's screen names what an action is bound to: "E", or on a gamepad "Y" or "LB". Empty when it is on nothing there.
+std::string hud_key(const gameplay::InputBindings &, std::string_view action, bool gamepad);
+// What the person can do now (Milestone 14, slice 2d; gameplay/interaction_choice.h): a short list beside the thing, or at the
+// middle of the lower edge when it is not in sight, all of it always on the screen. The marked line has the key in front.
+struct InteractionHud {
+    const gameplay::InputBindings *bindings = nullptr; // Null: no keys are named (a phone).
+    bool gamepad = false;                              // Its buttons rather than the keys.
+    std::optional<ImVec2> at;                          // Where the target's focus is on the screen, when it is before the camera.
+};
+HudBox draw_interactions(ImDrawList *, ImVec2 origin, ImVec2 size, const gameplay::InteractionOffer &, const InteractionHud &);
 
 // The phone's touch controls as `controls` placed them (Milestone 11; the Android host draws them over the game): the
 // move stick where the thumb is, or its hint while none is, and the buttons, lit while held.

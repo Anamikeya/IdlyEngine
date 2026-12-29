@@ -86,6 +86,8 @@ Result<void> validate_project_settings(const ProjectSettings &s) {
     if (auto input = gameplay::validate_input_bindings(s.input); !input) return input;
     if (auto touch = gameplay::validate_touch_layout(s.touch, *gameplay::effective_bindings(s.input)); !touch) return touch;
     if (auto phone = validate_phone_graphics(s.phone); !phone) return phone;
+    if (s.highlight && !std::ranges::all_of(*s.highlight, [](double v) { return v >= 0 && v <= 1; }))
+        return fail(ErrorCode::InvalidArgument, "The highlight's red, green and blue are 0 to 1");
     return {};
 }
 
@@ -182,6 +184,22 @@ Result<ProjectSettings> parse_project_settings(std::string_view text) {
             auto phone = parse_phone_graphics(value);
             if (!phone) return fail(ErrorCode::ParseError, where + phone.error().message);
             s.phone = phone.value();
+        } else if (key == "highlight") {
+            if (value == "none") s.highlight.reset();
+            else {
+                std::array<double, 3> color{};
+                const char *at = value.data(), *const end = value.data() + value.size();
+                bool good = true;
+                for (std::size_t i = 0; i < 3 && good; ++i) {
+                    if (i) good = at != end && *at++ == ' ';
+                    if (!good) break;
+                    const auto [next, error] = std::from_chars(at, end, color[i]);
+                    good = error == std::errc{};
+                    at = next;
+                }
+                if (!good || at != end) return fail(ErrorCode::ParseError, where + "'highlight' takes red, green and blue, each 0 to 1, or none");
+                s.highlight = color;
+            }
         } else {
             return fail(ErrorCode::ParseError, where + "unknown key '" + key + "'");
         }
@@ -220,6 +238,17 @@ std::string write_project_settings(const ProjectSettings &s) {
     if (s.touch.stick) out += "touch_stick " + gameplay::write_touch_stick(*s.touch.stick) + '\n';
     if (s.touch.look) out += "touch_look " + gameplay::write_touch_look(*s.touch.look) + '\n';
     for (const auto &button : s.touch.buttons) out += "touch_button " + gameplay::write_touch_button(button) + '\n';
+    if (s.highlight != default_highlight) {
+        out += "highlight";
+        if (!s.highlight) out += " none";
+        else
+            for (const double v : *s.highlight) {
+                char digits[32];
+                out += ' ';
+                out.append(digits, std::to_chars(digits, digits + sizeof digits, v).ptr);
+            }
+        out += '\n';
+    }
     if (!s.phone.empty()) out += "phone_graphics " + write_phone_graphics(s.phone) + '\n';
     return out;
 }

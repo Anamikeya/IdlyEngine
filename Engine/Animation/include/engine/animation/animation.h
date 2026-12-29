@@ -153,6 +153,7 @@ struct ActionClip {
 	bool loop = false;
 	bool hold = false;     // Stays on its last pose. Else a clip that does not loop fades out so that it ends with it.
 	bool mirrored = false; // Left and right changed over (CharacterRig::mirror).
+	double start = 0;      // Seconds into the clip where it begins, at most its length.
 };
 
 // A grip as a hand takes it. `rotation` (x, y, z, w) turns the grip's frame into the world: its -Z is where the fingers point

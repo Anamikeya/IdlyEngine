@@ -77,6 +77,9 @@ void EditorUI::viewport() {
     // The renderer outlines what is selected around its silhouette (slice 7); the game's own view shows none.
     session.view_flags.outlines = !game && !game_view;
     renderer.set_outline_width(px(2) * io.DisplayFramebufferScale.x);
+    // In the game's own view the outline is the game's, round what the player can use; else it is the selection's.
+    const auto outline = game ? session.play_highlight().value_or(runtime::default_highlight) : runtime::default_highlight;
+    renderer.set_outline_color(float(outline[0]), float(outline[1]), float(outline[2]));
     session.grid_spacing = snap.grid_size;
     auto snapshot = session.frame(double(size.x) / size.y);
     if (!snapshot) { log(snapshot.error().message); ImGui::End(); return; }
@@ -453,6 +456,12 @@ void EditorUI::game_overlay(const gameplay::Game &game, ImVec2 origin, ImVec2 si
     const std::string title = player::hud_title(session.play_game_name());
     player::HudOptions options;
     options.title = title.c_str();
+    if (const auto *chooser = session.chooser(); chooser && hud.phase == gameplay::GamePhase::Playing) {
+        const auto &offer = chooser->offer();
+        player::InteractionHud with{session.game_input_bindings().get(), game_input.gamepad, {}};
+        if (offer.target) with.at = project({offer.focus.x, offer.focus.y, offer.focus.z}, origin, size);
+        options.list = player::draw_interactions(ImGui::GetWindowDrawList(), origin, size, offer, with);
+    }
     auto action = player::draw_game_hud(hud, origin, size, game_input.captured, options);
     if (stopped()) { // The game goes on with the toolbar's Continue, not with a click on it.
         const auto text = "STOPPED at " + session.script_stop_text() + " - Continue in the toolbar, Esc stops the game";

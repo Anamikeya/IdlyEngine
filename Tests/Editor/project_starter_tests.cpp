@@ -354,7 +354,7 @@ ENGINE_TEST(everything_the_guide_names_exists)
 		{"'\\''", {&guide, "In Git Bash"}}};
 	// Putting a script on an entity by hand: a_script_put_on_by_hand... does what these say.
 	const std::set<std::string> by_hand{script_line(guide), "Assets/Scripts/Lift.lua.meta", "version = 1", "id = " + script_id(guide)};
-	for (const char *action : {"MoveForward", "MoveBack", "MoveLeft", "MoveRight", "Jump", "Sprint", "Fire", "Reload", "Interact", "Shoulder"})
+	for (const char *action : {"MoveForward", "MoveBack", "MoveLeft", "MoveRight", "Jump", "Sprint", "Fire", "Reload", "Interact", "InteractNext", "Shoulder"})
 		words[action] = {&input, "{\"" + std::string(action) + "\", "};
 	std::set<std::string> tools;
 	std::size_t paths = 0;

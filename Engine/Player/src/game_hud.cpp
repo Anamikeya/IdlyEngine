@@ -25,34 +25,92 @@ void hud_centered(ImDrawList *draw, ImVec2 center, float size, ImU32 color, cons
     if (extent.x > width) { size *= width / extent.x; extent = measure(size, value); }
     hud_text(draw, {center.x - extent.x / 2, center.y - extent.y / 2}, size, color, value);
 }
-void draw_prompts(ImDrawList *draw, ImVec2 origin, ImVec2 size, const std::vector<std::pair<std::string, std::string>> &prompts, const gameplay::InputBindings &bindings, bool gamepad) {
-    const float unit = ImGui::GetFontSize() / 13, big = 24 * unit, line = 32 * unit;
-    // Keys in one column, words in the next, on a plate: over a body or a white wall they must be read just as well.
-    std::vector<std::pair<std::string, const char *>> rows;
-    float keys = 0, words = 0;
-    const auto wide = [&](const char *text) { return ImGui::GetFont()->CalcTextSizeA(big, FLT_MAX, 0, text).x; };
-    for (const auto &[action, what] : prompts) {
-        std::string key;
-        if (const auto index = bindings.action_index(action))
-            for (const auto &binding : bindings.actions[*index].bindings)
-                if ((binding.source == gameplay::InputSource::PadButton) == gamepad && key.empty()) {
-                    key = gameplay::write_input_binding(binding);
-                    key = "[ " + key.substr(key.find(':') + 1) + " ]";
-                }
-        keys = std::max(keys, wide(key.c_str()));
-        words = std::max(words, wide(what.c_str()));
-        rows.emplace_back(std::move(key), what.c_str());
+std::string hud_key(const gameplay::InputBindings &bindings, std::string_view action, bool gamepad) {
+    const auto index = bindings.action_index(action);
+    if (!index) return {};
+    for (const auto &binding : bindings.actions[*index].bindings) {
+        const bool pad = binding.source == gameplay::InputSource::PadButton || binding.source == gameplay::InputSource::PadAxis;
+        if (pad != gamepad) continue;
+        const std::string whole = gameplay::write_input_binding(binding), key = whole.substr(whole.find(':') + 1);
+        // As they are printed on a gamepad.
+        for (const auto &[name, printed] : {std::pair{"LeftBumper", "LB"}, std::pair{"RightBumper", "RB"}, std::pair{"LeftTrigger", "LT"}, std::pair{"RightTrigger", "RT"}, std::pair{"LeftTrigger+", "LT"}, std::pair{"RightTrigger+", "RT"}})
+            if (key == name) return printed;
+        return key;
     }
-    if (rows.empty()) return;
-    const float gap = keys > 0 ? 16 * unit : 0, pad = 12 * unit;
-    const float left = origin.x + (size.x - keys - gap - words) / 2;
-    float y = origin.y + size.y - 34 * unit - line * float(rows.size());
-    draw->AddRectFilled({left - pad, y - pad}, {left + keys + gap + words + pad, y + line * float(rows.size()) + pad / 2}, IM_COL32(12, 16, 22, 165), 6 * unit);
-    for (const auto &[key, what] : rows) {
-        hud_text(draw, {left, y}, big, IM_COL32(255, 205, 90, 255), key.c_str());
-        hud_text(draw, {left + keys + gap, y}, big, key.empty() ? IM_COL32(255, 205, 90, 255) : IM_COL32(240, 244, 250, 255), what);
+    return {};
+}
+HudBox draw_interactions(ImDrawList *draw, ImVec2 origin, ImVec2 size, const gameplay::InteractionOffer &offer, const InteractionHud &with) {
+    constexpr ImU32 white = IM_COL32(240, 244, 250, 255), plain = IM_COL32(205, 213, 224, 255), dim = IM_COL32(150, 158, 170, 255), warm = IM_COL32(255, 205, 90, 255);
+    struct Row {
+        std::string text;
+        ImU32 color;
+        bool marked = false, last = false; // last: the way out, below a line.
+    };
+    std::vector<Row> rows;
+    std::size_t choices = 0;
+    for (const auto &line : offer.lines) {
+        const bool can = line.why.empty();
+        rows.push_back({can ? line.text : line.text + ": " + line.why, can ? line.marked ? white : plain : dim, line.marked && can});
+        choices += can;
+    }
+    if (!offer.way_out.empty()) {
+        rows.push_back({offer.way_out, offer.way_out_marked ? white : plain, offer.way_out_marked, true});
+        ++choices;
+    }
+    if (!offer.doing.empty()) rows.push_back({offer.doing, plain, false, true});
+    if (rows.empty()) return {};
+    const std::string use = with.bindings ? hud_key(*with.bindings, gameplay::interact_action, with.gamepad) : std::string();
+    const std::string next = with.bindings && choices > 1 ? hud_key(*with.bindings, gameplay::interact_next_action, with.gamepad) : std::string();
+    // A plate, so that it reads as well over a white wall as over a body; all of it smaller when it would not fit.
+    float unit = ImGui::GetFontSize() / 13;
+    float width = 0, height = 0, key_width = 0;
+    const auto lay = [&] {
+        const float words = 22 * unit, small_words = 18 * unit;
+        key_width = use.empty() ? 0 : std::max(measure(words * 0.85f, use.c_str()).x + 12 * unit, 26 * unit) + 10 * unit;
+        width = 0;
+        for (const auto &row : rows) width = std::max(width, measure(words, row.text.c_str()).x);
+        width += key_width + 24 * unit;
+        if (!next.empty()) width = std::max(width, measure(small_words, (next + "  next").c_str()).x + key_width + 24 * unit);
+        height = 30 * unit * float(rows.size()) + 14 * unit + (rows.size() > 1 && rows.back().last ? 9 * unit : 0) + (next.empty() ? 0 : 25 * unit);
+    };
+    lay();
+    const float margin = 12 * unit;
+    for (int tries = 0; tries < 4; ++tries) { // Letters do not shrink evenly when they are small.
+        const float fits = std::min((size.x - 2 * margin) / width, (size.y - 2 * margin) / height);
+        if (fits >= 1) break;
+        unit *= std::max(fits * 0.98f, 0.05f);
+        lay();
+    }
+    // Beside the thing, a little to the right; with nothing in sight to be beside, in the middle above the lower edge.
+    const bool beside = with.at && with.at->x >= origin.x && with.at->x <= origin.x + size.x && with.at->y >= origin.y && with.at->y <= origin.y + size.y;
+    ImVec2 low{origin.x + (size.x - width) / 2, origin.y + size.y - height - 34 * unit};
+    if (beside) low = {with.at->x + 36 * unit, with.at->y - height / 2};
+    low.x = std::floor(std::clamp(low.x, origin.x + margin, std::max(origin.x + margin, origin.x + size.x - margin - width)));
+    low.y = std::floor(std::clamp(low.y, origin.y + margin, std::max(origin.y + margin, origin.y + size.y - margin - height)));
+    const HudBox box{low, {low.x + width, low.y + height}};
+    draw->AddRectFilled(box.low, box.high, IM_COL32(12, 16, 22, 185), 6 * unit);
+    const float words = 22 * unit, line = 30 * unit;
+    float y = low.y + 7 * unit;
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        const auto &row = rows[i];
+        if (i && row.last) {
+            draw->AddLine({low.x + 12 * unit, y + 4 * unit}, {box.high.x - 12 * unit, y + 4 * unit}, IM_COL32(200, 210, 225, 70), std::max(1.0f, unit));
+            y += 9 * unit;
+        }
+        if (row.marked) {
+            draw->AddRectFilled({low.x + 5 * unit, y}, {box.high.x - 5 * unit, y + line}, IM_COL32(255, 205, 90, 38), 4 * unit);
+            if (!use.empty()) {
+                const auto extent = measure(words * 0.85f, use.c_str());
+                const float right = low.x + 12 * unit + key_width - 10 * unit;
+                draw->AddRect({low.x + 12 * unit, y + 3 * unit}, {right, y + line - 3 * unit}, warm, 4 * unit, std::max(1.0f, 1.5f * unit));
+                hud_text(draw, {(low.x + 12 * unit + right - extent.x) / 2, y + (line - extent.y) / 2}, words * 0.85f, warm, use.c_str());
+            }
+        }
+        hud_text(draw, {low.x + 12 * unit + key_width, y + (line - words) / 2}, words, row.color, row.text.c_str());
         y += line;
     }
+    if (!next.empty()) hud_text(draw, {low.x + 12 * unit + key_width, y + 3 * unit}, 18 * unit, IM_COL32(190, 200, 215, 255), (next + "  next").c_str());
+    return box;
 }
 std::string hud_title(std::string_view game_name) {
     std::string title;
@@ -170,7 +228,15 @@ HudAction draw_game_hud(const gameplay::HudState &hud, ImVec2 origin, ImVec2 siz
     }
     // The latest scoring event.
     if (hud.phase == GamePhase::Playing && !hud.last_event.empty() && hud.last_event_age < 1.6)
-        centered(draw, {center.x, center.y + 60 * unit}, line * 1.1f, warm, hud.last_event.c_str());
+    {
+        ImVec2 at{center.x, center.y + 60 * unit};
+        const auto extent = measure(line * 1.1f, hud.last_event.c_str());
+        const auto &list = options.list;
+        const float half = std::min(extent.x, size.x * 0.94f) / 2, tall = extent.y / 2 + 4 * unit;
+        if (list.high.y > list.low.y && at.x + half > list.low.x && at.x - half < list.high.x && at.y + tall > list.low.y && at.y - tall < list.high.y)
+            at.y = list.high.y + 2 * tall < far_corner.y ? list.high.y + tall : list.low.y - tall;
+        centered(draw, at, line * 1.1f, warm, hud.last_event.c_str(), size.x * 0.94f);
+    }
     if (!hud.fall_notice.empty()) centered(draw, {center.x, center.y + 90 * unit}, line, danger, hud.fall_notice.c_str());
     if (hud.phase == GamePhase::Playing || !options.overlays) return HudAction::None;
 

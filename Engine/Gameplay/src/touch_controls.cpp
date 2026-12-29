@@ -343,6 +343,8 @@ TouchLayout effective_touch_layout(const TouchLayout &own, const InputBindings &
 	for (const auto &action : b.actions) {
 		if (l.buttons.size() == max_auto_touch_buttons) break;
 		if (action.name.starts_with("Move") || action.name == "Sprint") continue;
+		// Of the list of what can be done (Milestone 14): on a screen each line is a button of its own.
+		if (action.name == "InteractNext" || action.name == "PutDown") continue;
 		const auto &slot = auto_slots[l.buttons.size()];
 		l.buttons.push_back({action.name, slot.x, slot.y, false, false, slot.radius, capitals(action.name).substr(0, max_touch_label)});
 	}

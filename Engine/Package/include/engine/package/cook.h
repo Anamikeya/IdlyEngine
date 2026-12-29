@@ -41,6 +41,8 @@ struct CookPlan {
     // What the checker says about the packaged scripts (Milestone 13), by path: advice, which stops nothing. A script with
     // nothing to say is not in it.
     std::vector<ScriptFindings> script_findings;
+    // More advice that stops nothing (Milestone 14): two actions on one key in a game with things to use.
+    std::vector<std::string> notes;
     std::uint64_t bytes = 0;              // Of the files' contents.
     [[nodiscard]] bool ok() const { return problems.empty(); }
 };

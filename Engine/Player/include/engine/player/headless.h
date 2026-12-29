@@ -52,6 +52,8 @@ struct TickInput {
 //                                        stick statement (or over its range); 'stick move 0 0' lifts the thumb
 //   tick 60: use "desk_drawer" open      Milestone 14: the character that is played does this with the object of that key,
 //   tick 60: use "chair" sit as "Ann"    or somebody else does. One that is refused is told of, and the run goes on
+//   tick 60: interact                 the press for the marked line of what can be done, as press Interact; 'interact
+//                                        next' marks another line, as press InteractNext
 //   tick 90: expect object "desk_drawer" drawer is open    as in a script test (docs/SCRIPT_TESTS.md): one that does not
 //                                        come true ends the run
 // Actions are the game's own (Game.project's input_action lines) and the fixed ones; axes the game's input_axis lines,

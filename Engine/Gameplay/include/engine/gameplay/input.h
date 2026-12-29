@@ -124,6 +124,10 @@ std::string write_input_action(const InputActionDef&);
 std::string write_input_axis(const InputAxisDef&);
 // One binding word as parse reads it ("key:Space", "pad:LeftY-"); empty for a binding no word can name.
 std::string write_input_binding(const InputBinding&);
+// What a game with things to use should be told of its input (Milestone 14, slice 2d), a sentence each: two actions on one key,
+// button or trigger, which one press would do both of, and no action to use a thing with, or to mark another line of the list.
+// An axis is looked at too, but only against the actions of that list: walking has a key as an action and as an axis.
+[[nodiscard]] std::vector<std::string> interaction_input_problems(const InputBindings&);
 
 // ---- One fixed tick's worth of input ----
 
@@ -161,6 +165,8 @@ struct InputFrame {
 	void merge_later(const InputFrame& later);
 	// Takes the mouse movement out of the axes once a tick has read it, so the next tick sees only newer movement.
 	void use_motion();
+	// Neither held nor pressed, by its name, the fixed action of that name with it: somebody else had the press (Milestone 14).
+	void take_out(std::string_view name) noexcept;
 	// Fills the fixed actions from named actions of the same names, and move_x/move_y from the axes of those names.
 	void fill_fixed();
 };

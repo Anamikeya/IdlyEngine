@@ -127,6 +127,19 @@ public:
 		return r;
 	}
 
+	// What is on the screen to read: the action whose key does it, or nothing where it is only said, and the words.
+	[[nodiscard]] std::vector<std::pair<std::string, std::string>> prompts() const
+	{
+		std::vector<std::pair<std::string, std::string>> all;
+		const auto hud = game_->game()->hud();
+		if (!hud.last_event.empty() && hud.last_event_age < 1.6) all.emplace_back("", hud.last_event);
+		const auto& offer = game_->run().chooser()->offer();
+		for (const auto& line : offer.lines) all.emplace_back(line.marked && line.why.empty() ? "Interact" : "", line.why.empty() ? line.text : line.text + ": " + line.why);
+		if (!offer.way_out.empty()) all.emplace_back(offer.way_out_marked ? "Interact" : "", offer.way_out);
+		if (!offer.doing.empty()) all.emplace_back("", offer.doing);
+		return all;
+	}
+
 	[[nodiscard]] EntityId named(const std::string& name) const
 	{
 		const auto& scene = game_->run().scene();
@@ -257,9 +270,9 @@ private:
 		pad.axes[0] = float(right_);
 		pad.axes[1] = float(-forward_);
 		std::map<int, bool> keys{{'W', device_ == Device::Keys && forward_ > 0.38}, {'S', device_ == Device::Keys && forward_ < -0.38}, {'D', device_ == Device::Keys && right_ > 0.38},
-			{'A', device_ == Device::Keys && right_ < -0.38}, {'E', false}, {'R', false}, {'V', false}};
+			{'A', device_ == Device::Keys && right_ < -0.38}, {'E', false}, {258, false}, {'V', false}};
 		for (const auto& action : down) {
-			const int key = action == "Interact" ? 'E' : action == "Other" ? 'R' : 'V', button = action == "Interact" ? 0 : action == "Other" ? 2 : 3;
+			const int key = action == "Interact" ? 'E' : action == "InteractNext" ? 258 : 'V', button = action == "Interact" ? 3 : action == "InteractNext" ? 4 : 6; // E or Y, Tab or the left bumper, V or Back.
 			keys[key] = device_ == Device::Keys;
 			pad.buttons[std::size_t(button)] = true;
 		}

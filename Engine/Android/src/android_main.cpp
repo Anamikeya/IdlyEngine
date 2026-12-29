@@ -410,6 +410,16 @@ void frame(Host &host)
 			HudOptions hud;
 			hud.title = game->settings().name.c_str();
 			hud.overlays = false;
+			// What can be done, said without keys: slice 2e makes its lines buttons.
+			if (const auto *chooser = game->run().chooser(); chooser && screen == Screen::Playing) {
+				InteractionHud with;
+				if (chooser->offer().target) {
+					if (const auto at = game->on_screen(chooser->offer().focus, double(size.x) / double(size.y))) {
+						with.at = ImVec2{origin.x + float((*at)[0]) * size.x, origin.y + float((*at)[1]) * size.y};
+					}
+				}
+				hud.list = draw_interactions(draw, origin, size, chooser->offer(), with);
+			}
 			(void)draw_game_hud(game->game()->hud(), origin, size, false, hud);
 		}
 		const auto buttons = [&](float top) {
@@ -640,6 +650,7 @@ void android_main(android_app *app)
 				limits.max_shadow_quality = static_cast<ShadowQuality>(host.graphics.shadows);
 				limits.max_shadow_distance = host.graphics.shadow_distance;
 				host.game->set_view_limits(limits);
+				host.game->set_highlight(false); // 3 ms a frame on the phone (docs/evidence/m14-baseline).
 				if (!host.graphics.time_pictures.empty()) {
 					host.timing.emplace(PictureTimingOptions{.ticks = host.graphics.time_pictures});
 				}

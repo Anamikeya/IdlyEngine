@@ -36,6 +36,7 @@ inline gameplay::PadState poll_gamepad() {
 struct GameInput {
     gameplay::InputMap map = gameplay::InputMap::shooter_defaults();
     bool captured = false;
+    bool gamepad = false; // The gamepad was used last, so what is on the screen names its buttons.
     double last_x = 0, last_y = 0;
     // The player's Settings: times the game's own sensitivity, and up and down swapped.
     double sensitivity = 1;
@@ -86,7 +87,9 @@ struct GameInput {
         map.move_mouse(x - last_x, y - last_y);
         last_x = x; last_y = y;
         if (map.reads_gamepad()) map.set_gamepad(poll_gamepad());
-        return apply(map.take(std::chrono::duration<double>(elapsed).count()), game);
+        const auto taken = map.take(std::chrono::duration<double>(elapsed).count());
+        gamepad = taken.gamepad;
+        return apply(taken, game);
     }
     // The look of a frame to the game, at the player's sensitivity and invert Y.
     gameplay::InputFrame apply(gameplay::InputFrame frame, gameplay::Game *game) const {

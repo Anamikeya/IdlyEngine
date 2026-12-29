@@ -18,6 +18,7 @@ add_library(engine_gameplay STATIC
 	include/engine/gameplay/third_person_camera.h
 	include/engine/gameplay/touch_controls.h
 	include/engine/gameplay/interactions.h
+	include/engine/gameplay/interaction_choice.h
 	include/engine/gameplay/object_use.h
 	src/input.cpp
 	src/game.cpp
@@ -29,6 +30,7 @@ add_library(engine_gameplay STATIC
 	src/interaction_parts.h
 	src/interaction_parts.cpp
 	src/interactions.cpp
+	src/interaction_choice.cpp
 	src/object_use.cpp
 )
 add_library(engine::gameplay ALIAS engine_gameplay)

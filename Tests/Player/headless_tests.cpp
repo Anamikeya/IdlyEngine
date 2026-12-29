@@ -763,6 +763,60 @@ ENGINE_TEST(an_input_file_uses_things_and_says_what_it_expects)
 	ENGINE_CHECK(contains(lines.back(), "\"key\":\"drawer\",\"states\":{\"drawer\":\"open\",\"lock\":\"unlocked\"},\"reserved\":[]"));
 }
 
+// Milestone 14, slice 2d: the same with nothing but the keys: what they are for, what the list says and what the state says of it. A
+// script sees no press that was for a thing, and every other.
+ENGINE_TEST(the_keys_use_what_is_in_front_and_scripts_see_only_what_is_left)
+{
+	const test::FlowProject project("engine-headless-choose", GAMEENGINE_PROOF_PROJECT, GAMEENGINE_MANNEQUIN_FILE, [](SceneSnapshot& scene) {
+		const auto assets = std::filesystem::temp_directory_path() / "engine-headless-choose" / "Assets";
+		std::ofstream(assets / "Presses.lua", std::ios::binary) << "local Presses = {}\nfunction Presses:tick(dt)\n  local p = self.entity.position\n"
+			"  if engine.input.pressed(\"Interact\") then self.entity.position = p + Vec3(1, 0, 0) end\n"
+			"  if engine.input.held(\"Interact\") then self.entity.position = self.entity.position + Vec3(0, 0, 1) end\nend\nreturn Presses\n";
+		std::ofstream(assets / "Presses.lua.meta", std::ios::binary) << "version = 1\nid = 5c0a1e5000000001\n";
+		EntityRecord counter;
+		counter.id = scene.next_id++;
+		counter.name = "Presses";
+		counter.transform.position = {0, 50, 0};
+		ScriptComponent script;
+		script.script = {0x5c0a1e5000000001u, "Presses.lua"};
+		counter.components.script = script;
+		scene.entities.push_back(counter);
+	});
+	const std::string input = "tick 5: look 3000 0\n"
+							  "tick 10: expect actor target is none\n"
+							  "tick 10-14: hold Interact\n" // Nothing near: the script's.
+							  "tick 16: expect \"Presses\" x is 1\n"
+							  "tick 16: expect \"Presses\" z is 5\n"
+							  "tick 20: look -3000 0\n"
+							  "tick 25-60: axis move_x -1\n"
+							  "tick 80: expect actor target is chair\n"
+							  "tick 80: expect actor marked is sit\n"
+							  "tick 81: interact\n"
+							  "tick 81-90: hold Interact\n"
+							  "tick 81: expect actor posture is sitting within 400 ticks\n"
+							  "tick 82: expect actor object is chair\n"
+							  "tick 95: expect \"Presses\" x is 1\n"
+							  "tick 95: expect \"Presses\" z is 5\n"
+							  "tick 500: expect actor way_out is \"Stand up\"\n"
+							  "tick 501: interact\n"
+							  "tick 502: expect actor step is leave\n"
+							  "tick 502: expect actor posture is standing within 300 ticks\n"
+							  "tick 840: expect \"Presses\" x is 1\n";
+	const auto first = play_flow(project, input, 840), second = play_flow(project, input, 840);
+	if (!first.error.empty()) std::fprintf(stderr, "%s\n", first.error.c_str());
+	ENGINE_CHECK(first.error.empty());
+	ENGINE_CHECK(first.state == second.state);
+	const auto lines = lines_of(first.state);
+	ENGINE_REQUIRE(lines.size() == 14);
+	ENGINE_CHECK(contains(lines[7], "\"way_out\":{\"text\":\"Stand up\",\"marked\":"));
+	ENGINE_CHECK(contains(lines[7], "\"suspended\":false"));
+	ENGINE_CHECK(contains(lines[0], "\"target\":"));
+	const auto twice = parse_error("tick 5: interact next now\n");
+	ENGINE_CHECK(contains(twice, "interact stands alone, or with next"));
+	const auto range = parse_error("tick 5-9: interact\n");
+	ENGINE_CHECK(contains(range, "interact takes one tick"));
+}
+
 ENGINE_TEST(an_expectation_that_fails_ends_a_headless_run_and_says_what_was_there)
 {
 	const test::FlowProject project("engine-headless-flow-fails", GAMEENGINE_PROOF_PROJECT, GAMEENGINE_MANNEQUIN_FILE);

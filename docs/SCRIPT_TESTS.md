@@ -89,8 +89,8 @@ tick 10: expect entity 24 exists
 ```
 
 Things that can be used (Milestone 14; `INTERACT` in the scene and an `.object` file) have lines of their own. The tests of
-the engine play them, and `Samples/InteractionProof/Tests/room.test` has five: a switch and its lamps, a door, a chair, a cup in the way
-and a drawer. The projects made from templates have no such thing yet. For example:
+the engine play them, and `Samples/InteractionProof/Tests/room.test` has six: a switch and its lamps, a door, a chair, a cup in the way,
+a drawer, and a chair used with the keys alone. The projects made from templates have no such thing yet. For example:
 
 ```test
 test "Sitting down, and only one at a time"
@@ -104,12 +104,15 @@ tick 400: expect object "kitchen_chair" spot is near
 
 - **`use "<key>" <action>`** is input as `press` is: the character that is played does this with the object of that key; `as "<entity
   name>"` has another do it. One that is refused does not fail the test by itself: check for what should have happened.
+- **`interact`** is the press of the key that does the marked line of what can be done (`Interact`), and **`interact next`** the one that marks the
+  next line: `tick 60: interact`. A game with `input_action` lines of its own needs one named `Interact`, and for `interact next` one named `InteractNext`. Walk and look so that the thing is the target first.
 - **`object "<key>" <state>`** is what one of the object's states is, by the names of its file: `drawer is open`.
 - **`actor`** is the character that is played, `actor "Ann"` another one: `posture` (`standing`, `sitting`...); `action`, `object`
   (its key) and `step` (`approach`, `align`, `enter`, `loop`, `leave`) of what the body does, `hands_action`, `hands_object` and `hands_step` of
   what the hands do meanwhile, each `none` when nothing; `refused`, why the last `use` was not begun or was broken off
   (`unavailable`, `not_clear`, `in_use`, `busy`, `hands_full`, `no_room`, `too_far`, `blocked`, `cancelled`), or `none`; and the
-  character's own states.
+  character's own states. Of the character that is played also what the list on the screen has: `target`, the key of the thing it is about,
+  `marked`, the action a press would do (`none` also when every line only says why not), and `way_out`, such as `"Stand up"`; each `none` when there is none.
 - **Entities** go by name, capitals and all. When two have the same name, use the number: `entity 24`. Positions are in the
   world, in metres.
 - **`script <field>`** is a property of the entity's script, any other field its functions keep in `self`, or one of its class.

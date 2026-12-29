@@ -58,7 +58,7 @@ Result<TickLine> parse_tick_line(std::string_view line) {
     const auto colon = line.find(':');
     const auto head = words(line.substr(0, std::min(colon, line.size())));
     if (colon == std::string_view::npos || head.size() != 2 || head[0] != "tick")
-        return error("expected 'tick <n>: <hold|press|release|look|axis|touch|stick|use|expect> ...' or 'tick <first>-<last>: ...'");
+        return error("expected 'tick <n>: <hold|press|release|look|axis|touch|stick|use|interact|expect> ...' or 'tick <first>-<last>: ...'");
     const auto dash = head[1].find('-');
     const auto first = whole_number(head[1].substr(0, dash));
     const auto last = dash == std::string_view::npos ? first : whole_number(head[1].substr(dash + 1));
@@ -101,8 +101,13 @@ Result<InputScript> InputScript::parse(std::string_view text, std::uint64_t last
         if (first < previous) return error("tick " + std::to_string(first) + " comes after tick " + std::to_string(previous) + ": statements go in tick order");
         previous = first;
 
-        const auto body = words(statement.value().body);
+        auto body = words(statement.value().body);
         if (body.empty()) return error("nothing after 'tick " + std::string(statement.value().ticks) + ":'");
+        if (body[0] == "interact") { // The press for the marked line of what can be done, or for the next line.
+            if (body.size() > 2 || (body.size() == 2 && body[1] != "next")) return error("interact stands alone, or with next: 'interact' does the marked line, 'interact next' marks another");
+            if (range) return error("interact takes one tick, not a range");
+            body = {"press", body.size() == 2 ? gameplay::interact_next_action : gameplay::interact_action};
+        }
         const std::string_view verb = body[0];
         if (verb == "expect") {
             auto check = read_check(statement.value(), trim(statement.value().body.substr(verb.size())), last_tick);
@@ -173,7 +178,7 @@ Result<InputScript> InputScript::parse(std::string_view text, std::uint64_t last
             script.sticks_.push_back({first, range ? last : no_limit, float(*x), float(*y)});
             continue;
         }
-        if (verb != "hold" && verb != "press" && verb != "release") return error("'" + std::string(verb) + "' is not hold, press, release or look, nor axis for the game's axes, nor touch or stick for its touch controls, nor use or expect");
+        if (verb != "hold" && verb != "press" && verb != "release") return error("'" + std::string(verb) + "' is not hold, press, release or look, nor axis for the game's axes, nor touch or stick for its touch controls, nor use, interact or expect");
         if (range && verb != "hold") return error(std::string(verb) + " takes one tick, not a range; hold takes a range");
         if (body.size() < 2) return error(std::string(verb) + " needs an action: " + known_actions(names));
 

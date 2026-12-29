@@ -96,6 +96,7 @@ struct Interactions::Impl {
 			Transform rest;    // Where it was authored, or where somebody else has put it since.
 			Transform written; // Where it was left: found elsewhere, somebody else moved it.
 			PartOffset now;    // From rest.
+			std::uint64_t moved = 0; // Which of all the parts' moves was its last.
 		};
 		std::map<std::string, Placed, std::less<>> placed;
 		// A state that has changed, while its parts are on their way.
@@ -352,6 +353,7 @@ struct Interactions::Impl {
 			(void)physics.place(id);
 		}
 	}
+	std::uint64_t parts_put = 0;
 	void put_part(Thing::Placed& part, const PartOffset& to, std::vector<commands::Command>& batch)
 	{
 		const auto view = scene.view(part.entity);
@@ -364,6 +366,7 @@ struct Interactions::Impl {
 		part.now = to;
 		part.written = posed(part.rest, to);
 		if (part.written != view->transform()) {
+			part.moved = ++parts_put;
 			batch.push_back(commands::SetTransform{part.entity, part.written});
 		}
 	}
@@ -1268,6 +1271,18 @@ struct Interactions::Impl {
 		Activity t;
 		return check(id, found == actors.end() ? Actor{} : found->second, *status, object, name, t);
 	}
+	bool may(EntityId id, EntityId object, std::string_view name) const
+	{
+		const Thing* thing = usable(object);
+		const ObjectAction* action = thing ? thing->data->action(name) : nullptr;
+		const auto found = actors.find(id);
+		const std::string_view posture = found == actors.end() ? std::string_view("standing") : std::string_view(found->second.posture);
+		if (!action || action->kind == Kind::Take || action->kind == Kind::Put || std::ranges::find(action->from, posture) == action->from.end()) {
+			return false;
+		}
+		// `clear` costs a look at the physics, and says no more here than that there is no room.
+		return !action->first.empty() || std::ranges::all_of(action->when, [&](const ObjectCondition& c) { return c.kind == ObjectCondition::Kind::Clear || meets({c}, *thing, id) != Met::No; });
+	}
 	// Whether an action can be begun, and what it is then. Changes nothing.
 	InteractionAnswer check(EntityId id, const Actor& a, const CharacterStatus& status, EntityId object, std::string_view name, Activity& t) const
 	{
@@ -1300,17 +1315,18 @@ struct Interactions::Impl {
 		t.data = thing->data;
 		t.request = requests + 1;
 		for (;;) {
-			Thing later = *thing;
+			std::optional<Thing> later;
 			PartPlaces places;
 			if (first) {
+				later = *thing;
 				for (const auto& set : first->sets) {
 					if (set.of == assets::ObjectSet::Of::Self) {
-						(void)put_state(later, set.to.state, set.to.value);
+						(void)put_state(*later, set.to.state, set.to.value);
 					}
 				}
 				places = places_with(*thing, sets_of(*first), 1);
 			}
-			switch (meets(action->when, later, id, places)) {
+			switch (meets(action->when, later ? *later : *thing, id, places)) {
 			case Met::No:
 				return no(Refusal::Unavailable, "It cannot be done now");
 			case Met::NotClear:
@@ -1451,7 +1467,7 @@ struct Interactions::Impl {
 
 	void clip(InteractionPicture::Clip& of, const std::string& name, double blend, bool loop, bool mirrored = false)
 	{
-		of = {name, ++serials, blend, loop, mirrored, false};
+		of = {name, ++serials, blend, loop, mirrored, false, 0};
 	}
 	void stand_still(EntityId id, Actor& a, double blend)
 	{
@@ -2101,6 +2117,22 @@ struct Interactions::Impl {
 		return true;
 	}
 
+	// Asked to get up while still sitting down: up again from as low as the body is, with what was not set yet left as it is.
+	void up_again(EntityId id, Actor& a)
+	{
+		Activity& t = a.body.back();
+		const double done = double(t.n) / ticks_of(id, t.action->enter, t.object, t.action->id);
+		if (!leave_posture(id, a, true)) {
+			t.leave_asked = true; // No exit is free just now: asked again when it sits.
+			return;
+		}
+		const double down = std::clamp((done - up_from) / up_for, 0.0, 1.0);
+		if (down < 1) {
+			t.n = int(std::lround(t.length * (down_from + down_for * (1 - down))));
+			a.clip.start = t.n / tick_rate;
+		}
+	}
+
 	void leave_step(EntityId id, Actor& a)
 	{
 		Activity& t = a.body.back();
@@ -2253,7 +2285,14 @@ struct Interactions::Impl {
 				broken_off(id, a, Refusal::Cancelled, "");
 				any = true;
 			} else if (t.step == Step::Enter && !t.leave_asked) {
-				t.leave_asked = any = true;
+				any = true;
+				if (t.action->kind == Kind::Stay && a.body.size() == 1 && t.stand < t.action->stand.size() && !t.action->enter.empty() && !t.action->leave.empty()) {
+					up_again(id, a);
+				} else if (t.action->kind != Kind::Stay && !t.made.empty() && std::ranges::none_of(t.made, [](bool made) { return made; })) {
+					broken_off(id, a, Refusal::Cancelled, ""); // The hand is still on its way: nothing was changed, and nothing is.
+				} else {
+					t.leave_asked = true;
+				}
 			} else if (t.step == Step::Loop && t.request == newest) {
 				(void)leave_posture(id, a, true);
 				any = true;
@@ -2466,6 +2505,8 @@ struct Interactions::Impl {
 		out.step = t.step;
 		out.ticks = std::uint64_t(std::max(t.n, 0));
 		out.leaving = t.leave_asked || t.cancelled || t.gone;
+		out.changed = std::ranges::any_of(t.made, [](bool made) { return made; });
+		out.request = t.request;
 		return out;
 	}
 	InteractionActor actor(EntityId id, const Actor& a) const
@@ -2533,6 +2574,7 @@ Interactions::~Interactions() = default;
 InteractionAnswer Interactions::use(EntityId actor, EntityId object, std::string_view action) { return impl_->use(actor, object, action); }
 InteractionAnswer Interactions::can(EntityId actor, EntityId object, std::string_view action) { return impl_->can(actor, object, action); }
 bool Interactions::resume(EntityId actor, EntityId object, std::string_view action) { return impl_->resume(actor, object, action); }
+bool Interactions::may(EntityId actor, EntityId object, std::string_view action) const { return impl_->may(actor, object, action); }
 bool Interactions::leave(EntityId actor) { return impl_->leave(actor); }
 bool Interactions::cancel(EntityId actor) { return impl_->cancel(actor); }
 void Interactions::lost(EntityId actor) { impl_->lost(actor); }
@@ -2569,6 +2611,16 @@ std::shared_ptr<const ObjectData> Interactions::data(EntityId entity) const
 {
 	const auto found = impl_->things.find(entity);
 	return found == impl_->things.end() ? nullptr : found->second.data;
+}
+std::uint64_t Interactions::parts_moved(EntityId entity) const
+{
+	std::uint64_t last = 0;
+	if (const auto* thing = impl_->usable(entity)) {
+		for (const auto& [name, part] : thing->placed) {
+			last = std::max(last, part.moved);
+		}
+	}
+	return last;
 }
 std::optional<std::string> Interactions::state(EntityId entity, std::string_view name) const
 {

@@ -108,7 +108,8 @@ struct Arguments {
     std::vector<std::string> only;
     fs::path results;
     // Headless (Milestone 10).
-    bool headless = false;
+    bool headless = false, capture_ui = false;
+    std::uint64_t capture_width = 1024, capture_height = 576; // The headless frames' 16:9.
     std::string scene;
     fs::path input, state, capture;
     std::uint64_t ticks = 600, state_every = 0, capture_tick = 0;
@@ -117,7 +118,7 @@ struct Arguments {
 };
 constexpr const char *usage =
     "Usage: <game> [--pack <file> | --project <folder>] [--user-dir <folder>] [--game-log <file>] [--perf-log <file>] [--perf-run <seconds> [--perf-ticks <n> | --time-pictures <tick,...>] [--hidden]] [--ui-map <file>] [--capture-dir <folder>] [--no-dialogs] [--interaction-proof]\n"
-    "       <game> --headless [<project folder or .pak>] [--scene <file>] [--ticks <n>] [--input <file>] [--state <file.json>] [--state-every <n>] [--capture <file.png> [--capture-tick <n>]] [--user-dir <folder>]\n"
+    "       <game> --headless [<project folder or .pak>] [--scene <file>] [--ticks <n>] [--input <file>] [--state <file.json>] [--state-every <n>] [--capture <file.png> [--capture-tick <n>] [--capture-size <width>x<height>] [--capture-ui]] [--user-dir <folder>]\n"
     "       <game> --test [<project folder>] [--only <test file or name>]... [--results <file.json>]";
 // A whole number from 1 to `most`, or nothing.
 std::optional<std::uint64_t> count_argument(const wchar_t *text, std::uint64_t most) {
@@ -130,7 +131,7 @@ std::optional<std::uint64_t> count_argument(const wchar_t *text, std::uint64_t m
 Result<Arguments> parse_arguments(int argc, wchar_t **argv) {
     Arguments a;
     constexpr std::uint64_t most_ticks = 10'000'000; // Nearly two days of play: a typo, not a test.
-    bool ticks_given = false, headless_only = false;
+    bool ticks_given = false, headless_only = false, sized = false;
     // One game per run: a second --pack, --project or --headless <game> would otherwise replace the first unseen.
     const auto second_game = [&]() -> Result<Arguments> {
         return fail(ErrorCode::InvalidArgument, "A run plays one game: --pack, --project and the game after --headless are given once, and only one of them");
@@ -179,6 +180,18 @@ Result<Arguments> parse_arguments(int argc, wchar_t **argv) {
             auto n = count("--capture-tick", most_ticks);
             if (!n) return n.error();
             a.capture_tick = n.value();
+        } else if (arg == L"--capture-ui") {
+            a.capture_ui = true;
+            headless_only = true;
+        } else if (arg == L"--capture-size") {
+            headless_only = true;
+            const std::wstring size = more ? argv[++i] : L"";
+            const auto by = size.find(L'x');
+            const auto width = by == std::wstring::npos ? std::nullopt : count_argument(size.substr(0, by).c_str(), 4096), height = by == std::wstring::npos ? std::nullopt : count_argument(size.substr(by + 1).c_str(), 4096);
+            if (!width || !height || *width < 160 || *height < 90) return fail(ErrorCode::InvalidArgument, "--capture-size takes a width and a height, from 160x90 to 4096x4096: --capture-size 1280x720");
+            a.capture_width = *width;
+            a.capture_height = *height;
+            sized = true;
         }
         else if (arg == L"--pack" && more) a.pack = argv[++i];
         else if (arg == L"--project" && more) a.project = argv[++i];
@@ -220,11 +233,12 @@ Result<Arguments> parse_arguments(int argc, wchar_t **argv) {
     if (!a.time_pictures.empty() && (!(a.perf_run_seconds > 0) || a.perf_ticks))
         return fail(ErrorCode::InvalidArgument, "--time-pictures needs --perf-run, and takes no --perf-ticks: it ends when the pictures are timed");
     if (a.hidden && !(a.perf_run_seconds > 0)) return fail(ErrorCode::InvalidArgument, "--hidden is for a timed run: it needs --perf-run and --perf-log");
-    if (headless_only && !a.headless) return fail(ErrorCode::InvalidArgument, "--scene, --ticks, --input, --state, --state-every, --capture and --capture-tick need --headless");
+    if (headless_only && !a.headless) return fail(ErrorCode::InvalidArgument, "--scene, --ticks, --input, --state, --state-every, --capture, --capture-tick, --capture-size and --capture-ui need --headless");
     if (a.headless) {
         if (!a.game_log.empty() || !a.perf_log.empty() || !a.ui_map.empty() || !a.capture_dir.empty())
             return fail(ErrorCode::InvalidArgument, "--headless writes its state with --state; --game-log, --perf-log, --perf-run, --ui-map and --capture-dir need a window");
         if (a.capture_tick && a.capture.empty()) return fail(ErrorCode::InvalidArgument, "--capture-tick needs --capture <file.png>");
+        if ((a.capture_ui || sized) && a.capture.empty()) return fail(ErrorCode::InvalidArgument, "--capture-ui and --capture-size need --capture <file.png>");
         if (!a.capture.empty() && !a.capture_tick) a.capture_tick = a.ticks; // The last tick.
         if (a.capture_tick > a.ticks)
             return fail(ErrorCode::InvalidArgument, "--capture-tick " + std::to_string(a.capture_tick) + " is after the last tick, " + std::to_string(a.ticks) + (ticks_given ? "" : " (--ticks' default)"));
@@ -313,6 +327,30 @@ const char *screen_id(Screen s) {
 
 constexpr ImU32 white = IM_COL32(240, 244, 250, 255), dim = IM_COL32(190, 200, 215, 255);
 
+// The game's own drawing over the view while it is played: its HUD and what can be done now. The window's and the captures'.
+void draw_play(ImDrawList *draw, const PlayerGame &game, ImVec2 origin, ImVec2 size, bool captured, bool gamepad) {
+    const auto *g = game.game();
+    if (!g) return;
+    HudOptions hud;
+    const std::string ready_title = hud_title(game.settings().name);
+    hud.title = ready_title.c_str();
+    hud.overlays = false;
+    if (const auto *chooser = game.run().chooser(); chooser && game.screen() == Screen::Playing) {
+        InteractionHud with{game.input_bindings().get(), gamepad, {}};
+        if (chooser->offer().target)
+            if (const auto at = game.on_screen(chooser->offer().focus, double(size.x) / double(size.y))) with.at = ImVec2{origin.x + float((*at)[0]) * size.x, origin.y + float((*at)[1]) * size.y};
+        hud.list = draw_interactions(draw, origin, size, chooser->offer(), with);
+    }
+    auto state = g->hud();
+    if (game.keys()) state.timed = false; // The proof has no clock, targets or shots, though its first person is the shooter's.
+    (void)draw_game_hud(state, origin, size, captured, hud);
+    if (game.keys() && game.screen() == Screen::Playing) {
+        const float unit = ImGui::GetFontSize() / 13;
+        const std::string view = hud_key(*game.input_bindings(), "View", gamepad) + "  other view";
+        hud_text(draw, {origin.x + 18 * unit, origin.y + size.y - 36 * unit}, 18 * unit, white, view.c_str());
+    }
+}
+
 // The game's state as text for acceptance runs (--game-log): what the editor writes in Play, with the player's screen
 // and settings in front of it.
 struct StateLog {
@@ -372,9 +410,10 @@ std::optional<std::string> read_text_file(const fs::path &file) {
 }
 
 // --capture: the tick's frame drawn into a window that is never shown and never takes the focus, read back from the
-// renderer's own offscreen target, and saved as a PNG. 1024 x 576, the headless frames' 16:9.
-constexpr unsigned capture_width = 1024, capture_height = 576;
+// renderer's own offscreen target, and saved as a PNG. With `ui`, what the player draws over the game as well.
 struct HeadlessCapture {
+    unsigned capture_width = 1024, capture_height = 576;
+    bool ui = false;
     Host host;
     std::unique_ptr<renderer::DesktopRenderer> renderer;
     fs::path file;
@@ -397,7 +436,7 @@ struct HeadlessCapture {
         glfwWindowHint(GLFW_DECORATED, GLFW_FALSE);
         host.window = glfwCreateWindow(int(capture_width), int(capture_height), "capture", nullptr, nullptr);
         if (!host.window) return fail(ErrorCode::Internal, "--capture: the hidden window could not be made");
-        // The renderer's UI pass reads ImGui's fonts, so a context exists; nothing is drawn with it.
+        // The renderer's UI pass reads ImGui's fonts, so a context exists; only `ui` draws with it.
         ImGui::CreateContext();
         host.imgui = true;
         ImGui::GetIO().IniFilename = nullptr;
@@ -408,6 +447,7 @@ struct HeadlessCapture {
         }
         renderer->set_vsync(false);
         renderer->resize_viewport(capture_width, capture_height);
+        renderer->set_outline_width(2 * std::clamp(float(capture_height) / 900, 0.5f, 4.f));
         return {};
     }
 
@@ -415,16 +455,34 @@ struct HeadlessCapture {
         // Filament skips a frame while the GPU is behind, and lights the scene (IBL) over the first ones drawn: draw
         // until two more than the first are drawn, then read.
         int drawn = 0;
+        ImDrawData *over = nullptr;
+        if (ui) { // As the window's loop draws it: the picture, then what is over it.
+            auto &io = ImGui::GetIO();
+            io.DisplaySize = {float(capture_width), float(capture_height)};
+            ImGui::GetStyle().FontScaleDpi = std::clamp(float(capture_height) / 900, 0.5f, 4.f);
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos({0, 0});
+            ImGui::SetNextWindowSize(io.DisplaySize);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0, 0});
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0);
+            ImGui::Begin("##game", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground);
+            ImGui::PopStyleVar(2);
+            ImGui::Image(ImTextureRef(renderer->viewport_texture()), io.DisplaySize, {0, 1}, {1, 0});
+            draw_play(ImGui::GetWindowDrawList(), game, {0, 0}, io.DisplaySize, true, false);
+            ImGui::End();
+            ImGui::Render();
+            over = ImGui::GetDrawData();
+        }
         for (int attempt = 0; attempt < 600 && drawn < 3; ++attempt) {
             glfwPollEvents();
-            if (renderer->render(*frame, game.resources(), nullptr, capture_width, capture_height)) ++drawn;
+            if (renderer->render(*frame, game.resources(), over, capture_width, capture_height)) ++drawn;
             else std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         if (drawn < 3) return fail(ErrorCode::Internal, "--capture: the renderer drew no frame");
         for (const auto &issue : renderer->take_issues()) std::fprintf(stderr, "Capture: %s\n", issue.c_str());
         std::vector<std::uint8_t> pixels;
         for (int attempt = 0; attempt < 600 && pixels.empty(); ++attempt) {
-            pixels = renderer->readback_viewport();
+            pixels = ui ? renderer->readback_with_ui(capture_width, capture_height) : renderer->readback_viewport();
             if (pixels.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         if (pixels.empty()) return fail(ErrorCode::Internal, "--capture: the frame could not be read back");
@@ -482,14 +540,19 @@ int run_headless_player(const Arguments &args, const fs::path &exe, LogFile &log
     }
     std::ostream &state = state_file.is_open() ? static_cast<std::ostream &>(state_file) : std::cout;
 
+    options.aspect = double(args.capture_width) / double(args.capture_height);
     auto opened = PlayerGame::open(std::move(files.value()), false, args.interaction_proof ? std::make_shared<ProofKeys>() : nullptr);
     if (!opened) return failed(opened.error().message);
     auto &game = *opened.value();
 
     HeadlessCapture capture;
+    capture.capture_width = unsigned(args.capture_width);
+    capture.capture_height = unsigned(args.capture_height);
+    capture.ui = args.capture_ui;
     if (!args.capture.empty()) {
         if (auto started = capture.start(exe.parent_path()); !started) return failed(started.error().message);
         capture.file = args.capture;
+        if (const auto &c = game.settings().highlight) capture.renderer->set_outline_color(float((*c)[0]), float((*c)[1]), float((*c)[2]));
         options.capture_tick = args.capture_tick;
         options.capture = [&](PlayerGame &g, const renderer::Frame &frame) { return capture.capture(g, frame); };
     }
@@ -565,7 +628,7 @@ int run_player(int argc, wchar_t **argv) {
         return std::any_of(argv + 1, argv + argc, [&](const wchar_t *arg) { return std::ranges::find(names, std::wstring_view(arg)) != names.end(); });
     };
     if (given({L"--headless", L"--test"})) attach_console();
-    if (given({L"--headless", L"--test", L"--only", L"--results", L"--no-dialogs", L"--hidden", L"--scene", L"--ticks", L"--input", L"--state", L"--state-every", L"--capture", L"--capture-tick"})) dialogs = false;
+    if (given({L"--headless", L"--test", L"--only", L"--results", L"--no-dialogs", L"--hidden", L"--scene", L"--ticks", L"--input", L"--state", L"--state-every", L"--capture", L"--capture-tick", L"--capture-size", L"--capture-ui"})) dialogs = false;
 
     auto parsed = parse_arguments(argc, argv);
     if (!parsed) return fatal(parsed.error().message) + (given({L"--test"}) ? 1 : 0); // 2: not a failed test.
@@ -691,6 +754,7 @@ int run_player(int argc, wchar_t **argv) {
         return fatal(std::string("The game's graphics could not start: ") + e.what() + ". Update the graphics driver, then start the game again.");
     }
     renderer->set_vsync(settings.vsync);
+    if (const auto &c = game.settings().highlight) renderer->set_outline_color(float((*c)[0]), float((*c)[1]), float((*c)[2]));
     GameInput input;
     input.sensitivity = settings.mouse_sensitivity;
     input.invert_y = settings.invert_y;
@@ -714,7 +778,6 @@ int run_player(int argc, wchar_t **argv) {
     log.write("info", "Window " + std::to_string(settings.width) + "x" + std::to_string(settings.height) + (args.hidden ? ", hidden" : settings.fullscreen ? ", fullscreen" : ", windowed") +
                           (settings.vsync ? ", vsync on" : ", vsync off"));
 
-    bool pad_drives = false; // The gamepad was touched last, so the hints name its buttons.
     if (args.interaction_proof) (void)game.choose(Choice::Play); // No menu to click through: the proof is the room.
     while (!game.quit()) {
         glfwPollEvents();
@@ -749,7 +812,6 @@ int run_player(int argc, wchar_t **argv) {
         }
         if (input.captured) {
             const auto frame_input = input.feed(host.window, game.game(), std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed));
-            pad_drives = frame_input.gamepad;
             game.set_input(frame_input);
         }
         const auto update_start = std::chrono::steady_clock::now();
@@ -768,6 +830,7 @@ int run_player(int argc, wchar_t **argv) {
             style = host.base_style;
             style.ScaleAllSizes(scale);
             style.FontScaleDpi = scale / host.font_scale;
+            renderer->set_outline_width(2 * scale);
         }
         state_log.write(game, input, settings, width, height);
 
@@ -792,15 +855,7 @@ int run_player(int argc, wchar_t **argv) {
         const float unit = ImGui::GetFontSize() / 13;
         const ImVec2 center{origin.x + size.x / 2, origin.y + size.y / 2};
         const Screen screen = game.screen();
-        if (const auto *keys = game.keys(); keys && screen == Screen::Playing) {
-            draw_prompts(draw, origin, size, keys->prompts(), *game.input_bindings(), pad_drives);
-        } else if (game.game() && !keys && screen != Screen::Start && screen != Screen::Settings) {
-            HudOptions hud;
-            const std::string ready_title = hud_title(game.settings().name);
-            hud.title = ready_title.c_str();
-            hud.overlays = false;
-            (void)draw_game_hud(game.game()->hud(), origin, size, input.captured, hud);
-        }
+        if (screen != Screen::Start && screen != Screen::Settings) draw_play(draw, game, origin, size, input.captured, input.gamepad);
         // The menus: a dimmed scene, a title, and a column of buttons.
         std::optional<Choice> chosen;
         float y = center.y;
@@ -822,7 +877,7 @@ int run_player(int argc, wchar_t **argv) {
             hud_centered(draw, {center.x, center.y - 150 * unit}, 64 * unit, white, game.settings().name.c_str(), size.x * 0.9f);
             buttons(center.y - 70 * unit);
             hud_centered(draw, {center.x, origin.y + size.y - 40 * unit}, 17 * unit, dim,
-                         args.interaction_proof ? "W A S D walk   |   Mouse look   |   Shift faster   |   E and R act   |   V other view   |   Esc pause"
+                         args.interaction_proof ? "W A S D walk   |   Mouse look   |   Shift faster   |   E use   |   Tab next   |   V other view   |   Esc pause"
                                                 : "W A S D move   |   Mouse look   |   Left mouse fire   |   Space jump   |   Shift sprint   |   R reload   |   E use   |   Esc pause", size.x * 0.94f);
             const std::string version = "Version " + game.settings().version;
             hud_text(draw, {origin.x + 16 * unit, origin.y + size.y - 28 * unit}, 14 * unit, dim, version.c_str());

@@ -71,10 +71,10 @@ double facing(ProofPlayer& person)
 	return std::atan2(t->matrix[8], t->matrix[10]);
 }
 
-const std::string to_drawer = "go 1.35 0.9\ngo -1.6 0.9\ngo -1.8 -0.5\n";
+const std::string to_drawer = "go 1.35 0.9\ngo -1.6 0.9\ngo -1.8 -0.5\nlook -2.7 -0.9\n";
 
 // Everything in the room once: the runs the measures go over.
-const std::string whole_round = to_drawer + "press Interact\ndone\npress Interact\ndone\n" + "go -1.4 1.2\ngo -0.2 1.4\nlook 0 0\npress Interact\ndone\nwait 20\npress Interact\ndone\npress Other\ndone\n" +
+const std::string whole_round = to_drawer + "press Interact\ndone\npress Interact\ndone\n" + "go -1.4 1.2\ngo -0.2 1.4\nlook 0 0\npress Interact\ndone\nwait 20\npress Interact\ndone\nlook 0 0.8\npress InteractNext\nwait 2\npress Interact\ndone\n" +
 	"go 1.0 1.0\ngo 1.3 -0.4\nlook 0.7 -0.4\npress Interact\ndone\nwait 20\npress Interact\ndone\n";
 // The switch, and the door from both sides: opened from the room and shut from the hall, opened from the hall and shut from the room.
 const std::string to_switch = "go 1.35 0.9\ngo 2.5 0.55\nlook 3.2 0.55\n", to_door = "go 1.35 1.2\ngo 2.4 1.3\nlook 3.3 1.3\n";
@@ -174,7 +174,7 @@ ENGINE_TEST(feet_stand_on_the_held_point_from_three_places)
 		P point;
 		double facing;
 	};
-	const std::string pull_first = "look 0 0\npress Other\ndone\nwait 10\n";
+	const std::string pull_first = "look 0 0\npress InteractNext\nwait 2\npress Interact\ndone\nwait 10\n";
 	const std::vector<Case> cases{
 		{"chair, pushed in, from behind", "go 0.1 1.4\nlook 0 0\npress Interact\n", "sit", {0, 0, 0.365}, 180},
 		{"chair, pushed in, from the right", "go 0.9 1.1\nlook 0 0\npress Interact\n", "sit", {0, 0, 0.365}, 180},
@@ -206,7 +206,7 @@ ENGINE_TEST(feet_stand_on_the_held_point_from_three_places)
 		if (!there) {
 			const auto r = person->report();
 			std::fprintf(stderr, "%s: never got there, but to %.2f %.2f; %d; %s / %s\n", c.name.c_str(), r.body.x, r.body.z, person->gave_up(), r.action.c_str(), r.step.c_str());
-			for (const auto& [key, what] : person->game().keys()->prompts()) std::fprintf(stderr, "  %s: %s\n", key.c_str(), what.c_str());
+			for (const auto& [key, what] : person->prompts()) std::fprintf(stderr, "  %s: %s\n", key.c_str(), what.c_str());
 		}
 		ENGINE_REQUIRE(there);
 		const P feet = where(*person, "Player");
@@ -300,6 +300,32 @@ ENGINE_TEST(the_palm_stays_on_its_grip_while_things_move)
 	}
 }
 
+bool of_leg(const std::string& name)
+{
+	return name.starts_with("DEF-thigh") || name.starts_with("DEF-shin") || name.starts_with("DEF-foot") || name.starts_with("DEF-toe");
+}
+// The largest step of a joint in a tick inside each clip that the proof plays: of any, and of the legs'.
+std::pair<std::map<std::string, double>, std::map<std::string, double>> largest_steps(const animation::ClipSet& clips)
+{
+	std::map<std::string, double> inside, inside_legs;
+	const auto rig = clips.rig();
+	for (const std::string name : {"Idle_Loop", "Walk_Loop", "Jog_Fwd_Loop", "PickUp_Table", "Interact", "Sitting_Enter", "Sitting_Idle_Loop", "Sitting_Exit"}) {
+		const auto clip = clips.find(name);
+		ENGINE_REQUIRE(clip.has_value());
+		animation::Pose before;
+		for (double t = 0; t < clips.duration(*clip); t += 1.0 / 60) {
+			const auto pose = animation::clip_pose(clips, *clip, t);
+			for (std::size_t j = 0; before && j < rig->joint_count(); ++j) {
+				const double step = std::hypot((*pose)[j][12] - (*before)[j][12], (*pose)[j][13] - (*before)[j][13], (*pose)[j][14] - (*before)[j][14]);
+				inside[name] = std::max(inside[name], step);
+				if (of_leg(rig->joint_name(j))) inside_legs[name] = std::max(inside_legs[name], step);
+			}
+			before = pose;
+		}
+	}
+	return {inside, inside_legs};
+}
+
 // No joint further in a tick than 1.5 times the largest step inside the clips, beside what the body's own step and turn gives it.
 ENGINE_TEST(no_joint_jumps_in_any_action)
 {
@@ -310,26 +336,7 @@ ENGINE_TEST(no_joint_jumps_in_any_action)
 		const auto clips = run.view().clip_set(player);
 		ENGINE_REQUIRE(clips != nullptr);
 		const auto rig = clips->rig();
-		// The largest step inside each clip that the proof plays.
-		std::map<std::string, double> inside, inside_legs;
-		const auto of_leg = [&](std::size_t joint) {
-			const std::string name = rig->joint_name(joint);
-			return name.starts_with("DEF-thigh") || name.starts_with("DEF-shin") || name.starts_with("DEF-foot") || name.starts_with("DEF-toe");
-		};
-		for (const std::string name : {"Idle_Loop", "Walk_Loop", "Jog_Fwd_Loop", "PickUp_Table", "Interact", "Sitting_Enter", "Sitting_Idle_Loop", "Sitting_Exit"}) {
-			const auto clip = clips->find(name);
-			ENGINE_REQUIRE(clip.has_value());
-			animation::Pose before;
-			for (double t = 0; t < clips->duration(*clip); t += 1.0 / 60) {
-				const auto pose = animation::clip_pose(*clips, *clip, t);
-				for (std::size_t j = 0; before && j < rig->joint_count(); ++j) {
-					const double step = std::hypot((*pose)[j][12] - (*before)[j][12], (*pose)[j][13] - (*before)[j][13], (*pose)[j][14] - (*before)[j][14]);
-					inside[name] = std::max(inside[name], step);
-					if (of_leg(j)) inside_legs[name] = std::max(inside_legs[name], step);
-				}
-				before = pose;
-			}
-		}
+		auto [inside, inside_legs] = largest_steps(*clips);
 		for (const auto& [name, most] : inside) {
 			if (!door) std::printf("inside %-18s %.1f mm a tick at most, a leg's joint %.1f\n", name.c_str(), most * 1000, inside_legs[name] * 1000);
 		}
@@ -376,7 +383,7 @@ ENGINE_TEST(no_joint_jumps_in_any_action)
 				// Where the body's own movement alone would have taken it.
 				const double carried = apart(moved(body->matrix, local_to(body_before, before[j])), before[j]);
 				const double step = apart(now[j], before[j]);
-				const bool leg = of_leg(j);
+				const bool leg = of_leg(rig->joint_name(j));
 				auto& w = (leg ? worst_leg : worst)[action];
 				if (const double share = (step - carried) / clips_of(action, r.step.empty() ? "afterwards" : r.step, leg); share > w.share) {
 					w = {share, step, carried, rig->joint_name(j), r.step.empty() ? "afterwards" : r.step};
@@ -524,7 +531,7 @@ ENGINE_TEST(the_door_goes_back_when_something_stays_in_its_way)
 		person->frame(person->input(), 1, false);
 		most = std::max(most, person->report().door);
 		open = open || person->report().door_open;
-		for (const auto& [key, what] : person->game().keys()->prompts()) told = told || what == "Somebody is in the way";
+		for (const auto& [key, what] : person->prompts()) told = told || what == "Somebody is in the way";
 	}
 	ENGINE_CHECK(!person->gave_up());
 	const auto r = person->report();
@@ -584,7 +591,7 @@ ENGINE_TEST(nobody_sits_on_the_cup)
 		bool told = false;
 		for (int tick = 0; tick < 3000 && !person->finished(); ++tick) {
 			person->frame(person->input(), 1, false);
-			for (const auto& [key, what] : person->game().keys()->prompts()) told = told || what == "Sit on the table: Something is in the way";
+			for (const auto& [key, what] : person->prompts()) told = told || what == "Sit on the table: Something is in the way";
 		}
 		fine(*person);
 		const auto r = person->report();
@@ -596,7 +603,7 @@ ENGINE_TEST(nobody_sits_on_the_cup)
 // Shins and feet through no part of the chair and the table, all the way in and out again, from wherever they come.
 ENGINE_TEST(legs_go_through_neither_chair_nor_table)
 {
-	const std::string in_and_out = "press Interact\ndone\nwait 20\npress Interact\ndone\n", pulled = "look 0 0\npress Other\ndone\nwait 10\n";
+	const std::string in_and_out = "press Interact\ndone\nwait 20\npress Interact\ndone\n", pulled = "look 0 0\npress InteractNext\nwait 2\npress Interact\ndone\nwait 10\n";
 	const std::vector<std::pair<std::string, std::string>> ways{
 		{"chair in, from behind on the right", "go 0.3 1.5\nlook 0 0\n" + in_and_out},
 		{"chair in, from behind on the left", "go 1.35 1.4\ngo -0.4 1.4\nlook 0 0\n" + in_and_out},
@@ -731,14 +738,14 @@ ENGINE_TEST(sitting_down_can_be_left_all_the_way)
 	};
 	const std::string push = "push 0 -1\nwait 4\npush 0 0\n";
 	const std::vector<Case> cases{
-		{"while the hand takes the chair, a push", "take", push, false, 100},
-		{"while the chair comes out, a push", "pull", push, false, 100},
-		{"while the chair comes out, E", "pull", "press Interact\n", false, 100},
+		{"while the hand takes the chair, a push", "take", push, false, 20},
+		{"while the chair comes out, a push", "pull", push, false, 80},
+		{"while the chair comes out, E", "pull", "press Interact\n", false, 80},
 		{"while the chair is let go, a push", "let go", push, false, 60},
 		{"as they begin to step in, a push", "step in", push, false, 30},
 		{"while they step in, a push", "step in", push, false, 160, 40},
 		{"while they step in, E", "step in", "press Interact\n", false, 160, 40},
-		{"while they sit down, a push", "sit", push, true, 330},
+		{"while they sit down, a push", "sit", push, true, 140},
 	};
 	for (const bool first_person : {false, true}) {
 		for (const auto& c : cases) {
@@ -759,9 +766,9 @@ ENGINE_TEST(sitting_down_can_be_left_all_the_way)
 				person->frame(input, 1, false);
 				const auto r = person->report();
 				sat = sat || r.posture == "chair";
-				const auto prompts = person->game().keys()->prompts();
-				told = told && !prompts.empty();
-				for (const auto& [key, what] : prompts) noted = noted || what.starts_with("Stopping as soon") || what.starts_with("Getting up again");
+				const auto prompts = person->prompts();
+				told = told && (!prompts.empty() || (r.action.empty() && r.posture == "standing")); // Walking about, nothing near may be of use.
+				for (const auto& [key, what] : prompts) noted = noted || what == "Stopping" || what == "Getting up";
 				if (asked >= 0 && tick > asked + c.after && r.action.empty() && r.posture == "standing") free = tick - asked;
 			}
 			std::printf("leaving, %s person, %s: free after %d ticks, sat down: %s\n", first_person ? "first" : "third", c.name.c_str(), free, sat ? "yes" : "no");
@@ -777,6 +784,88 @@ ENGINE_TEST(sitting_down_can_be_left_all_the_way)
 	}
 }
 
+// Left in the middle, at any moment of it: while the hand is on its way nothing has changed and nothing does; while they sit down
+// they come up from as low as they are. In no more ticks than said, with no joint further in a tick than the clips' own and the
+// walk's steps allow, and with the thing in a state it stays in.
+ENGINE_TEST(leaving_at_any_moment_shows_no_jump_and_leaves_the_thing_right)
+{
+	struct Case {
+		std::string name, plan, during;
+		int last;                          // The last tick of the step it is tried in.
+		std::string object, state, stands; // What it must be afterwards.
+		int most;                          // Ticks until they are free.
+	};
+	const std::vector<Case> cases{
+		{"the hand on its way to the chair", "go 0.3 1.5\nlook 0 0\npress Interact\nwait 900\n", "take", 14, "chair", "spot", "tucked", 20},
+		{"the hand on its way to the drawer", to_drawer + "press Interact\nwait 900\n", "take", 14, "drawer", "drawer", "closed", 20},
+		{"the hand on its way to the door", to_door + "press Interact\nwait 900\n", "take", 14, "door", "door", "closed", 20},
+		{"sitting down on the chair", "go 0.3 1.5\nlook 0 0\npress Interact\nwait 900\n", "sit", 76, "chair", "spot", "out", 190},
+		{"sitting down on the table", "go 1.3 -0.4\nlook 0.7 -0.4\npress Interact\nwait 900\n", "sit", 76, "", "", "", 190},
+	};
+	for (const auto& c : cases) {
+		double worst = 0;
+		int longest = 0, longest_at = 0, shortest = 1000;
+		std::string worst_at;
+		for (int at = 1; at <= c.last; at += c.last > 20 ? 5 : 3) {
+			auto person = play(c.plan);
+			auto& run = person->game().run();
+			const auto player = person->named("Player");
+			const auto clips = run.view().clip_set(player);
+			ENGINE_REQUIRE(clips != nullptr);
+			const auto rig = clips->rig();
+			auto [inside, inside_legs] = largest_steps(*clips);
+			const double legs = (inside_legs["Walk_Loop"] * 4.0 + inside_legs["Jog_Fwd_Loop"] * 0.4) / 4.4; // As the graph blends them at 1.5 m/s.
+			const double sit = std::max(inside["Sitting_Enter"], inside["Sitting_Exit"]);
+			int in_step = 0, asked = -1, free = -1;
+			std::vector<P> before;
+			std::array<double, 16> body_before{};
+			for (int tick = 0; tick < 1500 && (free < 0 || tick < asked + free + 30); ++tick) {
+				auto input = person->input();
+				in_step += person->report().step == c.during;
+				if (asked < 0 && in_step == at) asked = tick;
+				if (asked >= 0 && tick < asked + 4) input.move_y = -1;
+				person->frame(input, 1, false);
+				const auto body = run.scene().world_transform(player);
+				const auto pose = run.animation().pose(player);
+				ENGINE_REQUIRE(body.has_value() && pose != nullptr);
+				std::vector<P> now;
+				for (std::size_t j = 0; j < rig->joint_count(); ++j) now.push_back(moved(body->matrix, {double((*pose)[j][12]), double((*pose)[j][13]), double((*pose)[j][14])}));
+				for (std::size_t j = 0; asked >= 0 && !before.empty() && j < now.size(); ++j) {
+					const double carried = apart(moved(body->matrix, local_to(body_before, before[j])), before[j]);
+					const double allowed = of_leg(rig->joint_name(j)) ? legs : c.during == "sit" ? std::max(sit, inside["Walk_Loop"]) : std::max(inside["Walk_Loop"], inside["PickUp_Table"]);
+					if (const double share = (apart(now[j], before[j]) - carried) / allowed; share > worst) {
+						worst = share;
+						worst_at = rig->joint_name(j) + ", asked in tick " + std::to_string(at) + ", " + std::to_string(tick - asked) + " after";
+					}
+				}
+				before = std::move(now);
+				body_before = body->matrix;
+				const auto r = person->report();
+				if (asked >= 0 && free < 0 && r.action.empty() && r.posture == "standing") free = tick - asked;
+			}
+			ENGINE_CHECK(asked >= 0 && free >= 0 && free <= c.most);
+			if (free > longest) {
+				longest = free;
+				longest_at = at;
+			}
+			shortest = std::min(shortest, free);
+			for (int tick = 0; tick < 60; ++tick) person->frame({}, 1, false);
+			if (!c.object.empty()) {
+				const auto& things = *run.interactions();
+				const std::string stands = things.state(things.find(c.object), c.state).value_or("");
+				ENGINE_CHECK_EQ(stands, c.stands);
+				ENGINE_CHECK(things.reservations().empty());
+			}
+			const auto status = person->game().game()->character_status(player);
+			ENGINE_REQUIRE(status.has_value());
+			ENGINE_CHECK(status->control == gameplay::CharacterControl::Free);
+			fine(*person);
+		}
+		std::printf("left at any moment, %s: free after %d to %d ticks (longest asked in tick %d), a joint %.2f times its clip's largest step (%s)\n", c.name.c_str(), shortest, longest, longest_at, worst, worst_at.c_str());
+		ENGINE_CHECK(worst < 1.5);
+	}
+}
+
 // The hints never go away while the game runs, and in an action they say what E does or what is being done.
 ENGINE_TEST(the_hints_say_something_at_every_moment)
 {
@@ -788,8 +877,9 @@ ENGINE_TEST(the_hints_say_something_at_every_moment)
 		for (int tick = 0; tick < 6000 && !person->finished(); ++tick) {
 			person->frame(person->input(), 1, false);
 			const auto r = person->report();
-			const auto prompts = person->game().keys()->prompts();
-			if (prompts.empty() || prompts.back().second.empty()) {
+			const auto prompts = person->prompts();
+			const bool walking = r.action.empty() && r.posture == "standing"; // With nothing near there is nothing to say.
+			if (std::ranges::any_of(prompts, [](const auto& p) { return p.second.empty(); }) || (prompts.empty() && !walking)) {
 				++silent;
 				when = r.action + " / " + r.step;
 			}
@@ -801,7 +891,7 @@ ENGINE_TEST(the_hints_say_something_at_every_moment)
 		for (const auto& [what, ticks] : said) std::printf("hints, %s person, in an action: %4d ticks \"%s\"\n", first_person ? "first" : "third", ticks, what.c_str());
 		if (silent) std::fprintf(stderr, "no hint for %d ticks, last in %s\n", silent, when.c_str());
 		ENGINE_CHECK_EQ(silent, 0);
-		ENGINE_CHECK(said.contains("Interact: Stop (or move)") && said.contains("Interact: Get up again (or move)") && said.contains("Getting up"));
+		ENGINE_CHECK(said.contains("Interact: Stop") && said.contains("Interact: Get up again") && said.contains("Getting up"));
 	}
 }
 
@@ -832,7 +922,7 @@ ENGINE_TEST(getting_up_needs_room_and_takes_the_free_side)
 				ENGINE_REQUIRE(static_cast<bool>(done));
 				blocked = true;
 			}
-			for (const auto& [key, what] : person->game().keys()->prompts()) told = told || what == "No room to get up";
+			for (const auto& [key, what] : person->prompts()) told = told || what == "No room to get up";
 		}
 		const auto r = person->report();
 		ENGINE_CHECK(blocked);

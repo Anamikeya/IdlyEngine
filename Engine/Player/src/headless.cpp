@@ -92,7 +92,7 @@ void write_game(JsonWriter &w, const runtime::PlaySession &run, const gameplay::
 }
 
 // Milestone 14: who is doing what with which thing, and how the things are.
-void write_interactions(JsonWriter &w, const Scene &scene, const gameplay::Interactions &things) {
+void write_interactions(JsonWriter &w, const Scene &scene, const gameplay::Interactions &things, const gameplay::InteractionChooser *chooser) {
     const auto named = [&](EntityId id) {
         const auto record = scene.inspect(id);
         w.key("entity").unsigned_integer(id);
@@ -163,6 +163,29 @@ void write_interactions(JsonWriter &w, const Scene &scene, const gameplay::Inter
         w.end_object();
     }
     w.end_array();
+    // What the played character's Interact is for, and the lines a player reads (slice 2d).
+    if (chooser) {
+        const auto &offer = chooser->offer();
+        w.key("target");
+        if (offer.target) w.begin_object().key("entity").unsigned_integer(offer.target).key("key").string(offer.key).end_object();
+        else w.null();
+        w.key("offers").begin_array();
+        for (const auto &line : offer.lines) {
+            w.begin_object();
+            w.key("action").string(line.action);
+            w.key("text").string(line.text);
+            w.key("why_not");
+            if (line.why.empty()) w.null();
+            else w.string(line.why);
+            w.key("marked").boolean(line.marked);
+            w.end_object();
+        }
+        w.end_array();
+        w.key("way_out");
+        if (offer.way_out.empty()) w.null();
+        else w.begin_object().key("text").string(offer.way_out).key("marked").boolean(offer.way_out_marked).end_object();
+        w.key("suspended").boolean(chooser->suspended());
+    }
     w.end_object();
 }
 
@@ -312,7 +335,7 @@ void write_state(JsonWriter &w, const StateSource &source) {
     // Only a scene with objects has this, so other games' states stay as they were.
     if (const auto *things = run.interactions()) {
         w.key("interactions");
-        write_interactions(w, run.scene(), *things);
+        write_interactions(w, run.scene(), *things, run.chooser());
     }
     w.end_object();
 }

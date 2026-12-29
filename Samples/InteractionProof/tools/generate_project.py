@@ -4,7 +4,7 @@ one scene twice, played in third person and in first person. Run from anywhere: 
 
 Everything it writes is committed. The mannequin is not here: the build copies the Physics Shooter's into the folder beside
 engine_player.exe (Engine/Player/CMakeLists.txt). What can be done is said by the object files below and played by the engine
-(docs/architecture/006-scene-format.md, "Object files"); engine_player --interaction-proof adds the keys. The tests
+(docs/architecture/006-scene-format.md, "Object files"); engine_player --interaction-proof adds the change of view. The tests
 (Tests/Player/interaction_proof_tests.cpp) know the same sizes: change both.
 
 The room is 6.4 x 5.2 m and has no ceiling, so the sun gives real shadows. Metres; Y is up.
@@ -95,6 +95,7 @@ point left at 0.62 0 0.235 yaw 0             # beside the seat's front, to step 
 point right at -0.62 0 0.235 yaw 0
 point seat at 0 0 0.235 yaw 0                # to be held: the clip's hips are so far behind the feet
 point eye at 0 1.30 0.115                    # first person, while seated
+point focus at 0 0.80 -0.205                 # what is looked at, and where the list is: its back
 
 action sit "Sit down"
   kind stay
@@ -125,6 +126,7 @@ EDGE = object_file("table_edge", """name "Table edge"                           
 point stand at 0 0 0.35 yaw 0
 point on_top at 0 0.285 0.10 yaw 0           # the clips for a chair, so much higher
 point eye at 0 1.585 -0.02
+point focus at 0 0.76 0.04                   # there is nothing of its own to look at
 
 action sit "Sit on the table"
   kind stay
@@ -144,6 +146,7 @@ pose tray drawer closed at 0 0 0
 pose tray drawer open at 0 0 0.30 time 0.57
 point front on tray at 0.08 -0.97 0.705 yaw 180   # on the tray: who opens it steps back with it
 point grip on tray at 0 0.01 0.045 rot 0 0 0
+point focus on tray at 0 0.01 0.02
 
 action open "Open the drawer"
   when drawer closed
@@ -167,6 +170,7 @@ point near on leaf at 0.46 0 0.48 yaw 160    # on the leaf: who opens it goes wi
 point far on leaf at 0.46 0 -0.48 yaw 20
 point handle_near on leaf at 0.88 1.0 0.07 rot 0 0 0
 point handle_far on leaf at 0.88 1.0 -0.07 rot 0 180 0
+point focus on leaf at 0.70 1.1 0
 
 action open "Open the door"
   when door closed

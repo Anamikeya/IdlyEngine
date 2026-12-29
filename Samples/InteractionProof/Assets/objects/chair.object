@@ -10,6 +10,7 @@ point left at 0.62 0 0.235 yaw 0             # beside the seat's front, to step 
 point right at -0.62 0 0.235 yaw 0
 point seat at 0 0 0.235 yaw 0                # to be held: the clip's hips are so far behind the feet
 point eye at 0 1.30 0.115                    # first person, while seated
+point focus at 0 0.80 -0.205                 # what is looked at, and where the list is: its back
 
 action sit "Sit down"
   kind stay

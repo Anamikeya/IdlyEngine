@@ -231,6 +231,7 @@ int package_from_command_line(const std::filesystem::path &project, const std::f
     const auto settings = read ? read.value() : runtime::default_project_settings(project);
     if (!read) std::cout << "The project has no Game.project: packaging it with its defaults, as " << settings.name << ", starting with " << settings.start_scene << ".\n";
     const auto plan = package::plan_package(project, settings, package::player_kit(package::program_folder()));
+    for (const auto &note : plan.cook.notes) std::cout << "warning: " << note << '\n';
     if (const auto lines = package::finding_lines(plan.cook.script_findings, plan.cook.script_findings.size() + 1000); !lines.empty()) {
         std::cout << "The script checker says (advice: it stops no package):\n";
         for (const auto &line : lines) std::cout << "  " << (line.warning ? "warning: " : line.line ? "hint: " : "") << line.text << '\n';

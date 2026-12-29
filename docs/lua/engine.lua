@@ -259,7 +259,7 @@ function engine.ticks() end
 ---@return number
 function engine.time() end
 
----@alias engine.Action "MoveForward"|"MoveBack"|"MoveLeft"|"MoveRight"|"Jump"|"Sprint"|"Fire"|"Reload"|"Interact"|"Shoulder"|string
+---@alias engine.Action "MoveForward"|"MoveBack"|"MoveLeft"|"MoveRight"|"Jump"|"Sprint"|"Fire"|"Reload"|"Interact"|"InteractNext"|"Shoulder"|string
 
 ---@alias engine.Axis "move_x"|"move_y"|"look_x"|"look_y"|string
 

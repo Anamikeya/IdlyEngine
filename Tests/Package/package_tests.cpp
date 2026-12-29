@@ -562,6 +562,20 @@ ENGINE_TEST(an_interactive_objects_file_is_packed_with_what_it_uses)
 	const auto plan = plan_cook(project, settings_of(project));
 	for (const auto& p : plan.problems) std::fprintf(stderr, "%s\n", p.text().c_str());
 	ENGINE_REQUIRE(plan.ok());
+	// Two actions on one key are told, and stop nothing; without things to use nobody is told (Milestone 14, slice 2d).
+	ENGINE_CHECK(plan.notes.empty());
+	{
+		auto settings = settings_of(project);
+		settings.input = gameplay::InputBindings::shooter_defaults();
+		for (auto& action : settings.input.actions) {
+			if (action.name == "Reload") action.bindings = settings.input.actions[*settings.input.action_index("Interact")].bindings;
+		}
+		const auto told = plan_cook(project, settings);
+		ENGINE_CHECK(told.ok() && !told.notes.empty() && contains(told.notes.front(), "so one press does both"));
+		write_snapshot(scene_file, original);
+		ENGINE_CHECK(plan_cook(project, settings).notes.empty());
+		write_snapshot(scene_file, snapshot);
+	}
 	for (const char* used : {"Objects/red.object", "Objects/chest.object", "textures/page.jpg"}) ENGINE_CHECK(has(plan.assets, used));
 	const auto* packed = file_in(plan, "Assets/Objects/chest.object");
 	ENGINE_REQUIRE(packed != nullptr);

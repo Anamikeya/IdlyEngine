@@ -47,6 +47,7 @@ struct Cook {
     std::vector<std::string> waiting;
     std::set<std::string> scenes_asked; // By scripts' load_scene, each once.
     scripting::check::ProjectNames known; // For the script checker.
+    bool has_objects = false; // A packaged scene has things to use.
 
     // What a reference finds, as the runtime finds it: by ID, then by path, then through the package names, which follow
     // redirectors. Found the last way, a packaged copy points at the asset itself, since no redirector is shipped.
@@ -166,6 +167,7 @@ struct Cook {
             all.push_back(std::move(object));
         }
         if (all.empty()) return;
+        has_objects = true;
         std::map<EntityId, std::vector<const EntityRecord *>> children;
         for (const auto &e : scene.entities) children[e.parent].push_back(&e);
         for (const auto &[entity, data] : all) {
@@ -325,6 +327,7 @@ CookPlan plan_cook(const std::filesystem::path &project, const runtime::ProjectS
         cook.asset(next);
     }
     auto &plan = cook.plan;
+    if (cook.has_objects) plan.notes = gameplay::interaction_input_problems(*gameplay::effective_bindings(settings.input));
     plan.assets.assign(cook.packaged.begin(), cook.packaged.end());
     for (const auto &meta : catalogue)
         if (!cook.packaged.contains(meta.path)) plan.unused.push_back(meta.path);

@@ -315,6 +315,7 @@ void InteractionFigures::draw(EntityId actor, Figure &f) {
                 a.loop = clip.loop;
                 a.hold = !clip.loop;
                 a.mirrored = clip.mirrored && body.rig;
+                a.start = clip.start;
                 // One the model does not have was told of at the start; what it showed before goes on.
                 (void)animation.play_action(f.animator, slot, a);
             }

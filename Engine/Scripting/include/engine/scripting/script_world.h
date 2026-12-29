@@ -95,6 +95,8 @@ public:
 
 	// Input for the next tick; presses are kept until a tick has seen them. Simulate gives none.
 	void set_input(const gameplay::InputFrame& input);
+	// Takes an action out of it, held and pressed: the press was for the list of what can be done (Milestone 14).
+	void take_out_input(std::string_view action);
 	void pre_physics();
 	void post_physics(std::span<const gameplay::AnimationNotice> notices);
 	// on_stop() on every running instance, before the session ends.

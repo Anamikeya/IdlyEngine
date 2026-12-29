@@ -6,6 +6,7 @@ pose tray drawer closed at 0 0 0
 pose tray drawer open at 0 0 0.30 time 0.57
 point front on tray at 0.08 -0.97 0.705 yaw 180   # on the tray: who opens it steps back with it
 point grip on tray at 0 0.01 0.045 rot 0 0 0
+point focus on tray at 0 0.01 0.02
 
 action open "Open the drawer"
   when drawer closed

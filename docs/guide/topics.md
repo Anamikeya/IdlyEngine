@@ -148,14 +148,14 @@ words: key, keys, keyboard, mouse, button, press, gamepad, controller, pad, touc
 A game names its input in `Game.project`: `input_action` for what is pressed, `input_axis` for what has a strength. Scripts ask for the name, never for a key:
 `engine.input.pressed` (on the tick it goes down), `engine.input.held`, `engine.input.axis`.
 
-A project without any such line has `MoveForward`, `MoveBack`, `MoveLeft`, `MoveRight`, `Jump`, `Sprint`, `Fire`, `Reload`, `Interact` (E), `Shoulder` and the axes
+A project without any such line has `MoveForward`, `MoveBack`, `MoveLeft`, `MoveRight`, `Jump`, `Sprint`, `Fire`, `Reload`, `Interact` (E), `InteractNext` (Tab), `Shoulder` and the axes
 `move_x`, `move_y`, `look_x`, `look_y`. One that has a line must name every action it wants a key for: Third Person has no `Interact`, so a door that
 is opened with it needs the line below. On a phone each action gets a button by itself; `touch_button` places it.
 
 `Game.project` is read when Play starts. No tool changes it: edit the file. To try input use `game_input`, or an input file (topic `headless`).
 
 ```text a line of Game.project
-input_action "Interact" key:E pad:X
+input_action "Interact" key:E pad:Y
 ```
 
 ## physics
@@ -474,7 +474,7 @@ words: command, command line, terminal, json, picture, screenshot, input file, w
 `engine_player.exe --headless <folder>` plays the saved project for `--ticks` ticks, 60 a second, much faster than real time, and writes the game's state as JSON. `--input` gives the keys, `--capture` a
 picture of the last tick, `--scene` another scene, `--state-every` a line of state every so many ticks. The same files give the same JSON.
 
-The input may hold expect lines too, written as in a script test: one that is not met ends the run with exit code 1.
+`--capture-ui` puts the player's HUD into the picture, `--capture-size 1280x720` gives it another size. The input may hold expect lines too, written as in a script test: one that is not met ends the run with exit code 1.
 The exit code is 0 even when a script failed: look at `script_error_count`, `issues` and `content_problems`.
 Never leave out `--headless` or `--test`: a window would open. In PowerShell the `|` makes it wait.
 

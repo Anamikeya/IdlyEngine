@@ -303,6 +303,27 @@ void PlayerGame::update(std::chrono::nanoseconds elapsed) {
         }
 }
 
+std::optional<std::array<double, 2>> PlayerGame::on_screen(physics::Vec3 point, double aspect) const {
+    const auto &scene = run_->scene();
+    EntityId camera = 0; // The one frame() looks through.
+    double fov = 0;
+    for (const EntityId id : scene.with<CameraComponent>())
+        if (const auto *c = scene.view(id)->get<CameraComponent>(); c->primary && (!camera || id < camera)) {
+            camera = id;
+            fov = c->vertical_fov_degrees;
+        }
+    if (!camera) return std::nullopt;
+    const auto drawn = interpolate_ ? run_->drawn_world(camera) : std::nullopt;
+    const auto eye = drawn ? drawn : scene.world_transform(camera);
+    if (!eye) return std::nullopt;
+    const auto &m = eye->matrix;
+    const double x = double(point.x) - m[12], y = double(point.y) - m[13], z = double(point.z) - m[14];
+    const double before = -(x * m[8] + y * m[9] + z * m[10]);
+    if (before < 0.01) return std::nullopt;
+    const double scale = before * std::tan(fov * std::numbers::pi / 360);
+    return std::array{0.5 + (x * m[0] + y * m[1] + z * m[2]) / (2 * scale * aspect), 0.5 - (x * m[4] + y * m[5] + z * m[6]) / (2 * scale)};
+}
+
 Result<renderer::Frame> PlayerGame::frame(double aspect) {
     using runtime::FramePart;
     runtime::FrameTimer timer(frame_timing_);
@@ -319,6 +340,8 @@ Result<renderer::Frame> PlayerGame::frame(double aspect) {
     runtime::ScenePartsOptions options = limits_;
     options.shown = [this](EntityId id) { return run_->shown(id); };
     options.outline = nullptr;
+    if (const auto *chooser = run_->chooser(); chooser && highlight_ && files_.settings.highlight && screen_ == Screen::Playing)
+        options.outline = [chooser](EntityId id) { return chooser->highlighted(id) ? renderer::Outline::Primary : renderer::Outline::None; };
     // Drawn between the last two ticks (Milestone 10), unless the host wants the tick itself.
     options.debris = interpolate_ ? run_->drawn_debris() : run_->physics().debris();
     if (interpolate_) options.world = [this](EntityId id) { return run_->drawn_world(id); };

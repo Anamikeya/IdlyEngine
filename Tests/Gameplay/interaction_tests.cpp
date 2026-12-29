@@ -257,7 +257,32 @@ ENGINE_TEST(a_push_in_approach_or_align_frees_at_once)
 	}
 }
 
-ENGINE_TEST(a_push_in_the_enter_of_a_once_waits_for_the_change_and_the_parts)
+// Until the hand is there nothing has changed, so nobody has to wait for anything.
+ENGINE_TEST(a_push_before_the_hand_is_there_frees_at_once_and_changes_nothing)
+{
+	for (const bool legs : {false, true}) {
+		for (const bool stick : {true, false}) {
+			for (const int at : {1, 4, 10, 15}) {
+				Room room(legs);
+				with_drawer(room);
+				begun(use(room, "drawer", "open"));
+				ENGINE_REQUIRE(room.until(Step::Enter) >= 0);
+				room.tick(at);
+				if (stick) room.nudge();
+				else ENGINE_CHECK(room.acts->leave(room.hero));
+				const int took = room.until_idle();
+				ENGINE_CHECK(took >= 0 && took <= 9);
+				room.tick(60);
+				const std::string after = room.state("drawer", "drawer");
+				ENGINE_CHECK_EQ(after, std::string("closed"));
+				ENGINE_CHECK_NEAR(room.scene.inspect(room.scene.children_of(room.acts->find("drawer"))->front())->transform.position.z, 0.0, 1e-9);
+				all_is_well(room);
+			}
+		}
+	}
+}
+
+ENGINE_TEST(a_push_in_the_enter_of_a_once_waits_for_the_parts_once_the_change_is_made)
 {
 	for (const bool legs : {false, true}) {
 		for (const bool stick : {true, false}) {
@@ -265,11 +290,11 @@ ENGINE_TEST(a_push_in_the_enter_of_a_once_waits_for_the_change_and_the_parts)
 			with_drawer(room);
 			begun(use(room, "drawer", "open"));
 			ENGINE_REQUIRE(room.until(Step::Enter) >= 0);
-			room.tick(4);
+			room.tick(20);
 			if (stick) room.nudge();
 			else ENGINE_CHECK(room.acts->leave(room.hero));
 			const std::string before = room.state("drawer", "drawer");
-			ENGINE_CHECK_EQ(before, std::string("closed")); // Not made yet, and it will be.
+			ENGINE_CHECK_EQ(before, std::string("open")); // Made, and the tray is on its way.
 			int took = 0;
 			while (!room.idle() && took < 300) {
 				room.tick();
@@ -278,13 +303,13 @@ ENGINE_TEST(a_push_in_the_enter_of_a_once_waits_for_the_change_and_the_parts)
 			const std::string after = room.state("drawer", "drawer");
 			ENGINE_CHECK_EQ(after, std::string("open"));
 			// The touch at tick 17, 0.4 s for the tray: sooner than the whole clip and the standing still after it.
-			ENGINE_CHECK(took >= 34 && took <= 45);
+			ENGINE_CHECK(took >= 18 && took <= 29);
 			all_is_well(room);
 		}
 	}
 }
 
-ENGINE_TEST(a_push_in_the_enter_of_a_stay_leaves_when_it_ends)
+ENGINE_TEST(a_push_in_the_enter_of_a_stay_goes_up_again_from_there)
 {
 	for (const bool legs : {false, true}) {
 		for (const bool stick : {true, false}) {
@@ -297,15 +322,47 @@ ENGINE_TEST(a_push_in_the_enter_of_a_stay_leaves_when_it_ends)
 			room.tick(10);
 			if (stick) room.nudge();
 			else ENGINE_CHECK(room.acts->leave(room.hero));
-			ENGINE_CHECK(room.step() == Step::Enter);
-			int looped = 0;
-			for (int n = 0; n < 300 && room.step() == Step::Enter; ++n) room.tick();
-			looped += room.step() == Step::Loop;
-			ENGINE_CHECK_EQ(looped, 0);
 			ENGINE_CHECK(room.step() == Step::Leave);
-			ENGINE_REQUIRE(room.until_idle() >= 0);
+			const int took = room.until_idle();
+			ENGINE_CHECK(took >= 0 && took <= 90); // Not down first and then up: that was 78 ticks more.
 			const std::string state = room.state("chair", "spot");
 			ENGINE_CHECK_EQ(state, std::string("out"));
+			all_is_well(room);
+		}
+	}
+}
+
+// Somebody passes the only exit just when the way out is asked for: the wish is kept until it sits, and done then.
+ENGINE_TEST(a_push_while_sitting_down_is_kept_when_the_exit_is_blocked_for_a_moment)
+{
+	for (const bool stick : {true, false}) {
+		for (const bool stays : {false, true}) {
+			Room room;
+			room.table("table", placed(0, 0, 0));
+			const EntityId passer = room.box("Passer", placed(5, 0.9, 5), {0.25, 0.9, 0.25});
+			room.person("Hero", placed(0.4, 0, 1.8, 180));
+			room.begin();
+			room.tick();
+			const auto put = [&](double x, double z) {
+				ENGINE_REQUIRE(static_cast<bool>(room.bus.execute(room.context, room.bus.revision(), commands::Command(commands::SetTransform{passer, placed(x, 0.9, z)}))));
+				room.tick();
+			};
+			begun(use(room, "table", "sit"));
+			ENGINE_REQUIRE(room.until(Step::Enter) >= 0);
+			room.tick(30);
+			put(0.4, 1.1);
+			if (stick) room.nudge();
+			else ENGINE_CHECK(room.acts->leave(room.hero));
+			ENGINE_CHECK(room.step() == Step::Enter && room.who().body.leaving);
+			if (!stays) put(5, 5);
+			if (stays) { // Still there when it sits: it stays, and can ask again.
+				ENGINE_REQUIRE(room.until(Step::Loop) >= 0);
+				room.tick(30);
+				ENGINE_CHECK(room.step() == Step::Loop && !room.who().body.leaving);
+				put(5, 5);
+				ENGINE_CHECK(room.acts->leave(room.hero));
+			}
+			ENGINE_CHECK(room.until_idle() >= 0);
 			all_is_well(room);
 		}
 	}
@@ -548,8 +605,8 @@ ENGINE_TEST(during_first_a_way_out_ends_both_and_what_it_changed_stands)
 					if (script) (void)room.acts->cancel(room.hero);
 					else (void)room.acts->leave(room.hero);
 					ENGINE_REQUIRE(room.until_idle() >= 0);
-					// A person's way out lets the chair come out first; a script's makes no change that was not made.
-					const bool out = when == Step::Enter && (later == 25 || !script);
+					// Whoever ends it, no change is made that was not made.
+					const bool out = when == Step::Enter && later == 25;
 					const std::string state = room.state("chair", "spot");
 					ENGINE_CHECK_EQ(state, std::string(out ? "out" : "tucked"));
 					all_is_well(room);
@@ -1177,7 +1234,7 @@ void random_runs(bool door)
 {
 	for (const bool legs : {false, true}) {
 		std::uint64_t begun_all = 0, broken_all = 0, turned = 0, opened = 0, steps_into = 0;
-		for (std::uint32_t seed = 1; seed <= 20; ++seed) {
+		for (std::uint32_t seed = 1; seed <= 24; ++seed) {
 			Room room(legs);
 			room.chair("chair", placed(-2, 0, -2));
 			room.drawer("drawer", placed(2, 0, -3.5));
@@ -1201,8 +1258,11 @@ void random_runs(bool door)
 			const auto draw = [&](std::uint32_t most) { return random() % most; };
 			std::vector<std::pair<const char*, const char*>> deeds{{"chair", "sit"}, {"chair", "pull"}, {"chair", "push"}, {"chair", "rest"}, {"drawer", "open"},
 				{"drawer", "close"}, {"sofa", "sit_left"}, {"sofa", "sit_right"}, {"sofa", "lie"}, {"plaque", "read"}, {"plaque", "light"}};
-			if (door) deeds.insert(deeds.end(), {{"door", "open"}, {"door", "close"}, {"door", "open"}, {"door", "close"}, {"switch", "on"}, {"switch", "off"}, {"table", "sit"}});
-			std::map<EntityId, int> met_leaf; // The tick in which somebody was last found in the leaf.
+			if (door) deeds.insert(deeds.end(), {{"door", "open"}, {"door", "close"}, {"door", "open"}, {"door", "close"}, {"door", "open"}, {"door", "close"}, {"switch", "on"}, {"switch", "off"}, {"table", "sit"}});
+			// What swings or comes out by itself, and the tick in which somebody was last found in one of them.
+			std::vector<EntityId> movers{room.acts->find("chair"), room.scene.children_of(room.acts->find("drawer"))->front()};
+			if (door) movers.push_back(room.leaf);
+			std::map<EntityId, int> met_part;
 			std::string trouble, was = door ? room.state("door", "door") : "";
 			for (int tick = 0; tick < 3600 && trouble.empty(); ++tick) {
 				if (const auto what = draw(60); what < 4) {
@@ -1219,6 +1279,8 @@ void random_runs(bool door)
 					// The camera turns, and with it where the stick goes.
 					if (auto* view = room.game->third_person_camera()) view->look(double(draw(1200)) - 600, 0);
 				}
+				std::vector<WorldTransform> stood;
+				for (const EntityId part : movers) stood.push_back(*room.scene.world_transform(part));
 				room.tick();
 				if (door) {
 					const std::string now = room.state("door", "door");
@@ -1236,10 +1298,16 @@ void random_runs(bool door)
 					// was anything to use: only what stands still is never inside anybody.
 					const auto beside = room.status(id == other ? room.hero : other).place;
 					const double between = apart(status.place, double(beside.feet.x), double(beside.feet.z));
-					// So is a step into a leaf that swings towards whoever walks: the leaf waits from the next tick on, and the mover backs off.
-					const float in_leaf = door ? room.world->depth_in(room.leaf, *room.scene.world_transform(room.leaf), id) : 0;
-					if (in_leaf <= 0) met_leaf[id] = -9;
-					const bool one_step = in_leaf > 0 && in_leaf < 0.05f && std::exchange(met_leaf[id], tick) != tick - 1;
+					// So is a step into a part that moves towards whoever walks, a leaf or a chair that comes out: both went by where the other
+					// was. The part waits from the next tick on and the mover backs off, so it is one tick and less than 5 cm, in every seed
+					// (a_part_and_somebody_walking_at_it_overlap_for_one_tick_at_most). Into one that stands still nobody ever is.
+					float in_part = 0;
+					for (std::size_t i = 0; i < movers.size(); ++i) {
+						const auto there = *room.scene.world_transform(movers[i]);
+						if (there.matrix != stood[i].matrix) in_part = std::max(in_part, room.world->depth_in(movers[i], there, id));
+					}
+					if (in_part <= 0) met_part[id] = -9;
+					const bool one_step = in_part > 0 && in_part < 0.05f && std::exchange(met_part[id], tick) != tick - 1;
 					steps_into += one_step && status.control != CharacterControl::Held && !room.game->character_fits(id, status.place);
 					if (status.control != CharacterControl::Held && !room.game->character_fits(id, status.place) && !one_step && (between < 0.5 || between > 0.61)) trouble = "free or walking where there is no room";
 					if (std::max(std::abs(double(status.place.feet.x)), std::abs(double(status.place.feet.z))) > 3.75 || double(status.place.feet.y) < -0.1) trouble = "out of the room";
@@ -1282,10 +1350,10 @@ void random_runs(bool door)
 				ENGINE_CHECK(any);
 			}
 		}
-		std::printf("20 runs of 3,600 ticks%s: %llu actions begun, %llu cancelled by a script\n", door ? " with a door" : "", static_cast<unsigned long long>(begun_all), static_cast<unsigned long long>(broken_all));
+		std::printf("24 runs of 3,600 ticks%s: %llu actions begun, %llu cancelled by a script\n", door ? " with a door" : "", static_cast<unsigned long long>(begun_all), static_cast<unsigned long long>(broken_all));
 		ENGINE_CHECK(begun_all > 400);
 		if (door) {
-			std::printf("the door changed %llu times, %llu of them in the middle of its way; walked into the moving leaf for one tick: %llu\n", static_cast<unsigned long long>(opened), static_cast<unsigned long long>(turned), static_cast<unsigned long long>(steps_into));
+			std::printf("the door changed %llu times, %llu of them in the middle of its way; walked into a moving part for one tick: %llu\n", static_cast<unsigned long long>(opened), static_cast<unsigned long long>(turned), static_cast<unsigned long long>(steps_into));
 			ENGINE_CHECK(opened > 40 && turned > 0);
 		}
 	}
@@ -1293,8 +1361,47 @@ void random_runs(bool door)
 
 } // namespace
 
-ENGINE_TEST(twenty_random_runs_leave_nobody_stuck_or_in_a_wall) { random_runs(false); }
-ENGINE_TEST(twenty_random_runs_with_a_door_leave_every_part_where_its_state_is) { random_runs(true); }
+// The puller is stopped by a script while the chair comes out, and walks at it from every side while it still moves.
+ENGINE_TEST(a_part_and_somebody_walking_at_it_overlap_for_one_tick_at_most)
+{
+	int met = 0;
+	float deepest = 0;
+	for (const bool legs : {false, true}) {
+		for (int turn = 0; turn < 12; ++turn) {
+			for (const int at : {18, 25, 35, 50}) {
+				Room room(legs);
+				with_chair(room);
+				begun(use(room, "chair", "pull"));
+				ENGINE_REQUIRE(room.until(Step::Enter) >= 0);
+				room.tick(at);
+				ENGINE_CHECK(room.acts->cancel(room.hero));
+				room.game->third_person_camera()->look(turn * 30 * 3.14159265358979 / 180 / 0.0022, 0);
+				room.push = 1;
+				const EntityId chair = room.acts->find("chair");
+				int in_a_row = 0;
+				for (int n = 0; n < 200; ++n) {
+					room.tick();
+					if (room.status().control == CharacterControl::Held) continue;
+					const float deep = room.world->depth_in(chair, *room.scene.world_transform(chair), room.hero);
+					// Leaning on it is 5 mm by this measure and has room.
+					in_a_row = deep > 0 && !room.game->character_fits(room.hero, room.status().place) ? in_a_row + 1 : 0;
+					met += in_a_row == 1;
+					if (in_a_row) deepest = std::max(deepest, deep);
+					ENGINE_CHECK(in_a_row <= 1);
+				}
+				room.push = 0;
+				ENGINE_CHECK(room.until_idle() >= 0);
+				room.tick(60);
+				all_is_well(room);
+			}
+		}
+	}
+	std::printf("walking at a chair that comes out: %d times in it for one tick, %.1f mm at most\n", met, double(deepest) * 1000);
+	ENGINE_CHECK(met > 0 && deepest < 0.05f);
+}
+
+ENGINE_TEST(random_runs_leave_nobody_stuck_or_in_a_wall) { random_runs(false); }
+ENGINE_TEST(random_runs_with_a_door_leave_every_part_where_its_state_is) { random_runs(true); }
 
 // ---- Slice 2c: parts, doors, links, show and clear ----
 

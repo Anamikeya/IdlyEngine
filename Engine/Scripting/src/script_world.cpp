@@ -137,6 +137,8 @@ void ScriptWorld::set_input(const gameplay::InputFrame& input)
 	input_.merge_later(input);
 }
 
+void ScriptWorld::take_out_input(std::string_view action) { input_.take_out(action); }
+
 void ScriptWorld::pre_physics()
 {
 	const ScriptRuntime::Measuring measuring(*runtime_, ScriptRuntime::HostWork::Tick);

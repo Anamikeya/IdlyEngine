@@ -3,6 +3,7 @@ name "Table edge"                           # one side of a table, its top 0.75 
 point stand at 0 0 0.35 yaw 0
 point on_top at 0 0.285 0.10 yaw 0           # the clips for a chair, so much higher
 point eye at 0 1.585 -0.02
+point focus at 0 0.76 0.04                   # there is nothing of its own to look at
 
 action sit "Sit on the table"
   kind stay

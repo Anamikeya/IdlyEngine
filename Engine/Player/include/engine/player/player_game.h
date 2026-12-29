@@ -27,6 +27,7 @@
 #include <engine/scene/Scene.hpp>
 #include <engine/scripting/script_runtime.h>
 #include <engine/scripting/script_types.h>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -120,6 +121,11 @@ public:
     // What the device affords over what each scene asks for: a phone draws no ambient occlusion or bloom, and simpler
     // shadows. Only the view's switches and limits are used; `shown`, `outline` and `debris` are the game's own.
     void set_view_limits(const runtime::ScenePartsOptions &limits) { limits_ = limits; }
+    // Whether what the player can use is outlined (Milestone 14, slice 2d), in the colour of the project's `highlight`, which the
+    // host gives its renderer. Off for a phone.
+    void set_highlight(bool on) { highlight_ = on; }
+    // Where a point of the world is in the picture frame(aspect) would draw now: 0 to 1 across and down. Empty behind the camera.
+    std::optional<std::array<double, 2>> on_screen(physics::Vec3 point, double aspect) const;
     // Render interpolation (Milestone 10): frames draw between the last two ticks (on by default). The headless runner
     // turns it off, so a frame shows the tick it follows.
     void set_interpolation(bool on) { interpolate_ = on; }
@@ -178,7 +184,7 @@ private:
     std::unique_ptr<runtime::PlaySession> run_;
     Screen screen_ = Screen::Start, settings_return_ = Screen::Start;
     bool quit_ = false;
-    bool interpolate_ = true;
+    bool interpolate_ = true, highlight_ = true;
     bool record_scripts_ = false;
     std::shared_ptr<ProofKeys> keys_;
     bool script_costs_kept_ = false; // A run was played before this one: with no script, it had none.

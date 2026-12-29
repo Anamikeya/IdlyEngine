@@ -2131,7 +2131,9 @@ Result<renderer::Frame> EditorSession::frame(double aspect) {
     timer.to(FramePart::Animators);
     // The nearest selected entity at or above a model decides its outline, so a selected group outlines its members.
     const auto &outlined = outlines();
+    const auto *chooser = play_ && !ejected_ && play_highlight_ ? play_->chooser() : nullptr;
     const auto outline_of = [&](EntityId id) {
+        if (chooser) return chooser->highlighted(id) ? renderer::Outline::Primary : renderer::Outline::None;
         if (!view_flags.outlines || outlined.empty()) return renderer::Outline::None;
         const auto found = outlined.find(id);
         return found == outlined.end() ? renderer::Outline::None : found->second;
@@ -2280,6 +2282,7 @@ Result<void> EditorSession::start_play(const SceneSnapshot &snapshot, const std:
     options.tick_runner.go_on = [this] { return tick_fiber_.go_on(); };
     const auto settings = project_settings();
     play_input_ = gameplay::effective_bindings(settings.input);
+    play_highlight_ = settings.highlight;
     options.input = play_input_;
     std::string game_name = "Game";
     if (!project_.empty()) game_name = settings.name;
@@ -2373,6 +2376,7 @@ Result<void> EditorSession::restart() {
 }
 gameplay::Game *EditorSession::game() const { return play_ && !script_stop() ? play_->game() : nullptr; }
 const gameplay::Game *EditorSession::shown_game() const { return play_ ? play_->game() : nullptr; }
+const gameplay::InteractionChooser *EditorSession::chooser() const { return play_ ? play_->chooser() : nullptr; }
 void EditorSession::update(std::chrono::nanoseconds elapsed) {
     advance_effects(elapsed);
     advance_animations(elapsed);
@@ -2535,6 +2539,7 @@ Result<void> EditorSession::begin_package(const std::filesystem::path &folder) {
         const auto plan = package::plan_package(project, settings, kit);
         finished.problems = plan.problems;
         finished.script_findings = plan.cook.script_findings;
+        finished.notes = plan.cook.notes;
         if (progress->cancel) {
             finished.cancelled = true;
             finished.result = fail(ErrorCode::InvalidState, std::string(package::package_cancelled));

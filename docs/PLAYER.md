@@ -56,7 +56,23 @@ A project with no `input_action` or `input_axis` line plays with the engine's fi
 as before: `MoveForward` W, `MoveBack` S, `MoveLeft` A, `MoveRight` D, `Jump` Space, `Sprint` LeftShift, `Fire` the left
 button, `Reload` R, `Interact` E, `Shoulder` Q, the mouse to look; and on a gamepad the D-pad and left stick to move,
 A to jump, the left stick's click to sprint, the right trigger to fire, X to reload, Y to interact, the right bumper for
-the shoulder and the right stick to look. A game that names its input names them all: the defaults are not added to it.
+the shoulder and the right stick to look. `InteractNext` (Milestone 14) is on Tab and the left bumper. A game that names its input names them all: the defaults are not added to it.
+
+### Using things
+
+In a scene with interactive objects (Milestone 14, slice 2d; `INTERACT` in the scene) the engine chooses what the player can use: the thing within
+1.9 m that is nearest and most looked at, if nothing hides it. It is outlined, and a short list beside it says what can be done, at the bottom of
+the screen when the thing is out of the picture. At most four lines are the thing's.
+
+- `Interact` does the marked line, `InteractNext` marks the next one. "Stand up" (or "Stop" on the way) has a line of its own below the others and is
+  always there; a new push to walk does the same.
+- A line that is grey says why it cannot be done just now, such as "Something is in the way". It is never marked; when there is no other, `Interact` says the reason again.
+- **A press that was for a thing is not seen by scripts;** one with nothing to use is. So is `InteractNext` where there are not two lines to choose from, and `Interact` while something only goes on by
+  itself ("Getting up"), but for a second press within 15 ticks. A scene with no interactive object has its input as before.
+- A game with `input_action` lines of its own needs both: `input_action "Interact" key:E pad:Y` and `input_action "InteractNext" key:Tab pad:LeftBumper`.
+  Without them, or with two actions on one key, button or trigger, the run says so in its issues and Package Project in its notes. Neither stops anything.
+- `highlight 1 0.667 0.157` in `Game.project` is the outline's colour (red, green, blue, 0 to 1; this orange when the line is left out), `highlight none`
+  draws none. A phone never draws it: there it costs more than 1 ms a frame. An engine from before it refuses the file.
 
 The built-in rules read the fixed names when the game has them: `MoveForward`... `Shoulder` as actions, and the axes
 `move_x`, `move_y` (walking at the stick's speed, so half a stick is half the speed), `look_x` and `look_y`. Scripts read
@@ -204,7 +220,7 @@ For development and tests; a person never needs them.
 | `--ui-map <file>` | Where the menus' controls are, for real-input runs |
 | `--capture-dir <folder>` | F12 saves the frame as the GPU drew it, `capture-<n>.ppm`. A screen capture cannot see a fullscreen window, which bypasses the desktop's compositor |
 | `--no-dialogs` | An error that stops the game goes to the log and stderr only |
-| `--interaction-proof` | Milestone 14's proof: plays the project in `interaction-proof\` beside the program at once, with keys that use its chair, table, drawer, door and light switch, and hints on the screen instead of the HUD. What can be done is in the project's object files; without the switch the same project plays, but nothing offers them to a key. It takes no `--pack` or `--project`; `--headless` works with it. With `--hidden`, `--perf-run` and `--capture-dir` it saves one picture by itself, a second in. The keys are in `docs/evidence/m14-proof/README.md`. Its choice of what a key uses goes when slice 2d's chooser replaces it |
+| `--interaction-proof` | Milestone 14's proof: plays the project in `interaction-proof\` beside the program at once, a room with a chair, a table, a drawer, a door and a light switch to use ("Using things"). The switch adds one key of its own, V, for the view through one's own eyes and back; without it the same project plays as any other. It takes no `--pack` or `--project`; `--headless` works with it. With `--hidden`, `--perf-run` and `--capture-dir` it saves one picture by itself, a second in. The keys are in `docs/evidence/m14-proof/README.md`. |
 
 ### What scripts cost
 
@@ -255,6 +271,8 @@ the same JSON, byte for byte, on every run.
 | `--state-every <n>` | A state line every `n` ticks, and after the last; without it one line after the last tick |
 | `--capture <file.png>` | Draws one tick's frame, 1024 x 576, and saves it as a PNG. The frame is drawn into a window that is created hidden and never shown or focused, and read back from the renderer's own offscreen target. Needs `materials\` beside the exe and OpenGL 4.1; the state is the same with or without it |
 | `--capture-tick <n>` | The tick `--capture` draws; the last tick when not given |
+| `--capture-size <width>x<height>` | Another size for `--capture`, such as `1280x720`, or `1640x720` for a phone's shape (Milestone 14) |
+| `--capture-ui` | `--capture` also draws what the player draws over the game: its HUD and the list of what can be done (Milestone 14). Without it the picture is the scene alone, with the outline of what can be used |
 | `--user-dir <folder>` | A log there; without it a headless run writes nothing but its state and capture |
 
 `--game-log`, `--perf-log`, `--perf-run`, `--ui-map` and `--capture-dir` need a window and are refused with
@@ -329,6 +347,9 @@ tick 196: stick move 0 0            # the thumb lifted
   (`INTERACT` in the scene) and the action's name in its object file: `tick 60: use "desk_drawer" open`. `as "<entity name>"` at
   the end has another character do it. It takes one tick. One that is refused (`in_use`, `no_room`...) goes to stderr, and the run
   goes on. A key no object has, an action it does not have or a name nobody has ends the run.
+- `interact` (Milestone 14, slice 2d) presses `Interact` for one tick (a game with input lines of its own must have that action, and `InteractNext` for `interact next`), so the marked line of what can be done is done, and `interact next`
+  presses `InteractNext`, which marks the next line: `tick 60: interact`. The same as `press Interact`, whatever key it is on. What
+  the list has is in the state (`target`, `offers`, `way_out`) and in `expect actor target is chair`.
 - `expect ...` says what must be true, with the checks of a script test ([SCRIPT_TESTS.md](SCRIPT_TESTS.md), "What can be expected"),
   also over a range of ticks and `within <n> ticks`: `tick 90: expect object "desk_drawer" drawer is open`. The first one that
   is not met ends the run after that tick, writes that tick's state, says what was expected and what there was
@@ -351,7 +372,7 @@ same value; nothing in it is a time of day, a path or a timing.
 | `entities` | Every named entity in scene order: `id`, `name`, `parent`, its own `position`, `rotation` (x y z w) and `scale`, and its `world` position |
 | `scripts` | Each script instance: `entity`, `name`, `script`, `enabled`, and `properties`, each declared property with what `self` holds now (numbers, booleans, text, `[x,y,z]`, `[r,g,b,a]`, `{"entity":id}`, `{"asset":name}`) |
 | `animators` | Every animator posed now, in scene order (Milestone 11): `entity`, `name`, `state` (its animation graph's state or the one it fades into; `""` while a clip played by a script or the game holds it; `null` without a graph), `clip` (with a graph, the heaviest clip of that state) and its `time`, `fading_from` (the clip fading out, `""` for none) and `fade` (1 when not fading), and `parameters`, the graph's by name (numbers for floats, booleans for bools and triggers; `{}` without a graph) |
-| `interactions` | Only in a scene that has interactive objects (Milestone 14). `actors`, every character that has a character file, busy or not, and any other that does something or was last refused something: `entity`, `name`, `posture`, `body` and `hands` (each `null` or the `object`'s key, its `entity`, `action`, `step` (`approach`, `align`, `enter`, `loop`, `leave`), `ticks` in that step, and `leaving`), their own `states`, and `refused` (`null`, or `why` and `text`). `objects`, all of them: `entity`, `name`, `key`, `states`, and `reserved`, what somebody is using: `what` (`point`, `state`, `part`), `name`, `actor` |
+| `interactions` | Only in a scene that has interactive objects (Milestone 14). `actors`, every character that has a character file, busy or not, and any other that does something or was last refused something: `entity`, `name`, `posture`, `body` and `hands` (each `null` or the `object`'s key, its `entity`, `action`, `step` (`approach`, `align`, `enter`, `loop`, `leave`), `ticks` in that step, and `leaving`), their own `states`, and `refused` (`null`, or `why` and `text`). `objects`, all of them: `entity`, `name`, `key`, `states`, and `reserved`, what somebody is using: `what` (`point`, `state`, `part`), `name`, `actor`. What the player can do now: `target` (`null`, or its `entity` and `key`), `offers`, the list's lines (`action`, `text`, `why_not`, `marked`), `way_out` (`null`, or its `text` and `marked`), and `suspended`, true while something switched choosing off |
 | `script_error_count`, `script_errors` | How many script errors since the start, and the newest 64 with `script`, `line`, `message`, `callback`, `entity` and `text` (as the log's `script_error=` line) |
 | `issue_count`, `issues` | What the scene being played could not do (a ragdoll or clip that failed, a script's change that could not be made, a `load_scene` that could not load) and the limits it reached (the horde full, clip events dropped; once each, Milestone 12, fix F5): how many since the scene started, and the newest 64 |
 | `content_problems` | What the last tick's frame could not use from the content, sorted: a missing mesh, texture or material, an animator or emitter that cannot be used, an animator's graph that cannot be read or names a clip its model lacks (listed for as long as the animator keeps that graph), no primary camera, an entity physics could not give a body (`Physics: <name>: <why>`, such as a hull Box3D cannot make, with Box3D's reason, or a model that cannot be used; the first 32 by name, then `Physics: <n> more entities have no body`; Milestone 12, fix F3), more particles alive than a frame draws (`Effects: more than 200000 particles...`; fix F5). The same text as stderr's `Content:` lines, but there each problem is said once while it lasts, and here every line has all that last for that tick |

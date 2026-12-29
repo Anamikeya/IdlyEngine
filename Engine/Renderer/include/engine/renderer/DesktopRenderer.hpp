@@ -106,6 +106,8 @@ public:
     void set_level_bias(double bias);
     // How far the selection outline reaches beyond a silhouette, in framebuffer pixels: 1 to 8, 2 at first.
     void set_outline_width(float pixels);
+    // The colour around RenderObject::outline Primary, red, green and blue as a screen has them, 0 to 1 (Milestone 14).
+    void set_outline_color(float r, float g, float b);
     // Uploads the frame's assets from the registry on first use, and frees those no object uses any more.
     // An object whose handle has gone stale (a frame older than a reload) is skipped for that frame.
     bool render(const FrameSnapshot &, const ResourceRegistry &, ImDrawData *, unsigned width, unsigned height);
@@ -126,6 +128,9 @@ public:
     // size), read from its own offscreen target: so it works for a window that is never shown, whose own pixels are
     // undefined. Empty when Filament skipped the frame (the GPU is behind); call again.
     std::vector<std::uint8_t> readback_viewport();
+    // The same with what the last render() drew over it (its ImDrawData), at that size: the UI into a target of its own, as a
+    // hidden window's pixels are undefined (Milestone 14). Empty when Filament skipped the frame; call again.
+    std::vector<std::uint8_t> readback_with_ui(unsigned width, unsigned height);
     // The size readback_viewport() reads, in pixels: what resize_viewport() asked for last.
     std::pair<unsigned, unsigned> viewport_extent() const;
     // Draws one material on a sphere for the next render(); the token shows it in the UI. Zero handle: no preview.

@@ -94,6 +94,11 @@ void PlaySession::start_interactions() {
     setup.bounds = content_.bounds_source();
     interactions_ = std::make_unique<gameplay::Interactions>(scene_, bus_, *physics_, game_.get(), std::move(setup));
     figures_ = std::make_unique<InteractionFigures>(*this, content_);
+    if (game_) {
+        chooser_ = std::make_unique<gameplay::InteractionChooser>(*interactions_, scene_, *physics_, *game_, content_.bounds_source());
+        if (options_.input)
+            for (auto &problem : gameplay::interaction_input_problems(*options_.input)) issues_.push_back(std::move(problem));
+    }
     for (auto &problem : interactions_->take_problems()) issues_.push_back(std::move(problem));
     for (auto &problem : figures_->check()) issues_.push_back(std::move(problem));
 }
@@ -304,6 +309,17 @@ void PlaySession::tick() {
     for (const auto &piece : physics_->debris()) debris_before_.emplace(piece.id, piece.pose);
     horde_drawing_.begin_tick(game_ ? game_->horde() : nullptr);
     if (game_) game_->pre_physics();
+    const auto before_choice = tick_clock();
+    if (chooser_) {
+        // What a press was for is decided once: scripts see neither it nor the key held, until it is pressed again.
+        const auto taken = chooser_->tick(tick_input_);
+        const auto keep = [&](std::string_view action, bool now, bool &out) {
+            out = now || (out && tick_input_.down(action).value_or(false) && !tick_input_.went_down(action).value_or(false));
+            if (out && scripts_) scripts_->take_out_input(action);
+        };
+        keep(gameplay::interact_action, taken.interact, interact_taken_);
+        keep(gameplay::interact_next_action, taken.next, next_taken_);
+    }
     const auto before_scripts = tick_clock();
     if (scripts_) {
         scripts_->pre_physics();
@@ -406,7 +422,7 @@ void PlaySession::tick() {
         timing->animation += animation_took;
         timing->animation_max = std::max<std::chrono::nanoseconds>(timing->animation_max, animation_took);
         if (interactions_) {
-            const std::chrono::nanoseconds flow = after_interactions - before_interactions, figures = after_figures - before_figures;
+            const std::chrono::nanoseconds flow = (after_interactions - before_interactions) + (before_scripts - before_choice), figures = after_figures - before_figures;
             timing->interactions += flow;
             timing->interactions_max = std::max(timing->interactions_max, flow);
             timing->interaction_figures += figures;

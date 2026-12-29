@@ -31,9 +31,30 @@ tick 900: expect object "chair" spot is out
 test "Nobody sits on the cup"
 tick 10: use "edge_left" sit
 tick 10: expect actor refused is not_clear
+tick 20-101: axis move_x -1                           # and to that edge: its line is there, but no press would do it
+tick 106-115: axis move_y 1
+tick 130: expect actor target is edge_left
+tick 130: expect actor marked is none
+tick 131: interact
+tick 140: expect actor action is none
 
 test "The drawer opens and closes"
 tick 10: use "drawer" open
 tick 10: expect object "drawer" drawer is open within 500 ticks
 tick 500: use "drawer" close
 tick 500: expect object "drawer" drawer is closed within 300 ticks
+
+test "The keys do what the list says: sit down, stand up, push the chair in"
+tick 1-46: axis move_x -1
+tick 70: expect actor target is chair
+tick 70: expect actor marked is sit
+tick 71: interact next
+tick 73: expect actor marked is pull
+tick 74: interact next
+tick 76: expect actor marked is sit
+tick 77: interact
+tick 77: expect actor posture is sitting within 600 ticks
+tick 640: expect actor way_out is "Stand up"
+tick 641: interact
+tick 641: expect actor posture is standing within 300 ticks
+tick 641: expect object "chair" spot is out within 300 ticks

@@ -20,6 +20,8 @@
 //   touch_button "Roll" at 168 52 radius 28 label "ROLL"   look once each, buttons any number)
 //   phone_graphics scale 0.5 shadows 0 skinned 16         (Milestone 13: how heavy a picture a phone is given, where the
 //                                                          engine's defaults do not fit; see phone_graphics.h)
+//   highlight 1 0.667 0.157                               (Milestone 14: the colour drawn round what the player can use,
+//                                                          red, green and blue 0 to 1, or none; this orange if left out)
 //
 // name and start_scene are required; the others keep their defaults when left out. Unknown or repeated keys (but
 // package_scene, input_action, input_axis and touch_button) and values out of range are errors. A project with no input
@@ -29,12 +31,16 @@
 #include <engine/gameplay/input.h>
 #include <engine/gameplay/touch_controls.h>
 #include <engine/runtime/phone_graphics.h>
+#include <array>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace engine::runtime {
+
+inline constexpr std::array<double, 3> default_highlight{1, 0.667, 0.157};
 
 struct ProjectSettings {
     // The game's name: its window's title and the name of its package's files. 1 to 64 bytes that a file name can hold.
@@ -60,6 +66,9 @@ struct ProjectSettings {
     gameplay::TouchLayout touch;
     // What the game changes of the phone's graphics; empty for the engine's defaults.
     ProjectPhoneGraphics phone;
+    // The outline of what the played character can use, on a screen's scale; empty for none. A phone draws none: it costs more
+    // than 1 ms there (docs/evidence/m14-baseline).
+    std::optional<std::array<double, 3>> highlight = default_highlight;
     bool operator==(const ProjectSettings &) const = default;
 };
 

@@ -12,27 +12,27 @@ cd D:\AI\GameEngine-Integration\build-m8-windows-msvc-release\bin
 .\engine_player.exe --interaction-proof
 ```
 
-A window opens and you stand in a room with a table and a chair, a chest with one drawer, a lamp, and a door in the right wall with a light switch beside it. There is no menu and nothing to set up. The bottom of the screen always says which keys
-do something just now, and what; in the middle of an action it says what E does then, or what is being done.
+A window opens and you stand in a room with a table and a chair, a chest with one drawer, a lamp, and a door in the right wall with a light switch beside it. There is no menu and nothing to set up. What you can use is outlined in orange, and a short list beside it says what can be done; the marked
+line has the key in front. In the middle of an action the list says what is being done and how to stop.
 
 | Key | Gamepad | |
 |---|---|---|
 | W A S D | left stick | walk |
 | Mouse | right stick | look round |
 | Shift | press the left stick | walk faster |
-| E | A | do what the first line says: pull the chair out and sit down, sit on the table, open or close the drawer or the door, turn the light on or off. Seated: get up |
-| R | X | the second line, when there is one: push the chair in or pull it out without sitting down, or what the next thing near you offers |
-| V | Y | the other view: from outside, or through your own eyes. Also while seated |
+| E | Y | do the marked line: sit down (the chair is pulled out first), sit on the table, open or close the drawer or the door, turn the light on or off. Seated: stand up |
+| Tab | left shoulder button | mark the next line, when there is more than one: pull the chair out or push it in without sitting down |
+| V | Back | the other view: from outside, or through your own eyes. Also while seated |
 | Q | right shoulder button | the camera over the other shoulder (from outside only) |
 | Esc | none | pause, settings, quit |
 
-About ten minutes, in this order: walk to the switch, E; to the door, E, and go through; turn round and shut it from the hall, E, and come back. Then the chair, E; look about seated; E or a step to get up; R to push the chair in.
-Walk to a free edge of the table, E; the edge with the cup says that something is in the way. Go to the chest, E and E again. Then V, and all of it once more.
+About ten minutes, in this order: walk to the switch, E; to the door, E, and go through; turn round and shut it from the hall, E, and come back. Then the chair, E; look about seated; E or a step to get up; Tab and E to push the chair in.
+Walk to a free edge of the table, E; the edge with the cup is grey and says that something is in the way. Go to the chest, E and E again. Then V, and all of it once more.
 
 **The folder** stays on the sideboard: taking things comes back with slice 3a.
 
-**Leaving.** Press E again, or let go of W and press it anew. On the way to something you stop at once. Once the hand has set out for a drawer, a door or a chair, that is finished first: at most about 1.3 s for the chair, longer for the door, which takes 2 s to turn.
-If that chair was meant to be sat on, it comes out and nobody sits down. Between the chair and the table you step back out. Once you are sitting down you sit, and get up again by yourself; the screen says so.
+**Leaving.** Press E again, or let go of W and press it anew. On the way to something, and until the hand has arrived, you stop at once and nothing has changed. Once the hand has the chair, the drawer or the door, that is finished
+first: about a second for the chair, longer for the door, which takes 2 s to turn. While you sit down you get up again from where you are. A second E within a quarter of a second does nothing, so a double press does not stop what it began.
 
 `proof_hints.jpg` is 1c's first picture with its hints, `docs/evidence/m14-parts/room.jpg` today's room.
 

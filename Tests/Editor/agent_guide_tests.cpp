@@ -295,6 +295,7 @@ ENGINE_TEST(every_name_in_an_answer_exists)
 		{"Reload", {"Engine/Gameplay/src/input.cpp", "\"Reload\""}},
 		{"Interact", {"Engine/Gameplay/src/input.cpp", "\"Interact\""}},
 		{"Shoulder", {"Engine/Gameplay/src/input.cpp", "\"Shoulder\""}},
+		{"InteractNext", {"Engine/Gameplay/src/input.cpp", "\"InteractNext\""}},
 		{"move_x", {"Engine/Gameplay/src/input.cpp", "\"move_x\""}},
 		{"move_y", {"Engine/Gameplay/src/input.cpp", "\"move_y\""}},
 		{"look_x", {"Engine/Gameplay/src/input.cpp", "\"look_x\""}},
