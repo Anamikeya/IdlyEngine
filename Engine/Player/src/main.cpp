@@ -21,7 +21,7 @@
 //                        fullscreen window that bypasses the desktop's compositor
 //   --no-dialogs         an error that stops the game goes to the log and stderr only
 //   --interaction-proof  plays the interaction proof from interaction-proof\ beside the exe, at once and with its hints on the
-//                        screen (Milestone 14, slice 1c; interaction_proof.h); with --headless too
+//                        screen (Milestone 14, slice 2c; interaction_proof.h); with --headless too
 //
 // Headless (Milestone 10, docs/PLAYER.md): --headless [<project folder or .pak>] plays the game with no window for
 // --ticks fixed ticks, with --input's actions, and writes its state as JSON lines to --state (or stdout); --capture
@@ -482,7 +482,7 @@ int run_headless_player(const Arguments &args, const fs::path &exe, LogFile &log
     }
     std::ostream &state = state_file.is_open() ? static_cast<std::ostream &>(state_file) : std::cout;
 
-    auto opened = PlayerGame::open(std::move(files.value()), false, args.interaction_proof ? interaction_proof() : PlayerGame::DriverMaker{});
+    auto opened = PlayerGame::open(std::move(files.value()), false, args.interaction_proof ? std::make_shared<ProofKeys>() : nullptr);
     if (!opened) return failed(opened.error().message);
     auto &game = *opened.value();
 
@@ -618,7 +618,7 @@ int run_player(int argc, wchar_t **argv) {
     }
 
     auto opened = PlayerGame::open(std::move(files.value()), !args.perf_log.empty(), // What scripts cost goes in the perf log alone.
-                                   args.interaction_proof ? interaction_proof() : PlayerGame::DriverMaker{});
+                                   args.interaction_proof ? std::make_shared<ProofKeys>() : nullptr);
     if (!opened) return fatal(opened.error().message);
     auto &game = *opened.value();
     for (const auto &m : game.take_messages()) log.write("game", m);
@@ -792,9 +792,9 @@ int run_player(int argc, wchar_t **argv) {
         const float unit = ImGui::GetFontSize() / 13;
         const ImVec2 center{origin.x + size.x / 2, origin.y + size.y / 2};
         const Screen screen = game.screen();
-        if (const auto *driver = game.run().driver(); driver && screen == Screen::Playing) {
-            draw_prompts(draw, origin, size, driver->prompts(), *game.input_bindings(), pad_drives);
-        } else if (game.game() && !driver && screen != Screen::Start && screen != Screen::Settings) {
+        if (const auto *keys = game.keys(); keys && screen == Screen::Playing) {
+            draw_prompts(draw, origin, size, keys->prompts(), *game.input_bindings(), pad_drives);
+        } else if (game.game() && !keys && screen != Screen::Start && screen != Screen::Settings) {
             HudOptions hud;
             const std::string ready_title = hud_title(game.settings().name);
             hud.title = ready_title.c_str();

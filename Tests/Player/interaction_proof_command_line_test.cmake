@@ -1,6 +1,6 @@
-# engine_player --interaction-proof (Milestone 14, slice 1c) with --headless, so that nothing opens: it finds its project beside
+# engine_player --interaction-proof (Milestone 14, slices 1c and 2c) with --headless, so that nothing opens: it finds its project beside
 # the program with nothing else said, plays an action, and changes the view on its key. Without the switch a player knows
-# nothing of the proof. Run by CTest: cmake -DPLAYER=<engine_player.exe> -DFOLDER=<a folder of the test's own> -P <this>
+# nothing of the proof's keys. Run by CTest: cmake -DPLAYER=<engine_player.exe> -DFOLDER=<a folder of the test's own> -P <this>
 foreach(required PLAYER FOLDER)
 	if(NOT ${required})
 		message(FATAL_ERROR "interaction_proof_command_line_test.cmake needs -D${required}=...")
@@ -18,17 +18,17 @@ function(play code out errors_out)
 	set(${errors_out} "${errors}" PARENT_SCOPE)
 endfunction()
 play(0 first ignored --interaction-proof --headless --ticks 30)
-if(NOT first MATCHES "\"scene\":\"Scenes/third_person.scene\"" OR NOT first MATCHES "\"driver\":")
-	message(FATAL_ERROR "The proof did not start in third person with its driver:\n${first}")
+if(NOT first MATCHES "\"scene\":\"Scenes/third_person.scene\"" OR NOT first MATCHES "\"key\":\"door\"")
+	message(FATAL_ERROR "The proof did not start in third person with things to use:\n${first}")
 endif()
 play(0 other ignored --interaction-proof --headless --ticks 30 --input "${FOLDER}/view.txt")
 if(NOT other MATCHES "\"scene\":\"Scenes/first_person.scene\"")
 	message(FATAL_ERROR "The view's key did not change to first person:\n${other}")
 endif()
 get_filename_component(bin "${PLAYER}" DIRECTORY)
-play(0 plain ignored --headless "${bin}/interaction-proof" --ticks 30)
-if(plain MATCHES "\"driver\":")
-	message(FATAL_ERROR "A player without --interaction-proof runs the proof's driver")
+play(0 plain ignored --headless "${bin}/interaction-proof" --ticks 30 --input "${FOLDER}/view.txt")
+if(NOT plain MATCHES "\"scene\":\"Scenes/third_person.scene\"")
+	message(FATAL_ERROR "A player without --interaction-proof has the proof's keys")
 endif()
 play(1 ignored errors --interaction-proof --headless --project "${bin}/interaction-proof" --ticks 5)
 if(errors STREQUAL "")

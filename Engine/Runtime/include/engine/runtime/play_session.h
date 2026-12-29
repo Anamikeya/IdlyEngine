@@ -54,26 +54,6 @@ struct SimulationTiming {
 class PlaySession;
 class InteractionFigures;
 
-// Something of the host's that takes part in a run's ticks (Milestone 14, slice 1c): the interaction proof, until the engine's own
-// interactions take its place (plan, slice 2c). It is made for one run and goes with it.
-class RunDriver {
-public:
-    RunDriver() = default;
-    RunDriver(const RunDriver &) = delete;
-    RunDriver &operator=(const RunDriver &) = delete;
-    virtual ~RunDriver() = default;
-    // Once, when the run is ready for its first tick.
-    virtual void begin(PlaySession &) = 0;
-    // In each tick after the scripts and before the characters move, with the input the tick has.
-    virtual void before_characters(PlaySession &, const gameplay::InputFrame &) = 0;
-    // In each tick after physics, when everything stands where the tick leaves it, and before the animators are posed.
-    virtual void before_animation(PlaySession &) = 0;
-    // What the person can do now, a line each, to draw over the game: the input action's name, and what it does.
-    [[nodiscard]] virtual std::vector<std::pair<std::string, std::string>> prompts() const { return {}; }
-    // Its state for the headless run's JSON, by name.
-    [[nodiscard]] virtual std::vector<std::pair<std::string, std::variant<double, std::string>>> state() const { return {}; }
-};
-
 // PlaySession::Options. Outside the class because a nested struct's member initializers cannot serve a default argument
 // of the class's own functions (clang rejects it).
 struct PlaySessionOptions {
@@ -101,9 +81,9 @@ struct PlaySessionOptions {
     // Records what each script costs (Milestone 13): scripts()->runtime().costs(). It changes nothing in the game. A run
     // that goes on in another scene (load) records there from the start again.
     bool record_scripts = false;
-    // Makes the run's driver from the scene the run is about to start, which it may change first; none when empty. A run that
-    // goes on in another scene (load) has one made for that scene.
-    std::function<std::unique_ptr<RunDriver>(SceneSnapshot &)> driver;
+    // Called in each tick of a scene that has interactive objects, after the scripts and before the objects are used, with the
+    // input the tick has: for a host that says what the person uses (the player's proof, until the engine chooses by itself).
+    std::function<void(PlaySession &, const gameplay::InputFrame &)> before_interactions;
 };
 
 class PlaySession {
@@ -147,11 +127,11 @@ public:
     const animation::AnimationSystem &animation() const { return animation_; }
     // What characters do with the scene's interactive objects (Milestone 14); null in a scene that has none.
     gameplay::Interactions *interactions() const { return interactions_.get(); }
-    // What Options::driver made; null without one.
-    RunDriver *driver() const { return driver_.get(); }
-    // For a driver, within a tick: the entity is drawn where this tick leaves it, not on its way there from its last place. For
-    // one that changes its parent, as a thing taken into a hand, whose old and new transform have nothing between them.
-    void draw_at_once(EntityId id) { drawn_at_once_.push_back(id); }
+    // Left, right: the foot stands where an interaction set it down (for tests of how it looks).
+    std::array<bool, 2> feet_down(EntityId character) const;
+    // False for what an object's state hides (a `show` line): a host draws nothing of it, lights nothing with it and lets it throw no
+    // particles. Its colliders stay.
+    bool shown(EntityId id) const { return !interactions_ || interactions_->drawn(id); }
     // How the run's scene is as its last tick left it: what the tick side reads (clip events, ragdolls, attachments).
     SceneView view() const;
 
@@ -286,9 +266,7 @@ private:
     std::unique_ptr<physics::ScenePhysics> physics_;
     std::unique_ptr<gameplay::Game> game_;
     std::unique_ptr<scripting::ScriptWorld> scripts_;
-    std::unique_ptr<RunDriver> driver_;
-    gameplay::InputFrame tick_input_; // The driver's and the interactions', kept until a tick has seen it, as the game keeps its own.
-    std::vector<EntityId> drawn_at_once_;
+    gameplay::InputFrame tick_input_; // The interactions', kept until a tick has seen it, as the game keeps its own.
     effects::ParticleSystem particles_{1}; // The same seed each run, so a run's particles repeat.
     animation::AnimationSystem animation_; // Ticks with the game, so what gameplay plays is in step with it.
     // Entities lying as ragdolls: their bodies are in the physics; this turns them back into a pose each tick.

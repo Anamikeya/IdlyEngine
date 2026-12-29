@@ -274,6 +274,12 @@ void InteractionFigures::tick() {
     }
 }
 
+std::array<bool, 2> InteractionFigures::feet_down(EntityId character) const {
+    const auto found = figures_.find(character);
+    if (found == figures_.end() || !found->second.held || found->second.legs < 1 || found->second.hanging) return {};
+    return {found->second.feet[0].ticks == 0, found->second.feet[1].ticks == 0};
+}
+
 void InteractionFigures::draw(EntityId actor, Figure &f) {
     auto &animation = run_.animation();
     if (!f.animator) {
@@ -355,11 +361,11 @@ void InteractionFigures::draw(EntityId actor, Figure &f) {
         const auto pose = animation.pose(f.animator);
         for (std::size_t i = 0; i < 2; ++i) {
             auto &foot = f.feet[i];
-            const Frame now = here * (pose ? body.model * frame_of((*pose)[body.foot_joints[i]]) : body.standing.feet[i]);
+            const Frame now = here * (pose ? body.model * frame_of((*pose)[body.foot_joints[i]]) : stance.feet[i]);
             foot = {};
             foot.at = foot.from = now.at;
             foot.turn = foot.from_turn = now.turn;
-            foot.to = {now.at.x, here.at.y + stance.feet[i].at.y, now.at.z};
+            foot.to = {now.at.x, double(picture.place.feet.y) + stance.feet[i].at.y, now.at.z};
             foot.to_turn = foot_turn(i, status->place.facing);
             foot.ticks = 8;
         }

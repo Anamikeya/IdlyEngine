@@ -1,3 +1,4 @@
+#include <engine/player/interaction_proof.h>
 #include <engine/player/player_game.h>
 #include <engine/player/user_settings.h>
 #include <engine/assets/content_pack.h>
@@ -116,10 +117,10 @@ PlayerGame::PlayerGame(GameFiles files)
       touch_(std::make_shared<const gameplay::TouchLayout>(gameplay::effective_touch_layout(files_.settings.touch, files_.settings.input))) {}
 PlayerGame::~PlayerGame() = default;
 
-Result<std::unique_ptr<PlayerGame>> PlayerGame::open(GameFiles files, bool record_scripts, DriverMaker driver) {
+Result<std::unique_ptr<PlayerGame>> PlayerGame::open(GameFiles files, bool record_scripts, std::shared_ptr<ProofKeys> keys) {
     std::unique_ptr<PlayerGame> game(new PlayerGame(std::move(files)));
     game->record_scripts_ = record_scripts;
-    game->driver_ = std::move(driver);
+    game->keys_ = std::move(keys);
     if (game->files_.assets)
         if (auto opened = game->content_.open(game->files_.assets); !opened)
             return fail(opened.error().code, "The game's assets in " + game->files_.where + " cannot be opened: " + opened.error().message);
@@ -154,7 +155,10 @@ Result<void> PlayerGame::new_run(bool waiting, bool from_start) {
     options.scene = name;
     options.input = input_;
     options.record_scripts = record_scripts_;
-    options.driver = driver_;
+    if (keys_) {
+        keys_->begin_afresh();
+        options.before_interactions = [keys = keys_](runtime::PlaySession &run, const gameplay::InputFrame &input) { keys->tick(run, input); };
+    }
     auto started = runtime::PlaySession::start(scene, content_, options);
     if (!started) return fail(started.error().code, "The scene " + name + " cannot start: " + started.error().message);
     if (run_) {
@@ -199,7 +203,9 @@ void PlayerGame::load_scene(const std::string &name) {
         return;
     }
     // The new run first: should it not start, the old one goes on untouched. Then on_stop for the old one's scripts.
-    auto next = runtime::PlaySession::load(*run_, scene.value(), name);
+    SceneSnapshot begins = scene.value();
+    if (keys_) keys_->carry_into(begins); // As the other view left it. Restart begins with the scene itself.
+    auto next = runtime::PlaySession::load(*run_, begins, name);
     if (!next) {
         refuse("load_scene(\"" + name + "\"): the scene cannot start: " + next.error().message + "; the game goes on in this one");
         return;
@@ -216,6 +222,7 @@ void PlayerGame::load_scene(const std::string &name) {
     issues_seen_ = 0;
     physics_error_.clear();
     messages_.push_back("Scene: " + name + " loaded");
+    if (keys_) keys_->take_seat(*run_);
     if (auto *g = run_->game())
         for (const auto &issue : g->setup_issues()) messages_.push_back("Game: " + issue);
 }
@@ -310,7 +317,7 @@ Result<renderer::Frame> PlayerGame::frame(double aspect) {
     graph_issues_.update(run_->animation(), animators, entities, problem);
     timer.to(FramePart::Animators);
     runtime::ScenePartsOptions options = limits_;
-    options.shown = nullptr;
+    options.shown = [this](EntityId id) { return run_->shown(id); };
     options.outline = nullptr;
     // Drawn between the last two ticks (Milestone 10), unless the host wants the tick itself.
     options.debris = interpolate_ ? run_->drawn_debris() : run_->physics().debris();
@@ -320,7 +327,7 @@ Result<renderer::Frame> PlayerGame::frame(double aspect) {
     auto parts = runtime::scene_parts(shown, entities, options, problem);
     if (const auto *g = run_->game()) run_->horde_drawing().add(parts, shown, *g, problem, interpolate_ ? run_->interpolation_alpha() : 1.0);
     timer.to(FramePart::Parts);
-    run_->particles().set_emitters(shown.emitter_inputs(entities, [](EntityId) { return true; }, problem));
+    run_->particles().set_emitters(shown.emitter_inputs(entities, [this](EntityId id) { return run_->shown(id); }, problem));
     auto particles = runtime::particle_parts(run_->particles(), content_, problem);
     // A model the scene no longer uses gives its memory back now and then.
     if (++frames_ % 240 == 0 && content_.database()) {

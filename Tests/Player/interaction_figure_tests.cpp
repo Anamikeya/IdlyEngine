@@ -291,7 +291,7 @@ ENGINE_TEST(a_grip_out_of_reach_is_told_of)
 {
 	FlowProject project("engine-flow-reach", proof, mannequin);
 	std::string text = test::flow_drawer;
-	text.replace(text.find("point grip at 0.045 0.01 0"), 26, "point grip at -0.6 0.01 0 ");
+	text.replace(text.find("point grip at 0 0.01 0.045"), 26, "point grip at 0 0.01 -0.6 ");
 	std::ofstream(project.folder / "Assets/Objects/drawer.object", std::ios::binary) << text;
 	auto game = project.open();
 	ENGINE_REQUIRE(static_cast<bool>(begin_headless(*game)));
@@ -415,7 +415,7 @@ ENGINE_TEST(characters_with_one_file_have_a_body_each)
 		}
 	});
 	std::string text = test::flow_drawer;
-	text.replace(text.find("point grip at 0.045 0.01 0"), 26, "point grip at -0.6 0.01 0 ");
+	text.replace(text.find("point grip at 0 0.01 0.045"), 26, "point grip at 0 0.01 -0.6 ");
 	std::ofstream(first.folder / "Assets/Objects/drawer.object", std::ios::binary) << text;
 	auto game = first.open();
 	ENGINE_REQUIRE(static_cast<bool>(begin_headless(*game)));

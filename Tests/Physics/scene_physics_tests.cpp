@@ -15,6 +15,7 @@
 #include <memory>
 #include <numbers>
 #include <optional>
+#include <span>
 #include <string>
 #include <thread>
 #include <vector>
@@ -1721,4 +1722,51 @@ ENGINE_TEST(a_character_fits_neither_where_a_moved_thing_was_nor_where_it_goes)
 	const auto door_body = physics.body_state(door);
 	ENGINE_REQUIRE(door_body.has_value());
 	ENGINE_CHECK_NEAR(door_body->pose.position.x, 10.0f, 1e-6);
+}
+
+// Milestone 14, slice 2c: whether a box is free, how deep a thing would be in somebody, and what stands beside.
+ENGINE_TEST(a_box_is_free_and_a_door_is_in_somebody_as_deep_as_it_is)
+{
+	Scene scene;
+	commands::CommandBus bus{scene, 0};
+	const commands::Context context{"test", all_grants};
+	const auto add = [&](const char* name, Transform t, Components c) {
+		auto made = bus.execute(context, bus.revision(), commands::Command(commands::CreateEntity{name, t, 0, 0, std::move(c)}));
+		ENGINE_REQUIRE(static_cast<bool>(made));
+		return made.value().created.front();
+	};
+	ColliderComponent capsule;
+	capsule.shape = ColliderShape::Capsule;
+	capsule.radius = 0.3;
+	capsule.half_height = 0.6;
+	capsule.center = {0, 0.9, 0};
+	auto trigger = box({0.5f, 0.5f, 0.5f});
+	trigger.sensor = true;
+	const auto hero = add("Hero", at(0, 0, 0), physical(body_of(BodyType::Kinematic), {capsule}));
+	const auto table = add("Table", at(5, 0.35, 0), physical({}, {box({0.7f, 0.4f, 0.4f})}));
+	add("Zone", at(5, 1.2, 0), physical({}, {trigger}));
+	const auto door = add("Door", at(3, 1, 0), physical(body_of(BodyType::Kinematic), {box({0.02f, 1, 0.5f})}));
+	auto physics = make_physics();
+	physics.set_simulation_enabled(true);
+	ENGINE_REQUIRE(static_cast<bool>(physics.sync(scene)));
+	const Vec3 half{0.2f, 0.1f, 0.2f};
+	const auto free = [&](float x, float y, float z, std::span<const EntityId> beside = {}) { return physics.box_free(scene, Pose{{x, y, z}, {}}, half, beside); };
+	ENGINE_CHECK(free(5, 0.86f, 0)); // On the table's top at 0.75, a centimetre over it; in a trigger, which is nothing solid.
+	ENGINE_CHECK(!free(5, 0.80f, 0));
+	const std::array<EntityId, 1> the_table{table}, the_door{door};
+	ENGINE_CHECK(free(5, 0.80f, 0, the_table));
+	ENGINE_CHECK(!free(3.1f, 1, 0));
+	ENGINE_CHECK(free(3.1f, 1, 0, the_door));
+	ENGINE_CHECK(!free(0.4f, 1, 0)); // Somebody stands there.
+	// The door 0.02 m thick to each side, beside a capsule of 0.3 m: they touch at 0.32.
+	for (const double depth : {-0.05, 0.0, 0.002, 0.03, 0.12}) {
+		engine::WorldTransform to = *scene.world_transform(door);
+		to.matrix[12] = 0.32 - depth;
+		const float in = physics.depth_in(door, to, hero);
+		ENGINE_CHECK_NEAR(in, std::max(depth, 0.0), 0.0011);
+	}
+	ENGINE_CHECK_EQ(physics.depth_in(table, *scene.world_transform(hero), door), 0.0f); // Not a character.
+	// Beside: whoever is about to step away from the door is not kept by it.
+	ENGINE_CHECK(!physics.character_fits(scene, hero, {3.1f, 0, 0}));
+	ENGINE_CHECK(physics.character_fits(scene, hero, {3.1f, 0, 0}, the_door));
 }

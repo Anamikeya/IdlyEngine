@@ -2139,7 +2139,7 @@ Result<renderer::Frame> EditorSession::frame(double aspect) {
     // A sky has no meaning in a parallel view, where every pixel would look the same way.
     const bool editor_view = !play_ || ejected_;
     runtime::ScenePartsOptions options;
-    options.shown = [this](EntityId id) { return play_ || !hidden(id); };
+    options.shown = [this](EntityId id) { return play_ ? play_->shown(id) : !hidden(id); };
     options.outline = outline_of;
     update_instance_marks();
     if (!instance_marks_.empty())
@@ -2206,7 +2206,7 @@ effects::ParticleSystem &EditorSession::shown_particles() { return play_ ? play_
 const effects::ParticleSystem &EditorSession::shown_particles() const { return play_ ? play_->particles() : edit_particles_; }
 std::vector<effects::EmitterInput> EditorSession::emitter_inputs(const std::vector<EntityRecord> &entities,
                                                                   const std::function<void(const std::string &)> &problem) const {
-    return frame_view().emitter_inputs(entities, [this](EntityId id) { return play_ || !hidden(id); }, problem);
+    return frame_view().emitter_inputs(entities, [this](EntityId id) { return play_ ? play_->shown(id) : !hidden(id); }, problem);
 }
 void EditorSession::advance_effects(std::chrono::nanoseconds elapsed) {
     if (play_ || !view_flags.effects || elapsed.count() <= 0) return;

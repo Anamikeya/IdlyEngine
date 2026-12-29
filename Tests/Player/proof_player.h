@@ -1,16 +1,17 @@
 #pragma once
-// Plays the interaction proof as a person would, for its tests and pictures (Milestone 14, slice 1c): a few words say where to
+// Plays the interaction proof as a person would, for its tests and pictures (Milestone 14, slices 1c and 2c): a few words say where to
 // walk and what to press, and every tick becomes the same keys, stick or screen that a person's hands would give.
 //   go <x> <z>      walks there with the camera wherever it is; gives up after 5 seconds
 //   look <x> <z>    turns the camera that way with the mouse; gives up after 5 seconds
 //   press <action>  for one tick; `hold <action>` and `release <action>` for longer
 //   push <right> <forward>   the stick, until the next push
-//   done            until the driver's action is over; gives up after 20 seconds
+//   done            until the action is over; gives up after 20 seconds
 //   wait <ticks>
 #include <engine/player/headless.h>
 #include <engine/player/interaction_proof.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -23,6 +24,21 @@
 #include <vector>
 
 namespace engine::test {
+
+// What the engine says of the person who is played, in the words the proof's tests go by.
+struct ProofReport {
+	std::string action;  // What the action is called, in small letters, or "get up"; empty while they walk about or sit.
+	std::string step;    // walk, step up, take, pull (while the thing moves), let go; step in, sit, rise, step out.
+	std::string posture; // "standing", "chair" or "table".
+	struct {
+		double x = 0, y = 0, z = 0, facing = 0;
+	} body;
+	double chair = 0, drawer = 0, door = 0; // Metres pulled out, and degrees opened.
+	bool chair_out = false, drawer_open = false, door_open = false, light = false; // The states, which change in one tick.
+	std::string object;              // What the hand goes to.
+	std::array<bool, 2> touching{};  // Left, right: the palm is on its grip.
+	std::array<bool, 2> planted{};   // Left, right: the foot stands on the floor.
+};
 
 class ProofPlayer {
 public:
@@ -53,14 +69,63 @@ public:
 		if (!files) {
 			return nullptr;
 		}
-		auto game = player::PlayerGame::open(std::move(files.value()), false, player::interaction_proof());
+		auto game = player::PlayerGame::open(std::move(files.value()), false, std::make_shared<player::ProofKeys>());
 		return game ? std::move(game.value()) : nullptr;
 	}
 
 	[[nodiscard]] player::PlayerGame& game() { return *game_; }
 	[[nodiscard]] bool finished() const { return next_ >= orders_.size(); }
 	[[nodiscard]] bool gave_up() const { return gave_up_; }
-	[[nodiscard]] player::ProofReport report() const { return player::proof_report(game_->run()).value_or(player::ProofReport{}); }
+	// Where in the plan it gave up.
+	[[nodiscard]] std::string order() const { return given_up_; }
+	[[nodiscard]] ProofReport report() const
+	{
+		using gameplay::InteractionStep;
+		ProofReport r;
+		auto& run = game_->run();
+		const auto& things = *run.interactions();
+		const EntityId hero = run.game()->controlled();
+		const auto status = run.game()->character_status(hero);
+		if (status) r.body = {double(status->place.feet.x), double(status->place.feet.y), double(status->place.feet.z), status->place.facing};
+		const auto state = [&](const char* key, const char* name) { return things.state(things.find(key), name).value_or(""); };
+		r.chair_out = state("chair", "spot") != "tucked";
+		r.drawer_open = state("drawer", "drawer") == "open";
+		r.door_open = state("door", "door") == "open";
+		r.light = state("switch", "light") == "on";
+		const auto local = [&](const char* name) { return run.scene().local_transform(named(name)).value_or(Transform{}); };
+		r.chair = local("Chair").position.z;
+		r.drawer = local("Drawer").position.z;
+		const auto turn = local("Leaf").rotation;
+		r.door = 2 * std::asin(std::clamp(-turn.y, -1.0, 1.0)) * 180 / 3.14159265358979323846;
+		const auto actor = things.actor(hero);
+		const auto& body = actor.body;
+		r.posture = actor.posture == "standing" ? "standing" : body.key == "chair" ? "chair" : "table";
+		r.planted = run.feet_down(hero);
+		if (!body.object || body.step == InteractionStep::Loop) return r;
+		const auto data = things.data(body.object);
+		const auto* action = data->action(body.action);
+		const bool stay = action->kind == assets::ObjectAction::Kind::Stay;
+		const auto picture = things.picture(hero);
+		const std::string text = body.then.empty() ? action->text : data->action(body.then)->text;
+		for (const char c : text) r.action += c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c;
+		int touch = 0;
+		for (const auto& reach : things.data(hero)->character->reaches) {
+			if (action->enter_reach && reach.clip == picture.body.name) touch = int(reach.touch * 60 + 0.5);
+		}
+		switch (body.step) {
+		case InteractionStep::Approach: r.step = "walk"; break;
+		case InteractionStep::Align: r.step = stay ? "step in" : "step up"; break;
+		case InteractionStep::Enter: r.step = stay ? "sit" : int(body.ticks) <= touch ? "take" : "pull"; break;
+		default:
+			r.step = !stay ? "let go" : picture.body.name == action->leave ? "rise" : "step out";
+			if (stay) r.action = "get up";
+		}
+		if (body.step == InteractionStep::Enter && !stay) {
+			for (std::size_t i = 0; i < 2; ++i) r.touching[i] = picture.hands[i].contact && int(body.ticks) > touch;
+			r.object = body.key;
+		}
+		return r;
+	}
 
 	[[nodiscard]] EntityId named(const std::string& name) const
 	{
@@ -109,6 +174,9 @@ public:
 				}
 			} else if (order.word == "wait") {
 				over = order.waited > int(order.a);
+			}
+			if (gave_up_ && given_up_.empty()) {
+				given_up_ = "order " + std::to_string(next_) + ", " + order.word + " " + std::to_string(order.a) + " " + std::to_string(order.b) + ", at " + std::to_string(report().body.x) + " " + std::to_string(report().body.z);
 			}
 			if (!over) {
 				break;
@@ -212,6 +280,7 @@ private:
 	std::vector<std::string> held_;
 	double right_ = 0, forward_ = 0;
 	bool gave_up_ = false;
+	std::string given_up_;
 };
 
 } // namespace engine::test

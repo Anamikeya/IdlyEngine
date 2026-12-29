@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -236,6 +237,8 @@ struct RayFilter {
 	BodyHandle ignore_body;
 	// Not 0: every body with this user key is skipped as well (Milestone 12: an instance set has many bodies).
 	std::uint64_t ignore_user_key = 0;
+	// And every body with one of these (Milestone 14: a door and all that hangs on it).
+	std::span<const std::uint64_t> ignore_user_keys;
 };
 
 struct RayHit {

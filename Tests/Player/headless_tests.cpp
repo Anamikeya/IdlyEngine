@@ -757,9 +757,9 @@ ENGINE_TEST(an_input_file_uses_things_and_says_what_it_expects)
 	ENGINE_CHECK(std::ranges::find(first.said, "line 2: Ann did not begin 'sit' on \"chair\": in_use, Somebody else is using it") != first.said.end());
 	const auto lines = lines_of(first.state);
 	ENGINE_REQUIRE(lines.size() == 12);
-	ENGINE_CHECK(contains(lines[4], "\"interactions\":{\"actors\":[{\"entity\":37,\"name\":\"Player\",\"posture\":\"sitting\",\"body\":{\"object\":\"chair\",\"entity\":14,\"action\":\"sit\",\"step\":\"loop\""));
+	ENGINE_CHECK(contains(lines[4], "\"interactions\":{\"actors\":[{\"entity\":77,\"name\":\"Player\",\"posture\":\"sitting\",\"body\":{\"object\":\"chair\",\"entity\":27,\"action\":\"sit\",\"step\":\"loop\""));
 	ENGINE_CHECK(contains(lines[4], "\"name\":\"Ann\",\"posture\":\"standing\",\"body\":null,\"hands\":null,\"states\":{\"hands\":\"clean\"},\"refused\":{\"why\":\"in_use\",\"text\":\"Somebody else is using it\"}}"));
-	ENGINE_CHECK(contains(lines[4], "\"key\":\"chair\",\"states\":{\"spot\":\"near\"},\"reserved\":[{\"what\":\"state\",\"name\":\"spot\",\"actor\":37}"));
+	ENGINE_CHECK(contains(lines[4], "\"key\":\"chair\",\"states\":{\"spot\":\"near\"},\"reserved\":[{\"what\":\"state\",\"name\":\"spot\",\"actor\":77}"));
 	ENGINE_CHECK(contains(lines.back(), "\"key\":\"drawer\",\"states\":{\"drawer\":\"open\",\"lock\":\"unlocked\"},\"reserved\":[]"));
 }
 

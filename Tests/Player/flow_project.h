@@ -1,7 +1,8 @@
 #pragma once
-// A game to use things in (Milestone 14, slice 2b): the interaction proof's room and mannequin, with object files in place of the
-// proof's driver. Written into a folder of its own, which goes with it. Parts do not move before slice 2c, so the chair stands
-// where one sits down on it, and the drawer's front is where its handle is held.
+// A game to use things in (Milestone 14, slice 2b): the interaction proof's room and mannequin, with object files of its own in
+// place of the proof's and none of the proof's keys. Written into a folder of its own, which goes with it. Nothing here moves: the
+// chair stands where one sits down on it, and the drawer's front is where its handle is held. Things that move are in
+// Tests/Gameplay/interaction_tests.cpp, the proof's own tests and play_parity_tests.
 #include "engine/test/test.h"
 
 #include <engine/player/headless.h>
@@ -40,8 +41,8 @@ inline constexpr const char* flow_drawer = R"(ENGINE_OBJECT 1
 name "Drawer"
 state drawer closed open
 state lock unlocked locked
-point front at 0.705 0 -0.08 yaw -90
-point grip at 0.045 0.01 0
+point front at 0.08 0 0.705 yaw 180
+point grip at 0 0.01 0.045
 action open "Open"
   when drawer closed and lock unlocked
   stand front
@@ -91,6 +92,7 @@ struct FlowProject {
 		ENGINE_REQUIRE(!person.empty());
 		std::map<std::string, AssetRef> files;
 		std::uint64_t id = 0xf10a000000000001u;
+		fs::remove_all(folder / "Assets/objects"); // The proof's own.
 		fs::create_directories(folder / "Assets/Objects");
 		for (const auto& [path, text] : std::map<std::string, std::string>{{"chair", flow_chair}, {"drawer", flow_drawer}, {"bell", flow_bell}, {"mannequin", person}}) {
 			files[path] = {id, "Objects/" + path + ".object"};
@@ -108,14 +110,11 @@ struct FlowProject {
 			i.key = key;
 			return i;
 		};
-		EntityId chair = 0;
 		EntityRecord other;
 		for (auto& e : scene.entities) {
+			e.components.interact.reset();
 			if (e.name == "Chair") {
-				chair = e.id;
 				e.transform.position = {0, 0, 0.65};
-				e.transform.rotation = {0, 1, 0, 0};
-				for (auto& c : e.components.colliders) c.center.z = -c.center.z;
 				e.components.interact = uses("chair", "chair");
 			} else if (e.name == "Drawer") {
 				e.components.interact = uses("drawer", "drawer");
@@ -123,9 +122,6 @@ struct FlowProject {
 				e.components.interact = uses("mannequin", "");
 				other = e;
 			}
-		}
-		for (auto& e : scene.entities) {
-			if (e.parent == chair) e.transform.position.z = -e.transform.position.z;
 		}
 		other.id = scene.next_id++;
 		other.name = "Ann";

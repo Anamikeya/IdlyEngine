@@ -110,6 +110,8 @@ struct RaycastFilter {
 	std::uint64_t mask = ~std::uint64_t{0};
 	// This entity's body is skipped, for example the shooter; for an instance set, all of its pieces.
 	EntityId ignore = 0;
+	// And these entities' (Milestone 14: a chair that will be elsewhere by then).
+	std::span<const EntityId> beside;
 };
 
 struct RaycastHit {
@@ -360,7 +362,14 @@ public:
 	// What was moved in `scene` since the last sync counts twice, where its body still is and where the scene has it now,
 	// so a door moved in this tick is in the way at both places. Bodies made, scaled or given other colliders since, and
 	// instance sets moved since, count only as the last sync left them.
-	[[nodiscard]] bool character_fits(const Scene& scene, EntityId entity, Vec3 origin) const;
+	// `beside`: entities whose bodies are looked past, such as the door the character goes through with.
+	[[nodiscard]] bool character_fits(const Scene& scene, EntityId entity, Vec3 origin, std::span<const EntityId> beside = {}) const;
+	// The same question for a box, whose middle and turn are `box`: nothing solid in it but the bodies of `beside` and debris.
+	// Without the tolerance: what stands beside or under it must be beside or under it (Milestone 14, slice 2c).
+	[[nodiscard]] bool box_free(const Scene& scene, const Pose& box, Vec3 half_extents, std::span<const EntityId> beside = {}) const;
+	// How deep an entity's solid colliders would have a character's capsule in them, with the entity at `world` and the
+	// character where its body is, to about half a millimetre: 0 up to a millimetre, and without a body or a capsule.
+	[[nodiscard]] float depth_in(EntityId entity, const WorldTransform& world, EntityId character) const;
 	// Every piece of the instance sets that collides, by set in ID order and by index: what the built-in horde walks round.
 	[[nodiscard]] std::vector<InstanceBounds> instance_bounds() const;
 	// From above, the solid colliders as built that no force moves: box, hull and mesh colliders of entities without a

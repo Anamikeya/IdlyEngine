@@ -1,8 +1,8 @@
-// Pictures of the interaction proof as it plays (Milestone 14, slice 1c), for somebody to look at: the game runs with a plan of
+// Pictures of the interaction proof as it plays (Milestone 14, slices 1c and 2c), for somebody to look at: the game runs with a plan of
 // Tests/Player/proof_player.h from a file, and is drawn in a window that is never shown. Not a test.
 //   proof_stills <project folder> <sheet.png> <plan file> <first tick> <last tick> <every> <columns> <camera>...
 // A camera is "game" for the game's own, or x,y,z,x,y,z: from where, to where. A sheet has a row for each camera, and goes on
-// below after so many columns. What the driver was doing at each picture goes to stdout.
+// below after so many columns. What the person was doing at each picture goes to stdout.
 #include "../Player/proof_player.h"
 
 #include <windows.h>
@@ -149,9 +149,10 @@ int main(int argc, char** argv)
 			if (tick < first || (tick - first) % every != 0 || !frame) {
 				continue;
 			}
-			if (const auto r = player::proof_report(game.run())) {
-				std::printf("%zu: tick %llu %s / %s, body %.3f %.3f %.3f facing %.1f, chair %.3f, drawer %.3f\n", done, static_cast<unsigned long long>(tick),
-					r->action.c_str(), r->step.c_str(), r->body.x, r->body.y, r->body.z, glm::degrees(r->body.facing), r->chair, r->drawer);
+			{
+				const auto r = person.report();
+				std::printf("%zu: tick %llu %s / %s, body %.3f %.3f %.3f facing %.1f, chair %.3f, drawer %.3f, door %.1f\n", done, static_cast<unsigned long long>(tick),
+					r.action.c_str(), r.step.c_str(), r.body.x, r.body.y, r.body.z, glm::degrees(r.body.facing), r.chair, r.drawer, r.door);
 			}
 			for (std::size_t c = 0; c < cameras.size(); ++c) {
 				FrameSnapshot shown = *frame.value();

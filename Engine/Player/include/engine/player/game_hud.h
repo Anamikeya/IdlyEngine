@@ -42,7 +42,7 @@ const char *hud_controls(const gameplay::HudState &);
 void hud_text(ImDrawList *, ImVec2 at, float size, ImU32 color, const char *value);
 void hud_centered(ImDrawList *, ImVec2 center, float size, ImU32 color, const char *value, float width = FLT_MAX);
 
-// What a run's driver says the person can do now (runtime::RunDriver::prompts), above the lower edge: each with the key, or the
+// What the person can do now (the interaction proof's ProofKeys::prompts), above the lower edge: each with the key, or the
 // gamepad's button, that the game's bindings give its action. A line with no action is only said.
 void draw_prompts(ImDrawList *, ImVec2 origin, ImVec2 size, const std::vector<std::pair<std::string, std::string>> &prompts, const gameplay::InputBindings &, bool gamepad);
 

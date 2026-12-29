@@ -2318,11 +2318,23 @@ std::optional<CharacterStatus> Game::character_status(EntityId entity) const
 	return status;
 }
 
-bool Game::character_fits(EntityId entity, const CharacterPlace& place) const
+bool Game::character_fits(EntityId entity, const CharacterPlace& place, std::span<const EntityId> beside) const
 {
 	const auto& g = *impl_;
 	return entity && g.alive(entity) && g.mover_of(entity) && std::isfinite(place.facing) &&
-		g.physics.character_fits(g.scene, entity, g.origin_at(entity, place.feet));
+		g.physics.character_fits(g.scene, entity, g.origin_at(entity, place.feet), beside);
+}
+
+std::vector<EntityId> Game::characters() const
+{
+	const auto& g = *impl_;
+	std::vector<EntityId> out;
+	for (const auto& [id, character] : g.characters) {
+		(void)character;
+		if (g.alive(id)) out.push_back(id);
+	}
+	if (g.player && g.player_mover && g.alive(g.player)) out.insert(std::ranges::lower_bound(out, g.player), g.player);
+	return out;
 }
 
 Result<void> Game::walk_character_to(EntityId entity, physics::Vec3 feet, double most_seconds)

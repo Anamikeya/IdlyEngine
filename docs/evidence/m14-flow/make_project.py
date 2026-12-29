@@ -3,7 +3,7 @@
 
     python -I docs/evidence/m14-flow/make_project.py <build>/bin/interaction-proof <new folder>
 
-The interaction proof's room and mannequin, with object files in place of the proof's driver.
+The interaction proof's room and mannequin, with the test's object files in place of the proof's.
 """
 import pathlib
 import re
@@ -18,6 +18,7 @@ shutil.copytree(proof, out)
 header = (repo / "Tests/Player/flow_project.h").read_text("utf-8")
 files = {name: re.search(rf'flow_{name} = R"\((.*?)\)";', header, re.S).group(1) for name in ("chair", "drawer", "bell")}
 files["mannequin"] = (repo / "docs/evidence/m14-objects/Objects/mannequin.object").read_text("utf-8")
+shutil.rmtree(out / "Assets/objects")  # The proof's own.
 folder = out / "Assets/Objects"
 folder.mkdir()
 refs = {}
@@ -31,28 +32,10 @@ lines = (out / "Scenes/third_person.scene").read_text("utf-8").splitlines()
 head = lines[0].split()
 first = int(head[2])
 start = next(i for i, l in enumerate(lines) if l.startswith("COMPONENTS"))
-entities, parts = lines[1:start], lines[start + 1:]
+entities, parts = lines[1:start], [l for l in lines[start + 1:] if not l.startswith("INTERACT ")]
 ids = {re.search(r'"(.*?)"', l).group(1): l.split()[1] for l in entities}
 chair, player, drawer = ids["Chair"], ids["Player"], ids["Drawer"]
-
-
-def flipped(line):
-    front, name, rest = re.match(r'(ENTITY \d+ \d+ )("[^"]*")(.*)', line).groups()
-    if line.split()[1] == chair:
-        return f"{front}{name} 0 0 0.65 0 1 0 0 1 1 1"
-    if line.split()[2] == chair:
-        n = rest.split()
-        n[2] = str(-float(n[2]))
-        return f"{front}{name} {' '.join(n)}"
-    return line
-
-
-entities = [flipped(l) for l in entities]
-for i, l in enumerate(parts):
-    n = l.split()
-    if n[0] == "COLLIDER" and n[1] == chair:
-        n[5] = str(-float(n[5]))
-        parts[i] = " ".join(n)
+entities = [f'ENTITY {chair} 0 "Chair" 0 0 0.65 0 1 0 0 1 1 1' if l.split()[1] == chair else l for l in entities]
 ann, bell = first, first + 1
 entities += [f'ENTITY {ann} 0 "Ann" -1.2 0 1.9 0 1 0 0 1 1 1', f'ENTITY {bell} 0 "Bell" 1.6 0.81 -2.325 0 0 0 1 1 1 1']
 hers = [re.sub(rf"^(\w+) {player} ", rf"\1 {ann} ", l) for l in parts if l.split()[1] == player]

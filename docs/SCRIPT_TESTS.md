@@ -89,7 +89,8 @@ tick 10: expect entity 24 exists
 ```
 
 Things that can be used (Milestone 14; `INTERACT` in the scene and an `.object` file) have lines of their own. The tests of
-the engine play them; the projects that come with it have no such thing yet:
+the engine play them, and `Samples/InteractionProof/Tests/room.test` has five: a switch and its lamps, a door, a chair, a cup in the way
+and a drawer. The projects made from templates have no such thing yet. For example:
 
 ```test
 test "Sitting down, and only one at a time"

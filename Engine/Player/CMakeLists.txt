@@ -79,11 +79,11 @@ add_custom_target(player_materials DEPENDS ${ENGINE_PLAYER_MATERIAL_COPIES})
 add_dependencies(player_materials editor_materials)
 add_dependencies(engine_player player_materials)
 
-# The interaction proof's project beside the player (Milestone 14, slice 1c), for engine_player --interaction-proof: the files of
-# Samples/InteractionProof and the Physics Shooter's mannequin, which is not in the repository a second time. It goes with 2c.
+# The interaction proof's project beside the player (Milestone 14), for engine_player --interaction-proof: the files of
+# Samples/InteractionProof and the Physics Shooter's mannequin, which is not in the repository a second time.
 set(ENGINE_PROOF_DIR "${CMAKE_SOURCE_DIR}/Samples/InteractionProof")
 set(ENGINE_PROOF_OUT "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/interaction-proof")
-file(GLOB_RECURSE ENGINE_PROOF_FILES CONFIGURE_DEPENDS RELATIVE "${ENGINE_PROOF_DIR}" "${ENGINE_PROOF_DIR}/Assets/*" "${ENGINE_PROOF_DIR}/Scenes/*.scene")
+file(GLOB_RECURSE ENGINE_PROOF_FILES CONFIGURE_DEPENDS RELATIVE "${ENGINE_PROOF_DIR}" "${ENGINE_PROOF_DIR}/Assets/*" "${ENGINE_PROOF_DIR}/Scenes/*.scene" "${ENGINE_PROOF_DIR}/Tests/*.test")
 list(APPEND ENGINE_PROOF_FILES Game.project ASSET_LICENSES.md)
 set(ENGINE_PROOF_COPIES)
 foreach(name IN LISTS ENGINE_PROOF_FILES)

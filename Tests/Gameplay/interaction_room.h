@@ -22,8 +22,8 @@ inline constexpr const char* chair_text = R"(ENGINE_OBJECT 1
 name "Chair"
 state spot tucked out near
 pose self spot tucked at 0 0 0
-pose self spot out at 0 0 -0.65 time 0.7
-pose self spot near at 0 0 -0.15 time 0.5
+pose self spot out at 0 0 -0.65 time 1.0
+pose self spot near at 0 0 -0.15 time 0.9
 point back at 0 0 -0.62 yaw 0
 point rail at 0 0.85 -0.22
 point front at 0 0 0.62 yaw 0
@@ -147,6 +147,71 @@ action light "Light"
   when lamp dark
   set lamp lit at touch
 )";
+// A door a metre wide. Its leaf's own place is the hinge; it opens towards +Z, and there is a point to stand on each side.
+inline constexpr const char* door_text = R"(ENGINE_OBJECT 1
+name "Door"
+state door closed open
+part leaf "Leaf"
+pose leaf door closed at 0 0 0
+pose leaf door open at 0 0 0 rot 0 -90 0 time 1.7
+point near on leaf at 0.42 0 0.42 yaw 180
+point far on leaf at 0.42 0 -0.42 yaw 0
+point handle_near on leaf at 0.88 1.0 0.06
+point handle_far on leaf at 0.88 1.0 -0.06
+action open "Open"
+  when door closed
+  stand near far
+  enter reach
+  hand any handle_near handle_far
+  set door open at touch
+action close "Close"
+  when door open
+  stand near far
+  enter reach
+  hand any handle_near handle_far
+  set door closed at touch
+)";
+inline constexpr const char* switch_text = R"(ENGINE_OBJECT 1
+name "Switch"
+state light off on
+point front at 0 0 0.45 yaw 180
+point button at 0 1.0 0.02
+action on "Light on"
+  when light off
+  stand front
+  enter reach
+  hand any button
+  set light on at touch
+action off "Light off"
+  when light on
+  stand front
+  enter reach
+  hand any button
+  set light off at touch
+)";
+inline constexpr const char* lamp_text = R"(ENGINE_OBJECT 1
+name "Lamp"
+state light off on
+part glow "Glow"
+part dark "Dark"
+show glow light on
+show dark light off
+)";
+inline constexpr const char* table_text = R"(ENGINE_OBJECT 1
+name "Table"
+point edge at 0.4 0 0.80 yaw 0
+point on_top at 0.4 0.30 0.55 yaw 0
+action sit "Sit on the table"
+  kind stay
+  when clear 0.4 0.90 0.20 size 0.5 0.28 0.4
+  stand edge
+  hold on_top
+  posture sitting
+  enter "Sitting_Enter"
+  loop "Sitting_Idle_Loop"
+  leave "Sitting_Exit"
+  exit edge
+)";
 inline constexpr const char* hero_text = R"(ENGINE_OBJECT 1
 character "Hero"
 upper_body "spine"
@@ -187,7 +252,8 @@ struct Room {
 	// `legs`: the hero's file says where they are, so that each step is waited for until the feet are down.
 	explicit Room(bool legs = false)
 	{
-		files = {{"chair.object", chair_text}, {"drawer.object", drawer_text}, {"sofa.object", sofa_text}, {"plaque.object", plaque_text}, {"hero.object", hero_text}};
+		files = {{"chair.object", chair_text}, {"drawer.object", drawer_text}, {"sofa.object", sofa_text}, {"plaque.object", plaque_text}, {"hero.object", hero_text}, {"door.object", door_text},
+			{"switch.object", switch_text}, {"lamp.object", lamp_text}, {"table.object", table_text}};
 		if (legs) {
 			files["hero.object"] += "leg left \"thigh.L\" \"shin.L\" \"foot.L\" \"toe.L\" bend -1 0 0 stand \"Idle\"\n";
 			clips["Idle"] = 2.0;
@@ -270,6 +336,75 @@ struct Room {
 		c.interact = uses("plaque.object", key);
 		return add(key, t, c);
 	}
+	// In a wall along x, too long to walk round, with the opening from the hinge to a metre right of it. Gives the leaf.
+	EntityId leaf = 0;
+	EntityId door(const std::string& key, const std::string& start = {})
+	{
+		box("Wall", placed(-6, 1.25, 0), {6, 1.25, 0.05});
+		box("Wall", placed(7, 1.25, 0), {6, 1.25, 0.05});
+		Components c;
+		c.interact = uses("door.object", key);
+		if (!start.empty()) {
+			c.interact->states = {{"door", start}};
+		}
+		const EntityId frame = add(key, placed(0, 0, 0), c);
+		Components panel;
+		panel.body = kinematic();
+		panel.colliders = {solid({0.49, 1.0, 0.02}, {0.5, 1.02, 0})};
+		leaf = add("Leaf", placed(0, 0, 0), panel, frame);
+		return frame;
+	}
+	// The same with a latch on its frame, which is there at once: its pose has no time.
+	EntityId latch = 0;
+	EntityId latched_door(const std::string& key, const std::string& start = {})
+	{
+		std::string text = door_text;
+		const std::string after = "part leaf \"Leaf\"\n";
+		text.insert(text.find(after) + after.size(), "part latch \"Latch\"\npose latch door open at 0 0 0.5\n");
+		files["door.object"] = text;
+		const EntityId frame = door(key, start);
+		latch = add("Latch", placed(1, 1, 0), {}, frame);
+		return frame;
+	}
+	EntityId light_switch(const std::string& key, const Transform& t)
+	{
+		Components c;
+		c.interact = uses("switch.object", key);
+		return add(key, t, c);
+	}
+	EntityId lamp(const std::string& key, const std::string& follows, const Transform& t)
+	{
+		Components c;
+		c.interact = uses("lamp.object", key);
+		if (!follows.empty()) {
+			c.interact->links = {{"light", follows, "light"}};
+		}
+		const EntityId lamp = add(key, t, c);
+		Components glow;
+		glow.light = LightComponent{};
+		add("Bulb", placed(0, 0, 0), {}, add("Glow", placed(0, 0, 0), glow, lamp));
+		add("Dark", placed(0, 0, 0), {}, lamp);
+		return lamp;
+	}
+	EntityId table(const std::string& key, const Transform& t)
+	{
+		Components c;
+		c.interact = uses("table.object", key);
+		c.colliders = {solid({0.7, 0.375, 0.4}, {0, 0.375, 0})};
+		return add(key, t, c);
+	}
+	// The world place of a point of the leaf.
+	[[nodiscard]] Vec3 on_leaf(double x, double z) const
+	{
+		const auto m = scene.world_transform(leaf)->matrix;
+		return {m[0] * x + m[8] * z + m[12], 0, m[2] * x + m[10] * z + m[14]};
+	}
+	// How far the leaf has turned from shut, in degrees.
+	[[nodiscard]] double turned_by() const
+	{
+		const Vec3 along = on_leaf(1, 0);
+		return std::atan2(along.z, along.x) * 180 / 3.14159265358979323846;
+	}
 	bool first_person = false; // Before the first person is made: a `player` with its eye.
 	EntityId person(const std::string& name, const Transform& t)
 	{
@@ -336,7 +471,7 @@ struct Room {
 			return known == clips.end() ? std::nullopt : std::optional(known->second);
 		};
 		setup.fallen = [this](EntityId id) { return fallen.contains(id); };
-		acts = std::make_unique<gameplay::Interactions>(scene, *world, game.get(), std::move(setup));
+		acts = std::make_unique<gameplay::Interactions>(scene, bus, *world, game.get(), std::move(setup));
 	}
 
 	// As a play session ticks it.

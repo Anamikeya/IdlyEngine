@@ -43,7 +43,6 @@ PlaySession::~PlaySession() = default;
 Result<std::unique_ptr<PlaySession>> PlaySession::start(const SceneSnapshot &snapshot, GameContent &content, Options options) {
     auto run = std::unique_ptr<PlaySession>(new PlaySession(content, options));
     commands::ReplaceScene scene{snapshot};
-    if (options.driver) run->driver_ = options.driver(scene.snapshot);
     auto copied = run->bus_.execute(play_context, 0, std::move(scene));
     if (!copied) return copied.error();
     physics::WorldConfig config;
@@ -73,10 +72,10 @@ Result<std::unique_ptr<PlaySession>> PlaySession::start(const SceneSnapshot &sna
     // What scripts read of the animation graphs (Milestone 11): the run's animation system as it stands.
     setup.graphs = [raw = run.get()](EntityId id) { return raw->graph_view(id); };
     run->scripts_ = scripting::ScriptWorld::create(run->scene_, run->bus_, *run->physics_, run->game_.get(), fixed_step, std::move(setup));
-    if (run->driver_) run->driver_->begin(*run);
     return run;
 }
 
+std::array<bool, 2> PlaySession::feet_down(EntityId character) const { return figures_ ? figures_->feet_down(character) : std::array<bool, 2>{}; }
 void PlaySession::start_interactions() {
     gameplay::InteractionSetup setup;
     setup.object = [this](const AssetRef &file, std::string &problem) { return content_.object(file, problem); };
@@ -93,7 +92,7 @@ void PlaySession::start_interactions() {
     // The ragdoll is the entity's that has the model, which may be a child of the character.
     setup.fallen = [this](EntityId actor) { return !ragdolls_.empty() && (ragdolls_.contains(actor) || ragdolls_.contains(animated_entity(scene_, actor))); };
     setup.bounds = content_.bounds_source();
-    interactions_ = std::make_unique<gameplay::Interactions>(scene_, *physics_, game_.get(), std::move(setup));
+    interactions_ = std::make_unique<gameplay::Interactions>(scene_, bus_, *physics_, game_.get(), std::move(setup));
     figures_ = std::make_unique<InteractionFigures>(*this, content_);
     for (auto &problem : interactions_->take_problems()) issues_.push_back(std::move(problem));
     for (auto &problem : figures_->check()) issues_.push_back(std::move(problem));
@@ -190,7 +189,7 @@ void PlaySession::set_input(const gameplay::InputFrame &input) {
     if (tick_unfinished()) return; // It would be seen by the rest of a tick that is half done.
     if (game_) game_->set_input(input);
     if (scripts_) scripts_->set_input(input);
-    if (driver_ || interactions_) tick_input_.merge_later(input);
+    if (interactions_) tick_input_.merge_later(input);
 }
 void PlaySession::stop_scripts() {
     if (scripts_) scripts_->stop();
@@ -312,11 +311,11 @@ void PlaySession::tick() {
         apply_graph_requests(scripts_->take_graph_requests());
     }
     const auto after_scripts = tick_clock();
-    if (driver_) driver_->before_characters(*this, tick_input_);
+    if (interactions_ && options_.before_interactions) options_.before_interactions(*this, tick_input_);
     const auto before_interactions = tick_clock();
     if (interactions_) interactions_->tick(tick_input_);
     const auto after_interactions = tick_clock();
-    if (driver_ || interactions_) {
+    if (interactions_) {
         tick_input_.pressed = {};
         std::ranges::fill(tick_input_.named_pressed, std::uint8_t{0});
         tick_input_.use_motion();
@@ -332,7 +331,6 @@ void PlaySession::tick() {
     const auto after_physics = tick_clock();
     // The characters, final for this tick, to the graphs that read them: no tick of lag (Milestone 11).
     feed_graphs();
-    if (driver_) driver_->before_animation(*this);
     const auto before_figures = tick_clock();
     if (figures_) figures_->tick();
     const auto after_figures = tick_clock();
@@ -396,7 +394,6 @@ void PlaySession::tick() {
     }
     check_limits();
     history_.end_tick(scene_);
-    for (const auto id : std::exchange(drawn_at_once_, {})) history_.snap(id);
     poses_between_ = true;
     const auto end = tick_clock();
     if (auto *timing = options_.timing) {

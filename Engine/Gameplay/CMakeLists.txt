@@ -26,6 +26,8 @@ add_library(engine_gameplay STATIC
 	src/touch_controls.cpp
 	src/interaction_way.h
 	src/interaction_way.cpp
+	src/interaction_parts.h
+	src/interaction_parts.cpp
 	src/interactions.cpp
 	src/object_use.cpp
 )

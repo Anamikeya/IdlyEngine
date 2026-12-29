@@ -216,7 +216,7 @@ if(TARGET engine_player_core)
 				"-DFOLDER=${CMAKE_CURRENT_BINARY_DIR}/script-test-command-line" -P "${CMAKE_CURRENT_SOURCE_DIR}/Player/script_test_command_line_test.cmake")
 		set_tests_properties(engine.player.script_test_command_line PROPERTIES TIMEOUT 120 LABELS "player;scripting;integration")
 	endif()
-	# The interaction proof against its gate (Milestone 14, slice 1c). It goes with the proof, when slice 2c replaces it.
+	# The interaction proof against its gate (Milestone 14, slice 1c), on object files since slice 2c.
 	if(TARGET engine_player)
 		gameengine_add_test_executable(interaction_proof_tests
 			LABELS player gameplay animation integration
@@ -510,7 +510,7 @@ if(WIN32 AND TARGET engine_desktop_renderer)
 		gameengine_target_defaults(action_stills)
 		set_target_properties(action_stills PROPERTIES FOLDER "Tests")
 	endif()
-	# Not a test either: pictures of the interaction proof as it plays (slice 1c). It goes with the proof.
+	# Not a test either: pictures of the interaction proof as it plays (slice 1c).
 	if(TARGET engine_player_core)
 		add_executable(proof_stills Renderer/proof_stills.cpp)
 		target_link_libraries(proof_stills PRIVATE engine_desktop_renderer engine_player_core engine::remote gameengine_imgui_core)

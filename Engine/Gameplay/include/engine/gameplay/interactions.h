@@ -9,10 +9,14 @@
 // hands have a row of steps each. Time is counted in ticks, from the clips' lengths in their assets. No clock, no frame, no
 // drawn pose and no randomness is read, so the same requests and input give the same game with or without a picture.
 //
-// Not here yet: moving parts are not moved (a state changes at its tick and its parts count as on their way for their time),
-// `clear` and links do nothing, and nothing can be taken, held or put down.
+// A state changes at one tick or not at all; its parts then go to their poses, moved through the command bus, and whoever stands
+// on one or is kept at one goes along. A part waits for another character in its way, and after two seconds it goes back and the
+// state with it; what an `after` changed never goes back, it waits. A state linked to another object's takes its value in the same tick.
+//
+// Not here yet: nothing can be taken, held or put down.
 
 #include <engine/assets/object_file.h>
+#include <engine/commands/CommandBus.hpp>
 #include <engine/gameplay/game.h>
 
 #include <array>
@@ -74,6 +78,7 @@ struct InteractionActivity {
 	EntityId object = 0; // 0: nothing.
 	std::string key;     // The object's.
 	std::string action;  // The one done now: `first`'s while that is done.
+	std::string then;    // And then the one that was asked for, else empty.
 	InteractionStep step = InteractionStep::None;
 	std::uint64_t ticks = 0; // In this step.
 	bool leaving = false;    // It was asked to end.
@@ -128,8 +133,9 @@ class Interactions {
 public:
 	// Whether a scene has anything for this: an entity with an InteractComponent.
 	[[nodiscard]] static bool wanted(const Scene& scene);
-	// `game` may be null: there are objects then, and nobody to use them. All must outlive this.
-	Interactions(Scene& scene, physics::ScenePhysics& physics, Game* game, InteractionSetup setup);
+	// `game` may be null: there are objects then, and nobody to use them. All must outlive this. The parts are put where the
+	// states the objects start with have them.
+	Interactions(Scene& scene, commands::CommandBus& bus, physics::ScenePhysics& physics, Game* game, InteractionSetup setup);
 	~Interactions();
 	Interactions(const Interactions&) = delete;
 	Interactions& operator=(const Interactions&) = delete;
@@ -138,6 +144,8 @@ public:
 
 	// Begins an action, or says why not and changes nothing. All it needs is reserved from here on.
 	InteractionAnswer use(EntityId actor, EntityId object, std::string_view action);
+	// Whether use() would begin it now, or why not. Changes nothing.
+	[[nodiscard]] InteractionAnswer can(EntityId actor, EntityId object, std::string_view action);
 	// The person's way out, as a new push of the stick is: plan 2.2's first row. False when there was nothing to leave.
 	bool leave(EntityId actor);
 	// A script's or a tool's: the second row, for what the body and the hands do both. What is on its way out already goes on.
@@ -146,6 +154,11 @@ public:
 	// The character became a ragdoll or died: all is given back, and nobody is put anywhere. A `stay` that was begun is left,
 	// so its `after` is made.
 	void lost(EntityId actor);
+
+	// Puts somebody who does nothing into a `stay` as if they had been in it all along: no way there, no clip that begins it, its
+	// `set` lines made at once. For a host that goes on with a game elsewhere (the player's change of view, a saved game). False
+	// when somebody else has it, or it is no `stay` of the body with a `hold` point. Whether its conditions hold is not asked.
+	bool resume(EntityId actor, EntityId object, std::string_view action);
 
 	// One tick, after the scripts and before Game::move_characters(). `input` is the person's, for the character they play.
 	void tick(const InputFrame& input);
@@ -158,7 +171,8 @@ public:
 	// The file of an object or a character; null for an entity without one that can be read.
 	[[nodiscard]] std::shared_ptr<const assets::ObjectData> data(EntityId entity) const;
 	[[nodiscard]] std::optional<std::string> state(EntityId entity, std::string_view name) const;
-	// At once, whatever is being done. False for a state or a value it does not have.
+	// At once, whatever is being done and whoever is in the way, and so what follows it. False for a state or a value it does
+	// not have. A state that follows another's may be set by itself; it keeps that until the other changes again.
 	bool set_state(EntityId entity, std::string_view name, std::string_view value);
 	// Those who are doing something or were last refused something, ascending.
 	[[nodiscard]] std::vector<InteractionActor> actors() const;
@@ -168,8 +182,10 @@ public:
 	[[nodiscard]] std::vector<std::string> take_problems();
 
 	// ---- For pictures ----
+	// False for a part that its `show` lines do not have drawn now, and for all under it: nor do they light, or throw particles.
+	[[nodiscard]] bool drawn(EntityId entity) const;
 	[[nodiscard]] InteractionPicture picture(EntityId actor) const;
-	// Where the body will be so many ticks on, if nothing changes.
+	// Where the body will be so many ticks on, if nothing changes; with the part it goes along with.
 	[[nodiscard]] CharacterPlace place_in(EntityId actor, int ticks) const;
 	// A point of an object in the world, on its part, and how it is turned (x, y, z, w) if it says.
 	struct Point {

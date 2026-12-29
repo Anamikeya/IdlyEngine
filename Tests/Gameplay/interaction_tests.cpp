@@ -84,7 +84,7 @@ ENGINE_TEST(a_drawer_is_opened_step_by_step)
 	}
 	ENGINE_CHECK((steps == std::vector<Step>{Step::Approach, Step::Align, Step::Enter, Step::Leave} || steps == std::vector<Step>{Step::Approach, Step::Align, Step::Enter}));
 	ENGINE_CHECK_EQ(changed_at - entered_at, 18); // The clip touches at 0.28 s: the hand is on the grip after 17 ticks, and the next one opens it.
-	ENGINE_CHECK_NEAR(apart(room.status().place, 0, 0.72), 0.0, 0.02);
+	ENGINE_CHECK_NEAR(apart(room.status().place, 0, 0.72 + 0.30), 0.0, 0.02); // Stepped back with the tray.
 	ENGINE_CHECK_NEAR(std::abs(room.status().place.facing), 3.14159, 0.02);
 	all_is_well(room);
 	begun(use(room, "drawer", "close"));
@@ -108,7 +108,7 @@ ENGINE_TEST(sitting_pulls_the_chair_out_first_and_getting_up_leaves_it_out)
 	ENGINE_CHECK_EQ(room.who().posture, std::string("sitting"));
 	const std::string sat = room.state("chair", "spot");
 	ENGINE_CHECK_EQ(sat, std::string("near"));
-	ENGINE_CHECK_NEAR(apart(room.status().place, 0, 0.33), 0.0, 1e-3);
+	ENGINE_CHECK_NEAR(apart(room.status().place, 0, 0.33 - 0.15), 0.0, 1e-3); // The chair took them along as it was drawn up.
 	ENGINE_CHECK(room.status().control == CharacterControl::Held);
 	// Nobody may push the chair in meanwhile: its place is the sitter's.
 	room.tick(120);
@@ -118,7 +118,7 @@ ENGINE_TEST(sitting_pulls_the_chair_out_first_and_getting_up_leaves_it_out)
 	const std::string left = room.state("chair", "spot");
 	ENGINE_CHECK_EQ(left, std::string("out"));
 	ENGINE_REQUIRE(room.until_idle() >= 0);
-	ENGINE_CHECK_NEAR(apart(room.status().place, 0, 0.62), 0.0, 0.02);
+	ENGINE_CHECK_NEAR(apart(room.status().place, 0, 0.62 - 0.65), 0.0, 0.02); // In front of where it is now.
 	all_is_well(room);
 }
 
@@ -160,6 +160,7 @@ ENGINE_TEST(a_held_body_steps_at_most_a_metre_a_second_and_turns_at_most_360_deg
 	room.person("Hero", placed(0.62, 0, 0.6, 180));
 	room.begin();
 	(void)room.acts->set_state(room.acts->find("chair"), "spot", "out");
+	room.tick(); // Its bodies are there from the next tick on.
 	begun(use(room, "chair", "sit"));
 	auto last = room.status().place;
 	double fastest = 0, quickest = 0;
@@ -178,7 +179,7 @@ ENGINE_TEST(a_held_body_steps_at_most_a_metre_a_second_and_turns_at_most_360_deg
 	ENGINE_CHECK(quickest > 90 && quickest <= 360);
 }
 
-// Plan 2.6: the same flow for the first-person player, slower to turn, and nobody to draw. The door waits for slice 2c.
+// Plan 2.6: the same flow for the first-person player, slower to turn, and nobody to draw.
 ENGINE_TEST(the_first_person_player_sits_gets_up_and_opens_a_drawer)
 {
 	Room room;
@@ -290,6 +291,7 @@ ENGINE_TEST(a_push_in_the_enter_of_a_stay_leaves_when_it_ends)
 			Room room(legs);
 			with_chair(room);
 			(void)room.acts->set_state(room.acts->find("chair"), "spot", "out");
+			room.tick(); // Its bodies are there from the next tick on.
 			begun(use(room, "chair", "sit"));
 			ENGINE_REQUIRE(room.until(Step::Enter) >= 0);
 			room.tick(10);
@@ -356,6 +358,7 @@ ENGINE_TEST(a_script_that_cancels_in_each_step)
 			Room room(legs);
 			with_chair(room);
 			(void)room.acts->set_state(room.acts->find("chair"), "spot", "out");
+			room.tick(); // Its bodies are there from the next tick on.
 			begun(use(room, "chair", "sit"));
 			if (when == Step::Leave) {
 				ENGINE_REQUIRE(room.until(Step::Loop) >= 0);
@@ -437,6 +440,7 @@ ENGINE_TEST(where_the_thing_stood_there_is_no_room_and_the_body_goes_to_the_near
 	Room room;
 	with_chair(room);
 	(void)room.acts->set_state(room.acts->find("chair"), "spot", "out");
+	room.tick(); // Its bodies are there from the next tick on.
 	begun(use(room, "chair", "sit"));
 	ENGINE_REQUIRE(room.until(Step::Loop) >= 0);
 	// Something else stands over the seat: the held body is in it.
@@ -476,6 +480,7 @@ ENGINE_TEST(the_character_falls_dies_or_goes_in_each_step)
 				Room room(legs);
 				with_chair(room);
 				(void)room.acts->set_state(room.acts->find("chair"), "spot", "out");
+				room.tick(); // Its bodies are there from the next tick on.
 				begun(use(room, "chair", "sit"));
 				if (when == Step::Leave) {
 					ENGINE_REQUIRE(room.until(Step::Loop) >= 0);
@@ -512,6 +517,7 @@ ENGINE_TEST(the_run_ends_in_each_step)
 		Room room;
 		with_chair(room);
 		(void)room.acts->set_state(room.acts->find("chair"), "spot", "out");
+		room.tick(); // Its bodies are there from the next tick on.
 		begun(use(room, "chair", "sit"));
 		if (when == Step::Leave) {
 			ENGINE_REQUIRE(room.until(Step::Loop) >= 0);
@@ -650,6 +656,7 @@ ENGINE_TEST(a_long_walk_over_an_empty_floor_gets_there)
 			room.person("Hero", placed(0.3, 0, away, 180));
 			room.begin();
 			(void)room.acts->set_state(room.acts->find("chair"), "spot", "out");
+			room.tick(); // Its bodies are there from the next tick on.
 			begun(use(room, "chair", "sit"));
 			const int took = room.until(Step::Align, 1800);
 			if (took < 0) std::fprintf(stderr, "%.1f m at %.1f m/s: %s\n", away, speed, room.who().last.text.c_str());
@@ -666,6 +673,7 @@ ENGINE_TEST(a_long_walk_over_an_empty_floor_gets_there)
 	room.person("Hero", placed(0, 0, 3.4, 180));
 	room.begin();
 	(void)room.acts->set_state(room.acts->find("chair"), "spot", "out");
+	room.tick(); // Its bodies are there from the next tick on.
 	begun(use(room, "chair", "sit"));
 	ENGINE_REQUIRE(room.until(Step::Align, 1800) >= 0);
 	// And a wall that comes later, on a long way, is still found out about in half a second.
@@ -993,7 +1001,8 @@ ENGINE_TEST(with_every_exit_blocked_the_person_stays_seated_and_can_try_again)
 	with_chair(room);
 	sit(room);
 	std::vector<EntityId> crates;
-	for (const auto& [x, z] : {std::pair{0.0, 0.95}, {0.62, 0.05}, {-0.62, 0.05}}) {
+	// Where the exits are once the chair is back out, which it is before they get up.
+	for (const auto& [x, z] : {std::pair{0.0, 0.95 - 0.65}, {0.62, 0.05 - 0.65}, {-0.62, 0.05 - 0.65}}) {
 		crates.push_back(room.box("Crate", placed(x, 0.5, z), {0.25, 0.5, 0.25}));
 	}
 	room.tick();
@@ -1012,7 +1021,7 @@ ENGINE_TEST(with_every_exit_blocked_the_person_stays_seated_and_can_try_again)
 	room.tick();
 	room.nudge();
 	ENGINE_REQUIRE(room.until_idle() >= 0);
-	ENGINE_CHECK_NEAR(apart(room.status().place, 0.62, 0.05), 0.0, 0.02); // The one that is free now.
+	ENGINE_CHECK_NEAR(apart(room.status().place, 0.62, 0.05 - 0.65), 0.0, 0.02); // The one that is free now.
 	all_is_well(room);
 }
 
@@ -1036,6 +1045,7 @@ ENGINE_TEST(a_cancel_beside_the_seat_steps_to_where_there_is_room)
 		Room room;
 		with_chair(room);
 		(void)room.acts->set_state(room.acts->find("chair"), "spot", "out");
+		room.tick(); // Its bodies are there from the next tick on.
 		begun(use(room, "chair", "sit"));
 		ENGINE_REQUIRE(room.until(Step::Align) >= 0);
 		room.tick(later);
@@ -1142,17 +1152,45 @@ ENGINE_TEST(what_is_made_during_the_run_can_be_used)
 
 // ---- Random input ----
 
-ENGINE_TEST(twenty_random_runs_leave_nobody_stuck_or_in_a_wall)
+namespace {
+
+// Where a part is and where its state has it, for every one that moves.
+void parts_are_where_their_states_say(Room& room, bool door)
+{
+	const auto z_of = [&](EntityId id) { return room.scene.inspect(id)->transform.position.z; };
+	const EntityId chair = room.acts->find("chair"), chest = room.acts->find("drawer");
+	const std::string spot = room.state("chair", "spot"), tray = room.state("drawer", "drawer");
+	ENGINE_CHECK(spot != "near"); // Nobody sits there.
+	ENGINE_CHECK_NEAR(z_of(chair), spot == "out" ? -2.65 : -2.0, 1e-6);
+	ENGINE_CHECK_NEAR(z_of(room.scene.children_of(chest)->front()), tray == "open" ? 0.30 : 0.0, 1e-6);
+	if (door) {
+		const bool open = room.state("door", "door") == "open";
+		ENGINE_CHECK_NEAR(room.turned_by(), open ? 90.0 : 0.0, 1e-3);
+		ENGINE_CHECK_NEAR(z_of(room.latch), open ? 0.5 : 0.0, 1e-9);
+		ENGINE_CHECK_EQ(room.state("lamp", "light"), room.state("switch", "light"));
+	}
+}
+
+// `door`: with a wall across the room and slice 2c's things: a door in it with a latch that is there at once, a switch with its lamp,
+// and a table that is only sat on while nothing is on it.
+void random_runs(bool door)
 {
 	for (const bool legs : {false, true}) {
-		std::uint64_t begun_all = 0, broken_all = 0;
+		std::uint64_t begun_all = 0, broken_all = 0, turned = 0, opened = 0, steps_into = 0;
 		for (std::uint32_t seed = 1; seed <= 20; ++seed) {
 			Room room(legs);
 			room.chair("chair", placed(-2, 0, -2));
 			room.drawer("drawer", placed(2, 0, -3.5));
 			room.sofa("sofa", placed(2.5, 0, 1.5, -90));
 			room.plaque("plaque", placed(-1.5, 0, -1));
-			room.box("Table", placed(-2, 0.375, -3.0), {0.7, 0.375, 0.5});
+			if (door) {
+				room.latched_door("door", seed % 2 ? "open" : "closed");
+				room.light_switch("switch", placed(-2, 0, 0.06));
+				room.lamp("lamp", "switch", placed(0, 2.2, 3));
+				room.table("table", placed(-2, 0, 3.3, 180));
+			} else {
+				room.box("Table", placed(-2, 0.375, -3.0), {0.7, 0.375, 0.5});
+			}
 			for (const auto& [x, z, hx, hz] : {std::array{0.0, -4.1, 4.2, 0.1}, {0.0, 4.1, 4.2, 0.1}, {-4.1, 0.0, 0.1, 4.2}, {4.1, 0.0, 0.1, 4.2}}) {
 				room.box("Wall", placed(x, 1.25, z), {hx, 1.25, hz});
 			}
@@ -1161,9 +1199,11 @@ ENGINE_TEST(twenty_random_runs_leave_nobody_stuck_or_in_a_wall)
 			room.begin();
 			std::mt19937 random(seed);
 			const auto draw = [&](std::uint32_t most) { return random() % most; };
-			const std::vector<std::pair<const char*, const char*>> deeds{{"chair", "sit"}, {"chair", "pull"}, {"chair", "push"}, {"chair", "rest"}, {"drawer", "open"},
+			std::vector<std::pair<const char*, const char*>> deeds{{"chair", "sit"}, {"chair", "pull"}, {"chair", "push"}, {"chair", "rest"}, {"drawer", "open"},
 				{"drawer", "close"}, {"sofa", "sit_left"}, {"sofa", "sit_right"}, {"sofa", "lie"}, {"plaque", "read"}, {"plaque", "light"}};
-			std::string trouble;
+			if (door) deeds.insert(deeds.end(), {{"door", "open"}, {"door", "close"}, {"door", "open"}, {"door", "close"}, {"switch", "on"}, {"switch", "off"}, {"table", "sit"}});
+			std::map<EntityId, int> met_leaf; // The tick in which somebody was last found in the leaf.
+			std::string trouble, was = door ? room.state("door", "door") : "";
 			for (int tick = 0; tick < 3600 && trouble.empty(); ++tick) {
 				if (const auto what = draw(60); what < 4) {
 					const auto& [key, action] = deeds[draw(std::uint32_t(deeds.size()))];
@@ -1180,6 +1220,12 @@ ENGINE_TEST(twenty_random_runs_leave_nobody_stuck_or_in_a_wall)
 					if (auto* view = room.game->third_person_camera()) view->look(double(draw(1200)) - 600, 0);
 				}
 				room.tick();
+				if (door) {
+					const std::string now = room.state("door", "door");
+					opened += now != was;
+					turned += now != was && room.turned_by() > 0.5 && room.turned_by() < 89.5; // Changed on its way: it went back.
+					was = now;
+				}
 				for (const EntityId id : {room.hero, other}) {
 					const auto now = room.who(id);
 					const auto status = room.status(id);
@@ -1190,7 +1236,12 @@ ENGINE_TEST(twenty_random_runs_leave_nobody_stuck_or_in_a_wall)
 					// was anything to use: only what stands still is never inside anybody.
 					const auto beside = room.status(id == other ? room.hero : other).place;
 					const double between = apart(status.place, double(beside.feet.x), double(beside.feet.z));
-					if (status.control != CharacterControl::Held && !room.game->character_fits(id, status.place) && (between < 0.5 || between > 0.61)) trouble = "free or walking where there is no room";
+					// So is a step into a leaf that swings towards whoever walks: the leaf waits from the next tick on, and the mover backs off.
+					const float in_leaf = door ? room.world->depth_in(room.leaf, *room.scene.world_transform(room.leaf), id) : 0;
+					if (in_leaf <= 0) met_leaf[id] = -9;
+					const bool one_step = in_leaf > 0 && in_leaf < 0.05f && std::exchange(met_leaf[id], tick) != tick - 1;
+					steps_into += one_step && status.control != CharacterControl::Held && !room.game->character_fits(id, status.place);
+					if (status.control != CharacterControl::Held && !room.game->character_fits(id, status.place) && !one_step && (between < 0.5 || between > 0.61)) trouble = "free or walking where there is no room";
 					if (std::max(std::abs(double(status.place.feet.x)), std::abs(double(status.place.feet.z))) > 3.75 || double(status.place.feet.y) < -0.1) trouble = "out of the room";
 					// One owner to a thing.
 					for (const auto& r : room.acts->reservations()) {
@@ -1215,9 +1266,544 @@ ENGINE_TEST(twenty_random_runs_leave_nobody_stuck_or_in_a_wall)
 			}
 			all_is_well(room);
 			all_is_well(room, other);
+			// With nobody in the way, one on each side of the wall, every part comes to where its state has it, and nothing is of no more use.
+			for (const auto& [id, to] : {std::pair{room.hero, placed(1.2, 0, 3.3)}, {other, placed(0.8, 0, -1.6)}}) {
+				ENGINE_REQUIRE(static_cast<bool>(room.bus.execute(room.context, room.bus.revision(), commands::Command(commands::SetTransform{id, to}))));
+			}
+			room.tick(300);
+			parts_are_where_their_states_say(room, door);
+			std::set<std::string> keys;
+			for (const auto& deed : deeds) keys.insert(deed.first);
+			for (const std::string& key : keys) {
+				const bool any = std::ranges::any_of(deeds, [&](const auto& deed) {
+					return key == deed.first && (room.acts->can(room.hero, room.acts->find(key), deed.second) || room.acts->can(other, room.acts->find(key), deed.second));
+				});
+				if (!any) std::fprintf(stderr, "seed %u: nothing can be done with the %s any more\n", seed, key.c_str());
+				ENGINE_CHECK(any);
+			}
 		}
-		std::printf("20 runs of 3,600 ticks: %llu actions begun, %llu cancelled by a script\n", static_cast<unsigned long long>(begun_all), static_cast<unsigned long long>(broken_all));
+		std::printf("20 runs of 3,600 ticks%s: %llu actions begun, %llu cancelled by a script\n", door ? " with a door" : "", static_cast<unsigned long long>(begun_all), static_cast<unsigned long long>(broken_all));
 		ENGINE_CHECK(begun_all > 400);
+		if (door) {
+			std::printf("the door changed %llu times, %llu of them in the middle of its way; walked into the moving leaf for one tick: %llu\n", static_cast<unsigned long long>(opened), static_cast<unsigned long long>(turned), static_cast<unsigned long long>(steps_into));
+			ENGINE_CHECK(opened > 40 && turned > 0);
+		}
+	}
+}
+
+} // namespace
+
+ENGINE_TEST(twenty_random_runs_leave_nobody_stuck_or_in_a_wall) { random_runs(false); }
+ENGINE_TEST(twenty_random_runs_with_a_door_leave_every_part_where_its_state_is) { random_runs(true); }
+
+// ---- Slice 2c: parts, doors, links, show and clear ----
+
+namespace {
+
+// Opens or shuts it, and looks at every tick on the way: the one at the handle goes with the leaf, and nobody is in it.
+struct Swing {
+	int ticks = 0;
+	double off_point = 0, off_facing = 0, from_handle = 0, fastest = 0;
+};
+Swing swing(Room& room, const std::string& action, bool near_side)
+{
+	begun(use(room, "door", action));
+	Swing out;
+	const double z = near_side ? 0.42 : -0.42, before = room.turned_by();
+	auto last = room.status().place;
+	while (!room.idle() && out.ticks < 900) {
+		room.tick();
+		++out.ticks;
+		const auto now = room.status().place;
+		if (room.step() == Step::Enter) {
+			const Vec3 point = room.on_leaf(0.42, z), handle = room.on_leaf(0.88, near_side ? 0.06 : -0.06);
+			out.off_point = std::max(out.off_point, apart(now, point.x, point.z));
+			out.from_handle = std::max(out.from_handle, std::abs(apart(now, handle.x, handle.z) - std::hypot(0.46, 0.36)));
+			const double faces = (near_side ? 180.0 : 0.0) - room.turned_by();
+			out.off_facing = std::max(out.off_facing, std::abs(std::remainder(now.facing * 180 / 3.14159265358979323846 - faces, 360.0)));
+			out.fastest = std::max(out.fastest, 60 * apart(now, double(last.feet.x), double(last.feet.z)));
+		}
+		last = now;
+	}
+	ENGINE_CHECK(room.idle());
+	ENGINE_CHECK_NEAR(std::abs(room.turned_by() - before), 90.0, 1e-3);
+	return out;
+}
+void at_a_door(Room& room, double z, double facing, const std::string& start = {})
+{
+	room.door("door", start);
+	room.person("Hero", placed(0.5, 0, z, facing));
+	room.begin();
+	room.tick();
+}
+
+} // namespace
+
+ENGINE_TEST(a_door_is_opened_and_shut_from_both_sides)
+{
+	for (const bool legs : {false, true}) {
+		for (const bool near_side : {true, false}) {
+			Room room(legs);
+			at_a_door(room, near_side ? 1.6 : -1.6, near_side ? 180 : 0);
+			const Transform shut = room.scene.inspect(room.leaf)->transform;
+			const std::set<std::string> held_for{"door", "leaf", near_side ? "near" : "far"};
+			begun(use(room, "door", "open"));
+			std::set<std::string> held;
+			for (const auto& r : room.acts->reservations()) held.insert(r.name);
+			ENGINE_CHECK((held == held_for));
+			ENGINE_CHECK(room.acts->cancel(room.hero));
+			ENGINE_REQUIRE(room.until_idle() >= 0);
+			const Swing opened = swing(room, "open", near_side);
+			ENGINE_CHECK_NEAR(room.turned_by(), 90.0, 1e-3);
+			all_is_well(room);
+			// The opening is free: from one side of the wall to the other.
+			ENGINE_CHECK(room.game->character_fits(room.hero, {{0.55f, 0, 0}, 0}));
+			const Swing closed = swing(room, "close", near_side);
+			ENGINE_CHECK_EQ(room.state("door", "door"), std::string("closed"));
+			all_is_well(room);
+			ENGINE_CHECK((room.scene.inspect(room.leaf)->transform == shut)); // To the bit.
+			ENGINE_CHECK(!room.game->character_fits(room.hero, {{0.55f, 0, 0}, 0}));
+			for (const Swing& way : {opened, closed}) {
+				std::printf("door from the %s side%s: %d ticks; at most %.1f mm and %.2f degrees off their place at the leaf, %.1f mm nearer to or further from the handle, %.2f m/s\n", near_side ? "near" : "far",
+					legs ? ", with legs" : "", way.ticks, way.off_point * 1000, way.off_facing, way.from_handle * 1000, way.fastest);
+				ENGINE_CHECK(way.off_point < 0.001 && way.off_facing < 0.1 && way.from_handle < 0.001);
+				ENGINE_CHECK(way.fastest > 0.3 && way.fastest <= 1.0);
+			}
+		}
+	}
+}
+
+ENGINE_TEST(a_door_waits_for_somebody_and_after_two_seconds_it_goes_back)
+{
+	for (const bool near_side : {true, false}) {
+		Room room;
+		room.door("door");
+		Components twin; // Another door far away, which is as this one is.
+		twin.interact = room.uses("door.object", "twin");
+		twin.interact->links = {{"door", "door", "door"}};
+		room.add("Leaf", placed(0, 0, 0), {}, room.add("twin", placed(0, 0, 9), twin));
+		room.person("Hero", placed(0.5, 0, near_side ? 1.6 : -1.6, near_side ? 180 : 0));
+		// In the leaf's way, and not in that of whoever goes with it.
+		const EntityId other = room.person("Other", near_side ? placed(0.87, 0, 0.87) : placed(0.35, 0, 1.18));
+		room.begin();
+		room.tick();
+		begun(use(room, "door", "open"));
+		int waited = 0, changed = 0, opened_for = 0;
+		double most = 0, deepest = 0;
+		std::string state = "closed";
+		for (int n = 0; n < 1200 && !room.idle(); ++n) {
+			const double was = room.turned_by();
+			room.tick();
+			const std::string now = room.state("door", "door");
+			changed += now != state;
+			state = now;
+			opened_for += now == "open";
+			ENGINE_REQUIRE(room.state("twin", "door") == now); // Also when it goes back.
+			waited += now == "open" && was == room.turned_by() && was > 0;
+			most = std::max(most, room.turned_by());
+			deepest = std::max(deepest, double(room.world->depth_in(room.leaf, *room.scene.world_transform(room.leaf), other)));
+		}
+		std::printf("door from the %s side with somebody behind it: turned %.0f degrees, waited %d ticks, was open for %d, never more than %.1f mm into them\n", near_side ? "near" : "far", most, waited, opened_for, deepest * 1000);
+		ENGINE_CHECK(room.idle());
+		ENGINE_CHECK_EQ(state, std::string("closed"));
+		ENGINE_CHECK_EQ(changed, 2); // Open, and back: each a change like any other.
+		ENGINE_CHECK(most > 5 && most < 85);
+		ENGINE_CHECK(waited >= 118 && waited <= 121);
+		ENGINE_CHECK(deepest <= 0.001);
+		ENGINE_CHECK_NEAR(room.turned_by(), 0.0, 1e-6);
+		ENGINE_CHECK(room.who().last.refusal == Refusal::Blocked);
+		const std::string said = room.game->hud().last_event;
+		ENGINE_CHECK_EQ(said, std::string("Somebody is in the way"));
+		all_is_well(room);
+		ENGINE_CHECK_NEAR(apart(room.status(other).place, near_side ? 0.87 : 0.35, near_side ? 0.87 : 1.18), 0.0, 0.002); // Not pushed.
+	}
+	// Who goes away in time is only waited for.
+	Room room;
+	room.door("door");
+	room.person("Hero", placed(0.5, 0, -1.6));
+	const EntityId other = room.person("Other", placed(0.35, 0, 1.18));
+	room.begin();
+	room.tick();
+	begun(use(room, "door", "open"));
+	while (!room.idle() && room.turned_by() <= 0) room.tick();
+	room.tick(100);
+	ENGINE_CHECK(room.step() == Step::Enter);
+	for (int n = 0; n < 120; ++n) {
+		(void)room.game->character_move(other, 0, 1.5);
+		room.tick();
+	}
+	ENGINE_REQUIRE(room.until_idle() >= 0);
+	ENGINE_CHECK_NEAR(room.turned_by(), 90.0, 1e-3);
+	ENGINE_CHECK_EQ(room.state("door", "door"), std::string("open"));
+	ENGINE_CHECK(static_cast<bool>(room.who().last));
+	all_is_well(room);
+}
+
+// A latch whose pose has no time is there at once, and goes back at once with the leaf that could not open.
+ENGINE_TEST(what_moves_at_once_goes_back_with_the_door)
+{
+	Room room;
+	room.latched_door("door");
+	room.person("Hero", placed(0.5, 0, -1.6));
+	(void)room.person("Other", placed(0.35, 0, 1.18));
+	room.begin();
+	room.tick();
+	const auto latch = [&] { return room.scene.inspect(room.latch)->transform.position.z; };
+	begun(use(room, "door", "open"));
+	bool opened = false;
+	for (int n = 0; n < 900 && !room.idle(); ++n) {
+		room.tick();
+		const bool open = room.state("door", "door") == "open";
+		opened = opened || open;
+		ENGINE_REQUIRE(std::abs(latch() - (open ? 0.5 : 0.0)) < 1e-9); // In the tick in which the state changes, both ways.
+	}
+	ENGINE_CHECK(opened);
+	ENGINE_CHECK_EQ(room.state("door", "door"), std::string("closed"));
+	ENGINE_CHECK_NEAR(room.turned_by(), 0.0, 1e-6);
+	all_is_well(room);
+}
+
+// What `after` changes is made however the seat is left: with somebody behind it the chair waits, and is not drawn up again with
+// nobody on it, where nothing could be done with it any more.
+ENGINE_TEST(a_chair_that_cannot_go_back_yet_waits_and_can_be_used_again)
+{
+	for (const bool killed : {false, true}) {
+		Room room;
+		room.chair("chair", placed(0, 0, 0));
+		room.person("Hero", placed(0.3, 0, 2.4, 180));
+		const EntityId other = room.person("Other", placed(3, 0, -3));
+		room.begin();
+		room.tick();
+		sit(room);
+		ENGINE_REQUIRE(static_cast<bool>(room.bus.execute(room.context, room.bus.revision(), commands::Command(commands::SetTransform{other, placed(0, 0, -0.80)}))));
+		room.tick();
+		const auto chair_at = [&] { return room.scene.inspect(room.acts->find("chair"))->transform.position.z; };
+		ENGINE_CHECK_EQ(room.state("chair", "spot"), std::string("near"));
+		ENGINE_CHECK_NEAR(chair_at(), -0.15, 1e-6);
+		if (killed) room.acts->lost(room.hero);
+		else ENGINE_REQUIRE(room.acts->leave(room.hero));
+		int free = -1;
+		for (int n = 0; n < 600; ++n) {
+			room.tick();
+			if (free < 0 && room.idle()) free = n + 1;
+			ENGINE_REQUIRE(room.state("chair", "spot") == "out");
+		}
+		std::printf("somebody behind the chair, %s: free after %d ticks, the chair at %.2f m of 0.65\n", killed ? "the sitter dies" : "the sitter gets up", free, -chair_at());
+		ENGINE_CHECK(free >= 0 && free < 240);
+		ENGINE_CHECK(chair_at() > -0.40 && chair_at() < -0.15); // At a touch.
+		all_is_well(room);
+		for (int n = 0; n < 120; ++n) {
+			(void)room.game->character_move(other, 0, -1.5);
+			room.tick();
+		}
+		room.tick(90);
+		ENGINE_CHECK_NEAR(chair_at(), -0.65, 1e-6);
+		begun(use(room, "chair", "push"));
+		ENGINE_REQUIRE(room.until_idle() >= 0);
+		ENGINE_CHECK_EQ(room.state("chair", "spot"), std::string("tucked"));
+		sit(room);
+		ENGINE_CHECK(room.acts->leave(room.hero));
+		ENGINE_REQUIRE(room.until_idle() >= 0);
+		all_is_well(room);
+	}
+}
+
+// In the middle of a swing, what ends an action: whoever opens it falls, dies, is gone or pushes the stick, and the door or its leaf is
+// gone. Whoever is left is free where there is room, and the leaf ends where its state is.
+ENGINE_TEST(what_ends_an_action_while_the_door_swings)
+{
+	enum class End { Ragdoll, Told, Gone, Push, NoDoor, NoLeaf };
+	for (const bool legs : {false, true}) {
+		for (const bool near_side : {true, false}) {
+			for (const End end : {End::Ragdoll, End::Told, End::Gone, End::Push, End::NoDoor, End::NoLeaf}) {
+				Room room(legs);
+				at_a_door(room, near_side ? 1.6 : -1.6, near_side ? 180 : 0);
+				begun(use(room, "door", "open"));
+				while (!room.idle() && room.turned_by() < 40) room.tick();
+				ENGINE_REQUIRE(room.step() == Step::Enter);
+				const bool nobody = end == End::Ragdoll || end == End::Told || end == End::Gone;
+				if (end == End::Ragdoll) room.fallen.insert(room.hero);
+				else if (end == End::Told) room.acts->lost(room.hero);
+				else if (end == End::Gone) destroy(room, room.hero);
+				else if (end == End::Push) room.nudge();
+				else destroy(room, end == End::NoDoor ? room.acts->find("door") : room.leaf);
+				if (nobody) {
+					room.tick();
+					ENGINE_CHECK(room.idle());
+				}
+				ENGINE_REQUIRE(room.until_idle(300) >= 0);
+				ENGINE_CHECK(room.acts->reservations().empty());
+				if (end != End::Gone) all_is_well(room);
+				if (end == End::NoDoor || end == End::NoLeaf) continue;
+				room.tick(400);
+				const bool open = room.state("door", "door") == "open";
+				ENGINE_CHECK_NEAR(room.turned_by(), open ? 90.0 : 0.0, 1e-3);
+				ENGINE_CHECK(open || (near_side && end == End::Told)); // Let go of in front of the leaf, one stands in its way.
+			}
+		}
+	}
+}
+
+ENGINE_TEST(a_door_with_somebody_in_its_way_for_ever_keeps_nobody)
+{
+	Room room;
+	room.door("door");
+	room.person("Hero", placed(0.5, 0, -1.6));
+	(void)room.person("Other", placed(0.35, 0, 1.18));
+	const EntityId third = room.person("Third", placed(3, 0, -3));
+	room.begin();
+	room.tick();
+	for (int n = 0; n < 3; ++n) {
+		begun(use(room, "door", "open"));
+		ENGINE_REQUIRE(room.until_idle(600) >= 0);
+		ENGINE_CHECK_EQ(room.state("door", "door"), std::string("closed"));
+		all_is_well(room);
+	}
+	// And on its way back somebody stands there too: then the one at the handle is let go of, and the leaf waits by itself.
+	begun(use(room, "door", "open"));
+	while (!room.idle() && room.state("door", "door") == "closed") room.tick();
+	while (!room.idle() && room.state("door", "door") == "open") room.tick();
+	ENGINE_REQUIRE(!room.idle());
+	const double there = room.turned_by();
+	ENGINE_CHECK(there > 5);
+	const Transform in_the_way = placed(0.66, 0, -0.24); // In the opening itself.
+	ENGINE_REQUIRE(static_cast<bool>(room.bus.execute(room.context, room.bus.revision(), commands::Command(commands::SetTransform{third, in_the_way}))));
+	const int free_after = room.until_idle(600);
+	std::printf("somebody before it and somebody behind it: free after %d ticks, the leaf at %.0f degrees\n", free_after, room.turned_by());
+	ENGINE_CHECK(free_after >= 0 && free_after < 200);
+	ENGINE_CHECK(room.turned_by() > 0.5);
+	ENGINE_CHECK_EQ(room.state("door", "door"), std::string("closed"));
+	all_is_well(room);
+	room.tick(600);
+	ENGINE_CHECK(room.turned_by() > 0.5); // As long as they stand there.
+	// Both walk off, and it shuts.
+	for (int n = 0; n < 120; ++n) {
+		(void)room.game->character_move(third, 0, -1.5);
+		room.push = 1; // The camera looks along -Z.
+		room.tick();
+	}
+	room.push = 0;
+	room.tick(150);
+	ENGINE_CHECK_NEAR(room.turned_by(), 0.0, 1e-6);
+}
+
+ENGINE_TEST(no_room_behind_whoever_steps_back_is_known_before_anything_moves)
+{
+	// The near side goes backwards along the wall to the left. A crate there is not in the way of the leaf, but of the person.
+	Room room;
+	room.door("door");
+	room.box("Crate", placed(-0.55, 0.5, 0.62), {0.2, 0.5, 0.2});
+	room.person("Hero", placed(0.5, 0, 1.6, 180));
+	room.begin();
+	room.tick();
+	const auto answer = use(room, "door", "open");
+	ENGINE_CHECK(answer.refusal == Refusal::NoRoom);
+	ENGINE_CHECK(room.acts->can(room.hero, room.acts->find("door"), "open").refusal == Refusal::NoRoom);
+	ENGINE_CHECK_EQ(room.held_by(room.hero), std::size_t{0});
+	ENGINE_CHECK_EQ(room.state("door", "door"), std::string("closed"));
+	// The other side needs none there.
+	Room far_side;
+	far_side.door("door");
+	far_side.box("Crate", placed(-0.55, 0.5, 0.62), {0.2, 0.5, 0.2});
+	far_side.person("Hero", placed(0.5, 0, -1.6));
+	far_side.begin();
+	far_side.tick();
+	(void)swing(far_side, "open", false);
+	all_is_well(far_side);
+	// A chair that cannot come out: `pull` is refused, and one sits without it.
+	Room chair;
+	chair.chair("chair", placed(0, 0, 0));
+	chair.box("Wall", placed(0, 1, -1.10), {3, 1, 0.1});
+	chair.person("Hero", placed(1.2, 0, -0.62, -90));
+	chair.begin();
+	chair.tick();
+	ENGINE_CHECK(use(chair, "chair", "pull").refusal == Refusal::NoRoom);
+	begun(use(chair, "chair", "sit"));
+	const std::string action = chair.who().body.action;
+	ENGINE_CHECK_EQ(action, std::string("sit"));
+	ENGINE_REQUIRE(chair.until(Step::Loop) >= 0);
+}
+
+ENGINE_TEST(a_switch_works_its_lamp_and_whatever_follows_that)
+{
+	Room room;
+	room.light_switch("switch", placed(0, 0, 0));
+	const EntityId lamp = room.lamp("lamp", "switch", placed(0, 2, 2));
+	const EntityId second = room.lamp("second", "lamp", placed(1, 2, 2));
+	const EntityId alone = room.lamp("alone", "", placed(2, 2, 2));
+	room.person("Hero", placed(0, 0, 1.5, 180));
+	room.begin();
+	const auto under = [&](EntityId top, const char* name) {
+		for (const EntityId child : *room.scene.children_of(top)) {
+			if (room.scene.view(child)->name() == name) return child;
+		}
+		return EntityId{0};
+	};
+	const auto lit = [&](EntityId of) {
+		const EntityId glow = under(of, "Glow");
+		const bool on = room.acts->drawn(glow);
+		ENGINE_CHECK_EQ(room.acts->drawn(under(of, "Dark")), !on);
+		ENGINE_CHECK_EQ(room.acts->drawn(under(glow, "Bulb")), on); // And all under it.
+		ENGINE_CHECK(room.acts->drawn(of));
+		return on;
+	};
+	ENGINE_CHECK(!lit(lamp) && !lit(second) && !lit(alone));
+	begun(use(room, "switch", "on"));
+	int at = -1, lit_at = -1;
+	for (int n = 0; n < 400 && !room.idle(); ++n) {
+		room.tick();
+		if (at < 0 && room.state("switch", "light") == "on") at = n;
+		if (lit_at < 0 && lit(lamp) && lit(second)) lit_at = n;
+	}
+	ENGINE_CHECK(at > 0);
+	ENGINE_CHECK_EQ(lit_at, at); // In the same tick.
+	ENGINE_CHECK(!lit(alone));
+	all_is_well(room);
+	ENGINE_CHECK_EQ(room.state("lamp", "light"), std::string("on"));
+	// One that follows may be switched by itself, until the other changes again.
+	ENGINE_CHECK(room.acts->set_state(lamp, "light", "off"));
+	ENGINE_CHECK(!lit(lamp) && !lit(second));
+	ENGINE_CHECK_EQ(room.state("switch", "light"), std::string("on"));
+	begun(use(room, "switch", "off"));
+	ENGINE_REQUIRE(room.until_idle() >= 0);
+	ENGINE_CHECK(!lit(lamp));
+	begun(use(room, "switch", "on"));
+	ENGINE_REQUIRE(room.until_idle() >= 0);
+	ENGINE_CHECK(lit(lamp) && lit(second));
+}
+
+ENGINE_TEST(a_lamp_starts_as_the_switch_it_follows)
+{
+	Room room;
+	// Made before what they follow, and following one another.
+	room.lamp("second", "lamp", placed(1, 2, 2));
+	room.lamp("lamp", "switch", placed(0, 2, 2));
+	const EntityId button = room.light_switch("switch", placed(0, 0, 0));
+	room.person("Hero", placed(0, 0, 1.5, 180));
+	auto changed = *room.scene.inspect(button)->components.interact;
+	changed.states = {{"light", "on"}};
+	ENGINE_REQUIRE(static_cast<bool>(room.bus.execute(room.context, room.bus.revision(), commands::Command(commands::SetInteract{button, changed}))));
+	room.begin();
+	ENGINE_CHECK_EQ(room.state("lamp", "light"), std::string("on"));
+	ENGINE_CHECK_EQ(room.state("second", "light"), std::string("on"));
+	// A lamp made while the game runs, too.
+	room.lamp("third", "second", placed(2, 2, 2));
+	room.tick();
+	ENGINE_CHECK_EQ(room.state("third", "light"), std::string("on"));
+}
+
+ENGINE_TEST(nobody_sits_on_a_cup)
+{
+	Room room;
+	const EntityId table = room.table("table", placed(0, 0, 0, 30));
+	const auto at = [&](double x, double y, double z) { // In the table's own space.
+		const double c = std::cos(3.14159265358979 / 6), s = std::sin(3.14159265358979 / 6);
+		return placed(x * c + z * s, y, z * c - x * s);
+	};
+	const EntityId cup = room.box("Cup", at(0.4, 0.80, 0.2), {0.04, 0.05, 0.04});
+	room.box("Vase", at(-0.4, 0.85, 0), {0.05, 0.1, 0.05}); // Where nobody would sit.
+	room.person("Hero", placed(1.0, 0, 1.6, 210));
+	room.begin();
+	room.tick();
+	const auto answer = use(room, "table", "sit");
+	ENGINE_CHECK(answer.refusal == Refusal::NotClear);
+	ENGINE_CHECK_EQ(answer.text, std::string("Something is in the way"));
+	ENGINE_CHECK_EQ(room.held_by(room.hero), std::size_t{0});
+	const auto move = [&](const Transform& to) {
+		ENGINE_REQUIRE(static_cast<bool>(room.bus.execute(room.context, room.bus.revision(), commands::Command(commands::SetTransform{cup, to}))));
+	};
+	// Moved away, it still counts in that tick where it was, and is gone from there in the next.
+	move(at(-0.2, 0.80, 0.2));
+	ENGINE_CHECK(use(room, "table", "sit").refusal == Refusal::NotClear);
+	room.tick();
+	ENGINE_CHECK(static_cast<bool>(room.acts->can(room.hero, table, "sit")));
+	move(at(0.4, 0.80, 0.2));
+	ENGINE_CHECK(use(room, "table", "sit").refusal == Refusal::NotClear); // Put there in this tick.
+	room.tick();
+	move(at(0.4, 0.80, -0.06)); // Behind the box by a centimetre.
+	room.tick();
+	begun(use(room, "table", "sit"));
+	ENGINE_REQUIRE(room.until(Step::Loop) >= 0);
+	ENGINE_CHECK_NEAR(double(room.status().place.feet.y), 0.30, 0.01);
+	// Who sits there is not in their own way, but in everybody else's.
+	ENGINE_CHECK(static_cast<bool>(room.acts->leave(room.hero)));
+	ENGINE_REQUIRE(room.until_idle() >= 0);
+	all_is_well(room);
+}
+
+ENGINE_TEST(parts_start_where_their_states_have_them_and_follow_what_carries_them)
+{
+	Room room;
+	room.door("door", "open");
+	const EntityId chest = room.drawer("drawer", placed(4, 0, 3, 90));
+	const EntityId tray = room.scene.children_of(chest)->front();
+	room.person("Hero", placed(0.5, 0, 2.5, 180));
+	room.begin();
+	ENGINE_CHECK_NEAR(room.turned_by(), 90.0, 1e-6);
+	// Its body is there from the first tick on, and was not swept there: a ball in between lies still.
+	ENGINE_CHECK(!room.game->character_fits(room.hero, {{0.05f, 0, 0.6f}, 0}));
+	// At once, by a script.
+	ENGINE_CHECK(room.acts->set_state(chest, "drawer", "open"));
+	const Transform open = room.scene.inspect(tray)->transform;
+	ENGINE_CHECK_NEAR(open.position.z, 0.30, 1e-9);
+	ENGINE_CHECK_NEAR(room.scene.world_transform(tray)->matrix[12], 4.30, 1e-9); // The chest faces +X.
+	// Somebody pushes the whole chest along, and somebody else the tray in it: poses go from there.
+	ENGINE_REQUIRE(static_cast<bool>(room.bus.execute(room.context, room.bus.revision(), commands::Command(commands::SetTransform{chest, placed(4, 0, 4, 90)}))));
+	Transform lifted = open;
+	lifted.position.y += 0.1;
+	ENGINE_REQUIRE(static_cast<bool>(room.bus.execute(room.context, room.bus.revision(), commands::Command(commands::SetTransform{tray, lifted}))));
+	ENGINE_CHECK(room.acts->set_state(chest, "drawer", "closed"));
+	const Transform shut = room.scene.inspect(tray)->transform;
+	ENGINE_CHECK_NEAR(shut.position.z, 0.0, 1e-9);
+	ENGINE_CHECK_NEAR(shut.position.y, 0.85, 1e-9);
+	ENGINE_CHECK(!room.acts->set_state(chest, "drawer", "ajar"));
+	ENGINE_CHECK(!room.acts->set_state(chest, "lid", "open"));
+}
+
+ENGINE_TEST(a_door_pushes_what_lies_about)
+{
+	Room room;
+	room.door("door");
+	Components ball;
+	ball.body = RigidBodyComponent{};
+	ball.colliders = {Room::solid({0.1, 0.1, 0.1})};
+	const EntityId crate = room.add("Crate", placed(0.52, 0.1, 0.90), ball);
+	room.person("Hero", placed(0.5, 0, -1.6));
+	room.begin();
+	room.tick(30);
+	(void)swing(room, "open", false);
+	const Vec3 now = room.scene.inspect(crate)->transform.position;
+	std::printf("a box in the door's way: pushed from 0.52 0.90 to %.2f %.2f\n", now.x, now.z);
+	ENGINE_CHECK(std::hypot(now.x, now.z) > 1.05); // It lay where the leaf goes, which reaches 0.99 m from its hinge.
+	all_is_well(room);
+}
+
+ENGINE_TEST(an_action_broken_off_leaves_the_part_to_arrive_by_itself)
+{
+	Room room;
+	at_a_door(room, 1.6, 180);
+	begun(use(room, "door", "open"));
+	while (!room.idle() && room.turned_by() < 30) room.tick();
+	ENGINE_REQUIRE(room.step() == Step::Enter);
+	(void)room.acts->cancel(room.hero);
+	ENGINE_REQUIRE(room.until_idle(120) >= 0);
+	ENGINE_CHECK_EQ(room.state("door", "door"), std::string("open"));
+	all_is_well(room);
+	room.push = -1; // Out of its way, should they be in it.
+	room.tick(200);
+	ENGINE_CHECK_NEAR(room.turned_by(), 90.0, 1e-3);
+}
+
+ENGINE_TEST(the_first_person_player_opens_a_door_and_goes_with_it)
+{
+	for (const bool near_side : {true, false}) {
+		Room room;
+		room.first_person = true;
+		at_a_door(room, near_side ? 1.6 : -1.6, near_side ? 0 : 180); // Its yaw 0 looks along -Z.
+		const Swing way = swing(room, "open", near_side);
+		std::printf("first person, door from the %s side: %.1f mm and %.2f degrees off at most, %.2f m/s\n", near_side ? "near" : "far", way.off_point * 1000, way.off_facing, way.fastest);
+		ENGINE_CHECK(way.off_point < 0.001 && way.off_facing < 0.1);
+		all_is_well(room);
 	}
 }
 
@@ -1270,10 +1856,41 @@ ENGINE_TEST(three_hundred_things_cost_less_than_a_fifth_of_a_millisecond_a_tick)
 	behind.person("Hero", placed(0.05, 0, -1.6));
 	behind.begin();
 	ENGINE_REQUIRE(behind.acts->set_state(behind.acts->find("chair"), "spot", "out"));
+	behind.tick();
 	const auto again = Clock::now();
 	const auto round = use(behind, "chair", "sit");
 	const double searched = std::chrono::duration<double, std::milli>(Clock::now() - again).count();
 	begun(round);
 	std::printf("asking for a seat with a way round a chair and two tables: %.3f ms\n", searched);
 	ENGINE_CHECK(behind.until(Step::Loop) >= 0);
+}
+
+// A host that goes on elsewhere, as a saved game would: whoever sat sits again at once, and gets up as from any chair.
+ENGINE_TEST(who_sat_is_put_back_on_their_chair)
+{
+	Room room;
+	room.chair("chair", placed(0, 0, 0));
+	room.person("Hero", placed(0, 0, 1.5, 180));
+	room.begin();
+	room.tick();
+	auto& acts = *room.acts;
+	const EntityId chair = acts.find("chair");
+	ENGINE_CHECK(!acts.resume(room.hero, chair, "no_such_action"));
+	ENGINE_CHECK(!acts.resume(room.hero, 0, "sit"));
+	ENGINE_CHECK_EQ(room.held_by(room.hero), std::size_t{0});
+	ENGINE_REQUIRE(acts.resume(room.hero, chair, "sit"));
+	const auto now = acts.actor(room.hero);
+	ENGINE_CHECK_EQ(now.posture, std::string("sitting"));
+	ENGINE_CHECK(now.body.step == Step::Loop);
+	ENGINE_CHECK_EQ(room.state("chair", "spot"), std::string("near"));
+	ENGINE_CHECK(!acts.resume(room.hero, chair, "sit")); // Not twice.
+	room.tick(60);
+	ENGINE_CHECK(acts.actor(room.hero).body.step == Step::Loop);
+	ENGINE_REQUIRE(acts.leave(room.hero));
+	for (int i = 0; i < 600 && acts.actor(room.hero).body.object; ++i) room.tick();
+	const auto free = acts.actor(room.hero);
+	ENGINE_CHECK_EQ(free.posture, std::string("standing"));
+	ENGINE_CHECK(!free.body.object);
+	ENGINE_CHECK_EQ(room.state("chair", "spot"), std::string("out"));
+	ENGINE_CHECK_EQ(room.held_by(room.hero), std::size_t{0});
 }

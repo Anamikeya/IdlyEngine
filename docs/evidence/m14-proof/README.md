@@ -1,4 +1,7 @@
-# Milestone 14, slice 1c: the proof
+# Milestone 14: the proof
+
+Made in slice 1c with a driver in C++; since slice 2c the same room runs on object files (`Samples/InteractionProof/Assets/objects`), with a door, a hall, a light switch, two lamps and a cup. The numbers and pictures below are 1c's;
+those of today, beside the old ones, are in `docs/evidence/m14-parts/`.
 
 ## Try it
 
@@ -9,7 +12,7 @@ cd D:\AI\GameEngine-Integration\build-m8-windows-msvc-release\bin
 .\engine_player.exe --interaction-proof
 ```
 
-A window opens and you stand in a room with a table and a chair, a chest with one drawer, and a red folder on a low sideboard. There is no menu and nothing to set up. The bottom of the screen always says which keys
+A window opens and you stand in a room with a table and a chair, a chest with one drawer, a lamp, and a door in the right wall with a light switch beside it. There is no menu and nothing to set up. The bottom of the screen always says which keys
 do something just now, and what; in the middle of an action it says what E does then, or what is being done.
 
 | Key | Gamepad | |
@@ -17,19 +20,23 @@ do something just now, and what; in the middle of an action it says what E does 
 | W A S D | left stick | walk |
 | Mouse | right stick | look round |
 | Shift | press the left stick | walk faster |
-| E | A | do what the first line says: pull the chair out and sit down, sit on the table, open or close the drawer, take or put back the folder. Seated: get up |
-| R | X | pull the chair out, or push it in, without sitting down |
+| E | A | do what the first line says: pull the chair out and sit down, sit on the table, open or close the drawer or the door, turn the light on or off. Seated: get up |
+| R | X | the second line, when there is one: push the chair in or pull it out without sitting down, or what the next thing near you offers |
 | V | Y | the other view: from outside, or through your own eyes. Also while seated |
 | Q | right shoulder button | the camera over the other shoulder (from outside only) |
 | Esc | none | pause, settings, quit |
 
-About ten minutes, in this order: walk to the chair, E; look about seated; E or a step to get up; R to push the chair in. Walk to a free edge of the table, E. Go to the chest, E and E again. Take the folder and do the same with it: the
-other hand opens the drawer. Then V, and all of it once more.
+About ten minutes, in this order: walk to the switch, E; to the door, E, and go through; turn round and shut it from the hall, E, and come back. Then the chair, E; look about seated; E or a step to get up; R to push the chair in.
+Walk to a free edge of the table, E; the edge with the cup says that something is in the way. Go to the chest, E and E again. Then V, and all of it once more.
 
-**Leaving.** Press E again, or let go of W and press it anew. On the way to something, and until the hand has it, you stop at once. A drawer, a folder or a chair that is in hand is finished first, which takes about a second.
+**The folder** stays on the sideboard: taking things comes back with slice 3a.
+
+**Leaving.** Press E again, or let go of W and press it anew. On the way to something you stop at once. Once the hand has set out for a drawer, a door or a chair, that is finished first: at most about 1.3 s for the chair, longer for the door, which takes 2 s to turn.
 If that chair was meant to be sat on, it comes out and nobody sits down. Between the chair and the table you step back out. Once you are sitting down you sit, and get up again by yourself; the screen says so.
 
-`proof_hints.jpg` is the first picture with its hints.
+`proof_hints.jpg` is 1c's first picture with its hints, `docs/evidence/m14-parts/room.jpg` today's room.
+
+# Slice 1c: the proof with its driver in C++
 
 ## What was measured
 
@@ -95,7 +102,7 @@ The folder stays in the hand walking, at the drawer and seated beside the chair,
 
 ## Where it stands beside the plan
 
-- The slice's tests are a program of their own, `interaction_proof_tests`, in `Tests/Player`, not in `play_parity_tests`: it goes with the driver when slice 2c replaces it.
+- The slice's tests are a program of their own, `interaction_proof_tests`, in `Tests/Player`, not in `play_parity_tests`: since slice 2c it tests the object files.
 - Changing the view loads the other scene of the project, since a character with a drawn body and a player without one are two kinds of entity (2.6). What was open, pulled out, held or sat on goes along.
 - Slice 1b's times hold: the hand sets out 0.25 s before the touch and takes 0.2 s back.
 

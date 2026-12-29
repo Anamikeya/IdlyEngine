@@ -234,8 +234,7 @@ an animator's graph or clip, which goes on underneath and shows again when they 
 - **`check_reach`** says before an action whether the palm will be on its grip: neither too far nor with the elbow past 145 degrees.
   It moves only the arm; what the body does to help has to be in the pose it is given (`clip_pose`).
 
-**A run's driver** (Milestone 14, slice 1c; `RunDriver` in `play_session.h`). C++ of the program that makes the run may take part in its ticks: `before_characters` after the scripts and before the characters move, `before_animation`
-before poses are made. Only the player's `--interaction-proof` has one, and slice 2c's interactions replace it. What it taught:
+**What slice 1c's proof taught** (its driver in C++ is gone since 2c; `Options::before_interactions` of `play_session.h` is what a host has left, to ask for actions in a tick):
 - **Planted feet:** a `TwoBoneIK` per leg with `end_rotation`, the turn the foot keeps in the world. Where the hip gets too far away the foot rolls over its ball instead of leaving the floor.
 - **A host's look on top of the tick's turn:** `TransformHistory::drawn_local` adds what the mouse turned since the tick to the tick's blend. A host that moved the entity too still has it drawn where it put it.
 - **How the player looks** is in the scene only after a frame has written it (`Game::update_view`). A tick asks `Game::player_view`, or its outcome depends on the frame rate.
@@ -252,7 +251,17 @@ of "actor A does action X on object B": Check, Approach, Align, Enter, Loop, Lea
 - **A held body glides:** a start and a stop that ease, at most 1 m/s and 360 degrees a second, longer for a longer turn. It stays level over the floor and rises onto a seat within `enter`.
 - **Settling:** with a `leg` line in the character's file the action waits 26 ticks after a step, until both feet are down, before a hand or the seat's clip begins. An actor without legs or
   clips does not wait.
-- **States** change at one tick or not at all. The time of a pose counts from there, so an action ends when its parts have arrived, though no part is moved before slice 2c.
+- **States** change at one tick or not at all. The time of a pose counts from there, so an action ends when its parts have arrived.
+- **Parts** (slice 2c, `src/interaction_parts.h`) move first in the tick, on an eased way, in one transaction of the command bus, so physics moves their bodies in the same tick and whoever stands on a point of a part
+  (the drawer's front, a door's leaf) goes along. A pose is a shift and a turn from where the scene has the part; if somebody else moves the part, that is its new place. What a state is at the start is made at once.
+- **Somebody in the way:** before a part moves on, `ScenePhysics::depth_in` asks whether its colliders, or whoever rides on it, would go deeper into another character. At a touch it waits; after 120 ticks it goes back with its state and its links, and who
+  asked is told `blocked`, "Somebody is in the way". If the way back is blocked as well, they are set free after two seconds more and the part goes on when it can. What an `after` changed never goes back, since nobody is there any more to whom the old state would belong: the chair waits, and who got up is free after the two seconds.
+  A part whose pose has no time is there at once, on the way back as well. Loose things are pushed. Who walks into a moving leaf is in it for that one tick, as two who walk into each other are.
+- **No room to go along** is asked before anything begins: 12 places on the way of a `stand` point that moves (`no_room`).
+- **Links:** a state follows another object's in the same tick, along a chain too. It can be set by itself until the other changes again.
+- **`show`:** a part, with all under it, is neither drawn nor gives light nor particles in a state in which no `show` line names it (`Interactions::drawn`, `PlaySession::shown`). Its colliders stay. The editor shows everything until Play.
+- **`clear`** counts everything solid in the box but the object itself, who asks and what debris there is; `at` is the box's middle.
+- **`resume`** puts somebody straight into a `stay`: for a host that goes on elsewhere, as the proof's other view does and a saved game will.
 - **`InteractionFigures`** (`Engine/Runtime/src`) draws it: clips on the action layer, palms on grips, a two-bone solver per leg that keeps a standing foot where it stands and lets it step when the body
   has gone too far. It reads the interactions and is read by nothing in the game: the state is the same with and without frames.
 - **`first`** (pull the chair out, then sit) is one request; both halves are reserved together, and a way out during the first ends both, until the second begins.

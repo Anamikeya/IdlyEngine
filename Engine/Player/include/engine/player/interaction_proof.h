@@ -1,38 +1,65 @@
 #pragma once
-// The interaction proof (Milestone 14, slice 1c): a chair at a table, a drawer and a folder, driven by plain C++, so that somebody
-// can see and say whether this way of doing it looks good enough. engine_player --interaction-proof is the only way to it, with
-// the project of Samples/InteractionProof. It goes when the engine's own interactions (plan, slice 2c) take its place.
-#include <engine/animation/animation.h>
-#include <engine/player/player_game.h>
+// The interaction proof (Milestone 14, slices 1c and 2c): a room with a chair, a table, a drawer, a door and a lamp, played from
+// object files by the engine's interactions (gameplay/interactions.h). engine_player --interaction-proof starts it, with the
+// project of Samples/InteractionProof. Here is only what the engine does not do yet: which thing the keys use, the hints, and the
+// change between the two views. Slice 2d's chooser takes the first two over.
+#include <engine/gameplay/input.h>
+#include <engine/runtime/play_session.h>
+#include <engine/scene/Scene.hpp>
 #include <array>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace engine::player {
 
 // The folder beside the program that the build puts the proof's project in.
 inline constexpr std::string_view interaction_proof_folder = "interaction-proof";
 
-// For every run of a PlayerGame: PlayerGame::open's `driver`.
-PlayerGame::DriverMaker interaction_proof();
+// Interact and Other use what is near and looked at, View goes to the other scene of the project. PlayerGame::open's `keys`.
+class ProofKeys {
+public:
+    // In each tick, before the interactions': PlaySessionOptions::before_interactions.
+    void tick(runtime::PlaySession &, const gameplay::InputFrame &);
+    // What the person can do now, a line each: the input action's name, and what it does. Without a name it is only said.
+    [[nodiscard]] const std::vector<std::pair<std::string, std::string>> &prompts() const { return prompts_; }
+    // The scene of the other view as this one was left: what is open or lit, where the person is and how they look.
+    void carry_into(SceneSnapshot &);
+    // Before that scene's first frame: who sat there sits, not stands and then sits.
+    void take_seat(runtime::PlaySession &);
+    // Nothing is left of the run before.
+    void begin_afresh();
 
-// Where a person stands: feet on the floor, facing as CharacterPlace has it.
-struct ProofPlace {
-    double x = 0, y = 0, z = 0, facing = 0;
+private:
+    // Something that can be done: the object (0: nothing), its action and what that is called.
+    struct Offer {
+        EntityId object = 0;
+        std::string action, name;
+    };
+    void choose(runtime::PlaySession &);
+    void hint(const runtime::PlaySession &);
+    void other_view(runtime::PlaySession &);
+
+    std::array<Offer, 2> offers_; // For Interact, for Other.
+    std::string refused_; // What Interact would be for, and why it cannot be done just now.
+    std::string note_;
+    int note_ticks_ = 0;
+    std::uint64_t ticks_ = 0, began_ = 0;
+    bool first_person_ = false;
+    std::vector<std::pair<std::string, std::string>> prompts_;
+    struct Seat {
+        std::string object, action;
+    };
+    struct Carried {
+        std::vector<std::pair<std::string, std::vector<assets::ObjectValue>>> states; // By key.
+        gameplay::CharacterPlace place;
+        double yaw = 0, pitch = 0;
+        std::optional<Seat> seat;
+    };
+    std::optional<Carried> carried_;
+    std::optional<Seat> seat_;
 };
-// What the tests and the pictures read of a running proof.
-struct ProofReport {
-    std::string action, step;     // Both empty while the person walks about.
-    std::string posture;          // "standing", "chair" or "table".
-    ProofPlace body;              // Where the driver has the person in this tick.
-    std::optional<ProofPlace> hold; // The point the action holds them at, while it does.
-    double chair = 0, drawer = 0; // Metres pulled out.
-    bool chair_out = false, drawer_open = false, folder_held = false; // The states, which change in one tick.
-    std::array<bool, 2> touching{};                              // Left, right: the palm is on its grip.
-    std::array<std::optional<animation::HandTarget>, 2> grips{}; // What each hand reaches for.
-    std::array<bool, 2> planted{};                               // Left, right: the foot stands on the floor.
-};
-// Null for a run that has another driver or none.
-std::optional<ProofReport> proof_report(const runtime::PlaySession &);
 
 } // namespace engine::player

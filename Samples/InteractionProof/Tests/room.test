@@ -1,0 +1,39 @@
+# What can be done in the room, played from its object files with no keys: this says who does what. From the engine's folder
+# with the built project beside the player (the mannequin is not in the sample's own folder):
+#
+#   engine_player.exe --test interaction-proof
+
+test "The switch works both lamps"
+tick 10: use "switch" on
+tick 10: expect object "switch" light is on within 300 ticks
+tick 320: expect object "lamp" light is on
+tick 320: expect object "hall_lamp" light is on
+tick 330: use "switch" off
+tick 330: expect object "hall_lamp" light is off within 300 ticks
+
+test "The door opens into the hall and takes who opens it along"
+tick 10: use "door" open
+tick 10: expect object "door" door is open within 400 ticks
+tick 600: expect "Player" x above 3.6                 # through the wall's opening, at 3.3
+tick 600: expect actor action is none
+tick 610: use "door" close
+tick 610: expect object "door" door is closed within 400 ticks
+
+test "Sitting down pulls the chair out first, and getting up pushes it back from the table"
+tick 10: use "chair" sit
+tick 10: expect object "chair" spot is out within 300 ticks
+tick 10: expect actor posture is sitting within 600 ticks
+tick 600: expect object "chair" spot is near
+tick 610: press MoveForward
+tick 610: expect actor posture is standing within 300 ticks
+tick 900: expect object "chair" spot is out
+
+test "Nobody sits on the cup"
+tick 10: use "edge_left" sit
+tick 10: expect actor refused is not_clear
+
+test "The drawer opens and closes"
+tick 10: use "drawer" open
+tick 10: expect object "drawer" drawer is open within 500 ticks
+tick 500: use "drawer" close
+tick 500: expect object "drawer" drawer is closed within 300 ticks

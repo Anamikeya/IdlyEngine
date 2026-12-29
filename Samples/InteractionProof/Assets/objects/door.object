@@ -1,0 +1,23 @@
+ENGINE_OBJECT 1
+name "Door"                                 # its leaf goes from the hinge along +X, and opens towards +Z
+state door closed open
+part leaf "Leaf"
+pose leaf door closed at 0 0 0
+pose leaf door open at 0 0 0 rot 0 -90 0 time 2
+point near on leaf at 0.46 0 0.48 yaw 160    # on the leaf: who opens it goes with it
+point far on leaf at 0.46 0 -0.48 yaw 20
+point handle_near on leaf at 0.88 1.0 0.07 rot 0 0 0
+point handle_far on leaf at 0.88 1.0 -0.07 rot 0 180 0
+
+action open "Open the door"
+  when door closed
+  stand near far
+  enter reach
+  hand any handle_near handle_far
+  set door open at touch
+action close "Close the door"
+  when door open
+  stand near far
+  enter reach
+  hand any handle_near handle_far
+  set door closed at touch

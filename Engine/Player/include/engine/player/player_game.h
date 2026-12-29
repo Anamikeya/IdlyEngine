@@ -56,6 +56,8 @@ Result<GameFiles> open_game_folder(const std::filesystem::path &project);
 // A scene among the game's files, as Game.project names it.
 Result<SceneSnapshot> read_game_scene(const assets::ContentSource &root, std::string_view path);
 
+class ProofKeys; // interaction_proof.h
+
 enum class Screen { Start, Playing, Paused, Ended, Settings };
 std::string_view to_string(Screen);
 enum class Choice { Play, Settings, Quit, Resume, Restart, StartScreen, Back };
@@ -73,9 +75,8 @@ class PlayerGame {
 public:
     // Opens the game's content and its start scene, and shows the start screen with a run waiting behind it.
     // `record_scripts`: every run records what its scripts cost (Milestone 13), for the perf log.
-    // `driver`: PlaySession::Options::driver, for every run (the interaction proof).
-    using DriverMaker = std::function<std::unique_ptr<runtime::RunDriver>(SceneSnapshot &)>;
-    static Result<std::unique_ptr<PlayerGame>> open(GameFiles, bool record_scripts = false, DriverMaker driver = {});
+    // `keys`: what a person's keys use, for every run (the interaction proof).
+    static Result<std::unique_ptr<PlayerGame>> open(GameFiles, bool record_scripts = false, std::shared_ptr<ProofKeys> keys = {});
     ~PlayerGame();
     PlayerGame(const PlayerGame &) = delete;
     PlayerGame &operator=(const PlayerGame &) = delete;
@@ -127,6 +128,8 @@ public:
     runtime::PlaySession &run() { return *run_; }
     const runtime::PlaySession &run() const { return *run_; }
     gameplay::Game *game() const { return run_->game(); }
+    // Null but in the interaction proof.
+    const ProofKeys *keys() const { return keys_.get(); }
     runtime::GameContent &content() { return content_; }
     renderer::ResourceRegistry &resources() const { return content_.resources(); }
     const runtime::SimulationTiming &timing() const { return timing_; }
@@ -177,7 +180,7 @@ private:
     bool quit_ = false;
     bool interpolate_ = true;
     bool record_scripts_ = false;
-    DriverMaker driver_;
+    std::shared_ptr<ProofKeys> keys_;
     bool script_costs_kept_ = false; // A run was played before this one: with no script, it had none.
     std::optional<ScriptCostsOfRun> kept_script_costs_;
     std::uint64_t runs_ = 0, sessions_ = 0, frames_ = 0, script_errors_ = 0;

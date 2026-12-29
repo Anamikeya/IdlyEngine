@@ -26,6 +26,8 @@ public:
     std::vector<std::string> check();
     // After physics and before the animators are posed.
     void tick();
+    // Left, right: the foot of somebody who is held stands where it was set down, and is not on a step or off the floor.
+    std::array<bool, 2> feet_down(EntityId character) const;
 
 private:
     struct Body;

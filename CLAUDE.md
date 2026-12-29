@@ -9,8 +9,8 @@ ozz-animation, Lua 5.4 through sol2, an ImGui editor, a standalone player, packa
 GameNetworkingSockets (GNS). All content is plain text, so code can read and write it.
 
 Milestones run in order; the current one is Milestone 14, interactions: sitting, opening, taking and
-reading in one room, and compressed textures (`docs/MILESTONE_14_PLAN.md`; all slices are approved; 0 to 1c, T1 to T3, 2a and
-2b are built, its section 11 says how far it is). The
+reading in one room, and compressed textures (`docs/MILESTONE_14_PLAN.md`; all slices are approved; 0 to 1c, T1 to T3 and
+2a to 2c are built, its section 11 says how far it is). The
 last one merged is Milestone 13 (tools for scripts: what they cost, a checker, a step debugger).
 Reports `docs/MILESTONE_<N>_REPORT.md` say what was done and what was not.
 
@@ -30,9 +30,9 @@ Reports `docs/MILESTONE_<N>_REPORT.md` say what was done and what was not.
 | `Engine/Animation` | Skeletal animation on ozz (poses for skinning; never stored in the scene); `.animgraph` graphs run here (fade stack, 1D blend spaces, parameters, transitions; Milestone 11). The action layer (Milestone 14) plays a clip over them on the whole or upper body, also mirrored, and puts palms on grips (`play_action`, `reach`); it needs what `character_rig.h` says of the model's arms and sides |
 | `Engine/Horde` | Crowds simulated as one group, plain C++: the whole flow field with a spatial hash, or with a `horde_navigation` behavior the field in tiles (`flow_tiles.h`) with ORCA avoidance (`orca.h`) |
 | `Engine/Scripting` | Lua runtime, sandbox and per-entity script instances (`script_world.h`); bindings in `src/script_runtime.cpp`; what scripts cost (`script_profile.h`, `src/script_recorder.h`). `engine_script_check` is a library of its own without Lua or the engine: a Lua 5.4 parser (`lua_syntax.h`), the rules (`script_check.h`) and the engine's names (`src/api_model.cpp`, from `docs/lua/engine.lua`, built in). `engine_script_debug` is the debugger's library: `script_debugger.h` (breakpoints, steps, the stop) and `debug_values.h` (reading stack and values without making anything in the scripts' Lua state); the runtime holds only the null pointer of `script_debug_hook.h`. **The player and games must link neither** (`script_check_tests` and `script_debug_tests` look) |
-| `Engine/Runtime` | `play_session.h` (a running game, shared by the editor's Play and the player; a host's `RunDriver` takes part in its ticks, today only the interaction proof), `src/interaction_figures.h` (draws what `Interactions` decides: clips, palms, feet; nothing in the game reads it), `transform_history.h` (render interpolation: frames drawn between the last two ticks), `project_settings.h` (`Game.project`), `project_templates.h` (new projects, with what `Templates/Starter` gives them) |
+| `Engine/Runtime` | `play_session.h` (a running game, shared by the editor's Play and the player; `Options::before_interactions` lets a host ask for actions in a tick, today only the proof's keys; `shown()` is what an object's state hides), `src/interaction_figures.h` (draws what `Interactions` decides: clips, palms, feet; nothing in the game reads it), `transform_history.h` (render interpolation: frames drawn between the last two ticks), `project_settings.h` (`Game.project`), `project_templates.h` (new projects, with what `Templates/Starter` gives them) |
 | `Engine/Package` | Cooking (`cook.h`) and Package Project (`package.h`): `<Game>.exe` + `<Game>.pak`; `script_names.h`, a project's names as the script checker needs them |
-| `Engine/Player` | `engine_player.exe`, the standalone player (`docs/PLAYER.md`); script tests (`script_test.h`, `docs/SCRIPT_TESTS.md`); `interaction_proof.cpp`, Milestone 14's proof, which goes when slice 2c replaces it |
+| `Engine/Player` | `engine_player.exe`, the standalone player (`docs/PLAYER.md`); script tests (`script_test.h`, `docs/SCRIPT_TESTS.md`); `interaction_proof.cpp`, the keys, hints and change of view of Milestone 14's proof, until slice 2d's chooser |
 | `Engine/Editor` | `engine_editor.exe`; `EditorSession` (no window, testable) in `include/engine/editor`, panels in `src/ui`. Panels only draw: what they show comes from classes testable without a window (`ScriptProfileView`, `ScriptCheckView`, `ScriptDebugView`). `TickFiber.hpp` runs a tick on its own stack while the debugger is armed |
 | `Engine/Networking` | `engine::networking` (transports, connection manager, replication, LAN beacon); `engine::networking_gns` when GNS is on |
 | `Engine/Remote` | `engine::remote`: what programs outside the engine read (Milestone 10): JSON (writer, strict reader), PNG encoding, JSON-RPC, the MCP tool table, the named pipe and discovery files; `engine_mcp.exe`, the MCP relay (`docs/MCP.md`); `engine::guide` (`guide.h`), what the tool `guide` answers, built from `docs/guide/` and `docs/lua/engine.lua` and not in the player. Tests in `Tests/Remote`; the editor's end (`RemoteTools.hpp`) in `Tests/Editor/editor_remote_tests.cpp` |
@@ -40,7 +40,7 @@ Reports `docs/MILESTONE_<N>_REPORT.md` say what was done and what was not.
 | `Engine/Android` | NativeActivity host, Android's touch events, APK assembly (`gameengine_add_apk`: `physics_shooter_apk`, `third_person_apk`, `district_apk`, `full_room_apk`); built only by the Android build. The touch tracking and controls are platform-free in `Engine/Gameplay` (`touch_fingers.h`, `touch_controls.h`), tested on Windows |
 | `Templates/` | New-project templates: `<id>/Template.txt` plus a project folder (Blank and Third Person have their own; Physics Shooter and Horde point at the sample). `ThirdPerson/tools/generate_project.py` writes Third Person's level, materials and rock. `Starter` is no template: `AGENTS.md`, `CLAUDE.md`, `.mcp.json` and more that every new project gets (`*.in`: words in `@` filled in) |
 | `Samples/PhysicsShooter` | The reference project: first-person arena, scripts, ragdolls, effects, hordes. `tools/*.py` generate its scenes |
-| `Samples/InteractionProof` | A chair, a table, a drawer and a folder to try with `engine_player --interaction-proof` (`docs/evidence/m14-proof/README.md`); `tools/generate_project.py` writes it |
+| `Samples/InteractionProof` | A room of object files (chair, table edges, drawer, door, switch and two lamps) to try with `engine_player --interaction-proof` (`docs/evidence/m14-proof/README.md`); `tools/generate_project.py` writes it; its mannequin is copied in by the build |
 | `Games/DeadSignal` | Milestone 8's 1-4 player zombie game (Windows and Android, GNS); `project/` is its content, `tools/generate_project.py` writes it |
 | `Tests/` | One folder per area, `Tests/Framework` (the test macros), `Tests/RealInput` (real mouse/keyboard scripts) |
 | `cmake/` | Dependencies, compiler options, test discovery; `cmake/scripts` (`dev-shell.ps1`, `build_apk.ps1`, `run_android_tests.ps1`, `fetch_dependencies.py`) |
@@ -217,7 +217,8 @@ copy an existing file from `Samples/PhysicsShooter/Assets` as a starting point. 
 (`Engine/Assets/src/animgraph.cpp`; the format and an example in `docs/architecture/006-scene-format.md`). **`.object`** (Milestone 14):
 `ENGINE_OBJECT 1`, then what a kind of thing is: `state`, `part`, `pose`, `point`, `place` and `action` lines and more, or `based_on "<file>"` and
 what differs (`Engine/Assets/src/object_file.cpp`; same document; examples in `docs/evidence/m14-objects/Objects`). It names other files by path
-alone, so moving one by hand breaks it; the editor's rename mends it. `Interactions` plays them (slice 2b); parts do not move before 2c.
+alone, so moving one by hand breaks it; the editor's rename mends it. `Interactions` plays them; a part that moves and
+has colliders needs a kinematic body, and its `pose` is a shift and turn in the part's own axes from where the scene has it.
 
 **`Game.project`** (`Engine/Runtime/src/project_settings.cpp`): `ENGINE_PROJECT 1`, then `name "..."` and
 `start_scene "..."` (required), `version`, `package_scene` (repeatable), `credits`, `window <w> <h>`,

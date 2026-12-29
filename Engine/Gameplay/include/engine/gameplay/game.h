@@ -327,7 +327,10 @@ public:
 	// Whether its whole capsule has room there (ScenePhysics::character_fits), also beside what was moved in this tick: that
 	// is in the way where it was and where it goes, so what moves out of the way is asked again a tick later. False for a
 	// place that is not finite.
-	[[nodiscard]] bool character_fits(EntityId entity, const CharacterPlace& place) const;
+	// `beside`: entities whose bodies are looked past, such as the door it goes through with.
+	[[nodiscard]] bool character_fits(EntityId entity, const CharacterPlace& place, std::span<const EntityId> beside = {}) const;
+	// Everybody who walks about: the player on a kinematic body and each character_mover, ascending.
+	[[nodiscard]] std::vector<EntityId> characters() const;
 	// Walks it to a point in a straight line at its own speed, with the mover's steps, slopes and walls. At the point it
 	// stands guided until it is held or stopped, so no input slips between. Blocked, it is free again and the status says
 	// so. Asked again it starts anew, with its whole time, `most_seconds`: a point further than it walks in that is not reached. A held character has to be let go first.

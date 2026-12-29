@@ -1,0 +1,216 @@
+("0.0 mm into them" of a door: the measure, ScenePhysics::depth_in, gives 0 for anything up to 1 mm, so it says less than 1 mm.)
+== interaction_tests
+somebody behind the chair, the sitter gets up: free after 171 ticks, the chair at 0.28 m of 0.65
+somebody behind the chair, the sitter dies: free after 1 ticks, the chair at 0.28 m of 0.65
+door from the near side: 175 ticks; at most 0.0 mm and 0.00 degrees off their place at the leaf, 0.0 mm nearer to or further from the handle, 0.82 m/s
+door from the near side: 122 ticks; at most 0.0 mm and 0.00 degrees off their place at the leaf, 0.0 mm nearer to or further from the handle, 0.82 m/s
+door from the far side: 175 ticks; at most 0.0 mm and 0.00 degrees off their place at the leaf, 0.0 mm nearer to or further from the handle, 0.82 m/s
+door from the far side: 122 ticks; at most 0.0 mm and 0.00 degrees off their place at the leaf, 0.0 mm nearer to or further from the handle, 0.82 m/s
+door from the near side, with legs: 206 ticks; at most 0.0 mm and 0.00 degrees off their place at the leaf, 0.0 mm nearer to or further from the handle, 0.82 m/s
+door from the near side, with legs: 127 ticks; at most 0.0 mm and 0.00 degrees off their place at the leaf, 0.0 mm nearer to or further from the handle, 0.82 m/s
+door from the far side, with legs: 206 ticks; at most 0.0 mm and 0.00 degrees off their place at the leaf, 0.0 mm nearer to or further from the handle, 0.82 m/s
+door from the far side, with legs: 127 ticks; at most 0.0 mm and 0.00 degrees off their place at the leaf, 0.0 mm nearer to or further from the handle, 0.82 m/s
+a box in the door's way: pushed from 0.52 0.90 to 0.43 1.04
+door from the near side with somebody behind it: turned 34 degrees, waited 119 ticks, was open for 163, never more than 0.0 mm into them
+door from the far side with somebody behind it: turned 62 degrees, waited 119 ticks, was open for 184, never more than 0.0 mm into them
+somebody before it and somebody behind it: free after 120 ticks, the leaf at 62 degrees
+held: 0.88 m/s, 329 degrees a second
+first person, door from the near side: 0.0 mm and 0.00 degrees off at most, 0.82 m/s
+first person, door from the far side: 0.0 mm and 0.00 degrees off at most, 0.82 m/s
+first person: 169 degrees a second
+301 things, one used: 0.0024 ms a tick, 0.1066 at most; asking for it 0.057 ms
+asking for a seat with a way round a chair and two tables: 0.149 ms
+20 runs of 3,600 ticks: 938 actions begun, 189 cancelled by a script
+20 runs of 3,600 ticks: 930 actions begun, 187 cancelled by a script
+20 runs of 3,600 ticks with a door: 965 actions begun, 178 cancelled by a script
+the door changed 84 times, 3 of them in the middle of its way; walked into the moving leaf for one tick: 2
+20 runs of 3,600 ticks with a door: 992 actions begun, 184 cancelled by a script
+the door changed 54 times, 2 of them in the middle of its way; walked into the moving leaf for one tick: 1
+59 cases, 0 failed
+== interaction_proof_tests
+feet: chair, pushed in, from behind      0.000 mm, 0.0000 degrees off
+feet: chair, pushed in, from the right   0.000 mm, 0.0000 degrees off
+feet: chair, pushed in, from the left    0.000 mm, 0.0000 degrees off
+feet: chair, out, from behind            0.000 mm, 0.0000 degrees off
+feet: chair, out, from the right         0.000 mm, 0.0000 degrees off
+feet: chair, out, from the left          0.000 mm, 0.0000 degrees off
+feet: drawer, from in front              0.000 mm, 0.0000 degrees off
+feet: drawer, from the window side       0.000 mm, 0.0000 degrees off
+feet: drawer, from the far corner        0.000 mm, 0.0000 degrees off
+feet: door, from the room                0.000 mm, 0.0000 degrees off
+feet: door, from the room's corner       0.000 mm, 0.0000 degrees off
+feet: switch, from the door              0.000 mm, 0.0000 degrees off
+feet: switch, from in front              0.000 mm, 0.0000 degrees off
+feet: table, right edge                  0.000 mm, 0.0000 degrees off
+feet: table, back edge                   0.000 mm, 0.0000 degrees off
+feet: table, left edge                   0.000 mm, 0.0000 degrees off
+feet: at most 0.000 mm and 0.0000 degrees (targets 10 and 1)
+feet: the ankles 6.816 mm and 0.0000 degrees at most from the clip's stance on that point
+legs: chair in, from behind on the right   -12.8 mm into it at most (foot.L and chair front leg, sit down / sit, tick 481)
+legs: chair in, from behind on the left    -12.8 mm into it at most (foot.L and chair front leg, sit down / sit, tick 525)
+legs: chair in, from the right             -12.8 mm into it at most (foot.L and chair front leg, sit down / sit, tick 467)
+legs: chair out, from the right            -12.8 mm into it at most (foot.L and chair front leg, sit down / sit, tick 565)
+legs: chair out, from close on its right   -12.8 mm into it at most (foot.L and chair front leg, sit down / sit, tick 575)
+legs: chair out, from the left             -12.8 mm into it at most (foot.L and chair front leg, sit down / sit, tick 548)
+inside Idle_Loop          2.3 mm a tick at most, a leg's joint 1.3
+inside Interact           66.6 mm a tick at most, a leg's joint 1.7
+inside Jog_Fwd_Loop       166.0 mm a tick at most, a leg's joint 166.0
+inside PickUp_Table       85.9 mm a tick at most, a leg's joint 5.9
+inside Sitting_Enter      30.3 mm a tick at most, a leg's joint 28.8
+inside Sitting_Exit       35.3 mm a tick at most, a leg's joint 35.3
+inside Sitting_Idle_Loop  0.5 mm a tick at most, a leg's joint 0.0
+inside Walk_Loop          57.1 mm a tick at most, a leg's joint 57.1
+no pop, rest: close the drawer       0.99 times 85.9 mm: DEF-f_pinky.02.L moved 85.4 mm, the body 0.0 (take)
+no pop, rest: get up                 1.21 times 35.3 mm: DEF-head moved 42.6 mm, the body 0.0 (rise)
+no pop, rest: open the drawer        1.08 times 85.9 mm: DEF-f_ring.03.L moved 93.2 mm, the body 0.0 (take)
+no pop, rest: push the chair in      1.00 times 85.9 mm: DEF-f_ring.03.L moved 85.7 mm, the body 0.0 (take)
+no pop, rest: sit down               1.29 times 30.3 mm: DEF-f_middle.03.R moved 39.0 mm, the body 0.0 (sit)
+no pop, rest: sit on the table       1.22 times 30.3 mm: DEF-f_middle.03.R moved 37.1 mm, the body 0.0 (sit)
+no pop, legs: close the drawer       0.77 times 67.0 mm: DEF-toe.R moved 76.5 mm, the body 25.0 (afterwards)
+no pop, legs: get up                 0.84 times 57.1 mm: DEF-toe.R moved 48.1 mm, the body 0.0 (step out)
+no pop, legs: open the drawer        0.61 times 57.1 mm: DEF-toe.L moved 44.0 mm, the body 9.3 (step up)
+no pop, legs: push the chair in      0.77 times 67.0 mm: DEF-toe.R moved 76.5 mm, the body 25.0 (afterwards)
+no pop, legs: sit down               0.97 times 57.1 mm: DEF-shin.L moved 62.3 mm, the body 6.9 (step in)
+no pop, legs: sit on the table       1.22 times 57.1 mm: DEF-shin.R moved 72.5 mm, the body 2.7 (step in)
+no pop, rest: close the door         1.09 times 85.9 mm: DEF-f_pinky.03.R moved 93.8 mm, the body 0.0 (take)
+no pop, rest: open the door          1.20 times 85.9 mm: DEF-f_pinky.03.R moved 102.9 mm, the body 0.0 (take)
+no pop, rest: turn the light off     1.00 times 66.6 mm: DEF-f_index.03.L moved 66.6 mm, the body 0.0 (take)
+no pop, rest: turn the light on      1.00 times 66.6 mm: DEF-f_index.03.L moved 66.6 mm, the body 0.0 (take)
+no pop, legs: close the door         1.30 times 57.1 mm: DEF-shin.R moved 77.0 mm, the body 2.8 (step up)
+no pop, legs: open the door          1.13 times 57.1 mm: DEF-shin.R moved 64.9 mm, the body 0.3 (step up)
+no pop, legs: turn the light off     0.64 times 57.1 mm: DEF-toe.R moved 37.8 mm, the body 1.2 (step up)
+no pop, legs: turn the light on      1.12 times 57.1 mm: DEF-shin.R moved 67.0 mm, the body 3.0 (step up)
+door: no joint nearer to the leaf than 42 mm (DEF-foot.L,  / , tick 1186)
+door: no joint nearer to the leaf, an arm than 14 mm (DEF-forearm.L,  / , tick 1176)
+door: no joint nearer to the lintel than 570 mm (DEF-head, open the door / pull, tick 557)
+door: no joint nearer to the lintel, an arm than 904 mm (DEF-forearm.R,  / , tick 1671)
+door: no joint nearer to the wall than 159 mm (DEF-upper_arm.L, close the door / step up, tick 819)
+door: no joint nearer to the wall, an arm than 87 mm (DEF-f_index.01.L,  / , tick 765)
+leaving, third person, while the hand takes the chair, a push: free after 80 ticks, sat down: no
+leaving, third person, while the chair comes out, a push: free after 62 ticks, sat down: no
+leaving, third person, while the chair comes out, E: free after 62 ticks, sat down: no
+leaving, third person, while the chair is let go, a push: free after 7 ticks, sat down: no
+leaving, third person, as they begin to step in, a push: free after 7 ticks, sat down: no
+leaving, third person, while they step in, a push: free after 41 ticks, sat down: no
+leaving, third person, while they step in, E: free after 41 ticks, sat down: no
+leaving, third person, while they sit down, a push: free after 254 ticks, sat down: yes
+leaving, first person, while the hand takes the chair, a push: free after 75 ticks, sat down: no
+leaving, first person, while the chair comes out, a push: free after 57 ticks, sat down: no
+leaving, first person, while the chair comes out, E: free after 57 ticks, sat down: no
+leaving, first person, as they begin to step in, a push: free after 7 ticks, sat down: no
+leaving, first person, while they step in, a push: free after 41 ticks, sat down: no
+leaving, first person, while they step in, E: free after 41 ticks, sat down: no
+leaving, first person, while they sit down, a push: free after 225 ticks, sat down: yes
+feet: a standing foot slides 0.016 mm a tick at most (sit down / step up); its ball is up to 1.4 mm off its height (sit down / step up), its ankle rises 25.6 mm at most (sit down / step in)
+feet: a standing foot slides 0.006 mm a tick at most (turn the light off / step up); its ball is up to 3.7 mm off its height (close the door / step up), its ankle rises 34.7 mm at most (open the door / pull)
+somebody behind the door: it went to 74 degrees and back to -0.0
+first person view at 60 frames a second: turned 90.0 degrees, at most 169 degrees a second as drawn, 0.0 backwards
+first person view at 144 frames a second: turned 90.0 degrees, at most 169 degrees a second as drawn, 0.0 backwards
+first person view at 41 frames a second: turned 90.0 degrees, at most 169 degrees a second as drawn, 0.0 backwards
+hints, third person, in an action:   56 ticks "Close the drawer"
+hints, third person, in an action:  264 ticks "Getting up"
+hints, third person, in an action:  180 ticks "Interact: Get up again (or move)"
+hints, third person, in an action:  521 ticks "Interact: Stop (or move)"
+hints, third person, in an action:   81 ticks "Interact: Stop once this is done (or move)"
+hints, third person, in an action:   56 ticks "Open the drawer"
+hints, third person, in an action:   80 ticks "Push the chair in"
+hints, first person, in an action:   51 ticks "Close the drawer"
+hints, first person, in an action:  178 ticks "Getting up"
+hints, first person, in an action:  132 ticks "Interact: Get up again (or move)"
+hints, first person, in an action:  446 ticks "Interact: Stop (or move)"
+hints, first person, in an action:   76 ticks "Interact: Stop once this is done (or move)"
+hints, first person, in an action:   51 ticks "Open the drawer"
+hints, first person, in an action:   75 ticks "Push the chair in"
+palm: 1 tick a frame, close the drawer, left hand                  0.000 mm at most in 34 frames
+palm: 1 tick a frame, open the drawer, left hand                   0.000 mm at most in 34 frames
+palm: 1 tick a frame, pull the chair out, left hand                0.000 mm at most in 58 frames
+palm: 1 tick a frame, push the chair in, left hand                 0.000 mm at most in 58 frames
+palm: 3 ticks a frame, close the drawer, left hand                  0.000 mm at most in 33 frames
+palm: 3 ticks a frame, open the drawer, left hand                   0.000 mm at most in 34 frames
+palm: 3 ticks a frame, pull the chair out, left hand                0.000 mm at most in 58 frames
+palm: 3 ticks a frame, push the chair in, left hand                 0.000 mm at most in 57 frames
+palm: 1 tick a frame, close the door from the hall, right hand     0.000 mm at most in 120 frames
+palm: 1 tick a frame, close the door from the room, left hand      0.000 mm at most in 120 frames
+palm: 1 tick a frame, open the door from the hall, right hand      0.000 mm at most in 120 frames
+palm: 1 tick a frame, open the door from the room, left hand       0.000 mm at most in 120 frames
+palm: 1 tick a frame, turn the light off, left hand                0.029 mm at most in 3 frames
+palm: 1 tick a frame, turn the light on, left hand                 0.029 mm at most in 3 frames
+palm: 3 ticks a frame, close the door from the hall, right hand     0.000 mm at most in 120 frames
+palm: 3 ticks a frame, close the door from the room, left hand      0.000 mm at most in 120 frames
+palm: 3 ticks a frame, open the door from the hall, right hand      0.000 mm at most in 120 frames
+palm: 3 ticks a frame, open the door from the room, left hand       0.000 mm at most in 120 frames
+palm: 3 ticks a frame, turn the light off, left hand                0.029 mm at most in 3 frames
+palm: 3 ticks a frame, turn the light on, left hand                 0.029 mm at most in 3 frames
+same input, third person: 4071 ticks, the same 13026 bytes of state in 5 runs
+same input, first person: 3459 ticks, the same 13055 bytes of state in 5 runs
+switch: both lamps lit for 133 ticks, and out again; the fingertip 5 mm before the wall and -4 and -4 mm beside the switch's middle
+use while walking, keys: seated for 224 ticks with the push still on
+use while walking, pad: seated for 224 ticks with the push still on
+use while walking, touch: seated for 224 ticks with the push still on
+17 cases, 0 failed
+== interaction_figure_tests
+Interactions: 'Drawer': the hand of 'Player' does not get to the point 'grip' of its action 'open' from 'front': it stays 48 cm off
+Interactions: 'Drawer': the hand of 'Ann' does not get to the point 'grip' of its action 'open' from 'front': it stays 48 cm off
+Interactions: 'Drawer': the hand of 'Player' does not get to the point 'grip' of its action 'close' from 'front': it stays 48 cm off
+Interactions: 'Drawer': the hand of 'Ann' does not get to the point 'grip' of its action 'close' from 'front': it stays 48 cm off
+two of one file: the player sits with the ankles 0.00 mm off their own clip's
+two of one file: Ann, 1.12 times as large, sits with the ankles 0.28 mm off their own clip's
+feet: chair, from the right          the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: chair, from behind             the body 0.000 mm and 0.0000 degrees off, the ankles 4.41 mm
+feet: chair, from the left           the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: chair, from close beside it    the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: drawer, from in front          the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: drawer, from the window side   the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: drawer, from the far corner    the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: drawer, from -133 -178 cm      the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: chair, from -106 135 cm        the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: drawer, from -111 -16 cm       the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: drawer, from -124 11 cm        the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: chair, from 149 114 cm         the body 0.000 mm and 0.0000 degrees off, the ankles 4.34 mm
+feet: drawer, from -126 -145 cm      the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: drawer, from -150 -200 cm      the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: chair, from -107 155 cm        the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: drawer, from -89 -53 cm        the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: chair, from -71 78 cm          the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: drawer, from -155 27 cm        the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: chair, from 67 95 cm           the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: drawer, from -111 -105 cm      the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: chair, from 68 175 cm          the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: drawer, from -176 -209 cm      the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: chair, from -92 172 cm         the body 0.000 mm and 0.0000 degrees off, the ankles 1.12 mm
+feet: drawer, from -76 -95 cm        the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: chair, from -118 91 cm         the body 0.000 mm and 0.0000 degrees off, the ankles 1.11 mm
+feet: drawer, from -172 28 cm        the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: drawer, from -104 -64 cm       the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: chair, from 102 160 cm         the body 0.000 mm and 0.0000 degrees off, the ankles 4.45 mm
+feet: drawer, from -151 -204 cm      the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: chair, from -60 184 cm         the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: drawer, from -75 -135 cm       the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: chair, from -77 109 cm         the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: drawer, from -148 16 cm        the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: drawer, from -107 -25 cm       the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+joints: chair, from the right          1.13 times the clips' largest step (64.5 mm a tick beside the body's step: DEF-foot.R in align 15); standing feet slide 0.004 mm
+joints: chair, from behind             0.90 times the clips' largest step (51.5 mm a tick beside the body's step: DEF-toe.R in approach 26); standing feet slide 0.003 mm
+joints: chair, from the left           0.90 times the clips' largest step (51.5 mm a tick beside the body's step: DEF-toe.R in approach 26); standing feet slide 0.003 mm
+joints: chair, from close beside it    0.83 times the clips' largest step (47.4 mm a tick beside the body's step: DEF-toe.R in leave 17); standing feet slide 0.004 mm
+joints: drawer, from in front          1.04 times the clips' largest step (89.1 mm a tick beside the body's step: DEF-f_ring.03.L in enter 8); standing feet slide 0.001 mm
+joints: drawer, from the window side   1.04 times the clips' largest step (89.1 mm a tick beside the body's step: DEF-f_ring.03.L in enter 8); standing feet slide 0.001 mm
+joints: drawer, from the far corner    1.04 times the clips' largest step (89.1 mm a tick beside the body's step: DEF-f_ring.03.L in enter 8); standing feet slide 0.001 mm
+palm: drawer, 1.19 mm from its grip as it changes, 18 ticks held
+palm: bell, 0.92 mm from its grip as it changes, 18 ticks held
+600 ticks, somebody busy in 555: the flow 0.0049 ms a tick, the figures 0.0052 ms and at most 0.026 ms
+10 cases, 0 failed
+== play_parity_tests.doors_and_lamps_are_the_same_in_the_editors_play_and_in_the_player
+parts: the door open for 281 ticks, the lamps lit for 979; 3 lights lit and 1 out
+== timing series, round 1, other programs at 3 % just before
+301 things, one used: 0.0024 ms a tick, 0.1102 at most; asking for it 0.077 ms
+asking for a seat with a way round a chair and two tables: 0.140 ms
+600 ticks, somebody busy in 555: the flow 0.0048 ms a tick, the figures 0.0050 ms and at most 0.021 ms
+== timing series, round 2, other programs at 7 % just before
+301 things, one used: 0.0025 ms a tick, 0.1112 at most; asking for it 0.079 ms
+asking for a seat with a way round a chair and two tables: 0.145 ms
+600 ticks, somebody busy in 555: the flow 0.0048 ms a tick, the figures 0.0051 ms and at most 0.021 ms
+== timing series, round 3, other programs at 4 % just before
+301 things, one used: 0.0024 ms a tick, 0.1102 at most; asking for it 0.079 ms
+asking for a seat with a way round a chair and two tables: 0.146 ms
+600 ticks, somebody busy in 555: the flow 0.0048 ms a tick, the figures 0.0050 ms and at most 0.020 ms

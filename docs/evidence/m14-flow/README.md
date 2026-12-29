@@ -23,7 +23,7 @@ without a window, so the PC and its load do not change them. `measured.txt` is w
 | The held body | at most 0.87 m/s and 318 degrees a second; in first person 169 degrees a second |
 
 `sit_and_get_up.jpg` and `open_a_drawer.jpg` are frames of a headless run (`--capture`), in the proof's room and with its mannequin, played from object files.
-**The drawer's front and the chair do not move:** parts move from slice 2c on. Nobody but the agent has looked at it yet.
+**The drawer's front and the chair do not move** in this slice's files; parts move since 2c (`docs/evidence/m14-parts/`). Nobody but the agent has looked at it yet.
 
 `python -I docs/evidence/m14-flow/make_project.py <build>/bin/interaction-proof <new folder>` writes that game. Then, for example, with an input file:
 

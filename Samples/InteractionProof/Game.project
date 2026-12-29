@@ -7,7 +7,7 @@ credits "ASSET_LICENSES.md"
 window 1600 900
 fullscreen 0
 vsync 1
-engine 14
+engine 11
 input_action "MoveForward" key:W pad:DpadUp
 input_action "MoveBack" key:S pad:DpadDown
 input_action "MoveLeft" key:A pad:DpadLeft
