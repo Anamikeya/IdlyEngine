@@ -69,6 +69,7 @@ Result<std::unique_ptr<PlaySession>> PlaySession::start(const SceneSnapshot &sna
     setup.input = run->options_.input;
     setup.record = run->options_.record_scripts;
     setup.keep_texts = run->options_.keep_script_texts;
+    if (run->interactions_) setup.removing = [raw = run.get()](EntityId id) { raw->interactions_->removing(id); };
     // What scripts read of the animation graphs (Milestone 11): the run's animation system as it stands.
     setup.graphs = [raw = run.get()](EntityId id) { return raw->graph_view(id); };
     run->scripts_ = scripting::ScriptWorld::create(run->scene_, run->bus_, *run->physics_, run->game_.get(), fixed_step, std::move(setup));
@@ -95,6 +96,7 @@ void PlaySession::start_interactions() {
     interactions_ = std::make_unique<gameplay::Interactions>(scene_, bus_, *physics_, game_.get(), std::move(setup));
     figures_ = std::make_unique<InteractionFigures>(*this, content_);
     if (game_) {
+        game_->on_removal([this](EntityId id) { interactions_->removing(id); });
         chooser_ = std::make_unique<gameplay::InteractionChooser>(*interactions_, scene_, *physics_, *game_, content_.bounds_source());
         if (options_.input)
             for (auto &problem : gameplay::interaction_input_problems(*options_.input)) issues_.push_back(std::move(problem));
@@ -124,12 +126,15 @@ Result<void> PlaySession::load_scene(std::string scene) {
 }
 
 SceneView PlaySession::view() const {
-    return SceneView(scene_, content_, animation_, options_.host_poses, [this](EntityId id) { return ragdoll_pose(id); });
+    SceneView::Drawing drawing;
+    if (figures_ && figures_->holding()) drawing.held = [this](EntityId id) { return figures_->held(id, 1); };
+    return SceneView(scene_, content_, animation_, options_.host_poses, [this](EntityId id) { return ragdoll_pose(id); }, std::move(drawing));
 }
 SceneView PlaySession::frame_view() const {
     SceneView::Drawing drawing;
     drawing.animator_pose = [this, alpha = pose_alpha()](EntityId id) { return animation_.drawn_pose(id, alpha); };
     drawing.world = [this](EntityId id) { return drawn_world(id); };
+    if (figures_ && figures_->holding()) drawing.held = [this, alpha = interpolation_alpha()](EntityId id) { return figures_->held(id, alpha); };
     return SceneView(scene_, content_, animation_, options_.host_poses, [this](EntityId id) { return drawn_ragdoll_pose(id); }, std::move(drawing));
 }
 renderer::Pose PlaySession::drawn_ragdoll_pose(EntityId id) const {
@@ -319,6 +324,7 @@ void PlaySession::tick() {
         };
         keep(gameplay::interact_action, taken.interact, interact_taken_);
         keep(gameplay::interact_next_action, taken.next, next_taken_);
+        keep(gameplay::put_down_action, taken.put_down, put_down_taken_);
     }
     const auto before_scripts = tick_clock();
     if (scripts_) {
@@ -406,6 +412,9 @@ void PlaySession::tick() {
     }
     check_limits();
     history_.end_tick(scene_);
+    // What a hand took or put is beside them or on its place from one tick to the next: that is no way it went.
+    if (interactions_)
+        for (const EntityId id : interactions_->take_handed()) history_.snap(id);
     poses_between_ = true;
     const auto end = tick_clock();
     if (auto *timing = options_.timing) {

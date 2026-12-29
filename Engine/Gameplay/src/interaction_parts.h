@@ -29,6 +29,13 @@ struct PartOffset {
 [[nodiscard]] PartOffset offset_of(const assets::ObjectPose& pose);
 // `t` of the way from one to the other, turning the shorter way round.
 [[nodiscard]] PartOffset between(const PartOffset& from, const PartOffset& to, double t);
+// Something that has `b` in the axes of `a`, both without a scale; and the offset that undoes one.
+[[nodiscard]] PartOffset operator*(const PartOffset& a, const PartOffset& b);
+[[nodiscard]] PartOffset undone(const PartOffset& a);
+[[nodiscard]] assets::ObjectVector turned_by(const Quat4& q, const assets::ObjectVector& v);
+// Where an offset in the space of a matrix is in the world: the place scaled with it, the turn as it is. And back.
+[[nodiscard]] PartOffset in_world(const Matrix16& m, const PartOffset& local);
+[[nodiscard]] PartOffset out_of_world(const Matrix16& m, const PartOffset& world);
 // A part's local transform with an offset from `rest`; without one it is `rest` to the bit.
 [[nodiscard]] Transform posed(const Transform& rest, const PartOffset& offset);
 // The other way: the rest from which `now` has the offset.

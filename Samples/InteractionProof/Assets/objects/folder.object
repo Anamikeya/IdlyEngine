@@ -1,0 +1,23 @@
+ENGINE_OBJECT 1
+name "Folder"                               # its middle is its own zero; +Z is the side to take it by
+tag paper
+size 0.23 0.02 0.31
+carry hand at 0 0.0746 -0.1065 rot 35 0 0   # the palm 2.5 cm in from its near edge, the fingers 35 degrees down: over a drawer's front
+carry view at 0.36 -0.36 0.52 rot 35 205 0   # first person: +X to the left, +Z ahead
+
+action take "Take the folder"
+  kind take
+  when self free
+  from standing sitting
+  uses hands
+  reach 0.9
+  enter reach
+  take any at touch
+action put "Put the folder down"
+  kind put
+  when self held
+  from standing sitting
+  uses hands
+  reach 0.9
+  enter reach
+  put at touch                               # on the place they look at

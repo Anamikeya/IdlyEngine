@@ -37,6 +37,7 @@ struct ProofReport {
 	bool chair_out = false, drawer_open = false, door_open = false, light = false; // The states, which change in one tick.
 	std::string object;              // What the hand goes to.
 	std::array<bool, 2> touching{};  // Left, right: the palm is on its grip.
+	bool folder_held = false;
 	std::array<bool, 2> planted{};   // Left, right: the foot stands on the floor.
 };
 
@@ -98,6 +99,7 @@ public:
 		const auto turn = local("Leaf").rotation;
 		r.door = 2 * std::asin(std::clamp(-turn.y, -1.0, 1.0)) * 180 / 3.14159265358979323846;
 		const auto actor = things.actor(hero);
+		r.folder_held = things.held(things.find("folder")).has_value();
 		const auto& body = actor.body;
 		r.posture = actor.posture == "standing" ? "standing" : body.key == "chair" ? "chair" : "table";
 		r.planted = run.feet_down(hero);
@@ -112,6 +114,8 @@ public:
 		for (const auto& reach : things.data(hero)->character->reaches) {
 			if (action->enter_reach && reach.clip == picture.body.name) touch = int(reach.touch * 60 + 0.5);
 		}
+		const bool put = action->kind == assets::ObjectAction::Kind::Put;
+		if (put) touch = 48; // The way over an edge first.
 		switch (body.step) {
 		case InteractionStep::Approach: r.step = "walk"; break;
 		case InteractionStep::Align: r.step = stay ? "step in" : "step up"; break;
@@ -121,7 +125,7 @@ public:
 			if (stay) r.action = "get up";
 		}
 		if (body.step == InteractionStep::Enter && !stay) {
-			for (std::size_t i = 0; i < 2; ++i) r.touching[i] = picture.hands[i].contact && int(body.ticks) > touch;
+			for (std::size_t i = 0; i < 2; ++i) r.touching[i] = picture.hands[i].contact && int(body.ticks) > touch - (action->take || put ? 1 : 0);
 			r.object = body.key;
 		}
 		return r;
@@ -270,9 +274,10 @@ private:
 		pad.axes[0] = float(right_);
 		pad.axes[1] = float(-forward_);
 		std::map<int, bool> keys{{'W', device_ == Device::Keys && forward_ > 0.38}, {'S', device_ == Device::Keys && forward_ < -0.38}, {'D', device_ == Device::Keys && right_ > 0.38},
-			{'A', device_ == Device::Keys && right_ < -0.38}, {'E', false}, {258, false}, {'V', false}};
+			{'A', device_ == Device::Keys && right_ < -0.38}, {'E', false}, {258, false}, {'V', false}, {'G', false}};
 		for (const auto& action : down) {
-			const int key = action == "Interact" ? 'E' : action == "InteractNext" ? 258 : 'V', button = action == "Interact" ? 3 : action == "InteractNext" ? 4 : 6; // E or Y, Tab or the left bumper, V or Back.
+			const int key = action == "Interact" ? 'E' : action == "InteractNext" ? 258 : action == "PutDown" ? 'G' : 'V'; // On a pad Y, the left bumper, X and Back.
+			const int button = action == "Interact" ? 3 : action == "InteractNext" ? 4 : action == "PutDown" ? 2 : 6;
 			keys[key] = device_ == Device::Keys;
 			pad.buttons[std::size_t(button)] = true;
 		}

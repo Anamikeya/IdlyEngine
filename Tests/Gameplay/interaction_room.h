@@ -248,6 +248,8 @@ struct Room {
 	EntityId hero = 0;
 	double push = 0; // The stick, forward.
 	double speed = 0; // m/s the characters walk at; 0: as a character_mover does unless told.
+	double health = 0; // Of who is made from here on; 0: none.
+	bool stays_dead = false; // Killed, they fall and stay, as with a ragdoll; else the rules remove them.
 
 	// `legs`: the hero's file says where they are, so that each step is waited for until the feet are down.
 	explicit Room(bool legs = false)
@@ -421,6 +423,13 @@ struct Room {
 		} else {
 			c.behaviors = {{"character_mover", {{"input", hero ? 0.0 : 1.0}}}};
 			if (speed > 0) c.behaviors[0].values.emplace_back("speed", speed);
+		}
+		if (health > 0) c.behaviors.push_back({"health", {{"max", health}}});
+		if (stays_dead) {
+			c.mesh = MeshComponent{};
+			c.mesh->mesh_asset = {1, "hero.glb"};
+			c.ragdoll = RagdollComponent{};
+			c.ragdoll->trigger = RagdollTrigger::OnDeath;
 		}
 		c.interact = uses("hero.object", name);
 		const EntityId id = add(name, t, c);

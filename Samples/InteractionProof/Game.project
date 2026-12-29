@@ -15,6 +15,7 @@ input_action "MoveRight" key:D pad:DpadRight
 input_action "Sprint" key:LeftShift pad:LeftThumb
 input_action "Interact" key:E pad:Y
 input_action "InteractNext" key:Tab pad:LeftBumper
+input_action "PutDown" key:G pad:X
 input_action "View" key:V pad:Back
 input_action "Shoulder" key:Q pad:RightBumper
 input_axis "move_x" keys:A,D pad:LeftX

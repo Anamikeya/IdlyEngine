@@ -148,7 +148,7 @@ words: key, keys, keyboard, mouse, button, press, gamepad, controller, pad, touc
 A game names its input in `Game.project`: `input_action` for what is pressed, `input_axis` for what has a strength. Scripts ask for the name, never for a key:
 `engine.input.pressed` (on the tick it goes down), `engine.input.held`, `engine.input.axis`.
 
-A project without any such line has `MoveForward`, `MoveBack`, `MoveLeft`, `MoveRight`, `Jump`, `Sprint`, `Fire`, `Reload`, `Interact` (E), `InteractNext` (Tab), `Shoulder` and the axes
+A project without any such line has `MoveForward`, `MoveBack`, `MoveLeft`, `MoveRight`, `Jump`, `Sprint`, `Fire`, `Reload`, `Interact` (E), `InteractNext` (Tab), `PutDown` (G), `Shoulder` and the axes
 `move_x`, `move_y`, `look_x`, `look_y`. One that has a line must name every action it wants a key for: Third Person has no `Interact`, so a door that
 is opened with it needs the line below. On a phone each action gets a button by itself; `touch_button` places it. What can be done with an interactive object has buttons
 of its own there, and a tap on the object works too: neither needs a line.

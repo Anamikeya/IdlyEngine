@@ -350,6 +350,10 @@ public:
 	// Marks an entity's body as a character's: its colliders stop touching dynamic bodies (ColliderDesc::ignore_dynamic),
 	// so only its mover pushes them. The body is rebuilt at the next sync; the mark stays until it is cleared.
 	void set_character(EntityId entity, bool character);
+	// Leaves an entity's body and colliders out of the world (Milestone 14, slice 3a: a thing somebody carries), or has them
+	// built again by the next sync, where the scene has the entity then. The scene's components stay as they are; the mark stays
+	// until it is taken back or the entity is gone. An instance set stays.
+	void leave_out(EntityId entity, bool out);
 	// The entity's first solid (not sensor) capsule collider as a mover, with world scale and the body's rotation,
 	// relative to its body's origin. Empty without a built body or such a capsule.
 	[[nodiscard]] std::optional<MoverCapsule> character_capsule(EntityId entity) const;

@@ -74,6 +74,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -268,6 +269,8 @@ public:
 	[[nodiscard]] HudState hud() const;
 	[[nodiscard]] EntityId player() const noexcept;
 	[[nodiscard]] EntityId camera() const noexcept;
+	// Told of each entity the rules remove, just before it goes with all under it (Interactions::removing).
+	void on_removal(std::function<void(EntityId)> told);
 	[[nodiscard]] bool grounded() const noexcept;
 	// The player's velocity in m/s: a kinematic player's mover's, a dynamic player's body's; none without a player, or
 	// once its entity is gone.

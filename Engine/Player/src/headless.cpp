@@ -98,6 +98,11 @@ void write_interactions(JsonWriter &w, const Scene &scene, const gameplay::Inter
         w.key("entity").unsigned_integer(id);
         w.key("name").string(record ? record->name : std::string());
     };
+    const auto key_of = [&](EntityId id) {
+        const auto view = scene.view(id);
+        const auto *interact = view ? view->get<InteractComponent>() : nullptr;
+        return interact ? interact->key : std::string();
+    };
     const auto states = [&](EntityId id) {
         w.key("states").begin_object();
         if (const auto data = things.data(id))
@@ -134,6 +139,13 @@ void write_interactions(JsonWriter &w, const Scene &scene, const gameplay::Inter
         activity(actor.body);
         w.key("hands");
         activity(actor.hands);
+        w.key("holding").begin_object(); // Slice 3a: what is in the hands, by its key.
+        for (std::size_t h = 0; h < 2; ++h) {
+            w.key(h == 0 ? "left" : "right");
+            if (!actor.holding[h]) w.null();
+            else w.string(key_of(actor.holding[h]));
+        }
+        w.end_object();
         states(id);
         w.key("refused");
         if (actor.last) w.null();
@@ -149,6 +161,16 @@ void write_interactions(JsonWriter &w, const Scene &scene, const gameplay::Inter
         named(id);
         w.key("key").string(interact ? interact->key : std::string());
         states(id);
+        if (const auto data = things.data(id); data && data->carry(assets::ObjectCarry::Where::Hand)) {
+            const auto by = things.held(id);
+            w.key("held_by");
+            if (by) w.unsigned_integer(by->actor);
+            else w.null();
+            const auto in = things.lies_in(id);
+            w.key("lies_in");
+            if (in && !in->place.empty()) w.begin_object().key("key").string(key_of(in->object)).key("place").string(in->place).end_object();
+            else w.null();
+        }
         w.key("reserved").begin_array();
         for (const auto &r : things.reservations()) {
             if (r.object != id) continue;
@@ -172,6 +194,7 @@ void write_interactions(JsonWriter &w, const Scene &scene, const gameplay::Inter
         w.key("offers").begin_array();
         for (const auto &line : offer.lines) {
             w.begin_object();
+            w.key("entity").unsigned_integer(line.object);
             w.key("action").string(line.action);
             w.key("text").string(line.text);
             w.key("why_not");

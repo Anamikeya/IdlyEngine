@@ -47,12 +47,13 @@ HudBox draw_interactions(ImDrawList *draw, ImVec2 origin, ImVec2 size, const gam
         std::string text;
         ImU32 color;
         bool marked = false, last = false; // last: the way out, below a line.
+        bool puts = false;                 // PutDown's key does it.
     };
     std::vector<Row> rows;
     std::size_t choices = 0;
     for (const auto &line : offer.lines) {
         const bool can = line.why.empty();
-        rows.push_back({can ? line.text : line.text + ": " + line.why, can ? line.marked ? white : plain : dim, line.marked && can});
+        rows.push_back({can ? line.text : line.text + ": " + line.why, can ? line.marked ? white : plain : dim, line.marked && can, false, line.puts_down && can});
         choices += can;
     }
     if (!offer.way_out.empty()) {
@@ -62,13 +63,16 @@ HudBox draw_interactions(ImDrawList *draw, ImVec2 origin, ImVec2 size, const gam
     if (!offer.doing.empty()) rows.push_back({offer.doing, plain, false, true});
     if (rows.empty()) return {};
     const std::string use = with.bindings ? hud_key(*with.bindings, gameplay::interact_action, with.gamepad) : std::string();
+    const std::string put = with.bindings ? hud_key(*with.bindings, gameplay::put_down_action, with.gamepad) : std::string();
     const std::string next = with.bindings && choices > 1 ? hud_key(*with.bindings, gameplay::interact_next_action, with.gamepad) : std::string();
     // A plate, so that it reads as well over a white wall as over a body; all of it smaller when it would not fit.
     float unit = ImGui::GetFontSize() / 13;
     float width = 0, height = 0, key_width = 0;
     const auto lay = [&] {
         const float words = 22 * unit, small_words = 18 * unit;
-        key_width = use.empty() ? 0 : std::max(measure(words * 0.85f, use.c_str()).x + 12 * unit, 26 * unit) + 10 * unit;
+        float widest = measure(words * 0.85f, use.c_str()).x;
+        if (std::ranges::any_of(rows, &Row::puts)) widest = std::max(widest, measure(words * 0.85f, put.c_str()).x);
+        key_width = use.empty() ? 0 : std::max(widest + 12 * unit, 26 * unit) + 10 * unit;
         width = 0;
         for (const auto &row : rows) width = std::max(width, measure(words, row.text.c_str()).x);
         width += key_width + 24 * unit;
@@ -107,6 +111,12 @@ HudBox draw_interactions(ImDrawList *draw, ImVec2 origin, ImVec2 size, const gam
                 draw->AddRect({low.x + 12 * unit, y + 3 * unit}, {right, y + line - 3 * unit}, warm, 4 * unit, std::max(1.0f, 1.5f * unit));
                 hud_text(draw, {(low.x + 12 * unit + right - extent.x) / 2, y + (line - extent.y) / 2}, words * 0.85f, warm, use.c_str());
             }
+        }
+        if (row.puts && !row.marked && !use.empty() && !put.empty()) {
+            const auto extent = measure(words * 0.85f, put.c_str());
+            const float right = low.x + 12 * unit + key_width - 10 * unit;
+            draw->AddRect({low.x + 12 * unit, y + 3 * unit}, {right, y + line - 3 * unit}, dim, 4 * unit, std::max(1.0f, unit));
+            hud_text(draw, {(low.x + 12 * unit + right - extent.x) / 2, y + (line - extent.y) / 2}, words * 0.85f, plain, put.c_str());
         }
         hud_text(draw, {low.x + 12 * unit + key_width, y + (line - words) / 2}, words, row.color, row.text.c_str());
         y += line;

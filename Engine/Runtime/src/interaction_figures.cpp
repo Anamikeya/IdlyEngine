@@ -78,6 +78,9 @@ animation::Matrix matrix_of(const Frame &f) {
     const V x = turned(f.turn, {f.scale, 0, 0}), y = turned(f.turn, {0, f.scale, 0}), z = turned(f.turn, {0, 0, f.scale});
     return {x.x, x.y, x.z, 0, y.x, y.y, y.z, 0, z.x, z.y, z.z, 0, f.at.x, f.at.y, f.at.z, 1};
 }
+Frame mix(const Frame &a, const Frame &b, double t) { return {mix(a.at, b.at, t), slerp(a.turn, b.turn, t), a.scale}; }
+Frame frame_of(const std::array<double, 3> &at, const std::array<double, 4> &turn) { return {{at[0], at[1], at[2]}, turn, 1}; }
+Frame mirrored(Frame f) { return {{-f.at.x, f.at.y, f.at.z}, {f.turn[0], -f.turn[1], -f.turn[2], f.turn[3]}, f.scale}; }
 double ease(double s) {
     s = std::clamp(s, 0.0, 1.0);
     return s * s * (3 - 2 * s);
@@ -131,6 +134,21 @@ struct InteractionFigures::Figure {
     struct HandShown {
         bool on = false, contact = false;
         std::uint64_t serial = 0;
+        Frame at;      // Where it was last told to be, in the world.
+        // With something in it (slice 3a): on its way from one place on the body to another, over two points between.
+        EntityId thing = 0;
+        std::uint64_t held = 0;
+        std::size_t way_of = 0; // Which of the ways to carry it, below.
+        int free_for = 0;       // Ticks one before that has had room again.
+        bool putting = false;
+        Frame own, from, to;
+        V goal;  // Where it is to be, in the scene.
+        V dodge; // Round something in its way, in the body's own space.
+        double up = 0, side = 0, flat_for = 0.35; // m the way goes up first, and out to the side.
+        int n = 0, ticks = 0;
+        double swing = 0;        // How much of the clip's own arm shows, 0 to 1.
+        Frame lay;               // Where the thing was in the grip when it was gripped.
+        int settled = 0;
     };
     std::array<HandShown, 2> hands;
     // The feet. While the character is held each stands in its place, or is on a step to the next.
@@ -143,10 +161,21 @@ struct InteractionFigures::Figure {
     std::array<Foot, 2> feet;
     std::array<V, 2> carried;
     double legs = 0;
-    bool held = false, hanging = false, going = false;
+    bool held = false, hanging = false, going = false, fresh = true;
+    Frame was; // Where the body stood a tick ago.
     std::string seat; // Whose stance this is.
     std::optional<Body::Stance> seated;
-    [[nodiscard]] bool idle() const { return !clip && !upper && !hands[0].on && !hands[1].on && legs <= 0 && !held; }
+    [[nodiscard]] bool idle() const { return !clip && !upper && !hands[0].on && !hands[1].on && !hands[0].thing && !hands[1].thing && legs <= 0 && !held; }
+};
+
+struct InteractionFigures::Shown {
+    EntityId base = 0;
+    std::string joint;
+    Frame in, was;                    // In the joint or before the eyes, in this tick and the one before.
+    double share = 1, share_was = 1;  // Of the way there from a place in the world.
+    Frame from;
+    int n = 0, ticks = 0;
+    bool fresh = true, there = true;  // Not drawn yet; seen in this tick.
 };
 
 InteractionFigures::InteractionFigures(PlaySession &run, GameContent &content) : run_(run), content_(content) {}
@@ -265,13 +294,342 @@ std::vector<std::string> InteractionFigures::check() {
     return out;
 }
 
+InteractionFigures::Shown &InteractionFigures::shown(EntityId thing) {
+    auto &s = shown_[thing];
+    s.there = true;
+    s.was = s.in;
+    s.share_was = s.share;
+    return s;
+}
+
+std::optional<SceneView::Held> InteractionFigures::held(EntityId thing, double alpha) const {
+    const auto found = shown_.find(thing);
+    if (found == shown_.end()) return std::nullopt;
+    const auto &s = found->second;
+    SceneView::Held out;
+    out.base = s.base;
+    out.joint = s.joint;
+    out.in = matrix_of(alpha < 1 ? mix(s.was, s.in, alpha) : s.in);
+    out.share = s.share_was + (s.share - s.share_was) * std::min(alpha, 1.0);
+    out.from = matrix_of(s.from);
+    out.over = 0.25;
+    return out;
+}
+
+bool InteractionFigures::room_for(EntityId actor, EntityId thing, const std::array<double, 16> &world, double more) const {
+    const auto data = run_.interactions()->data(thing);
+    if (!data || !data->size) return true;
+    const Frame at = frame_of(world);
+    const auto size = run_.scene().world_transform(thing);
+    std::array<float, 3> half{};
+    for (std::size_t i = 0; i < 3; ++i)
+        half[i] = float((*data->size)[i] / 2 * (size ? length({size->matrix[4 * i], size->matrix[4 * i + 1], size->matrix[4 * i + 2]}) : 1) + more);
+    const std::array beside{actor};
+    return run_.physics().box_free(run_.scene(), {{float(at.at.x), float(at.at.y), float(at.at.z)}, {float(at.turn[0]), float(at.turn[1]), float(at.turn[2]), float(at.turn[3])}},
+                                   {half[0], half[1], half[2]}, beside);
+}
+
+// A first person has no arms to be seen: the thing goes to a place before the eyes, and nearer to them where a wall or a table's
+// top would be in it.
+void InteractionFigures::before_eyes(EntityId actor, Figure &f, const gameplay::InteractionPicture &picture) {
+    const EntityId eye = run_.game()->camera();
+    const auto camera = run_.scene().world_transform(eye);
+    constexpr int take_ticks = 24;
+    for (std::size_t i = 0; i < 2; ++i) {
+        const auto &grip = picture.hands[i];
+        auto &h = f.hands[i];
+        if (!grip.thing || !camera) {
+            const Frame before = h.at;
+            h = {};
+            if (grip.contact && grip.rotation) { h.on = true; h.at = frame_of({double(grip.point.x), double(grip.point.y), double(grip.point.z)}, *grip.rotation); }
+            else h.at = before;
+            continue;
+        }
+        const Frame in_grip = frame_of(grip.at, grip.turn);
+        const bool known = h.thing == grip.thing && h.held == grip.held_serial;
+        if (!known) shown_.erase(grip.thing);
+        auto &s = shown(grip.thing);
+        s.base = eye;
+        if (!known) {
+            s.share = s.share_was = h.on ? 0 : 1; // Gripped just now, or it was in the hand already.
+            s.from = h.at * in_grip;
+            s.ticks = take_ticks;
+            s.n = h.on ? 0 : take_ticks;
+            h.swing = 1;
+        }
+        h.thing = grip.thing;
+        h.held = grip.held_serial;
+        h.on = false;
+        if (grip.arrives >= 0 && grip.rotation) {
+            if (!h.putting) { s.ticks = std::max(grip.arrives, 1); s.n = int(std::lround(s.share * s.ticks)); }
+            h.putting = true;
+            s.from = frame_of({double(grip.point.x), double(grip.point.y), double(grip.point.z)}, *grip.rotation) * in_grip;
+            s.n = std::min(std::max(s.n - 1, 0), grip.arrives);
+        } else {
+            if (h.putting) { s.n = int(std::lround(s.share * take_ticks)); s.ticks = take_ticks; }
+            h.putting = false;
+            s.n = std::min(s.n + 1, s.ticks);
+        }
+        s.share = ease(double(s.n) / s.ticks);
+        const Frame look{{0, 0, 0}, about_y(pi), 1};
+        const auto drawn_in = [&](double nearer) {
+            Frame at = frame_of(grip.view_at, grip.view_turn);
+            at.at = at.at * nearer;
+            return look * at;
+        };
+        double most = 1;
+        const Frame world = frame_of(camera->matrix);
+        while (most > 0.35 && !room_for(actor, grip.thing, matrix_of(world * drawn_in(most)), 0.01)) most -= 0.05;
+        h.swing = most < h.swing ? most : std::min(h.swing + 0.02, most); // At once out of the way, and slowly back.
+        s.in = drawn_in(h.swing);
+        if (s.fresh) s.was = s.in;
+        s.fresh = false;
+    }
+}
+
+// The hand with something in it, and the thing in the hand.
+void InteractionFigures::carry(EntityId actor, Figure &f, std::size_t i, const gameplay::InteractionPicture &picture) {
+    auto &animation = run_.animation();
+    const auto &body = *f.body;
+    const auto &grip = picture.hands[i];
+    auto &h = f.hands[i];
+    const auto status = run_.game()->character_status(actor);
+    // The body on the floor below it: a seat on a table it gets up to and down from, and what the hand holds does not.
+    Frame here = frame_of(status->place);
+    const Frame in_grip = frame_of(grip.at, grip.turn);
+    const double floor = here.at.y -= picture.rise * picture.raised;
+    const bool known = h.thing == grip.thing && h.held == grip.held_serial;
+    // Ways to carry it, in the body's own space for the left hand: fingers down beside the leg, flat to it; the same further back,
+    // over a table's height and over a chest's, and before the chest where a wall is close beside; seated, beside the seat; flat on what is beside; flat on the lap.
+    enum Way : std::size_t { Beside, Behind, Over, High, Front, Seat, On, Lap };
+    // A thing that the fingers hold at a slant hangs straight and lies flat all the same: the hand takes the slant.
+    const V upward = turned(in_grip.turn, {0, 1, 0});
+    const Q slant = about_x(-std::clamp(std::atan2(upward.z, upward.y), -pi / 4, pi / 4));
+    const Q down = about_x(-12 * degrees) * Q{-0.5, -0.5, -0.5, 0.5} * slant, flat_down = about_y(pi) * slant;
+    const V rest = body.hands[0].at;
+    const auto place = [&](std::size_t way, const Frame &stands) -> std::optional<Frame> {
+        Frame out;
+        switch (way) {
+        case Beside: out = {{rest.x + 0.09, rest.y, rest.z + 0.03}, down, 1}; break;
+        case Over: out = {{rest.x + 0.09, rest.y + 0.27, rest.z + 0.06}, down, 1}; break;
+        case Behind: out = {{rest.x + 0.10, rest.y + 0.06, rest.z - 0.16}, down, 1}; break;
+        case High: out = {{rest.x + 0.07, rest.y + 0.58, rest.z + 0.14}, down, 1}; break;
+        case Front: out = {{0.10, rest.y + 0.45, 0.32}, about_y(-90 * degrees) * down, 1}; break;
+        case Seat: out = {{0.36, 0.62, -0.17}, down, 1}; break;
+        case Lap: out = {{0.12, 0.62, 0.14}, flat_down, 1}; break;
+        default: {
+            Frame above{{0.37, 0.95, -0.33}, flat_down, 1};
+            const Frame from = stands * (i == 0 ? above : mirrored(above)) * in_grip;
+            physics::RaycastFilter others;
+            others.ignore = actor;
+            const auto hit = run_.physics().raycast({float(from.at.x), float(from.at.y), float(from.at.z)}, {0, -1, 0}, 0.65f, others);
+            const auto data = run_.interactions()->data(grip.thing);
+            if (!hit || hit->normal.y < 0.99f || !data || !data->size) return std::nullopt;
+            above.at.y += double(hit->point.y) + (*data->size)[1] / 2 + 0.001 - from.at.y;
+            out = above;
+        }
+        }
+        return i == 0 ? out : mirrored(out);
+    };
+    const auto actions = run_.interactions()->actor(actor);
+    using Step = gameplay::InteractionStep;
+    const bool seated = !picture.seat_clip.empty() && (actions.body.step == Step::Enter || actions.body.step == Step::Loop);
+    // Where the body will be in a moment: as the action has it, or on the way it goes.
+    std::vector<Frame> soon;
+    if (seated) soon.push_back(frame_of(run_.interactions()->place_in(actor, 90)));
+    else {
+        soon.push_back(here);
+        const bool walks = !picture.held && h.on && flat(here.at - f.was.at) < 0.1;
+        Q turn = here.turn;
+        for (int k = 1; k <= 28; ++k) {
+            if (walks && k <= 14) turn = unit(here.turn * back(f.was.turn) * turn);
+            if (k % 7) continue;
+            if (walks) soon.push_back({here.at + (here.at - f.was.at) * double(k), turn, 1});
+            else if (picture.held) {
+                soon.push_back(frame_of(run_.interactions()->place_in(actor, k)));
+                soon.back().at.y = floor;
+            }
+        }
+    }
+    const auto fits = [&](std::size_t way) {
+        const double air = way == On ? -0.002 : 0.02;
+        const auto free = [&](const Frame &stands) {
+            const auto at = place(way, stands);
+            return at && room_for(actor, grip.thing, matrix_of(stands * *at * in_grip), air);
+        };
+        return std::ranges::count_if(soon, free);
+    };
+    const std::size_t first = seated ? Seat : Beside, last = seated ? Lap : Front;
+    std::size_t way = first; // The first with room all the way, else the one with room for the most of it.
+    std::ptrdiff_t most = -1;
+    for (std::size_t w = first; w <= last && most < std::ssize(soon); ++w)
+        if (const auto count = fits(w); count > most) { most = count; way = w; }
+    if (known && h.way_of >= first && h.way_of <= last && way != h.way_of) {
+        h.free_for = way < h.way_of ? h.free_for + 1 : 0;
+        if (way < h.way_of && h.free_for < 20) way = h.way_of;
+    } else h.free_for = 0;
+
+    const bool putting = grip.arrives >= 0 && grip.rotation;
+    const Frame before = h.on ? h.at : here * *place(Beside, here);
+    // Up first and then across, and the other way round when it is put down: over whatever stands between.
+    const auto along = [&](double t, const Frame &to, double up, double side, double flat_for) {
+        const bool lifting = h.from.at.z > to.at.z;
+        const V high = lifting ? h.from.at : to.at, low = lifting ? to.at : h.from.at, a = h.from.at, d = to.at;
+        V b = mix(a, d, 0.5) + V{side, 0, 0}, c = b;
+        if (up > 0) {
+            const V top = high + V{0, up, 0}, beside{(i == 0 ? std::max(high.x, low.x) : std::min(high.x, low.x)) + side, high.y + up + 0.06, low.z - 0.02};
+            b = lifting ? top : beside;
+            c = lifting ? beside : top;
+        }
+        const V ab = mix(a, b, t), bc = mix(b, c, t), cd = mix(c, d, t);
+        // Flat while it is over the top: it hangs only once it is off it, and lies flat before it gets there.
+        const double begins = up > 0 && lifting ? flat_for : 0, ends = up > 0 && !lifting ? 1 - flat_for : 1;
+        return Frame{mix(mix(ab, bc, t), mix(bc, cd, t), t), slerp(h.from.turn, to.turn, std::clamp((t - begins) / (ends - begins), 0.0, 1.0)), 1};
+    };
+    const auto set_out = [&](int ticks, double up, double side) {
+        h.from = inverse(here) * before;
+        h.from.at = h.from.at - h.dodge;
+        h.up = up;
+        // No faster than an arm goes in the clips of walking, or of sitting down, unless the touch says when.
+        const double pace = actions.posture == "standing" && !seated ? 0.028 : 0.015;
+        // The way with the most room: as asked for, else higher, further out, or lying flat for longer.
+        double least = 1e9;
+        const double out = i == 0 ? 1 : -1;
+        for (const double flat_for : {0.35, 0.55})
+            for (const double higher : {0.0, 0.1, 0.2, -0.1})
+                for (const double wider : {0.0, 0.1, -0.1}) {
+                    if (least == 0 || up + higher < 0) continue;
+                    double hits = 0;
+                    for (int k = 2; k <= 18; ++k) hits += !room_for(actor, grip.thing, matrix_of(here * along(k / 20.0, h.to, up + higher, out * (side + wider), flat_for) * in_grip), 0.008);
+                    if (hits >= least) continue;
+                    least = hits;
+                    h.up = up + higher;
+                    h.side = out * (side + wider);
+                    h.flat_for = flat_for;
+                }
+        if (!putting) ticks = std::max(ticks, int((length(h.to.at - h.from.at) + 1.5 * h.up) / pace));
+        h.n = 0;
+        h.ticks = ticks;
+    };
+    const Frame stands = seated ? soon[0] : here;
+    if (putting) {
+        h.to = inverse(here) * frame_of({double(grip.point.x), double(grip.point.y), double(grip.point.z)}, *grip.rotation);
+        if (!h.putting) set_out(std::max(grip.arrives, 1), seated ? 0.12 : 0.24, 0.10);
+    } else {
+        if (const auto at = place(way, stands)) h.to = inverse(here) * stands * *at;
+        // Where it is to be on the seat is known only as the body sets off for it.
+        const V goal = (here * h.to).at;
+        const bool elsewhere = seated && way == h.way_of && length(goal - h.goal) > 0.05;
+        h.goal = goal;
+        if (!known && h.on && h.contact) set_out(44, seated ? 0.12 : 0.24, 0.10); // It has just gripped it.
+        else if (known && (h.putting || way != h.way_of || elsewhere)) {
+            const bool high = way == On || way == Lap || h.way_of == On || h.way_of == Lap;
+            set_out(h.putting ? 36 : way == Beside ? 28 : 18, high ? 0.2 : 0, 0.03);
+        } else if (!known) h.n = h.ticks = 0;
+    }
+    if (!known) {
+        h.lay = in_grip;
+        h.settled = 12;
+        if (const auto pose = animation.pose(f.animator); pose && h.on && h.contact && body.legs) {
+            // As the hand really had it: a palm is a millimetre or two off its grip.
+            const auto &arm = body.rig->arm(Hand(i));
+            const auto model = run_.scene().world_transform(f.animator);
+            const Frame wrist = frame_of(model->matrix) * frame_of((*pose)[arm.hand]);
+            const Frame palm{wrist.at + turned(wrist.turn, V{arm.palm[0], arm.palm[1], arm.palm[2]} * wrist.scale), wrist.turn * arm.grip, 1};
+            h.lay = inverse(palm) * (h.at * in_grip);
+            h.settled = 0;
+        }
+    }
+    h.putting = putting;
+    h.way_of = way;
+
+    // The arm goes on swinging as its clip has it: held still, it looks like wood.
+    const bool swings = !putting && !picture.held && way == Beside && !actions.body.object && !actions.hands.object && h.n >= h.ticks;
+    h.swing = std::clamp(h.swing + (swings ? 1.0 : -1.0) / 15, 0.0, 1.0);
+    Frame to = h.to;
+    if (h.swing > 0) {
+        if (const auto clip = animation.hand_in_clips(f.animator, Hand(i))) {
+            const V palm = (body.model * Frame{{clip->point[0], clip->point[1], clip->point[2]}, {0, 0, 0, 1}, 1}).at, off = palm - body.hands[i].at;
+            const double w = 0.75 * ease(h.swing), out = i == 0 ? std::max(off.x, 0.0) : std::min(off.x, 0.0);
+            to.at = to.at + V{0.5 * w * out, w * off.y, w * off.z};
+            to.turn = about_x(-0.8 * std::atan2(w * off.z, 0.55)) * to.turn;
+        }
+    }
+    if (h.n < h.ticks) {
+        ++h.n;
+        h.own = along(ease(double(h.n) / h.ticks), to, h.up, h.side, h.flat_for);
+    } else h.own = to;
+    // A quick turn or a chair's back in the way: it goes round by as little as clears it, a few ticks before it would touch.
+    std::array<Frame, 9> next;
+    const Q turn = here.turn * back(f.was.turn);
+    const bool walks = !picture.held && h.on && flat(here.at - f.was.at) < 0.1;
+    next[0] = here * h.own;
+    Q facing = here.turn;
+    for (int k = 1; k < int(next.size()); ++k) {
+        facing = unit(turn * facing);
+        Frame there = walks ? Frame{here.at + (here.at - f.was.at) * double(k), facing, 1} : here;
+        if (picture.held && !seated) {
+            there = frame_of(run_.interactions()->place_in(actor, k));
+            there.at.y = floor;
+        }
+        next[std::size_t(k)] = there * (h.n < h.ticks ? along(ease(std::min(double(h.n + k) / h.ticks, 1.0)), to, h.up, h.side, h.flat_for) : h.own);
+    }
+    const auto touches = [&](V off) {
+        int count = 0;
+        for (const Frame &there : next) count += !room_for(actor, grip.thing, matrix_of(Frame{there.at + turned(here.turn, off), there.turn, 1} * in_grip), 0.008);
+        return count;
+    };
+    const int left = putting ? h.ticks - h.n : 1000; // The touch itself is where the flow has it.
+    V aside;
+    if (h.on && left > int(next.size())) {
+        int fewest = touches(aside);
+        const double in = i == 0 ? -1 : 1;
+        for (const double far_off : {0.04, 0.08, 0.12, 0.16, 0.22, 0.3})
+            for (const V way_off : {V{0, 1, 0}, V{in, 0, 0}, V{-in, 0, 0}, V{0, 0, 1}, V{0, 0, -1}, V{0.7 * in, 0.7, 0}, V{0, 0.7, 0.7}, V{0, 0.7, -0.7}}) {
+                if (fewest == 0) break;
+                if (const int count = touches(way_off * far_off); count < fewest) {
+                    fewest = count;
+                    aside = way_off * far_off;
+                }
+            }
+    }
+    const V missing = aside - h.dodge;
+    const double fastest = length(aside) > length(h.dodge) ? 0.025 : 0.01;
+    h.dodge = h.dodge + missing * std::min(1.0, fastest / std::max(length(missing), 1e-9));
+    if (left < int(next.size())) h.dodge = h.dodge * (double(left) / next.size());
+    const Frame at = here * Frame{h.own.at + h.dodge, h.own.turn, 1};
+    const animation::HandTarget target{{at.at.x, at.at.y, at.at.z}, at.turn};
+    if (h.on) (void)animation.move_grip(f.animator, Hand(i), target);
+    else (void)animation.reach(f.animator, Hand(i), target, known || f.fresh ? 0 : 0.25);
+    h.on = true;
+    h.contact = putting;
+    h.serial = grip.serial;
+    h.thing = grip.thing;
+    h.held = grip.held_serial;
+    h.at = at;
+
+    if (!known) shown_.erase(grip.thing);
+    auto &s = shown(grip.thing);
+    const auto &arm = body.rig->arm(Hand(i));
+    const auto joint = (*body.rig->rig()->rest_pose())[arm.hand];
+    s.base = f.animator;
+    s.joint = body.rig->rig()->joint_name(arm.hand);
+    h.settled = std::min(h.settled + 1, 12);
+    const double size = body.model.scale * frame_of(joint).scale;
+    s.in = Frame{V{arm.palm[0], arm.palm[1], arm.palm[2]} * size, arm.grip, 1} * mix(h.lay, in_grip, ease(h.settled / 12.0));
+    if (s.fresh) s.was = s.in;
+    s.fresh = false;
+}
+
 void InteractionFigures::tick() {
     for (const auto &actor : run_.interactions()->actors())
-        if (actor.body.object || actor.hands.object) figures_.try_emplace(actor.entity);
+        if (actor.body.object || actor.hands.object || actor.holding[0] || actor.holding[1]) figures_.try_emplace(actor.entity);
+    for (auto &[thing, s] : shown_) s.there = false;
     for (auto it = figures_.begin(); it != figures_.end();) {
         draw(it->first, it->second);
         it = it->second.idle() ? figures_.erase(it) : std::next(it);
     }
+    std::erase_if(shown_, [](const auto &entry) { return !entry.second.there; });
 }
 
 std::array<bool, 2> InteractionFigures::feet_down(EntityId character) const {
@@ -282,6 +640,10 @@ std::array<bool, 2> InteractionFigures::feet_down(EntityId character) const {
 
 void InteractionFigures::draw(EntityId actor, Figure &f) {
     auto &animation = run_.animation();
+    if (run_.game()->player() == actor) {
+        before_eyes(actor, f, run_.interactions()->picture(actor));
+        return;
+    }
     if (!f.animator) {
         f.animator = animated_entity(run_.scene(), actor);
         if (!f.animator || !animation.contains(f.animator)) { f = {}; return; } // Spawned since the last frame, or nothing to see.
@@ -335,6 +697,10 @@ void InteractionFigures::draw(EntityId actor, Figure &f) {
     for (std::size_t i = 0; body.rig && i < 2; ++i) {
         const auto &grip = picture.hands[i];
         auto &h = f.hands[i];
+        if (grip.thing && body.legs) {
+            carry(actor, f, i, picture);
+            continue;
+        }
         if (!grip.on || (!grip.contact && !body.legs)) {
             if (h.on) (void)animation.release_hand(f.animator, Hand(i), 0.25);
             h = {};
@@ -348,8 +714,14 @@ void InteractionFigures::draw(EntityId actor, Figure &f) {
         }
         if (h.on && h.serial == grip.serial && h.contact == grip.contact) (void)animation.move_grip(f.animator, Hand(i), target);
         else (void)animation.reach(f.animator, Hand(i), target, 0.25);
-        h = {true, grip.contact, grip.serial};
+        h = {};
+        h.on = true;
+        h.contact = grip.contact;
+        h.serial = grip.serial;
+        h.at = {{target.point[0], target.point[1], target.point[2]}, target.rotation.value_or(Q{0, 0, 0, 1}), 1};
     }
+    f.fresh = false;
+    f.was = here;
 
     // ---- The feet ----
     if (!body.legs) { f.held = picture.held; return; }
@@ -417,7 +789,7 @@ void InteractionFigures::draw(EntityId actor, Figure &f) {
             }
         }
         // How far behind a foot will be in a moment: from about 0.4 m the leg does not reach the floor any more.
-        const Frame soon = frame_of(run_.interactions()->place_in(actor, 6));
+        const Frame soon = frame_of(run_.interactions()->place_in(actor, 8));
         const auto behind = [&](std::size_t i) { return std::max(flat(f.feet[i].at - soon.at) - 0.28, 0.0); };
         const std::size_t other = f.feet[0].ticks ? 1 : 0;
         if (!stepping || (free && !f.feet[other].ticks && behind(other) > 0)) {

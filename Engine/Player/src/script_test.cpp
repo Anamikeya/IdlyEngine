@@ -1001,7 +1001,19 @@ private:
             v.mistake = no_object(*run().interactions(), scene(), check.entity);
             return v;
         }
-        v = state_value(check, id, "the object \"" + check.entity + "\"");
+        const auto key_of = [&](EntityId other) {
+            const auto view = scene().view(other);
+            const auto *interact = view ? view->get<InteractComponent>() : nullptr;
+            return interact ? interact->key : std::string();
+        };
+        const auto data = things.data(id);
+        const bool can_be_held = data && data->carry(assets::ObjectCarry::Where::Hand);
+        const std::string whose = "the object \"" + check.entity + "\"";
+        if (can_be_held && check.name == "held") v = compare_word(check, Json(things.held(id).has_value()));
+        else if (can_be_held && check.name == "place") { // Of the object it lies on or in: "drawer inside".
+            const auto in = things.lies_in(id);
+            v = compare_word(check, in && !in->place.empty() ? Json(key_of(in->object) + " " + in->place) : Json());
+        } else v = state_value(check, id, whose, can_be_held ? std::vector<std::string>{"held", "place"} : std::vector<std::string>{});
         if (v.mistake.empty() && !v.met && run().game()) v.actual += refused_text(run().game()->controlled());
         return v;
     }
@@ -1015,6 +1027,11 @@ private:
         if (!id) return v;
         const auto now = run().interactions()->actor(*id);
         const auto text = [](const std::string &s) { return s.empty() ? Json() : Json(s); };
+        const auto in_hand = [&](EntityId thing) {
+            const auto view = thing ? scene().view(thing) : std::nullopt;
+            const auto *interact = view ? view->get<InteractComponent>() : nullptr;
+            return !thing ? Json() : Json(interact && !interact->key.empty() ? interact->key : scene().inspect(thing)->name);
+        };
         const auto step = [](const gameplay::InteractionActivity &a) { return a.object ? Json(gameplay::to_string(a.step)) : Json(); };
         // What the list on the screen has: the played character's alone.
         if (check.name == "target" || check.name == "marked" || check.name == "way_out") {
@@ -1030,6 +1047,7 @@ private:
         }
         const std::map<std::string, Json> fields{{"posture", now.posture}, {"action", text(now.body.action)}, {"object", text(now.body.key)}, {"step", step(now.body)},
                                                  {"hands_action", text(now.hands.action)}, {"hands_object", text(now.hands.key)}, {"hands_step", step(now.hands)},
+                                                 {"left_hand", in_hand(now.holding[0])}, {"right_hand", in_hand(now.holding[1])},
                                                  {"refused", now.last ? Json() : Json(gameplay::to_string(now.last.refusal))}};
         if (const auto field = fields.find(check.name); field != fields.end()) v = compare_word(check, field->second);
         else {

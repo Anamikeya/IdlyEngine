@@ -283,6 +283,9 @@ public:
 	Result<void> reach(std::uint64_t entity, Hand hand, const HandTarget& grip, double blend = 0.25);
 	// The grip now, for one that moves, as a drawer's: given each tick before update(). InvalidState when the hand does not reach.
 	Result<void> move_grip(std::uint64_t entity, Hand hand, const HandTarget& grip);
+	// Where the clips alone had the grip's frame of a reaching hand in the newest pose, in the model: what a hand that carries
+	// something swings along with. Nothing for a hand that does not reach, or before its first pose.
+	[[nodiscard]] std::optional<HandTarget> hand_in_clips(std::uint64_t entity, Hand hand) const;
 	// Gives the hand back to the clips. Meanwhile it stays where the last update() posed it on the character, and follows the
 	// grip no longer. One that no update() has posed yet is the clips' at once.
 	Result<void> release_hand(std::uint64_t entity, Hand hand, double blend = 0.2);

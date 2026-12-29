@@ -890,6 +890,7 @@ struct Reach {
 	// frame, never was where the hand is.
 	Aim aim, seen;
 	double miss = 0; // World metres from the palm to the grip in that pose.
+	std::optional<HandTarget> in_clips; // The grip's frame in the model before this moved it.
 };
 
 struct Instance {
@@ -1492,6 +1493,7 @@ struct AnimationSystem::Impl {
 			const JointMatrix shoulder = matrix(arm.upper), elbow = matrix(arm.fore), wrist = matrix(arm.hand);
 			const Vec s = position_of(shoulder), e = position_of(elbow), w = position_of(wrist);
 			const double size = scale_of(wrist);
+			r.in_clips = HandTarget{apply(wrist, arm.palm, 1), normalized(detail::multiply(rotation_of(wrist), arm.grip))};
 			// Released, the hand stays at a place on the character.
 			const Vec grip = r.releasing ? r.grip.point : apply(*to_model, r.grip.point, 1);
 			const auto given = r.grip.rotation
@@ -2333,6 +2335,16 @@ Result<void> AnimationSystem::move_grip(std::uint64_t entity, Hand hand, const H
 	r.grip = grip;
 	inst->dirty = true;
 	return {};
+}
+
+std::optional<HandTarget> AnimationSystem::hand_in_clips(std::uint64_t entity, Hand hand) const
+{
+	const auto* inst = impl_->find(entity);
+	if (!inst) {
+		return std::nullopt;
+	}
+	const auto& r = inst->reaches[static_cast<std::size_t>(hand)];
+	return r.active ? r.in_clips : std::nullopt;
 }
 
 Result<void> AnimationSystem::release_hand(std::uint64_t entity, Hand hand, double blend)

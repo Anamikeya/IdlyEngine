@@ -81,6 +81,12 @@ const std::string to_switch = "go 1.35 0.9\ngo 2.5 0.55\nlook 3.2 0.55\n", to_do
 const std::string through_the_door = to_switch + "press Interact\ndone\n" + to_door + "press Interact\ndone\ngo 4.7 1.5\ngo 4.7 2.45\ngo 4.0 2.45\nlook 3.9 1.9\npress Interact\ndone\nwait 10\npress Interact\ndone\ngo 4.7 2.45\ngo 4.7 1.5\ngo 4.0 1.35\nlook 4.0 1.9\npress Interact\ndone\n" +
 	to_switch + "press Interact\ndone\n";
 
+// With the folder in the hand (slice 3a): from the sideboard all the way round and back to it; and from there into the drawer, shut
+// in it, found again and put on the table.
+const std::string to_folder = "go 1.6 -1.4\nlook 1.6 -2.3\npress Interact\ndone\n";
+const std::string round_with_folder = to_folder + whole_round + "go 1.6 -1.4\nlook 1.6 -2.3\npress PutDown\ndone\n";
+const std::string in_the_drawer = to_folder + to_drawer + "press Interact\ndone\npress PutDown\ndone\n" + "press InteractNext\nwait 2\npress Interact\ndone\npress Interact\ndone\npress InteractNext\nwait 2\npress Interact\ndone\npress Interact\ndone\n" + "go -1.4 1.2\ngo 0.45 0.7\nlook 0.45 -0.4\npress PutDown\ndone\nwait 30\n";
+
 const std::string through_own_eyes = "press View\nwait 5\n";
 
 // A point of a joint as it would be drawn: the pose under the entity's transform.
@@ -149,7 +155,9 @@ std::vector<Solid> chair_parts(double z)
 }
 std::vector<Solid> chest_parts(double drawer)
 {
-	return {{"chest", {-3.2, 0, -1.3}, {-2.75, 0.85, -0.5}}, {"chest top", {-3.21, 1.09, -1.32}, {-2.72, 1.12, -0.48}}, {"drawer", {-3.15 + drawer, 0.86, -1.265}, {-2.75 + drawer, 1.08, -0.535}},
+	return {{"chest", {-3.2, 0, -1.3}, {-2.75, 0.85, -0.5}}, {"chest top", {-3.21, 1.09, -1.32}, {-2.745, 1.12, -0.48}}, {"drawer", {-2.77 + drawer, 0.86, -1.265}, {-2.75 + drawer, 1.08, -0.535}},
+		{"drawer", {-3.15 + drawer, 0.86, -1.25}, {-2.77 + drawer, 1.025, -0.55}}, {"drawer", {-3.15 + drawer, 0.88, -1.25}, {-3.14 + drawer, 1.04, -0.55}},
+		{"drawer", {-3.15 + drawer, 0.88, -1.25}, {-2.77 + drawer, 1.04, -1.24}}, {"drawer", {-3.15 + drawer, 0.88, -0.56}, {-2.77 + drawer, 1.04, -0.55}},
 		{"handle", {-2.712 + drawer, 0.971, -1.0}, {-2.698 + drawer, 0.989, -0.8}}};
 }
 
@@ -252,16 +260,26 @@ ENGINE_TEST(feet_stand_on_the_held_point_from_three_places)
 // door on both its sides, switch.
 ENGINE_TEST(the_palm_stays_on_its_grip_while_things_move)
 {
-	for (const auto& [round, kinds] : {std::pair{whole_round, 4u}, std::pair{through_the_door, 6u}}) {
+	for (const auto& [round, kinds] : {std::pair{whole_round, 4u}, std::pair{round_with_folder, 7u}, std::pair{in_the_drawer, 7u}, std::pair{through_the_door, 6u}, std::pair{to_folder + through_the_door, 6u}}) {
 		for (const int ticks : {1, 3}) {
 			std::map<std::string, std::pair<double, int>> worst; // By what is held and by which hand: metres, frames.
 			// A frame of 3 ticks shows every third one: begun a tick later and two, the runs show them all.
 			for (int late = 0; late < ticks; ++late) {
 				auto person = play(round);
+				int carried = 0; // Ticks it has been in the hand.
 				for (int frame = 0; frame < 6000 && !person->finished(); ++frame) {
 					const int now = frame < late ? 1 : ticks;
 					person->frame(person->input(now), now);
 					const auto r = person->report();
+					carried = r.folder_held ? carried + now : 0;
+					if (carried > 0) {
+						const auto folder = person->game().run().view().drawn_world(person->named("Folder"));
+						ENGINE_REQUIRE(folder.has_value());
+						auto& w = worst["the folder, all the while it is held"];
+						const P at = palm(*person, 0);
+						w.first = std::max(w.first, std::min({apart(at, moved(folder->matrix, {0, 0, 0.13})), apart(at, moved(folder->matrix, {0.09, 0, 0})), apart(at, moved(folder->matrix, {-0.09, 0, 0}))}));
+						++w.second;
+					}
 					for (std::size_t hand = 0; hand < 2; ++hand) {
 						if (!r.touching[hand]) {
 							continue;
@@ -274,6 +292,14 @@ ENGINE_TEST(the_palm_stays_on_its_grip_while_things_move)
 						} else if (r.object == "chair") {
 							const P at = where(*person, "Chair");
 							grip = {at[0], at[1] + 0.86, at[2] + 0.205};
+						} else if (r.object == "folder") {
+							// Pressed on its near edge, wherever it lies and whichever side of it that is.
+							const auto folder = person->game().run().view().drawn_world(person->named("Folder"));
+							ENGINE_REQUIRE(folder.has_value());
+							const P near_edge = moved(folder->matrix, {0, 0, 0.13}), side_edge = moved(folder->matrix, {0.09, 0, 0}), far_side = moved(folder->matrix, {-0.09, 0, 0});
+							const P at = palm(*person, hand);
+							grip = apart(at, near_edge) < apart(at, side_edge) ? near_edge : side_edge;
+							grip = apart(at, far_side) < apart(at, grip) ? far_side : grip;
 						} else if (r.object == "switch") {
 							grip = {3.09, 1.15, 0.48};
 						} else {
@@ -329,8 +355,9 @@ std::pair<std::map<std::string, double>, std::map<std::string, double>> largest_
 // No joint further in a tick than 1.5 times the largest step inside the clips, beside what the body's own step and turn gives it.
 ENGINE_TEST(no_joint_jumps_in_any_action)
 {
-	for (const bool door : {false, true}) {
-		auto person = play(door ? through_the_door : whole_round);
+	for (const auto& round : {whole_round, through_the_door, round_with_folder, in_the_drawer, to_folder + through_the_door}) {
+		const bool door = round != whole_round;
+		auto person = play(round);
 		auto& run = person->game().run();
 		const auto player = person->named("Player");
 		const auto clips = run.view().clip_set(player);
@@ -393,7 +420,7 @@ ENGINE_TEST(no_joint_jumps_in_any_action)
 			body_before = body->matrix;
 		}
 		fine(*person);
-		ENGINE_CHECK(worst.size() >= (door ? 4u : 6u));
+		ENGINE_CHECK(worst.size() >= (round == whole_round || round == round_with_folder ? 6u : round == through_the_door || round == in_the_drawer ? 4u : 3u));
 		for (const bool leg : {false, true}) {
 			for (const auto& [name, w] : leg ? worst_leg : worst) {
 				std::printf("no pop, %s: %-22s %.2f times %.1f mm: %s moved %.1f mm, the body %.1f (%s)\n", leg ? "legs" : "rest", name.c_str(), w.share,
@@ -407,7 +434,7 @@ ENGINE_TEST(no_joint_jumps_in_any_action)
 // A foot that stands does not slide.
 ENGINE_TEST(standing_feet_do_not_slide)
 {
-	for (const auto& round : {whole_round, through_the_door}) {
+	for (const auto& round : {whole_round, through_the_door, round_with_folder}) {
 	auto person = play(round);
 	std::array<P, 2> before{};
 	std::array<bool, 2> stood{};
@@ -605,6 +632,7 @@ ENGINE_TEST(legs_go_through_neither_chair_nor_table)
 {
 	const std::string in_and_out = "press Interact\ndone\nwait 20\npress Interact\ndone\n", pulled = "look 0 0\npress InteractNext\nwait 2\npress Interact\ndone\nwait 10\n";
 	const std::vector<std::pair<std::string, std::string>> ways{
+		{"chair in, with the folder", to_folder + "go 1.35 0.9\ngo 0.3 1.5\nlook 0 0\n" + in_and_out},
 		{"chair in, from behind on the right", "go 0.3 1.5\nlook 0 0\n" + in_and_out},
 		{"chair in, from behind on the left", "go 1.35 1.4\ngo -0.4 1.4\nlook 0 0\n" + in_and_out},
 		{"chair in, from the right", "go 0.9 1.1\nlook 0 0\n" + in_and_out},
@@ -658,6 +686,80 @@ ENGINE_TEST(legs_go_through_neither_chair_nor_table)
 	ENGINE_CHECK(worst < 0.01);
 }
 
+// The folder goes through no furniture, seen from outside and through one's own eyes, and not through the legs of who carries it.
+ENGINE_TEST(the_folder_goes_through_nothing)
+{
+	// The door's, in its own space: the hinge is its zero.
+	const std::vector<Solid> leaf{{"door", {0.01, 0.01, -0.02}, {0.97, 2.04, 0.02}}, {"door handle", {0.802, 0.991, -0.078}, {0.928, 1.009, -0.02}}, {"door handle", {0.802, 0.991, 0.02}, {0.928, 1.009, 0.078}}};
+	for (const bool first_person : {false, true}) {
+		for (const auto& round : {round_with_folder, in_the_drawer, to_folder + through_the_door}) {
+			auto person = play((first_person ? through_own_eyes : "") + round);
+			std::map<std::string, std::pair<double, std::string>> deepest; // By what it is in: metres, and when.
+			double leg = 1;
+			std::string leg_when;
+			int ticks = 0;
+			for (int tick = 0; tick < 6000 && !person->finished(); ++tick) {
+				person->frame(person->input(), 1, false);
+				const auto r = person->report();
+				const auto folder = person->game().run().view().drawn_world(person->named("Folder")); // In the hand, or before the eyes.
+				ENGINE_REQUIRE(folder.has_value());
+				std::vector<Solid> all{{"sideboard", {1.0, 0, -2.6}, {2.2, 0.80, -2.2}}, {"floor", {-3.2, -0.2, -2.6}, {3.2, 0, 2.6}}, {"back wall", {-3.4, 0, -2.8}, {3.4, 2.5, -2.6}}, {"left wall", {-3.4, 0, -2.6}, {-3.2, 2.5, 2.6}},
+					{"front wall", {-3.4, 0, 2.6}, {3.4, 2.5, 2.8}}, {"right wall", {3.2, 0, -2.6}, {3.4, 2.5, 0.9}}, {"right wall", {3.2, 0, 1.925}, {3.4, 2.5, 3.1}}, {"lintel", {3.2, 2.06, 0.9}, {3.4, 2.5, 1.925}},
+					{"hall floor", {3.4, -0.2, 0.1}, {5.8, 0, 3.1}}, {"hall wall", {3.4, 0, 0.1}, {5.8, 2.5, 0.3}}, {"hall wall", {3.4, 0, 2.9}, {5.8, 2.5, 3.1}}, {"hall wall", {5.6, 0, 0.3}, {5.8, 2.5, 2.9}},
+					{"chest side", {-3.2, 0.85, -1.3}, {-2.75, 1.09, -1.27}}, {"chest side", {-3.2, 0.85, -0.53}, {-2.75, 1.09, -0.5}},
+					{"lamp", {2.8375, 0, -2.2625}, {2.8625, 1.55, -2.2375}}, {"lamp", {2.71, 0, -2.39}, {2.99, 0.03, -2.11}}, {"lamp", {2.7, 1.42, -2.4}, {3.0, 1.68, -2.1}}, {"hall lamp", {4.45, 1.92, 1.45}, {4.75, 2.5, 1.75}}};
+				const P cup = where(*person, "Cup");
+				all.push_back({"cup", {cup[0] - 0.035, cup[1] - 0.05, cup[2] - 0.035}, {cup[0] + 0.07, cup[1] + 0.05, cup[2] + 0.035}});
+				for (const auto& more : {table_parts(), chair_parts(r.chair), chest_parts(r.drawer)}) all.insert(all.end(), more.begin(), more.end());
+				const auto hung = person->game().run().scene().world_transform(person->named("Leaf"));
+				ENGINE_REQUIRE(hung.has_value());
+				std::array<P, 6> legs{};
+				const bool carried = r.folder_held && !first_person;
+				if (carried) {
+					legs = {joint_point(*person, "DEF-thigh.L"), joint_point(*person, "DEF-shin.L"), joint_point(*person, "DEF-foot.L"), joint_point(*person, "DEF-thigh.R"), joint_point(*person, "DEF-shin.R"), joint_point(*person, "DEF-foot.R")};
+				}
+				ticks += r.folder_held;
+				for (double u = -1; u <= 1; u += 0.125) {
+					for (double v = -1; v <= 1; v += 0.125) {
+						const P p = moved(folder->matrix, {0.115 * u, 0, 0.155 * v});
+						const auto look = [&](const P& at, const Solid& box) {
+							auto& [most, when] = deepest[box.name];
+							if (const double in = -off_box(at, box); in > most) {
+								most = in;
+								when = r.action + " / " + r.step + ", tick " + std::to_string(tick);
+							}
+						};
+						for (const auto& box : all) look(p, box);
+						const P on_leaf = local_to(hung->matrix, p);
+						for (const auto& box : leaf) look(on_leaf, box);
+						for (std::size_t i = 0; carried && i < 6; ++i) {
+							if (i == 2 || i == 5) continue;
+							if (const double off = off_segment(p, legs[i], legs[i + 1]); off < leg) {
+								leg = off;
+								leg_when = r.action + " / " + r.step + ", tick " + std::to_string(tick);
+							}
+						}
+					}
+				}
+			}
+			fine(*person);
+			const char* where_to = round == in_the_drawer ? "into the drawer" : round == round_with_folder ? "all the way round" : "through the door";
+			ENGINE_CHECK(ticks > (round == in_the_drawer ? 600 : 1000));
+			double most = 0;
+			for (const auto& [name, in] : deepest) {
+				most = std::max(most, in.first);
+				if (in.first > 0) std::printf("folder, %s person, %s: %.1f mm inside the %s (%s)\n", first_person ? "first" : "third", where_to, in.first * 1000, name.c_str(), in.second.c_str());
+			}
+			std::printf("folder, %s person, %s: %.1f mm at most inside the furniture, over %d ticks\n", first_person ? "first" : "third", where_to, most * 1000, ticks);
+			ENGINE_CHECK(most < 0.01);
+			if (!first_person) {
+				std::printf("folder: never nearer to the bones of a leg than %.1f mm (%s)\n", leg * 1000, leg_when.c_str());
+				ENGINE_CHECK(leg > 0.07);
+			}
+		}
+	}
+}
+
 // The use key pressed while the person still walks: it goes through and is not left at once, with keys, a pad and the screen.
 // The push goes on for two seconds after they sit; only a new one gets them up.
 ENGINE_TEST(use_pressed_while_walking_goes_through)
@@ -694,6 +796,7 @@ ENGINE_TEST(every_action_can_be_left)
 		{"drawer", to_drawer + "press Interact\nwait 25\npush 1 0\nwait 4\npush 0 0\nwait 40\n"},
 		{"door", "go 1.35 1.2\ngo 2.0 1.2\nlook 3.3 1.3\npress Interact\nwait 25\npush -1 0\nwait 4\npush 0 0\nwait 40\n"},
 		{"switch", "go 1.35 0.9\ngo 1.9 0.55\nlook 3.2 0.55\npress Interact\nwait 25\npush -1 0\nwait 4\npush 0 0\nwait 40\n"},
+		{"folder", "go 1.4 -1.2\nlook 1.6 -2.3\npress Interact\nwait 25\npush -1 0\nwait 4\npush 0 0\nwait 40\n"},
 		{"table", "go 1.5 -0.4\nlook 0.7 -0.4\npress Interact\nwait 30\npush 0 -1\nwait 4\npush 0 0\nwait 40\n"},
 	};
 	for (const auto& [name, plan] : approaches) {
@@ -707,7 +810,7 @@ ENGINE_TEST(every_action_can_be_left)
 		if (!r.action.empty()) std::fprintf(stderr, "%s goes on: %s / %s\n", name.c_str(), r.action.c_str(), r.step.c_str());
 		ENGINE_CHECK(began);
 		ENGINE_CHECK(r.action.empty());
-		ENGINE_CHECK(!r.chair_out && !r.drawer_open && !r.door_open && !r.light);
+		ENGINE_CHECK(!r.chair_out && !r.drawer_open && !r.door_open && !r.light && !r.folder_held);
 		const auto status = person->game().game()->character_status(person->named("Player"));
 		ENGINE_REQUIRE(status.has_value());
 		ENGINE_CHECK(status->control == gameplay::CharacterControl::Free);
@@ -870,7 +973,7 @@ ENGINE_TEST(leaving_at_any_moment_shows_no_jump_and_leaves_the_thing_right)
 ENGINE_TEST(the_hints_say_something_at_every_moment)
 {
 	for (const bool first_person : {false, true}) {
-		auto person = play((first_person ? through_own_eyes : "") + whole_round);
+		auto person = play((first_person ? through_own_eyes : "") + round_with_folder);
 		int silent = 0;
 		std::string when;
 		std::map<std::string, int> said;
@@ -946,8 +1049,8 @@ ENGINE_TEST(the_same_input_gives_the_same_state)
 	std::vector<gameplay::InputFrame> inputs;
 	std::string first;
 	{
-		auto person = in_view(whole_round + through_the_door);
-		while (!person->finished() && inputs.size() < 4000) {
+		auto person = in_view(whole_round + through_the_door + in_the_drawer);
+		while (!person->finished() && inputs.size() < 5000) {
 			inputs.push_back(person->input(3));
 			person->frame(inputs.back(), 3, true);
 		}
@@ -989,7 +1092,7 @@ ENGINE_TEST(the_same_input_gives_the_same_state)
 // The view key keeps everything: where the person is, what is open, what is lit, standing and seated, both ways.
 ENGINE_TEST(the_other_view_keeps_everything)
 {
-	auto person = play(to_switch + "press Interact\ndone\n" + to_drawer + "press Interact\ndone\npress View\nwait 5\npress View\nwait 5\n" + "go -1.4 1.2\ngo -0.2 1.4\nlook 0 0\npress Interact\ndone\nwait 5\npress View\nwait 20\npress View\nwait 20\npress View\nwait 20\npress Interact\ndone\n");
+	auto person = play(to_switch + "press Interact\ndone\n" + to_folder + to_drawer + "press Interact\ndone\npress View\nwait 5\npress View\nwait 5\n" + "go -1.4 1.2\ngo -0.2 1.4\nlook 0 0\npress Interact\ndone\nwait 5\npress View\nwait 20\npress View\nwait 20\npress View\nwait 20\npress Interact\ndone\n");
 	ProofReport before;
 	std::string scene = person->game().scene_name();
 	int switches = 0;
@@ -1000,7 +1103,7 @@ ENGINE_TEST(the_other_view_keeps_everything)
 		scene = person->game().scene_name();
 		++switches;
 		const auto after = person->report();
-		ENGINE_CHECK(after.drawer_open && after.light);
+		ENGINE_CHECK(after.drawer_open && after.light && after.folder_held);
 		ENGINE_CHECK_EQ(after.posture, before.posture);
 		ENGINE_CHECK_EQ(after.chair_out, before.chair_out);
 		ENGINE_CHECK_NEAR(after.chair, before.chair, 1e-6);
@@ -1016,7 +1119,7 @@ ENGINE_TEST(the_other_view_keeps_everything)
 	ENGINE_REQUIRE(static_cast<bool>(person->game().choose(Choice::Restart)));
 	person->frame({}, 1);
 	const auto fresh = person->report();
-	ENGINE_CHECK(!fresh.drawer_open && !fresh.light && !fresh.chair_out);
+	ENGINE_CHECK(!fresh.drawer_open && !fresh.light && !fresh.chair_out && !fresh.folder_held);
 }
 
 // First person: while the engine turns the person and the mouse moves too, the drawn view goes round evenly at any frame rate.

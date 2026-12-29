@@ -222,6 +222,7 @@ InputBindings InputBindings::shooter_defaults()
 		{"Interact", {key(code::e), pad(3)}},
 		{"Shoulder", {key(code::q), pad(5)}},
 		{"InteractNext", {key(258), pad(4)}}, // Tab, left bumper: another line of what can be done (Milestone 14).
+		{"PutDown", {key(71)}},          // What the hand holds; the pad's X is Reload here.
 	};
 	b.axes = {
 		{"move_x", {key(code::a, -1), key(code::d), stick(0)}},

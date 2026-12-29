@@ -20,8 +20,9 @@ line has the key in front. In the middle of an action the list says what is bein
 | W A S D | left stick | walk |
 | Mouse | right stick | look round |
 | Shift | press the left stick | walk faster |
-| E | Y | do the marked line: sit down (the chair is pulled out first), sit on the table, open or close the drawer or the door, turn the light on or off. Seated: stand up |
+| E | Y | do the marked line: sit down (the chair is pulled out first), sit on the table, open or close the drawer or the door, turn the light on or off, take the folder. Seated: stand up |
 | Tab | left shoulder button | mark the next line, when there is more than one: pull the chair out or push it in without sitting down |
+| G | X | put down what is in the hand, on the place you look at |
 | V | Back | the other view: from outside, or through your own eyes. Also while seated |
 | Q | right shoulder button | the camera over the other shoulder (from outside only) |
 | Esc | none | pause, settings, quit |
@@ -29,7 +30,15 @@ line has the key in front. In the middle of an action the list says what is bein
 About ten minutes, in this order: walk to the switch, E; to the door, E, and go through; turn round and shut it from the hall, E, and come back. Then the chair, E; look about seated; E or a step to get up; Tab and E to push the chair in.
 Walk to a free edge of the table, E; the edge with the cup is grey and says that something is in the way. Go to the chest, E and E again. Then V, and all of it once more.
 
-**The folder** stays on the sideboard: taking things comes back with slice 3a.
+**The folder** lies on the sideboard, the long low one at the wall behind the table (slice 3a). Walk up to it, E: it is in your left hand and goes everywhere with you. Then:
+
+1. To the chest, E: the drawer opens with the other hand. G: the folder goes into it. Tab marks "Close the drawer", E shuts it; the folder is gone from the list. Open it again and take it out.
+2. To the table, G: it lies where you look. Sit down with it (E), G puts it on the table before you, E takes it again; E once more, with nothing to take, stands up.
+3. Sit on the table's free edge with it; go through the door with it.
+4. V, and the same through your own eyes: the folder is low on the left, and goes where you look.
+
+With the folder in the left hand the light switch says "The hands are full": its file asks for the left hand, whose finger its point is measured for.
+G where there is nothing to put it on does nothing. What to look at: whether the arm swings as you walk, whether the folder goes through the table, the chair or your legs, and how it gets over the drawer's front. Pictures: `docs/evidence/m14-hands/`.
 
 **Leaving.** Press E again, or let go of W and press it anew. On the way to something, and until the hand has arrived, you stop at once and nothing has changed. Once the hand has the chair, the drawer or the door, that is finished
 first: about a second for the chair, longer for the door, which takes 2 s to turn. While you sit down you get up again from where you are. A second E within a quarter of a second does nothing, so a double press does not stop what it began.
@@ -90,7 +99,7 @@ The folder stays in the hand walking, at the drawer and seated beside the chair,
 
 1. **Fingers do not close,** neither on the handle, the rail nor the folder. The fingers of `PickUp_Table` stay half open over the handle.
 2. **Stepping up looks heavy.** There are no clips for turning on the spot or stepping back or sideways, so the driver places the feet itself while the idle clip goes on above: knees well bent, a wide stance, stiff hips. Pulling the chair and the drawer has this too.
-3. **The arm with the folder is stiff.** It is held at one place beside the leg and does not swing. Lifting the folder over the table's edge puts the elbow high out to the side. Seated, the open hand lies flat against the folder and holds nothing.
+3. **The arm with the folder is stiff** (in 1c; since 3a it swings with the walk, `docs/evidence/m14-hands/`). It is held at one place beside the leg and does not swing. Lifting the folder over the table's edge puts the elbow high out to the side. Seated, the open hand lies flat against the folder and holds nothing.
 4. **Sitting on the table** is `Sitting_Enter` lifted by 28.5 cm: the feet leave the floor at an even pace, without a push from the hands.
 5. **The chair slides** under a seated person, moved by nobody's hands.
 6. **First person has no body and no hands** (plan 2.6): handle, drawer and chair move by themselves, and the folder is a flat red shape in the lower left corner, hard to know for a folder, with a shadow but no person. Sitting down it floats to the table by itself.

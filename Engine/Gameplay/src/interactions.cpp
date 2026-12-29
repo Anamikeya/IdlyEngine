@@ -44,6 +44,20 @@ constexpr double up_from = 0.285, up_for = 0.431, down_from = 0.194, down_for = 
 constexpr int wait_ticks = 120;       // 2 s a part waits for somebody in its way, before it goes back.
 constexpr double to_a_side = 0.12;    // m a grip is to the left or right before the hand of that side takes it.
 constexpr double level = 0.35;        // m a free place may be above or below the floor somebody came from.
+// Taking and putting (slice 3a). The grip is before the shoulder of its hand, at the distance the reaching clips look right.
+constexpr double before_shoulder = 0.08, arms_length = 0.54, arms_shortest = 0.40, arms_step = 0.07;
+constexpr double takes_from = 0.8;    // m from the feet to a grip, at most, for a standing `take` or `put` that does not say.
+constexpr int put_ticks = 48;         // From the start of a `put` to its touch: the hand carries the thing over an edge first.
+constexpr double beside_body = 0.35, beside_height = 0.8; // Where the scene has a thing that is held, from the feet.
+constexpr double spot_step = 0.05;    // m between the spots a place is searched by.
+constexpr std::size_t spots_walked_to = 6; // For so many free spots of a turn a place to stand is looked for.
+constexpr double looked_at = 0.65;    // m before the feet is where somebody seen from outside looks.
+constexpr double looked_past = 0.75;  // m across the ground a place may be from there.
+constexpr double place_reach = 1.9;   // m a place may be from the feet: as far as the chooser looks.
+constexpr double put_cone = 0.80;     // The cosine of how far beside a first person's look a place may be.
+constexpr double moved_since = 0.03;  // m a thing may have moved while the hand was on its way.
+constexpr float chest = 1.25f;        // m above the feet: from there to a grip nothing may be in the way.
+constexpr float standing_eyes = 1.55f;
 
 double shorter(double angle) { return std::remainder(angle, whole_turn); }
 double flat(PVec3 a, PVec3 b) { return std::hypot(double(a.x) - double(b.x), double(a.z) - double(b.z)); }
@@ -120,6 +134,13 @@ struct Interactions::Impl {
 
 	enum class Out : std::uint8_t { Clip, Walk, Settle }; // What Leave is at.
 
+	// A free spot of a place.
+	struct Spot {
+		EntityId object = 0, part = 0; // The entity of the part.
+		std::string place, part_name;
+		PartOffset local;    // The thing's place on the part.
+		PartOffset world;
+	};
 	// One action being done.
 	struct Activity {
 		std::uint64_t request = 0;
@@ -147,6 +168,20 @@ struct Interactions::Impl {
 		// Leave.
 		Out out = Out::Clip;
 		std::optional<CharacterPlace> to;
+		// Taking and putting.
+		std::optional<CharacterPlace> own_stand; // Where one stands for it: found for the grip, not a point of the file.
+		std::size_t hand = 0;                    // That takes it or has it.
+		int quarter = 0;
+		PartOffset grip;     // World: where the palm is to be at the touch.
+		std::optional<Spot> spot; // Where it is put.
+		bool handed = false; // It has changed hands.
+		int lead = 0;        // Ticks before its clip begins.
+	};
+	struct Held {
+		EntityId actor = 0;
+		std::size_t hand = 0;
+		int quarter = 0;
+		std::uint64_t serial = 0;
 	};
 
 	struct Glide {
@@ -172,7 +207,10 @@ struct Interactions::Impl {
 		Glide glide;
 		InteractionPicture::Clip clip, upper;
 		std::array<std::uint64_t, 2> grip_serial{};
+		std::array<EntityId, 2> holding{}; // By hand.
+		CharacterPlace last_seen;          // Where the holder was, for when it is gone.
 		[[nodiscard]] bool busy() const { return !body.empty() || hands; }
+		[[nodiscard]] bool holds() const { return holding[0] || holding[1]; }
 	};
 
 	Scene& scene;
@@ -184,6 +222,8 @@ struct Interactions::Impl {
 	std::map<EntityId, Thing> things;
 	std::set<EntityId> moving; // The things with moves.
 	std::map<EntityId, Actor> actors;
+	std::map<EntityId, Held> held; // By thing; the holder's `holding` says the same.
+	std::vector<EntityId> handed;
 	std::vector<InteractionReservation> reserved;
 	std::vector<std::string> problems;
 	std::set<std::string> told;
@@ -239,6 +279,16 @@ struct Interactions::Impl {
 		const std::set<EntityId> now(with.begin(), with.end());
 		std::erase_if(things, [&](const auto& entry) { return !now.contains(entry.first); });
 		looks_changed = true;
+		// A thing that somebody else has removed, or taken out of the hand by giving it another parent.
+		std::vector<EntityId> let_go_of;
+		for (const auto& [thing, by] : held) {
+			if (!now.contains(thing) || scene.parent_of(thing) != std::optional(by.actor)) {
+				let_go_of.push_back(thing);
+			}
+		}
+		for (const EntityId thing : let_go_of) {
+			forget_held(thing);
+		}
 		std::vector<EntityId> made;
 		for (const EntityId id : now) {
 			const auto view = scene.view(id);
@@ -550,7 +600,7 @@ struct Interactions::Impl {
 			return false;
 		}
 		const Activity* t = holder(const_cast<Actor&>(found->second));
-		if (!t || (t->hold.empty() ? t->object : t->hold_object) != id) {
+		if (!t || (t->hold.empty() ? t->object : t->hold_object) != id || (t->hold.empty() && t->own_stand)) {
 			return false;
 		}
 		const auto* p = thing.data->point(t->hold.empty() ? t->action->stand[t->stand] : t->hold);
@@ -873,6 +923,9 @@ struct Interactions::Impl {
 					check_person(id, action, person);
 				}
 			}
+			if (std::ranges::any_of(data.actions, [](const ObjectAction& a) { return a.kind == Kind::Take; })) {
+				check_where_it_lies(id);
+			}
 		}
 		// A stay that can be begun as the scene starts and has no way out.
 		const EntityId person = game ? game->controlled() : 0;
@@ -893,6 +946,23 @@ struct Interactions::Impl {
 				t.action = &action;
 				if (!free_exit(person, t, true)) {
 					problem(id, "none of the exits of its action " + named(action.id) + " has room for a person");
+				}
+			}
+		}
+	}
+
+	// In a drawer, and not a child of it: it would stay in the air when the drawer goes in.
+	void check_where_it_lies(EntityId id)
+	{
+		const auto world = scene.world_transform(id);
+		for (const auto& [other, thing] : things) {
+			for (const auto& place : thing.data && other != id ? thing.data->places : std::vector<assets::ObjectPlace>{}) {
+				const auto part = thing.parts.find(place.part);
+				if (part == thing.parts.end() || !part->second || is_under(id, part->second) || std::ranges::none_of(thing.data->poses, [&](const auto& p) { return p.part == place.part; })) {
+					continue;
+				}
+				if (inside(place, scene.world_transform(part->second)->matrix, {world->matrix[12], world->matrix[13], world->matrix[14]})) {
+					problem(id, "it lies in the place " + named(place.name) + " of '" + thing.name + "', which moves, and is not a child of its part " + named(place.part) + ": it would be left behind");
 				}
 			}
 		}
@@ -1038,7 +1108,7 @@ struct Interactions::Impl {
 				break;
 			}
 			case When::SelfFree:
-				yes = true;
+				yes = !held.contains(thing.parts.at(std::string(assets::object_self)));
 				break;
 			case When::Clear:
 				yes = true;
@@ -1046,8 +1116,13 @@ struct Interactions::Impl {
 					met = Met::NotClear;
 				}
 				break;
-			case When::SelfHeld:
+			case When::SelfHeld: {
+				const auto by = held.find(thing.parts.at(std::string(assets::object_self)));
+				yes = by != held.end() && by->second.actor == actor;
+				break;
+			}
 			case When::Holding:
+				yes = holds_such(actor, c) != 0;
 				break;
 			}
 			if (!yes) {
@@ -1070,6 +1145,32 @@ struct Interactions::Impl {
 		return physics.box_free(scene, {{along(0), along(1), along(2)}, {float(q[0]), float(q[1]), float(q[2]), float(q[3])}}, {half(0), half(1), half(2)}, beside);
 	}
 
+	// What somebody holds that has the tag, and the state if one is named: the left hand's first. 0: nothing.
+	EntityId holds_such(EntityId actor, const ObjectCondition& c) const
+	{
+		const auto found = actors.find(actor);
+		for (const EntityId id : found == actors.end() ? std::array<EntityId, 2>{} : found->second.holding) {
+			const Thing* thing = usable(id);
+			if (thing && std::ranges::find(thing->data->tags, c.tag) != thing->data->tags.end() && (c.when.state.empty() || value(*thing, c.when.state) == c.when.value)) {
+				return id;
+			}
+		}
+		return 0;
+	}
+	// The thing the `set held` lines of an action mean: itself while it is held, else the one its `holding` asks for.
+	EntityId held_by(EntityId actor, const Activity& t) const
+	{
+		if (const auto by = held.find(t.object); by != held.end() && by->second.actor == actor) {
+			return t.object;
+		}
+		for (const ObjectCondition& c : t.action->when) {
+			if (c.kind == ObjectCondition::Kind::Holding) {
+				return holds_such(actor, c);
+			}
+		}
+		return 0;
+	}
+
 	const ObjectCharacter* character(EntityId actor) const
 	{
 		const Thing* thing = usable(actor);
@@ -1079,7 +1180,8 @@ struct Interactions::Impl {
 	// The point each hand takes, `any` being the hand the reaching clip has if it is free. False when a hand is not free.
 	bool choose_hands(EntityId id, const Actor& a, Channel channel, Activity& t, double feet) const
 	{
-		std::array<bool, 2> used{};
+		// A hand that holds something takes no other grip, but may take one of what it holds.
+		std::array<bool, 2> used{a.holding[0] && a.holding[0] != t.object, a.holding[1] && a.holding[1] != t.object};
 		const auto uses = [&](const Activity& other) {
 			for (std::size_t h = 0; h < 2; ++h) {
 				used[h] = used[h] || !other.grips[h].empty();
@@ -1113,7 +1215,7 @@ struct Interactions::Impl {
 	// the right from the other. Nothing for one that is before the middle of the body.
 	std::optional<std::size_t> side_of(EntityId id, const Activity& t, std::string_view grip) const
 	{
-		const auto stand = t.stand < t.action->stand.size() ? on_floor(t.object, *t.action, t.action->stand[t.stand], id) : std::nullopt;
+		const auto stand = stand_of(id, t);
 		const auto p = stand ? point(t.object, grip) : std::nullopt;
 		if (!p) {
 			return std::nullopt;
@@ -1125,12 +1227,13 @@ struct Interactions::Impl {
 	{
 		const ObjectCharacter* person = character(actor);
 		const auto p = point(object, grip);
+		return person && p ? reach_at(*person, double(p->at.y) - feet) : nullptr;
+	}
+	static const ObjectCharacter::Reach* reach_at(const ObjectCharacter& of, double height)
+	{
+		const ObjectCharacter* person = &of;
 		const ObjectCharacter::Reach* best = nullptr;
 		double nearest = std::numeric_limits<double>::infinity();
-		if (!person || !p) {
-			return nullptr;
-		}
-		const double height = double(p->at.y) - feet;
 		for (const auto& reach : person->reaches) {
 			if (const double off = std::max({reach.low - height, height - reach.high, 0.0}); off < nearest) {
 				nearest = off;
@@ -1277,7 +1380,7 @@ struct Interactions::Impl {
 		const ObjectAction* action = thing ? thing->data->action(name) : nullptr;
 		const auto found = actors.find(id);
 		const std::string_view posture = found == actors.end() ? std::string_view("standing") : std::string_view(found->second.posture);
-		if (!action || action->kind == Kind::Take || action->kind == Kind::Put || std::ranges::find(action->from, posture) == action->from.end()) {
+		if (!action || with_another(id, object) || (action->kind == Kind::Take && (held.contains(object) || shut_away(object))) || std::ranges::find(action->from, posture) == action->from.end()) {
 			return false;
 		}
 		// `clear` costs a look at the physics, and says no more here than that there is no room.
@@ -1294,8 +1397,11 @@ struct Interactions::Impl {
 		if (game->phase() != GamePhase::Playing || (setup.fallen && setup.fallen(id))) {
 			return no(Refusal::Unavailable, "Not now");
 		}
+		if (with_another(id, object)) {
+			return no(Refusal::Unavailable, "Somebody else has it");
+		}
 		if (action->kind == Kind::Take || action->kind == Kind::Put) {
-			return no(Refusal::Unavailable, "Nothing can be taken or put down yet"); // Slice 3a.
+			return check_handing(id, a, status, object, *thing, *action, t);
 		}
 		const Channel channel = action->hands_only ? Channel::Hands : Channel::Body;
 		if (channel == Channel::Hands ? a.hands.has_value() : !a.body.empty() && a.body.back().step != Step::Loop) {
@@ -1389,10 +1495,19 @@ struct Interactions::Impl {
 	}
 	void begin(EntityId id, Actor& a, Activity t)
 	{
-		const Channel channel = t.action->hands_only ? Channel::Hands : Channel::Body;
 		const bool standing = a.body.empty();
+		// Who stands takes and puts with the whole body: they step up to it first.
+		const Channel channel = t.action->hands_only && !(standing && hands_over(*t.action)) ? Channel::Hands : Channel::Body;
 		++requests;
 		reserve_all(id, channel, t, *t.action);
+		if (hands_over(*t.action)) {
+			reserve(id, channel, t, InteractionReservation::What::Part, std::string(assets::object_self));
+			// The drawer it lies in, or goes into, is not shut meanwhile. At a table there is room for two.
+			const Lies in = t.spot ? Lies{t.spot->object, nullptr, t.spot->part_name} : lies(t.object);
+			if (in.object && posed_part(things.at(in.object), in.part_name)) {
+				reserve(id, channel, t, InteractionReservation::What::Part, in.part_name, in.object);
+			}
+		}
 		if (t.then) {
 			reserve_all(id, channel, t, *t.then);
 		}
@@ -1463,6 +1578,905 @@ struct Interactions::Impl {
 		return true;
 	}
 
+	// ---- Taking, holding and putting down ----
+
+	static bool hands_over(const ObjectAction& action) { return action.kind == Kind::Take || action.kind == Kind::Put; }
+
+	// Where one stands for an action.
+	std::optional<CharacterPlace> stand_of(EntityId id, const Activity& t) const
+	{
+		return t.own_stand ? t.own_stand : t.stand < t.action->stand.size() ? on_floor(t.object, *t.action, t.action->stand[t.stand], id) : std::nullopt;
+	}
+	bool with_another(EntityId id, EntityId thing) const
+	{
+		const auto by = held.find(thing);
+		return by != held.end() && by->second.actor != id;
+	}
+
+	// The object a thing belongs to, up from its parent: the drawer it lies in.
+	struct Lies {
+		EntityId object = 0;
+		const assets::ObjectPlace* place = nullptr; // Null: in none of its places.
+		std::string part_name = std::string(assets::object_self);
+	};
+	Lies lies(EntityId id) const
+	{
+		const auto parent = scene.parent_of(id);
+		for (std::optional<EntityId> at = parent; at && *at; at = scene.parent_of(*at)) {
+			const Thing* thing = usable(*at);
+			if (!thing) {
+				continue;
+			}
+			Lies out;
+			out.object = *at;
+			const auto world = scene.world_transform(id);
+			for (const auto& place : thing->data->places) {
+				const auto part = thing->parts.find(place.part);
+				if (part != thing->parts.end() && part->second && is_under(*parent, part->second) &&
+					inside(place, scene.world_transform(part->second)->matrix, {world->matrix[12], world->matrix[13], world->matrix[14]})) {
+					out.place = &place;
+					out.part_name = place.part;
+					return out;
+				}
+			}
+			for (const auto& [name, part] : thing->parts) {
+				if (part && part != *at && is_under(*parent, part)) {
+					out.part_name = name;
+				}
+			}
+			return out;
+		}
+		return {};
+	}
+	static PartOffset frame_of(const assets::ObjectPlace& place) { return {place.at, place.rotation ? from_euler(*place.rotation) : Quat4{0, 0, 0, 1}}; }
+	// Whether a point of the world is in a place, or not more than 5 cm out of it.
+	static bool inside(const assets::ObjectPlace& place, const Matrix16& part, const ObjectVector& at)
+	{
+		const PartOffset in = undone(frame_of(place)) * out_of_world(part, {at, {0, 0, 0, 1}});
+		return std::abs(in.at[0]) <= place.size[0] / 2 + 0.05 && std::abs(in.at[2]) <= place.size[2] / 2 + 0.05 && in.at[1] > -0.05 && in.at[1] < place.size[1] + 0.05;
+	}
+	// It lies in a drawer that is shut.
+	bool shut_away(EntityId id) const
+	{
+		const Lies in = lies(id);
+		return in.place && !in.place->when.empty() && meets(in.place->when, things.at(in.object), 0) != Met::Yes;
+	}
+	static bool posed_part(const Thing& thing, std::string_view part) { return std::ranges::find(thing.data->poses, part, &assets::ObjectPose::part) != thing.data->poses.end(); }
+	// Whether a part of an object is on its way, or somebody else has hold of what moves it.
+	bool part_moves(EntityId object, const std::string& part, EntityId but) const
+	{
+		const Thing& thing = things.at(object);
+		if (std::ranges::any_of(thing.moves, [&](const Thing::Move& m) { return std::ranges::find(m.parts, part, &Thing::Move::Part::name) != m.parts.end(); })) {
+			return true;
+		}
+		return posed_part(thing, part) && (taken(object, InteractionReservation::What::Part, part, but) || taken(object, InteractionReservation::What::State, thing.data->states[mover_of(*thing.data, part)].name, but));
+	}
+
+	// Half of the room a thing takes, in its own axes, world.
+	ObjectVector half_size(EntityId id) const
+	{
+		const auto& size = usable(id)->data->size;
+		const auto world = scene.world_transform(id);
+		ObjectVector out{0.05, 0.05, 0.05};
+		for (std::size_t i = 0; size && i < 3; ++i) {
+			out[i] = (*size)[i] / 2 * length_of(world->matrix, i);
+		}
+		return out;
+	}
+	PartOffset place_now(EntityId id) const
+	{
+		const auto m = scene.world_transform(id)->matrix;
+		return {{m[12], m[13], m[14]}, turn_of(m)};
+	}
+	// Where a thing is in the grip of a hand. The file says it for the left, gripped at the thing's front, its +Z; the right hand's
+	// is the mirror image, and a quarter turn further another side is gripped, as deep in from its edge.
+	PartOffset in_grip(EntityId id, std::size_t hand, int quarter) const
+	{
+		const Thing* thing = usable(id);
+		const auto* carry = thing ? thing->data->carry(assets::ObjectCarry::Where::Hand) : nullptr;
+		if (!carry) {
+			return {};
+		}
+		PartOffset out{carry->at, from_euler(carry->rotation)};
+		if (hand == 1) {
+			out.at[0] = -out.at[0];
+			out.turn[1] = -out.turn[1];
+			out.turn[2] = -out.turn[2];
+		}
+		const ObjectVector half = half_size(id);
+		const auto nearer = turned_by(out.turn, {0, 0, quarter % 2 ? half[2] - half[0] : 0});
+		for (std::size_t i = 0; i < 3; ++i) {
+			out.at[i] += nearer[i];
+		}
+		out.turn = out.turn * about_up(quarter);
+		return out;
+	}
+	PartOffset before_eyes(EntityId id, std::size_t hand) const
+	{
+		const auto* carry = usable(id) ? usable(id)->data->carry(assets::ObjectCarry::Where::View) : nullptr;
+		PartOffset out{carry ? carry->at : ObjectVector{0.36, -0.36, 0.52}, from_euler(carry ? carry->rotation : ObjectVector{35, 205, 0})};
+		if (hand == 1) {
+			out.at[0] = -out.at[0];
+			out.turn[1] = -out.turn[1];
+			out.turn[2] = -out.turn[2];
+		}
+		return out;
+	}
+	static Quat4 about_up(int quarter)
+	{
+		const double half = quarter * std::numbers::pi / 4;
+		return {0, std::sin(half), 0, std::cos(half)};
+	}
+	// Which way the fingers point, seen from above; nothing when it is up or down.
+	static std::optional<double> fingers_of(const PartOffset& grip)
+	{
+		const auto way = turned_by(grip.turn, {0, 0, -1});
+		return std::hypot(way[0], way[2]) > 0.3 ? std::optional(std::atan2(way[0], way[2])) : std::nullopt;
+	}
+	static PVec3 vec(const ObjectVector& v) { return {float(v[0]), float(v[1]), float(v[2])}; }
+
+	// How somebody looks. A look between two ticks is in the scene only once the host has drawn a frame, so in first person it is
+	// asked of the game.
+	InteractionLook look_of(EntityId id, const CharacterStatus& status) const
+	{
+		InteractionLook out;
+		out.at = status.place.feet;
+		out.at.y += standing_eyes;
+		if (const auto* person = character(id)) {
+			const auto a = actors.find(id);
+			const auto now = std::ranges::find(person->postures, a == actors.end() ? std::string("standing") : a->second.posture, &ObjectCharacter::Posture::name);
+			if (now != person->postures.end() && now->camera > 0) {
+				out.at.y = status.place.feet.y + float(now->camera);
+			}
+		}
+		if (const auto view = game->player_view(); view && game->player() == id) {
+			out.yaw = view->yaw;
+			out.pitch = view->pitch;
+			out.first_person = true;
+			return out;
+		}
+		double x = std::sin(status.place.facing), z = std::cos(status.place.facing); // Which way the body faces.
+		if (const auto camera = id == game->controlled() ? scene.world_transform(game->third_person_camera_entity()) : std::nullopt) {
+			const auto& m = camera->matrix;
+			out.pitch = std::asin(std::clamp(-m[9], -1.0, 1.0));
+			if (const double l = std::hypot(m[8], m[10]); l > 1e-6) {
+				const double cx = -m[8] / l, cz = -m[10] / l;
+				// Halfway while they agree; the further they part the more it is the camera's, and from a right angle on it alone: who
+				// stands with their back to a thing and looks round at it means that thing.
+				const double body = std::max(0.0, cx * x + cz * z);
+				x = cx + body * x;
+				z = cz + body * z;
+			}
+		}
+		out.yaw = std::atan2(-x, -z);
+		return out;
+	}
+
+	// The hand that takes a thing: as the action says, else the one on whose side it is, else the reaching clip's own; the other one
+	// where that is not free. Nothing with both full.
+	std::optional<std::size_t> taking_hand(const Actor& a, ObjectHand asked, std::optional<double> left, std::size_t clips) const
+	{
+		std::array<bool, 2> free{!a.holding[0], !a.holding[1]};
+		if (!a.body.empty()) {
+			for (std::size_t h = 0; h < 2; ++h) {
+				free[h] = free[h] && a.body.back().grips[h].empty();
+			}
+		}
+		if (asked != ObjectHand::Any) {
+			const std::size_t h = asked == ObjectHand::Left ? 0 : 1;
+			return free[h] ? std::optional(h) : std::nullopt;
+		}
+		const std::size_t first = left && std::abs(*left) > to_a_side ? (*left > 0 ? 0 : 1) : clips;
+		return free[first] ? std::optional(first) : free[1 - first] ? std::optional(1 - first) : std::nullopt;
+	}
+	// How far to somebody's left a point is.
+	static double to_the_left(const CharacterPlace& of, PVec3 at)
+	{
+		return (double(at.x) - double(of.feet.x)) * std::cos(of.facing) - (double(at.z) - double(of.feet.z)) * std::sin(of.facing);
+	}
+
+	// Where somebody can stand so that a hand gets to a grip: before it, as its fingers point, else a little to one side of what
+	// stands there, a chair at the table, facing the grip.
+	std::optional<CharacterPlace> stand_for(EntityId id, const PartOffset& grip, std::size_t hand, double most, float floor_now, std::span<const EntityId> beside) const
+	{
+		const auto facing = fingers_of(grip);
+		if (!facing) {
+			return std::nullopt;
+		}
+		const double side = hand == 0 ? before_shoulder : -before_shoulder;
+		std::vector<double> distances;
+		for (double d = arms_length; d <= most + 1e-6; d += arms_step) {
+			distances.push_back(d);
+		}
+		for (double d = arms_length - arms_step; d >= arms_shortest - 1e-6; d -= arms_step) {
+			distances.push_back(d);
+		}
+		physics::RaycastFilter others;
+		others.ignore = id;
+		others.beside = beside;
+		for (const double aside : {0.0, 20.0, -20.0, 40.0, -40.0}) {
+			const double turned = shorter(*facing + aside * degree), fx = std::sin(turned), fz = std::cos(turned);
+			for (const double d : distances) {
+				const PVec3 at{float(grip.at[0] - fx * d - fz * side), floor_now, float(grip.at[2] - fz * d + fx * side)};
+				const auto floor = floor_under(at, id);
+				if (!floor || std::abs(*floor - double(floor_now)) > level) {
+					continue;
+				}
+				const CharacterPlace place{{at.x, float(*floor), at.z}, turned};
+				if (!game->character_fits(id, place)) {
+					continue;
+				}
+				// Nothing between the chest and the grip: no wall, no shelf above it.
+				const PVec3 from{at.x, float(*floor) + chest, at.z}, way{float(grip.at[0]) - from.x, float(grip.at[1]) + 0.03f - from.y, float(grip.at[2]) - from.z};
+				const float length = std::sqrt(way.x * way.x + way.y * way.y + way.z * way.z);
+				if (length > 0.05f && physics.raycast(from, {way.x / length, way.y / length, way.z / length}, length - 0.02f, others)) {
+					continue;
+				}
+				return place;
+			}
+		}
+		return std::nullopt;
+	}
+	// The way to the first of some places that can be walked to in a straight line; else the shortest way round.
+	std::optional<std::size_t> way_to(EntityId id, EntityId object, const CharacterPlace& from, const std::vector<CharacterPlace>& places, std::vector<PVec3>& way) const
+	{
+		for (std::size_t i = 0; i < places.size(); ++i) {
+			if (flat(from.feet, places[i].feet) <= longest_way && ways.clear(id, from.feet, places[i].feet)) {
+				way = {places[i].feet};
+				return i;
+			}
+		}
+		std::optional<std::size_t> best;
+		double shortest = longest_way;
+		for (std::size_t i = 0; i < places.size(); ++i) {
+			auto round = ways.find(id, object, from.feet, places[i].feet);
+			double metres = 0;
+			for (std::size_t k = 0; round && k < round->size(); ++k) {
+				metres += flat(k ? (*round)[k - 1] : from.feet, (*round)[k]);
+			}
+			if (round && metres < shortest) {
+				shortest = metres;
+				best = i;
+				way = std::move(*round);
+			}
+		}
+		return best;
+	}
+
+	// Whether something can be taken, or put down, and how. Changes nothing.
+	InteractionAnswer check_handing(EntityId id, const Actor& a, const CharacterStatus& status, EntityId object, const Thing& thing, const ObjectAction& action, Activity& t) const
+	{
+		if (a.hands || (!a.body.empty() && a.body.back().step != Step::Loop)) {
+			return no(Refusal::Busy, "Not while doing something else");
+		}
+		if (std::ranges::find(action.from, a.posture) == action.from.end()) {
+			return no(Refusal::Unavailable, "Not while " + a.posture);
+		}
+		const bool take = action.kind == Kind::Take, standing = a.body.empty();
+		if (take ? held.contains(object) || shut_away(object) : !held.contains(object)) {
+			return no(Refusal::Unavailable, "It cannot be done now");
+		}
+		if (const Met met = meets(action.when, thing, id); met != Met::Yes) {
+			return met == Met::No ? no(Refusal::Unavailable, "It cannot be done now") : no(Refusal::NotClear, "Something is in the way");
+		}
+		if (in_use(object, *thing.data, action, id) || taken(object, InteractionReservation::What::Part, assets::object_self, id)) {
+			return no(Refusal::InUse, "Somebody else is using it");
+		}
+		t.object = object;
+		t.data = thing.data;
+		t.request = requests + 1;
+		t.action = &action;
+		t.stand = action.stand.size();
+		const double most = action.reach.value_or(standing ? takes_from : hand_reach);
+		return take ? check_take(id, a, status, action, standing, most, t) : check_put(id, status, standing, most, t);
+	}
+	InteractionAnswer check_take(EntityId id, const Actor& a, const CharacterStatus& status, const ObjectAction& action, bool standing, double most, Activity& t) const
+	{
+		const Lies in = lies(t.object);
+		if (in.object && part_moves(in.object, in.part_name, id)) {
+			return no(Refusal::InUse, "Somebody else is using it");
+		}
+		const PartOffset now = place_now(t.object);
+		const auto* person = character(id);
+		const auto* reach = person && action.enter_reach ? reach_at(*person, now.at[1] - double(status.place.feet.y)) : nullptr;
+		const std::size_t clips = reach && reach->hand == ObjectHand::Right ? 1 : 0;
+		if (!action.hands.empty()) {
+			// The file names the grip. It is in the hand as `carry` has it from the touch on.
+			if (standing && !action.stand.empty()) {
+				if (const auto found = find_stand(id, t, status.place); !found) {
+					return found;
+				}
+			}
+			if (!choose_hands(id, a, standing ? Channel::Body : Channel::Hands, t, double(status.place.feet.y))) {
+				return no(Refusal::HandsFull, "The hands are full");
+			}
+			t.hand = t.grips[0].empty() ? 1 : 0;
+			const auto p = point(t.object, t.grips[t.hand]);
+			if (!p) {
+				return no(Refusal::Unavailable, "It cannot be done now");
+			}
+			t.grip = {{double(p->at.x), double(p->at.y), double(p->at.z)}, p->rotation.value_or(now.turn)};
+			t.grips = {};
+			t.mirrored = action.enter_reach && t.hand != clips;
+			if (standing && action.stand.empty()) {
+				return stand_before(id, status, most, {t.grip}, t);
+			}
+			return !standing && flat(vec(t.grip.at), status.place.feet) > most ? no(Refusal::TooFar, "It is too far away") : InteractionAnswer{};
+		}
+		const auto hand = taking_hand(a, action.take->hand, standing ? std::nullopt : std::optional(to_the_left(status.place, vec(now.at))), clips);
+		if (!hand) {
+			return no(Refusal::HandsFull, "The hands are full");
+		}
+		t.hand = *hand;
+		t.mirrored = action.enter_reach && t.hand != clips;
+		std::array<PartOffset, 4> sides;
+		for (int quarter = 0; quarter < 4; ++quarter) {
+			sides[std::size_t(quarter)] = now * undone(in_grip(t.object, t.hand, quarter));
+		}
+		if (standing && !action.stand.empty()) {
+			if (const auto found = find_stand(id, t, status.place); !found) {
+				return found;
+			}
+		} else if (standing) {
+			return stand_before(id, status, most, {sides.begin(), sides.end()}, t);
+		}
+		// From where one is: the side the arm comes from.
+		const auto stand = stand_of(id, t).value_or(status.place);
+		const double wanted = towards(stand, vec(now.at));
+		double least = std::numeric_limits<double>::infinity();
+		for (int quarter = 0; quarter < 4; ++quarter) {
+			const auto& grip = sides[std::size_t(quarter)];
+			const double off = std::abs(shorter(fingers_of(grip).value_or(wanted) - wanted));
+			if (off < least - 1e-6) {
+				least = off;
+				t.quarter = quarter;
+				t.grip = grip;
+			}
+		}
+		if (standing) {
+			return {};
+		}
+		if (flat(vec(t.grip.at), status.place.feet) > most) {
+			return no(Refusal::TooFar, "It is too far away");
+		}
+		return {};
+	}
+	// The way an arm goes out from a body to a point: straight ahead for what is before it.
+	static double towards(const CharacterPlace& from, PVec3 at)
+	{
+		if (flat(from.feet, at) < 0.05) {
+			return from.facing;
+		}
+		const double there = std::atan2(double(at.x) - double(from.feet.x), double(at.z) - double(from.feet.z));
+		return std::abs(shorter(there - from.facing)) > 45 * degree ? there : from.facing;
+	}
+	// Finds where to stand for one of some grips (their place in the list is the quarter), the nearest first.
+	InteractionAnswer stand_before(EntityId id, const CharacterStatus& status, double most, const std::vector<PartOffset>& grips, Activity& t) const
+	{
+		std::vector<EntityId> beside = under(t.object);
+		if (const Lies in = lies(t.object); in.object) {
+			const auto its = under(things.at(in.object).parts.at(in.part_name), true);
+			beside.insert(beside.end(), its.begin(), its.end());
+		}
+		std::vector<std::pair<double, std::size_t>> order;
+		for (std::size_t i = 0; i < grips.size(); ++i) {
+			const double yaw = fingers_of(grips[i]).value_or(0);
+			const PVec3 before{float(grips[i].at[0] - std::sin(yaw) * arms_length), 0, float(grips[i].at[2] - std::cos(yaw) * arms_length)};
+			order.emplace_back(std::round(flat(before, status.place.feet) * 1000), i);
+		}
+		std::ranges::sort(order);
+		std::vector<CharacterPlace> places;
+		std::vector<std::size_t> which;
+		for (const auto& [away, i] : order) {
+			(void)away;
+			if (const auto place = stand_for(id, grips[i], t.hand, most, status.place.feet.y, beside)) {
+				places.push_back(*place);
+				which.push_back(i);
+			}
+		}
+		if (places.empty()) {
+			return no(Refusal::NoRoom, "There is no room to stand there");
+		}
+		const auto found = way_to(id, t.object, status.place, places, t.way);
+		if (!found) {
+			return no(Refusal::NoRoom, "There is no way there");
+		}
+		t.own_stand = places[*found];
+		t.quarter = int(which[*found]);
+		t.grip = grips[which[*found]];
+		return {};
+	}
+
+	// ---- Where a thing is put ----
+
+	// Two boxes on one floor, each turned about the vertical, as seen from above.
+	static bool overlap(const PartOffset& a, double ax, double az, const PartOffset& b, double bx, double bz)
+	{
+		const auto axis = [](const PartOffset& p, bool x) {
+			const auto v = turned_by(p.turn, x ? ObjectVector{1, 0, 0} : ObjectVector{0, 0, 1});
+			const double l = std::max(std::hypot(v[0], v[2]), 1e-9);
+			return std::array{v[0] / l, v[2] / l};
+		};
+		const std::array axes{axis(a, true), axis(a, false), axis(b, true), axis(b, false)};
+		const std::array half{ax, az, bx, bz};
+		const double x = b.at[0] - a.at[0], z = b.at[2] - a.at[2];
+		return std::ranges::all_of(axes, [&](const auto& over) {
+			double reach = 0;
+			for (std::size_t i = 0; i < 4; ++i) {
+				reach += half[i] * std::abs(axes[i][0] * over[0] + axes[i][1] * over[1]);
+			}
+			return std::abs(x * over[0] + z * over[1]) < reach - 1e-4;
+		});
+	}
+	// Room that is taken though nothing solid need be there: another thing's own box, and the spot somebody else is about to use.
+	struct Filled {
+		PartOffset at;
+		ObjectVector half{};
+	};
+	// Those that may reach into a circle round a point.
+	std::vector<Filled> filled_near(EntityId id, EntityId thing, const ObjectVector& middle, double radius) const
+	{
+		std::vector<Filled> out;
+		const auto near_it = [&](double x, double z, const ObjectVector& half) { return std::hypot(x - middle[0], z - middle[2]) < radius + std::hypot(half[0], half[2]) + half[1]; };
+		for (const auto& [other, what] : things) {
+			if (other == thing || !what.data || !what.data->size) {
+				continue;
+			}
+			const auto& m = scene.world_transform(other)->matrix;
+			if (const ObjectVector half = half_size(other); near_it(m[12], m[14], half) && !held.contains(other) && !is_under(other, thing)) {
+				out.push_back({place_now(other), half});
+			}
+		}
+		for (const auto& [other, a] : actors) {
+			const auto add = [&](const Activity& t) {
+				if (other != id && t.spot && !t.handed) {
+					out.push_back({t.spot->world, half_size(t.object)});
+				}
+			};
+			std::ranges::for_each(a.body, add);
+			if (a.hands) {
+				add(*a.hands);
+			}
+		}
+		return out;
+	}
+	// Whether a box that stands somewhere has room there: nothing filled and nothing solid, the furniture it stands on and all that
+	// belongs to it included. `without`: what is asked for, and who asks.
+	bool room_for(const PartOffset& at, const ObjectVector& half, std::span<const Filled> filled, std::span<const EntityId> without) const
+	{
+		if (std::ranges::any_of(filled, [&](const Filled& f) { return std::abs(f.at.at[1] - at.at[1]) < half[1] + f.half[1] - 0.002 && overlap(at, half[0], half[2], f.at, f.half[0], f.half[2]); })) {
+			return false;
+		}
+		// It stands on something, which is not in its way: 2 mm over it.
+		const auto up = turned_by(at.turn, {0, 1, 0});
+		const physics::Pose box{{float(at.at[0] + up[0] * 0.002), float(at.at[1] + up[1] * 0.002), float(at.at[2] + up[2] * 0.002)}, {float(at.turn[0]), float(at.turn[1]), float(at.turn[2]), float(at.turn[3])}};
+		return physics.box_free(scene, box, {float(half[0]), float(std::max(half[1] - 0.002, 0.001)), float(half[2])}, without);
+	}
+	std::vector<EntityId> without_it(EntityId id, EntityId thing) const
+	{
+		auto out = under(thing);
+		out.push_back(id);
+		return out;
+	}
+	bool spot_free(EntityId id, EntityId thing, const Spot& spot) const
+	{
+		return room_for(spot.world, half_size(thing), filled_near(id, thing, spot.world.at, std::hypot(half_size(thing)[0], half_size(thing)[2])), without_it(id, thing));
+	}
+
+	// Where in a place a thing can lie, turned one way or by half a turn from it, which takes the same room: where it is looked at
+	// first, then all over the place by `spot_step`, the nearest first and always in the same order.
+	struct Spots {
+		struct At {
+			double off = 0, x = 0, z = 0; // On the place.
+			int i = -1, k = -1;           // In the grid; the one looked at is not in it.
+			std::int8_t free = -1;        // Not known yet.
+		};
+		std::vector<At> all;
+		int across = 1, along = 1; // Spots of the grid that are asked for together.
+		int blocks = 1;            // In a row.
+		std::vector<std::int8_t> full; // By block.
+	};
+	static Spots spots_of(double ax, double az, double rx, double rz, double hx, double hz)
+	{
+		Spots out;
+		const int nx = int(rx / spot_step), nz = int(rz / spot_step);
+		out.all.push_back({0, ax, az});
+		for (int i = 0; i <= 2 * nx; ++i) {
+			for (int k = 0; k <= 2 * nz; ++k) {
+				const double x = (i - nx) * spot_step, z = (k - nz) * spot_step;
+				out.all.push_back({1 + std::round(std::hypot(x - ax, z - az) * 1000), x, z, i, k});
+			}
+		}
+		std::ranges::stable_sort(out.all, {}, &Spots::At::off);
+		out.across = 1 + int(hx / spot_step);
+		out.along = 1 + int(hz / spot_step);
+		out.blocks = 2 * nx / out.across + 1;
+		out.full.assign(std::size_t(out.blocks * (2 * nz / out.along + 1)), -1);
+		return out;
+	}
+	// A thing that lies anywhere in a block of neighbouring spots covers the block's middle: with something there none of them is free.
+	// So a full table is not asked about spot by spot.
+	template <typename Room> static bool free_at(Spots& spots, Spots::At& s, double rx, double rz, double hx, double hz, const Room& room)
+	{
+		if (s.free >= 0) {
+			return s.free > 0;
+		}
+		if (s.i >= 0 && spots.across * spots.along > 1) {
+			const int bi = s.i / spots.across, bk = s.k / spots.along;
+			auto& full = spots.full[std::size_t(bk * spots.blocks + bi)];
+			if (full < 0) {
+				const double wide = (spots.across - 1) / 2.0, deep = (spots.along - 1) / 2.0;
+				full = !room((bi * spots.across + wide - int(rx / spot_step)) * spot_step, (bk * spots.along + deep - int(rz / spot_step)) * spot_step, hx - wide * spot_step, hz - deep * spot_step);
+			}
+			if (full) {
+				s.free = 0;
+				return false;
+			}
+		}
+		s.free = room(s.x, s.z, hx, hz);
+		return s.free > 0;
+	}
+
+	// A place that is looked at, and where: the nearest in it to the look.
+	struct Looked {
+		EntityId object = 0, part = 0;
+		const assets::ObjectPlace* place = nullptr;
+		Matrix16 world{};
+		PartOffset frame;     // The place on the part.
+		ObjectVector scale{}; // Of the part.
+		ObjectVector aim{};   // In the place's own axes, world metres.
+		double off = 0;
+	};
+	std::vector<Looked> looked_at_by(EntityId id, const CharacterStatus& status, EntityId thing) const
+	{
+		const InteractionLook look = look_of(id, status);
+		const double lx = -std::sin(look.yaw), lz = -std::cos(look.yaw);
+		std::vector<Looked> out;
+		for (const auto& [other, what] : things) {
+			if (!what.data || what.data->places.empty() || other == thing || held.contains(other) || is_under(other, thing)) {
+				continue;
+			}
+			for (const auto& place : what.data->places) {
+				const auto part = what.parts.find(place.part);
+				if (part == what.parts.end() || !part->second || (!place.when.empty() && meets(place.when, what, 0) != Met::Yes)) {
+					continue;
+				}
+				Looked p;
+				p.object = other;
+				p.part = part->second;
+				p.place = &place;
+				p.world = scene.world_transform(part->second)->matrix;
+				p.frame = frame_of(place);
+				p.scale = {length_of(p.world, 0), length_of(p.world, 1), length_of(p.world, 2)};
+				const PartOffset origin = in_world(p.world, p.frame);
+				// Where the look comes down on it.
+				double away = looked_at;
+				if (look.first_person) {
+					const double down = double(look.at.y) - origin.at[1], slope = -std::tan(look.pitch);
+					away = down > 0 && slope > 1e-3 ? std::min(down / slope, place_reach) : place_reach;
+				}
+				const PartOffset aim{{double(status.place.feet.x) + lx * away, origin.at[1], double(status.place.feet.z) + lz * away}, {0, 0, 0, 1}};
+				p.aim = (undone(origin) * aim).at;
+				const ObjectVector on{std::clamp(p.aim[0], -place.size[0] / 2 * p.scale[0], place.size[0] / 2 * p.scale[0]), 0,
+					std::clamp(p.aim[2], -place.size[2] / 2 * p.scale[2], place.size[2] / 2 * p.scale[2])};
+				const auto nearest = (origin * PartOffset{on, {0, 0, 0, 1}}).at;
+				p.off = std::hypot(nearest[0] - aim.at[0], nearest[2] - aim.at[2]);
+				if (flat(vec(nearest), status.place.feet) > place_reach) {
+					continue;
+				}
+				if (look.first_person) {
+					const double x = nearest[0] - double(look.at.x), y = nearest[1] - double(look.at.y), z = nearest[2] - double(look.at.z), l = std::max(std::sqrt(x * x + y * y + z * z), 1e-6);
+					const double cos = (x * lx * std::cos(look.pitch) + y * std::sin(look.pitch) + z * lz * std::cos(look.pitch)) / l;
+					if (cos < put_cone) {
+						continue;
+					}
+					p.off = 1 - cos;
+				} else if (p.off > looked_past) {
+					continue;
+				}
+				out.push_back(p);
+			}
+		}
+		// Of two over each other, a drawer drawn out of its chest, the one more straight before the person first.
+		std::ranges::stable_sort(out, {}, [](const Looked& p) { return std::round(p.off * 1000); });
+		return out;
+	}
+	InteractionAnswer check_put(EntityId id, const CharacterStatus& status, bool standing, double most, Activity& t) const
+	{
+		const Held& by = held.at(t.object);
+		t.hand = by.hand;
+		t.quarter = by.quarter;
+		const auto* person = character(id);
+		const PartOffset from_grip = undone(in_grip(t.object, t.hand, t.quarter));
+		const ObjectVector half = half_size(t.object);
+		const auto places = looked_at_by(id, status, t.object);
+		const auto without = without_it(id, t.object);
+		bool in_reach = false, room = false, busy = false;
+		for (const Looked& p : places) {
+			if (part_moves(p.object, p.place->part, id)) {
+				busy = true;
+				continue;
+			}
+			const PartOffset origin = in_world(p.world, p.frame);
+			const double height = origin.at[1] + half[1] - double(status.place.feet.y);
+			if (person && t.action->enter_reach && !person->reaches.empty() &&
+				std::ranges::none_of(person->reaches, [&](const auto& r) { return height > r.low - 0.05 && height < r.high + 0.05; })) {
+				continue; // On top of the wardrobe.
+			}
+			if (p.place->size[1] * p.scale[1] < 2 * half[1] - 1e-6) {
+				continue;
+			}
+			// The four ways it can lie, the one first that has the gripped side to the person.
+			const double wanted = towards(status.place, vec((origin * PartOffset{{p.aim[0], 0, p.aim[2]}, {0, 0, 0, 1}}).at));
+			std::array<std::pair<double, int>, 4> turns;
+			for (int q = 0; q < 4; ++q) {
+				const PartOffset grip = PartOffset{{}, origin.turn * about_up(q)} * from_grip;
+				turns[std::size_t(q)] = {std::round(std::abs(shorter(fingers_of(grip).value_or(wanted) - wanted)) * 1000), q};
+			}
+			std::ranges::sort(turns);
+			std::array<std::optional<Spots>, 2> lies_so; // Half a turn takes the same room.
+			std::optional<std::vector<Filled>> filled;
+			for (const auto& [off, q] : turns) {
+				if (!standing && off > 50 * degree * 1000) {
+					break; // The wrist does not turn that far.
+				}
+				const double hx = q % 2 ? half[2] : half[0], hz = q % 2 ? half[0] : half[2];
+				const double rx = p.place->size[0] / 2 * p.scale[0] - hx, rz = p.place->size[2] / 2 * p.scale[2] - hz;
+				if (rx < -1e-6 || rz < -1e-6) {
+					continue;
+				}
+				auto& spots = lies_so[std::size_t(q % 2)];
+				if (!spots) {
+					const double wide = std::max(rx, 0.0), deep = std::max(rz, 0.0);
+					spots = spots_of(std::clamp(p.aim[0], -wide, wide), std::clamp(p.aim[2], -deep, deep), wide, deep, hx, hz);
+				}
+				// Its box in its own axes, the place's across being its own along when it lies a quarter turned.
+				const auto room_at = [&](double x, double z, double across, double along) {
+					return room_for(origin * PartOffset{{x, half[1], z}, about_up(q)}, q % 2 ? ObjectVector{along, half[1], across} : ObjectVector{across, half[1], along}, *filled, without);
+				};
+				std::size_t walked = 0;
+				for (auto& s : spots->all) {
+					Spot spot;
+					spot.object = p.object;
+					spot.part = p.part;
+					spot.place = p.place->name;
+					spot.part_name = p.place->part;
+					spot.world = origin * PartOffset{{s.x, half[1], s.z}, about_up(q)};
+					spot.local = out_of_world(p.world, spot.world);
+					const PartOffset grip = spot.world * from_grip;
+					if (!standing && flat(vec(grip.at), status.place.feet) > most) {
+						continue;
+					}
+					in_reach = true;
+					if (!filled) {
+						filled = filled_near(id, t.object, origin.at, std::hypot(p.place->size[0] * p.scale[0], p.place->size[2] * p.scale[2]) / 2 + p.place->size[1] * p.scale[1]);
+					}
+					if (!free_at(*spots, s, std::max(rx, 0.0), std::max(rz, 0.0), hx, hz, room_at)) {
+						continue;
+					}
+					room = true;
+					if (!standing) {
+						t.grip = grip;
+						t.spot = std::move(spot);
+						break;
+					}
+					if (++walked > spots_walked_to) {
+						break;
+					}
+					const auto beside = under(p.part, true);
+					const auto place = stand_for(id, grip, t.hand, most, status.place.feet.y, beside);
+					if (place && way_to(id, p.object, status.place, {*place}, t.way)) {
+						t.own_stand = place;
+						t.grip = grip;
+						t.spot = std::move(spot);
+						break;
+					}
+				}
+				if (t.spot) {
+					const auto* reach = person && t.action->enter_reach ? reach_at(*person, t.grip.at[1] - double(status.place.feet.y)) : nullptr;
+					t.mirrored = reach && t.hand != (reach->hand == ObjectHand::Right ? 1u : 0u);
+					return {};
+				}
+			}
+		}
+		if (places.empty()) {
+			return no(Refusal::Unavailable, "There is nowhere to put it");
+		}
+		if (busy) {
+			return no(Refusal::InUse, "Somebody else is using it");
+		}
+		if (!in_reach && !standing) {
+			return no(Refusal::TooFar, "It is too far away");
+		}
+		return no(Refusal::NoRoom, room ? "There is no room to stand there" : "There is no room for it");
+	}
+
+	// ---- From place to hand and back ----
+
+	// One transaction: another parent and the place under it, with the size it has.
+	bool move_under(EntityId thing, EntityId parent, const PartOffset& world)
+	{
+		const auto now = scene.world_transform(thing);
+		const auto above = parent ? scene.world_transform(parent) : std::nullopt;
+		if (!now || (parent && !above)) {
+			return false;
+		}
+		const PartOffset local = above ? out_of_world(above->matrix, world) : world;
+		Transform to;
+		to.position = {local.at[0], local.at[1], local.at[2]};
+		to.rotation = {local.turn[0], local.turn[1], local.turn[2], local.turn[3]};
+		to.scale = {length_of(now->matrix, 0) / (above ? length_of(above->matrix, 0) : 1), length_of(now->matrix, 1) / (above ? length_of(above->matrix, 1) : 1),
+			length_of(now->matrix, 2) / (above ? length_of(above->matrix, 2) : 1)};
+		std::vector<commands::Command> both;
+		if (scene.parent_of(thing) != std::optional(parent)) {
+			both.push_back(commands::SetParent{thing, parent});
+		}
+		both.push_back(commands::SetTransform{thing, to});
+		if (const auto done = bus.execute(moves_parts, bus.revision(), std::span<const commands::Command>(both)); !done) {
+			problem(thing, "it could not be moved: " + done.error().message);
+			return false;
+		}
+		for (const EntityId id : under(thing)) {
+			physics.leave_out(id, held.contains(thing));
+		}
+		handed.push_back(thing);
+		return true;
+	}
+	void forget_held(EntityId thing)
+	{
+		if (const auto by = held.find(thing); by != held.end()) {
+			if (const auto a = actors.find(by->second.actor); a != actors.end()) {
+				a->second.holding[by->second.hand] = 0;
+			}
+			held.erase(by);
+		}
+		if (scene.contains(thing)) {
+			for (const EntityId id : under(thing)) {
+				physics.leave_out(id, false);
+			}
+		}
+	}
+	bool into_hand(EntityId id, Actor& a, EntityId thing, std::size_t hand, int quarter)
+	{
+		const auto status = game->character_status(id);
+		if (!status) {
+			return false;
+		}
+		const double facing = status->place.facing;
+		const PartOffset body{{double(status->place.feet.x), double(status->place.feet.y), double(status->place.feet.z)}, {0, std::sin(facing / 2), 0, std::cos(facing / 2)}};
+		held[thing] = {id, hand, quarter, ++serials};
+		if (!move_under(thing, id, body * PartOffset{{hand == 0 ? beside_body : -beside_body, beside_height, 0}, {0, 0, 0, 1}})) {
+			held.erase(thing);
+			return false;
+		}
+		a.holding[hand] = thing;
+		a.last_seen = status->place;
+		a.mortal = game->health(id).has_value();
+		return true;
+	}
+	bool hold(EntityId id, EntityId thing, std::size_t hand, int quarter)
+	{
+		if (scene.structure_revision() != structure) {
+			look_round();
+		}
+		const Thing* what = usable(thing);
+		if (hand > 1 || !what || what->data->character || !what->data->carry(assets::ObjectCarry::Where::Hand) || held.contains(thing) || !game || !game->character_status(id) ||
+			taken(thing, InteractionReservation::What::Part, assets::object_self, 0) || (setup.fallen && setup.fallen(id))) {
+			return false;
+		}
+		Actor& a = actors[id];
+		return !a.holding[hand] && into_hand(id, a, thing, hand, ((quarter % 4) + 4) % 4);
+	}
+
+	// The touch of a `take` or a `put`, once it is there; anything else has nothing to do here. A refusal: it went no further.
+	InteractionAnswer hand_over(EntityId id, Actor& a, Activity& t)
+	{
+		if (t.handed || !hands_over(*t.action) || t.n < moment(t, t.action->take ? t.action->take->at : *t.action->put)) {
+			return {};
+		}
+		if (t.action->take) {
+			if (held.contains(t.object) || a.holding[t.hand]) {
+				return no(Refusal::InUse, "Somebody else has it");
+			}
+			const PartOffset grip = t.action->hands.empty() ? place_now(t.object) * undone(in_grip(t.object, t.hand, t.quarter)) : t.grip;
+			if (shut_away(t.object) || flat(vec(grip.at), vec(t.grip.at)) > moved_since || std::abs(grip.at[1] - t.grip.at[1]) > moved_since) {
+				return no(Refusal::Blocked, "It is not there any more");
+			}
+			if (!into_hand(id, a, t.object, t.hand, t.quarter)) {
+				return no(Refusal::Unavailable, "Not now");
+			}
+			t.handed = true;
+			return {};
+		}
+		// Somebody else has taken it out of the hand, by giving it another parent.
+		if (const auto by = held.find(t.object); by == held.end() || by->second.actor != id) {
+			return no(Refusal::Blocked, "It is not in the hand any more");
+		}
+		// The very spot that was found; what came there meanwhile is seen now, and then the thing stays in the hand.
+		const Thing* on = usable(t.spot->object);
+		const auto place = on ? std::ranges::find(on->data->places, t.spot->place, &assets::ObjectPlace::name) : decltype(on->data->places.end()){};
+		const auto part = scene.world_transform(t.spot->part);
+		if (!on || !part || place == on->data->places.end() || (!place->when.empty() && meets(place->when, *on, 0) != Met::Yes)) {
+			return no(Refusal::Blocked, "It cannot be put there any more");
+		}
+		t.spot->world = in_world(part->matrix, t.spot->local);
+		const PartOffset grip = t.spot->world * undone(in_grip(t.object, t.hand, t.quarter));
+		if (flat(vec(grip.at), vec(t.grip.at)) > moved_since || !spot_free(id, t.object, *t.spot)) {
+			return no(Refusal::Blocked, "There is no room for it any more");
+		}
+		out_of_hand(a, t.object, t.spot->part, t.spot->world);
+		t.handed = true;
+		return {};
+	}
+	void out_of_hand(Actor& a, EntityId thing, EntityId parent, const PartOffset& world)
+	{
+		a.holding[held.at(thing).hand] = 0;
+		held.erase(thing);
+		(void)move_under(thing, parent, world);
+	}
+
+	// All somebody holds onto the floor by them. `going`: what is removed with them.
+	void lay_down(EntityId id, Actor& a, EntityId going = 0)
+	{
+		for (const EntityId thing : std::array(a.holding)) {
+			if (!thing) {
+				continue;
+			}
+			if (!scene.contains(thing)) {
+				forget_held(thing);
+				continue;
+			}
+			out_of_hand(a, thing, 0, floor_spot(id, a, thing, going ? going : id));
+		}
+	}
+	PartOffset floor_spot(EntityId id, const Actor& a, EntityId thing, EntityId going) const
+	{
+		const auto status = game ? game->character_status(id) : std::nullopt;
+		const CharacterPlace at = status ? status->place : a.last_seen;
+		const ObjectVector half = half_size(thing);
+		const Quat4 turn{0, std::sin(at.facing / 2), 0, std::cos(at.facing / 2)};
+		std::vector<EntityId> beside = under(going);
+		const auto own = under(thing);
+		beside.insert(beside.end(), own.begin(), own.end());
+		beside.push_back(id);
+		// The floor below where they are; who falls below all floors leaves it where they last stood or passed.
+		const auto below = [&](double x, double z) {
+			physics::RaycastFilter others;
+			others.ignore = id;
+			others.beside = beside;
+			const auto hit = physics.raycast({float(x), at.feet.y + float(level), float(z)}, {0, -1, 0}, 10, others);
+			return hit && hit->normal.y > 0.7f ? std::optional(double(hit->point.y)) : std::nullopt;
+		};
+		const auto under_them = below(double(at.feet.x), double(at.feet.z));
+		const double floor = under_them.value_or(double(at.feet.y));
+		physics::RaycastFilter walls;
+		walls.ignore = id;
+		walls.beside = beside;
+		// Beside them, not under them, where there is room for that.
+		for (const int ring : {5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 3, 4, 16, 17, 18, 19, 20}) {
+			for (int k = 0; k < 16; ++k) {
+				const double angle = at.facing + (k % 2 ? 1 : -1) * double((k + 1) / 2) * whole_turn / 16, away = 0.1 * ring;
+				const double x = double(at.feet.x) + std::sin(angle) * away, z = double(at.feet.z) + std::cos(angle) * away;
+				const auto here = below(x, z);
+				if (!here || std::abs(*here - floor) > 0.05 ||
+					physics.raycast({at.feet.x, float(floor) + 0.2f, at.feet.z}, {float(std::sin(angle)), 0, float(std::cos(angle))}, float(away + std::max(half[0], half[2])), walls)) {
+					continue;
+				}
+				const PartOffset spot{{x, *here + half[1], z}, turn};
+				if (physics.box_free(scene, {{float(x), float(spot.at[1] + 0.002), float(z)}, {float(turn[0]), float(turn[1]), float(turn[2]), float(turn[3])}},
+						{float(half[0]), float(std::max(half[1] - 0.002, 0.001)), float(half[2])}, beside) &&
+					std::ranges::none_of(things, [&](const auto& entry) {
+						return entry.first != thing && entry.second.data && entry.second.data->size && !held.contains(entry.first) && !is_under(entry.first, going) &&
+							std::abs(place_now(entry.first).at[1] - spot.at[1]) < half[1] + half_size(entry.first)[1] - 0.002 &&
+							overlap(spot, half[0], half[2], place_now(entry.first), half_size(entry.first)[0], half_size(entry.first)[2]);
+					})) {
+					return spot;
+				}
+			}
+		}
+		return {{double(at.feet.x), floor + half[1], double(at.feet.z)}, turn};
+	}
+
 	// ---- The body ----
 
 	void clip(InteractionPicture::Clip& of, const std::string& name, double blend, bool loop, bool mirrored = false)
@@ -1488,7 +2502,7 @@ struct Interactions::Impl {
 	static Activity* holder(Actor& a)
 	{
 		for (auto t = a.body.rbegin(); t != a.body.rend(); ++t) {
-			if (!t->hold.empty() || t->stand < t->action->stand.size()) {
+			if (!t->hold.empty() || t->own_stand || t->stand < t->action->stand.size()) {
 				return &*t;
 			}
 		}
@@ -1500,6 +2514,9 @@ struct Interactions::Impl {
 		const Activity* t = holder(const_cast<Actor&>(a));
 		if (!t) {
 			return std::nullopt;
+		}
+		if (t->hold.empty() && t->own_stand) {
+			return CharacterPlace{{t->own_stand->feet.x, float(a.floor), t->own_stand->feet.z}, t->own_stand->facing};
 		}
 		if (t->hold.empty()) {
 			const auto p = point(t->object, t->action->stand[t->stand], ahead);
@@ -1652,14 +2669,14 @@ struct Interactions::Impl {
 		Activity& t = a.body.back();
 		t.step = Step::Align;
 		t.n = 0;
-		const auto stand = t.stand < t.action->stand.size() ? on_floor(t.object, *t.action, t.action->stand[t.stand], id) : std::nullopt;
+		const auto stand = stand_of(id, t);
 		if (!t.action->hold.empty()) {
 			t.hold_object = t.object;
 			t.hold = t.action->hold;
 		}
 		if (!a.held) {
-			if (const auto held = game->hold_character(id); !held) {
-				problem(id, held.error().message);
+			if (const auto done = game->hold_character(id); !done) {
+				problem(id, done.error().message);
 				(void)game->stop_walking(id);
 				broken_off(id, a, Refusal::Unavailable, "Not now");
 				return;
@@ -1686,7 +2703,7 @@ struct Interactions::Impl {
 	{
 		Activity& t = a.body.back();
 		const auto status = game->character_status(id);
-		const auto stand = on_floor(t.object, *t.action, t.action->stand[t.stand], id);
+		const auto stand = stand_of(id, t);
 		if (!stand) {
 			broken_off(id, a, Refusal::NoRoom, "There is no room to stand there");
 			return;
@@ -1747,9 +2764,11 @@ struct Interactions::Impl {
 		t.clip.clear();
 		t.length = 0;
 		const auto status = game->character_status(id);
+		const double feet = status ? double(status->place.feet.y) : a.floor;
 		if (t.action->enter_reach) {
 			const std::string& grip = t.grips[0].empty() ? t.grips[1] : t.grips[0];
-			const auto* reach = grip.empty() ? nullptr : reach_for(id, t.object, grip, status ? double(status->place.feet.y) : a.floor);
+			const auto* person = hands_over(*t.action) ? character(id) : nullptr;
+			const auto* reach = person ? reach_at(*person, t.grip.at[1] - feet) : grip.empty() ? nullptr : reach_for(id, t.object, grip, feet);
 			if (reach) {
 				t.clip = reach->clip;
 				t.touch = in_ticks(reach->touch);
@@ -1758,6 +2777,11 @@ struct Interactions::Impl {
 				t.length = in_ticks(missing_clip_seconds);
 			}
 			t.length = std::max(t.length, t.touch);
+			if (t.action->kind == Kind::Put) {
+				t.lead = std::max(0, put_ticks - t.touch);
+				t.touch += t.lead;
+				t.length += t.lead;
+			}
 		} else if (!t.action->enter.empty()) {
 			t.clip = t.action->enter;
 			t.length = ticks_of(id, t.clip, t.object, t.action->id);
@@ -1770,7 +2794,10 @@ struct Interactions::Impl {
 				t.length = std::max(t.length, in_ticks((*hand.times)[1]));
 			}
 		}
-		if (!t.clip.empty()) {
+		if (t.action->take || t.action->put) {
+			t.length = std::max(t.length, moment(t, t.action->take ? t.action->take->at : *t.action->put));
+		}
+		if (!t.clip.empty() && t.lead == 0) {
 			clip(channel == Channel::Body ? a.clip : a.upper, t.clip, t.action->enter_reach ? 0.2 : 0.25, false, t.mirrored);
 		}
 		a.grip_serial = {++serials, ++serials};
@@ -1811,12 +2838,15 @@ struct Interactions::Impl {
 	// One tick of what is done at its times. True once it is over.
 	bool enter(EntityId id, Activity& t, InteractionPicture::Clip& shown)
 	{
+		if (t.lead > 0 && t.n == t.lead && !t.clip.empty()) {
+			clip(shown, t.clip, 0.2, false, t.mirrored);
+		}
 		for (std::size_t i = 0; i < t.action->sets.size(); ++i) {
 			const auto& set = t.action->sets[i];
 			if (!t.made[i] && moment(t, set.at) <= t.n) {
 				t.made[i] = true;
-				if (set.of != assets::ObjectSet::Of::Held) {
-					change(set.of == assets::ObjectSet::Of::Self ? t.object : id, set.to, id, t.request);
+				if (const EntityId of = set.of == assets::ObjectSet::Of::Self ? t.object : set.of == assets::ObjectSet::Of::Actor ? id : held_by(id, t)) {
+					change(of, set.to, id, t.request);
 				}
 			}
 		}
@@ -1826,7 +2856,7 @@ struct Interactions::Impl {
 		}
 		const bool arrived = !on_its_way(t.request);
 		shown.stopped = t.action->enter_reach && t.n >= t.touch && !arrived;
-		const bool all = arrived && t.said && std::ranges::all_of(t.made, [](bool made) { return made; });
+		const bool all = arrived && t.said && (t.handed || !hands_over(*t.action)) && std::ranges::all_of(t.made, [](bool made) { return made; });
 		if (all && (t.n >= t.length || (t.leave_asked && t.action->kind != Kind::Stay))) {
 			return true;
 		}
@@ -1951,10 +2981,8 @@ struct Interactions::Impl {
 			if (fits(id, here)) {
 				return here;
 			}
-			if (t.stand < t.action->stand.size()) {
-				if (const auto stand = on_floor(t.object, *t.action, t.action->stand[t.stand], id); stand && fits(id, *stand)) {
-					return CharacterPlace{stand->feet, a.place.facing};
-				}
+			if (const auto stand = stand_of(id, t); stand && fits(id, *stand)) {
+				return CharacterPlace{stand->feet, a.place.facing};
 			}
 			if (fits(id, a.began)) {
 				return a.began;
@@ -2195,6 +3223,12 @@ struct Interactions::Impl {
 		}
 		switch (t.step) {
 		case Step::Enter:
+			if (const auto done = hand_over(id, a, t); !done) {
+				a.last = done;
+				tell(id, done.text);
+				leave_hands(id, a, true);
+				return;
+			}
 			if (enter(id, t, a.upper)) {
 				if (t.action->kind != Kind::Stay) {
 					release(a, t.request);
@@ -2241,7 +3275,10 @@ struct Interactions::Impl {
 		if (t.step == Step::Loop || t.step == Step::Leave) {
 			return true;
 		}
-		return (t.stand >= t.action->stand.size() || point(t.object, t.action->stand[t.stand])) &&
+		if (t.spot && (!usable(t.spot->object) || !scene.contains(t.spot->part))) {
+			return false;
+		}
+		return (t.own_stand || t.stand >= t.action->stand.size() || point(t.object, t.action->stand[t.stand])) &&
 			std::ranges::all_of(t.grips, [&](const std::string& grip) { return grip.empty() || point(t.object, grip); });
 	}
 	void thing_gone(EntityId id, Actor& a, std::size_t which)
@@ -2288,7 +3325,7 @@ struct Interactions::Impl {
 				any = true;
 				if (t.action->kind == Kind::Stay && a.body.size() == 1 && t.stand < t.action->stand.size() && !t.action->enter.empty() && !t.action->leave.empty()) {
 					up_again(id, a);
-				} else if (t.action->kind != Kind::Stay && !t.made.empty() && std::ranges::none_of(t.made, [](bool made) { return made; })) {
+				} else if (t.action->kind != Kind::Stay && (!t.made.empty() || hands_over(*t.action)) && !t.handed && std::ranges::none_of(t.made, [](bool made) { return made; })) {
 					broken_off(id, a, Refusal::Cancelled, ""); // The hand is still on its way: nothing was changed, and nothing is.
 				} else {
 					t.leave_asked = true;
@@ -2303,7 +3340,13 @@ struct Interactions::Impl {
 		if (a.hands) {
 			Activity& t = *a.hands;
 			if (t.step == Step::Enter && !t.leave_asked) {
-				t.leave_asked = any = true;
+				any = true;
+				if (hands_over(*t.action) && !t.handed && std::ranges::none_of(t.made, [](bool made) { return made; })) {
+					a.last = no(Refusal::Cancelled, "");
+					leave_hands(id, a, true);
+				} else {
+					t.leave_asked = true;
+				}
 			} else if (t.step == Step::Loop && t.request == newest) {
 				leave_hands(id, a, false);
 				any = true;
@@ -2372,10 +3415,14 @@ struct Interactions::Impl {
 	void lost(EntityId id)
 	{
 		const auto found = actors.find(id);
-		if (found == actors.end() || !found->second.busy()) {
+		if (found == actors.end() || (!found->second.busy() && !found->second.holds())) {
 			return;
 		}
 		Actor& a = found->second;
+		lay_down(id, a);
+		if (!a.busy()) {
+			return;
+		}
 		while (!a.body.empty()) {
 			make_after(id, a.body.back());
 			release(a, a.body.back().request);
@@ -2410,12 +3457,18 @@ struct Interactions::Impl {
 		const double push = std::hypot(input.forward(), input.right());
 		std::erase_if(actors, [&](const auto& entry) { return !entry.second.busy() && !scene.contains(entry.first); });
 		for (auto& [id, a] : actors) {
-			if (!a.busy()) {
+			if (!a.busy() && !a.holds()) {
 				continue;
 			}
 			const auto status = scene.contains(id) ? game->character_status(id) : std::nullopt;
+			if (status && a.holds()) {
+				a.last_seen = status->place;
+			}
 			if (!status || (setup.fallen && setup.fallen(id)) || dead(id, a) || (a.held && status->control != CharacterControl::Held)) {
 				lost(id);
+				continue;
+			}
+			if (!a.busy()) {
 				continue;
 			}
 			a.pushing = id == person && push > 0.5;
@@ -2464,6 +3517,10 @@ struct Interactions::Impl {
 			if (!t.hold.empty() && a.raised < 1) {
 				a.raised = t.length ? ease((double(t.n + 1) / t.length - up_from) / up_for) : 1;
 			}
+			if (const auto done = hand_over(id, a, t); !done) {
+				broken_off(id, a, done.refusal, done.text);
+				break;
+			}
 			if (!enter(id, t, a.clip)) {
 				break;
 			}
@@ -2505,7 +3562,7 @@ struct Interactions::Impl {
 		out.step = t.step;
 		out.ticks = std::uint64_t(std::max(t.n, 0));
 		out.leaving = t.leave_asked || t.cancelled || t.gone;
-		out.changed = std::ranges::any_of(t.made, [](bool made) { return made; });
+		out.changed = t.handed || std::ranges::any_of(t.made, [](bool made) { return made; });
 		out.request = t.request;
 		return out;
 	}
@@ -2514,6 +3571,7 @@ struct Interactions::Impl {
 		InteractionActor out;
 		out.entity = id;
 		out.posture = a.posture;
+		out.holding = a.holding;
 		if (!a.body.empty()) {
 			out.body = activity(a.body.back());
 		}
@@ -2530,6 +3588,18 @@ struct Interactions::Impl {
 			return;
 		}
 		bool any = false;
+		if (hands_over(*t.action) && t.n <= t.touch + 2 && (t.action->kind == Kind::Put || !t.handed)) {
+			const bool put = t.action->kind == Kind::Put;
+			if (t.n >= (put ? 4 : t.touch - grab_ticks)) {
+				any = true;
+				auto& hand = out.hands[t.hand];
+				hand.on = hand.contact = true;
+				hand.serial = a.grip_serial[t.hand];
+				hand.point = {float(t.grip.at[0]), float(t.grip.at[1]), float(t.grip.at[2])};
+				hand.rotation = t.grip.turn;
+				hand.arrives = put && !t.handed ? std::max(t.touch - t.n, 0) : -1;
+			}
+		}
 		for (std::size_t h = 0; h < 2; ++h) {
 			if (t.grips[h].empty()) {
 				continue;
@@ -2551,13 +3621,18 @@ struct Interactions::Impl {
 				continue;
 			}
 			any = true;
-			out.hands[h] = {true, true, a.grip_serial[h], p->at, p->rotation};
+			auto& hand = out.hands[h];
+			hand.on = hand.contact = true;
+			hand.serial = a.grip_serial[h];
+			hand.point = p->at;
+			hand.rotation = p->rotation;
 		}
 		// The other hand stays at the side: a reaching clip swings it behind the back.
 		if (any && t.action->enter_reach) {
 			for (std::size_t h = 0; h < 2; ++h) {
-				if (!out.hands[h].on) {
-					out.hands[h] = {true, false, a.grip_serial[h], {}, std::nullopt};
+				if (!out.hands[h].on && !out.hands[h].thing) {
+					out.hands[h].on = true;
+					out.hands[h].serial = a.grip_serial[h];
 				}
 			}
 		}
@@ -2578,6 +3653,18 @@ bool Interactions::may(EntityId actor, EntityId object, std::string_view action)
 bool Interactions::leave(EntityId actor) { return impl_->leave(actor); }
 bool Interactions::cancel(EntityId actor) { return impl_->cancel(actor); }
 void Interactions::lost(EntityId actor) { impl_->lost(actor); }
+bool Interactions::hold(EntityId actor, EntityId thing, std::size_t hand, int quarter) { return impl_->hold(actor, thing, hand, quarter); }
+void Interactions::removing(EntityId entity)
+{
+	if (impl_->held.empty()) {
+		return;
+	}
+	for (const EntityId id : impl_->under(entity)) {
+		if (const auto a = impl_->actors.find(id); a != impl_->actors.end() && a->second.holds()) {
+			impl_->lay_down(id, a->second, entity);
+		}
+	}
+}
 void Interactions::tick(const InputFrame& input) { impl_->tick(input); }
 void Interactions::after_tick()
 {
@@ -2635,7 +3722,7 @@ std::vector<InteractionActor> Interactions::actors() const
 {
 	std::vector<InteractionActor> out;
 	for (const auto& [id, a] : impl_->actors) {
-		if (a.busy() || !a.last) {
+		if (a.busy() || !a.last || a.holds()) {
 			out.push_back(impl_->actor(id, a));
 		}
 	}
@@ -2652,6 +3739,22 @@ InteractionActor Interactions::actor(EntityId entity) const
 	return nobody;
 }
 const std::vector<InteractionReservation>& Interactions::reservations() const noexcept { return impl_->reserved; }
+std::optional<InteractionHeld> Interactions::held(EntityId thing) const
+{
+	const auto found = impl_->held.find(thing);
+	return found == impl_->held.end() ? std::nullopt : std::optional(InteractionHeld{found->second.actor, found->second.hand, found->second.quarter, found->second.serial});
+}
+std::optional<InteractionLies> Interactions::lies_in(EntityId thing) const
+{
+	const auto in = impl_->held.contains(thing) ? Impl::Lies{} : impl_->lies(thing);
+	return in.object ? std::optional(InteractionLies{in.object, in.place ? in.place->name : ""}) : std::nullopt;
+}
+std::vector<EntityId> Interactions::take_handed() { return std::exchange(impl_->handed, {}); }
+std::optional<InteractionLook> Interactions::look(EntityId actor) const
+{
+	const auto status = impl_->game ? impl_->game->character_status(actor) : std::nullopt;
+	return status ? std::optional(impl_->look_of(actor, *status)) : std::nullopt;
+}
 std::vector<std::string> Interactions::take_problems() { return std::exchange(impl_->problems, {}); }
 
 InteractionPicture Interactions::picture(EntityId actor) const
@@ -2670,6 +3773,18 @@ InteractionPicture Interactions::picture(EntityId actor) const
 	out.raised = a.held ? a.raised : 0;
 	out.rise = a.rise;
 	out.standing = a.posture == "standing";
+	for (std::size_t h = 0; h < 2; ++h) {
+		if (const auto by = impl_->held.find(a.holding[h]); by != impl_->held.end()) {
+			const PartOffset in = impl_->in_grip(a.holding[h], h, by->second.quarter);
+			out.hands[h].thing = a.holding[h];
+			out.hands[h].at = in.at;
+			out.hands[h].turn = in.turn;
+			out.hands[h].held_serial = by->second.serial;
+			const PartOffset view = impl_->before_eyes(a.holding[h], h);
+			out.hands[h].view_at = view.at;
+			out.hands[h].view_turn = view.turn;
+		}
+	}
 	for (const auto& t : a.body) {
 		impl_->grips_of(a, t, out);
 	}

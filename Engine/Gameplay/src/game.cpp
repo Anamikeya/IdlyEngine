@@ -307,6 +307,7 @@ struct Game::Impl {
 	std::vector<std::string> issues;
 	std::vector<commands::Command> batch;
 	std::set<EntityId> removing;
+	std::function<void(EntityId)> on_removal;
 	// Hordes (Milestone 9).
 	std::unique_ptr<horde::HordeWorld> horde;
 	std::vector<EntityId> horde_spawner_entities;
@@ -1766,6 +1767,9 @@ struct Game::Impl {
 	void remove(EntityId id)
 	{
 		if (alive(id)) {
+			if (on_removal) {
+				on_removal(id);
+			}
 			removing.insert(id);
 			batch.push_back(commands::DeleteEntity{id});
 		}
@@ -2325,6 +2329,7 @@ bool Game::character_fits(EntityId entity, const CharacterPlace& place, std::spa
 		g.physics.character_fits(g.scene, entity, g.origin_at(entity, place.feet), beside);
 }
 
+void Game::on_removal(std::function<void(EntityId)> told) { impl_->on_removal = std::move(told); }
 std::vector<EntityId> Game::characters() const
 {
 	const auto& g = *impl_;

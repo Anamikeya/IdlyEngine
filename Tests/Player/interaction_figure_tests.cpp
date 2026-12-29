@@ -41,7 +41,8 @@ struct Play {
 	std::shared_ptr<const animation::Rig> rig;
 	std::shared_ptr<const animation::ClipSet> clips;
 
-	explicit Play(const FlowProject& project) : game(project.open())
+	explicit Play(const FlowProject& project) : Play(project.open()) {}
+	explicit Play(std::unique_ptr<PlayerGame> opened) : game(std::move(opened))
 	{
 		ENGINE_REQUIRE(static_cast<bool>(begin_headless(*game)));
 		for (const auto& issue : run().issues()) std::fprintf(stderr, "%s\n", issue.c_str());
@@ -255,6 +256,80 @@ ENGINE_TEST(nothing_jumps_and_standing_feet_stay)
 		std::printf("joints: %-30s %.2f times the clips' largest step (%.1f mm a tick beside the body's step: %s); standing feet slide %.3f mm\n", way.name, most, millimetres, where.c_str(), slide * 1000);
 		ENGINE_CHECK(most < 1.5);
 		ENGINE_CHECK(slide < 0.001);
+	}
+}
+
+// The hand goes from one grip straight to the next: from the folder it has just put into the drawer to the drawer's handle.
+ENGINE_TEST(a_hand_goes_from_one_grip_straight_to_the_next)
+{
+	// Asked for once the put is done, and in the very tick the folder is out of the hand, which cuts the way back short.
+	for (const bool cut : {false, true}) {
+		auto files = open_game_folder(proof); // The proof itself: only it has a folder, and a drawer to put it into.
+		ENGINE_REQUIRE(static_cast<bool>(files));
+		auto opened = PlayerGame::open(std::move(files.value()));
+		ENGINE_REQUIRE(static_cast<bool>(opened));
+		Play play(std::move(opened.value()));
+		double inside = 0;
+		for (const std::string name : {"Idle_Loop", "PickUp_Table"}) {
+			const auto clip = play.clips->find(name);
+			ENGINE_REQUIRE(clip.has_value());
+			animation::Pose before;
+			for (double t = 0; t < play.clips->duration(*clip); t += 1.0 / 60) {
+				const auto pose = animation::clip_pose(*play.clips, *clip, t);
+				for (std::size_t j = 0; before && j < play.rig->joint_count(); ++j)
+					inside = std::max(inside, std::hypot(double((*pose)[j][12] - (*before)[j][12]), double((*pose)[j][13] - (*before)[j][13]), double((*pose)[j][14] - (*before)[j][14])));
+				before = pose;
+			}
+		}
+		play.use("drawer", "open");
+		for (int n = 0; n < 1200 && !play.idle(); ++n) play.tick();
+		const EntityId folder = play.acts().find("folder"), drawer = play.acts().find("drawer");
+		ENGINE_REQUIRE(play.acts().hold(play.hero, folder, 0));
+		for (int n = 0; n < 60; ++n) play.tick();
+		play.use("folder", "put");
+		std::vector<P> before;
+		std::array<double, 16> body_before{};
+		double most = 0, at_touch = 1, hand = 0;
+		std::string where;
+		P palm_before{};
+		int between = 0;
+		bool closing = false, closed = false;
+		for (int n = 0; n < 1500 && !(closed && play.idle()); ++n) {
+			if (!closing && !play.acts().held(folder)) { // The first tick it can.
+				if (cut) (void)play.acts().cancel(play.hero);
+				closing = static_cast<bool>(play.acts().use(play.hero, drawer, "close"));
+				between += !closing;
+			}
+			const auto grip = play.acts().point(drawer, "grip");
+			play.tick();
+			if (!closed && play.acts().state(drawer, "drawer").value_or("") == "closed") {
+				closed = true;
+				at_touch = apart(play.palm(0), {double(grip->at.x), double(grip->at.y), double(grip->at.z)});
+			}
+			const auto body = play.run().scene().world_transform(play.hero);
+			const auto pose = play.run().animation().pose(play.hero);
+			std::vector<P> now;
+			for (std::size_t j = 0; j < play.rig->joint_count(); ++j) now.push_back(moved(body->matrix, {double((*pose)[j][12]), double((*pose)[j][13]), double((*pose)[j][14])}));
+			for (std::size_t j = 0; !before.empty() && j < now.size(); ++j) {
+				const double own = apart(now[j], before[j]) - apart(moved(body->matrix, local_to(body_before, before[j])), before[j]);
+				if (own / inside > most) {
+					most = own / inside;
+					where = play.rig->joint_name(j);
+				}
+			}
+			if (closing && !before.empty()) hand = std::max(hand, apart(play.palm(0), palm_before));
+			palm_before = play.palm(0);
+			before = std::move(now);
+			body_before = body->matrix;
+		}
+		ENGINE_CHECK(closing && closed && play.idle());
+		const auto in = play.acts().lies_in(folder);
+		ENGINE_REQUIRE(in.has_value());
+		ENGINE_CHECK_EQ(in->object, drawer);
+		std::printf("grip to grip%s: asked %d ticks after the first let go; %.2f times the clips' largest step (%s), the palm %.1f mm a tick at most and %.2f mm from the handle at the touch\n", cut ? ", the put cut short" : "", between, most, where.c_str(), hand * 1000, at_touch * 1000);
+		ENGINE_CHECK(most < 1.5);
+		ENGINE_CHECK(at_touch < 0.02);
+		if (cut) ENGINE_CHECK_EQ(between, 0);
 	}
 }
 

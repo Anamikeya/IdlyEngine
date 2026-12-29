@@ -5,6 +5,7 @@
 #include <engine/animation/character_rig.h>
 #include <engine/gameplay/interactions.h>
 #include <engine/runtime/play_session.h>
+#include <engine/runtime/scene_view.h>
 #include <array>
 #include <map>
 #include <memory>
@@ -28,15 +29,26 @@ public:
     void tick();
     // Left, right: the foot of somebody who is held stands where it was set down, and is not on a step or off the floor.
     std::array<bool, 2> feet_down(EntityId character) const;
+    // Where a held thing is drawn, `alpha` of the way from the last tick to this one; nothing for one that is not held, or that
+    // nobody can be seen holding: it is where the scene has it then.
+    std::optional<SceneView::Held> held(EntityId thing, double alpha) const;
+    bool holding() const { return !shown_.empty(); }
 
 private:
+    struct Shown;
     struct Body;
     struct Figure;
     std::shared_ptr<const Body> body_of(EntityId character, EntityId animator);
     void draw(EntityId actor, Figure &);
+    void carry(EntityId actor, Figure &, std::size_t hand, const gameplay::InteractionPicture &);
+    void before_eyes(EntityId actor, Figure &, const gameplay::InteractionPicture &);
+    // Whether nothing stands where a thing would be, the character and what they hold apart; `more` metres of air to each side.
+    bool room_for(EntityId actor, EntityId thing, const std::array<double, 16> &world, double more) const;
+    Shown &shown(EntityId thing);
     PlaySession &run_;
     GameContent &content_;
     std::map<EntityId, Figure> figures_;
+    std::map<EntityId, Shown> shown_; // By thing.
     std::map<EntityId, std::shared_ptr<const Body>> bodies_; // By character: two with the same file may differ in size, or in who plays them.
     std::set<std::tuple<const void *, const void *, std::string>> told_; // What does not fit, once for each file and model.
 };

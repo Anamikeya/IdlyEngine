@@ -122,7 +122,7 @@ Metres, Y is up. A camera looks along its -Z; a character and its model face the
 - **Testing what is not saved.** `tests_run` and both programs play the files as saved: `scene_save` first. What you change in the scene during Play is gone after `stop`.
 - **Moving an asset without its** `*.meta` **file.** Scenes find assets by the id in it.
 - **Wrong counts in a scene written by hand:** the entity count and next id in the first line, the number after `COMPONENTS`. Step 2 says at once whether it loads.
-- **Unknown actions.** Use the names in `Game.project`; without any there are `MoveForward`, `MoveBack`, `MoveLeft`, `MoveRight`, `Jump`, `Sprint`, `Fire`, `Reload`, `Interact`, `InteractNext`, `Shoulder`.
+- **Unknown actions.** Use the names in `Game.project`; without any there are `MoveForward`, `MoveBack`, `MoveLeft`, `MoveRight`, `Jump`, `Sprint`, `Fire`, `Reload`, `Interact`, `InteractNext`, `PutDown`, `Shoulder`.
 - **Looking up every tick.** `engine.find` goes through the whole scene: call it in `start` and keep the result. Ask `valid` before using an entity that may have been destroyed.
 - **Running a generator again.** A Python program in `tools` writes scenes and materials anew, over what was changed since.
 - **Leaving out** `--headless` **or** `--test`**:** the player then opens a window on the person's screen. And without the `|`, PowerShell does not wait for the player.

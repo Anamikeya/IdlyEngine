@@ -479,7 +479,7 @@ void TouchControls::show_offer(const InteractionOffer *offer, bool scripts)
 			b.held = false;
 			continue;
 		}
-		b.line = b.way_out ? TouchedLine{} : TouchedLine{offer->target, offer->lines[i].action};
+		b.line = b.way_out ? TouchedLine{} : TouchedLine{offer->lines[i].object, offer->lines[i].action};
 		b.text = b.way_out ? offer->way_out : offer->lines[i].text;
 		b.why = b.way_out ? std::string() : offer->lines[i].why;
 	}

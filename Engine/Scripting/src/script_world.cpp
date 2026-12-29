@@ -249,13 +249,17 @@ void ScriptWorld::apply()
 	for (const EntityId id : destroyed_)
 		if (scene_.native(id)) removals.emplace_back(commands::DeleteEntity{id});
 	moved_.clear();
-	destroyed_.clear();
-	for (const auto* batch : {&moves, &removals})
+	const auto going = std::exchange(destroyed_, {});
+	for (const auto* batch : {&moves, &removals}) {
+		if (batch == &removals && setup_.removing)
+			for (const EntityId id : going)
+				if (scene_.native(id)) setup_.removing(id);
 		for (std::size_t first = 0; first < batch->size(); first += commands::CommandBus::max_transaction) {
 			const std::size_t count = std::min(batch->size() - first, commands::CommandBus::max_transaction);
 			if (auto done = bus_.execute(script_context, bus_.revision(), std::span<const commands::Command>(batch->data() + first, count)); !done)
 				issues_.push_back("A script's change could not be made: " + done.error().message);
 		}
+	}
 }
 
 void ScriptWorld::forget_gone()

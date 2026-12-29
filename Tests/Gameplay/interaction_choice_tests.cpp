@@ -62,6 +62,39 @@ action d "Listen closely"
   hand left knob
 )";
 
+// Something for the hand, and somewhere to put it (slice 3a).
+constexpr const char* note_text = R"(ENGINE_OBJECT 1
+name "Note"
+size 0.2 0.02 0.2
+carry hand at 0 0 -0.08
+point focus at 0 0.3 0
+action take "Take the note"
+  kind take
+  when self free
+  from standing sitting
+  uses hands
+  reach 0.8
+  enter reach
+  take any at touch
+action put "Put the note down"
+  kind put
+  when self held
+  from standing sitting
+  uses hands
+  reach 0.8
+  enter reach
+  put at touch
+action read "Look at it"
+  when self held
+  from standing sitting
+  uses hands
+  enter "Read"
+)";
+constexpr const char* stand_text = R"(ENGINE_OBJECT 1
+name "Stand"
+place top at 0 0.75 0 size 1.0 0.4 0.6
+)";
+
 struct Chosen : Room {
 	std::unique_ptr<InteractionChooser> chooser;
 	std::shared_ptr<const InputBindings> names = std::make_shared<const InputBindings>(InputBindings::shooter_defaults());
@@ -70,6 +103,8 @@ struct Chosen : Room {
 	Chosen()
 	{
 		files["radio.object"] = radio_text;
+		files["note.object"] = note_text;
+		files["stand.object"] = stand_text;
 		auto& button = files["switch.object"]; // It has no mesh to have a middle.
 		button.insert(button.find("action on"), "point focus at 0 1.0 0.02\n");
 	}
@@ -78,6 +113,21 @@ struct Chosen : Room {
 		Components c;
 		c.interact = uses("radio.object", key);
 		return add(key, t, c);
+	}
+	EntityId note(const std::string& key, const Transform& t)
+	{
+		Components c;
+		c.interact = uses("note.object", key);
+		c.body = kinematic();
+		c.colliders = {solid({0.1, 0.01, 0.1})};
+		return add(key, t, c);
+	}
+	EntityId a_stand(const Transform& t)
+	{
+		Components c;
+		c.interact = uses("stand.object", "stand");
+		c.colliders = {solid({0.5, 0.375, 0.3}, {0, 0.375, 0})};
+		return add("Stand", t, c);
 	}
 	void start(double x = 0, double z = 0, double turn = 180)
 	{
@@ -779,6 +829,85 @@ ENGINE_TEST(in_first_person_a_tap_goes_where_the_person_looks_now)
 	ENGINE_CHECK_EQ(room.who().body.key, std::string("switch"));
 }
 
+// What the hands hold: its lines come after the target's, it is no target itself, and PutDown puts it down whatever is marked.
+ENGINE_TEST(what_is_in_the_hand_has_its_lines_after_the_targets)
+{
+	Chosen room;
+	room.a_stand(placed(0, 0, -1.0));
+	const EntityId note = room.note("note", placed(3, 0.01, 3));
+	const EntityId plaque = room.plaque("plaque", placed(1.2, 0.2, 0));
+	const EntityId radio = room.radio("radio", placed(-1.2, 0, 0));
+	room.start();
+	room.play({"PutDown"}); // With empty hands it is nobody's.
+	ENGINE_CHECK(!room.taken.put_down && room.idle());
+	ENGINE_REQUIRE(room.acts->hold(room.hero, note, 1)); // The plaque and the radio are for the left.
+	room.play();
+	// Nothing before them but where to put it: the lines are the note's.
+	ENGINE_CHECK_EQ(room.offer().target, EntityId{0});
+	ENGINE_REQUIRE(room.offer().lines.size() == 2);
+	ENGINE_CHECK(room.offer().lines[0].object == note && room.offer().lines[0].action == "put" && room.offer().lines[0].puts_down);
+	ENGINE_CHECK(room.offer().lines[1].object == note && !room.offer().lines[1].puts_down);
+	ENGINE_CHECK_EQ(room.marked(), std::string("put"));
+	ENGINE_CHECK_EQ(room.marks(), 1);
+	// A thing before them comes first, and is what the press is for.
+	room.look_to(-90);
+	room.tick(20);
+	room.play();
+	ENGINE_CHECK_EQ(room.target(), std::string("plaque"));
+	ENGINE_REQUIRE(room.offer().lines.size() >= 2);
+	ENGINE_CHECK_EQ(room.offer().lines[0].object, plaque);
+	ENGINE_CHECK_EQ(room.offer().lines.back().object, note);
+	ENGINE_CHECK_EQ(room.marks(), 1);
+	ENGINE_CHECK(room.offer().lines[0].marked);
+	// The next line may be the note's, and stays marked.
+	const auto of_note = [&](const InteractionLine& line) { return line.marked && line.object == note; };
+	for (int n = 0; n < 4 && std::ranges::none_of(room.offer().lines, of_note); ++n) {
+		room.play({"InteractNext"});
+		ENGINE_CHECK(room.taken.next);
+		room.play();
+	}
+	room.tick(20);
+	room.play();
+	ENGINE_CHECK_EQ(room.target(), std::string("plaque"));
+	ENGINE_CHECK(std::ranges::any_of(room.offer().lines, of_note));
+	// Never more than four; what has no line is still put down by its key.
+	room.look_to(90);
+	room.tick(20);
+	room.play();
+	ENGINE_CHECK_EQ(room.offer().target, radio);
+	ENGINE_CHECK_EQ(room.offer().lines.size(), choice_lines);
+	room.play({"PutDown"});
+	ENGINE_CHECK(room.taken.put_down);
+	ENGINE_CHECK_EQ(room.who().body.action, std::string("put"));
+	ENGINE_REQUIRE(room.until_idle() >= 0);
+	ENGINE_CHECK(!room.acts->held(note).has_value());
+	const auto in = room.acts->lies_in(note);
+	ENGINE_REQUIRE(in.has_value());
+	ENGINE_CHECK_EQ(in->place, std::string("top"));
+}
+
+// On a chair with something in the hand the press is for standing up, not for dropping it.
+ENGINE_TEST(seated_with_something_in_the_hand_the_press_stands_up)
+{
+	Chosen room;
+	room.a_stand(placed(0, 0, -1.0));
+	const EntityId note = room.note("note", placed(3, 0.01, 3));
+	room.chair("chair", placed(0, 0, -0.2, 180));
+	room.start(0, 0.9);
+	ENGINE_REQUIRE(static_cast<bool>(room.acts->use(room.hero, room.acts->find("chair"), "sit")));
+	room.until_seated();
+	ENGINE_REQUIRE(room.acts->hold(room.hero, note, 0));
+	room.play();
+	ENGINE_CHECK_EQ(room.marks(), 1);
+	ENGINE_CHECK(std::ranges::any_of(room.offer().lines, [&](const auto& line) { return line.object == note; }));
+	ENGINE_CHECK(std::ranges::none_of(room.offer().lines, [&](const auto& line) { return line.object == note && line.marked; }));
+	room.finger = TouchedLine{}; // The way out's button.
+	room.play();
+	ENGINE_REQUIRE(room.until_idle() >= 0);
+	ENGINE_CHECK_EQ(room.who().posture, std::string("standing"));
+	ENGINE_CHECK(room.acts->held(note).has_value());
+}
+
 ENGINE_TEST(choosing_among_three_hundred_things_costs_less_than_a_fifth_of_a_millisecond)
 {
 	Chosen room;
@@ -793,6 +922,8 @@ ENGINE_TEST(choosing_among_three_hundred_things_costs_less_than_a_fifth_of_a_mil
 			else room.chair("thing_" + std::to_string(i), placed(x, 0, z));
 		}
 	}
+	room.a_stand(placed(0, 0, -1.3));
+	const EntityId note = room.note("note", placed(0, 0.76, -1.3));
 	room.start();
 	using Clock = std::chrono::steady_clock;
 	double all = 0, most = 0;
@@ -857,4 +988,122 @@ ENGINE_TEST(choosing_among_three_hundred_things_costs_less_than_a_fifth_of_a_mil
 	std::printf("a tick with a tapped thing's buttons kept: %.4f ms, %.4f at most\n", kept / (60 * shows), slowest_kept);
 	ENGINE_CHECK(began / begins < 1 && showed / shows < 1);
 	ENGINE_CHECK(kept / (60 * shows) < 0.2);
+	// And with something in the hand that could be put on what stands there.
+	ENGINE_REQUIRE(room.acts->hold(room.hero, note, 0));
+	ENGINE_REQUIRE(static_cast<bool>(room.bus.execute(room.context, room.bus.revision(), commands::Command(commands::SetTransform{room.hero, placed(0, 0, 0, 180)}))));
+	for (std::uint64_t n = 0; n <= 60; ++n) room.play();
+	all = most = 0;
+	bool could = false;
+	for (int n = 0; n < ticks; ++n) {
+		room.look(4);
+		const auto before = Clock::now();
+		(void)room.chooser->tick(input);
+		const double took = std::chrono::duration<double, std::milli>(Clock::now() - before).count();
+		all += took;
+		most = std::max(most, took);
+		could = could || std::ranges::any_of(room.offer().lines, &InteractionLine::puts_down);
+	}
+	std::printf("the same with something in the hand: %.4f ms a tick, %.4f at most\n", all / ticks, most);
+	ENGINE_CHECK(could);
+	ENGINE_CHECK(all / ticks < 0.2);
+}
+
+// "There is no room for it" is not asked anew every tick: room that comes is offered soon after, and to a press at once.
+ENGINE_TEST(room_that_comes_for_what_is_held_is_offered_within_a_moment)
+{
+	for (const bool press : {false, true}) {
+		Chosen room;
+		const EntityId stand = room.a_stand(placed(0, 0, -1.0));
+		const EntityId note = room.note("note", placed(3, 0.01, 3));
+		Components full;
+		full.colliders = {room.solid({0.5, 0.1, 0.3})};
+		const EntityId pile = room.add("Pile", placed(0, 0.85, 0), full, stand); // A part of it: that counts too.
+		room.start();
+		ENGINE_REQUIRE(room.acts->hold(room.hero, note, 1));
+		const auto why = [&] {
+			const auto line = std::ranges::find_if(room.offer().lines, [&](const auto& l) { return l.object == note && l.action == "put"; });
+			return line == room.offer().lines.end() ? std::string("no line") : line->why;
+		};
+		room.play();
+		ENGINE_CHECK_EQ(why(), std::string("There is no room for it"));
+		for (std::uint64_t n = 0; n < 3 * room_asks; ++n) {
+			room.play();
+			ENGINE_CHECK_EQ(why(), std::string("There is no room for it"));
+		}
+		ENGINE_REQUIRE(static_cast<bool>(room.bus.execute(room.context, room.bus.revision(), commands::Command(commands::DeleteEntity{pile}))));
+		room.tick();
+		if (press) {
+			room.play({"PutDown"});
+			ENGINE_CHECK_EQ(room.who().body.action, std::string("put"));
+			continue;
+		}
+		std::uint64_t waited = 0;
+		for (room.play(); !why().empty() && waited < 60; ++waited) room.play();
+		ENGINE_CHECK_EQ(why(), std::string());
+		ENGINE_CHECK(waited <= room_asks);
+	}
+}
+
+// Something in the hand before a table that has no room for it, or none to stand at: asked every tick for as long as one stays there.
+ENGINE_TEST(no_room_for_what_is_held_costs_less_than_a_fifth_of_a_millisecond_a_tick)
+{
+	struct Case {
+		const char* name;
+		double size;      // Of the thing, across.
+		double apart;     // Between the cups on the table; 0: none.
+		bool fenced;
+		const char* why;
+	};
+	for (const Case& c : {Case{"a full table", 0.3, 0.2, false, "There is no room for it"}, Case{"a full table and a small thing", 0.06, 0.1, false, "There is no room for it"},
+			 Case{"a free table nobody gets to", 0.3, 0, true, "There is no room to stand there"}}) {
+		Chosen room;
+		char text[600];
+		std::snprintf(text, sizeof text, "ENGINE_OBJECT 1\nname \"Tray\"\nsize %g 0.02 %g\ncarry hand at 0 0 %g\naction put \"Put it down\"\n  kind put\n  when self held\n  uses hands\n  enter reach\n  put at touch\n", c.size, c.size * 0.8, -0.3 * c.size);
+		room.files["tray.object"] = text;
+		room.files["wide.object"] = "ENGINE_OBJECT 1\nname \"Table\"\nplace top at 0 0.75 0 size 1.4 0.4 0.8\n";
+		for (int i = 0; i < 300; ++i) {
+			const double x = -13.5 + 1.8 * (i % 16), z = -13.5 + 1.4 * (i / 16);
+			if (std::hypot(x, z) < 4) continue;
+			if (i % 2) room.note("thing_" + std::to_string(i), placed(x, 0.01, z));
+			else room.chair("thing_" + std::to_string(i), placed(x, 0, z));
+		}
+		Components table;
+		table.interact = room.uses("wide.object", "table");
+		table.colliders = {room.solid({0.7, 0.375, 0.4}, {0, 0.375, 0})};
+		room.add("Table", placed(0, 0, -1.2), table);
+		for (double x = -0.65; c.apart > 0 && x < 0.7; x += c.apart) {
+			for (double z = -0.35; z < 0.4; z += c.apart) room.box("Cup", placed(x, 0.8, -1.2 + z), {0.03, 0.05, 0.03});
+		}
+		if (c.fenced) {
+			for (const double side : {-1.0, 1.0}) {
+				room.box("Fence", placed(0, 0.3, -1.2 + side * 0.65), {1.2, 0.3, 0.2});
+				room.box("Fence", placed(side * 0.95, 0.3, -1.2), {0.2, 0.3, 0.8});
+			}
+		}
+		Components tray;
+		tray.interact = room.uses("tray.object", "tray");
+		tray.body = room.kinematic();
+		tray.colliders = {room.solid({c.size / 2, 0.01, c.size * 0.4})};
+		const EntityId held = room.add("Tray", placed(3, 0.01, 3), tray);
+		room.start(0, c.fenced ? 0.05 : -0.35);
+		for (const auto& problem : room.acts->take_problems()) std::fprintf(stderr, "%s\n", problem.c_str());
+		ENGINE_REQUIRE(room.acts->hold(room.hero, held, 0));
+		room.play();
+		using Clock = std::chrono::steady_clock;
+		double all = 0, most = 0;
+		int told = 0;
+		constexpr int ticks = 600;
+		InputFrame input;
+		for (int n = 0; n < ticks; ++n) {
+			const auto before = Clock::now();
+			(void)room.chooser->tick(input);
+			const double took = std::chrono::duration<double, std::milli>(Clock::now() - before).count();
+			all += took;
+			most = std::max(most, took);
+			told += int(std::ranges::count_if(room.offer().lines, [&](const auto& line) { return line.object == held && line.why == c.why; }));
+		}
+		std::printf("something in the hand before %s: %.4f ms a tick, %.4f at most\n", c.name, all / ticks, most);
+		ENGINE_CHECK_EQ(told, ticks);
+		ENGINE_CHECK(all / ticks < 0.2);
+	}
 }

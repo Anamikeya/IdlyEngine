@@ -36,8 +36,12 @@ void ProofKeys::tick(runtime::PlaySession &run, const gameplay::InputFrame &inpu
 
 void ProofKeys::take_seat(runtime::PlaySession &run) {
     const auto seat = std::exchange(seat_, std::nullopt);
+    const auto holds = std::exchange(holds_, {});
     auto *things = run.interactions();
-    if (!seat || !things) return;
+    if (!things) return;
+    for (const auto &h : holds)
+        if (!things->hold(run.game()->controlled(), things->find(h.thing), h.hand, h.quarter)) run.report_issue("Interaction proof: \"" + h.thing + "\" could not be held again in the other view");
+    if (!seat) return;
     if (!things->resume(run.game()->controlled(), things->find(seat->object), seat->action)) run.report_issue("Interaction proof: the seat could not be taken again in the other view");
     run.pause();
     for (int i = 0; i < 2; ++i) (void)run.step(); // Frames are drawn between the last two.
@@ -59,6 +63,10 @@ void ProofKeys::other_view(runtime::PlaySession &run) {
         for (const auto &state : data->states) // One that follows another's starts as that one does.
             if (std::ranges::find(interact->links, state.name, &ObjectLink::state) == interact->links.end()) values.push_back({state.name, things.state(id, state.name).value_or("")});
         c.states.emplace_back(interact->key, std::move(values));
+        if (!data->carry(assets::ObjectCarry::Where::Hand)) continue;
+        if (const auto by = things.held(id)) {
+            if (by->actor == person) c.holds.push_back({interact->key, by->hand, by->quarter});
+        } else c.lies.push_back({interact->key, run.scene().parent_of(id).value_or(0), run.scene().local_transform(id).value_or(Transform{})});
     }
     c.place = status->place;
     const auto doing = things.actor(person).body;
@@ -82,6 +90,12 @@ void ProofKeys::carry_into(SceneSnapshot &scene) {
                     e.components.interact->states.clear();
                     for (const auto &v : values) e.components.interact->states.push_back({v.state, v.value});
                 }
+        if (e.components.interact)
+            for (const auto &l : c->lies) // What it lies in has the same number in both scenes: one script writes them.
+                if (e.components.interact->key == l.thing) {
+                    e.parent = l.parent;
+                    e.transform = l.transform;
+                }
         if (e.name == "Player") {
             t.position = {double(c->place.feet.x), double(c->place.feet.y), double(c->place.feet.z)};
             if (e.components.animator) t.rotation = {0, std::sin(c->place.facing / 2), 0, std::cos(c->place.facing / 2)};
@@ -92,6 +106,7 @@ void ProofKeys::carry_into(SceneSnapshot &scene) {
         }
     }
     seat_ = c->seat;
+    holds_ = c->holds;
 }
 
 } // namespace engine::player

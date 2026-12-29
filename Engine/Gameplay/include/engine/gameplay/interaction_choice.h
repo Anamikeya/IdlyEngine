@@ -10,7 +10,8 @@
 // any frame rate, and without frames.
 //
 // A press there is a line or a way out for is the chooser's: the host takes it out of what scripts see (Taken). `InteractNext` is
-// only where there are two lines to choose from. While something only goes on by itself ("Getting up") presses are the scripts'.
+// only where there are two lines to choose from. What the hands hold has its lines after the target's, or alone where there is no
+// target, and `PutDown` puts the thing taken last down whatever is marked. While something only goes on by itself ("Getting up") presses are the scripts'.
 //
 // A screen (slice 2e) has a button for each line, which does that line whatever is marked (TouchedLine), and a tap on the thing
 // itself (ScreenPoint): it is followed from the camera of the tick in which the finger came down to the first thing there, or to the one whose focus is a finger's
@@ -34,7 +35,7 @@ namespace engine::gameplay {
 // The input actions' names, as Game.project's input_action lines have them.
 inline constexpr std::string_view interact_action = "Interact";          // Does the marked line.
 inline constexpr std::string_view interact_next_action = "InteractNext"; // Marks the next one.
-inline constexpr std::string_view put_down_action = "PutDown";           // Slice 3a.
+inline constexpr std::string_view put_down_action = "PutDown";           // Puts down what was taken last.
 
 // How far off a target's focus may be, in metres across the ground.
 inline constexpr double choice_reach = 1.9;
@@ -51,6 +52,8 @@ inline constexpr std::uint64_t tap_keeps = 600, tap_settles = 120;
 inline constexpr double tap_walk = 0.3;
 // Of a thing out of reach what can be done is asked again only so often: it means finding the way there for each line.
 inline constexpr std::uint64_t tap_asks = 15;
+// "There is no room for it" of what is held stays for so many ticks before it is asked again: it takes looking everywhere. A press asks at once.
+inline constexpr std::uint64_t room_asks = 10;
 // So many ticks back the camera is known for a tap: longer than a tap is.
 inline constexpr std::size_t tap_cameras = 18;
 
@@ -59,11 +62,13 @@ struct InteractionLine {
 	std::string text;   // "Open the drawer".
 	std::string why;    // Not empty: it cannot be done just now, for this reason ("Something is in the way").
 	bool marked = false; // A press does it now; never one with a `why`.
+	EntityId object = 0;    // The target, or a thing in the hand.
+	bool puts_down = false; // What `PutDown` does, whatever is marked.
 };
 
 // What the played character can do now, for a host to show.
 struct InteractionOffer {
-	EntityId target = 0; // 0: none; there are no lines then.
+	EntityId target = 0; // 0: none; the lines are of what is in the hands then.
 	std::string key;     // The target's.
 	physics::Vec3 focus; // Where it is looked for, in the world: the list belongs beside it.
 	std::vector<InteractionLine> lines; // At most choice_lines.
@@ -81,9 +86,9 @@ public:
 
 	// The presses that were its own.
 	struct Taken {
-		bool interact = false, next = false;
+		bool interact = false, next = false, put_down = false;
 	};
-	// One tick, after the game's rules and before the scripts: chooses, and does what Interact and InteractNext ask.
+	// One tick, after the game's rules and before the scripts: chooses, and does what Interact, InteractNext and PutDown ask.
 	Taken tick(const InputFrame& input);
 
 	[[nodiscard]] const InteractionOffer& offer() const noexcept { return offer_; }
@@ -96,12 +101,7 @@ public:
 	[[nodiscard]] bool suspended() const noexcept { return !reasons_.empty(); }
 
 private:
-	struct Eyes {
-		physics::Vec3 at;
-		double yaw = 0, pitch = 0; // As Game::PlayerView has them.
-		bool first_person = false;
-	};
-	[[nodiscard]] std::optional<Eyes> eyes(EntityId person, const CharacterStatus& status) const;
+	using Eyes = InteractionLook;
 	[[nodiscard]] std::optional<physics::Vec3> focus_of(EntityId object, const assets::ObjectData& data);
 	[[nodiscard]] bool seen(const Eyes& eyes, EntityId person, EntityId object, const assets::ObjectData& data, physics::Vec3 focus) const;
 	[[nodiscard]] bool reaches(const Eyes& eyes, EntityId person, EntityId object, physics::Vec3 point) const;
@@ -110,7 +110,7 @@ private:
 		std::vector<InteractionLine> lines;
 		std::string too_far; // Why, when one is only too far away.
 	};
-	[[nodiscard]] Lines lines_of(EntityId person, EntityId object, const assets::ObjectData& data) const;
+	[[nodiscard]] Lines lines_of(EntityId person, EntityId object, const assets::ObjectData& data);
 	void set_target(EntityId object, physics::Vec3 focus, std::vector<InteractionLine> lines);
 	bool keep_picked(EntityId person, const CharacterStatus& status);
 	[[nodiscard]] bool usable(EntityId person, EntityId object, const assets::ObjectData& data) const;
@@ -125,6 +125,10 @@ private:
 	EntityId whose_ = 0;
 	[[nodiscard]] EntityId tapped(EntityId person, const ScreenPoint& tap); // 0: nothing that can be used.
 	void do_tap(EntityId person, const ScreenPoint& tap);
+	void add_neighbours(EntityId person);
+	void add_held(EntityId person); // The lines of what the hands hold.
+	[[nodiscard]] std::vector<EntityId> in_hand(EntityId person) const; // The one taken last first.
+	bool put_down(EntityId person); // False with empty hands.
 	void do_line(EntityId person, const TouchedLine& line);
 	void begin(EntityId person, EntityId object, const std::string& action);
 	void end(EntityId person);
@@ -142,7 +146,7 @@ private:
 	EntityId before_ = 0; // The last target.
 	// Where the person moved the mark to; on another target it is forgotten.
 	struct Mark {
-		EntityId object = 0;
+		EntityId target = 0, object = 0; // Of the offer, and of the line.
 		std::string action; // Empty: the way out.
 	};
 	std::optional<Mark> marked_;
@@ -154,6 +158,12 @@ private:
 		std::uint64_t asked = 0, moved = 0;
 	};
 	std::optional<Picked> picked_;
+	struct NoRoom { // For putting down what is held.
+		EntityId object = 0;
+		std::string action, why;
+		std::uint64_t tick = 0; // When it was asked.
+	};
+	std::vector<NoRoom> no_room_;
 	struct Middle {
 		physics::Vec3 at; // In the object's own space.
 		std::uint64_t moved = 0;

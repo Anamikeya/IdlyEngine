@@ -263,8 +263,13 @@ The object's own lines, before its first action:
   seen, lit and emitting only in a state one of them names; its colliders stay.
 - `point <name> [on <part>] at <x y z> [yaw <degrees> or rot <x y z>]`; `yaw d` is `rot 0 d 0`. A point named `focus` is what the player looks at to choose the thing and where
   its list stands (Milestone 14, slice 2d), on a part that moves if it should go along; without one that is the middle of what is drawn of it, measured again when a part moves.
-- `place <name> [on <part>] at <x y z> [yaw or rot] size <x y z> [when <state> <value> [and ...]]`.
-- `carry <hand, chest or view> at <x y z> [rot <x y z>]`, `size <x y z>`, `tag <word>`.
+- `place <name> [on <part>] at <x y z> [yaw or rot] size <x y z> [when <state> <value> [and ...]]`: room for things that are put down (Milestone 14, slice 3a). `at` is the middle of its
+  floor and `size` the room over it: a thing goes there only where its own box fits in it and nothing solid is. The furniture's own colliders count, so the top of what it stands on must not be higher than `at`, and a drawer that is one solid box has no room in it. While its `when` does not hold nothing can be put there or taken out. What the scene has lying in a place of a
+  part that moves must be a child of that part; the run says so in its issues where it is not.
+- `size <x y z>` is the box of a thing that can be carried, and its middle is the object's own zero. +Z is its front, the side it is gripped at: put down, that side is towards the person. It can also be gripped and laid turned by quarters.
+- `carry hand at <x y z> [rot <x y z>]`: where the thing is in the **left** hand; the right has it mirrored. The axes are the grip's: its zero is the palm, the fingers point along -Z and +Y is the back of the hand. So a folder with its
+  near edge 2.5 cm inside the palm has `at 0 0 -0.13`; `rot 35 0 0` has the fingers point 35 degrees down onto it, for reaching over an edge, and `at` turns with it. `carry view at ... [rot ...]`: before a first person's eyes and turned with the look, +X to the left and +Z ahead
+  (without the line: low on the left); `carry chest`: for reading (slice 3b). A thing that is taken needs `size` and `carry hand`. `tag <word>` is what `holding <tag>` asks for.
 - `page "<text>"` (`\n` for a new line) or `page image "<path>"`.
 - `action <name> "<text>"`, and after it that action's lines, each at most once except `hand`, `set` and `after`:
   `kind <once, stay, take or put>`, `when <condition> [and <condition>]...`, `from <posture>...`, `uses <body or hands>`,
@@ -272,6 +277,7 @@ The object's own lines, before its first action:
   `enter "<clip>"` or `enter reach`, `loop "<clip>"`, `leave "<clip>"`, `hand <left, right or any> <point>... [from <seconds>
   to <seconds>]`, `set [held or actor] <state> <value> at <seconds or touch>`, `after <state> <value>`, `take <left, right or
   any> at <seconds or touch>`, `put at <seconds or touch>`, `hold_at chest`, `read`, `say "<text>"`.
+- An action of `kind take` needs `take <hand> at ...`, one of `kind put` needs `put at ...`. With `uses hands`, as the examples have it, neither needs a `stand` or a `hand` line, also for who stands: where to stand and which side to grip follow from where the thing lies. With `hand` a grip is named.
 - A condition is `<state> <value>`, `self free`, `self held`, `holding <tag> [<state> <value>]`, `actor <state> <value>` or
   `clear <x y z> size <x y z>` (the middle of a box in the object's space with nothing solid in it but the object and who asks). `var` is refused: it needs Milestone 15.
 

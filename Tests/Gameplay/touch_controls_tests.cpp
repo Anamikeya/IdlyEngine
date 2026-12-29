@@ -515,7 +515,7 @@ InteractionOffer offer_of(std::size_t lines, const std::string &way_out = {})
 {
 	InteractionOffer offer;
 	offer.target = lines ? 41 : 0;
-	for (std::size_t i = 0; i < lines; ++i) offer.lines.push_back({"act" + std::to_string(i), "Do number " + std::to_string(i), "", i == 0});
+	for (std::size_t i = 0; i < lines; ++i) offer.lines.push_back({"act" + std::to_string(i), "Do number " + std::to_string(i), "", i == 0, offer.target});
 	offer.way_out = way_out;
 	return offer;
 }
@@ -856,6 +856,25 @@ ENGINE_TEST(a_finger_does_what_its_button_said_once_and_nothing_that_comes_under
 	const auto out = rig.frame();
 	ENGINE_REQUIRE(out.line.has_value());
 	ENGINE_CHECK((*out.line == TouchedLine{}));
+}
+
+// The line of what is in the hand is a button like the others, for that thing; PutDown has none beside it (slice 3a).
+ENGINE_TEST(a_held_things_line_has_a_button_for_that_thing)
+{
+	const std::string input = proof_input + "input_action \"PutDown\" key:G\n";
+	Rig rig(effective_touch_layout({}, bindings_of(input)), bindings_of(input));
+	rig.controls.arrange(phone_w, phone_h, dp);
+	ENGINE_CHECK(fixed(rig.controls, "PutDown") == nullptr);
+	auto offer = offer_of(2);
+	offer.lines[1].object = 99;
+	offer.lines[1].puts_down = true;
+	rig.controls.show_offer(&offer, false);
+	(void)rig.frame();
+	const auto &places = rig.controls.context_buttons();
+	rig.fingers.down(1, places[1].x, places[1].y, milliseconds(1000));
+	const auto put = rig.frame();
+	ENGINE_REQUIRE(put.line.has_value());
+	ENGINE_CHECK((*put.line == TouchedLine{99, "act1"}));
 }
 
 // A double tap on the way out, and a line that goes just before the finger lands: neither is a tap on what is behind.

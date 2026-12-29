@@ -89,3 +89,43 @@ tick 38: expect actor action is none
 tick 60: expect actor action is none
 tick 61: tap 1.9 -0.82
 tick 62: expect actor object is door
+
+test "The folder goes into the drawer, is shut in with it, found again and put on the table"
+tick 10: use "folder" take
+tick 10: expect object "folder" held is yes within 600 ticks
+tick 600: expect actor left_hand is folder
+tick 600: expect object "folder" place is none
+tick 610: use "drawer" open                           # with the other hand
+tick 610: expect object "drawer" drawer is open within 900 ticks
+tick 1500: expect actor action is none
+tick 1510: press PutDown
+tick 1510: expect object "folder" place is "drawer inside" within 400 ticks
+tick 1900: expect object "folder" held is no
+tick 1910: use "drawer" close
+tick 1910: expect object "drawer" drawer is closed within 400 ticks
+tick 2300: expect actor target is not folder          # shut in, it is not to be had
+tick 2310: use "folder" take
+tick 2311: expect actor refused is unavailable
+tick 2320: use "drawer" open
+tick 2320: expect object "drawer" drawer is open within 400 ticks
+tick 2700: expect object "folder" place is "drawer inside"
+tick 2710: use "folder" take
+tick 2710: expect object "folder" held is yes within 400 ticks
+tick 3100: use "edge_right" sit                       # and seated with it
+tick 3100: expect actor posture is sitting within 900 ticks
+tick 3900: expect object "folder" held is yes
+
+test "Seated at the table: the folder is put on it, and taken again"
+tick 10: use "folder" take
+tick 10: expect object "folder" held is yes within 600 ticks
+tick 600: use "chair" sit
+tick 600: expect actor posture is sitting within 900 ticks
+tick 1600: press PutDown
+tick 1600: expect object "folder" place is "table top" within 200 ticks
+tick 1700: expect actor posture is sitting
+tick 1810: use "folder" take
+tick 1810: expect object "folder" held is yes within 200 ticks
+tick 2010: expect actor posture is sitting
+tick 2020: interact leave
+tick 2020: expect actor posture is standing within 300 ticks
+tick 2400: expect object "folder" held is yes

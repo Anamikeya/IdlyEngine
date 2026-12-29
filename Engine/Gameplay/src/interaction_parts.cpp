@@ -111,6 +111,41 @@ PartOffset between(const PartOffset& from, const PartOffset& to, double t)
 	return out;
 }
 
+assets::ObjectVector turned_by(const Quat4& q, const assets::ObjectVector& v)
+{
+	const Vec3 out = turned(q, {v[0], v[1], v[2]});
+	return {out.x, out.y, out.z};
+}
+PartOffset operator*(const PartOffset& a, const PartOffset& b)
+{
+	const auto way = turned_by(a.turn, b.at);
+	return {{a.at[0] + way[0], a.at[1] + way[1], a.at[2] + way[2]}, unit(a.turn * b.turn)};
+}
+PartOffset undone(const PartOffset& a)
+{
+	const Quat4 back{-a.turn[0], -a.turn[1], -a.turn[2], a.turn[3]};
+	const auto way = turned_by(back, a.at);
+	return {{-way[0], -way[1], -way[2]}, back};
+}
+PartOffset in_world(const Matrix16& m, const PartOffset& local)
+{
+	PartOffset out;
+	for (std::size_t row = 0; row < 3; ++row) {
+		out.at[row] = m[row] * local.at[0] + m[4 + row] * local.at[1] + m[8 + row] * local.at[2] + m[12 + row];
+	}
+	out.turn = unit(turn_of(m) * local.turn);
+	return out;
+}
+PartOffset out_of_world(const Matrix16& m, const PartOffset& world)
+{
+	const PartOffset frame{{m[12], m[13], m[14]}, turn_of(m)};
+	PartOffset out = undone(frame) * world;
+	for (std::size_t axis = 0; axis < 3; ++axis) {
+		out.at[axis] /= length_of(m, axis);
+	}
+	return out;
+}
+
 Transform posed(const Transform& rest, const PartOffset& offset)
 {
 	if (offset == PartOffset{}) {

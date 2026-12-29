@@ -22,9 +22,9 @@ class ProofKeys {
 public:
     // In each tick, before the interactions': PlaySessionOptions::before_interactions.
     void tick(runtime::PlaySession &, const gameplay::InputFrame &);
-    // The scene of the other view as this one was left: what is open or lit, where the person is and how they look.
+    // The scene of the other view as this one was left: what is open or lit, where things lie, where the person is and how they look.
     void carry_into(SceneSnapshot &);
-    // Before that scene's first frame: who sat there sits, not stands and then sits.
+    // Before that scene's first frame: who sat there sits, not stands and then sits, and what was in a hand is in it.
     void take_seat(runtime::PlaySession &);
     // Nothing is left of the run before.
     void begin_afresh();
@@ -36,14 +36,27 @@ private:
     struct Seat {
         std::string object, action;
     };
+    struct Hold {
+        std::string thing; // By key, as below.
+        std::size_t hand = 0;
+        int quarter = 0;
+    };
+    struct Lies {
+        std::string thing;
+        EntityId parent = 0;
+        Transform transform;
+    };
     struct Carried {
         std::vector<std::pair<std::string, std::vector<assets::ObjectValue>>> states; // By key.
         gameplay::CharacterPlace place;
         double yaw = 0, pitch = 0;
         std::optional<Seat> seat;
+        std::vector<Hold> holds;
+        std::vector<Lies> lies;
     };
     std::optional<Carried> carried_;
     std::optional<Seat> seat_;
+    std::vector<Hold> holds_;
 };
 
 } // namespace engine::player

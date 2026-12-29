@@ -488,6 +488,7 @@ struct ScenePhysics::Impl {
 	std::map<std::uint64_t, std::uint64_t> piece_bodies;
 	// Entities whose bodies a character mover moves (set_character).
 	std::set<EntityId> characters;
+	std::set<EntityId> left_out; // leave_out.
 	// Where Mesh and Hull colliders' triangles come from (Milestone 10).
 	GeometrySource geometry;
 	BoundsSource model_bounds;
@@ -1007,6 +1008,12 @@ struct ScenePhysics::Impl {
 		const auto parent = scene.parent_of(id);
 		if (!parent) {
 			destroy_body(e);
+			return;
+		}
+		if (left_out.contains(id)) {
+			destroy_body(e);
+			e.dirty = true;
+			e.synced_world.reset();
 			return;
 		}
 		if (!e.authoring_issue.empty()) {
@@ -1635,6 +1642,17 @@ bool ScenePhysics::place(EntityId entity)
 void ScenePhysics::set_character(EntityId entity, bool character)
 {
 	if (character ? !impl_->characters.insert(entity).second : impl_->characters.erase(entity) == 0) {
+		return;
+	}
+	if (auto* e = impl_->find(entity)) {
+		e->dirty = true;
+		impl_->due.push_back(entity);
+	}
+}
+
+void ScenePhysics::leave_out(EntityId entity, bool out)
+{
+	if (out ? !impl_->left_out.insert(entity).second : impl_->left_out.erase(entity) == 0) {
 		return;
 	}
 	if (auto* e = impl_->find(entity)) {

@@ -287,7 +287,7 @@ private:
     std::unique_ptr<gameplay::Interactions> interactions_;
     std::unique_ptr<InteractionFigures> figures_; // Draws what they do.
     std::unique_ptr<gameplay::InteractionChooser> chooser_;
-    bool interact_taken_ = false, next_taken_ = false; // The key was the chooser's when it went down.
+    bool interact_taken_ = false, next_taken_ = false, put_down_taken_ = false; // The key was the chooser's when it went down.
     void start_interactions();
     std::vector<std::string> warnings_;
     void warn(std::string warning);

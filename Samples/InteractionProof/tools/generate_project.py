@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes the interaction proof's room (Milestone 14, slices 1c and 2c): its materials, its object files, its .meta files and
+"""Writes the interaction proof's room (Milestone 14, slices 1c, 2c and 3a): its materials, its object files, its .meta files and
 one scene twice, played in third person and in first person. Run from anywhere: python -I generate_project.py
 
 Everything it writes is committed. The mannequin is not here: the build copies the Physics Shooter's into the folder beside
@@ -11,8 +11,8 @@ The room is 6.4 x 5.2 m and has no ceiling, so the sun gives real shadows. Metre
   Table      1.4 x 0.8, top at 0.75 high, in the middle; its near edge at z = 0; one can sit on its other three edges
   Cup        on the table before the left edge, so nobody sits there
   Chair      at the near edge, pushed in; it faces -Z, its seat 0.46 high, the top of its back 0.88
-  Chest      at the left wall, facing +X, with one drawer whose handle is 0.98 high
-  Sideboard  at the back wall, facing +Z, 0.80 high, with the folder on it
+  Chest      at the left wall, facing +X, with one drawer whose handle is 0.98 high and which holds the folder
+  Sideboard  at the back wall, facing +Z, 0.80 high, with the folder on it, to take and to put on it, the table or into the drawer
   Door       in the right wall, a metre wide, opening into a small hall
   Switch     beside the door, 1.20 high; the lamp in the corner and the one in the hall follow it
 """
@@ -143,10 +143,11 @@ DRAWER = object_file("drawer", """name "Chest with a drawer"
 state drawer closed open
 part tray "Drawer"
 pose tray drawer closed at 0 0 0
-pose tray drawer open at 0 0 0.30 time 0.57
+pose tray drawer open at 0 0 0.39 time 0.72
 point front on tray at 0.08 -0.97 0.705 yaw 180   # on the tray: who opens it steps back with it
 point grip on tray at 0 0.01 0.045 rot 0 0 0
 point focus on tray at 0 0.01 0.02
+place inside on tray at 0 0.055 -0.225 size 0.68 0.15 0.32 when drawer open
 
 action open "Open the drawer"
   when drawer closed
@@ -205,6 +206,35 @@ action off "Turn the light off"
   enter reach
   hand left button
   set light off at touch
+""")
+TABLE = object_file("table", """name "Table"                                # nothing to do with it but to put things there
+place top at 0 0.75 0 size 1.4 0.4 0.8
+""")
+SIDEBOARD = object_file("sideboard", """name "Sideboard"
+place top at 0 0.80 0.015 size 1.2 0.4 0.43  # 3 cm over its front, where a hand gets under a thing's edge
+""")
+FOLDER_FILE = object_file("folder", """name "Folder"                               # its middle is its own zero; +Z is the side to take it by
+tag paper
+size 0.23 0.02 0.31
+carry hand at 0 0.0746 -0.1065 rot 35 0 0   # the palm 2.5 cm in from its near edge, the fingers 35 degrees down: over a drawer's front
+carry view at 0.36 -0.36 0.52 rot 35 205 0   # first person: +X to the left, +Z ahead
+
+action take "Take the folder"
+  kind take
+  when self free
+  from standing sitting
+  uses hands
+  reach 0.9
+  enter reach
+  take any at touch
+action put "Put the folder down"
+  kind put
+  when self held
+  from standing sitting
+  uses hands
+  reach 0.9
+  enter reach
+  put at touch                               # on the place they look at
 """)
 LAMP = object_file("lamp", """name "Lamp"                                 # nothing to do with it: a switch works it, through a link
 state light off on
@@ -290,6 +320,7 @@ def room(first_person):
 
     # The table: a top 4 cm thick, so 0.71 m free under it, and four legs. One box collides, as nobody walks under it.
     table = s.add("Table", (0, 0, -0.4))
+    s.interact(table, TABLE, "table")
     s.collider(table, (0, 0.375, 0), (0.7, 0.375, 0.4))
     s.block("Table Top", (0, 0.73, 0), (1.4, 0.04, 0.8), OAK, table)
     for x in (-0.65, 0.65):
@@ -320,14 +351,17 @@ def room(first_person):
     chest = s.add("Chest", (-2.75, 0, -0.9), turn=QUARTER)
     s.interact(chest, DRAWER, "drawer")
     for name, at, size, mat in (("Chest Body", (0, 0.425, -0.225), (0.8, 0.85, 0.45), PAINT), ("Chest Side", (0.385, 0.97, -0.225), (0.03, 0.24, 0.45), PAINT),
-                                ("Chest Side", (-0.385, 0.97, -0.225), (0.03, 0.24, 0.45), PAINT), ("Chest Top", (0, 1.105, -0.215), (0.84, 0.03, 0.49), OAK)):
+                                ("Chest Side", (-0.385, 0.97, -0.225), (0.03, 0.24, 0.45), PAINT), ("Chest Top", (0, 1.105, -0.2275), (0.84, 0.03, 0.465), OAK)):
         s.block(name, at, size, mat, chest)
         s.collider(chest, at, [v / 2 for v in size])
     drawer = s.add("Drawer", (0, 0.97, 0), parent=chest)
     s.body(drawer)
-    s.collider(drawer, (0, 0, -0.2), (0.36, 0.11, 0.2))
+    # A box open above: its bottom is so high that a hand gets to it over the front.
+    for at, half in (((0, 0, -0.01), (0.365, 0.11, 0.01)), ((0, -0.0275, -0.205), (0.35, 0.0825, 0.185)), ((0, -0.01, -0.395), (0.35, 0.08, 0.005)),
+                     ((-0.345, -0.01, -0.21), (0.005, 0.08, 0.19)), ((0.345, -0.01, -0.21), (0.005, 0.08, 0.19))):
+        s.collider(drawer, at, half)
     s.block("Drawer Front", (0, 0, -0.01), (0.73, 0.22, 0.02), PAINT, drawer)
-    s.block("Drawer Bottom", (0, -0.095, -0.21), (0.7, 0.01, 0.38), INSIDE, drawer)
+    s.block("Drawer Bottom", (0, 0.05, -0.21), (0.7, 0.01, 0.38), INSIDE, drawer)
     s.block("Drawer Back", (0, -0.01, -0.395), (0.7, 0.16, 0.01), INSIDE, drawer)
     for x in (-0.345, 0.345):
         s.block("Drawer Side", (x, -0.01, -0.21), (0.01, 0.16, 0.38), INSIDE, drawer)
@@ -366,8 +400,15 @@ def room(first_person):
         s.record(bulb, 2, f"LIGHT {bulb} point 1 0.8 0.5 {150000 if name == 'Lamp' else 400000} 5 25 35 0")
 
     # The folder lies with its near edge 3 cm over the sideboard's, where a hand can take it.
-    s.block("Sideboard", (1.6, 0.4, -2.4), (1.2, 0.8, 0.4), PAINT)
-    s.block("Folder", (1.6, 0.81, -2.325), (0.23, 0.02, 0.31), FOLDER, solid=False)
+    sideboard = s.add("Sideboard", (1.6, 0, -2.4))
+    s.interact(sideboard, SIDEBOARD, "sideboard")
+    s.collider(sideboard, (0, 0.4, 0), (0.6, 0.4, 0.2))
+    s.block("Sideboard Body", (0, 0.4, 0), (1.2, 0.8, 0.4), PAINT, sideboard)
+    folder = s.add("Folder", (0, 0.81, 0.075), parent=sideboard)
+    s.interact(folder, FOLDER_FILE, "folder")
+    s.body(folder)
+    s.collider(folder, half=(0.115, 0.01, 0.155))
+    s.block("Folder Cover", (0, 0, 0), (0.23, 0.02, 0.31), FOLDER, folder)
 
     player = s.add("Player", (1.35, 0, 1.0), turn=(0, 1, 0, 0) if not first_person else (0, 0, 0, 1))
     s.body(player)

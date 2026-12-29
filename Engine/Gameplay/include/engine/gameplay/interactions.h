@@ -13,7 +13,11 @@
 // on one or is kept at one goes along. A part waits for another character in its way, and after two seconds it goes back and the
 // state with it; what an `after` changed never goes back, it waits. A state linked to another object's takes its value in the same tick.
 //
-// Not here yet: nothing can be taken, held or put down.
+// A hand holds a thing (slice 3a): it is a child of the character then, at a fixed place beside them, without its colliders;
+// where a picture shows it, in the hand, is the picture's affair. It is put on a `place` of an object, at the free spot nearest
+// to where the character looks, and is a child of the part that has the place. Who takes or puts walks to where the hand gets to
+// it and need not have a point to stand on; from a posture the hands do it alone. A holder who falls, dies or is removed leaves it
+// on the floor by them.
 
 #include <engine/assets/object_file.h>
 #include <engine/commands/CommandBus.hpp>
@@ -90,6 +94,7 @@ struct InteractionActor {
 	EntityId entity = 0;
 	std::string posture = "standing";
 	InteractionActivity body, hands;
+	std::array<EntityId, 2> holding{}; // Left, right: the thing in that hand, or 0.
 	InteractionAnswer last; // Why the last request was refused or its action broken off; None once one is begun, and for one that was done.
 };
 
@@ -120,6 +125,15 @@ struct InteractionPicture {
 		std::uint64_t serial = 0;
 		physics::Vec3 point;  // World.
 		std::optional<std::array<double, 4>> rotation;
+		int arrives = -1;     // The hand, with what is in it, is there in so many ticks; -1: it goes there as any hand does.
+		// What the hand holds, and where that is in the grip's own frame (fingers along -Z, the back of the hand up).
+		EntityId thing = 0;
+		std::array<double, 3> at{};
+		std::array<double, 4> turn{0, 0, 0, 1};
+		std::uint64_t held_serial = 0; // Another one for each time something is taken.
+		// Where a first person has it before the eyes, turned with the look: +X to the left, +Z ahead.
+		std::array<double, 3> view_at{};
+		std::array<double, 4> view_turn{0, 0, 0, 1};
 	};
 	bool held = false;
 	Clip body, upper;
@@ -130,6 +144,25 @@ struct InteractionPicture {
 	double rise = 0;
 	CharacterPlace place;      // Without the knees' give (Interactions::dip).
 	double dip = 0;            // m the body is lower than its place, so that legs on their steps are not at full stretch.
+};
+
+// How somebody looks, in a tick: from the camera's direction in first person, else from between the camera's and the body's.
+struct InteractionLook {
+	physics::Vec3 at;          // The eyes.
+	double yaw = 0, pitch = 0; // As Game::PlayerView has them.
+	bool first_person = false;
+};
+// Who has a thing in which hand. `quarter`: how many quarter turns from its front it is gripped at.
+struct InteractionHeld {
+	EntityId actor = 0;
+	std::size_t hand = 0; // 0 left, 1 right.
+	int quarter = 0;
+	std::uint64_t serial = 0; // The later one was taken later.
+};
+// Which place of which object a thing lies in. An empty name: it only belongs to the object.
+struct InteractionLies {
+	EntityId object = 0;
+	std::string place;
 };
 
 class Interactions {
@@ -166,6 +199,12 @@ public:
 	// when somebody else has it, or it is no `stay` of the body with a `hold` point. Whether its conditions hold is not asked.
 	bool resume(EntityId actor, EntityId object, std::string_view action);
 
+	// Puts a thing into a hand at once, whoever is where: for a host that goes on with a game elsewhere. False when the hand or the
+	// thing is not free, or the thing's file has no `carry hand`.
+	bool hold(EntityId actor, EntityId thing, std::size_t hand, int quarter = 0);
+	// Before an entity is removed with all under it: what somebody among them holds is laid down first, or it would go too.
+	void removing(EntityId entity);
+
 	// One tick, after the scripts and before Game::move_characters(). `input` is the person's, for the character they play.
 	void tick(const InputFrame& input);
 	// After the tick's rules: who died in it.
@@ -186,6 +225,11 @@ public:
 	[[nodiscard]] std::vector<InteractionActor> actors() const;
 	[[nodiscard]] InteractionActor actor(EntityId entity) const;
 	[[nodiscard]] const std::vector<InteractionReservation>& reservations() const noexcept;
+	[[nodiscard]] std::optional<InteractionHeld> held(EntityId thing) const;
+	[[nodiscard]] std::optional<InteractionLies> lies_in(EntityId thing) const; // Nothing for one that is held or belongs to no object.
+	// Things that came into a hand or out of one since the last call: the scene has them elsewhere from one tick to the next.
+	[[nodiscard]] std::vector<EntityId> take_handed();
+	[[nodiscard]] std::optional<InteractionLook> look(EntityId actor) const;
 	// What is wrong with the scene's objects, each once, newest last: found at the start, and as things are used.
 	[[nodiscard]] std::vector<std::string> take_problems();
 

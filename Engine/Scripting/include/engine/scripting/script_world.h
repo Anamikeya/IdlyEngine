@@ -82,6 +82,8 @@ public:
 		// runs but its graph could not be used), nullopt while it has no animator yet (spawned since the last frame).
 		// Null: none ever, so graph writes wait and reads give nil.
 		std::function<std::optional<GraphView>(EntityId)> graphs;
+		// Told of each entity a script destroys, just before it goes with all under it. Null: nobody asks.
+		std::function<void(EntityId)> removing;
 		// Records what the scripts cost from their loading on (ScriptRuntime::record, costs()); the clock is a test's.
 		bool record = false;
 		RecordClock record_clock = nullptr;

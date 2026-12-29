@@ -13,7 +13,6 @@ using Kind = assets::ObjectAction::Kind;
 using Step = InteractionStep;
 
 constexpr double eighth = std::numbers::pi / 4;
-constexpr float standing_eyes = 1.55f; // m above the feet; in a posture as high as its camera.
 constexpr double beside = 0.9;         // m: what is so near is within reach behind the back too.
 constexpr double ahead_at_least = 0.2; // The cosine of how far to the side one may be that is not.
 constexpr double blocked = 0.4;        // Added to the score of a thing nothing can be done with just now.
@@ -72,6 +71,7 @@ void InteractionChooser::resume(std::string_view reason)
 InteractionChooser::Taken InteractionChooser::tick(const InputFrame& input)
 {
 	++ticks_;
+	std::erase_if(no_room_, [&](const NoRoom& n) { return ticks_ - n.tick >= room_asks; });
 	Taken taken;
 	const EntityId person = game_.controlled();
 	if (suspended() || !person || game_.phase() != GamePhase::Playing || !game_.character_status(person)) {
@@ -81,10 +81,12 @@ InteractionChooser::Taken InteractionChooser::tick(const InputFrame& input)
 		marked_.reset();
 		picked_.reset();
 		lately_.clear();
+		no_room_.clear();
 		return taken;
 	}
 	if (whose_ != person) {
 		lately_.clear();
+		no_room_.clear();
 		whose_ = person;
 	}
 	if (const auto now = lens(person)) {
@@ -97,6 +99,8 @@ InteractionChooser::Taken InteractionChooser::tick(const InputFrame& input)
 	}
 	const auto look = [&] {
 		choose(person);
+		add_neighbours(person);
+		add_held(person);
 		ways_out(person);
 		mark();
 	};
@@ -111,6 +115,10 @@ InteractionChooser::Taken InteractionChooser::tick(const InputFrame& input)
 	if (input.went_down(interact_next_action).value_or(false)) {
 		taken.next = next();
 	}
+	if (input.went_down(put_down_action).value_or(false) && put_down(person)) {
+		taken.put_down = true;
+		look();
+	}
 	if (input.went_down(interact_action).value_or(false)) {
 		// What only goes on by itself has no use for a press, but for the second of two in haste.
 		const bool haste = pressed_ && ticks_ - pressed_ <= choice_haste;
@@ -123,43 +131,6 @@ InteractionChooser::Taken InteractionChooser::tick(const InputFrame& input)
 		}
 	}
 	return taken;
-}
-
-// How the person looks. A look between two ticks is in the scene only once the host has drawn a frame, so in first person it is
-// asked of the game.
-std::optional<InteractionChooser::Eyes> InteractionChooser::eyes(EntityId person, const CharacterStatus& status) const
-{
-	Eyes out;
-	out.at = status.place.feet;
-	out.at.y += standing_eyes;
-	if (const auto data = things_.data(person); data && data->character) {
-		const auto& postures = data->character->postures;
-		const auto now = std::ranges::find(postures, things_.actor(person).posture, &assets::ObjectCharacter::Posture::name);
-		if (now != postures.end() && now->camera > 0) {
-			out.at.y = status.place.feet.y + float(now->camera);
-		}
-	}
-	if (const auto view = game_.player_view(); view && game_.player() == person) {
-		out.yaw = view->yaw;
-		out.pitch = view->pitch;
-		out.first_person = true;
-		return out;
-	}
-	double x = std::sin(status.place.facing), z = std::cos(status.place.facing); // Which way the body faces.
-	if (const auto camera = scene_.world_transform(game_.third_person_camera_entity())) {
-		const auto& m = camera->matrix;
-		out.pitch = std::asin(std::clamp(-m[9], -1.0, 1.0));
-		if (const double l = std::hypot(m[8], m[10]); l > 1e-6) {
-			const double cx = -m[8] / l, cz = -m[10] / l;
-			// Halfway while they agree; the further they part the more it is the camera's, and from a right angle on it alone: who
-			// stands with their back to a thing and looks round at it means that thing.
-			const double body = std::max(0.0, cx * x + cz * z);
-			x = cx + body * x;
-			z = cz + body * z;
-		}
-	}
-	out.yaw = std::atan2(-x, -z);
-	return out;
 }
 
 std::optional<PVec3> InteractionChooser::focus_of(EntityId object, const assets::ObjectData& data)
@@ -248,11 +219,24 @@ bool InteractionChooser::reaches(const Eyes& from, EntityId person, EntityId obj
 	if (length < into) {
 		return true;
 	}
-	// What one sits on is not in one's own way.
-	const EntityId seat = things_.actor(person).body.object;
+	// What one sits on is not in one's own way, nor the drawer something lies in: its front hides what one bends over to see.
+	std::vector<EntityId> passed;
+	if (const EntityId seat = things_.actor(person).body.object) {
+		passed.push_back(seat);
+	}
+	if (const auto in = things_.lies_in(object); in && !in->place.empty()) {
+		passed.push_back(in->object);
+		for (std::size_t i = passed.size() - 1; i < passed.size(); ++i) {
+			for (const EntityId child : scene_.children_of(passed[i]) ? *scene_.children_of(passed[i]) : std::vector<EntityId>{}) {
+				if (!scene_.view(child)->get<InteractComponent>()) {
+					passed.push_back(child);
+				}
+			}
+		}
+	}
 	physics::RaycastFilter others;
 	others.ignore = person;
-	others.beside = {&seat, seat ? std::size_t(1) : std::size_t(0)};
+	others.beside = passed;
 	const auto hit = physics_.raycast(from.at, {way.x / length, way.y / length, way.z / length}, length - into, others);
 	if (!hit) {
 		return true;
@@ -274,7 +258,7 @@ void InteractionChooser::choose(EntityId person)
 	shown_.clear();
 	const auto status = game_.character_status(person);
 	const auto doing = things_.actor(person);
-	const auto look = eyes(person, *status);
+	const auto look = things_.look(person);
 	if (!look || (doing.body.object && doing.body.step != Step::Loop)) {
 		return; // The target is kept in mind meanwhile.
 	}
@@ -291,7 +275,7 @@ void InteractionChooser::choose(EntityId person)
 	std::vector<Candidate> found;
 	for (const EntityId id : things_.objects()) {
 		auto data = things_.data(id);
-		if (!data || data->actions.empty()) {
+		if (!data || data->actions.empty() || things_.held(id)) {
 			continue;
 		}
 		const auto focus = focus_of(id, *data);
@@ -356,22 +340,113 @@ bool InteractionChooser::usable(EntityId person, EntityId object, const assets::
 	return std::ranges::any_of(data.actions, [&](const auto& action) { return things_.may(person, object, action.id); });
 }
 
-InteractionChooser::Lines InteractionChooser::lines_of(EntityId person, EntityId object, const assets::ObjectData& data) const
+InteractionChooser::Lines InteractionChooser::lines_of(EntityId person, EntityId object, const assets::ObjectData& data)
 {
 	Lines out;
 	for (const auto& action : data.actions) {
 		if (out.lines.size() == choice_lines) {
 			break;
 		}
+		if (const auto known = std::ranges::find_if(no_room_, [&](const NoRoom& n) { return n.object == object && n.action == action.id; }); known != no_room_.end()) {
+			out.lines.push_back({action.id, action.text, known->why, false, object});
+			continue;
+		}
 		const auto answer = things_.can(person, object, action.id);
 		using enum InteractionRefusal;
+		if (answer.refusal == InteractionRefusal::NoRoom && action.kind == Kind::Put) {
+			no_room_.push_back({object, action.id, answer.text, ticks_});
+		}
 		if (answer.refusal == TooFar) {
 			out.too_far = answer.text;
 		} else if (answer.refusal != Unavailable && answer.refusal != Busy) {
-			out.lines.push_back({action.id, action.text, answer.text, false});
+			out.lines.push_back({action.id, action.text, answer.text, false, object});
 		}
 	}
 	return out;
+}
+
+std::vector<EntityId> InteractionChooser::in_hand(EntityId person) const
+{
+	std::vector<EntityId> out;
+	const auto holding = things_.actor(person).holding;
+	std::ranges::copy_if(holding, std::back_inserter(out), [](EntityId id) { return id != 0; });
+	if (out.size() == 2 && things_.held(out[1])->serial > things_.held(out[0])->serial) {
+		std::swap(out[0], out[1]);
+	}
+	return out;
+}
+
+// What lies in an open drawer hides its handle, and the other way round: each has the other's lines after its own, so that both can
+// be had from one place.
+void InteractionChooser::add_neighbours(EntityId person)
+{
+	const auto shuts = [&](EntityId object, std::string_view name) {
+		const auto data = things_.data(object);
+		const auto* place = data ? data->place(name) : nullptr;
+		return place && !place->when.empty();
+	};
+	std::vector<EntityId> others;
+	if (const auto in = offer_.target ? things_.lies_in(offer_.target) : std::nullopt; in && shuts(in->object, in->place)) {
+		others.push_back(in->object);
+	}
+	const auto own = offer_.target ? things_.data(offer_.target) : nullptr;
+	if (own && std::ranges::any_of(own->places, [](const auto& place) { return !place.when.empty(); })) {
+		std::vector<EntityId> waiting{offer_.target};
+		for (std::size_t i = 0; i < waiting.size(); ++i) {
+			if (const auto in = i ? things_.lies_in(waiting[i]) : std::nullopt; in && in->object == offer_.target && shuts(in->object, in->place)) {
+				others.push_back(waiting[i]);
+			}
+			if (const auto* children = scene_.children_of(waiting[i])) {
+				waiting.insert(waiting.end(), children->begin(), children->end());
+			}
+		}
+	}
+	for (const EntityId other : others) {
+		const auto data = things_.data(other);
+		if (!data) {
+			continue;
+		}
+		for (auto& line : lines_of(person, other, *data).lines) {
+			if (offer_.lines.size() < choice_lines && line.why.empty()) {
+				offer_.lines.push_back(std::move(line));
+			}
+		}
+	}
+}
+
+void InteractionChooser::add_held(EntityId person)
+{
+	const auto doing = things_.actor(person);
+	if (doing.hands.object || (doing.body.object && doing.body.step != Step::Loop)) {
+		return;
+	}
+	bool told = false;
+	for (const EntityId id : in_hand(person)) {
+		if (offer_.lines.size() >= choice_lines) {
+			return;
+		}
+		for (auto& line : lines_of(person, id, *things_.data(id)).lines) {
+			if (offer_.lines.size() < choice_lines) {
+				line.puts_down = !told && things_.data(id)->action(line.action)->kind == Kind::Put;
+				told = told || line.puts_down;
+				offer_.lines.push_back(std::move(line));
+			}
+		}
+	}
+}
+
+bool InteractionChooser::put_down(EntityId person)
+{
+	const auto held = in_hand(person);
+	for (const EntityId id : held) {
+		const auto data = things_.data(id);
+		const auto put = std::ranges::find(data->actions, Kind::Put, &assets::ObjectAction::kind);
+		if (put != data->actions.end()) {
+			begin(person, id, put->id);
+			return true;
+		}
+	}
+	return false;
 }
 
 void InteractionChooser::set_target(EntityId object, PVec3 focus, std::vector<InteractionLine> lines)
@@ -553,7 +628,12 @@ void InteractionChooser::do_line(EntityId person, const TouchedLine& line)
 		}
 		return;
 	}
-	const EntityId object = line.object ? line.object : offer_.target;
+	EntityId object = line.object ? line.object : offer_.target;
+	if (!line.object) { // An input file names only the action: a line there is, of the target or of what is held.
+		if (const auto shown = std::ranges::find(offer_.lines, line.action, &InteractionLine::action); shown != offer_.lines.end()) {
+			object = shown->object;
+		}
+	}
 	if (began_ && ticks_ - began_ <= choice_haste) {
 		return; // The second finger of a hasty hand.
 	}
@@ -615,7 +695,7 @@ void InteractionChooser::ways_out(EntityId person)
 
 void InteractionChooser::mark()
 {
-	if (marked_ && marked_->object != offer_.target) {
+	if (marked_ && marked_->target != offer_.target) {
 		marked_.reset();
 	}
 	const auto can = [](const InteractionLine& line) { return line.why.empty(); };
@@ -624,41 +704,45 @@ void InteractionChooser::mark()
 			offer_.way_out_marked = true;
 			return;
 		}
-		if (const auto line = std::ranges::find(offer_.lines, marked_->action, &InteractionLine::action); line != offer_.lines.end() && can(*line)) {
+		if (const auto line = std::ranges::find_if(offer_.lines, [&](const auto& l) { return l.object == marked_->object && l.action == marked_->action; }); line != offer_.lines.end() && can(*line)) {
 			line->marked = true;
 			return;
 		}
 	}
-	if (const auto line = std::ranges::find_if(offer_.lines, can); line != offer_.lines.end()) {
+	// What is in the hand comes last by itself: a press before a chair, or on it, is not for dropping what one carries.
+	const auto of_target = [&](const InteractionLine& line) { return can(line) && line.object == offer_.target; };
+	if (const auto line = std::ranges::find_if(offer_.lines, of_target); line != offer_.lines.end()) {
 		line->marked = true;
 	} else if (!offer_.way_out.empty()) {
 		offer_.way_out_marked = true;
+	} else if (const auto held = std::ranges::find_if(offer_.lines, can); held != offer_.lines.end()) {
+		held->marked = true;
 	}
 	// With nothing but grey lines none is marked: the press only says why not.
 }
 
 bool InteractionChooser::next()
 {
-	std::vector<std::string> all; // What the mark can be on, in the order shown.
+	std::vector<Mark> all; // What the mark can be on, in the order shown.
 	std::size_t at = 0;
 	for (auto& line : offer_.lines) {
 		if (line.why.empty()) {
 			if (line.marked) {
 				at = all.size();
 			}
-			all.push_back(line.action);
+			all.push_back({offer_.target, line.object, line.action});
 		}
 	}
 	if (!offer_.way_out.empty()) {
 		if (offer_.way_out_marked) {
 			at = all.size();
 		}
-		all.emplace_back();
+		all.push_back({offer_.target, offer_.target, {}});
 	}
 	if (all.size() < 2) {
 		return false;
 	}
-	marked_ = Mark{offer_.target, all[(at + 1) % all.size()]};
+	marked_ = all[(at + 1) % all.size()];
 	offer_.way_out_marked = false;
 	for (auto& line : offer_.lines) {
 		line.marked = false;
@@ -670,7 +754,7 @@ bool InteractionChooser::next()
 void InteractionChooser::act(EntityId person)
 {
 	if (const auto line = std::ranges::find(offer_.lines, true, &InteractionLine::marked); line != offer_.lines.end()) {
-		begin(person, offer_.target, line->action);
+		begin(person, line->object, line->action);
 	} else if (offer_.way_out_marked) {
 		if (!began_ || ticks_ - began_ > choice_haste) {
 			end(person);

@@ -6,10 +6,10 @@ part cover "Shut"
 part inside "Open"
 show cover pages shut
 show inside pages open
-size 0.24 0.02 0.32                         # the room it needs on a place
-carry hand at 0.02 0.05 0.08 rot 0 90 0     # in the left hand; mirrored in the right
+size 0.24 0.02 0.32                         # the room it needs on a place; its middle is its own zero
+carry hand at 0 0 -0.135                    # from the left palm, the fingers along -Z; mirrored in the right
 carry chest at 0 0.05 0.38 rot -50 0 0      # before the chest, while reading
-carry view at 0 -0.10 0.45 rot -40 0 0      # first person, before the camera
+carry view at 0.36 -0.36 0.52 rot 35 205 0  # first person, before the camera
 point left_grip at 0.12 0 0
 point right_grip at -0.12 0 0
 page "Kitchen, 3 May. The key is in the blue cup."

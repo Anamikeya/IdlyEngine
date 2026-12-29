@@ -139,7 +139,7 @@ ENGINE_TEST(the_default_bindings_give_the_shooters_fixed_actions)
 		{code::d, Action::MoveRight}, {code::space, Action::Jump}, {code::left_shift, Action::Sprint}, {code::mouse_left, Action::Fire},
 		{code::r, Action::Reload}, {code::e, Action::Interact}, {code::q, Action::Shoulder}};
 	auto map = InputMap::shooter_defaults();
-	ENGINE_CHECK((map.device_codes() == std::vector<int>{code::space, 'A', 'D', 'E', 'Q', 'R', 'S', 'W', 258, code::left_shift, code::mouse_left}));
+	ENGINE_CHECK((map.device_codes() == std::vector<int>{code::space, 'A', 'D', 'E', 'G', 'Q', 'R', 'S', 'W', 258, code::left_shift, code::mouse_left}));
 	for (const auto& [device, expected] : old) {
 		map.set(device, true);
 		const auto down = map.take();

@@ -1,0 +1,3 @@
+ENGINE_OBJECT 1
+name "Table"                                # nothing to do with it but to put things there
+place top at 0 0.75 0 size 1.4 0.4 0.8

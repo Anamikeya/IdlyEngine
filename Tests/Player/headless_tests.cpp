@@ -759,10 +759,65 @@ ENGINE_TEST(an_input_file_uses_things_and_says_what_it_expects)
 	ENGINE_CHECK(std::ranges::find(first.said, "line 2: Ann did not begin 'sit' on \"chair\": in_use, Somebody else is using it") != first.said.end());
 	const auto lines = lines_of(first.state);
 	ENGINE_REQUIRE(lines.size() == 12);
-	ENGINE_CHECK(contains(lines[4], "\"interactions\":{\"actors\":[{\"entity\":77,\"name\":\"Player\",\"posture\":\"sitting\",\"body\":{\"object\":\"chair\",\"entity\":27,\"action\":\"sit\",\"step\":\"loop\""));
-	ENGINE_CHECK(contains(lines[4], "\"name\":\"Ann\",\"posture\":\"standing\",\"body\":null,\"hands\":null,\"states\":{\"hands\":\"clean\"},\"refused\":{\"why\":\"in_use\",\"text\":\"Somebody else is using it\"}}"));
-	ENGINE_CHECK(contains(lines[4], "\"key\":\"chair\",\"states\":{\"spot\":\"near\"},\"reserved\":[{\"what\":\"state\",\"name\":\"spot\",\"actor\":77}"));
+	ENGINE_CHECK(contains(lines[4], "\"interactions\":{\"actors\":[{\"entity\":79,\"name\":\"Player\",\"posture\":\"sitting\",\"body\":{\"object\":\"chair\",\"entity\":27,\"action\":\"sit\",\"step\":\"loop\""));
+	ENGINE_CHECK(contains(lines[4], "\"name\":\"Ann\",\"posture\":\"standing\",\"body\":null,\"hands\":null,\"holding\":{\"left\":null,\"right\":null},\"states\":{\"hands\":\"clean\"},\"refused\":{\"why\":\"in_use\",\"text\":\"Somebody else is using it\"}}"));
+	ENGINE_CHECK(contains(lines[4], "\"key\":\"chair\",\"states\":{\"spot\":\"near\"},\"reserved\":[{\"what\":\"state\",\"name\":\"spot\",\"actor\":79}"));
 	ENGINE_CHECK(contains(lines.back(), "\"key\":\"drawer\",\"states\":{\"drawer\":\"open\",\"lock\":\"unlocked\"},\"reserved\":[]"));
+}
+
+// Milestone 14, slice 3a: what is in the hands is in the state, and who a script destroys lays it on the floor.
+ENGINE_TEST(what_is_held_is_in_the_state_and_left_behind_by_who_is_destroyed)
+{
+	// By a script, or killed: then the game's rules remove her.
+	for (const std::string end : {"destroy()", "damage(1000)"}) {
+		const test::FlowProject project("engine-headless-held", GAMEENGINE_PROOF_PROJECT, GAMEENGINE_MANNEQUIN_FILE, [&](SceneSnapshot& scene) {
+			namespace fs = std::filesystem;
+			const auto assets = fs::temp_directory_path() / "engine-headless-held" / "Assets";
+			fs::copy_file(fs::path(GAMEENGINE_PROOF_PROJECT) / "Assets/objects/folder.object", assets / "Objects/folder.object");
+			std::ofstream(assets / "Objects/folder.object.meta", std::ios::binary) << "version = 1\nid = 5c0a1e5000000002\n";
+			std::ofstream(assets / "Destroys.lua", std::ios::binary) << "local Destroys = {}\nfunction Destroys:tick(dt)\n  self.n = (self.n or 0) + 1\n"
+				"  if self.n == 700 then engine.find(\"Ann\"):" + end + " end\nend\nreturn Destroys\n";
+			std::ofstream(assets / "Destroys.lua.meta", std::ios::binary) << "version = 1\nid = 5c0a1e5000000001\n";
+			for (auto& e : scene.entities) {
+				if (e.name == "Ann") e.components.behaviors.push_back({"health", {{"max", 50}}});
+				if (e.name != "Folder") continue;
+				InteractComponent i;
+				i.object = {0x5c0a1e5000000002u, "Objects/folder.object"};
+				i.key = "folder";
+				e.components.interact = i;
+			}
+			EntityRecord destroyer;
+			destroyer.id = scene.next_id++;
+			destroyer.name = "Destroyer";
+			ScriptComponent script;
+			script.script = {0x5c0a1e5000000001u, "Destroys.lua"};
+			destroyer.components.script = script;
+			scene.entities.push_back(destroyer);
+		});
+		const std::string input = "tick 5: expect object \"folder\" held is no\n"
+								  "tick 10: use \"folder\" take as \"Ann\"\n"
+								  "tick 10: expect object \"folder\" held is yes within 600 ticks\n"
+								  "tick 650: expect actor \"Ann\" left_hand is folder\n"
+								  "tick 650: expect actor \"Ann\" right_hand is none\n"
+								  "tick 699: expect object \"folder\" held is yes\n"
+								  "tick 702: expect object \"folder\" held is no\n"
+								  "tick 702: expect object \"folder\" place is none\n"
+								  "tick 702: expect \"Folder\" y below 0.02\n"
+								  "tick 702: expect \"Folder\" y above 0\n"
+								  "tick 710: expect no error\n"
+								  "tick 721: use \"folder\" take\n" // And from the floor somebody else has it.
+								  "tick 721: expect object \"folder\" held is yes within 600 ticks\n"
+								  "tick 1330: expect actor left_hand is folder\n";
+		const auto first = play_flow(project, input, 1380), second = play_flow(project, input, 1380);
+		if (!first.error.empty()) std::fprintf(stderr, "%s\n", first.error.c_str());
+		ENGINE_CHECK(first.error.empty());
+		ENGINE_CHECK(first.state == second.state);
+		const auto lines = lines_of(first.state);
+		ENGINE_REQUIRE(lines.size() == 23);
+		ENGINE_CHECK(contains(lines[10], "\"holding\":{\"left\":\"folder\",\"right\":null}"));
+		ENGINE_CHECK(contains(lines[10], "\"held_by\":") && !contains(lines[10], "\"held_by\":null"));
+		ENGINE_CHECK(contains(lines[11], "\"held_by\":null,\"lies_in\":null"));
+	}
 }
 
 // Milestone 14, slice 2d: the same with nothing but the keys: what they are for, what the list says and what the state says of it. A
