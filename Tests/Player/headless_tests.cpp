@@ -4,6 +4,10 @@
 // engine_player --headless itself, with --capture, is run by headless_command_line_test.cmake.
 #include "engine/test/test.h"
 
+#if defined(GAMEENGINE_PROOF_PROJECT)
+#include "flow_project.h"
+#endif
+
 #include <engine/assets/asset_database.h>
 #include <engine/assets/content_pack.h>
 #include <engine/assets/importers.h>
@@ -704,3 +708,114 @@ ENGINE_TEST(levels_of_detail_do_not_change_the_json)
 	fs::remove_all(copies);
 }
 #endif
+
+#if defined(GAMEENGINE_PROOF_PROJECT)
+namespace {
+struct FlowRun {
+	std::string error, state;
+	std::vector<std::string> said;
+};
+// The flow's room played with this input: "" when all went well, else why the run ended.
+FlowRun play_flow(const test::FlowProject& project, const std::string& input, std::uint64_t ticks)
+{
+	auto game = project.open();
+	HeadlessOptions options;
+	options.ticks = ticks;
+	options.state_every = 60;
+	options.input = parse_ok(input, ticks);
+	FlowRun out;
+	options.message = [&](const std::string& m) { out.said.push_back(m); };
+	std::ostringstream lines;
+	if (const auto ran = run_headless(*game, options, lines); !ran) out.error = ran.error().message;
+	out.state = lines.str();
+	return out;
+}
+} // namespace
+
+// Milestone 14, slice 2b: an input file says who uses what, and what must then be true.
+ENGINE_TEST(an_input_file_uses_things_and_says_what_it_expects)
+{
+	const test::FlowProject project("engine-headless-flow", GAMEENGINE_PROOF_PROJECT, GAMEENGINE_MANNEQUIN_FILE);
+	const std::string input = "tick 10: use \"chair\" sit\n"
+							  "tick 10: use \"chair\" sit as \"Ann\" # she is told so\n"
+							  "tick 10: expect actor \"Ann\" refused is in_use\n"
+							  "tick 10: expect actor step is approach\n"
+							  "tick 10: expect actor object is chair\n"
+							  "tick 300: expect actor posture is sitting\n"
+							  "tick 300: expect object \"chair\" spot is near\n"
+							  "tick 310: press MoveForward\n"
+							  "tick 311: expect actor step is leave\n"
+							  "tick 311: expect actor action is none within 200 ticks\n"
+							  "tick 480: expect object \"chair\" spot is out\n"
+							  "tick 480: expect actor hands is clean\n"
+							  "tick 490: use \"drawer\" open\n"
+							  "tick 490: expect object \"drawer\" drawer is open within 200 ticks\n";
+	const auto first = play_flow(project, input, 700), second = play_flow(project, input, 700);
+	if (!first.error.empty()) std::fprintf(stderr, "%s\n", first.error.c_str());
+	ENGINE_CHECK(first.error.empty());
+	ENGINE_CHECK(first.state == second.state);
+	ENGINE_CHECK(std::ranges::find(first.said, "line 2: Ann did not begin 'sit' on \"chair\": in_use, Somebody else is using it") != first.said.end());
+	const auto lines = lines_of(first.state);
+	ENGINE_REQUIRE(lines.size() == 12);
+	ENGINE_CHECK(contains(lines[4], "\"interactions\":{\"actors\":[{\"entity\":37,\"name\":\"Player\",\"posture\":\"sitting\",\"body\":{\"object\":\"chair\",\"entity\":14,\"action\":\"sit\",\"step\":\"loop\""));
+	ENGINE_CHECK(contains(lines[4], "\"name\":\"Ann\",\"posture\":\"standing\",\"body\":null,\"hands\":null,\"states\":{\"hands\":\"clean\"},\"refused\":{\"why\":\"in_use\",\"text\":\"Somebody else is using it\"}}"));
+	ENGINE_CHECK(contains(lines[4], "\"key\":\"chair\",\"states\":{\"spot\":\"near\"},\"reserved\":[{\"what\":\"state\",\"name\":\"spot\",\"actor\":37}"));
+	ENGINE_CHECK(contains(lines.back(), "\"key\":\"drawer\",\"states\":{\"drawer\":\"open\",\"lock\":\"unlocked\"},\"reserved\":[]"));
+}
+
+ENGINE_TEST(an_expectation_that_fails_ends_a_headless_run_and_says_what_was_there)
+{
+	const test::FlowProject project("engine-headless-flow-fails", GAMEENGINE_PROOF_PROJECT, GAMEENGINE_MANNEQUIN_FILE);
+	const auto fails = [&](const std::string& input, const std::string& start, const std::string& part) {
+		const auto run = play_flow(project, input, 120);
+		if (!run.error.starts_with(start) || !contains(run.error, part)) std::fprintf(stderr, "unexpected: %s\n", run.error.c_str());
+		ENGINE_CHECK(run.error.starts_with(start) && contains(run.error, part));
+		return run;
+	};
+	const auto run = fails("tick 5: use \"chair\" sit\ntick 30: expect object \"chair\" spot is near\n", "line 2: tick 30: expected object \"chair\" spot is near; it was \"out\"", "");
+	ENGINE_CHECK(lines_of(run.state).back().starts_with("{\"tick\":30,")); // The state it ended with, and no tick more.
+	fails("tick 5: use \"chair\" sit as \"Ann\"\ntick 6: use \"chair\" sit\ntick 6: expect actor posture is sitting within 20 ticks\n", "line 3: tick 26: expected actor posture is sitting at some tick from 6 to 26; it was \"standing\"",
+		"the last thing it was to do did not happen: in_use, \"Somebody else is using it\"");
+	// What the scene does not have is a mistake, and told with what it has.
+	fails("tick 5: use \"chir\" sit\n", "line 1: there is no object with the key \"chir\"", "did you mean \"chair\"?");
+	fails("tick 5: use \"bench\" sit\n", "line 1: there is no object with the key \"bench\": there are \"chair\", \"drawer\", \"bell\"", "");
+	fails("tick 5: use \"chair\" sitt\n", "line 1: the object \"chair\" has no action 'sitt': it has sit", "did you mean \"sit\"?");
+	fails("tick 5: use \"chair\" sit as \"Anne\"\n", "line 1: there is no character named \"Anne\"", "did you mean \"Ann\"?");
+	fails("tick 5: expect object \"chir\" spot is near\n", "line 1: tick 5: there is no object with the key \"chir\"", "chair");
+	fails("tick 5: expect object \"chair\" sopt is near\n", "line 1: tick 5: the object \"chair\" has no 'sopt': it has spot", "");
+	fails("tick 5: expect object \"chair\" spot is under\n", "line 1: tick 5: 'spot' of the object \"chair\" is never \"under\": its values are out, near", "");
+	fails("tick 5: expect actor mood is good\n", "line 1: tick 5: \"Player\" has no 'mood'", "posture");
+	// Other checks of a script test do here too.
+	fails("tick 5: expect \"Player\" y above 3\n", "line 1: tick 5: expected \"Player\" y above 3; it was ", "");
+	// A scene without anything to use.
+	auto game = open_folder(sample);
+	HeadlessOptions options;
+	options.ticks = 10;
+	options.input = parse_ok("tick 5: use \"chair\" sit\n", 10);
+	std::ostringstream lines;
+	const auto ran = run_headless(*game, options, lines);
+	ENGINE_REQUIRE(!ran);
+	ENGINE_CHECK(contains(ran.error().message, "line 1: the scene has nothing that can be used"));
+}
+#endif
+
+ENGINE_TEST(mistakes_in_use_and_expect_lines_are_named_with_their_line)
+{
+	const auto check = [](const std::string& text, const std::string& part, std::uint64_t last = InputScript::no_limit) {
+		const auto message = parse_error(text, last);
+		if (!message.starts_with("line 2: ") || !contains(message, part)) std::fprintf(stderr, "unexpected: %s\n", message.c_str());
+		ENGINE_CHECK(message.starts_with("line 2: ") && contains(message, part));
+	};
+	const std::string before = "tick 1: hold Fire\n";
+	check(before + "tick 5: use \"chair\"\n", "use takes an object's key and one of its actions");
+	check(before + "tick 5: use \"chair\" sit Ann\n", "use takes an object's key");
+	check(before + "tick 5: use \"chair\" sit for \"Ann\"\n", "use takes an object's key");
+	check(before + "tick 5: use \"chair sit\n", "missing its closing");
+	check(before + "tick 5-9: use \"chair\" sit\n", "use takes one tick");
+	check(before + "tick 5: expect\n", "nothing after 'expect'");
+	check(before + "tick 5: expect object drawer is open\n", "'object' needs the object's key in quotes");
+	check(before + "tick 5: expect object \"drawer\"\n", "one of the object's states");
+	check(before + "tick 5: expect actor\n", "'actor' needs posture");
+	check(before + "tick 90: expect actor posture is sitting within 60 ticks\n", "decided on tick 150, after the last tick, 120 (--ticks)", 120);
+	ENGINE_CHECK(!parse_ok(before + "tick 100000: expect game score is 3\n").checks().empty()); // No ten minutes here.
+}

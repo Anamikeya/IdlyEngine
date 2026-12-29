@@ -3,6 +3,9 @@
 // (D7), the player's from its cooked pack, the editor's from the project. Real EditorSession and PlayerGame, cook and
 // pack, Box3D, ozz and Lua; no window.
 #include "engine/test/test.h"
+#if defined(GAMEENGINE_PROOF_PROJECT)
+#include "../Player/flow_project.h"
+#endif
 
 #include <engine/editor/EditorSession.hpp>
 #include <engine/package/cook.h>
@@ -624,3 +627,46 @@ ENGINE_TEST(a_player_drawing_no_interpolation_draws_poses_and_the_horde_as_the_t
 		fs::remove(pack);
 	}
 }
+
+#if defined(GAMEENGINE_PROOF_PROJECT)
+// Milestone 14, slice 2b: the same things done with the same objects, in the editor's Play and in the player from its pack.
+ENGINE_TEST(the_editors_play_and_the_player_use_things_the_same_way)
+{
+	const engine::test::FlowProject project("engine-parity-flow", GAMEENGINE_PROOF_PROJECT, GAMEENGINE_MANNEQUIN_FILE);
+	const auto pack = cook(project.folder);
+	EditorHost e(project.folder, project.folder / "Scenes/flow.scene");
+	PlayerHost p(pack);
+	auto* const editors = e.session.play_session()->interactions();
+	auto* const players = p.game_->run().interactions();
+	ENGINE_REQUIRE(editors != nullptr && players != nullptr);
+	const EntityId hero = p.game()->controlled(), ann = named(p.game_->run().scene(), "Ann");
+	int sat = 0, opened = 0, refused = 0;
+	for (int t = 1; t <= 900; ++t) {
+		Act a;
+		const auto use = [&](EntityId who, const char* key, const char* action) {
+			const auto x = editors->use(who, editors->find(key), action), y = players->use(who, players->find(key), action);
+			ENGINE_CHECK(x.refusal == y.refusal && x.text == y.text);
+			refused += !x;
+		};
+		if (t == 5) use(hero, "chair", "sit");
+		if (t == 20) use(ann, "chair", "sit");
+		if (t == 320) a.input.held[std::size_t(gameplay::Action::MoveForward)] = a.input.pressed[std::size_t(gameplay::Action::MoveForward)] = true;
+		if (t == 520) use(hero, "drawer", "open");
+		if (t == 520) use(ann, "chair", "sit");
+		if (t == 840) ENGINE_CHECK(editors->cancel(ann) == players->cancel(ann));
+		e.step(a);
+		p.step(a);
+		same(e, p, t);
+		const auto x = editors->actor(hero), y = players->actor(hero);
+		ENGINE_REQUIRE(x.posture == y.posture && x.body.action == y.body.action && x.body.step == y.body.step && x.body.ticks == y.body.ticks);
+		ENGINE_REQUIRE(editors->reservations().size() == players->reservations().size());
+		sat += x.posture == "sitting";
+		opened += editors->state(editors->find("drawer"), "drawer") == "open";
+		ENGINE_REQUIRE(editors->state(editors->find("drawer"), "drawer") == players->state(players->find("drawer"), "drawer"));
+	}
+	ENGINE_CHECK(sat > 100 && opened > 100);
+	ENGINE_CHECK_EQ(refused, 1);
+	nothing_went_wrong(e, p);
+	fs::remove(pack);
+}
+#endif

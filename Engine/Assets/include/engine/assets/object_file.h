@@ -198,6 +198,17 @@ struct ObjectCharacter {
 		ObjectVector faces{};   // Where the palm faces.
 		friend bool operator==(const Arm&, const Arm&) = default;
 	};
+	// With it the feet of a character that is held stay where they are set down, and step (slice 2b). The right leg is made by
+	// mirroring too.
+	struct Leg {
+		std::string thigh; // Joints.
+		std::string shin;
+		std::string foot;
+		std::string toe;
+		ObjectVector bend{}; // The knee's axis, in the space of the shin's joint.
+		std::string stand;   // The clip it stands still in: where its feet and hands then are.
+		friend bool operator==(const Leg&, const Leg&) = default;
+	};
 	// The clip that reaches for things between two heights above the floor.
 	struct Reach {
 		std::string name;
@@ -217,6 +228,7 @@ struct ObjectCharacter {
 	};
 	std::string upper_body; // A joint, or empty.
 	std::optional<Arm> left_arm;
+	std::optional<Leg> left_leg;
 	std::string left_mark; // What tells a left joint's name from the right one's; both or neither.
 	std::string right_mark;
 	std::vector<Reach> reaches;

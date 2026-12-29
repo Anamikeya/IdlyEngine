@@ -17,6 +17,8 @@ add_library(engine_runtime STATIC
 	src/horde_parts.cpp
 	src/vertex_animation.cpp
 	src/phone_graphics.cpp
+	src/interaction_figures.h
+	src/interaction_figures.cpp
 	src/play_session.cpp
 	src/project_settings.cpp
 	src/project_templates.cpp

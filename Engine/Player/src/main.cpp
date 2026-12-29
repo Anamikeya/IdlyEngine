@@ -498,7 +498,9 @@ int run_headless_player(const Arguments &args, const fs::path &exe, LogFile &log
         std::fprintf(stderr, "%s\n", m.c_str());
     };
 
-    if (auto ran = run_headless(game, options, state); !ran) return failed(ran.error().message);
+    // What is about a line of the input file names the file.
+    if (auto ran = run_headless(game, options, state); !ran)
+        return failed((ran.error().message.starts_with("line ") ? path_text(args.input) + ": " : std::string()) + ran.error().message);
     log.write("stop", "The headless run ended after " + std::to_string(args.ticks) + " ticks");
     std::fflush(stderr);
     return 0;

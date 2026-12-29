@@ -4,6 +4,9 @@
 // template and the Physics Shooter ship; and that no pack holds a test. engine_player --test itself is run by
 // script_test_command_line_test.cmake, tests_run by editor_remote_tests.
 #include "engine/test/test.h"
+#if defined(GAMEENGINE_PROOF_PROJECT)
+#include "flow_project.h"
+#endif
 
 #include <engine/package/cook.h>
 #include <engine/player/script_test.h>
@@ -232,7 +235,7 @@ ENGINE_TEST(a_mistake_in_a_test_is_told_apart_and_named_with_its_line)
 	mistake("tick 1: expect \"Crate\" animation state is idle\n", "\"Crate\" has no Animator");
 	mistake("tick 1: expect \"Actor\" script title above 3\n", "it is \"one\", which is not a number");
 	mistake("tick 1: expect game score is 1\n", "the scene has no built-in game");
-	mistake("tick 1: expct \"Actor\" exists\n", "'expct' is neither expect nor input (hold, press, release, look, axis, touch or stick); did you mean \"expect\"?");
+	mistake("tick 1: expct \"Actor\" exists\n", "'expct' is neither expect nor input (hold, press, release, look, axis, touch, stick or use); did you mean \"expect\"?");
 	mistake("tick 1: expect \"Actor\" exsts\n", "'exsts' is not something of an entity");
 	mistake("tick 1: expect Actor exists\n", "'Actor' is not something to look at: an entity's name in quotes");
 	mistake("tick 1: expect \"Actor\" x over 3\n", "'over' is not a comparison: is, is not, above");
@@ -474,3 +477,30 @@ ENGINE_TEST(the_examples_in_script_tests_md_are_read)
 	ENGINE_CHECK(blocks >= 2);
 	ENGINE_CHECK(checks >= 20);
 }
+
+#if defined(GAMEENGINE_PROOF_PROJECT)
+// Milestone 14, slice 2b: things used in a script test, by the lines an input file has.
+ENGINE_TEST(a_script_test_uses_things)
+{
+	const engine::test::FlowProject flow("engine-script-tests-flow", GAMEENGINE_PROOF_PROJECT, GAMEENGINE_MANNEQUIN_FILE);
+	const auto run = [&](const std::string& body) {
+		const auto tests = parse_script_tests("Tests/t.test", "test \"t\"\n" + body);
+		ENGINE_REQUIRE(tests.size() == 1);
+		return run_script_test(flow.folder, tests[0]);
+	};
+	const auto good = run("tick 5: use \"chair\" sit\ntick 5: use \"bell\" ring as \"Ann\"\ntick 5: expect actor \"Ann\" refused is too_far\n"
+	                      "tick 5: expect actor posture is sitting within 300 ticks\ntick 5: expect object \"chair\" spot is not out within 400 ticks\ntick 300: expect object \"bell\" rung is no\n");
+	if (good.outcome != TestOutcome::Passed) std::fprintf(stderr, "%s\n", result_text(good).c_str());
+	ENGINE_CHECK(good.outcome == TestOutcome::Passed);
+	const auto failed = run("tick 5: use \"chair\" sit as \"Ann\"\ntick 6: use \"chair\" sit\ntick 9: expect actor posture is sitting\n");
+	ENGINE_CHECK(failed.outcome == TestOutcome::Failed);
+	ENGINE_CHECK(contains(result_text(failed), "Tests/t.test:4: tick 9: expected actor posture is sitting; it was \"standing\"; the last thing it was to do did not happen: in_use"));
+	const auto mistake = run("tick 5: use \"chair\" stand\ntick 9: expect actor posture is sitting\n");
+	ENGINE_CHECK(mistake.outcome == TestOutcome::Error);
+	ENGINE_CHECK(contains(result_text(mistake), "Tests/t.test:2: mistake in the test: the object \"chair\" has no action 'stand': it has sit"));
+	// An input file's own expect lines would not be the test's.
+	write(flow.folder / "Tests/walk.txt", "tick 5: press MoveForward\ntick 6: expect actor posture is standing\n");
+	const auto both = run("input \"Tests/walk.txt\"\ntick 9: expect actor posture is standing\n");
+	ENGINE_CHECK(contains(result_text(both), "Tests/t.test:2: mistake in the test: Tests/walk.txt: line 2: a test has its expect lines itself"));
+}
+#endif

@@ -146,11 +146,12 @@ struct CharacterStatus {
 	bool blocked = false; // The last walk ended short of its point and the character is free again.
 	double left = 0;      // m to the point or place, as the last tick left it.
 	CharacterPlace place; // Where it stands and faces now.
+	double speed = 0;     // m/s it walks at, sprinting apart.
 };
 
 // A guided character has arrived this close to its point, in m across the ground (and within its step height of it).
 inline constexpr double guide_reach = 0.05;
-// It is blocked after this long without getting nearer, or this long on its way, in s. A tick that brings it nearer by
+// It is blocked after this long without getting nearer, or this long on its way unless told otherwise, in s. A tick that brings it nearer by
 // less than guide_least_speed, in m/s, or than half its own speed if that is slower, is not getting nearer.
 inline constexpr double guide_stuck_seconds = 0.5, guide_most_seconds = 4, guide_least_speed = 0.06;
 // How fast a held character steps and turns unless told otherwise: m/s, and degrees a second for a character seen from
@@ -329,8 +330,8 @@ public:
 	[[nodiscard]] bool character_fits(EntityId entity, const CharacterPlace& place) const;
 	// Walks it to a point in a straight line at its own speed, with the mover's steps, slopes and walls. At the point it
 	// stands guided until it is held or stopped, so no input slips between. Blocked, it is free again and the status says
-	// so. Asked again it starts anew, with its whole time. A held character has to be let go first.
-	Result<void> walk_character_to(EntityId entity, physics::Vec3 feet);
+	// so. Asked again it starts anew, with its whole time, `most_seconds`: a point further than it walks in that is not reached. A held character has to be let go first.
+	Result<void> walk_character_to(EntityId entity, physics::Vec3 feet, double most_seconds = guide_most_seconds);
 	// Ends such a walk; false when there is none.
 	bool stop_walking(EntityId entity);
 	// Takes it: no gravity, no sweep, no walking, no Jump. It stays where it is until it is sent somewhere. Again, no change.
@@ -343,6 +344,9 @@ public:
 	// Lets it go where it was held, also when something moved it since the last tick. Where its capsule has no room it stays
 	// held, and this is an error (Conflict): it is never let go inside anything.
 	Result<void> release_character(EntityId entity);
+	// Ends a hold or a walk where it is and asks for no room: for one who has fallen (a ragdoll) or died, whom nothing holds
+	// any more. False when there was neither.
+	bool drop_character(EntityId entity);
 
 	// ---- The third-person camera (Milestone 10): an entity with a third_person_camera behavior ----
 	// Null without one, or when it has nothing to follow; then the camera stays as authored.

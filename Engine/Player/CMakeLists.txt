@@ -17,6 +17,9 @@ add_library(engine_player_core STATIC
 	include/engine/player/resume_when_back.h
 	include/engine/player/run_logs.h
 	include/engine/player/script_test.h
+	include/engine/player/test_check.h
+	src/input_checks.h
+	src/input_words.h
 	include/engine/player/user_settings.h
 	src/headless.cpp
 	src/interaction_proof.cpp

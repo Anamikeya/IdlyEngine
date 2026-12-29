@@ -43,6 +43,12 @@ if(TARGET engine::gameplay)
 		LABELS gameplay physics integration
 		SOURCES Gameplay/character_mover_tests.cpp
 		LIBRARIES engine::gameplay)
+	# Milestone 14, slice 2b: what characters do with things, step by step, and whatever interrupts it.
+	gameengine_add_test_executable(interaction_tests
+		LABELS gameplay physics integration
+		SOURCES Gameplay/interaction_tests.cpp
+		LIBRARIES engine::gameplay
+		SERIAL_CASES three_hundred_things_cost_less_than_a_fifth_of_a_millisecond_a_tick)
 	# Milestone 10, slice 6: game-defined input (Game.project bindings, devices to actions and axes, a synthetic gamepad).
 	if(TARGET engine::runtime)
 		gameengine_add_test_executable(input_tests
@@ -218,6 +224,24 @@ if(TARGET engine_player_core)
 			LIBRARIES engine_player_core)
 		target_compile_definitions(interaction_proof_tests PRIVATE "GAMEENGINE_PROOF_PROJECT=\"${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/interaction-proof\"")
 		add_dependencies(interaction_proof_tests interaction_proof_project)
+	endif()
+	# How interactions look, on the proof's room and mannequin with object files (Milestone 14, slice 2b).
+	if(TARGET engine_player)
+		gameengine_add_test_executable(interaction_figure_tests
+			LABELS player gameplay animation integration
+			SOURCES Player/interaction_figure_tests.cpp
+			LIBRARIES engine_player_core
+			SERIAL_CASES what_two_figures_cost)
+		target_compile_definitions(interaction_figure_tests PRIVATE "GAMEENGINE_PROOF_PROJECT=\"${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/interaction-proof\""
+			"GAMEENGINE_MANNEQUIN_FILE=\"${CMAKE_SOURCE_DIR}/docs/evidence/m14-objects/Objects/mannequin.object\"")
+		add_dependencies(interaction_figure_tests interaction_proof_project)
+		foreach(program headless_tests script_test_tests) # They play the same room.
+			if(TARGET ${program})
+				target_compile_definitions(${program} PRIVATE "GAMEENGINE_PROOF_PROJECT=\"${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/interaction-proof\""
+					"GAMEENGINE_MANNEQUIN_FILE=\"${CMAKE_SOURCE_DIR}/docs/evidence/m14-objects/Objects/mannequin.object\"")
+				add_dependencies(${program} interaction_proof_project)
+			endif()
+		endforeach()
 	endif()
 	# engine_player --headless from a command line: the same JSON twice, from a file and from stdout, with and without
 	# --capture (a window that is never shown), the PNG's header, and errors on stderr with a non-zero exit code.
@@ -459,6 +483,11 @@ if(TARGET engine_editor_session)
 			SOURCES Integration/play_parity_tests.cpp
 			LIBRARIES engine_editor_session engine_player_core engine::package)
 		target_compile_definitions(play_parity_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+		if(TARGET engine_player) # Things used in both hosts (Milestone 14, slice 2b), in the interaction proof's room.
+			target_compile_definitions(play_parity_tests PRIVATE "GAMEENGINE_PROOF_PROJECT=\"${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/interaction-proof\""
+				"GAMEENGINE_MANNEQUIN_FILE=\"${CMAKE_SOURCE_DIR}/docs/evidence/m14-objects/Objects/mannequin.object\"")
+			add_dependencies(play_parity_tests interaction_proof_project)
+		endif()
 	endif()
 endif()
 

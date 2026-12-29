@@ -13,6 +13,7 @@
 #include <engine/core/Result.hpp>
 #include <engine/player/headless.h>
 #include <engine/player/player_game.h>
+#include <engine/player/test_check.h>
 #include <engine/remote/json.h>
 #include <cstdint>
 #include <filesystem>
@@ -27,32 +28,6 @@ namespace engine::player {
 inline constexpr std::string_view script_tests_folder = "Tests/", script_test_extension = ".test";
 // The longest test, ten minutes of play.
 inline constexpr std::uint64_t max_test_ticks = 36'000;
-
-// How a value is compared with what the test says.
-struct TestComparison {
-    enum class How : std::uint8_t { Is, IsNot, Above, Below, AtLeast, AtMost, Near, Has };
-    How how = How::Is;
-    remote::Json value;  // A number, a text, a bool, null for "none", or three numbers.
-    double distance = 0; // Near: within this.
-};
-
-// One `expect` line.
-struct TestCheck {
-    enum class What : std::uint8_t { Exists, Gone, NearPlace, NearEntity, Coordinate, ScriptField, Animation, Game, Log, NotInLog, ScriptError, NoScriptError };
-    What what = What::Exists;
-    int line = 0;
-    // First looked at after tick `first`. Every: it must hold after each tick to `last`. Otherwise it must have held
-    // after one of them.
-    std::uint64_t first = 0, last = 0;
-    bool every = false;
-    std::string entity;       // The entity's name, or...
-    std::uint64_t id = 0;     // ...its id (`entity 24`).
-    std::string other;        // NearEntity: the other's name.
-    std::string name;         // The script's field, the animation's value, the game's value, the coordinate, or the text looked for.
-    bool negated = false;     // `not near`.
-    TestComparison compare;
-    std::string text;         // What is expected, as the test says it.
-};
 
 // What went wrong in a test.
 struct TestProblem {

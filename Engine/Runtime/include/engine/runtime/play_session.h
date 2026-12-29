@@ -6,6 +6,7 @@
 #include <engine/commands/CommandBus.hpp>
 #include <engine/effects/particles.h>
 #include <engine/gameplay/game.h>
+#include <engine/gameplay/interactions.h>
 #include <engine/physics/scene_physics.h>
 #include <engine/renderer/RenderSnapshot.hpp>
 #include <engine/runtime/game_content.h>
@@ -36,6 +37,9 @@ struct SimulationTiming {
     std::chrono::nanoseconds scripts{0}, scripts_max{0};
     // The horde's step, a part of gameplay, and what of it went into finding ways round the walls (Milestone 12, slice 6).
     std::chrono::nanoseconds horde{0}, horde_max{0}, horde_navigation{0}, horde_navigation_max{0};
+    // What characters do with things, a part of gameplay, and which clips, palms and feet show it, a part of animation, without
+    // the solving of the poses (Milestone 14, slice 2b).
+    std::chrono::nanoseconds interactions{0}, interactions_max{0}, interaction_figures{0}, interaction_figures_max{0};
     // Updates that ran PlaySession::max_ticks_per_update ticks and still had time left, and the game time they dropped
     // (Milestone 12, fix F5): the game ran in slow motion for that long. Real time only: a host that feeds fixed steps
     // (headless) never drops any.
@@ -48,6 +52,7 @@ struct SimulationTiming {
 };
 
 class PlaySession;
+class InteractionFigures;
 
 // Something of the host's that takes part in a run's ticks (Milestone 14, slice 1c): the interaction proof, until the engine's own
 // interactions take its place (plan, slice 2c). It is made for one run and goes with it.
@@ -140,6 +145,8 @@ public:
     const effects::ParticleSystem &particles() const { return particles_; }
     animation::AnimationSystem &animation() { return animation_; }
     const animation::AnimationSystem &animation() const { return animation_; }
+    // What characters do with the scene's interactive objects (Milestone 14); null in a scene that has none.
+    gameplay::Interactions *interactions() const { return interactions_.get(); }
     // What Options::driver made; null without one.
     RunDriver *driver() const { return driver_.get(); }
     // For a driver, within a tick: the entity is drawn where this tick leaves it, not on its way there from its last place. For
@@ -280,7 +287,7 @@ private:
     std::unique_ptr<gameplay::Game> game_;
     std::unique_ptr<scripting::ScriptWorld> scripts_;
     std::unique_ptr<RunDriver> driver_;
-    gameplay::InputFrame driver_input_; // Kept until a tick has seen it, as the game keeps its own.
+    gameplay::InputFrame tick_input_; // The driver's and the interactions', kept until a tick has seen it, as the game keeps its own.
     std::vector<EntityId> drawn_at_once_;
     effects::ParticleSystem particles_{1}; // The same seed each run, so a run's particles repeat.
     animation::AnimationSystem animation_; // Ticks with the game, so what gameplay plays is in step with it.
@@ -296,6 +303,9 @@ private:
     };
     std::map<EntityId, RagdollRun> ragdolls_;
     std::vector<std::string> issues_;
+    std::unique_ptr<gameplay::Interactions> interactions_;
+    std::unique_ptr<InteractionFigures> figures_; // Draws what they do.
+    void start_interactions();
     std::vector<std::string> warnings_;
     void warn(std::string warning);
     // Ticks' end: says once a run that the horde was full or clip events were dropped.

@@ -88,6 +88,27 @@ tick 10: expect no error
 tick 10: expect entity 24 exists
 ```
 
+Things that can be used (Milestone 14; `INTERACT` in the scene and an `.object` file) have lines of their own. The tests of
+the engine play them; the projects that come with it have no such thing yet:
+
+```test
+test "Sitting down, and only one at a time"
+tick 10: use "kitchen_chair" sit
+tick 10: use "kitchen_chair" sit as "Ann"
+tick 10: expect actor "Ann" refused is in_use
+tick 10: expect actor step is approach
+tick 10: expect actor posture is sitting within 400 ticks
+tick 400: expect object "kitchen_chair" spot is near
+```
+
+- **`use "<key>" <action>`** is input as `press` is: the character that is played does this with the object of that key; `as "<entity
+  name>"` has another do it. One that is refused does not fail the test by itself: check for what should have happened.
+- **`object "<key>" <state>`** is what one of the object's states is, by the names of its file: `drawer is open`.
+- **`actor`** is the character that is played, `actor "Ann"` another one: `posture` (`standing`, `sitting`...); `action`, `object`
+  (its key) and `step` (`approach`, `align`, `enter`, `loop`, `leave`) of what the body does, `hands_action`, `hands_object` and `hands_step` of
+  what the hands do meanwhile, each `none` when nothing; `refused`, why the last `use` was not begun or was broken off
+  (`unavailable`, `not_clear`, `in_use`, `busy`, `hands_full`, `no_room`, `too_far`, `blocked`, `cancelled`), or `none`; and the
+  character's own states.
 - **Entities** go by name, capitals and all. When two have the same name, use the number: `entity 24`. Positions are in the
   world, in metres.
 - **`script <field>`** is a property of the entity's script, any other field its functions keep in `self`, or one of its class.

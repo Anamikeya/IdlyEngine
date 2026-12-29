@@ -1175,6 +1175,31 @@ Done. The format as built: `docs/architecture/006-scene-format.md`, "Object file
 - **Left to later slices:** the scene's other findings of 2.1 (uneven scale, no kinematic body, no key, a clip the character lacks, a grip out of reach, a chair with no free exit), in the run with 2b, in the editor with 5a and over MCP with 5b; the component in the Inspector (5a) and as MCP's text (5b: `scene_entities` names and filters `interact` already, `entity_get` does not show it), and editing object files there; Place Object (5a), for which `part` keeps a model and a collider.
 - **Tests:** 25 new, three more cases in `engine_core_tests`, and the random comparison of commits now makes, links and copies interactive objects; all 1548 pass with no compiler warning on Windows or Android (built, not run on the phone).
 
+### Slice 2b, 2026-12-29: the flow
+
+Done. A character does what an object file says: walks up, turns, steps to its point, sits or opens, and is free again. Figures and pictures: `docs/evidence/m14-flow/`.
+How it works: `docs/architecture/007-materials-lighting-gameplay.md`, "Interactions".
+
+- **Built:** `Interactions` in `Engine/Gameplay` (the flow, reservations, states, the way round corners), `InteractionFigures` in `Engine/Runtime` (clips, palms, feet), both in every run whose scene has an `INTERACT`; `use` and
+  `expect` in input files and script tests; `interactions` in the state JSON; the problems 2a left to the run.
+- **Every target of the row is met.** Each cell of 2.2's table has a test for the body and for the hands, and after each nothing is held or reserved. One chair and two characters: one sits, one is told `in_use`. A sofa seats two.
+  20 random runs of 3,600 ticks leave nobody stuck, with a character that has legs and with one that has none. 300 objects cost 0.002 to 0.004 ms a tick (target 0.2), at most 0.17 ms in one, and the figures of two characters 0.005 to 0.006 ms more (Ryzen 7 5800X, other programs at 6 to 11 %, seven runs).
+- **How it looks:** ankles at most 4.5 mm from their place as an action begins, palms 1.2 mm from the grip, standing feet still, no joint faster than 1.04 times the clips' own fastest. Seen in stills only, on the PC.
+- **Differs from 2.2.** The approach is not one straight line to the first `stand` point: it takes the first point that can be reached straight, and if none can, the one with the shortest way round the corners of what
+  stands there (what 1c learned). The walk ends within 0.40 m, not 5 cm, and the held body steps the rest; a character that walks to 5 cm turns on the spot. A new line for characters, `leg left`, names the leg's joints and the clip to stand in: with it an
+  action waits 26 ticks after a step until both feet are down. Without it nothing waits.
+- **Differs from 2.8.** Checks are written as in script tests, `expect object "desk_drawer" drawer is open` and `expect actor posture is sitting`, not as a second language. `interact` and `tap` come with the chooser (2d), `expect held` with taking (3a), `--capture-ui` with something to show (2d).
+- **Settled where 2.2 left room:** an action's `hold` point, the states it changes and the parts these move are reserved, and without a `hold` point its `stand` point. The second half of a `first` that can no longer be done is dropped, and the character is free. Hands let go when their owner is 0.3 m beyond reach. With every exit
+  blocked a script's cancel leaves the person seated too. A walk has as long as its way needs at the character's speed (half as long again and a second), not 4 s: 10 m, the longest way, took more than that at the proof's 1.5 m/s. Half a second
+  without getting nearer still ends it. A push in Align frees a character with legs after at most 9 ticks, as its knees straighten from the step.
+- **After review:** a way out while the pulled-out chair is let go of ends `first` too (the person sat down anyway); a ragdoll on a model that is a child of its character ends the action; long walks on an empty floor no longer end as `blocked`;
+  characters that share a file and a model each have their own measures; `after` is made also when a `stay` ends by a fall, a death or a lost place, as 2.1 says; a cancel of what is done already does not call it `cancelled`.
+- **Until 2c** a part does not move: its state changes at its tick, and the action ends when the part would have arrived. Links and `clear` do nothing. **Until 3a** an action that takes or puts is refused as `unavailable`.
+- **For later slices:** two characters who walk into each other in the same tick still overlap by a step for that tick, as before this slice. No test has a hand go from one grip straight to another; 3a has the first such case. The wait of 26 ticks (0.43 s) before a hand sets out is what the feet need: shorten it only with steps that end
+  sooner, or an ankle is up to 50 mm off as the hand goes out.
+- **First person** goes through the same flow (a chair and a drawer, tested without a picture; the door waits for 2c).
+- **Tests:** 58 new, and more in two old ones; all 1606 pass with no compiler warning on Windows or Android (built, not run on the phone).
+
 **Not checked while drafting:** everything marked reasoned; the seat, grip and point numbers of the examples (only the drawer's reach was worked out from the clips); the
 encoder's speed and quality; what is really inside the paid clip libraries, and whether the second library's joints have our mannequin's names; and
 the lines Milestone 13's debugger is changing now. (Slice 0 has since measured which formats the phone and the PC offer, what the outline costs on the phone and how much memory one app may use there, and slice 1b where the lean of `PickUp_Table` is: above.)

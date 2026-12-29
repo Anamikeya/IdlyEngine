@@ -1,0 +1,188 @@
+#pragma once
+
+// What characters do with the things around them (Milestone 14, slice 2b; plan 2.2): "actor A does action X on object B", from
+// the check of whether it can to the moment A is free again. Object files (engine/assets/object_file.h) say what can be done.
+// This is the only owner of an interaction: nothing else holds the character, a reservation or a hand.
+//
+// An action goes through steps: it is checked and all it names is reserved; the character walks up (Approach), is held, turns
+// and steps to its point (Align), does it (Enter) and is let go, or stays (Loop) until it leaves (Leave). The body and the
+// hands have a row of steps each. Time is counted in ticks, from the clips' lengths in their assets. No clock, no frame, no
+// drawn pose and no randomness is read, so the same requests and input give the same game with or without a picture.
+//
+// Not here yet: moving parts are not moved (a state changes at its tick and its parts count as on their way for their time),
+// `clear` and links do nothing, and nothing can be taken, held or put down.
+
+#include <engine/assets/object_file.h>
+#include <engine/gameplay/game.h>
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace engine::gameplay {
+
+enum class InteractionStep : std::uint8_t { None, Approach, Align, Enter, Loop, Leave };
+enum class InteractionChannel : std::uint8_t { Body, Hands };
+// Why an action was not begun, or ended before it was done.
+enum class InteractionRefusal : std::uint8_t {
+	None,
+	Unavailable, // Its conditions or the posture do not allow it, or there is no such thing.
+	NotClear,    // Something stands where its `clear` asks for room.
+	InUse,       // Somebody else has reserved what it needs.
+	Busy,        // The character is doing something else.
+	HandsFull,
+	NoRoom,      // No point to stand on is free and can be walked to.
+	TooFar,
+	Blocked,     // Something came in the way of the walk there.
+	Cancelled,   // By the person, a script, or the end of the thing or the character.
+};
+[[nodiscard]] const char* to_string(InteractionStep step) noexcept; // "none", "approach", ...
+[[nodiscard]] const char* to_string(InteractionRefusal refusal) noexcept; // "none", "unavailable", "not_clear", "in_use", ...
+
+struct InteractionAnswer {
+	InteractionRefusal refusal = InteractionRefusal::None;
+	std::string text; // For a person: "Somebody else is using it".
+	explicit operator bool() const noexcept { return refusal == InteractionRefusal::None; }
+};
+
+struct InteractionSetup {
+	// The object or character file a reference names; null with the reason in `problem`.
+	std::function<std::shared_ptr<const assets::ObjectData>(const AssetRef& file, std::string& problem)> object;
+	// How long an actor's clip is, in seconds. Nothing when the actor has clips and this is not one; 0 for an actor without any
+	// (a first-person player nobody sees), whose actions take as long as one whose clip is missing.
+	std::function<std::optional<double>(EntityId actor, const std::string& clip)> clip_seconds;
+	std::function<bool(EntityId actor)> fallen; // Lies as a ragdoll: it can do nothing.
+	physics::BoundsSource bounds; // For ways round Mesh and Hull colliders; they are not walked round without it.
+};
+
+// Missing clips take this long, in seconds.
+inline constexpr double missing_clip_seconds = 0.5;
+// A held character steps at most so far from where it stood to where the action holds it, in metres.
+inline constexpr double longest_align = 1.5;
+// A walk to an object is at most so long, in metres.
+inline constexpr double longest_way = 10;
+// How far a hand gets, in metres across the ground from the feet, for an action that does not say.
+inline constexpr double hand_reach = 1;
+
+// What one channel of a character is doing.
+struct InteractionActivity {
+	EntityId object = 0; // 0: nothing.
+	std::string key;     // The object's.
+	std::string action;  // The one done now: `first`'s while that is done.
+	InteractionStep step = InteractionStep::None;
+	std::uint64_t ticks = 0; // In this step.
+	bool leaving = false;    // It was asked to end.
+};
+
+struct InteractionActor {
+	EntityId entity = 0;
+	std::string posture = "standing";
+	InteractionActivity body, hands;
+	InteractionAnswer last; // Why the last request was refused or its action broken off; None once one is begun, and for one that was done.
+};
+
+// Something only one may use at a time.
+struct InteractionReservation {
+	enum class What : std::uint8_t { Point, State, Part };
+	EntityId object = 0;
+	What what = What::Point;
+	std::string name;
+	EntityId actor = 0;
+	InteractionChannel channel = InteractionChannel::Body;
+	std::uint64_t request = 0; // Of the action that holds it.
+};
+
+// What a picture of an actor needs to be drawn; nothing in the game reads it.
+struct InteractionPicture {
+	struct Clip {
+		std::string name; // Empty: the actor's own.
+		std::uint64_t serial = 0; // Another one for each time a clip begins.
+		double blend = 0.2;
+		bool loop = false, mirrored = false;
+		bool stopped = false; // It waits where it is, while a part is on its way.
+	};
+	struct Grip {
+		bool on = false;
+		bool contact = false; // On a grip; else at the character's side, out of the other's way.
+		std::uint64_t serial = 0;
+		physics::Vec3 point;  // World.
+		std::optional<std::array<double, 4>> rotation;
+	};
+	bool held = false;
+	Clip body, upper;
+	std::array<Grip, 2> hands; // Left, right.
+	std::string seat_clip;     // While in a posture or on the way in or out of it: the clip whose feet are the ones to have.
+	bool standing = true;      // The hips are up: a step lifts the feet further.
+	double raised = 0;         // How far the body is above the floor it stood on, 0 to 1 of the way to its point; m in `rise`.
+	double rise = 0;
+	CharacterPlace place;      // Without the knees' give (Interactions::dip).
+	double dip = 0;            // m the body is lower than its place, so that legs on their steps are not at full stretch.
+};
+
+class Interactions {
+public:
+	// Whether a scene has anything for this: an entity with an InteractComponent.
+	[[nodiscard]] static bool wanted(const Scene& scene);
+	// `game` may be null: there are objects then, and nobody to use them. All must outlive this.
+	Interactions(Scene& scene, physics::ScenePhysics& physics, Game* game, InteractionSetup setup);
+	~Interactions();
+	Interactions(const Interactions&) = delete;
+	Interactions& operator=(const Interactions&) = delete;
+
+	// ---- Requests. They act in this tick when made before tick() ----
+
+	// Begins an action, or says why not and changes nothing. All it needs is reserved from here on.
+	InteractionAnswer use(EntityId actor, EntityId object, std::string_view action);
+	// The person's way out, as a new push of the stick is: plan 2.2's first row. False when there was nothing to leave.
+	bool leave(EntityId actor);
+	// A script's or a tool's: the second row, for what the body and the hands do both. What is on its way out already goes on.
+	// False when the character was doing nothing.
+	bool cancel(EntityId actor);
+	// The character became a ragdoll or died: all is given back, and nobody is put anywhere. A `stay` that was begun is left,
+	// so its `after` is made.
+	void lost(EntityId actor);
+
+	// One tick, after the scripts and before Game::move_characters(). `input` is the person's, for the character they play.
+	void tick(const InputFrame& input);
+	// After the tick's rules: who died in it.
+	void after_tick();
+
+	// ---- What there is ----
+	[[nodiscard]] EntityId find(std::string_view key) const; // 0 for none.
+	[[nodiscard]] std::vector<EntityId> objects() const;     // Ascending; characters are not among them.
+	// The file of an object or a character; null for an entity without one that can be read.
+	[[nodiscard]] std::shared_ptr<const assets::ObjectData> data(EntityId entity) const;
+	[[nodiscard]] std::optional<std::string> state(EntityId entity, std::string_view name) const;
+	// At once, whatever is being done. False for a state or a value it does not have.
+	bool set_state(EntityId entity, std::string_view name, std::string_view value);
+	// Those who are doing something or were last refused something, ascending.
+	[[nodiscard]] std::vector<InteractionActor> actors() const;
+	[[nodiscard]] InteractionActor actor(EntityId entity) const;
+	[[nodiscard]] const std::vector<InteractionReservation>& reservations() const noexcept;
+	// What is wrong with the scene's objects, each once, newest last: found at the start, and as things are used.
+	[[nodiscard]] std::vector<std::string> take_problems();
+
+	// ---- For pictures ----
+	[[nodiscard]] InteractionPicture picture(EntityId actor) const;
+	// Where the body will be so many ticks on, if nothing changes.
+	[[nodiscard]] CharacterPlace place_in(EntityId actor, int ticks) const;
+	// A point of an object in the world, on its part, and how it is turned (x, y, z, w) if it says.
+	struct Point {
+		physics::Vec3 at;
+		std::optional<std::array<double, 4>> rotation;
+	};
+	[[nodiscard]] std::optional<Point> point(EntityId object, std::string_view name) const;
+	// Where somebody would stand for an action at the nth of its `stand` points, on the floor under it.
+	[[nodiscard]] std::optional<CharacterPlace> stand_place(EntityId object, const assets::ObjectAction& action, std::size_t nth) const;
+
+private:
+	struct Impl;
+	std::unique_ptr<Impl> impl_;
+};
+
+} // namespace engine::gameplay

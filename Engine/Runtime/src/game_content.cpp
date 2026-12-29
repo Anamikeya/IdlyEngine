@@ -211,6 +211,22 @@ std::shared_ptr<const assets::AnimGraphData> GameContent::animgraph(const AssetR
     return loaded.value().data;
 }
 
+std::shared_ptr<const assets::ObjectData> GameContent::object(const AssetRef &ref, std::string &problem) const {
+    problem.clear();
+    const auto reason = [&](const std::string &why) -> std::shared_ptr<const assets::ObjectData> {
+        problem = "Object file '" + ref.path + "' cannot be used: " + why;
+        return nullptr;
+    };
+    if (ref.empty()) return nullptr;
+    if (!database_) return reason("there is no asset folder at " + folder_.generic_string());
+    const auto meta = asset_meta(ref);
+    if (!meta) return reason("it is not in the asset folder");
+    if (meta->type != assets::AssetType::Object) return reason("it is not an object file (.object)");
+    auto loaded = database_->load_object(meta->id);
+    if (!loaded) return reason(loaded.error().message);
+    return loaded.value().data;
+}
+
 std::shared_ptr<const animation::Rig> GameContent::rig_for(const std::shared_ptr<const assets::MeshData> &data, std::string &problem) const {
     problem.clear();
     if (!data || data->skin.empty()) { problem = "has no skeleton"; return nullptr; }

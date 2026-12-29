@@ -329,6 +329,7 @@ struct Game::Impl {
 		PVec3 to;
 		double nearest = 0;
 		int stuck = 0, walked = 0;
+		double most_seconds = guide_most_seconds;
 		// Held: where it is and where it is sent.
 		PVec3 position;
 		double facing = 0, to_facing = 0;
@@ -878,7 +879,7 @@ struct Game::Impl {
 		hold.stuck = hold.nearest - hold.left > least ? 0 : hold.stuck + 1;
 		hold.nearest = std::min(hold.nearest, hold.left);
 		++hold.walked;
-		if (double(hold.stuck) * dt < guide_stuck_seconds - dt / 2 && double(hold.walked) * dt < guide_most_seconds - dt / 2) {
+		if (double(hold.stuck) * dt < guide_stuck_seconds - dt / 2 && double(hold.walked) * dt < hold.most_seconds - dt / 2) {
 			return true;
 		}
 		blocked.insert(id);
@@ -2312,6 +2313,7 @@ std::optional<CharacterStatus> Game::character_status(EntityId entity) const
 		if (status.control == CharacterControl::Held) at = hold->second.position;
 	}
 	status.blocked = g.blocked.contains(entity);
+	status.speed = mover->settings().speed;
 	status.place = {{at.x, float(double(at.y) + g.feet_below(entity)), at.z}, g.facing_of(entity)};
 	return status;
 }
@@ -2323,18 +2325,20 @@ bool Game::character_fits(EntityId entity, const CharacterPlace& place) const
 		g.physics.character_fits(g.scene, entity, g.origin_at(entity, place.feet));
 }
 
-Result<void> Game::walk_character_to(EntityId entity, physics::Vec3 feet)
+Result<void> Game::walk_character_to(EntityId entity, physics::Vec3 feet, double most_seconds)
 {
 	auto& g = *impl_;
 	const auto mover = g.holdable(entity);
 	if (!mover) return mover.error();
 	if (!finite(feet)) return fail(ErrorCode::InvalidArgument, "A point to walk to is three finite numbers");
+	if (!(most_seconds > 0) || !std::isfinite(most_seconds)) return fail(ErrorCode::InvalidArgument, "A walk is given a time above 0");
 	if (const auto hold = g.holds.find(entity); hold != g.holds.end() && hold->second.control == CharacterControl::Held)
 		return fail(ErrorCode::InvalidState, "The character is held: let it go before it walks");
 	const auto at = g.scene.inspect(entity)->transform.position;
 	Impl::Hold hold;
 	hold.control = CharacterControl::Guided;
 	hold.to = g.origin_at(entity, feet);
+	hold.most_seconds = most_seconds;
 	hold.left = hold.nearest = std::hypot(double(hold.to.x) - at.x, double(hold.to.z) - at.z);
 	g.holds.insert_or_assign(entity, std::move(hold));
 	g.blocked.erase(entity);
@@ -2417,6 +2421,16 @@ Result<void> Game::release_character(EntityId entity)
 	g.mover_of(entity)->let_go(g.physics, entity, at);
 	g.holds.erase(hold);
 	return {};
+}
+
+bool Game::drop_character(EntityId entity)
+{
+	auto& g = *impl_;
+	const auto hold = g.holds.find(entity);
+	if (hold == g.holds.end()) return false;
+	if (hold->second.control == CharacterControl::Held && g.alive(entity) && g.mover_of(entity)) g.mover_of(entity)->let_go(g.physics, entity, hold->second.position);
+	g.holds.erase(hold);
+	return true;
 }
 
 const std::vector<DamageEvent>& Game::damage_taken() const noexcept { return impl_->hurt; }

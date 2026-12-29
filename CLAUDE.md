@@ -9,8 +9,8 @@ ozz-animation, Lua 5.4 through sol2, an ImGui editor, a standalone player, packa
 GameNetworkingSockets (GNS). All content is plain text, so code can read and write it.
 
 Milestones run in order; the current one is Milestone 14, interactions: sitting, opening, taking and
-reading in one room, and compressed textures (`docs/MILESTONE_14_PLAN.md`; all slices are approved; 0 to 1c, T1 to T3 and 2a
-are built, its section 11 says how far it is). The
+reading in one room, and compressed textures (`docs/MILESTONE_14_PLAN.md`; all slices are approved; 0 to 1c, T1 to T3, 2a and
+2b are built, its section 11 says how far it is). The
 last one merged is Milestone 13 (tools for scripts: what they cost, a checker, a step debugger).
 Reports `docs/MILESTONE_<N>_REPORT.md` say what was done and what was not.
 
@@ -24,13 +24,13 @@ Reports `docs/MILESTONE_<N>_REPORT.md` say what was done and what was not.
 | `Engine/Commands` | `CommandBus`: typed, validated scene changes with undo and redo |
 | `Engine/Renderer` | `RenderSnapshot` (`engine::renderer`), the Filament desktop renderer (`DesktopRenderer`, WGL, ImGui backend) and `materials/` |
 | `Engine/Physics` | `engine::physics` on Box3D, `scene_physics.h` (`engine::physics_scene`, the scene bridge), ragdolls |
-| `Engine/Gameplay` | `game.h`: the built-in rules driven by `BEHAVIOR` records (player, weapon, enemy, pickup, mover, horde_spawner...); `character_mover.h` (a kinematic capsule on Box3D's mover queries, the `character_mover` behavior); `third_person_camera.h` (orbit, shoulder and spring arm, the `third_person_camera` behavior); holding, turning and stepping a character from the host (`Game::hold_character`, `step_character`, `character_fits`; `Game::player_view()` is where the first-person player looks, for a tick to go by; Milestone 14); `object_use.h` (whether an `INTERACT` record fits its object file and its scene; packaging asks it); `input.h` (actions, axes, `Game.project` bindings, `InputMap` from keys, mouse and a gamepad; `src/input.cpp`) |
+| `Engine/Gameplay` | `game.h`: the built-in rules driven by `BEHAVIOR` records (player, weapon, enemy, pickup, mover, horde_spawner...); `character_mover.h` (a kinematic capsule on Box3D's mover queries, the `character_mover` behavior); `third_person_camera.h` (orbit, shoulder and spring arm, the `third_person_camera` behavior); holding, turning and stepping a character from the host (`Game::hold_character`, `step_character`, `character_fits`; `Game::player_view()` is where the first-person player looks, for a tick to go by; Milestone 14); `object_use.h` (whether an `INTERACT` record fits its object file and its scene; packaging asks it); `interactions.h` (Milestone 14, slice 2b): "this character does this with that object" from the check to the release. It alone holds a character, a reservation or a hand; every way out goes through `release()`; it reads no clock, frame or drawn pose; `input.h` (actions, axes, `Game.project` bindings, `InputMap` from keys, mouse and a gamepad; `src/input.cpp`) |
 | `Engine/Assets` | `engine::assets`: asset database, `.meta` ids, importers (glTF, OBJ, images, `.material`, `.effect`), object files (`object_file.h`: reader, writer, checks; Milestone 14), content packs, virtual paths |
 | `Engine/Effects` | CPU particles from `.effect` assets, visual only |
 | `Engine/Animation` | Skeletal animation on ozz (poses for skinning; never stored in the scene); `.animgraph` graphs run here (fade stack, 1D blend spaces, parameters, transitions; Milestone 11). The action layer (Milestone 14) plays a clip over them on the whole or upper body, also mirrored, and puts palms on grips (`play_action`, `reach`); it needs what `character_rig.h` says of the model's arms and sides |
 | `Engine/Horde` | Crowds simulated as one group, plain C++: the whole flow field with a spatial hash, or with a `horde_navigation` behavior the field in tiles (`flow_tiles.h`) with ORCA avoidance (`orca.h`) |
 | `Engine/Scripting` | Lua runtime, sandbox and per-entity script instances (`script_world.h`); bindings in `src/script_runtime.cpp`; what scripts cost (`script_profile.h`, `src/script_recorder.h`). `engine_script_check` is a library of its own without Lua or the engine: a Lua 5.4 parser (`lua_syntax.h`), the rules (`script_check.h`) and the engine's names (`src/api_model.cpp`, from `docs/lua/engine.lua`, built in). `engine_script_debug` is the debugger's library: `script_debugger.h` (breakpoints, steps, the stop) and `debug_values.h` (reading stack and values without making anything in the scripts' Lua state); the runtime holds only the null pointer of `script_debug_hook.h`. **The player and games must link neither** (`script_check_tests` and `script_debug_tests` look) |
-| `Engine/Runtime` | `play_session.h` (a running game, shared by the editor's Play and the player; a host's `RunDriver` takes part in its ticks, today only the interaction proof), `transform_history.h` (render interpolation: frames drawn between the last two ticks), `project_settings.h` (`Game.project`), `project_templates.h` (new projects, with what `Templates/Starter` gives them) |
+| `Engine/Runtime` | `play_session.h` (a running game, shared by the editor's Play and the player; a host's `RunDriver` takes part in its ticks, today only the interaction proof), `src/interaction_figures.h` (draws what `Interactions` decides: clips, palms, feet; nothing in the game reads it), `transform_history.h` (render interpolation: frames drawn between the last two ticks), `project_settings.h` (`Game.project`), `project_templates.h` (new projects, with what `Templates/Starter` gives them) |
 | `Engine/Package` | Cooking (`cook.h`) and Package Project (`package.h`): `<Game>.exe` + `<Game>.pak`; `script_names.h`, a project's names as the script checker needs them |
 | `Engine/Player` | `engine_player.exe`, the standalone player (`docs/PLAYER.md`); script tests (`script_test.h`, `docs/SCRIPT_TESTS.md`); `interaction_proof.cpp`, Milestone 14's proof, which goes when slice 2c replaces it |
 | `Engine/Editor` | `engine_editor.exe`; `EditorSession` (no window, testable) in `include/engine/editor`, panels in `src/ui`. Panels only draw: what they show comes from classes testable without a window (`ScriptProfileView`, `ScriptCheckView`, `ScriptDebugView`). `TickFiber.hpp` runs a tick on its own stack while the debugger is armed |
@@ -217,7 +217,7 @@ copy an existing file from `Samples/PhysicsShooter/Assets` as a starting point. 
 (`Engine/Assets/src/animgraph.cpp`; the format and an example in `docs/architecture/006-scene-format.md`). **`.object`** (Milestone 14):
 `ENGINE_OBJECT 1`, then what a kind of thing is: `state`, `part`, `pose`, `point`, `place` and `action` lines and more, or `based_on "<file>"` and
 what differs (`Engine/Assets/src/object_file.cpp`; same document; examples in `docs/evidence/m14-objects/Objects`). It names other files by path
-alone, so moving one by hand breaks it; the editor's rename mends it. Nothing plays object files before slice 2b.
+alone, so moving one by hand breaks it; the editor's rename mends it. `Interactions` plays them (slice 2b); parts do not move before 2c.
 
 **`Game.project`** (`Engine/Runtime/src/project_settings.cpp`): `ENGINE_PROJECT 1`, then `name "..."` and
 `start_scene "..."` (required), `version`, `package_scene` (repeatable), `credits`, `window <w> <h>`,
@@ -299,7 +299,8 @@ before a report; PowerShell `Set-Content`/`>` rewrite them, so use the Edit and 
 - Headless player, no window (`docs/PLAYER.md`, "Headless"): `engine_player.exe --headless [<project folder or .pak>]`
   with `--scene <file>`, `--ticks <n>` (default 600), `--input <file>` (`tick 30-90: hold MoveForward Fire`,
   `tick 40: press Jump`, `tick 1-60: look 2.5 0`, `tick 50: axis move_y 0.5`, `tick 60: touch "Roll"`,
-  `tick 70: stick move 0 0.5`), `--state <file.json>` (else stdout), `--state-every <n>`,
+  `tick 70: stick move 0 0.5`, `tick 80: use "chair" sit`, `tick 90: expect ...` as in a script test: one not met ends the run,
+  exit code 1), `--state <file.json>` (else stdout), `--state-every <n>`,
   `--capture <file.png>` with `--capture-tick <n>` (drawn in a window created hidden, never shown or focused).
   Deterministic: the same game, input and ticks give the same JSON. Errors on stderr, exit code 1, no dialogs. From
   PowerShell pipe its output (`| Out-Null`) or it is not waited for.

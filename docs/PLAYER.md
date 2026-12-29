@@ -325,6 +325,15 @@ tick 196: stick move 0 0            # the thumb lifted
   through their dead zones, and sprinting at the rim forward, as on the phone. A single tick lasts until the next
   `stick` statement, a range ends after it; `stick move 0 0` lifts it. Both go through the game's input as the phone's
   touches do; on a tick the stick is down its axes are the stick's.
+- `use "<key>" <action>` (Milestone 14, slice 2b) has the character that is played do something with an object, by the object's key
+  (`INTERACT` in the scene) and the action's name in its object file: `tick 60: use "desk_drawer" open`. `as "<entity name>"` at
+  the end has another character do it. It takes one tick. One that is refused (`in_use`, `no_room`...) goes to stderr, and the run
+  goes on. A key no object has, an action it does not have or a name nobody has ends the run.
+- `expect ...` says what must be true, with the checks of a script test ([SCRIPT_TESTS.md](SCRIPT_TESTS.md), "What can be expected"),
+  also over a range of ticks and `within <n> ticks`: `tick 90: expect object "desk_drawer" drawer is open`. The first one that
+  is not met ends the run after that tick, writes that tick's state, says what was expected and what there was
+  (`input.txt: line 4: tick 90: expected object "desk_drawer" drawer is open; it was "closed"`), and the exit code is 1.
+  Unlike in a script test, an error in a script does not fail the run by itself: `tick 1-600: expect no error` does.
 - A mistake stops the run before it starts, with the file and its line: `input.txt: line 2: there is no action 'Fly':
   MoveForward, ...` (the game's names are listed).
 
@@ -342,6 +351,7 @@ same value; nothing in it is a time of day, a path or a timing.
 | `entities` | Every named entity in scene order: `id`, `name`, `parent`, its own `position`, `rotation` (x y z w) and `scale`, and its `world` position |
 | `scripts` | Each script instance: `entity`, `name`, `script`, `enabled`, and `properties`, each declared property with what `self` holds now (numbers, booleans, text, `[x,y,z]`, `[r,g,b,a]`, `{"entity":id}`, `{"asset":name}`) |
 | `animators` | Every animator posed now, in scene order (Milestone 11): `entity`, `name`, `state` (its animation graph's state or the one it fades into; `""` while a clip played by a script or the game holds it; `null` without a graph), `clip` (with a graph, the heaviest clip of that state) and its `time`, `fading_from` (the clip fading out, `""` for none) and `fade` (1 when not fading), and `parameters`, the graph's by name (numbers for floats, booleans for bools and triggers; `{}` without a graph) |
+| `interactions` | Only in a scene that has interactive objects (Milestone 14). `actors`, every character that has a character file, busy or not, and any other that does something or was last refused something: `entity`, `name`, `posture`, `body` and `hands` (each `null` or the `object`'s key, its `entity`, `action`, `step` (`approach`, `align`, `enter`, `loop`, `leave`), `ticks` in that step, and `leaving`), their own `states`, and `refused` (`null`, or `why` and `text`). `objects`, all of them: `entity`, `name`, `key`, `states`, and `reserved`, what somebody is using: `what` (`point`, `state`, `part`), `name`, `actor` |
 | `script_error_count`, `script_errors` | How many script errors since the start, and the newest 64 with `script`, `line`, `message`, `callback`, `entity` and `text` (as the log's `script_error=` line) |
 | `issue_count`, `issues` | What the scene being played could not do (a ragdoll or clip that failed, a script's change that could not be made, a `load_scene` that could not load) and the limits it reached (the horde full, clip events dropped; once each, Milestone 12, fix F5): how many since the scene started, and the newest 64 |
 | `content_problems` | What the last tick's frame could not use from the content, sorted: a missing mesh, texture or material, an animator or emitter that cannot be used, an animator's graph that cannot be read or names a clip its model lacks (listed for as long as the animator keeps that graph), no primary camera, an entity physics could not give a body (`Physics: <name>: <why>`, such as a hull Box3D cannot make, with Box3D's reason, or a model that cannot be used; the first 32 by name, then `Physics: <n> more entities have no body`; Milestone 12, fix F3), more particles alive than a frame draws (`Effects: more than 200000 particles...`; fix F5). The same text as stderr's `Content:` lines, but there each problem is said once while it lasts, and here every line has all that last for that tick |

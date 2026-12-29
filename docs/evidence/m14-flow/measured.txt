@@ -1,0 +1,62 @@
+What the tests of slice 2b print. 2026-12-29, windows-msvc-release (GNS on), Ryzen 7 5800X, RTX 3080. Lengths and ticks do not depend
+on the PC or its load; the times are of one run, and timing_runs.txt has seven with the load beside them.
+
+== interaction_figure_tests
+Interactions: 'Drawer': the hand of 'Player' does not get to the point 'grip' of its action 'open' from 'front': it stays 48 cm off
+Interactions: 'Drawer': the hand of 'Ann' does not get to the point 'grip' of its action 'open' from 'front': it stays 48 cm off
+Interactions: 'Drawer': the hand of 'Player' does not get to the point 'grip' of its action 'close' from 'front': it stays 48 cm off
+Interactions: 'Drawer': the hand of 'Ann' does not get to the point 'grip' of its action 'close' from 'front': it stays 48 cm off
+two of one file: the player sits with the ankles 0.00 mm off their own clip's
+two of one file: Ann, 1.12 times as large, sits with the ankles 0.28 mm off their own clip's
+feet: chair, from the right          the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: chair, from behind             the body 0.000 mm and 0.0000 degrees off, the ankles 4.41 mm
+feet: chair, from the left           the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: chair, from close beside it    the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: drawer, from in front          the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: drawer, from the window side   the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: drawer, from the far corner    the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: drawer, from -133 -178 cm      the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: chair, from -106 135 cm        the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: drawer, from -111 -16 cm       the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: drawer, from -124 11 cm        the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: chair, from 149 114 cm         the body 0.000 mm and 0.0000 degrees off, the ankles 4.34 mm
+feet: drawer, from -126 -145 cm      the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: drawer, from -150 -200 cm      the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: chair, from -107 155 cm        the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: drawer, from -89 -53 cm        the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: chair, from -71 78 cm          the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: drawer, from -155 27 cm        the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: chair, from 67 95 cm           the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: drawer, from -111 -105 cm      the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: chair, from 68 175 cm          the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: drawer, from -176 -209 cm      the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: chair, from -92 172 cm         the body 0.000 mm and 0.0000 degrees off, the ankles 1.12 mm
+feet: drawer, from -76 -95 cm        the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: chair, from -118 91 cm         the body 0.000 mm and 0.0000 degrees off, the ankles 1.11 mm
+feet: drawer, from -172 28 cm        the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: drawer, from -104 -64 cm       the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: chair, from 102 160 cm         the body 0.000 mm and 0.0000 degrees off, the ankles 4.45 mm
+feet: drawer, from -151 -204 cm      the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: chair, from -60 184 cm         the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: drawer, from -75 -135 cm       the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: chair, from -77 109 cm         the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: drawer, from -148 16 cm        the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+feet: drawer, from -107 -25 cm       the body 0.000 mm and 0.0000 degrees off, the ankles 0.00 mm
+joints: chair, from the right          0.90 times the clips' largest step (51.5 mm a tick beside the body's step: DEF-shin.L in align 15); standing feet slide 0.004 mm
+joints: chair, from behind             0.90 times the clips' largest step (51.5 mm a tick beside the body's step: DEF-toe.R in approach 26); standing feet slide 0.003 mm
+joints: chair, from the left           0.90 times the clips' largest step (51.5 mm a tick beside the body's step: DEF-toe.R in approach 26); standing feet slide 0.003 mm
+joints: chair, from close beside it    0.83 times the clips' largest step (47.4 mm a tick beside the body's step: DEF-toe.R in leave 17); standing feet slide 0.004 mm
+joints: drawer, from in front          1.04 times the clips' largest step (89.1 mm a tick beside the body's step: DEF-f_ring.03.L in enter 8); standing feet slide 0.001 mm
+joints: drawer, from the window side   1.04 times the clips' largest step (89.1 mm a tick beside the body's step: DEF-f_ring.03.L in enter 8); standing feet slide 0.001 mm
+joints: drawer, from the far corner    1.04 times the clips' largest step (89.1 mm a tick beside the body's step: DEF-f_ring.03.L in enter 8); standing feet slide 0.001 mm
+palm: drawer, 1.19 mm from its grip as it changes, 18 ticks held
+palm: bell, 0.92 mm from its grip as it changes, 18 ticks held
+600 ticks, somebody busy in 555: the flow 0.0048 ms a tick, the figures 0.0050 ms and at most 0.020 ms
+
+== interaction_tests
+held: 0.87 m/s, 318 degrees a second
+first person: 169 degrees a second
+301 things, one used: 0.0020 ms a tick, 0.1010 at most; asking for it 0.035 ms
+asking for a seat with a way round a chair and two tables: 0.098 ms
+20 runs of 3,600 ticks: 929 actions begun, 192 cancelled by a script
+20 runs of 3,600 ticks: 943 actions begun, 190 cancelled by a script

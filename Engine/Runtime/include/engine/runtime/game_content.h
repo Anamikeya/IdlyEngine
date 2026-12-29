@@ -85,6 +85,9 @@ public:
     // unchanged, new data for a new revision. Null with the reason in `problem`.
     std::shared_ptr<const assets::AnimGraphData> animgraph(const AssetRef &, std::string &problem) const;
 
+    // The object or character file a reference names (Milestone 14), loading it if needed. Null with the reason in `problem`.
+    std::shared_ptr<const assets::ObjectData> object(const AssetRef &, std::string &problem) const;
+
     // ---- What models give animation and ragdolls, kept until their model data is freed ----
     std::shared_ptr<const animation::Rig> rig_for(const std::shared_ptr<const assets::MeshData> &, std::string &problem) const;
     // The clips an entity's animator plays, bound to its model's skeleton; null with the reason in `problem`.

@@ -1,4 +1,6 @@
 // Script tests (Milestone 14, slice T1; docs/SCRIPT_TESTS.md): reading the files, playing a test, and saying what came of it.
+#include "input_words.h"
+#include "input_checks.h"
 #include <engine/player/run_logs.h>
 #include <engine/player/script_test.h>
 #include <engine/player/user_settings.h>
@@ -22,50 +24,6 @@ using Kind = TestProblem::Kind;
 constexpr std::uint64_t max_test_file_bytes = 1 << 20, max_script_text_bytes = 16 << 20;
 constexpr std::size_t max_error_problems = 10; // Script errors told one by one; the rest are counted.
 
-// ---- Words ----
-
-struct Word {
-    std::string text;
-    bool quoted = false;
-    bool is(std::string_view word) const { return !quoted && text == word; }
-};
-
-bool space(char c) { return c == ' ' || c == '\t' || c == '\r'; }
-std::string_view trim(std::string_view s) {
-    while (!s.empty() && space(s.front())) s.remove_prefix(1);
-    while (!s.empty() && space(s.back())) s.remove_suffix(1);
-    return s;
-}
-// The line without its comment: a '#' in quotes is text.
-std::string_view without_comment(std::string_view line) {
-    bool quoted = false;
-    for (std::size_t i = 0; i < line.size(); ++i) {
-        if (quoted && line[i] == '\\') ++i;
-        else if (line[i] == '"') quoted = !quoted;
-        else if (line[i] == '#' && !quoted) return line.substr(0, i);
-    }
-    return line;
-}
-// Words and "texts in quotes", in which \" is a quote and \\ a backslash, as in a scene file.
-Result<std::vector<Word>> split_words(std::string_view s) {
-    std::vector<Word> out;
-    for (std::size_t i = 0; i < s.size();) {
-        if (space(s[i])) { ++i; continue; }
-        Word word;
-        if (s[i] == '"') {
-            word.quoted = true;
-            bool closed = false;
-            for (++i; i < s.size() && !closed; ++i) {
-                if (s[i] == '"') closed = true;
-                else word.text += s[i] == '\\' && i + 1 < s.size() && (s[i + 1] == '"' || s[i + 1] == '\\') ? s[++i] : s[i];
-            }
-            if (!closed) return fail(ErrorCode::ParseError, "a quote is missing its closing \"");
-        } else
-            while (i < s.size() && !space(s[i]) && s[i] != '"') word.text += s[i++];
-        out.push_back(std::move(word));
-    }
-    return out;
-}
 template <class Number> std::optional<Number> number_in(std::string_view s) {
     Number value{};
     const auto [end, error] = std::from_chars(s.data(), s.data() + s.size(), value);
@@ -75,6 +33,9 @@ template <class Number> std::optional<Number> number_in(std::string_view s) {
     return value;
 }
 
+} // namespace
+
+namespace {
 char lower(char c) { return c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c; }
 // How many letters apart two names are, capitals not counted.
 std::size_t distance(std::string_view a, std::string_view b) {
@@ -90,7 +51,7 @@ std::size_t distance(std::string_view a, std::string_view b) {
     }
     return row.back();
 }
-// "; did you mean "Player"?" for the nearest of the names, or nothing when none is close.
+} // namespace
 std::string did_you_mean(std::string_view name, const std::vector<std::string> &names) {
     if (name.size() > 200) return {};
     const std::string *best = nullptr;
@@ -104,6 +65,7 @@ std::string did_you_mean(std::string_view name, const std::vector<std::string> &
     }
     return best ? "; did you mean \"" + *best + "\"?" : std::string();
 }
+namespace {
 std::string joined(const std::vector<std::string> &names) {
     std::string text;
     for (const auto &name : names) text += (text.empty() ? "" : ", ") + name;
@@ -204,7 +166,8 @@ Result<TestComparison> read_comparison(const std::vector<Word> &words, std::size
     const bool is = words[i].is("is");
     if (is) ++i;
     const auto next = [&](std::string_view word) { return i < words.size() && words[i].is(word); };
-    if (is && next("not")) { c.how = How::IsNot; ++i; }
+    if (is && i + 1 == words.size()) {} // One word is the value, whatever it is: spot is near.
+    else if (is && next("not")) { c.how = How::IsNot; ++i; }
     else if (next("above")) { c.how = How::Above; ++i; }
     else if (next("below")) { c.how = How::Below; ++i; }
     else if (next("near")) { c.how = How::Near; ++i; }
@@ -271,6 +234,17 @@ Result<void> read_condition(const std::vector<Word> &words, TestCheck &check) {
         if (!no && i < words.size() && words[i].quoted) check.name = words[i++].text;
         return end();
     }
+    if (next("object") || next("actor")) {
+        const bool object = next("object");
+        check.what = object ? What::Object : What::Actor;
+        ++i;
+        if (i < words.size() && words[i].quoted) check.entity = words[i++].text;
+        if (object && check.entity.empty()) return wrong("'object' needs the object's key in quotes: object \"desk_drawer\" drawer is open");
+        if (i >= words.size()) return wrong(object ? "'object' needs one of the object's states: object \"desk_drawer\" drawer is open"
+                                                   : "'actor' needs posture, action, object, step, refused, hands_action, hands_object, hands_step or a state of the character: actor posture is sitting");
+        check.name = words[i++].text;
+        return compared();
+    }
     if (next("entity")) {
         ++i;
         const auto id = i < words.size() ? number_in<std::uint64_t>(words[i].text) : std::nullopt;
@@ -281,8 +255,8 @@ Result<void> read_condition(const std::vector<Word> &words, TestCheck &check) {
         if (words[0].text.empty()) return wrong("an entity's name cannot be empty");
         check.entity = words[i++].text;
     } else
-        return wrong("'" + words[0].text + "' is not something to look at: an entity's name in quotes, entity <id>, game, log, error or no error" +
-                     did_you_mean(words[0].text, {"entity", "game", "log", "error", "no"}));
+        return wrong("'" + words[0].text + "' is not something to look at: an entity's name in quotes, entity <id>, object, actor, game, log, error or no error" +
+                     did_you_mean(words[0].text, {"entity", "object", "actor", "game", "log", "error", "no"}));
 
     constexpr const char *of_entity = "exists, is gone, near <place or \"entity\"> within <distance>, not near ..., x, y or z <comparison>, "
                                       "script <field> <comparison>, or animation <state, clip or parameter> <comparison>";
@@ -320,8 +294,10 @@ Result<void> read_condition(const std::vector<Word> &words, TestCheck &check) {
                  did_you_mean(words[i].text, {"exists", "gone", "near", "script", "animation"}));
 }
 
+} // namespace
+
 // `tick 70: expect ... within 60 ticks`.
-Result<TestCheck> read_check(const TickLine &when, std::string_view text) {
+Result<TestCheck> read_check(const TickLine &when, std::string_view text, std::uint64_t last_tick) {
     const auto wrong = [](const std::string &what) { return fail(ErrorCode::ParseError, what); };
     auto split = split_words(text);
     if (!split) return split.error();
@@ -330,25 +306,26 @@ Result<TestCheck> read_check(const TickLine &when, std::string_view text) {
     check.first = when.first;
     check.last = when.last;
     check.every = when.range;
-    const auto too_long = [&] { return wrong("a test lasts at most " + std::to_string(max_test_ticks) + " ticks, ten minutes of play"); };
-    if (check.last > max_test_ticks) return too_long(); // Before anything is added to it.
+    const auto too_long = [&] {
+        return wrong(last_tick == max_test_ticks ? "a test lasts at most " + std::to_string(max_test_ticks) + " ticks, ten minutes of play"
+                                                 : "this is decided on tick " + std::to_string(check.last) + ", after the last tick, " + std::to_string(last_tick) + " (--ticks)");
+    };
+    if (check.last > last_tick) return too_long(); // Before anything is added to it.
     if (const auto n = words.size(); n >= 1 && (words[n - 1].is("ticks") || words[n - 1].is("tick"))) {
         const auto ticks = n >= 2 ? number_in<std::uint64_t>(words[n - 2].text) : std::nullopt;
         if (n < 3 || !words[n - 3].is("within") || !ticks) return wrong("a time at the end is written: within 60 ticks");
         if (when.range) return wrong("a check over a range of ticks must hold on every one of them; for one that may come true later give a single tick: tick " + std::to_string(when.first) + ": expect ... within " +
                                      std::to_string(when.last - when.first) + " ticks");
-        check.last = when.first + std::min(*ticks, max_test_ticks + 1);
+        check.last = when.first + std::min(*ticks, InputScript::no_limit - when.first);
         words.resize(n - 3);
         const auto cut = text.rfind("within");
         text = trim(text.substr(0, cut));
     }
     check.text = std::string(text);
     if (auto read = read_condition(words, check); !read) return read.error();
-    if (check.last > max_test_ticks) return too_long();
+    if (check.last > last_tick) return too_long();
     return check;
 }
-
-} // namespace
 
 std::uint64_t ScriptTest::length() const {
     std::uint64_t end = ticks;
@@ -439,15 +416,15 @@ std::vector<ScriptTest> parse_script_tests(std::string file, std::string_view te
             const auto &when = statement.value();
             const auto verb = when.body.substr(0, when.body.find_first_of(" \t\""));
             if (verb == "expect") {
-                auto check = read_check(when, trim(when.body.substr(verb.size())));
+                auto check = read_check(when, trim(when.body.substr(verb.size())), max_test_ticks);
                 if (!check) { wrong(check.error().message); continue; }
                 check.value().line = number;
                 test.checks.push_back(std::move(check.value()));
                 continue;
             }
-            const std::vector<std::string> verbs{"expect", "hold", "press", "release", "look", "axis", "touch", "stick"};
+            const std::vector<std::string> verbs{"expect", "hold", "press", "release", "look", "axis", "touch", "stick", "use"};
             if (std::ranges::find(verbs, verb) == verbs.end()) {
-                wrong("'" + std::string(verb) + "' is neither expect nor input (hold, press, release, look, axis, touch or stick)" + did_you_mean(verb, verbs));
+                wrong("'" + std::string(verb) + "' is neither expect nor input (hold, press, release, look, axis, touch, stick or use)" + did_you_mean(verb, verbs));
                 continue;
             }
             // On the line it has in the file, so that InputScript names that line.
@@ -554,7 +531,8 @@ struct Verdict {
 
 class Run {
 public:
-    Run(PlayerGame &game, const ScriptTest &test, TestResult &result) : game_(game), test_(test), result_(result), states_(test.checks.size()) {}
+    Run(PlayerGame &game, const ScriptTest &test, TestResult &result, std::function<void(const std::string &)> message = {})
+        : game_(game), test_(test), result_(result), states_(test.checks.size()), message_(std::move(message)) {}
 
     // After the game started, and after each tick.
     void after(std::uint64_t tick) {
@@ -629,6 +607,7 @@ private:
     void hear() {
         for (auto &line : game_.take_messages()) {
             log_cut_ = log_cut_ || line == PlayerGame::output_cut;
+            if (message_) message_(line);
             log_.push_back(std::move(line));
         }
         const auto &recent = game_.recent_script_errors();
@@ -905,6 +884,8 @@ private:
             const Json at = place(*id);
             return at.is_array() ? compare(check.compare, at[check.name == "x" ? 0 : check.name == "y" ? 1 : 2]) : v;
         }
+        case What::Object: return object_state(check);
+        case What::Actor: return actor_state(check);
         case What::ScriptField: return script_field(check);
         case What::Animation: return animation(check);
         case What::Game: return game_value(check);
@@ -964,6 +945,87 @@ private:
         } else if (v.mistake = no_field(*id, script, check.name); !v.mistake.empty()) return v;
         v = compare(check.compare, now);
         if (!v.met && !runtime.enabled(*id)) v.actual += "; the script had stopped after an error";
+        return v;
+    }
+
+    // ---- Things and who uses them (Milestone 14) ----
+
+    // A state's value is a word, which a test may read as yes, none or a number.
+    static Json word_value(const std::string &word) {
+        std::size_t i = 0;
+        const auto value = read_value({{word, false}}, i);
+        return value ? value.value() : Json(word);
+    }
+    Verdict compare_word(const TestCheck &check, const Json &now) const {
+        auto wanted = check.compare;
+        if (wanted.value.is_string() && wanted.how != How::Has) wanted.value = word_value(wanted.value.as_string());
+        auto v = compare(wanted, now);
+        return v;
+    }
+    // A state of an object or a character, with what is wrong with asking for it.
+    Verdict state_value(const TestCheck &check, EntityId id, const std::string &whose, std::vector<std::string> names = {}) const {
+        Verdict v;
+        const auto &things = *run().interactions();
+        const auto data = things.data(id);
+        const auto *state = data ? data->state(check.name) : nullptr;
+        if (!state) {
+            if (data)
+                for (const auto &one : data->states) names.push_back(one.name);
+            v.mistake = whose + " has no '" + check.name + "'" + (names.empty() ? ": it has no states" : ": it has " + joined(names) + did_you_mean(check.name, names));
+            return v;
+        }
+        const bool equality = check.compare.how == How::Is || check.compare.how == How::IsNot;
+        const Json wanted = check.compare.value.is_string() ? word_value(check.compare.value.as_string()) : check.compare.value;
+        if (equality && std::ranges::none_of(state->values, [&](const std::string &one) { return word_value(one) == wanted; })) {
+            v.mistake = "'" + check.name + "' of " + whose + " is never " + value_text(check.compare.value) + ": its values are " + joined(state->values) +
+                        (check.compare.value.is_string() ? did_you_mean(check.compare.value.as_string(), state->values) : std::string());
+            return v;
+        }
+        return compare_word(check, word_value(things.state(id, check.name).value_or("")));
+    }
+    // Why the last thing somebody was to do did not happen, which is often why a check fails.
+    std::string refused_text(EntityId actor) const {
+        const auto last = run().interactions()->actor(actor).last;
+        return last ? std::string() : std::string("; the last thing it was to do did not happen: ") + gameplay::to_string(last.refusal) + ", \"" + last.text + "\"";
+    }
+    bool things_to_use(Verdict &v) const {
+        if (!run().interactions()) v.mistake = "the scene has nothing that can be used: no entity has an Interact component";
+        return run().interactions() != nullptr;
+    }
+    Verdict object_state(const TestCheck &check) {
+        Verdict v;
+        if (!things_to_use(v)) return v;
+        const auto &things = *run().interactions();
+        const EntityId id = things.find(check.entity);
+        if (!id) {
+            v.mistake = no_object(*run().interactions(), scene(), check.entity);
+            return v;
+        }
+        v = state_value(check, id, "the object \"" + check.entity + "\"");
+        if (v.mistake.empty() && !v.met && run().game()) v.actual += refused_text(run().game()->controlled());
+        return v;
+    }
+    Verdict actor_state(const TestCheck &check) {
+        Verdict v;
+        if (!things_to_use(v)) return v;
+        std::optional<EntityId> id;
+        if (!check.entity.empty()) id = one(check.entity, 0, v);
+        else if (const auto *g = run().game(); g && g->controlled()) id = g->controlled();
+        else v.mistake = "nobody is played here: name the character, as actor \"Ann\" posture is sitting";
+        if (!id) return v;
+        const auto now = run().interactions()->actor(*id);
+        const auto text = [](const std::string &s) { return s.empty() ? Json() : Json(s); };
+        const auto step = [](const gameplay::InteractionActivity &a) { return a.object ? Json(gameplay::to_string(a.step)) : Json(); };
+        const std::map<std::string, Json> fields{{"posture", now.posture}, {"action", text(now.body.action)}, {"object", text(now.body.key)}, {"step", step(now.body)},
+                                                 {"hands_action", text(now.hands.action)}, {"hands_object", text(now.hands.key)}, {"hands_step", step(now.hands)},
+                                                 {"refused", now.last ? Json() : Json(gameplay::to_string(now.last.refusal))}};
+        if (const auto field = fields.find(check.name); field != fields.end()) v = compare_word(check, field->second);
+        else {
+            std::vector<std::string> names;
+            for (const auto &[name, value] : fields) names.push_back(name);
+            v = state_value(check, *id, entity_text(*id), std::move(names));
+        }
+        if (v.mistake.empty() && !v.met && check.name != "refused") v.actual += refused_text(*id);
         return v;
     }
 
@@ -1029,6 +1091,7 @@ private:
     const ScriptTest &test_;
     TestResult &result_;
     std::vector<State> states_;
+    std::function<void(const std::string &)> message_;
     std::uint64_t tick_ = 0, heard_errors_ = 0;
     std::size_t errors_ = 0; // Not expected.
     bool physics_said_ = false, log_cut_ = false;
@@ -1063,6 +1126,8 @@ void play_test(const std::filesystem::path &project, const ScriptTest &test, Tes
     }
     auto input = InputScript::parse(text, InputScript::no_limit, gameplay::effective_bindings(settings.input),
                                     std::make_shared<const gameplay::TouchLayout>(gameplay::effective_touch_layout(settings.touch, settings.input)));
+    if (input && !input.value().checks().empty())
+        problem(Kind::Mistake, test.input_line, test.input_file + ": line " + std::to_string(input.value().checks().front().line) + ": a test has its expect lines itself, not in the input file it names");
     if (!input) {
         // "line 7: ...": of this file, or of the input file.
         std::string_view said = input.error().message;
@@ -1093,7 +1158,17 @@ void play_test(const std::filesystem::path &project, const ScriptTest &test, Tes
             ended = false;
             break;
         }
-        (void)headless_tick(game, input.value().at(tick));
+        const auto given = input.value().at(tick);
+        if (const auto used = headless_use(game, given); !used) {
+            // "line 7: ...", as from InputScript.
+            const auto colon = used.error().message.find(": ");
+            const int line = number_in<int>(std::string_view(used.error().message).substr(5, colon - 5)).value_or(test.line);
+            if (test.input_line) result.problems.push_back({Kind::Mistake, test.input_line, tick, {}, {}, test.input_file + ": " + used.error().message});
+            else result.problems.push_back({Kind::Mistake, line, tick, {}, {}, used.error().message.substr(colon + 2)});
+            ended = false;
+            break;
+        }
+        (void)headless_tick(game, given);
         result.ticks = tick;
         run.after(tick);
         if (!game.run().physics_error().empty()) { // The run stands still from here, and the test has failed.
@@ -1151,6 +1226,40 @@ TestResult run_script_test(const std::filesystem::path &project, const ScriptTes
     const auto spoils = [](const TestProblem &p) { return p.kind == Kind::Mistake || p.kind == Kind::NotRun; };
     result.outcome = result.problems.empty() ? TestOutcome::Passed : std::ranges::any_of(result.problems, spoils) ? TestOutcome::Error : TestOutcome::Failed;
     return result;
+}
+
+// ---- The checks of a headless run's input ----
+
+struct InputChecks::Impl {
+    ScriptTest test;
+    TestResult result;
+    std::size_t told = 0;
+    std::optional<Run> run;
+
+    // The game's own errors end no headless run: they are among what it says. A check does.
+    std::string failed() {
+        for (; told < result.problems.size(); ++told) {
+            const auto &p = result.problems[told];
+            if (p.kind != Kind::Check && p.kind != Kind::Mistake && p.kind != Kind::NotRun) continue;
+            return "line " + std::to_string(p.line) + ": " + (p.tick ? "tick " + std::to_string(p.tick) + ": " : std::string()) +
+                   (p.kind == Kind::Check ? "expected " + p.expected + "; " + p.actual : p.message);
+        }
+        return {};
+    }
+};
+
+InputChecks::InputChecks(PlayerGame &game, const std::vector<TestCheck> &checks, std::function<void(const std::string &)> message) : impl_(std::make_unique<Impl>()) {
+    impl_->test.checks = checks;
+    impl_->run.emplace(game, impl_->test, impl_->result, std::move(message));
+}
+InputChecks::~InputChecks() = default;
+std::string InputChecks::after(std::uint64_t tick) {
+    impl_->run->after(tick);
+    return impl_->failed();
+}
+std::string InputChecks::undecided() {
+    impl_->run->undecided();
+    return impl_->failed();
 }
 
 // ---- Saying it ----

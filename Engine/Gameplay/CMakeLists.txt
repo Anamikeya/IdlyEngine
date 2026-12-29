@@ -17,12 +17,16 @@ add_library(engine_gameplay STATIC
 	include/engine/gameplay/character_mover.h
 	include/engine/gameplay/third_person_camera.h
 	include/engine/gameplay/touch_controls.h
+	include/engine/gameplay/interactions.h
 	include/engine/gameplay/object_use.h
 	src/input.cpp
 	src/game.cpp
 	src/character_mover.cpp
 	src/third_person_camera.cpp
 	src/touch_controls.cpp
+	src/interaction_way.h
+	src/interaction_way.cpp
+	src/interactions.cpp
 	src/object_use.cpp
 )
 add_library(engine::gameplay ALIAS engine_gameplay)

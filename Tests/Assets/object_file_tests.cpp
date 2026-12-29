@@ -531,6 +531,20 @@ ENGINE_TEST(a_characters_file_is_checked)
 		const bool second = std::string(lines).find("\nreach") != std::string::npos;
 		refused(character + lines, second ? 7 : 6, words);
 	}
+	// The leg (slice 2b).
+	const std::string leg = "leg left \"thigh.L\" \"shin.L\" \"foot.L\" \"toe.L\" bend -1 0 0 stand \"Idle\"\n";
+	const ObjectData walker = parsed(character + leg);
+	ENGINE_REQUIRE(walker.character->left_leg.has_value());
+	ENGINE_CHECK(walker.character->left_leg->foot == "foot.L" && walker.character->left_leg->stand == "Idle" && (walker.character->left_leg->bend == ObjectVector{-1, 0, 0}));
+	ENGINE_CHECK(parsed(write_object(walker)) == walker);
+	refused(character + leg + leg, 7, "the leg is already on line 6");
+	refused(character + "leg right \"thigh.R\" \"shin.R\" \"foot.R\" \"toe.R\" bend -1 0 0 stand \"Idle\"\n", 6, "only the left leg is written; the right one is made by mirroring it");
+	refused(character + "leg left \"thigh.L\" \"shin.L\" \"foot.L\" \"toe.L\" stand \"Idle\"\n", 6, "'bend' is missing");
+	refused(character + "leg left \"thigh.L\" \"shin.L\" \"foot.L\" \"toe.L\" bend -1 0 0\n", 6, "'stand' is missing");
+	refused(character + "leg left \"thigh.L\" \"shin.L\" \"foot.L\" \"toe.L\" bend 0 0 0 stand \"Idle\"\n", 6, "bend is a direction and cannot be 0 0 0");
+	refused(character + "leg left \"thigh\" \"shin.L\" \"foot.L\" \"toe.L\" bend -1 0 0 stand \"Idle\"\n", 6, "has no \".L\" in its name");
+	refused(character + "leg left \"thigh.L\" \"shin.L\" \"shin.L\" \"toe.L\" bend -1 0 0 stand \"Idle\"\n", 6, "joints are");
+	refused("ENGINE_OBJECT 1\ncharacter \"Hero\"\n" + leg, 3, "mirror");
 	const std::string bare = "ENGINE_OBJECT 1\ncharacter \"Hero\"\n";
 	const std::string arm = "arm left \"up.L\" \"fore.L\" \"hand.L\" bend 1 0 0 palm 0 0.1 0 fingers 0 1 0 faces 1 0 0\n";
 	refused(bare + arm, 3, "an arm needs a line: upper_body");

@@ -1,5 +1,7 @@
 // The headless runner's --input files (Milestone 10, slice 1): text an assistant writes, read line by line, each
 // mistake named with its line.
+#include "input_checks.h"
+#include "input_words.h"
 #include <engine/player/headless.h>
 #include <algorithm>
 #include <charconv>
@@ -10,11 +12,6 @@ namespace engine::player {
 
 namespace {
 
-std::string_view trim(std::string_view s) {
-    while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.remove_prefix(1);
-    while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r')) s.remove_suffix(1);
-    return s;
-}
 std::vector<std::string_view> words(std::string_view s) {
     std::vector<std::string_view> out;
     while (!(s = trim(s)).empty()) {
@@ -61,7 +58,7 @@ Result<TickLine> parse_tick_line(std::string_view line) {
     const auto colon = line.find(':');
     const auto head = words(line.substr(0, std::min(colon, line.size())));
     if (colon == std::string_view::npos || head.size() != 2 || head[0] != "tick")
-        return error("expected 'tick <n>: <hold|press|release|look|axis|touch|stick> ...' or 'tick <first>-<last>: ...'");
+        return error("expected 'tick <n>: <hold|press|release|look|axis|touch|stick|use|expect> ...' or 'tick <first>-<last>: ...'");
     const auto dash = head[1].find('-');
     const auto first = whole_number(head[1].substr(0, dash));
     const auto last = dash == std::string_view::npos ? first : whole_number(head[1].substr(dash + 1));
@@ -92,8 +89,7 @@ Result<InputScript> InputScript::parse(std::string_view text, std::uint64_t last
         text.remove_prefix(std::min(end + 1, text.size()));
         ++line_number;
         const auto error = [&](const std::string &what) { return fail(ErrorCode::ParseError, "line " + std::to_string(line_number) + ": " + what); };
-        if (const auto hash = line.find('#'); hash != std::string_view::npos) line = line.substr(0, hash);
-        line = trim(line);
+        line = trim(without_comment(line));
         if (line.empty()) continue;
 
         // tick <first>[-<last>]: <verb> <arguments>
@@ -108,6 +104,24 @@ Result<InputScript> InputScript::parse(std::string_view text, std::uint64_t last
         const auto body = words(statement.value().body);
         if (body.empty()) return error("nothing after 'tick " + std::string(statement.value().ticks) + ":'");
         const std::string_view verb = body[0];
+        if (verb == "expect") {
+            auto check = read_check(statement.value(), trim(statement.value().body.substr(verb.size())), last_tick);
+            if (!check) return error(check.error().message);
+            check.value().line = int(line_number);
+            script.checks_.push_back(std::move(check.value()));
+            continue;
+        }
+        if (verb == "use") {
+            // use "<key>" <action> [as "<name>"]
+            const auto said = split_words(statement.value().body);
+            if (!said) return error(said.error().message);
+            const auto &w = said.value();
+            if ((w.size() != 3 && w.size() != 5) || w[1].text.empty() || w[2].text.empty() || (w.size() == 5 && (!w[3].is("as") || w[4].text.empty())))
+                return error("use takes an object's key and one of its actions, and who does it if it is not the character that is played: 'use \"desk_drawer\" open' or 'use \"chair\" sit as \"Ann\"'");
+            if (range) return error("use takes one tick, not a range");
+            script.uses_.emplace_back(first, TickInput::Use{w[1].text, w[2].text, w.size() == 5 ? w[4].text : std::string(), int(line_number)});
+            continue;
+        }
         if (verb == "look") {
             const auto x = body.size() == 3 ? real_number(body[1]) : std::nullopt;
             const auto y = body.size() == 3 ? real_number(body[2]) : std::nullopt;
@@ -159,7 +173,7 @@ Result<InputScript> InputScript::parse(std::string_view text, std::uint64_t last
             script.sticks_.push_back({first, range ? last : no_limit, float(*x), float(*y)});
             continue;
         }
-        if (verb != "hold" && verb != "press" && verb != "release") return error("'" + std::string(verb) + "' is not hold, press, release or look, nor axis for the game's axes, nor touch or stick for its touch controls");
+        if (verb != "hold" && verb != "press" && verb != "release") return error("'" + std::string(verb) + "' is not hold, press, release or look, nor axis for the game's axes, nor touch or stick for its touch controls, nor use or expect");
         if (range && verb != "hold") return error(std::string(verb) + " takes one tick, not a range; hold takes a range");
         if (body.size() < 2) return error(std::string(verb) + " needs an action: " + known_actions(names));
 
@@ -238,6 +252,8 @@ bool InputScript::held(std::string_view action, std::uint64_t tick) const {
 TickInput InputScript::at(std::uint64_t tick) const {
     TickInput t;
     auto &in = t.input;
+    for (const auto &[on, use] : uses_)
+        if (on == tick) t.uses.push_back(use);
     const auto pressed = [&](std::string_view action) {
         if (held(action, tick) && (tick <= 1 || !held(action, tick - 1))) return true;
         return std::ranges::any_of(presses_, [&](const auto &p) { return p.first == action && p.second == tick; });

@@ -7,6 +7,7 @@
 #include <engine/gameplay/input.h>
 #include <engine/gameplay/touch_controls.h>
 #include <engine/player/player_game.h>
+#include <engine/player/test_check.h>
 #include <engine/remote/json.h>
 #include <engine/renderer/RenderSnapshot.hpp>
 #include <cstdint>
@@ -27,6 +28,12 @@ namespace engine::player {
 struct TickInput {
     gameplay::InputFrame input;
     double look_x = 0, look_y = 0;
+    // Actions a character is to begin on this tick (Milestone 14), by name: headless_use().
+    struct Use {
+        std::string object, action, actor; // The object's key; the actor's name, or empty for the character that is played.
+        int line = 0;
+    };
+    std::vector<Use> uses;
 };
 
 // An --input file: one statement per line, '#' to the end of a line a comment (docs/PLAYER.md).
@@ -43,6 +50,10 @@ struct TickInput {
 //   tick 310-340: touch "Fire" "Jump"    action's button within the tick; over a range, fingers on the buttons
 //   tick 350: stick move 0 0.5           the touch stick at x (right) and y (forward), each -1 to 1, until the next
 //                                        stick statement (or over its range); 'stick move 0 0' lifts the thumb
+//   tick 60: use "desk_drawer" open      Milestone 14: the character that is played does this with the object of that key,
+//   tick 60: use "chair" sit as "Ann"    or somebody else does. One that is refused is told of, and the run goes on
+//   tick 90: expect object "desk_drawer" drawer is open    as in a script test (docs/SCRIPT_TESTS.md): one that does not
+//                                        come true ends the run
 // Actions are the game's own (Game.project's input_action lines) and the fixed ones; axes the game's input_axis lines,
 // or the default move_x, move_y, look_x and look_y. Ticks count from 1, the first tick the game runs, as the state's
 // "tick" does. Statements go in tick order (of their first tick). A UTF-8 byte order mark at the start is skipped.
@@ -57,7 +68,9 @@ public:
                                      std::shared_ptr<const gameplay::TouchLayout> touch = nullptr);
     // What tick `tick` is given: pressed on a tick it is held and was not on the tick before, or that presses it.
     TickInput at(std::uint64_t tick) const;
-    bool empty() const { return holds_.empty() && presses_.empty() && looks_.empty() && axes_.empty() && touches_.empty() && sticks_.empty(); }
+    // Its `expect` lines, in order.
+    const std::vector<TestCheck> &checks() const { return checks_; }
+    bool empty() const { return uses_.empty() && checks_.empty() && holds_.empty() && presses_.empty() && looks_.empty() && axes_.empty() && touches_.empty() && sticks_.empty(); }
 
 private:
     struct Span {
@@ -93,6 +106,8 @@ private:
     std::vector<AxisSpan> axes_;
     std::vector<TouchSpan> touches_;
     std::vector<StickSpan> sticks_;
+    std::vector<std::pair<std::uint64_t, TickInput::Use>> uses_;
+    std::vector<TestCheck> checks_;
 };
 
 struct HeadlessOptions {
@@ -112,12 +127,17 @@ struct HeadlessOptions {
 
 // Starts the game (Play on the start screen), then for each tick: the look and actions, one fixed step, the view, the
 // frame; then a state line when one is due, then the capture. The same order as the player's window loop, so a
-// headless run plays as a windowed one with the same input. State lines go to `state_lines`, one JSON object each.
+// headless run plays as a windowed one with the same input. State lines go to `state_lines`, one JSON object each. An `expect`
+// of the input that does not come true ends the run with the state of its tick, and with "line 12: tick 60: expected ..." as
+// the error; so does a `use` of something the scene does not have.
 Result<void> run_headless(PlayerGame &, const HeadlessOptions &, std::ostream &state_lines);
 
 // The two steps run_headless is made of, for a host that looks at the game between ticks (script_test.h): Play on the start
 // screen, and one tick with its input, its frame made as each tick's is.
 Result<void> begin_headless(PlayerGame &);
+// Before headless_tick(): what the tick's `use` lines ask. An error names what the scene does not have; a refusal is none, and
+// goes to `refused` as a sentence.
+Result<void> headless_use(PlayerGame &, const TickInput &, const std::function<void(const std::string &)> &refused = {});
 Result<renderer::Frame> headless_tick(PlayerGame &, const TickInput &, double aspect = 16.0 / 9.0);
 
 // The state after `tick` ticks as one JSON object, keys in a fixed order (docs/PLAYER.md): never a time, path or

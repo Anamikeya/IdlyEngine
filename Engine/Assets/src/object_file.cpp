@@ -144,7 +144,7 @@ struct Lines {
 	Where size;
 	std::vector<Where> states, parts, poses, shows, points, places, carries, tags, pages;
 	std::vector<ActionLines> actions;
-	Where upper_body, arm, mirror;
+	Where upper_body, arm, leg, mirror;
 	std::vector<Where> reaches, postures;
 	Where last{1, false};
 	std::string base; // The path `based_on` names.
@@ -175,7 +175,7 @@ struct Lines {
 			actions.push_back(std::move(lines));
 		}
 		if (object.character) {
-			upper_body = arm = mirror = from;
+			upper_body = arm = leg = mirror = from;
 			reaches.assign(object.character->reaches.size(), from);
 			postures.assign(object.character->postures.size(), from);
 		}
@@ -823,6 +823,34 @@ private:
 				}
 			}
 		}
+		if (c.left_leg) {
+			const Where where = at(&Lines::leg);
+			const ObjectCharacter::Leg& leg = *c.left_leg;
+			if (c.left_mark.empty()) {
+				return bad(where, "leg", "left", "the right leg is made by mirroring; add a line: mirror \".L\" \".R\"");
+			}
+			const std::array joints{&leg.thigh, &leg.shin, &leg.foot, &leg.toe};
+			for (std::size_t i = 0; i < joints.size(); ++i) {
+				if (!good_text(where, "leg", "left", *joints[i], "a joint's name")) {
+					return false;
+				}
+				if (joints[i]->find(c.left_mark) == std::string::npos) {
+					return bad(where, "leg", "left", "the joint \"" + *joints[i] + "\" has no \"" + c.left_mark + "\" in its name to make the right one's of");
+				}
+				if (std::any_of(joints.begin(), joints.begin() + std::ptrdiff_t(i), [&](const std::string* other) { return *other == *joints[i]; })) {
+					return bad(where, "leg", "left", "its four joints are the thigh, the shin, the foot and the toes");
+				}
+			}
+			if (!good_vector(where, "leg", "left", "bend", leg.bend, max_metres)) {
+				return false;
+			}
+			if (leg.bend == ObjectVector{}) {
+				return bad(where, "leg", "left", "bend is a direction and cannot be 0 0 0");
+			}
+			if (!good_text(where, "leg", "left", leg.stand, "a clip's name")) {
+				return false;
+			}
+		}
 		if (!names(&Lines::reaches, "reach", "reaches", c.reaches, &ObjectCharacter::Reach::name, max_object_reaches) ||
 			!names(&Lines::postures, "posture", "postures", c.postures, &ObjectCharacter::Posture::name, max_object_reaches)) {
 			return false;
@@ -958,6 +986,7 @@ constexpr std::array object_forms{
 	Form{"action", "action <name> \"<text>\""},
 	Form{"upper_body", "upper_body \"<joint>\""},
 	Form{"arm", "arm left \"<upper arm>\" \"<forearm>\" \"<hand>\" bend <x y z> palm <x y z> fingers <x y z> faces <x y z>"},
+	Form{"leg", "leg left \"<thigh>\" \"<shin>\" \"<foot>\" \"<toes>\" bend <x y z> stand \"<clip>\""},
 	Form{"mirror", "mirror \"<left mark>\" \"<right mark>\""},
 	Form{"reach", "reach <name> <low> to <high> \"<clip>\" <left or right> touch <seconds>"},
 	Form{"posture", "posture <name> camera <height> cone <degrees> pitch <degrees>"},
@@ -1346,11 +1375,11 @@ private:
 			const auto same = same_name<ObjectState>(state.name);
 			return add(d_.states, lines_.states, std::move(state), "this state", same);
 		}
-		if (head == "upper_body" || head == "arm" || head == "mirror" || head == "reach" || head == "posture") {
+		if (head == "upper_body" || head == "arm" || head == "leg" || head == "mirror" || head == "reach" || head == "posture") {
 			return only_character(head) && character_line(head);
 		}
 		if (d_.character) {
-			return bad(quoted(head) + " is not for a character's file: that has states, upper_body, arm, mirror, reach and posture");
+			return bad(quoted(head) + " is not for a character's file: that has states, upper_body, arm, leg, mirror, reach and posture");
 		}
 		if (head == "part") {
 			ObjectPart part;
@@ -1474,6 +1503,21 @@ private:
 				return false;
 			}
 			c.left_arm = std::move(arm);
+			return true;
+		}
+		if (head == "leg") {
+			if (next_is("right")) {
+				return bad("only the left leg is written; the right one is made by mirroring it");
+			}
+			ObjectCharacter::Leg leg;
+			if (!word("left") || !once(lines_.leg, "the leg") || !text(leg.thigh, "the thigh's joint") || !text(leg.shin, "the shin's joint") ||
+				!text(leg.foot, "the foot's joint") || !text(leg.toe, "the toes' joint") ||
+				!options({"bend", "stand"}, {"bend", "stand"}, [&](std::string_view word) {
+					return word == "bend" ? vector(leg.bend, "bend") : text(leg.stand, "a clip's name");
+				})) {
+				return false;
+			}
+			c.left_leg = std::move(leg);
 			return true;
 		}
 		if (head == "reach") {
@@ -1914,6 +1958,9 @@ std::string write_object(const ObjectData& d)
 		if (const auto& arm = c.left_arm) {
 			w.word("arm left").text(arm->upper).text(arm->fore).text(arm->hand);
 			w.vector("bend", arm->bend).vector("palm", arm->palm).vector("fingers", arm->fingers).vector("faces", arm->faces).end();
+		}
+		if (const auto& leg = c.left_leg) {
+			w.word("leg left").text(leg->thigh).text(leg->shin).text(leg->foot).text(leg->toe).vector("bend", leg->bend).word("stand").text(leg->stand).end();
 		}
 		for (const ObjectCharacter::Reach& reach : c.reaches) {
 			w.word("reach").word(reach.name).number(reach.low).word("to").number(reach.high).text(reach.clip);

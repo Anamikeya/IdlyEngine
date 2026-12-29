@@ -474,6 +474,7 @@ words: command, command line, terminal, json, picture, screenshot, input file, w
 `engine_player.exe --headless <folder>` plays the saved project for `--ticks` ticks, 60 a second, much faster than real time, and writes the game's state as JSON. `--input` gives the keys, `--capture` a
 picture of the last tick, `--scene` another scene, `--state-every` a line of state every so many ticks. The same files give the same JSON.
 
+The input may hold expect lines too, written as in a script test: one that is not met ends the run with exit code 1.
 The exit code is 0 even when a script failed: look at `script_error_count`, `issues` and `content_problems`.
 Never leave out `--headless` or `--test`: a window would open. In PowerShell the `|` makes it wait.
 

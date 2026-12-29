@@ -216,7 +216,7 @@ the reason. Games that hold nobody run as before.
 - A held or guided player moves in `move_characters()`, after the scripts, with the other characters, not in `pre_physics()`.
 
 **The action layer** (Milestone 14, 2.5; `animation.h`, "The action layer", and `character_rig.h`). An `AnimationSystem` plays clips over
-an animator's graph or clip, which goes on underneath and shows again when they end. Nothing in a scene or script uses it yet.
+an animator's graph or clip, which goes on underneath and shows again when they end. Interactions (below) use it; no script does yet.
 - **A character** (`CharacterRig`) is a skeleton with its upper body's first joint, its left arm and hand, and the marks that pair left and right
   joints. The right arm comes from the left by the mirror, whatever axes the right joints have.
 - **Two slots**, `Body` and `UpperBody` (`play_action`, `stop_action`, `release_action`). Joints outside the upper body stay bit for bit. The upper
@@ -240,6 +240,24 @@ before poses are made. Only the player's `--interaction-proof` has one, and slic
 - **A host's look on top of the tick's turn:** `TransformHistory::drawn_local` adds what the mouse turned since the tick to the tick's blend. A host that moved the entity too still has it drawn where it put it.
 - **How the player looks** is in the scene only after a frame has written it (`Game::update_view`). A tick asks `Game::player_view`, or its outcome depends on the frame rate.
 - **A held or guided player's weapon** neither fires nor reloads: its hands belong to whoever holds it.
+
+**Interactions** (Milestone 14, slice 2b; `interactions.h`, plan 2.2). `Interactions` exists in a scene with an `INTERACT` record and is the only owner
+of "actor A does action X on object B": Check, Approach, Align, Enter, Loop, Leave, one row of steps for the body and one for the hands.
+- **In the tick:** after the scripts and before the characters move. Who died in it is seen at its end (`after_tick`). A ragdoll gives everything back at once (`lost`), also when the model is a child of the character. A `stay` that was begun makes its `after` however it ends, as long as the object is there.
+- **Reserved** from the check on: the `hold` point, the states an action changes and the parts these move; without a `hold` point the `stand` point it chose.
+  `release()` is the one place that gives back.
+- **Where to stand:** the first `stand` point with room that can be reached in a straight line, in the file's order; if none can, the one with the shortest way round.
+  `interaction_way.h` finds that way round the corners of what stands about, by the capsule's own radius. The walk ends within 0.40 m of the point,
+  and the held body steps the rest, so a character does not turn on the spot in front of a chair. It has as long as the way needs at the character's speed, and ends as `blocked` after half a second without getting nearer.
+- **A held body glides:** a start and a stop that ease, at most 1 m/s and 360 degrees a second, longer for a longer turn. It stays level over the floor and rises onto a seat within `enter`.
+- **Settling:** with a `leg` line in the character's file the action waits 26 ticks after a step, until both feet are down, before a hand or the seat's clip begins. An actor without legs or
+  clips does not wait.
+- **States** change at one tick or not at all. The time of a pose counts from there, so an action ends when its parts have arrived, though no part is moved before slice 2c.
+- **`InteractionFigures`** (`Engine/Runtime/src`) draws it: clips on the action layer, palms on grips, a two-bone solver per leg that keeps a standing foot where it stands and lets it step when the body
+  has gone too far. It reads the interactions and is read by nothing in the game: the state is the same with and without frames.
+- **`first`** (pull the chair out, then sit) is one request; both halves are reserved together, and a way out during the first ends both, until the second begins.
+- **What is wrong with the scene's objects** goes into the run's issues, each once: a clip the character does not have, a grip out of reach, a moving part without a kinematic body, a
+  seat with no free exit, an object with states and no key.
 
 **Input.** `InputMap` maps device codes to actions, and a press shorter than a tick still reaches the next one. The editor's
 `GameInput` reads GLFW and feeds it; gameplay never sees a device.
