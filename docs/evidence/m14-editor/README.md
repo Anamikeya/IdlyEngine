@@ -1,6 +1,6 @@
 # Milestone 14, slice 5a: the editor
 
-2026-12-30, windows-msvc-release (GNS on), Ryzen 7 5800X, RTX 3080. How to use it: `docs/EDITOR_GUIDE.md`, "Make things usable". Everything here ran in a hidden editor; **no real mouse or keyboard has been used**: `Tests/RealInput/milestone14_interactions.ps1` is written and not run.
+2026-12-30, windows-msvc-release (GNS on), Ryzen 7 5800X, RTX 3080. How to use it: `docs/EDITOR_GUIDE.md`, "Make things usable". The table's figures ran in a hidden editor. **With a real mouse,** the same steps passed the same day, 13 of 13 checks (`Tests/RealInput/milestone14_interactions.ps1`, output in `real_input.txt`, pictures `real_input_preview.jpg` and `real_input_drag.jpg`). In the first picture Focus had put the camera behind the room's wall, so the chair and the body are hidden and only the outline and the bones show; from above both are seen.
 
 | Target of the slice's row | Measured | Test (`editor_interaction_tests`) |
 |---|---|---|

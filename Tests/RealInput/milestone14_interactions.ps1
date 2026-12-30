@@ -6,7 +6,7 @@
   Works on a copy of the interaction proof's project, whose chair is a plain model there: no INTERACT record, and pulled away
   from the table. The chair is selected, the Interactions panel makes it something to sit on, its action is previewed, its point
   'seat' is dragged in a view from above and turned to the panel's text; each is one undo step, and the comments in the new
-  object file stay. Undo puts the point back to the letter. Then Create > Place Object places a lamp, and Play runs and stops.
+  object file stay. Undo puts the point back to the letter. Then Create > Place Object places a lamp, Play runs and stops, and the scene is saved.
   Each check reads the editor's --game-log, which reports true state, or a file on disk. Keep hands off the mouse. A stopped run
   exits with code 2 and proves nothing.
 
@@ -148,6 +148,11 @@ try {
     Start-Sleep -Seconds 1
     Click-Widget 'Play.Stop'
     Check 'The game starts and stops with it' ($runs -and (Wait-State @{ state = 'editing' })) (Said state)
+
+    # ---- Saved ---- (an unsaved scene makes the editor ask before it closes)
+    Use-Menu 'File' 'File.Save'
+    $saved = Wait-State @{ dirty = '0' }
+    Check 'Save writes the scene, with the chair as an object' ($saved -and [IO.File]::ReadAllText($scene) -match "(?m)^INTERACT $chair \S+ `"objects/chair_1\.object`"") (Said dirty)
 
     $exit = Stop-Editor
     Check 'The editor closes cleanly' ($exit -eq 0) "exit code $exit"

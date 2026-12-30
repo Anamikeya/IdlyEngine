@@ -39,7 +39,7 @@ The criteria are the plan's section 8.
 | 8 | What `remember()` gives in one run, `recall()` puts back in another | **Met** (`interaction_tests`, and at five moments of the proof, E/m14-hands). Nothing keeps it on the disk: that is Milestone 15's |
 | 9 | One object file serves many: a change in it is seen on 40 chairs at once | **Met** (`editor_interaction_tests`) |
 | 10 | An agent given only the tools and the documents makes, fits, uses and tests a new object | **Done, but not by a stranger.** A cupboard was made, fitted by 16 previews, opened and shut in Play and tested, over the tools alone (E/m14-agent). The agent had written the tools and had two of the proof's files as examples. **Not shown with an agent new to the code** |
-| 11 | The same in the editor by hand, without typing a number | **Met in a hidden editor** by clicks and drags given to its interface alone (E/m14-editor). **Not verified by hand:** the script for a real mouse, `Tests/RealInput/milestone14_interactions.ps1`, is written and was never run |
+| 11 | The same in the editor by hand, without typing a number | **Met.** With the real mouse, driven by a script, 13 of 13 checks (E/m14-editor, `real_input.txt`), and in a hidden editor on every test run. A person new to it has not tried |
 | 12 | The full room's textures take at most 250 MiB on the phone, nothing kept twice | **Not verified on the phone.** In its pack they are 194.0 MiB, worked out (194 planned). On the PC, whose format is larger, 260.0 MiB measured (260 planned), and 9 MiB instead of 1,089 stay decoded in main memory (E/m14-textures) |
 | 13 | The full room meets the lines of 2.11's budget on the phone | **Not verified.** Line by line below |
 | 14 | After Home and back the room looks as before, memory within 5 % | **Not verified on the phone.** On the PC the picture and the memory are the same after the renderer is made again (`instanced_drawing_tests`). In slice 0 the room with small, uncompressed textures came back on the phone with 400 MiB for 399 |
@@ -103,7 +103,7 @@ texture line is packed as without it asks since 6b that only such a project gets
 ## Not done, not tried
 
 - **On the phone:** everything since slice 0b. A person's thumb on the buttons, whether 200 ms and 10 dp part a tap from a look, the page and the bar as they are drawn, the sentence that says why a game cannot start.
-- **A real gamepad; the real-input script; first person in the Room; an AMD or Intel card.**
+- **A real gamepad; first person in the Room; an AMD or Intel card.**
 - **A person's own MCP client, and an agent that has not seen this code.**
 - Nobody but you has seen it move: every other judgement of looks is from stills, and yours was of the proof.
 - Loading of Dead Signal is as it was, and no game but the full room has `textures compressed`.
@@ -113,5 +113,4 @@ texture line is packed as without it asks since 6b that only such a project gets
 
 1. **How does the Room look and play?** (Criteria 1 and 2.) On the PC now, on the phone in 8b.
 2. **The phone, for 8b:** connected and unlocked on its home screen, about 45 minutes and the device tests, more if a line misses, and one tap for the new app.
-3. **The real-input script** needs the PC for some minutes with nobody at it. May it run?
-4. **Interactions in every tick under 0.2 ms?** The mean is within it. Asking only the things near by where they are could save up to about half of a tick that chooses (0.120 to 0.129 of 0.232 to 0.244 ms, three runs with clocks built in, E/m14-phone; not tried). I would do it only if the phone's line misses.
+3. **Interactions in every tick under 0.2 ms?** The mean is within it. Asking only the things near by where they are could save up to about half of a tick that chooses (0.120 to 0.129 of 0.232 to 0.244 ms, three runs with clocks built in, E/m14-phone; not tried). I would do it only if the phone's line misses.
