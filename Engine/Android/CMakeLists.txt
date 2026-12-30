@@ -116,6 +116,8 @@ if(EXISTS "${GAMEENGINE_HOST_BUILD_DIR}/bin/engine_editor.exe")
 	# Milestone 11: the Third Person template as it is in the engine, on the touch layout its bindings make.
 	gameengine_add_apk(third_person_apk NAME ThirdPerson LABEL "Third Person" PACKAGE "com.gameengine.thirdperson"
 		PROJECT "${GameEngine_SOURCE_DIR}/Templates/ThirdPerson/Project")
+	# Milestone 14, slice 7: the room to sit, open, take and read in, as the template is in the engine.
+	gameengine_add_apk(room_apk NAME Room LABEL "Room" PACKAGE "com.gameengine.room" PROJECT "${GameEngine_SOURCE_DIR}/Templates/Room/Project")
 	# Milestone 12: the generated district at four sizes with a horde, to measure what a phone can draw. Nothing of it is in
 	# git: tools/district/phone_district.py writes the project into the build folder. How to measure: docs/evidence/m13-phone.
 	find_package(Python3 COMPONENTS Interpreter QUIET)

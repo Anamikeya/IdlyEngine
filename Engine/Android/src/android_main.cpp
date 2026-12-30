@@ -462,6 +462,9 @@ void frame(Host &host)
 			draw->AddRectFilled(origin, {origin.x + size.x, origin.y + size.y}, IM_COL32(6, 9, 14, 130));
 			hud_centered(draw, {center.x, center.y - 110 * unit}, 40 * unit, white, game->settings().name.c_str(), size.x * 0.9f);
 			buttons(center.y - 50 * unit);
+			const bool things = game->input_bindings()->action_index(gameplay::interact_action).has_value();
+			const std::string keys = hud_touch_keys(host.controls.layout(), things);
+			hud_centered(draw, {center.x, origin.y + size.y - 30 * unit}, 14 * unit, IM_COL32(190, 200, 215, 255), keys.c_str(), size.x * 0.9f);
 		} else if (screen == Screen::Playing) {
 			if (host.controls_live) {
 				draw_touch_controls(draw, host.controls, host.touch.move(), target_on_screen(*game, origin, size));

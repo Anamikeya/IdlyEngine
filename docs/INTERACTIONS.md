@@ -441,9 +441,11 @@ INTERACT 16 2d5316b96872538f "objects/mannequin.object" "" 0 0
 What makes the difference, in this order:
 
 - **Where one stands.** 0.5 to 0.7 m from the grip, and the grip to the side of the hand that takes it, not before the belly. Nearer, the elbow goes into the body; further, the arm does not get there.
-- **Room.** Somebody is 0.6 m wide. The way there, the place to stand and the swing of a door must be free of colliders, else the action is refused (`no_room`) or the door goes back.
+- **Room.** Somebody is 0.6 m wide, and the elbows of the Mannequin's walk nearly a metre: a doorway wants 1.1 m, or an arm goes into its side. The way there, the place to stand and the swing of a door must be free of colliders, else the action is refused (`no_room`) or the door goes back.
 - **`rot` on a grip** turns the hand: +Y is the back of the hand, the fingers point along -Z.
 - **`time` on a pose.** A drawer takes about 0.7 s, a room's door 2.
+- **How far an arm gets.** A `take` or `put` whose `reach` is longer than the arm lets somebody stand too far off, and the thing jumps into the hand. For the Mannequin 0.6 is right, standing at a table; without the line it is 0.8.
+- **A door pulled towards who opens it** goes through them if they stand still. Give the stand point to a part without a mesh that a `pose` moves back with the opening: `Templates/Room/Project/Assets/objects/door.object`.
 - **A clip's length.** `set ... at 1.0` is seconds from the start of `enter`; `at touch` is when the hand is there, and always right with `enter reach`.
 
 Things to copy, all in `Samples/InteractionProof/Assets/objects` (`engine_player.exe --interaction-proof` plays them): `door` (from both sides), `drawer` (with a place inside), `chair` (pulled out and pushed in), `table_edge`,

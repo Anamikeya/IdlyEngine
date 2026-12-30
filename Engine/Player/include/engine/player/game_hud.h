@@ -20,6 +20,8 @@ struct HudBox {
 struct HudOptions {
     // The Ready screen's title: the game's name as hud_title() writes it. A host that knows the game passes it.
     const char *title = "GAME";
+    // The Ready screen's line of controls, as hud_keys() writes it; empty: hud_controls().
+    const char *controls = "";
     // The overlays for Ready, Paused, Won and Lost, with their buttons. A host with menus of its own leaves them out.
     bool overlays = true;
     // Where draw_interactions() drew before this: the latest event goes under it rather than through it.
@@ -44,6 +46,12 @@ HudEnding hud_ending(const gameplay::HudState &);
 // or weapon to mention.
 std::string hud_briefing(const gameplay::HudState &);
 const char *hud_controls(const gameplay::HudState &);
+// The same line from what the game binds, for one with input lines of its own (Milestone 14, slice 7): "W A S D move", "E use",
+// "Tab next choice" and so on, or a gamepad's buttons. Empty for a game on the fixed actions. `pause`: with Esc, which every game has.
+// `eject`: with F8 too, which is the editor's alone.
+std::string hud_keys(const gameplay::InputBindings &, bool gamepad, bool pause = true, bool eject = false);
+// And for a phone: the stick, the look, and in a scene with things to use how they are used.
+std::string hud_touch_keys(const gameplay::TouchLayout &, bool things);
 
 // HUD text, with a soft shadow that keeps it readable over a bright sky; `centered` shrinks a line wider than `width`.
 void hud_text(ImDrawList *, ImVec2 at, float size, ImU32 color, const char *value);

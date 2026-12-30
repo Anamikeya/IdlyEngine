@@ -3,3 +3,5 @@
 Samples/InteractionProof/Scenes/third_person.scene Milestone 14, slice 1c: made after the references
 Samples/InteractionProof/Scenes/first_person.scene Milestone 14, slice 1c: made after the references
 Samples/PhysicsShooter/Tests/scripts.scene Milestone 14, slice T1: made after the references
+Templates/Room/Project/Scenes/room.scene Milestone 14, slice 7: made after the references
+Templates/Room/Project/Tests/somebody_at_the_door.scene Milestone 14, slice 7: made after the references

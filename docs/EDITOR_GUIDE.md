@@ -556,8 +556,8 @@ yours to change, and no packaged game holds them.
 
 ### The Third Person template
 
-**File > Project Browser...** makes new projects from the engine's templates: Blank, Physics Shooter, Horde and Third
-Person. A new project is a copy in a folder of its own, so the template never changes. Third Person (Milestone 10) is
+**File > Project Browser...** makes new projects from the engine's templates: Blank, Physics Shooter, Horde, Third
+Person and Room. A new project is a copy in a folder of its own, so the template never changes. Third Person (Milestone 10) is
 the Mannequin on a character mover with a camera behind it, in a test level of steps, slopes, a corridor with a low
 ceiling, crates and a rock, to a goal the HUD announces. **Play** opens on a start screen titled with the project's
 name (its `Game.project` `name`, as for every project; "PHYSICS SHOOTER" is the sample's own); click the view or
@@ -577,6 +577,12 @@ The bindings are in the project's `Game.project` (`docs/PLAYER.md`, "Input"); th
 animation graph, `Animation/Character.animgraph`, and `Scripts/CharacterAnimation.lua` starts the roll. The project's
 `README.md` says how to have Claude Code extend the level, and its `.mcp.json` already names the `engine_mcp.exe`
 beside the editor that made it (see the next section and `docs/MCP.md`).
+
+### The Room template
+
+A house of one room where things are used (Milestone 14): a door, a chair, a table to sit on, a folder to take, read and put into a drawer, a lamp and its
+switch. Its `README.md` has the keys and a tour. Select the chair or the door and open **Window > Interactions** to see how such a thing is
+made, and [INTERACTIONS.md](INTERACTIONS.md) to make one. Its tests, `Tests/*.test`, play all of it.
 
 ## Ship the game
 

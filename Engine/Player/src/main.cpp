@@ -924,15 +924,19 @@ int run_player(int argc, wchar_t **argv) {
             draw->AddRectFilled(origin, {origin.x + size.x, origin.y + size.y}, IM_COL32(6, 9, 14, 130));
             hud_centered(draw, {center.x, center.y - 150 * unit}, 64 * unit, white, game.settings().name.c_str(), size.x * 0.9f);
             buttons(center.y - 70 * unit);
+            const std::string keys = hud_keys(*game.input_bindings(), input.gamepad);
             hud_centered(draw, {center.x, origin.y + size.y - 40 * unit}, 17 * unit, dim,
-                         args.interaction_proof ? "W A S D walk   |   Mouse look   |   Shift faster   |   E use   |   Tab next   |   G put down   |   V other view   |   Esc pause"
-                                                : "W A S D move   |   Mouse look   |   Left mouse fire   |   Space jump   |   Shift sprint   |   R reload   |   E use   |   Esc pause", size.x * 0.94f);
+                         !args.interaction_proof && !keys.empty() ? keys.c_str()
+                         : args.interaction_proof ? "W A S D walk   |   Mouse look   |   Shift faster   |   E use   |   Tab next   |   G put down   |   V other view   |   Esc pause"
+                         : "W A S D move   |   Mouse look   |   Left mouse fire   |   Space jump   |   Shift sprint   |   R reload   |   E use   |   Esc pause", size.x * 0.94f);
             const std::string version = "Version " + game.settings().version;
             hud_text(draw, {origin.x + 16 * unit, origin.y + size.y - 28 * unit}, 14 * unit, dim, version.c_str());
         } else if (screen == Screen::Paused) {
             draw->AddRectFilled(origin, {origin.x + size.x, origin.y + size.y}, IM_COL32(6, 9, 14, 160));
             hud_centered(draw, {center.x, center.y - 170 * unit}, 54 * unit, white, "PAUSED");
             buttons(center.y - 110 * unit);
+            if (const std::string keys = hud_keys(*game.input_bindings(), input.gamepad, false); !keys.empty())
+                hud_centered(draw, {center.x, origin.y + size.y - 40 * unit}, 17 * unit, dim, keys.c_str(), size.x * 0.94f);
         } else if (screen == Screen::Ended && game.game()) {
             draw->AddRectFilled(origin, {origin.x + size.x, origin.y + size.y}, IM_COL32(6, 9, 14, 150));
             const auto ending = hud_ending(game.game()->hud());

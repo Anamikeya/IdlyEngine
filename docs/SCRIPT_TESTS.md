@@ -90,7 +90,7 @@ tick 10: expect entity 24 exists
 
 Things that can be used (Milestone 14; `INTERACT` in the scene and an `.object` file) have lines of their own. The tests of
 the engine play them, and `Samples/InteractionProof/Tests/room.test` has ten: a switch and its lamps, a door, a chair, a cup in the way,
-a drawer, a chair used with the keys alone, and a chair and a switch used as on a phone, one of them while walking and one with a double tap. The projects made from templates have no such thing yet; [INTERACTIONS.md](INTERACTIONS.md) makes some, with their tests. For example:
+a drawer, a chair used with the keys alone, and a chair and a switch used as on a phone, one of them while walking and one with a double tap. A project made from the template Room has a house of such things and a recorded round through all of them (`Tests/whole_round.test`); [INTERACTIONS.md](INTERACTIONS.md) makes some, with their tests. For example:
 
 ```test
 test "Sitting down, and only one at a time"

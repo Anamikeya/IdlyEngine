@@ -40,7 +40,7 @@ namespace {
 
 const fs::path source = fs::path(GAMEENGINE_TEST_SOURCE_DIR);
 const fs::path templates = source / "Templates";
-const std::vector<std::string> template_ids{"Blank", "PhysicsShooter", "Horde", "ThirdPerson"};
+const std::vector<std::string> template_ids{"Blank", "PhysicsShooter", "Horde", "ThirdPerson", "Room"};
 
 bool has(const std::string &text, std::string_view part) { return text.find(part) != std::string::npos; }
 

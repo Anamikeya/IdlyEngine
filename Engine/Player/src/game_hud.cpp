@@ -192,6 +192,55 @@ const char *hud_controls(const gameplay::HudState &hud) {
     return hud.timed ? "W A S D move   |   Mouse look   |   Left mouse fire   |   Space jump   |   Shift sprint   |   R reload   |   Esc pause   |   F8 look around"
                      : "W A S D move   |   Mouse look   |   Space jump   |   Shift sprint   |   Esc pause   |   F8 look around";
 }
+std::string hud_keys(const gameplay::InputBindings &bindings, bool gamepad, bool pause, bool eject) {
+    if (bindings.actions.empty() || bindings == gameplay::InputBindings::shooter_defaults()) return {};
+    std::string line;
+    const auto add = [&](std::string key, std::string_view what) {
+        for (const auto &[name, printed] : {std::pair{"LeftShift", "Shift"}, std::pair{"LeftControl", "Ctrl"}, std::pair{"LeftThumb", "Left stick pressed"}, std::pair{"RightThumb", "Right stick pressed"}})
+            if (key == name) key = printed;
+        if (!key.empty()) line += (line.empty() ? "" : "   |   ") + key + " " + std::string(what);
+    };
+    const auto axis_on = [&](std::string_view name, gameplay::InputSource source) {
+        const auto index = bindings.axis_index(name);
+        return index && std::ranges::any_of(bindings.axes[*index].bindings, [&](const auto &b) { return b.source == source; });
+    };
+    if (gamepad) {
+        if (axis_on("move_y", gameplay::InputSource::PadAxis)) add("Left stick", "move");
+        if (axis_on("look_x", gameplay::InputSource::PadAxis)) add("Right stick", "look");
+    } else {
+        std::string keys;
+        for (const char *way : {"MoveForward", "MoveLeft", "MoveBack", "MoveRight"})
+            if (const auto key = hud_key(bindings, way, false); !key.empty()) keys += (keys.empty() ? "" : " ") + key;
+        add(keys, "move");
+        if (axis_on("look_x", gameplay::InputSource::MouseAxis)) add("Mouse", "look");
+    }
+    const auto words = [](std::string_view name) { // "PutDown" is "put down".
+        for (const auto &[action, said] : {std::pair{gameplay::interact_action, std::string_view("use")}, std::pair{gameplay::interact_next_action, std::string_view("next choice")}, std::pair{std::string_view("Sprint"), std::string_view("faster")}, std::pair{std::string_view("Shoulder"), std::string_view("other shoulder")}})
+            if (name == action) return std::string(said);
+        std::string out;
+        for (const char c : name) {
+            const bool capital = c >= 'A' && c <= 'Z';
+            if (capital && !out.empty()) out += ' ';
+            out += c == '_' ? ' ' : capital ? char(c - 'A' + 'a') : c;
+        }
+        return out;
+    };
+    // What one does with things first.
+    for (const std::string_view name : {gameplay::interact_action, gameplay::interact_next_action}) add(hud_key(bindings, name, gamepad), words(name));
+    for (const auto &action : bindings.actions)
+        if (!action.name.starts_with("Move") && action.name != gameplay::interact_action && action.name != gameplay::interact_next_action) add(hud_key(bindings, action.name, gamepad), words(action.name));
+    if (pause && !gamepad) add("Esc", "pause");
+    if (eject) add("F8", "look around");
+    return line;
+}
+std::string hud_touch_keys(const gameplay::TouchLayout &layout, bool things) {
+    std::string line;
+    const auto add = [&](const char *what) { line += (line.empty() ? "" : "   |   ") + std::string(what); };
+    if (layout.stick) add("Left thumb: move");
+    if (layout.look) add("Right thumb: look round");
+    if (things) add("To use a thing, tap it or its button");
+    return line;
+}
 HudAction draw_game_hud(const gameplay::HudState &hud, ImVec2 origin, ImVec2 size, bool captured, const HudOptions &options) {
     auto *draw = ImGui::GetWindowDrawList();
     const float unit = ImGui::GetFontSize() / 13, line = 20 * unit, big = 30 * unit, huge = 54 * unit;
@@ -293,7 +342,7 @@ HudAction draw_game_hud(const gameplay::HudState &hud, ImVec2 origin, ImVec2 siz
     if (captured) return HudAction::None;
     float y = top + 84 * unit;
     if (hud.phase == GamePhase::Ready) {
-        centered(draw, {center.x, y}, line, dim, hud_controls(hud), size.x * 0.94f);
+        centered(draw, {center.x, y}, line, dim, *options.controls ? options.controls : hud_controls(hud), size.x * 0.94f);
         y += 34 * unit;
     }
     HudAction action = HudAction::None;

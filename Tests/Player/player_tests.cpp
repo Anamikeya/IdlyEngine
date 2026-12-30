@@ -827,6 +827,34 @@ ENGINE_TEST(the_hud_of_a_game_without_a_time_limit_mentions_no_time_targets_or_w
 	ENGINE_CHECK_EQ(std::string(engine::player::hud_ending(hud).title), std::string("TIME'S UP"));
 }
 
+// Milestone 14, slice 7: a game with input lines of its own says its own keys on the start screen, by keyboard, gamepad and touch.
+ENGINE_TEST(the_start_screen_says_the_game_s_own_keys)
+{
+	using engine::player::hud_keys;
+	ENGINE_CHECK_EQ(hud_keys({}, false), std::string());
+	ENGINE_CHECK_EQ(hud_keys(gameplay::InputBindings::shooter_defaults(), false), std::string()); // Its line is written by hand.
+	gameplay::InputBindings own;
+	for (const char* action : {"\"MoveForward\" key:W pad:DpadUp", "\"MoveBack\" key:S", "\"MoveLeft\" key:A", "\"MoveRight\" key:D", "\"Sprint\" key:LeftShift pad:LeftThumb", "\"Interact\" key:E pad:Y",
+			 "\"InteractNext\" key:Tab pad:LeftBumper", "\"PutDown\" key:G pad:X", "\"Nowhere\" pad:B"}) {
+		const auto line = gameplay::parse_input_action(action);
+		ENGINE_REQUIRE(line);
+		own.actions.push_back(line.value());
+	}
+	for (const char* axis : {"\"move_y\" keys:S,W pad:LeftY-", "\"look_x\" mouse:X pad:RightX", "\"look_y\" mouse:Y pad:RightY"}) {
+		const auto line = gameplay::parse_input_axis(axis);
+		ENGINE_REQUIRE(line);
+		own.axes.push_back(line.value());
+	}
+	ENGINE_CHECK_EQ(hud_keys(own, false), std::string("W A S D move   |   Mouse look   |   E use   |   Tab next choice   |   Shift faster   |   G put down   |   Esc pause"));
+	ENGINE_CHECK_EQ(hud_keys(own, false, false), std::string("W A S D move   |   Mouse look   |   E use   |   Tab next choice   |   Shift faster   |   G put down"));
+	ENGINE_CHECK(hud_keys(own, false, true, true).ends_with("Esc pause   |   F8 look around")); // The editor's.
+	ENGINE_CHECK(hud_keys(own, true, true, true).ends_with("B nowhere   |   F8 look around"));
+	ENGINE_CHECK_EQ(hud_keys(own, true), std::string("Left stick move   |   Right stick look   |   Y use   |   LB next choice   |   Left stick pressed faster   |   X put down   |   B nowhere"));
+	const auto layout = gameplay::effective_touch_layout({}, own);
+	ENGINE_CHECK_EQ(engine::player::hud_touch_keys(layout, true), std::string("Left thumb: move   |   Right thumb: look round   |   To use a thing, tap it or its button"));
+	ENGINE_CHECK_EQ(engine::player::hud_touch_keys({}, false), std::string());
+}
+
 ENGINE_TEST(the_start_screen_is_titled_with_the_game_s_name)
 {
 	// The sample is the Physics Shooter by its own Game.project; the Third Person template is its name too.

@@ -1,0 +1,5 @@
+TEMPLATE 1
+name "Room"
+description "A one-room house where things are used: open the door, sit on the chair or the table, take a folder and read it, put it into a drawer, switch the lamp. Third person, by keyboard, gamepad or a phone's screen."
+project "Project"
+order 5

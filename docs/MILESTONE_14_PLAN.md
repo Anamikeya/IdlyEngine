@@ -1423,6 +1423,24 @@ Built and tested on the PC. **The phone was not connected** (looked for at the s
 - **Tests:** 18 more (`player_tests` 8, `runtime_tests` 5, `animation_tests` 2, `instanced_drawing_tests` 2, `headless_tests` 1); all 1860 pass. No compiler warning on Windows or Android. Of 6 faults put in on purpose 4 were noticed at once, a fifth since a test was made stricter; the sixth was code that did nothing, and is gone.
 - **Not tried:** everything on the phone; a window that is shown; an AMD or Intel card.
 
+### Slice 7, 2026-12-30: the room
+
+Built and tested on the PC; `room_apk` is built and **not installed**, so criterion 1 is met on the PC by the recorded run and pending on the phone, and the user's word on how it looks (criterion 2) is open for both.
+Numbers, pictures and what was mended: `docs/evidence/m14-room/README.md`.
+
+- **The row's target:** every line of 3.4's table works. 3.4's round is recorded, 60 seconds with an `expect` after each step; the lines it does not pass by (the door from inside, the chair for itself, the locked drawer, the folder put down standing, all of them
+  with the folder in the hand where that can be) are a second plan. Both are played on every full test run with keys, a gamepad and touch. In their actions the palm is at most 4.7 mm off its grip, a standing foot 5.1 mm off the floor,
+  a foot on its way 21 mm in it, no limb more than 6.8 mm in a thing, and the folder in nothing, the person included.
+- **Not met: an arm goes into walls, the chair and the open door while the player walks close by them.** The body keeps 0.30 m away and the walk's elbows swing wider. A wider body did not fit through what there is to do.
+  Walking to a thing is walking too. A foot goes up to 56 mm through the floor for some ticks as somebody stops (the walk fades into standing), as in Third Person.
+- **Built:** the template `Room` (generator, eight kinds of object, one script, README, 12 script tests); the start screen and the pause menu say the keys a game binds, on a phone what the thumbs do; `proof_stills --record`, and its worst values of `body_fit`.
+- **Changed in the engine, drawing only:** seated, a hand with nothing to do stays in the lap, and a hand that takes a thing comes from above (`interaction_figures.cpp`).
+- **Where the design left room:** the player starts in the garden, within reach of the door, so that the first list says what to press. The door's stand point moves back with the opening. The door is 1.06 m wide: at 0.96 m a carrying arm went into the wall. Taking and putting reach 0.6 m, not 0.9: further the arm does not get, and
+  the folder jumped 22 cm. The engine's own 0.8 is too long for the Mannequin too; it was left, as was the 0.9 of the proof's folder.
+- **Plain:** everything but the Mannequin and its clips is boxes in one colour, without textures or sound.
+- **Tests:** 5 more (`project_template_tests` 4, `player_tests` 1), and the template's own 12; all 1865 pass. No compiler warning on Windows or Android. Put in on purpose and noticed: another key or none for "use", the old place to shut the door from the garden, the folder read too near the chest.
+- **Not tried:** everything on the phone; a real gamepad; first person in this room; the player's and the phone's start screen as drawn (the editor's was looked at). The editor's says "Walk, run and jump", as for every game without a clock or targets, though nobody jumps here.
+
 **Not checked while drafting:** everything marked reasoned; the seat, grip and point numbers of the examples (only the drawer's reach was worked out from the clips); the
 encoder's speed and quality; what is really inside the paid clip libraries, and whether the second library's joints have our mannequin's names; and
 the lines Milestone 13's debugger is changing now. (Slice 0 has since measured which formats the phone and the PC offer, what the outline costs on the phone and how much memory one app may use there, and slice 1b where the lean of `PickUp_Table` is: above.)

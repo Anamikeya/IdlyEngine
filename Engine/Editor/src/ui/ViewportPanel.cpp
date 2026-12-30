@@ -470,6 +470,9 @@ void EditorUI::game_overlay(const gameplay::Game &game, ImVec2 origin, ImVec2 si
     const std::string title = player::hud_title(session.play_game_name());
     player::HudOptions options;
     options.title = title.c_str();
+    const auto bound = session.game_input_bindings();
+    const std::string controls = bound ? player::hud_keys(*bound, game_input.gamepad, true, true) : std::string();
+    options.controls = controls.c_str();
     if (const auto *chooser = session.chooser(); chooser && hud.phase == gameplay::GamePhase::Playing) {
         const auto &offer = chooser->offer();
         player::InteractionHud with{session.game_input_bindings().get(), game_input.gamepad, {}};

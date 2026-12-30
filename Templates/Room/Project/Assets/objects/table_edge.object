@@ -1,0 +1,17 @@
+ENGINE_OBJECT 1
+name "Table edge"                           # one side of a table, its top 0.75 high; +Z is away from it
+point stand at 0 0 0.35 yaw 0
+point on_top at 0 0.285 0.10 yaw 0           # the clips for a chair, so much higher
+point eye at 0 1.585 -0.02
+point focus at 0 0.76 0.04                   # there is nothing of its own to look at
+
+action sit "Sit on the table"
+  kind stay
+  when clear 0 0.90 -0.20 size 0.5 0.28 0.4  # nothing stands where one would sit
+  stand stand
+  hold on_top
+  posture sitting
+  enter "Sitting_Enter"
+  loop "Sitting_Idle_Loop"
+  leave "Sitting_Exit"
+  exit stand

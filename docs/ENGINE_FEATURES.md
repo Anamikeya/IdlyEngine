@@ -330,7 +330,7 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
   without Gradle (`cmake/scripts/build_apk.ps1`), landscape only [M8].
 - `phone_host` settings: scene at 60% of the window, no MSAA, low shadows to 30 m [M8]; a game changes them with a
   `phone_graphics` line in `Game.project` [M13].
-- Android host on the game's own input map; `third_person_apk` [M11].
+- Android host on the game's own input map; `third_person_apk` [M11]; `room_apk` [M14].
 - `district_apk` packs generated districts of 2,000 to 20,000 pieces, for measuring (`tools/district/phone_district.py`);
   the intent extras `autopilot`, `scene` and `skinned`, and a logcat line every 10 s with where a frame's time went
   ([PLAYER.md](PLAYER.md)) [M12]. It starts with 6,000 pieces, 16 agents skinned, no shadows and half resolution: 32.2 to 32.6 fps in
@@ -360,7 +360,8 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
   `tools/generate_project.py`; CC0 textures, sky and Water Bottle [M4]; three enemies on the Quaternius mannequin,
   12 targets [M5]; scripted vault [M6]; stress scenes [M5, M6]; horde arena [M9]; kinematic player [M11].
 - `Templates/`: Blank, Physics Shooter, Horde [M9]; Third Person with its own level, scripts, `.mcp.json`,
-  `README.md` and recorded walk `Tests/walk_to_goal.txt` [M10], driven by `Animation/Character.animgraph` [M11].
+  `README.md` and recorded walk `Tests/walk_to_goal.txt` [M10], driven by `Animation/Character.animgraph` [M11];
+  Room, a house of one room of things to use, with 12 script tests [M14].
 - Every new project gets `AGENTS.md`, `CLAUDE.md`, `EngineApi/engine.lua`, `.luarc.json` and `.mcp.json` from
   `Templates/Starter`, with the paths of the engine that made it; `project_template_tests` runs the guide's commands [M14].
 - `Games/DeadSignal` [M8].

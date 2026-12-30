@@ -1,0 +1,7 @@
+ENGINE_OBJECT 1
+name "Lamp"                                 # nothing to do with it: a switch works it, through a link
+state light off on
+part lit "Lit"
+part unlit "Unlit"
+show lit light on
+show unlit light off

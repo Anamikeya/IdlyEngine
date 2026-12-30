@@ -1,0 +1,100 @@
+# Recorded with proof_stills --record from docs/evidence/m14-room/whole_round.plan of the engine: the keys and the mouse of one
+# round through everything in the house, and what must be true after each step.
+# The door, from the garden
+wait 5
+press Interact
+done
+expect object "door" door is "open"
+# In, to behind the chair: it is pulled out, and they sit
+go 2.9 1.2
+go 1.6 1.2
+go 0.9 1.1
+look 0.35 0.1
+wait 10
+expect actor target is "chair"
+press Interact
+done
+expect actor posture is sitting
+expect object "chair" spot is near
+# The folder, from the table before them
+look 0.35 -0.1
+wait 20
+press Interact
+wait 90
+expect object "folder" held is yes
+# Read, both pages
+press InteractNext
+wait 5
+press Interact
+wait 90
+expect object "folder" pages is open
+press Interact
+wait 60
+press Interact
+wait 60
+expect object "folder" pages is shut
+expect object "drawer" lock is unlocked
+# Back on the table, and up
+look 0.35 -0.3
+press PutDown
+wait 110
+expect object "folder" held is no
+expect object "folder" place is "table top"
+press InteractNext
+wait 5
+press Interact
+done
+expect actor posture is standing
+# The folder again, standing: it lies too far from here, so they go round the table for it. With it to the chest
+look 0.35 -0.4
+wait 10
+press Interact
+done
+expect object "folder" held is yes
+go -0.9 0.9
+go -1.1 -0.4
+look -2.05 -0.9
+wait 10
+expect actor target is "drawer"
+press Interact
+done
+expect object "drawer" drawer is "open"
+# Into the drawer, and shut
+press PutDown
+done
+expect object "folder" place is "drawer inside"
+wait 10
+press InteractNext
+wait 5
+press Interact
+done
+expect object "drawer" drawer is "closed"
+# The lamp
+go -0.9 1.1
+go 1.2 1.1
+go 1.6 0.5
+look 2.5 0.35
+wait 10
+expect actor target is "switch"
+press Interact
+done
+expect object "switch" light is "off"
+expect object "lamp" light is "off"
+# On the table, and down again
+go 1.7 -0.2
+look 1.0 -0.25
+wait 10
+expect actor target is "edge_right"
+press Interact
+done
+expect actor posture is sitting
+wait 90
+press Interact
+done
+expect actor posture is standing
+# Out, through the door
+go 1.7 0.9
+go 1.9 1.1
+go 4.4 1.1
+expect "Player" x above 4
+expect object "door" door is "open"

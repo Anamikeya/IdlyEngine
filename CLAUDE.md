@@ -10,7 +10,7 @@ GameNetworkingSockets (GNS). All content is plain text, so code can read and wri
 
 Milestones run in order; the current one is Milestone 14, interactions: sitting, opening, taking and
 reading in one room, and compressed textures (`docs/MILESTONE_14_PLAN.md`; all slices are approved; 0 to 1c, T1 to T3 and
-2a to 6c are built, its section 11 says how far it is). The
+2a to 7 are built, its section 11 says how far it is). The
 last one merged is Milestone 13 (tools for scripts: what they cost, a checker, a step debugger).
 Reports `docs/MILESTONE_<N>_REPORT.md` say what was done and what was not.
 
@@ -37,8 +37,8 @@ Reports `docs/MILESTONE_<N>_REPORT.md` say what was done and what was not.
 | `Engine/Networking` | `engine::networking` (transports, connection manager, replication, LAN beacon); `engine::networking_gns` when GNS is on |
 | `Engine/Remote` | `engine::remote`: what programs outside the engine read (Milestone 10): JSON (writer, strict reader), PNG encoding, JSON-RPC, the MCP tool table, the named pipe and discovery files; `engine_mcp.exe`, the MCP relay (`docs/MCP.md`); `engine::guide` (`guide.h`), what the tool `guide` answers, built from `docs/guide/` and `docs/lua/engine.lua` and not in the player. Tests in `Tests/Remote`; the editor's end (`RemoteTools.hpp`) in `Tests/Editor/editor_remote_tests.cpp` |
 | `Engine/OnlineServices` | `engine::online_services`: identity interface, `NullOnlineService` only |
-| `Engine/Android` | NativeActivity host, Android's touch events, APK assembly (`gameengine_add_apk`: `physics_shooter_apk`, `third_person_apk`, `district_apk`, `full_room_apk`); built only by the Android build. The touch tracking and controls are platform-free in `Engine/Gameplay` (`touch_fingers.h`, `touch_controls.h`), tested on Windows |
-| `Templates/` | New-project templates: `<id>/Template.txt` plus a project folder (Blank and Third Person have their own; Physics Shooter and Horde point at the sample). `ThirdPerson/tools/generate_project.py` writes Third Person's level, materials and rock. `Starter` is no template: `AGENTS.md`, `CLAUDE.md`, `.mcp.json` and more that every new project gets (`*.in`: words in `@` filled in) |
+| `Engine/Android` | NativeActivity host, Android's touch events, APK assembly (`gameengine_add_apk`: `physics_shooter_apk`, `third_person_apk`, `room_apk`, `district_apk`, `full_room_apk`); built only by the Android build. The touch tracking and controls are platform-free in `Engine/Gameplay` (`touch_fingers.h`, `touch_controls.h`), tested on Windows |
+| `Templates/` | New-project templates: `<id>/Template.txt` plus a project folder (Blank, Third Person and Room have their own; Physics Shooter and Horde point at the sample). `ThirdPerson/tools/generate_project.py` writes Third Person's level, materials and rock, `Room/tools/generate_project.py` all of Room but its script, README and tests: a house of object files (Milestone 14, slice 7). `Starter` is no template: `AGENTS.md`, `CLAUDE.md`, `.mcp.json` and more that every new project gets (`*.in`: words in `@` filled in) |
 | `Samples/PhysicsShooter` | The reference project: first-person arena, scripts, ragdolls, effects, hordes. `tools/*.py` generate its scenes |
 | `Samples/InteractionProof` | A room of object files (chair, table edges, drawer, door, switch, two lamps and a folder to carry) to try with `engine_player --interaction-proof` (`docs/evidence/m14-proof/README.md`); `tools/generate_project.py` writes it; its mannequin is copied in by the build |
 | `Games/DeadSignal` | Milestone 8's 1-4 player zombie game (Windows and Android, GNS); `project/` is its content, `tools/generate_project.py` writes it |
@@ -103,7 +103,7 @@ cmd /c "tools\android.cmd cmake --preset android-arm64-release -B build-m8-andro
 cmd /c "tools\android.cmd cmake --build build-m8-android-arm64 > android.log 2>&1"
 ```
 
-APKs land in `build-m8-android-arm64/apk/` (`physics_shooter_apk`, `third_person_apk`, `dead_signal_apk`, `district_apk`, `full_room_apk`). Device tests:
+APKs land in `build-m8-android-arm64/apk/` (`physics_shooter_apk`, `third_person_apk`, `room_apk`, `dead_signal_apk`, `district_apk`, `full_room_apk`). Device tests:
 `powershell -File cmake/scripts/run_android_tests.ps1 -BuildDir build-m8-android-arm64`. The phone is only reachable
 when the user has paired it; installing a new app needs the user's tap on the phone.
 `district_apk` (Milestone 12) packs districts of 2,000 to 20,000 pieces, generated into the build folder; intent extras
@@ -137,7 +137,7 @@ cmd /c "tools\msvc.cmd ctest --test-dir build-m8-windows-msvc-release -R editor_
   script fails it (mend the script); a deliberate mistake inside a test goes in its written list.
 - `agent_guide_tests` checks every name and runs every example of the MCP guide: a new Lua binding needs a line in `docs/guide/functions.txt`, a new tool one in
   `docs/guide/calls.txt`, a new behavior a place in a topic of `docs/guide/topics.md`. Sentences are not tested: check them against the code by hand when you write or change one.
-- Not tests, but pictures to look at: `action_stills` (hands on grips, mirrored clips) and `proof_stills` (the proof as it plays).
+- Not tests, but pictures to look at: `action_stills` (hands on grips, mirrored clips) and `proof_stills` (the proof or the room as it plays, and how the body fits; `--record <project> <plan> <file>` writes a plan as input: `Templates/Room/Project/Tests/whole_round.test` is made so from `docs/evidence/m14-room/whole_round.plan`, anew after moving a thing in the room; `other_ways.plan` beside it is what that round leaves out).
 - Time things with nothing else running: `engine_player --hidden --perf-run <s> --perf-ticks 3600 --perf-log <file>`
   (1080p; `--time-pictures <tick,...>` instead of `--perf-ticks` times single frames in the way that compares with the phone), editing with `engine_editor --hidden --perf-run <s> --perf-edit [--perf-drag <entity>
   [--perf-drag-instance <n>]]`. `script_benchmark` takes `--record`, `--only <name>` and `--debug
@@ -233,8 +233,8 @@ made from the bindings; `docs/PLAYER.md`, "Touch controls"), and what a phone's 
 `phone_graphics scale 0.5 shadows 0 skinned 16`, also `msaa` and `fxaa` (`Engine/Runtime`, `phone_graphics.h`); `highlight r g b` or `none`, the outline of what can be used (Milestone 14);
 `textures compressed` (Milestone 14, slices 6a and 6b): packing compresses the textures for one kind of chip (`--textures`), which the player then needs (`textures_problem()`), into the cache `<project>/Saved/TextureCache` (ignored by Git).
 
-**`.test`** (Milestone 14, `docs/SCRIPT_TESTS.md`): a project's script tests in `Tests/`: input by ticks and what must then be true. The Physics Shooter's and
-Third Person's are real ones. `engine_player.exe --test <project> [--only <file or name>] [--results <file.json>]` plays them with no window (exit code 0, 1 failed,
+**`.test`** (Milestone 14, `docs/SCRIPT_TESTS.md`): a project's script tests in `Tests/`: input by ticks and what must then be true. The Physics Shooter's,
+Third Person's and Room's are real ones. `engine_player.exe --test <project> [--only <file or name>] [--results <file.json>]` plays them with no window (exit code 0, 1 failed,
 2 a mistake in a test); `tests_run` over MCP.
 
 **Templates**: `Templates/<id>/Template.txt` (`TEMPLATE 1`, `name`, `description`, `project`, optional `picture`,

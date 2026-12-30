@@ -475,7 +475,7 @@ if(TARGET engine_editor_session)
 	gameengine_add_test_executable(project_template_tests
 		TIMEOUT 180
 		LABELS editor unit
-		SOURCES Editor/project_template_tests.cpp Editor/project_starter_tests.cpp
+		SOURCES Editor/project_template_tests.cpp Editor/project_starter_tests.cpp Editor/room_template_tests.cpp
 		LIBRARIES engine_editor_session engine_play_hud)
 	target_include_directories(project_template_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Remote")
 	target_compile_definitions(project_template_tests PRIVATE "GAMEENGINE_TEST_TEMPLATES_DIR=\"${CMAKE_SOURCE_DIR}/Templates\""

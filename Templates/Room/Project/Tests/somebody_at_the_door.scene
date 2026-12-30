@@ -1,0 +1,293 @@
+ENGINE_SCENE 8 124 123
+ENTITY 1 0 "Environment" 0 0 0 0 0 0 1 1 1 1
+ENTITY 2 0 "Sun" 0 20 0 -0.047954303 0.951813362 0.203137688 0.224692655 1 1 1
+ENTITY 3 0 "Garden" 22.65 -0.1 0 0 0 0 1 40 0.2 80
+ENTITY 4 0 "Garden" -22.65 -0.1 0 0 0 0 1 40 0.2 80
+ENTITY 5 0 "Garden" 0 -0.1 21.15 0 0 0 1 5.3 0.2 38
+ENTITY 6 0 "Garden" 0 -0.1 -21.15 0 0 0 1 5.3 0.2 38
+ENTITY 7 0 "Hedge" 8.3 0.65 0 0 0 0 1 0.6 1.3 11.6
+ENTITY 8 0 "Hedge" -5.8 0.65 0 0 0 0 1 0.6 1.3 11.6
+ENTITY 9 0 "Hedge" 1.25 0.65 5.5 0 0 0 1 13.5 1.3 0.6
+ENTITY 10 0 "Hedge" 1.25 0.65 -5.5 0 0 0 1 13.5 1.3 0.6
+ENTITY 11 0 "Path" 3.15 0.001 1.17 0 0 0 1 0.78 0.006 1.1
+ENTITY 12 0 "Path" 4.01 0.001 1.17 0 0 0 1 0.78 0.006 1.1
+ENTITY 13 0 "Path" 4.87 0.001 1.17 0 0 0 1 0.78 0.006 1.1
+ENTITY 14 0 "Path" 5.73 0.001 1.17 0 0 0 1 0.78 0.006 1.1
+ENTITY 15 0 "Path" 6.59 0.001 1.17 0 0 0 1 0.78 0.006 1.1
+ENTITY 16 0 "Path" 7.45 0.001 1.17 0 0 0 1 0.78 0.006 1.1
+ENTITY 17 0 "Floor" 0 -0.1 0 0 0 0 1 5.3 0.2 4.3
+ENTITY 18 0 "Wall Front" 0 1.25 2.075 0 0 0 1 5.3 2.5 0.15
+ENTITY 19 0 "Wall Front Outside" 0 1.25 2.155 0 0 0 1 5.3 2.5 0.01
+ENTITY 20 0 "Wall Left" -2.575 1.25 0 0 0 0 1 0.15 2.5 4
+ENTITY 21 0 "Wall Left Outside" -2.655 1.25 0 0 0 0 1 0.01 2.5 4
+ENTITY 22 0 "Wall Back" -1.225 1.25 -2.075 0 0 0 1 2.85 2.5 0.15
+ENTITY 23 0 "Wall Back Outside" -1.225 1.25 -2.155 0 0 0 1 2.85 2.5 0.01
+ENTITY 24 0 "Wall Back" 2.225 1.25 -2.075 0 0 0 1 0.85 2.5 0.15
+ENTITY 25 0 "Wall Back Outside" 2.225 1.25 -2.155 0 0 0 1 0.85 2.5 0.01
+ENTITY 26 0 "Wall Back" 1 0.49 -2.075 0 0 0 1 1.6 0.98 0.15
+ENTITY 27 0 "Wall Back Outside" 1 0.49 -2.155 0 0 0 1 1.6 0.98 0.01
+ENTITY 28 0 "Wall Back" 1 2.25 -2.075 0 0 0 1 1.6 0.5 0.15
+ENTITY 29 0 "Wall Back Outside" 1 2.25 -2.155 0 0 0 1 1.6 0.5 0.01
+ENTITY 30 0 "Wall Right" 2.575 1.25 -0.7 0 0 0 1 0.15 2.5 2.6
+ENTITY 31 0 "Wall Right Outside" 2.655 1.25 -0.7 0 0 0 1 0.01 2.5 2.6
+ENTITY 32 0 "Wall Right" 2.575 1.25 1.8625 0 0 0 1 0.15 2.5 0.275
+ENTITY 33 0 "Wall Right Outside" 2.655 1.25 1.8625 0 0 0 1 0.01 2.5 0.275
+ENTITY 34 0 "Wall Right" 2.575 2.28 1.1625 0 0 0 1 0.15 0.44 1.125
+ENTITY 35 0 "Wall Right Outside" 2.655 2.28 1.1625 0 0 0 1 0.01 0.44 1.125
+ENTITY 36 0 "Ceiling" 0 2.55 0 0 0 0 1 5.3 0.1 4.3
+ENTITY 37 0 "Roof" 0 2.69 0 0 0 0 1 6.3 0.18 5.3
+ENTITY 38 0 "Window" 1 1.49 -2.075 0 0 0 1 1 1 1
+ENTITY 39 38 "Window Sill" 0 -0.51 0.06 0 0 0 1 1.72 0.03 0.24
+ENTITY 40 38 "Window Bar" 0 0 0 0 0 0 1 0.04 1.02 0.05
+ENTITY 41 38 "Window Bar" 0 0.12 0 0 0 0 1 1.6 0.04 0.05
+ENTITY 42 38 "Window Frame" -0.78 0 0 0 0 0 1 0.04 1.02 0.07
+ENTITY 43 38 "Window Frame" 0.78 0 0 0 0 0 1 0.04 1.02 0.07
+ENTITY 44 38 "Window Frame" 0 0.49 0 0 0 0 1 1.6 0.04 0.07
+ENTITY 45 0 "Rug" 0.35 0.002 0.25 0 0 0 1 2.3 0.004 1.9
+ENTITY 46 0 "Table" 0.35 0 -0.25 0 0 0 1 1 1 1
+ENTITY 47 46 "Table Top" 0 0.73 0.04 0 0 0 1 1.24 0.04 0.72
+ENTITY 48 46 "Table Leg" -0.63 0.355 -0.33 0 0 0 1 0.05 0.71 0.05
+ENTITY 49 46 "Table Leg" -0.63 0.355 0.33 0 0 0 1 0.05 0.71 0.05
+ENTITY 50 46 "Table Leg" 0.63 0.355 -0.33 0 0 0 1 0.05 0.71 0.05
+ENTITY 51 46 "Table Leg" 0.63 0.355 0.33 0 0 0 1 0.05 0.71 0.05
+ENTITY 52 0 "Table Edge Right" 1.05 0 -0.25 0 0.7071067811865476 0 0.7071067811865476 1 1 1
+ENTITY 53 52 "Table Board" 0 0.73 -0.04 0 0 0 1 0.8 0.04 0.08
+ENTITY 54 0 "Table Edge Back" 0.35 0 -0.65 0 1 0 0 1 1 1
+ENTITY 55 54 "Table Board" 0 0.73 -0.04 0 0 0 1 1.24 0.04 0.08
+ENTITY 56 0 "Table Edge Left" -0.35 0 -0.25 0 -0.7071067811865476 0 0.7071067811865476 1 1 1
+ENTITY 57 56 "Table Board" 0 0.73 -0.04 0 0 0 1 0.8 0.04 0.08
+ENTITY 58 0 "Books" -0.19 0.75 -0.3 0 0 0 1 1 1 1
+ENTITY 59 58 "Book" 0 0.02 0 0 0 0 1 0.18 0.04 0.26
+ENTITY 60 58 "Book" 0.005 0.0575 0.01 0 0 0 1 0.16 0.035 0.23
+ENTITY 61 58 "Book" -0.008 0.0975 -0.005 0 0 0 1 0.15 0.045 0.21
+ENTITY 62 0 "Chair" 0.35 0 0.15 0 1 0 0 1 1 1
+ENTITY 63 62 "Chair Seat" 0 0.44 0 0 0 0 1 0.44 0.04 0.44
+ENTITY 64 62 "Chair Leg" -0.2 0.21 0.2 0 0 0 1 0.035 0.42 0.035
+ENTITY 65 62 "Chair Leg" -0.2 0.21 -0.2 0 0 0 1 0.035 0.42 0.035
+ENTITY 66 62 "Chair Post" -0.124 0.66 -0.205 0 0 0 1 0.035 0.44 0.03
+ENTITY 67 62 "Chair Leg" 0.2 0.21 0.2 0 0 0 1 0.035 0.42 0.035
+ENTITY 68 62 "Chair Leg" 0.2 0.21 -0.2 0 0 0 1 0.035 0.42 0.035
+ENTITY 69 62 "Chair Post" 0.124 0.66 -0.205 0 0 0 1 0.035 0.44 0.03
+ENTITY 70 62 "Chair Rail" 0 0.86 -0.205 0 0 0 1 0.283 0.04 0.03
+ENTITY 71 62 "Chair Slat" 0 0.68 -0.205 0 0 0 1 0.25 0.07 0.02
+ENTITY 72 0 "Chest" -2.05 0 -0.9 0 0.7071067811865476 0 0.7071067811865476 1 1 1
+ENTITY 73 72 "Chest Body" 0 0.425 -0.225 0 0 0 1 0.8 0.85 0.45
+ENTITY 74 72 "Chest Side" 0.385 0.97 -0.225 0 0 0 1 0.03 0.24 0.45
+ENTITY 75 72 "Chest Side" -0.385 0.97 -0.225 0 0 0 1 0.03 0.24 0.45
+ENTITY 76 72 "Chest Top" 0 1.105 -0.2275 0 0 0 1 0.84 0.03 0.465
+ENTITY 77 72 "Drawer" 0 0.97 0 0 0 0 1 1 1 1
+ENTITY 78 77 "Drawer Front" 0 0 -0.01 0 0 0 1 0.73 0.22 0.02
+ENTITY 79 77 "Drawer Bottom" 0 0.07 -0.21 0 0 0 1 0.7 0.01 0.38
+ENTITY 80 77 "Drawer Back" 0 -0.01 -0.395 0 0 0 1 0.7 0.16 0.01
+ENTITY 81 77 "Drawer Side" -0.345 -0.01 -0.21 0 0 0 1 0.01 0.16 0.38
+ENTITY 82 77 "Handle Post" -0.0897 0.01 0.02 0 0 0 1 0.012 0.012 0.04
+ENTITY 83 77 "Drawer Side" 0.345 -0.01 -0.21 0 0 0 1 0.01 0.16 0.38
+ENTITY 84 77 "Handle Post" 0.0897 0.01 0.02 0 0 0 1 0.012 0.012 0.04
+ENTITY 85 77 "Handle" 0 0.01 0.045 0 0 0 1 0.2 0.018 0.014
+ENTITY 86 0 "Door" 2.575 0 1.7 0 0.7071067811865476 0 0.7071067811865476 1 1 1
+ENTITY 87 86 "Leaf" 0 0 0 0 0 0 1 1 1 1
+ENTITY 88 86 "Step" 0 0 0 0 0 0 1 1 1 1
+ENTITY 89 87 "Leaf Panel" 0.54 1.025 0 0 0 0 1 1.06 2.03 0.04
+ENTITY 90 87 "Leaf Rose" 1 1 -0.024 0 0 0 1 0.045 0.16 0.008
+ENTITY 91 87 "Leaf Handle Neck" 1 1 -0.045 0 0 0 1 0.016 0.016 0.05
+ENTITY 92 87 "Leaf Handle" 0.92 1 -0.07 0 0 0 1 0.18 0.018 0.016
+ENTITY 93 87 "Leaf Rose" 1 1 0.024 0 0 0 1 0.045 0.16 0.008
+ENTITY 94 87 "Leaf Handle Neck" 1 1 0.045 0 0 0 1 0.016 0.016 0.05
+ENTITY 95 87 "Leaf Handle" 0.92 1 0.07 0 0 0 1 0.18 0.018 0.016
+ENTITY 96 0 "Switch" 2.5 0 0.35 0 -0.7071067811865476 0 0.7071067811865476 1 1 1
+ENTITY 97 96 "Switch Plate" 0 1.2 0.004 0 0 0 1 0.085 0.085 0.008
+ENTITY 98 96 "Rocker" 0 1.2 0.01 -0.06104854 0 0 0.9981348 1 1 1
+ENTITY 99 98 "Rocker Face" 0 0 0 0 0 0 1 0.045 0.06 0.012
+ENTITY 100 0 "Lamp" 0.35 0 -0.25 0 0 0 1 1 1 1
+ENTITY 101 100 "Lamp Rose" 0 2.485 0 0 0 0 1 0.12 0.03 0.12
+ENTITY 102 100 "Lamp Rod" 0 2.37 0 0 0 0 1 0.02 0.2 0.02
+ENTITY 103 100 "Unlit" 0 2.2 0 0 0 0 1 0.36 0.18 0.36
+ENTITY 104 100 "Lit" 0 2.2 0 0 0 0 1 1 1 1
+ENTITY 105 104 "Lit Shade" 0 0 0 0 0 0 1 0.36 0.18 0.36
+ENTITY 106 104 "Bulb" 0 -0.16 0 0 0 0 1 1 1 1
+ENTITY 107 0 "Folder" 0.12 0.76 -0.06 0 0 0 1 1 1 1
+ENTITY 108 107 "Folder Cover" 0 0 0 0 0 0 1 0.23 0.02 0.31
+ENTITY 109 107 "Folder Open" 0 0 0 0 0 0 1 1 1 1
+ENTITY 110 109 "Folder Back" 0 -0.006 0 0 0 0 1 0.23 0.008 0.31
+ENTITY 111 109 "Paper" 0 0 0 0 0 0 1 0.205 0.004 0.285
+ENTITY 112 109 "Writing" -0.05 0.0022 -0.115 0 0 0 1 0.07 0.0008 0.004
+ENTITY 113 109 "Writing" -0.005 0.0022 -0.073 0 0 0 1 0.16 0.0008 0.004
+ENTITY 114 109 "Writing" -0.01 0.0022 -0.052 0 0 0 1 0.15 0.0008 0.004
+ENTITY 115 109 "Writing" -0.005 0.0022 -0.031 0 0 0 1 0.16 0.0008 0.004
+ENTITY 116 109 "Writing" -0.06 0.0022 -0.01 0 0 0 1 0.05 0.0008 0.004
+ENTITY 117 109 "Writing" -0.005 0.0022 0.032 0 0 0 1 0.16 0.0008 0.004
+ENTITY 118 109 "Writing" -0.015 0.0022 0.053 0 0 0 1 0.14 0.0008 0.004
+ENTITY 119 109 "Writing" -0.005 0.0022 0.074 0 0 0 1 0.16 0.0008 0.004
+ENTITY 120 109 "Writing" -0.04 0.0022 0.095 0 0 0 1 0.09 0.0008 0.004
+ENTITY 121 0 "Player" 4.15 0 1.2 0 -0.7071067811865476 0 0.7071067811865476 1 1 1
+ENTITY 122 0 "Eye" 6.6 2.1 1 -0.069676618 0.703665523 0.069676618 0.703665523 1 1 1
+ENTITY 123 0 "Ann" 3.3 0 0.9 0 -0.7071067811865476 0 0.7071067811865476 1 1 1
+COMPONENTS 168
+ENVIRONMENT 1 procedural - 0.32 0.5 0.82 0.84 0.85 0.86 0.5 0.42 0.33 34000 0 1 14.6 aces high 16 1 1
+LIGHT 2 directional 1 0.9 0.76 70000 10 25 35 1
+MESH 3 cube 1 1 1 0.65 0 - - 1dd2816b6f20d0e7 "materials/grass.material" 1 1
+COLLIDER 3 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 4 cube 1 1 1 0.65 0 - - 1dd2816b6f20d0e7 "materials/grass.material" 1 1
+COLLIDER 4 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 5 cube 1 1 1 0.65 0 - - 1dd2816b6f20d0e7 "materials/grass.material" 1 1
+COLLIDER 5 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 6 cube 1 1 1 0.65 0 - - 1dd2816b6f20d0e7 "materials/grass.material" 1 1
+COLLIDER 6 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 7 cube 1 1 1 0.65 0 - - e39a8215177a13a1 "materials/hedge.material" 1 1
+COLLIDER 7 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 8 cube 1 1 1 0.65 0 - - e39a8215177a13a1 "materials/hedge.material" 1 1
+COLLIDER 8 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 9 cube 1 1 1 0.65 0 - - e39a8215177a13a1 "materials/hedge.material" 1 1
+COLLIDER 9 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 10 cube 1 1 1 0.65 0 - - e39a8215177a13a1 "materials/hedge.material" 1 1
+COLLIDER 10 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 11 cube 1 1 1 0.65 0 - - c287c5564d0f67e7 "materials/stone.material" 1 1
+MESH 12 cube 1 1 1 0.65 0 - - c287c5564d0f67e7 "materials/stone.material" 1 1
+MESH 13 cube 1 1 1 0.65 0 - - c287c5564d0f67e7 "materials/stone.material" 1 1
+MESH 14 cube 1 1 1 0.65 0 - - c287c5564d0f67e7 "materials/stone.material" 1 1
+MESH 15 cube 1 1 1 0.65 0 - - c287c5564d0f67e7 "materials/stone.material" 1 1
+MESH 16 cube 1 1 1 0.65 0 - - c287c5564d0f67e7 "materials/stone.material" 1 1
+MESH 17 cube 1 1 1 0.65 0 - - df88fd0b5a90b130 "materials/floor.material" 1 1
+COLLIDER 17 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 18 cube 1 1 1 0.65 0 - - 5716b0ed3e8cef16 "materials/wall.material" 1 1
+COLLIDER 18 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 19 cube 1 1 1 0.65 0 - - aa6881f91ac7202a "materials/outside.material" 1 1
+MESH 20 cube 1 1 1 0.65 0 - - 5716b0ed3e8cef16 "materials/wall.material" 1 1
+COLLIDER 20 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 21 cube 1 1 1 0.65 0 - - aa6881f91ac7202a "materials/outside.material" 1 1
+MESH 22 cube 1 1 1 0.65 0 - - 5716b0ed3e8cef16 "materials/wall.material" 1 1
+COLLIDER 22 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 23 cube 1 1 1 0.65 0 - - aa6881f91ac7202a "materials/outside.material" 1 1
+MESH 24 cube 1 1 1 0.65 0 - - 5716b0ed3e8cef16 "materials/wall.material" 1 1
+COLLIDER 24 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 25 cube 1 1 1 0.65 0 - - aa6881f91ac7202a "materials/outside.material" 1 1
+MESH 26 cube 1 1 1 0.65 0 - - 5716b0ed3e8cef16 "materials/wall.material" 1 1
+COLLIDER 26 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 27 cube 1 1 1 0.65 0 - - aa6881f91ac7202a "materials/outside.material" 1 1
+MESH 28 cube 1 1 1 0.65 0 - - 5716b0ed3e8cef16 "materials/wall.material" 1 1
+COLLIDER 28 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 29 cube 1 1 1 0.65 0 - - aa6881f91ac7202a "materials/outside.material" 1 1
+MESH 30 cube 1 1 1 0.65 0 - - 5716b0ed3e8cef16 "materials/wall.material" 1 1
+COLLIDER 30 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 31 cube 1 1 1 0.65 0 - - aa6881f91ac7202a "materials/outside.material" 1 1
+MESH 32 cube 1 1 1 0.65 0 - - 5716b0ed3e8cef16 "materials/wall.material" 1 1
+COLLIDER 32 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 33 cube 1 1 1 0.65 0 - - aa6881f91ac7202a "materials/outside.material" 1 1
+MESH 34 cube 1 1 1 0.65 0 - - 5716b0ed3e8cef16 "materials/wall.material" 1 1
+COLLIDER 34 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 35 cube 1 1 1 0.65 0 - - aa6881f91ac7202a "materials/outside.material" 1 1
+MESH 36 cube 1 1 1 0.65 0 - - 7e9e9789fbfcac82 "materials/trim.material" 1 1
+COLLIDER 36 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 37 cube 1 1 1 0.65 0 - - f33906474dd1e628 "materials/roof.material" 1 1
+COLLIDER 38 box 0 0 0 0 0 0 1 0.8 0.51 0.075 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 39 cube 1 1 1 0.65 0 - - 7e9e9789fbfcac82 "materials/trim.material" 1 1
+MESH 40 cube 1 1 1 0.65 0 - - 7e9e9789fbfcac82 "materials/trim.material" 1 1
+MESH 41 cube 1 1 1 0.65 0 - - 7e9e9789fbfcac82 "materials/trim.material" 1 1
+MESH 42 cube 1 1 1 0.65 0 - - 7e9e9789fbfcac82 "materials/trim.material" 1 1
+MESH 43 cube 1 1 1 0.65 0 - - 7e9e9789fbfcac82 "materials/trim.material" 1 1
+MESH 44 cube 1 1 1 0.65 0 - - 7e9e9789fbfcac82 "materials/trim.material" 1 1
+MESH 45 cube 1 1 1 0.65 0 - - cff4dfc45e884daf "materials/rug.material" 1 1
+COLLIDER 46 box 0 0.375 0 0 0 0 1 0.7 0.375 0.4 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+INTERACT 46 9edee25df6d8e593 "objects/table.object" "table" 0 0
+MESH 47 cube 1 1 1 0.65 0 - - ac276243a5cb492c "materials/oak.material" 1 1
+MESH 48 cube 1 1 1 0.65 0 - - cfd36c060f7efde9 "materials/dark_wood.material" 1 1
+MESH 49 cube 1 1 1 0.65 0 - - cfd36c060f7efde9 "materials/dark_wood.material" 1 1
+MESH 50 cube 1 1 1 0.65 0 - - cfd36c060f7efde9 "materials/dark_wood.material" 1 1
+MESH 51 cube 1 1 1 0.65 0 - - cfd36c060f7efde9 "materials/dark_wood.material" 1 1
+INTERACT 52 8618d1540b8e3965 "objects/table_edge.object" "edge_right" 0 0
+MESH 53 cube 1 1 1 0.65 0 - - cfd36c060f7efde9 "materials/dark_wood.material" 1 1
+INTERACT 54 8618d1540b8e3965 "objects/table_edge.object" "edge_back" 0 0
+MESH 55 cube 1 1 1 0.65 0 - - cfd36c060f7efde9 "materials/dark_wood.material" 1 1
+INTERACT 56 8618d1540b8e3965 "objects/table_edge.object" "edge_left" 0 0
+MESH 57 cube 1 1 1 0.65 0 - - cfd36c060f7efde9 "materials/dark_wood.material" 1 1
+COLLIDER 58 box 0 0.06 0 0 0 0 1 0.09 0.06 0.13 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 59 cube 1 1 1 0.65 0 - - d54837e50a60cf84 "materials/book_blue.material" 1 1
+MESH 60 cube 1 1 1 0.65 0 - - 8ecd3b6302a7bad8 "materials/book_green.material" 1 1
+MESH 61 cube 1 1 1 0.65 0 - - 99ba199ed49b573a "materials/book_mustard.material" 1 1
+BODY 62 kinematic 0 0 0 0 0 0 0 0 1 0 0 0
+COLLIDER 62 box 0 0.23 0 0 0 0 1 0.22 0.23 0.22 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+COLLIDER 62 box 0 0.66 -0.205 0 0 0 1 0.22 0.22 0.015 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+INTERACT 62 c1772622f7217024 "objects/chair.object" "chair" 0 0
+MESH 63 cube 1 1 1 0.65 0 - - cfd36c060f7efde9 "materials/dark_wood.material" 1 1
+MESH 64 cube 1 1 1 0.65 0 - - cfd36c060f7efde9 "materials/dark_wood.material" 1 1
+MESH 65 cube 1 1 1 0.65 0 - - cfd36c060f7efde9 "materials/dark_wood.material" 1 1
+MESH 66 cube 1 1 1 0.65 0 - - cfd36c060f7efde9 "materials/dark_wood.material" 1 1
+MESH 67 cube 1 1 1 0.65 0 - - cfd36c060f7efde9 "materials/dark_wood.material" 1 1
+MESH 68 cube 1 1 1 0.65 0 - - cfd36c060f7efde9 "materials/dark_wood.material" 1 1
+MESH 69 cube 1 1 1 0.65 0 - - cfd36c060f7efde9 "materials/dark_wood.material" 1 1
+MESH 70 cube 1 1 1 0.65 0 - - cfd36c060f7efde9 "materials/dark_wood.material" 1 1
+MESH 71 cube 1 1 1 0.65 0 - - cfd36c060f7efde9 "materials/dark_wood.material" 1 1
+COLLIDER 72 box 0 0.425 -0.225 0 0 0 1 0.4 0.425 0.225 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+COLLIDER 72 box 0.385 0.97 -0.225 0 0 0 1 0.015 0.12 0.225 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+COLLIDER 72 box -0.385 0.97 -0.225 0 0 0 1 0.015 0.12 0.225 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+COLLIDER 72 box 0 1.105 -0.2275 0 0 0 1 0.42 0.015 0.2325 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+INTERACT 72 c3e5c3c86ad58fc7 "objects/drawer.object" "drawer" 1 lock locked 0
+MESH 73 cube 1 1 1 0.65 0 - - 186eb0f1ab921776 "materials/paint.material" 1 1
+MESH 74 cube 1 1 1 0.65 0 - - 186eb0f1ab921776 "materials/paint.material" 1 1
+MESH 75 cube 1 1 1 0.65 0 - - 186eb0f1ab921776 "materials/paint.material" 1 1
+MESH 76 cube 1 1 1 0.65 0 - - ac276243a5cb492c "materials/oak.material" 1 1
+BODY 77 kinematic 0 0 0 0 0 0 0 0 1 0 0 0
+COLLIDER 77 box 0 0 -0.01 0 0 0 1 0.365 0.11 0.01 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+COLLIDER 77 box 0 -0.0175 -0.205 0 0 0 1 0.35 0.0925 0.185 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+COLLIDER 77 box 0 -0.01 -0.395 0 0 0 1 0.35 0.08 0.005 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+COLLIDER 77 box -0.345 -0.01 -0.21 0 0 0 1 0.005 0.08 0.19 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+COLLIDER 77 box 0.345 -0.01 -0.21 0 0 0 1 0.005 0.08 0.19 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 78 cube 1 1 1 0.65 0 - - 186eb0f1ab921776 "materials/paint.material" 1 1
+MESH 79 cube 1 1 1 0.65 0 - - b7448163719873db "materials/inside.material" 1 1
+MESH 80 cube 1 1 1 0.65 0 - - b7448163719873db "materials/inside.material" 1 1
+MESH 81 cube 1 1 1 0.65 0 - - b7448163719873db "materials/inside.material" 1 1
+MESH 82 cube 1 1 1 0.65 0 - - df9164d84c186bdf "materials/metal.material" 1 1
+MESH 83 cube 1 1 1 0.65 0 - - b7448163719873db "materials/inside.material" 1 1
+MESH 84 cube 1 1 1 0.65 0 - - df9164d84c186bdf "materials/metal.material" 1 1
+MESH 85 cube 1 1 1 0.65 0 - - df9164d84c186bdf "materials/metal.material" 1 1
+INTERACT 86 a2c8d6198c356646 "objects/door.object" "door" 0 0
+BODY 87 kinematic 0 0 0 0 0 0 0 0 1 0 0 0
+COLLIDER 87 box 0.54 1.025 0 0 0 0 1 0.53 1.015 0.02 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+MESH 89 cube 1 1 1 0.65 0 - - 186eb0f1ab921776 "materials/paint.material" 1 1
+MESH 90 cube 1 1 1 0.65 0 - - df9164d84c186bdf "materials/metal.material" 1 1
+MESH 91 cube 1 1 1 0.65 0 - - df9164d84c186bdf "materials/metal.material" 1 1
+MESH 92 cube 1 1 1 0.65 0 - - df9164d84c186bdf "materials/metal.material" 1 1
+MESH 93 cube 1 1 1 0.65 0 - - df9164d84c186bdf "materials/metal.material" 1 1
+MESH 94 cube 1 1 1 0.65 0 - - df9164d84c186bdf "materials/metal.material" 1 1
+MESH 95 cube 1 1 1 0.65 0 - - df9164d84c186bdf "materials/metal.material" 1 1
+INTERACT 96 ad7e213885a301e3 "objects/switch.object" "switch" 1 light on 0
+MESH 97 cube 1 1 1 0.65 0 - - 7e9e9789fbfcac82 "materials/trim.material" 1 1
+MESH 99 cube 1 1 1 0.65 0 - - 5716b0ed3e8cef16 "materials/wall.material" 1 1
+INTERACT 100 fa118eb00c72c5e9 "objects/lamp.object" "lamp" 0 1 light "switch" light
+MESH 101 cube 1 1 1 0.65 0 - - df9164d84c186bdf "materials/metal.material" 1 1
+MESH 102 cube 1 1 1 0.65 0 - - df9164d84c186bdf "materials/metal.material" 1 1
+MESH 103 cube 1 1 1 0.65 0 - - 0adebf47a316b099 "materials/shade.material" 1 1
+MESH 105 cube 1 1 1 0.65 0 - - 1842da77c864c184 "materials/shade_lit.material" 1 1
+LIGHT 106 point 1 0.8 0.5 150000 5 25 35 0
+BODY 107 kinematic 0 0 0 0 0 0 0 0 1 0 0 0
+COLLIDER 107 box 0 0 0 0 0 0 1 0.115 0.01 0.155 0.5 0.5 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+SCRIPT 107 a5a7295dab321687 "Scripts/Folder.lua" 1 chest e 72
+INTERACT 107 3377a4707ee9e490 "objects/folder.object" "folder" 0 0
+MESH 108 cube 1 1 1 0.65 0 - - 2fb2db896ef3deb4 "materials/folder.material" 1 1
+MESH 110 cube 1 1 1 0.65 0 - - 2fb2db896ef3deb4 "materials/folder.material" 1 1
+MESH 111 cube 1 1 1 0.65 0 - - 4fb88e703f0285e0 "materials/paper.material" 1 1
+MESH 112 cube 1 1 1 0.65 0 - - 8fb6b7c194ab575c "materials/ink.material" 1 1
+MESH 113 cube 1 1 1 0.65 0 - - 8fb6b7c194ab575c "materials/ink.material" 1 1
+MESH 114 cube 1 1 1 0.65 0 - - 8fb6b7c194ab575c "materials/ink.material" 1 1
+MESH 115 cube 1 1 1 0.65 0 - - 8fb6b7c194ab575c "materials/ink.material" 1 1
+MESH 116 cube 1 1 1 0.65 0 - - 8fb6b7c194ab575c "materials/ink.material" 1 1
+MESH 117 cube 1 1 1 0.65 0 - - 8fb6b7c194ab575c "materials/ink.material" 1 1
+MESH 118 cube 1 1 1 0.65 0 - - 8fb6b7c194ab575c "materials/ink.material" 1 1
+MESH 119 cube 1 1 1 0.65 0 - - 8fb6b7c194ab575c "materials/ink.material" 1 1
+MESH 120 cube 1 1 1 0.65 0 - - 8fb6b7c194ab575c "materials/ink.material" 1 1
+MESH 121 cube 1 1 1 0.65 0 3587bebaf186dc15 "models/Mannequin.glb" - - 1 1
+BODY 121 kinematic 0 0 0 0 0 0 0 0 1 0 0 0
+COLLIDER 121 capsule 0 0.9 0 0 0 0 1 0.5 0.5 0.5 0.3 0.6 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+BEHAVIOR 121 character_mover 5 speed 1.5 sprint_speed 2.6 acceleration 12 turn_rate 9 jump_height 0.3
+ANIMATOR 121 - "Idle_Loop" 1 1 0 1
+ANIMGRAPH 121 13654c4f4dc9c777 "Animation/Person.animgraph"
+INTERACT 121 2d5316b96872538f "objects/mannequin.object" "" 0 0
+CAMERA 122 55 0.05 100 1
+BEHAVIOR 122 third_person_camera 3 distance 2.6 height 1.45 shoulder 0.35
+MESH 123 cube 1 1 1 0.65 0 3587bebaf186dc15 "models/Mannequin.glb" - - 1 1
+BODY 123 kinematic 0 0 0 0 0 0 0 0 1 0 0 0
+COLLIDER 123 capsule 0 0.9 0 0 0 0 1 0.5 0.5 0.5 0.3 0.6 1000 0.8 0 0 0 18446744073709551615 18446744073709551615
+BEHAVIOR 123 character_mover 6 speed 1.5 sprint_speed 2.6 acceleration 12 turn_rate 9 jump_height 0.3 input 0
+ANIMATOR 123 - "Idle_Loop" 1 1 0 1
+ANIMGRAPH 123 13654c4f4dc9c777 "Animation/Person.animgraph"
+INTERACT 123 2d5316b96872538f "objects/mannequin.object" "" 0 0

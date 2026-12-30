@@ -1,0 +1,123 @@
+# What whole_round.plan leaves out of plan 3.4's table, played by project_template_tests
+# (what_the_round_leaves_out_fits_the_body_too): the door from inside and
+# from outside, empty-handed and with the folder; the chair for itself; the locked drawer; the light both ways with either hand; the
+# folder put down standing, and out of the drawer again.
+# In, and the door shut and opened from inside
+wait 5
+press Interact
+done
+go 2.9 1.2
+go 1.7 1.2
+look 2.6 1.3
+wait 10
+press Interact
+done
+wait 10
+press Interact
+done
+go 2.9 1.2
+go 1.6 1.2
+# The chair out and in again, without sitting down
+go 0.9 1.1
+look 0.35 0.1
+wait 10
+press InteractNext
+wait 5
+press Interact
+done
+wait 10
+press InteractNext
+wait 5
+press Interact
+done
+# The drawer, which is locked
+go -0.9 0.9
+go -1.1 -0.4
+look -2.05 -0.9
+wait 10
+press Interact
+done
+# The light, off and on, with the left hand
+go -0.9 1.1
+go 1.2 1.1
+go 1.6 0.5
+look 2.5 0.35
+wait 10
+press Interact
+done
+wait 10
+press Interact
+done
+# The folder, taken and put down standing, and taken again
+go 1.2 1.1
+go -0.3 0.6
+look 0.35 -0.3
+wait 10
+press Interact
+done
+wait 10
+press PutDown
+done
+go -0.7 0.7
+look 0.3 -0.1
+wait 10
+press Interact
+done
+# The light with the right hand, the folder in the left
+go -0.9 1.1
+go 1.2 1.1
+go 1.6 0.5
+look 2.5 0.35
+wait 10
+press Interact
+done
+wait 10
+press Interact
+done
+# The door with the folder: shut and opened from inside, then from outside
+go 1.7 1.2
+look 2.6 1.3
+wait 10
+press Interact
+done
+wait 10
+press Interact
+done
+go 4.2 1.2
+look 2.6 1.3
+wait 10
+press Interact
+done
+wait 10
+press Interact
+done
+# Read standing, in the garden with nothing else near
+go 4.6 0.0
+look 8.0 0.0
+wait 10
+press Interact
+wait 90
+press Interact
+wait 60
+press Interact
+done
+wait 60
+# Into the drawer and out again, and the drawer shut
+go 4.2 1.2
+go 2.9 1.2
+go 1.6 1.2
+go -0.9 1.1
+go -1.1 -0.4
+look -2.05 -0.9
+wait 10
+press Interact
+done
+press PutDown
+done
+look -2.05 -0.9
+wait 10
+press Interact
+done
+wait 10
+press Interact
+done

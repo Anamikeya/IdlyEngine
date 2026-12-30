@@ -165,6 +165,8 @@ struct InteractionFigures::Figure {
         int settled = 0, settles = 12; // Ticks, of so many until it is where it belongs there.
     };
     std::array<HandShown, 2> hands;
+    std::array<std::optional<Frame>, 2> laps; // Seated: where a hand with nothing to do lay as the other set out, in the body's own space.
+    std::array<bool, 2> acts{};               // An action has had the hands since a tick ago or longer.
     // The feet. While the character is held each stands in its place, or is on a step to the next.
     struct Foot {
         V at, from, to;
@@ -898,6 +900,29 @@ void InteractionFigures::draw(EntityId actor, Figure &f) {
             h.at = at;
             continue;
         }
+        // The clips reach as one who stands does, and swing the other arm back: into the chair, seated. It stays where it lies.
+        const bool seated = !picture.seat_clip.empty() && body.legs && run_.interactions()->actor(actor).posture != "standing";
+        if (!seated || (!f.upper && !grip.on) || grip.contact || h.thing) {
+            f.laps[i].reset();
+            f.acts[i] = f.upper || grip.on;
+        } else {
+            const auto model = run_.scene().world_transform(f.animator);
+            if (const auto pose = std::exchange(f.acts[i], true) ? nullptr : animation.pose(f.animator); pose && model) {
+                const auto &arm = body.rig->arm(Hand(i));
+                const Frame wrist = frame_of(model->matrix) * frame_of((*pose)[arm.hand]);
+                f.laps[i] = inverse(here) * Frame{wrist.at + turned(wrist.turn, V{arm.palm[0], arm.palm[1], arm.palm[2]} * wrist.scale), wrist.turn * arm.grip, 1};
+            }
+            if (f.laps[i]) {
+                const Frame at = here * *f.laps[i];
+                const animation::HandTarget target{{at.at.x, at.at.y, at.at.z}, at.turn};
+                if (h.on) (void)animation.move_grip(f.animator, Hand(i), target);
+                else (void)animation.reach(f.animator, Hand(i), target, 0.1);
+                h = {};
+                h.on = true;
+                h.at = at;
+                continue;
+            }
+        }
         if (!grip.on || (!grip.contact && !body.legs)) {
             if (h.on) (void)animation.release_hand(f.animator, Hand(i), 0.25);
             h = {};
@@ -909,9 +934,30 @@ void InteractionFigures::draw(EntityId actor, Figure &f) {
             const Frame rest = here * body.hands[i];
             target = {{rest.at.x, rest.at.y, rest.at.z}, rest.turn};
         }
-        if (h.on && h.serial == grip.serial && h.contact == grip.contact) (void)animation.move_grip(f.animator, Hand(i), target);
+        const bool goes_on = h.on && h.serial == grip.serial && h.contact == grip.contact;
+        // To take a thing the hand comes from below a table's top or a drawer's front, seated by the most: up first, and down
+        // onto the grip just before its touch.
+        constexpr int over_ticks = 16;
+        const int n = goes_on ? std::min(h.n + 1, over_ticks) : 0;
+        double over = goes_on ? h.up : 0;
+        if (!goes_on && grip.contact) {
+            const auto doing = run_.interactions()->actor(actor);
+            const auto &by = doing.hands.object ? doing.hands : doing.body;
+            const auto data = run_.interactions()->data(by.object);
+            const auto *action = data ? data->action(by.action) : nullptr;
+            const auto model = run_.scene().world_transform(f.animator);
+            if (const auto pose = animation.pose(f.animator); pose && model && action && action->kind == assets::ObjectAction::Kind::Take)
+                over = std::clamp(1.3 * (target.point[1] - (frame_of(model->matrix) * frame_of((*pose)[body.rig->arm(Hand(i)).hand])).at.y) + 0.15, 0.0, 0.45);
+        }
+        if (over > 0) {
+            const V off = turned(here.turn, {0, over, -0.6 * over}) * (1 - ease(double(n) / over_ticks)); // Nearer to the body too.
+            target.point = {target.point[0] + off.x, target.point[1] + off.y, target.point[2] + off.z};
+        }
+        if (goes_on) (void)animation.move_grip(f.animator, Hand(i), target);
         else (void)animation.reach(f.animator, Hand(i), target, 0.25);
         h = {};
+        h.n = n;
+        h.up = over;
         h.on = true;
         h.contact = grip.contact;
         h.serial = grip.serial;

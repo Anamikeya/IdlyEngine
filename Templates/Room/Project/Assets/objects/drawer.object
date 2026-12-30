@@ -1,0 +1,30 @@
+ENGINE_OBJECT 1
+name "Chest with a drawer"
+state drawer closed open
+state lock unlocked locked                  # Folder.lua unlocks it
+part tray "Drawer"
+pose tray drawer closed at 0 0 0
+pose tray drawer open at 0 0 0.39 time 0.72
+point front on tray at 0.08 -0.97 0.705 yaw 180   # on the tray: who opens it steps back with it
+point grip on tray at 0 0.01 0.045 rot 0 0 0
+point focus on tray at 0 0.01 0.02
+place inside on tray at 0 0.075 -0.225 size 0.68 0.13 0.32 when drawer open
+
+action open "Open the drawer"
+  when drawer closed and lock unlocked
+  stand front
+  enter reach
+  hand any grip
+  set drawer open at touch
+action try "Open the drawer"
+  when drawer closed and lock locked
+  stand front
+  enter reach
+  hand any grip
+  say "It is locked. Is there nothing to read here?"
+action close "Close the drawer"
+  when drawer open
+  stand front
+  enter reach
+  hand any grip
+  set drawer closed at touch

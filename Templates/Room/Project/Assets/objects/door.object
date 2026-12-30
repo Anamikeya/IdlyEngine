@@ -1,0 +1,29 @@
+ENGINE_OBJECT 1
+name "Door"                                 # its leaf goes from the hinge along +X, and opens towards +Z
+state door closed open
+part leaf "Leaf"
+part step "Step"                             # nothing to see: where who pulls the door open stands, which goes back as the leaf comes
+pose leaf door closed at 0 0 0 time 1.8
+pose leaf door open at 0 0 0 rot 0 -90 0 time 2.6
+pose step door closed at 0 0 0
+pose step door open at 0.34 0 0.20 time 1.0
+point pull on step at 1.35 0 0.56 yaw 215            # outside, clear of its swing: who pulls it open has the doorway before them
+point shut at -0.23 0 1.50 yaw 180           # outside, past its end when it is open: gives it a push, with either hand
+point inside on leaf at 0.56 0 -0.50 yaw 20  # on the leaf: who opens it from here walks out with it, and shuts it walking back in
+point handle_out on leaf at 0.97 1.0 0.07 rot 0 0 0
+point handle_in on leaf at 0.89 1.0 -0.07 rot 0 180 0
+point edge on leaf at 0.98 1.08 0.05 rot 90 0 90
+point focus on leaf at 0.80 1.1 0
+
+action open "Open the door"
+  when door closed
+  stand pull inside
+  enter reach
+  hand any handle_out handle_in from 0 to 0.7  # and lets go: it swings on by itself
+  set door open at touch
+action close "Close the door"
+  when door open
+  stand shut inside
+  enter reach
+  hand any edge handle_in from 0 to 0.8
+  set door closed at touch

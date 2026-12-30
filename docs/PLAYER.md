@@ -11,7 +11,7 @@ graphics driver with OpenGL 4.1, and nothing installed.
   Restart or Start screen, shows it only when that takes over a quarter of a second; until then the last picture stays, and what
   is loaded already takes no time at all. Losing the window meanwhile pauses the game that was being played.
 - **Start screen:** the game's name over its scene, with **Play**, **Settings** and **Quit**, and the keys along the
-  bottom. The game waits behind it at its first moment, so Play starts it exactly as a fresh one.
+  bottom: those the game binds in `Game.project` (Milestone 14; of a gamepad while one is used, and on a phone what the thumbs do), also in the pause menu, or the shooter's for a game without input lines. The game waits behind it at its first moment, so Play starts it exactly as a fresh one.
 - **Playing:** the game holds the mouse. **Esc** pauses, and so does switching to another window.
 - **Pause menu:** **Resume** (or Esc again), **Restart** for a fresh game, **Settings**, **Start screen** and **Quit**.
 - **A game won or lost** shows its score with **Play again**, **Start screen** and **Quit**; R plays again too. A game
@@ -170,7 +170,7 @@ phone_graphics scale 0.5 shadows 0 skinned 16
   of a horde's nearest agents get a skeleton of their own (48 when left out; Dead Signal's own host has no such horde and does not
   use it). Each once, in any order, at least one; what is left out keeps the default. A value out of its range or an unknown word is an error with its line.
 - One line. The Windows player and the editor do not use it; settings saved by the editor keep it. An engine from before it refuses the file.
-- Of our games only the District has one: the budget accepted for the Adreno 611, with which it runs at about 32 fps there (`docs/evidence/m13-phone/README.txt`).
+- The template Room has `phone_graphics shadows 0`. The District has the budget accepted for the Adreno 611, with which it runs at about 32 fps there (`docs/evidence/m13-phone/README.txt`).
 
 These can also be set when the app is started with intent string extras (`adb shell am start -n
 <package>/android.app.NativeActivity --es scale 0.75 --es msaa 2`): `scale` (the drawn resolution against the screen's), `msaa`,
