@@ -274,13 +274,13 @@ void EditorUI::asset_item_input(const assets::AssetMetadata &meta) {
     if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
         if (meta.type == assets::AssetType::Mesh) report(session.place_asset(meta.id), "Model added to the scene");
         else if (meta.type == assets::AssetType::Material || meta.type == assets::AssetType::Effect || meta.type == assets::AssetType::Script ||
-                 meta.type == assets::AssetType::AnimGraph)
+                 meta.type == assets::AssetType::AnimGraph || meta.type == assets::AssetType::Object)
             registry.run("Asset.Edit");
     }
     if (ImGui::BeginDragDropSource()) {
         ImGui::SetDragDropPayload(asset_payload, &meta.id.value, sizeof meta.id.value);
         ImGui::Text("%s", file_name_of(meta.path).c_str());
-        ImGui::TextDisabled(meta.type == assets::AssetType::Mesh || meta.type == assets::AssetType::Effect ? "Drop on the view to place it, or on a field" : "Drop on a matching field");
+        ImGui::TextDisabled(meta.type == assets::AssetType::Mesh || meta.type == assets::AssetType::Effect || meta.type == assets::AssetType::Object ? "Drop on the view to place it, or on a field" : "Drop on a matching field");
         ImGui::EndDragDropSource();
     }
     asset_tooltip(meta);

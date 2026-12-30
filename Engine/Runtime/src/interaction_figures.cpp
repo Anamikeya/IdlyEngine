@@ -264,8 +264,8 @@ std::shared_ptr<const InteractionFigures::Body> InteractionFigures::body_of(Enti
     return kept = std::move(body);
 }
 
-std::vector<std::string> InteractionFigures::check() {
-    std::vector<std::string> out;
+std::vector<gameplay::InteractionProblem> InteractionFigures::check() {
+    std::vector<gameplay::InteractionProblem> out;
     const auto &interactions = *run_.interactions();
     std::vector<std::pair<EntityId, std::shared_ptr<const Body>>> people;
     for (const EntityId id : run_.scene().with<InteractComponent>()) {
@@ -300,8 +300,8 @@ std::vector<std::string> InteractionFigures::check() {
                                                                {{double(grip->at.x), double(grip->at.y), double(grip->at.z)}, grip->rotation});
                     if (reached.reaches) continue;
                     const auto record = run_.scene().inspect(object);
-                    out.push_back("Interactions: '" + record->name + "': the hand of '" + run_.scene().inspect(person)->name + "' does not get to the point '" + name + "' of its action '" + action.id +
-                                  "' from '" + action.stand[nth] + "': it stays " + std::to_string(std::max(1L, std::lround(reached.miss * 100))) + " cm off");
+                    out.push_back({object, record->name, "the hand of '" + run_.scene().inspect(person)->name + "' does not get to the point '" + name + "' of its action '" + action.id +
+                                  "' from '" + action.stand[nth] + "': it stays " + std::to_string(std::max(1L, std::lround(reached.miss * 100))) + " cm off"});
                 }
         }
     }

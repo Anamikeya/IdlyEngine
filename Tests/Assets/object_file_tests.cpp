@@ -786,3 +786,111 @@ ENGINE_TEST(five_hundred_object_files_are_read_in_time)
 	ENGINE_CHECK(again < 5.0);
 	fs::remove_all(root);
 }
+
+namespace {
+
+std::string put(const std::string& text, std::string_view name, const ObjectSpot& spot, bool place = false, const Files& files = {})
+{
+	auto now = set_object_spot(text, parsed(text, files), name, spot, place);
+	ENGINE_REQUIRE(static_cast<bool>(now));
+	const auto after = parsed(now.value(), files); // It still reads.
+	const ObjectSpot want = rounded(spot);
+	const auto check = [&](const auto* item) {
+		ENGINE_REQUIRE(item != nullptr);
+		for (std::size_t i = 0; i < 3; ++i) {
+			ENGINE_CHECK_NEAR(rounded({item->at, {}}).at[i], want.at[i], 1e-12);
+		}
+		if (want.rotation) {
+			ENGINE_REQUIRE(item->rotation.has_value());
+			ENGINE_CHECK(*rounded({{}, item->rotation}).rotation == *want.rotation);
+		}
+	};
+	if (place) {
+		check(after.place(name));
+	} else {
+		check(after.point(name));
+	}
+	return now.value();
+}
+
+} // namespace
+
+// The editor's drag of a point (Milestone 14, slice 5a): one line's numbers are others and nothing else is.
+ENGINE_TEST(a_spot_is_put_elsewhere_and_all_else_stays)
+{
+	const std::string text = "ENGINE_OBJECT 1   # \"seat\"\r\n"
+							 "name \"Chair\"\n"
+							 "part leg \"Leg\"\n"
+							 "# point seat at 9 9 9\n"
+							 "  point   seat  at 0.10 0 0.330   yaw 0      # where one sits: at 1 2 3\n"
+							 "point rail on leg rot -25 180 0 at 0 0.85 -0.22 # tight\n"
+							 "point eye at 0 1 0\n"
+							 "place top at 0 0.5 0 size 1 1 1\n"
+							 "\n"
+							 "# sitting\n"
+							 "action sit \"Sit at 1 2 3\"\n"
+							 "  stand seat\n";
+	const auto line = [&](const std::string& from, const std::string& to) {
+		std::string out = text;
+		out.replace(out.find(from), from.size(), to);
+		return out;
+	};
+	// Only what differs is written again, and the comment stays in its column.
+	ENGINE_CHECK_EQ(put(text, "seat", {{0.1, 0, 0.45123}, {}}), line("at 0.10 0 0.330   yaw 0      #", "at 0.10 0 0.451   yaw 0      #"));
+	ENGINE_CHECK_EQ(put(text, "seat", {{0.1, 0, 0.5}, ObjectVector{0, 12.34, 0}}), line("0.330   yaw 0      #", "0.5   yaw 12.3     #"));
+	ENGINE_CHECK_EQ(put(text, "seat", {{0.1, 0, 0.33}, ObjectVector{5, 0, 0}}), line("yaw 0      #", "rot 5 0 0  #"));
+	ENGINE_CHECK_EQ(put(text, "seat", {{0.1, 0, 0.33}, ObjectVector{0, 0, 0}}), text);
+	ENGINE_CHECK_EQ(put(text, "seat", {{-0.00001, 0, 0.33}, {}}), line("0.10 0 0.330   yaw 0      #", "0 0 0.330   yaw 0         #"));
+	// Where there is no room for the comment it moves on.
+	ENGINE_CHECK_EQ(put(text, "rail", {{0.125, 0.85, -0.22}, ObjectVector{-25, 170.5, 0}}), line("-25 180 0 at 0 0.85 -0.22 #", "-25 170.5 0 at 0.125 0.85 -0.22 #"));
+	// Without a direction: it gets one only when one is given.
+	ENGINE_CHECK_EQ(put(text, "eye", {{0, 1.2, 0}, {}}), line("eye at 0 1 0", "eye at 0 1.2 0"));
+	ENGINE_CHECK_EQ(put(text, "eye", {{0, 1, 0}, ObjectVector{0, -90, 0}}), line("eye at 0 1 0", "eye at 0 1 0 yaw -90"));
+	ENGINE_CHECK_EQ(put(text, "top", {{0, 0.75, 0}, ObjectVector{0, 30, 0}}, true), line("top at 0 0.5 0 size", "top at 0 0.75 0 yaw 30 size"));
+	// Numbers finer than what is written stay too, unless it is they that change.
+	const std::string fine = "ENGINE_OBJECT 1\nname \"Shelf\"\npoint a at 0 0.33333 0.2 rot 10.04 20.123 0\naction use \"Use\"\n  stand a\n";
+	ENGINE_CHECK_EQ(put(fine, "a", {{0.1, 0.33333, 0.2}, ObjectVector{10.04, 20.123, 5}}).substr(29), std::string("point a at 0.1 0.33333 0.2 rot 10.04 20.123 5\naction use \"Use\"\n  stand a\n"));
+	const auto unknown = set_object_spot(text, parsed(text), "nowhere", {});
+	ENGINE_CHECK(!unknown && unknown.error().code == ErrorCode::NotFound);
+	ENGINE_CHECK(!set_object_spot(text, parsed(text), "seat", {}, true)); // It is a point.
+}
+
+// A point that only the base says gets a line of its own, before the actions, and the base is not touched.
+ENGINE_TEST(a_spot_of_the_base_gets_a_line_in_the_file_itself)
+{
+	Files files;
+	files.texts["chair.object"] = read_text(examples / "chair.object");
+	files.texts["desk.object"] = read_text(examples / "drawer.object");
+	const std::string stool = "ENGINE_OBJECT 1\nbased_on \"chair.object\"\nname \"Stool\"\n\n# its own\naction kick \"Kick\"\n  stand front\n";
+	ENGINE_CHECK_EQ(put(stool, "seat", {{0, 0, 0.4}, {}}, false, files),
+		std::string("ENGINE_OBJECT 1\nbased_on \"chair.object\"\nname \"Stool\"\npoint seat at 0 0 0.4 yaw 0\n\n# its own\naction kick \"Kick\"\n  stand front\n"));
+	const std::string bare = "ENGINE_OBJECT 1\r\nbased_on \"desk.object\"";
+	ENGINE_CHECK_EQ(put(bare, "inside", {{0, 0.05, -0.2}, {}}, true, files),
+		std::string("ENGINE_OBJECT 1\r\nbased_on \"desk.object\"\r\nplace inside on tray at 0 0.05 -0.2 size 0.3 0.1 0.25 when drawer open\r\n"));
+}
+
+// Every point and place of the plan's files, each put elsewhere: one line changes, and the rest of what the file says is the same.
+ENGINE_TEST(every_spot_of_the_examples_can_be_moved)
+{
+	std::size_t moved = 0;
+	for (const auto& file : fs::directory_iterator(examples)) {
+		if (file.path().extension() != ".object" || read_text(file.path()).find("based_on") != std::string::npos) {
+			continue;
+		}
+		const std::string text = read_text(file.path());
+		const ObjectData data = parsed(text);
+		const auto one = [&](const std::string& name, bool place, const ObjectSpot& spot) {
+			const std::string now = put(text, name, spot, place);
+			ObjectData want = data;
+			for (auto& p : want.points) if (!place && p.name == name) p.at = spot.at, p.rotation = spot.rotation;
+			for (auto& p : want.places) if (place && p.name == name) p.at = spot.at, p.rotation = spot.rotation;
+			ENGINE_CHECK(parsed(now) == want);
+			ENGINE_CHECK_EQ(std::count(now.begin(), now.end(), '\n'), std::count(text.begin(), text.end(), '\n'));
+			ENGINE_CHECK_EQ(std::count(now.begin(), now.end(), '#'), std::count(text.begin(), text.end(), '#'));
+			++moved;
+		};
+		for (const auto& p : data.points) one(p.name, false, {{1.5, -2.25, 0.125}, p.rotation ? std::optional(ObjectVector{10, 20, 30}) : std::nullopt});
+		for (const auto& p : data.places) one(p.name, true, {{1.5, -2.25, 0.125}, std::nullopt});
+	}
+	ENGINE_CHECK(moved > 10);
+}

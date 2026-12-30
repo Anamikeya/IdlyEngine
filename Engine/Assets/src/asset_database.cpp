@@ -676,6 +676,12 @@ Result<AnimGraphAsset> AssetDatabase::load_animgraph(AssetId id)
 		[this](const AssetMetadata& meta) { return impl_->import_animgraph(meta); });
 }
 
+AssetId AssetDatabase::object_base(AssetId id) const
+{
+	const auto it = impl_->by_id.find(id);
+	return it == impl_->by_id.end() ? AssetId{} : it->second.base;
+}
+
 Result<ObjectAsset> AssetDatabase::load_object(AssetId id)
 {
 	return impl_->load_object(id);
@@ -943,6 +949,18 @@ Result<AssetId> AssetDatabase::create_object_text(std::string_view path, std::st
 		return parsed.error();
 	}
 	return impl_->create_text(*this, path, AssetType::Object, "object", ".object", std::string(text));
+}
+
+Result<std::shared_ptr<const ObjectData>> AssetDatabase::check_object_text(AssetId id, std::string_view text)
+{
+	const auto it = impl_->by_id.find(id);
+	if (it == impl_->by_id.end() || it->second.meta.type != AssetType::Object) {
+		return fail(ErrorCode::NotFound, "no object file has the asset id " + to_string(id));
+	}
+	const auto before = std::pair{it->second.base_path, it->second.base};
+	auto parsed = impl_->parse_object_of(id, text);
+	std::tie(it->second.base_path, it->second.base) = before;
+	return parsed;
 }
 
 Result<void> AssetDatabase::save_object_text(AssetId id, std::string_view text)

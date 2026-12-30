@@ -152,7 +152,7 @@ In that scene, for a thing that can be used:
   `lock locked`. A key is unique in the scene; one that nobody asks for by name may be empty, `""`.
 - After the states come links, here none (`0`). `INTERACT 62 ... "lamp" 0 1 light "switch" light` is a lamp whose `light` follows that of the thing with the key `switch`: a light
   switch needs no script.
-- The entity itself has no scale: what one sees are children with a scale of their own. Points would be scaled too.
+- The entity itself has no scale: what one sees are children with a scale of their own. Points would be scaled too, and a stretched entity shears them. (The editor's buttons reckon with a scale that is the same in all directions.)
 - Characters have a capsule on a kinematic body, 1.8 m high here. Their feet are at the entity's zero.
 
 With the editor open these files are read when a project is opened. It does not notice a scene file you change, and its next save overwrites it: close it, or change
@@ -410,6 +410,9 @@ The first plays the tests ([SCRIPT_TESTS.md](SCRIPT_TESTS.md) has all their line
 opens a window to play it: walk with W A S D, look with the mouse, E does the marked line, Tab marks the next, G puts down.
 
 ## Making it look right
+
+In the editor, **Window > Interactions** shows the points of the selected object in the picture, plays each action without starting the game, and lets you drag a point until it looks right, which changes its line here
+([EDITOR_GUIDE.md](EDITOR_GUIDE.md), "Make things usable").
 
 These characters are boxes, and a box has no hands: every action takes half a second and moves nothing but the door. For a person who reaches for the handle:
 

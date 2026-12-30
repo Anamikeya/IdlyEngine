@@ -140,6 +140,7 @@ struct Interactions::Impl {
 		EntityId home = 0; // Its parent.
 		Transform home_place;
 		ObjectVector scale{1, 1, 1}; // In the world.
+		std::uint64_t read = 0;      // When its file was last taken in, among the parts' moves.
 	};
 	enum class Met : std::uint8_t { No, NotClear, Yes };
 
@@ -240,7 +241,7 @@ struct Interactions::Impl {
 	std::map<EntityId, Held> held; // By thing; the holder's `holding` says the same.
 	std::vector<EntityId> handed;
 	std::vector<InteractionReservation> reserved;
-	std::vector<std::string> problems;
+	std::vector<InteractionProblem> problems, lasting; // Not yet taken; and how the scene and its files are.
 	std::set<std::string> told;
 	std::uint64_t requests = 0, serials = 0, structure = 0;
 	std::vector<InteractionEvent> events;
@@ -260,9 +261,30 @@ struct Interactions::Impl {
 	{
 		const auto thing = things.find(entity);
 		const std::string name = thing != things.end() ? thing->second.name : "Entity " + std::to_string(entity);
-		std::string text = "Interactions: '" + name + "': " + what;
+		InteractionProblem found{entity, name, what};
+		if (told.insert(found.text()).second) {
+			problems.push_back(std::move(found));
+		}
+	}
+	// How the scene or a file is, for as long as it is so: files that change are looked at again (take_in_files).
+	void amiss(EntityId entity, const std::string& what)
+	{
+		const auto thing = things.find(entity);
+		InteractionProblem found{entity, thing != things.end() ? thing->second.name : entity ? "Entity " + std::to_string(entity) : std::string(), what, true};
+		const std::string text = found.text();
+		if (std::ranges::none_of(lasting, [&](const InteractionProblem& p) { return p.text() == text; })) {
+			lasting.push_back(found);
+		}
 		if (told.insert(text).second) {
-			problems.push_back(std::move(text));
+			problems.push_back(std::move(found));
+		}
+	}
+	// Of no thing in particular.
+	void problem(const std::string& what)
+	{
+		InteractionProblem found{0, {}, what};
+		if (told.insert(found.text()).second) {
+			problems.push_back(std::move(found));
 		}
 	}
 
@@ -275,9 +297,7 @@ struct Interactions::Impl {
 			events.push_back(std::move(event));
 			return;
 		}
-		if (const std::string text = "Interactions: more than " + std::to_string(max_events) + " things happened in one tick; scripts are not told of the later ones"; told.insert(text).second) {
-			problems.push_back(text);
-		}
+		problem("more than " + std::to_string(max_events) + " things happened in one tick; scripts are not told of the later ones");
 	}
 	void happened(InteractionEvent::What what, const Activity& t)
 	{
@@ -347,7 +367,7 @@ struct Interactions::Impl {
 				std::string why;
 				thing.data = setup.object ? setup.object(interact.object, why) : nullptr;
 				if (!thing.data) {
-					problem(id, why.empty() ? "it names no object file" : why);
+					amiss(id, why.empty() ? "it names no object file" : why);
 					continue;
 				}
 				thing.values.assign(thing.data->states.size(), 0);
@@ -356,11 +376,7 @@ struct Interactions::Impl {
 				}
 			}
 			if (thing.data) {
-				thing.parts.clear();
-				thing.parts.emplace(assets::object_self, id);
-				for (const auto& part : thing.data->parts) {
-					thing.parts.emplace(part.name, child_named(id, part.child));
-				}
+				find_parts(id, thing);
 			}
 		}
 		follow_from_the_start(made);
@@ -381,6 +397,14 @@ struct Interactions::Impl {
 			for (std::size_t i = 0; world && i < 3; ++i) {
 				thing.scale[i] = length_of(world->matrix, i);
 			}
+		}
+	}
+	void find_parts(EntityId id, Thing& thing) const
+	{
+		thing.parts.clear();
+		thing.parts.emplace(assets::object_self, id);
+		for (const auto& part : thing.data->parts) {
+			thing.parts.emplace(part.name, child_named(id, part.child));
 		}
 	}
 	// A state that follows another's starts with that one's value.
@@ -478,10 +502,7 @@ struct Interactions::Impl {
 		for (std::size_t first = 0; first < batch.size(); first += commands::CommandBus::max_transaction) {
 			const std::size_t count = std::min(batch.size() - first, commands::CommandBus::max_transaction);
 			if (const auto done = bus.execute(moves_parts, bus.revision(), std::span<const commands::Command>(batch.data() + first, count)); !done) {
-				const std::string text = "Interactions: a part could not be moved: " + done.error().message;
-				if (told.insert(text).second) {
-					problems.push_back(text);
-				}
+				problem("a part could not be moved: " + done.error().message);
 			}
 		}
 	}
@@ -861,7 +882,7 @@ struct Interactions::Impl {
 	void change(EntityId entity, const assets::ObjectValue& to, EntityId actor, std::uint64_t request, bool for_good = false)
 	{
 		if (usable(entity) && !set_value(entity, to.state, to.value, false, actor, request, for_good)) {
-			problem(entity, "it has no state " + named(to.state) + " that can be " + named(to.value) + ", which an action sets");
+			amiss(entity, "it has no state " + named(to.state) + " that can be " + named(to.value) + ", which an action sets");
 		}
 	}
 
@@ -931,7 +952,8 @@ struct Interactions::Impl {
 
 	// ---- What is wrong with the scene, looked for once ----
 
-	void look_over()
+	// `before`: what was wrong before files changed, when the game is no longer at its start.
+	void look_over(const std::vector<InteractionProblem>* before = nullptr)
 	{
 		ObjectSurroundings around;
 		around.by_key = [&](std::string_view key) -> ObjectSurroundings::Other {
@@ -953,12 +975,12 @@ struct Interactions::Impl {
 			const auto& interact = *view->get<InteractComponent>();
 			around.has_child = [&, top = id](std::string_view name) { return child_named(top, name) != 0; };
 			for (const std::string& wrong : check_object_use(interact, *thing.data, around)) {
-				problem(id, wrong);
+				amiss(id, wrong);
 			}
 			const ObjectData& data = *thing.data;
 			const auto follows = [&](const auto& state) { return std::ranges::find(thing.links, state.name, &ObjectLink::state) != thing.links.end(); };
 			if (!data.character && interact.key.empty() && (!std::ranges::all_of(data.states, follows) || !data.places.empty())) {
-				problem(id, "it has a state or a place and no key, so nothing about it is remembered");
+				amiss(id, "it has a state or a place and no key, so nothing about it is remembered");
 			}
 			for (const auto& [part, entity] : thing.parts) {
 				if (!entity || data.character) {
@@ -969,12 +991,12 @@ struct Interactions::Impl {
 				const auto here = [&, name = part](const auto& item) { return item.part == name; };
 				if (std::max({x, y, z}) - std::min({x, y, z}) > 1e-3 * std::max({x, y, z}) &&
 					(entity == id || std::ranges::any_of(data.points, here) || std::ranges::any_of(data.places, here))) {
-					problem(id, "its part " + named(part) + " is scaled unevenly, which shears what is under it: put the shape into a child");
+					amiss(id, "its part " + named(part) + " is scaled unevenly, which shears what is under it: put the shape into a child");
 				}
 				const auto body = scene.view(entity);
 				const auto* moves = body->get<RigidBodyComponent>();
 				if (std::ranges::any_of(data.poses, here) && !body->colliders().empty() && (!moves || moves->kind != BodyKind::Kinematic)) {
-					problem(id, "its part " + named(part) + " moves and has colliders, but no kinematic body: it would jump through things");
+					amiss(id, "its part " + named(part) + " moves and has colliders, but no kinematic body: it would jump through things");
 				}
 			}
 			for (const auto& action : data.actions) {
@@ -986,7 +1008,7 @@ struct Interactions::Impl {
 				check_where_it_lies(id);
 			}
 		}
-		// A stay that can be begun as the scene starts and has no way out.
+		// A stay that can be begun as the scene starts and has no way out. Later on only those that had none are looked at again.
 		const EntityId person = game ? game->controlled() : 0;
 		if (!person || !game->character_status(person)) {
 			return;
@@ -997,14 +1019,19 @@ struct Interactions::Impl {
 			}
 			for (const auto& action : thing.data->actions) {
 				const auto* first = action.first.empty() ? nullptr : thing.data->action(action.first);
-				if (action.kind != Kind::Stay || action.hands_only || meets(action.when, thing, person) == Met::No || (first && meets(first->when, thing, person) == Met::Yes)) {
+				const std::string what = "none of the exits of its action " + named(action.id) + " has room for a person";
+				if (action.kind != Kind::Stay || action.hands_only) {
+					continue;
+				}
+				if (before ? std::ranges::none_of(*before, [&, object = id](const auto& p) { return p.entity == object && p.what == what; })
+						   : meets(action.when, thing, person) == Met::No || (first && meets(first->when, thing, person) == Met::Yes)) {
 					continue;
 				}
 				Activity t;
 				t.object = id;
 				t.action = &action;
 				if (!free_exit(person, t, true)) {
-					problem(id, "none of the exits of its action " + named(action.id) + " has room for a person");
+					amiss(id, what);
 				}
 			}
 		}
@@ -1021,7 +1048,7 @@ struct Interactions::Impl {
 					continue;
 				}
 				if (inside(place, scene.world_transform(part->second)->matrix, {world->matrix[12], world->matrix[13], world->matrix[14]})) {
-					problem(id, "it lies in the place " + named(place.name) + " of '" + thing.name + "', which moves, and is not a child of its part " + named(place.part) + ": it would be left behind");
+					amiss(id, "it lies in the place " + named(place.name) + " of '" + thing.name + "', which moves, and is not a child of its part " + named(place.part) + ": it would be left behind");
 				}
 			}
 		}
@@ -1032,7 +1059,7 @@ struct Interactions::Impl {
 		const ObjectCharacter& character = *things.at(person).data->character;
 		const std::string whose = " of its action " + named(action.id);
 		if (!action.posture.empty() && std::ranges::find(character.postures, action.posture, &ObjectCharacter::Posture::name) == character.postures.end()) {
-			problem(object, "the posture " + named(action.posture) + whose + " is not in the file of the character '" + things.at(person).name + "'");
+			amiss(object, "the posture " + named(action.posture) + whose + " is not in the file of the character '" + things.at(person).name + "'");
 		}
 		for (const std::string* clip : {&action.enter, &action.loop, &action.leave}) {
 			if (!clip->empty()) {
@@ -1040,7 +1067,7 @@ struct Interactions::Impl {
 			}
 		}
 		if (action.enter_reach && character.reaches.empty()) {
-			problem(object, "'enter reach'" + whose + " needs a reach line in the file of the character '" + things.at(person).name + "'");
+			amiss(object, "'enter reach'" + whose + " needs a reach line in the file of the character '" + things.at(person).name + "'");
 		}
 		if (action.enter_reach) {
 			for (const auto& reach : character.reaches) {
@@ -1054,7 +1081,7 @@ struct Interactions::Impl {
 		const auto seconds = setup.clip_seconds ? setup.clip_seconds(actor, clip) : std::optional(0.0);
 		if (!seconds) {
 			const auto person = things.find(actor);
-			problem(user, "the character '" + (person != things.end() ? person->second.name : std::to_string(actor)) + "' has no clip \"" + clip + "\", which " +
+			amiss(user, "the character '" + (person != things.end() ? person->second.name : std::to_string(actor)) + "' has no clip \"" + clip + "\", which " +
 				named(action) + " plays: it takes 0.5 s instead");
 		}
 		return std::max(1, in_ticks(seconds && *seconds > 0 ? *seconds : missing_clip_seconds));
@@ -3689,6 +3716,9 @@ struct Interactions::Impl {
 		if (scene.structure_revision() != structure) {
 			look_round();
 		}
+		if (std::exchange(files_changed, false)) {
+			take_in_files();
+		}
 		move_parts(); // First, so that whoever stands on one goes along in the same tick.
 		if (!game) {
 			return;
@@ -3785,6 +3815,163 @@ struct Interactions::Impl {
 			break;
 		default:
 			break;
+		}
+	}
+
+	// ---- Files that changed while the game runs ----
+
+	bool files_changed = false;
+
+	// Every object whose file reads differently now goes by the new one from this tick on (Milestone 14, slice 5a). Whoever uses one
+	// is let go as if it had been removed; states keep their values by name. A file with a mistake changes nothing.
+	void take_in_files()
+	{
+		struct Read {
+			std::shared_ptr<const ObjectData> data;
+			std::string why;
+		};
+		std::map<std::pair<std::uint64_t, std::string>, Read> files;
+		std::map<EntityId, std::shared_ptr<const ObjectData>> changed;
+		std::vector<EntityId> readable; // At last.
+		const auto before = std::exchange(lasting, {});
+		for (auto& [id, thing] : things) {
+			const auto [file, first] = files.try_emplace({thing.file.id, thing.file.path});
+			Read& read = file->second;
+			if (first) {
+				read.data = setup.object ? setup.object(thing.file, read.why) : nullptr;
+			}
+			if (!read.data) {
+				if (first && thing.data) {
+					const std::string what = read.why + "; its objects go on as they were";
+					told.erase(InteractionProblem{0, {}, what}.text()); // Each time it is tried.
+					amiss(0, what);
+				}
+				if (!thing.data) {
+					amiss(id, read.why.empty() ? "it names no object file" : read.why);
+				}
+			} else if (!thing.data) {
+				readable.push_back(id);
+			} else if (*thing.data == *read.data) {
+				thing.data = read.data; // Only a comment, or nothing.
+			} else {
+				changed.emplace(id, read.data);
+			}
+		}
+		for (const EntityId id : readable) {
+			things.erase(id);
+		}
+		if (!changed.empty()) {
+			take_in(changed);
+			let_go_of(changed); // Where they have room is looked for among the parts as they are now.
+		}
+		if (!readable.empty()) {
+			look_round();
+		}
+		look_over(&before); // Also when all read as before: a model may have the clip now.
+		for (const InteractionProblem& p : before) {
+			// Mended: said again should it come back.
+			if (std::ranges::none_of(lasting, [&](const InteractionProblem& now) { return now.text() == p.text(); })) {
+				told.erase(p.text());
+			}
+		}
+	}
+	void let_go_of(const std::map<EntityId, std::shared_ptr<const ObjectData>>& changed)
+	{
+		const InteractionAnswer why = no(Refusal::Cancelled, "Its object file has changed");
+		for (auto& [id, a] : actors) {
+			const auto concerned = [&, person = id](const Activity& t) {
+				return !t.gone && (changed.contains(person) || changed.contains(t.object) || changed.contains(t.hold_object) || (t.spot && changed.contains(t.spot->object)));
+			};
+			if (a.hands && concerned(*a.hands)) {
+				a.hands->gone = true;
+				leave_hands(id, a, true);
+				a.last = why;
+			}
+			for (std::size_t i = 0; i < a.body.size(); ++i) {
+				if (concerned(a.body[i])) {
+					thing_gone(id, a, i);
+					a.last = why;
+					break;
+				}
+			}
+			for (const EntityId thing : std::array(a.holding)) {
+				if (const auto now = changed.find(thing); thing && now != changed.end() && !now->second->carry(assets::ObjectCarry::Where::Hand)) {
+					out_of_hand(a, thing, 0, floor_spot(id, a, thing, id));
+				}
+			}
+		}
+	}
+	void take_in(const std::map<EntityId, std::shared_ptr<const ObjectData>>& changed)
+	{
+		// Every part to where it was authored: the new poses count from there.
+		std::vector<commands::Command> batch;
+		for (const auto& [id, now] : changed) {
+			(void)now;
+			for (auto& [name, part] : things.at(id).placed) {
+				(void)name;
+				put_part(part, {}, batch);
+			}
+		}
+		submit(batch);
+		batch.clear();
+		struct Had {
+			std::string state, value;
+		};
+		std::map<EntityId, std::vector<Had>> had;
+		std::vector<EntityId> ids;
+		for (const auto& [id, now] : changed) {
+			Thing& thing = things.at(id);
+			ids.push_back(id);
+			std::vector<std::string> authored;
+			for (std::size_t i = 0; i < thing.data->states.size(); ++i) {
+				const auto& state = thing.data->states[i];
+				had[id].push_back({state.name, state.values[thing.values[i]]});
+				authored.push_back(state.values[thing.authored[i]]);
+			}
+			thing.data = now;
+			thing.moves.clear();
+			moving.erase(id);
+			thing.placed.clear();
+			thing.read = ++parts_put;
+			find_parts(id, thing);
+			thing.values.assign(now->states.size(), 0);
+			for (const auto& start : scene.view(id)->get<InteractComponent>()->states) {
+				(void)put_state(thing, start.state, start.value);
+			}
+			const auto as_the_scene_says = thing.values;
+			for (std::size_t i = 0; i < authored.size(); ++i) {
+				(void)put_state(thing, had[id][i].state, authored[i]);
+			}
+			thing.authored = std::exchange(thing.values, as_the_scene_says);
+			for (const Had& before : had[id]) {
+				(void)put_state(thing, before.state, before.value);
+			}
+		}
+		looks_changed = true;
+		follow_from_the_start(ids);
+		for (const EntityId id : ids) {
+			if (Thing& thing = things.at(id); !thing.data->poses.empty()) {
+				place_new_parts(thing, batch);
+			}
+		}
+		submit(batch);
+		for (const EntityId id : ids) {
+			for (const Had& before : had[id]) {
+				const auto now = value(things.at(id), before.state);
+				if (now == before.value) {
+					continue;
+				}
+				const std::string what = "its file has changed: " + (now ? "its state " + named(before.state) + " was " + named(before.value) + " and is " + named(*now) + " now"
+																		 : "it has no state " + named(before.state) + " any more");
+				told.erase(InteractionProblem{id, things.at(id).name, what}.text());
+				problem(id, what);
+				if (now) {
+					happened({InteractionEvent::What::State, id, 0, before.state, *now, before.value});
+				}
+			}
+			for (std::size_t i = 0; i < things.at(id).data->states.size(); ++i) {
+				follow(id, i, true, false);
+			}
 		}
 	}
 
@@ -3943,10 +4130,7 @@ struct Interactions::Impl {
 			actors.at(id).last = {};
 		}
 		const auto gone = [&](const std::string& name, const std::string& value) {
-			std::string text = "Interactions: " + named(name) + " was remembered as " + named(value) + ", and the scene has no such thing any more: it is left out";
-			if (told.insert(text).second) {
-				problems.push_back(std::move(text));
-			}
+			problem(named(name) + " was remembered as " + named(value) + ", and the scene has no such thing any more: it is left out");
 		};
 		const EntityId person = game ? game->controlled() : 0;
 		const std::string own = "object." + setup.scene + '.';
@@ -4269,6 +4453,7 @@ std::uint64_t Interactions::parts_moved(EntityId entity) const
 {
 	std::uint64_t last = 0;
 	if (const auto* thing = impl_->usable(entity)) {
+		last = thing->read;
 		for (const auto& [name, part] : thing->placed) {
 			last = std::max(last, part.moved);
 		}
@@ -4321,7 +4506,17 @@ std::optional<InteractionLook> Interactions::look(EntityId actor) const
 	const auto status = impl_->game ? impl_->game->character_status(actor) : std::nullopt;
 	return status ? std::optional(impl_->look_of(actor, *status)) : std::nullopt;
 }
-std::vector<std::string> Interactions::take_problems() { return std::exchange(impl_->problems, {}); }
+std::vector<InteractionProblem> Interactions::take_findings() { return std::exchange(impl_->problems, {}); }
+const std::vector<InteractionProblem>& Interactions::lasting_findings() const { return impl_->lasting; }
+std::vector<std::string> Interactions::take_problems()
+{
+	std::vector<std::string> out;
+	for (const InteractionProblem& problem : take_findings()) {
+		out.push_back(problem.text());
+	}
+	return out;
+}
+void Interactions::files_changed() { impl_->files_changed = true; }
 
 InteractionPicture Interactions::picture(EntityId actor) const
 {

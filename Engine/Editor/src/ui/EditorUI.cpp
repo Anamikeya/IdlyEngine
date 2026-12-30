@@ -55,6 +55,7 @@ void EditorUI::create_items() {
     for (const auto *id : {"Create.FallingCube", "Create.FallingSphere", "Create.Floor"}) command_item(id);
     ImGui::Separator();
     command_item("Create.ParticleEmitter");
+    command_item("Create.PlaceObject");
 }
 void EditorUI::create_menu() {
     if (!ImGui::BeginPopup("Create")) return;
@@ -195,6 +196,7 @@ void EditorUI::docking() {
         ImGui::DockBuilderDockWindow("Material Editor", right);
         ImGui::DockBuilderDockWindow("Effect Editor", right);
         ImGui::DockBuilderDockWindow("Script Debugger", right);
+        ImGui::DockBuilderDockWindow("Interactions", right);
         ImGui::DockBuilderDockWindow("###3D Viewport", center);
         ImGui::DockBuilderDockWindow("Asset Browser", assets);
         ImGui::DockBuilderDockWindow("Script Editor", assets);
@@ -330,6 +332,8 @@ void EditorUI::draw() {
     docking(); toolbar();
     timed("hierarchy", [this] { hierarchy(); });
     lighting(); material_editor(); effect_editor(); animation_panel(); horde_panel();
+    timed("interactions", [this] { interactions_panel(); });
+    place_object_dialog();
     timed("inspector", [this] { inspector(); });
     timed("asset_browser", [this] { assets(); });
     timed("script_editor", [this] { script_editor(); });

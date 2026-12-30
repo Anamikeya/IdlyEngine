@@ -1,0 +1,36 @@
+# Evidence of Milestone 14, slice 5a: on the interaction proof's third_person.scene, in a hidden editor (--hidden --ui-map <file> --ui-steps this).
+run Window.Interactions
+click Interactions.Object.Chair
+run Viewport.FocusSelected
+capture 1_points.ppm
+click Interactions.Preview.sit
+expect preview_phase=stays
+click Interactions.Point.seat
+capture 2_preview.ppm
+drag Gizmo.Center 60 0
+expect undo_step=Move|Point|seat|of|chair
+expect preview_phase=stays
+capture 3_dragged.ppm
+run Edit.Undo
+expect undo_step=-
+click Interactions.Close
+run Edit.Deselect
+click Interactions.Object.Folder
+click Interactions.Preview.take
+run Viewport.FocusSelected
+capture 4_take.ppm
+click Interactions.Close
+run Edit.Deselect
+click Interactions.Object.Lamp
+run Window.Interactions
+run Window.Inspector
+run Window.Inspector
+click Details.InteractiveObject.light
+capture 5_inspector.ppm
+click Details.InteractiveObject.light.on
+expect object=Lamp
+run Create.PlaceObject
+capture 6_place.ppm
+click PlaceObject.objects/door.object
+expect object=Door
+run Edit.Undo

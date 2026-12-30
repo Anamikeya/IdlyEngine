@@ -352,9 +352,15 @@ ENGINE_TEST(renaming_what_object_files_name_keeps_scenes_and_files_right)
 	const auto refused = p.s.assign_asset(p.wall, chair); // Dropped on an entity it is no picture and no model.
 	ENGINE_REQUIRE(!refused);
 	ENGINE_CHECK(refused.error().message.find("is an object file") != std::string::npos);
-	const auto unplaced = p.s.place_asset_at(chair, {});
-	ENGINE_REQUIRE(!unplaced);
-	ENGINE_CHECK_EQ(unplaced.error().message, std::string("chair.object is an object file; the editor cannot place one yet"));
+	const auto entities = p.s.scene().size();
+	const auto placed = p.s.place_asset_at(chair, {}); // Dropped beside them it is an object of its own (Milestone 14, slice 5a).
+	ENGINE_REQUIRE(placed);
+	ENGINE_REQUIRE(placed.value().created.size() == 1);
+	const auto placed_as = p.s.scene().inspect(placed.value().created.front());
+	ENGINE_REQUIRE(placed_as && placed_as->components.interact);
+	ENGINE_CHECK_EQ(placed_as->components.interact->object.path, std::string("chair.object"));
+	ENGINE_REQUIRE(p.s.undo());
+	ENGINE_CHECK_EQ(p.s.scene().size(), entities);
 	ENGINE_REQUIRE(p.s.execute(commands::SetInteract{p.wall, InteractComponent{{chair.value, "chair.object"}, "chair", {}, {}}}));
 	const auto named = [&] {
 		const auto record = p.s.scene().inspect(p.wall);

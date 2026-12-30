@@ -111,6 +111,10 @@ public:
 	// An object file as it is after `based_on`: the files it is based on are loaded with it, and the revision of each file
 	// based on one that changes (reload, save, or another asset at its path) increases too.
 	Result<ObjectAsset> load_object(AssetId id);
+	// The object file this one was based on when it was last read; null for none.
+	[[nodiscard]] AssetId object_base(AssetId id) const;
+	// What save_object_text() would say of a text, and what it reads as. Writes nothing.
+	Result<std::shared_ptr<const ObjectData>> check_object_text(AssetId id, std::string_view text);
 
 	// Writes a new .material under a free name based on `path`, with a .meta holding a new random id, and rescans.
 	Result<AssetId> create_material(std::string_view path, const MaterialData& material);

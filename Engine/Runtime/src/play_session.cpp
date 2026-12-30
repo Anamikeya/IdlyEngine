@@ -104,8 +104,29 @@ void PlaySession::start_interactions() {
         if (options_.input)
             for (auto &problem : gameplay::interaction_input_problems(*options_.input)) issues_.push_back(std::move(problem));
     }
-    for (auto &problem : interactions_->take_problems()) issues_.push_back(std::move(problem));
-    for (auto &problem : figures_->check()) issues_.push_back(std::move(problem));
+    note_interaction_findings(true);
+}
+void PlaySession::note_interaction_findings(bool grips) {
+    const auto found = interactions_->take_findings();
+    if (found.empty() && !grips) return;
+    for (const auto &problem : found) {
+        issues_.push_back(problem.text());
+        if (!problem.lasts) interaction_events_.push_back(problem);
+    }
+    if (grips) {
+        const auto before = std::exchange(grip_findings_, figures_->check());
+        for (const auto &problem : grip_findings_)
+            if (std::ranges::none_of(before, [&](const auto &told) { return told.text() == problem.text(); })) issues_.push_back(problem.text());
+    }
+    interaction_findings_ = interactions_->lasting_findings();
+    interaction_findings_.insert(interaction_findings_.end(), grip_findings_.begin(), grip_findings_.end());
+    interaction_findings_.insert(interaction_findings_.end(), interaction_events_.begin(), interaction_events_.end());
+    ++interaction_findings_revision_;
+}
+void PlaySession::object_files_changed() {
+    if (!interactions_) return;
+    interactions_->files_changed();
+    files_changed_ = true;
 }
 
 Result<std::unique_ptr<PlaySession>> PlaySession::load(const PlaySession &previous, const SceneSnapshot &next, std::string name) {
@@ -411,7 +432,7 @@ void PlaySession::tick() {
     }
     if (interactions_) {
         interactions_->after_tick();
-        for (auto &problem : interactions_->take_problems()) issues_.push_back(std::move(problem));
+        note_interaction_findings(std::exchange(files_changed_, false));
     }
     check_limits();
     history_.end_tick(scene_);

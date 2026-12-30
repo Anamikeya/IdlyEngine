@@ -2048,4 +2048,144 @@ std::string rewrite_object_paths(std::string_view text, const std::function<std:
 	return out;
 }
 
+ObjectSpot rounded(const ObjectSpot& spot) noexcept
+{
+	const auto to = [](ObjectVector v, double steps) {
+		for (double& x : v) {
+			x = std::round(x * steps) / steps + 0.0; // No -0.
+		}
+		return v;
+	};
+	return {to(spot.at, 1000), spot.rotation ? std::optional(to(*spot.rotation, 10)) : std::nullopt};
+}
+
+Result<std::string> set_object_spot(std::string_view text, const ObjectData& object, std::string_view name, const ObjectSpot& to, bool place)
+{
+	const ObjectSpot spot = rounded(to);
+	const std::string_view word = place ? "place" : "point";
+	const ObjectPoint* point = place ? nullptr : object.point(name);
+	const ObjectPlace* its = place ? object.place(name) : nullptr;
+	if (!point && !its) {
+		return fail(ErrorCode::NotFound, "there is no " + std::string(word) + ' ' + quoted(name));
+	}
+	const auto turn_text = [](const ObjectVector& r) {
+		return r[0] == 0 && r[2] == 0 ? "yaw " + number_text(r[1]) : "rot " + number_text(r[0]) + ' ' + number_text(r[1]) + ' ' + number_text(r[2]);
+	};
+	std::vector<Token> tokens;
+	std::size_t insert = text.size(); // Where a line of its own would go: before the first action, whose lines go on to the end.
+	for (std::size_t start = 0; start < text.size();) {
+		const std::size_t end = std::min(text.find('\n', start), text.size());
+		const std::string_view line = text.substr(start, end - start);
+		const bool read = !split(line, tokens) && !tokens.empty() && !tokens[0].quoted;
+		if (read && tokens[0].text == "action") {
+			insert = start;
+			// The empty lines and comments before it are the action's.
+			while (insert > 0) {
+				const std::size_t before = insert > 1 ? text.rfind('\n', insert - 2) : std::string_view::npos;
+				const std::size_t from = before == std::string_view::npos ? 0 : before + 1;
+				if (split(text.substr(from, insert - 1 - from), tokens) || !tokens.empty()) {
+					break;
+				}
+				insert = from;
+			}
+			break;
+		}
+		if (!read || tokens.size() < 2 || tokens[0].text != word || tokens[1].quoted || tokens[1].text != name) {
+			start = end + 1;
+			continue;
+		}
+		struct Change {
+			std::size_t begin, end;
+			std::string text;
+		};
+		std::vector<Change> changes;
+		const auto number = [&](std::size_t i, double value, double steps) {
+			double was = 0;
+			// A number that is the same but for the rounding stays as the person wrote it.
+			if (i < tokens.size() && !(read_number(tokens[i].text, was) && std::abs(std::round(was * steps) / steps - value) < 1e-9)) {
+				changes.push_back({tokens[i].begin, tokens[i].end, number_text(value)});
+			}
+		};
+		std::size_t after_at = 0;
+		bool turned = false;
+		for (std::size_t i = 2; i < tokens.size() && !(tokens[i].text == "when" && !tokens[i].quoted); ++i) {
+			if (tokens[i].text == "at" && i + 3 < tokens.size() && !after_at) {
+				for (std::size_t k = 0; k < 3; ++k) {
+					number(i + 1 + k, spot.at[k], 1000);
+				}
+				after_at = tokens[i + 3].end;
+				i += 3;
+			} else if (tokens[i].text == "on") {
+				++i;
+			} else if (tokens[i].text == "yaw" && i + 1 < tokens.size()) {
+				turned = true;
+				if (spot.rotation && (*spot.rotation)[0] == 0 && (*spot.rotation)[2] == 0) {
+					number(i + 1, (*spot.rotation)[1], 10);
+				} else if (spot.rotation) {
+					changes.push_back({tokens[i].begin, tokens[i + 1].end, turn_text(*spot.rotation)});
+				}
+				++i;
+			} else if (tokens[i].text == "rot" && i + 3 < tokens.size()) {
+				turned = true;
+				for (std::size_t k = 0; spot.rotation && k < 3; ++k) {
+					number(i + 1 + k, (*spot.rotation)[k], 10);
+				}
+				i += 3;
+			}
+		}
+		if (!after_at) {
+			return fail(ErrorCode::ParseError, "the line of the " + std::string(word) + ' ' + quoted(name) + " cannot be read");
+		}
+		if (!turned && spot.rotation) {
+			changes.push_back({after_at, after_at, ' ' + turn_text(*spot.rotation)});
+		}
+		std::ranges::sort(changes, {}, &Change::begin);
+		std::string now;
+		std::size_t at = 0;
+		for (const Change& change : changes) {
+			now += line.substr(at, change.begin - at);
+			now += change.text;
+			at = change.end;
+		}
+		// The comment behind it keeps its column.
+		const std::size_t last = tokens.back().end;
+		const std::size_t comment = line.find('#', last);
+		if (comment != std::string_view::npos && line.substr(last, comment - last).find('\t') == std::string_view::npos && !changes.empty()) {
+			now += line.substr(at, last - at);
+			now.append(now.size() < comment ? comment - now.size() : 1, ' ');
+			at = comment;
+		}
+		now += line.substr(at);
+		return std::string(text.substr(0, start)) + now + std::string(text.substr(end));
+	}
+	// From the file it is based on: said here again, with the rest of what that says.
+	ObjectData only;
+	if (point) {
+		only.points.push_back(*point);
+		only.points[0].at = spot.at;
+		if (spot.rotation) {
+			only.points[0].rotation = spot.rotation;
+		}
+	} else {
+		only.places.push_back(*its);
+		only.places[0].at = spot.at;
+		if (spot.rotation) {
+			only.places[0].rotation = spot.rotation;
+		}
+	}
+	const std::string all = write_object(only);
+	const std::size_t from = all.find('\n' + std::string(word) + ' ');
+	const std::size_t to_end = from == std::string::npos ? from : all.find('\n', from + 1);
+	if (from == std::string::npos) {
+		return fail(ErrorCode::Internal, "the " + std::string(word) + ' ' + quoted(name) + " cannot be written");
+	}
+	const bool crlf = text.find("\r\n") != std::string_view::npos;
+	const std::string ending = crlf ? "\r\n" : "\n";
+	std::string line = all.substr(from + 1, to_end == std::string::npos ? to_end : to_end - from - 1) + ending;
+	if (insert > 0 && text[insert - 1] != '\n') {
+		line = ending + line;
+	}
+	return std::string(text.substr(0, insert)) + line + std::string(text.substr(insert));
+}
+
 } // namespace engine::assets

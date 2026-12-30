@@ -36,6 +36,7 @@ Closing the main window asks about unsaved changes. Closing the black console wi
 | **Material Editor** | Change the material selected in the Asset Browser |
 | **Effect Editor** | Change the particle effect selected in the Asset Browser |
 | **Animation** | Preview, scrub and mark the selected animator's clips. Closed until **Window > Animation** opens it, and it floats |
+| **Interactions** | See what can be done with the selected object and where one stands, sits and reaches, preview each action, and make an object interactive. Closed until **Window > Interactions** opens it, beside the Inspector |
 | **Asset Browser** | Import, find and use models, images, materials and HDR images |
 | **Message Log** | Read what the editor has told you, filtered by severity |
 | **Console** | Type commands and change settings |
@@ -443,6 +444,46 @@ it back to its animator. Its own collider sits out while it lies, and a shot pus
 **Play > Drop Debris** drops eight pieces that look like the selected entity from above it. Debris bounces and piles up, and goes
 two seconds after it settles, or after ten seconds; there are at most 64 pieces at once (a new piece past that replaces
 the oldest, with no message), and Stop takes them away.
+
+## Make things usable
+
+A chair to sit on, a drawer, a switch, a folder to carry: such a thing has an **object file** (`.object`), a text that says what can be
+done with it and where. Many objects of a scene may share one file, and a change in it is a change to all of them, in every scene.
+[INTERACTIONS.md](INTERACTIONS.md) says how to write one from nothing; here is what the editor does.
+
+**From a model, without typing a number:**
+
+1. Select the model and open **Window > Interactions**. Press **Something to Sit On**, **Something to Carry** or **A Switch**. That
+   makes an object file named after it, with its points placed by the model's size. The model's front has to be its +Z. A model that is
+   scaled the same in all directions is fine; one that is stretched has to be put into a group first (`Ctrl+G`), and the group made interactive.
+2. Press **Preview** beside an action. The scene's character does it in the picture, without Play: **Run** plays it, the slider and the
+   buttons under it go to a moment. Nothing in the scene changes, and **Close Preview** shows it as it is.
+3. Click a point in the list or in the picture and drag its arrows. The preview follows the hand. `W` moves a point, `E` turns it,
+   `Esc` during the drag puts it back. From above (`Alt+J`) it is easiest to place where one stands.
+
+| In the picture | Is |
+|---|---|
+| A green ring with an arrow | Where one stands, and which way one looks |
+| A blue figure | Where the body is kept, sitting or standing |
+| An orange dot | Where a hand goes |
+| A yellow dot | Where the eyes of a first person are, or what one looks at to choose the object |
+| A box | A place where something can be put |
+
+What is wrong stands in yellow beside the action or point it is about, a moment after the last change: a hand that does not get there,
+a place to stand inside a wall. With nothing selected the panel lists the scene's objects.
+
+- **A drag of a point changes its line in the file,** and saves it at once. The rest of the file, comments too, stays as it is. It is one
+  undo step like any other. If something else has changed that point since, undo leaves it alone and says so.
+- **Undo of the three buttons** takes the component off the model and leaves the new object file in the Asset Browser, as with any new
+  asset. Pressing a button again makes another file, such as `chair_2.object`; delete the one you do not want.
+- **Create > Place Object...** puts an object into the scene from its file, with the models and colliders its parts name, in one step.
+  Dragging the file from the Asset Browser does the same. A file that names no model gives an object with nothing to see yet.
+- **In the Inspector,** *Interactive Object* has the file, the **Key** that scripts and other objects call it by, and the state it starts
+  with, or "The same as" a state of another object: a lamp that follows its switch. **Add Component** adds one.
+- **Open File** shows the text in the Script Editor. A text with a mistake is not saved, and the line is named.
+- **While the game runs** a changed file counts from the next tick, whether the change came from here or from another program. Whoever uses
+  such an object is let go first. A file with a mistake changes nothing. What the panel says is wrong goes away as the file is
+  mended. Undo waits for Stop.
 
 ## Light the scene
 

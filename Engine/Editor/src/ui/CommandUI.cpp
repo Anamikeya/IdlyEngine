@@ -211,21 +211,22 @@ void EditorUI::bind_commands() {
         const auto meta = selected_asset_meta();
         if (meta->type == assets::AssetType::Effect) report(session.assign_effect(session.selection(), selected_asset), "Effect assigned to the selected entity");
         else if (meta->type == assets::AssetType::Script) report(session.assign_script(session.selection(), selected_asset), "Script assigned to the selected entity");
+        else if (meta->type == assets::AssetType::Object) report(session.assign_object(session.selection(), selected_asset), "Object file given to the selected entity");
         else if (meta->type == assets::AssetType::AnimGraph) report(session.assign_graph(session.selection(), selected_asset), "Animation graph given to the selected entity's Animator");
         else report(meta->type == assets::AssetType::Material ? session.assign_material(session.selection(), selected_asset) : session.assign_asset(session.selection(), selected_asset), "Asset assigned to the selected entity");
-    }, [this, selected_asset_meta] { const auto meta = selected_asset_meta(); return meta && session.selection() && meta->type != assets::AssetType::Environment && meta->type != assets::AssetType::Object; });
+    }, [this, selected_asset_meta] { const auto meta = selected_asset_meta(); return meta && session.selection() && meta->type != assets::AssetType::Environment; });
     bind("Asset.AddToScene", [this] { report(session.place_asset(selected_asset), "Added to the scene"); }, [selected_asset_meta] {
         const auto meta = selected_asset_meta();
-        return meta && (meta->type == assets::AssetType::Mesh || meta->type == assets::AssetType::Effect);
+        return meta && (meta->type == assets::AssetType::Mesh || meta->type == assets::AssetType::Effect || meta->type == assets::AssetType::Object);
     });
     bind("Asset.Edit", [this, selected_asset_meta] {
         if (selected_asset_meta()->type == assets::AssetType::Effect) { show_effect = true; ImGui::SetWindowFocus("Effect Editor"); }
-        else if (selected_asset_meta()->type == assets::AssetType::Script || selected_asset_meta()->type == assets::AssetType::AnimGraph) open_script(selected_asset);
+        else if (selected_asset_meta()->type == assets::AssetType::Script || selected_asset_meta()->type == assets::AssetType::AnimGraph || selected_asset_meta()->type == assets::AssetType::Object) open_script(selected_asset);
         else { show_material = true; ImGui::SetWindowFocus("Material Editor"); }
     }, [selected_asset_meta] {
         const auto meta = selected_asset_meta();
         return meta && (meta->type == assets::AssetType::Material || meta->type == assets::AssetType::Effect || meta->type == assets::AssetType::Script ||
-                        meta->type == assets::AssetType::AnimGraph);
+                        meta->type == assets::AssetType::AnimGraph || meta->type == assets::AssetType::Object);
     });
     bind("Script.Save", [this] { save_open_script(); }, [this] { return script_edit.text != nullptr; });
     bind("Script.OpenExternal", [this] { open_script_externally(); }, [this] { return !script_edit.id.is_null(); });
@@ -282,6 +283,7 @@ void EditorUI::bind_commands() {
         if (chosen != catalogue.end() && chosen->type == assets::AssetType::Effect) c.emitter->effect = {chosen->id.value, chosen->path};
         spawn("Particle Emitter", std::move(c), {{0,1,0}, {}, {1,1,1}});
     });
+    bind("Create.PlaceObject", [this] { place_object_prompt = true; });
     bind("Create.Floor", [this] {
         Components floor{MeshComponent{BuiltinMesh::Plane}, {}, {}};
         floor.colliders = {fitted_collider(BuiltinMesh::Plane)};
@@ -403,6 +405,7 @@ void EditorUI::bind_commands() {
     panel("Window.ScriptEditor", show_script);
     bind("Window.Animation", [this] { show_animation = !show_animation; focus_animation = show_animation; }, {}, [this] { return show_animation; });
     bind("Window.Horde", [this] { show_horde = !show_horde; focus_horde = show_horde; }, {}, [this] { return show_horde; });
+    bind("Window.Interactions", [this] { show_interactions = !show_interactions; focus_interactions = show_interactions; }, {}, [this] { return show_interactions; });
     bind("Window.ScriptPerformance", [this] { show_script_profile = !show_script_profile; focus_script_profile = show_script_profile; }, {}, [this] { return show_script_profile; });
     bind("Window.ScriptPerformanceRecent", [this] { script_profile.set_recent(!script_profile.recent()); }, [this] { return show_script_profile; }, [this] { return script_profile.recent(); });
     bind("Window.ScriptDebugger", [this] { show_debugger = !show_debugger; focus_debugger = show_debugger; }, {}, [this] { return show_debugger; });
@@ -413,7 +416,7 @@ void EditorUI::bind_commands() {
     bind("Window.SaveLayout", [this] { layout_prompt = true; }, [this] { return !config_folder.empty(); });
     bind("Window.ResetLayout", [this] {
         show_toolbar = show_hierarchy = show_inspector = show_lighting = show_material = show_assets = show_console = show_message_log = show_effect = true;
-        show_animation = show_script = show_horde = show_script_profile = show_debugger = false;
+        show_animation = show_script = show_horde = show_script_profile = show_debugger = show_interactions = false;
         layout_reset_requested = true;
     });
 }
@@ -554,7 +557,7 @@ void EditorUI::main_menu() {
     const bool open_window = ImGui::BeginMenu("Window");
     mark("Menu.Window");
     if (open_window) {
-        for (const auto *id : {"Window.Toolbar", "Window.Hierarchy", "Window.Inspector", "Window.Lighting", "Window.MaterialEditor", "Window.AssetBrowser", "Window.Console", "Window.MessageLog", "Window.Horde", "Window.ScriptPerformance", "Window.ScriptDebugger", "Window.UndoHistory", "Window.KeyboardShortcuts"}) command_item(id);
+        for (const auto *id : {"Window.Toolbar", "Window.Hierarchy", "Window.Inspector", "Window.Lighting", "Window.MaterialEditor", "Window.AssetBrowser", "Window.Console", "Window.MessageLog", "Window.Horde", "Window.Interactions", "Window.ScriptPerformance", "Window.ScriptDebugger", "Window.UndoHistory", "Window.KeyboardShortcuts"}) command_item(id);
         ImGui::Separator();
         for (const auto *id : {"Assets.ToggleDrawer", "Palette.Commands", "Palette.QuickOpen", "Console.Toggle"}) command_item(id);
         ImGui::Separator();
@@ -853,7 +856,7 @@ std::string EditorUI::log_fields() const {
            " primary_scale=" + primary_scale + " primary_rot=" + primary_rot +
            " gizmo_typed=" + (gizmo_entry.active() ? gizmo_entry.text() : std::string("-")) + " tooltip=" + tooltip_for_log(shown_tooltip) +
            " thumbnails=" + std::to_string(std::ranges::count_if(thumbnails, [this](const auto &entry) { return renderer.thumbnail(entry.first.value).texture != 0; })) +
-           " selected_asset=" + assets::to_string(selected_asset) + scene_fields() + effect_fields() + animation_fields() + ragdoll_fields() + script_fields() + horde_fields() + script_profile_fields() + script_debug_fields();
+           " selected_asset=" + assets::to_string(selected_asset) + scene_fields() + effect_fields() + animation_fields() + ragdoll_fields() + script_fields() + horde_fields() + script_profile_fields() + script_debug_fields() + interaction_fields();
 }
 // The open scene and the scene dialogs, for real-input runs (Milestone 9, slice 0). Spaces in names become '|'.
 std::string EditorUI::horde_fields() const {
@@ -1061,7 +1064,7 @@ void EditorUI::cheat_sheet_overlay() {
     }
     ImGui::End();
 }
-std::array<bool *, EditorUI::panel_keys.size()> EditorUI::panel_flags() { return {&show_toolbar, &show_hierarchy, &show_inspector, &show_lighting, &show_material, &show_assets, &show_console, &show_message_log, &show_effect, &show_animation, &show_script, &show_horde, &show_script_profile, &show_debugger}; }
+std::array<bool *, EditorUI::panel_keys.size()> EditorUI::panel_flags() { return {&show_toolbar, &show_hierarchy, &show_inspector, &show_lighting, &show_material, &show_assets, &show_console, &show_message_log, &show_effect, &show_animation, &show_script, &show_horde, &show_script_profile, &show_debugger, &show_interactions}; }
 void EditorUI::layout_dialog() {
     if (std::exchange(layout_prompt, false)) ImGui::OpenPopup("Save layout");
     if (!ImGui::BeginPopupModal("Save layout", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;

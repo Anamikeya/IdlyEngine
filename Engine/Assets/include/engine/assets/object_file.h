@@ -283,4 +283,18 @@ enum class ObjectPathUse : std::uint8_t { BasedOn, PartModel, PageImage };
 [[nodiscard]] std::string rewrite_object_paths(
 	std::string_view text, const std::function<std::string(ObjectPathUse use, const std::string& path)>& path);
 
+// Where a point or a place is: metres and degrees on its part. No rotation: it does not say one.
+struct ObjectSpot {
+	ObjectVector at{};
+	std::optional<ObjectVector> rotation;
+	friend bool operator==(const ObjectSpot&, const ObjectSpot&) = default;
+};
+// To the millimetre and the tenth of a degree, as set_object_spot() writes it.
+[[nodiscard]] ObjectSpot rounded(const ObjectSpot& spot) noexcept;
+// The text with a point, or else a place, put elsewhere: only the numbers of its line are others, rounded, and those that stay the
+// same stay as they are written. Comments, spaces and all other lines stay, and a comment behind the line stays in its column
+// while there is room. `object` is what the text reads as: a point that comes from the file it is based on gets a line of its own
+// here. A rotation of nothing leaves what the line says of it.
+Result<std::string> set_object_spot(std::string_view text, const ObjectData& object, std::string_view name, const ObjectSpot& spot, bool place = false);
+
 } // namespace engine::assets

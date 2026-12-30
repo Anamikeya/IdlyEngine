@@ -727,6 +727,7 @@ void EditorUI::inspector() {
             ImGui::PopStyleColor();
         }
     script_section();
+    interact_section();
     behavior_sections();
     // ---- Adding ----
     ImGui::Spacing();
@@ -763,6 +764,14 @@ void EditorUI::inspector() {
                 return commands::SetScript{r.id, added};
             });
         }
+        const bool add_interact = ImGui::MenuItem("Interactive Object", nullptr, false, any_missing([](const EntityRecord &r) { return r.components.interact.has_value(); }));
+        ImGui::SetItemTooltip("What a person in the game can do with it: sit on it, open it, carry it.");
+        mark("Details.Add.InteractiveObject");
+        if (add_interact)
+            details_add("Interactive Object", [](const EntityRecord &r) -> std::optional<commands::Command> {
+                if (r.components.interact) return std::nullopt;
+                return commands::SetInteract{r.id, InteractComponent{}};
+            });
         if (ImGui::MenuItem("Particle Emitter", nullptr, false, any_missing([](const EntityRecord &r) { return r.components.emitter.has_value(); })))
             details_add("Particle Emitter", [](const EntityRecord &r) -> std::optional<commands::Command> { if (r.components.emitter) return std::nullopt; return commands::SetParticleEmitter{r.id, ParticleEmitterComponent{}}; });
         const bool add_animator = ImGui::MenuItem("Animator", nullptr, false, any_missing([](const EntityRecord &r) { return r.components.animator.has_value(); }));

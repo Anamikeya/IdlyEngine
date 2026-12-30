@@ -501,7 +501,7 @@ bool runs_while_stopped(std::string_view id) {
         "Gizmo.Move", "Gizmo.Rotate", "Gizmo.Scale", "Gizmo.Cycle", "Gizmo.ToggleSpace", "Snap.ToggleGrid", "Snap.ToggleRotation", "Snap.ToggleScale",
         "Snap.GridSmaller", "Snap.GridLarger", "Window.UndoHistory", "Window.Toolbar", "Window.Hierarchy", "Window.Inspector", "Window.Lighting",
         "Window.MaterialEditor", "Window.EffectEditor", "Window.ScriptEditor", "Window.Animation", "Window.AssetBrowser", "Window.Console", "Window.MessageLog",
-        "Window.Horde", "Window.ScriptPerformance", "Window.ScriptPerformanceRecent", "Window.ScriptDebugger",
+        "Window.Horde", "Window.Interactions", "Window.ScriptPerformance", "Window.ScriptPerformanceRecent", "Window.ScriptDebugger",
     };
     return allowed.contains(id) || id.starts_with("Bookmark.Go");
 }

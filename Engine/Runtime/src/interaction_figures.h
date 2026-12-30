@@ -23,8 +23,8 @@ class InteractionFigures {
 public:
     InteractionFigures(PlaySession &run, GameContent &content);
     ~InteractionFigures();
-    // Grips that the scene's characters cannot reach from where they stand for them, a text each.
-    std::vector<std::string> check();
+    // Grips that the scene's characters cannot reach from where they stand for them.
+    std::vector<gameplay::InteractionProblem> check();
     // After physics and before the animators are posed.
     void tick();
     // Left, right: the foot of somebody who is held stands where it was set down, and is not on a step or off the floor.

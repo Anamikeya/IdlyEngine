@@ -222,6 +222,8 @@ std::shared_ptr<const assets::ObjectData> GameContent::object(const AssetRef &re
     const auto meta = asset_meta(ref);
     if (!meta) return reason("it is not in the asset folder");
     if (meta->type != assets::AssetType::Object) return reason("it is not an object file (.object)");
+    if (object_draft)
+        if (auto draft = object_draft(meta->id)) return draft;
     auto loaded = database_->load_object(meta->id);
     if (!loaded) return reason(loaded.error().message);
     return loaded.value().data;

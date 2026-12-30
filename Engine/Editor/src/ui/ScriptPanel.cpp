@@ -41,6 +41,25 @@ int graph_line(const std::string &message) {
     while (digit < message.size() && digit < at + 14 && std::isdigit(static_cast<unsigned char>(message[digit]))) line = line * 10 + (message[digit++] - '0');
     return digit < message.size() && message[digit] == ':' ? line : 0;
 }
+const TextEditor::Language *object_language() {
+    static const TextEditor::Language language = [] {
+        TextEditor::Language l = *TextEditor::Language::Lua();
+        l.name = "Object file";
+        l.singleLineComment = "#";
+        l.commentLevelStart = nullptr;
+        l.commentLevelEnd = nullptr;
+        l.hasSingleQuotedStrings = false;
+        l.stringLevelStart = nullptr;
+        l.stringLevelEnd = nullptr;
+        l.stringEscape = 0;
+        l.keywords = {"ENGINE_OBJECT", "based_on", "name", "character", "state", "part", "pose", "show", "point", "place", "carry", "size", "tag", "page", "action", "kind", "when", "from",
+                      "uses", "first", "stand", "exit", "hold", "posture", "reach", "enter", "loop", "leave", "hand", "set", "after", "take", "put", "read", "say", "at", "rot", "yaw", "on",
+                      "time", "upper_body", "arm", "leg", "mirror"};
+        l.identifiers.clear();
+        return l;
+    }();
+    return &language;
+}
 // The graph format's words in the keyword color, '#' comments and quoted clip names as in Lua.
 const TextEditor::Language *graph_language() {
     static const TextEditor::Language language = [] {
@@ -91,7 +110,7 @@ bool launch(const std::string &command) {
 std::string EditorUI::script_label(assets::AssetId id) const {
     const auto catalogue = session.assets();
     const auto meta = std::ranges::find(catalogue, id, &assets::AssetMetadata::id);
-    if (meta != catalogue.end() && meta->type == assets::AssetType::AnimGraph) return meta->path;
+    if (meta != catalogue.end() && (meta->type == assets::AssetType::AnimGraph || meta->type == assets::AssetType::Object)) return meta->path;
     return session.package_name_of(id);
 }
 
@@ -104,9 +123,10 @@ bool EditorUI::load_script_text(assets::AssetId id) {
     e = ScriptEdit{};
     e.id = id;
     const auto catalogue = session.assets();
-    e.graph = std::ranges::any_of(catalogue, [&](const assets::AssetMetadata &m) { return m.id == id && m.type == assets::AssetType::AnimGraph; });
+    e.graph = std::ranges::any_of(catalogue, [&](const assets::AssetMetadata &m) { return m.id == id && (m.type == assets::AssetType::AnimGraph || m.type == assets::AssetType::Object); });
+    e.object = std::ranges::any_of(catalogue, [&](const assets::AssetMetadata &m) { return m.id == id && m.type == assets::AssetType::Object; });
     e.text = std::make_unique<TextEditor>();
-    e.text->SetLanguage(e.graph ? graph_language() : TextEditor::Language::Lua());
+    e.text->SetLanguage(e.object ? object_language() : e.graph ? graph_language() : TextEditor::Language::Lua());
     e.text->SetTabSize(4);
     // The widget skips a closing bracket it added only when it is typed at once: typing "f(x)" would give "f(x))".
     e.text->SetCompletePairedGlyphs(false);
@@ -132,7 +152,7 @@ void EditorUI::save_open_script() {
     auto &e = script_edit;
     if (!e.text) return;
     const auto script_name = script_label(e.id);
-    const char *done = e.graph ? (playing() ? "Animation graph saved: the animators using it start it again" : "Animation graph saved")
+    const char *done = e.object ? (playing() ? "Object file saved: the game uses it from its next tick" : "Object file saved") : e.graph ? (playing() ? "Animation graph saved: the animators using it start it again" : "Animation graph saved")
                                : (stopped() ? "Script saved: the running scripts use it once the stopped tick has ended" : playing() ? "Script saved: the running scripts use it now" : "Script saved");
     if (!report(session.save_script(e.id, e.text->GetText()), done)) return;
     e.saved_undo = e.text->GetUndoIndex();
@@ -204,10 +224,10 @@ void EditorUI::script_editor() {
     const bool open = begin_panel("Script Editor", "Script Editor", context::script_editor, &show_script);
     const auto catalogue = session.assets();
     const auto meta = std::ranges::find_if(catalogue, [&](const assets::AssetMetadata &m) {
-        return m.id == e.id && (m.type == assets::AssetType::Script || m.type == assets::AssetType::AnimGraph);
+        return m.id == e.id && (m.type == assets::AssetType::Script || m.type == assets::AssetType::AnimGraph || m.type == assets::AssetType::Object);
     });
     if (!open || meta == catalogue.end() || !e.text) {
-        if (open) ImGui::TextWrapped("Open a script or an animation graph to edit it: double-click one in the Asset Browser, or press Edit Script in Details. New script there makes one.");
+        if (open) ImGui::TextWrapped("Open a script, an animation graph or an object file to edit it: double-click one in the Asset Browser, or press Edit Script in Details. New script there makes one.");
         ImGui::End();
         return;
     }
@@ -292,7 +312,11 @@ void EditorUI::script_editor() {
     }
     if (project_changed || (undo != e.checked_undo && ImGui::GetTime() - e.edited_at > 0.4)) {
         e.checked_undo = undo;
-        if (e.graph) {
+        if (e.object) {
+            const auto checked = session.check_object(e.id, e.text->GetText());
+            if (checked) { e.object_check = checked.value(); e.problem.clear(); e.problem_line = 0; }
+            else { e.problem = checked.error().message; e.problem_line = graph_line(e.problem); }
+        } else if (e.graph) {
             const auto checked = session.check_graph(e.text->GetText());
             if (checked) { e.graph_check = checked.value(); e.problem.clear(); e.problem_line = 0; }
             else { e.problem = checked.error().message; e.problem_line = graph_line(e.problem); }
@@ -307,6 +331,11 @@ void EditorUI::script_editor() {
             for (const auto &finding : e.checked.findings) e.finding_rows.push_back(script_finding_row(finding));
         }
         e.markers_stale = true;
+    }
+    if (e.object && e.object_check) {
+        const auto &o = *e.object_check;
+        ImGui::TextDisabled("%s: %zu states, %zu points, %zu places, %zu actions. The Interactions panel shows them on the selected object.", o.name.c_str(), o.states.size(), o.points.size(), o.places.size(), o.actions.size());
+        mark("Script.Object");
     }
     if (e.graph && e.graph_check) {
         const auto &g = e.graph_check->graph;

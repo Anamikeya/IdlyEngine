@@ -82,6 +82,15 @@ struct InteractionEvent {
 };
 [[nodiscard]] const char* to_string(InteractionEvent::What what) noexcept; // "begin", "loop", "end", "cancelled", "state".
 
+// Something wrong with a scene's object, or that went wrong with it.
+struct InteractionProblem {
+	EntityId entity = 0; // 0: of none in particular.
+	std::string name;    // The entity's.
+	std::string what;    // "it has a state or a place and no key, so nothing about it is remembered"
+	bool lasts = false;  // How the scene and its files are, which a changed file may mend; else something that happened.
+	[[nodiscard]] std::string text() const { return entity ? "Interactions: '" + name + "': " + what : "Interactions: " + what; }
+};
+
 struct InteractionSetup {
 	std::string scene; // The scene's name in what is remembered: "Scenes/room", without `.scene`.
 	// The object or character file a reference names; null with the reason in `problem`.
@@ -314,6 +323,15 @@ public:
 	[[nodiscard]] std::optional<InteractionLook> look(EntityId actor) const;
 	// What is wrong with the scene's objects, each once, newest last: found at the start, and as things are used.
 	[[nodiscard]] std::vector<std::string> take_problems();
+	[[nodiscard]] std::vector<InteractionProblem> take_findings(); // The same, with whose they are.
+	// Those that last and are so now: files that change are looked at again, and what they have mended is no longer among these.
+	[[nodiscard]] const std::vector<InteractionProblem>& lasting_findings() const;
+	// Object files may read differently now (an editor's, slice 5a): the next tick asks InteractionSetup::object for each again, and
+	// goes by those that do. Whoever uses such an object, or whose own character file it is, is let go as if the object had been
+	// removed; what is held stays in the hand while the file has a `carry hand`. Its parts are at once where its states have them. A
+	// state keeps its value while the file has it; else it goes to the scene's or the file's first one, which is a problem and an
+	// event. A file that cannot be read now changes nothing and is a problem.
+	void files_changed();
 
 	// ---- For pictures ----
 	// False for a part that its `show` lines do not have drawn now, and for all under it: nor do they light, or throw particles.

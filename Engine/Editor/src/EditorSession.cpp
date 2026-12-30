@@ -257,6 +257,10 @@ EditorSession::EditorSession() : debugger_([this](const scripting::DebugStop &) 
         const auto found = effect_drafts_.find(id);
         return found == effect_drafts_.end() ? nullptr : &found->second;
     };
+    content_.object_draft = [this](assets::AssetId id) -> std::shared_ptr<const assets::ObjectData> {
+        const auto found = object_drafts_.find(id);
+        return found == object_drafts_.end() ? nullptr : found->second;
+    };
 }
 EditorSession::~EditorSession() {
     if (script_stop()) replace_run(nullptr); // Nothing may be lost on the stopped stack; on_stop runs as for Stop.
@@ -748,6 +752,12 @@ Result<commands::Receipt> EditorSession::undo() {
     }
     if (step.events)
         if (auto saved = content_.database()->set_clip_events(step.events->id, step.events->before); !saved) return saved.error();
+    if (step.object)
+        if (auto saved = apply_object_edit(*step.object, false); !saved) {
+            // It would be in the way of every older step for good.
+            if (saved.error().code == ErrorCode::Conflict) undo_steps_.pop_back();
+            return saved.error();
+        }
     if (step.folders) { set_folders(step.folders->before); store_view_state(); }
     if (step.document) { document_ = step.document->before; std::swap(filed_instances_, step.document->filed); }
     redo_steps_.push_back(std::move(step));
@@ -777,6 +787,11 @@ Result<commands::Receipt> EditorSession::redo() {
     }
     if (step.events)
         if (auto saved = content_.database()->set_clip_events(step.events->id, step.events->after); !saved) return saved.error();
+    if (step.object)
+        if (auto saved = apply_object_edit(*step.object, true); !saved) {
+            if (saved.error().code == ErrorCode::Conflict) redo_steps_.pop_back();
+            return saved.error();
+        }
     if (step.folders) { set_folders(step.folders->after); store_view_state(); }
     if (step.document) { document_ = step.document->after; std::swap(filed_instances_, step.document->filed); }
     undo_steps_.push_back(std::move(step));
@@ -2162,6 +2177,18 @@ Result<renderer::Frame> EditorSession::frame(double aspect) {
     // Poses, ragdolls, the horde and emitters between the ticks too (Milestone 11), as the player draws them.
     const auto drawn = frame_view();
     auto parts = runtime::scene_parts(drawn, entities, options, problem);
+    if (!play_ && !stand_ins_.empty()) {
+        for (auto &binding : parts.meshes)
+            if (const auto as = stand_ins_.find(binding.entity); as != stand_ins_.end()) {
+                binding.visible = binding.visible && as->second.shown;
+                binding.world = as->second.world;
+                binding.pose = as->second.pose;
+            }
+        std::erase_if(parts.lights, [&](const auto &light) {
+            const auto as = stand_ins_.find(light.entity);
+            return as != stand_ins_.end() && !as->second.shown;
+        });
+    }
     if (play_ && play_->game()) {
         play_->horde_drawing().options = horde_draw_options;
         play_->horde_drawing().add(parts, drawn, *play_->game(), problem, play_->interpolation_alpha());
@@ -2384,6 +2411,10 @@ void EditorSession::update(std::chrono::nanoseconds elapsed) {
     if (play_ && play_->scripts() && elapsed.count() > 0 && (script_watch_ += elapsed) >= std::chrono::milliseconds(500)) {
         script_watch_ = {};
         reload_changed_scripts();
+    }
+    if (elapsed.count() > 0 && !script_stop() && (object_watch_ += elapsed) >= std::chrono::milliseconds(500)) {
+        object_watch_ = {};
+        watch_object_files();
     }
     if (!play_ || script_stop() || play_->paused() || elapsed.count() <= 0) return;
     const auto before = play_->ticks();
@@ -2892,8 +2923,14 @@ Result<void> EditorSession::open_project(const std::filesystem::path &root) {
     // Material and effect edits belong to the old project's files.
     material_drafts_.clear();
     effect_drafts_.clear();
-    std::erase_if(undo_steps_, [](const HistoryStep &step) { return step.material.has_value() || step.effect.has_value() || step.events.has_value(); });
-    std::erase_if(redo_steps_, [](const HistoryStep &step) { return step.material.has_value() || step.effect.has_value() || step.events.has_value(); });
+    object_drafts_.clear();
+    object_times_.clear();
+    spot_drag_.reset();
+    stand_ins_.clear();
+    ++objects_revision_;
+    const auto of_an_asset = [](const HistoryStep &step) { return step.material.has_value() || step.effect.has_value() || step.events.has_value() || step.object.has_value(); };
+    std::erase_if(undo_steps_, of_an_asset);
+    std::erase_if(redo_steps_, of_an_asset);
     edit_particles_ = effects::ParticleSystem(1);
     edit_animation_ = animation::AnimationSystem();
     edit_graph_issues_.clear();
@@ -3140,6 +3177,7 @@ Result<void> EditorSession::rescan_assets() {
     if (!content_.database()) return open_project(project_);
     if (auto scanned = content_.database()->scan(); !scanned) return scanned.error();
     content_.forget_resolved();
+    object_files_changed();
     return {};
 }
 Result<void> EditorSession::reload_asset(assets::AssetId id) {
@@ -3147,6 +3185,7 @@ Result<void> EditorSession::reload_asset(assets::AssetId id) {
     if (!content_.database()) return fail(ErrorCode::NotFound, "No asset folder");
     auto reloaded = content_.database()->reload(id);
     content_.forget_resolved();
+    object_files_changed(); // A model or an image may be what one names.
     return reloaded;
 }
 std::vector<assets::AssetMetadata> EditorSession::assets() const { return content_.database() ? content_.database()->assets() : std::vector<assets::AssetMetadata>{}; }
@@ -3186,7 +3225,7 @@ Result<commands::Receipt> EditorSession::place_asset_at(assets::AssetId asset, c
         if (result) selection_.set(result.value().created.front());
         return result;
     }
-    if (meta->type == assets::AssetType::Object) return fail(ErrorCode::InvalidArgument, meta->path + " is an object file; the editor cannot place one yet");
+    if (meta->type == assets::AssetType::Object) return place_object_at(asset, point);
     if (meta->type != assets::AssetType::Mesh) return fail(ErrorCode::InvalidArgument, meta->path + " is not a model or an effect; assign it to an entity instead");
     const AssetRef ref = reference(*meta);
     const auto data = model(ref);
@@ -3754,7 +3793,7 @@ void EditorSession::note_recent_script_error(const scripting::ScriptError &error
 std::vector<scripting::ScriptError> EditorSession::take_script_errors() { return std::exchange(script_errors_, {}); }
 std::filesystem::path EditorSession::script_file(assets::AssetId id) const {
     const auto meta = content_.database() ? content_.database()->find(id) : std::nullopt;
-    if (!meta || (meta->type != assets::AssetType::Script && meta->type != assets::AssetType::AnimGraph)) return {};
+    if (!meta || (meta->type != assets::AssetType::Script && meta->type != assets::AssetType::AnimGraph && meta->type != assets::AssetType::Object)) return {};
     return asset_folder() / utf8_file(meta->path);
 }
 Result<std::string> EditorSession::script_text(assets::AssetId id) const {
@@ -3773,6 +3812,7 @@ Result<void> EditorSession::save_script(assets::AssetId id, std::string_view tex
         content_.forget_resolved();
         return saved;
     }
+    if (meta && meta->type == assets::AssetType::Object) return save_object(id, text);
     if (text.size() > scripting::max_script_bytes) return fail(ErrorCode::InvalidArgument, "A script is at most 1 MB");
     if (auto written = write_text_file(file, std::string(text)); !written) return written;
     if (play_ && play_->scripts()) reload_changed_scripts();

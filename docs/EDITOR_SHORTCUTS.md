@@ -86,6 +86,7 @@ in the Script Editor's text also Ctrl+S, which saves the script, and the script 
 | Falling Sphere |  | Global | `Create.FallingSphere` |
 | Floor |  | Global | `Create.Floor` |
 | Particle Emitter |  | Global | `Create.ParticleEmitter` |
+| Place Object... |  | Global | `Create.PlaceObject` |
 | Child Empty |  | Outliner | `Create.ChildEmpty` |
 | Child Cube |  | Outliner | `Create.ChildCube` |
 | Child Sphere |  | Outliner | `Create.ChildSphere` |
@@ -208,6 +209,7 @@ in the Script Editor's text also Ctrl+S, which saves the script, and the script 
 | Console |  | Global | `Window.Console` |
 | Message Log |  | Global | `Window.MessageLog` |
 | Horde |  | Global | `Window.Horde` |
+| Interactions |  | Global | `Window.Interactions` |
 | Script Performance |  | Global | `Window.ScriptPerformance` |
 | Script Performance: Last 5 Seconds |  | Global | `Window.ScriptPerformanceRecent` |
 | Script Debugger |  | Global | `Window.ScriptDebugger` |

@@ -10,7 +10,7 @@ GameNetworkingSockets (GNS). All content is plain text, so code can read and wri
 
 Milestones run in order; the current one is Milestone 14, interactions: sitting, opening, taking and
 reading in one room, and compressed textures (`docs/MILESTONE_14_PLAN.md`; all slices are approved; 0 to 1c, T1 to T3 and
-2a to 4 are built, its section 11 says how far it is). The
+2a to 5a are built, its section 11 says how far it is). The
 last one merged is Milestone 13 (tools for scripts: what they cost, a checker, a step debugger).
 Reports `docs/MILESTONE_<N>_REPORT.md` say what was done and what was not.
 
@@ -33,7 +33,7 @@ Reports `docs/MILESTONE_<N>_REPORT.md` say what was done and what was not.
 | `Engine/Runtime` | `play_session.h` (a running game, shared by the editor's Play and the player; `Options::before_interactions` lets a host ask for actions in a tick, today only the proof's change of view; `chooser()` is what the player can use; `shown()` is what an object's state hides), `src/interaction_figures.h` (draws what `Interactions` decides: clips, palms, feet; nothing in the game reads it), `transform_history.h` (render interpolation: frames drawn between the last two ticks), `project_settings.h` (`Game.project`), `project_templates.h` (new projects, with what `Templates/Starter` gives them) |
 | `Engine/Package` | Cooking (`cook.h`) and Package Project (`package.h`): `<Game>.exe` + `<Game>.pak`; `script_names.h`, a project's names as the script checker needs them, also the actions, states and keys of its object files and scenes |
 | `Engine/Player` | `engine_player.exe`, the standalone player (`docs/PLAYER.md`); script tests (`script_test.h`, `docs/SCRIPT_TESTS.md`); `interaction_proof.cpp`, the change of view of Milestone 14's proof |
-| `Engine/Editor` | `engine_editor.exe`; `EditorSession` (no window, testable) in `include/engine/editor`, panels in `src/ui`. Panels only draw: what they show comes from classes testable without a window (`ScriptProfileView`, `ScriptCheckView`, `ScriptDebugView`). `TickFiber.hpp` runs a tick on its own stack while the debugger is armed |
+| `Engine/Editor` | `engine_editor.exe`; `EditorSession` (no window, testable) in `include/engine/editor`, panels in `src/ui`. Panels only draw: what they show comes from classes testable without a window (`ScriptProfileView`, `ScriptCheckView`, `ScriptDebugView`, `InteractionView`: points, findings and the preview of object files, Milestone 14). `TickFiber.hpp` runs a tick on its own stack while the debugger is armed |
 | `Engine/Networking` | `engine::networking` (transports, connection manager, replication, LAN beacon); `engine::networking_gns` when GNS is on |
 | `Engine/Remote` | `engine::remote`: what programs outside the engine read (Milestone 10): JSON (writer, strict reader), PNG encoding, JSON-RPC, the MCP tool table, the named pipe and discovery files; `engine_mcp.exe`, the MCP relay (`docs/MCP.md`); `engine::guide` (`guide.h`), what the tool `guide` answers, built from `docs/guide/` and `docs/lua/engine.lua` and not in the player. Tests in `Tests/Remote`; the editor's end (`RemoteTools.hpp`) in `Tests/Editor/editor_remote_tests.cpp` |
 | `Engine/OnlineServices` | `engine::online_services`: identity interface, `NullOnlineService` only |
@@ -268,6 +268,9 @@ before a report; PowerShell `Set-Content`/`>` rewrite them, so use the Edit and 
   one of the two lists of `editor_debug_tests` (works or refused while stopped), and in `RemoteTools::call` if it changes
   something and should still work; a new command that only looks goes in `runs_while_stopped` (`RemoteTools.cpp`).
   Breakpoints have an owner, `Person` or `Agent`; a person's are kept in `breakpoints.txt` of their settings folder.
+- An object file is changed through `EditorSession` too (`save_object`, `begin_spot_drag`; `src/EditorObjects.cpp`): one undo step in the same history, saved at once. The preview of an action
+  is `set_stand_ins()`, drawn in place of entities and never in the scene; `try_out()` runs a copy of a scene without touching the session (Milestone 14, slice 5a).
+- ImGuizmo gets its matrices from `EditorUI::gizmo_camera()`: with OpenGL's depth a drag in an orthographic view goes 1000 m off.
 - Shortcut contexts are asked in the order of `context_stack()`: the debugger's keys come before the viewport's when the
   Script Editor or the Script Debugger has the keyboard.
 - A new panel's key goes at the end of `EditorUI::panel_keys`, in the order of `panel_flags()`.
@@ -277,7 +280,7 @@ before a report; PowerShell `Set-Content`/`>` rewrite them, so use the Edit and 
   `--screenshot <file.ppm>` (with `--screenshot-frame <n>`, `--select <entity name>` and `--select-instance <index>` of a set, `--panel <panel title>`,
   `--panel-size <width> <height>` with `--panel`, `--open-script <path in Assets>[:<line>]`,
   `--break-at "<script>:<line>[ if <condition>]"` repeatable, `--ui-steps <file>` (tests, with `--hidden` and `--ui-map`:
-  clicks and keys given to ImGui alone, `UiSteps.hpp`; no substitute for real input),
+  clicks, drags and keys given to ImGui alone, `run <command id>` and `capture <file.ppm>`, `UiSteps.hpp`; no substitute for real input),
   `--run <command id>` repeatable, e.g. `Window.Horde`; `--run` works in a timed run too), `--game-log <file>`, `--perf-log <file>`,
   `--perf-run <seconds>` (needs `--scene` and `--perf-log`; `--perf-scripts` also records what scripts cost), `--ui-map <file>`, `--dump-shortcuts <file>`,
   `--package <project> <folder>` (no window), `--smoke`, `--render-test <folder>`, `--horde-skinned <n>`,

@@ -221,6 +221,12 @@ public:
     // game in slow motion (updates in a row dropped time: see slow_updates_before_warning). Each is among issues() too, so
     // hosts that log issues log them; hosts that show only some issues (the editor) show these.
     const std::vector<std::string> &warnings() const { return warnings_; }
+    // What is wrong with the scene's interactive objects now, then what went wrong with them, with whose it is (Milestone 14, slice 5a).
+    // What a changed file mends is taken out; issues() has each as it was found and keeps it. Another revision: they were looked at again.
+    const std::vector<gameplay::InteractionProblem> &interaction_findings() const { return interaction_findings_; }
+    std::uint64_t interaction_findings_revision() const { return interaction_findings_revision_; }
+    // Object files of the content may read differently now: the next tick takes them in (Interactions::files_changed).
+    void object_files_changed();
     // Clip events crossed since the last take, oldest first.
     std::vector<animation::AnimationEvent> take_events() { return std::exchange(heard_, {}); }
 
@@ -289,6 +295,11 @@ private:
     std::unique_ptr<gameplay::InteractionChooser> chooser_;
     bool interact_taken_ = false, next_taken_ = false, put_down_taken_ = false; // The key was the chooser's when it went down.
     void start_interactions();
+    // Interactions' findings to issues(); `grips`: also the hands that do not get to what they grip.
+    void note_interaction_findings(bool grips);
+    std::vector<gameplay::InteractionProblem> interaction_findings_, grip_findings_, interaction_events_;
+    std::uint64_t interaction_findings_revision_ = 0;
+    bool files_changed_ = false;
     std::vector<std::string> warnings_;
     void warn(std::string warning);
     // Ticks' end: says once a run that the horde was full or clip events were dropped.

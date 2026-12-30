@@ -255,7 +255,7 @@ The object's own lines, before its first action:
 - `name "<text>"`, required (or the base's).
 - `state <name> <value> <value>...`: 2 to 8 values.
 - `part <name> "<child>" [model "<path>"] [collide <box, hull or none>]`: the entity of that name under this one, at any depth,
-  but not under another interactive object. `self` is the entity itself. Model and collider are for placing one from nothing.
+  but not under another interactive object. `self` is the entity itself. Model and collider are for placing one from nothing (the editor's `Create > Place Object`).
 - `pose <part> <state> <value> at <x y z> [rot <x y z>] [time <seconds>]` and `show <part> <state> <value>`: one state moves a
   part and one state shows it.
   `at` and `rot` are a shift and a turn from where the scene has the part, along the part's own axes there, in its scale; a value without a `pose` is that place. A part turns the shorter

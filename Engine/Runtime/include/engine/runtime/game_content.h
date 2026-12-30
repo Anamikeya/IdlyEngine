@@ -42,6 +42,7 @@ public:
     // A material or effect being edited, which wins over its file; the editor sets these, a game leaves them empty.
     std::function<const assets::MaterialData *(assets::AssetId)> material_draft;
     std::function<const assets::EffectData *(assets::AssetId)> effect_draft;
+    std::function<std::shared_ptr<const assets::ObjectData>(assets::AssetId)> object_draft; // Null: none.
 
     // Forgets everything and mounts `folder` as /Game, cataloguing it when it exists. It may not exist yet.
     Result<void> open(const std::filesystem::path &folder);

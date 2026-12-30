@@ -83,13 +83,15 @@ void EditorUI::viewport() {
     const auto outline = game ? session.play_highlight().value_or(runtime::default_highlight) : runtime::default_highlight;
     renderer.set_outline_color(float(outline[0]), float(outline[1]), float(outline[2]));
     session.grid_spacing = snap.grid_size;
+    interactions.update(session, ImGui::GetTime(), show_interactions);
     auto snapshot = session.frame(double(size.x) / size.y);
     if (!snapshot) { log(snapshot.error().message); ImGui::End(); return; }
     frame = snapshot.value();
     ImGuizmo::SetDrawlist(ImGui::GetWindowDrawList()); ImGuizmo::SetRect(origin.x, origin.y, size.x, size.y);
     ImGuizmo::SetOrthographic(frame->camera.lens.orthographic_half_height > 0);
-    gizmo(origin, size);
-    const bool colliders_left_out = !game && !game_view && collider_outlines(origin, size); // All with Colliders on; else the selection's mesh and hull colliders.
+    const auto spot = !possessed() && !game_view ? spot_overlay(origin, size) : std::nullopt;
+    if (!spot_gizmo(origin, size)) gizmo(origin, size);
+    const bool colliders_left_out = !game && !game_view && !interactions.shown_preview() && collider_outlines(origin, size); // All with Colliders on; else the selection's mesh and hull colliders.
     if (session.view_flags.bones && !game && !game_view) bone_overlay(origin, size);
     if (session.view_flags.ragdolls && !game && !game_view) ragdoll_overlay(origin, size);
     if (show_markers && !playing() && !game_view) horde_guides_overlay(origin, size);
@@ -102,7 +104,10 @@ void EditorUI::viewport() {
     // inspected as before.
     if (!game && !game_input.captured && hovered && session.scripts_take_input() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
         game_input.capture(window);
+    } else if (camera_control.clicked() && !game && spot && !io.KeyCtrl) {
+        interactions.select_spot(spot);
     } else if (camera_control.clicked() && !game) {
+        interactions.select_spot(std::nullopt);
         const auto hit = marker ? EditorSession::Picked{marker, std::nullopt} : session.pick_object(*frame, (io.MousePos.x-origin.x) / size.x * 2-1, 1-(io.MousePos.y-origin.y) / size.y * 2);
         session.click(hit, io.KeyCtrl);
     }
@@ -307,6 +312,13 @@ void EditorUI::viewport_overlay(ImVec2 origin, ImVec2 size) {
     }
     overlay_hovered = ImGui::IsAnyItemHovered() || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
 }
+// ImGuizmo takes depth to run from 0 to 1 and starts its rays at 0. With OpenGL's -1 to 1 that is the middle of what an
+// orthographic view holds, below the scene: a thing dragged by its middle then went up or down as well.
+void EditorUI::gizmo_camera(float (&view)[16], float (&projection)[16]) const {
+    for (int i = 0; i < 16; ++i) { view[i] = float(frame->camera.view.matrix[i]); projection[i] = float(frame->camera.projection.matrix[i]); }
+    const auto &from = frame->camera.projection.matrix;
+    for (int column = 0; column < 4; ++column) projection[column * 4 + 2] = float((from[std::size_t(column * 4 + 2)] + from[std::size_t(column * 4 + 3)]) / 2);
+}
 void EditorUI::gizmo(ImVec2 origin, ImVec2 size) {
     const auto &io = ImGui::GetIO();
     // Where the selection is drawn: on its joint, when it is attached to one, and an instance where its set places it.
@@ -322,7 +334,7 @@ void EditorUI::gizmo(ImVec2 origin, ImVec2 size) {
         if (const auto center = project({world->matrix[12], world->matrix[13], world->matrix[14]}, origin, size))
             ui_map.mark("Gizmo.Center", {center->x - 1, center->y - 1}, {center->x + 1, center->y + 1});
     float view[16], projection[16];
-    for (int i = 0; i < 16; ++i) { view[i] = float(frame->camera.view.matrix[i]); projection[i] = float(frame->camera.projection.matrix[i]); }
+    gizmo_camera(view, projection);
     if (!gizmo_active) {
         for (int i = 0; i < 16; ++i) gizmo_matrix[i] = float(world->matrix[i]);
         gizmo_id = session.selection();

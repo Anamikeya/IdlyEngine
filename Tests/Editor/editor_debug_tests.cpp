@@ -1154,7 +1154,7 @@ ENGINE_TEST(command_run_at_a_stop_runs_only_what_looks)
 		"Viewport.ShowRagdolls", "Viewport.GameView", "Viewport.Maximize", "Viewport.Perspective", "Viewport.Front", "Viewport.Top", "Viewport.Side", "Viewport.Lit", "Gizmo.Move",
 		"Gizmo.Rotate", "Gizmo.Scale", "Gizmo.Cycle", "Gizmo.ToggleSpace", "Snap.ToggleGrid", "Snap.ToggleRotation", "Snap.ToggleScale", "Snap.GridSmaller", "Snap.GridLarger",
 		"Window.UndoHistory", "Window.Toolbar", "Window.Hierarchy", "Window.Inspector", "Window.Lighting", "Window.MaterialEditor", "Window.EffectEditor", "Window.ScriptEditor",
-		"Window.Animation", "Window.AssetBrowser", "Window.Console", "Window.MessageLog", "Window.Horde", "Window.ScriptPerformance", "Window.ScriptPerformanceRecent",
+		"Window.Animation", "Window.AssetBrowser", "Window.Console", "Window.MessageLog", "Window.Horde", "Window.Interactions", "Window.ScriptPerformance", "Window.ScriptPerformanceRecent",
 		"Window.ScriptDebugger", "Bookmark.Go0", "Bookmark.Go1", "Bookmark.Go2", "Bookmark.Go3", "Bookmark.Go4", "Bookmark.Go5", "Bookmark.Go6", "Bookmark.Go7", "Bookmark.Go8", "Bookmark.Go9"};
 	std::size_t running = 0, refused = 0;
 	for (const auto& command : registry.commands()) {
