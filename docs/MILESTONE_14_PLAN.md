@@ -1377,6 +1377,28 @@ Built and tested; **no game gets compressed textures yet**. Until 6b teaches the
 - **Tests:** 23 more (`package_tests` 17, `asset_tests` 5, `runtime_tests` 1) and `--textures` in the command-line test; all 1830 pass. No compiler warning on Windows or Android (built, not run on the phone). Of ten faults put in on purpose nine were noticed at once; the tenth, a picture used as colour and as mask sharing one file, has a test now. Four of the review's corrections taken out again (Cancel, the two halves of the refused model, `.Obj`) are noticed.
 - **Not tried:** the phone, a picture on the screen, an encoder on another processor. Old files in the cache are never cleared away; the folder can be deleted.
 
+### Slice 6b, 2026-12-30: drawing compressed textures
+
+Built and tested on the PC. **The phone was not connected** (looked for at the start, in the middle and at the end), so every phone line of the row and of 2.11 is pending, and no ASTC texture has been drawn by the engine yet: this PC's card reads none. Numbers, pictures and the steps for the phone: `docs/evidence/m14-textures/README.md`.
+
+- **The row's targets** (Ryzen 7 5800X, RTX 3080, 1080p, other programs at 7 to 13 % of the processor):
+  - The full room's textures within 5 % of 2.10: BC **260.0 MiB** on the card, measured (260; uncompressed 1,440). ASTC 194.0 MiB in the phone's pack (194), on the phone **pending**.
+  - The same picture after the renderer is made again: yes, by a test on the PC, with the same memory; on the phone pending.
+  - The budget of 2.11 on the phone, line by line: **pending: phone not connected**. The APK, the script and a table to fill in are ready for slice 8.
+- **No second copy:** what the full room keeps decoded in main memory falls from 1,089 to 9 MiB, the most the player uses from 2,108 to 211 MiB or a little more, the start from 2.7 to 1.7 s. A picture takes as long as before.
+- **The look:** captures of compressed against uncompressed packs differ by 0.23 to 0.83 of 255 on average, and by eye not at all; three times enlarged a grey floor has a faint speckle of BC1. Normal maps turn the same way and are lit from the same side, also held as a phone has them (x in red, y in alpha), which a test draws in BC3.
+- **Built:** `packed_texture.*` in `Engine/Assets`; the formats, mips and shared pictures in `DesktopRenderer.cpp`; `normalIn` in the two materials; `textures_problem()` in `Engine/Player`, asked by the player, `--headless --capture`, the Android host and both of Dead Signal's programs; `--compressed` in `generate_full_room.py`; `full_room_apk` with textures of full size.
+- **Settled where 2.10 left room:**
+  - `TextureData` has no block formats and mips in it, as the row has it, but the places in the pack. The renderer reads a file when it uploads it, and again after Home, so nothing is kept.
+  - One file is on the card once for each color space, however many models show it. `largest_assets()` names it for each of them, so its lines can add up to more than there is.
+  - The switch `player_draws_compressed_textures` and `CookOptions::undrawn` are gone rather than set: nothing would ever turn them off.
+  - A pack for the other kind of chip stops the player with a sentence that says how to package it again. A run that draws nothing plays it. One texture that is damaged or missing is white, and told of once. On a phone the sentence is drawn on the screen, by our own host and by Dead Signal's: until this slice **neither drew why a game could not start**, only the log had it and the screen stayed black. A test draws that screen on the PC; on a phone it has not been seen.
+  - A use that packing did not foresee gets the nearest picture, but never a normal map's: where only that is there, it is white and told of (before the review it stopped the renderer).
+  - `--checks` of the room's generator adds `still_room.scene` and `still_textures.scene`, where nothing moves, to photograph on the phone before and after another app, with the PC's captures beside them. The first script would have photographed a moving camera and no normal map.
+- **Tests:** 12 more (`instanced_drawing_tests` 6, `asset_tests` 3, `player_tests` 2, `package_tests` 1); all 1842 pass. 6a's test that a project with the line is packed as without it now asks that only such a project gets compressed textures. No compiler warning on Windows or Android. Of 14 faults put in on purpose 12 were noticed at once. The 13th, `--capture` not asking whether the pack fits the chip, is noticed since the test was made stricter, and so is the window not asking, a 15th. Not noticed: a change of `normalIn` left out of the comparison that decides what to set again. It does no harm, as another normal map is another texture, which is compared too.
+- **Without the line nothing changed:** seven captures by slice 1c's player and by this one, not one pixel different; the three games' packs have slice 0's SHA-256.
+- **Not tried:** everything on the phone; an AMD or Intel card. The phone's line for interactions has no app or scene yet that could measure it (slice 7 has the first).
+
 **Not checked while drafting:** everything marked reasoned; the seat, grip and point numbers of the examples (only the drawer's reach was worked out from the clips); the
 encoder's speed and quality; what is really inside the paid clip libraries, and whether the second library's joints have our mannequin's names; and
 the lines Milestone 13's debugger is changing now. (Slice 0 has since measured which formats the phone and the PC offer, what the outline costs on the phone and how much memory one app may use there, and slice 1b where the lean of `PickUp_Table` is: above.)

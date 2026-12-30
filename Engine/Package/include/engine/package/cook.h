@@ -37,12 +37,7 @@ struct CookOptions {
     // Whose graphics chip the textures are compressed for, in a project with the line `textures compressed`; None packs
     // them as they are. A project without the line is packed as it is, whatever this says.
     TextureTarget textures = TextureTarget::Bc;
-    // Compress them though no player draws them yet: for tests, and to measure. See player_draws_compressed_textures.
-    bool undrawn = false;
 };
-// Until the renderer reads compressed textures (Milestone 14, slice 6b) a project with the line is packed as one without
-// it, and the plan's notes say so: every pack that is made can be played.
-inline constexpr bool player_draws_compressed_textures = false;
 
 struct CookPlan {
     std::vector<assets::PackFile> files;  // What the pack holds, by its path there.

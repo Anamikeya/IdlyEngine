@@ -81,11 +81,12 @@ MemorySystem phone_memory()
 		[](void *block, std::size_t bytes) { munmap(block, bytes); }};
 }
 
-constexpr ImU32 white = IM_COL32(240, 244, 250, 255), dim = IM_COL32(190, 200, 215, 255);
+constexpr ImU32 white = IM_COL32(240, 244, 250, 255);
 
 struct Host {
 	android_app *app = nullptr;
 	fs::path storage;
+	std::optional<GameFiles> files; // What the game was opened from.
 	std::unique_ptr<PlayerGame> game;
 	std::unique_ptr<renderer::DesktopRenderer> renderer;
 	TouchInput touch;
@@ -402,9 +403,7 @@ void frame(Host &host)
 	const ImVec2 center{origin.x + size.x / 2, origin.y + size.y / 2};
 	std::optional<Choice> chosen;
 	if (!game) {
-		draw->AddRectFilled(origin, {origin.x + size.x, origin.y + size.y}, IM_COL32(12, 14, 20, 255));
-		hud_centered(draw, {center.x, center.y - 30 * unit}, 28 * unit, white, "The game could not start");
-		hud_centered(draw, {center.x, center.y + 10 * unit}, 14 * unit, dim, host.fatal.c_str(), size.x * 0.9f);
+		hud_problem(draw, origin, size, unit, host.fatal.c_str());
 	} else {
 		// The scene at a part of the window's size, stretched over it; the HUD and menus are drawn at full size.
 		host.renderer->resize_viewport(unsigned(std::lround(float(width) * host.graphics.scale)),
@@ -496,6 +495,11 @@ void frame(Host &host)
 		for (const auto &issue : host.renderer->take_issues()) {
 			warn(issue);
 		}
+	} else {
+		// Nothing but the message: an empty scene behind it.
+		static const renderer::ResourceRegistry nothing;
+		host.renderer->resize_viewport(16, 16);
+		drawn = host.renderer->render({}, nothing, ImGui::GetDrawData(), unsigned(width), unsigned(height));
 	}
 	if (drawn) {
 		++host.frames;
@@ -530,7 +534,15 @@ void make_renderer(Host &host)
 		host.renderer->set_antialiasing(host.graphics.msaa, host.graphics.fxaa);
 		info("Renderer started on a " + std::to_string(ANativeWindow_getWidth(host.app->window)) + "x" +
 			 std::to_string(ANativeWindow_getHeight(host.app->window)) + " window");
-		info("Compressed textures: " + renderer::describe(host.renderer->texture_formats()));
+		const auto takes = host.renderer->texture_formats();
+		info("Compressed textures: " + renderer::describe(takes));
+		if (host.game && host.files) {
+			if (auto problem = textures_problem(*host.files, takes); !problem.empty()) {
+				host.fatal = std::move(problem);
+				error(host.fatal);
+				host.game.reset();
+			}
+		}
 	} catch (const std::exception &e) {
 		host.fatal = std::string("The graphics could not start: ") + e.what();
 		error(host.fatal);
@@ -642,6 +654,7 @@ void android_main(android_app *app)
 			host.graphics = phone_graphics(app, files.value().settings.phone);
 			info(describe(host.graphics));
 			graphics_said = true;
+			host.files = files.value();
 			if (auto opened = PlayerGame::open(with_scene(std::move(files.value()), host.graphics.scene)); !opened) {
 				host.fatal = opened.error().message;
 			} else {
@@ -696,6 +709,9 @@ void android_main(android_app *app)
 		try {
 			frame(host);
 		} catch (const std::exception &e) {
+			if (!host.game) {
+				host.renderer.reset(); // Not even the message can be drawn: until the next window nothing is tried again.
+			}
 			host.fatal = std::string("The game stopped because of an error: ") + e.what();
 			error(host.fatal);
 			host.game.reset();

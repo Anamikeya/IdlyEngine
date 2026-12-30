@@ -27,6 +27,13 @@ void hud_centered(ImDrawList *draw, ImVec2 center, float size, ImU32 color, cons
     if (extent.x > width) { size *= width / extent.x; extent = measure(size, value); }
     hud_text(draw, {center.x - extent.x / 2, center.y - extent.y / 2}, size, color, value);
 }
+void hud_problem(ImDrawList *draw, ImVec2 origin, ImVec2 size, float unit, const char *problem) {
+    const float x = origin.x + size.x / 2, y = origin.y + size.y / 2, letters = 16 * unit, wide = size.x * 0.8f;
+    draw->AddRectFilled(origin, {origin.x + size.x, origin.y + size.y}, IM_COL32(12, 14, 20, 255));
+    hud_centered(draw, {x, y - 50 * unit}, 28 * unit, IM_COL32(240, 244, 250, 255), "The game could not start", wide);
+    const auto extent = ImGui::GetFont()->CalcTextSizeA(letters, FLT_MAX, wide, problem);
+    draw->AddText(ImGui::GetFont(), letters, {x - extent.x / 2, y - 20 * unit}, IM_COL32(190, 200, 214, 255), problem, nullptr, wide);
+}
 std::string hud_key(const gameplay::InputBindings &bindings, std::string_view action, bool gamepad) {
     const auto index = bindings.action_index(action);
     if (!index) return {};

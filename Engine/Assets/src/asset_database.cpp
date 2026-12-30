@@ -2,6 +2,7 @@
 
 #include "engine/assets/content_source.h"
 #include "engine/assets/importers.h"
+#include "engine/assets/packed_texture.h"
 #include "engine/assets/virtual_paths.h"
 
 #include <algorithm>
@@ -137,12 +138,50 @@ struct AssetDatabase::Impl {
 		}
 		const auto& b = bytes.value();
 		auto mesh = has_extension(meta.path, ".glb")
-			? import_glb(b, meta.settings, limits)
+			? import_glb(b, meta.settings, limits, [&](std::string_view file) -> Result<std::shared_ptr<const TextureData>> {
+				  auto found = packed(std::string(file));
+				  if (!found) {
+					  return found.error();
+				  }
+				  TextureData texture;
+				  texture.packed.fill(found.value());
+				  return std::make_shared<const TextureData>(std::move(texture));
+			  })
 			: import_obj(std::string_view(reinterpret_cast<const char*>(b.data()), b.size()), meta.settings, limits);
 		if (!mesh) {
 			return mesh.error();
 		}
 		return std::make_shared<const MeshData>(std::move(mesh.value()));
+	}
+
+	// A picture that packing took out of an asset, by its file in the pack. Read when it is drawn, not here.
+	Result<std::shared_ptr<const PackedTexture>> packed(std::string file) const
+	{
+		auto pack = source->whole();
+		if (!pack) {
+			return fail(ErrorCode::InvalidState, "its pictures were compressed when the game was packed, and can only be read from that pack");
+		}
+		return std::make_shared<const PackedTexture>(std::move(pack), std::move(file));
+	}
+
+	Result<std::shared_ptr<const TextureData>> import_texture_set(std::span<const std::uint8_t> bytes) const
+	{
+		const auto set = parse_texture_set(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+		if (!set) {
+			return set.error();
+		}
+		TextureData texture;
+		for (std::size_t use = 0; use < texture_uses; ++use) {
+			if (set.value().files[use].empty()) {
+				continue;
+			}
+			auto found = packed(set.value().files[use]);
+			if (!found) {
+				return found.error();
+			}
+			texture.packed[use] = std::move(found.value());
+		}
+		return std::make_shared<const TextureData>(std::move(texture));
 	}
 
 	Result<std::shared_ptr<const TextureData>> import_texture(const AssetMetadata& meta) const
@@ -151,9 +190,10 @@ struct AssetDatabase::Impl {
 		if (!bytes) {
 			return bytes.error();
 		}
-		auto texture = has_extension(meta.path, ".ppm")   ? import_ppm(bytes.value(), meta.settings, limits)
-			: has_extension(meta.path, ".tga") ? import_tga(bytes.value(), meta.settings, limits)
-											   : import_image(bytes.value(), meta.settings, limits);
+		if (is_texture_set(bytes.value())) {
+			return import_texture_set(bytes.value());
+		}
+		auto texture = import_image_file(meta.path, bytes.value(), meta.settings, limits);
 		if (!texture) {
 			return texture.error();
 		}
@@ -1395,9 +1435,7 @@ Result<PreparedImport> prepare_import(const fs::path& source, const ImportLimits
 	case AssetType::Object:
 		break; // Read once it is in the asset folder, where what it is based on is.
 	default: {
-		auto texture = has_extension(name, ".ppm")   ? import_ppm(bytes, {}, limits)
-			: has_extension(name, ".tga") ? import_tga(bytes, {}, limits)
-										  : import_image(bytes, {}, limits);
+		auto texture = import_image_file(name, bytes, {}, limits);
 		if (!texture) {
 			return failed(texture.error());
 		}

@@ -11,7 +11,8 @@
 //       text, "ENGINE_TEXTURE_SET 1", then a line "<use> <file of the pack>" for each use the game makes of the image.
 //
 // How a normal is held: x and y only; the shader makes z = sqrt(1 - x*x - y*y). ASTC has x in red, green and blue and y in
-// alpha; BC5 has x in red and y in green.
+// alpha; BC5 has x in red and y in green. BC3 would have them as ASTC: packing never makes one, but a test draws it, so that a PC
+// shows how a phone's normals are read.
 #include <engine/core/Result.hpp>
 
 #include <array>
@@ -40,7 +41,7 @@ enum class BlockFormat : std::uint8_t {
 	Astc6x6,
 	Astc8x8,
 	Bc1, // Without alpha.
-	Bc3, // Colour with alpha.
+	Bc3, // Colour with alpha (or a normal, in a test).
 	Bc5, // Normals only.
 };
 inline constexpr std::size_t block_formats = 7;

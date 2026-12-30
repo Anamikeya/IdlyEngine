@@ -11,7 +11,9 @@
 #include "touch_input.h"
 
 #include <engine/net/gns_transport.h>
+#include <engine/player/game_hud.h>
 #include <engine/renderer/DesktopRenderer.hpp>
+#include <engine/renderer/ResourceRegistry.hpp>
 
 #include <android/configuration.h>
 #include <android/log.h>
@@ -42,10 +44,11 @@ void error(const std::string &text) { __android_log_write(ANDROID_LOG_ERROR, tag
 struct Host {
 	android_app *activity = nullptr;
 	fs::path storage;
+	std::optional<engine::player::GameFiles> files; // What the game was opened from.
 	std::unique_ptr<App> app;
 	std::unique_ptr<engine::renderer::DesktopRenderer> renderer;
 	TouchInput touch;
-	std::string fatal;
+	std::string fatal; // Shown in place of the game when it cannot run.
 	float density = 2;
 	bool visible = false;
 	bool imgui = false;
@@ -148,14 +151,34 @@ void draw_controls(Host &host)
 	draw->AddText(font, size, {fx - text.x / 2, fy - text.y / 2}, IM_COL32(255, 245, 240, 235), "FIRE");
 }
 
+// In place of the game: why there is none.
+void show_problem(Host &host, int width, int height)
+{
+	auto &io = ImGui::GetIO();
+	io.DisplaySize = {static_cast<float>(width), static_cast<float>(height)};
+	io.DeltaTime = 1.0f / 60;
+	ImGui::NewFrame();
+	engine::player::hud_problem(ImGui::GetForegroundDrawList(), {0, 0}, io.DisplaySize, host.density, host.fatal.c_str());
+	ImGui::Render();
+	static const engine::renderer::ResourceRegistry nothing;
+	host.renderer->resize_viewport(16, 16); // An empty scene behind it.
+	if (!host.renderer->render({}, nothing, ImGui::GetDrawData(), static_cast<unsigned>(width), static_cast<unsigned>(height))) {
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+}
+
 void frame(Host &host)
 {
-	if (!host.renderer || !host.visible || !host.app) {
+	if (!host.renderer || !host.visible || (!host.app && host.fatal.empty())) {
 		return;
 	}
 	ANativeWindow *window = host.activity->window;
 	const int width = ANativeWindow_getWidth(window), height = ANativeWindow_getHeight(window);
 	if (width <= 0 || height <= 0) {
+		return;
+	}
+	if (!host.app) {
+		show_problem(host, width, height);
 		return;
 	}
 	const auto now = std::chrono::steady_clock::now();
@@ -249,6 +272,13 @@ void on_command(android_app *activity, std::int32_t command)
 				host.renderer->set_antialiasing(host.graphics.msaa, host.graphics.fxaa);
 				info("Renderer started on a " + std::to_string(ANativeWindow_getWidth(activity->window)) + "x" +
 					 std::to_string(ANativeWindow_getHeight(activity->window)) + " window");
+				if (host.app && host.files) {
+					if (auto problem = engine::player::textures_problem(*host.files, host.renderer->texture_formats()); !problem.empty()) {
+						host.fatal = std::move(problem);
+						error(host.fatal);
+						host.app.reset();
+					}
+				}
 			} catch (const std::exception &e) {
 				host.fatal = std::string("The graphics could not start: ") + e.what();
 				error(host.fatal);
@@ -361,6 +391,7 @@ void android_main(android_app *activity)
 			platform.make_transport = gns;
 			platform.quit = [&host] { ANativeActivity_finish(host.activity->activity); };
 			platform.log = [](const std::string &line) { info(line); };
+			host.files = files.value();
 			auto opened = App::open(std::move(files.value()), platform);
 			if (!opened) {
 				host.fatal = opened.error().message;
@@ -388,7 +419,7 @@ void android_main(android_app *activity)
 		for (;;) {
 			android_poll_source *source = nullptr;
 			int events = 0;
-			const int timeout = host.visible && host.renderer && host.app ? 0 : -1;
+			const int timeout = host.visible && host.renderer && (host.app || !host.fatal.empty()) ? 0 : -1;
 			if (ALooper_pollOnce(timeout, nullptr, &events, reinterpret_cast<void **>(&source)) < 0) {
 				break;
 			}
@@ -405,6 +436,9 @@ void android_main(android_app *activity)
 		try {
 			frame(host);
 		} catch (const std::exception &e) {
+			if (!host.app) {
+				host.renderer.reset(); // Not even the message can be drawn: until the next window nothing is tried again.
+			}
 			host.fatal = std::string("The game stopped because of an error: ") + e.what();
 			error(host.fatal);
 			host.app.reset();

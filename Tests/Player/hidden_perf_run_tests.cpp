@@ -5,6 +5,8 @@
 
 #include "child_process.h"
 
+#include <engine/assets/block_texture.h>
+#include <engine/assets/content_pack.h>
 #include <engine/player/user_settings.h>
 
 #include <filesystem>
@@ -151,5 +153,60 @@ ENGINE_TEST(a_hidden_run_times_the_pictures_asked_for)
 		ENGINE_CHECK_EQ(refused.exit_code, DWORD(1));
 		ENGINE_CHECK(refused.err.find("--time-pictures") != std::string::npos);
 	}
+	fs::remove_all(folder);
+}
+
+// A pack for phones on a PC (Milestone 14, slice 6b): it is not drawn wrong, a sentence says why. Every desktop's card reads BC, and
+// hardly any reads ASTC; one that does draws both, so the player is asked first.
+ENGINE_TEST(a_pack_for_phones_is_refused_where_it_would_be_drawn)
+{
+	const auto folder = fs::temp_directory_path() / "engine-player-pack-for-phones";
+	fs::remove_all(folder);
+	fs::create_directories(folder);
+	const auto bytes = [](const std::string& text) { return std::vector<std::uint8_t>(text.begin(), text.end()); };
+	for (const bool phone : {true, false}) {
+		engine::assets::BlockTexture one;
+		one.format = phone ? engine::assets::BlockFormat::Astc6x6 : engine::assets::BlockFormat::Bc3;
+		one.width = one.height = 1;
+		one.blocks.assign(16, 0);
+		ENGINE_REQUIRE(static_cast<bool>(engine::assets::write_pack(folder / (phone ? "phones.pak" : "pcs.pak"),
+			{{"Game.project", bytes("ENGINE_PROJECT 1\nname \"Chips\"\nstart_scene \"a.scene\"\n")},
+				{"a.scene", bytes("ENGINE_SCENE 8 2 1\nENTITY 1 0 \"Camera\" 0 1 5 0 0 0 1 1 1 1\nCOMPONENTS 1\nCAMERA 1 60 0.1 100 1\n")},
+				{"Textures/a.btex", engine::assets::write_block_texture(one)}})));
+	}
+	const auto play = [&](std::vector<std::wstring> arguments) {
+		auto run = engine::test::run_child(fs::path(ENGINE_PLAYER_EXE).wstring(), arguments, {}, [] {}, 50000);
+		ENGINE_REQUIRE(run.started && !run.timed_out);
+		return run;
+	};
+	const auto hidden = [&](const wchar_t* pack) {
+		return play({L"--pack", (folder / pack).wstring(), L"--user-dir", (folder / "user").wstring(), L"--hidden", L"--no-dialogs", L"--perf-run", L"20", L"--perf-ticks", L"5",
+			L"--perf-log", (folder / "perf.txt").wstring()});
+	};
+	const auto headless = [&](const wchar_t* pack, bool draw) {
+		std::vector<std::wstring> arguments{L"--headless", (folder / pack).wstring(), L"--ticks", L"3", L"--state", (folder / "state.json").wstring()};
+		if (draw) arguments.insert(arguments.end(), {L"--capture", (folder / "picture.png").wstring(), L"--capture-tick", L"2"});
+		return play(arguments);
+	};
+	const auto fits = hidden(L"pcs.pak");
+	if (fits.exit_code != 0) engine::test::report_failure(__FILE__, __LINE__, fits.err);
+	const auto log = text_of(folder / "perf.txt");
+	ENGINE_REQUIRE(log.find("texture_formats ASTC ") != std::string::npos);
+	const bool reads_astc = log.find("texture_formats ASTC yes") != std::string::npos;
+	ENGINE_CHECK_EQ(headless(L"pcs.pak", true).exit_code, 0u);
+	fs::remove(folder / "picture.png");
+
+	const std::string sentence = "This game was packaged for phones";
+	ENGINE_CHECK_EQ(headless(L"phones.pak", false).exit_code, 0u); // Nothing is drawn, so nothing is wrong with it.
+	const auto drawn = headless(L"phones.pak", true);
+	ENGINE_CHECK_EQ(drawn.exit_code == 0, reads_astc);
+	ENGINE_CHECK_EQ(drawn.err.find("--capture: " + sentence) == std::string::npos, reads_astc);
+	ENGINE_CHECK_EQ(fs::exists(folder / "picture.png"), reads_astc);
+	const auto window = hidden(L"phones.pak");
+	ENGINE_CHECK_EQ(window.exit_code == 0, reads_astc);
+	std::string logs = window.err;
+	for (const auto& file : fs::recursive_directory_iterator(folder / "user"))
+		if (file.is_regular_file()) logs += text_of(file.path());
+	ENGINE_CHECK_EQ(logs.find(sentence) == std::string::npos, reads_astc);
 	fs::remove_all(folder);
 }

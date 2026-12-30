@@ -621,7 +621,7 @@ words: package, pack, export, build, release, exe, ship, publish, distribute, an
 `package_scene` lines of `Game.project`, and the assets they use. Tests and guides stay out.
 
 It takes the files as saved. It first says what the script checker found; the exit code is 0 all the same. An empty folder, or one it packaged into before.
-The line `textures compressed` in `Game.project` has no effect yet but a warning: the player cannot draw compressed textures.
+The line `textures compressed` in `Game.project` makes textures take a quarter to a ninth of the graphics memory. The package then plays only on the kind of chip it was made for: `--textures bc` for PCs (without the switch too), `--textures astc` for phones; `--textures none` leaves them as they are.
 In the editor a person does it with **File > Package Project...**; there is no MCP tool for it. An Android app is built from the engine's sources, not by this command.
 
 ```powershell

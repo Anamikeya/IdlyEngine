@@ -568,6 +568,7 @@ int run_headless_player(const Arguments &args, const fs::path &exe, LogFile &log
     std::ostream &state = state_file.is_open() ? static_cast<std::ostream &>(state_file) : std::cout;
 
     options.aspect = double(args.capture_width) / double(args.capture_height);
+    const auto pack = files.value(); // For textures_problem(); the game takes the other.
     auto opened = PlayerGame::open(std::move(files.value()), false, args.interaction_proof ? std::make_shared<ProofKeys>() : nullptr);
     if (!opened) return failed(opened.error().message);
     auto &game = *opened.value();
@@ -579,6 +580,7 @@ int run_headless_player(const Arguments &args, const fs::path &exe, LogFile &log
     capture.touch = args.capture_touch;
     if (!args.capture.empty()) {
         if (auto started = capture.start(exe.parent_path()); !started) return failed(started.error().message);
+        if (const auto problem = textures_problem(pack, capture.renderer->texture_formats()); !problem.empty()) return failed("--capture: " + problem);
         capture.file = args.capture;
         if (const auto &c = game.settings().highlight) capture.renderer->set_outline_color(float((*c)[0]), float((*c)[1]), float((*c)[2]));
         if (args.capture_touch) game.set_highlight(false); // As the Android host.
@@ -709,6 +711,7 @@ int run_player(int argc, wchar_t **argv) {
             return fatal("The game's materials folder (" + path_text(exe_folder / "materials") + ") has no " + std::string(name) + ". Copy the whole folder the game came in.");
     }
 
+    const auto pack = files.value(); // For textures_problem(); the game takes the other.
     auto opened = PlayerGame::open(std::move(files.value()), !args.perf_log.empty(), // What scripts cost goes in the perf log alone.
                                    args.interaction_proof ? std::make_shared<ProofKeys>() : nullptr);
     if (!opened) return fatal(opened.error().message);
@@ -782,6 +785,7 @@ int run_player(int argc, wchar_t **argv) {
     } catch (const std::exception &e) {
         return fatal(std::string("The game's graphics could not start: ") + e.what() + ". Update the graphics driver, then start the game again.");
     }
+    if (const auto problem = textures_problem(pack, renderer->texture_formats()); !problem.empty()) return fatal(problem);
     renderer->set_vsync(settings.vsync);
     if (const auto &c = game.settings().highlight) renderer->set_outline_color(float((*c)[0]), float((*c)[1]), float((*c)[2]));
     GameInput input;

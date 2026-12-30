@@ -869,6 +869,11 @@ private:
 			if (!found) {
 				return found.error();
 			}
+			if (found.value()->srgb != srgb) {
+				auto same = *found.value();
+				same.srgb = srgb;
+				found = std::make_shared<const TextureData>(std::move(same));
+			}
 			mesh_.images.push_back(std::move(found.value()));
 			const int index = static_cast<int>(mesh_.images.size()) - 1;
 			images_.emplace(std::make_pair(&image, srgb), index);

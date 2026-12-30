@@ -283,6 +283,8 @@ enum class TextureFormat : std::uint8_t {
 	Rgba8,
 };
 
+class PackedTexture; // packed_texture.h
+
 // Rows top to bottom, 4 bytes per pixel, no padding.
 struct TextureData {
 	std::uint32_t width = 0;
@@ -290,6 +292,10 @@ struct TextureData {
 	TextureFormat format = TextureFormat::Rgba8;
 	bool srgb = true;
 	std::vector<std::uint8_t> pixels;
+	// An image of a game packed with compressed textures (Milestone 14, slice 6b): where each use of it lies in the pack, by
+	// TextureUse, null for a use the game does not make. There are no pixels then and no size. A model's picture has one use,
+	// and its file stands under all four.
+	std::array<std::shared_ptr<const PackedTexture>, 4> packed;
 };
 
 // Equirectangular radiance, width == 2 * height, rows top to bottom, 3 linear floats per pixel.

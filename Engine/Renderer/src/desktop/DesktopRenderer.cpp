@@ -2,6 +2,7 @@
 #include <engine/renderer/InstanceTiles.hpp>
 #include <engine/renderer/LevelsOfDetail.hpp>
 #include <engine/renderer/ResourceRegistry.hpp>
+#include <engine/assets/packed_texture.h>
 #include <engine/assets/skeleton.h>
 #include "FilamentUtilities.hpp"
 #include "ImGuiRenderer.hpp"
@@ -60,7 +61,7 @@ mat4 matrix(const WorldTransform &w) {
 float3 vec(const Vec3 &v) { return {float(v.x), float(v.y), float(v.z)}; }
 struct Vertex { float3 position; quatf tangent; float4 color; float2 uv; };
 struct Mesh { VertexBuffer *vertices = nullptr; IndexBuffer *indices = nullptr; uint32_t count = 0; Box bounds; std::size_t bytes = 0; };
-// The bytes of a texture on the GPU, by its format, all its mips and, for a cube, its six faces.
+// The bytes of a texture on the GPU that is not compressed, by its format, all its mips and, for a cube, its six faces.
 std::size_t bytes_of(const Texture *texture) {
     if (!texture) return 0;
     std::size_t texel = 4; // RGBA8, sRGB or not, R11F_G11F_B10F, R32F, and DEPTH24, which drivers keep in 4 bytes.
@@ -70,6 +71,42 @@ std::size_t bytes_of(const Texture *texture) {
     for (std::size_t level = 0; level < texture->getLevels(); ++level) texels += texture->getWidth(level) * texture->getHeight(level);
     return texels * texel * (texture->getTarget() == Texture::Sampler::SAMPLER_CUBEMAP ? 6 : 1);
 }
+// How Filament names a compressed texture's format.
+Texture::InternalFormat card_format(assets::BlockFormat format, bool srgb) {
+    using assets::BlockFormat;
+    using Format = Texture::InternalFormat;
+    switch (format) {
+    case BlockFormat::Astc4x4: return srgb ? Format::SRGB8_ALPHA8_ASTC_4x4 : Format::RGBA_ASTC_4x4;
+    case BlockFormat::Astc5x5: return srgb ? Format::SRGB8_ALPHA8_ASTC_5x5 : Format::RGBA_ASTC_5x5;
+    case BlockFormat::Astc6x6: return srgb ? Format::SRGB8_ALPHA8_ASTC_6x6 : Format::RGBA_ASTC_6x6;
+    case BlockFormat::Astc8x8: return srgb ? Format::SRGB8_ALPHA8_ASTC_8x8 : Format::RGBA_ASTC_8x8;
+    case BlockFormat::Bc1: return srgb ? Format::DXT1_SRGB : Format::DXT1_RGB;
+    case BlockFormat::Bc3: return srgb ? Format::DXT5_SRGBA : Format::DXT5_RGBA;
+    case BlockFormat::Bc5: break;
+    }
+    return Format::RED_GREEN_RGTC2; // Normals only, which are never colours.
+}
+Texture::CompressedType given_format(assets::BlockFormat format, bool srgb) {
+    using assets::BlockFormat;
+    using Type = Texture::CompressedType;
+    switch (format) {
+    case BlockFormat::Astc4x4: return srgb ? Type::SRGB8_ALPHA8_ASTC_4x4 : Type::RGBA_ASTC_4x4;
+    case BlockFormat::Astc5x5: return srgb ? Type::SRGB8_ALPHA8_ASTC_5x5 : Type::RGBA_ASTC_5x5;
+    case BlockFormat::Astc6x6: return srgb ? Type::SRGB8_ALPHA8_ASTC_6x6 : Type::RGBA_ASTC_6x6;
+    case BlockFormat::Astc8x8: return srgb ? Type::SRGB8_ALPHA8_ASTC_8x8 : Type::RGBA_ASTC_8x8;
+    case BlockFormat::Bc1: return srgb ? Type::DXT1_SRGB : Type::DXT1_RGB;
+    case BlockFormat::Bc3: return srgb ? Type::DXT5_SRGBA : Type::DXT5_RGBA;
+    case BlockFormat::Bc5: break;
+    }
+    return Type::RED_GREEN_RGTC2;
+}
+// Where a normal map has its x and y; the shader's `normalIn`.
+enum class NormalIn : int { Rgb = 0, RedAlpha = 1, RedGreen = 2 };
+// A texture to draw with, or none, and how to read it when it is a normal map.
+struct Picture { Texture *texture = nullptr; NormalIn normal_in = NormalIn::Rgb; };
+// A picture of the game's pack on the GPU, once in each color space however many models and materials show it. One that could
+// not be read or taken stays without a texture, so that it is tried and told of once.
+struct PackedPicture : Picture { std::size_t bytes = 0; std::shared_ptr<const assets::PackedTexture> source; };
 enum Slot : std::size_t { BaseColorSlot, MetallicRoughnessSlot, NormalSlot, OcclusionSlot, EmissiveSlot, SlotCount };
 constexpr std::array<const char *, SlotCount> slot_names{"baseColorMap", "metallicRoughnessMap", "normalMap", "occlusionMap", "emissiveMap"};
 // Everything a material instance is set to; compared to skip writes when nothing changed.
@@ -82,10 +119,11 @@ struct Parameters {
     AlphaMode alpha_mode = AlphaMode::Opaque;
     bool double_sided = false;
     std::array<Texture *, SlotCount> maps{}; // Null: the slot's fallback.
+    NormalIn normal_in = NormalIn::Rgb;
     bool operator==(const Parameters &o) const {
         return base_color == o.base_color && roughness == o.roughness && metallic == o.metallic && emissive == o.emissive &&
                normal_scale == o.normal_scale && occlusion_strength == o.occlusion_strength && alpha_cutoff == o.alpha_cutoff &&
-               uv_scale == o.uv_scale && alpha_mode == o.alpha_mode && double_sided == o.double_sided && maps == o.maps;
+               uv_scale == o.uv_scale && alpha_mode == o.alpha_mode && double_sided == o.double_sided && maps == o.maps && normal_in == o.normal_in;
     }
 };
 // A range of the index buffer with its own material. `own_material` parts (GLB) use the values here; others take
@@ -100,8 +138,9 @@ struct SkinVertex { ushort4 bones; float4 weights; };
 struct GpuMesh : Mesh {
     uint32_t generation = 1;
     std::vector<Part> parts;
-    std::vector<Texture *> images;
+    std::vector<Texture *> images; // Its own, from pixels.
     std::size_t image_bytes = 0;
+    std::vector<std::shared_ptr<PackedPicture>> packed; // Out of the pack, perhaps another model's too.
     // Levels of detail (Milestone 12, slice 3): the ranges of the index buffer that draw each, by part. The first is the
     // model itself; most meshes have no other. A level the next one always comes before is left out. `thresholds`: LevelsOfDetail.hpp, one for each level after the first.
     struct Level { std::vector<assets::IndexRange> parts; std::uint32_t triangles = 0; };
@@ -141,8 +180,20 @@ void first_level(GpuMesh &mesh) {
     mesh.levels.insert(mesh.levels.begin(), std::move(whole));
     mesh.longest = 2 * double(max(mesh.bounds.halfExtent));
 }
-// A standalone image, uploaded once per color space it is used in.
-struct GpuTexture { Texture *srgb = nullptr, *linear = nullptr; uint32_t generation = 0; std::size_t bytes = 0; };
+// A standalone image, uploaded once per color space it is used in; one from a pack of compressed textures is there by use.
+struct GpuTexture {
+    Texture *srgb = nullptr, *linear = nullptr;
+    uint32_t generation = 0;
+    std::size_t bytes = 0;
+    std::array<std::shared_ptr<PackedPicture>, assets::texture_uses> packed;
+};
+// What an asset's compressed pictures take, each counted once.
+template <typename Pictures> std::size_t packed_bytes(const Pictures &pictures) {
+    std::set<const PackedPicture *> seen;
+    std::size_t bytes = 0;
+    for (const auto &picture : pictures) if (picture && seen.insert(picture.get()).second) bytes += picture->bytes;
+    return bytes;
+}
 struct ParticleVertex { float3 position; float4 color; float2 uv; };
 // One particle batch on the GPU: a quad per particle, rewritten every frame. Capacity grows by doubling.
 struct GpuParticles {
@@ -491,13 +542,87 @@ struct DesktopRenderer::Impl {
     utils::Entity outline_object;
     float outline_width = 0;
 
-    // Null when the GPU cannot take the image; the caller falls back to white, so the asset still draws.
-    Texture *upload(const assets::TextureData &data, bool srgb) {
+    // The pictures of the pack that are on the GPU, by their pack, file and color space; swept once no asset holds one.
+    std::map<std::tuple<const assets::ContentSource *, std::string, bool>, std::shared_ptr<PackedPicture>> packed_pictures;
+    std::size_t blocks_under_way = 0; // Bytes handed to Filament since it was last waited for.
+
+    bool too_large(std::uint32_t width, std::uint32_t height) {
         const auto limit = Texture::getMaxTextureSize(*engine, Texture::Sampler::SAMPLER_2D);
-        if (data.width > limit || data.height > limit) {
-            issues.push_back("A " + std::to_string(data.width) + "x" + std::to_string(data.height) + " image exceeds the GPU limit of " + std::to_string(limit) + " and is shown white");
+        if (width <= limit && height <= limit) return false;
+        issues.push_back("A " + std::to_string(width) + "x" + std::to_string(height) + " image exceeds the GPU limit of " + std::to_string(limit) + " and is shown white");
+        return true;
+    }
+    // A compressed texture with the mips it came with. Null when the GPU cannot take it.
+    Texture *upload(assets::BlockTexture data, const std::string &file, bool srgb) {
+        if (too_large(data.width, data.height)) return nullptr;
+        const auto format = card_format(data.format, srgb);
+        if (!Texture::isTextureFormatSupported(*engine, format)) {
+            issues.push_back(file + " is compressed as " + assets::to_string(data.format) + ", which this graphics chip cannot read, and is shown white");
             return nullptr;
         }
+        // One copy in main memory, let go when the last level is with the driver.
+        struct Held { std::vector<std::uint8_t> blocks; std::atomic<std::size_t> levels; };
+        const auto levels = data.levels(); // Views, which stay where they are as the blocks move.
+        auto *held = new Held{std::move(data.blocks), levels.size()};
+        const auto let_go = [](void *, std::size_t, void *user) {
+            auto *of = static_cast<Held *>(user);
+            if (--of->levels == 0) delete of;
+        };
+        blocks_under_way += held->blocks.size();
+        auto *texture = Texture::Builder().width(data.width).height(data.height).levels(std::uint8_t(levels.size())).sampler(Texture::Sampler::SAMPLER_2D).format(format).build(*engine);
+        for (std::size_t i = 0; i < levels.size(); ++i) {
+            const auto &level = levels[i];
+            texture->setImage(*engine, i, 0, 0, level.width, level.height,
+                Texture::PixelBufferDescriptor(level.blocks.data(), level.blocks.size(), given_format(data.format, srgb), std::uint32_t(level.blocks.size()), let_go, held));
+        }
+        // A room is read in one go, and Filament would hold all of it until the driver has taken it.
+        constexpr std::size_t most_under_way = 32 << 20;
+        if (blocks_under_way >= most_under_way) {
+            engine->flushAndWait();
+            blocks_under_way = 0;
+        }
+        return texture;
+    }
+    // A picture of the pack, read and uploaded when no other asset has it on the GPU yet.
+    std::shared_ptr<PackedPicture> packed_picture(const std::shared_ptr<const assets::PackedTexture> &source, bool srgb) {
+        auto &known = packed_pictures[{source->pack(), source->file(), srgb}];
+        if (known) return known;
+        known = std::make_shared<PackedPicture>();
+        known->source = source;
+        auto content = source->read();
+        if (!content) {
+            issues.push_back(source->file() + " cannot be read and is shown white: " + content.error().message);
+        } else if (auto *blocks = std::get_if<assets::BlockTexture>(&content.value())) {
+            if (blocks->use == assets::TextureUse::Normal) known->normal_in = blocks->format == assets::BlockFormat::Bc5 ? NormalIn::RedGreen : NormalIn::RedAlpha;
+            const auto bytes = blocks->blocks.size();
+            known->texture = upload(std::move(*blocks), source->file(), srgb);
+            known->bytes = known->texture ? bytes : 0;
+        } else {
+            known->texture = upload(std::get<assets::TextureData>(content.value()), srgb);
+            known->bytes = bytes_of(known->texture);
+        }
+        return known;
+    }
+    // What a use shows of an image out of a pack, or null when the image holds its pixels. Without anything for this use (a normal
+    // map alone, asked for as a colour) it is white, kept by who asked so that it is told of once.
+    std::shared_ptr<PackedPicture> packed_image(const assets::TextureData &data, assets::TextureUse use, bool srgb) {
+        if (const auto source = assets::packed_for(data, use)) return packed_picture(source, srgb);
+        const auto other = std::ranges::find_if(data.packed, [](const auto &place) { return place != nullptr; });
+        if (other == data.packed.end()) return nullptr;
+        issues.push_back((*other)->file() + " was packed as a normal map only and is shown white where it is used as another picture");
+        return std::make_shared<PackedPicture>();
+    }
+    // Once nothing drawn has them and the assets that did are gone.
+    void sweep_packed_pictures() {
+        std::erase_if(packed_pictures, [&](const auto &entry) {
+            if (entry.second.use_count() > 1) return false;
+            destroy(entry.second->texture);
+            return true;
+        });
+    }
+    // Null when the GPU cannot take the image; the caller falls back to white, so the asset still draws.
+    Texture *upload(const assets::TextureData &data, bool srgb) {
+        if (too_large(data.width, data.height)) return nullptr;
         uint8_t levels = 1;
         for (auto size = std::max(data.width, data.height); size > 1; size /= 2) ++levels;
         auto *texture = Texture::Builder().width(data.width).height(data.height).levels(levels).sampler(Texture::Sampler::SAMPLER_2D)
@@ -569,11 +694,18 @@ struct DesktopRenderer::Impl {
             result.rest_palette = matrices(assets::skinning_palette(result.rig, assets::rest_pose(result.rig)));
         }
         result.bounds = box(data.bounds); // As it rests; a pose replaces it with the box of that pose.
+        std::vector<Picture> pictures; // As the parts name them.
         for (const auto &image : data.images) {
+            if (auto packed = packed_image(*image, image->srgb ? assets::TextureUse::Color : assets::TextureUse::Mask, image->srgb)) {
+                result.packed.push_back(std::move(packed));
+                pictures.push_back(*result.packed.back());
+                continue;
+            }
             result.images.push_back(upload(*image, image->srgb));
             result.image_bytes += bytes_of(result.images.back());
+            pictures.push_back({result.images.back()});
         }
-        const auto own_image = [&](int index) { return index >= 0 ? result.images.at(static_cast<std::size_t>(index)) : nullptr; };
+        const auto own_image = [&](int index) { return index >= 0 ? pictures.at(static_cast<std::size_t>(index)).texture : nullptr; };
         for (const auto &source : data.submeshes) {
             Part part{source.first_index, source.index_count, true, {}};
             const auto &m = source.material;
@@ -584,6 +716,7 @@ struct DesktopRenderer::Impl {
             part.own.alpha_cutoff = m.alpha_cutoff; part.own.double_sided = m.double_sided;
             part.own.alpha_mode = m.alpha_mode == assets::AlphaMode::Mask ? AlphaMode::Mask : m.alpha_mode == assets::AlphaMode::Blend ? AlphaMode::Blend : AlphaMode::Opaque;
             part.own.maps = {own_image(m.image), own_image(m.metallic_roughness_image), own_image(m.normal_image), own_image(m.occlusion_image), own_image(m.emissive_image)};
+            if (m.normal_image >= 0) part.own.normal_in = pictures.at(static_cast<std::size_t>(m.normal_image)).normal_in;
             result.parts.push_back(part);
         }
         if (result.parts.empty()) { Part whole; whole.count = result.count; result.parts = {whole}; }
@@ -599,19 +732,27 @@ struct DesktopRenderer::Impl {
         if (it != meshes.end()) { retired_meshes.push_back(std::move(it->second)); meshes.erase(it); }
         return &meshes.emplace(handle.index, upload(*data, handle.generation)).first->second;
     }
-    // The image of a handle in the color space a slot needs. Null for none, or for an image the registry no longer holds.
-    Texture *image(TextureHandle handle, bool srgb, const ResourceRegistry &registry, std::set<uint32_t> &used) {
-        if (!handle.index) return nullptr;
+    // The image of a handle as a slot uses it: a colour is sRGB, all else numbers. Null for none, or for an image the registry
+    // no longer holds.
+    Picture image(TextureHandle handle, assets::TextureUse use, const ResourceRegistry &registry, std::set<uint32_t> &used) {
+        if (!handle.index) return {};
         used.insert(handle.index);
         auto it = textures.find(handle.index);
         if (it != textures.end() && it->second.generation != handle.generation) {
             for (auto *texture : {it->second.srgb, it->second.linear}) if (texture) retired_textures.push_back(texture);
             textures.erase(it); it = textures.end();
         }
-        if (it == textures.end()) it = textures.emplace(handle.index, GpuTexture{nullptr, nullptr, handle.generation, 0}).first;
+        if (it == textures.end()) it = textures.emplace(handle.index, GpuTexture{nullptr, nullptr, handle.generation, 0, {}}).first;
+        if (const auto &packed = it->second.packed[std::size_t(use)]) return *packed;
+        const bool srgb = use == assets::TextureUse::Color;
         auto *&variant = srgb ? it->second.srgb : it->second.linear;
-        if (!variant) if (const auto data = registry.find(handle)) { variant = upload(*data, srgb); it->second.bytes += bytes_of(variant); }
-        return variant;
+        if (variant) return {variant};
+        const auto data = registry.find(handle);
+        if (!data) return {};
+        if (auto packed = packed_image(*data, use, srgb)) return *(it->second.packed[std::size_t(use)] = std::move(packed));
+        variant = upload(*data, srgb);
+        it->second.bytes += bytes_of(variant);
+        return {variant};
     }
     // What a part of an object looks like: part slot > object material > the part's own > the Surface.
     Parameters parameters(const RenderObject &object, const Part &part, std::uint32_t index, const ResourceRegistry &registry, std::set<uint32_t> &used) {
@@ -627,11 +768,13 @@ struct DesktopRenderer::Impl {
             p.normal_scale = float(desc->normal_scale); p.occlusion_strength = float(desc->occlusion_strength);
             p.alpha_cutoff = float(desc->alpha_cutoff); p.alpha_mode = desc->alpha_mode; p.double_sided = desc->double_sided;
             p.uv_scale = float2{float(desc->uv_scale_u), float(desc->uv_scale_v)} * object_uv;
-            p.maps[BaseColorSlot] = image(desc->base_color_map, true, registry, used);
-            p.maps[MetallicRoughnessSlot] = image(desc->metallic_roughness_map, false, registry, used);
-            p.maps[NormalSlot] = image(desc->normal_map, false, registry, used);
-            p.maps[OcclusionSlot] = image(desc->occlusion_map, false, registry, used);
-            p.maps[EmissiveSlot] = image(desc->emissive_map, true, registry, used);
+            p.maps[BaseColorSlot] = image(desc->base_color_map, assets::TextureUse::Color, registry, used).texture;
+            p.maps[MetallicRoughnessSlot] = image(desc->metallic_roughness_map, assets::TextureUse::Mask, registry, used).texture;
+            const Picture normal = image(desc->normal_map, assets::TextureUse::Normal, registry, used);
+            p.maps[NormalSlot] = normal.texture;
+            p.normal_in = normal.normal_in;
+            p.maps[OcclusionSlot] = image(desc->occlusion_map, assets::TextureUse::Mask, registry, used).texture;
+            p.maps[EmissiveSlot] = image(desc->emissive_map, assets::TextureUse::Color, registry, used).texture;
         } else if (part.own_material) {
             p = part.own;
             p.base_color = {p.base_color.rgb * tint, p.base_color.a};
@@ -642,7 +785,7 @@ struct DesktopRenderer::Impl {
             p.double_sided = object.surface.double_sided;
             p.uv_scale = object_uv;
         }
-        if (auto *override_image = image(object.surface.texture, true, registry, used)) p.maps[BaseColorSlot] = override_image;
+        if (auto *override_image = image(object.surface.texture, assets::TextureUse::Color, registry, used).texture) p.maps[BaseColorSlot] = override_image;
         return p;
     }
     void apply(MaterialInstance &m, const Parameters &p, const Parameters *before) {
@@ -653,6 +796,9 @@ struct DesktopRenderer::Impl {
         if (!before || before->normal_scale != p.normal_scale) m.setParameter("normalScale", p.normal_scale);
         if (!before || before->occlusion_strength != p.occlusion_strength) m.setParameter("occlusionStrength", p.occlusion_strength);
         if (!before || !(before->uv_scale == p.uv_scale)) m.setParameter("uvScale", p.uv_scale);
+        // A slot without a map takes the fallback, which has all three. (`maps` says null for it.)
+        const auto normal_in = [](const Parameters &of) { return int(of.maps[NormalSlot] ? of.normal_in : NormalIn::Rgb); };
+        if (!before || normal_in(*before) != normal_in(p)) m.setParameter("normalIn", normal_in(p));
         if (!before || before->double_sided != p.double_sided) {
             m.setDoubleSided(p.double_sided);
             m.setCullingMode(p.double_sided ? MaterialInstance::CullingMode::NONE : MaterialInstance::CullingMode::BACK);
@@ -1027,6 +1173,7 @@ struct DesktopRenderer::Impl {
         engine->destroy(target); engine->destroy(color); engine->destroy(depth);
         for (const auto &[index, gpu] : meshes) { (void)index; destroy(gpu); }
         for (const auto &[index, gpu] : textures) { (void)index; destroy(gpu); }
+        for (const auto &[key, picture] : packed_pictures) { (void)key; destroy(picture->texture); }
         destroy(grid_mesh);
         for (auto *texture : fallbacks) engine->destroy(texture);
         if (grading) engine->destroy(grading);
@@ -1251,6 +1398,7 @@ struct DesktopRenderer::Impl {
             if (it->first >= ResourceRegistry::first_index && !used_meshes.contains(it->first)) { destroy(it->second); it = meshes.erase(it); } else ++it;
         for (auto it = textures.begin(); it != textures.end();)
             if (!used_textures.contains(it->first)) { destroy(it->second); it = textures.erase(it); } else ++it;
+        sweep_packed_pictures();
     }
     // A skinned mesh with its vertices where its rest pose puts them, and no bones: Filament skins a renderable, not an
     // instance of one.
@@ -1761,7 +1909,7 @@ struct DesktopRenderer::Impl {
                 if (rm.hasComponent(gpu.entity)) rm.setMaterialInstanceAt(rm.getInstance(gpu.entity), 0, gpu.instance);
                 if (previous) engine->destroy(previous);
             }
-            Texture *image = this->image(batch.texture, true, registry, used);
+            Texture *image = this->image(batch.texture, assets::TextureUse::Color, registry, used).texture;
             if (!image) image = particle_dot;
             if (image != gpu.image) {
                 gpu.instance->setParameter("image", image, TextureSampler(TextureSampler::MinFilter::LINEAR_MIPMAP_LINEAR, TextureSampler::MagFilter::LINEAR));
@@ -2045,7 +2193,7 @@ DesktopRenderer::UiPicture DesktopRenderer::ui_picture(TextureHandle handle, con
     if (p.ui_shown != handle) p.ui->let_go_of_pictures(); // The next render() destroys the one before.
     p.ui_shown = handle;
     std::set<uint32_t> used;
-    const auto *texture = p.image(handle, false, registry, used);
+    const auto *texture = p.image(handle, assets::TextureUse::Page, registry, used).texture;
     if (!texture) return {};
     return {reinterpret_cast<std::uint64_t>(texture), unsigned(texture->getWidth()), unsigned(texture->getHeight())};
 }
@@ -2116,6 +2264,7 @@ RendererStats DesktopRenderer::stats() const {
         (void)index; s.mesh_bytes += gpu.bytes; s.texture_bytes += gpu.image_bytes;
     }
     for (const auto &[index, gpu] : p.textures) { (void)index; s.texture_bytes += gpu.bytes; }
+    for (const auto &[key, picture] : p.packed_pictures) { (void)key; s.texture_bytes += picture->bytes; }
     for (const auto *texture : {p.color, p.depth, p.mask_color, p.mask_depth, p.preview_color, p.preview_depth, p.thumbnail_depth, p.timed_scene.color, p.timed_scene.depth,
                                 p.timed_window.color, p.timed_window.depth}) s.target_bytes += bytes_of(texture);
     for (const auto *texture : {p.sky_cubemap, p.reflections, p.irradiance, p.slots, p.particle_dot}) s.other_bytes += bytes_of(texture);
@@ -2136,11 +2285,11 @@ std::vector<AssetBytes> DesktopRenderer::largest_assets(const ResourceRegistry &
     for (const auto *held : {&p.meshes, &p.rested_meshes})
         for (const auto &[index, gpu] : *held) {
             if (index < ResourceRegistry::first_index) continue;
-            models[index] += gpu.bytes + gpu.image_bytes;
+            models[index] += gpu.bytes + gpu.image_bytes + packed_bytes(gpu.packed);
         }
     std::vector<AssetBytes> all;
     for (const auto &[index, bytes] : models) all.push_back({registry.mesh_asset(index), assets::AssetType::Mesh, bytes});
-    for (const auto &[index, gpu] : p.textures) all.push_back({registry.texture_asset(index), assets::AssetType::Texture, gpu.bytes});
+    for (const auto &[index, gpu] : p.textures) all.push_back({registry.texture_asset(index), assets::AssetType::Texture, gpu.bytes + packed_bytes(gpu.packed)});
     std::ranges::sort(all, [](const AssetBytes &a, const AssetBytes &b) { return a.bytes != b.bytes ? a.bytes > b.bytes : a.id < b.id; });
     if (all.size() > count) all.resize(count);
     return all;
@@ -2150,7 +2299,8 @@ TextureFormats DesktopRenderer::texture_formats() const {
     const auto takes = [&](std::initializer_list<Format> formats) {
         return std::ranges::all_of(formats, [&](Format format) { return Texture::isTextureFormatSupported(*impl_->engine, format); });
     };
-    return {takes({Format::RGBA_ASTC_4x4, Format::SRGB8_ALPHA8_ASTC_4x4, Format::RGBA_ASTC_6x6, Format::SRGB8_ALPHA8_ASTC_6x6}),
+    return {takes({Format::RGBA_ASTC_4x4, Format::SRGB8_ALPHA8_ASTC_4x4, Format::RGBA_ASTC_5x5, Format::SRGB8_ALPHA8_ASTC_5x5, Format::RGBA_ASTC_6x6, Format::SRGB8_ALPHA8_ASTC_6x6, Format::RGBA_ASTC_8x8,
+                   Format::SRGB8_ALPHA8_ASTC_8x8}),
             takes({Format::ETC2_RGB8, Format::ETC2_SRGB8, Format::ETC2_EAC_RGBA8, Format::ETC2_EAC_SRGBA8, Format::EAC_RG11}),
             takes({Format::DXT1_RGB, Format::DXT1_SRGB, Format::DXT5_RGBA, Format::DXT5_SRGBA}), takes({Format::RED_GREEN_RGTC2}),
             takes({Format::RGBA_BPTC_UNORM, Format::SRGB_ALPHA_BPTC_UNORM})};

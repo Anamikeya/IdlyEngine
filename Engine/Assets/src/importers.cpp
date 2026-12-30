@@ -555,6 +555,16 @@ Result<TextureData> import_ppm(std::span<const std::uint8_t> bytes, const Import
 	return texture;
 }
 
+Result<TextureData> import_image_file(std::string_view name, std::span<const std::uint8_t> bytes, const ImportSettings& settings, const ImportLimits& limits)
+{
+	const auto is = [&](std::string_view extension) {
+		return name.size() >= extension.size() &&
+			std::equal(extension.begin(), extension.end(), name.end() - static_cast<std::ptrdiff_t>(extension.size()),
+				[](char wanted, char c) { return wanted == (c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c); });
+	};
+	return is(".ppm") ? import_ppm(bytes, settings, limits) : is(".tga") ? import_tga(bytes, settings, limits) : import_image(bytes, settings, limits);
+}
+
 namespace {
 
 std::vector<std::string> line_tokens(std::string_view line, bool& valid);

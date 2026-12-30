@@ -1,6 +1,7 @@
 #include <engine/player/interaction_proof.h>
 #include <engine/player/player_game.h>
 #include <engine/player/user_settings.h>
+#include <engine/assets/block_texture.h>
 #include <engine/assets/content_pack.h>
 #include <engine/runtime/frame_parts.h>
 #include <algorithm>
@@ -55,6 +56,23 @@ Result<GameFiles> open_game_pack(const fs::path &pack) {
     files.settings = std::move(settings.value());
     files.assets = assets::sub_content(files.root, std::string(runtime::project_assets_folder));
     return files;
+}
+
+std::string textures_problem(const GameFiles &files, const renderer::TextureFormats &takes) {
+    if (files.root->writable()) return {}; // A project folder: nothing is compressed before it is packed.
+    const auto all = files.root->list();
+    if (!all) return {};
+    const assets::ContentSource::File *smallest = nullptr;
+    for (const auto &file : all.value())
+        if (file.path.starts_with("Textures/") && file.path.ends_with(".btex") && (!smallest || file.size < smallest->size)) smallest = &file;
+    if (!smallest) return {};
+    const auto bytes = files.root->read(smallest->path, smallest->size);
+    const auto texture = bytes ? assets::parse_block_texture(bytes.value()) : Result<assets::BlockTexture>(bytes.error());
+    if (!texture) return {}; // One damaged file: the renderer says so when it comes to it.
+    const bool phone = assets::is_astc(texture.value().format);
+    if (phone ? takes.astc : takes.bc1_bc3 && takes.bc5) return {};
+    return std::string("This game was packaged for ") + (phone ? "phones" : "PCs") + ": its textures are compressed as " + (phone ? "ASTC" : "BC") +
+           ", which this graphics chip cannot draw. Package it again with --textures " + (phone ? "bc for a PC" : "astc for a phone") + ", or with --textures none.";
 }
 
 Result<GameFiles> open_game_folder(const fs::path &project) {

@@ -267,8 +267,8 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
   New Script, copy, paste and rename keeping links [M6].
 - Edit > Project Settings, File > Package Project, `--package` [M7].
 - Compressing textures when packing (`textures compressed`, `--textures astc|bc|none`, `texture.*` in a `.meta`): ASTC for phones, BC1, BC3
-  and BC5 for PCs, every mip made, the pictures inside models too, each packed once, with a cache. The player cannot draw them yet, so
-  packages still hold the textures as they are [M14].
+  and BC5 for PCs, every mip made, the pictures inside models too, each packed once, with a cache. The player draws
+  them, reads them again after Android's Home, keeps none in main memory, and says when a pack is for the other kind of chip [M14].
 - Asset Browser > Scenes with open, set as start scene, duplicate, rename, delete to the Recycle Bin; Project
   Browser launcher with templates and recent projects; Window > Horde; `--run` [M9].
 - `--mcp`, `--mcp-dir`, `--hidden`, Edit > Allow MCP Control; Play start screen titled with the project name [M10].

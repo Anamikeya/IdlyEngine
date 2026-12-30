@@ -109,6 +109,7 @@ public:
 	}
 	const fs::path& folder() const override { return no_folder_; }
 	std::string where() const override { return source_->where() + " (" + prefix_.substr(0, prefix_.size() - 1) + ")"; }
+	std::shared_ptr<const ContentSource> whole() const override { return source_; }
 
 private:
 	std::shared_ptr<const ContentSource> source_;

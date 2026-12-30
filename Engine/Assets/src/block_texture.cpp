@@ -23,10 +23,10 @@ const Shape& shape(BlockFormat format) noexcept { return shapes[static_cast<std:
 
 bool fits(TextureUse use, BlockFormat format) noexcept
 {
-	if (use == TextureUse::Page || (use != TextureUse::Color && format == BlockFormat::Bc3)) {
+	if (use == TextureUse::Page || (use == TextureUse::Mask && format == BlockFormat::Bc3)) {
 		return false;
 	}
-	return is_astc(format) || (use == TextureUse::Normal) == (format == BlockFormat::Bc5);
+	return is_astc(format) || format == BlockFormat::Bc3 || (use == TextureUse::Normal) == (format == BlockFormat::Bc5);
 }
 
 std::size_t all_bytes(BlockFormat format, std::uint32_t width, std::uint32_t height) noexcept

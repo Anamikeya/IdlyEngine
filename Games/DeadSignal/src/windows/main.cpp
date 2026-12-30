@@ -266,6 +266,10 @@ int wmain(int argc, wchar_t **argv)
 			log.write(std::string("error: the graphics could not start: ") + e.what());
 			return 1;
 		}
+		if (const auto problem = engine::player::textures_problem(files.value(), renderer->texture_formats()); !problem.empty()) {
+			log.write("error: " + problem);
+			return 1;
+		}
 		renderer->set_vsync(true);
 		Platform platform;
 		platform.player_name = args.name;

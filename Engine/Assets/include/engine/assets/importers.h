@@ -55,6 +55,10 @@ Result<MeshData> import_glb(std::span<const std::uint8_t> bytes, const ImportSet
 Result<TextureData> import_image(std::span<const std::uint8_t> bytes, const ImportSettings& settings = {},
 	const ImportLimits& limits = {});
 
+// An image of any kind there is, told apart by its name: .ppm and .tga, anything else as import_image().
+Result<TextureData> import_image_file(std::string_view name, std::span<const std::uint8_t> bytes, const ImportSettings& settings = {},
+	const ImportLimits& limits = {});
+
 // The size a PNG or JPEG says it has, without decoding it.
 struct ImageSize {
 	std::uint32_t width = 0, height = 0;

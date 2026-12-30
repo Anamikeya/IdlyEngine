@@ -82,6 +82,14 @@ replaces the base color map.
 **Color space comes from the slot.** Base color and emissive are read as sRGB, metallic-roughness, normal and occlusion as
 linear. A standalone image gets one GPU texture per color space it is used in. A GLB's images are decoded per space too.
 
+**Compressed textures** (Milestone 14, slice 6b) come only from a pack. `TextureData` then has no pixels but the places in the pack, one for
+each use (`packed_texture.h`), and the renderer reads a file when it first draws it: nothing stays in main memory, and a renderer made
+again after Android's Home reads it again. The slot says the use: colour and emissive, normal, or mask (metallic-roughness,
+occlusion). One file is on the GPU once in each color space, however many models and materials show it, and goes with the last of them;
+`stats()` counts it once, `largest_assets()` for each that shows it. The mips come with the file. A compressed normal map has only x and y, and
+the shader's parameter `normalIn` says where: 0 all three in red, green and blue, 1 x in red and y in alpha (ASTC), 2 x in red and y
+in green (BC5); z is `sqrt(1 - x*x - y*y)`.
+
 **Tangents.** `MeshVertex::tangent` holds xyz and a handedness, from the glTF `TANGENT` when present, otherwise derived from
 UVs on the CPU. Conventions, each checked by readback in `--render-test`:
 

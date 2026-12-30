@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes a project with a full room: many different objects, each with a model and three textures of its own (Milestone 14, slice 0).
 
-    python -I generate_full_room.py --out <project folder> [--objects 100 200 300] [--start 300] [--divide 1] [--checks] [--seed 1]
+    python -I generate_full_room.py --out <project folder> [--objects 100 200 300] [--start 300] [--divide 1] [--checks] [--compressed] [--seed 1]
 
 One scene a size, room_<objects>.scene: a room 12 by 9 by 3 metres with walls, a ceiling and a window the sun shines through with
 shadows, and the fixed 60 s camera tour between the furniture. Every fifth object is a large one on the floor (0.5 to 0.85 m) with
@@ -9,11 +9,16 @@ four small ones on it. No two objects share anything: 300 objects are 300 models
 textures. A large object's colour and normal maps are 1024 texels wide and a small one's 512; the mask (occlusion, roughness, metal) is
 half that. --divide 4 makes them all four times narrower, for a phone that has to hold them uncompressed.
 
---checks adds two scenes that differ in four 2048 textures only, textures_0.scene and textures_4.scene, to check a tool that
-measures graphics memory.
+--checks adds scenes that check a tool or a phone, the first two of them with the tour:
+  textures_0.scene, textures_4.scene   differ in four 2048 textures only, to check a tool that measures graphics memory
+  still_room.scene                     the largest room from a camera that stands still, to photograph before and after something
+  still_textures.scene                 a normal map alone, a colour with one, a mask, and all three together, close by, the sun low from the
+                                       left: whether bumps stand out where they should and are lit from the right side
+In the two still scenes nothing moves and the sun has no shadows, as a phone draws them without, so a PC's capture shows the same.
 
 The pictures are streaks that compress well as PNG, so the files are small, but decoded and on the graphics card they take what
-any picture of their size takes. The same arguments give the same files, byte for byte. Nothing outside --out is written.
+any picture of their size takes. --compressed asks for compressed textures when the project is packaged (slice 6b); for a phone
+that takes minutes the first time. The same arguments give the same files, byte for byte. Nothing outside --out is written.
 """
 import argparse
 import importlib.util
@@ -86,6 +91,13 @@ return Tour
 """ % AISLE
 
 
+def png_file(width, height, packed):
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) + chunk(b"IDAT", packed) + chunk(b"IEND", b""))
+
+
 def png(width, height, rng, channels):
     """An RGB picture of streaks: each channel's values lie between the two given."""
     rows = []
@@ -96,12 +108,41 @@ def png(width, height, rng, channels):
             row[c::3] = rng.randbytes(width).translate(table)
         rows.append(b"\0" + bytes(row))
     data = b"".join(rows[rng.randrange(BOARD_ROWS)] for _ in range(height))
+    return png_file(width, height, zlib.compress(data, 1))
 
-    def chunk(kind, body):
-        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
 
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(data, 1)) +
-            chunk(b"IEND", b""))
+def picture_of(size, texel):
+    """An RGB picture whose texel(x, y) gives three numbers of 0 to 1, x and y too, from the top left."""
+    rows = bytearray()
+    for y in range(size):
+        rows.append(0)
+        for x in range(size):
+            rows += bytes(round(255 * min(max(v, 0), 1)) for v in texel((x + 0.5) / size, (y + 0.5) / size))
+    return png_file(size, size, zlib.compress(bytes(rows), 6))
+
+
+def studs(x, y):
+    """A normal map: 4 by 4 round studs, in every other place a dent as deep. Green points up the picture, as glTF has it."""
+    column, row = int(x * 4), int(y * 4)
+    across, down = (x * 4 - column) * 2 - 1, (y * 4 - row) * 2 - 1
+    far = math.hypot(across, down) / 0.8
+    if far >= 1:
+        return 0.5, 0.5, 1
+    way = (1 if (column + row) % 2 == 0 else -1) * 0.8 * math.sin(math.pi * far) / max(far, 1e-6) / 0.8
+    nx, ny = across * way, -down * way
+    return nx / 2 + 0.5, ny / 2 + 0.5, math.sqrt(max(1 - nx * nx - ny * ny, 0)) / 2 + 0.5
+
+
+def planks(x, y):
+    """A colour: six boards with their own brown and a grain."""
+    board = int(x * 6)
+    dark = 0.75 + 0.1 * math.sin(board * 2.4) + 0.1 * math.sin(40 * x + 3 * math.sin(9 * y + board)) - (0.4 if x * 6 - board < 0.04 else 0)
+    return 0.72 * dark, 0.47 * dark, 0.27 * dark
+
+
+def worn(x, y):
+    """A mask: occlusion darker to the edges, rough and smooth in stripes, the right half metal."""
+    return 1 - 0.6 * max(abs(2 * x - 1), abs(2 * y - 1)) ** 4, 0.55 + 0.35 * math.sin(y * 8 * math.pi), 1 if x > 0.5 else 0
 
 
 def box(size, relief):
@@ -173,9 +214,10 @@ class Room:
     def picture(self, path, size, rng, channels, srgb):
         self.write(path, png(size, size, rng, channels), "" if srgb else "texture.srgb = false\n")
 
-    def material(self, path, colour=None, normal=None, mask=None):
+    def material(self, path, colour=None, normal=None, mask=None, metallic=1, roughness=1):
         ref = lambda p: f'{asset_id(p)} "{p}"' if p else "-"
-        self.write(path, "ENGINE_MATERIAL 1\nbase_color 1 1 1 1\nmetallic 1\nroughness 1\nemissive 0 0 0\nemissive_strength 1\nnormal_scale 1\n"
+        self.write(path, f"ENGINE_MATERIAL 1\nbase_color 1 1 1 1\nmetallic {metallic}\nroughness {roughness}\n"
+                         "emissive 0 0 0\nemissive_strength 1\nnormal_scale 1\n"
                          "occlusion_strength 1\nalpha_mode opaque\nalpha_cutoff 0.5\ndouble_sided 0\nuv_scale 1 1\n"
                          f"base_color_map {ref(colour)}\nmetallic_roughness_map {ref(mask)}\nnormal_map {ref(normal)}\nocclusion_map {ref(mask)}\nemissive_map -\n")
 
@@ -206,13 +248,35 @@ def mesh(s, id, colour, model=None, material=None):
     s.components.append(f"MESH {id} cube {number(colour[0])} {number(colour[1])} {number(colour[2])} 0.8 0 {ref(model)} - {ref(material)} 1 1")
 
 
-def base_scene(ceiling=True):
-    """The rules, the sky, the sun, the walls, the camera's tour and the player."""
+def still_textures():
+    """Four panels before a wall. The room's own walls would keep the sun out only where shadows are drawn, so there are none."""
+    s = district.Scene()
+    s.behavior(s.add("Game Rules"), "game_mode", time_limit=3600)
+    s.environment(s.add("Environment"))
+    s.light(s.add("Sun", (0, 20, 0), rotation=district.euler(-30, -60)), "directional", (1, 0.95, 0.86), 85000, 0)
+    ground = s.add("Ground", (0, -0.1, 0), (30, 0.2, 30))
+    mesh(s, ground, (0.45, 0.45, 0.45))
+    s.box_collider(ground)
+    s.camera(s.add("Still Camera", (0, 1.15, 3.1)), 50, 0.05, 100)  # Before the player's camera: a scene is seen through its first.
+    for i, name in enumerate(("normal", "colour_normal", "mask", "all")):
+        mesh(s, s.add(f"panel_{name}", (-2.1 + 1.4 * i, 1.15, 0), (1.3, 1.3, 0.2)), (1, 1, 1), None, f"Check/still_{name}.material")
+    player = s.add("Player", (0, 1.0, 12))  # Behind the camera.
+    s.body(player, "kinematic", sleep=0, lock=1)
+    s.capsule_collider(player, 0.35, 0.55)
+    s.behavior(player, "player", walk_speed=5, sprint_speed=8.5, jump_speed=5.2, acceleration=60, air_acceleration=12, look_sensitivity=0.0022,
+               spawn_floor=-15)
+    s.camera(s.add("Camera", (0, 0.68, 0), parent=player), 60, 0.05, 100)
+    return s
+
+
+def base_scene(ceiling=True, still=False):
+    """The rules, the sky, the sun, the walls, the camera's tour and the player. `still`: the camera stays where the tour starts and looks
+    across the room, and the sun has no shadows."""
     s = district.Scene()
     s.behavior(s.add("Game Rules"), "game_mode", time_limit=3600)
     s.environment(s.add("Environment"))
     sun = s.add("Sun", (0, 20, 0), rotation=district.euler(-35, 20))
-    s.light(sun, "directional", (1, 0.95, 0.86), 85000, 1)
+    s.light(sun, "directional", (1, 0.95, 0.86), 85000, 0 if still else 1)
     x, z, high = ROOM
     # The window, 5 by 1.7 m, is in the wall on the sun's side, +Z.
     window_x, low, top = 2.5, 0.9, 2.6
@@ -231,9 +295,11 @@ def base_scene(ceiling=True):
         id = s.add(name, position, size)
         mesh(s, id, colour)
         s.box_collider(id)
-    tour = s.add("Tour Camera", (-AISLE[0], 1.6, AISLE[1]))  # Before the player's camera: a scene is seen through its first.
+    # Before the player's camera: a scene is seen through its first.
+    tour = s.add("Still Camera", (-AISLE[0], 1.6, AISLE[1]), rotation=district.euler(-18, -58)) if still else s.add("Tour Camera", (-AISLE[0], 1.6, AISLE[1]))
     s.camera(tour, 60, 0.05, 100)
-    s.script(tour, "Scripts/RoomTour.lua")
+    if not still:
+        s.script(tour, "Scripts/RoomTour.lua")
     player = s.add("Player", (0, 1.0, AISLE[1]))
     s.body(player, "kinematic", sleep=0, lock=1)
     s.capsule_collider(player, 0.35, 0.55)
@@ -243,8 +309,8 @@ def base_scene(ceiling=True):
     return s
 
 
-def room_scene(count, sizes, seed):
-    s = base_scene()
+def room_scene(count, sizes, seed, still=False):
+    s = base_scene(still=still)
     places = spots()
     random.Random(seed).shuffle(places)
     for i in range(count):
@@ -268,7 +334,8 @@ def main():
     parser.add_argument("--objects", type=int, nargs="+", default=[100, 200, 300], help="objects, a scene each, 5 to 300")
     parser.add_argument("--start", type=int, help="the size the game opens with, the largest by default")
     parser.add_argument("--divide", type=int, choices=(1, 2, 4, 8), default=1, help="textures this many times narrower")
-    parser.add_argument("--checks", action="store_true", help="add the two scenes that differ in four 2048 textures")
+    parser.add_argument("--checks", action="store_true", help="add the scenes that check a tool or a phone")
+    parser.add_argument("--compressed", action="store_true", help="write the line 'textures compressed' into Game.project")
     parser.add_argument("--name", default="Full Room", help="the game's name")
     parser.add_argument("--seed", type=int, default=1)
     args = parser.parse_args()
@@ -293,10 +360,20 @@ def main():
                 id = s.add(f"check_{i}", (-3 + 2 * i, 0.5, 0))
                 mesh(s, id, (1, 1, 1), None, f"Check/check_{i}.material" if count else None)
             scenes[f"textures_{count}.scene"] = s
+        for name, texel, srgb in (("normal", studs, False), ("colour", planks, True), ("mask", worn, False)):
+            room.write(f"Check/still_{name}.png", picture_of(512, texel), "" if srgb else "texture.srgb = false\n")
+        maps = {"colour": "Check/still_colour.png", "normal": "Check/still_normal.png", "mask": "Check/still_mask.png"}
+        # Without a mask a panel is as rough as the material says, and no metal.
+        for name, uses in (("normal", ["normal"]), ("colour_normal", ["colour", "normal"]), ("mask", ["mask"]), ("all", ["colour", "normal", "mask"])):
+            room.material(f"Check/still_{name}.material", **{use: maps[use] for use in uses}, metallic=1 if "mask" in uses else 0, roughness=1 if "mask" in uses else 0.6)
+        scenes["still_textures.scene"] = still_textures()
+        scenes["still_room.scene"] = room_scene(sizes[-1], objects, args.seed, still=True)
     first = f"room_{start}.scene"
     for name, scene in scenes.items():
         district.write_text(args.out / name, scene.text())
     lines = ["ENGINE_PROJECT 1", f'name "{args.name}"', 'version "1.0"', f'start_scene "{first}"'] + [f'package_scene "{name}"' for name in scenes if name != first]
+    if args.compressed:
+        lines.append("textures compressed")
     district.write_text(args.out / "Game.project", "\n".join(lines) + "\n")
     texels = sum(2 * w * w + (w // 2) ** 2 for w in ((1024 if i % 5 == 0 else 512) // args.divide for i in range(sizes[-1])))
     print(f"{args.out}: {', '.join(scenes)}; {room.files} assets; the {sizes[-1]} objects' textures are {texels * 4 / 2 ** 20:,.0f} MiB decoded and "

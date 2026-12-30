@@ -433,9 +433,7 @@ CookPlan plan_cook(const std::filesystem::path &project, const runtime::ProjectS
     if (cook.has_objects) plan.notes = gameplay::interaction_input_problems(*gameplay::effective_bindings(settings.input));
     std::sort(plan.files.begin(), plan.files.end(), [](const assets::PackFile &a, const assets::PackFile &b) { return a.path < b.path; });
     if (settings.compress_textures && options.textures != TextureTarget::None) {
-        if (!player_draws_compressed_textures && !options.undrawn)
-            plan.notes.push_back("Game.project says 'textures compressed', but this engine's player cannot draw compressed textures yet: they are packaged as they are");
-        else if (!texture_encoders_available())
+        if (!texture_encoders_available())
             cook.problem(std::string(runtime::project_file_name), "it says 'textures compressed', and there are no texture encoders here: they need a Windows build made with Filament's sources, and a processor with SSE4.1 and POPCNT");
         else cook.compress_textures(options.textures);
     }

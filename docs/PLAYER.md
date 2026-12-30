@@ -418,11 +418,17 @@ Strings are UTF-8; a byte that is not part of valid UTF-8 (from a script's text,
 | `THIRD_PARTY_NOTICES.txt` | The licence of each library in the player, then the project's credits file (`credits` in `Game.project`) |
 | `PACKAGE_MANIFEST.txt` | Each file Package Project wrote, with its size and SHA-256 |
 
-**Compressed textures** (Milestone 14, slice 6a). A project with the line `textures compressed` in its `Game.project` asks for textures
-in the graphics chip's own formats, which take a quarter to a ninth of the memory. **Today's player cannot draw them yet** (slice 6b
-teaches it), so Package Project says so in a warning and packs such a project's textures as they are: the package plays. A project
+**Compressed textures** (Milestone 14). A project with the line `textures compressed` in its `Game.project` is packed with textures
+in the graphics chip's own formats, which take a quarter to a ninth of the graphics memory and no main memory: the player reads each
+from the pack when it goes to the graphics card, and again when Android has taken the window away and given it back. A project
 without the line packs as it always did. `engine_editor --package <project> <folder> --textures astc|bc|none` says whose chip:
 `astc` for phones, which the APK build passes, `bc` for PCs, which it is without the switch, `none` to leave them as they are.
+
+A pack is for one kind of chip. On the other the player does not start, or `--capture` ends with exit code 1: "This game was packaged for
+phones: its textures are compressed as ASTC, which this graphics chip cannot draw. Package it again with --textures bc for a PC, or with
+--textures none." A phone shows it on a dark screen under "The game could not start". A headless run draws nothing, so it plays either. A single texture that is damaged, or missing from the pack, is shown
+white and named once in the log. While you edit and play in the editor nothing is compressed, so look at a game's package before you
+give it away: fine grain and smooth slopes of colour lose the most.
 
 | The picture is used as | Phone | PC |
 |---|---|---|

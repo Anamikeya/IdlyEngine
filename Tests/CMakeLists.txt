@@ -542,8 +542,16 @@ endif()
 if(WIN32 AND TARGET engine_desktop_renderer)
 	gameengine_add_test_executable(instanced_drawing_tests
 		LABELS renderer integration
-		SOURCES Renderer/instanced_drawing_tests.cpp
+		SOURCES Renderer/instanced_drawing_tests.cpp Renderer/packed_texture_tests.cpp
 		LIBRARIES engine_desktop_renderer engine::assets gameengine_imgui_core)
+	if(TARGET engine_play_hud) # What a phone shows when its game cannot start.
+		target_link_libraries(instanced_drawing_tests PRIVATE engine_play_hud)
+		target_compile_definitions(instanced_drawing_tests PRIVATE GAMEENGINE_TEST_HAS_PLAY_HUD=1)
+	endif()
+	if(TARGET engine::package AND TARGET gameengine_texture_encoders) # Compressed textures (Milestone 14, slice 6b).
+		target_link_libraries(instanced_drawing_tests PRIVATE engine::package engine::remote)
+		target_compile_definitions(instanced_drawing_tests PRIVATE GAMEENGINE_TEST_HAS_TEXTURE_ENCODERS=1)
+	endif()
 	target_include_directories(instanced_drawing_tests SYSTEM PRIVATE "${ENGINE_DEPENDENCY_ROOT}/glm")
 	target_compile_definitions(instanced_drawing_tests PRIVATE "GAMEENGINE_TEST_MATERIALS_DIR=\"${CMAKE_BINARY_DIR}/Engine/Editor/materials\""
 		"GAMEENGINE_TEST_MODELS_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/Renderer/models\"")
@@ -580,7 +588,7 @@ if(TARGET engine::assets)
 	gameengine_add_test_executable(asset_tests
 		LABELS assets unit
 		SOURCES Assets/asset_tests.cpp Assets/skin_tests.cpp Assets/virtual_path_tests.cpp Assets/content_pack_tests.cpp
-			Assets/mesh_level_tests.cpp Assets/block_texture_tests.cpp
+			Assets/mesh_level_tests.cpp Assets/block_texture_tests.cpp Assets/packed_texture_tests.cpp
 		LIBRARIES engine::assets
 		SERIAL_CASES levels_of_long_slanting_triangles_are_made_in_time)
 	# Fixtures are read in place from the source tree; mutating cases copy them to the working directory.

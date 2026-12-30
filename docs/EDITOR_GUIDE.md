@@ -221,7 +221,8 @@ each level in use is one more thing to draw, and a scene of small models can get
 
 **Compressed textures** are for packing only: while you edit, every texture is as you made it. The line `textures compressed` in
 `Game.project` asks for them, and the `.meta` of an image or a model says how strongly (`texture.compress`, `texture.compress_normals`,
-`texture.max_size`): `docs/PLAYER.md`, "The package". The player cannot draw them yet, so a package has the textures as they are, with a warning.
+`texture.max_size`): `docs/PLAYER.md`, "The package". The editor never shows them, so look at the package too. It plays on the kind of
+graphics chip it was made for, PCs unless you say otherwise.
 
 If you add files to `Assets` yourself, press **Rescan**.
 

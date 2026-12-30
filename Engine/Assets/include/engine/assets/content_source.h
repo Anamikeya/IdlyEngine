@@ -31,6 +31,8 @@ public:
 	[[nodiscard]] bool writable() const { return !folder().empty(); }
 	// The folder or the pack's file, for messages.
 	[[nodiscard]] virtual std::string where() const = 0;
+	// For a folder of another source, that source: compressed textures lie in the pack beside its assets. Null for any other.
+	[[nodiscard]] virtual std::shared_ptr<const ContentSource> whole() const { return nullptr; }
 };
 
 // The files in a folder and under it, which must exist. A read that a link leads out of the folder is refused.

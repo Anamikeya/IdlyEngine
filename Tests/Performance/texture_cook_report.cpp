@@ -40,7 +40,7 @@ int pack(const fs::path& project, const fs::path& file, std::string_view word)
 	}
 	settings.value().compress_textures = true;
 	auto started = Clock::now();
-	const auto plan = package::plan_cook(project, settings.value(), {*target, true});
+	const auto plan = package::plan_cook(project, settings.value(), {*target});
 	const double planned = seconds(started);
 	started = Clock::now();
 	package::TextureReport report;

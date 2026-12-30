@@ -21,6 +21,7 @@ material {
         {type: float, name: metallic},
         {type: float3, name: emissive},
         {type: float, name: normalScale},
+        {type: int, name: normalIn},
         {type: float, name: occlusionStrength},
         {type: float2, name: uvScale},
         {type: sampler2d, name: baseColorMap},

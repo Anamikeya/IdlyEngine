@@ -17,6 +17,7 @@
 #include <engine/assets/content_source.h>
 #include <engine/core/Result.hpp>
 #include <engine/gameplay/input.h>
+#include <engine/renderer/DesktopRenderer.hpp> // TextureFormats only: no Filament here.
 #include <engine/renderer/RenderSnapshot.hpp>
 #include <engine/runtime/frame_parts.h>
 #include <engine/runtime/frame_timing.h>
@@ -56,6 +57,10 @@ Result<GameFiles> open_game_pack(const std::filesystem::path &pack);
 Result<GameFiles> open_game_folder(const std::filesystem::path &project);
 // A scene among the game's files, as Game.project names it.
 Result<SceneSnapshot> read_game_scene(const assets::ContentSource &root, std::string_view path);
+
+// Why this graphics chip cannot draw the textures the game was packed with, and what to do about it; empty when it can, or
+// when none is compressed. A pack is for phones (ASTC) or for PCs (BC), so its smallest texture is looked at for all.
+std::string textures_problem(const GameFiles &, const renderer::TextureFormats &);
 
 class ProofKeys; // interaction_proof.h
 

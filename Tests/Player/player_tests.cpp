@@ -3,6 +3,7 @@
 // them. The real sample, scene, physics, game and scripts; no window, GPU or ImGui.
 #include "engine/test/test.h"
 
+#include <engine/assets/block_texture.h>
 #include <engine/assets/content_pack.h>
 #include <engine/package/cook.h>
 #include <engine/player/game_hud.h>
@@ -232,6 +233,49 @@ ENGINE_TEST(the_game_opens_from_its_folder_and_from_its_pack_alike)
 	for (const auto& m : messages) std::fprintf(stderr, "%s\n", m.c_str());
 	ENGINE_CHECK(messages.empty()); // Every asset found, and no script error.
 	game.value().reset();
+	fs::remove_all(folder);
+}
+
+ENGINE_TEST(a_pack_for_the_other_kind_of_chip_is_told_apart)
+{
+	const auto folder = fresh_folder("other-chip");
+	const std::string project = "ENGINE_PROJECT 1\nname \"Chips\"\nstart_scene \"a.scene\"\n";
+	const auto packed = [&](const std::string& name, std::vector<assets::BlockFormat> formats, const std::string& damaged = {}) {
+		std::vector<assets::PackFile> files{{"Game.project", std::vector<std::uint8_t>(project.begin(), project.end())}};
+		for (std::size_t i = 0; i < formats.size(); ++i) {
+			assets::BlockTexture one;
+			one.use = formats[i] == assets::BlockFormat::Bc5 ? assets::TextureUse::Normal : assets::TextureUse::Color;
+			one.format = formats[i];
+			one.width = one.height = 1;
+			one.blocks.assign(assets::block_bytes(one.format), 0);
+			files.push_back({"Textures/" + std::to_string(i) + ".btex", assets::write_block_texture(one)});
+		}
+		if (!damaged.empty()) files.push_back({"Textures/x.btex", std::vector<std::uint8_t>(damaged.begin(), damaged.end())});
+		ENGINE_REQUIRE(static_cast<bool>(assets::write_pack(folder / name, files)));
+		auto opened = open_game_pack(folder / name);
+		ENGINE_REQUIRE(static_cast<bool>(opened));
+		return opened.value();
+	};
+	using assets::BlockFormat;
+	renderer::TextureFormats pc, phone;
+	pc.bc1_bc3 = pc.bc5 = pc.bc7 = true;
+	phone.astc = phone.etc2 = true;
+	const auto for_phones = packed("phones.pak", {BlockFormat::Astc6x6, BlockFormat::Astc5x5}), for_pcs = packed("pcs.pak", {BlockFormat::Bc5, BlockFormat::Bc1});
+	ENGINE_CHECK_EQ(textures_problem(for_phones, phone), std::string());
+	ENGINE_CHECK_EQ(textures_problem(for_pcs, pc), std::string());
+	ENGINE_CHECK_EQ(textures_problem(for_phones, pc),
+		std::string("This game was packaged for phones: its textures are compressed as ASTC, which this graphics chip cannot draw. Package it again with --textures bc for a PC, or with --textures none."));
+	ENGINE_CHECK_EQ(textures_problem(for_pcs, phone),
+		std::string("This game was packaged for PCs: its textures are compressed as BC, which this graphics chip cannot draw. Package it again with --textures astc for a phone, or with --textures none."));
+	auto old_pc = pc;
+	old_pc.bc5 = false; // Normal maps need it.
+	ENGINE_CHECK(!textures_problem(for_pcs, old_pc).empty());
+	// Nothing compressed fits every chip, and one damaged texture is the renderer's to tell of.
+	ENGINE_CHECK_EQ(textures_problem(packed("plain.pak", {}), renderer::TextureFormats{}), std::string());
+	ENGINE_CHECK_EQ(textures_problem(packed("damaged.pak", {}, "no texture"), phone), std::string());
+	const auto project_folder = open_game_folder(sample);
+	ENGINE_REQUIRE(static_cast<bool>(project_folder));
+	ENGINE_CHECK_EQ(textures_problem(project_folder.value(), renderer::TextureFormats{}), std::string());
 	fs::remove_all(folder);
 }
 

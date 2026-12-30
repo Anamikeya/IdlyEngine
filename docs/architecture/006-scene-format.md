@@ -70,7 +70,7 @@ The `.meta` of an image, or of a model for the images inside it, may say how pac
 `Game.project` has the line `textures compressed`: `texture.compress = auto` (or `high`, `small`, `off`), `texture.compress_normals`
 (the same words, for normal maps alone; absent: as `texture.compress`) and `texture.max_size = 1024` (1 to 16384 texels). What a pack
 then holds is described in `Engine/Assets/include/engine/assets/block_texture.h`: finished textures in its folder `Textures`, and in place of
-the image a short text that names them by use.
+the image a short text that names them by use. The player draws them since slice 6b (document 007).
 
 An entity with `COLLIDER` records but no `BODY` is a static collider.
 

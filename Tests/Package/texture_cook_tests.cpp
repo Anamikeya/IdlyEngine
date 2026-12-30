@@ -7,6 +7,7 @@
 #include <engine/assets/asset_database.h>
 #include <engine/assets/content_pack.h>
 #include <engine/assets/importers.h>
+#include <engine/assets/packed_texture.h>
 #include <engine/package/cook.h>
 #include <engine/package/texture_cook.h>
 #include <engine/remote/png.h>
@@ -265,7 +266,7 @@ struct Project {
 		std::ofstream out(folder / "room.scene", std::ios::binary | std::ios::trunc);
 		ENGINE_REQUIRE(static_cast<bool>(write_scene(out, scene)));
 	}
-	CookPlan plan(TextureTarget target, bool undrawn = true) const { return plan_cook(folder, settings, {target, undrawn}); }
+	CookPlan plan(TextureTarget target) const { return plan_cook(folder, settings, {target}); }
 	std::vector<assets::PackEntry> pack(const CookPlan& p, const std::string& name, TextureReport* report = nullptr) const
 	{
 		for (const auto& problem : p.problems) {
@@ -698,31 +699,31 @@ ENGINE_TEST(a_picture_written_as_text_is_taken_out_and_a_damaged_model_refused)
 
 // ---- Whole projects ----------------------------------------------------------------------------------------------------------
 
-ENGINE_TEST(a_project_with_the_line_is_packed_as_without_it_until_a_player_can_draw_it)
+ENGINE_TEST(only_a_project_with_the_line_gets_compressed_textures)
 {
 	Project p("line");
 	p.asset("chair.glb", model(0, {png(wood(16, 16))}, wooden, R"({"source":0})"));
 	p.meshes = {"chair.glb"};
 	p.write_scene_file();
 	p.settings.compress_textures = false;
-	const auto plain = p.plan(TextureTarget::Astc, false);
+	const auto plain = p.plan(TextureTarget::Astc);
 	p.pack(plain, "plain.pak");
 	p.pack(p.plan(TextureTarget::Bc), "bc.pak"); // Without the line nothing asks for it.
 	ENGINE_CHECK(plain.notes.empty() && plain.textures.empty());
 	ENGINE_CHECK(read_file(p.folder / "plain.pak") == read_file(p.folder / "bc.pak"));
 	ENGINE_CHECK(!fs::exists(p.folder / "Saved"));
 	p.settings.compress_textures = true;
-	ENGINE_CHECK(p.plan(TextureTarget::None).notes.empty());
-	if (player_draws_compressed_textures) {
-		return;
+	// With it and --textures none, everything but Game.project is as without it.
+	const auto as_they_are = p.plan(TextureTarget::None);
+	ENGINE_REQUIRE(as_they_are.ok());
+	ENGINE_CHECK(as_they_are.notes.empty() && as_they_are.textures.empty() && as_they_are.files.size() == plain.files.size());
+	for (std::size_t i = 0; i < as_they_are.files.size(); ++i) {
+		ENGINE_CHECK(as_they_are.files[i].path == "Game.project" || content(as_they_are.files[i]) == content(plain.files[i]));
 	}
-	const auto asked = p.plan(TextureTarget::Astc, false);
-	ENGINE_REQUIRE(asked.ok() && asked.notes.size() == 1);
-	ENGINE_CHECK(contains(asked.notes.front(), "cannot draw compressed textures yet"));
-	ENGINE_CHECK(asked.textures.empty() && asked.files.size() == plain.files.size());
-	for (std::size_t i = 0; i < asked.files.size(); ++i) {
-		ENGINE_CHECK(asked.files[i].path == "Game.project" || content(asked.files[i]) == content(plain.files[i]));
-	}
+	// With it, they are compressed, or packing is refused where there is no encoder: never packed as they are without a word.
+	const auto asked = p.plan(TextureTarget::Astc);
+	ENGINE_CHECK_EQ(asked.ok(), texture_encoders_available());
+	ENGINE_CHECK_EQ(asked.textures.size(), std::size_t(texture_encoders_available() ? 1 : 0));
 }
 
 #ifdef GAMEENGINE_TEST_HAS_TEXTURE_ENCODERS
@@ -803,6 +804,57 @@ ENGINE_TEST(ten_models_with_one_wood_pack_it_once_and_twice_the_same_bytes)
 }
 
 // A model that is refused only after its pictures were asked for: it stays whole, and nothing is encoded for it alone.
+ENGINE_TEST(a_game_finds_every_compressed_picture_of_its_pack)
+{
+	// A model with two pictures, and a material with an image as colour, normal and mask: packed, opened as the player opens it, and
+	// each picture read as a renderer reads it.
+	Project p("found");
+	p.asset("chair.glb", model(0, {png(wood(64, 32)), png(bumps(32, 32))}, wooden + R"(,"normalTexture":{"index":1})", R"({"source":0},{"source":1})"));
+	p.asset("both.png", png(bumps(20, 12)));
+	auto db = assets::AssetDatabase::open(p.folder / "Assets");
+	ENGINE_REQUIRE(static_cast<bool>(db) && static_cast<bool>(db.value().scan()));
+	const auto both = db.value().find(std::string_view("both.png"));
+	ENGINE_REQUIRE(both.has_value());
+	assets::MaterialData look;
+	look.base_color_map = look.normal_map = look.occlusion_map = {both->id, both->path};
+	const auto text = assets::write_material(look);
+	p.asset("both.material", Bytes(text.begin(), text.end()));
+	p.meshes = {"chair.glb"};
+	p.materials = {"both.material"};
+	p.write_scene_file();
+	for (const auto target : {TextureTarget::Astc, TextureTarget::Bc}) {
+		const auto name = std::string(to_string(target)) + ".pak";
+		p.pack(p.plan(target), name);
+		const auto pack = assets::ContentPack::open(p.folder / name);
+		ENGINE_REQUIRE(static_cast<bool>(pack));
+		auto game = assets::AssetDatabase::open(assets::sub_content(pack.value(), "Assets"));
+		ENGINE_REQUIRE(static_cast<bool>(game) && static_cast<bool>(game.value().scan()));
+		const auto blocks = [&](const TextureData& texture, TextureUse use) {
+			ENGINE_CHECK(texture.pixels.empty());
+			const auto found = assets::packed_for(texture, use);
+			ENGINE_REQUIRE(found != nullptr);
+			auto content = found->read();
+			ENGINE_REQUIRE(static_cast<bool>(content) && std::holds_alternative<assets::BlockTexture>(content.value()));
+			auto out = std::get<assets::BlockTexture>(std::move(content.value()));
+			ENGINE_CHECK(out.use == use && assets::is_astc(out.format) == (target == TextureTarget::Astc));
+			return out;
+		};
+		const auto image = game.value().load_texture(game.value().find(std::string_view("both.png"))->id);
+		ENGINE_REQUIRE(static_cast<bool>(image));
+		for (const auto use : {TextureUse::Color, TextureUse::Normal, TextureUse::Mask}) {
+			const auto one = blocks(*image.value().data, use);
+			ENGINE_CHECK(one.width == 20 && one.height == 12);
+		}
+		const auto chair = game.value().load_mesh(game.value().find(std::string_view("chair.glb"))->id);
+		ENGINE_REQUIRE(static_cast<bool>(chair));
+		const auto& data = *chair.value().data;
+		const auto& part = data.submeshes.at(0).material;
+		ENGINE_REQUIRE(part.image >= 0 && part.normal_image >= 0);
+		ENGINE_CHECK_EQ(blocks(*data.images.at(std::size_t(part.image)), TextureUse::Color).width, 64u);
+		ENGINE_CHECK_EQ(blocks(*data.images.at(std::size_t(part.normal_image)), TextureUse::Normal).width, 32u);
+	}
+}
+
 ENGINE_TEST(a_model_that_stays_whole_leaves_no_textures_behind)
 {
 	const auto oak = png(wood(32, 32)), ash = png(wood(32, 32, 5));
