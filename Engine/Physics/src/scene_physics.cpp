@@ -1740,6 +1740,54 @@ float ScenePhysics::depth_in(EntityId entity, const WorldTransform& world, Entit
 	return in;
 }
 
+std::vector<ScenePhysics::InSolid> ScenePhysics::capsule_in(const Scene& scene, Vec3 a, Vec3 b, float radius, const RaycastFilter& filter) const
+{
+	std::vector<InSolid> out;
+	const RayFilter query = impl_->ray_filter(filter);
+	const MoverCapsule capsule{{}, {b.x - a.x, b.y - a.y, b.z - a.z}, radius};
+	// A little wider than asked: a part on its way is by now elsewhere than its body.
+	MoverCapsule wider = capsule;
+	wider.radius += 0.05f;
+	for (const auto& [body, key] : impl_->world.touched_by(a, wider, query)) {
+		const auto pose = impl_->world.body_pose(body);
+		if (key == 0 || !pose) {
+			continue;
+		}
+		Pose stands = pose.value();
+		if (const auto* e = impl_->find(key); e && e->handle == body) {
+			const auto now = scene.world_transform(key);
+			if (const auto d = now ? decompose(*now) : std::nullopt) {
+				stands = to_pose(*d);
+			}
+		}
+		const auto touches = [&](float less) {
+			MoverCapsule thinner = capsule;
+			thinner.radius -= less;
+			return impl_->world.overlap_capsule_with(body, stands, a, thinner, query);
+		};
+		float in = 0.001f, beyond = radius;
+		if (radius <= in || !touches(in)) {
+			continue;
+		}
+		if (touches(radius - 0.0005f)) {
+			in = radius;
+		} else {
+			while (beyond - in > 0.0005f) {
+				const float middle = 0.5f * (in + beyond);
+				(touches(middle) ? in : beyond) = middle;
+			}
+		}
+		const auto known = std::find_if(out.begin(), out.end(), [&](const InSolid& i) { return i.entity == key; });
+		if (known == out.end()) {
+			out.push_back({key, in});
+		} else {
+			known->depth = std::max(known->depth, in);
+		}
+	}
+	std::sort(out.begin(), out.end(), [](const InSolid& x, const InSolid& y) { return x.depth != y.depth ? x.depth > y.depth : x.entity < y.entity; });
+	return out;
+}
+
 bool ScenePhysics::apply_impulse(EntityId entity, Vec3 impulse, Vec3 world_point)
 {
 	if (const std::uint64_t ragdoll = ragdoll_of(entity)) {

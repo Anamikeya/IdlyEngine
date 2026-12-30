@@ -3,6 +3,8 @@
 
 #include <engine/assets/asset_database.h>
 #include <engine/assets/importers.h>
+#include <engine/editor/EditorPrefs.hpp>
+#include <engine/editor/InteractionView.hpp>
 #include <engine/editor/PropertyMeta.hpp>
 #include <engine/editor/ScriptDebugView.hpp>
 #include <engine/editor/TreeWalk.hpp>
@@ -27,6 +29,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <set>
 #include <span>
 #include <sstream>
@@ -159,6 +162,16 @@ Json vec3(double x, double y, double z) { return Json::array({x, y, z}); }
 
 Json component(std::string_view name, std::string text) { return Json::object({{"component", name}, {"text", std::move(text)}}); }
 
+constexpr std::string_view interact_name = "Interactive Object";
+
+// An interactive object's component as text (Milestone 14, slice 5b): what its INTERACT record in the scene file holds, a thing a line.
+std::string interact_text(const InteractComponent &c) {
+    std::string text = "COMPONENT " + std::string(interact_name) + "\nobject " + ref_text(c.object) + "\nkey " + remote::json_quote(c.key) + '\n';
+    for (const auto &state : c.states) text += "state " + state.state + ' ' + state.value + '\n';
+    for (const auto &link : c.links) text += "link " + link.state + ' ' + remote::json_quote(link.key) + ' ' + link.other + '\n';
+    return text;
+}
+
 // Every component as the Inspector's text: a "COMPONENT <name>" line, then one "<property> <value>" a line.
 Json components_as_text(const EntityRecord &r) {
     const auto &c = r.components;
@@ -196,6 +209,7 @@ Json components_as_text(const EntityRecord &r) {
         for (const auto &p : c.script->properties) text += p.name + ' ' + script_value_text(p.value) + '\n';
         list.push(component("script", std::move(text)));
     }
+    if (c.interact) list.push(component("interact", interact_text(*c.interact)));
     if (c.instances) list.push(component("instances", component_to_text(instances_properties(), *c.instances))); // Tools::entity_get adds the rest.
     return list;
 }
@@ -331,6 +345,68 @@ struct ScriptEdit {
     std::vector<std::pair<std::string, ScriptValue>> values;
 };
 
+// What an Interactive Object block asks of an entity; the session's files say whether it fits (Tools::apply_interact). An empty
+// value or key takes the state's or the link's line away.
+struct InteractEdit {
+    std::optional<AssetRef> object;
+    std::optional<std::string> key;
+    std::vector<ObjectStateValue> states;
+    std::vector<ObjectLink> links;
+};
+
+Result<InteractEdit> read_interact(const std::vector<std::string_view> &lines) {
+    InteractEdit edit;
+    for (const auto line : lines) {
+        const auto space = line.find(' ');
+        const auto what = line.substr(0, space), rest = space == std::string_view::npos ? std::string_view() : trimmed(line.substr(space + 1));
+        const auto wrong = [&](const char *takes) { return fail(ErrorCode::InvalidArgument, std::string(interact_name) + "'s line is \"" + takes + "\", not \"" + std::string(line) + "\""); };
+        // A name or a quoted text, taken off the front of `from`.
+        const auto word = [](std::string_view &from) -> std::optional<std::string> {
+            from = trimmed(from);
+            std::size_t end = 0;
+            if (from.starts_with('"')) {
+                end = from.find('"', 1); // Keys have no quotes in them.
+                if (end == std::string_view::npos) return std::nullopt;
+                std::string out(from.substr(1, end - 1));
+                from.remove_prefix(end + 1);
+                return out;
+            }
+            end = std::min(from.find(' '), from.size());
+            if (end == 0) return std::nullopt;
+            std::string out(from.substr(0, end));
+            from.remove_prefix(end);
+            return out;
+        };
+        auto left = rest;
+        if (what == "object") {
+            auto ref = parse_ref(rest);
+            if (!ref) return ref.error();
+            edit.object = ref.value();
+        } else if (what == "key") {
+            auto key = word(left);
+            if (!key || !trimmed(left).empty()) return wrong("key \"<name>\"");
+            edit.key = std::move(*key);
+        } else if (what == "state") {
+            const auto state = word(left), value = word(left);
+            if (!state || !value || !trimmed(left).empty()) return wrong("state <name> <value>");
+            edit.states.push_back({*state, *value == "-" ? std::string() : *value});
+        } else if (what == "link") {
+            const auto state = word(left), key = word(left), other = word(left);
+            const bool gone = key && *key == "-" && !other;
+            if (!state || !key || (!other && !gone) || !trimmed(left).empty()) return wrong("link <state> \"<key>\" <its state>");
+            edit.links.push_back(gone ? ObjectLink{*state, {}, {}} : ObjectLink{*state, *key, *other});
+        } else
+            return fail(ErrorCode::InvalidArgument, std::string(interact_name) + " has no property \"" + std::string(what) + "\"; it has object, key, state, link");
+    }
+    return edit;
+}
+
+// What a text asks that only the session's assets can answer.
+struct AssetEdits {
+    std::optional<ScriptEdit> script;
+    std::optional<InteractEdit> interact;
+};
+
 // The behavior type the game's rules know by this name, with its keys (gameplay::behavior_templates).
 const BehaviorComponent *behavior_template(std::string_view type) {
     for (const auto &t : gameplay::behavior_templates())
@@ -338,13 +414,13 @@ const BehaviorComponent *behavior_template(std::string_view type) {
     return nullptr;
 }
 
-// Every block applied to a copy of the entity's transform and components. A SCRIPT block is returned for the caller to
-// check against the script. A Collider block goes to collider `index`, the next one to index + 1 and so on; with no
+// Every block applied to a copy of the entity's transform and components. A SCRIPT and an Interactive Object
+// block are returned for the caller to check against their files. A Collider block goes to collider `index`, the next one to index + 1 and so on; with no
 // index each adds a collider. A BEHAVIOR block goes to the entity's behavior of that type (an entity has each type once).
-Result<std::optional<ScriptEdit>> apply_component_text(std::string_view text, std::optional<std::size_t> index, Transform &transform, Components &c) {
+Result<AssetEdits> apply_component_text(std::string_view text, std::optional<std::size_t> index, Transform &transform, Components &c) {
     auto blocks = split_blocks(text);
     if (!blocks) return blocks.error();
-    std::optional<ScriptEdit> script;
+    AssetEdits asks;
     std::size_t ragdoll_bone = 0;
     std::optional<std::size_t> collider = index;
     for (const auto &block : blocks.value()) {
@@ -398,7 +474,7 @@ Result<std::optional<ScriptEdit>> apply_component_text(std::string_view text, st
                 if (!value) return value.error();
                 edit.values.emplace_back(std::string(line.substr(0, space)), std::move(value.value()));
             }
-            script = std::move(edit);
+            asks.script = std::move(edit);
             continue;
         }
         const auto name = block.name;
@@ -424,11 +500,15 @@ Result<std::optional<ScriptEdit>> apply_component_text(std::string_view text, st
             if (at == c.colliders.size()) c.colliders.emplace_back();
             applied = apply(collider_properties(), c.colliders[at]);
             if (collider) collider = at + 1;
+        } else if (name == interact_name) {
+            auto edit = read_interact(block.lines);
+            if (!edit) return edit.error();
+            asks.interact = std::move(edit.value());
         } else
             return fail(ErrorCode::InvalidArgument, "No component is called \"" + std::string(name) + "\"; entity_get shows the names");
         if (!applied) return applied.error();
     }
-    return script;
+    return asks;
 }
 
 // The commands that take an entity from `before` to `after`, one for each part that differs.
@@ -859,14 +939,61 @@ struct Tools {
             if (checked) info.set("graph", graph_json(checked.value()));
             else info.set("graph_error", checked.error().message);
         }
+        if (meta->type == assets::AssetType::Object) {
+            std::string why;
+            if (const auto data = s.object_data(AssetRef{meta->id.value, meta->path}, &why)) info.set("object", object_json(*data));
+            else info.set("object_error", why);
+        }
+        if (meta->type == assets::AssetType::Mesh)
+            if (const auto model = s.model(AssetRef{meta->id.value, meta->path})) {
+                const auto &box = model->bounds;
+                Json clips = Json::array();
+                for (const auto &clip : model->clips) clips.push(Json::object({{"name", clip.name}, {"seconds", rounded(clip.duration, 1000)}}));
+                info.set("model", Json::object({{"min", vec3(rounded(box.min[0], 1000), rounded(box.min[1], 1000), rounded(box.min[2], 1000))},
+                                                {"max", vec3(rounded(box.max[0], 1000), rounded(box.max[1], 1000), rounded(box.max[2], 1000))},
+                                                {"clips", std::move(clips)}}));
+            }
         return ToolResult::json(info);
+    }
+
+    // To a thousandth and so on, with no -0.
+    static double rounded(double value, double steps) { return std::round(value * steps) / steps + 0.0; }
+
+    // The file of a script test, "Tests/door.test" (folders under Tests/ too); empty for anything else.
+    static std::string test_path(std::string wanted) {
+        std::ranges::replace(wanted, '\\', '/');
+        if (!wanted.starts_with(player::script_tests_folder) || !wanted.ends_with(player::script_test_extension)) return {};
+        const std::string_view path(wanted.data(), wanted.size() - player::script_test_extension.size());
+        for (std::size_t start = player::script_tests_folder.size();;) {
+            const auto end = path.find('/', start);
+            if (!plain_name(path.substr(start, end == std::string_view::npos ? end : end - start))) return {};
+            if (end == std::string_view::npos) return wanted;
+            start = end + 1;
+        }
+    }
+    static Json test_json(const std::string &path, std::string_view text) {
+        const auto tests = player::parse_script_tests(path, text);
+        Json names = Json::array(), mistakes = Json::array();
+        for (const auto &test : tests) {
+            if (!test.name.empty()) names.push(test.name);
+            for (const auto &m : test.mistakes) mistakes.push(Json::object({{"line", std::int64_t(m.line)}, {"message", m.message}}));
+        }
+        if (tests.empty()) mistakes.push(Json::object({{"line", std::int64_t(1)}, {"message", "It has no line \"test \\\"<name>\\\"\", so there is nothing to play"}}));
+        return Json::object({{"ok", mistakes.size() == 0}, {"kind", "test"}, {"tests", std::move(names)}, {"mistakes", std::move(mistakes)}});
     }
 
     ToolResult script_read(const Json &arguments) const {
         const auto text = string_argument(arguments, "asset");
+        if (const auto test = test_path(text); !test.empty()) {
+            const auto file = project_path(test);
+            if (!file) return ToolResult::error(file.error().message);
+            const auto read = read_text_file(file.value());
+            if (!read) return ToolResult::error("The project has no test file " + test);
+            return ToolResult::json(Json::object({{"path", test}, {"text", read.value()}}));
+        }
         const auto meta = find_asset(text);
         if (!meta) return ToolResult::error("No asset " + text + " in the project; assets_list names them");
-        if (!text_asset(meta->type)) return ToolResult::error(meta->path + " is not a script or an animation graph");
+        if (!text_asset(meta->type)) return ToolResult::error(meta->path + " is not a script, an animation graph or an object file");
         auto read = s.script_text(meta->id);
         if (!read) return ToolResult::error(read.error().message);
         return ToolResult::json(Json::object({{"id", assets::to_string(meta->id)}, {"path", meta->path}, {"text", read.value()}}));
@@ -991,14 +1118,84 @@ struct Tools {
         return {};
     }
 
+    static std::string joined(const std::vector<std::string> &names, const char *none = "none") {
+        std::string out;
+        for (const auto &name : names) out += (out.empty() ? "" : ", ") + name;
+        return out.empty() ? none : out;
+    }
+    static std::vector<std::string> state_names(const assets::ObjectData &data) {
+        std::vector<std::string> names;
+        for (const auto &state : data.states) names.push_back(state.name);
+        return names;
+    }
+
+    // The same for an Interactive Object block: its file must be one, and a state and its value of that file. What the entity
+    // holds already passes. One that is new and says no key gets a free one, as in the Inspector.
+    Result<void> apply_interact(Components &c, const Components *before, const InteractEdit &edit) const {
+        const bool is_new = !c.interact;
+        auto interact = c.interact.value_or(InteractComponent{});
+        const auto *held = before && before->interact ? &*before->interact : nullptr;
+        if (edit.object) {
+            if (edit.object->empty()) interact.object = {};
+            else {
+                const auto id = assets::to_string(assets::AssetId{edit.object->id});
+                const auto meta = find_asset(id);
+                if (meta && meta->type != assets::AssetType::Object) return fail(ErrorCode::InvalidArgument, meta->path + " is not an object file");
+                if (!meta && !(held && held->object == *edit.object)) return fail(ErrorCode::NotFound, "No asset has the id " + id + "; assets_list names the object files");
+                interact.object = meta ? AssetRef{meta->id.value, meta->path} : *edit.object;
+            }
+        }
+        std::string why;
+        const auto data = s.object_data(interact.object, &why);
+        const bool other_file = held && held->object.id != interact.object.id;
+        if (other_file) held = nullptr; // What it holds was of the file before.
+        if (other_file && data) { // As assign_object has it.
+            std::erase_if(interact.states, [&](const ObjectStateValue &v) { const auto *state = data->state(v.state); return !state || !state->has(v.value); });
+            std::erase_if(interact.links, [&](const ObjectLink &l) { return !data->state(l.state); });
+            if (data->character) interact.key.clear();
+        }
+        if (edit.key) interact.key = *edit.key;
+        else if ((is_new || other_file) && interact.key.empty() && data && !data->character) interact.key = s.free_key_for(interact.object.path);
+        for (const auto &want : edit.states) {
+            const bool same = held && std::ranges::find(held->states, want) != held->states.end();
+            const auto *state = data ? data->state(want.state) : nullptr;
+            if (!want.value.empty() && !same) {
+                if (!data) return fail(ErrorCode::InvalidState, "State " + want.state + ": its object file cannot be read (" + why + ")");
+                if (!state) return fail(ErrorCode::InvalidArgument, interact.object.path + " has no state \"" + want.state + "\"; it has " + joined(state_names(*data)));
+                if (!state->has(want.value)) return fail(ErrorCode::InvalidArgument, "State " + want.state + " of " + interact.object.path + " is one of " + joined(state->values) + ", not \"" + want.value + "\"");
+            }
+            const auto found = std::ranges::find(interact.states, want.state, &ObjectStateValue::state);
+            if (want.value.empty()) {
+                if (found != interact.states.end()) interact.states.erase(found);
+            } else if (found != interact.states.end()) found->value = want.value;
+            else interact.states.push_back(want);
+        }
+        for (const auto &want : edit.links) {
+            const bool same = held && std::ranges::find(held->links, want) != held->links.end();
+            if (!want.key.empty() && !same) {
+                if (!data) return fail(ErrorCode::InvalidState, "Link " + want.state + ": its object file cannot be read (" + why + ")");
+                if (!data->state(want.state)) return fail(ErrorCode::InvalidArgument, interact.object.path + " has no state \"" + want.state + "\"; it has " + joined(state_names(*data)));
+            }
+            const auto found = std::ranges::find(interact.links, want.state, &ObjectLink::state);
+            if (want.key.empty()) {
+                if (found != interact.links.end()) interact.links.erase(found);
+            } else if (found != interact.links.end()) *found = want;
+            else interact.links.push_back(want);
+        }
+        c.interact = std::move(interact);
+        return {};
+    }
+
     // Component texts applied to a copy of an entity (`after`), each checked whole; nothing reaches the scene here. The
     // caller changes the scene with one command, so a text that is wrong anywhere changes nothing.
     Result<void> apply_texts(EntityRecord &after, const Components *before, std::span<const std::string> texts, std::optional<std::size_t> index) const {
         for (const auto &text : texts) {
-            auto script = apply_component_text(text, index, after.transform, after.components);
-            if (!script) return script.error();
-            if (script.value())
-                if (auto applied = apply_script(after.components, before, *script.value()); !applied) return applied.error();
+            auto asks = apply_component_text(text, index, after.transform, after.components);
+            if (!asks) return asks.error();
+            if (asks.value().script)
+                if (auto applied = apply_script(after.components, before, *asks.value().script); !applied) return applied.error();
+            if (asks.value().interact)
+                if (auto applied = apply_interact(after.components, before, *asks.value().interact); !applied) return applied.error();
         }
         return {};
     }
@@ -1006,6 +1203,7 @@ struct Tools {
     ToolResult entity_create(const Json &arguments) {
         const auto name = string_argument(arguments, "name");
         if (name.empty()) return ToolResult::error("An entity needs a name");
+        if (arguments.find("object")) return object_create(name, arguments);
         const auto parent = entity_id_argument(arguments, "parent");
         if (parent && !s.scene().inspect(parent)) return ToolResult::error("No entity has the id " + std::to_string(parent) + " to be the parent");
         return change("Create " + name, {}, [&]() -> Result<Json> {
@@ -1027,12 +1225,77 @@ struct Tools {
         });
     }
 
+    // entity_create with an object file: what Place Object does, then what else was given.
+    ToolResult object_create(const std::string &name, const Json &arguments) {
+        const auto text = string_argument(arguments, "object");
+        const auto meta = find_asset(text);
+        if (!meta) return ToolResult::error("No asset " + text + " in the project; assets_list names them");
+        if (meta->type != assets::AssetType::Object) return ToolResult::error(meta->path + " is not an object file");
+        if (arguments.find("mesh")) return ToolResult::error("mesh does not go with object: what is seen of an object are its parts, the entity's children");
+        const auto parent = entity_id_argument(arguments, "parent");
+        if (parent && !s.scene().inspect(parent)) return ToolResult::error("No entity has the id " + std::to_string(parent) + " to be the parent");
+        EntityId root = 0;
+        auto result = change("Place " + name, {}, [&]() -> Result<Json> {
+            Vec3 at;
+            if (const Json *position = arguments.find("position")) at = vec3_argument(*position);
+            auto placed = s.place_object_at(meta->id, at);
+            if (!placed) return placed.error();
+            root = placed.value().created.front();
+            const auto rest = [&]() -> Result<void> {
+                const auto record = *s.scene().inspect(root);
+                auto after = record;
+                after.name = name;
+                std::vector<std::string> texts;
+                if (const Json *given = arguments.find("components"))
+                    for (const auto &each : given->items()) texts.push_back(each.as_string());
+                if (auto applied = apply_texts(after, &record.components, texts, std::nullopt); !applied) return applied.error();
+                if (const auto edits = commands_between(record, after); !edits.empty())
+                    if (auto done = s.execute(edits, "Place " + name); !done) return done.error();
+                if (parent)
+                    if (auto done = s.reparent(root, parent); !done) return done.error();
+                return {};
+            }();
+            if (!rest) {
+                // In Play there is no history that takes the first half back.
+                if (s.play_state() != PlayState::Editing) (void)s.execute(commands::Command(commands::DeleteEntity{root}), "Place " + name);
+                return rest.error();
+            }
+            Json parts = Json::array();
+            for (const auto child : placed.value().created)
+                if (child != root) parts.push(Json::object({{"id", std::uint64_t(child)}, {"name", name_of(child)}}));
+            const auto *interact = s.scene().view(root)->get<InteractComponent>();
+            return Json::object({{"id", std::uint64_t(root)}, {"name", name}, {"key", interact ? interact->key : std::string()}, {"parts", std::move(parts)}});
+        });
+        if (!result.is_error && s.play_state() == PlayState::Editing) {
+            auto answer = remote::parse_json(result.content.front().text);
+            if (answer) {
+                answer.value().set("problems", problems_json(interaction_findings(s), root));
+                result = ToolResult::json(answer.value());
+            }
+        }
+        return result;
+    }
+
+    // What is wrong with one object, or with 0 what belongs to none.
+    static Json problems_json(const std::vector<gameplay::InteractionProblem> &all, EntityId of) {
+        Json list = Json::array();
+        for (const auto &problem : all)
+            if (problem.entity == of) list.push(problem.what);
+        return list;
+    }
+
     ToolResult entity_set(const Json &arguments) {
         auto id = existing(arguments, "id");
         if (!id) return ToolResult::error(id.error().message);
         const auto index = std::size_t(integer_argument(arguments, "index", 0));
         const auto name = name_of(id.value());
-        return change("Edit " + name, LogLink::entity(id.value(), name), [&]() -> Result<Json> {
+        const auto interact_now = [&] {
+            const auto view = s.scene().view(id.value());
+            const auto *interact = view ? view->get<InteractComponent>() : nullptr;
+            return interact ? std::optional(*interact) : std::nullopt;
+        };
+        const auto before = interact_now();
+        auto answer = change("Edit " + name, LogLink::entity(id.value(), name), [&]() -> Result<Json> {
             auto record = *s.scene().inspect(id.value());
             auto after = record;
             if (arguments.find("name")) {
@@ -1056,6 +1319,7 @@ struct Tools {
                 else if (kind == "attach") { if (!c.attach) return missing(); c.attach.reset(); }
                 else if (kind == "ragdoll") { if (!c.ragdoll) return missing(); c.ragdoll.reset(); }
                 else if (kind == "script") { if (!c.script) return missing(); c.script.reset(); }
+                else if (kind == "interact") { if (!c.interact) return missing(); c.interact.reset(); }
                 else if (kind == "instances") { if (!c.instances) return missing(); c.instances.reset(); }
                 else if (kind == "collider") { if (index >= c.colliders.size()) return missing(); c.colliders.erase(c.colliders.begin() + std::ptrdiff_t(index)); }
                 else if (kind == "behavior") { if (index >= c.behaviors.size()) return missing(); c.behaviors.erase(c.behaviors.begin() + std::ptrdiff_t(index)); }
@@ -1069,6 +1333,23 @@ struct Tools {
                 if (auto done = s.execute(edits, "Edit " + name); !done) return done.error();
             return Json::object({{"id", std::uint64_t(id.value())}});
         });
+        // Of an interactive object: what is wrong with it now, and with those that follow it by the key it had or has.
+        const auto after = interact_now();
+        if (answer.is_error || s.play_state() != PlayState::Editing || (before == after && string_argument(arguments, "component").find(interact_name) == std::string::npos)) return answer;
+        auto read = remote::parse_json(answer.content.front().text);
+        if (!read) return answer;
+        const auto found = interaction_findings(s);
+        read.value().set("problems", problems_json(found, id.value()));
+        Json elsewhere = Json::array();
+        for (const auto other : s.scene().with<InteractComponent>()) {
+            const auto &links = s.scene().view(other)->get<InteractComponent>()->links;
+            const auto named = [&](const std::optional<InteractComponent> &of) { return of && !of->key.empty() && std::ranges::find(links, of->key, &ObjectLink::key) != links.end(); };
+            if (other == id.value() || (!named(before) && !named(after))) continue;
+            for (const auto &problem : found)
+                if (problem.entity == other) elsewhere.push(Json::object({{"entity", std::uint64_t(other)}, {"problem", problem.what}}));
+        }
+        if (elsewhere.size()) read.value().set("problems_elsewhere", std::move(elsewhere));
+        return ToolResult::json(read.value());
     }
 
     ToolResult instances_set(const Json &arguments) {
@@ -1254,7 +1535,7 @@ struct Tools {
         const auto name = name_of(id.value());
         const auto file = meta->path.substr(meta->path.rfind('/') + 1); // Asset paths use '/', and are UTF-8.
         return change("Assign " + file + " to " + name, LogLink::entity(id.value(), name), [&]() -> Result<Json> {
-            Result<commands::Receipt> done = fail(ErrorCode::InvalidArgument, meta->path + " is not something an entity takes (a model, texture, material, effect, script or animation graph)");
+            Result<commands::Receipt> done = fail(ErrorCode::InvalidArgument, meta->path + " is not something an entity takes (a model, texture, material, effect, script, animation graph or object file)");
             switch (meta->type) {
             case assets::AssetType::Mesh:
             case assets::AssetType::Texture: done = s.assign_asset(id.value(), meta->id); break;
@@ -1267,6 +1548,7 @@ struct Tools {
             case assets::AssetType::Effect: done = s.assign_effect(id.value(), meta->id); break;
             case assets::AssetType::Script: done = s.assign_script(id.value(), meta->id); break;
             case assets::AssetType::AnimGraph: done = s.assign_graph(id.value(), meta->id); break;
+            case assets::AssetType::Object: done = s.assign_object(id.value(), meta->id); break;
             default: break;
             }
             if (!done) return done.error();
@@ -1402,17 +1684,17 @@ struct Tools {
         return ToolResult::json(result);
     }
 
-    static bool text_asset(assets::AssetType type) { return type == assets::AssetType::Script || type == assets::AssetType::AnimGraph; }
+    static bool text_asset(assets::AssetType type) { return type == assets::AssetType::Script || type == assets::AssetType::AnimGraph || type == assets::AssetType::Object; }
 
     static bool plain_name(std::string_view name) { return !name.empty() && name.find_first_of("/\\:*?\"<>|.") == std::string_view::npos && name.size() <= 64; }
 
     // The path under Assets/ that script_write gives a new asset named `asset`, or empty: a script "Scripts/<name>.lua",
-    // or an animation graph "<folders>/<name>.animgraph" (Milestone 11), made by its extension.
+    // an animation graph "<folders>/<name>.animgraph" (Milestone 11) or an object file "<folders>/<name>.object", made by its extension.
     static std::string new_script_path(std::string wanted) {
         std::ranges::replace(wanted, '\\', '/');
         if (wanted.starts_with("Assets/")) wanted.erase(0, 7);
-        if (wanted.ends_with(".animgraph")) {
-            const std::string_view path(wanted.data(), wanted.size() - 10);
+        if (wanted.ends_with(".animgraph") || wanted.ends_with(".object")) {
+            const std::string_view path(wanted.data(), wanted.rfind('.'));
             std::size_t start = 0, parts = 0;
             while (true) {
                 const auto end = path.find('/', start);
@@ -1426,7 +1708,8 @@ struct Tools {
         if (!plain_name(name)) return {};
         return "Scripts/" + name + ".lua";
     }
-    static constexpr const char *new_asset_rule = "A new script is \"Scripts/<name>.lua\", a new animation graph \"<folder>/<name>.animgraph\" (\"Animation/Hero.animgraph\")";
+    static constexpr const char *new_asset_rule = "A new script is \"Scripts/<name>.lua\", a new animation graph \"<folder>/<name>.animgraph\" (\"Animation/Hero.animgraph\"), "
+                                                  "a new object file \"<folder>/<name>.object\" (\"objects/chair.object\"), a new script test \"Tests/<name>.test\"";
 
     // What a graph's text gives: its start state, states with their clips, parameters, transitions, and with a model the
     // clips that model lacks.
@@ -1466,9 +1749,11 @@ struct Tools {
 
     // An animation graph's text read as it would be saved: its error with the line, or what it holds.
     static Json graph_check_json(const Result<EditorSession::GraphCheck> &checked) {
-        if (checked) return graph_json(checked.value());
-        const auto &message = checked.error().message;
-        Json result = Json::object({{"ok", false}, {"kind", "animgraph"}, {"error", message}});
+        return checked ? graph_json(checked.value()) : text_error_json("animgraph", checked.error().message);
+    }
+
+    static Json text_error_json(const char *kind, const std::string &message) {
+        Json result = Json::object({{"ok", false}, {"kind", kind}, {"error", message}});
         // "Invalid animation graph: line 7: ..."
         if (const auto at = message.find("line "); at != std::string::npos) {
             std::size_t end = at + 5;
@@ -1479,6 +1764,63 @@ struct Tools {
                 result.set("line", std::int64_t(line));
             }
         }
+        return result;
+    }
+
+    // What an object file's text gives, for script_check, script_write and asset_info: with a model also the clips it lacks.
+    static Json object_json(const assets::ObjectData &data) {
+        const auto names = [](const auto &list) {
+            Json out = Json::array();
+            for (const auto &each : list) out.push(each.name);
+            return out;
+        };
+        const auto texts = [](const std::vector<std::string> &list) {
+            Json out = Json::array();
+            for (const auto &each : list) out.push(each);
+            return out;
+        };
+        Json states = Json::object({});
+        for (const auto &state : data.states) states.set(state.name, texts(state.values));
+        Json result = Json::object({{"ok", true}, {"kind", "object"}, {"name", data.name}, {"states", std::move(states)}});
+        if (data.character) {
+            Json postures = Json::array();
+            for (const auto &posture : data.character->postures) postures.push(posture.name);
+            result.set("character", Json::object({{"postures", std::move(postures)}}));
+            return result;
+        }
+        Json parts = Json::array();
+        for (const auto &part : data.parts) {
+            Json entry = Json::object({{"name", part.name}, {"child", part.child}});
+            if (!part.model.empty()) entry.set("model", part.model);
+            parts.push(std::move(entry));
+        }
+        Json actions = Json::array();
+        for (const auto &action : data.actions)
+            actions.push(Json::object({{"id", action.id}, {"text", action.text}, {"does", action_sentence(data, action)}}));
+        result.set("parts", std::move(parts));
+        result.set("points", names(data.points));
+        if (!data.places.empty()) result.set("places", names(data.places));
+        if (!data.tags.empty()) result.set("tags", texts(data.tags));
+        result.set("actions", std::move(actions));
+        return result;
+    }
+    Json object_check_json(const Result<std::shared_ptr<const assets::ObjectData>> &checked, assets::AssetId model) const {
+        if (!checked) return text_error_json("object", checked.error().message);
+        const auto &data = *checked.value();
+        Json result = object_json(data);
+        const auto meta = model.is_null() ? std::nullopt : find_asset(assets::to_string(model));
+        const auto has = meta ? s.model(AssetRef{meta->id.value, meta->path}) : nullptr;
+        if (!has) return result;
+        Json missing = Json::array();
+        const auto needs = [&](const std::string &who, const std::string &clip) {
+            if (!clip.empty() && std::ranges::find(has->clips, clip, &assets::AnimationClip::name) == has->clips.end()) missing.push(who + " plays '" + clip + "'");
+        };
+        for (const auto &action : data.actions)
+            for (const auto *clip : {&action.enter, &action.loop, &action.leave}) needs("action '" + action.id + "'", *clip);
+        if (data.character)
+            for (const auto &reach : data.character->reaches) needs("reach '" + reach.name + "'", reach.clip);
+        result.set("model", meta->path);
+        result.set("missing_clips", std::move(missing));
         return result;
     }
 
@@ -1494,6 +1836,7 @@ struct Tools {
 
     ToolResult script_check(const Json &arguments) const {
         const auto text = string_argument(arguments, "asset");
+        if (const auto test = test_path(text); !test.empty()) return ToolResult::json(test_json(test, string_argument(arguments, "text")));
         const auto meta = find_asset(text);
         const auto model = model_argument(arguments);
         if (!model) return ToolResult::error(model.error().message);
@@ -1501,9 +1844,10 @@ struct Tools {
             // A script or graph script_write would make: checked under the name it will have, so it can be checked first.
             const auto path = new_script_path(text);
             if (path.empty()) return ToolResult::error("No asset " + text + " in the project; assets_list names them. " + new_asset_rule);
-            const bool graph = path.ends_with(".animgraph");
-            if (!graph && !model.value().is_null()) return ToolResult::error("model is for animation graphs: a script names no clips");
+            const bool graph = path.ends_with(".animgraph"), object = path.ends_with(".object");
+            if (!graph && !object && !model.value().is_null()) return ToolResult::error("model is for animation graphs and object files: a script names no clips");
             Json result = graph ? graph_check_json(s.check_graph(string_argument(arguments, "text"), model.value()))
+                          : object ? object_check_json(s.check_object({}, string_argument(arguments, "text")), model.value())
                                 : script_json(s.check_new_script(path, string_argument(arguments, "text")), string_argument(arguments, "text"));
             result.set("new", true);
             // A graph's note on missing clips is kept: both are said.
@@ -1513,17 +1857,104 @@ struct Tools {
             return ToolResult::json(result);
         }
         if (meta->type == assets::AssetType::AnimGraph) return ToolResult::json(graph_check_json(s.check_graph(string_argument(arguments, "text"), model.value())));
-        if (meta->type != assets::AssetType::Script) return ToolResult::error(meta->path + " is not a script or an animation graph");
-        if (!model.value().is_null()) return ToolResult::error("model is for animation graphs: a script names no clips");
+        if (meta->type == assets::AssetType::Object) return ToolResult::json(object_check_json(s.check_object(meta->id, string_argument(arguments, "text")), model.value()));
+        if (meta->type != assets::AssetType::Script) return ToolResult::error(meta->path + " is not a script, an animation graph or an object file");
+        if (!model.value().is_null()) return ToolResult::error("model is for animation graphs and object files: a script names no clips");
         return ToolResult::json(script_json(s.check_script(meta->id, string_argument(arguments, "text")), string_argument(arguments, "text")));
+    }
+
+    // A script test: a file of the project, not an asset.
+    ToolResult test_write(const std::string &test, const Json &arguments) {
+        const auto text = string_argument(arguments, "text");
+        const auto file = project_path(test);
+        if (!file) return ToolResult::error(file.error().message);
+        std::error_code ec;
+        const bool there = std::filesystem::exists(file.value(), ec);
+        std::string previous;
+        if (there) {
+            const Json *confirm = arguments.find("confirm");
+            if (!(confirm && confirm->as_bool())) return ToolResult::error(test + " exists: call script_write again with confirm: true to overwrite it (its old text comes back in the result)");
+            auto old = read_text_file(file.value());
+            if (!old) return ToolResult::error(old.error().message);
+            previous = std::move(old.value());
+        }
+        Json result = test_json(test, text);
+        if (*result.find("ok") != Json(true)) {
+            auto refused = ToolResult::json(result);
+            refused.is_error = true;
+            return refused;
+        }
+        std::filesystem::create_directories(file.value().parent_path(), ec);
+        if (auto saved = write_text_file(file.value(), text); !saved) return ToolResult::error(saved.error().message);
+        host.log(Severity::Info, "MCP: Saved the script test " + test);
+        result.set("path", test);
+        if (there) result.set("previous_text", previous);
+        else result.set("created", true);
+        result.set("note", "tests_run plays it, from the files as saved: scene_save first");
+        return ToolResult::json(result);
+    }
+
+    // An object file: checked, then written as it is.
+    ToolResult object_write(const std::optional<assets::AssetMetadata> &there, std::string path, const std::string &text, const std::string &previous) {
+        const auto checked = s.check_object(there ? there->id : assets::AssetId{}, text);
+        Json result = object_check_json(checked, {});
+        if (!checked) {
+            auto refused = ToolResult::json(result);
+            refused.is_error = true;
+            return refused;
+        }
+        if (auto free = s.not_stopped(); !free) return ToolResult::error(free.error().message);
+        auto id = there ? there->id : assets::AssetId{};
+        const auto position = s.history_position();
+        if (there) {
+            if (auto saved = s.save_object(id, text); !saved) return ToolResult::error(saved.error().message);
+        } else {
+            auto made = s.create_object(path, text);
+            if (!made) return ToolResult::error(made.error().message);
+            id = made.value();
+            if (const auto meta = find_asset(assets::to_string(id))) path = meta->path; // Under a free name, which may be another.
+        }
+        host.log(Severity::Info, "MCP: Saved the object file " + path, LogLink::script(id.value, path, 0));
+        result.set("id", assets::to_string(id));
+        result.set("path", path);
+        const std::string in_play = s.play_state() != PlayState::Editing ? ". The running game goes by it from its next tick" : "";
+        if (!there) {
+            result.set("created", true);
+            result.set("note", "entity_create with \"object\" places it, asset_assign gives it to an entity that is there" + in_play);
+        } else {
+            result.set("previous_text", previous);
+            if (s.history_position() > position) {
+                const auto label = "MCP: Edit Object " + path.substr(path.rfind('/') + 1);
+                s.rename_latest_step(label);
+                result.set("undo_step", label);
+            }
+            if (!in_play.empty()) result.set("note", in_play.substr(2));
+        }
+        if (s.play_state() == PlayState::Editing) {
+            Json problems = Json::array(); // Of those in the open scene that use it.
+            const auto found = interaction_findings(s);
+            for (const auto entity : s.scene().with<InteractComponent>())
+                if (s.scene().view(entity)->get<InteractComponent>()->object.id == id.value)
+                    for (const auto &problem : found)
+                        if (problem.entity == entity) problems.push(Json::object({{"entity", std::uint64_t(entity)}, {"problem", problem.what}}));
+            result.set("problems", std::move(problems));
+        }
+        return ToolResult::json(result);
     }
 
     ToolResult script_write(const Json &arguments) {
         const auto asset = string_argument(arguments, "asset");
         const auto text = string_argument(arguments, "text");
+        if (const auto test = test_path(asset); !test.empty()) return test_write(test, arguments);
         auto meta = find_asset(asset);
         std::string previous;
         bool created = false;
+        if (!meta && new_script_path(asset).ends_with(".object")) {
+            const auto path = new_script_path(asset);
+            const std::u8string file(reinterpret_cast<const char8_t *>(path.data()), path.size());
+            if (auto inside = project_path(utf8(s.asset_folder() / std::filesystem::path(file))); !inside) return ToolResult::error(inside.error().message);
+            return object_write(std::nullopt, path, text, {});
+        }
         if (!meta && new_script_path(asset).ends_with(".animgraph")) {
             // A new graph: checked, then written as it is.
             const auto path = new_script_path(asset);
@@ -1560,13 +1991,14 @@ struct Tools {
             meta = find_asset(assets::to_string(made.value()));
             if (!meta) return ToolResult::error("The new script could not be found in the asset catalogue");
         } else {
-            if (!text_asset(meta->type)) return ToolResult::error(meta->path + " is not a script or an animation graph");
+            if (!text_asset(meta->type)) return ToolResult::error(meta->path + " is not a script, an animation graph or an object file");
             const Json *confirm = arguments.find("confirm");
             if (!(confirm && confirm->as_bool())) return ToolResult::error(meta->path + " exists: call script_write again with confirm: true to overwrite it (its old text comes back in the result)");
             auto old = s.script_text(meta->id);
             if (!old) return ToolResult::error(old.error().message);
             previous = std::move(old.value());
         }
+        if (meta->type == assets::AssetType::Object) return object_write(meta, meta->path, text, previous);
         if (meta->type == assets::AssetType::AnimGraph) {
             // Checked before it is written: a graph that does not read is not saved.
             const auto checked = s.check_graph(text);
@@ -1678,7 +2110,8 @@ struct Tools {
     // each, as the editor's loop runs Play, then the camera follows the player as that loop has it do. A paused game is
     // resumed for them (a paused game takes no input and its rules wait) and paused again after; `stay_paused` pauses a
     // playing one after too.
-    Result<int> run_ticks(int ticks, bool stay_paused, const std::function<void(int)> &before_tick) {
+    // `enough`, asked after each tick, ends them early.
+    Result<int> run_ticks(int ticks, bool stay_paused, const std::function<void(int)> &before_tick, const std::function<bool()> &enough = {}) {
         if (s.play_state() == PlayState::Editing) return fail(ErrorCode::InvalidState, "Nothing is playing: call play first");
         const bool was_paused = s.play_state() == PlayState::Paused;
         if (was_paused)
@@ -1694,11 +2127,569 @@ struct Tools {
             }
             if (auto *game = s.game()) game->update_view();
             if (s.runtime_ticks() == before && !s.physics_error().empty()) break; // A physics failure paused the run.
+            if (enough && enough()) { ++done; break; }
         }
         if ((was_paused || stay_paused) && s.play_state() == PlayState::Playing)
             if (auto paused = s.pause(); !paused) return paused.error();
         if (!s.physics_error().empty()) return fail(ErrorCode::InvalidState, "The run stopped: " + s.physics_error());
         return done;
+    }
+
+    // ---- Interactive objects (Milestone 14, slice 5b) ----
+
+    // The entity a text names: an object's key, an id, or a name no other has.
+    Result<EntityId> interactive(const std::string &text) const {
+        const auto &scene = s.scene();
+        if (text.empty()) return fail(ErrorCode::InvalidArgument, "It needs a key, a name or an id; interactions_list has them");
+        if (const auto id = scene.find_by_key(text)) return id;
+        std::uint64_t number = 0;
+        const auto read = std::from_chars(text.data(), text.data() + text.size(), number);
+        if (read.ec == std::errc() && read.ptr == text.data() + text.size() && scene.contains(EntityId(number))) return EntityId(number);
+        std::vector<EntityId> named;
+        for (const auto id : scene.with<InteractComponent>())
+            if (scene.view(id)->name() == text) named.push_back(id);
+        if (named.size() == 1) return named.front();
+        if (!named.empty()) return fail(ErrorCode::InvalidArgument, std::to_string(named.size()) + " interactive objects are called \"" + text + "\": give the key or the id");
+        std::string keys;
+        std::size_t count = 0;
+        for (const auto id : scene.with<InteractComponent>())
+            if (const auto &key = scene.view(id)->get<InteractComponent>()->key; !key.empty() && ++count <= 20) keys += (keys.empty() ? "" : ", ") + key;
+        if (count > 20) keys += " and " + std::to_string(count - 20) + " more";
+        return fail(ErrorCode::NotFound, "No interactive object is \"" + text + "\"" + (keys.empty() ? std::string("; the scene has none with a key") : "; the keys are " + keys));
+    }
+    // The character asked about: the one named, else the played one, else the first.
+    Result<EntityId> actor_of(const Json &arguments, gameplay::Game *game) const {
+        const auto people = game ? game->characters() : std::vector<EntityId>{};
+        const auto text = string_argument(arguments, "actor");
+        if (text.empty()) {
+            if (game && game->controlled()) return game->controlled();
+            if (!people.empty()) return people.front();
+            return fail(ErrorCode::NotFound, "The scene has nobody to do it: it needs a character, an entity with a character_mover behavior and a capsule");
+        }
+        std::vector<EntityId> named;
+        std::string names;
+        for (const auto id : people) {
+            const auto name = name_of(id);
+            names += (names.empty() ? "" : ", ") + name;
+            const auto view = s.scene().view(id);
+            const auto *interact = view ? view->get<InteractComponent>() : nullptr;
+            if (std::to_string(id) == text) return id;
+            if (name == text || (interact && !interact->key.empty() && interact->key == text)) named.push_back(id);
+        }
+        if (named.size() == 1) return named.front();
+        return fail(ErrorCode::NotFound, (named.empty() ? "No character is \"" : "Several characters are \"") + text + "\"; the characters are " + (names.empty() ? std::string("none") : names));
+    }
+    // The action's text as a list of the file's, for a name that is none.
+    static std::string action_names(const assets::ObjectData &data) {
+        std::vector<std::string> names;
+        for (const auto &action : data.actions) names.push_back(action.id);
+        return joined(names);
+    }
+    static Json activity_json(const gameplay::InteractionActivity &a) {
+        if (!a.object) return Json();
+        Json out = Json::object({{"object", a.key.empty() ? std::to_string(a.object) : a.key}, {"action", a.action}, {"step", gameplay::to_string(a.step)}, {"ticks", a.ticks}});
+        if (!a.then.empty()) out.set("then", a.then);
+        if (a.leaving) out.set("leaving", true);
+        return out;
+    }
+    Json actor_json(const gameplay::Interactions &things, EntityId id) const {
+        const auto actor = things.actor(id);
+        Json out = Json::object({{"id", std::uint64_t(id)}, {"name", name_of(id)}, {"posture", actor.posture}, {"body", activity_json(actor.body)}, {"hands", activity_json(actor.hands)}});
+        const auto held = [&](EntityId thing) {
+            if (!thing) return Json();
+            const auto view = s.scene().view(thing);
+            const auto *interact = view ? view->get<InteractComponent>() : nullptr;
+            return Json(interact && !interact->key.empty() ? interact->key : std::to_string(thing));
+        };
+        out.set("left_hand", held(actor.holding[0]));
+        out.set("right_hand", held(actor.holding[1]));
+        return out;
+    }
+    static Json place_json(const WorldTransform &w, bool turned) {
+        const auto &m = w.matrix;
+        Json out = Json::object({{"at", vec3(rounded(m[12], 1000), rounded(m[13], 1000), rounded(m[14], 1000))}});
+        if (turned) out.set("yaw", rounded(std::atan2(m[8], m[10]) * 180 / std::numbers::pi, 10));
+        return out;
+    }
+
+    ToolResult interactions_list(const Json &arguments) {
+        const bool playing = s.play_state() != PlayState::Editing;
+        std::vector<EntityId> objects;
+        for (const auto id : s.scene().with<InteractComponent>()) {
+            const auto data = s.object_data(id);
+            if (!data || !data->character) objects.push_back(id); // One whose file does not read is listed, to say so.
+        }
+        if (arguments.find("object")) {
+            const auto one = interactive(string_argument(arguments, "object"));
+            if (!one) return ToolResult::error(one.error().message);
+            if (std::ranges::find(objects, one.value()) == objects.end()) return ToolResult::error(name_of(one.value()) + " is no object that can be used" + (s.scene().view(one.value())->get<InteractComponent>() ? ": its file says what a character is like" : ": it has no Interactive Object component"));
+            objects = {one.value()};
+        }
+        const auto where = [&](EntityId id) {
+            const auto w = s.scene().world_transform(id);
+            return w ? glm::dvec3(w->matrix[12], w->matrix[13], w->matrix[14]) : glm::dvec3(0);
+        };
+        const Json *near_to = arguments.find("near");
+        glm::dvec3 centre(0);
+        if (near_to) {
+            const auto v = vec3_argument(*near_to);
+            centre = {v.x, v.y, v.z};
+            if (const Json *radius = arguments.find("radius")) std::erase_if(objects, [&](EntityId id) { return glm::length(where(id) - centre) > radius->as_number(); });
+            std::ranges::stable_sort(objects, {}, [&](EntityId id) { return glm::length(where(id) - centre); });
+        } else if (arguments.find("radius"))
+            return ToolResult::error("radius needs near: the point it is measured from");
+        // While editing, a game started now is asked; in Play the one that runs.
+        std::unique_ptr<runtime::PlaySession> tried;
+        Json result = Json::object({{"play_state", play_state_name(s.play_state())}, {"total", std::uint64_t(objects.size())}});
+        if (!playing && gameplay::Interactions::wanted(s.scene())) {
+            auto started = try_scene(s);
+            if (started) tried = std::move(started.value());
+            else result.set("scene_problem", started.error().message);
+        }
+        const auto *run = playing ? s.play_session() : tried.get();
+        auto *things = run ? run->interactions() : nullptr;
+        auto *game = playing ? const_cast<gameplay::Game *>(s.shown_game()) : tried ? tried->game() : nullptr;
+        EntityId actor = 0;
+        if (things) {
+            const auto asked = actor_of(arguments, game);
+            if (!asked && arguments.find("actor")) return ToolResult::error(asked.error().message);
+            if (asked) actor = asked.value();
+            else result.set("nobody", asked.error().message);
+        }
+        const auto problems = run ? run->interaction_findings() : std::vector<gameplay::InteractionProblem>{};
+        const auto cursor = std::size_t(integer_argument(arguments, "cursor", 0));
+        const auto end = std::min(objects.size(), cursor + std::size_t(integer_argument(arguments, "limit", 20)));
+        // A paused game would say no to everything: it is asked as if it went on.
+        const bool resumed = playing && game && game->phase() == gameplay::GamePhase::Paused;
+        if (resumed) game->resume();
+        Json page = Json::array();
+        for (auto i = std::min(cursor, end); i < end; ++i) {
+            const auto id = objects[i];
+            const auto view = s.scene().view(id);
+            const auto &interact = *view->get<InteractComponent>();
+            std::string why;
+            const auto data = things && things->data(id) ? things->data(id) : s.object_data(id, &why);
+            const auto at = where(id);
+            Json entry = Json::object({{"id", std::uint64_t(id)}, {"name", view->name()}, {"key", interact.key}, {"object", interact.object.path}, {"at", vec3(rounded(at.x, 1000), rounded(at.y, 1000), rounded(at.z, 1000))}});
+            if (near_to) entry.set("distance", rounded(glm::length(at - centre), 1000));
+            if (!data) {
+                entry.set("object_error", why);
+                page.push(std::move(entry));
+                continue;
+            }
+            Json states = Json::object({});
+            for (const auto &state : data->states) {
+                auto value = things ? things->state(id, state.name) : std::nullopt;
+                if (!value) {
+                    const auto own = std::ranges::find(interact.states, state.name, &ObjectStateValue::state);
+                    value = own != interact.states.end() ? own->value : state.values.front();
+                }
+                states.set(state.name, *value);
+            }
+            entry.set("states", std::move(states));
+            if (things) {
+                if (const auto held = things->held(id)) entry.set("held_by", Json::object({{"actor", name_of(held->actor)}, {"hand", held->hand == 0 ? "left" : "right"}}));
+                else if (const auto lies = things->lies_in(id)) entry.set("lies_in", Json::object({{"object", name_of(lies->object)}, {"place", lies->place}}));
+            }
+            const auto spots = [&](const auto &list, bool places) {
+                Json out = Json::object({});
+                for (const auto &spot : list)
+                    if (const auto world = s.spot_world({id, spot.name, places})) out.set(spot.name, place_json(*world, spot.rotation.has_value()));
+                return out;
+            };
+            if (!data->points.empty()) entry.set("points", spots(data->points, false));
+            if (!data->places.empty()) entry.set("places", spots(data->places, true));
+            Json actions = Json::array();
+            for (const auto &action : data->actions) {
+                Json row = Json::object({{"id", action.id}, {"text", action.text}});
+                if (things && actor) {
+                    const auto answer = things->can(actor, id, action.id);
+                    row.set("can", bool(answer));
+                    if (!answer) {
+                        row.set("reason", gameplay::to_string(answer.refusal));
+                        row.set("why", why_not(*things, actor, id, action.id, answer));
+                    }
+                }
+                actions.push(std::move(row));
+            }
+            entry.set("actions", std::move(actions));
+            entry.set("problems", problems_json(problems, id));
+            page.push(std::move(entry));
+        }
+        if (resumed) game->pause();
+        result.set("cursor", end < objects.size() ? Json(std::uint64_t(end)) : Json());
+        if (actor) result.set("asked_for", name_of(actor));
+        if (things) {
+            Json people = Json::array();
+            for (const auto id : game ? game->characters() : std::vector<EntityId>{}) people.push(actor_json(*things, id));
+            result.set("actors", std::move(people));
+        }
+        result.set("objects", std::move(page));
+        // Of the characters and of the scene as a whole.
+        Json others = Json::array();
+        for (const auto &problem : problems) {
+            const auto data = problem.entity ? s.object_data(problem.entity) : nullptr;
+            if (!problem.entity || (data && data->character)) others.push(problem.text());
+        }
+        result.set("problems", std::move(others));
+        if (things && !playing) result.set("note", "Asked of a game started now, without its scripts");
+        return ToolResult::json(result);
+    }
+
+    // Why an action is refused, in the tools' words: the engine's sentence names a script's way to break one off.
+    template <typename Answer> static std::string why_not(gameplay::Interactions &things, EntityId actor, EntityId object, const std::string &action, const Answer &answer) {
+        auto why = things.explain(actor, object, action, answer);
+        if (why.empty()) why = answer.text;
+        constexpr std::string_view of_scripts = "engine.interact.cancel(actor)";
+        if (const auto at = why.find(of_scripts); at != std::string::npos) why.replace(at, of_scripts.size(), "break it off: interaction_use with leave: true");
+        return why;
+    }
+
+    using ObjectStates = std::map<std::pair<EntityId, std::string>, std::string>;
+    ObjectStates states_now(const gameplay::Interactions &things) const {
+        ObjectStates out;
+        for (const auto id : s.scene().with<InteractComponent>())
+            if (const auto data = things.data(id))
+                for (const auto &state : data->states)
+                    if (const auto value = things.state(id, state.name)) out[{id, state.name}] = *value;
+        return out;
+    }
+    Json changed_states(const ObjectStates &before, const ObjectStates &after) const {
+        Json list = Json::array();
+        for (const auto &[which, value] : after) {
+            const auto was = before.find(which);
+            if (was != before.end() && was->second == value) continue;
+            const auto view = s.scene().view(which.first);
+            const auto *interact = view ? view->get<InteractComponent>() : nullptr;
+            list.push(Json::object({{"object", interact && !interact->key.empty() ? interact->key : name_of(which.first)}, {"state", which.second},
+                                    {"from", was == before.end() ? Json() : Json(was->second)}, {"to", value}}));
+        }
+        return list;
+    }
+
+    // The running game's interactions, or why there are none.
+    Result<gameplay::Interactions *> running_things() const {
+        const auto *run = s.play_session();
+        if (s.play_state() == PlayState::Editing || !run) return fail(ErrorCode::InvalidState, "Nothing is playing: call play first; interaction_preview shows an action while editing");
+        if (!run->interactions()) return fail(ErrorCode::InvalidState, "The running scene has no interactive objects");
+        return run->interactions();
+    }
+
+    ToolResult interaction_use(const Json &arguments) {
+        using Step = gameplay::InteractionStep;
+        const auto running = running_things();
+        if (!running) return ToolResult::error(running.error().message);
+        auto &things = *running.value();
+        const auto asked = actor_of(arguments, s.game());
+        if (!asked) return ToolResult::error(asked.error().message);
+        const auto actor = asked.value();
+        const Json *leave_argument = arguments.find("leave");
+        const bool leaving = leave_argument && leave_argument->as_bool();
+        const auto action = string_argument(arguments, "action");
+        if (leaving == (arguments.find("object") || arguments.find("action"))) return ToolResult::error(leaving ? "leave goes without object and action: the character gets out of what it is in" : "interaction_use needs an object and an action, or leave");
+        const auto before = states_now(things);
+        // A paused game goes on for it, as for step.
+        const bool was_paused = s.play_state() == PlayState::Paused;
+        if (was_paused)
+            if (auto resumed = s.play(); !resumed) return ToolResult::error(resumed.error().message);
+        const auto refused = [&](std::string why) {
+            if (was_paused) (void)s.pause();
+            return ToolResult::error(std::move(why));
+        };
+        EntityId object = 0;
+        std::string done_to;
+        if (leaving) {
+            const auto now = things.actor(actor);
+            const auto &latest = now.hands.object && (!now.body.object || now.hands.request > now.body.request) ? now.hands : now.body;
+            object = latest.object;
+            if (!object || !things.leave(actor)) return refused(name_of(actor) + " is in nothing that can be left");
+            done_to = "Leave " + name_of(object);
+        } else {
+            const auto found = interactive(string_argument(arguments, "object"));
+            if (!found) return refused(found.error().message);
+            object = found.value();
+            const auto data = things.data(object);
+            if (!data) return refused(name_of(object) + " is no interactive object with a file that can be read");
+            if (!data->action(action)) return refused("\"" + action + "\" is no action of " + name_of(object) + "; its actions are " + action_names(*data));
+            if (const auto begun = things.use(actor, object, action); !begun)
+                return refused("Not begun (" + std::string(gameplay::to_string(begun.refusal)) + "): " + why_not(things, actor, object, action, begun));
+            done_to = "Use " + name_of(object) + ": " + action;
+        }
+        Json steps = Json::array();
+        std::string step_name, step_action;
+        std::int64_t step_ticks = 0;
+        const auto close_step = [&] {
+            if (step_ticks) steps.push(Json::object({{"step", step_name}, {"action", step_action}, {"ticks", step_ticks}}));
+            step_ticks = 0;
+        };
+        const char *outcome = "running";
+        const auto was = things.actor(actor).last;
+        const auto look = [&] {
+            // Whoever walks to a thing for the hands does so with the body.
+            const auto *run = s.play_session();
+            const auto *now_things = run ? run->interactions() : nullptr;
+            if (now_things != &things) { // A script loaded another scene.
+                outcome = "gone";
+                return true;
+            }
+            const auto now = things.actor(actor);
+            const auto &at = now.hands.object == object ? now.hands : now.body;
+            if (at.object != object || at.step == Step::None) {
+                // `last` is of what was asked before while nothing new was refused or broken off.
+                outcome = now.last || (leaving && now.last.refusal == was.refusal && now.last.text == was.text) ? "done" : "failed";
+                return true;
+            }
+            if (leaving && at.step == Step::Loop && !at.leaving) { // There was no room to get up, so it stays.
+                outcome = "failed";
+                return true;
+            }
+            if (const std::string name = gameplay::to_string(at.step); name != step_name || at.action != step_action) {
+                close_step();
+                step_name = name;
+                step_action = at.action;
+            }
+            ++step_ticks;
+            if (!leaving && at.step == Step::Loop && at.action == action && !at.leaving) {
+                outcome = "stays";
+                return true;
+            }
+            return false;
+        };
+        const auto ran = run_ticks(int(integer_argument(arguments, "ticks", 1500)), was_paused, [&](int) { s.set_game_input({}); }, look);
+        close_step();
+        if (!ran) return ToolResult::error(ran.error().message);
+        const bool gone = std::string_view(outcome) == "gone";
+        if (s.script_stop()) outcome = "stopped";
+        host.log(Severity::Info, "MCP: " + done_to + ", " + outcome + " after " + std::to_string(ran.value()) + " ticks" + stop_note());
+        Json result = Json::object({{"object", gone ? Json() : Json(name_of(object))}, {"action", leaving ? "leave" : action}, {"outcome", outcome}, {"ticks", std::int64_t(ran.value())}, {"steps", std::move(steps)}});
+        if (gone) result.set("note", "Another scene was loaded meanwhile");
+        else {
+            if (std::string_view(outcome) == "failed") {
+                const auto last = things.actor(actor).last;
+                result.set("reason", gameplay::to_string(last.refusal));
+                result.set("why", last.text);
+            }
+            result.set("changed", changed_states(before, states_now(things)));
+            result.set("actor", actor_json(things, actor));
+        }
+        if (std::string_view(outcome) == "stopped") result.set("note", "stopped at " + s.script_stop_text() + ". The action is not over: debug_continue, then step; interactions_list says how far it is");
+        else if (std::string_view(outcome) == "stays") result.set("note", "leave: true gets the character out of it");
+        else if (std::string_view(outcome) == "running") result.set("note", "Not over yet: step goes on with it, interactions_list says how far it is");
+        const Json play = play_json();
+        for (std::size_t i = 0; i < play.size(); ++i) result.set(play.key(i), play[i]);
+        return ToolResult::json(result);
+    }
+
+    ToolResult interaction_set(const Json &arguments) {
+        const auto running = running_things();
+        if (!running) return ToolResult::error(running.error().message);
+        auto &things = *running.value();
+        const auto found = interactive(string_argument(arguments, "object"));
+        if (!found) return ToolResult::error(found.error().message);
+        const auto object = found.value();
+        const auto data = things.data(object);
+        if (!data) return ToolResult::error(name_of(object) + " is no interactive object with a file that can be read");
+        const auto name = string_argument(arguments, "state"), value = string_argument(arguments, "value");
+        const auto *state = data->state(name);
+        if (!state) return ToolResult::error("\"" + name + "\" is no state of " + name_of(object) + "; its states are " + joined(state_names(*data)));
+        if (!state->has(value)) return ToolResult::error("\"" + value + "\" is no value of " + name + "; its values are " + joined(state->values));
+        const Json *at_once = arguments.find("at_once");
+        const bool now = at_once && at_once->as_bool();
+        const auto before = states_now(things);
+        if (!things.set_state(object, name, value, now)) return ToolResult::error(name + " of " + name_of(object) + " cannot be set now");
+        host.log(Severity::Info, "MCP: Set " + name + " of " + name_of(object) + " to " + value, LogLink::entity(object, name_of(object)));
+        Json result = Json::object({{"object", name_of(object)}, {"state", name}, {"value", value}, {"changed", changed_states(before, states_now(things))}});
+        if (!now) result.set("note", "Its parts move in the ticks that follow: step runs them in a paused game");
+        return ToolResult::json(result);
+    }
+
+    static double cm(double metres) { return rounded(metres * 100, 10); }
+    Json solid_json(EntityId id) const { return Json::object({{"id", std::uint64_t(id)}, {"name", name_of(id)}}); }
+
+    // What is measured of one moment.
+    Json fit_json(const InteractionPreview::Measure &m) const {
+        if (!m.fit) return Json();
+        static constexpr const char *sides[] = {"left", "right"};
+        Json hands = Json::object({}), feet = Json::object({}), in = Json::array();
+        for (std::size_t i = 0; i < 2; ++i) {
+            const auto &hand = m.fit->hands[i];
+            if (!m.grips[i].empty()) hands.set(sides[i], Json::object({{"on", m.grips[i]}, {"palm_to_grip_cm", cm(hand.off)}, {"reach_left_cm", cm(hand.left_over)}}));
+            if (const auto &foot = m.fit->feet[i]) feet.set(sides[i], Json::object({{"above_cm", cm(foot->above)}, {"over", solid_json(foot->entity)}}));
+        }
+        for (const auto &each : m.fit->in) in.push(Json::object({{"limb", each.limb}, {"into", solid_json(each.entity)}, {each.whole ? "at_least_cm" : "cm", cm(each.depth)}}));
+        Json out = Json::object({{"hands_on_grips", std::move(hands)}, {"feet", std::move(feet)}});
+        if (const auto &hips = m.fit->hips) out.set("hips", Json::object({{"above_cm", cm(hips->above)}, {"over", solid_json(hips->entity)}}));
+        out.set("body_goes_into", std::move(in));
+        return out;
+    }
+
+    ToolResult interaction_preview(const Json &arguments) {
+        if (auto free = s.not_stopped(); !free) return ToolResult::error(free.error().message);
+        if (s.play_state() != PlayState::Editing) return ToolResult::error("A preview is made while editing: call stop first, or interaction_use to do it in the running game");
+        const auto found = interactive(string_argument(arguments, "object"));
+        if (!found) return ToolResult::error(found.error().message);
+        const auto object = found.value();
+        const auto action = string_argument(arguments, "action");
+        std::string why;
+        const auto data = s.object_data(object, &why);
+        if (!data) return ToolResult::error(name_of(object) + (s.scene().view(object)->get<InteractComponent>() ? ": " + why : " is no interactive object"));
+        if (!data->action(action)) return ToolResult::error("\"" + action + "\" is no action of " + name_of(object) + "; its actions are " + action_names(*data));
+        const auto preview = rehearse(s, object, action, true);
+        if (!preview.problem.empty() || preview.frames.empty()) return ToolResult::error(preview.problem.empty() ? "Nothing of it could be played" : preview.problem);
+        const auto last = preview.frames.size() - 1;
+        const auto wanted = std::size_t(integer_argument(arguments, "tick", std::int64_t(preview.start)));
+        if (wanted > last) return ToolResult::error("The action is over at tick " + std::to_string(last));
+        Json phases = Json::array();
+        std::string phase;
+        for (std::size_t i = 0; i < preview.phases.size(); ++i) {
+            const auto to = i + 1 < preview.phases.size() ? preview.phases[i + 1].from - 1 : last;
+            phases.push(Json::object({{"what", preview.phases[i].name}, {"from", std::uint64_t(preview.phases[i].from)}, {"to", std::uint64_t(to)}}));
+            if (preview.phases[i].from <= wanted) phase = preview.phases[i].name;
+        }
+        Json result = Json::object({{"object", name_of(object)}, {"action", action}, {"tick", std::uint64_t(wanted)}, {"phase", phase}, {"phases", std::move(phases)}});
+        if (!preview.note.empty()) result.set("note", preview.note);
+        const auto &now = preview.measures[wanted];
+        result.set("now", fit_json(now));
+
+        // Over the whole action, each with its tick; and what a person would see is wrong.
+        struct Worst {
+            double value = 0;
+            std::size_t tick = 0;
+            std::string of;
+            bool known = false, whole = false;
+            void more(double v, std::size_t t, std::string what = {}) {
+                if (!known || v > value) *this = {v, t, std::move(what), true, false};
+            }
+        };
+        static constexpr const char *sides[] = {"left", "right"};
+        std::array<Worst, 2> palm, stretch, sunk, up;
+        Worst hips_up, hips_in;
+        std::map<std::pair<std::string, EntityId>, Worst> into;
+        for (std::size_t t = 0; t < preview.measures.size(); ++t) {
+            const auto &m = preview.measures[t];
+            if (!m.fit) continue;
+            for (std::size_t i = 0; i < 2; ++i) {
+                if (!m.grips[i].empty()) {
+                    palm[i].more(m.fit->hands[i].off, t, m.grips[i]);
+                    stretch[i].more(-m.fit->hands[i].left_over, t, m.grips[i]);
+                }
+                if (const auto &foot = m.fit->feet[i]) {
+                    sunk[i].more(-foot->above, t);
+                    if (m.planted[i]) up[i].more(foot->above, t);
+                }
+            }
+            if (m.stays && m.fit->hips) {
+                hips_up.more(m.fit->hips->above, t);
+                hips_in.more(-m.fit->hips->above, t);
+            }
+            for (const auto &each : m.fit->in) {
+                auto &worst = into[{each.limb, each.entity}];
+                worst.more(each.depth, t);
+                worst.whole = worst.whole || each.whole;
+            }
+        }
+        Json worst = Json::object({}), mend = Json::array();
+        if (!preview.broken_off.empty()) mend.push("It is broken off and undone: " + preview.broken_off + ". A part that moves must not meet the body: stand out of its way");
+        // What the hand is said to move at its touch goes by itself where no palm is on a grip then.
+        const auto &done = *data->action(action);
+        const auto &at_touch = preview.measures[preview.start];
+        if (at_touch.fit && preview.changes && !done.hands.empty() && !done.sets.empty() && std::ranges::all_of(done.sets, [](const auto &set) { return set.at.touch; }) && at_touch.grips[0].empty() && at_touch.grips[1].empty()) {
+            std::size_t begins = 0;
+            for (const auto &each : preview.phases)
+                if (each.from <= preview.start) begins = each.from;
+            mend.push("No palm is on a grip at the touch (tick " + std::to_string(preview.start) + "), so it moves by itself: the hand has let go already or is not there yet. The `hand` line needs a `from` at least 0.25 s before the touch and a `to` after it; the touch is " +
+                      remote::json_number(rounded(double(preview.start - begins) / 60, 100)) + " s into the action");
+        }
+        const auto put = [&](const char *name, const Worst &w, double sign = 1) {
+            if (!w.known) return;
+            Json entry = Json::object({{"cm", cm(sign * w.value)}, {"tick", std::uint64_t(w.tick)}});
+            if (!w.of.empty()) entry.set("on", w.of);
+            worst.set(name, std::move(entry));
+        };
+        const auto at = [](const Worst &w) { return " (tick " + std::to_string(w.tick) + ")"; };
+        const auto text_cm = [](double metres) { return remote::json_number(cm(metres)) + " cm"; };
+        for (std::size_t i = 0; i < 2; ++i) {
+            const std::string side = sides[i];
+            put((side + "_palm_to_grip").c_str(), palm[i]);
+            put((side + "_reach_left").c_str(), stretch[i], -1);
+            put((side + "_foot_lowest").c_str(), sunk[i], -1);
+            put((side + "_foot_highest_while_it_stands").c_str(), up[i]);
+            if (palm[i].known && palm[i].value > 0.02) mend.push("The " + side + " palm stays " + text_cm(palm[i].value) + " off '" + palm[i].of + "'" + at(palm[i]) + ": bring the point it stands at nearer to the grip, or the grip nearer to the body");
+            else if (stretch[i].known && -stretch[i].value < 0.01) mend.push("The " + side + " arm is quite straight at '" + stretch[i].of + "'" + at(stretch[i]) + ": bring the point it stands at a few centimetres nearer");
+            if (sunk[i].known && sunk[i].value > 0.03) mend.push("The " + side + " foot is " + text_cm(sunk[i].value) + " in what it stands on" + at(sunk[i]));
+            if (up[i].known && up[i].value > 0.03) mend.push("The " + side + " foot stands " + text_cm(up[i].value) + " over what is under it" + at(up[i]));
+        }
+        if (hips_up.known) {
+            put("hips_highest_while_it_stays", hips_up);
+            put("hips_lowest_while_it_stays", hips_in, -1);
+            if (hips_up.value > 0.04) mend.push("It sits " + text_cm(hips_up.value) + " over what is under it" + at(hips_up) + ": the seat is too low for the clip, or the `hold` point too far forward");
+            if (hips_in.value > 0.06) mend.push("It sits " + text_cm(hips_in.value) + " deep in what is under it" + at(hips_in) + ": the seat is too high for the clip");
+        }
+        std::vector<std::pair<std::pair<std::string, EntityId>, Worst>> deep(into.begin(), into.end());
+        std::ranges::stable_sort(deep, std::ranges::greater{}, [](const auto &e) { return e.second.value; });
+        Json body = Json::array();
+        for (const auto &[what, w] : deep) {
+            if (w.value < 0.005 || body.size() == 12) break;
+            body.push(Json::object({{"limb", what.first}, {"into", solid_json(what.second)}, {w.whole ? "at_least_cm" : "cm", cm(w.value)}, {"tick", std::uint64_t(w.tick)}}));
+            if (w.value > 0.01) mend.push("The " + what.first + " goes " + (w.whole ? "at least " : "") + text_cm(w.value) + " into " + name_of(what.second) + at(w));
+        }
+        worst.set("body_goes_into", std::move(body));
+        result.set("worst", now.fit ? std::move(worst) : Json());
+        result.set("to_mend", std::move(mend));
+        if (!now.fit) result.set("no_numbers", "The character cannot be measured: it needs a model with an Animator, and an Interactive Object that names a character file (guide: reaching)");
+        ToolResult answer;
+        if (const Json *picture = arguments.find("picture"); !picture || picture->as_bool()) {
+            const auto [camera, from] = preview_camera(now, arguments.find("view") ? string_argument(arguments, "view") : std::string("side"));
+            const auto kept_places = s.stand_ins();
+            const auto kept_camera = s.camera;
+            s.set_stand_ins(preview.frames[wanted]);
+            s.camera = camera;
+            auto png = host.capture_scene(std::uint32_t(integer_argument(arguments, "width", 640)));
+            s.camera = kept_camera;
+            s.set_stand_ins(kept_places);
+            if (png) {
+                answer.content.push_back({remote::ToolContent::Kind::Image, {}, remote::base64(png.value()), "image/png"});
+                result.set("picture_from", from);
+            } else
+                result.set("no_picture", png.error().message);
+        }
+        answer.content.push_back({remote::ToolContent::Kind::Text, remote::to_json(result), {}, {}});
+        return answer;
+    }
+
+    // Where the picture is taken from, and how to say it: of the ways round, the free one nearest to what is asked for.
+    std::pair<OrbitCamera, std::string> preview_camera(const InteractionPreview::Measure &m, const std::string &view) const {
+        if (view == "editor") return {s.camera, "the editor's camera"};
+        constexpr double pi = std::numbers::pi;
+        OrbitCamera camera;
+        camera.target = m.middle;
+        camera.fov_degrees = 45;
+        camera.distance = InteractionPreview::camera_most;
+        if (view == "above") {
+            camera.pitch = InteractionPreview::above_pitch;
+            camera.yaw = m.facing + pi;
+            if (double(m.free_above) >= InteractionPreview::camera_most) return {camera, "above"};
+            // Under a ceiling: from below it, as wide as it would have been seen from higher up.
+            camera.distance = std::max(double(m.free_above) - 0.05, 0.6);
+            camera.fov_degrees = std::min(2 * std::atan(std::tan(camera.fov_degrees * pi / 360) * InteractionPreview::camera_most / camera.distance) * 180 / pi, 100.0);
+            return {camera, "above, " + remote::json_number(rounded(camera.distance, 10)) + " m away: under what is over it" + (camera.distance < 1.0 ? ", which is so close that little is seen" : "")};
+        }
+        camera.pitch = InteractionPreview::camera_pitch;
+        // The eye is at `yaw` from the character: ahead of it is the way it faces.
+        const double wanted = m.facing + (view == "front" ? 0 : view == "back" ? pi : view == "other_side" ? -pi / 2 : pi / 2);
+        double best = -1e9;
+        for (std::size_t k = 0; k < m.free.size(); ++k) {
+            const double yaw = double(k) / double(m.free.size()) * 2 * pi, off = std::abs(std::remainder(yaw - wanted, 2 * pi));
+            const double score = std::min(double(m.free[k]), 2.4) * 2 - off;
+            if (score <= best) continue;
+            best = score;
+            camera.yaw = yaw;
+            camera.distance = std::max(double(m.free[k]) - 0.05, 0.6);
+        }
+        const double turned = std::remainder(camera.yaw - m.facing, 2 * pi) * 180 / pi;
+        std::string from = remote::json_number(std::round(std::abs(turned))) + " degrees to its " + (turned >= 0 ? "left" : "right") + " from ahead, " + remote::json_number(rounded(camera.distance, 10)) + " m away";
+        if (camera.distance < 1.5) from += ": something is close all round it, so little is seen; try above";
+        return {camera, from};
     }
 
     ToolResult step(const Json &arguments) {
@@ -2258,7 +3249,8 @@ struct Tools {
 
     ToolResult viewport_capture(const Json &arguments) {
         const auto width = std::uint32_t(integer_argument(arguments, "width", 1024));
-        auto png = host.capture_viewport(std::min<std::uint32_t>(width, 1024));
+        const Json *ui = arguments.find("ui");
+        auto png = host.capture_viewport(std::min<std::uint32_t>(width, 1024), ui && ui->as_bool());
         if (!png) return ToolResult::error(png.error().message);
         const auto header = remote::read_png_header(png.value());
         ToolResult result;
@@ -2354,6 +3346,10 @@ ToolResult RemoteTools::dispatch(std::string_view name, const Json &args) {
     if (name == "game_input") return tools.game_input(args);
     if (name == "game_state") return tools.game_state();
     if (name == "tests_run") return tools.tests_run(args, tests_time, test_time);
+    if (name == "interactions_list") return tools.interactions_list(args);
+    if (name == "interaction_use") return tools.interaction_use(args);
+    if (name == "interaction_set") return tools.interaction_set(args);
+    if (name == "interaction_preview") return tools.interaction_preview(args);
     if (name == "script_profile") return tools.script_profile(args);
     if (name == "debug_breakpoints") return tools.debug_breakpoints(args);
     if (name == "debug_state") return tools.debug_state(args);

@@ -79,6 +79,7 @@ Result<std::unique_ptr<PlaySession>> PlaySession::start(const SceneSnapshot &sna
 }
 
 std::array<bool, 2> PlaySession::feet_down(EntityId character) const { return figures_ ? figures_->feet_down(character) : std::array<bool, 2>{}; }
+std::optional<BodyFit> PlaySession::body_fit(EntityId character) const { return figures_ ? figures_->body_fit(character) : std::nullopt; }
 void PlaySession::start_interactions() {
     gameplay::InteractionSetup setup;
     setup.scene = options_.scene.ends_with(".scene") ? options_.scene.substr(0, options_.scene.size() - 6) : options_.scene;

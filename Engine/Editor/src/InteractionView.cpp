@@ -268,6 +268,15 @@ std::string action_sentence(const ObjectData &data, const ObjectAction &a) {
 
 // ---- A run of it ----
 namespace {
+SceneSnapshot people_and_things(const EditorSession &session) {
+    auto scene = session.scene().snapshot();
+    for (auto &e : scene.entities) {
+        e.components.script.reset();
+        std::erase_if(e.components.behaviors, [](const BehaviorComponent &b) { return b.type != "character_mover" && b.type != "player" && b.type != "third_person_camera"; });
+    }
+    return scene;
+}
+
 class Rehearsal {
     EditorSession &session_;
     InteractionPreview out_;
@@ -277,6 +286,9 @@ class Rehearsal {
     EntityId who_ = 0;
     std::set<EntityId> watched_;
     std::vector<EntityId> animators_;
+    bool measure_ = false;
+    std::array<std::uint64_t, 2> serial_{};
+    std::array<int, 2> on_for_{};
 
     const Scene &scene() const { return run_->scene(); }
     void note(const std::string &text) { out_.note += (out_.note.empty() ? "" : " ") + text; }
@@ -300,6 +312,67 @@ class Rehearsal {
         for (const auto id : watched_)
             if (const auto world = drawn.drawn_world(id)) now[id] = {run_->shown(id), *world, drawn.shown_pose(id)};
         out_.frames.push_back(std::move(now));
+        if (measure_) out_.measures.push_back(measure());
+    }
+    InteractionPreview::Measure measure() {
+        InteractionPreview::Measure out;
+        out.fit = run_->body_fit(who_);
+        const auto picture = things_->picture(who_);
+        const auto status = game_->character_status(who_);
+        if (!status) return out;
+        glm::dvec3 middle(status->place.feet.x, status->place.feet.y + (picture.seat_clip.empty() ? 1.0 : 0.75), status->place.feet.z);
+        const glm::dvec3 ahead(std::sin(status->place.facing), 0, std::cos(status->place.facing));
+        middle += 0.25 * ahead;
+        for (std::size_t i = 0; i < 2; ++i) {
+            const auto &hand = picture.hands[i];
+            const bool on = hand.on && hand.contact;
+            // The arm is there a quarter of a second after it has set out; one that puts something down, at the touch.
+            on_for_[i] = !on ? 0 : hand.serial == serial_[i] ? on_for_[i] + 1 : 1;
+            serial_[i] = hand.serial;
+            if (!on || on_for_[i] < 16 || hand.arrives > 0) continue;
+            out.grips[i] = "the grip";
+            const auto at = doing_now();
+            const auto data = things_->data(at.object);
+            for (const auto &point : data ? data->points : std::vector<assets::ObjectPoint>{})
+                if (const auto p = things_->point(at.object, point.name); p && p->at.x == hand.point.x && p->at.y == hand.point.y && p->at.z == hand.point.z) {
+                    out.grips[i] = point.name;
+                    break;
+                }
+        }
+        out.planted = run_->feet_down(who_);
+        out.stays = doing_now().step == Step::Loop;
+        out.middle = vec(middle);
+        out.facing = status->place.facing;
+        physics::RaycastFilter others;
+        others.ignore = who_;
+        const physics::Vec3 from{float(middle.x), float(middle.y), float(middle.z)};
+        // What it is in already does not hide it: the box of the table it sits at.
+        std::vector<EntityId> around;
+        for (int i = 0; i < 4; ++i) {
+            others.beside = around;
+            const auto hit = run_->physics().cast_sphere(from, 0.1f, {0, 0.001f, 0}, others);
+            if (!hit || !hit->entity) break;
+            around.push_back(hit->entity);
+        }
+        others.beside = around;
+        const auto room = [&](double yaw, double pitch) {
+            OrbitCamera camera;
+            camera.target = out.middle;
+            camera.yaw = yaw;
+            camera.pitch = pitch;
+            camera.distance = InteractionPreview::camera_most;
+            const auto eye = camera.eye();
+            const physics::Vec3 way{float(eye.x) - from.x, float(eye.y) - from.y, float(eye.z) - from.z};
+            const auto hit = run_->physics().cast_sphere(from, 0.1f, way, others);
+            return hit ? hit->distance : float(camera.distance);
+        };
+        for (std::size_t k = 0; k < out.free.size(); ++k) out.free[k] = room(double(k) / double(out.free.size()) * 2 * std::numbers::pi, InteractionPreview::camera_pitch);
+        out.free_above = room(out.facing + std::numbers::pi, InteractionPreview::above_pitch);
+        return out;
+    }
+    gameplay::InteractionActivity doing_now() const {
+        const auto actor = things_->actor(who_);
+        return actor.hands.object ? actor.hands : actor.body;
     }
     // Who stands walks to a thing for the hands too, and that is the body's.
     gameplay::InteractionActivity doing(EntityId object) const {
@@ -421,13 +494,14 @@ class Rehearsal {
     }
 
 public:
-    explicit Rehearsal(EditorSession &session) : session_(session) {}
+    Rehearsal(EditorSession &session, bool measure) : session_(session), measure_(measure) {}
     InteractionPreview run(EntityId object, const std::string &id) {
         const auto began = std::chrono::steady_clock::now();
         play(object, id);
         if (!out_.problem.empty()) {
             out_.frames.clear();
             out_.phases.clear();
+            out_.measures.clear();
         }
         out_.took_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
         return std::move(out_);
@@ -444,12 +518,7 @@ private:
             out_.problem = data ? "Its file has no action " + quoted(id) + "." : why;
             return;
         }
-        auto scene_now = session_.scene().snapshot();
-        for (auto &e : scene_now.entities) {
-            e.components.script.reset();
-            std::erase_if(e.components.behaviors, [](const BehaviorComponent &b) { return b.type != "character_mover" && b.type != "player" && b.type != "third_person_camera"; });
-        }
-        auto started = session_.try_out(scene_now);
+        auto started = session_.try_out(people_and_things(session_));
         if (!started) {
             out_.problem = started.error().message;
             return;
@@ -506,16 +575,38 @@ private:
             if (!chosen && itself && (now.step == Step::Loop || (action->kind != ObjectAction::Kind::Stay && now.changed))) {
                 chosen = true;
                 out_.start = out_.frames.size() - 1;
+                out_.changes = now.step != Step::Loop;
             }
             if (now.step == Step::Loop && ++stayed == stay) things_->leave(who_);
         }
-        if (const auto last = things_->actor(who_).last; !last) note("It was broken off: " + last.text + '.');
+        if (const auto last = things_->actor(who_).last; !last) {
+            out_.broken_off = last.text;
+            note("It was broken off: " + last.text + '.');
+        }
         for (int tick = 0; tick < tail && step(); ++tick) record();
     }
 };
 } // namespace
 
-InteractionPreview rehearse(EditorSession &session, EntityId object, const std::string &action) { return Rehearsal(session).run(object, action); }
+InteractionPreview rehearse(EditorSession &session, EntityId object, const std::string &action, bool measure) { return Rehearsal(session, measure).run(object, action); }
+
+Result<std::unique_ptr<runtime::PlaySession>> try_scene(EditorSession &session) {
+    auto run = session.try_out(people_and_things(session));
+    if (!run) return run;
+    if (auto *game = run.value()->game()) game->start();
+    if (!run.value()->step()) return fail(ErrorCode::InvalidState, run.value()->physics_error()); // The ground under the feet.
+    return run;
+}
+
+std::vector<gameplay::InteractionProblem> interaction_findings(EditorSession &session) {
+    if (const auto *run = session.play_session()) return run->interaction_findings();
+    if (!gameplay::Interactions::wanted(session.scene())) return {};
+    auto scene = session.scene().snapshot();
+    for (auto &e : scene.entities) e.components.script.reset();
+    const auto run = session.try_out(scene);
+    if (!run) return {{0, {}, "the scene does not start: " + run.error().message}};
+    return run.value()->interaction_findings();
+}
 
 // ---- The view ----
 namespace {
@@ -601,13 +692,8 @@ void InteractionView::look_for_problems(EditorSession &session, double now) {
     const auto began = std::chrono::steady_clock::now();
     looked_ = stamp;
     known_ = true;
-    findings_.clear();
     ++findings_serial_;
-    if (!gameplay::Interactions::wanted(session.scene())) return;
-    auto scene = session.scene().snapshot();
-    for (auto &e : scene.entities) e.components.script.reset();
-    if (const auto run = session.try_out(scene)) findings_ = run.value()->interaction_findings();
-    else findings_.push_back({0, {}, "the scene does not start: " + run.error().message});
+    findings_ = interaction_findings(session);
     findings_ms_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
 }
 void InteractionView::build(EditorSession &session) {

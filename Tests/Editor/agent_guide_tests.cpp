@@ -149,7 +149,7 @@ std::string first_line(const std::string &text) { return text.substr(0, text.fin
 ENGINE_TEST(the_guide_s_texts_are_read_whole_and_its_answers_are_short)
 {
 	for (const auto &what : guide::problems()) problem(what);
-	ENGINE_CHECK_EQ(guide::topics().size(), std::size_t(30));
+	ENGINE_CHECK_EQ(guide::topics().size(), std::size_t(32));
 	std::map<std::string, std::string> meant;
 	for (const auto &topic : guide::topics()) {
 		if (topic.about.empty() || topic.about.size() > 80) problem(topic.name + ": its line in the list");
@@ -184,13 +184,11 @@ ENGINE_TEST(every_lua_name_and_every_tool_has_an_example)
 		if (!name.group && name.example.empty()) problem(name.name + " has no line in docs/guide/functions.txt");
 	}
 	for (const auto &tool : remote::tool_table()) {
-		const auto text = guide::example_call(tool.name);
-		if (text.empty()) {
-			problem(std::string(tool.name) + " has no line in docs/guide/calls.txt");
-			continue;
+		if (guide::example_calls(tool.name).empty()) problem(std::string(tool.name) + " has no line in docs/guide/calls.txt");
+		for (const auto &text : guide::example_calls(tool.name)) {
+			const auto arguments = remote::parse_json(text);
+			if (!arguments || !remote::check_arguments(tool, arguments.value())) problem(std::string(tool.name) + " does not take " + text);
 		}
-		const auto arguments = remote::parse_json(text);
-		if (!arguments || !remote::check_arguments(tool, arguments.value())) problem(std::string(tool.name) + " does not take " + std::string(text));
 	}
 }
 
@@ -206,6 +204,7 @@ ENGINE_TEST(every_name_in_an_answer_exists)
 	table(transform_properties()); table(mesh_properties()); table(camera_properties()); table(light_properties());
 	table(body_properties()); table(collider_properties()); table(environment_properties()); table(emitter_properties());
 	table(animator_properties()); table(attach_properties()); table(ragdoll_properties()); table(instances_properties());
+	components.insert("Interactive Object"); // Lines of its own, in RemoteTools.cpp.
 	std::set<std::string> keys;
 	for (const auto &behavior : gameplay::behavior_templates()) {
 		behaviors.insert(behavior.type);
@@ -301,6 +300,18 @@ ENGINE_TEST(every_name_in_an_answer_exists)
 		{"Sprint", {"Engine/Gameplay/src/input.cpp", "\"Sprint\""}},
 		{"Fire", {"Engine/Gameplay/src/input.cpp", "\"Fire\""}},
 		{"Reload", {"Engine/Gameplay/src/input.cpp", "\"Reload\""}},
+		{"\"object\"", {"Engine/Remote/src/tools.cpp", "\"object\""}},
+		{"\"objects/hero.object\"", {"Tests/Editor/agent_guide_tests.cpp", "the_topics_examples_work_as_written"}}, // Written there.
+		{"hand right handle from 0 to 0.5", {"docs/architecture/006-scene-format.md", "[from <seconds>"}},
+		{"enter reach", {"docs/architecture/006-scene-format.md", "  enter reach "}},
+		{"to_mend", {"Engine/Editor/src/RemoteTools.cpp", "\"to_mend\""}},
+		{"part", {"Engine/Assets/src/object_file.cpp", "\"part\""}},
+		{"\"Tests/box.test\"", {"docs/SCRIPT_TESTS.md", "`.test`"}},
+		{"tick 5: use \"box\" open", {"docs/INTERACTIONS.md", "use \"cabinet\" open"}},
+		{"tick 5: expect object \"box\" lid is open within 400 ticks", {"docs/INTERACTIONS.md", "expect object \"cabinet\" door is open within 400 ticks"}},
+		{"key \"chest\"", {"Engine/Editor/src/RemoteTools.cpp", "\"key\""}},
+		{"state lid open", {"Engine/Editor/src/RemoteTools.cpp", "\"state\""}},
+		{"link light \"switch\" light", {"Engine/Editor/src/RemoteTools.cpp", "\"link\""}},
 		{"Interact", {"Engine/Gameplay/src/input.cpp", "\"Interact\""}},
 		{"Shoulder", {"Engine/Gameplay/src/input.cpp", "\"Shoulder\""}},
 		{"InteractNext", {"Engine/Gameplay/src/input.cpp", "\"InteractNext\""}},
@@ -530,13 +541,8 @@ ENGINE_TEST(every_line_of_lua_is_checked_and_runs)
 	call("entity_create", R"({"name":"Spawner","position":[9,0,-9],"mesh":"none","components":["BEHAVIOR horde_spawner\n"]})");
 
 	const auto box = std::stoull(id_of(call("entity_create", R"({"name":"Box","position":[-8,0,8],"mesh":"none"})")));
-	const auto assets = s.assets();
-	const auto kind = std::ranges::find(assets, "objects/line.object", &assets::AssetMetadata::path);
-	ENGINE_REQUIRE(kind != assets.end());
-	InteractComponent interact;
-	interact.object = {kind->id.value, kind->path};
-	interact.key = "box";
-	ENGINE_REQUIRE(s.execute(commands::Command(commands::SetInteract{EntityId(box), interact}))); // No tool gives one yet.
+	call("asset_assign", "{\"entity\":" + std::to_string(box) + ",\"asset\":\"objects/line.object\"}");
+	call("entity_set", "{\"id\":" + std::to_string(box) + ",\"component\":\"COMPONENT Interactive Object\\nkey \\\"box\\\"\\n\"}");
 
 	// How the engine calls each event, for the lines that define one.
 	const std::map<std::string, std::string> events{{"start", ""}, {"tick", "1 / 60"}, {"late_tick", "1 / 60"}, {"on_hit", "self.entity, 5, Vec3(), Vec3(0, 1, 0)"}, {"on_trigger_enter", "self.entity"},
@@ -735,7 +741,8 @@ ENGINE_TEST(one_call_of_every_tool_works_as_the_guide_shows_it)
 	std::map<std::string, std::string> said;
 	for (const auto &call : calls_of(file_text(source / "docs/guide/calls.txt"))) {
 		// Each is what the tool's answer shows.
-		ENGINE_CHECK_EQ(std::string(guide::example_call(call.tool)), call.arguments);
+		ENGINE_CHECK(std::ranges::count(guide::example_calls(call.tool), call.arguments) == 1);
+		ENGINE_CHECK(has(guide::answer(call.tool, {}), "\n" + call.tool + " " + call.arguments + "\n"));
 		called.insert(call.tool);
 		said[call.tool] = assistant.call(call.tool, call.arguments);
 	}

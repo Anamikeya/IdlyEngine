@@ -916,6 +916,19 @@ struct Interactions::Impl {
 		return out;
 	}
 
+	// Where an object's parts are when an action can begin.
+	PartPlaces places_for(EntityId object, const ObjectAction& action) const
+	{
+		std::vector<assets::ObjectValue> states;
+		for (const auto& c : action.when) {
+			if (c.kind == ObjectCondition::Kind::State) {
+				states.push_back(c.when);
+			}
+		}
+		const Thing* thing = usable(object);
+		return thing ? places_with(*thing, states, 1) : PartPlaces{};
+	}
+
 	// The floor under a point; nothing when there is none within three metres.
 	std::optional<double> floor_under(PVec3 at, EntityId actor, std::span<const EntityId> beside = {}) const
 	{
@@ -4573,7 +4586,13 @@ bool Interactions::drawn(EntityId entity) const { return impl_->drawn(entity); }
 std::optional<Interactions::Point> Interactions::point(EntityId object, std::string_view name) const { return impl_->point(object, name); }
 std::optional<CharacterPlace> Interactions::stand_place(EntityId object, const ObjectAction& action, std::size_t nth) const
 {
-	return nth < action.stand.size() ? impl_->on_floor(object, action, action.stand[nth], 0) : std::nullopt;
+	const auto places = impl_->places_for(object, action);
+	return nth < action.stand.size() ? impl_->on_floor(object, action, action.stand[nth], 0, {0, object, &places}) : std::nullopt;
+}
+std::optional<Interactions::Point> Interactions::point_for(EntityId object, const ObjectAction& action, std::string_view name) const
+{
+	const auto places = impl_->places_for(object, action);
+	return impl_->point(object, name, {0, object, &places});
 }
 
 } // namespace engine::gameplay

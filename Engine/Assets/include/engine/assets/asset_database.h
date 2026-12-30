@@ -113,7 +113,7 @@ public:
 	Result<ObjectAsset> load_object(AssetId id);
 	// The object file this one was based on when it was last read; null for none.
 	[[nodiscard]] AssetId object_base(AssetId id) const;
-	// What save_object_text() would say of a text, and what it reads as. Writes nothing.
+	// What save_object_text() would say of a text, and what it reads as; with no id, what create_object_text() would. Writes nothing.
 	Result<std::shared_ptr<const ObjectData>> check_object_text(AssetId id, std::string_view text);
 
 	// Writes a new .material under a free name based on `path`, with a .meta holding a new random id, and rescans.
@@ -183,6 +183,7 @@ public:
 
 private:
 	struct Impl;
+	Result<ObjectData> read_new_object(std::string_view text);
 	Result<AssetId> import_source(const std::filesystem::path& source, const PreparedImport* prepared);
 	explicit AssetDatabase(std::unique_ptr<Impl> impl) noexcept;
 	std::unique_ptr<Impl> impl_;

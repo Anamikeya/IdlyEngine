@@ -139,6 +139,13 @@ struct TwoBoneIK {
 	// keeps its heading while the body above it turns (Milestone 14, slice 1c). Not set, it goes along with the joint above it,
 	// as a foot at the end of a shin.
 	std::optional<std::array<double, 4>> end_rotation;
+	// Set, neither the end joint nor a point that goes along with it is lower in the world than this, however little `weight`
+	// says: two clips whose feet are both on the floor have them in it half way from one to the other (Milestone 14, slice 5b).
+	struct Floor {
+		double end = 0, tip = 0;           // World heights.
+		std::array<double, 3> tip_at{};    // From the end joint, turned as it is, in the world's metres: the ball of a foot.
+	};
+	std::optional<Floor> floor;
 };
 
 // ---- The action layer (Milestone 14, slice 1b, plan 2.5) ----

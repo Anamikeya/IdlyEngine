@@ -78,6 +78,7 @@ runs until the editor is closed. Then the server `gameengine` of `.mcp.json` has
 | build | `entity_create`, `entity_set`, `entity_reparent`, `entity_delete`, `instances_set`, `asset_assign`, `material_create`, `material_set`; `undo` takes back a change to the scene, not a file written |
 | script | `script_read`, `script_check` before `script_write`, `scripts_check` for all |
 | try | `play`, `step`, `game_input`, `game_state`, `viewport_capture`, `script_profile`, `stop` |
+| make things usable | `script_write` an object file (ask `guide` for "fitting"), `entity_create` places it, `interaction_preview` until it fits; in Play `interaction_use`, `interaction_set`; `interactions_list` says what can be done, and why not |
 | find a bug | `debug_breakpoints`, `debug_state`, `debug_variables`, `debug_continue` |
 | finish | `scene_save`, then `tests_run` |
 

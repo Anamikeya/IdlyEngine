@@ -1,0 +1,117 @@
+guide {"about": "reaching"}
+    (0 ms) # reaching: The character file: how a character sits, reaches and puts its hands on things
+
+Without one a character still uses things, but its hands do not go to them, its feet are not set down and `interaction_preview` has no numbers. It is an `.object` file with a `character` line where a thing has its name, given to the character itself (`"objects/hero.object"` below).
+It names joints of the character's model: `arm` and `leg` for the left side, `mirror` for the right. This one fits the Mannequin of the template; `asset_info` lists the clips of another model, and `script_check` with `"model"` names those that are missing.
+
+A `reach` line has the heights of grips in metres that a clip is for, the hand that it uses, and when that touches. An action with `enter reach` leaves the clip to the height of its grip.
+
+```text Assets/objects/hero.object
+ENGINE_OBJECT 1
+character "Hero"
+upper_body "DEF-spine.001"
+arm left "DEF-upper_arm.L" "DEF-forearm.L" "DEF-hand.L" bend -1 0 0 palm 0.032 0.092 0.005 fingers 0 1 0 faces 1 0 0
+leg left "DEF-thigh.L" "DEF-shin.L" "DEF-foot.L" "DEF-toe.L" bend -1 0 0 stand "Idle_Loop"
+mirror ".L" ".R"
+reach low 0.00 to 0.70 "Crouch_Idle_Loop" left touch 0.40
+reach mid 0.70 to 1.10 "PickUp_Table" left touch 0.28
+reach high 1.10 to 1.60 "Interact" left touch 0.83
+posture sitting camera 1.30 cone 110 pitch 70
+```
+
+```text Assets/objects/hero.object.meta
+version = 1
+id = 00000000000000c4
+```
+
+```mcp
+asset_assign {"entity": 8, "asset": "objects/hero.object"}
+```
+
+The numbers and files in the example are those of a new Third Person project: take yours from `scene_entities` and `assets_list`.
+
+
+script_write {"asset": "objects/hero.object", "text": "ENGINE_OBJECT 1\ncharacter \"Hero\"\nupper_body \"DEF-spine.001\"\narm left \"DEF-upper_arm.L\" \"DEF-forearm.L\" \"DEF-hand.L\" bend -1 0 0 palm 0.032 0.092 0.005 fingers 0 1 0 faces 1 0 0\nleg left \"DEF-thigh.L\" \"DEF-shin.L\" \"DEF-foot.L\" \"DEF-toe.L\" bend -1 0 0 stand \"Idle_Loop\"\nmirror \".L\" \".R\"\nreach low 0.00 to 0.70 \"Crouch_Idle_Loop\" left touch 0.40\nreach mid 0.70 to 1.10 \"PickUp_Table\" left touch 0.28\nreach high 1.10 to 1.60 \"Interact\" left touch 0.83\nposture sitting camera 1.30 cone 110 pitch 70\n"}
+    (9 ms) {"ok":true,"kind":"object","name":"Hero","states":{},"character":{"postures":["sitting"]},"id":"7d05f63763a84e0c","path":"objects/hero.object","created":true,"note":"entity_create with \"object\" places it, asset_assign gives it to an entity that is there","problems":[]}
+
+asset_assign {"entity": 8, "asset": "objects/hero.object"}
+    (2 ms) {"entity":8,"asset":"7d05f63763a84e0c","type":"object","undo_step":"MCP: Assign hero.object to Player"}
+
+script_write {"asset": "objects/chest.object", "text": "ENGINE_OBJECT 1\nname \"Chest\"\nstate lid shut open\npart lid \"Lid\"\npose lid lid shut at 0 0 0\npose lid lid open at 0 0 0 rot -80 0 0 time 0.8\npoint front at 0.1 0 0.55 yaw 180\npoint near at 0.1 0 0.50 yaw 180\npoint grip on lid at 0 0.02 0.42\npoint focus at 0 0.5 0\naction open \"Open the chest\"\n  when lid shut\n  stand front\n  enter reach\n  hand right grip from 0 to 0.6\n  set lid open at touch\naction close \"Close the chest\"\n  when lid open\n  stand near\n  enter reach\n  hand right grip from 0 to 0.5\n  set lid shut at touch\n"}
+    (11 ms) {"ok":true,"kind":"object","name":"Chest","states":{"lid":["shut","open"]},"parts":[{"name":"lid","child":"Lid"}],"points":["front","near","grip","focus"],"actions":[{"id":"open","text":"Open the chest","does":"Walks to front, reaches with the hand to grip, lid becomes open. Only while lid is shut."},{"id":"close","text":"Close the chest","does":"Walks to near, reaches with the hand to grip, lid becomes shut. Only while lid is open."}],"id":"5c675b35aaf39c94","path":"objects/chest.object","created":true,"note":"entity_create with \"object\" places it, asset_assign gives it to an entity that is there","problems":[]}
+
+entity_create {"name": "Chest", "object": "objects/chest.object", "position": [-3, 0, -3]}
+    (6 ms) {"id":31,"name":"Chest","key":"chest","parts":[{"id":32,"name":"Lid"}],"undo_step":"MCP: Place Chest","problems":["the hand of 'Player' does not get to the point 'grip' of its action 'open' from 'front': it stays 29 cm off","the hand of 'Player' does not get to the point 'grip' of its action 'close' from 'near': it stays 8 cm off"]}
+
+entity_set {"id": 32, "component": "COMPONENT Transform\nposition vector 0 0.5 -0.2\nCOMPONENT Rigid Body\nkind choice 1\nCOMPONENT Collider\nshape choice 1\ncenter vector 0 0.02 0.2\nhalf_extents vector 0.4 0.02 0.2\n"}
+    (1 ms) {"id":32,"undo_step":"MCP: Edit Lid"}
+
+entity_create {"name": "Lid Panel", "parent": 32, "position": [0, 0.02, 0.2], "mesh": "cube", "components": ["COMPONENT Transform\nscale vector 0.8 0.04 0.4\n"]}
+    (3 ms) {"id":33,"name":"Lid Panel","undo_step":"MCP: Create Lid Panel"}
+
+entity_create {"name": "Case", "parent": 31, "position": [0, 0.25, 0], "mesh": "cube", "components": ["COMPONENT Transform\nscale vector 0.8 0.5 0.4\n", "COMPONENT Collider\nshape choice 1\n"]}
+    (3 ms) {"id":34,"name":"Case","undo_step":"MCP: Create Case"}
+
+[picture 01-interaction_preview.png]
+interaction_preview {"object": "chest", "action": "open"}
+    (112 ms) {"object":"Chest","action":"open","tick":26,"phase":"Open the chest","phases":[{"what":"steps into place","from":0,"to":0},{"what":"Open the chest","from":1,"to":177},{"what":"lets go","from":178,"to":195}],"now":{"hands_on_grips":{"right":{"on":"grip","palm_to_grip_cm":0.2,"reach_left_cm":2.8}},"feet":{"left":{"above_cm":0,"over":{"id":3,"name":"Ground"}},"right":{"above_cm":0,"over":{"id":3,"name":"Ground"}}},"body_goes_into":[]},"worst":{"left_foot_lowest":{"cm":0,"tick":186},"left_foot_highest_while_it_stands":{"cm":0,"tick":182},"right_palm_to_grip":{"cm":0.2,"tick":16,"on":"grip"},"right_reach_left":{"cm":2.8,"tick":25,"on":"grip"},"right_foot_lowest":{"cm":-0.2,"tick":8},"right_foot_highest_while_it_stands":{"cm":0,"tick":84},"body_goes_into":[]},"to_mend":[],"picture_from":"90 degrees to its left from ahead, 3.2 m away"}
+
+[picture 02-interaction_preview.png]
+interaction_preview {"object": "chest", "action": "open", "tick": 189}
+    (96 ms) {"object":"Chest","action":"open","tick":189,"phase":"lets go","phases":[{"what":"steps into place","from":0,"to":0},{"what":"Open the chest","from":1,"to":177},{"what":"lets go","from":178,"to":195}],"now":{"hands_on_grips":{},"feet":{"left":{"above_cm":0,"over":{"id":3,"name":"Ground"}},"right":{"above_cm":0,"over":{"id":3,"name":"Ground"}}},"body_goes_into":[]},"worst":{"left_foot_lowest":{"cm":0,"tick":186},"left_foot_highest_while_it_stands":{"cm":0,"tick":182},"right_palm_to_grip":{"cm":0.2,"tick":16,"on":"grip"},"right_reach_left":{"cm":2.8,"tick":25,"on":"grip"},"right_foot_lowest":{"cm":-0.2,"tick":8},"right_foot_highest_while_it_stands":{"cm":0,"tick":84},"body_goes_into":[]},"to_mend":[],"picture_from":"90 degrees to its left from ahead, 3.2 m away"}
+
+[picture 03-interaction_preview.png]
+interaction_preview {"object": "chest", "action": "close"}
+    (100 ms) {"object":"Chest","action":"close","tick":19,"phase":"Close the chest","phases":[{"what":"steps into place","from":0,"to":0},{"what":"Close the chest","from":1,"to":66},{"what":"lets go","from":67,"to":84}],"note":"Shown with lid open, which it needs.","now":{"hands_on_grips":{"right":{"on":"grip","palm_to_grip_cm":0.3,"reach_left_cm":2.1}},"feet":{"left":{"above_cm":0,"over":{"id":3,"name":"Ground"}},"right":{"above_cm":0,"over":{"id":3,"name":"Ground"}}},"body_goes_into":[{"limb":"left foot","into":{"id":34,"name":"Case"},"cm":0.4}]},"worst":{"left_foot_lowest":{"cm":0,"tick":74},"left_foot_highest_while_it_stands":{"cm":0,"tick":12},"right_palm_to_grip":{"cm":0.3,"tick":18,"on":"grip"},"right_reach_left":{"cm":2.1,"tick":18,"on":"grip"},"right_foot_lowest":{"cm":0,"tick":72},"right_foot_highest_while_it_stands":{"cm":0,"tick":71},"body_goes_into":[]},"to_mend":[],"picture_from":"90 degrees to its left from ahead, 3.2 m away"}
+
+entity_create {"name": "Ceiling", "position": [-3, 2.55, -3], "mesh": "cube", "components": ["COMPONENT Transform\nscale vector 4 0.1 4\n", "COMPONENT Collider\nshape choice 1\n"]}
+    (1 ms) {"id":35,"name":"Ceiling","undo_step":"MCP: Create Ceiling"}
+
+[picture 04-interaction_preview.png]
+interaction_preview {"object": "chest", "action": "open", "view": "above"}
+    (107 ms) {"object":"Chest","action":"open","tick":26,"phase":"Open the chest","phases":[{"what":"steps into place","from":0,"to":0},{"what":"Open the chest","from":1,"to":177},{"what":"lets go","from":178,"to":195}],"now":{"hands_on_grips":{"right":{"on":"grip","palm_to_grip_cm":0.2,"reach_left_cm":2.8}},"feet":{"left":{"above_cm":0,"over":{"id":3,"name":"Ground"}},"right":{"above_cm":0,"over":{"id":3,"name":"Ground"}}},"body_goes_into":[]},"worst":{"left_foot_lowest":{"cm":0,"tick":186},"left_foot_highest_while_it_stands":{"cm":0,"tick":182},"right_palm_to_grip":{"cm":0.2,"tick":16,"on":"grip"},"right_reach_left":{"cm":2.8,"tick":25,"on":"grip"},"right_foot_lowest":{"cm":-0.2,"tick":8},"right_foot_highest_while_it_stands":{"cm":0,"tick":84},"body_goes_into":[]},"to_mend":[],"picture_from":"above, 1.4 m away: under what is over it"}
+
+script_write {"asset": "objects/wall.object", "text": "ENGINE_OBJECT 1\nname \"Wall cupboard\"\nstate door closed open\npart door \"Door\"\npose door door closed at 0 0 0\npose door door open at 0 0 0 rot 0 -90 0 time 0.9\npoint front at 0.3 0 0.55 yaw 180\npoint side at 0.1 0 0.8 yaw 180\npoint handle on door at 0.38 1.32 0.05\npoint edge on door at 0.40 1.32 0\npoint focus at 0 1.5 0\naction open \"Open\"\n  when door closed\n  stand front\n  enter reach\n  hand right handle from 0 to 1.0\n  set door open at touch\naction close \"Close\"\n  when door open\n  stand side\n  enter reach\n  hand any edge from 0 to 1.2\n  set door closed at touch\n", "confirm": true}
+    (11 ms) {"ok":true,"kind":"object","name":"Wall cupboard","states":{"door":["closed","open"]},"parts":[{"name":"door","child":"Door"}],"points":["front","side","handle","edge","focus"],"actions":[{"id":"open","text":"Open","does":"Walks to front, reaches with the hand to handle, door becomes open. Only while door is closed."},{"id":"close","text":"Close","does":"Walks to side, reaches with the hand to edge, door becomes closed. Only while door is open."}],"id":"3fe5c65884cb0165","path":"objects/wall.object","created":true,"note":"entity_create with \"object\" places it, asset_assign gives it to an entity that is there","problems":[]}
+
+entity_create {"name": "Wall", "object": "objects/wall.object", "position": [-6, 0, -3]}
+    (4 ms) {"id":36,"name":"Wall","key":"wall","parts":[{"id":37,"name":"Door"}],"undo_step":"MCP: Place Wall","problems":[]}
+
+entity_set {"id": 37, "component": "COMPONENT Transform\nposition vector -0.2 0 0\nCOMPONENT Rigid Body\nkind choice 1\nCOMPONENT Collider\nshape choice 1\ncenter vector 0.2 1.5 0.01\nhalf_extents vector 0.2 0.3 0.01\n"}
+    (1 ms) {"id":37,"undo_step":"MCP: Edit Door"}
+
+entity_create {"name": "Panel", "parent": 37, "position": [0.2, 1.5, 0.01], "mesh": "cube", "components": ["COMPONENT Transform\nscale vector 0.4 0.6 0.02\n"]}
+    (3 ms) {"id":38,"name":"Panel","undo_step":"MCP: Create Panel"}
+
+entity_create {"name": "Case2", "parent": 36, "position": [0, 1.5, -0.16], "mesh": "cube", "components": ["COMPONENT Transform\nscale vector 0.4 0.6 0.3\n", "COMPONENT Collider\nshape choice 1\n"]}
+    (1 ms) {"id":39,"name":"Case2","undo_step":"MCP: Create Case2"}
+
+[picture 05-interaction_preview.png]
+interaction_preview {"object": "wall", "action": "open"}
+    (121 ms) {"object":"Wall","action":"open","tick":52,"phase":"Open","phases":[{"what":"steps into place","from":0,"to":0},{"what":"Open","from":1,"to":121},{"what":"lets go","from":122,"to":139}],"now":{"hands_on_grips":{"right":{"on":"handle","palm_to_grip_cm":0,"reach_left_cm":2.9}},"feet":{"left":{"above_cm":0,"over":{"id":3,"name":"Ground"}},"right":{"above_cm":0,"over":{"id":3,"name":"Ground"}}},"body_goes_into":[]},"worst":{"left_foot_lowest":{"cm":0,"tick":129},"left_foot_highest_while_it_stands":{"cm":0,"tick":120},"right_palm_to_grip":{"cm":0,"tick":18,"on":"handle"},"right_reach_left":{"cm":1.1,"tick":16,"on":"handle"},"right_foot_lowest":{"cm":0,"tick":127},"right_foot_highest_while_it_stands":{"cm":0,"tick":10},"body_goes_into":[]},"to_mend":[],"picture_from":"90 degrees to its left from ahead, 3.2 m away"}
+
+[picture 06-interaction_preview.png]
+interaction_preview {"object": "wall", "action": "close"}
+    (96 ms) {"object":"Wall","action":"close","tick":52,"phase":"Close","phases":[{"what":"steps into place","from":0,"to":0},{"what":"Close","from":1,"to":121},{"what":"lets go","from":122,"to":139}],"note":"Shown with door open, which it needs.","now":{"hands_on_grips":{"left":{"on":"edge","palm_to_grip_cm":0,"reach_left_cm":18.5}},"feet":{"left":{"above_cm":0,"over":{"id":3,"name":"Ground"}},"right":{"above_cm":0,"over":{"id":3,"name":"Ground"}}},"body_goes_into":[]},"worst":{"left_palm_to_grip":{"cm":0,"tick":20,"on":"edge"},"left_reach_left":{"cm":15,"tick":72,"on":"edge"},"left_foot_lowest":{"cm":0,"tick":128},"left_foot_highest_while_it_stands":{"cm":0,"tick":19},"right_foot_lowest":{"cm":0,"tick":127},"right_foot_highest_while_it_stands":{"cm":0,"tick":38},"body_goes_into":[]},"to_mend":[],"picture_from":"90 degrees to its left from ahead, 3.2 m away"}
+
+play {}
+    (7 ms) {"play_state":"playing","runtime_ticks":0,"game_phase":"playing"}
+
+pause {}
+    (1 ms) {"play_state":"paused","runtime_ticks":0,"game_phase":"paused"}
+
+interaction_use {"object": "chest", "action": "open"}
+    (20 ms) {"object":"Chest","action":"open","outcome":"done","ticks":297,"steps":[{"step":"approach","action":"open","ticks":51},{"step":"align","action":"open","ticks":63},{"step":"enter","action":"open","ticks":177},{"step":"leave","action":"open","ticks":5}],"changed":[{"object":"chest","state":"lid","from":"shut","to":"open"}],"actor":{"id":8,"name":"Player","posture":"standing","body":null,"hands":null,"left_hand":null,"right_hand":null},"play_state":"paused","runtime_ticks":297,"game_phase":"paused"}
+
+interaction_use {"object": "chest", "action": "close"}
+    (8 ms) {"object":"Chest","action":"close","outcome":"done","ticks":104,"steps":[{"step":"align","action":"close","ticks":32},{"step":"enter","action":"close","ticks":66},{"step":"leave","action":"close","ticks":5}],"changed":[{"object":"chest","state":"lid","from":"open","to":"shut"}],"actor":{"id":8,"name":"Player","posture":"standing","body":null,"hands":null,"left_hand":null,"right_hand":null},"play_state":"paused","runtime_ticks":401,"game_phase":"paused"}
+
+interaction_use {"object": "wall", "action": "open"}
+    (13 ms) {"object":"Wall","action":"open","outcome":"done","ticks":227,"steps":[{"step":"approach","action":"open","ticks":37},{"step":"align","action":"open","ticks":63},{"step":"enter","action":"open","ticks":121},{"step":"leave","action":"open","ticks":5}],"changed":[{"object":"wall","state":"door","from":"closed","to":"open"}],"actor":{"id":8,"name":"Player","posture":"standing","body":null,"hands":null,"left_hand":null,"right_hand":null},"play_state":"paused","runtime_ticks":628,"game_phase":"paused"}
+
+interaction_use {"object": "wall", "action": "close"}
+    (11 ms) {"object":"Wall","action":"close","outcome":"done","ticks":186,"steps":[{"step":"align","action":"close","ticks":59},{"step":"enter","action":"close","ticks":121},{"step":"leave","action":"close","ticks":5}],"changed":[{"object":"wall","state":"door","from":"open","to":"closed"}],"actor":{"id":8,"name":"Player","posture":"standing","body":null,"hands":null,"left_hand":null,"right_hand":null},"play_state":"paused","runtime_ticks":814,"game_phase":"paused"}
+
+stop {}
+    (3 ms) {"play_state":"editing","runtime_ticks":0,"game_phase":"none"}
+

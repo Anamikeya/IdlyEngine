@@ -1660,16 +1660,47 @@ struct AnimationSystem::Impl {
 			again.output = ozz::make_span(b.models);
 			again.from = chain.start;
 			(void)again.Run();
-			if (const auto& wanted = chain.spec.end_rotation) {
-				const auto end = [&] { return joint_matrix(b.models[static_cast<std::size_t>(chain.end)]); };
-				const auto model = detail::multiply(detail::conjugate(detail::rotation_of(inst.world)), *wanted);
-				const auto turn = detail::slerped(clip_end, model, chain.spec.weight);
-				const auto by = detail::multiply(detail::conjugate(detail::rotation_of(end())), turn);
+			const auto joint = [&](int index) { return joint_matrix(b.models[static_cast<std::size_t>(index)]); };
+			const auto turn_end = [&](const std::array<double, 4>& turn) {
+				const auto by = detail::multiply(detail::conjugate(detail::rotation_of(joint(chain.end))), turn);
 				ozz::math::SimdQuaternion correction;
 				correction.xyzw = ozz::math::simd_float4::Load(float(by[0]), float(by[1]), float(by[2]), float(by[3]));
 				correct_rotation(ozz::make_span(b.blended), chain.end, correction);
 				again.from = chain.end;
 				(void)again.Run();
+			};
+			if (const auto& wanted = chain.spec.end_rotation) {
+				const auto model = detail::multiply(detail::conjugate(detail::rotation_of(inst.world)), *wanted);
+				turn_end(detail::slerped(clip_end, model, chain.spec.weight));
+			}
+			if (const auto& floor = chain.spec.floor) {
+				const auto start = joint(chain.start), middle = joint(chain.middle), end = joint(chain.end);
+				const auto turn = detail::rotation_of(end);
+				auto at = transform(inst.world, {double(end[12]), double(end[13]), double(end[14])}, 1);
+				const auto tip = detail::rotate(detail::multiply(detail::rotation_of(inst.world), turn), floor->tip_at);
+				const double lift = std::max(floor->end - at[1], floor->tip - (at[1] + tip[1]));
+				if (!(lift > 1e-5)) {
+					continue;
+				}
+				at[1] += lift;
+				const auto lifted = transform(*to_model, at, 1);
+				// The knee stays on the side it is on; a straight leg's bends as the chain says.
+				const double length = std::hypot(pole[0], pole[1], pole[2]);
+				std::array<float, 3> side{};
+				for (std::size_t k = 0; k < 3; ++k) {
+					side[k] = float(double(middle[12 + k]) - 0.5 * (double(start[12 + k]) + double(end[12 + k])) + 0.01 * pole[k] / std::max(length, 1e-9));
+				}
+				job.target = ozz::math::simd_float4::Load(float(lifted[0]), float(lifted[1]), float(lifted[2]), 1.0f);
+				job.pole_vector = ozz::math::simd_float4::Load(side[0], side[1], side[2], 0.0f);
+				job.weight = job.soften = 1;
+				if (!job.Run()) {
+					continue;
+				}
+				correct_rotation(ozz::make_span(b.blended), chain.start, start_correction);
+				correct_rotation(ozz::make_span(b.blended), chain.middle, middle_correction);
+				again.from = chain.start;
+				(void)again.Run();
+				turn_end(turn);
 			}
 		}
 	}
@@ -2115,6 +2146,9 @@ Result<void> AnimationSystem::set_ik(std::uint64_t entity, std::vector<TwoBoneIK
 		}
 		if (const auto& turn = spec.end_rotation; turn && !(std::abs(std::hypot(std::hypot((*turn)[0], (*turn)[1]), std::hypot((*turn)[2], (*turn)[3])) - 1) < 1e-3)) {
 			return fail(ErrorCode::InvalidArgument, "an IK chain's end_rotation is a rotation of unit length");
+		}
+		if (const auto& floor = spec.floor; floor && !std::isfinite(floor->end + floor->tip + floor->tip_at[0] + floor->tip_at[1] + floor->tip_at[2])) {
+			return fail(ErrorCode::InvalidArgument, "an IK chain's floor needs finite heights");
 		}
 		for (auto& v : chain.spec.bend_axis) {
 			v = static_cast<float>(double(v) / length);

@@ -16,7 +16,8 @@ The files below are a whole small game. Write each to the path above it, and it 
 5. [A script that notices, and one that acts](#a-script-that-notices-and-one-that-acts)
 6. [Trying it](#trying-it)
 7. [Making it look right](#making-it-look-right)
-8. [When it does not work](#when-it-does-not-work)
+8. [With an open editor, over MCP](#with-an-open-editor-over-mcp)
+9. [When it does not work](#when-it-does-not-work)
 
 ## What it is made of
 
@@ -44,34 +45,36 @@ state lock unlocked locked
 part door "Door"                             # the child entity called "Door"
 pose door door closed at 0 0 0               # part, state, value: how far it is from where the scene has it
 pose door door open at 0 0 0 rot 0 -100 0 time 0.8
-point front at 0.30 0 0.75 yaw 180           # where one stands: before it, out of the door's swing, looking at it
+point front at 0.36 0 0.71 yaw 180           # where one stands: before it, beside the door's swing, looking at it
+point side at 0.10 0 0.85 yaw 180            # to shut it, nearer to the open door
 point handle on door at 0.52 1.0 0.03        # moves with the door
+point edge on door at 0.56 1.0 0             # what one takes hold of when it stands open
 point focus at 0 1.0 0                       # what the player looks at, and where the list stands
 
 action open "Open the cabinet"
   when door closed and lock unlocked
   stand front
   enter reach                                # the character's own clip for something at this height
-  hand any handle
+  hand right handle or left handle from 0 to 0.5   # lets go before the door has turned past the arm
   set door open at touch                     # when the hand is there
 action try "Open the cabinet"
   when door closed and lock locked
   stand front
   enter reach
-  hand any handle
+  hand right handle or left handle
   say "It is locked."
 action close "Close the cabinet"
   when door open
-  stand front
+  stand side
   enter reach
-  hand any handle
+  hand any edge from 0 to 0.8
   set door closed at touch
 ```
 
 - Positions are metres in the entity's own space: +Y is up and **+Z is its front**. `yaw 180` looks back along -Z, at the thing.
 - A part's points are in the part's space. The entity "Door" is at the hinge, so that turning it swings the door; the panel one sees is its child.
 - A part that moves and has a collider needs a **kinematic** body, or it stays solid where it was. `BODY 5 kinematic` below.
-- `hand any` is the hand on the grip's side, or the other when that one holds something.
+- `hand any` is the hand on the grip's side, or the other when that one holds something. `hand right handle or left handle` says which comes first. `from 0 to 0.5` are the seconds the palm goes along with the grip; without it, until the action is over.
 
 The project, with the `.meta` file that gives each asset its id. The id is any 16 hexadecimal digits no other asset has; scenes name the asset by it.
 
@@ -156,7 +159,7 @@ In that scene, for a thing that can be used:
 - Characters have a capsule on a kinematic body, 1.8 m high here. Their feet are at the entity's zero.
 
 With the editor open these files are read when a project is opened. It does not notice a scene file you change, and its next save overwrites it: close it, or change
-the scene with its own tools.
+the scene with its own tools. Over MCP nothing has to be closed: [below](#with-an-open-editor-over-mcp).
 
 ## A chair to sit on
 
@@ -446,11 +449,23 @@ What makes the difference, in this order:
 Things to copy, all in `Samples/InteractionProof/Assets/objects` (`engine_player.exe --interaction-proof` plays them): `door` (from both sides), `drawer` (with a place inside), `chair` (pulled out and pushed in), `table_edge`,
 `switch` and `lamp` (a link, and parts shown by a state), `sideboard` (a place), `folder` (carried and read, with parts of its own).
 
+## With an open editor, over MCP
+
+An assistant connected to the editor ([MCP.md](MCP.md)) needs no scene file by hand:
+
+1. **The parts.** `script_write` with `"asset": "objects/cabinet.object"` writes the file above, or says which line is wrong; its `.meta` is made with it. Then `entity_create` with a `name`, `"object": "objects/cabinet.object"` and a `position` makes the
+   entity with its key and a child for each `part` line, here "Door". A part line may say what it looks like, `part door "Door" model "models/door.glb" collide box`; without a model the child is empty.
+2. **What one sees.** Give the children their place, a mesh, colliders and, if they move, a kinematic body with `entity_set`; boxes go under them with `entity_create` and `parent`.
+3. **Whether it fits.** `interaction_preview` plays an action and answers with a picture and with numbers: how far the palm is from the grip, the feet from the floor, the hips from the seat, and what the body goes into. `to_mend` names what is
+   wrong. The numbers need a character file on the character (above); the topic `reaching` of the tool `guide` has one for the Mannequin. Move the point in the file, and ask again.
+4. **Whether it works.** `play`, then `interaction_use`: it runs the ticks until the action is over and says how it went. `interactions_list` says what can be done and why not.
+5. **That it stays so.** `script_write` with `"asset": "Tests/cabinet.test"`, `scene_save`, `tests_run`.
+
 ## When it does not work
 
 | What you see | Why |
 |---|---|
-| Nothing is outlined | The file was refused: run the game `--headless` and read `issues` (the log has them too, after `Interactions:`), which names the file, the line, what it found and what it expected. Or the character stands too far off, or looks elsewhere |
+| Nothing is outlined | The file was refused: run the game `--headless` and read `issues`, or ask `interactions_list` for `problems` (the log has them too, after `Interactions:`), which names the file, the line, what it found and what it expected. Or the character stands too far off, or looks elsewhere |
 | A line is grey, or `use` is refused | The third value of `engine.interact.can` says what is missing |
 | The door opens and people walk through where it was, or against it where it is no more | A part with a collider and no kinematic body |
 | It goes back by itself | Somebody or something stood in its way for two seconds |

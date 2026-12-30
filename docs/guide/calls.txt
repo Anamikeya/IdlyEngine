@@ -1,4 +1,4 @@
-# One call of every MCP tool, as the tool `guide` shows it: the tool's name and its arguments (docs/MCP.md, "The guide").
+# One call of every MCP tool, or two where it is used for two things, as the tool `guide` shows it: the tool's name and its arguments (docs/MCP.md, "The guide").
 # agent_guide_tests makes them all, in this order, in a new Third Person project: 31 is the id of the entity made here.
 guide {"about": "engine.raycast"}
 editor_status {}
@@ -22,7 +22,11 @@ material_set {"asset": "materials/Red.material", "text": "roughness 0.3\n"}
 script_read {"asset": "Scripts/Goal.lua"}
 script_check {"asset": "Scripts/Spin.lua", "text": "local Spin = {}\nfunction Spin:tick(dt)\n  self.entity.rotation = Quat.axis_angle(Vec3(0, 1, 0), engine.time() * 90)\nend\nreturn Spin\n"}
 script_write {"asset": "Scripts/Spin.lua", "text": "local Spin = {}\nfunction Spin:tick(dt)\n  self.entity.rotation = Quat.axis_angle(Vec3(0, 1, 0), engine.time() * 90)\nend\nreturn Spin\n"}
+script_write {"asset": "objects/box.object", "text": "ENGINE_OBJECT 1\nname \"Box\"\nstate lid shut open\npoint front at 0 -0.5 1.1 yaw 180\naction open \"Open the box\"\n  when lid shut\n  stand front\n  set lid open at 0.3\n"}
+asset_assign {"entity": 31, "asset": "objects/box.object"}
 scripts_check {}
+interactions_list {"near": [0, 0, 0], "radius": 20}
+interaction_preview {"object": "box", "action": "open"}
 scene_save {}
 tests_run {"only": ["Standing still, nothing happens"]}
 play {}
@@ -30,6 +34,8 @@ pause {}
 step {"ticks": 30}
 game_state {}
 viewport_capture {"width": 640}
+interaction_use {"object": "box", "action": "open"}
+interaction_set {"object": "box", "state": "lid", "value": "shut"}
 debug_breakpoints {"script": "Scripts/Goal.lua", "breakpoints": [{"line": 32, "condition": "self.radius > 1"}]}
 game_input {"hold": ["MoveForward"], "press": ["Jump"], "ticks": 60}
 debug_state {}

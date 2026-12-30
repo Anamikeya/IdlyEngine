@@ -1,4 +1,5 @@
 #include "interaction_figures.h"
+#include "drawn_solid.h"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -121,6 +122,7 @@ struct InteractionFigures::Body {
     std::array<std::size_t, 2> hip_joints{}, foot_joints{};
     std::array<double, 2> long_legs{};
     std::array<V, 2> balls{}; // Where a foot rolls, from its ankle in its own frame.
+    std::array<std::size_t, 2> knee_joints{};
     std::array<Frame, 2> hands{}; // At rest: the palm and its grip.
     Stance standing;
 
@@ -173,11 +175,12 @@ struct InteractionFigures::Figure {
     std::array<Foot, 2> feet;
     std::array<V, 2> carried;
     double legs = 0;
+    int free_for = 0; // Ticks since the character was let go, while `going`.
     bool held = false, hanging = false, going = false, fresh = true;
     Frame was; // Where the body stood a tick ago.
     std::string seat; // Whose stance this is.
     std::optional<Body::Stance> seated;
-    [[nodiscard]] bool idle() const { return !clip && !upper && !hands[0].on && !hands[1].on && !hands[0].thing && !hands[1].thing && legs <= 0 && !held; }
+    [[nodiscard]] bool idle() const { return !clip && !upper && !hands[0].on && !hands[1].on && !hands[0].thing && !hands[1].thing && legs <= 0 && !going && !held; }
 };
 
 struct InteractionFigures::Shown {
@@ -246,6 +249,7 @@ std::shared_ptr<const InteractionFigures::Body> InteractionFigures::body_of(Enti
                 break;
             }
             body->hip_joints[i] = *thigh;
+            body->knee_joints[i] = *shin;
             body->foot_joints[i] = *foot;
             const auto at = [&](std::size_t joint) { return body->model * frame_of((*pose)[joint]); };
             const Frame hip = at(*thigh), knee = at(*shin), ankle = at(*foot), ball = at(*toe);
@@ -285,7 +289,7 @@ std::vector<gameplay::InteractionProblem> InteractionFigures::check() {
                     const bool other = each >= action.stand.size(); // The hand that does it where the first is full.
                     const auto &names = other ? action.hands[0].other : action.hands[0].points;
                     const auto &name = names[names.size() > 1 ? nth : 0];
-                    const auto grip = interactions.point(object, name);
+                    const auto grip = interactions.point_for(object, action, name); // A door's edge as it stands open, for who shuts it.
                     const auto place = interactions.stand_place(object, action, nth);
                     if (!grip || !place) continue;
                     const double height = double(grip->at.y) - double(place->feet.y);
@@ -712,6 +716,110 @@ std::array<bool, 2> InteractionFigures::feet_down(EntityId character) const {
     return {found->second.feet[0].ticks == 0, found->second.feet[1].ticks == 0};
 }
 
+// How thick a person of the mannequin's size is about their joints: what legs_go_through_neither_chair_nor_table goes by, and for the
+// rest a little less than the mannequin, so that what is told is really in something. A smaller one's limbs are thinner.
+std::optional<BodyFit> InteractionFigures::body_fit(EntityId character) {
+    if (!run_.game() || run_.game()->player() == character) return std::nullopt;
+    const EntityId animator = animated_entity(run_.scene(), character);
+    const auto body = animator ? body_of(character, animator) : nullptr;
+    const auto pose = body ? run_.animation().pose(animator) : nullptr;
+    const auto world = run_.scene().world_transform(animator);
+    if (!pose || !world || !body->rig || !body->legs) return std::nullopt;
+    const Frame model = frame_of(world->matrix);
+    const auto joint = [&](std::size_t index) { return model * frame_of((*pose)[index]); };
+    const double size = body->long_legs[0] / 0.86;
+    const auto &physics = run_.physics();
+    const auto narrow = [](V v) { return physics::Vec3{float(v.x), float(v.y), float(v.z)}; };
+    physics::RaycastFilter others;
+    others.ignore = character;
+    others.mask = ~(physics::ragdoll_category | physics::debris_category);
+    const auto picture = run_.interactions()->picture(character);
+    std::array<V, 2> hips, shoulders;
+    for (std::size_t i = 0; i < 2; ++i) hips[i] = joint(body->hip_joints[i]).at;
+    const V middle = mix(hips[0], hips[1], 0.5);
+    // What is drawn of whatever has a collider there: a table is a box to walk round, and has room for the knees.
+    const auto point = [](V v) { return DrawnSolid::Point{v.x, v.y, v.z}; };
+    std::map<EntityId, DrawnSolid> drawn;
+    const auto look = [&](EntityId id) -> const DrawnSolid & {
+        const auto found = drawn.find(id);
+        return found != drawn.end() ? found->second : drawn.emplace(id, DrawnSolid(run_.scene(), content_, id, point(middle), 2 * size, [&](EntityId e) { return run_.shown(e); })).first->second;
+    };
+    // The first thing under a point, and how far down.
+    const auto below = [&](V from, double most) {
+        std::optional<std::pair<EntityId, double>> first;
+        std::vector<EntityId> seen;
+        auto rest = others;
+        while (seen.size() < 8) {
+            rest.beside = seen;
+            const auto hit = physics.raycast(narrow(from), {0, -1, 0}, float(most), rest);
+            if (!hit || !hit->entity || (first && double(hit->distance) >= first->second)) break;
+            const auto &solid = look(hit->entity);
+            const double down = solid.known() ? solid.below(point(from), most) : double(hit->distance);
+            if (down < most && (!first || down < first->second)) first = {hit->entity, down};
+            seen.push_back(hit->entity);
+        }
+        return first;
+    };
+    BodyFit out;
+    const auto in = [&](const char *limb, std::size_t side, V a, V b, double thick, EntityId rests_on) {
+        for (const auto &solid : physics.capsule_in(run_.scene(), narrow(a), narrow(b), float(thick * size), others)) {
+            if (solid.entity == rests_on) continue;
+            const auto &seen = look(solid.entity);
+            const double deep = seen.known() ? seen.depth(point(a), point(b), thick * size) : double(solid.depth);
+            if (deep < 0.001) continue;
+            out.in.push_back({(side < 2 ? std::string(side == 0 ? "left " : "right ") : std::string()) + limb, solid.entity, deep, deep >= thick * size - 1e-6});
+        }
+    };
+    EntityId seat = 0;
+    if (!picture.seat_clip.empty())
+        if (const auto hit = below(middle + V{0, 0.2 * size, 0}, 0.9 * size)) {
+            seat = hit->first;
+            out.hips = BodyFit::Rests{hit->second - (0.2 + 0.1) * size, seat};
+        }
+    for (std::size_t i = 0; i < 2; ++i) {
+        // A foot: the ball of it, against where it is when the character stands.
+        const Frame ankle = joint(body->foot_joints[i]);
+        const V ball = ankle.at + turned(ankle.turn, body->balls[i]);
+        const Frame &rest = body->standing.feet[i];
+        const double flat_height = (rest.at + turned(rest.turn, body->balls[i])).y;
+        EntityId on = 0;
+        if (const auto hit = below(ball + V{0, 0.3 * size, 0}, 2 * size)) {
+            on = hit->first;
+            out.feet[i] = BodyFit::Rests{hit->second - 0.3 * size - flat_height, on};
+        }
+        const V knee = joint(body->knee_joints[i]).at, half_way = mix(knee, ankle.at, 0.5);
+        in("thigh", i, hips[i], knee, 0.065, seat);
+        in("shin", i, knee, half_way, 0.05, 0);
+        in("shin", i, half_way, ankle.at, 0.033, 0);
+        in("foot", i, ankle.at, ball, 0.03, on);
+        // The arm and its palm.
+        const auto &arm = body->rig->arm(Hand(i));
+        const Frame shoulder = joint(arm.upper), elbow = joint(arm.fore), wrist = joint(arm.hand);
+        shoulders[i] = shoulder.at;
+        in("upper arm", i, shoulder.at, elbow.at, 0.035, 0);
+        in("forearm", i, elbow.at, wrist.at, 0.03, 0);
+        auto &hand = out.hands[i];
+        const auto &grip = picture.hands[i];
+        hand.on_grip = grip.on && grip.contact;
+        hand.serial = grip.serial;
+        const V palm = wrist.at + turned(wrist.turn, V{arm.palm[0], arm.palm[1], arm.palm[2]} * wrist.scale);
+        if (hand.on_grip) hand.off = length(palm - V{double(grip.point.x), double(grip.point.y), double(grip.point.z)});
+        hand.left_over = arm.length * model.scale - length(wrist.at - shoulder.at);
+    }
+    const V chest = mix(shoulders[0], shoulders[1], 0.5);
+    in("trunk", 2, mix(middle, chest, 0.35), chest, 0.09, 0);
+    // A limb of two pieces is told of once.
+    std::vector<BodyFit::In> once;
+    for (auto &each : out.in) {
+        const auto known = std::ranges::find_if(once, [&](const auto &o) { return o.limb == each.limb && o.entity == each.entity; });
+        if (known == once.end()) once.push_back(std::move(each));
+        else if (each.depth > known->depth) *known = std::move(each);
+    }
+    std::ranges::stable_sort(once, std::ranges::greater{}, &BodyFit::In::depth);
+    out.in = std::move(once);
+    return out;
+}
+
 void InteractionFigures::draw(EntityId actor, Figure &f) {
     auto &animation = run_.animation();
     if (run_.game()->player() == actor) {
@@ -837,12 +945,16 @@ void InteractionFigures::draw(EntityId actor, Figure &f) {
     if (!picture.held && f.held) { // Free: whatever is left of the feet's own places goes along with the body.
         for (std::size_t i = 0; i < 2; ++i) f.carried[i] = (inverse(here) * Frame{f.feet[i].at, {0, 0, 0, 1}, 1}).at;
         f.going = f.hanging = true;
+        f.free_for = 0;
     }
     f.held = picture.held;
-    if (f.legs <= 0) return;
+    if (f.legs <= 0 && !f.going) return;
+    // The action's clip fades for 12 ticks more, and half way up from a crouch both feet would be in the floor; then the floor gives
+    // way over ten ticks, for a walk's clip has its toes a little in it.
+    constexpr int clip_ticks = 12, give_ticks = 10;
     if (f.going) {
         f.legs = std::max(f.legs - 1.0 / 9, 0.0);
-        if (f.legs <= 0) {
+        if (++f.free_for > clip_ticks + give_ticks) {
             (void)animation.set_ik(f.animator, {});
             f.going = f.hanging = false;
             return;
@@ -950,6 +1062,11 @@ void InteractionFigures::draw(EntityId actor, Figure &f) {
         chain.bend_axis = {float(bend[0]), float(bend[1]), float(bend[2])};
         chain.weight = f.legs;
         chain.end_rotation = turn;
+        if (f.going) {
+            const Frame &rest = body.standing.feet[i];
+            const double floor = here.at.y - 0.04 * std::max(double(f.free_for - clip_ticks) / give_ticks, 0.0);
+            chain.floor = {floor + rest.at.y, floor + (rest.at + turned(rest.turn, body.balls[i])).y, {body.balls[i].x, body.balls[i].y, body.balls[i].z}};
+        }
         chains.push_back(std::move(chain));
     }
     (void)animation.set_ik(f.animator, std::move(chains));

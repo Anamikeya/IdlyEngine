@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <string>
 #include <tuple>
@@ -474,6 +475,25 @@ ENGINE_TEST(two_bone_ik_gives_the_end_joint_the_turn_it_is_asked_for)
 	system.update(0.016);
 	ENGINE_CHECK_NEAR(position(system.pose(9), 3)[0], 0.0, 2e-3);
 	chain.end_rotation = {0, 1, 0, 1}; // Not of unit length.
+	ENGINE_CHECK(!system.set_ik(9, {chain}));
+	// A floor holds whatever the weight, for the end and for what goes along with it; and one that is lower changes nothing.
+	chain.end_rotation.reset();
+	chain.weight = 0;
+	chain.floor = TwoBoneIK::Floor{0.2, 0, {0, 0, 0.2}};
+	ENGINE_REQUIRE(static_cast<bool>(system.set_ik(9, {chain})));
+	system.update(0.016);
+	check_at(system.pose(9), 2, 0, 0.2, 0, 2e-3);
+	check_at(system.pose(9), 3, 0, 0.2, 0.2, 2e-3); // Turned as the clip has it.
+	ENGINE_CHECK(position(system.pose(9), 1)[2] > 0.3); // The knee goes to its own side.
+	chain.floor = TwoBoneIK::Floor{-1, 0.3, {0, 0, 0.2}};
+	ENGINE_REQUIRE(static_cast<bool>(system.set_ik(9, {chain})));
+	system.update(0.016);
+	check_at(system.pose(9), 3, 0, 0.3, 0.2, 2e-3);
+	chain.floor = TwoBoneIK::Floor{-0.1, -0.1, {0, 0, 0.2}};
+	ENGINE_REQUIRE(static_cast<bool>(system.set_ik(9, {chain})));
+	system.update(0.016);
+	check_at(system.pose(9), 2, 0, 0, 0);
+	chain.floor->tip = std::numeric_limits<double>::infinity();
 	ENGINE_CHECK(!system.set_ik(9, {chain}));
 }
 

@@ -110,7 +110,7 @@ Doors, drawers and other things that characters use
 words: interaction, interact, interactive, object file, door, drawer, cupboard, wardrobe, fridge, lid, hinge, open, close, use
 
 An `.object` file says what a thing is: states, parts that move, points to stand and grip, actions. An `INTERACT` line in the scene makes an entity one, with a key of its own.
-The engine outlines it, lists its actions, and has the character walk there, use its hands and let go. No tool writes these lines yet: write the files with the editor closed.
+The engine outlines it, lists its actions, and has the character walk there, use its hands and let go. Over MCP: topic `fitting`.
 Entity 3 is the box below by `INTERACT 3 00000000000000b0 "objects/box.object" "box" 0 0`. **Topic `seats` has a chair, `carrying` a note to take and read.** A whole small game of them is `docs/INTERACTIONS.md` in the engine's folder.
 
 Its script hears `on_interact` and `on_object_state`. A script has somebody use it with `engine.interact.use`: walking there takes many ticks. What cannot be
@@ -697,6 +697,58 @@ start on the next tick, and `Entity:destroy` removes it.
 ```mcp
 entity_create {"name": "Posts", "position": [6, 0.5, -4], "components": ["COMPONENT Instance Set\ncollide choice 1\n"]}
 instances_set {"id": 37, "add": [{"position": [0, 0, 0]}, {"position": [0, 0, -2]}, {"position": [0, 0, -4], "rotation": [0, 45, 0]}]}
+```
+
+## reaching
+The character file: how a character sits, reaches and puts its hands on things
+words: character file, arm, arms, leg, legs, feet, reach, joints, mannequin, palm, no numbers
+
+Without one a character still uses things, but its hands do not go to them, its feet are not set down and `interaction_preview` has no numbers. It is an `.object` file with a `character` line where a thing has its name, given to the character itself (`"objects/hero.object"` below).
+It names joints of the character's model: `arm` and `leg` for the left side, `mirror` for the right. This one fits the Mannequin of the template; `asset_info` lists the clips of another model, and `script_check` with `"model"` names those that are missing.
+
+A `reach` line has the heights of grips in metres that a clip is for, the hand that it uses, and when that touches. An action with `enter reach` leaves the clip to the height of its grip.
+
+```text Assets/objects/hero.object
+ENGINE_OBJECT 1
+character "Hero"
+upper_body "DEF-spine.001"
+arm left "DEF-upper_arm.L" "DEF-forearm.L" "DEF-hand.L" bend -1 0 0 palm 0.032 0.092 0.005 fingers 0 1 0 faces 1 0 0
+leg left "DEF-thigh.L" "DEF-shin.L" "DEF-foot.L" "DEF-toe.L" bend -1 0 0 stand "Idle_Loop"
+mirror ".L" ".R"
+reach low 0.00 to 0.70 "Crouch_Idle_Loop" left touch 0.40
+reach mid 0.70 to 1.10 "PickUp_Table" left touch 0.28
+reach high 1.10 to 1.60 "Interact" left touch 0.83
+posture sitting camera 1.30 cone 110 pitch 70
+```
+
+```text Assets/objects/hero.object.meta
+version = 1
+id = 00000000000000c4
+```
+
+```mcp
+asset_assign {"entity": 8, "asset": "objects/hero.object"}
+```
+
+## fitting
+Making a usable thing over MCP, and fitting it to the body
+words: fit, preview, previews, interactive object, grip, hinge point, reach the handle, usable, use an object, test an object
+
+1. `script_write` the `.object` file (topics `interactions`, `seats`, `carrying`); a new one is made with its `.meta`. A mistake is named by its line.
+2. `entity_create` with `"object"` places it: the entity with a key, and a child for each `part`. Give the children a place, a mesh, a `Collider` and, if they move, a kinematic `Rigid Body` with `entity_set`. What stands still are more children.
+3. `interaction_preview` plays an action and shows it, in numbers too. `to_mend` says what is wrong: move the point in the file and ask again. Best is a grip 50 to 70 cm before the character, to the side of the hand that takes it.
+4. `play`, `interaction_use`; it runs the ticks itself, from at most 10 m away. `interactions_list` says what can be done, and why not.
+5. `script_write` a test, `"Tests/box.test"`: `tick 5: use "box" open`, `tick 5: expect object "box" lid is open within 400 ticks`. Then `scene_save`, `tests_run`.
+
+Its component is `Interactive Object`, for `entity_set`: `key "chest"`, `state lid open` for what it starts with, `link light "switch" light` to follow another's state. Numbers need a character with a character file: topic `reaching`.
+A door that swings at whoever opens it: stand beside its swing, and let go soon after the touch, `hand right handle from 0 to 0.5`. Never before it, or the door opens by itself: the file in `reaching` touches at 0.28 s for a grip 0.7 to 1.1 m high, at 0.40 s below and 0.83 s above; there let go at 0.6 and 1.0. To shut it, grip its edge.
+
+```mcp
+entity_create {"name": "Box", "object": "objects/box.object", "position": [-3, 0, 5]}
+interaction_preview {"object": "box", "action": "open"}
+play {}
+interaction_use {"object": "box", "action": "open"}
+stop {}
 ```
 
 ## mistakes

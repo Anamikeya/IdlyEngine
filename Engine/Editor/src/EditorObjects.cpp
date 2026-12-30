@@ -164,9 +164,13 @@ Result<void> EditorSession::save_object(assets::AssetId id, std::string_view tex
     return save_object_step(id, text, "Edit Object " + (meta ? stem_of(meta->path) : std::string()), std::nullopt);
 }
 Result<std::shared_ptr<const assets::ObjectData>> EditorSession::check_object(assets::AssetId id, std::string_view text) {
-    if (!content_.database()) return fail(ErrorCode::InvalidState, "No project is open");
-    return content_.database()->check_object_text(id, text);
+    if (project_.empty()) return fail(ErrorCode::InvalidState, "No project is open");
+    if (content_.database()) return content_.database()->check_object_text(id, text);
+    auto parsed = assets::parse_object(text); // A project that has no assets yet.
+    if (!parsed) return parsed.error();
+    return std::make_shared<const assets::ObjectData>(std::move(parsed.value()));
 }
+std::string EditorSession::free_key_for(const std::string &path) const { return free_key(scene(), plain_name(stem_of(path))); }
 Result<commands::Receipt> EditorSession::assign_object(EntityId id, assets::AssetId asset) {
     const auto record = scene().inspect(id);
     if (!record) return fail(ErrorCode::NotFound, "Entity no longer exists");

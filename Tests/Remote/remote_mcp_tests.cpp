@@ -300,7 +300,7 @@ ENGINE_TEST(tool_table_has_every_tool_of_the_plan_once)
 		"entity_set", "entity_delete", "entity_reparent", "instances_get", "instances_set", "select", "undo", "redo", "scene_open", "scene_save", "assets_list", "asset_info",
 		"asset_assign", "material_create", "material_set", "script_read", "script_check", "scripts_check", "script_write", "play", "stop", "pause", "step",
 		"game_input", "game_state", "script_profile", "tests_run", "debug_breakpoints", "debug_state", "debug_variables", "debug_continue", "viewport_capture",
-		"camera_focus"}; // instances_get and instances_set: Milestone 12, slice 2a; script_profile: 13, 1b; scripts_check: 13, 2c; debug_*: 13, 3d; tests_run: 14, T1; guide: 14, T3.
+		"camera_focus", "interactions_list", "interaction_use", "interaction_set", "interaction_preview"}; // instances_get and instances_set: Milestone 12, slice 2a; script_profile: 13, 1b; scripts_check: 13, 2c; debug_*: 13, 3d; tests_run: 14, T1; guide: 14, T3; interaction*: 14, 5b.
 	std::set<std::string> listed, ready;
 	for (const auto& tool : tool_table()) {
 		ENGINE_CHECK(listed.insert(std::string(tool.name)).second);
@@ -313,10 +313,10 @@ ENGINE_TEST(tool_table_has_every_tool_of_the_plan_once)
 	ENGINE_CHECK((ready == planned));
 	// The tools that only read say so to the client; the changes are those of the plan.
 	const std::set<std::string> reads{"guide", "editor_status", "log_read", "commands_list", "scene_entities", "entity_get", "instances_get", "assets_list", "asset_info",
-		"script_read", "script_check", "scripts_check", "game_state", "script_profile", "tests_run", "debug_state", "debug_variables", "viewport_capture"};
+		"script_read", "script_check", "scripts_check", "game_state", "script_profile", "tests_run", "debug_state", "debug_variables", "viewport_capture", "interactions_list", "interaction_preview"};
 	for (const auto& tool : tool_table()) ENGINE_CHECK(tool.changes == !reads.contains(std::string(tool.name)));
-	// Only running tests changes nothing and still waits for a busy user, as it holds the editor still.
-	for (const auto& tool : tool_table()) ENGINE_CHECK(tool.waits == (tool.name == "tests_run"));
+	// Only running tests and previewing change nothing and still wait for a busy user, as they hold the editor still.
+	for (const auto& tool : tool_table()) ENGINE_CHECK(tool.waits == (tool.name == "tests_run" || tool.name == "interaction_preview"));
 	ENGINE_CHECK(find_tool("nope") == nullptr);
 }
 
@@ -407,7 +407,7 @@ ENGINE_TEST(objects_inside_arguments_are_checked_against_the_schema)
 // Milestone 13's slices 1b, 2c and 3d script_profile, scripts_check and the four debug_* tools; Milestone 14's T1 tests_run and T3 guide).
 ENGINE_TEST(script_check_takes_an_optional_model_for_animation_graphs)
 {
-	ENGINE_CHECK_EQ(tool_table().size(), std::size_t{41});
+	ENGINE_CHECK_EQ(tool_table().size(), std::size_t{45});
 	const auto& check = *find_tool("script_check");
 	auto schema = parse_json(check.input_schema);
 	ENGINE_REQUIRE(schema);

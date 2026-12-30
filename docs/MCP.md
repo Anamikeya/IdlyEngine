@@ -135,8 +135,8 @@ sentence saying why; an unknown tool or a broken message is a JSON-RPC error.
 | | `command_run` | Runs a command by `id` as its menu item would, as one undo step `MCP: <label>`. In Play, what it changes in the scene is the running game's, but what it changes in files stays, and the result says so. Refused: every `File.*` command (quitting, dialogs, unsaved-changes prompts: `scene_open` and `scene_save` do files), `Debug.*` (the user's debugger: `debug_breakpoints` and `debug_continue` are a client's), `Play.*` (the play tools do it without taking the mouse), commands whose label ends in "...", the keymap and layout (`Window.KeyboardShortcuts`, `Window.SaveLayout`, `Window.ResetLayout`), the clipboard and typing (`Edit.Copy`, `Edit.Paste`, `Edit.Rename`, `Asset.Rename`), commands that move the keyboard to a field or panel (`Outliner.NewFolder`, `Assets.ToggleDrawer`, `Assets.EditAsset`, `Asset.Edit`), the user's favorites (`Asset.ToggleFavorite`), `Edit.Undo`/`Edit.Redo` (the `undo`/`redo` tools), `Edit.AllowMcp`, `Script.Save`, `Script.OpenExternal`, `Assets.FixUpRedirectors`, the palette, console, help and the camera's held keys. While a script is stopped, only commands that look or select run (the view, the gizmo, snapping, the panels, `Bookmark.Go...`); `commands_list` says so of each |
 | Scene | `scene_entities` | The shown scene's entities in scene order, 200 at most a page from `cursor`: id, name, parent, components; `filter` by name, `component` by kind |
 | | `entity_get` | One entity by `id` or unique `name`: parent, children, world position, and each component as the Inspector's text (`COMPONENT Mesh Renderer`, then one `property value` a line; behaviors as `BEHAVIOR <type>`, scripts as `SCRIPT <ref>` with the scene file's value syntax). An instance set's entry also has its `count`, `instance_revision` and `bounds` (the box in the world round everything it places; `null` when empty) |
-| | `entity_create` | A new entity `name`, under `parent`, at `position`, with a built-in `mesh` (`cube` by default, or `sphere`, `plane`, `none`) and `components` as text (each Collider text adds a collider, in order); selected. Every text is checked before the entity is made. One step `MCP: Create <name>` |
-| | `entity_set` | One entity's `name`, `position`, `rotation` (Euler degrees) and `scale`, a `component` as text (below), or `remove` a component (`index` says which collider or behavior). All of it is checked first and applied as one batch. One step `MCP: Edit <name>` |
+| | `entity_create` | A new entity `name`, under `parent`, at `position`, with a built-in `mesh` (`cube` by default, or `sphere`, `plane`, `none`) and `components` as text (each Collider text adds a collider, in order); selected. Every text is checked before the entity is made. One step `MCP: Create <name>`. With `object` (an `.object` file) it places an interactive object instead, standing at `position` in the world: the entity with its component and a free key, and a child for each `part` line with the model and collider the line names. The answer has the `key`, the `parts` with their ids, and `problems`. One step `MCP: Place <name>` |
+| | `entity_set` | One entity's `name`, `position`, `rotation` (Euler degrees) and `scale`, a `component` as text (below), or `remove` a component (`index` says which collider or behavior). All of it is checked first and applied as one batch. For an interactive object the answer has `problems`, what is now wrong with it, and `problems_elsewhere`, with those whose links name the key it had or has. Another `object` file takes away the states and links it does not have. One step `MCP: Edit <name>` |
 | | `instances_get` | The placements of `id`'s instance set, 200 (at most 1,000 with `limit`) a page from `cursor`: `index`, `position`, `rotation` (a quaternion x, y, z, w) and `scale`, relative to the entity; with the set's `total` and `instance_revision` (below) |
 | | `instances_set` | Changes placements of `id`'s instance set: `set` some by `index` (what is not given of one stays), `remove` some by index, `add` some at the end (`rotation` is a quaternion or three Euler degrees). `set` and `remove` need the `instance_revision` the indices were read with. All of it or nothing; the result has the new `count`, `instance_revision` and `first_added`. One step `MCP: Edit Instances of <name>` |
 | | `entity_delete` | Entities `ids` and their children. One step `MCP: Delete <name>` or `MCP: Delete <n> Entities` |
@@ -146,15 +146,19 @@ sentence saying why; an unknown tool or a broken message is a JSON-RPC error.
 | | `scene_open` | Opens a `scene` of the project (`"Scenes/level.scene"`). Over unsaved changes it needs `confirm: true`; the open is one step `MCP: Open <scene>`, so Undo brings the old scene back, and with it the old scene's file: a save after the Undo writes the old file, not the one opened |
 | | `scene_save` | Saves the open scene to its file, or to `scene`. Overwriting a file that is not the open scene's needs `confirm: true`. Writing a file is not an undo step |
 | Assets | `assets_list` | The project's assets, a page at a time: id, path (relative to `Assets/`), type; `type` and `filter` |
-| | `asset_info` | One asset by path or 16-digit hex id: type, size, import state, the scene's entities that use it; a material's values as its file holds them; a script's properties, defaults and callbacks; a graph's states, parameters and transitions (`graph`, as `script_check` gives them), or why it does not read (`graph_error`) |
-| | `asset_assign` | Gives `entity` the `asset`: a model or texture to its mesh, a material (to one part with `slot`), an effect to an emitter, a script, an animation graph to its Animator (which it must have). One step `MCP: Assign <file> to <name>` |
+| | `asset_info` | One asset by path or 16-digit hex id: type, size, import state, the scene's entities that use it; a material's values as its file holds them; a script's properties, defaults and callbacks; a graph's states, parameters and transitions (`graph`, as `script_check` gives them), or why it does not read (`graph_error`); what an object file holds (`object`, or `object_error`); a model's box in metres and its clips with their length (`model`) |
+| | `asset_assign` | Gives `entity` the `asset`: a model or texture to its mesh, a material (to one part with `slot`), an effect to an emitter, a script, an animation graph to its Animator (which it must have), an object file, which makes it an interactive object with a free key. One step `MCP: Assign <file> to <name>` |
 | | `material_create` | A new `materials/<name>.material` (never over an existing one), with `text` values over the defaults |
 | | `material_set` | Changes a material's values: `text` lines `key value` as the file holds them; only those named change. Saved, and one step `MCP: Edit Material <name>`: Undo writes the old values back. Refused in Play: a file would outlive Stop |
-| Scripts | `script_read` | A script's or an animation graph's (`.animgraph`) text as its file holds it |
-| | `script_check` | Compiles `text` as the script would be, without saving: `{"ok":false,"error":...,"line":n}` or its declared properties and callbacks. A script not made yet is named by the path `script_write` will give it (`"Scripts/Door.lua"`), so a new script can be checked first; the result then says `"new": true`. A graph's text is read as it would be saved: `{"ok":false,"kind":"animgraph","error":...,"line":n}`, or `"ok":true` with its `start`, `states` (name, kind, clips, loop), `parameters` (name, type, `from`), `transitions` (each as its line) and `clips`. With `model` (a model's path or id) it also gives `missing_clips`: each state whose clip the model lacks, which would hold the rest pose. A script's result has `findings` too (below) |
+| Scripts | `script_read` | The text of a script, an animation graph (`.animgraph`), an object file (`.object`) or a script test (`Tests/<name>.test`), as its file holds it |
+| | `script_check` | Compiles `text` as the script would be, without saving: `{"ok":false,"error":...,"line":n}` or its declared properties and callbacks. A script not made yet is named by the path `script_write` will give it (`"Scripts/Door.lua"`), so a new script can be checked first; the result then says `"new": true`. A graph's text is read as it would be saved: `{"ok":false,"kind":"animgraph","error":...,"line":n}`, or `"ok":true` with its `start`, `states` (name, kind, clips, loop), `parameters` (name, type, `from`), `transitions` (each as its line) and `clips`. With `model` (a model's path or id) it also gives `missing_clips`: each state whose clip the model lacks, which would hold the rest pose. A script's result has `findings` too (below). An object file is read in the same way (`"kind":"object"`): its `states`, `parts`, `points`, `places` and `actions`, each with what it `does` in a sentence; with `model` the clips its actions name that the model lacks. A script test (`Tests/<name>.test`) gives its `tests` and `mistakes`, each with its line; it is not played |
 | | `scripts_check` | Checks every Lua script of the project as saved, for errors and `findings` (below). The counts `checked`, `clean`, `errors` (scripts that would not run), `warnings` and `hints` are of the whole project; `scripts` lists those with something to say, errors first, then by path, each with `path`, `id`, `ok`, `error` and `line` if it has one, and `findings`; at most `limit` findings in all (200), and `scripts_left_out` says how many scripts are not listed |
-| | `script_write` | Checks `text`, then saves it; in Play the running scripts reload it. A new `Scripts/<name>.lua` is created; overwriting an existing script needs `confirm: true`, and the result holds its `previous_text`. Text that does not compile is not saved; text with `findings` (below) is. Not an undo step. A graph is written the same way, comments kept: a new one is created by its extension (`"Animation/Hero.animgraph"`, any folders), text that does not read is not saved, and the animators using it start it again from the next frame, in Play too |
+| | `script_write` | Checks `text`, then saves it; in Play the running scripts reload it. A new `Scripts/<name>.lua` is created; overwriting an existing script needs `confirm: true`, and the result holds its `previous_text`. Text that does not compile is not saved; text with `findings` (below) is. Not an undo step. A graph is written the same way, comments kept: a new one is created by its extension (`"Animation/Hero.animgraph"`, any folders), text that does not read is not saved, and the animators using it start it again from the next frame, in Play too. So is an object file (`"objects/cupboard.object"`): the running game goes by it from its next tick, the answer has the `problems` of the objects in the open scene that use it, and changing one that is there **is** an undo step, `MCP: Edit Object <file>`. A script test is a file of the project, `Tests/<name>.test`, for `tests_run` |
 | Play | `game_state` | In Play, the running game's state as the headless runner writes it (`docs/PLAYER.md`, "Headless"), with its `animators` (each graph's state, clip and parameters) and with `content_problems` from the last frame the editor drew (an animator that cannot play, an animator's graph that cannot be read or names a clip its model lacks); while editing, `{"play_state":"editing"}` |
+| | `interactions_list` | The scene's interactive objects, while editing and in Play: `key`, `states`, `points` and `places` in the world, and for each action whether a character `can` do it now, else the `reason` and `why`; `problems`: what is wrong with it. `object` for one, `near` a point with a `radius` for those there, `actor` for another character than the played one; a page of `limit` (20) from `cursor`. `actors` has everybody's posture, what they do and what is in their hands |
+| | `interaction_use` | In Play: a character does an `action` of an `object`, at most 10 m away, and ticks run until it is over. `outcome`: `done`, `stays` (sitting, reading: `leave: true` gets them out, and breaks off what is still being done), `failed` with `why`, `running` when `ticks` (1500) were not enough, or `stopped` at a breakpoint. `steps` with their ticks, and the states that `changed`. What cannot be begun is an error that says why |
+| | `interaction_set` | In Play: gives an object's `state` a `value`, and what is linked to it follows. The parts move there in the next ticks, or are there `at_once` |
+| | `interaction_preview` | While editing: an action played on a copy of the scene, as a picture and in numbers. See "Fitting an object to the body" below |
 | | `script_profile` | What each script of the run costs, the costliest first, while it runs and after Stop until the next Play: `by` `script` (default; each row also names its costliest callback and entity), `callback` or `instance`; `sort` by `time` (default), `instructions` or `allocations`; only the last `ticks` (1 to 300, by script only), one `script`, at most `limit` rows (20). See "What scripts cost" below |
 | | `tests_run` | Runs the project's script tests ([SCRIPT_TESTS.md](SCRIPT_TESTS.md)): all, or `only` the files (`"Tests/goal.test"`) and tests named. Counts `passed`, `failed` and `errors` (a mistake in a test, or one that could not run), then each test with its `problems`: line, tick, what was expected and what there was. Each plays the files **as saved**, in a game of its own: the open scene, Undo History, Play and a stopped script are left as they are. An unsaved scene or script is therefore not tested, and `unsaved` names it. The editor stands still meanwhile, so a call begins no further test after two seconds: `next_cursor` goes on; a test that takes over ten seconds is given up |
 | | `play` | Starts Play and the game, as the Play button does but without taking the mouse; resumes when paused |
@@ -165,7 +169,7 @@ sentence saying why; an unknown tool or a broken message is a JSON-RPC error.
 | | `debug_state` | Whether a script is stopped: `stopped` (reason, script, line, entity, callback, an error's message), the `stack` (100 functions a page from `cursor`) and the values of the function that stopped |
 | | `debug_variables` | What is in the value at `path`, `limit` (100) a page from `cursor`; without a path what the function `frame` sees |
 | | `debug_continue` | `how`: `into`, `over` and `out` answer with the new place, or that the tick finished, in the same call; `continue` goes on; `break` stops a running game at the next script line |
-| View | `viewport_capture` | The viewport as the last frame drew it: an MCP image (`type: "image"`, base64 PNG) at most `width` (at most 1024) pixels wide, and its size as text. Drawn again from the viewport's own target, so it works when the window is covered or hidden |
+| View | `viewport_capture` | The viewport as the last frame drew it: an MCP image (`type: "image"`, base64 PNG) at most `width` (at most 1024) pixels wide, and its size as text. Drawn again from the viewport's own target, so it works when the window is covered or hidden. With `ui: true` what is drawn over the scene too: in Play the HUD, hints and pages (a paused game shows its pause menu, so capture while it plays), while editing the grid's labels and the marks of objects |
 | | `camera_focus` | Frames `ids` in the editor's view, as Focus Selected does; the selection is left as it was |
 
 ### What the script checker finds
@@ -193,7 +197,7 @@ component, change a line and send it back. Several blocks may follow one another
 ```text
 COMPONENT Light            the Inspector's name: Transform, Mesh Renderer, Camera, Light, Rigid Body, Collider,
 type choice 1              Environment, Particle Emitter, Animator, Attach To Bone, Ragdoll, Ragdoll Bone,
-                           Instance Set
+                           Instance Set, Interactive Object
 intensity number 1500      <property> <kind> <value>; kinds: bool, number, vector, rotation, choice, asset, bits, text
 BEHAVIOR pickup            a behavior by type (added if the entity has none of it); <key> <number> lines
 ammo 25
@@ -213,6 +217,18 @@ same text is the next collider); in `entity_create` each Collider block adds one
 (an entity has each type once). Ragdoll Bone blocks follow their Ragdoll, one for each bone in order. An Animator's
 `graph` is its animation graph (Milestone 11): `graph asset <decimal id> <path>` as `entity_get` writes it, or
 `graph asset 0 ` for none.
+
+An interactive object's component has lines of its own:
+
+```text
+COMPONENT Interactive Object
+object cfd36c060f7efde9 "objects/lamp.object"   the file, by its id; asset_assign takes a path
+key "hall_lamp"                                 its name in the scene; a component added without one gets a free one
+state shade tilted                              a state it starts with otherwise than the file says
+link light "switch" light                       its state follows a state of the object with that key
+```
+
+A state or link is changed by its name; `state shade -` and `link light -` take one away. The file has to declare the state and its value.
 
 ### Instance sets
 
@@ -275,6 +291,21 @@ memory         of all scripts together, against its limit
 - `{"recorded": false}` with a `note`: nothing was played, no entity has a script, or the editor was started for a timed run
   (`--perf-run`) without `--perf-scripts`.
 
+### Fitting an object to the body
+
+`interaction_preview` plays an action of the scene as it is edited: the character walks there, does it and comes back out of it. Nothing in the scene changes. Scripts do not run in it.
+
+- **When.** `tick` counts 60 to a second from the beginning, and `phases` says from which tick to which it does what. Without `tick` it is the moment that matters: where one stays seated, or where the hand touches.
+- **The picture** is taken from the character's `side`, or `other_side`, `front`, `back`, `above`, or from the `editor`'s camera. A view with a wall in it is not taken, and `above` stays below a ceiling, with a wider lens; walls and ceilings count if they have a collider. `picture_from` says where it was taken from.
+- **`now`** has the numbers of that moment, in centimetres: `hands_on_grips` with `palm_to_grip_cm` and `reach_left_cm` (what the arm could still stretch), `feet` over the floor (less than 0: in it), `hips` over the seat, and `body_goes_into`,
+  the limbs that are in something and how deep.
+- **`worst`** has the same over the whole action, each with its `tick`, and **`to_mend`** says in words what is out of the ordinary: an action that is broken off on its way, no palm on a grip at the touch that moves the thing, a palm more than 2 cm off, an arm quite straight, a foot 3 cm in or over the floor, hips 4 cm over or 6 cm in the seat, a limb
+  more than 1 cm in something. An empty list means none of these. It does not mean that it looks right: look at the picture too.
+- **What is not measured.** Head and hands. The body of clothes: limbs are taken a little thinner than the mannequin's. And things without a collider on them or above them: a drawn table with none is not noticed.
+- A character without a character file (the lines `arm` and `leg`; the guide's topic `reaching` has one for the Mannequin) has no numbers, only the picture. An editor without a window has no picture, only the numbers.
+
+One round goes: `script_write` the object file, `interaction_preview`, change the point that `to_mend` names, and again. Then `play` and `interaction_use`.
+
 ### Debugging a script
 
 A client can stop the game between two lines of a script and read its values (Milestone 13). What stopping means for the editor
@@ -317,12 +348,12 @@ stop
 - **The user wins.** While you drag a gizmo, type in a field, answer a dialog, have the Project Browser open or play
   the game with the mouse held, a tool that changes something waits, up to two seconds, then answers "the editor is
   busy" and changes nothing. A call that waits holds the client's later calls, so they still run in the order sent.
-  Tools that only read answer at once, with `busy` in `editor_status`; only `tests_run` changes nothing and waits too, as the
-  editor stands still while it runs.
+  Tools that only read answer at once, with `busy` in `editor_status`; only `tests_run` and `interaction_preview` change nothing and wait too, as the
+  editor stands still while they run.
 - **Changes to the scene and to materials can be taken back; files written cannot.** Each change to the scene or to a
   material's values is one step in Undo History named `MCP: <what>`, and the Message Log gets a line for every change, save, Play control and undo. Opening a scene over
   unsaved changes and overwriting a file (a scene other than the open one's, an existing script) need `confirm: true`.
-  Saving a scene or a script and making a material write a file and are no undo step; `script_write` returns the text it replaced. Nothing
+  Saving a scene, a script or a script test and making a material or an object file write a file and are no undo step (changing an object file is one); `script_write` returns the text it replaced. Nothing
   deletes a file. In Play, changes to the scene go to the running game and are gone at Stop, and the result says so;
   `material_set` is refused in Play, and `command_run` says that what it changed in files stays.
 - **A failed change changes nothing.** Each change is checked whole and made with one command or one batch, so a
@@ -370,7 +401,7 @@ It is for looking up: it does not read the project, and it says only what is in 
 
 - `docs/guide/topics.md`: the topics. Its first lines say how a section is written.
 - `docs/guide/functions.txt`: one line of Lua for every name; the signatures and descriptions come from `docs/lua/engine.lua`.
-- `docs/guide/calls.txt`: one call of every tool; the descriptions come from the tool table.
+- `docs/guide/calls.txt`: a call of every tool, two of one that is used for two things; the descriptions come from the tool table.
 
 A new binding needs a line in `functions.txt`, a new tool one in `calls.txt`, and a new behavior a place in a topic: `agent_guide_tests` fails without. It also checks that
 every name and tool in an answer exists and every switch is one of the program named before it, runs every line of Lua, makes every call through the relay in a hidden editor on a new Third Person
@@ -388,5 +419,5 @@ outside the project and the refused commands are refused; the busy wait, with a 
 the test's own; and that the shooter sample is won through `play`, `game_state` and `game_input` alone. It serves the
 tools over the pipe to the relay in-process, and starts the real editor with `--hidden --mcp --mcp-dir <scratch>`
 (a window made and never shown or focused) for the relay to drive end to end, `viewport_capture` included: the PNG
-is decoded and checked. It also covers what Edit > Allow MCP Control drives (`McpControl`): off until turned on, and
+is decoded and checked. The tools for interactive objects run on a copy of the room of `Samples/InteractionProof` (`editor_remote_interaction_tests.cpp`, a part of the same program). It also covers what Edit > Allow MCP Control drives (`McpControl`): off until turned on, and
 the Message Log lines for a client that connects, leaves or is cut off.

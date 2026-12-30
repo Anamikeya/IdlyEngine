@@ -345,7 +345,9 @@ public:
 		std::optional<std::array<double, 4>> rotation;
 	};
 	[[nodiscard]] std::optional<Point> point(EntityId object, std::string_view name) const;
-	// Where somebody would stand for an action at the nth of its `stand` points, on the floor under it.
+	// The same with the parts where they are when `action` can begin: as the states in its `when` have them.
+	[[nodiscard]] std::optional<Point> point_for(EntityId object, const assets::ObjectAction& action, std::string_view name) const;
+	// Where somebody would stand for an action at the nth of its `stand` points, on the floor under it; the parts as for point_for().
 	[[nodiscard]] std::optional<CharacterPlace> stand_place(EntityId object, const assets::ObjectAction& action, std::size_t nth) const;
 
 private:

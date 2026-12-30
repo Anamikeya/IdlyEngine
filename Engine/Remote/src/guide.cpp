@@ -59,7 +59,7 @@ std::string_view take_word(std::string_view& text)
 struct Texts {
 	std::vector<Topic> topics;
 	std::vector<LuaName> names;
-	std::map<std::string, std::string, std::less<>> calls; // By tool.
+	std::map<std::string, std::vector<std::string>, std::less<>> calls; // By tool.
 	std::vector<std::string> problems;
 
 	Texts()
@@ -68,7 +68,9 @@ struct Texts {
 		StubReader{*this}.run();
 		read_examples();
 		each_entry(calls_text, [this](std::string_view tool, std::string_view arguments) {
-			if (!calls.emplace(tool, arguments).second) problems.push_back("two calls of " + std::string(tool));
+			auto& of = calls.try_emplace(std::string(tool)).first->second;
+			if (std::ranges::find(of, arguments) != of.end()) problems.push_back("the same call of " + std::string(tool) + " twice");
+			of.emplace_back(arguments);
 		});
 	}
 
@@ -464,8 +466,9 @@ std::string tool_answer(const ToolSpec& tool)
 			out += "- `" + name + "`" + (needed ? " (needed)" : "") + (about ? ": " + about->as_string() : "") + "\n";
 		}
 	}
-	const auto example = example_call(tool.name);
-	return out + "\n```mcp\n" + std::string(tool.name) + " " + std::string(example) + "\n```\n" + whose_ids(example);
+	std::string examples;
+	for (const auto& example : example_calls(tool.name)) examples += std::string(tool.name) + " " + example + "\n";
+	return out + "\n```mcp\n" + examples + "```\n" + whose_ids(examples);
 }
 
 std::string signatures(const LuaNames& list)
@@ -481,7 +484,7 @@ std::string overview()
 	out += every_topic() + "\nLua's tables and types, each with what is in it:";
 	for (const auto& name : texts().names)
 		if (name.group) out += " `" + name.name + "`";
-	return out + "\n\n```mcp\nguide " + std::string(example_call("guide")) + "\n```\n";
+	return out + "\n\n```mcp\nguide " + example_calls("guide").front() + "\n```\n";
 }
 
 } // namespace
@@ -490,10 +493,10 @@ std::span<const Topic> topics() { return texts().topics; }
 std::span<const LuaName> lua_names() { return texts().names; }
 std::span<const std::string> problems() { return texts().problems; }
 
-std::string_view example_call(std::string_view tool)
+std::span<const std::string> example_calls(std::string_view tool)
 {
 	const auto found = texts().calls.find(tool);
-	return found == texts().calls.end() ? std::string_view{} : std::string_view(found->second);
+	return found == texts().calls.end() ? std::span<const std::string>{} : found->second;
 }
 
 std::string answer(std::string_view about, const std::filesystem::path& programs)

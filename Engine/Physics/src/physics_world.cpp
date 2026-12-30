@@ -1557,6 +1557,39 @@ bool PhysicsWorld::overlap_capsule_with(BodyHandle body, const Pose& pose, Vec3 
 	return overlaps_body(id, pose, rotation, origin, {ends, 2, capsule.radius}, filter);
 }
 
+std::vector<std::pair<BodyHandle, std::uint64_t>> PhysicsWorld::touched_by(Vec3 origin, const MoverCapsule& capsule, const RayFilter& filter) const
+{
+	struct Touched {
+		Ignored ignore;
+		const std::vector<std::uint64_t>* keys;
+		std::vector<std::pair<BodyHandle, std::uint64_t>> out;
+		static bool report(b3ShapeId shape, void* context)
+		{
+			auto& self = *static_cast<Touched*>(context);
+			if (b3Shape_IsSensor(shape) || self.ignore.contains(shape)) {
+				return true;
+			}
+			const b3BodyId id = b3Shape_GetBody(shape);
+			const BodyHandle body = encode(id);
+			if (std::none_of(self.out.begin(), self.out.end(), [&](const auto& known) { return known.first == body; })) {
+				const auto index = static_cast<std::size_t>(id.index1);
+				self.out.emplace_back(body, index < self.keys->size() ? (*self.keys)[index] : 0);
+			}
+			return true;
+		}
+	} sink{Ignored(filter, impl_->body_keys), &impl_->body_keys, {}};
+	if (!valid() || !is_finite(origin) || !valid_capsule(capsule)) {
+		return {};
+	}
+	b3QueryFilter query = b3DefaultQueryFilter();
+	query.categoryBits = filter.category_bits;
+	query.maskBits = filter.mask_bits;
+	const b3Vec3 ends[2] = {to_b3(capsule.a), to_b3(capsule.b)};
+	const b3ShapeProxy proxy{ends, 2, capsule.radius};
+	b3World_OverlapShape(impl_->world, b3ToPos(to_b3(origin)), &proxy, query, &Touched::report, &sink);
+	return std::move(sink.out);
+}
+
 bool PhysicsWorld::overlap_box(const Pose& box, Vec3 half_extents, const RayFilter& filter) const
 {
 	Quat turn;

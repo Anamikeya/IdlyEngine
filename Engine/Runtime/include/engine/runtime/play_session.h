@@ -52,6 +52,33 @@ struct SimulationTiming {
     [[nodiscard]] SimulationTiming since(const SimulationTiming &before) const;
 };
 
+// How the body of somebody with a character file fits what is around it, in numbers (PlaySession::body_fit). Metres in the world.
+struct BodyFit {
+    struct Hand {
+        bool on_grip = false;     // An action has it on a point; it takes a quarter of a second to get there.
+        std::uint64_t serial = 0; // Another one for each time it goes to one.
+        double off = 0;           // From the palm to the point, while on_grip.
+        double left_over = 0;     // How much further the arm gets: 0 is a straight one.
+    };
+    struct Rests {
+        double above = 0;    // Over what is solid under it, from where it would just rest on it; less than 0: it has sunk into it.
+        EntityId entity = 0; // What that is.
+    };
+    // Legs, trunk and arms, not the head and the hands, as capsules about their bones a little thinner than a person's. What a foot
+    // stands on and what is sat on is not here for the foot and the thighs: that is in `feet` and `hips`. Only things with a collider
+    // are looked at, and of those what is drawn, where something is.
+    struct In {
+        std::string limb; // "left shin", "trunk".
+        EntityId entity = 0;
+        double depth = 0;
+        bool whole = false; // The middle of the limb is in it: it may be deeper.
+    };
+    std::array<Hand, 2> hands;                // Left, right.
+    std::array<std::optional<Rests>, 2> feet; // Nothing: no floor within two metres.
+    std::optional<Rests> hips;                // While in a posture, and on the way in and out of it.
+    std::vector<In> in;                       // The deepest first.
+};
+
 class PlaySession;
 class InteractionFigures;
 
@@ -132,6 +159,9 @@ public:
     gameplay::InteractionChooser *chooser() const { return chooser_.get(); }
     // Left, right: the foot stands where an interaction set it down (for tests of how it looks).
     std::array<bool, 2> feet_down(EntityId character) const;
+    // How a character's body fits what it does, as it is drawn after this tick (slice 5b): for whoever fits an object to it.
+    // Nothing for one without a character file that says where its arms and legs are, and for a first person.
+    std::optional<BodyFit> body_fit(EntityId character) const;
     // False for what an object's state hides (a `show` line): a host draws nothing of it, lights nothing with it and lets it throw no
     // particles. Its colliders stay.
     bool shown(EntityId id) const { return !interactions_ || interactions_->drawn(id); }

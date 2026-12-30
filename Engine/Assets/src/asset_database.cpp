@@ -932,7 +932,7 @@ Result<void> AssetDatabase::save_animgraph_text(AssetId id, std::string_view tex
 	return {};
 }
 
-Result<AssetId> AssetDatabase::create_object_text(std::string_view path, std::string_view text)
+Result<ObjectData> AssetDatabase::read_new_object(std::string_view text)
 {
 	const auto base = [this](const std::string& name) -> Result<std::shared_ptr<const ObjectData>> {
 		const AssetId id = impl_->follow(name);
@@ -945,7 +945,12 @@ Result<AssetId> AssetDatabase::create_object_text(std::string_view path, std::st
 		}
 		return loaded.value().data;
 	};
-	if (auto parsed = parse_object(text, base); !parsed) {
+	return parse_object(text, base);
+}
+
+Result<AssetId> AssetDatabase::create_object_text(std::string_view path, std::string_view text)
+{
+	if (auto parsed = read_new_object(text); !parsed) {
 		return parsed.error();
 	}
 	return impl_->create_text(*this, path, AssetType::Object, "object", ".object", std::string(text));
@@ -953,6 +958,13 @@ Result<AssetId> AssetDatabase::create_object_text(std::string_view path, std::st
 
 Result<std::shared_ptr<const ObjectData>> AssetDatabase::check_object_text(AssetId id, std::string_view text)
 {
+	if (id.is_null()) {
+		auto parsed = read_new_object(text);
+		if (!parsed) {
+			return parsed.error();
+		}
+		return std::make_shared<const ObjectData>(std::move(parsed.value()));
+	}
 	const auto it = impl_->by_id.find(id);
 	if (it == impl_->by_id.end() || it->second.meta.type != AssetType::Object) {
 		return fail(ErrorCode::NotFound, "no object file has the asset id " + to_string(id));

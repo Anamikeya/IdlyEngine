@@ -1003,7 +1003,9 @@ public:
     // step. In Play the running game takes it in at its next tick, as it does a file another program has saved
     // (gameplay::Interactions::files_changed).
     Result<void> save_object(assets::AssetId, std::string_view text);
-    Result<std::shared_ptr<const assets::ObjectData>> check_object(assets::AssetId, std::string_view text); // Writes nothing.
+    Result<std::shared_ptr<const assets::ObjectData>> check_object(assets::AssetId, std::string_view text); // Writes nothing. No id: a new file's text.
+    // The key an entity gets for this file: "chair", or the next free one, "chair_2".
+    std::string free_key_for(const std::string &path) const;
     // Gives an entity the component with this file, or another file to its own; a character's gets no key, anything else a free one.
     Result<commands::Receipt> assign_object(EntityId, assets::AssetId);
     // A new object file from its text, under a free name ("Objects/chair.object").

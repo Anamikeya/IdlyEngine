@@ -135,6 +135,8 @@ public:
 	[[nodiscard]] bool overlap_capsule(Vec3 origin, const MoverCapsule& capsule, const RayFilter& filter = {}) const;
 	// The same of one body alone, with its colliders as built, as if it stood at `pose`. Nothing is moved.
 	[[nodiscard]] bool overlap_capsule_with(BodyHandle body, const Pose& pose, Vec3 origin, const MoverCapsule& capsule, const RayFilter& filter = {}) const;
+	// The bodies that are solid where such a capsule is, each once, with its user key. Empty for what cannot be asked.
+	[[nodiscard]] std::vector<std::pair<BodyHandle, std::uint64_t>> touched_by(Vec3 origin, const MoverCapsule& capsule, const RayFilter& filter = {}) const;
 	// The same two for a box whose middle and turn are `box` (Milestone 14, slice 2c).
 	[[nodiscard]] bool overlap_box(const Pose& box, Vec3 half_extents, const RayFilter& filter = {}) const;
 	[[nodiscard]] bool overlap_box_with(BodyHandle body, const Pose& pose, const Pose& box, Vec3 half_extents, const RayFilter& filter = {}) const;

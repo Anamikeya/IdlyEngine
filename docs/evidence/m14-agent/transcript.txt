@@ -1,0 +1,213 @@
+guide {"about": "make a cupboard with a door that the character opens"}
+    (1 ms) Nearest to "make a cupboard with a door that the character opens": the topic `interactions`. Also: `characters`.
+
+# interactions: Doors, drawers and other things that characters use
+
+An `.object` file says what a thing is: states, parts that move, points to stand and grip, actions. An `INTERACT` line in the scene makes an entity one, with a key of its own.
+The engine outlines it, lists its actions, and has the character walk there, use its hands and let go. Over MCP: topic `fitting`.
+Entity 3 is the box below by `INTERACT 3 00000000000000b0 "objects/box.object" "box" 0 0`. **Topic `seats` has a chair, `carrying` a note to take and read.** A whole small game of them is `docs/INTERACTIONS.md` in the engine's folder.
+
+Its script hears `on_interact` and `on_object_state`. A script has somebody use it with `engine.interact.use`: walking there takes many ticks. What cannot be
+done now is an answer that says why; a wrong name is an error that lists the right ones. A condition is a state: change one with `Entity:set_object_state`.
+A child that moves and has a collider needs a kinematic body.
+
+```text Assets/objects/box.object
+ENGINE_OBJECT 1
+name "Box"
+state lid shut open
+part lid "Lid"
+pose lid lid shut at 0 0 0
+pose lid lid open at 0 0 0 rot -80 0 0 time 0.6
+point front at 0 0 0.8 yaw 180
+action open "Open the box"
+  when lid shut
+  stand front
+  set lid open at 0.3
+```
+
+```text Assets/objects/box.object.meta
+version = 1
+id = 00000000000000b0
+```
+
+```lua Assets/Scripts/Box.lua
+local Box = { properties = { opened_by = "" } }
+
+function Box:on_interact(action, phase, actor)
+  if action == "open" and phase == "end" and actor.valid then self.opened_by = actor.name end
+end
+
+return Box
+```
+
+
+guide {"about": "fitting"}
+    (0 ms) # fitting: Making a usable thing over MCP, and fitting it to the body
+
+1. `script_write` the `.object` file (topics `interactions`, `seats`, `carrying`); a new one is made with its `.meta`. A mistake is named by its line.
+2. `entity_create` with `"object"` places it: the entity with a key, and a child for each `part`. Give the children a place, a mesh, a `Collider` and, if they move, a kinematic `Rigid Body` with `entity_set`. What stands still are more children.
+3. `interaction_preview` plays an action and shows it, in numbers too. `to_mend` says what is wrong: move the point in the file and ask again. Best is a grip 50 to 70 cm before the character, to the side of the hand that takes it.
+4. `play`, `interaction_use`; it runs the ticks itself, from at most 10 m away. `interactions_list` says what can be done, and why not.
+5. `script_write` a test, `"Tests/box.test"`: `tick 5: use "box" open`, `tick 5: expect object "box" lid is open within 400 ticks`. Then `scene_save`, `tests_run`.
+
+Its component is `Interactive Object`, for `entity_set`: `key "chest"`, `state lid open` for what it starts with, `link light "switch" light` to follow another's state. Numbers need a character with a character file: topic `reaching`.
+A door that swings at whoever opens it: stand beside its swing, and let go soon after the touch, `hand right handle from 0 to 0.5`. Never before it, or the door opens by itself: the file in `reaching` touches at 0.28 s for a grip 0.7 to 1.1 m high, at 0.40 s below and 0.83 s above; there let go at 0.6 and 1.0. To shut it, grip its edge.
+
+```mcp
+entity_create {"name": "Box", "object": "objects/box.object", "position": [-3, 0, 5]}
+interaction_preview {"object": "box", "action": "open"}
+play {}
+interaction_use {"object": "box", "action": "open"}
+stop {}
+```
+
+
+guide {"about": "reaching"}
+    (0 ms) # reaching: The character file: how a character sits, reaches and puts its hands on things
+
+Without one a character still uses things, but its hands do not go to them, its feet are not set down and `interaction_preview` has no numbers. It is an `.object` file with a `character` line where a thing has its name, given to the character itself (`"objects/hero.object"` below).
+It names joints of the character's model: `arm` and `leg` for the left side, `mirror` for the right. This one fits the Mannequin of the template; `asset_info` lists the clips of another model, and `script_check` with `"model"` names those that are missing.
+
+A `reach` line has the heights of grips in metres that a clip is for, the hand that it uses, and when that touches. An action with `enter reach` leaves the clip to the height of its grip.
+
+```text Assets/objects/hero.object
+ENGINE_OBJECT 1
+character "Hero"
+upper_body "DEF-spine.001"
+arm left "DEF-upper_arm.L" "DEF-forearm.L" "DEF-hand.L" bend -1 0 0 palm 0.032 0.092 0.005 fingers 0 1 0 faces 1 0 0
+leg left "DEF-thigh.L" "DEF-shin.L" "DEF-foot.L" "DEF-toe.L" bend -1 0 0 stand "Idle_Loop"
+mirror ".L" ".R"
+reach low 0.00 to 0.70 "Crouch_Idle_Loop" left touch 0.40
+reach mid 0.70 to 1.10 "PickUp_Table" left touch 0.28
+reach high 1.10 to 1.60 "Interact" left touch 0.83
+posture sitting camera 1.30 cone 110 pitch 70
+```
+
+```text Assets/objects/hero.object.meta
+version = 1
+id = 00000000000000c4
+```
+
+```mcp
+asset_assign {"entity": 8, "asset": "objects/hero.object"}
+```
+
+The numbers and files in the example are those of a new Third Person project: take yours from `scene_entities` and `assets_list`.
+
+
+script_check {"asset": "objects/hero.object", "text": "ENGINE_OBJECT 1\ncharacter \"Hero\"\nupper_body \"DEF-spine.001\"\narm left \"DEF-upper_arm.L\" \"DEF-forearm.L\" \"DEF-hand.L\" bend -1 0 0 palm 0.032 0.092 0.005 fingers 0 1 0 faces 1 0 0\nleg left \"DEF-thigh.L\" \"DEF-shin.L\" \"DEF-foot.L\" \"DEF-toe.L\" bend -1 0 0 stand \"Idle_Loop\"\nmirror \".L\" \".R\"\nreach low 0.00 to 0.70 \"Crouch_Idle_Loop\" left touch 0.40\nreach mid 0.70 to 1.10 \"PickUp_Table\" left touch 0.28\nreach high 1.10 to 1.60 \"Interact\" left touch 0.83\nposture sitting camera 1.30 cone 110 pitch 70\n", "model": "models/Mannequin.glb"}
+    (1 ms) {"ok":true,"kind":"object","name":"Hero","states":{},"character":{"postures":["sitting"]},"model":"models/Mannequin.glb","missing_clips":[],"new":true,"note":"objects/hero.object is not made yet: script_write creates it"}
+
+script_write {"asset": "objects/hero.object", "text": "ENGINE_OBJECT 1\ncharacter \"Hero\"\nupper_body \"DEF-spine.001\"\narm left \"DEF-upper_arm.L\" \"DEF-forearm.L\" \"DEF-hand.L\" bend -1 0 0 palm 0.032 0.092 0.005 fingers 0 1 0 faces 1 0 0\nleg left \"DEF-thigh.L\" \"DEF-shin.L\" \"DEF-foot.L\" \"DEF-toe.L\" bend -1 0 0 stand \"Idle_Loop\"\nmirror \".L\" \".R\"\nreach low 0.00 to 0.70 \"Crouch_Idle_Loop\" left touch 0.40\nreach mid 0.70 to 1.10 \"PickUp_Table\" left touch 0.28\nreach high 1.10 to 1.60 \"Interact\" left touch 0.83\nposture sitting camera 1.30 cone 110 pitch 70\n"}
+    (10 ms) {"ok":true,"kind":"object","name":"Hero","states":{},"character":{"postures":["sitting"]},"id":"3359b998798bea55","path":"objects/hero.object","created":true,"note":"entity_create with \"object\" places it, asset_assign gives it to an entity that is there","problems":[]}
+
+asset_assign {"entity": 8, "asset": "objects/hero.object"}
+    (2 ms) {"entity":8,"asset":"3359b998798bea55","type":"object","undo_step":"MCP: Assign hero.object to Player"}
+
+script_write {"asset": "objects/cupboard.object", "text": "ENGINE_OBJECT 1\nname \"Cupboard\"\nstate door closed open\npart door \"Door\"\npose door door closed at 0 0 0\npose door door open at 0 0 0 rot 0 -90 0 time 0.9\npoint front at 0.36 0 0.75 yaw 180           # beside the door's swing\npoint side at 0.10 0 0.85 yaw 180            # nearer to the open door\npoint handle on door at 0.53 1.05 0.05\npoint edge on door at 0.59 1.05 0            # what one takes hold of to shut it\npoint focus at 0 1.0 0\naction open \"Open the cupboard\"\n  when door closed\n  stand front\n  enter reach\n  hand right handle from 0 to 0.5            # lets go before the door has turned past the arm\n  set door open at touch\naction close \"Close the cupboard\"\n  when door open\n  stand side\n  enter reach\n  hand any edge from 0 to 0.9\n  set door closed at touch\n"}
+    (13 ms) {"ok":true,"kind":"object","name":"Cupboard","states":{"door":["closed","open"]},"parts":[{"name":"door","child":"Door"}],"points":["front","side","handle","edge","focus"],"actions":[{"id":"open","text":"Open the cupboard","does":"Walks to front, reaches with the hand to handle, door becomes open. Only while door is closed."},{"id":"close","text":"Close the cupboard","does":"Walks to side, reaches with the hand to edge, door becomes closed. Only while door is open."}],"id":"edb0f0db1443bbf5","path":"objects/cupboard.object","created":true,"note":"entity_create with \"object\" places it, asset_assign gives it to an entity that is there","problems":[]}
+
+entity_create {"name": "Cupboard", "object": "objects/cupboard.object", "position": [-3, 0, -3]}
+    (4 ms) {"id":31,"name":"Cupboard","key":"cupboard","parts":[{"id":32,"name":"Door"}],"undo_step":"MCP: Place Cupboard","problems":[]}
+
+entity_set {"id": 32, "component": "COMPONENT Transform\nposition vector -0.3 0 0\nCOMPONENT Rigid Body\nkind choice 1\nCOMPONENT Collider\nshape choice 1\ncenter vector 0.3 0.78 0.01\nhalf_extents vector 0.295 0.74 0.01\n"}
+    (3 ms) {"id":32,"undo_step":"MCP: Edit Door"}
+
+entity_create {"name": "Door Panel", "parent": 32, "position": [0.3, 0.78, 0.01], "mesh": "cube", "components": ["COMPONENT Transform\nscale vector 0.59 1.48 0.02\n", "COMPONENT Mesh Renderer\ncolor vector 0.25 0.4 0.42\n"]}
+    (2 ms) {"id":33,"name":"Door Panel","undo_step":"MCP: Create Door Panel"}
+
+entity_create {"name": "Door Handle", "parent": 32, "position": [0.53, 1.05, 0.04], "mesh": "cube", "components": ["COMPONENT Transform\nscale vector 0.02 0.16 0.04\n", "COMPONENT Mesh Renderer\ncolor vector 0.8 0.8 0.8\n"]}
+    (3 ms) {"id":34,"name":"Door Handle","undo_step":"MCP: Create Door Handle"}
+
+entity_create {"name": "Side Left", "parent": 31, "position": [-0.29, 0.775, -0.225], "mesh": "cube", "components": ["COMPONENT Transform\nscale vector 0.02 1.55 0.45\n", "COMPONENT Mesh Renderer\ncolor vector 0.2 0.33 0.35\n", "COMPONENT Collider\nshape choice 1\n"]}
+    (2 ms) {"id":35,"name":"Side Left","undo_step":"MCP: Create Side Left"}
+
+entity_create {"name": "Side Right", "parent": 31, "position": [0.29, 0.775, -0.225], "mesh": "cube", "components": ["COMPONENT Transform\nscale vector 0.02 1.55 0.45\n", "COMPONENT Mesh Renderer\ncolor vector 0.2 0.33 0.35\n", "COMPONENT Collider\nshape choice 1\n"]}
+    (3 ms) {"id":36,"name":"Side Right","undo_step":"MCP: Create Side Right"}
+
+entity_create {"name": "Back", "parent": 31, "position": [0, 0.775, -0.44], "mesh": "cube", "components": ["COMPONENT Transform\nscale vector 0.56 1.55 0.02\n", "COMPONENT Mesh Renderer\ncolor vector 0.2 0.33 0.35\n", "COMPONENT Collider\nshape choice 1\n"]}
+    (3 ms) {"id":37,"name":"Back","undo_step":"MCP: Create Back"}
+
+entity_create {"name": "Bottom", "parent": 31, "position": [0, 0.02, -0.225], "mesh": "cube", "components": ["COMPONENT Transform\nscale vector 0.56 0.04 0.43\n", "COMPONENT Mesh Renderer\ncolor vector 0.2 0.33 0.35\n", "COMPONENT Collider\nshape choice 1\n"]}
+    (3 ms) {"id":38,"name":"Bottom","undo_step":"MCP: Create Bottom"}
+
+entity_create {"name": "Top", "parent": 31, "position": [0, 1.54, -0.225], "mesh": "cube", "components": ["COMPONENT Transform\nscale vector 0.56 0.02 0.43\n", "COMPONENT Mesh Renderer\ncolor vector 0.2 0.33 0.35\n", "COMPONENT Collider\nshape choice 1\n"]}
+    (2 ms) {"id":39,"name":"Top","undo_step":"MCP: Create Top"}
+
+entity_create {"name": "Shelf", "parent": 31, "position": [0, 0.8, -0.225], "mesh": "cube", "components": ["COMPONENT Transform\nscale vector 0.56 0.02 0.41\n", "COMPONENT Mesh Renderer\ncolor vector 0.5 0.35 0.2\n", "COMPONENT Collider\nshape choice 1\n"]}
+    (2 ms) {"id":40,"name":"Shelf","undo_step":"MCP: Create Shelf"}
+
+[picture 01-interaction_preview.png]
+interaction_preview {"object": "cupboard", "action": "open"}
+    (116 ms) {"object":"Cupboard","action":"open","tick":19,"phase":"Open the cupboard","phases":[{"what":"steps into place","from":0,"to":0},{"what":"Open the cupboard","from":1,"to":72},{"what":"lets go","from":73,"to":90}],"now":{"hands_on_grips":{"right":{"on":"handle","palm_to_grip_cm":0.1,"reach_left_cm":3.8}},"feet":{"left":{"above_cm":0,"over":{"id":3,"name":"Ground"}},"right":{"above_cm":0,"over":{"id":3,"name":"Ground"}}},"body_goes_into":[]},"worst":{"left_foot_lowest":{"cm":0,"tick":81},"left_foot_highest_while_it_stands":{"cm":0,"tick":12},"right_palm_to_grip":{"cm":0.1,"tick":18,"on":"handle"},"right_reach_left":{"cm":3.8,"tick":18,"on":"handle"},"right_foot_lowest":{"cm":0,"tick":78},"right_foot_highest_while_it_stands":{"cm":0,"tick":77},"body_goes_into":[]},"to_mend":[],"picture_from":"90 degrees to its left from ahead, 3.2 m away"}
+
+[picture 02-interaction_preview.png]
+interaction_preview {"object": "cupboard", "action": "open", "tick": 40, "view": "back"}
+    (99 ms) {"object":"Cupboard","action":"open","tick":40,"phase":"Open the cupboard","phases":[{"what":"steps into place","from":0,"to":0},{"what":"Open the cupboard","from":1,"to":72},{"what":"lets go","from":73,"to":90}],"now":{"hands_on_grips":{},"feet":{"left":{"above_cm":0,"over":{"id":3,"name":"Ground"}},"right":{"above_cm":0,"over":{"id":3,"name":"Ground"}}},"body_goes_into":[]},"worst":{"left_foot_lowest":{"cm":0,"tick":81},"left_foot_highest_while_it_stands":{"cm":0,"tick":12},"right_palm_to_grip":{"cm":0.1,"tick":18,"on":"handle"},"right_reach_left":{"cm":3.8,"tick":18,"on":"handle"},"right_foot_lowest":{"cm":0,"tick":78},"right_foot_highest_while_it_stands":{"cm":0,"tick":77},"body_goes_into":[]},"to_mend":[],"picture_from":"180 degrees to its right from ahead, 3.2 m away"}
+
+[picture 03-interaction_preview.png]
+interaction_preview {"object": "cupboard", "action": "close"}
+    (101 ms) {"object":"Cupboard","action":"close","tick":19,"phase":"Close the cupboard","phases":[{"what":"steps into place","from":0,"to":0},{"what":"Close the cupboard","from":1,"to":72},{"what":"lets go","from":73,"to":90}],"note":"Shown with door open, which it needs.","now":{"hands_on_grips":{"left":{"on":"edge","palm_to_grip_cm":0.1,"reach_left_cm":18.7}},"feet":{"left":{"above_cm":0,"over":{"id":3,"name":"Ground"}},"right":{"above_cm":0,"over":{"id":3,"name":"Ground"}}},"body_goes_into":[]},"worst":{"left_palm_to_grip":{"cm":0.2,"tick":32,"on":"edge"},"left_reach_left":{"cm":10,"tick":54,"on":"edge"},"left_foot_lowest":{"cm":0,"tick":7},"left_foot_highest_while_it_stands":{"cm":0,"tick":8},"right_foot_lowest":{"cm":0,"tick":8},"right_foot_highest_while_it_stands":{"cm":0,"tick":75},"body_goes_into":[{"limb":"left forearm","into":{"id":32,"name":"Door"},"cm":0.8,"tick":12}]},"to_mend":[],"picture_from":"113 degrees to its left from ahead, 3.2 m away"}
+
+[picture 04-interaction_preview.png]
+interaction_preview {"object": "cupboard", "action": "close", "tick": 40, "view": "back"}
+    (78 ms) {"object":"Cupboard","action":"close","tick":40,"phase":"Close the cupboard","phases":[{"what":"steps into place","from":0,"to":0},{"what":"Close the cupboard","from":1,"to":72},{"what":"lets go","from":73,"to":90}],"note":"Shown with door open, which it needs.","now":{"hands_on_grips":{"left":{"on":"edge","palm_to_grip_cm":0,"reach_left_cm":28.6}},"feet":{"left":{"above_cm":0,"over":{"id":3,"name":"Ground"}},"right":{"above_cm":0,"over":{"id":3,"name":"Ground"}}},"body_goes_into":[]},"worst":{"left_palm_to_grip":{"cm":0.2,"tick":32,"on":"edge"},"left_reach_left":{"cm":10,"tick":54,"on":"edge"},"left_foot_lowest":{"cm":0,"tick":7},"left_foot_highest_while_it_stands":{"cm":0,"tick":8},"right_foot_lowest":{"cm":0,"tick":8},"right_foot_highest_while_it_stands":{"cm":0,"tick":75},"body_goes_into":[{"limb":"left forearm","into":{"id":32,"name":"Door"},"cm":0.8,"tick":12}]},"to_mend":[],"picture_from":"180 degrees to its right from ahead, 3.2 m away"}
+
+script_write {"asset": "Scripts/Cupboard.lua", "text": "local Cupboard = { properties = { opened = 0 } }\n\nfunction Cupboard:on_interact(action, phase, actor)\n  if action == \"open\" and phase == \"end\" then self.opened = self.opened + 1 end\nend\n\nreturn Cupboard\n"}
+    (15 ms) {"ok":true,"properties":[{"name":"opened","type":"number","default":0}],"callbacks":["on_interact"],"findings":[],"id":"3286505d728c06a9","path":"Scripts/Cupboard.lua","created":true,"note":"Saving writes the file; it is not an undo step. previous_text is what it held"}
+
+asset_assign {"entity": 31, "asset": "Scripts/Cupboard.lua"}
+    (1 ms) {"entity":31,"asset":"3286505d728c06a9","type":"script","undo_step":"MCP: Assign Cupboard.lua to Cupboard"}
+
+debug_breakpoints {"script": "Scripts/Cupboard.lua", "breakpoints": [{"line": 4, "condition": "phase == \"end\""}]}
+    (3 ms) {"break_on_error":false,"scripts":[{"script":"/Game/Scripts/Cupboard","breakpoints":[{"line":4,"condition":"phase == \"end\"","stops_at":4,"reached":0,"stopped":0}]}],"note":"Scripts are stopped in their callbacks in a tick: not in a coroutine (an error in one is shown at the line that resumed it), not while a script loads, and not in on_stop"}
+
+play {}
+    (8 ms) {"play_state":"playing","runtime_ticks":0,"game_phase":"playing"}
+
+pause {}
+    (2 ms) {"play_state":"paused","runtime_ticks":0,"game_phase":"paused"}
+
+interaction_use {"object": "cupboard", "action": "open"}
+    (15 ms) {"object":"Cupboard","action":"open","outcome":"stopped","ticks":189,"steps":[{"step":"approach","action":"open","ticks":46},{"step":"align","action":"open","ticks":66},{"step":"enter","action":"open","ticks":72},{"step":"leave","action":"open","ticks":5}],"changed":[{"object":"cupboard","state":"door","from":"closed","to":"open"}],"actor":{"id":8,"name":"Player","posture":"standing","body":null,"hands":null,"left_hand":null,"right_hand":null},"note":"stopped at Cupboard:4. The action is not over: debug_continue, then step; interactions_list says how far it is","play_state":"playing","runtime_ticks":190,"game_phase":"playing","stopped_at":"Cupboard:4","stopped":{"reason":"breakpoint","breakpoint_of":["you"],"script":"/Game/Scripts/Cupboard","line":4,"entity":31,"name":"Cupboard","callback":"on_interact"}}
+
+debug_variables {}
+    (2 ms) {"stopped_at":"Cupboard:4","frame":0,"values":[{"name":"self","path":"self","type":"table","text":"table","kind":"local","opens":true},{"name":"action","path":"action","type":"string","text":"open","kind":"local"},{"name":"phase","path":"phase","type":"string","text":"end","kind":"local"},{"name":"actor","path":"actor","type":"Entity","text":"Entity(8)","kind":"local","opens":true}],"cursor":null}
+
+debug_breakpoints {"script": "Scripts/Cupboard.lua", "breakpoints": []}
+    (2 ms) {"break_on_error":false,"scripts":[{"script":"/Game/Scripts/Cupboard","breakpoints":[]}],"note":"Scripts are stopped in their callbacks in a tick: not in a coroutine (an error in one is shown at the line that resumed it), not while a script loads, and not in on_stop"}
+
+debug_continue {"how": "continue"}
+    (3 ms) {"went":"tick finished","play_state":"paused","runtime_ticks":190,"game_phase":"paused","note":"The game is paused at the tick's end: into, over or out run the next tick to its first script line; play goes on"}
+
+step {"ticks": 5}
+    (3 ms) {"play_state":"paused","runtime_ticks":195,"game_phase":"paused","ticks":5}
+
+interactions_list {"object": "cupboard"}
+    (3 ms) {"play_state":"paused","total":1,"cursor":null,"asked_for":"Player","actors":[{"id":8,"name":"Player","posture":"standing","body":null,"hands":null,"left_hand":null,"right_hand":null}],"objects":[{"id":31,"name":"Cupboard","key":"cupboard","object":"objects/cupboard.object","at":[-3,0,-3],"states":{"door":"open"},"points":{"front":{"at":[-2.64,0,-2.25],"yaw":180},"side":{"at":[-2.9,0,-2.15],"yaw":180},"handle":{"at":[-3.35,1.05,-2.47]},"edge":{"at":[-3.3,1.05,-2.41]},"focus":{"at":[-3,1,-3]}},"actions":[{"id":"open","text":"Open the cupboard","can":false,"reason":"unavailable","why":"It cannot be done now: 'open' needs door closed, and it is open"},{"id":"close","text":"Close the cupboard","can":true}],"problems":[]}],"problems":[]}
+
+play {}
+    (2 ms) {"play_state":"playing","runtime_ticks":195,"game_phase":"playing"}
+
+[picture 05-viewport_capture.png]
+viewport_capture {"width": 640, "ui": true}
+    (98 ms) {"width":640,"height":388,"play_state":"playing"}
+
+pause {}
+    (0 ms) {"play_state":"paused","runtime_ticks":200,"game_phase":"paused"}
+
+interaction_use {"object": "cupboard", "action": "close"}
+    (9 ms) {"object":"Cupboard","action":"close","outcome":"done","ticks":132,"steps":[{"step":"align","action":"close","ticks":54},{"step":"enter","action":"close","ticks":72},{"step":"leave","action":"close","ticks":5}],"changed":[{"object":"cupboard","state":"door","from":"open","to":"closed"}],"actor":{"id":8,"name":"Player","posture":"standing","body":null,"hands":null,"left_hand":null,"right_hand":null},"play_state":"paused","runtime_ticks":332,"game_phase":"paused"}
+
+stop {}
+    (3 ms) {"play_state":"editing","runtime_ticks":0,"game_phase":"none"}
+
+script_write {"asset": "Tests/cupboard.test", "text": "test \"The cupboard is opened and shut again\"\ntick 5: use \"cupboard\" open\ntick 5: expect object \"cupboard\" door is open within 400 ticks\ntick 400: expect \"Cupboard\" script opened is 1\ntick 400: use \"cupboard\" close\ntick 400: expect object \"cupboard\" door is closed within 400 ticks\ntick 800: expect actor action is none\ntick 800: expect log has no \"Interactions:\"\n"}
+    (7 ms) {"ok":true,"kind":"test","tests":["The cupboard is opened and shut again"],"mistakes":[],"path":"Tests/cupboard.test","created":true,"note":"tests_run plays it, from the files as saved: scene_save first"}
+
+scene_save {}
+    (4 ms) {"scene":"Scenes/level.scene","file":"<scratch>\\project\\Scenes\\level.scene","note":"Saving writes the file; it is not an undo step"}
+
+tests_run {"only": ["Tests/cupboard.test"]}
+    (215 ms) {"passed":1,"failed":0,"errors":0,"tests":[{"file":"Tests/cupboard.test","line":1,"name":"The cupboard is opened and shut again","outcome":"passed","ticks":800}],"of":1}
+

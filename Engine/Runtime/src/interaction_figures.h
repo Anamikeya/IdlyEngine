@@ -29,6 +29,7 @@ public:
     void tick();
     // Left, right: the foot of somebody who is held stands where it was set down, and is not on a step or off the floor.
     std::array<bool, 2> feet_down(EntityId character) const;
+    std::optional<BodyFit> body_fit(EntityId character);
     // Where a held thing is drawn, `alpha` of the way from the last tick to this one; nothing for one that is not held, or that
     // nobody can be seen holding: it is where the scene has it then.
     std::optional<SceneView::Held> held(EntityId thing, double alpha) const;

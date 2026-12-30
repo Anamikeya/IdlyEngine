@@ -1770,3 +1770,44 @@ ENGINE_TEST(a_box_is_free_and_a_door_is_in_somebody_as_deep_as_it_is)
 	ENGINE_CHECK(!physics.character_fits(scene, hero, {3.1f, 0, 0}));
 	ENGINE_CHECK(physics.character_fits(scene, hero, {3.1f, 0, 0}, the_door));
 }
+
+// Milestone 14, slice 5b: which things a limb is in, and how deep.
+ENGINE_TEST(a_capsule_is_in_each_solid_as_deep_as_it_is)
+{
+	Scene scene;
+	commands::CommandBus bus{scene, 0};
+	const commands::Context context{"test", all_grants};
+	const auto add = [&](const char* name, Transform t, Components c) {
+		auto made = bus.execute(context, bus.revision(), commands::Command(commands::CreateEntity{name, t, 0, 0, std::move(c)}));
+		ENGINE_REQUIRE(static_cast<bool>(made));
+		return made.value().created.front();
+	};
+	auto trigger = box({5, 5, 5});
+	trigger.sensor = true;
+	const auto wall = add("Wall", at(1, 1, 0), physical({}, {box({0.1f, 1, 1}), box({0.05f, 1, 1})})); // Its near face at 0.9; two colliders, told of once.
+	const auto post = add("Post", at(-1, 1, 0), physical(body_of(BodyType::Kinematic), {box({0.1f, 1, 1})}));
+	add("Zone", at(0, 1, 0), physical({}, {trigger}));
+	auto physics = make_physics();
+	physics.set_simulation_enabled(true);
+	ENGINE_REQUIRE(static_cast<bool>(physics.sync(scene)));
+	const auto at_x = [&](float x, const RaycastFilter& filter = {}) { return physics.capsule_in(scene, {x, 0.5f, 0}, {x, 1.5f, 0}, 0.1f, filter); };
+	ENGINE_CHECK(at_x(0).empty());
+	ENGINE_CHECK(at_x(0.79f).empty()); // A centimetre of air.
+	const auto in = at_x(0.83f);
+	ENGINE_REQUIRE(in.size() == 1);
+	ENGINE_CHECK_EQ(in[0].entity, wall);
+	ENGINE_CHECK_NEAR(in[0].depth, 0.03, 0.001);
+	const auto through = at_x(1.0f);
+	ENGINE_REQUIRE(through.size() == 1);
+	ENGINE_CHECK_EQ(through[0].depth, 0.1f); // No more is known than all of it.
+	RaycastFilter past;
+	past.ignore = wall;
+	ENGINE_CHECK(at_x(0.83f, past).empty());
+	// A part that has moved since the last sync counts where the scene has it.
+	auto moved = *scene.local_transform(post);
+	moved.position.x = -0.95;
+	ENGINE_REQUIRE(static_cast<bool>(bus.execute(context, bus.revision(), commands::Command(commands::SetTransform{post, moved}))));
+	const auto now = at_x(-0.80f);
+	ENGINE_REQUIRE(now.size() == 1);
+	ENGINE_CHECK_NEAR(now[0].depth, 0.05, 0.001);
+}

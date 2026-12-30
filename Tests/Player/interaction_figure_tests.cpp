@@ -375,6 +375,70 @@ ENGINE_TEST(a_grip_out_of_reach_is_told_of)
 	ENGINE_CHECK(std::ranges::any_of(issues, [](const std::string& i) { return i.find("does not get to the point 'grip' of its action 'open'") != std::string::npos; }));
 }
 
+// Whether a hand gets to a grip is asked with the parts where the action finds them, not where the scene begins: 'close' is done to a drawer that is out.
+ENGINE_TEST(a_grip_is_measured_where_its_action_finds_it)
+{
+	for (const bool pulls : {true, false}) {
+		FlowProject project("engine-flow-moved", proof, mannequin, [](SceneSnapshot& scene) {
+			const auto drawer = std::ranges::find(scene.entities, std::string("Drawer"), &EntityRecord::name);
+			ENGINE_REQUIRE(drawer != scene.entities.end());
+			EntityRecord tray;
+			tray.parent = drawer->id;
+			tray.id = scene.next_id++;
+			tray.name = "Knob Board";
+			scene.entities.push_back(tray);
+		});
+		std::string text = test::flow_drawer;
+		const auto put = [&](std::string_view from, std::string_view to, std::size_t after = 0) {
+			const auto at = text.find(from, after);
+			ENGINE_REQUIRE(at != std::string::npos);
+			text.replace(at, from.size(), to);
+		};
+		// The knob to push is 60 cm further in than one reaches; the open drawer brings it to the hand, or stays where it is.
+		put("point front", std::string("part tray \"Knob Board\"\npose tray drawer closed at 0 0 0\npose tray drawer open at 0 0 ") + (pulls ? "0.6" : "0") + " time 0.4\npoint knob on tray at 0 0.01 -0.555\npoint front");
+		put("hand any grip", "hand any knob", text.find("action close"));
+		std::ofstream(project.folder / "Assets/Objects/drawer.object", std::ios::binary) << text;
+		auto game = project.open();
+		ENGINE_REQUIRE(static_cast<bool>(begin_headless(*game)));
+		const auto& issues = game->run().issues();
+		for (const auto& issue : issues) std::printf("%s\n", issue.c_str());
+		ENGINE_CHECK_EQ(std::ranges::any_of(issues, [](const std::string& i) { return i.find("does not get to the point 'knob' of its action 'close'") != std::string::npos; }), !pulls);
+	}
+}
+
+// Up again from a low grip: the feet stay on the floor until the crouch has gone out of the legs, for who stands and for who walks off.
+ENGINE_TEST(feet_stay_on_the_floor_on_the_way_up_from_a_low_grip)
+{
+	FlowProject project("engine-flow-low", proof, mannequin);
+	std::string text = test::flow_drawer;
+	text.replace(text.find("point grip at 0 0.01 0.045"), 26, "point grip at 0 -0.43 0.045");
+	text.replace(text.find("point front at 0.08 0 0.705"), 27, "point front at 0.08 0 0.605");
+	std::ofstream(project.folder / "Assets/Objects/drawer.object", std::ios::binary) << text;
+	for (const bool walks : {false, true}) {
+		Play play(project);
+		play.use("drawer", "open");
+		double sunk = 0, sunk_after = 0, over = 0;
+		bool crouched = false;
+		int after = 0;
+		for (int n = 0; n < 1200 && after < 40; ++n) {
+			TickInput input;
+			if (after && walks) input.input.move_y = -1;
+			ENGINE_REQUIRE(static_cast<bool>(headless_tick(*play.game, input)));
+			after = play.idle() ? after + 1 : 0;
+			crouched = crouched || play.acts().picture(play.hero).body.name == "Crouch_Idle_Loop";
+			const auto fit = play.run().body_fit(play.hero);
+			ENGINE_REQUIRE(fit.has_value() && fit->feet[0].has_value() && fit->feet[1].has_value());
+			for (const auto& foot : fit->feet) {
+				(after ? sunk_after : sunk) = std::max(after ? sunk_after : sunk, -foot->above);
+				if (after && !walks) over = std::max(over, foot->above);
+			}
+		}
+		ENGINE_CHECK(crouched && after == 40);
+		std::printf("a low grip, then %s: feet %.1f cm in the floor at most while it is done, %.1f cm after, %.1f cm over it\n", walks ? "walking off" : "standing", sunk * 100, sunk_after * 100, over * 100);
+		ENGINE_CHECK(sunk < 0.02 && sunk_after < 0.02 && over < 0.005);
+	}
+}
+
 // The same with frames and without, one tick a frame and three: what is drawn decides nothing.
 ENGINE_TEST(the_run_is_the_same_however_it_is_drawn)
 {

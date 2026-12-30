@@ -32,8 +32,8 @@ struct LuaName {
 
 [[nodiscard]] std::span<const Topic> topics();
 [[nodiscard]] std::span<const LuaName> lua_names();
-// The call that shows a tool, its arguments as JSON text; empty when there is none.
-[[nodiscard]] std::string_view example_call(std::string_view tool);
+// The calls that show a tool, one or more, their arguments as JSON text; empty when there is none.
+[[nodiscard]] std::span<const std::string> example_calls(std::string_view tool);
 // What could not be read in the files above, for the tests: empty.
 [[nodiscard]] std::span<const std::string> problems();
 

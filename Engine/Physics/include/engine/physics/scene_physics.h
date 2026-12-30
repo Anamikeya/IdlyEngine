@@ -374,6 +374,14 @@ public:
 	// How deep an entity's solid colliders would have a character's capsule in them, with the entity at `world` and the
 	// character where its body is, to about half a millimetre: 0 up to a millimetre, and without a body or a capsule.
 	[[nodiscard]] float depth_in(EntityId entity, const WorldTransform& world, EntityId character) const;
+	// What a capsule from `a` to `b` is in, by entity, and how deep to about half a millimetre: from a millimetre up to `radius`, which
+	// also stands for more, as the capsule's own middle line is in it then. Things are where the scene has them, which a part
+	// that moves is a tick before its body (Milestone 14, slice 5b).
+	struct InSolid {
+		EntityId entity = 0;
+		float depth = 0;
+	};
+	[[nodiscard]] std::vector<InSolid> capsule_in(const Scene& scene, Vec3 a, Vec3 b, float radius, const RaycastFilter& filter = {}) const;
 	// Every piece of the instance sets that collides, by set in ID order and by index: what the built-in horde walks round.
 	[[nodiscard]] std::vector<InstanceBounds> instance_bounds() const;
 	// From above, the solid colliders as built that no force moves: box, hull and mesh colliders of entities without a

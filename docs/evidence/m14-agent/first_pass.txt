@@ -1,0 +1,276 @@
+editor_status {}
+    (2 ms) {"editor":"engine_editor","project":"<scratch>\\project","scene":"Scenes/level.scene","scene_file":"<scratch>\\project\\Scenes\\level.scene","dirty":false,"play_state":"editing","runtime_ticks":0,"entities":30,"selection":[],"history":{"applied":0,"steps":0,"latest":[]},"busy":false,"tools_ready":["guide","editor_status","log_read","commands_list","command_run","scene_entities","entity_get","entity_create","entity_set","entity_delete","entity_reparent","instances_get","instances_set","select","undo","redo","scene_open","scene_save","assets_list","asset_info","asset_assign","material_create","material_set","script_read","script_check","scripts_check","script_write","play","stop","pause","step","game_input","game_state","interactions_list","interaction_use","interaction_set","interaction_preview","script_profile","tests_run","debug_breakpoints","debug_state","debug_variables","debug_continue","viewport_capture","camera_focus"],"memory":{"decoded_assets":6707808,"gpu":30106002,"gpu_textures":0,"gpu_meshes":827864,"gpu_targets":15085536,"gpu_other":14192602,"largest":[{"asset":"models/Mannequin.glb","bytes":814424},{"asset":"models/rock.obj","bytes":13440}],"texture_formats":"ASTC no, ETC2 yes, BC1 and BC3 yes, BC5 yes, BC7 no"}}
+
+guide {"about": "make a cupboard with a door that the character opens"}
+    (1 ms) Nearest to "make a cupboard with a door that the character opens": the topic `interactions`. Also: `characters`.
+
+# interactions: Doors, drawers and other things that characters use
+
+An `.object` file says what a thing is: states, parts that move, points to stand and grip, actions. An `INTERACT` line in the scene makes an entity one, with a key of its own.
+The engine outlines it, lists its actions, and has the character walk there, use its hands and let go. Over MCP: topic `fitting`.
+Entity 3 is the box below by `INTERACT 3 00000000000000b0 "objects/box.object" "box" 0 0`. **Topic `seats` has a chair, `carrying` a note to take and read.** A whole small game of them is `docs/INTERACTIONS.md` in the engine's folder.
+
+Its script hears `on_interact` and `on_object_state`. A script has somebody use it with `engine.interact.use`: walking there takes many ticks. What cannot be
+done now is an answer that says why; a wrong name is an error that lists the right ones. A condition is a state: change one with `Entity:set_object_state`.
+A child that moves and has a collider needs a kinematic body.
+
+```text Assets/objects/box.object
+ENGINE_OBJECT 1
+name "Box"
+state lid shut open
+part lid "Lid"
+pose lid lid shut at 0 0 0
+pose lid lid open at 0 0 0 rot -80 0 0 time 0.6
+point front at 0 0 0.8 yaw 180
+action open "Open the box"
+  when lid shut
+  stand front
+  set lid open at 0.3
+```
+
+```text Assets/objects/box.object.meta
+version = 1
+id = 00000000000000b0
+```
+
+```lua Assets/Scripts/Box.lua
+local Box = { properties = { opened_by = "" } }
+
+function Box:on_interact(action, phase, actor)
+  if action == "open" and phase == "end" and actor.valid then self.opened_by = actor.name end
+end
+
+return Box
+```
+
+
+guide {"about": "fitting"}
+    (0 ms) # fitting: Making a usable thing over MCP, and fitting it to the body
+
+1. `script_write` the `.object` file (topics `interactions`, `seats`, `carrying`); a new one is made with its `.meta`. A mistake is named by its line.
+2. `entity_create` with `"object"` places it: the entity with a key, and a child for each `part`. Give the children a place, a mesh, a `Collider` and, if they move, a kinematic `Rigid Body` with `entity_set`. What stands still are more children.
+3. `interaction_preview` plays an action and shows it, in numbers too. `to_mend` says what is wrong: move the point in the file and ask again. Best is a grip 50 to 70 cm before the character, to the side of the hand that takes it.
+4. `play`, `interaction_use`; it runs the ticks itself, from at most 10 m away. `interactions_list` says what can be done, and why not.
+5. `script_write` a test, `"Tests/box.test"`: `tick 5: use "box" open`, `tick 5: expect object "box" lid is open within 400 ticks`. Then `scene_save`, `tests_run`.
+
+Its component is `Interactive Object`, for `entity_set`: `key "chest"`, `state lid open` for what it starts with, `link light "switch" light` to follow another's state. Numbers need a character with a character file.
+
+```mcp
+entity_create {"name": "Box", "object": "objects/box.object", "position": [-3, 0, 5]}
+interaction_preview {"object": "box", "action": "open"}
+play {}
+interaction_use {"object": "box", "action": "open"}
+stop {}
+```
+
+
+guide {"about": "entity_create"}
+    (0 ms) `entity_create`, an MCP tool (Scene). Creates an entity, one undo step named "MCP: Create <name>". Optionally under a parent, at a position, with a built-in mesh and components given as the Inspector's text. With object it places an .object file instead: the entity, and a child for each part line of the file, with the model and collider the line names.
+- `name` (needed): The new entity's name.
+- `parent`: The parent's id; 0 or none for the root.
+- `position`: Local position x, y, z in metres. With object: the point in the world it stands on.
+- `object`: An .object file's path or hex id, to place. Its key is made from the file's name.
+- `mesh`: A built-in mesh (default cube). Not with object.
+- `components`: Components as entity_get gives them, one text each; each Collider adds a collider, in order. All are checked before the entity is made.
+
+```mcp
+entity_create {"name": "Crate", "position": [2, 0.5, -3], "components": ["COMPONENT Collider\nshape choice 1\n"]}
+```
+
+
+script_check {"asset": "objects/cupboard.object", "text": "ENGINE_OBJECT 1\nname \"Cupboard\"\nstate door closed open\npart door \"Door\"\npose door door closed at 0 0 0\npose door door open at 0 0 0 rot 0 -100 0 time 0.9\npoint front at 0.32 0 0.75 yaw 180\npoint handle on door at 0.72 1.05 0.05\npoint focus at 0 1.0 0\naction open \"Open the cupboard\"\n  when door closed\n  stand front\n  enter reach\n  hand any handle\n  set door open at touch\naction close \"Close the cupboard\"\n  when door open\n  stand front\n  enter reach\n  hand any handle\n  set door closed at touch\n"}
+    (1 ms) {"ok":true,"kind":"object","name":"Cupboard","states":{"door":["closed","open"]},"parts":[{"name":"door","child":"Door"}],"points":["front","handle","focus"],"actions":[{"id":"open","text":"Open the cupboard","does":"Walks to front, reaches with the hand to handle, door becomes open. Only while door is closed."},{"id":"close","text":"Close the cupboard","does":"Walks to front, reaches with the hand to handle, door becomes closed. Only while door is open."}],"new":true,"note":"objects/cupboard.object is not made yet: script_write creates it"}
+
+script_write {"asset": "objects/cupboard.object", "text": "ENGINE_OBJECT 1\nname \"Cupboard\"\nstate door closed open\npart door \"Door\"\npose door door closed at 0 0 0\npose door door open at 0 0 0 rot 0 -100 0 time 0.9\npoint front at 0.32 0 0.75 yaw 180\npoint handle on door at 0.72 1.05 0.05\npoint focus at 0 1.0 0\naction open \"Open the cupboard\"\n  when door closed\n  stand front\n  enter reach\n  hand any handle\n  set door open at touch\naction close \"Close the cupboard\"\n  when door open\n  stand front\n  enter reach\n  hand any handle\n  set door closed at touch\n"}
+    (9 ms) {"ok":true,"kind":"object","name":"Cupboard","states":{"door":["closed","open"]},"parts":[{"name":"door","child":"Door"}],"points":["front","handle","focus"],"actions":[{"id":"open","text":"Open the cupboard","does":"Walks to front, reaches with the hand to handle, door becomes open. Only while door is closed."},{"id":"close","text":"Close the cupboard","does":"Walks to front, reaches with the hand to handle, door becomes closed. Only while door is open."}],"id":"72bf7d830d4a4b74","path":"objects/cupboard.object","created":true,"note":"entity_create with \"object\" places it, asset_assign gives it to an entity that is there","problems":[]}
+
+entity_create {"name": "Cupboard", "object": "objects/cupboard.object", "position": [-3, 0, -3]}
+    (4 ms) {"id":31,"name":"Cupboard","key":"cupboard","parts":[{"id":32,"name":"Door"}],"undo_step":"MCP: Place Cupboard","problems":[]}
+
+interaction_preview {"object": "cupboard", "action": "open"}
+    (102 ms) [picture 01-interaction_preview.png]
+{"object":"Cupboard","action":"open","tick":17,"phase":"Open the cupboard","phases":[{"what":"steps into place","from":0,"to":0},{"what":"Open the cupboard","from":1,"to":83}],"note":"Nobody is seen: the scene has no character with a model, an animator and a character file, so only the object moves.","now":null,"worst":null,"to_mend":[],"no_numbers":"The character cannot be measured: it needs a model with an Animator, and an Interactive Object that names a character file with left_arm and left_leg","picture_from":"90 degrees to its left from ahead, 3.2 m away"}
+
+script_check {"asset": "objects/mannequin.object", "text": "ENGINE_OBJECT 1\ncharacter \"Mannequin\"\nupper_body \"DEF-spine.001\"\narm left \"DEF-upper_arm.L\" \"DEF-forearm.L\" \"DEF-hand.L\" bend -1 0 0 palm 0.032 0.092 0.005 fingers 0 1 0 faces 1 0 0\nleg left \"DEF-thigh.L\" \"DEF-shin.L\" \"DEF-foot.L\" \"DEF-toe.L\" bend -1 0 0 stand \"Idle_Loop\"\nmirror \".L\" \".R\"\nreach low 0.00 to 0.70 \"Crouch_Idle_Loop\" left touch 0.40\nreach mid 0.70 to 1.10 \"PickUp_Table\" left touch 0.28\nreach high 1.10 to 1.60 \"Interact\" left touch 0.83\nposture sitting camera 1.30 cone 110 pitch 70\n", "model": "models/Mannequin.glb"}
+    (1 ms) {"ok":true,"kind":"object","name":"Mannequin","states":{},"character":{"postures":["sitting"]},"model":"models/Mannequin.glb","missing_clips":[],"new":true,"note":"objects/mannequin.object is not made yet: script_write creates it"}
+
+script_write {"asset": "objects/mannequin.object", "text": "ENGINE_OBJECT 1\ncharacter \"Mannequin\"\nupper_body \"DEF-spine.001\"\narm left \"DEF-upper_arm.L\" \"DEF-forearm.L\" \"DEF-hand.L\" bend -1 0 0 palm 0.032 0.092 0.005 fingers 0 1 0 faces 1 0 0\nleg left \"DEF-thigh.L\" \"DEF-shin.L\" \"DEF-foot.L\" \"DEF-toe.L\" bend -1 0 0 stand \"Idle_Loop\"\nmirror \".L\" \".R\"\nreach low 0.00 to 0.70 \"Crouch_Idle_Loop\" left touch 0.40\nreach mid 0.70 to 1.10 \"PickUp_Table\" left touch 0.28\nreach high 1.10 to 1.60 \"Interact\" left touch 0.83\nposture sitting camera 1.30 cone 110 pitch 70\n"}
+    (11 ms) {"ok":true,"kind":"object","name":"Mannequin","states":{},"character":{"postures":["sitting"]},"id":"fa2561479b61d801","path":"objects/mannequin.object","created":true,"note":"entity_create with \"object\" places it, asset_assign gives it to an entity that is there","problems":[]}
+
+asset_assign {"entity": 8, "asset": "objects/mannequin.object"}
+    (1 ms) {"entity":8,"asset":"fa2561479b61d801","type":"object","undo_step":"MCP: Assign mannequin.object to Player"}
+
+entity_get {"id": 32}
+    (1 ms) {"id":32,"name":"Door","parent":31,"children":[],"selected":false,"world":{"position":[-3,0,-3]},"components":[{"component":"transform","text":"COMPONENT Transform\nposition vector 0 0 0\nrotation rotation 0 0 0 1\nscale vector 1 1 1\n"}]}
+
+interaction_preview {"object": "cupboard", "action": "open"}
+    (110 ms) [picture 02-interaction_preview.png]
+{"object":"Cupboard","action":"open","tick":19,"phase":"Open the cupboard","phases":[{"what":"steps into place","from":0,"to":0},{"what":"Open the cupboard","from":1,"to":72},{"what":"lets go","from":73,"to":90}],"now":{"hands_on_grips":{"right":{"on":"handle","palm_to_grip_cm":0.5,"reach_left_cm":1.9}},"feet":{"left":{"above_cm":0,"over":{"id":3,"name":"Ground"}},"right":{"above_cm":0,"over":{"id":3,"name":"Ground"}}},"body_goes_into":[]},"worst":{"left_foot_lowest":{"cm":-0.9,"tick":82},"left_foot_highest_while_it_stands":{"cm":0,"tick":12},"right_palm_to_grip":{"cm":4.7,"tick":72,"on":"handle"},"right_reach_left":{"cm":0.1,"tick":72,"on":"handle"},"right_foot_lowest":{"cm":-0.9,"tick":80},"right_foot_highest_while_it_stands":{"cm":0,"tick":77},"body_goes_into":[]},"to_mend":["The right palm stays 4.7 cm off 'handle' (tick 72): bring the point it stands at nearer to the grip, or the grip nearer to the body"],"picture_from":"90 degrees to its left from ahead, 3.2 m away"}
+
+entity_set {"id": 32, "component": "COMPONENT Transform\nposition vector -0.4 0 0\nCOMPONENT Rigid Body\nkind choice 1\nCOMPONENT Collider\nshape choice 1\ncenter vector 0.4 0.78 0.01\nhalf_extents vector 0.395 0.74 0.01\n"}
+    (1 ms) {"id":32,"undo_step":"MCP: Edit Door"}
+
+entity_create {"name": "Door Panel", "parent": 32, "position": [0.4, 0.78, 0.01], "mesh": "cube", "components": ["COMPONENT Transform\nscale vector 0.79 1.48 0.02\n", "COMPONENT Mesh Renderer\ncolor vector 0.25 0.4 0.42\n"]}
+    (1 ms) {"id":33,"name":"Door Panel","undo_step":"MCP: Create Door Panel"}
+
+entity_create {"name": "Door Handle", "parent": 32, "position": [0.72, 1.05, 0.04], "mesh": "cube", "components": ["COMPONENT Transform\nscale vector 0.02 0.16 0.04\n", "COMPONENT Mesh Renderer\ncolor vector 0.8 0.8 0.8\n"]}
+    (1 ms) {"id":34,"name":"Door Handle","undo_step":"MCP: Create Door Handle"}
+
+entity_create {"name": "Side Left", "parent": 31, "position": [-0.39, 0.775, -0.225], "mesh": "cube", "components": ["COMPONENT Transform\nscale vector 0.02 1.55 0.45\n", "COMPONENT Mesh Renderer\ncolor vector 0.2 0.33 0.35\n", "COMPONENT Collider\nshape choice 1\n"]}
+    (1 ms) {"id":35,"name":"Side Left","undo_step":"MCP: Create Side Left"}
+
+entity_create {"name": "Side Right", "parent": 31, "position": [0.39, 0.775, -0.225], "mesh": "cube", "components": ["COMPONENT Transform\nscale vector 0.02 1.55 0.45\n", "COMPONENT Mesh Renderer\ncolor vector 0.2 0.33 0.35\n", "COMPONENT Collider\nshape choice 1\n"]}
+    (1 ms) {"id":36,"name":"Side Right","undo_step":"MCP: Create Side Right"}
+
+entity_create {"name": "Back", "parent": 31, "position": [0, 0.775, -0.44], "mesh": "cube", "components": ["COMPONENT Transform\nscale vector 0.76 1.55 0.02\n", "COMPONENT Mesh Renderer\ncolor vector 0.2 0.33 0.35\n", "COMPONENT Collider\nshape choice 1\n"]}
+    (1 ms) {"id":37,"name":"Back","undo_step":"MCP: Create Back"}
+
+entity_create {"name": "Bottom", "parent": 31, "position": [0, 0.02, -0.225], "mesh": "cube", "components": ["COMPONENT Transform\nscale vector 0.76 0.04 0.43\n", "COMPONENT Mesh Renderer\ncolor vector 0.2 0.33 0.35\n", "COMPONENT Collider\nshape choice 1\n"]}
+    (1 ms) {"id":38,"name":"Bottom","undo_step":"MCP: Create Bottom"}
+
+entity_create {"name": "Top", "parent": 31, "position": [0, 1.54, -0.225], "mesh": "cube", "components": ["COMPONENT Transform\nscale vector 0.76 0.02 0.43\n", "COMPONENT Mesh Renderer\ncolor vector 0.2 0.33 0.35\n", "COMPONENT Collider\nshape choice 1\n"]}
+    (1 ms) {"id":39,"name":"Top","undo_step":"MCP: Create Top"}
+
+entity_create {"name": "Shelf", "parent": 31, "position": [0, 0.8, -0.225], "mesh": "cube", "components": ["COMPONENT Transform\nscale vector 0.76 0.02 0.41\n", "COMPONENT Mesh Renderer\ncolor vector 0.5 0.35 0.2\n", "COMPONENT Collider\nshape choice 1\n"]}
+    (1 ms) {"id":40,"name":"Shelf","undo_step":"MCP: Create Shelf"}
+
+interaction_preview {"object": "cupboard", "action": "open"}
+    (112 ms) [picture 03-interaction_preview.png]
+{"object":"Cupboard","action":"open","tick":19,"phase":"Open the cupboard","phases":[{"what":"steps into place","from":0,"to":0},{"what":"Open the cupboard","from":1,"to":180},{"what":"lets go","from":181,"to":198}],"note":"It was broken off: Somebody is in the way.","now":{"hands_on_grips":{"left":{"on":"handle","palm_to_grip_cm":0,"reach_left_cm":6.9}},"feet":{"left":{"above_cm":0,"over":{"id":3,"name":"Ground"}},"right":{"above_cm":0,"over":{"id":3,"name":"Ground"}}},"body_goes_into":[]},"worst":{"left_palm_to_grip":{"cm":0.1,"tick":40,"on":"handle"},"left_reach_left":{"cm":6.9,"tick":18,"on":"handle"},"left_foot_lowest":{"cm":0,"tick":191},"left_foot_highest_while_it_stands":{"cm":0,"tick":8},"right_foot_lowest":{"cm":-0.1,"tick":191},"right_foot_highest_while_it_stands":{"cm":0,"tick":183},"body_goes_into":[]},"to_mend":[],"picture_from":"90 degrees to its left from ahead, 3.2 m away"}
+
+interaction_preview {"object": "cupboard", "action": "open", "tick": 72, "view": "other_side"}
+    (115 ms) [picture 04-interaction_preview.png]
+{"object":"Cupboard","action":"open","tick":72,"phase":"Open the cupboard","phases":[{"what":"steps into place","from":0,"to":0},{"what":"Open the cupboard","from":1,"to":180},{"what":"lets go","from":181,"to":198}],"note":"It was broken off: Somebody is in the way.","now":{"hands_on_grips":{"left":{"on":"handle","palm_to_grip_cm":0.1,"reach_left_cm":29.1}},"feet":{"left":{"above_cm":0,"over":{"id":3,"name":"Ground"}},"right":{"above_cm":0,"over":{"id":3,"name":"Ground"}}},"body_goes_into":[]},"worst":{"left_palm_to_grip":{"cm":0.1,"tick":40,"on":"handle"},"left_reach_left":{"cm":6.9,"tick":18,"on":"handle"},"left_foot_lowest":{"cm":0,"tick":191},"left_foot_highest_while_it_stands":{"cm":0,"tick":8},"right_foot_lowest":{"cm":-0.1,"tick":191},"right_foot_highest_while_it_stands":{"cm":0,"tick":183},"body_goes_into":[]},"to_mend":[],"picture_from":"90 degrees to its right from ahead, 3.2 m away"}
+
+entity_set {"id": 32, "component": "COMPONENT Transform\nposition vector -0.3 0 0\nCOMPONENT Collider\ncenter vector 0.3 0.78 0.01\nhalf_extents vector 0.295 0.74 0.01\n"}
+    (1 ms) {"id":32,"undo_step":"MCP: Edit Door"}
+
+entity_set {"id": 33, "position": [0.3, 0.78, 0.01], "scale": [0.59, 1.48, 0.02]}
+    (1 ms) {"id":33,"undo_step":"MCP: Edit Door Panel"}
+
+entity_set {"id": 34, "position": [0.53, 1.05, 0.04]}
+    (1 ms) {"id":34,"undo_step":"MCP: Edit Door Handle"}
+
+entity_set {"id": 35, "position": [-0.29, 0.775, -0.225]}
+    (1 ms) {"id":35,"undo_step":"MCP: Edit Side Left"}
+
+entity_set {"id": 36, "position": [0.29, 0.775, -0.225]}
+    (1 ms) {"id":36,"undo_step":"MCP: Edit Side Right"}
+
+entity_set {"id": 37, "position": [0, 0.775, -0.44], "scale": [0.56, 1.55, 0.02]}
+    (1 ms) {"id":37,"undo_step":"MCP: Edit Back"}
+
+entity_set {"id": 38, "position": [0, 0.02, -0.225], "scale": [0.56, 0.04, 0.43]}
+    (1 ms) {"id":38,"undo_step":"MCP: Edit Bottom"}
+
+entity_set {"id": 39, "position": [0, 1.54, -0.225], "scale": [0.56, 0.02, 0.43]}
+    (1 ms) {"id":39,"undo_step":"MCP: Edit Top"}
+
+entity_set {"id": 40, "position": [0, 0.8, -0.225], "scale": [0.56, 0.02, 0.41]}
+    (1 ms) {"id":40,"undo_step":"MCP: Edit Shelf"}
+
+script_write {"asset": "objects/cupboard.object", "confirm": true, "text": "ENGINE_OBJECT 1\nname \"Cupboard\"\nstate door closed open\npart door \"Door\"\npose door door closed at 0 0 0\npose door door open at 0 0 0 rot 0 -100 0 time 0.9\npoint front at 0.30 0 0.75 yaw 180\npoint handle on door at 0.53 1.05 0.05\npoint focus at 0 1.0 0\naction open \"Open the cupboard\"\n  when door closed\n  stand front\n  enter reach\n  hand any handle\n  set door open at touch\naction close \"Close the cupboard\"\n  when door open\n  stand front\n  enter reach\n  hand any handle\n  set door closed at touch\n"}
+    (5 ms) {"ok":true,"kind":"object","name":"Cupboard","states":{"door":["closed","open"]},"parts":[{"name":"door","child":"Door"}],"points":["front","handle","focus"],"actions":[{"id":"open","text":"Open the cupboard","does":"Walks to front, reaches with the hand to handle, door becomes open. Only while door is closed."},{"id":"close","text":"Close the cupboard","does":"Walks to front, reaches with the hand to handle, door becomes closed. Only while door is open."}],"id":"72bf7d830d4a4b74","path":"objects/cupboard.object","previous_text":"ENGINE_OBJECT 1\nname \"Cupboard\"\nstate door closed open\npart door \"Door\"\npose door door closed at 0 0 0\npose door door open at 0 0 0 rot 0 -100 0 time 0.9\npoint front at 0.32 0 0.75 yaw 180\npoint handle on door at 0.72 1.05 0.05\npoint focus at 0 1.0 0\naction open \"Open the cupboard\"\n  when door closed\n  stand front\n  enter reach\n  hand any handle\n  set door open at touch\naction close \"Close the cupboard\"\n  when door open\n  stand front\n  enter reach\n  hand any handle\n  set door closed at touch\n","undo_step":"MCP: Edit Object cupboard.object","problems":[]}
+
+interaction_preview {"object": "cupboard", "action": "open"}
+    (114 ms) [picture 05-interaction_preview.png]
+{"object":"Cupboard","action":"open","tick":19,"phase":"Open the cupboard","phases":[{"what":"steps into place","from":0,"to":0},{"what":"Open the cupboard","from":1,"to":72},{"what":"lets go","from":73,"to":90}],"now":{"hands_on_grips":{"left":{"on":"handle","palm_to_grip_cm":0.1,"reach_left_cm":7.6}},"feet":{"left":{"above_cm":0,"over":{"id":3,"name":"Ground"}},"right":{"above_cm":0,"over":{"id":3,"name":"Ground"}}},"body_goes_into":[]},"worst":{"left_palm_to_grip":{"cm":5.5,"tick":72,"on":"handle"},"left_reach_left":{"cm":0,"tick":72,"on":"handle"},"left_foot_lowest":{"cm":0,"tick":82},"left_foot_highest_while_it_stands":{"cm":0,"tick":8},"right_foot_lowest":{"cm":-0.1,"tick":82},"right_foot_highest_while_it_stands":{"cm":0,"tick":75},"body_goes_into":[{"limb":"left forearm","into":{"id":32,"name":"Door"},"at_least_cm":2.9,"tick":57}]},"to_mend":["The left palm stays 5.5 cm off 'handle' (tick 72): bring the point it stands at nearer to the grip, or the grip nearer to the body","The left forearm goes at least 2.9 cm into Door (tick 57)"],"picture_from":"90 degrees to its left from ahead, 3.2 m away"}
+
+interaction_preview {"object": "cupboard", "action": "close"}
+    (116 ms) [picture 06-interaction_preview.png]
+{"object":"Cupboard","action":"close","tick":19,"phase":"Close the cupboard","phases":[{"what":"steps into place","from":0,"to":0},{"what":"Close the cupboard","from":1,"to":72},{"what":"lets go","from":73,"to":90}],"note":"Shown with door open, which it needs.","now":{"hands_on_grips":{"left":{"on":"handle","palm_to_grip_cm":5.6,"reach_left_cm":0}},"feet":{"left":{"above_cm":0,"over":{"id":3,"name":"Ground"}},"right":{"above_cm":0,"over":{"id":3,"name":"Ground"}}},"body_goes_into":[]},"worst":{"left_palm_to_grip":{"cm":5.6,"tick":18,"on":"handle"},"left_reach_left":{"cm":0,"tick":18,"on":"handle"},"left_foot_lowest":{"cm":0,"tick":82},"left_foot_highest_while_it_stands":{"cm":0,"tick":8},"right_foot_lowest":{"cm":-0.1,"tick":82},"right_foot_highest_while_it_stands":{"cm":0,"tick":75},"body_goes_into":[{"limb":"left forearm","into":{"id":32,"name":"Door"},"at_least_cm":2.9,"tick":31}]},"to_mend":["The left palm stays 5.6 cm off 'handle' (tick 18): bring the point it stands at nearer to the grip, or the grip nearer to the body","The left forearm goes at least 2.9 cm into Door (tick 31)"],"picture_from":"113 degrees to its left from ahead, 3.2 m away"}
+
+interaction_preview {"object": "cupboard", "action": "open", "tick": 72, "view": "front"}
+    (98 ms) [picture 07-interaction_preview.png]
+{"object":"Cupboard","action":"open","tick":72,"phase":"Open the cupboard","phases":[{"what":"steps into place","from":0,"to":0},{"what":"Open the cupboard","from":1,"to":72},{"what":"lets go","from":73,"to":90}],"now":{"hands_on_grips":{"left":{"on":"handle","palm_to_grip_cm":5.5,"reach_left_cm":0}},"feet":{"left":{"above_cm":0,"over":{"id":3,"name":"Ground"}},"right":{"above_cm":0,"over":{"id":3,"name":"Ground"}}},"body_goes_into":[]},"worst":{"left_palm_to_grip":{"cm":5.5,"tick":72,"on":"handle"},"left_reach_left":{"cm":0,"tick":72,"on":"handle"},"left_foot_lowest":{"cm":0,"tick":82},"left_foot_highest_while_it_stands":{"cm":0,"tick":8},"right_foot_lowest":{"cm":-0.1,"tick":82},"right_foot_highest_while_it_stands":{"cm":0,"tick":75},"body_goes_into":[{"limb":"left forearm","into":{"id":32,"name":"Door"},"at_least_cm":2.9,"tick":57}]},"to_mend":["The left palm stays 5.5 cm off 'handle' (tick 72): bring the point it stands at nearer to the grip, or the grip nearer to the body","The left forearm goes at least 2.9 cm into Door (tick 57)"],"picture_from":"23 degrees to its right from ahead, 3.2 m away"}
+
+script_write {"asset": "objects/cupboard.object", "confirm": true, "text": "ENGINE_OBJECT 1\nname \"Cupboard\"\nstate door closed open\npart door \"Door\"\npose door door closed at 0 0 0\npose door door open at 0 0 0 rot 0 -90 0 time 0.9\npoint front at 0.30 0 0.75 yaw 180           # out of the door's swing\npoint side at 0.10 0 0.85 yaw 180            # nearer to the open door\npoint handle on door at 0.53 1.05 0.05       # outside\npoint edge on door at 0.59 1.05 0            # what one sees of the open door\npoint focus at 0 1.0 0\naction open \"Open the cupboard\"\n  when door closed\n  stand front\n  enter reach\n  hand any handle from 0 to 0.75               # let go before the door has turned past the arm\n  set door open at touch\naction close \"Close the cupboard\"\n  when door open\n  stand side\n  enter reach\n  hand any edge from 0 to 0.9\n  set door closed at touch\n"}
+    (5 ms) {"ok":true,"kind":"object","name":"Cupboard","states":{"door":["closed","open"]},"parts":[{"name":"door","child":"Door"}],"points":["front","side","handle","edge","focus"],"actions":[{"id":"open","text":"Open the cupboard","does":"Walks to front, reaches with the hand to handle, door becomes open. Only while door is closed."},{"id":"close","text":"Close the cupboard","does":"Walks to side, reaches with the hand to edge, door becomes closed. Only while door is open."}],"id":"72bf7d830d4a4b74","path":"objects/cupboard.object","previous_text":"ENGINE_OBJECT 1\nname \"Cupboard\"\nstate door closed open\npart door \"Door\"\npose door door closed at 0 0 0\npose door door open at 0 0 0 rot 0 -100 0 time 0.9\npoint front at 0.30 0 0.75 yaw 180\npoint handle on door at 0.53 1.05 0.05\npoint focus at 0 1.0 0\naction open \"Open the cupboard\"\n  when door closed\n  stand front\n  enter reach\n  hand any handle\n  set door open at touch\naction close \"Close the cupboard\"\n  when door open\n  stand front\n  enter reach\n  hand any handle\n  set door closed at touch\n","undo_step":"MCP: Edit Object cupboard.object","problems":[{"entity":31,"problem":"the hand of 'Player' does not get to the point 'edge' of its action 'close' from 'side': it stays 9 cm off"}]}
+
+interaction_preview {"object": "cupboard", "action": "open"}
+    (109 ms) [picture 08-interaction_preview.png]
+{"object":"Cupboard","action":"open","tick":19,"phase":"Open the cupboard","phases":[{"what":"steps into place","from":0,"to":0},{"what":"Open the cupboard","from":1,"to":72},{"what":"lets go","from":73,"to":90}],"now":{"hands_on_grips":{"left":{"on":"handle","palm_to_grip_cm":0.1,"reach_left_cm":7.6}},"feet":{"left":{"above_cm":0,"over":{"id":3,"name":"Ground"}},"right":{"above_cm":0,"over":{"id":3,"name":"Ground"}}},"body_goes_into":[]},"worst":{"left_palm_to_grip":{"cm":0.1,"tick":18,"on":"handle"},"left_reach_left":{"cm":7.6,"tick":18,"on":"handle"},"left_foot_lowest":{"cm":0,"tick":82},"left_foot_highest_while_it_stands":{"cm":0,"tick":8},"right_foot_lowest":{"cm":-0.1,"tick":82},"right_foot_highest_while_it_stands":{"cm":0,"tick":75},"body_goes_into":[{"limb":"left upper arm","into":{"id":32,"name":"Door"},"at_least_cm":3.4,"tick":52},{"limb":"left forearm","into":{"id":32,"name":"Door"},"at_least_cm":2.9,"tick":48}]},"to_mend":["The left upper arm goes at least 3.4 cm into Door (tick 52)","The left forearm goes at least 2.9 cm into Door (tick 48)"],"picture_from":"90 degrees to its left from ahead, 3.2 m away"}
+
+interaction_preview {"object": "cupboard", "action": "close"}
+    (112 ms) [picture 09-interaction_preview.png]
+{"object":"Cupboard","action":"close","tick":19,"phase":"Close the cupboard","phases":[{"what":"steps into place","from":0,"to":0},{"what":"Close the cupboard","from":1,"to":72},{"what":"lets go","from":73,"to":90}],"note":"Shown with door open, which it needs.","now":{"hands_on_grips":{"left":{"on":"edge","palm_to_grip_cm":0.1,"reach_left_cm":18.7}},"feet":{"left":{"above_cm":0,"over":{"id":3,"name":"Ground"}},"right":{"above_cm":0,"over":{"id":3,"name":"Ground"}}},"body_goes_into":[]},"worst":{"left_palm_to_grip":{"cm":0.2,"tick":32,"on":"edge"},"left_reach_left":{"cm":10,"tick":54,"on":"edge"},"left_foot_lowest":{"cm":0,"tick":82},"left_foot_highest_while_it_stands":{"cm":0,"tick":8},"right_foot_lowest":{"cm":-0.1,"tick":82},"right_foot_highest_while_it_stands":{"cm":0,"tick":75},"body_goes_into":[{"limb":"left forearm","into":{"id":32,"name":"Door"},"cm":0.8,"tick":12}]},"to_mend":[],"picture_from":"113 degrees to its left from ahead, 3.2 m away"}
+
+script_write {"asset": "objects/cupboard.object", "confirm": true, "text": "ENGINE_OBJECT 1\nname \"Cupboard\"\nstate door closed open\npart door \"Door\"\npose door door closed at 0 0 0\npose door door open at 0 0 0 rot 0 -90 0 time 0.9\npoint front at 0.30 0 0.75 yaw 180           # out of the door's swing\npoint side at 0.10 0 0.85 yaw 180            # nearer to the open door\npoint handle on door at 0.53 1.05 0.05       # outside\npoint edge on door at 0.59 1.05 0            # what one sees of the open door\npoint focus at 0 1.0 0\naction open \"Open the cupboard\"\n  when door closed\n  stand front\n  enter reach\n  hand any handle from 0 to 0.5               # let go before the door has turned past the arm\n  set door open at touch\naction close \"Close the cupboard\"\n  when door open\n  stand side\n  enter reach\n  hand any edge from 0 to 0.9\n  set door closed at touch\n"}
+    (6 ms) {"ok":true,"kind":"object","name":"Cupboard","states":{"door":["closed","open"]},"parts":[{"name":"door","child":"Door"}],"points":["front","side","handle","edge","focus"],"actions":[{"id":"open","text":"Open the cupboard","does":"Walks to front, reaches with the hand to handle, door becomes open. Only while door is closed."},{"id":"close","text":"Close the cupboard","does":"Walks to side, reaches with the hand to edge, door becomes closed. Only while door is open."}],"id":"72bf7d830d4a4b74","path":"objects/cupboard.object","previous_text":"ENGINE_OBJECT 1\nname \"Cupboard\"\nstate door closed open\npart door \"Door\"\npose door door closed at 0 0 0\npose door door open at 0 0 0 rot 0 -90 0 time 0.9\npoint front at 0.30 0 0.75 yaw 180           # out of the door's swing\npoint side at 0.10 0 0.85 yaw 180            # nearer to the open door\npoint handle on door at 0.53 1.05 0.05       # outside\npoint edge on door at 0.59 1.05 0            # what one sees of the open door\npoint focus at 0 1.0 0\naction open \"Open the cupboard\"\n  when door closed\n  stand front\n  enter reach\n  hand any handle from 0 to 0.75               # let go before the door has turned past the arm\n  set door open at touch\naction close \"Close the cupboard\"\n  when door open\n  stand side\n  enter reach\n  hand any edge from 0 to 0.9\n  set door closed at touch\n","undo_step":"MCP: Edit Object cupboard.object","problems":[{"entity":31,"problem":"the hand of 'Player' does not get to the point 'edge' of its action 'close' from 'side': it stays 9 cm off"}]}
+
+interaction_preview {"object": "cupboard", "action": "open"}
+    (114 ms) [picture 10-interaction_preview.png]
+{"object":"Cupboard","action":"open","tick":19,"phase":"Open the cupboard","phases":[{"what":"steps into place","from":0,"to":0},{"what":"Open the cupboard","from":1,"to":72},{"what":"lets go","from":73,"to":90}],"now":{"hands_on_grips":{"left":{"on":"handle","palm_to_grip_cm":0.1,"reach_left_cm":7.6}},"feet":{"left":{"above_cm":0,"over":{"id":3,"name":"Ground"}},"right":{"above_cm":0,"over":{"id":3,"name":"Ground"}}},"body_goes_into":[]},"worst":{"left_palm_to_grip":{"cm":0.1,"tick":18,"on":"handle"},"left_reach_left":{"cm":7.6,"tick":18,"on":"handle"},"left_foot_lowest":{"cm":0,"tick":82},"left_foot_highest_while_it_stands":{"cm":0,"tick":8},"right_foot_lowest":{"cm":-0.1,"tick":82},"right_foot_highest_while_it_stands":{"cm":0,"tick":75},"body_goes_into":[{"limb":"left upper arm","into":{"id":32,"name":"Door"},"at_least_cm":3.4,"tick":45},{"limb":"left forearm","into":{"id":32,"name":"Door"},"at_least_cm":2.9,"tick":35}]},"to_mend":["The left upper arm goes at least 3.4 cm into Door (tick 45)","The left forearm goes at least 2.9 cm into Door (tick 35)"],"picture_from":"90 degrees to its left from ahead, 3.2 m away"}
+
+script_write {"asset": "objects/cupboard.object", "confirm": true, "text": "ENGINE_OBJECT 1\nname \"Cupboard\"\nstate door closed open\npart door \"Door\"\npose door door closed at 0 0 0\npose door door open at 0 0 0 rot 0 -90 0 time 0.9\npoint front at 0.38 0 0.80 yaw 180           # out of the door's swing\npoint side at 0.10 0 0.85 yaw 180            # nearer to the open door\npoint handle on door at 0.53 1.05 0.05       # outside\npoint edge on door at 0.59 1.05 0            # what one sees of the open door\npoint focus at 0 1.0 0\naction open \"Open the cupboard\"\n  when door closed\n  stand front\n  enter reach\n  hand any handle from 0 to 0.5               # let go before the door has turned past the arm\n  set door open at touch\naction close \"Close the cupboard\"\n  when door open\n  stand side\n  enter reach\n  hand any edge from 0 to 0.9\n  set door closed at touch\n"}
+    (5 ms) {"ok":true,"kind":"object","name":"Cupboard","states":{"door":["closed","open"]},"parts":[{"name":"door","child":"Door"}],"points":["front","side","handle","edge","focus"],"actions":[{"id":"open","text":"Open the cupboard","does":"Walks to front, reaches with the hand to handle, door becomes open. Only while door is closed."},{"id":"close","text":"Close the cupboard","does":"Walks to side, reaches with the hand to edge, door becomes closed. Only while door is open."}],"id":"72bf7d830d4a4b74","path":"objects/cupboard.object","previous_text":"ENGINE_OBJECT 1\nname \"Cupboard\"\nstate door closed open\npart door \"Door\"\npose door door closed at 0 0 0\npose door door open at 0 0 0 rot 0 -90 0 time 0.9\npoint front at 0.30 0 0.75 yaw 180           # out of the door's swing\npoint side at 0.10 0 0.85 yaw 180            # nearer to the open door\npoint handle on door at 0.53 1.05 0.05       # outside\npoint edge on door at 0.59 1.05 0            # what one sees of the open door\npoint focus at 0 1.0 0\naction open \"Open the cupboard\"\n  when door closed\n  stand front\n  enter reach\n  hand any handle from 0 to 0.5               # let go before the door has turned past the arm\n  set door open at touch\naction close \"Close the cupboard\"\n  when door open\n  stand side\n  enter reach\n  hand any edge from 0 to 0.9\n  set door closed at touch\n","undo_step":"MCP: Edit Object cupboard.object","problems":[{"entity":31,"problem":"the hand of 'Player' does not get to the point 'edge' of its action 'close' from 'side': it stays 9 cm off"}]}
+
+interaction_preview {"object": "cupboard", "action": "open"}
+    (115 ms) [picture 11-interaction_preview.png]
+{"object":"Cupboard","action":"open","tick":19,"phase":"Open the cupboard","phases":[{"what":"steps into place","from":0,"to":0},{"what":"Open the cupboard","from":1,"to":72},{"what":"lets go","from":73,"to":90}],"now":{"hands_on_grips":{"left":{"on":"handle","palm_to_grip_cm":0.2,"reach_left_cm":4.2}},"feet":{"left":{"above_cm":0,"over":{"id":3,"name":"Ground"}},"right":{"above_cm":0,"over":{"id":3,"name":"Ground"}}},"body_goes_into":[]},"worst":{"left_palm_to_grip":{"cm":0.2,"tick":18,"on":"handle"},"left_reach_left":{"cm":4.2,"tick":18,"on":"handle"},"left_foot_lowest":{"cm":0,"tick":82},"left_foot_highest_while_it_stands":{"cm":0,"tick":8},"right_foot_lowest":{"cm":-0.1,"tick":82},"right_foot_highest_while_it_stands":{"cm":0,"tick":75},"body_goes_into":[{"limb":"left forearm","into":{"id":32,"name":"Door"},"cm":2.1,"tick":36}]},"to_mend":["The left forearm goes 2.1 cm into Door (tick 36)"],"picture_from":"90 degrees to its left from ahead, 3.2 m away"}
+
+script_write {"asset": "objects/cupboard.object", "confirm": true, "text": "ENGINE_OBJECT 1\nname \"Cupboard\"\nstate door closed open\npart door \"Door\"\npose door door closed at 0 0 0\npose door door open at 0 0 0 rot 0 -90 0 time 0.9\npoint front at 0.12 0 0.75 yaw 180           # out of the door's swing\npoint side at 0.10 0 0.85 yaw 180            # nearer to the open door\npoint handle on door at 0.53 1.05 0.05       # outside\npoint edge on door at 0.59 1.05 0            # what one sees of the open door\npoint focus at 0 1.0 0\naction open \"Open the cupboard\"\n  when door closed\n  stand front\n  enter reach\n  hand right handle from 0 to 0.6               # let go before the door has turned past the arm\n  set door open at touch\naction close \"Close the cupboard\"\n  when door open\n  stand side\n  enter reach\n  hand any edge from 0 to 0.9\n  set door closed at touch\n"}
+    (5 ms) {"ok":true,"kind":"object","name":"Cupboard","states":{"door":["closed","open"]},"parts":[{"name":"door","child":"Door"}],"points":["front","side","handle","edge","focus"],"actions":[{"id":"open","text":"Open the cupboard","does":"Walks to front, reaches with the hand to handle, door becomes open. Only while door is closed."},{"id":"close","text":"Close the cupboard","does":"Walks to side, reaches with the hand to edge, door becomes closed. Only while door is open."}],"id":"72bf7d830d4a4b74","path":"objects/cupboard.object","previous_text":"ENGINE_OBJECT 1\nname \"Cupboard\"\nstate door closed open\npart door \"Door\"\npose door door closed at 0 0 0\npose door door open at 0 0 0 rot 0 -90 0 time 0.9\npoint front at 0.38 0 0.80 yaw 180           # out of the door's swing\npoint side at 0.10 0 0.85 yaw 180            # nearer to the open door\npoint handle on door at 0.53 1.05 0.05       # outside\npoint edge on door at 0.59 1.05 0            # what one sees of the open door\npoint focus at 0 1.0 0\naction open \"Open the cupboard\"\n  when door closed\n  stand front\n  enter reach\n  hand any handle from 0 to 0.5               # let go before the door has turned past the arm\n  set door open at touch\naction close \"Close the cupboard\"\n  when door open\n  stand side\n  enter reach\n  hand any edge from 0 to 0.9\n  set door closed at touch\n","undo_step":"MCP: Edit Object cupboard.object","problems":[{"entity":31,"problem":"the hand of 'Player' does not get to the point 'edge' of its action 'close' from 'side': it stays 9 cm off"}]}
+
+interaction_preview {"object": "cupboard", "action": "open"}
+    (113 ms) [picture 12-interaction_preview.png]
+{"object":"Cupboard","action":"open","tick":19,"phase":"Open the cupboard","phases":[{"what":"steps into place","from":0,"to":0},{"what":"Open the cupboard","from":1,"to":194},{"what":"lets go","from":195,"to":212}],"note":"It was broken off: Somebody is in the way.","now":{"hands_on_grips":{"right":{"on":"handle","palm_to_grip_cm":0.1,"reach_left_cm":7.7}},"feet":{"left":{"above_cm":0,"over":{"id":3,"name":"Ground"}},"right":{"above_cm":0,"over":{"id":3,"name":"Ground"}}},"body_goes_into":[]},"worst":{"left_foot_lowest":{"cm":-0.9,"tick":203},"left_foot_highest_while_it_stands":{"cm":0,"tick":12},"right_palm_to_grip":{"cm":0.1,"tick":18,"on":"handle"},"right_reach_left":{"cm":7.7,"tick":18,"on":"handle"},"right_foot_lowest":{"cm":-0.8,"tick":202},"right_foot_highest_while_it_stands":{"cm":0,"tick":199},"body_goes_into":[{"limb":"right forearm","into":{"id":32,"name":"Door"},"at_least_cm":2.9,"tick":177}]},"to_mend":["The right forearm goes at least 2.9 cm into Door (tick 177)"],"picture_from":"90 degrees to its left from ahead, 3.2 m away"}
+
+script_write {"asset": "objects/cupboard.object", "confirm": true, "text": "ENGINE_OBJECT 1\nname \"Cupboard\"\nstate door closed open\npart door \"Door\"\npose door door closed at 0 0 0\npose door door open at 0 0 0 rot 0 -90 0 time 0.9\npoint front at 0.36 0 0.75 yaw 180           # out of the door's swing\npoint side at 0.10 0 0.85 yaw 180            # nearer to the open door\npoint handle on door at 0.53 1.05 0.05       # outside\npoint edge on door at 0.59 1.05 0            # what one sees of the open door\npoint focus at 0 1.0 0\naction open \"Open the cupboard\"\n  when door closed\n  stand front\n  enter reach\n  hand right handle from 0 to 0.5               # let go before the door has turned past the arm\n  set door open at touch\naction close \"Close the cupboard\"\n  when door open\n  stand side\n  enter reach\n  hand any edge from 0 to 0.9\n  set door closed at touch\n"}
+    (6 ms) {"ok":true,"kind":"object","name":"Cupboard","states":{"door":["closed","open"]},"parts":[{"name":"door","child":"Door"}],"points":["front","side","handle","edge","focus"],"actions":[{"id":"open","text":"Open the cupboard","does":"Walks to front, reaches with the hand to handle, door becomes open. Only while door is closed."},{"id":"close","text":"Close the cupboard","does":"Walks to side, reaches with the hand to edge, door becomes closed. Only while door is open."}],"id":"72bf7d830d4a4b74","path":"objects/cupboard.object","previous_text":"ENGINE_OBJECT 1\nname \"Cupboard\"\nstate door closed open\npart door \"Door\"\npose door door closed at 0 0 0\npose door door open at 0 0 0 rot 0 -90 0 time 0.9\npoint front at 0.12 0 0.75 yaw 180           # out of the door's swing\npoint side at 0.10 0 0.85 yaw 180            # nearer to the open door\npoint handle on door at 0.53 1.05 0.05       # outside\npoint edge on door at 0.59 1.05 0            # what one sees of the open door\npoint focus at 0 1.0 0\naction open \"Open the cupboard\"\n  when door closed\n  stand front\n  enter reach\n  hand right handle from 0 to 0.6               # let go before the door has turned past the arm\n  set door open at touch\naction close \"Close the cupboard\"\n  when door open\n  stand side\n  enter reach\n  hand any edge from 0 to 0.9\n  set door closed at touch\n","undo_step":"MCP: Edit Object cupboard.object","problems":[{"entity":31,"problem":"the hand of 'Player' does not get to the point 'edge' of its action 'close' from 'side': it stays 9 cm off"}]}
+
+interaction_preview {"object": "cupboard", "action": "open"}
+    (106 ms) [picture 13-interaction_preview.png]
+{"object":"Cupboard","action":"open","tick":19,"phase":"Open the cupboard","phases":[{"what":"steps into place","from":0,"to":0},{"what":"Open the cupboard","from":1,"to":72},{"what":"lets go","from":73,"to":90}],"now":{"hands_on_grips":{"right":{"on":"handle","palm_to_grip_cm":0.1,"reach_left_cm":3.8}},"feet":{"left":{"above_cm":0,"over":{"id":3,"name":"Ground"}},"right":{"above_cm":0,"over":{"id":3,"name":"Ground"}}},"body_goes_into":[]},"worst":{"left_foot_lowest":{"cm":-0.9,"tick":82},"left_foot_highest_while_it_stands":{"cm":0,"tick":12},"right_palm_to_grip":{"cm":0.1,"tick":18,"on":"handle"},"right_reach_left":{"cm":3.8,"tick":18,"on":"handle"},"right_foot_lowest":{"cm":-0.9,"tick":80},"right_foot_highest_while_it_stands":{"cm":0,"tick":77},"body_goes_into":[]},"to_mend":[],"picture_from":"90 degrees to its left from ahead, 3.2 m away"}
+
+interaction_preview {"object": "cupboard", "action": "open", "view": "side"}
+    (112 ms) [picture 14-interaction_preview.png]
+{"object":"Cupboard","action":"open","tick":19,"phase":"Open the cupboard","phases":[{"what":"steps into place","from":0,"to":0},{"what":"Open the cupboard","from":1,"to":72},{"what":"lets go","from":73,"to":90}],"now":{"hands_on_grips":{"right":{"on":"handle","palm_to_grip_cm":0.1,"reach_left_cm":3.8}},"feet":{"left":{"above_cm":0,"over":{"id":3,"name":"Ground"}},"right":{"above_cm":0,"over":{"id":3,"name":"Ground"}}},"body_goes_into":[]},"worst":{"left_foot_lowest":{"cm":-0.9,"tick":82},"left_foot_highest_while_it_stands":{"cm":0,"tick":12},"right_palm_to_grip":{"cm":0.1,"tick":18,"on":"handle"},"right_reach_left":{"cm":3.8,"tick":18,"on":"handle"},"right_foot_lowest":{"cm":-0.9,"tick":80},"right_foot_highest_while_it_stands":{"cm":0,"tick":77},"body_goes_into":[]},"to_mend":[],"picture_from":"90 degrees to its left from ahead, 3.2 m away"}
+
+interaction_preview {"object": "cupboard", "action": "open", "tick": 40, "view": "back"}
+    (113 ms) [picture 15-interaction_preview.png]
+{"object":"Cupboard","action":"open","tick":40,"phase":"Open the cupboard","phases":[{"what":"steps into place","from":0,"to":0},{"what":"Open the cupboard","from":1,"to":72},{"what":"lets go","from":73,"to":90}],"now":{"hands_on_grips":{},"feet":{"left":{"above_cm":0,"over":{"id":3,"name":"Ground"}},"right":{"above_cm":0,"over":{"id":3,"name":"Ground"}}},"body_goes_into":[]},"worst":{"left_foot_lowest":{"cm":-0.9,"tick":82},"left_foot_highest_while_it_stands":{"cm":0,"tick":12},"right_palm_to_grip":{"cm":0.1,"tick":18,"on":"handle"},"right_reach_left":{"cm":3.8,"tick":18,"on":"handle"},"right_foot_lowest":{"cm":-0.9,"tick":80},"right_foot_highest_while_it_stands":{"cm":0,"tick":77},"body_goes_into":[]},"to_mend":[],"picture_from":"180 degrees to its right from ahead, 3.2 m away"}
+
+interaction_preview {"object": "cupboard", "action": "close", "view": "side", "tick": 25}
+    (115 ms) [picture 16-interaction_preview.png]
+{"object":"Cupboard","action":"close","tick":25,"phase":"Close the cupboard","phases":[{"what":"steps into place","from":0,"to":0},{"what":"Close the cupboard","from":1,"to":72},{"what":"lets go","from":73,"to":90}],"note":"Shown with door open, which it needs.","now":{"hands_on_grips":{"left":{"on":"edge","palm_to_grip_cm":0.1,"reach_left_cm":20.6}},"feet":{"left":{"above_cm":0,"over":{"id":3,"name":"Ground"}},"right":{"above_cm":0,"over":{"id":3,"name":"Ground"}}},"body_goes_into":[]},"worst":{"left_palm_to_grip":{"cm":0.2,"tick":32,"on":"edge"},"left_reach_left":{"cm":10,"tick":54,"on":"edge"},"left_foot_lowest":{"cm":0,"tick":82},"left_foot_highest_while_it_stands":{"cm":0,"tick":8},"right_foot_lowest":{"cm":-0.1,"tick":82},"right_foot_highest_while_it_stands":{"cm":0,"tick":75},"body_goes_into":[{"limb":"left forearm","into":{"id":32,"name":"Door"},"cm":0.8,"tick":12}]},"to_mend":[],"picture_from":"113 degrees to its left from ahead, 3.2 m away"}
+
+play {}
+    (6 ms) {"play_state":"playing","runtime_ticks":0,"game_phase":"playing"}
+
+pause {}
+    (1 ms) {"play_state":"paused","runtime_ticks":8,"game_phase":"paused"}
+
+interaction_use {"object": "cupboard", "action": "open"}
+    (14 ms) {"object":"Cupboard","action":"open","outcome":"done","ticks":186,"steps":[{"step":"approach","action":"open","ticks":46},{"step":"align","action":"open","ticks":62},{"step":"enter","action":"open","ticks":72},{"step":"leave","action":"open","ticks":5}],"changed":[{"object":"cupboard","state":"door","from":"closed","to":"open"}],"actor":{"id":8,"name":"Player","posture":"standing","body":null,"hands":null,"left_hand":null,"right_hand":null},"play_state":"paused","runtime_ticks":194,"game_phase":"paused"}
+
+play {}
+    (0 ms) {"play_state":"playing","runtime_ticks":194,"game_phase":"playing"}
+
+viewport_capture {"width": 640, "ui": true}
+    (98 ms) [picture 17-viewport_capture.png]
+{"width":640,"height":388,"play_state":"playing"}
+
+pause {}
+    (1 ms) {"play_state":"paused","runtime_ticks":216,"game_phase":"paused"}
+
+interactions_list {"object": "cupboard"}
+    (1 ms) {"play_state":"paused","total":1,"cursor":null,"asked_for":"Player","actors":[{"id":8,"name":"Player","posture":"standing","body":null,"hands":null,"left_hand":null,"right_hand":null}],"objects":[{"id":31,"name":"Cupboard","key":"cupboard","object":"objects/cupboard.object","at":[-3,0,-3],"states":{"door":"open"},"points":{"front":{"at":[-2.64,0,-2.25],"yaw":180},"side":{"at":[-2.9,0,-2.15],"yaw":180},"handle":{"at":[-3.35,1.05,-2.47]},"edge":{"at":[-3.3,1.05,-2.41]},"focus":{"at":[-3,1,-3]}},"actions":[{"id":"open","text":"Open the cupboard","can":false,"reason":"unavailable","why":"It cannot be done now: 'open' needs door closed, and it is open"},{"id":"close","text":"Close the cupboard","can":true}],"problems":["the hand of 'Player' does not get to the point 'edge' of its action 'close' from 'side': it stays 9 cm off"]}]}
+
+interaction_use {"object": "cupboard", "action": "close"}
+    (8 ms) {"object":"Cupboard","action":"close","outcome":"done","ticks":132,"steps":[{"step":"align","action":"close","ticks":54},{"step":"enter","action":"close","ticks":72},{"step":"leave","action":"close","ticks":5}],"changed":[{"object":"cupboard","state":"door","from":"open","to":"closed"}],"actor":{"id":8,"name":"Player","posture":"standing","body":null,"hands":null,"left_hand":null,"right_hand":null},"play_state":"paused","runtime_ticks":348,"game_phase":"paused"}
+
+interaction_set {"object": "cupboard", "state": "door", "value": "open"}
+    (1 ms) {"object":"Cupboard","state":"door","value":"open","changed":[{"object":"cupboard","state":"door","from":"closed","to":"open"}],"note":"Its parts move in the ticks that follow: step runs them in a paused game"}
+
+stop {}
+    (2 ms) {"play_state":"editing","runtime_ticks":0,"game_phase":"none"}
+
+script_write {"asset": "Tests/cupboard.test", "text": "test \"The cupboard is opened and shut again\"\ntick 5: use \"cupboard\" open\ntick 5: expect object \"cupboard\" door is open within 400 ticks\ntick 400: use \"cupboard\" close\ntick 400: expect object \"cupboard\" door is closed within 400 ticks\ntick 800: expect actor action is none\ntick 800: expect log has no \"Interactions:\"\n"}
+    (3 ms) {"ok":true,"kind":"test","tests":["The cupboard is opened and shut again"],"mistakes":[],"path":"Tests/cupboard.test","created":true,"note":"tests_run plays it, from the files as saved: scene_save first"}
+
+scene_save {}
+    (3 ms) {"scene":"Scenes/level.scene","file":"<scratch>\\project\\Scenes\\level.scene","note":"Saving writes the file; it is not an undo step"}
+
+tests_run {"only": ["Tests/cupboard.test"]}
+    (203 ms) {"passed":0,"failed":1,"errors":0,"tests":[{"file":"Tests/cupboard.test","line":1,"name":"The cupboard is opened and shut again","outcome":"failed","ticks":800,"problems":[{"kind":"check","line":7,"tick":800,"expected":"log has no \"Interactions:\"","actual":"the log had: Game: Interactions: 'Cupboard': the hand of 'Player' does not get to the point 'edge' of its action 'close' from 'side': it stays 9 cm off"}]}],"of":1}

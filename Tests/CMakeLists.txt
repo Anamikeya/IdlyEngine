@@ -409,13 +409,13 @@ if(TARGET engine_editor_session)
 		gameengine_add_test_executable(editor_remote_tests
 			TIMEOUT 180
 			LABELS editor integration
-			SOURCES Editor/editor_remote_tests.cpp
+			SOURCES Editor/editor_remote_tests.cpp Editor/editor_remote_interaction_tests.cpp
 			LIBRARIES engine_editor_session
 			SERIAL_CASES a_page_of_twenty_thousand_entities_meets_its_time scripts_leave_under_a_tenth_of_their_time_unexplained)
 		target_include_directories(editor_remote_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Remote")
 		target_compile_definitions(editor_remote_tests PRIVATE "GAMEENGINE_TEST_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\""
-			"ENGINE_MCP_EXE=\"$<TARGET_FILE:engine_mcp>\"")
-		add_dependencies(editor_remote_tests engine_mcp)
+			"ENGINE_MCP_EXE=\"$<TARGET_FILE:engine_mcp>\"" "GAMEENGINE_PROOF_PROJECT=\"${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/interaction-proof\"")
+		add_dependencies(editor_remote_tests engine_mcp interaction_proof_project)
 		if(TARGET engine_editor)
 			target_compile_definitions(editor_remote_tests PRIVATE "ENGINE_EDITOR_EXE=\"$<TARGET_FILE:engine_editor>\"")
 			add_dependencies(editor_remote_tests engine_editor)

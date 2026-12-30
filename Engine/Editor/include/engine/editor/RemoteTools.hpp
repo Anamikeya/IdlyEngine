@@ -51,10 +51,15 @@ struct RemoteHost {
     // log() was told of the latest script stop (EditorSession::script_stops), so nobody else has to.
     virtual void stop_logged() {}
     // The viewport as the last frame drew it, as a PNG at most `max_width` pixels wide. Fails where there is no viewport
-    // (an editor with no window).
-    virtual Result<std::vector<std::uint8_t>> capture_viewport(std::uint32_t max_width) {
-        (void)max_width;
+    // (an editor with no window). With `ui`, what was drawn over it too, as the window has it: the game's HUD in Play.
+    virtual Result<std::vector<std::uint8_t>> capture_viewport(std::uint32_t max_width, bool ui) {
+        (void)max_width, (void)ui;
         return fail(ErrorCode::InvalidState, "This editor draws no viewport: it has no window");
+    }
+    // The scene as the session shows it now, from its camera, drawn for this alone: not what the last frame had.
+    virtual Result<std::vector<std::uint8_t>> capture_scene(std::uint32_t max_width) {
+        (void)max_width;
+        return fail(ErrorCode::InvalidState, "This editor draws no picture: it has no window");
     }
 };
 

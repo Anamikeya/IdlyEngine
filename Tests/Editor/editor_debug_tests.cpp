@@ -733,12 +733,13 @@ ENGINE_TEST(every_mcp_tool_works_or_is_refused_while_stopped)
 		{"asset_info", R"({"asset":"Scripts/S.lua"})"}, {"script_read", R"({"asset":"Scripts/S.lua"})"},
 		{"script_check", R"({"asset":"Scripts/S.lua","text":"return {}"})"}, {"scripts_check", "{}"}, {"game_state", "{}"}, {"script_profile", "{}"}, {"tests_run", "{}"},
 		{"viewport_capture", "{}"}, {"camera_focus", "{\"ids\":[" + id + "]}"}, {"debug_breakpoints", "{}"}, {"debug_state", "{}"}, {"debug_variables", "{}"},
-		{"debug_continue", R"({"how":"over"})"}, {"script_write", R"({"asset":"Scripts/S.lua","text":"return {}\n","confirm":true})"}, {"stop", "{}"}};
+		{"debug_continue", R"({"how":"over"})"}, {"script_write", R"({"asset":"Scripts/S.lua","text":"return {}\n","confirm":true})"}, {"stop", "{}"}, {"interactions_list", "{}"}};
 	const std::map<std::string, std::string, std::less<>> refused{{"entity_create", R"({"name":"New"})"}, {"entity_set", "{\"id\":" + id + ",\"name\":\"Other\"}"},
 		{"entity_delete", "{\"ids\":[" + id + "]}"}, {"entity_reparent", "{\"id\":" + id + ",\"parent\":0}"}, {"instances_set", "{\"id\":" + id + ",\"add\":[{\"position\":[0,0,0]}]}"},
 		{"undo", "{}"}, {"redo", "{}"}, {"scene_open", R"({"scene":"one.scene"})"}, {"scene_save", "{}"}, {"asset_assign", "{\"entity\":" + id + ",\"asset\":\"Scripts/S.lua\"}"},
 		{"material_create", R"({"name":"Wood"})"}, {"material_set", R"({"asset":"materials/Stone.material","text":"roughness 0.5"})"}, {"play", "{}"}, {"pause", "{}"}, {"step", "{}"},
-		{"game_input", R"({"ticks":1})"}};
+		{"game_input", R"({"ticks":1})"}, {"interaction_use", R"({"object":"a","action":"open"})"}, {"interaction_set", R"({"object":"a","state":"door","value":"open"})"},
+		{"interaction_preview", R"({"object":"a","action":"open"})"}};
 	const auto before = state_of(g.s);
 	for (const auto& spec : remote::tool_table()) {
 		if (spec.name == "command_run") continue;
