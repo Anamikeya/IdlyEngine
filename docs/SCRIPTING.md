@@ -243,6 +243,8 @@ a game may load one too. The last call in a tick wins.
   `load_scene("...")` written as text, with what it uses; a name built in a variable is not followed, so list such
   scenes in Project Settings under **Scenes the package also holds**. **Restart** starts again the scene being played,
   and **Start screen** goes back to the first.
+- **While it loads** (Milestone 14) no tick runs in either scene, and the player may show a loading screen: the old scene's
+  `on_stop` and the new one's `start` come when all of it is there. A script cannot tell how long it took.
 - A scene that is not there, or cannot be read, is reported (a script error in the editor, a line in the player's log),
   and the game goes on in the scene it is in.
 

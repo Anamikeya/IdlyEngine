@@ -712,8 +712,9 @@ int run_player(int argc, wchar_t **argv) {
     }
 
     const auto pack = files.value(); // For textures_problem(); the game takes the other.
+    // In steps: the window shows a loading screen meanwhile.
     auto opened = PlayerGame::open(std::move(files.value()), !args.perf_log.empty(), // What scripts cost goes in the perf log alone.
-                                   args.interaction_proof ? std::make_shared<ProofKeys>() : nullptr);
+                                   args.interaction_proof ? std::make_shared<ProofKeys>() : nullptr, Loading::InSteps);
     if (!opened) return fatal(opened.error().message);
     auto &game = *opened.value();
     for (const auto &m : game.take_messages()) log.write("game", m);
@@ -797,6 +798,8 @@ int run_player(int argc, wchar_t **argv) {
     StateLog state_log;
     if (!args.game_log.empty()) state_log.out.open(args.game_log);
     PerformanceLog performance;
+    LoadingLog loading_log(program_start);
+    game.set_preparer([&](const renderer::Frame &frame, const renderer::ResourceRegistry &registry, std::chrono::nanoseconds budget) { return renderer->prepare(*frame, registry, budget); });
     PictureTiming timing({.ticks = args.time_pictures});
     std::size_t picture_width = 0, picture_height = 0; // What the pictures were timed at.
     std::optional<std::chrono::steady_clock::time_point> perf_run_start;
@@ -804,6 +807,7 @@ int run_player(int argc, wchar_t **argv) {
     std::uint64_t rendered = 0;
     std::string last_frame_error;
     int captures = 0;
+    bool loading_captured = false;
     // F12 asked for a capture: kept until a frame is drawn, as Filament skips frames while the GPU catches up, as it
     // does just after the window changes to fullscreen.
     bool capture_asked = false;
@@ -811,7 +815,7 @@ int run_player(int argc, wchar_t **argv) {
     log.write("info", "Window " + std::to_string(settings.width) + "x" + std::to_string(settings.height) + (args.hidden ? ", hidden" : settings.fullscreen ? ", fullscreen" : ", windowed") +
                           (settings.vsync ? ", vsync on" : ", vsync off"));
 
-    if (args.interaction_proof) (void)game.choose(Choice::Play); // No menu to click through: the proof is the room.
+    bool press_play = args.interaction_proof; // No menu to click through: the proof is the room.
     while (!game.quit()) {
         glfwPollEvents();
         if (glfwWindowShouldClose(host.window)) break; // The settings are saved as they change, so closing loses nothing.
@@ -854,6 +858,13 @@ int run_player(int argc, wchar_t **argv) {
         const auto scripts_took = game.timing().scripts - scripts_before;
         if (auto *g = game.game()) g->update_view();
         for (const auto &m : game.take_messages()) log.write("game", m);
+        for (const auto &load : game.take_load_reports()) log.write("info", load_text(load));
+        if (!game.load_failure().empty()) return fatal(game.load_failure());
+        const bool loading = game.loading();
+        if (press_play && !loading) {
+            press_play = false;
+            (void)game.choose(Choice::Play);
+        }
 
         int width = 0, height = 0;
         glfwGetFramebufferSize(host.window, &width, &height);
@@ -888,7 +899,10 @@ int run_player(int argc, wchar_t **argv) {
         const float unit = ImGui::GetFontSize() / 13;
         const ImVec2 center{origin.x + size.x / 2, origin.y + size.y / 2};
         const Screen screen = game.screen();
-        if (screen != Screen::Start && screen != Screen::Settings) draw_play(draw, game, origin, size, input.captured, input.gamepad, page_picture(*renderer, game.content(), game.run().chooser()));
+        const bool loading_screen = game.loading_screen();
+        if (loading_screen) hud_loading(draw, origin, size, unit, game.settings().name.c_str(), game.loading_fraction());
+        else if (loading) {} // A moment: the last picture stays, with nothing to press over it.
+        else if (screen != Screen::Start && screen != Screen::Settings) draw_play(draw, game, origin, size, input.captured, input.gamepad, page_picture(*renderer, game.content(), game.run().chooser()));
         // The menus: a dimmed scene, a title, and a column of buttons.
         std::optional<Choice> chosen;
         float y = center.y;
@@ -905,7 +919,8 @@ int run_player(int argc, wchar_t **argv) {
             }
             ImGui::PopFont();
         };
-        if (screen == Screen::Start) {
+        if (loading) {
+        } else if (screen == Screen::Start) {
             draw->AddRectFilled(origin, {origin.x + size.x, origin.y + size.y}, IM_COL32(6, 9, 14, 130));
             hud_centered(draw, {center.x, center.y - 150 * unit}, 64 * unit, white, game.settings().name.c_str(), size.x * 0.9f);
             buttons(center.y - 70 * unit);
@@ -989,6 +1004,25 @@ int run_player(int argc, wchar_t **argv) {
         ImGui::Render();
         ui_map.flush();
 
+        if (loading) { // The scene is not drawn until all of it is there; what is on the screen is the UI alone.
+            const auto render_start = std::chrono::steady_clock::now();
+            const bool drawn = renderer->render_ui(ImGui::GetDrawData(), unsigned(width), unsigned(height));
+            // A hidden run with a --capture-dir keeps a picture of the loading screen half way, to look at.
+            if (drawn && args.hidden && !args.capture_dir.empty() && !loading_captured && loading_screen && game.loading_fraction() >= 0.5) {
+                loading_captured = true;
+                std::error_code ec;
+                fs::create_directories(args.capture_dir, ec);
+                if (auto png = remote::encode_png(renderer->readback_ui(unsigned(width), unsigned(height)), unsigned(width), unsigned(height)); png) {
+                    std::ofstream out(args.capture_dir / "loading.png", std::ios::binary);
+                    out.write(reinterpret_cast<const char *>(png.value().data()), std::streamsize(png.value().size()));
+                } else log.write("warning", "The loading screen could not be captured: " + png.error().message);
+            }
+            for (const auto &issue : renderer->take_issues()) log.write("warning", issue);
+            if (drawn) loading_log.drawn(true);
+            performance.loading(std::chrono::steady_clock::now() - render_start, update_took, render_start - build_start);
+            if (!drawn) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            continue;
+        }
         auto frame = game.frame(double(width) / double(height));
         if (!frame && frame.error().message != last_frame_error) {
             last_frame_error = frame.error().message;
@@ -1019,7 +1053,12 @@ int run_player(int argc, wchar_t **argv) {
             } catch (const std::exception &e) { log.write("warning", std::string("The capture failed: ") + e.what()); }
         }
         for (const auto &issue : renderer->take_issues()) log.write("warning", issue);
-        if (drawn) ++rendered;
+        if (drawn) {
+            ++rendered;
+            const bool counting = !loading_log.complete();
+            loading_log.drawn(false);
+            if (counting && loading_log.complete()) log.write("info", loading_log.text());
+        }
         performance.rendered(drawn, std::chrono::steady_clock::now() - render_start, update_took, scripts_took, render_start - build_start, renderer->stats(),
                              game.run().physics().body_count(), game.run().animation().stats().animators);
         if (rendered == 1 && drawn && !perf_run_start) {
@@ -1037,6 +1076,7 @@ int run_player(int argc, wchar_t **argv) {
             return 1;
         }
         std::ofstream more(args.perf_log, std::ios::app);
+        loading_log.write(more);
         int width = 0, height = 0;
         glfwGetFramebufferSize(host.window, &width, &height);
         more << "window " << width << 'x' << height << "\nhidden " << (args.hidden ? 1 : 0) << "\nvsync " << (settings.vsync ? 1 : 0) << '\n';

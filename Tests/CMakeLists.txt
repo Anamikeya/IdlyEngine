@@ -160,7 +160,7 @@ if(TARGET engine::runtime)
 		LABELS runtime integration
 		SOURCES Runtime/runtime_tests.cpp Runtime/vertex_animation_tests.cpp Runtime/interpolation_tests.cpp Runtime/graph_feed_tests.cpp
 		LIBRARIES engine::runtime)
-	target_compile_definitions(runtime_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+	target_compile_definitions(runtime_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"" "GAMEENGINE_TEMPLATES_DIR=\"${CMAKE_SOURCE_DIR}/Templates\"")
 endif()
 # What tests decode compressed textures with (Milestone 14, slice 6a): the Android Open Source Project's ASTC decoder, one file
 # in Filament's checkout. No program that is shipped links it.

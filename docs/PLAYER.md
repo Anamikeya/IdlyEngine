@@ -6,6 +6,10 @@ graphics driver with OpenGL 4.1, and nothing installed.
 
 ## What a person sees
 
+- **Loading screen** (Milestone 14): the game's name and a bar while the first scene is loaded, about 30 ms of work between
+  two pictures. Nothing of the game runs until all of it is there and on the graphics card. A scene loaded later, by a script,
+  Restart or Start screen, shows it only when that takes over a quarter of a second; until then the last picture stays, and what
+  is loaded already takes no time at all. Losing the window meanwhile pauses the game that was being played.
 - **Start screen:** the game's name over its scene, with **Play**, **Settings** and **Quit**, and the keys along the
   bottom. The game waits behind it at its first moment, so Play starts it exactly as a fresh one.
 - **Playing:** the game holds the mouse. **Esc** pauses, and so does switching to another window.
@@ -234,11 +238,29 @@ For development and tests; a person never needs them.
 | `--perf-run <seconds>` | With `--perf-log`: Play starts by itself two seconds in, nobody at the controls, and the program ends after that long. It neither takes the mouse nor the keyboard's focus. Since Milestone 12 (slice 0) this Play starts the start scene anew instead of resuming the run behind the start screen, so the log holds the run's own start and first frames |
 | `--perf-ticks <n>` | With `--perf-run` (Milestone 12, slice 0): the program ends once the game has run `n` ticks, and `--perf-run`'s seconds are the most it may take. A camera that moves by ticks is then drawn over the same way however slow the frames are. The log says which ended it: `perf_run_ended_by ticks` or `seconds` |
 | `--time-pictures <tick,...>` | With `--perf-run` and without `--perf-ticks` (Milestone 14, slice 0): the frames of these ticks (1 to 8, rising) are timed one by one, as the phone's extra `time_pictures` does ("Graphics on a phone"), and the program ends after it. The perf log gets a `picture` line for each case. The time the game waited is in that run's frame times, so take those from another run; what the timing drew into is freed before the memory is counted. A run whose seconds end before the last tick has timed nothing: the log and stderr say so, and the exit code is 1 |
-| `--hidden` | Only with `--perf-run` (Milestone 12, slice 0): the timed run draws at 1920 x 1080 with vsync off, whatever the game or the person set, in a window that is made hidden and never shown or focused, and shows no dialog. It reads no settings and changes none, and keeps a log file only with `--user-dir`. If the window does not come out at 1920 x 1080 the run stops with exit code 1 |
+| `--hidden` | Only with `--perf-run` (Milestone 12, slice 0): the timed run draws at 1920 x 1080 with vsync off, whatever the game or the person set, in a window that is made hidden and never shown or focused, and shows no dialog. It reads no settings and changes none, and keeps a log file only with `--user-dir`. If the window does not come out at 1920 x 1080 the run stops with exit code 1. With `--capture-dir` it also keeps `loading.png`, the first picture of the loading screen drawn with the bar half full or more; a load that short of pictures leaves none. Keeping it takes over 100 ms, so do not time loading in the same run |
 | `--ui-map <file>` | Where the menus' controls are, for real-input runs |
 | `--capture-dir <folder>` | F12 saves the frame as the GPU drew it, `capture-<n>.ppm`. A screen capture cannot see a fullscreen window, which bypasses the desktop's compositor |
 | `--no-dialogs` | An error that stops the game goes to the log and stderr only |
 | `--interaction-proof` | Milestone 14's proof: plays the project in `interaction-proof\` beside the program at once, a room with a chair, a table, a drawer, a door and a light switch to use ("Using things"). The switch adds one key of its own, V, for the view through one's own eyes and back; without it the same project plays as any other. It takes no `--pack` or `--project`; `--headless` works with it. With `--hidden`, `--perf-run` and `--capture-dir` it saves one picture by itself, a second in. The keys are in `docs/evidence/m14-proof/README.md`. |
+
+### What loading looked like
+
+With `--perf-log` the log also says how the first scene's loading looked (Milestone 14, slice 6c). `startup_ms` stays the time to the game's own
+first picture.
+
+- `loading_first_picture_ms`, `loading_game_picture_ms`: the loading screen's first picture and the game's, since the program started.
+- `loading_pictures`: pictures of the loading screen. `loading_longest_ms`: the longest any stood, `loading_over_100ms` and `loading_over_500ms`
+  how many stood longer than that, the game's own first ten counted too, as they are the last that can stall.
+- `loading_picture_ms`: every one of those times, in order.
+
+The other lines, `frame_ms_mean` and the like, leave the loading screen out: they begin with the game's own first picture, and a scene a script
+loads later is one long frame, as it was before the loading screen. So logs without `--perf-run` compare with older ones too.
+
+The program's log, and logcat on a phone, has the same as a sentence ("First picture after ..."), and a line for every load, later ones too:
+`Loaded main.scene in 1520 ms: 1234 assets in 45 steps, the longest 48 ms (reading); longest asset 21 ms, model a.glb; the run started in 6 ms`.
+One that could not start says `Could not start main.scene, loaded in ...` instead, beside the reason.
+`docs/evidence/m14-loading/tools/measure_pc.py` measures it. Headless runs and script tests load all at once and have none of this.
 
 ### What scripts cost
 

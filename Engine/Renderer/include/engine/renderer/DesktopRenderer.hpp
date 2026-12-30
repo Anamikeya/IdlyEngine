@@ -2,6 +2,7 @@
 #include <engine/renderer/RenderSnapshot.hpp>
 #include <engine/assets/asset_types.h>
 #include <array>
+#include <chrono>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -111,6 +112,13 @@ public:
     // Uploads the frame's assets from the registry on first use, and frees those no object uses any more.
     // An object whose handle has gone stale (a frame older than a reload) is skipped for that frame.
     bool render(const FrameSnapshot &, const ResourceRegistry &, ImDrawData *, unsigned width, unsigned height);
+    // Puts what a frame needs on the GPU before it is drawn, a part at a time (Milestone 14, slice 6c): the sky's light, its
+    // meshes and images, and the shaders its surfaces use, which are compiled while the caller goes on drawing. Takes about
+    // `budget`, waiting for the driver, or as long as one thing takes. Says how far it is, 0 to 1; call it again with the same
+    // frame until it says 1, with no render() between: that would free what the frame it draws does not use.
+    double prepare(const FrameSnapshot &, const ResourceRegistry &, std::chrono::nanoseconds budget);
+    // Draws the UI alone, for a loading screen: the scene stays as it is, and the viewport's image as render() left it.
+    bool render_ui(ImDrawData *, unsigned width, unsigned height);
     // Assets the GPU could not take since the last call (an image above the size limit), for the host to report.
     std::vector<std::string> take_issues();
     // Draws the frame `count` times in a row, offscreen, and says how long that took: the way AI_Filament, the research
@@ -131,6 +139,8 @@ public:
     // The same with what the last render() drew over it (its ImDrawData), at that size: the UI into a target of its own, as a
     // hidden window's pixels are undefined (Milestone 14). Empty when Filament skipped the frame; call again.
     std::vector<std::uint8_t> readback_with_ui(unsigned width, unsigned height);
+    // The UI alone, as the last render_ui() was given it, over whatever the viewport's image has. Empty: call again.
+    std::vector<std::uint8_t> readback_ui(unsigned width, unsigned height);
     // The size readback_viewport() reads, in pixels: what resize_viewport() asked for last.
     std::pair<unsigned, unsigned> viewport_extent() const;
     // Draws one material on a sphere for the next render(); the token shows it in the UI. Zero handle: no preview.

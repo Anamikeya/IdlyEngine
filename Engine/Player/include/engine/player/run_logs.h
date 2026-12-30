@@ -67,6 +67,34 @@ std::string largest_text(const MemoryCount &);
 // texture_formats, and largest_asset <bytes> <path>, one a line.
 void write_memory(std::ostream &, const MemoryCount &, const renderer::TextureFormats &);
 
+// What a person saw while a game loaded (Milestone 14, slice 6c): the pictures of the loading screen and the first few of the
+// game after it, and how long each stood until the next.
+class LoadingLog {
+public:
+    // The program's start: the first picture is counted from it.
+    explicit LoadingLog(std::chrono::steady_clock::time_point started) : started_(started) {}
+    // Every picture shown. `loading`: PlayerGame::loading() as it was drawn. Loading that begins again counts on.
+    void drawn(bool loading, std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
+    // The first load's pictures are all counted: the game has drawn `after` of its own.
+    bool complete() const { return after_ >= after; }
+    // Of the first load, for a phone's log: "First picture after 310 ms; the game's after 2900 ms; 80 pictures while loading, the
+    // longest 61 ms, 0 over 100 ms, 0 over 500 ms".
+    std::string text() const;
+    // The perf log's lines: loading_first_picture_ms, loading_game_picture_ms, loading_pictures, loading_longest_ms,
+    // loading_over_100ms, loading_over_500ms, and loading_picture_ms with every time, in order. Nothing when nothing loaded in steps.
+    void write(std::ostream &) const;
+    static constexpr std::size_t after = 10; // The game's own first pictures, which are the last to stall.
+    double longest_ms() const;
+
+private:
+    double ms(std::chrono::steady_clock::time_point at) const { return std::chrono::duration<double, std::milli>(at - started_).count(); }
+    std::size_t over(float limit) const;
+    std::chrono::steady_clock::time_point started_, last_{};
+    double first_ = 0, game_ = 0;
+    std::vector<float> stood_; // How long each picture stood until the next.
+    std::size_t after_ = 0;
+};
+
 // Frame, physics and render timings over a run.
 struct PerformanceLog {
     std::chrono::nanoseconds startup{0};
@@ -112,6 +140,10 @@ struct PerformanceLog {
     // `took` the render call.
     void rendered(bool drawn, std::chrono::nanoseconds took, std::chrono::nanoseconds update, std::chrono::nanoseconds scripts,
                   std::chrono::nanoseconds build, const renderer::RendererStats &stats, int body_count, std::size_t animators);
+    // A turn of the loop with the loading screen, or before it, drawn or not (Milestone 14, slice 6c). It is no frame of the game:
+    // LoadingLog has those. Of the first load nothing is counted, and the log begins after it; a scene loaded later is part of
+    // the one long frame it takes, as when it was loaded in one go.
+    void loading(std::chrono::nanoseconds took, std::chrono::nanoseconds update, std::chrono::nanoseconds build);
     // False when the file could not be written (its folder does not exist, say).
     // `built` is where building the run's frames went, left out when null.
     bool write(const std::filesystem::path &path, const runtime::SimulationTiming &timing, std::size_t script_instances, const runtime::FrameTiming *built = nullptr);

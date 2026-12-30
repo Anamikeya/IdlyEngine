@@ -6,6 +6,7 @@
 #include <engine/assets/block_texture.h>
 #include <engine/assets/content_pack.h>
 #include <engine/package/cook.h>
+#include <engine/physics/scene_physics.h>
 #include <engine/player/game_hud.h>
 #include <engine/player/log_file.h>
 #include <engine/player/memory_fill.h>
@@ -21,8 +22,10 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -414,6 +417,345 @@ ENGINE_TEST(play_pause_settings_restart_and_the_start_screen)
 	ENGINE_CHECK(g.game()->phase() == gameplay::GamePhase::Ready);
 	ENGINE_REQUIRE(static_cast<bool>(g.choose(Choice::Quit)));
 	ENGINE_CHECK(g.quit());
+}
+
+// ---- Loading in steps (Milestone 14, slice 6c) ----
+
+namespace {
+
+// A game of two scenes, each with a falling crate and a script: the first asks for `next` at tick 30.
+struct TwoScenes {
+	fs::path folder;
+	explicit TwoScenes(const std::string& test, const std::string& next = "two.scene")
+		: folder(fresh_folder("in-steps-" + test))
+	{
+		fs::create_directories(folder / "Assets" / "Scripts");
+		const auto write = [&](const char* file, const std::string& text) { std::ofstream(folder / file, std::ios::binary) << text; };
+		write("Game.project", "ENGINE_PROJECT 1\nname \"Two Scenes\"\nstart_scene \"one.scene\"\npackage_scene \"two.scene\"\n");
+		write("Assets/Scripts/Door.lua", "local S = {}\nfunction S:tick()\n\tif engine.ticks() == 30 then engine.game.load_scene(\"" + next + "\") end\nend\nfunction S:on_stop()\n\tprint(\"door stopped\")\nend\nreturn S\n");
+		write("Assets/Scripts/Hello.lua", "local S = {}\nfunction S:start()\n\tprint(\"hello from \" .. engine.game.phase())\nend\nreturn S\n");
+		const auto level = [](const std::string& script) {
+			return "ENGINE_SCENE 8 5 4\nENTITY 1 0 \"Camera\" 0 2 8 0 0 0 1 1 1 1\nENTITY 2 0 \"Rules\" 0 0 0 0 0 0 1 1 1 1\nENTITY 3 0 \"Crate\" 0 30 0 0 0 0 1 1 1 1\n"
+				"ENTITY 4 0 \"Script\" 0 0 0 0 0 0 1 1 1 1\nCOMPONENTS 5\nCAMERA 1 60 0.1 100 1\nBEHAVIOR 2 game_mode 1 time_limit 90\n"
+				"BODY 3 dynamic 0 0 0 0 0 0 0 0 1 1 0 0\nCOLLIDER 3 box 0 0 0 0 0 0 1 0.5 0.5 0.5 0.5 0.5 1000 0.6 0 0 0 1 18446744073709551615\nSCRIPT 4 " + script + " 0\n";
+		};
+		write("one.scene", level("8167b41c20f16e01 \"Scripts/Door.lua\""));
+		write("two.scene", level("8167b41c20f16e02 \"Scripts/Hello.lua\""));
+	}
+	~TwoScenes() { fs::remove_all(folder); }
+	std::unique_ptr<PlayerGame> open(Loading how) const
+	{
+		auto files = open_game_folder(folder);
+		ENGINE_REQUIRE(static_cast<bool>(files));
+		auto game = PlayerGame::open(std::move(files.value()), false, {}, how);
+		if (!game) std::fprintf(stderr, "%s\n", game.error().message.c_str());
+		ENGINE_REQUIRE(static_cast<bool>(game));
+		return std::move(game.value());
+	}
+};
+
+// Puts a frame "on the GPU" in so many calls.
+struct SlowGpu {
+	int calls = 0, each = 10;
+	void serve(PlayerGame& game)
+	{
+		game.set_preparer([this](const renderer::Frame&, const renderer::ResourceRegistry&, std::chrono::nanoseconds) {
+			++calls;
+			return calls % each == 0 ? 1.0 : double(calls % each) / each;
+		});
+	}
+};
+// Every physics world there can be, taken: a run cannot start then. No scene file that reads well has another way to fail.
+struct NoWorldsLeft {
+	std::vector<physics::ScenePhysics> taken;
+	NoWorldsLeft()
+	{
+		while (taken.size() < 5000) {
+			auto one = physics::ScenePhysics::create({});
+			if (!one) return;
+			taken.push_back(std::move(one.value()));
+		}
+		ENGINE_REQUIRE(false);
+	}
+};
+double crate_height(PlayerGame& game) { return game.run().scene().world_transform(3)->matrix[13]; }
+
+} // namespace
+
+ENGINE_TEST(a_game_loads_in_steps_behind_a_bar_that_only_grows)
+{
+	auto files = open_game_folder(sample);
+	ENGINE_REQUIRE(static_cast<bool>(files));
+	auto opened = PlayerGame::open(std::move(files.value()), false, {}, Loading::InSteps);
+	ENGINE_REQUIRE(static_cast<bool>(opened));
+	auto& g = *opened.value();
+	SlowGpu gpu;
+	gpu.serve(g);
+	ENGINE_CHECK(g.loading() && g.loading_screen()); // There is no picture to leave on the screen meanwhile.
+	ENGINE_CHECK_EQ(g.runs(), std::uint64_t{0});
+	g.update({}); // The screen first, and only then the first asset.
+	ENGINE_CHECK_EQ(g.loading_fraction(), 0.0);
+	ENGINE_CHECK(g.loading() && g.content().database()->cached_count() == 0);
+	int updates = 1;
+	double shown = 0;
+	gameplay::InputFrame forward;
+	forward.held[std::size_t(gameplay::Action::MoveForward)] = true;
+	while (g.loading() && updates < 5000) {
+		ENGINE_CHECK(g.choices().empty());
+		ENGINE_CHECK(!g.choose(Choice::Play));
+		g.escape(); // Nothing to pause.
+		g.set_input(forward);
+		g.update(std::chrono::seconds(5)); // However long it took, none of it is played.
+		++updates;
+		ENGINE_CHECK_EQ(g.run().ticks(), std::uint64_t{0});
+		ENGINE_CHECK(g.loading_fraction() >= shown && g.loading_fraction() <= 1);
+		shown = g.loading_fraction();
+	}
+	ENGINE_REQUIRE(!g.loading());
+	ENGINE_CHECK(updates >= gpu.each);
+	ENGINE_CHECK_NEAR(shown, 1, 0);
+	ENGINE_CHECK(!g.loading_screen());
+	ENGINE_CHECK_EQ(g.runs(), std::uint64_t{1});
+	const auto reports = g.take_load_reports();
+	ENGINE_REQUIRE(reports.size() == 1);
+	ENGINE_CHECK(!reports[0].failed);
+	ENGINE_CHECK_EQ(reports[0].steps, std::size_t(updates));
+	ENGINE_CHECK(reports[0].assets > 20 && !reports[0].slowest.what.empty());
+	ENGINE_CHECK(load_text(reports[0]).starts_with("Loaded physics_shooter.scene in "));
+	ENGINE_CHECK(g.take_load_reports().empty());
+	// The start screen, as after loading at once.
+	ENGINE_CHECK(g.screen() == Screen::Start && g.run().paused());
+	ENGINE_CHECK((g.choices() == std::vector<Choice>{Choice::Play, Choice::Settings, Choice::Quit}));
+	ENGINE_REQUIRE(static_cast<bool>(g.choose(Choice::Play)));
+	g.update(std::chrono::seconds(5)); // The last step's own time: not played either.
+	ENGINE_CHECK_EQ(g.run().ticks(), std::uint64_t{0});
+	play(g, 30);
+	ENGINE_CHECK_EQ(g.run().ticks(), std::uint64_t{30});
+	// Restart: all of it is there still, so it plays on in the same call, but for the frame the GPU is asked about.
+	g.escape();
+	gpu.each = 1;
+	ENGINE_REQUIRE(static_cast<bool>(g.choose(Choice::Restart)));
+	ENGINE_CHECK_EQ(g.runs(), std::uint64_t{2});
+	for (int i = 0; g.loading() && i < 100; ++i) g.update({});
+	ENGINE_CHECK(g.screen() == Screen::Playing && !g.run().paused());
+	ENGINE_CHECK_EQ(g.run().ticks(), std::uint64_t{0});
+}
+
+ENGINE_TEST(a_script_goes_on_in_another_scene_the_same_in_steps_as_at_once)
+{
+	const TwoScenes project("same");
+	std::vector<std::string> said[2];
+	double height[2]{};
+	for (const bool steps : {false, true}) {
+		auto game = project.open(steps ? Loading::InSteps : Loading::AtOnce);
+		auto& g = *game;
+		SlowGpu gpu;
+		if (steps) gpu.serve(g);
+		for (int i = 0; g.loading() && i < 1000; ++i) g.update({});
+		ENGINE_REQUIRE(!g.loading() && static_cast<bool>(g.choose(Choice::Play)));
+		if (steps) g.update({}); // What came after loading counts no time.
+		play(g, 30);
+		if (steps) {
+			// The new scene is on its way to the GPU: no tick of it runs, and for a moment no loading screen flashes.
+			ENGINE_CHECK(g.loading() && !g.loading_screen());
+			ENGINE_CHECK_EQ(g.run().ticks(), std::uint64_t{0});
+			for (int i = 0; g.loading() && i < 1000; ++i) g.update(runtime::PlaySession::fixed_step);
+			ENGINE_CHECK_EQ(g.run().ticks(), std::uint64_t{0});
+			g.update(runtime::PlaySession::fixed_step);
+		}
+		ENGINE_CHECK_EQ(g.run().ticks(), std::uint64_t{0});
+		ENGINE_CHECK_EQ(g.scene_name(), std::string("two.scene"));
+		ENGINE_CHECK(g.screen() == Screen::Playing);
+		play(g, 40);
+		ENGINE_CHECK_EQ(g.run().ticks(), std::uint64_t{40});
+		height[steps] = crate_height(g);
+		said[steps] = g.take_messages();
+		ENGINE_CHECK(g.take_refused_scenes().empty());
+	}
+	ENGINE_CHECK(height[0] < 29);
+	ENGINE_CHECK_EQ(height[0], height[1]); // To the last bit.
+	ENGINE_CHECK(any_contains(said[0], "door stopped") && any_contains(said[0], "hello from playing") && any_contains(said[0], "Scene: two.scene loaded"));
+	ENGINE_CHECK(said[0] == said[1]);
+}
+
+ENGINE_TEST(a_scene_that_cannot_be_loaded_in_steps_leaves_the_game_where_it_is)
+{
+	for (const bool missing : {true, false}) {
+		const TwoScenes project(missing ? "missing" : "unstarted", missing ? "three.scene" : "two.scene");
+		std::vector<std::string> refused[2];
+		for (const bool steps : {false, true}) {
+			auto game = project.open(steps ? Loading::InSteps : Loading::AtOnce);
+			auto& g = *game;
+			for (int i = 0; g.loading() && i < 1000; ++i) g.update({});
+			ENGINE_REQUIRE(!g.loading() && static_cast<bool>(g.choose(Choice::Play)));
+			g.update({});
+			std::optional<NoWorldsLeft> full;
+			if (!missing) full.emplace();
+			for (int i = 0; i < 1000 && g.run().ticks() < 45; ++i) g.update(runtime::PlaySession::fixed_step);
+			ENGINE_CHECK_EQ(g.run().ticks(), std::uint64_t{45});
+			ENGINE_CHECK_EQ(g.scene_name(), std::string("one.scene"));
+			ENGINE_CHECK(g.screen() == Screen::Playing && !g.loading());
+			ENGINE_CHECK(g.load_failure().empty());
+			refused[steps] = g.take_refused_scenes();
+			// The log does not say that it was loaded. One that cannot be read never was on its way.
+			const auto reports = g.take_load_reports();
+			ENGINE_CHECK_EQ(reports.size(), std::size_t(!steps ? 0 : missing ? 1 : 2));
+			for (const auto& report : reports) {
+				const bool start = report.scene == "one.scene";
+				ENGINE_CHECK_EQ(report.failed, !start);
+				const auto text = load_text(report);
+				ENGINE_CHECK(text.starts_with(start ? "Loaded one.scene in " : "Could not start two.scene, loaded in "));
+				ENGINE_CHECK_EQ(contains(text, "the run started in"), start);
+			}
+		}
+		ENGINE_REQUIRE(refused[0].size() == 1);
+		ENGINE_CHECK(contains(refused[0][0], missing ? "three.scene" : "cannot start"));
+		ENGINE_CHECK(refused[0] == refused[1]);
+	}
+}
+
+ENGINE_TEST(a_start_scene_that_cannot_start_says_so_after_loading)
+{
+	const TwoScenes project("start");
+	auto files = open_game_folder(project.folder);
+	ENGINE_REQUIRE(static_cast<bool>(files));
+	auto game = project.open(Loading::InSteps);
+	const NoWorldsLeft full;
+	const auto at_once = PlayerGame::open(files.value());
+	ENGINE_REQUIRE(!at_once);
+	for (int i = 0; game->loading() && i < 1000; ++i) game->update({});
+	ENGINE_CHECK(!game->loading());
+	ENGINE_CHECK_EQ(game->load_failure(), at_once.error().message);
+	const auto reports = game->take_load_reports();
+	ENGINE_REQUIRE(reports.size() == 1);
+	ENGINE_CHECK(reports[0].failed && load_text(reports[0]).starts_with("Could not start one.scene, loaded in "));
+	ENGINE_CHECK(game->choices().empty());
+}
+
+ENGINE_TEST(a_window_lost_or_closed_while_loading_pauses_or_ends_the_game)
+{
+	const TwoScenes project("lost");
+	for (const bool closed : {false, true}) {
+		auto game = project.open(Loading::InSteps);
+		auto& g = *game;
+		SlowGpu gpu;
+		gpu.serve(g);
+		g.focus_lost(); // On the way to the start screen: nothing to pause.
+		for (int i = 0; g.loading() && i < 1000; ++i) g.update({});
+		ENGINE_CHECK(g.screen() == Screen::Start);
+		ENGINE_REQUIRE(static_cast<bool>(g.choose(Choice::Play)));
+		g.update({});
+		play(g, 30);
+		ENGINE_REQUIRE(g.loading());
+		if (closed) {
+			ENGINE_REQUIRE(static_cast<bool>(g.choose(Choice::Quit)));
+			ENGINE_CHECK(g.quit() && !g.loading());
+			continue;
+		}
+		g.focus_lost();
+		for (int i = 0; g.loading() && i < 1000; ++i) g.update({});
+		ENGINE_CHECK_EQ(g.scene_name(), std::string("two.scene"));
+		ENGINE_CHECK(g.screen() == Screen::Paused && g.run().paused());
+		play(g, 10);
+		ENGINE_CHECK_EQ(g.run().ticks(), std::uint64_t{0});
+		ENGINE_REQUIRE(static_cast<bool>(g.choose(Choice::Resume)));
+		play(g, 10);
+		ENGINE_CHECK_EQ(g.run().ticks(), std::uint64_t{10});
+		// Android made the renderer again: the same run waits until the new one has everything, a loading screen before it.
+		const int before = gpu.calls;
+		g.prepare_again();
+		ENGINE_CHECK(g.loading() && g.loading_screen());
+		for (int i = 0; g.loading() && i < 1000; ++i) g.update(runtime::PlaySession::fixed_step);
+		ENGINE_CHECK_EQ(gpu.calls - before, gpu.each);
+		ENGINE_CHECK_EQ(g.run().ticks(), std::uint64_t{10});
+		ENGINE_CHECK_EQ(g.scene_name(), std::string("two.scene"));
+	}
+}
+
+ENGINE_TEST(the_loading_log_counts_the_pictures_and_the_games_first)
+{
+	using namespace std::chrono_literals;
+	const auto start = std::chrono::steady_clock::time_point{} + 1h;
+	LoadingLog log(start);
+	log.drawn(true, start + 300ms);
+	log.drawn(true, start + 340ms);
+	log.drawn(true, start + 940ms);
+	log.drawn(false, start + 1000ms); // The game's own first, and the nine after it.
+	for (int i = 1; i < 10; ++i) {
+		ENGINE_CHECK(!log.complete());
+		log.drawn(false, start + 1000ms + i * 120ms / 9);
+	}
+	ENGINE_CHECK(log.complete());
+	log.drawn(false, start + 9s); // Counted no more, nor what loads later.
+	log.drawn(true, start + 20s);
+	ENGINE_CHECK_EQ(log.text(), std::string("First picture after 300 ms; the game's after 1000 ms; 3 pictures while loading, the longest 600 ms, 1 over 100 ms, 1 over 500 ms"));
+	std::ostringstream lines;
+	log.write(lines);
+	const auto text = lines.str();
+	ENGINE_CHECK(text.starts_with("loading_first_picture_ms 300\nloading_game_picture_ms 1000\nloading_pictures 3\nloading_longest_ms 600\nloading_over_100ms 1\nloading_over_500ms 1\nloading_picture_ms 40 600 60 "));
+	// A game that was loaded at once has none.
+	LoadingLog none(start);
+	none.drawn(false, start + 1s);
+	std::ostringstream nothing;
+	none.write(nothing);
+	ENGINE_CHECK(nothing.str().empty());
+}
+
+ENGINE_TEST(pictures_of_the_loading_screen_are_no_frames_of_the_game)
+{
+	using namespace std::chrono_literals;
+	const renderer::RendererStats stats;
+	PerformanceLog log;
+	const auto made = log.began;
+	std::this_thread::sleep_for(2ms);
+	for (int i = 0; i < 30; ++i) log.loading(10ms, 500ms, 5ms);
+	ENGINE_CHECK_EQ(log.loops, std::uint64_t{0});
+	ENGINE_CHECK_EQ(log.frames, std::uint64_t{0});
+	ENGINE_CHECK_EQ(log.update_ms_total, 0.0);
+	ENGINE_CHECK(log.began > made); // Its times count from the game's first picture, not from the loading before it.
+	const auto began = log.began;
+	for (int i = 0; i < 12; ++i) log.rendered(true, 3ms, 1ms, 0ms, 4ms, stats, 0, 0);
+	ENGINE_REQUIRE(log.cpu_frame_ms.size() == 1);
+	ENGINE_CHECK_NEAR(log.cpu_frame_ms[0], 8, 1e-3);
+	// A scene a script loads later: one long frame of the game, however many pictures of the loading screen it had.
+	for (int i = 0; i < 20; ++i) log.loading(10ms, 30ms, 5ms);
+	ENGINE_CHECK_EQ(log.frames, std::uint64_t{12});
+	log.rendered(true, 3ms, 1ms, 0ms, 4ms, stats, 0, 0);
+	ENGINE_REQUIRE(log.cpu_frame_ms.size() == 2 && log.frame_ms.size() == 2);
+	ENGINE_CHECK_NEAR(log.cpu_frame_ms[1], 908, 1e-2);
+	ENGINE_CHECK(log.began == began);
+}
+
+ENGINE_TEST(the_loading_screen_fits_on_every_screen)
+{
+	auto* context = ImGui::CreateContext();
+	auto& io = ImGui::GetIO();
+	io.IniFilename = nullptr;
+	io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+	for (const ImVec2 screen : {ImVec2{1920, 1080}, ImVec2{1640, 720}, ImVec2{1280, 720}, ImVec2{3840, 2160}, ImVec2{640, 360}, ImVec2{200, 120}}) {
+		io.DisplaySize = screen;
+		ImGui::NewFrame();
+		auto* draw = ImGui::GetBackgroundDrawList();
+		float before = 0;
+		for (const double fraction : {-1.0, 0.0, 0.01, 0.5, 0.99, 1.0, 7.0}) {
+			const int from = draw->VtxBuffer.Size;
+			hud_loading(draw, {0, 0}, screen, std::max(screen.y / 900, 0.5f), "The House at the End of the Long Road by the River", fraction);
+			// After the four corners of the ground: everything inside the picture, the bar never shorter than it was.
+			float right = 0;
+			for (int i = from; i < draw->VtxBuffer.Size; ++i) {
+				const auto& v = draw->VtxBuffer[i];
+				if (v.pos.x < -0.5f || v.pos.x > screen.x + 0.5f || v.pos.y < -0.5f || v.pos.y > screen.y + 0.5f) {
+					engine::test::report_failure(__FILE__, __LINE__, "something is drawn outside the picture");
+					break;
+				}
+				if (v.col == IM_COL32(255, 205, 90, 255)) right = std::max(right, v.pos.x);
+			}
+			ENGINE_CHECK(right >= before && right > screen.x * 0.15f && right < screen.x * 0.85f);
+			before = right;
+		}
+		ImGui::EndFrame();
+	}
+	ImGui::DestroyContext(context);
 }
 
 ENGINE_TEST(a_timed_run_plays_a_run_of_its_own_from_the_start)

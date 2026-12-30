@@ -2,7 +2,8 @@
 //
 // At start the APK's game/Game.pak and materials/*.filamat are copied to the app's storage, where the engine reads
 // files, unless they are there already. The game opens on its start screen with its scene waiting behind it, as the
-// Windows player does. The renderer lives while Android gives the app a window: it is made when the window comes and
+// Windows player does; what the scene needs is loaded a part at a time behind a loading screen (Milestone 14, slice 6c),
+// again when the renderer is made again. The renderer lives while Android gives the app a window: it is made when the window comes and
 // let go when it goes (home, the screen turning off), and the game pauses then. Back pauses and resumes. What goes
 // wrong is written to logcat under the tag "GameEngine".
 #include "apk_files.h"
@@ -112,6 +113,7 @@ struct Host {
 	std::chrono::steady_clock::time_point last_drawn{};
 	std::uint64_t ticks_before = 0;
 	bool first_frame_logged = false;
+	std::optional<LoadingLog> loading; // The first load's pictures, as this host was started.
 	bool autoplay = false; // The autopilot has yet to press Play.
 	// Milestone 14, slice 0: what the assets take, said when it changed; the frames timed one by one; the memory test.
 	std::size_t assets_said = 0;
@@ -329,7 +331,14 @@ void frame(Host &host)
 	io.AddMouseButtonEvent(0, host.touch.ui_down());
 
 	PlayerGame *game = host.game.get();
-	if (game && host.autoplay && host.focused) {
+	if (game && !game->load_failure().empty()) {
+		host.fatal = game->load_failure();
+		error(host.fatal);
+		host.game.reset();
+		game = nullptr;
+	}
+	const bool was_loading = game && game->loading();
+	if (game && !was_loading && host.autoplay && host.focused) {
 		// A game that is measured with nobody's finger on it (the phone may refuse touches sent over adb).
 		host.autoplay = false;
 		if (const auto played = game->choose(Choice::Play); !played) {
@@ -339,7 +348,7 @@ void frame(Host &host)
 		}
 		begin_fps_window(host);
 	}
-	if (game && host.graphics.resume && host.resume.wants(game->screen(), host.focused)) {
+	if (game && !was_loading && host.graphics.resume && host.resume.wants(game->screen(), host.focused)) {
 		if (const auto resumed = game->choose(Choice::Resume); !resumed) {
 			warn("The game could not be resumed: " + resumed.error().message);
 		} else {
@@ -347,7 +356,7 @@ void frame(Host &host)
 		}
 		begin_fps_window(host);
 	}
-	if (host.fill.running()) {
+	if (host.fill.running() && !was_loading) {
 		for (const auto &line : host.fill.step(std::size_t(host.renderer->stats().gpu_bytes()), now)) {
 			info(line);
 		}
@@ -359,7 +368,7 @@ void frame(Host &host)
 		}
 	}
 	layout_controls(host, float(width), float(height));
-	const bool live = game && game->screen() == Screen::Playing;
+	const bool live = game && !was_loading && game->screen() == Screen::Playing;
 	if (live != host.controls_live) {
 		// Into or out of play: fingers keep no stale role, and nothing stays held.
 		host.controls_live = live;
@@ -385,7 +394,12 @@ void frame(Host &host)
 		for (const auto &m : game->take_messages()) {
 			info("game: " + m);
 		}
+		for (const auto &load : game->take_load_reports()) {
+			info(load_text(load));
+			begin_fps_window(host); // How fast it draws is asked of the game, not of its loading.
+		}
 	}
+	const bool loading = game && game->loading();
 
 	auto mark = clock::now();
 	ImGui::NewFrame();
@@ -404,6 +418,10 @@ void frame(Host &host)
 	std::optional<Choice> chosen;
 	if (!game) {
 		hud_problem(draw, origin, size, unit, host.fatal.c_str());
+	} else if (game->loading_screen()) {
+		hud_loading(draw, origin, size, unit, game->settings().name.c_str(), game->loading_fraction());
+	} else if (loading) {
+		ImGui::Image(ImTextureRef(host.renderer->viewport_texture()), size, {0, 1}, {1, 0}); // A moment: the last picture stays.
 	} else {
 		// The scene at a part of the window's size, stretched over it; the HUD and menus are drawn at full size.
 		host.renderer->resize_viewport(unsigned(std::lround(float(width) * host.graphics.scale)),
@@ -479,6 +497,19 @@ void frame(Host &host)
 	host.ui_ms += ms_since(mark);
 
 	bool drawn = false;
+	if (loading) {
+		drawn = host.renderer->render_ui(ImGui::GetDrawData(), unsigned(width), unsigned(height));
+		for (const auto &issue : host.renderer->take_issues()) {
+			warn(issue);
+		}
+		if (drawn) {
+			++host.frames;
+			host.loading->drawn(true);
+		} else {
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		return;
+	}
 	if (game) {
 		mark = clock::now();
 		auto f = game->frame(double(width) / double(height));
@@ -503,6 +534,12 @@ void frame(Host &host)
 	}
 	if (drawn) {
 		++host.frames;
+		if (const bool counting = !host.loading->complete(); counting && game) {
+			host.loading->drawn(false);
+			if (host.loading->complete()) {
+				info(host.loading->text());
+			}
+		}
 		if (!host.first_frame_logged) {
 			host.first_frame_logged = true;
 			const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - host.started).count();
@@ -542,6 +579,9 @@ void make_renderer(Host &host)
 				error(host.fatal);
 				host.game.reset();
 			}
+		}
+		if (host.game) {
+			host.game->prepare_again(); // Nothing of it is on this renderer yet.
 		}
 	} catch (const std::exception &e) {
 		host.fatal = std::string("The graphics could not start: ") + e.what();
@@ -623,6 +663,7 @@ void android_main(android_app *app)
 {
 	Host host;
 	host.app = app;
+	host.loading.emplace(host.started);
 	app->userData = &host;
 	app->onAppCmd = on_command;
 	app->onInputEvent = on_input;
@@ -655,10 +696,13 @@ void android_main(android_app *app)
 			info(describe(host.graphics));
 			graphics_said = true;
 			host.files = files.value();
-			if (auto opened = PlayerGame::open(with_scene(std::move(files.value()), host.graphics.scene)); !opened) {
+			if (auto opened = PlayerGame::open(with_scene(std::move(files.value()), host.graphics.scene), false, {}, Loading::InSteps); !opened) {
 				host.fatal = opened.error().message;
 			} else {
 				host.game = std::move(opened.value());
+				host.game->set_preparer([&host](const renderer::Frame &frame, const renderer::ResourceRegistry &registry, std::chrono::nanoseconds budget) {
+					return host.renderer->prepare(*frame, registry, budget); // Only frame() loads, and it needs the renderer too.
+				});
 				runtime::ScenePartsOptions limits;
 				limits.ambient_occlusion = false;
 				limits.bloom = false;
@@ -672,9 +716,7 @@ void android_main(android_app *app)
 				if (host.graphics.fill_memory) {
 					host.fill.start(host.graphics.fill_memory, std::chrono::steady_clock::now());
 				}
-				char started[160];
-				std::snprintf(started, sizeof started, ", its run started in %.0f ms", std::chrono::duration<double, std::milli>(host.game->run_start_time()).count());
-				info("Opened " + host.game->settings().name + " " + host.game->settings().version + ", scene " + host.game->scene_name() + started);
+				info("Opened " + host.game->settings().name + " " + host.game->settings().version + ", scene " + host.game->scene_name());
 			}
 		}
 	} catch (const std::exception &e) {

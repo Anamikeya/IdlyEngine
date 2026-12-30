@@ -50,6 +50,9 @@ void hud_text(ImDrawList *, ImVec2 at, float size, ImU32 color, const char *valu
 void hud_centered(ImDrawList *, ImVec2 center, float size, ImU32 color, const char *value, float width = FLT_MAX);
 // A phone's whole screen when there is no game to show: that it could not start, and why, in as many lines as it takes. `unit`: pixels in a dp.
 void hud_problem(ImDrawList *, ImVec2 origin, ImVec2 size, float unit, const char *problem);
+// The whole screen while a scene loads (Milestone 14, slice 6c): the game's name and a bar, `fraction` of it full. Opaque, so
+// that nothing of a scene half there shows. `unit`: a pixel of the design, 1 on a PC screen 900 high, a dp on a phone.
+void hud_loading(ImDrawList *, ImVec2 origin, ImVec2 size, float unit, const char *name, double fraction);
 
 // How a player's screen names what an action is bound to: "E", or on a gamepad "Y" or "LB". Empty when it is on nothing there.
 std::string hud_key(const gameplay::InputBindings &, std::string_view action, bool gamepad);

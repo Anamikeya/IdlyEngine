@@ -304,7 +304,116 @@ ENGINE_TEST(a_normal_map_alone_used_as_another_picture_is_white_and_told_of_once
 	ENGINE_CHECK(stage.renderer.take_issues().empty());
 }
 
+// Milestone 14, slice 6c: a frame put on the GPU in steps, with a loading screen drawn between them, is there when it is drawn.
+ENGINE_TEST(a_frame_prepared_in_steps_uploads_nothing_when_it_is_drawn)
+{
+	const auto fill = [](Stage& stage) {
+		for (int i = 0; i < 24; ++i) {
+			const auto mesh = stage.registry.mesh(stage.asset(), 1, model(plain(64, 64, std::uint16_t(0x1234 * (i + 1)))));
+			stage.frame.objects.push_back(at(EntityId(10 + i), mesh, i % 8 * 1.5 - 6, 0.5, i / 8 * 2.0 - 2));
+		}
+		for (int i = 0; i < 6; ++i) { // A picture and a material of its own, not in the model.
+			auto cube = at(EntityId(50 + i), builtin_cube, i * 2.0 - 5, 0.5, 5);
+			const auto picture = stage.registry.texture(stage.asset(), 1, plain(64, 64, std::uint16_t(0x2345 * (i + 1))));
+			if (i % 2) cube.surface.texture = picture;
+			else {
+				MaterialDesc desc;
+				desc.base_color_map = picture;
+				cube.material = stage.registry.material(stage.asset(), desc);
+			}
+			stage.frame.objects.push_back(cube);
+		}
+	};
+	const auto screen = [](Stage& stage) {
+		ImGui::GetIO().DisplaySize = {float(width), float(height)};
+		ImGui::NewFrame();
+		ImGui::GetForegroundDrawList()->AddRectFilled({0, 0}, ImGui::GetIO().DisplaySize, IM_COL32(200, 30, 90, 255));
+		ImGui::Render();
+		return stage.renderer.render_ui(ImGui::GetDrawData(), width, height);
+	};
+	Pixels at_once;
+	{
+		Stage stage;
+		fill(stage);
+		at_once = stage.picture();
+	}
+	Stage stage;
+	fill(stage);
+	int steps = 0, shown = 0;
+	double reached = 0;
+	for (; reached < 1 && steps < 5000; ++steps) {
+		const double now = stage.renderer.prepare(stage.frame, stage.registry, std::chrono::nanoseconds(1));
+		ENGINE_CHECK(now >= reached && now <= 1);
+		reached = now;
+		shown += screen(stage);
+		if (reached < 1) Sleep(1);
+	}
+	ENGINE_CHECK(reached == 1);
+	ENGINE_CHECK(steps > 8); // The sky, and then three pictures or meshes at a time.
+	ENGINE_CHECK(shown > 0);
+	const auto before = stage.renderer.stats();
+	ENGINE_CHECK(before.texture_bytes >= 30u * 64 * 64 * 4);
+	const auto drawn = stage.picture();
+	const auto after = stage.renderer.stats();
+	ENGINE_CHECK_EQ(before.texture_bytes, after.texture_bytes);
+	ENGINE_CHECK_EQ(before.mesh_bytes, after.mesh_bytes);
+	const auto found = compare(at_once, drawn);
+	if (!same(found)) engine::test::report_failure(__FILE__, __LINE__, text(found));
+	// Again, all of it there: one call.
+	ENGINE_CHECK(stage.renderer.prepare(stage.frame, stage.registry, std::chrono::seconds(1)) == 1);
+	// The UI alone, without the scene that was drawn before it showing anywhere.
+	ENGINE_CHECK(screen(stage));
+	Pixels alone;
+	for (int tries = 0; alone.empty() && tries < 100; ++tries) alone = stage.renderer.readback_ui(width, height);
+	ENGINE_REQUIRE(alone.size() == std::size_t(width) * height * 4);
+	const auto middle = (std::size_t(height / 2) * width + width / 2) * 4;
+	ENGINE_CHECK(std::abs(int(alone[middle]) - 200) < 4 && std::abs(int(alone[middle + 1]) - 30) < 4 && std::abs(int(alone[middle + 2]) - 90) < 4);
+	ENGINE_CHECK(stage.renderer.take_issues().empty());
+}
+
 #ifdef GAMEENGINE_TEST_HAS_PLAY_HUD
+// The loading screen as each host draws it. With GAMEENGINE_TEST_LOADING_PICTURES naming a folder its pictures are kept, at a
+// PC's size and at the phone's.
+ENGINE_TEST(the_loading_screen_is_drawn_at_a_pcs_size_and_a_phones)
+{
+	std::string folder(1024, '\0');
+	const auto length = GetEnvironmentVariableA("GAMEENGINE_TEST_LOADING_PICTURES", folder.data(), DWORD(folder.size()));
+	folder.resize(length < folder.size() ? length : 0);
+	Stage stage;
+	ImGui::GetIO().Fonts->AddFontDefaultVector(); // As the hosts have it.
+	struct Size {
+		unsigned wide, high;
+		float unit;
+	};
+	for (const auto& [wide, high, unit] : {Size{1920, 1080, 1.2f}, Size{1640, 720, 2.0f}}) {
+		std::size_t before = 0;
+		for (const double fraction : {0.0, 0.4, 1.0}) {
+			Pixels pixels;
+			for (int tries = 0; pixels.empty() && tries < 100; ++tries) {
+				ImGui::GetIO().DisplaySize = {float(wide), float(high)};
+				ImGui::NewFrame();
+				player::hud_loading(ImGui::GetForegroundDrawList(), {0, 0}, ImGui::GetIO().DisplaySize, unit, "Full Room", fraction);
+				ImGui::Render();
+				if (stage.renderer.render_ui(ImGui::GetDrawData(), wide, high)) pixels = stage.renderer.readback_ui(wide, high);
+			}
+			ENGINE_REQUIRE(pixels.size() == std::size_t(wide) * high * 4);
+			std::size_t bar = 0, letters = 0;
+			for (std::size_t p = 0; p < pixels.size(); p += 4) {
+				bar += pixels[p] > 240 && pixels[p + 1] > 190 && pixels[p + 1] < 220 && pixels[p + 2] < 110;
+				letters += pixels[p] > 200 && pixels[p + 1] > 200 && pixels[p + 2] > 200;
+			}
+			ENGINE_CHECK(bar > before && letters > 200);
+			before = bar;
+			ENGINE_CHECK(pixels[0] < 40 && pixels[1] < 40 && pixels[2] < 40);
+			if (!folder.empty()) {
+				std::ofstream out(std::filesystem::path(folder) / ("loading_" + std::to_string(wide) + "x" + std::to_string(high) + "_" + std::to_string(int(fraction * 100)) + ".ppm"), std::ios::binary);
+				out << "P6\n" << wide << ' ' << high << "\n255\n";
+				for (std::size_t p = 0; p < pixels.size(); p += 4) out.write(reinterpret_cast<const char*>(pixels.data() + p), 3);
+			}
+		}
+	}
+}
+
 ENGINE_TEST(why_a_game_cannot_start_is_on_the_screen)
 {
 	// What both Android hosts draw when there is no game: the message over an empty scene, first thing on a new renderer.

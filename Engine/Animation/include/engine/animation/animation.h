@@ -10,6 +10,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -59,14 +60,18 @@ class CharacterRig; // character_rig.h
 // spherical interpolation: keys are added where ozz's normalized lerp would lag it. Immutable once built.
 class ClipSet {
 public:
-	// Fails when no joint name of the source skeleton is in the rig, or a clip cannot be built (keys out of order).
+	// Fails when no joint name of the source skeleton is in the rig, or a clip cannot be built (keys out of order, or
+	// released: AssetDatabase::release_clip_keys). `layered` says by name which clips also get the animation of what they
+	// add to a pose, as large as the clip itself (Milestone 14, slice 6c); null: all. The others can be layered too: the
+	// difference is then taken as they play, within some 1e-4 of the same pose.
 	static Result<std::shared_ptr<const ClipSet>> build(std::shared_ptr<const Rig> rig, const assets::MeshSkin& source,
-		std::span<const assets::AnimationClip> clips);
+		std::span<const assets::AnimationClip> clips, const std::function<bool(std::string_view)>& layered = {});
 	~ClipSet();
 	ClipSet(const ClipSet&) = delete;
 	ClipSet& operator=(const ClipSet&) = delete;
 
 	[[nodiscard]] std::size_t size() const noexcept;
+	[[nodiscard]] std::size_t byte_size() const noexcept; // What the built animations take.
 	[[nodiscard]] const std::string& name(std::size_t clip) const;
 	[[nodiscard]] double duration(std::size_t clip) const; // Seconds; 0 for a single pose.
 	[[nodiscard]] std::optional<std::size_t> find(std::string_view name) const;

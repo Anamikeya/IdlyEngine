@@ -173,6 +173,13 @@ public:
 	Result<void> reload(AssetId id);
 	// Drops cached data nobody outside the database references. Returns how many entries were freed.
 	std::size_t unload_unused();
+	// Frees the keys of a cached model's clips, which take several times what is built from them (Milestone 14, slice 6c).
+	// The model stays the same data, for whoever holds it: its clips keep their names and durations, with no tracks and
+	// AnimationClip::keys_released set. For a host that built what it plays from them, on the owner thread, with nothing
+	// reading the tracks. Returns the bytes freed: 0 for a model not in the cache or with no keys.
+	std::size_t release_clip_keys(AssetId id);
+	// The model read from its file again, beside the cached one, which stays as it is: for keys that were released.
+	Result<std::shared_ptr<const MeshData>> read_mesh_again(AssetId id) const;
 	[[nodiscard]] std::size_t cached_count() const noexcept;
 	// Adds the models, textures and environments in the cache to a count (Milestone 14, slice 0).
 	void count_held(HeldBytes& bytes) const;

@@ -34,6 +34,18 @@ void hud_problem(ImDrawList *draw, ImVec2 origin, ImVec2 size, float unit, const
     const auto extent = ImGui::GetFont()->CalcTextSizeA(letters, FLT_MAX, wide, problem);
     draw->AddText(ImGui::GetFont(), letters, {x - extent.x / 2, y - 20 * unit}, IM_COL32(190, 200, 214, 255), problem, nullptr, wide);
 }
+void hud_loading(ImDrawList *draw, ImVec2 origin, ImVec2 size, float unit, const char *name, double fraction) {
+    const float x = origin.x + size.x / 2, y = origin.y + size.y / 2;
+    draw->AddRectFilled(origin, {origin.x + size.x, origin.y + size.y}, IM_COL32(12, 14, 20, 255));
+    hud_centered(draw, {x, y - 34 * unit}, 40 * unit, IM_COL32(240, 244, 250, 255), name, size.x * 0.9f);
+    const float wide = std::min(420 * unit, size.x * 0.6f), high = 8 * unit, round = high / 2;
+    const ImVec2 low{x - wide / 2, y + 22 * unit};
+    draw->AddRectFilled(low, {low.x + wide, low.y + high}, IM_COL32(44, 52, 66, 255), round);
+    // From the first moment as wide as it is high, so that it reads as a bar that has begun.
+    const float full = std::max(high, wide * float(std::clamp(fraction, 0.0, 1.0)));
+    draw->AddRectFilled(low, {low.x + full, low.y + high}, IM_COL32(255, 205, 90, 255), round);
+    hud_centered(draw, {x, low.y + high + 22 * unit}, 16 * unit, IM_COL32(190, 200, 214, 255), "Loading");
+}
 std::string hud_key(const gameplay::InputBindings &bindings, std::string_view action, bool gamepad) {
     const auto index = bindings.action_index(action);
     if (!index) return {};

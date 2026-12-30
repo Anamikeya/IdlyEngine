@@ -1399,6 +1399,30 @@ Built and tested on the PC. **The phone was not connected** (looked for at the s
 - **Without the line nothing changed:** seven captures by slice 1c's player and by this one, not one pixel different; the three games' packs have slice 0's SHA-256.
 - **Not tried:** everything on the phone; an AMD or Intel card. The phone's line for interactions has no app or scene yet that could measure it (slice 7 has the first).
 
+### Slice 6c, 2026-12-30: loading in steps
+
+Built and tested on the PC. **The phone was not connected** (looked for at the start, in the middle and at the end), so the time to the first picture and the longest stop there are pending. Numbers, raw logs, pictures and the steps for the phone: `docs/evidence/m14-loading/README.md`.
+
+- **The row's targets** (Ryzen 7 5800X, RTX 3080, 1080p, other programs at 6 to 19 % of the processor):
+  - No frame over 100 ms while the full room loads: **met in 58 of 60 runs, missed in two** by a single picture each, of 219 and 187 ms; the median run's longest is 69 ms, compressed 50. A series before the review's changes had one of 60, with 239 ms. These look like the driver's first `SwapBuffers`, which takes 100 to 280 ms, falling on a later picture: only the runs with such a picture had their first one early. That is not proven, as none of them was taken apart, and two of the long times were inside our own step that gives assets to the GPU and waits for the driver.
+  - Headless JSON as before: yes, the three games' references byte for byte, and the same after loading in 1, 7 or 40 steps.
+  - The mannequin's clips: **8.48 MiB less** (at least 5), counted.
+  - On the phone, from Play to playing in 10 s and no stop over 500 ms: **pending: phone not connected**.
+- **Beside the target:** the Physics Shooter has one picture of about 160 ms in every run, for one model with five PNGs of 2048, and a scene of four such models has five of 150 to 200. An asset is the smallest step. On the phone such a model would take longer still; compressed textures should take most of it away, as in the full room, but that was not measured for this game.
+- **The start:** the loading screen after 0.5 s, the full room after 3.2 s (compressed 1.8). Before, the window showed nothing for 2.7 s (1.7): loading takes 0.15 to 0.46 s longer now.
+- **Built:** `content_loading.*` in `Engine/Runtime` (lists a scene's assets and loads them for a time); `Loading::InSteps` in `PlayerGame`, used by the player and the Android host; `prepare()` and `render_ui()` in the renderer; `hud_loading()`; `LoadingLog`, whose lines are in the perf log and as a sentence in the player's log and logcat.
+- **Settled where the design left room:**
+  - Loading does not end with the last file but when the scene is on the graphics card, its shaders compiled: else the first frame would stand for all of that. So after Home the phone shows the bar as well, where it stood still before.
+  - 2.11 wants the additive build of a clip "only when used". Taking the difference while playing instead changed poses by up to 7e-5, which a test holds to 1e-6. So it is built for the clips the game itself layers (those with "hit" in the name, `src/clip_names.h`, which the flinch is found by too), and any other that is layered takes the difference then. **The editor shares this:** the Animation panel's Layer button takes the difference while playing for every clip without "hit", and may show it up to 7e-5 off the game's own way of building it. The saving is 8.48 MiB, more than the 5.5 computed.
+  - The keys go only in a player. The editor keeps them.
+  - A scene a script asks for is read at once and refused as before; the old run stays, standing still, until the new one starts, and goes on if it cannot. Both scenes' assets are in memory for that moment, as they were before. The loading screen comes only after a quarter of a second.
+  - The time loading took is not played, no choice is offered meanwhile, and losing the window then pauses the game.
+  - Pictures of pages are still read when somebody reads the page.
+  - Dead Signal does not use `PlayerGame` and loads as before.
+- **Mended after the review:** a scene that names no material, effect or object file was not loaded in steps at all (one picture of 666 ms with four models; now one step a model); pictures of the loading screen counted as frames of the game in a `--perf-log` without `--perf-run`; a scene that could not start was logged as "Loaded".
+- **Tests:** 18 more (`player_tests` 8, `runtime_tests` 5, `animation_tests` 2, `instanced_drawing_tests` 2, `headless_tests` 1); all 1860 pass. No compiler warning on Windows or Android. Of 6 faults put in on purpose 4 were noticed at once, a fifth since a test was made stricter; the sixth was code that did nothing, and is gone.
+- **Not tried:** everything on the phone; a window that is shown; an AMD or Intel card.
+
 **Not checked while drafting:** everything marked reasoned; the seat, grip and point numbers of the examples (only the drawer's reach was worked out from the clips); the
 encoder's speed and quality; what is really inside the paid clip libraries, and whether the second library's joints have our mannequin's names; and
 the lines Milestone 13's debugger is changing now. (Slice 0 has since measured which formats the phone and the PC offer, what the outline costs on the phone and how much memory one app may use there, and slice 1b where the lean of `PickUp_Table` is: above.)

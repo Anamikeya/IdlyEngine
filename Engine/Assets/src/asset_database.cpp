@@ -151,7 +151,8 @@ struct AssetDatabase::Impl {
 		if (!mesh) {
 			return mesh.error();
 		}
-		return std::make_shared<const MeshData>(std::move(mesh.value()));
+		// Not made as const: release_clip_keys() frees part of it later.
+		return std::shared_ptr<const MeshData>(std::make_shared<MeshData>(std::move(mesh.value())));
 	}
 
 	// A picture that packing took out of an asset, by its file in the pack. Read when it is drawn, not here.
@@ -1335,6 +1336,30 @@ std::size_t AssetDatabase::unload_unused()
 	return freed;
 }
 
+std::size_t AssetDatabase::release_clip_keys(AssetId id)
+{
+	const auto it = impl_->by_id.find(id);
+	if (it == impl_->by_id.end() || !it->second.mesh) {
+		return 0;
+	}
+	const std::size_t before = byte_size(*it->second.mesh);
+	// import_mesh() made it, and not as const; what is read of a model elsewhere is not changed here.
+	for (auto& clip : const_cast<MeshData&>(*it->second.mesh).clips) {
+		clip.keys_released = true;
+		std::vector<JointTrack>().swap(clip.tracks);
+	}
+	return before - byte_size(*it->second.mesh);
+}
+
+Result<std::shared_ptr<const MeshData>> AssetDatabase::read_mesh_again(AssetId id) const
+{
+	const auto it = impl_->by_id.find(id);
+	if (it == impl_->by_id.end() || it->second.meta.type != AssetType::Mesh) {
+		return fail(ErrorCode::NotFound, "no model has the id " + to_string(id));
+	}
+	return impl_->import_mesh(it->second.meta);
+}
+
 std::size_t AssetDatabase::cached_count() const noexcept
 {
 	return static_cast<std::size_t>(
@@ -1395,7 +1420,7 @@ Result<PreparedImport> prepare_import(const fs::path& source, const ImportLimits
 		if (!mesh) {
 			return failed(mesh.error());
 		}
-		prepared.mesh = std::make_shared<const MeshData>(std::move(mesh.value()));
+		prepared.mesh = std::shared_ptr<const MeshData>(std::make_shared<MeshData>(std::move(mesh.value()))); // As import_mesh().
 		break;
 	}
 	case AssetType::Material: {

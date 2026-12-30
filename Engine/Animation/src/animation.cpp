@@ -345,6 +345,7 @@ struct ClipSet::Impl {
 	struct Clip {
 		std::string name;
 		double duration = 0;
+		// `additive`: what the clip adds to a pose, for the clips build() was asked to make it for; else null.
 		ozz::unique_ptr<ozz::animation::Animation> animation, additive;
 	};
 	std::shared_ptr<const Rig> rig;
@@ -357,7 +358,7 @@ ClipSet::ClipSet(std::unique_ptr<Impl> impl) noexcept : impl_(std::move(impl)) {
 ClipSet::~ClipSet() = default;
 
 Result<std::shared_ptr<const ClipSet>> ClipSet::build(std::shared_ptr<const Rig> rig, const assets::MeshSkin& source,
-	std::span<const assets::AnimationClip> clips)
+	std::span<const assets::AnimationClip> clips, const std::function<bool(std::string_view)>& layered)
 {
 	if (!rig) {
 		return fail(ErrorCode::InvalidArgument, "clips need a skeleton to play on");
@@ -383,6 +384,9 @@ Result<std::shared_ptr<const ClipSet>> ClipSet::build(std::shared_ptr<const Rig>
 	}
 	impl->rig = rig;
 	for (const auto& clip : clips) {
+		if (clip.keys_released) {
+			return fail(ErrorCode::InvalidState, "the keys of clip '" + clip.name + "' are no longer in memory");
+		}
 		if (!std::isfinite(clip.duration) || clip.duration < 0) {
 			return fail(ErrorCode::InvalidArgument, "clip '" + clip.name + "' has no valid duration");
 		}
@@ -421,13 +425,16 @@ Result<std::shared_ptr<const ClipSet>> ClipSet::build(std::shared_ptr<const Rig>
 		if (!raw.Validate()) {
 			return fail(ErrorCode::InvalidArgument, "clip '" + clip.name + "' has keys out of order or outside its duration");
 		}
-		offline::RawAnimation delta;
 		Impl::Clip built;
 		built.name = clip.name;
 		built.duration = double(clip.duration);
 		built.animation = offline::AnimationBuilder()(raw);
-		if (!built.animation || !offline::AdditiveAnimationBuilder()(raw, &delta) ||
-			!(built.additive = offline::AnimationBuilder()(delta))) {
+		bool made = built.animation != nullptr;
+		if (made && (!layered || layered(clip.name))) {
+			offline::RawAnimation delta;
+			made = offline::AdditiveAnimationBuilder()(raw, &delta) && (built.additive = offline::AnimationBuilder()(delta));
+		}
+		if (!made) {
 			return fail(ErrorCode::InvalidArgument, "clip '" + clip.name + "' cannot be built");
 		}
 		if (!impl->by_name.emplace(clip.name, impl->clips.size()).second) {
@@ -439,6 +446,14 @@ Result<std::shared_ptr<const ClipSet>> ClipSet::build(std::shared_ptr<const Rig>
 }
 
 std::size_t ClipSet::size() const noexcept { return impl_->clips.size(); }
+std::size_t ClipSet::byte_size() const noexcept
+{
+	std::size_t bytes = 0;
+	for (const auto& clip : impl_->clips) {
+		bytes += clip.animation->size() + (clip.additive ? clip.additive->size() : 0);
+	}
+	return bytes;
+}
 const std::string& ClipSet::name(std::size_t clip) const { return impl_->clips.at(clip).name; }
 double ClipSet::duration(std::size_t clip) const { return impl_->clips.at(clip).duration; }
 std::optional<std::size_t> ClipSet::find(std::string_view name) const
@@ -537,11 +552,14 @@ struct Chain {
 
 struct Buffers {
 	ozz::vector<ozz::math::SoaTransform> current, previous, layered, blended;
+	// The first pose of the layered clip, which its motion is counted from, and which clip that is.
+	ozz::vector<ozz::math::SoaTransform> layered_start;
+	int layered_start_of = -1;
 	ozz::vector<ozz::math::Float4x4> models;
 	ozz::animation::SamplingJob::Context current_context, previous_context, layered_context;
 	explicit Buffers(const ozz::animation::Skeleton& skeleton)
-		: current(static_cast<std::size_t>(skeleton.num_soa_joints())), previous(current.size()), layered(current.size()),
-		  blended(current.size()), models(static_cast<std::size_t>(skeleton.num_joints())),
+		: current(static_cast<std::size_t>(skeleton.num_soa_joints())), previous(current.size()), layered(current.size()), blended(current.size()),
+		  layered_start(current.size()), models(static_cast<std::size_t>(skeleton.num_joints())),
 		  current_context(skeleton.num_joints()), previous_context(skeleton.num_joints()), layered_context(skeleton.num_joints())
 	{
 	}
@@ -1348,14 +1366,44 @@ struct AnimationSystem::Impl {
 		inst.dirty = true;
 	}
 
-	static void sample(const Instance& inst, int clip, double time, bool additive,
+	// The layered clip as what it adds to a pose: its motion since its own first pose. From the animation of these
+	// differences where one was built; else they are taken here, which gives the same but for the rounding of the built
+	// keys (some 1e-4), as blending two keys and taking the difference can be done in either order.
+	static void sample_layered(const Instance& inst)
+	{
+		auto& b = *inst.buffers;
+		const auto& l = inst.layered;
+		if (const auto* additive = set_of(inst).clips[static_cast<std::size_t>(l.clip)].additive.get()) {
+			sample(*additive, clip_duration(inst, l.clip), l.time, b.layered_context, b.layered);
+			return;
+		}
+		if (b.layered_start_of != l.clip) {
+			sample(inst, l.clip, 0, b.layered_context, b.layered_start);
+			b.layered_start_of = l.clip;
+		}
+		sample(inst, l.clip, l.time, b.layered_context, b.layered);
+		for (std::size_t i = 0; i < b.layered.size(); ++i) {
+			auto& to = b.layered[i];
+			const auto& from = b.layered_start[i];
+			to.translation = to.translation - from.translation;
+			to.rotation = Conjugate(from.rotation) * to.rotation;
+			to.scale = to.scale / from.scale;
+		}
+	}
+
+	static void sample(const Instance& inst, int clip, double time,
 		ozz::animation::SamplingJob::Context& context, ozz::vector<ozz::math::SoaTransform>& out)
 	{
 		const auto& c = set_of(inst).clips[static_cast<std::size_t>(clip)];
+		sample(*c.animation, c.duration, time, context, out);
+	}
+	static void sample(const ozz::animation::Animation& animation, double duration, double time,
+		ozz::animation::SamplingJob::Context& context, ozz::vector<ozz::math::SoaTransform>& out)
+	{
 		ozz::animation::SamplingJob job;
-		job.animation = additive ? c.additive.get() : c.animation.get();
+		job.animation = &animation;
 		job.context = &context;
-		job.ratio = c.duration > 0 ? static_cast<float>(std::clamp(time / c.duration, 0.0, 1.0)) : 0.0f;
+		job.ratio = duration > 0 ? static_cast<float>(std::clamp(time / duration, 0.0, 1.0)) : 0.0f;
 		job.output = ozz::make_span(out);
 		(void)job.Run();
 	}
@@ -1374,20 +1422,20 @@ struct AnimationSystem::Impl {
 		} else {
 			const double w = inst.fade > 0 ? std::clamp(inst.fade_elapsed / inst.fade, 0.0, 1.0) : 1.0;
 			if (inst.current.clip >= 0) {
-				sample(inst, inst.current.clip, inst.current.time, false, b.current_context, b.current);
+				sample(inst, inst.current.clip, inst.current.time, b.current_context, b.current);
 				layers[count].transform = ozz::make_span(std::as_const(b.current));
 			} else {
 				layers[count].transform = skeleton.joint_rest_poses();
 			}
 			layers[count++].weight = static_cast<float>(w);
 			if (inst.fade > 0 && inst.previous.clip >= 0) {
-				sample(inst, inst.previous.clip, inst.previous.time, false, b.previous_context, b.previous);
+				sample(inst, inst.previous.clip, inst.previous.time, b.previous_context, b.previous);
 				layers[count].transform = ozz::make_span(std::as_const(b.previous));
 				layers[count++].weight = static_cast<float>(1 - w);
 			}
 		}
 		if (const auto& l = inst.layered; l.clip >= 0) {
-			sample(inst, l.clip, l.time, true, b.layered_context, b.layered);
+			sample_layered(inst);
 			additive[0].transform = ozz::make_span(std::as_const(b.layered));
 			additive[0].weight = static_cast<float>(l.weight * layered_envelope(inst, clip_duration(inst, l.clip)));
 			additive_count = 1;
@@ -1439,7 +1487,7 @@ struct AnimationSystem::Impl {
 			std::vector<LocalJoint> shown;
 			for (auto& e : layer.stack) {
 				auto& pose = inst.layer_pose;
-				sample(inst, e.clip, e.time, false, e.slot->context, e.slot->locals);
+				sample(inst, e.clip, e.time, e.slot->context, e.slot->locals);
 				unpack(rig, ozz::make_span(std::as_const(e.slot->locals)), pose);
 				if (e.mirrored) {
 					inst.mirror_pose.resize(pose.size());
@@ -1603,7 +1651,7 @@ struct AnimationSystem::Impl {
 					inst.slots.push_back(std::make_unique<Slot>(skeleton));
 				}
 				auto& s = *inst.slots[slot++];
-				sample(inst, clip, e.times[ref.point], false, s.context, s.locals);
+				sample(inst, clip, e.times[ref.point], s.context, s.locals);
 				layer.transform = ozz::make_span(std::as_const(s.locals));
 			}
 			out.push_back(layer);
@@ -2039,6 +2087,7 @@ Result<void> AnimationSystem::play_layered(std::uint64_t entity, std::string_vie
 		return fail(ErrorCode::InvalidArgument, "a layered clip needs a weight within [0, 1] and a blend of 0 to 10 seconds");
 	}
 	inst->layered = Layered{static_cast<int>(*found), 0, weight, blend_seconds, true};
+	inst->buffers->layered_start_of = -1; // Its clips may be others than when one was layered last.
 	inst->dirty = true;
 	return {};
 }

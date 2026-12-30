@@ -65,7 +65,7 @@ ENGINE_TEST(a_hidden_timed_run_draws_1080p_and_shows_no_window)
 	Watch watch;
 	const auto run = engine::test::run_child(fs::path(ENGINE_PLAYER_EXE).wstring(),
 		{L"--project", (fs::path(GAMEENGINE_SAMPLES_DIR) / "PhysicsShooter").wstring(), L"--user-dir", (folder / "user").wstring(), L"--hidden",
-			L"--perf-run", L"20", L"--perf-ticks", L"60", L"--perf-log", log.wstring()}, {}, [&] { watch.look(); }, 50000, &watch.pid);
+			L"--perf-run", L"20", L"--perf-ticks", L"60", L"--perf-log", log.wstring(), L"--capture-dir", (folder / "captures").wstring()}, {}, [&] { watch.look(); }, 50000, &watch.pid);
 	ENGINE_REQUIRE(run.started);
 	ENGINE_CHECK(!run.timed_out);
 	if (run.exit_code != 0) engine::test::report_failure(__FILE__, __LINE__, "The player exited with " + std::to_string(run.exit_code) + ": " + run.err);
@@ -100,6 +100,19 @@ ENGINE_TEST(a_hidden_timed_run_draws_1080p_and_shows_no_window)
 	ENGINE_REQUIRE(fields.contains("play_start_ms") && fields.contains("play_first_frame_ms"));
 	ENGINE_CHECK(std::stod(fields["play_start_ms"]) > 0);
 	ENGINE_CHECK(std::stod(fields["play_first_frame_ms"]) >= std::stod(fields["play_start_ms"]));
+	// Milestone 14, slice 6c: loaded in steps, with pictures of a loading screen before the game's first. How long they stood is
+	// measured, not judged here.
+	for (const char* key : {"loading_first_picture_ms", "loading_game_picture_ms", "loading_pictures", "loading_longest_ms", "loading_over_100ms", "loading_over_500ms", "loading_picture_ms"})
+		if (!fields.contains(key)) engine::test::report_failure(__FILE__, __LINE__, std::string("the perf log has no ") + key);
+	ENGINE_REQUIRE(fields.contains("loading_pictures") && fields.contains("loading_game_picture_ms"));
+	ENGINE_CHECK(std::stoi(fields["loading_pictures"]) >= 3);
+	ENGINE_CHECK(std::stod(fields["loading_first_picture_ms"]) < std::stod(fields["loading_game_picture_ms"]));
+	// One of them is kept, whole and of the window's size: a PNG says it in its first 24 bytes.
+	const auto png = text_of(folder / "captures" / "loading.png");
+	ENGINE_REQUIRE(png.size() > 1000);
+	ENGINE_CHECK(png.starts_with("\x89PNG\r\n\x1a\n"));
+	ENGINE_CHECK(png.substr(16, 8) == std::string("\0\0\x07\x80\0\0\x04\x38", 8)); // 1920 x 1080
+	ENGINE_CHECK(png.substr(png.size() - 8, 4) == "IEND");
 	fs::remove_all(folder);
 }
 

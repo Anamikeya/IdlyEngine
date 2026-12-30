@@ -1,9 +1,9 @@
 #include <engine/runtime/play_session.h>
+#include "clip_names.h"
 #include "interaction_figures.h"
 #include "matrix_tools.h"
 #include <engine/assets/importers.h>
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <iterator>
 #include <stdexcept>
@@ -14,9 +14,6 @@ using detail::widen;
 namespace {
 const commands::Context play_context{"play-session", 3};
 const commands::Context physics_context{"physics", 3};
-bool names(std::string_view clip, std::string_view part) {
-    return !std::ranges::search(clip, part, [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); }).empty();
-}
 }
 
 SimulationTiming SimulationTiming::since(const SimulationTiming &before) const {
@@ -679,7 +676,7 @@ void PlaySession::play_cue(EntityId id, gameplay::AnimationCue cue) {
     if (!record || !record->components.animator || !clips) return;
     // Walk is what the Animator plays; the others are found by name.
     std::string clip = cue == gameplay::AnimationCue::Walk ? record->components.animator->clip : std::string{};
-    const std::string_view part = cue == gameplay::AnimationCue::Idle ? "idle" : "hit";
+    const std::string_view part = cue == gameplay::AnimationCue::Idle ? std::string_view("idle") : flinch_word;
     // A clip whose name starts with the word first ("Idle_Loop" over "Crouch_Idle_Loop"), then any that has it.
     for (std::size_t i = 0; i < clips->size() && clip.empty(); ++i)
         if (names(std::string_view(clips->name(i)).substr(0, part.size()), part)) clip = clips->name(i);

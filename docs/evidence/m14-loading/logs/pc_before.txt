@@ -1,0 +1,10 @@
+before_slice_6c run 5 full_room startup_ms 2702.75
+before_slice_6c run 4 full_room startup_ms 2710.05
+before_slice_6c run 3 full_room startup_ms 2723.43
+before_slice_6c run 2 full_room startup_ms 2730.34
+before_slice_6c run 1 full_room startup_ms 2788.44
+before_slice_6c run 5 full_room_compressed startup_ms 1655.62
+before_slice_6c run 2 full_room_compressed startup_ms 1658.09
+before_slice_6c run 3 full_room_compressed startup_ms 1665.68
+before_slice_6c run 4 full_room_compressed startup_ms 1667.35
+before_slice_6c run 1 full_room_compressed startup_ms 1670.8

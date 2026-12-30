@@ -121,6 +121,36 @@ ENGINE_TEST(the_sample_played_twice_with_the_same_input_gives_the_same_json)
 	ENGINE_CHECK(!contains(state, ":\\\\") && !contains(state, "Samples"));
 }
 
+// Milestone 14, slice 6c: a window's game loads its scene in steps, a headless one at once. The game that follows is the same,
+// and the number of steps shows nowhere in it.
+ENGINE_TEST(a_game_loaded_in_steps_gives_the_same_json_however_many_they_were)
+{
+	const auto at_once = run_sample(150);
+	const auto text = file_text(recorded_input);
+	for (const int steps : {1, 7, 40}) {
+		auto files = open_game_folder(sample);
+		ENGINE_REQUIRE(static_cast<bool>(files));
+		auto opened = PlayerGame::open(std::move(files.value()), false, {}, Loading::InSteps);
+		ENGINE_REQUIRE(static_cast<bool>(opened));
+		auto& game = *opened.value();
+		int prepared = 0;
+		game.set_preparer([&](const renderer::Frame&, const renderer::ResourceRegistry&, std::chrono::nanoseconds) { return double(++prepared) / steps; });
+		int updates = 0;
+		for (; game.loading() && updates < 5000; ++updates) game.update(std::chrono::milliseconds(16));
+		ENGINE_REQUIRE(!game.loading());
+		ENGINE_CHECK_EQ(prepared, steps);
+		game.update(std::chrono::milliseconds(16)); // The time of the last step, which is not played.
+		ENGINE_CHECK(updates >= steps); // One that asks for more time is given it in the next update.
+		HeadlessOptions options;
+		options.ticks = 600;
+		options.state_every = 150;
+		options.input = parse_ok(text, options.ticks);
+		std::ostringstream lines;
+		ENGINE_REQUIRE(static_cast<bool>(run_headless(game, options, lines)));
+		ENGINE_CHECK(lines.str() == at_once);
+	}
+}
+
 ENGINE_TEST(state_lines_come_every_n_ticks_and_match_a_single_run)
 {
 	const auto every = run_sample(60);

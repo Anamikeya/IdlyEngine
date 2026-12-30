@@ -108,6 +108,11 @@ public:
     // Frees the CPU data of every asset not in `used`; a later reference loads it again. Returns how many were freed.
     std::size_t release_unused(const std::set<assets::AssetId> &used);
 
+    // Frees the keys the clips built so far were made from (Milestone 14, slice 6c): what plays them needs the built ones
+    // alone. A host that shows or plays models' clips itself, as the editor does, does not call this. Clips asked for later on
+    // another skeleton read the model's file again. Returns the bytes freed.
+    std::size_t release_clip_keys();
+
     // The main memory the decoded models, textures and environments take, of the catalogue's cache and the renderer's
     // copies, which mostly are the same data and count once (Milestone 14, slice 0).
     assets::HeldBytes held_bytes() const;

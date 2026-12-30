@@ -2142,6 +2142,112 @@ struct DesktopRenderer::Impl {
         view->setBloomOptions(bloom);
         applied_environment = e;
     }
+    // ---- Loading in steps (Milestone 14, slice 6c) ----
+    // How far prepare() is with the frame it was given: the sky and its light, then the objects one by one, then the shaders.
+    struct Preparing {
+        std::uint64_t scene = 0;
+        std::size_t objects = 0, next = 0;
+        bool lit = false;
+        std::chrono::steady_clock::time_point asked_at{};
+        std::shared_ptr<std::size_t> compiling = std::make_shared<std::size_t>(0); // Materials not ready yet.
+    };
+    std::optional<Preparing> preparing;
+    bool ui_shown_once = false;
+    std::map<const Material *, UserVariantFilterMask> compiled; // What was asked for already: a restart waits for nothing.
+    // Asks for the shaders the frame's surfaces are drawn with, which Filament then compiles beside the frames; without this
+    // the first picture waits for them all.
+    void compile_for(const FrameSnapshot &frame, const ResourceRegistry &registry) {
+        using Bit = UserVariantFilterBit;
+        UserVariantFilterMask wanted = 0;
+        bool skinned = false, plain = false, instanced = false;
+        std::array<bool, 3> modes{};
+        const auto uses = [&](MaterialHandle handle) {
+            const auto *desc = handle == builtin_lit ? nullptr : registry.find(handle);
+            modes[std::size_t(desc ? desc->alpha_mode : AlphaMode::Opaque)] = true;
+        };
+        for (const auto &object : frame.objects) {
+            uses(object.material);
+            for (const auto &slot : object.parts) uses(slot.material);
+            if (object.instances) instanced = true;
+            else if (!object.crowd) {
+                const auto mesh = registry.find(object.mesh);
+                (mesh && !mesh->skin.empty() ? skinned : plain) = true;
+            }
+        }
+        for (const auto &light : frame.lights) wanted |= UserVariantFilterMask(light.kind == LightKind::Directional ? Bit::DIRECTIONAL_LIGHTING : Bit::DYNAMIC_LIGHTING);
+        if (frame.environment.shadow_quality != ShadowQuality::Off && std::ranges::any_of(frame.lights, &RenderLight::cast_shadows)) wanted |= UserVariantFilterMask(Bit::SHADOW_RECEIVER);
+        if (skinned) wanted |= UserVariantFilterMask(Bit::SKINNING);
+        const auto ask = [&](Material *material) {
+            if (!material) return;
+            if (const auto known = compiled.find(material); known != compiled.end() && (known->second & wanted) == wanted) return;
+            compiled[material] |= wanted;
+            ++*preparing->compiling;
+            material->compile(Material::CompilerPriorityQueue::HIGH, wanted, nullptr, [left = preparing->compiling](Material *) { --*left; });
+        };
+        for (std::size_t mode = 0; mode < modes.size(); ++mode) {
+            if (!modes[mode]) continue;
+            if (plain || skinned) ask(pbr[mode]);
+            if (instanced) ask(pbr_instanced[mode]);
+        }
+        for (const auto &batch : frame.particles)
+            if (!batch.particles.empty()) { ask(particle_materials[std::size_t(batch.blend)]); break; }
+        engine->flush();
+    }
+    // The window's picture, or its UI without drawing the scene behind it again, into a target of its own.
+    std::vector<std::uint8_t> read_ui(unsigned width, unsigned height, bool scene_too);
+    double prepare(const FrameSnapshot &frame, const ResourceRegistry &registry, std::chrono::nanoseconds budget) {
+        // Longest anyone waits for shaders: a driver that never says it is done must not hold the game back.
+        constexpr auto longest_compile = std::chrono::seconds(20);
+        // Assets go to the driver in lots, and the lot before the last is waited for: so what is under way is known, and a step
+        // is no longer than it says, while this thread and the driver's still work side by side.
+        constexpr std::size_t lot = 3;
+        const auto from = std::chrono::steady_clock::now();
+        const auto over = [&] { return std::chrono::steady_clock::now() - from >= budget; };
+        if (!preparing || preparing->scene != frame.stamp.scene || preparing->objects != frame.objects.size()) {
+            preparing.emplace();
+            preparing->scene = frame.stamp.scene;
+            preparing->objects = frame.objects.size();
+        }
+        auto &at = *preparing;
+        const double parts = double(at.objects) + 20; // The sky and the shaders count as ten objects each.
+        const auto reached = [&] { return (double(at.next) + (at.lit ? 10 : 0)) / parts; };
+        std::set<uint32_t> used;
+        if (!at.lit) {
+            sync_environment(frame, registry);
+            for (const auto &batch : frame.particles) (void)image(batch.texture, assets::TextureUse::Color, registry, used);
+            compile_for(frame, registry); // First of all: they are made while the rest goes over.
+            at.asked_at = std::chrono::steady_clock::now();
+            engine->flushAndWait();
+            at.lit = true;
+            if (over()) return reached();
+        }
+        std::deque<Fence *> under_way;
+        const auto wait = [&](std::size_t most) {
+            for (; under_way.size() > most; under_way.pop_front()) Fence::waitAndDestroy(under_way.front());
+        };
+        std::size_t counted = meshes.size() + textures.size();
+        while (at.next < frame.objects.size()) {
+            const auto &object = frame.objects[at.next++];
+            if (const GpuMesh *gpu = geometry(object.mesh, registry)) {
+                if (object.instances && gpu->skinned()) gpu = &rested(object.mesh, registry);
+                for (std::size_t i = 0; i < gpu->parts.size(); ++i) (void)parameters(object, gpu->parts[i], std::uint32_t(i), registry, used);
+            }
+            if (const std::size_t have = meshes.size() + textures.size(); have - counted >= lot) {
+                counted = have;
+                under_way.push_back(engine->createFence());
+                engine->flush();
+                wait(1);
+                if (over()) {
+                    wait(0);
+                    return reached();
+                }
+            }
+        }
+        wait(0);
+        if (*at.compiling && std::chrono::steady_clock::now() - at.asked_at < longest_compile) return reached();
+        preparing.reset();
+        return 1;
+    }
 };
 DesktopRenderer::DesktopRenderer(void *window, const std::filesystem::path &materials) : impl_(std::make_unique<Impl>()) { impl_->init(window, materials); }
 DesktopRenderer::~DesktopRenderer() = default;
@@ -2337,6 +2443,20 @@ bool DesktopRenderer::render(const FrameSnapshot &frame, const ResourceRegistry 
     p.destroy_retired_thumbnails();
     return true;
 }
+double DesktopRenderer::prepare(const FrameSnapshot &frame, const ResourceRegistry &registry, std::chrono::nanoseconds budget) { return impl_->prepare(frame, registry, budget); }
+bool DesktopRenderer::render_ui(ImDrawData *data, unsigned width, unsigned height) {
+    auto &p = *impl_;
+    if (!width || !height) return false;
+    p.ui->update(data, width, height);
+    if (!p.renderer->beginFrame(p.swap)) return false;
+    p.renderer->render(p.ui->view());
+    p.renderer->endFrame();
+    p.end_stream_frame();
+    // The first picture is waited for, so that whoever times it knows when it was there: the PC's driver takes about 190 ms
+    // over the first SwapBuffers of a window (in 3 runs of 100 over a later one instead, docs/evidence/m14-loading/README.md).
+    if (!std::exchange(p.ui_shown_once, true)) p.engine->flushAndWait();
+    return true;
+}
 PictureBatch DesktopRenderer::time_pictures(const FrameSnapshot &frame, const ResourceRegistry &registry, ImDrawData *data, unsigned width, unsigned height, PicturePart part, unsigned count) {
     auto &p = *impl_;
     if (!width || !height || !p.target || !count) return {};
@@ -2411,18 +2531,20 @@ std::vector<std::uint8_t> DesktopRenderer::readback_viewport() {
     if (!done) return {};
     return pixels;
 }
-std::vector<std::uint8_t> DesktopRenderer::readback_with_ui(unsigned width, unsigned height) {
-    auto &p = *impl_;
+std::vector<std::uint8_t> DesktopRenderer::readback_with_ui(unsigned width, unsigned height) { return impl_->read_ui(width, height, true); }
+std::vector<std::uint8_t> DesktopRenderer::readback_ui(unsigned width, unsigned height) { return impl_->read_ui(width, height, false); }
+std::vector<std::uint8_t> DesktopRenderer::Impl::read_ui(unsigned width, unsigned height, bool scene_too) {
+    auto &p = *this;
     if (!p.target || !width || !height) return {};
     std::vector<uint8_t> pixels(static_cast<std::size_t>(width) * height * 4);
     std::atomic<bool> done = false;
     p.engine->flushAndWait();
     if (!p.renderer->beginFrame(p.swap)) return {};
-    auto *target = p.timed(p.timed_window, width, height, Texture::InternalFormat::RGBA8, false);
-    p.ui->view()->setRenderTarget(target);
-    p.draw_viewport();
+    auto *into = p.timed(p.timed_window, width, height, Texture::InternalFormat::RGBA8, false);
+    p.ui->view()->setRenderTarget(into);
+    if (scene_too) p.draw_viewport();
     p.renderer->render(p.ui->view());
-    p.renderer->readPixels(target, 0, 0, width, height, Texture::PixelBufferDescriptor(pixels.data(), pixels.size(),
+    p.renderer->readPixels(into, 0, 0, width, height, Texture::PixelBufferDescriptor(pixels.data(), pixels.size(),
         Texture::Format::RGBA, Texture::Type::UBYTE, [](void *, std::size_t, void *user) { static_cast<std::atomic<bool> *>(user)->store(true); }, &done));
     p.renderer->endFrame(); p.engine->flushAndWait();
     p.ui->view()->setRenderTarget(nullptr);

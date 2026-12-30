@@ -1,0 +1,300 @@
+# run 1: the rest of the PC took 8 % of the processor just before
+startup_ms 919.849
+loading_first_picture_ms 460.155
+loading_game_picture_ms 919.836
+loading_pictures 10
+loading_longest_ms 158.602
+loading_over_100ms 1
+loading_over_500ms 0
+loading_picture_ms 158.602 34.9803 42.4094 30.8829 36.045 33.922 55.4064 49.6504 16.269 1.5138 12.564 12.0761 2.0866 3.8618 2.2215 1.7584 2.149 1.7699 2.1717
+19:34:57.739 info   Loaded physics_shooter.scene in 907 ms: 54 assets in 11 steps, the longest 158 ms (reading); longest asset 156 ms, model models/WaterBottle.glb; the run started in 5 ms
+# run 2: the rest of the PC took 9 % of the processor just before
+startup_ms 905.365
+loading_first_picture_ms 445.768
+loading_game_picture_ms 905.349
+loading_pictures 9
+loading_longest_ms 159.039
+loading_over_100ms 1
+loading_over_500ms 0
+loading_picture_ms 159.039 37.3187 41.7356 30.8719 35.285 33.8876 57.205 46.0575 18.1806 0.6228 21.4648 2.5522 1.8936 4.0921 2.0326 1.8847 2.1426 3.9544
+19:35:27.816 info   Loaded physics_shooter.scene in 892 ms: 54 assets in 10 steps, the longest 159 ms (reading); longest asset 156 ms, model models/WaterBottle.glb; the run started in 5 ms
+# run 3: the rest of the PC took 12 % of the processor just before
+startup_ms 918.058
+loading_first_picture_ms 447.301
+loading_game_picture_ms 918.048
+loading_pictures 11
+loading_longest_ms 158.89
+loading_over_100ms 1
+loading_over_500ms 0
+loading_picture_ms 158.89 35.1715 41.9309 42.4761 35.2549 46.3523 33.1745 46.7563 16.3051 0.0997 14.3369 0.7215 15.9365 1.8112 2.2907 2.6233 4.0732 1.9578 1.9891 2.0491
+19:35:57.758 info   Loaded physics_shooter.scene in 890 ms: 54 assets in 12 steps, the longest 159 ms (reading); longest asset 156 ms, model models/WaterBottle.glb; the run started in 5 ms
+# run 4: the rest of the PC took 9 % of the processor just before
+startup_ms 900.143
+loading_first_picture_ms 436.923
+loading_game_picture_ms 900.118
+loading_pictures 9
+loading_longest_ms 158.722
+loading_over_100ms 1
+loading_over_500ms 0
+loading_picture_ms 158.722 38.1294 41.9548 42.3142 34.846 46.5187 32.2101 49.4336 19.0663 0.8174 19.4138 1.8531 1.9803 4.1031 0.4705 4.5612 1.9068 1.9514
+19:36:27.700 info   Loaded physics_shooter.scene in 887 ms: 54 assets in 10 steps, the longest 158 ms (reading); longest asset 156 ms, model models/WaterBottle.glb; the run started in 5 ms
+# run 5: the rest of the PC took 8 % of the processor just before
+startup_ms 910.948
+loading_first_picture_ms 448.825
+loading_game_picture_ms 910.921
+loading_pictures 9
+loading_longest_ms 158.274
+loading_over_100ms 1
+loading_over_500ms 0
+loading_picture_ms 158.274 35.4602 41.4882 30.3053 34.9657 34.6108 56.2491 50.5666 20.1754 0.7483 17.8005 2.8243 3.9035 1.9986 2.0332 1.9573 1.987 2.0013
+19:36:57.391 info   Loaded physics_shooter.scene in 897 ms: 54 assets in 10 steps, the longest 158 ms (reading); longest asset 156 ms, model models/WaterBottle.glb; the run started in 5 ms
+# run 6: the rest of the PC took 8 % of the processor just before
+startup_ms 916.507
+loading_first_picture_ms 441.485
+loading_game_picture_ms 916.496
+loading_pictures 11
+loading_longest_ms 159.227
+loading_over_100ms 1
+loading_over_500ms 0
+loading_picture_ms 159.227 34.9387 41.8115 30.8789 35.6381 34.6037 31.0674 72.7412 18.9257 0.0997 15.0793 0.5844 12.3658 4.0119 1.9751 2.0145 2.1484 3.874 0.3869 2.7265
+19:37:35.451 info   Loaded physics_shooter.scene in 904 ms: 54 assets in 19 steps, the longest 159 ms (reading); longest asset 157 ms, model models/WaterBottle.glb; the run started in 7 ms
+# run 7: the rest of the PC took 19 % of the processor just before
+startup_ms 926.992
+loading_first_picture_ms 451.238
+loading_game_picture_ms 926.978
+loading_pictures 11
+loading_longest_ms 162.464
+loading_over_100ms 1
+loading_over_500ms 0
+loading_picture_ms 162.464 35.9002 41.8265 30.5554 35.2715 34.0291 30.3594 68.5877 20.0671 0.2019 16.4766 0.5748 13.8336 2.0147 4.0235 0.4893 2.4841 1.9442 2.0286 2.0469
+19:38:13.275 info   Loaded physics_shooter.scene in 913 ms: 54 assets in 19 steps, the longest 162 ms (reading); longest asset 159 ms, model models/WaterBottle.glb; the run started in 6 ms
+# run 8: the rest of the PC took 9 % of the processor just before
+startup_ms 911.855
+loading_first_picture_ms 439.804
+loading_game_picture_ms 911.848
+loading_pictures 10
+loading_longest_ms 159.068
+loading_over_100ms 1
+loading_over_500ms 0
+loading_picture_ms 159.068 35.2065 42.1723 31.0525 35.635 34.1045 54.777 51.0819 15.8628 13.0826 2.638 12.2335 2.7819 1.8924 4.2849 2.2778 1.9158 2.4961 2.6122
+19:38:43.138 info   Loaded physics_shooter.scene in 893 ms: 54 assets in 14 steps, the longest 159 ms (reading); longest asset 156 ms, model models/WaterBottle.glb; the run started in 5 ms
+# run 9: the rest of the PC took 13 % of the processor just before
+startup_ms 902.284
+loading_first_picture_ms 440.957
+loading_game_picture_ms 902.253
+loading_pictures 9
+loading_longest_ms 162.961
+loading_over_100ms 1
+loading_over_500ms 0
+loading_picture_ms 162.961 37.5374 41.7802 30.6207 35.1017 34.1429 56.4605 43.3054 19.3862 1.4757 19.9465 1.854 4.2725 0.529 4.2544 0.8575 2.1864 3.9197
+19:39:37.237 info   Loaded physics_shooter.scene in 889 ms: 54 assets in 10 steps, the longest 163 ms (reading); longest asset 160 ms, model models/WaterBottle.glb; the run started in 5 ms
+# run 10: the rest of the PC took 10 % of the processor just before
+startup_ms 925.843
+loading_first_picture_ms 458.005
+loading_game_picture_ms 925.831
+loading_pictures 10
+loading_longest_ms 161.995
+loading_over_100ms 1
+loading_over_500ms 0
+loading_picture_ms 161.995 36.4711 43.1726 31.8992 37.5254 33.9868 56.501 48.6367 16.2079 1.4306 12.8093 12.0379 4.1955 2.8757 3.997 2.1156 1.7533 4.298 0.5901
+19:40:07.127 info   Loaded physics_shooter.scene in 913 ms: 54 assets in 11 steps, the longest 162 ms (reading); longest asset 159 ms, model models/WaterBottle.glb; the run started in 5 ms
+# run 11: the rest of the PC took 9 % of the processor just before
+startup_ms 913.539
+loading_first_picture_ms 448.667
+loading_game_picture_ms 913.523
+loading_pictures 9
+loading_longest_ms 159.36
+loading_over_100ms 1
+loading_over_500ms 0
+loading_picture_ms 159.36 35.3827 43.681 31.5177 35.8717 34.3378 60.8033 46.4558 17.4459 1.0975 21.9159 2.4824 2.0729 1.9522 3.9848 0.511 2.4836 1.9134
+19:40:37.032 info   Loaded physics_shooter.scene in 901 ms: 54 assets in 10 steps, the longest 159 ms (reading); longest asset 157 ms, model models/WaterBottle.glb; the run started in 5 ms
+# run 12: the rest of the PC took 10 % of the processor just before
+startup_ms 919.904
+loading_first_picture_ms 450.925
+loading_game_picture_ms 919.897
+loading_pictures 11
+loading_longest_ms 159.261
+loading_over_100ms 1
+loading_over_500ms 0
+loading_picture_ms 159.261 35.2123 41.8004 30.5308 35.3813 34.3753 56.0742 44.3015 15.7195 0.0977 16.2189 0.5825 12.5805 3.9358 1.941 2.0151 2.0353 4.0131 1.9433 2.0038
+19:41:07.056 info   Loaded physics_shooter.scene in 896 ms: 54 assets in 14 steps, the longest 159 ms (reading); longest asset 157 ms, model models/WaterBottle.glb; the run started in 5 ms
+# run 13: the rest of the PC took 8 % of the processor just before
+startup_ms 912.5
+loading_first_picture_ms 459.546
+loading_game_picture_ms 912.484
+loading_pictures 9
+loading_longest_ms 159.841
+loading_over_100ms 1
+loading_over_500ms 0
+loading_picture_ms 159.841 34.6966 41.708 30.7249 36.258 33.8439 56.9221 41.2917 17.6521 0.481 24.1624 4.5355 5.1577 4.3754 1.9139 2.1024 1.9053 2.165
+19:41:36.924 info   Loaded physics_shooter.scene in 899 ms: 54 assets in 10 steps, the longest 160 ms (reading); longest asset 157 ms, model models/WaterBottle.glb; the run started in 6 ms
+# run 14: the rest of the PC took 7 % of the processor just before
+startup_ms 911.877
+loading_first_picture_ms 442.127
+loading_game_picture_ms 911.87
+loading_pictures 11
+loading_longest_ms 158.934
+loading_over_100ms 1
+loading_over_500ms 0
+loading_picture_ms 158.934 37.133 41.948 30.7161 35.8648 33.7372 55.5548 44.3106 17.1603 0.0958 14.2872 0.4851 15.0954 5.2963 4.5409 3.1282 2.7078 3.9508 0.5034 2.4672
+19:42:06.928 info   Loaded physics_shooter.scene in 896 ms: 54 assets in 17 steps, the longest 159 ms (reading); longest asset 156 ms, model models/WaterBottle.glb; the run started in 6 ms
+# run 15: the rest of the PC took 7 % of the processor just before
+startup_ms 877.502
+loading_first_picture_ms 435.987
+loading_game_picture_ms 877.489
+loading_pictures 10
+loading_longest_ms 157.675
+loading_over_100ms 1
+loading_over_500ms 0
+loading_picture_ms 157.675 35.2253 41.5788 30.8962 35.2727 33.9813 55.524 33.5666 0.0967 17.6855 0.5118 12.4937 3.8134 1.9578 4.648 0.6534 2.3996 3.8978 0.5457
+19:42:36.757 info   Loaded physics_shooter.scene in 865 ms: 54 assets in 19 steps, the longest 157 ms (reading); longest asset 155 ms, model models/WaterBottle.glb; the run started in 5 ms
+# run 16: the rest of the PC took 8 % of the processor just before
+startup_ms 899.556
+loading_first_picture_ms 439.752
+loading_game_picture_ms 899.543
+loading_pictures 10
+loading_longest_ms 158.89
+loading_over_100ms 1
+loading_over_500ms 0
+loading_picture_ms 158.89 37.5521 41.714 30.3974 35.8172 34.0581 55.6542 48.4241 15.8343 1.4494 12.5784 14.1475 1.9318 2.0589 2.0389 3.9301 2.0054 2.5143 1.9258
+19:43:06.466 info   Loaded physics_shooter.scene in 887 ms: 54 assets in 11 steps, the longest 159 ms (reading); longest asset 156 ms, model models/WaterBottle.glb; the run started in 5 ms
+# run 17: the rest of the PC took 7 % of the processor just before
+startup_ms 920.609
+loading_first_picture_ms 445.916
+loading_game_picture_ms 920.601
+loading_pictures 11
+loading_longest_ms 158.487
+loading_over_100ms 1
+loading_over_500ms 0
+loading_picture_ms 158.487 34.9728 41.9701 30.9233 36.5178 35.4906 55.5567 48.574 17.6154 0.1232 14.4546 0.5021 13.3678 2.345 4.0202 2.3215 2.1439 1.9752 2.1589 2.1133
+19:43:36.137 info   Loaded physics_shooter.scene in 905 ms: 54 assets in 17 steps, the longest 158 ms (reading); longest asset 156 ms, model models/WaterBottle.glb; the run started in 5 ms
+# run 18: the rest of the PC took 8 % of the processor just before
+startup_ms 907.401
+loading_first_picture_ms 452.787
+loading_game_picture_ms 907.386
+loading_pictures 10
+loading_longest_ms 158.453
+loading_over_100ms 1
+loading_over_500ms 0
+loading_picture_ms 158.453 35.0684 42.2906 30.8656 34.7523 33.8731 55.6258 45.1371 17.1319 1.4015 12.4891 15.1225 3.0144 7.7177 2.4014 4.4514 0.5199 2.5881 1.9101
+19:44:05.918 info   Loaded physics_shooter.scene in 895 ms: 54 assets in 11 steps, the longest 158 ms (reading); longest asset 156 ms, model models/WaterBottle.glb; the run started in 5 ms
+# run 19: the rest of the PC took 8 % of the processor just before
+startup_ms 908.081
+loading_first_picture_ms 439.228
+loading_game_picture_ms 908.067
+loading_pictures 9
+loading_longest_ms 163.767
+loading_over_100ms 1
+loading_over_500ms 0
+loading_picture_ms 163.767 35.5157 41.9771 30.2417 35.8518 34.0929 56.6142 51.8952 18.8832 0.8651 19.5126 1.8572 4.0574 0.4162 2.7123 3.8526 0.5308 2.4803
+19:44:35.764 info   Loaded physics_shooter.scene in 895 ms: 54 assets in 10 steps, the longest 164 ms (reading); longest asset 161 ms, model models/WaterBottle.glb; the run started in 5 ms
+# run 20: the rest of the PC took 9 % of the processor just before
+startup_ms 913.093
+loading_first_picture_ms 439.623
+loading_game_picture_ms 913.087
+loading_pictures 11
+loading_longest_ms 161.949
+loading_over_100ms 1
+loading_over_500ms 0
+loading_picture_ms 161.949 35.8566 41.8082 30.5984 35.4469 33.8205 56.1621 49.2374 14.8859 0.1009 13.5973 0.4886 12.6226 1.9672 3.9816 2.0063 1.9952 2.0098 1.9733 1.9957
+19:45:05.689 info   Loaded physics_shooter.scene in 891 ms: 54 assets in 14 steps, the longest 162 ms (reading); longest asset 159 ms, model models/WaterBottle.glb; the run started in 5 ms
+# run 21: the rest of the PC took 7 % of the processor just before
+startup_ms 904.665
+loading_first_picture_ms 433.262
+loading_game_picture_ms 904.657
+loading_pictures 11
+loading_longest_ms 158.432
+loading_over_100ms 1
+loading_over_500ms 0
+loading_picture_ms 158.432 37.4959 42.4355 31.1797 36.5339 34.7669 56.6603 43.2694 16.0729 0.1016 14.4472 0.6051 12.5197 1.9762 3.9824 1.917 2.0689 3.9152 2.0134 1.9831
+19:45:35.368 info   Loaded physics_shooter.scene in 883 ms: 54 assets in 14 steps, the longest 158 ms (reading); longest asset 156 ms, model models/WaterBottle.glb; the run started in 5 ms
+# run 22: the rest of the PC took 8 % of the processor just before
+startup_ms 903.711
+loading_first_picture_ms 429.05
+loading_game_picture_ms 903.698
+loading_pictures 11
+loading_longest_ms 159.188
+loading_over_100ms 1
+loading_over_500ms 0
+loading_picture_ms 159.188 35.6964 41.8395 30.7932 35.3998 34.3094 57.0372 48.6298 16.7673 0.096 14.8918 0.5775 14.059 1.859 2.8974 1.9215 2.2282 3.7459 2.0022 1.9856
+19:46:05.024 info   Loaded physics_shooter.scene in 891 ms: 54 assets in 19 steps, the longest 159 ms (reading); longest asset 156 ms, model models/WaterBottle.glb; the run started in 5 ms
+# run 23: the rest of the PC took 10 % of the processor just before
+startup_ms 916.171
+loading_first_picture_ms 443.346
+loading_game_picture_ms 916.163
+loading_pictures 11
+loading_longest_ms 161.295
+loading_over_100ms 1
+loading_over_500ms 0
+loading_picture_ms 161.295 35.182 42.8037 30.3309 34.9512 33.8118 55.9421 47.538 16.5212 0.125 14.3162 0.5805 12.5929 3.8453 2.0734 2.0119 2.5267 2.0825 4.0814 0.476
+19:46:34.740 info   Loaded physics_shooter.scene in 895 ms: 54 assets in 14 steps, the longest 161 ms (reading); longest asset 159 ms, model models/WaterBottle.glb; the run started in 5 ms
+# run 24: the rest of the PC took 8 % of the processor just before
+startup_ms 897.335
+loading_first_picture_ms 444.314
+loading_game_picture_ms 897.323
+loading_pictures 10
+loading_longest_ms 158.326
+loading_over_100ms 1
+loading_over_500ms 0
+loading_picture_ms 158.326 35.5074 41.9493 31.234 35.5865 33.8062 55.8364 35.5577 10.5813 14.6246 0.5122 14.1586 0.4372 4.4275 2.1068 1.8721 3.957 0.3767 2.6806
+19:47:04.680 info   Loaded physics_shooter.scene in 884 ms: 54 assets in 18 steps, the longest 158 ms (reading); longest asset 156 ms, model models/WaterBottle.glb; the run started in 5 ms
+# run 25: the rest of the PC took 12 % of the processor just before
+startup_ms 928.264
+loading_first_picture_ms 451.255
+loading_game_picture_ms 928.257
+loading_pictures 11
+loading_longest_ms 159.217
+loading_over_100ms 1
+loading_over_500ms 0
+loading_picture_ms 159.217 37.9352 43.4679 30.7272 37.3832 34.4722 57.2056 41.5093 19.6127 0.6191 14.8523 0.7253 14.2123 2.1796 2.7184 1.9869 3.9247 2.1401 4.1088 1.2401
+19:47:34.511 info   Loaded physics_shooter.scene in 913 ms: 54 assets in 17 steps, the longest 159 ms (reading); longest asset 156 ms, model models/WaterBottle.glb; the run started in 5 ms
+# run 26: the rest of the PC took 8 % of the processor just before
+startup_ms 917.913
+loading_first_picture_ms 447.374
+loading_game_picture_ms 917.906
+loading_pictures 11
+loading_longest_ms 159.43
+loading_over_100ms 1
+loading_over_500ms 0
+loading_picture_ms 159.43 35.7065 42.1264 31.0744 35.5157 34.3599 58.2321 42.0871 16.1483 0.0987 15.7534 0.5469 12.8225 4.1283 2.797 3.9798 0.6537 4.2913 1.9842 2.0069
+19:48:04.364 info   Loaded physics_shooter.scene in 894 ms: 54 assets in 14 steps, the longest 159 ms (reading); longest asset 157 ms, model models/WaterBottle.glb; the run started in 5 ms
+# run 27: the rest of the PC took 10 % of the processor just before
+startup_ms 906.928
+loading_first_picture_ms 442.984
+loading_game_picture_ms 906.908
+loading_pictures 10
+loading_longest_ms 160.873
+loading_over_100ms 1
+loading_over_500ms 0
+loading_picture_ms 160.873 35.6402 42.0969 30.2393 34.9779 33.9979 56.6897 50.4529 17.464 1.4931 11.7781 12.4082 2.5651 3.8967 1.9799 1.9811 1.9936 2.0619 4.102
+19:48:34.032 info   Loaded physics_shooter.scene in 894 ms: 54 assets in 11 steps, the longest 161 ms (reading); longest asset 158 ms, model models/WaterBottle.glb; the run started in 5 ms
+# run 28: the rest of the PC took 8 % of the processor just before
+startup_ms 908.387
+loading_first_picture_ms 433.882
+loading_game_picture_ms 908.38
+loading_pictures 11
+loading_longest_ms 159.515
+loading_over_100ms 1
+loading_over_500ms 0
+loading_picture_ms 159.515 36.6766 42.3661 30.5815 35.0193 35.1044 55.0614 48.7767 16.5937 0.1269 14.6769 0.5995 12.7123 4.4354 8.5811 0.4962 2.5144 3.9302 0.5512 2.4574
+19:49:03.874 info   Loaded physics_shooter.scene in 886 ms: 54 assets in 14 steps, the longest 159 ms (reading); longest asset 157 ms, model models/WaterBottle.glb; the run started in 5 ms
+# run 29: the rest of the PC took 8 % of the processor just before
+startup_ms 896.529
+loading_first_picture_ms 439.43
+loading_game_picture_ms 896.513
+loading_pictures 9
+loading_longest_ms 158.779
+loading_over_100ms 1
+loading_over_500ms 0
+loading_picture_ms 158.779 35.4033 42.3984 30.878 35.66 34.3649 56.5535 46.0074 17.0388 0.6291 20.0524 3.5272 2.156 3.7218 1.9159 2.1713 2.0588 3.636
+19:49:33.707 info   Loaded physics_shooter.scene in 884 ms: 54 assets in 10 steps, the longest 159 ms (reading); longest asset 156 ms, model models/WaterBottle.glb; the run started in 5 ms
+# run 30: the rest of the PC took 8 % of the processor just before
+startup_ms 914.687
+loading_first_picture_ms 442.161
+loading_game_picture_ms 914.68
+loading_pictures 11
+loading_longest_ms 159.174
+loading_over_100ms 1
+loading_over_500ms 0
+loading_picture_ms 159.174 34.9443 42.2147 30.6538 35.2665 34.3079 55.98 47.8509 16.0773 0.1037 15.9453 0.5873 12.5859 4.0047 1.97 2.0886 4.1421 2.9515 1.9751 3.1111
+19:50:03.460 info   Loaded physics_shooter.scene in 893 ms: 54 assets in 15 steps, the longest 159 ms (reading); longest asset 157 ms, model models/WaterBottle.glb; the run started in 5 ms

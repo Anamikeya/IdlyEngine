@@ -1,4 +1,5 @@
 #include <engine/runtime/game_content.h>
+#include "clip_names.h"
 #include <engine/assets/skeleton.h>
 #include <engine/scripting/script_loader.h>
 #include <algorithm>
@@ -269,7 +270,11 @@ std::shared_ptr<const animation::ClipSet> GameContent::clips_for(const EntityRec
     if (found != clip_sets_.end() && (found->second.model.lock() != data || found->second.source.lock() != source)) { clip_sets_.erase(found); found = clip_sets_.end(); }
     if (found == clip_sets_.end()) {
         ClipEntry entry{data, source, nullptr, {}};
-        if (auto built = animation::ClipSet::build(skeleton, source->skin, source->clips)) entry.clips = built.value();
+        auto keys = source;
+        if (database_ && std::ranges::any_of(source->clips, &assets::AnimationClip::keys_released))
+            if (const auto meta = asset_meta(a->clips.empty() ? m->mesh_asset : a->clips))
+                if (auto again = database_->read_mesh_again(meta->id)) keys = again.value();
+        if (auto built = animation::ClipSet::build(skeleton, keys->skin, keys->clips, [](std::string_view name) { return names(name, flinch_word); })) entry.clips = built.value();
         else entry.problem = built.error().message;
         found = clip_sets_.emplace(key, std::move(entry)).first;
     }
@@ -385,6 +390,22 @@ std::size_t GameContent::release_unused(const std::set<assets::AssetId> &used) {
     std::erase_if(rigs_, [](const auto &entry) { return entry.second.model.expired(); });
     std::erase_if(flesh_, [](const auto &entry) { return entry.second.model.expired(); });
     std::erase_if(soups_, [](const auto &entry) { return entry.second.model.expired(); });
+    return freed;
+}
+
+std::size_t GameContent::release_clip_keys() {
+    if (!database_) return 0;
+    std::size_t freed = 0;
+    for (const auto &[key, entry] : clip_sets_) {
+        (void)key;
+        const auto source = entry.source.lock();
+        if (!source || !entry.clips || std::ranges::all_of(source->clips, &assets::AnimationClip::keys_released)) continue;
+        for (const auto &[ref, resolved] : resolved_)
+            if (std::get<2>(ref) == assets::AssetType::Mesh && resolved.mesh.index && resources_.find(resolved.mesh) == source) {
+                freed += database_->release_clip_keys(resources_.mesh_asset(resolved.mesh.index));
+                break;
+            }
+    }
     return freed;
 }
 

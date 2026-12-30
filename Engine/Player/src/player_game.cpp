@@ -135,8 +135,18 @@ PlayerGame::PlayerGame(GameFiles files)
       touch_(std::make_shared<const gameplay::TouchLayout>(gameplay::effective_touch_layout(files_.settings.touch, files_.settings.input))) {}
 PlayerGame::~PlayerGame() = default;
 
-Result<std::unique_ptr<PlayerGame>> PlayerGame::open(GameFiles files, bool record_scripts, std::shared_ptr<ProofKeys> keys) {
+std::string load_text(const LoadReport &r) {
+    const auto ms = [](std::chrono::nanoseconds t) { return std::to_string(std::llround(std::chrono::duration<double, std::milli>(t).count())) + " ms"; };
+    std::string text = (r.failed ? "Could not start " + r.scene + ", loaded in " : "Loaded " + r.scene + " in ") + ms(r.took) + ": " + std::to_string(r.assets) + " assets in " + std::to_string(r.steps) + (r.steps == 1 ? " step" : " steps, the longest ") +
+                       (r.steps == 1 ? std::string() : ms(r.longest_step) + " (" + r.longest_doing + ")");
+    if (!r.slowest.what.empty()) text += "; longest asset " + ms(r.slowest.took) + ", " + r.slowest.what;
+    if (r.start.count() && !r.failed) text += "; the run started in " + ms(r.start);
+    return text;
+}
+
+Result<std::unique_ptr<PlayerGame>> PlayerGame::open(GameFiles files, bool record_scripts, std::shared_ptr<ProofKeys> keys, Loading how) {
     std::unique_ptr<PlayerGame> game(new PlayerGame(std::move(files)));
+    game->how_ = how;
     game->record_scripts_ = record_scripts;
     game->keys_ = std::move(keys);
     if (game->files_.assets)
@@ -145,6 +155,16 @@ Result<std::unique_ptr<PlayerGame>> PlayerGame::open(GameFiles files, bool recor
     auto scene = read_game_scene(*game->files_.root, game->files_.settings.start_scene);
     if (!scene) return scene.error();
     game->start_ = std::move(scene.value());
+    if (how == Loading::InSteps) {
+        auto empty = runtime::PlaySession::start(SceneSnapshot{}, game->content_, {});
+        if (!empty) return empty.error();
+        game->run_ = std::move(empty.value());
+        game->run_->pause();
+        game->nothing_yet_ = true;
+        game->playing_name_ = game->files_.settings.start_scene;
+        game->begin_load(Then::Wait, game->files_.settings.start_scene, game->start_);
+        return game;
+    }
     if (auto started = game->new_run(true, true); !started) return started.error();
     return game;
 }
@@ -179,7 +199,8 @@ Result<void> PlayerGame::new_run(bool waiting, bool from_start) {
     }
     auto started = runtime::PlaySession::start(scene, content_, options);
     if (!started) return fail(started.error().code, "The scene " + name + " cannot start: " + started.error().message);
-    if (run_) {
+    content_.release_clip_keys();
+    if (run_ && !std::exchange(nothing_yet_, false)) {
         run_->stop_scripts();
         collect();
         keep_script_costs();
@@ -209,32 +230,44 @@ Result<void> PlayerGame::play_afresh() {
     return {};
 }
 
+void PlayerGame::refuse_scene(std::string why) {
+    refused_scenes_.push_back(why);
+    run_->report_issue(std::move(why));
+}
+
 void PlayerGame::load_scene(const std::string &name) {
-    const auto refuse = [&](std::string why) {
-        refused_scenes_.push_back(why);
-        run_->report_issue(std::move(why));
-    };
     auto scene = read_game_scene(*files_.root, name);
     if (!scene) {
-        refuse("load_scene(\"" + name + "\"): " + scene.error().message +
+        refuse_scene("load_scene(\"" + name + "\"): " + scene.error().message +
                ". A scene a script names only by a variable must be in Game.project's package_scene list. The game goes on in this one");
         return;
     }
+    if (how_ == Loading::AtOnce) {
+        go_on_in(name, std::move(scene.value()));
+        return;
+    }
+    // What is loaded already, or is little, is there within this update, and nobody sees a difference.
+    begin_load(Then::GoOn, name, std::move(scene.value()));
+    (void)step_load();
+}
+
+void PlayerGame::go_on_in(const std::string &name, SceneSnapshot scene) {
     // The new run first: should it not start, the old one goes on untouched. Then on_stop for the old one's scripts.
-    SceneSnapshot begins = scene.value();
+    SceneSnapshot begins = scene;
     if (keys_) keys_->carry_into(begins); // As the other view left it. Restart begins with the scene itself.
     auto next = runtime::PlaySession::load(*run_, begins, name);
     if (!next) {
-        refuse("load_scene(\"" + name + "\"): the scene cannot start: " + next.error().message + "; the game goes on in this one");
+        refuse_scene("load_scene(\"" + name + "\"): the scene cannot start: " + next.error().message + "; the game goes on in this one");
         return;
     }
+    content_.release_clip_keys();
     run_->stop_scripts();
     collect();
     keep_script_costs();
     run_ = std::move(next.value());
     physics_issues_revision_.reset();
     graph_issues_.clear();
-    playing_ = std::move(scene.value());
+    playing_ = std::move(scene);
     playing_name_ = name;
     ++sessions_;
     issues_seen_ = 0;
@@ -245,7 +278,106 @@ void PlayerGame::load_scene(const std::string &name) {
         for (const auto &issue : g->setup_issues()) messages_.push_back("Game: " + issue);
 }
 
+void PlayerGame::begin_load(Then then, std::string name, SceneSnapshot scene) {
+    load_ = std::make_unique<Load>();
+    load_->then = then;
+    load_->report.scene = name;
+    load_->name = std::move(name);
+    load_->scene = std::move(scene);
+    load_->content = std::make_unique<runtime::ContentLoading>(content_, load_->scene);
+    load_->blank = nothing_yet_;
+    load_->began = std::chrono::steady_clock::now();
+}
+
+void PlayerGame::prepare_again() {
+    if (load_) { // Whatever was on the GPU is gone with the renderer that had it.
+        load_->picture.reset();
+        load_->prepared = 0;
+        load_->blank = true;
+        return;
+    }
+    if (how_ == Loading::AtOnce || !preparer_) return;
+    begin_load(Then::Draw, playing_name_, {});
+    load_->started = load_->blank = true;
+}
+
+double PlayerGame::loading_fraction() const { return load_ ? load_->shown : 1; }
+bool PlayerGame::loading_screen() const { return load_ && (load_->blank || std::chrono::steady_clock::now() - load_->began >= loading_screen_after); }
+
+Result<void> PlayerGame::step_load() {
+    using clock = std::chrono::steady_clock;
+    // The bar's share of reading the assets; the rest is putting them on the GPU, when there is one.
+    const double read_share = load_->then == Then::Draw ? 0 : preparer_ ? 0.6 : 1;
+    const auto from = clock::now();
+    auto &load = *load_;
+    ++load.report.steps;
+    // With nothing on the screen the loading screen comes first: one large asset would otherwise be read before anything shows.
+    if (load.blank && load.report.steps == 1) return {};
+    Result<void> result;
+    bool ended = false;
+    std::string doing;
+    const auto does = [&doing](const std::string &what) { if (!doing.ends_with(what)) doing += (doing.empty() ? "" : ", then ") + what; };
+    for (bool first = true; first || clock::now() - from < load_step; first = false) {
+        const auto left = std::max(std::chrono::nanoseconds(0), std::chrono::nanoseconds(load_step) - (clock::now() - from));
+        if (!load.content->done()) {
+            does("reading");
+            load.content->step(left);
+            continue;
+        }
+        if (!load.started) {
+            does("starting the run");
+            const auto starting = clock::now();
+            const auto sessions = sessions_;
+            if (load.then == Then::GoOn) go_on_in(load.name, std::move(load.scene));
+            else if (auto started = new_run(load.then == Then::Wait, load.then == Then::Wait); !started) {
+                result = started.error();
+                if (nothing_yet_) load_failure_ = started.error().message;
+            } else screen_ = load.then == Then::Wait ? Screen::Start : Screen::Playing;
+            load.report.start = clock::now() - starting;
+            load.started = true;
+            if (load.pause) focus_lost(); // Going on in another scene, the old run was paused, and the new one took that over.
+            if (sessions == sessions_) { // It could not start: the game goes on in the scene it has, whose assets are all there.
+                ended = load.report.failed = true;
+                break;
+            }
+            continue;
+        }
+        if (preparer_ && load.prepared < 1) {
+            if (!load.picture) {
+                does("the first frame");
+                auto picture = frame(16.0 / 9); // For what it draws with; from where it is seen does not matter.
+                if (!picture) load.prepared = 1; // The host's own frame says why.
+                else load.picture = std::move(picture.value());
+                continue;
+            }
+            does("to the GPU from " + std::to_string(int(load.prepared * 100)) + " %");
+            const auto called = clock::now();
+            load.prepared = std::clamp(preparer_(*load.picture, content_.resources(), left), 0.0, 1.0);
+            // Shaders compile beside the frames: nothing to do here but to draw meanwhile.
+            if (load.prepared < 1 && clock::now() - called < left / 2) break;
+            continue;
+        }
+        ended = true;
+        break;
+    }
+    const double fraction = read_share * load.content->fraction() + (1 - read_share) * load.prepared;
+    load.shown = std::max(load.shown, ended ? 1 : fraction);
+    if (const std::chrono::nanoseconds took = clock::now() - from; took > load.report.longest_step) {
+        load.report.longest_step = took;
+        load.report.longest_doing = std::move(doing);
+    }
+    if (!ended) return result;
+    load.report.took = clock::now() - load.began;
+    load.report.assets = load.content->size();
+    load.report.slowest = load.content->slowest();
+    load_reports_.push_back(std::move(load.report));
+    just_loaded_ = load_reports_.back().steps > 1;
+    load_.reset();
+    return result;
+}
+
 std::vector<Choice> PlayerGame::choices() const {
+    if (load_ || !load_failure_.empty()) return {};
     switch (screen_) {
     case Screen::Start: return {Choice::Play, Choice::Settings, Choice::Quit};
     case Screen::Playing: return {};
@@ -257,7 +389,8 @@ std::vector<Choice> PlayerGame::choices() const {
 }
 
 Result<void> PlayerGame::choose(Choice choice) {
-    if (const auto offered = choices(); std::ranges::find(offered, choice) == offered.end())
+    if (load_ && choice == Choice::Quit) load_.reset(); // The window was closed: nobody waits for the rest.
+    else if (const auto offered = choices(); std::ranges::find(offered, choice) == offered.end())
         return fail(ErrorCode::InvalidState, std::string(to_string(choice)) + " is not on the " + std::string(to_string(screen_)) + " screen");
     switch (choice) {
     case Choice::Play:
@@ -279,10 +412,18 @@ Result<void> PlayerGame::choose(Choice choice) {
         screen_ = Screen::Playing;
         break;
     case Choice::Restart:
+        if (how_ == Loading::InSteps) { // Mostly all there still, and then done with within this call.
+            begin_load(Then::Play, playing_name_, playing_);
+            return step_load();
+        }
         if (auto started = new_run(false, false); !started) return started;
         screen_ = Screen::Playing;
         break;
     case Choice::StartScreen:
+        if (how_ == Loading::InSteps) {
+            begin_load(Then::Wait, files_.settings.start_scene, start_);
+            return step_load();
+        }
         if (auto started = new_run(true, true); !started) return started;
         screen_ = Screen::Start;
         break;
@@ -294,12 +435,14 @@ Result<void> PlayerGame::choose(Choice choice) {
 }
 
 void PlayerGame::escape() {
+    if (load_) return;
     if (screen_ == Screen::Playing) focus_lost();
     else if (screen_ == Screen::Paused) (void)choose(Choice::Resume);
     else if (screen_ == Screen::Settings) (void)choose(Choice::Back);
 }
 
 void PlayerGame::focus_lost() {
+    if (load_ && !load_->started) load_->pause = true;
     if (screen_ != Screen::Playing) return;
     run_->set_input({}); // What was held would stay held, and the player walk on by itself.
     run_->pause();
@@ -307,10 +450,16 @@ void PlayerGame::focus_lost() {
 }
 
 void PlayerGame::set_input(const gameplay::InputFrame &input) {
-    if (screen_ == Screen::Playing) run_->set_input(input);
+    if (screen_ == Screen::Playing && !load_) run_->set_input(input);
 }
 
 void PlayerGame::update(std::chrono::nanoseconds elapsed) {
+    if (load_) {
+        if (const auto stepped = step_load(); !stepped) messages_.push_back("Game: " + stepped.error().message);
+        collect();
+        return;
+    }
+    if (std::exchange(just_loaded_, false)) elapsed = {};
     run_->update(elapsed);
     if (auto asked = run_->take_scene_request()) load_scene(*asked);
     collect();
@@ -375,6 +524,7 @@ Result<renderer::Frame> PlayerGame::frame(double aspect) {
         std::set<assets::AssetId> used;
         content_.add_references(run_->scene(), used);
         content_.release_unused(used);
+        content_.release_clip_keys(); // Of what scripts brought in since.
     }
     timer.to(FramePart::Particles);
     // Each run and each scene loaded is a scene of its own to the renderer, which keeps nothing of the last.

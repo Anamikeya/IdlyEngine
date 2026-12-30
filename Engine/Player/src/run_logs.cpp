@@ -112,6 +112,29 @@ void write_memory(std::ostream &out, const MemoryCount &m, const renderer::Textu
     for (const auto &[path, bytes] : m.largest) out << "largest_asset " << bytes << ' ' << path << '\n';
 }
 
+void LoadingLog::drawn(bool loading, std::chrono::steady_clock::time_point now) {
+    const bool first = last_ == std::chrono::steady_clock::time_point{};
+    if (first ? !loading : complete()) return; // Loaded at once, or all counted.
+    if (first) first_ = ms(now);
+    else stood_.push_back(std::chrono::duration<float, std::milli>(now - last_).count());
+    if (!loading && ++after_ == 1) game_ = ms(now);
+    last_ = now;
+}
+std::size_t LoadingLog::over(float limit) const { return std::size_t(std::ranges::count_if(stood_, [&](float ms) { return ms > limit; })); }
+double LoadingLog::longest_ms() const { return stood_.empty() ? 0.0 : double(*std::ranges::max_element(stood_)); }
+std::string LoadingLog::text() const {
+    const auto whole = [](double ms) { return std::to_string(std::llround(ms)) + " ms"; };
+    return "First picture after " + whole(first_) + "; the game's after " + whole(game_) + "; " + std::to_string(stood_.size() + 1 - after_) + " pictures while loading, the longest " +
+           whole(longest_ms()) + ", " + std::to_string(over(100)) + " over 100 ms, " + std::to_string(over(500)) + " over 500 ms";
+}
+void LoadingLog::write(std::ostream &out) const {
+    if (stood_.empty()) return;
+    out << "loading_first_picture_ms " << first_ << "\nloading_game_picture_ms " << game_ << "\nloading_pictures " << stood_.size() + 1 - after_ << "\nloading_longest_ms " << longest_ms()
+        << "\nloading_over_100ms " << over(100) << "\nloading_over_500ms " << over(500) << "\nloading_picture_ms";
+    for (const float ms : stood_) out << ' ' << ms;
+    out << '\n';
+}
+
 void PerformanceLog::rendered(bool drawn, std::chrono::nanoseconds took, std::chrono::nanoseconds update, std::chrono::nanoseconds scripts,
                               std::chrono::nanoseconds build, const renderer::RendererStats &stats, int body_count, std::size_t animators) {
     ++loops;
@@ -160,6 +183,11 @@ void PerformanceLog::rendered(bool drawn, std::chrono::nanoseconds took, std::ch
     instance_shadow_triangles_total += double(stats.instance_shadow_triangles);
     instance_shadow_triangles_full_total += double(stats.instance_shadow_triangles_full);
     last = stats; bodies = body_count;
+}
+
+void PerformanceLog::loading(std::chrono::nanoseconds took, std::chrono::nanoseconds update, std::chrono::nanoseconds build) {
+    if (!frames && !play_start) began = std::chrono::steady_clock::now();
+    else rendered(false, took, update, {}, build, {}, 0, 0);
 }
 
 bool PerformanceLog::write(const std::filesystem::path &path, const runtime::SimulationTiming &timing, std::size_t script_instances, const runtime::FrameTiming *built) {

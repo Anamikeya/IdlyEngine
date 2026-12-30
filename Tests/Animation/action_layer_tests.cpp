@@ -1313,3 +1313,65 @@ ENGINE_TEST(an_animator_that_does_not_play_takes_no_action_and_a_paused_one_wait
 	ENGINE_CHECK_NEAR(system.status(who)->actions.at(0).time, 9 * tick, 1e-9);
 	ENGINE_CHECK_NEAR(system.status(who)->hands.at(0).weight, 1, 1e-9);
 }
+
+// Milestone 14, slice 6c: the animation of what a clip adds is built only for the clips a host says it layers.
+ENGINE_TEST(a_clip_built_without_its_difference_layers_the_same_and_the_set_takes_half)
+{
+	const auto& m = mannequin();
+	if (!m) {
+		return;
+	}
+	const auto hit = [](std::string_view name) { return name.starts_with("Hit"); };
+	const auto lean = ClipSet::build(m.rig, m.model->skin, m.model->clips, hit);
+	ENGINE_REQUIRE(static_cast<bool>(lean));
+	ENGINE_CHECK_EQ(lean.value()->size(), m.clips->size());
+	const std::size_t all = m.clips->byte_size(), few = lean.value()->byte_size();
+	std::printf("The mannequin's clips built: %zu bytes with every difference, %zu with those of the hits\n", all, few);
+	ENGINE_CHECK(few * 100 < all * 60);
+	// Over a walk, each kind of clip layered twice in a row and then another: every joint within a millimetre.
+	const auto trace = [&](const std::shared_ptr<const ClipSet>& clips) {
+		AnimationSystem system;
+		auto in = input(m, "Walk_Loop");
+		in.clips = clips;
+		system.set_animators({&in, 1});
+		std::vector<JointMatrix> out;
+		for (const char* clip : {"Hit_Chest", "Punch_Jab", "Punch_Jab", "Roll"}) {
+			ENGINE_REQUIRE(static_cast<bool>(system.play_layered(who, clip, 0.8, 0.08)));
+			for (int i = 0; i < 20; ++i) {
+				system.update(1.0 / 60);
+				const auto pose = system.pose(who);
+				out.insert(out.end(), pose->begin(), pose->end());
+			}
+		}
+		return out;
+	};
+	const auto a = trace(m.clips), b = trace(lean.value());
+	ENGINE_REQUIRE(a.size() == b.size() && !a.empty());
+	double worst = 0;
+	bool hits_same = true;
+	for (std::size_t j = 0; j < a.size(); ++j) {
+		for (std::size_t k = 0; k < 16; ++k) {
+			worst = std::max(worst, std::abs(double(a[j][k]) - double(b[j][k])));
+		}
+		hits_same = hits_same && (j >= a.size() / 4 || a[j] == b[j]);
+	}
+	std::printf("Most a joint differs: %.6f\n", worst);
+	ENGINE_CHECK(worst < 1e-3);
+	ENGINE_CHECK(hits_same); // Built, so bit for bit what it always was.
+}
+
+ENGINE_TEST(clips_whose_keys_were_released_are_not_built_into_rests)
+{
+	const auto& m = mannequin();
+	if (!m) {
+		return;
+	}
+	auto clips = m.model->clips;
+	for (auto& clip : clips) {
+		clip.tracks.clear();
+		clip.keys_released = true;
+	}
+	const auto refused = ClipSet::build(m.rig, m.model->skin, clips);
+	ENGINE_REQUIRE(!refused);
+	ENGINE_CHECK(refused.error().code == ErrorCode::InvalidState);
+}

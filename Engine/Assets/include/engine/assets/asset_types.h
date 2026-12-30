@@ -254,6 +254,8 @@ struct AnimationClip {
 	std::string name;              // Unique within the model.
 	float duration = 0;            // Seconds: the last key's time. 0 for a single pose.
 	std::vector<JointTrack> tracks; // One per joint of the skeleton.
+	// The tracks were freed once an animation had been built from them (AssetDatabase::release_clip_keys).
+	bool keys_released = false;
 	friend bool operator==(const AnimationClip&, const AnimationClip&) = default;
 };
 
