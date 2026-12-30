@@ -11,7 +11,7 @@ GameNetworkingSockets (GNS). All content is plain text, so code can read and wri
 Milestones run in order; the current one is Milestone 14, interactions: sitting, opening, taking and
 reading in one room, and compressed textures (`docs/MILESTONE_14_PLAN.md`; all slices are approved; 0 to 1c, T1 to T3 and
 2a to 8a are built, its section 11 says how far it is; 8b, measuring on the phone and closing the report, is left). The
-last one merged is Milestone 13 (tools for scripts: what they cost, a checker, a step debugger).
+last one merged is Milestone 14 up to slice 8a (2026-12-31, before the phone was measured).
 Reports `docs/MILESTONE_<N>_REPORT.md` say what was done and what was not.
 
 ## Layout

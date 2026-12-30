@@ -2,7 +2,7 @@
 
 **Draft until slice 8b.** The phone was not connected since slice 6b, so everything of the budget on the phone is open. The lines marked **not verified** are neither passed nor failed. 8b measures them (`docs/evidence/m14-phone/README.md`) and closes this report.
 
-Branch `milestone-14`, plan `docs/MILESTONE_14_PLAN.md`, on `milestone-13`'s tip `af0129c`. Slices 0 to 7 are committed there, 8a is this one. Nothing is merged.
+Branch `milestone-14`, plan `docs/MILESTONE_14_PLAN.md`, on `milestone-13`'s tip `af0129c`. Slices 0 to 8a are committed there. On 2026-12-31 it was merged into `main` at the user's word, before 8b: the phone lines below are still open.
 
 Times were measured on this PC, an AMD Ryzen 7 5800X with an NVIDIA RTX 3080, Release build, unless they say phone (Redmi A4 5G, Adreno 611, 1640x720). "E/" is `docs/evidence/`.
 
