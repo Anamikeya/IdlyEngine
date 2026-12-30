@@ -298,7 +298,7 @@ std::string problems_text(const std::vector<std::string> &problems) {
     return message;
 }
 
-PackagePlan plan_package(const std::filesystem::path &project, const runtime::ProjectSettings &settings, const PlayerKit &kit) {
+PackagePlan plan_package(const std::filesystem::path &project, const runtime::ProjectSettings &settings, const PlayerKit &kit, const CookOptions &options) {
     PackagePlan plan;
     plan.project = project;
     plan.settings = settings;
@@ -306,7 +306,7 @@ PackagePlan plan_package(const std::filesystem::path &project, const runtime::Pr
         plan.problems.push_back("The project settings: " + valid.error().message);
         return plan;
     }
-    plan.cook = plan_cook(project, settings);
+    plan.cook = plan_cook(project, settings, options);
     for (const auto &problem : plan.cook.problems) plan.problems.push_back(problem.text());
     const auto add = [&](std::string path, std::variant<fs::path, std::vector<std::uint8_t>> content) { plan.files.push_back({std::move(path), std::move(content)}); };
 
@@ -543,10 +543,11 @@ Result<PackageReport> write_package(const PackagePlan &plan, const std::filesyst
     };
     std::vector<ManifestEntry> written;
     const auto staged_pack = staging / from_utf8(plan.pack_name());
+    TextureReport textures;
     const auto packed = write_cooked_pack(plan.cook, staged_pack, [&](std::uint64_t bytes) {
         if (progress) progress->done = bytes;
         return !cancelled(progress);
-    });
+    }, &textures);
     if (!packed) return undo(cancelled(progress) ? cancel_error() : packed.error());
     auto pack_entry = hash_file(staged_pack, plan.pack_name());
     if (!pack_entry) return undo(pack_entry.error());
@@ -623,6 +624,7 @@ Result<PackageReport> write_package(const PackagePlan &plan, const std::filesyst
     fs::remove_all(staging, ec);
     report.manifest = std::move(manifest);
     report.unused = plan.cook.unused;
+    report.textures = textures;
     report.fixed = plan.cook.fixed;
     for (const auto &entry : report.manifest.files) report.bytes += entry.size;
     report.bytes += write_manifest(report.manifest).size();

@@ -162,16 +162,47 @@ if(TARGET engine::runtime)
 		LIBRARIES engine::runtime)
 	target_compile_definitions(runtime_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
 endif()
+# What tests decode compressed textures with (Milestone 14, slice 6a): the Android Open Source Project's ASTC decoder, one file
+# in Filament's checkout. No program that is shipped links it.
+if(TARGET engine::package)
+	set(_astc_decoder "${GAMEENGINE_RESOURCES_DIR}/filament/third_party/basisu/encoder/3rdparty")
+	add_library(gameengine_texture_decoder STATIC "${_astc_decoder}/android_astc_decomp.cpp")
+	target_include_directories(gameengine_texture_decoder SYSTEM PUBLIC "${_astc_decoder}")
+	target_compile_options(gameengine_texture_decoder PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/w,-w>)
+	set_target_properties(gameengine_texture_decoder PROPERTIES FOLDER "ThirdParty")
+endif()
 # Cooking and packaging a game (Milestone 7). The package folder's tests use the player kit the build puts beside them.
 if(TARGET engine::package)
 	gameengine_add_test_executable(package_tests
 		LABELS package integration
-		SOURCES Package/package_tests.cpp Package/package_folder_tests.cpp
-		LIBRARIES engine::package engine::runtime)
-	target_compile_definitions(package_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+		SOURCES Package/package_tests.cpp Package/package_folder_tests.cpp Package/texture_cook_tests.cpp
+		SERIAL_CASES stopping_does_not_wait_for_a_picture_to_be_done
+		LIBRARIES engine::package engine::runtime engine::remote gameengine_texture_decoder)
+	target_compile_definitions(package_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\""
+		"GAMEENGINE_TEST_RESOURCES_DIR=\"${GAMEENGINE_RESOURCES_DIR}\"")
 	if(TARGET player_kit)
 		add_dependencies(package_tests player_kit)
 		target_compile_definitions(package_tests PRIVATE GAMEENGINE_HAVE_PLAYER_KIT=1)
+	endif()
+	if(TARGET gameengine_texture_encoders)
+		target_compile_definitions(package_tests PRIVATE GAMEENGINE_TEST_HAS_TEXTURE_ENCODERS=1)
+		if(NOT CMAKE_CROSSCOMPILING)
+			# The programs that must not hold an encoder.
+			set(_players "")
+			foreach(program engine_player dead_signal)
+				if(TARGET ${program})
+					string(APPEND _players "\"$<TARGET_FILE:${program}>\",")
+					add_dependencies(package_tests ${program})
+				endif()
+			endforeach()
+			target_compile_definitions(package_tests PRIVATE "GAMEENGINE_TEST_THIS_PROGRAM=\"$<TARGET_FILE:package_tests>\""
+				"GAMEENGINE_TEST_PLAYERS=${_players}")
+		endif()
+		# What compressing costs and what it does to pictures: a tool that prints, not a test.
+		add_executable(texture_cook_report Performance/texture_cook_report.cpp)
+		target_link_libraries(texture_cook_report PRIVATE engine::package engine::runtime gameengine_texture_decoder)
+		gameengine_target_defaults(texture_cook_report)
+		set_target_properties(texture_cook_report PROPERTIES FOLDER "Tests")
 	endif()
 endif()
 # The standalone player without its window (Milestone 7): its settings, its log, packs, and the screens and run.
@@ -549,7 +580,7 @@ if(TARGET engine::assets)
 	gameengine_add_test_executable(asset_tests
 		LABELS assets unit
 		SOURCES Assets/asset_tests.cpp Assets/skin_tests.cpp Assets/virtual_path_tests.cpp Assets/content_pack_tests.cpp
-			Assets/mesh_level_tests.cpp
+			Assets/mesh_level_tests.cpp Assets/block_texture_tests.cpp
 		LIBRARIES engine::assets
 		SERIAL_CASES levels_of_long_slanting_triangles_are_made_in_time)
 	# Fixtures are read in place from the source tree; mutating cases copy them to the working directory.

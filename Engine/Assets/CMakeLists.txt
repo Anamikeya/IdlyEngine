@@ -1,6 +1,7 @@
 # CPU-side asset pipeline (contract C-5). GPU resources are the renderer's job.
 add_library(engine_assets STATIC
 	include/engine/assets/asset_types.h
+	include/engine/assets/block_texture.h
 	include/engine/assets/importers.h
 	include/engine/assets/object_file.h
 	include/engine/assets/asset_database.h
@@ -9,6 +10,7 @@ add_library(engine_assets STATIC
 	include/engine/assets/content_source.h
 	include/engine/assets/content_pack.h
 	src/importers.cpp
+	src/block_texture.cpp
 	src/animgraph.cpp
 	src/object_file.cpp
 	src/virtual_paths.cpp

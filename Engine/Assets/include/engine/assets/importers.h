@@ -7,6 +7,8 @@
 #include <engine/core/Result.hpp>
 
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -43,12 +45,21 @@ Result<TextureData> import_ppm(std::span<const std::uint8_t> bytes, const Import
 // vertices, every other part is baked as it rests and follows the nearest joint above it. Each animation becomes
 // an AnimationClip. More than 4 influences keep the strongest 4; a model needing more than max_skin_bindings bones
 // is refused. ImportSettings::mesh_scale scales joint, key and inverse bind translations along with the vertices.
+// `packed`: where a model finds the pictures that packing took out of it (block_texture.h, packed_image_uri), by their file in
+// the pack. Without it such a model is an error, which says so.
+using PackedImages = std::function<Result<std::shared_ptr<const TextureData>>(std::string_view file)>;
 Result<MeshData> import_glb(std::span<const std::uint8_t> bytes, const ImportSettings& settings = {},
-	const ImportLimits& limits = {});
+	const ImportLimits& limits = {}, const PackedImages& packed = {});
 
 // PNG or JPEG, decoded to RGBA8.
 Result<TextureData> import_image(std::span<const std::uint8_t> bytes, const ImportSettings& settings = {},
 	const ImportLimits& limits = {});
+
+// The size a PNG or JPEG says it has, without decoding it.
+struct ImageSize {
+	std::uint32_t width = 0, height = 0;
+};
+Result<ImageSize> image_size(std::span<const std::uint8_t> bytes);
 
 // Radiance .hdr, equirectangular (width == 2 * height).
 Result<EnvironmentData> import_hdr(std::span<const std::uint8_t> bytes, const ImportLimits& limits = {});
@@ -123,6 +134,9 @@ Result<void> validate_animgraph(const AnimGraphData& graph);
 //   lod.count = 1              (optional; levels of detail of a model, the model itself among them: 1 to 4)
 //   lod.ratio = 0.5            (optional; above 0, below 1)
 //   lod.error = 0.01           (optional; above 0, at most 1)
+//   texture.compress = auto    (optional; auto, high, small or off: how packing compresses an image, or a model's images)
+//   texture.compress_normals = high   (optional; the same for normal maps alone)
+//   texture.max_size = 1024    (optional; 1 to 16384 texels: packing makes a longer side this long)
 // '#' starts a comment line. Unknown keys and duplicate keys are errors.
 struct MetaFile {
 	std::optional<AssetId> id;

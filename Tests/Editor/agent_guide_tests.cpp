@@ -239,6 +239,7 @@ ENGINE_TEST(every_name_in_an_answer_exists)
 		{"Game.project", {"Engine/Runtime/include/engine/runtime/project_settings.h", "Game.project"}},
 		{"start_scene", {"Templates/ThirdPerson/Project/Game.project", "start_scene "}},
 		{"package_scene", {"Engine/Runtime/src/project_settings.cpp", "package_scene"}},
+		{"textures compressed", {"Engine/Runtime/src/project_settings.cpp", "textures compressed"}},
 		{"input_action", {"Templates/ThirdPerson/Project/Game.project", "input_action "}},
 		{"input_axis", {"Templates/ThirdPerson/Project/Game.project", "input_axis "}},
 		{"touch_button", {"Engine/Gameplay/src/touch_controls.cpp", "touch_button"}},

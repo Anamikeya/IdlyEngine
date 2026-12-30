@@ -184,6 +184,9 @@ Result<ProjectSettings> parse_project_settings(std::string_view text) {
             auto phone = parse_phone_graphics(value);
             if (!phone) return fail(ErrorCode::ParseError, where + phone.error().message);
             s.phone = phone.value();
+        } else if (key == "textures") {
+            if (value != "compressed") return fail(ErrorCode::ParseError, where + "'textures' is followed by compressed; without the line a package holds them as they are");
+            s.compress_textures = true;
         } else if (key == "highlight") {
             if (value == "none") s.highlight.reset();
             else {
@@ -250,6 +253,7 @@ std::string write_project_settings(const ProjectSettings &s) {
         out += '\n';
     }
     if (!s.phone.empty()) out += "phone_graphics " + write_phone_graphics(s.phone) + '\n';
+    if (s.compress_textures) out += "textures compressed\n";
     return out;
 }
 

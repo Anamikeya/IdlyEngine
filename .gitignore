@@ -3,6 +3,8 @@
 /build-*/
 # What one person hid and bookmarked in a scene. Editor view state, not content.
 *.scene.editor
+# What packing a game keeps in its project: compressed textures, made again when they are gone.
+Saved/
 /out/
 /cmake-build-*/
 /.vs/

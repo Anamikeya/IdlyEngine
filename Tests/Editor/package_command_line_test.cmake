@@ -1,6 +1,6 @@
 # engine_editor --package <project> <folder> (Milestone 7, slice 4), as a script or a build would run it: the sample
 # packaged into a new folder, then again over that package, then refused for a folder with someone's file in it, which
-# is left as it was. Run by CTest:
+# is left as it was; and --textures. Run by CTest:
 #   cmake -DEDITOR=<engine_editor.exe> -DPROJECT=<the sample> -DFOLDER=<a folder of the test's own> -P package_command_line_test.cmake
 foreach(required EDITOR PROJECT FOLDER)
 	if(NOT ${required})
@@ -37,6 +37,17 @@ file(SHA256 "${package}/PACKAGE_MANIFEST.txt" manifest_second)
 file(SHA256 "${package}/Physics Shooter.pak" pack_second)
 if(NOT manifest_first STREQUAL manifest_second OR NOT pack_first STREQUAL pack_second)
 	message(FATAL_ERROR "The same project packaged twice gave different files")
+endif()
+
+# --textures (Milestone 14, slice 6a) changes nothing for a project that does not ask for compressed textures, and takes three words.
+run(0 third "${package}" --textures astc)
+file(SHA256 "${package}/Physics Shooter.pak" pack_third)
+if(NOT pack_first STREQUAL pack_third)
+	message(FATAL_ERROR "--textures astc changed the pack of a project without 'textures compressed'")
+endif()
+run(1 unknown "${package}" --textures best)
+if(NOT unknown MATCHES "astc .* bc .* none")
+	message(FATAL_ERROR "--textures best was not refused with the words it takes:\n${unknown}")
 endif()
 
 set(theirs "${FOLDER}/theirs")

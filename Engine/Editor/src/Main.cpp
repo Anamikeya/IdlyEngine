@@ -222,7 +222,8 @@ std::string text_of(const std::filesystem::path &path) {
 }
 // --package <project> <folder>: Package Project with no window, for scripts and builds. The project's Game.project, or
 // its defaults when it has none, says what is packaged; the player and what goes beside it come from beside this program.
-int package_from_command_line(const std::filesystem::path &project, const std::filesystem::path &folder) {
+// --textures astc|bc|none: whose graphics chip the textures of a project with `textures compressed` are compressed for.
+int package_from_command_line(const std::filesystem::path &project, const std::filesystem::path &folder, package::TextureTarget textures) {
     auto read = runtime::read_project_settings(project);
     if (!read && read.error().code != ErrorCode::NotFound) {
         std::cerr << "Package Project: " << read.error().message << '\n';
@@ -230,7 +231,7 @@ int package_from_command_line(const std::filesystem::path &project, const std::f
     }
     const auto settings = read ? read.value() : runtime::default_project_settings(project);
     if (!read) std::cout << "The project has no Game.project: packaging it with its defaults, as " << settings.name << ", starting with " << settings.start_scene << ".\n";
-    const auto plan = package::plan_package(project, settings, package::player_kit(package::program_folder()));
+    const auto plan = package::plan_package(project, settings, package::player_kit(package::program_folder()), {.textures = textures});
     for (const auto &note : plan.cook.notes) std::cout << "warning: " << note << '\n';
     if (const auto lines = package::finding_lines(plan.cook.script_findings, plan.cook.script_findings.size() + 1000); !lines.empty()) {
         std::cout << "The script checker says (advice: it stops no package):\n";
@@ -253,6 +254,9 @@ int package_from_command_line(const std::filesystem::path &project, const std::f
     for (const auto &file : report.manifest.files) std::cout << "  " << file.path << "  " << file.size << " bytes  " << assets::to_hex(file.hash) << '\n';
     for (const auto &file : report.removed) std::cout << "  removed " << file << ", which the earlier package had\n";
     for (const auto &fixed : report.fixed) std::cout << "  packaged past a redirector: " << fixed << '\n';
+    if (report.textures.textures)
+        std::cout << "  " << report.textures.textures << " textures compressed for " << (textures == package::TextureTarget::Astc ? "phones" : "PCs") << " (" << report.textures.from_cache
+                  << " from Saved/TextureCache), " << report.textures.bytes << " bytes.\n";
     std::cout << "Packaged " << settings.name << (report.over_earlier ? " over the earlier package" : "") << ": " << report.manifest.files.size() + 1 << " files, "
               << report.bytes << " bytes.\n";
     return 0;
@@ -276,6 +280,7 @@ int main(int argc, char **argv) {
         std::optional<std::uint32_t> perf_drag_instance; // --perf-drag-instance: that entity is an instance set, and this one of its instances is dragged.
         std::filesystem::path project = std::filesystem::current_path(), render_test_output, perf_log, game_log, start_scene, config_folder, ui_map_file, shortcuts_file, screenshot_file, projects_folder, ui_steps_file;
         std::filesystem::path package_project, package_folder, mcp_folder;
+        std::optional<package::TextureTarget> package_textures;
         for (int i = 1; i < argc; ++i) {
             const std::string_view arg = argv[i];
             if (arg == "--smoke") smoke = true;
@@ -320,9 +325,14 @@ int main(int argc, char **argv) {
             else if (arg == "--ui-steps" && i + 1 < argc) ui_steps_file = utf8_path(argv[++i]); // Tests, with --hidden: UiSteps.hpp.
             else if (arg == "--run" && i + 1 < argc) run_commands.emplace_back(argv[++i]);
             else if (arg == "--package" && i + 2 < argc) { package_project = utf8_path(argv[++i]); package_folder = utf8_path(argv[++i]); }
-            else throw std::runtime_error("Usage: engine_editor [--project <folder>] [--scene <file>] [--sample] [--smoke] [--render-test <folder>] [--perf-log <file>] [--perf-run <seconds> [--perf-scripts] [--perf-edit [--perf-drag <entity name> [--perf-drag-instance <index>]]] [--run <command id>]...] [--game-log <file>] [--config-dir <folder>] [--ui-map <file>] [--dump-shortcuts <file>] [--screenshot <file.ppm> [--select <entity name> [--select-instance <index>]] [--panel <panel title> [--panel-size <width> <height>]] [--open-script <path in Assets>[:<line>]] [--run <command id>]...] [--browser] [--projects-dir <folder>] [--mcp] [--mcp-dir <folder>] [--break-at <script>:<line>]... [--hidden] [--package <project> <folder>]");
+            else if (arg == "--textures" && i + 1 < argc) {
+                package_textures = package::texture_target(argv[++i]);
+                if (!package_textures) throw std::runtime_error("--textures takes astc (for phones), bc (for PCs) or none");
+            }
+            else throw std::runtime_error("Usage: engine_editor [--project <folder>] [--scene <file>] [--sample] [--smoke] [--render-test <folder>] [--perf-log <file>] [--perf-run <seconds> [--perf-scripts] [--perf-edit [--perf-drag <entity name> [--perf-drag-instance <index>]]] [--run <command id>]...] [--game-log <file>] [--config-dir <folder>] [--ui-map <file>] [--dump-shortcuts <file>] [--screenshot <file.ppm> [--select <entity name> [--select-instance <index>]] [--panel <panel title> [--panel-size <width> <height>]] [--open-script <path in Assets>[:<line>]] [--run <command id>]...] [--browser] [--projects-dir <folder>] [--mcp] [--mcp-dir <folder>] [--break-at <script>:<line>]... [--hidden] [--package <project> <folder> [--textures astc|bc|none]]");
         }
-        if (!package_project.empty()) return package_from_command_line(package_project, package_folder);
+        if (package_textures && package_project.empty()) throw std::runtime_error("--textures needs --package");
+        if (!package_project.empty()) return package_from_command_line(package_project, package_folder, package_textures.value_or(package::TextureTarget::Bc));
         if (perf_run_seconds > 0 && (start_scene.empty() || perf_log.empty())) throw std::runtime_error("--perf-run needs --scene and --perf-log");
         if (perf_edit && !(perf_run_seconds > 0)) throw std::runtime_error("--perf-edit needs --perf-run");
         if (perf_scripts && (!(perf_run_seconds > 0) || perf_edit)) throw std::runtime_error("--perf-scripts needs --perf-run, without --perf-edit");

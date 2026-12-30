@@ -219,6 +219,10 @@ triangles kept from one to the next, 0.5) and `lod.error` (how far a level may s
 Press **Rescan** after changing them. They change only the picture, never collision or how a game runs. Measure before you rely on them:
 each level in use is one more thing to draw, and a scene of small models can get slower.
 
+**Compressed textures** are for packing only: while you edit, every texture is as you made it. The line `textures compressed` in
+`Game.project` asks for them, and the `.meta` of an image or a model says how strongly (`texture.compress`, `texture.compress_normals`,
+`texture.max_size`): `docs/PLAYER.md`, "The package". The player cannot draw them yet, so a package has the textures as they are, with a warning.
+
 If you add files to `Assets` yourself, press **Rescan**.
 
 | To | Do this |
@@ -594,7 +598,8 @@ they are saved; with unsaved changes, **Save and Package** saves the scene first
 **Cancel**, which leaves the folder as it was. Close the game before packaging over it: a running game's files cannot be
 replaced. Zip the folder to send it, or copy it anywhere. `docs/PLAYER.md` describes the game it makes.
 
-From a command line, `engine_editor.exe --package <project> <folder>` does the same and prints what it wrote.
+From a command line, `engine_editor.exe --package <project> <folder>` does the same and prints what it wrote. `--textures astc|bc|none` after it says for
+which graphics chip a project that asks for compressed textures gets them.
 
 What the script checker advises about the packaged scripts is in the Message Log, or printed (`docs/SCRIPTING.md`, "What the
 checker finds"). It never stops a package.

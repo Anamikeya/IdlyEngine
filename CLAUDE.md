@@ -10,7 +10,7 @@ GameNetworkingSockets (GNS). All content is plain text, so code can read and wri
 
 Milestones run in order; the current one is Milestone 14, interactions: sitting, opening, taking and
 reading in one room, and compressed textures (`docs/MILESTONE_14_PLAN.md`; all slices are approved; 0 to 1c, T1 to T3 and
-2a to 5b are built, its section 11 says how far it is). The
+2a to 6a are built, its section 11 says how far it is). The
 last one merged is Milestone 13 (tools for scripts: what they cost, a checker, a step debugger).
 Reports `docs/MILESTONE_<N>_REPORT.md` say what was done and what was not.
 
@@ -31,7 +31,7 @@ Reports `docs/MILESTONE_<N>_REPORT.md` say what was done and what was not.
 | `Engine/Horde` | Crowds simulated as one group, plain C++: the whole flow field with a spatial hash, or with a `horde_navigation` behavior the field in tiles (`flow_tiles.h`) with ORCA avoidance (`orca.h`) |
 | `Engine/Scripting` | Lua runtime, sandbox and per-entity script instances (`script_world.h`); bindings in `src/script_runtime.cpp` (`engine.interact`: Milestone 14, slice 4); what scripts cost (`script_profile.h`, `src/script_recorder.h`). `engine_script_check` is a library of its own without Lua or the engine: a Lua 5.4 parser (`lua_syntax.h`), the rules (`script_check.h`) and the engine's names (`src/api_model.cpp`, from `docs/lua/engine.lua`, built in). `engine_script_debug` is the debugger's library: `script_debugger.h` (breakpoints, steps, the stop) and `debug_values.h` (reading stack and values without making anything in the scripts' Lua state); the runtime holds only the null pointer of `script_debug_hook.h`. **The player and games must link neither** (`script_check_tests` and `script_debug_tests` look) |
 | `Engine/Runtime` | `play_session.h` (a running game, shared by the editor's Play and the player; `Options::before_interactions` lets a host ask for actions in a tick, today only the proof's change of view; `chooser()` is what the player can use; `shown()` is what an object's state hides), `src/interaction_figures.h` (draws what `Interactions` decides: clips, palms, feet; nothing in the game reads it; `body_fit` measures how it fits, for the editor, against what is drawn: `src/drawn_solid.h`), `transform_history.h` (render interpolation: frames drawn between the last two ticks), `project_settings.h` (`Game.project`), `project_templates.h` (new projects, with what `Templates/Starter` gives them) |
-| `Engine/Package` | Cooking (`cook.h`) and Package Project (`package.h`): `<Game>.exe` + `<Game>.pak`; `script_names.h`, a project's names as the script checker needs them, also the actions, states and keys of its object files and scenes |
+| `Engine/Package` | Cooking (`cook.h`) and Package Project (`package.h`): `<Game>.exe` + `<Game>.pak`; `texture_cook.h`, compressed textures (Milestone 14, slice 6a; until 6b sets `player_draws_compressed_textures` a pack gets them only with `CookOptions::undrawn`), whose encoders **the player must not link** (`package_tests` looks); `script_names.h`, a project's names as the script checker needs them, also the actions, states and keys of its object files and scenes |
 | `Engine/Player` | `engine_player.exe`, the standalone player (`docs/PLAYER.md`); script tests (`script_test.h`, `docs/SCRIPT_TESTS.md`); `interaction_proof.cpp`, the change of view of Milestone 14's proof |
 | `Engine/Editor` | `engine_editor.exe`; `EditorSession` (no window, testable) in `include/engine/editor`, panels in `src/ui`. Panels only draw: what they show comes from classes testable without a window (`ScriptProfileView`, `ScriptCheckView`, `ScriptDebugView`, `InteractionView`: points, findings and the preview of object files, Milestone 14). `TickFiber.hpp` runs a tick on its own stack while the debugger is armed |
 | `Engine/Networking` | `engine::networking` (transports, connection manager, replication, LAN beacon); `engine::networking_gns` when GNS is on |
@@ -142,7 +142,7 @@ cmd /c "tools\msvc.cmd ctest --test-dir build-m8-windows-msvc-release -R editor_
   (1080p; `--time-pictures <tick,...>` instead of `--perf-ticks` times single frames in the way that compares with the phone), editing with `engine_editor --hidden --perf-run <s> --perf-edit [--perf-drag <entity>
   [--perf-drag-instance <n>]]`. `script_benchmark` takes `--record`, `--only <name>` and `--debug
   attached|armed|same_line|condition`; five rounds cannot show a small difference, `docs/evidence/m13-profile/record_series.py`
-  and `docs/evidence/m13-debug/debug_series.py` can. Timed tests fail when other programs load the PC: look at the load first. Write the CPU, GPU and load beside every number.
+  and `docs/evidence/m13-debug/debug_series.py` can. Timed tests fail when other programs load the PC: look at the load first. `texture_cook_report` times compressing textures. Write the CPU, GPU and load beside every number.
 
 Writing tests (`#include <engine/test/test.h>`):
 
@@ -207,7 +207,8 @@ test or the editor. `*.scene.editor` files are one person's view state, never co
 **`.meta`** beside every asset: `version = 1`, `id = <16 hex>` and import settings (`parse_meta` in
 `Engine/Assets/src/importers.cpp`). The id is what scenes reference; keep it when moving files. Without a `.meta` the
 id is derived from the path. The generators derive ids from the path (SHA-1, first 16 hex digits). A model's levels of
-detail are opt-in there: `lod.count` (1 to 4, default 1), `lod.ratio`, `lod.error` (Milestone 12; `docs/architecture/007`).
+detail are opt-in there: `lod.count` (1 to 4, default 1), `lod.ratio`, `lod.error` (Milestone 12; `docs/architecture/007`). How packing compresses an image,
+or a model's images: `texture.compress auto|high|small|off`, `texture.compress_normals`, `texture.max_size` (with `=`; Milestone 14, `docs/PLAYER.md`).
 
 **`.material`**: `ENGINE_MATERIAL 1`, then `key value` lines (`base_color r g b a`, `metallic`, `roughness`,
 `emissive`, `alpha_mode`, `uv_scale`, `*_map <ref or ->`...). **`.effect`**: `ENGINE_EFFECT 1`, then `duration`,
@@ -229,7 +230,8 @@ A thing to carry has its zero in the middle of its `size`, +Z towards who takes 
 touch controls naming them (Milestone 11, optional; `gameplay/touch_controls.h`): `touch_stick left move_x move_y sprint
 "Sprint"`, `touch_look look_x look_y scale 1`, `touch_button "Roll" at 168 52 radius 28 label "ROLL"` (none: a layout
 made from the bindings; `docs/PLAYER.md`, "Touch controls"), and what a phone's graphics change for this game (Milestone 13, optional):
-`phone_graphics scale 0.5 shadows 0 skinned 16`, also `msaa` and `fxaa` (`Engine/Runtime`, `phone_graphics.h`); `highlight r g b` or `none`, the outline of what can be used (Milestone 14).
+`phone_graphics scale 0.5 shadows 0 skinned 16`, also `msaa` and `fxaa` (`Engine/Runtime`, `phone_graphics.h`); `highlight r g b` or `none`, the outline of what can be used (Milestone 14);
+`textures compressed` (Milestone 14, slice 6a): packing compresses the textures, into the cache `<project>/Saved/TextureCache` (ignored by Git).
 
 **`.test`** (Milestone 14, `docs/SCRIPT_TESTS.md`): a project's script tests in `Tests/`: input by ticks and what must then be true. The Physics Shooter's and
 Third Person's are real ones. `engine_player.exe --test <project> [--only <file or name>] [--results <file.json>]` plays them with no window (exit code 0, 1 failed,
@@ -283,7 +285,7 @@ before a report; PowerShell `Set-Content`/`>` rewrite them, so use the Edit and 
   clicks, drags and keys given to ImGui alone, `run <command id>` and `capture <file.ppm>`, `UiSteps.hpp`; no substitute for real input),
   `--run <command id>` repeatable, e.g. `Window.Horde`; `--run` works in a timed run too), `--game-log <file>`, `--perf-log <file>`,
   `--perf-run <seconds>` (needs `--scene` and `--perf-log`; `--perf-scripts` also records what scripts cost), `--ui-map <file>`, `--dump-shortcuts <file>`,
-  `--package <project> <folder>` (no window), `--smoke`, `--render-test <folder>`, `--horde-skinned <n>`,
+  `--package <project> <folder> [--textures astc|bc|none]` (no window), `--smoke`, `--render-test <folder>`, `--horde-skinned <n>`,
   `--mcp` (MCP control on for the session: the pipe and discovery file of `docs/MCP.md`; off by default),
   `--mcp-dir <folder>` (where that discovery file goes; tests use a scratch folder), `--hidden` (tests: the window is
   made but never shown or focused, no settings are read, crashes and aborts show no dialog). The scene it starts with

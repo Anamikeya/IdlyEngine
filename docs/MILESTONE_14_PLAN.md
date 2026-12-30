@@ -1354,6 +1354,29 @@ Done. An assistant makes a usable thing, sees and measures how the body fits it,
 - **Tests:** 15 more (`editor_remote_tests` 12, `physics_scene_tests` 1, `interaction_figure_tests` 2), with the fixed lists of tools and topics extended; all 1807 pass. Every source was compiled again without a compiler warning on Windows and Android (built, not run on the phone). Of six parts of the tools broken on purpose all six were noticed.
 - **Not tried:** the phone, real input, a person's own MCP client, and an agent that has not seen this code.
 
+### Slice 6a, 2026-12-30: compressing when packing
+
+Built and tested; **no game gets compressed textures yet**. Until 6b teaches the renderer the formats, a project with the line `textures compressed` is packed as one without it, with a warning, so every pack that is made can be played (`player_draws_compressed_textures` in `cook.h` is the switch for 6b). Failing instead would have stopped who writes the line early. How to: `docs/PLAYER.md`, "The package"; the numbers: `docs/evidence/m14-textures/`.
+
+- **The row's targets:**
+  - Packed twice, the same bytes: yes, with the cache, without it and from any number of threads (tests, and the full room).
+  - Each block size decoded again: the table is in the evidence. At the sizes of decision 6 the means are 1.65 of 255 for colour at 6x6, 3.46 for masks (occlusion, roughness and metal in one picture) at 6x6 and 5.01 degrees for normals at 5x5 (2.45 at 4x4). For the pictures the lab had too they are its numbers again.
+  - Ten models with one wood pack it once: yes, and an eleventh use as a file of the project shares it.
+  - The player links no encoder: `the_player_links_no_texture_encoder` looks in both players.
+  - A project without the line packs the bytes it packs today: the three games' packs have the SHA-256 of slice 0's references.
+- **Built:** `texture_cook.*`, `texture_codec.*` and `glb_pictures.cpp` in `Engine/Package`; `block_texture.*` in `Engine/Assets`, the files a pack holds, without an encoder; the `.meta` keys; `--textures astc|bc|none`; the cache; `Saved/` ignored by Git and left out of the APK's list of files; the tool `texture_cook_report`.
+- **Settled where 2.10 left room:**
+  - 4x4 for the normals alone is `texture.compress_normals = high`, in an image's `.meta` or a model's for the pictures inside it.
+  - One image with two uses gives two textures. In the pack a short text with the image's path and id names them by use, so nothing that refers to it changes. A model's picture becomes `engine-texture:<file>` in its JSON.
+  - Pages that are read (object files) stay uncompressed; on a PC `high` and `small` are the same as `auto`; `off` leaves the file as it is, also its size.
+  - Models are taken apart with our own JSON reader, in `glb_pictures.cpp`, not in `gltf_importer.cpp` as the row has it; one that cannot be taken apart safely keeps its pictures, with a note.
+  - As in the lab: mips, normals (x in colour, y in alpha), encoder and effort. Different: a mask's alpha is dropped, and the encoder is built for SSE4.1 and not AVX2, which is 1 to 14 % faster with the same bytes and would shut out old processors.
+- **Slower than thought:** the full room takes 145 to 153 s the first time, not the lab's 72 s, which were worked out from easier pictures; 1.1 s from the cache; BC 4 s. The blocks are 194.0 and 260.0 MiB, as planned. Packs grow a little (the Physics Shooter 26.7 MiB for 22.2): PNG and JPEG are smaller than blocks on disk, not in memory.
+- **For 6b:** give `import_glb` the pack's pictures (`PackedImages`), read a texture set where an image is asked for, say in one sentence that a pack is for the other kind of chip (`is_astc`), and set the switch.
+- **Found in review and mended:** packing asked the processor for AVX where SSE4.1 and POPCNT are enough; a model that is refused half way left its textures in the pack with nothing to name them; Cancel waited for the level in work, seconds for a large picture, and now takes milliseconds; an `.Obj` got a note about pictures it cannot have; and the errors of masks were measured one channel at a time, which made them look less than half as large.
+- **Tests:** 23 more (`package_tests` 17, `asset_tests` 5, `runtime_tests` 1) and `--textures` in the command-line test; all 1830 pass. No compiler warning on Windows or Android (built, not run on the phone). Of ten faults put in on purpose nine were noticed at once; the tenth, a picture used as colour and as mask sharing one file, has a test now. Four of the review's corrections taken out again (Cancel, the two halves of the refused model, `.Obj`) are noticed.
+- **Not tried:** the phone, a picture on the screen, an encoder on another processor. Old files in the cache are never cleared away; the folder can be deleted.
+
 **Not checked while drafting:** everything marked reasoned; the seat, grip and point numbers of the examples (only the drawer's reach was worked out from the clips); the
 encoder's speed and quality; what is really inside the paid clip libraries, and whether the second library's joints have our mannequin's names; and
 the lines Milestone 13's debugger is changing now. (Slice 0 has since measured which formats the phone and the PC offer, what the outline costs on the phone and how much memory one app may use there, and slice 1b where the lean of `PickUp_Table` is: above.)

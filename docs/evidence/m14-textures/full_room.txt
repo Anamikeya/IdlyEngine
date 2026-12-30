@@ -1,0 +1,17 @@
+Ryzen 7 5800X (16 threads), RTX 3080 (not used), 2026-12-30
+CPU load before: 7.3 %
+astc: planned in 10.99 s, written in 144.79 s; 900 textures (0 from the cache), 194.0 MiB of blocks; the pack 201.9 MiB
+  color astc6x6     300 textures     72.1 MiB
+  mask astc6x6      300 textures     18.3 MiB
+  normal astc5x5    300 textures    103.6 MiB
+astc: planned in 0.90 s, written in 1.05 s; 900 textures (900 from the cache), 194.0 MiB of blocks; the pack 201.9 MiB
+  color astc6x6     300 textures     72.1 MiB
+  mask astc6x6      300 textures     18.3 MiB
+  normal astc5x5    300 textures    103.6 MiB
+the two packs are the same bytes
+CPU load before: 8.1 %
+bc: planned in 0.91 s, written in 3.85 s; 900 textures (0 from the cache), 260.0 MiB of blocks; the pack 268.0 MiB
+  color bc1         300 textures     80.0 MiB
+  mask bc1          300 textures     20.0 MiB
+  normal bc5        300 textures    160.0 MiB
+none: planned in 0.34 s, written in 0.63 s; 0 textures (0 from the cache), 0.0 MiB of blocks; the pack 126.9 MiB

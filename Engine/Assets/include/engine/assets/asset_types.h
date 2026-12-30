@@ -52,6 +52,15 @@ enum class AssetType : std::uint8_t {
 // The most levels of detail a model may have, the model itself among them.
 inline constexpr std::uint32_t max_mesh_levels = 4;
 
+// How strongly a texture is compressed when a game is packed (Milestone 14, slice 6a); docs/PLAYER.md has the sizes.
+enum class TextureCompress : std::uint8_t {
+	Auto,  // What suits its use.
+	High,  // Nearer to the original, and larger.
+	Small, // Smaller, and further from it.
+	Off,   // Packed as it is.
+};
+[[nodiscard]] const char* to_string(TextureCompress compress) noexcept;
+
 struct ImportSettings {
 	// Uniform factor applied to OBJ positions (e.g. 0.01 for centimetre exports). Finite and > 0.
 	float mesh_scale = 1.0f;
@@ -61,6 +70,10 @@ struct ImportSettings {
 	std::uint32_t lod_count = 1; // 1 to max_mesh_levels, the model itself among them.
 	float lod_ratio = 0.5f;      // The share of the level before's triangles each aims for; above 0, below 1.
 	float lod_error = 0.01f;     // The most a level may stray from the model, as a share of its longest side; above 0, at most 1.
+	// Only for packing a game whose Game.project says `textures compressed`: an image's own, or for all images inside a model.
+	TextureCompress texture_compress = TextureCompress::Auto;
+	std::optional<TextureCompress> texture_compress_normals; // For normal maps alone; without it, as texture_compress.
+	std::uint32_t texture_max_size = 0; // The longest side, in texels, that a larger one is made smaller to; 0: as it is.
 
 	friend bool operator==(const ImportSettings&, const ImportSettings&) = default;
 };

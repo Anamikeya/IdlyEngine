@@ -407,7 +407,7 @@ Strings are UTF-8; a byte that is not part of valid UTF-8 (from a script's text,
 
 ## The package
 
-**File > Package Project...** in the editor, or `engine_editor --package <project> <folder>`, writes:
+**File > Package Project...** in the editor, or `engine_editor --package <project> <folder> [--textures astc|bc|none]`, writes:
 
 | | |
 |---|---|
@@ -417,6 +417,25 @@ Strings are UTF-8; a byte that is not part of valid UTF-8 (from a script's text,
 | `vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll`, `msvcp140_2.dll` | Visual Studio's C++ runtime: the DLLs of it the player imports, as its import table names them |
 | `THIRD_PARTY_NOTICES.txt` | The licence of each library in the player, then the project's credits file (`credits` in `Game.project`) |
 | `PACKAGE_MANIFEST.txt` | Each file Package Project wrote, with its size and SHA-256 |
+
+**Compressed textures** (Milestone 14, slice 6a). A project with the line `textures compressed` in its `Game.project` asks for textures
+in the graphics chip's own formats, which take a quarter to a ninth of the memory. **Today's player cannot draw them yet** (slice 6b
+teaches it), so Package Project says so in a warning and packs such a project's textures as they are: the package plays. A project
+without the line packs as it always did. `engine_editor --package <project> <folder> --textures astc|bc|none` says whose chip:
+`astc` for phones, which the APK build passes, `bc` for PCs, which it is without the switch, `none` to leave them as they are.
+
+| The picture is used as | Phone | PC |
+|---|---|---|
+| base colour, emissive | ASTC 6x6 | BC1, or BC3 where something is not opaque |
+| normal | ASTC 5x5 | BC5 |
+| occlusion, roughness, metal | ASTC 6x6 | BC1 |
+
+An image's `.meta`, or a model's for the pictures inside it, can say otherwise: `texture.compress = high` (4x4 on a phone: nearer to the
+original, and larger), `small` (8x8), `off` (packed as it is) or `auto`; `texture.compress_normals` with the same words for normal maps
+alone, `high` for shiny metal and for things held close; `texture.max_size = 1024` makes a longer side that long. On a PC `high` and `small`
+are `auto`. The pictures of object files' pages stay as they are drawn, since they are read. The same picture in ten models is packed once.
+The first packing encodes with all processor threads, at less than normal priority, and takes minutes for hundreds of large textures; the results stay in the
+project's `Saved/TextureCache`, so the next takes seconds. That folder can be deleted at any time and does not belong in Git.
 
 Every other DLL the player imports must be part of Windows: Package Project reads its import table, and refuses a player
 that needs one that is neither Windows' nor beside it, or a Debug player, whose runtime may not be shipped.

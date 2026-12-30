@@ -61,12 +61,26 @@ function(gameengine_add_apk target)
 	if(ARG_PROJECT_DEPENDS)
 		set(_project_files ${ARG_PROJECT_DEPENDS})
 	else()
-		file(GLOB_RECURSE _project_files CONFIGURE_DEPENDS "${ARG_PROJECT}/*")
+		# All but Saved/, where packing itself writes: its texture cache.
+		set(_project_files "")
+		file(GLOB _entries CONFIGURE_DEPENDS "${ARG_PROJECT}/*")
+		foreach(_entry IN LISTS _entries)
+			get_filename_component(_name "${_entry}" NAME)
+			if(_name STREQUAL "Saved")
+				continue()
+			endif()
+			if(IS_DIRECTORY "${_entry}")
+				file(GLOB_RECURSE _inside CONFIGURE_DEPENDS "${_entry}/*")
+				list(APPEND _project_files ${_inside})
+			else()
+				list(APPEND _project_files "${_entry}")
+			endif()
+		endforeach()
 	endif()
 	get_target_property(_materials editor_materials ENGINE_MATERIAL_FILES)
 	add_custom_command(OUTPUT "${_out}/assets/game/Game.pak"
 		COMMAND "${CMAKE_COMMAND}" -E rm -rf "${_pack_dir}"
-		COMMAND "${_host_editor}" --package "${ARG_PROJECT}" "${_pack_dir}"
+		COMMAND "${_host_editor}" --package "${ARG_PROJECT}" "${_pack_dir}" --textures astc
 		COMMAND "${CMAKE_COMMAND}" "-DFOLDER=${_pack_dir}" "-DOUTPUT=${_out}/assets/game/Game.pak" -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/copy_pack.cmake"
 		DEPENDS ${_project_files} "${_host_editor}" VERBATIM
 		COMMENT "Packaging ${ARG_PROJECT} with the host editor")

@@ -71,7 +71,7 @@ struct PackagePlan {
     [[nodiscard]] bool ok() const { return problems.empty(); }
 };
 // What packaging `project` with `settings` would write, from `kit`. Reads the project and the kit; writes nothing.
-PackagePlan plan_package(const std::filesystem::path &project, const runtime::ProjectSettings &settings, const PlayerKit &kit);
+PackagePlan plan_package(const std::filesystem::path &project, const runtime::ProjectSettings &settings, const PlayerKit &kit, const CookOptions &options = {});
 // "the game cannot be packaged: ..." with the first few problems.
 std::string problems_text(const std::vector<std::string> &problems);
 
@@ -124,6 +124,7 @@ struct PackageReport {
     std::vector<std::string> unused;    // From the cook: the project's assets the game does not use, left out.
     std::vector<std::string> fixed;     // From the cook: references written to point past a redirector.
     std::uint64_t bytes = 0;            // Of the package's files, the manifest included.
+    TextureReport textures;             // What the pack holds compressed.
 };
 // Writes the package. Fails and leaves the folder as it was when the plan has problems, the folder is refused, a file to
 // replace or remove is in use (the game running from the folder) or `progress->cancel` is set (the message is then

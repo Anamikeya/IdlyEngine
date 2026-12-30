@@ -35,6 +35,13 @@ Milestone 12 (slice 3) `engine::assets` links Filament's own `meshoptimizer` tar
 (`gameengine_link_meshoptimizer` in `cmake/GameEngineDependencies.cmake`). A build without Filament
 (`GAMEENGINE_BUILD_EDITOR=OFF` on Windows) has no such target: models then load without levels, with a warning.
 
+**Texture encoders** (Milestone 14, slice 6a) come with Filament too; nothing was fetched: Arm's **astcenc** (Apache-2.0), the copy in
+`filament/third_party/tinyexr/deps/astcenc`, and **stb_dxt.h** 1.08b (public domain or MIT) in `filament/third_party/stb`. The target
+`gameengine_texture_encoders` in `cmake/GameEngineDependencies.cmake` builds them for SSE4.1 and POPCNT; only `engine::package` links it, so the
+editor and its tests hold them and no player does (`the_player_links_no_texture_encoder` looks), and the player's notices need no new licence.
+Android builds have none. Tests decode ASTC with the Android Open Source Project's decoder (Apache-2.0), one file in
+`filament/third_party/basisu/encoder/3rdparty`, linked by tests alone.
+
 The M2 asset pipeline (`engine::assets`) adds **no** dependency: OBJ, TGA and PPM are parsed by
 engine code. `stb_image`/`cgltf` exist only inside `filament/third_party` and are deliberately unused.
 

@@ -22,6 +22,8 @@
 //                                                          engine's defaults do not fit; see phone_graphics.h)
 //   highlight 1 0.667 0.157                               (Milestone 14: the colour drawn round what the player can use,
 //                                                          red, green and blue 0 to 1, or none; this orange if left out)
+//   textures compressed                                   (Milestone 14, slice 6a: a package holds this game's textures
+//                                                          compressed for the graphics chip; package/texture_cook.h)
 //
 // name and start_scene are required; the others keep their defaults when left out. Unknown or repeated keys (but
 // package_scene, input_action, input_axis and touch_button) and values out of range are errors. A project with no input
@@ -69,6 +71,8 @@ struct ProjectSettings {
     // The outline of what the played character can use, on a screen's scale; empty for none. A phone draws none: it costs more
     // than 1 ms there (docs/evidence/m14-baseline).
     std::optional<std::array<double, 3>> highlight = default_highlight;
+    // Whether a package holds the textures compressed; the game's files stay as they are.
+    bool compress_textures = false;
     bool operator==(const ProjectSettings &) const = default;
 };
 

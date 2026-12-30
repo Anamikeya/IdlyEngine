@@ -5,6 +5,7 @@
 #include <engine/assets/virtual_paths.h>
 #include <engine/gameplay/object_use.h>
 #include <algorithm>
+#include <array>
 #include <fstream>
 #include <map>
 #include <optional>
@@ -38,6 +39,15 @@ std::string without_comments(const std::string &text) {
     return out;
 }
 
+std::optional<std::vector<std::uint8_t>> read_bytes(const fs::path &file) {
+    std::ifstream in(file, std::ios::binary | std::ios::ate);
+    if (!in) return std::nullopt;
+    std::vector<std::uint8_t> bytes(std::size_t(in.tellg()));
+    in.seekg(0);
+    if (!in.read(reinterpret_cast<char *>(bytes.data()), std::streamsize(bytes.size()))) return std::nullopt;
+    return bytes;
+}
+
 struct Cook {
     fs::path project;
     assets::AssetDatabase &db;
@@ -48,6 +58,8 @@ struct Cook {
     std::set<std::string> scenes_asked; // By scripts' load_scene, each once.
     scripting::check::ProjectNames known; // For the script checker.
     bool has_objects = false; // A packaged scene has things to use.
+    std::map<std::string, std::array<bool, assets::texture_uses>> uses; // Of images, by asset path.
+    std::map<std::string, std::string> jobs; // Of plan.textures: key to file.
 
     // What a reference finds, as the runtime finds it: by ID, then by path, then through the package names, which follow
     // redirectors. Found the last way, a packaged copy points at the asset itself, since no redirector is shipped.
@@ -68,7 +80,9 @@ struct Cook {
         }
         return out;
     }
-    void add(const assets::AssetMetadata &meta) {
+    // `use` counts for an image alone. One that only a script or a scene names by itself is drawn as a colour.
+    void add(const assets::AssetMetadata &meta, assets::TextureUse use = assets::TextureUse::Color) {
+        if (meta.type == assets::AssetType::Texture) uses[meta.path][std::size_t(use)] = true;
         if (packaged.insert(meta.path).second) waiting.push_back(meta.path);
     }
     void problem(std::string file, std::string message, const EntityRecord *entity = nullptr, std::string component = {}) {
@@ -211,9 +225,9 @@ struct Cook {
 
     // A material's maps or an effect's image: followed like a scene's references, and fixed up in the packaged copy.
     // True when one was fixed, so the copy must be written anew.
-    bool follow_maps(const std::string &path, std::initializer_list<assets::MaterialTexture *> maps) {
+    bool follow_maps(const std::string &path, std::initializer_list<std::pair<assets::MaterialTexture *, assets::TextureUse>> maps) {
         bool changed = false;
-        for (auto *map : maps) {
+        for (const auto &[map, use] : maps) {
             if (map->empty()) continue;
             const auto found = find(map->id.value, map->path);
             if (!found.meta) { problem(std::string(packed_assets_folder) + "/" + path, "its image '" + map->path + "' is not in the asset folder"); continue; }
@@ -222,7 +236,7 @@ struct Cook {
                 *map = assets::MaterialTexture{found.meta->id, found.meta->path};
                 changed = true;
             }
-            add(*found.meta);
+            add(*found.meta, use);
         }
         return changed;
     }
@@ -236,13 +250,15 @@ struct Cook {
             const auto loaded = db.load_material(meta->id);
             if (!loaded) { problem(packed, "it cannot be read: " + loaded.error().message); return; }
             auto data = *loaded.value().data;
-            if (follow_maps(path, {&data.base_color_map, &data.metallic_roughness_map, &data.normal_map, &data.occlusion_map, &data.emissive_map}))
+            if (follow_maps(path, {{&data.base_color_map, assets::TextureUse::Color}, {&data.metallic_roughness_map, assets::TextureUse::Mask},
+                                   {&data.normal_map, assets::TextureUse::Normal}, {&data.occlusion_map, assets::TextureUse::Mask},
+                                   {&data.emissive_map, assets::TextureUse::Color}}))
                 rewritten = bytes_of(assets::write_material(data));
         } else if (meta->type == assets::AssetType::Effect) {
             const auto loaded = db.load_effect(meta->id);
             if (!loaded) { problem(packed, "it cannot be read: " + loaded.error().message); return; }
             auto data = *loaded.value().data;
-            if (follow_maps(path, {&data.texture})) rewritten = bytes_of(assets::write_effect(data));
+            if (follow_maps(path, {{&data.texture, assets::TextureUse::Color}})) rewritten = bytes_of(assets::write_effect(data));
         } else if (meta->type == assets::AssetType::AnimGraph) {
             // Copied as it is, once it reads: a broken graph is not shipped.
             if (const auto loaded = db.load_animgraph(meta->id); !loaded) { problem(packed, "it cannot be read: " + loaded.error().message); return; }
@@ -256,7 +272,7 @@ struct Cook {
                 if (use == assets::ObjectPathUse::PartModel) return named;
                 const auto found = db.find_moved(named);
                 if (!found) { problem(packed, "its picture '" + named + "' is not in the asset folder"); return named; }
-                add(*found);
+                add(*found, assets::TextureUse::Page); // Counts for a picture; a file it is based on has no use.
                 if (found->path != named) plan.fixed.push_back(packed + ": " + named + " -> " + found->path);
                 return found->path;
             });
@@ -290,6 +306,93 @@ struct Cook {
         // Its .meta keeps its ID, import settings and clip events.
         if (meta->has_meta) plan.files.push_back({packed + ".meta", fs::path(file) += ".meta"});
     }
+
+    // ---- Compressed textures (Milestone 14, slice 6a; texture_cook.h) ----
+
+    // The file in the pack that a picture is compressed into for a use, or empty when its settings say to leave it.
+    std::string compressed(TextureJob job, std::span<const std::uint8_t> picture, const assets::ImportSettings &settings, TextureTarget target) {
+        job.compress = job.use == assets::TextureUse::Normal ? settings.texture_compress_normals.value_or(settings.texture_compress) : settings.texture_compress;
+        if (job.compress == assets::TextureCompress::Off || job.use == assets::TextureUse::Page) return {};
+        job.max_size = settings.texture_max_size;
+        // One that is no larger is the same picture with the limit and without.
+        if (const auto size = assets::image_size(picture); size && std::max(size.value().width, size.value().height) <= job.max_size) job.max_size = 0;
+        job.target = target;
+        job.hash = assets::sha256(picture);
+        job.size = picture.size();
+        job.key = texture_key(job.hash, job.use, target, job.compress, job.max_size);
+        job.file = std::string(packed_textures_folder) + "/" + job.key + ".btex";
+        if (jobs.emplace(job.key, job.file).second) {
+            plan.texture_bytes += job.size;
+            plan.textures.push_back(job);
+        }
+        return job.file;
+    }
+    // An image of the project becomes the list of what it was compressed into. One that all its uses need as it is stays.
+    void compress_image(assets::PackFile &file, const std::string &path, TextureTarget target) {
+        const auto meta = db.find(std::string_view(path));
+        const auto picture = meta ? read_bytes(std::get<fs::path>(file.content)) : std::nullopt;
+        if (!picture) { problem(file.path, "it cannot be read"); return; }
+        assets::TextureSet set;
+        bool any = false, as_it_is = false;
+        for (std::size_t i = 0; i < assets::texture_uses; ++i) {
+            if (!uses[path][i]) continue;
+            TextureJob job;
+            job.named = file.path;
+            job.source = std::get<fs::path>(file.content);
+            job.use = assets::TextureUse(i);
+            set.files[i] = compressed(std::move(job), *picture, meta->settings, target);
+            (set.files[i].empty() ? as_it_is : any) = true;
+        }
+        if (!any) return;
+        if (as_it_is) { // Some use needs the picture's own bytes: they get a name of their own beside the compressed ones.
+            const auto own = std::string(packed_textures_folder) + "/" + assets::to_hex(assets::sha256(*picture)).substr(0, 32) + path.substr(path.rfind('.'));
+            for (std::size_t i = 0; i < assets::texture_uses; ++i)
+                if (uses[path][i] && set.files[i].empty()) set.files[i] = own;
+            if (jobs.emplace(own, own).second) extra.push_back({own, file.content});
+        }
+        file.content = bytes_of(assets::write_texture_set(set));
+    }
+    void compress_model(assets::PackFile &file, const std::string &path, TextureTarget target) {
+        const auto meta = db.find(std::string_view(path));
+        const auto source = std::get<fs::path>(file.content);
+        const auto glb = meta ? read_bytes(source) : std::nullopt;
+        if (!glb) { problem(file.path, "it cannot be read"); return; }
+        const auto planned = plan.textures.size();
+        const auto planned_bytes = plan.texture_bytes;
+        auto stripped = take_pictures_out(*glb, [&](const GlbPicture &picture, assets::TextureUse use) -> std::string {
+            const auto bytes = picture.bytes.empty() ? std::span(*glb).subspan(std::size_t(picture.offset), std::size_t(picture.size)) : std::span<const std::uint8_t>(picture.bytes);
+            if (!assets::image_size(bytes)) return {}; // Of a kind the importer says it cannot read, as it does today.
+            TextureJob job;
+            job.named = file.path + ", image '" + picture.name + "'";
+            job.use = use;
+            if (picture.bytes.empty()) {
+                job.source = source;
+                job.offset = picture.offset;
+            } else job.bytes = picture.bytes;
+            return compressed(std::move(job), bytes, meta->settings, target);
+        });
+        if (!stripped) { // Refused, perhaps after some pictures were planned: nothing would name them.
+            for (auto i = planned; i < plan.textures.size(); ++i) jobs.erase(plan.textures[i].key);
+            plan.textures.erase(plan.textures.begin() + std::ptrdiff_t(planned), plan.textures.end());
+            plan.texture_bytes = planned_bytes;
+            plan.notes.push_back(file.path + ": its pictures stay in it, uncompressed: " + stripped.error().message);
+        } else if (!stripped.value().glb.empty()) file.content = std::move(stripped.value().glb);
+    }
+    void compress_textures(TextureTarget target) {
+        const std::string root = std::string(packed_assets_folder) + "/";
+        for (auto &file : plan.files) {
+            if (!file.path.starts_with(root) || !std::holds_alternative<fs::path>(file.content)) continue;
+            const auto path = file.path.substr(root.size());
+            if (!packaged.contains(path)) continue; // A .meta.
+            if (assets::asset_type_for(path) == assets::AssetType::Texture) compress_image(file, path, target);
+            else if (assets::asset_type_for(path) == assets::AssetType::Mesh && (path.back() == 'b' || path.back() == 'B')) // A .glb; an .obj, however spelled, holds no pictures.
+                compress_model(file, path, target);
+        }
+        for (auto &file : extra) plan.files.push_back(std::move(file));
+        std::ranges::sort(plan.textures, {}, &TextureJob::file);
+        plan.texture_cache = project / from_utf8(texture_cache_folder);
+    }
+    std::vector<assets::PackFile> extra;
 };
 
 } // namespace
@@ -301,7 +404,7 @@ std::string CookProblem::text() const {
     return out + ": " + message;
 }
 
-CookPlan plan_cook(const std::filesystem::path &project, const runtime::ProjectSettings &settings) {
+CookPlan plan_cook(const std::filesystem::path &project, const runtime::ProjectSettings &settings, const CookOptions &options) {
     CookPlan empty;
     const auto refuse = [&](std::string message) {
         empty.problems.push_back({std::string(runtime::project_file_name), 0, {}, {}, std::move(message)});
@@ -312,7 +415,7 @@ CookPlan plan_cook(const std::filesystem::path &project, const runtime::ProjectS
     if (!opened) return refuse("the project has no asset folder: " + opened.error().message);
     auto &db = opened.value();
     if (auto scanned = db.scan(); !scanned) return refuse("its asset folder cannot be read: " + scanned.error().message);
-    Cook cook{project, db, {}, {}, {}, {}, {}, {}};
+    Cook cook{project, db, {}, {}, {}, {}, {}, {}, false, {}, {}, {}};
     (void)cook.names.mount("/Game", db.root());
     const auto catalogue = db.assets();
     (void)cook.names.index("/Game", catalogue, db.redirectors());
@@ -328,6 +431,14 @@ CookPlan plan_cook(const std::filesystem::path &project, const runtime::ProjectS
     }
     auto &plan = cook.plan;
     if (cook.has_objects) plan.notes = gameplay::interaction_input_problems(*gameplay::effective_bindings(settings.input));
+    std::sort(plan.files.begin(), plan.files.end(), [](const assets::PackFile &a, const assets::PackFile &b) { return a.path < b.path; });
+    if (settings.compress_textures && options.textures != TextureTarget::None) {
+        if (!player_draws_compressed_textures && !options.undrawn)
+            plan.notes.push_back("Game.project says 'textures compressed', but this engine's player cannot draw compressed textures yet: they are packaged as they are");
+        else if (!texture_encoders_available())
+            cook.problem(std::string(runtime::project_file_name), "it says 'textures compressed', and there are no texture encoders here: they need a Windows build made with Filament's sources, and a processor with SSE4.1 and POPCNT");
+        else cook.compress_textures(options.textures);
+    }
     plan.assets.assign(cook.packaged.begin(), cook.packaged.end());
     for (const auto &meta : catalogue)
         if (!cook.packaged.contains(meta.path)) plan.unused.push_back(meta.path);
@@ -341,17 +452,31 @@ CookPlan plan_cook(const std::filesystem::path &project, const runtime::ProjectS
             plan.bytes += fs::file_size(std::get<fs::path>(f.content), ec);
         }
     }
+    plan.bytes += plan.texture_bytes;
     return plan;
 }
 
-Result<std::vector<assets::PackEntry>> write_cooked_pack(const CookPlan &plan, const std::filesystem::path &pack, const assets::PackProgress &progress) {
+Result<std::vector<assets::PackEntry>> write_cooked_pack(const CookPlan &plan, const std::filesystem::path &pack, const assets::PackProgress &progress,
+                                                         TextureReport *textures) {
     if (!plan.ok()) {
         std::string message = "the game cannot be packaged: ";
         for (std::size_t i = 0; i < plan.problems.size() && i < 3; ++i) message += (i ? "; " : "") + plan.problems[i].text();
         if (plan.problems.size() > 3) message += "; and " + std::to_string(plan.problems.size() - 3) + " more";
         return fail(ErrorCode::InvalidArgument, message);
     }
-    return assets::write_pack(pack, plan.files, progress);
+    if (textures) *textures = {};
+    if (plan.textures.empty()) return assets::write_pack(pack, plan.files, progress);
+    TextureReport report;
+    auto made = make_textures(plan.textures, plan.texture_cache, progress, &report);
+    if (!made) return made.error();
+    if (textures) *textures = report;
+    auto files = plan.files;
+    for (auto &file : made.value()) files.push_back(std::move(file));
+    // The pack holds more than the plan could know: what is left of the plan's bytes stands for writing it.
+    const auto left = plan.bytes - plan.texture_bytes;
+    const double share = double(left) / double(std::max<std::uint64_t>(left + report.bytes, 1));
+    return assets::write_pack(pack, std::move(files), progress ? assets::PackProgress([&](std::uint64_t bytes) { return progress(plan.texture_bytes + std::uint64_t(double(bytes) * share)); })
+                                                               : assets::PackProgress{});
 }
 
 } // namespace engine::package

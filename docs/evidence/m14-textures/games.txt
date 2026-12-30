@@ -1,0 +1,32 @@
+Ryzen 7 5800X (16 threads), RTX 3080 (not used), 2026-12-30
+CPU load before: 8 %
+== PhysicsShooter
+none: planned in 0.02 s, written in 0.09 s; 0 textures (0 from the cache), 0.0 MiB of blocks; the pack 22.2 MiB
+== PhysicsShooter
+astc: planned in 0.11 s, written in 9.96 s; 16 textures (0 from the cache), 18.8 MiB of blocks; the pack 26.7 MiB
+  color astc6x6       6 textures      7.2 MiB
+  mask astc6x6        5 textures      4.8 MiB
+  normal astc5x5      5 textures      6.9 MiB
+== PhysicsShooter
+bc: planned in 0.11 s, written in 0.97 s; 16 textures (0 from the cache), 24.0 MiB of blocks; the pack 31.9 MiB
+  color bc1           6 textures      8.0 MiB
+  mask bc1            5 textures      5.3 MiB
+  normal bc5          5 textures     10.7 MiB
+== ThirdPerson
+none: planned in 0.01 s, written in 0.03 s; 0 textures (0 from the cache), 0.0 MiB of blocks; the pack 6.4 MiB
+== ThirdPerson
+astc: planned in 0.04 s, written in 0.03 s; 0 textures (0 from the cache), 0.0 MiB of blocks; the pack 6.4 MiB
+== ThirdPerson
+bc: planned in 0.05 s, written in 0.03 s; 0 textures (0 from the cache), 0.0 MiB of blocks; the pack 6.4 MiB
+== DeadSignal
+none: planned in 0.01 s, written in 0.06 s; 0 textures (0 from the cache), 0.0 MiB of blocks; the pack 13.6 MiB
+== DeadSignal
+astc: planned in 0.07 s, written in 6.56 s; 12 textures (0 from the cache), 8.2 MiB of blocks; the pack 16.0 MiB
+  color astc6x6       4 textures      2.4 MiB
+  mask astc6x6        4 textures      2.4 MiB
+  normal astc5x5      4 textures      3.4 MiB
+== DeadSignal
+bc: planned in 0.07 s, written in 0.21 s; 12 textures (0 from the cache), 10.7 MiB of blocks; the pack 18.4 MiB
+  color bc1           4 textures      2.7 MiB
+  mask bc1            4 textures      2.7 MiB
+  normal bc5          4 textures      5.3 MiB

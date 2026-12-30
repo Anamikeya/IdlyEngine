@@ -766,6 +766,25 @@ ENGINE_TEST(particles_past_what_a_frame_draws_are_a_content_problem)
 	ENGINE_CHECK_EQ(eleven_problems[0], std::string("Effects: more than 200000 particles are alive at once; a frame draws 200000 and leaves the rest out"));
 }
 
+// Milestone 14, slice 6a: whether a package compresses the textures.
+ENGINE_TEST(the_textures_line_round_trips_and_is_checked)
+{
+	ProjectSettings s;
+	s.name = "House";
+	s.start_scene = "house.scene";
+	const auto plain = write_project_settings(s);
+	ENGINE_CHECK(plain.find("textures") == std::string::npos);
+	s.compress_textures = true;
+	const auto text = write_project_settings(s);
+	ENGINE_CHECK_EQ(text, plain + "textures compressed\n");
+	const auto read = parse_project_settings(text);
+	ENGINE_REQUIRE(static_cast<bool>(read));
+	ENGINE_CHECK(read.value() == s);
+	for (const char* bad : {"", " plain", " compressed 1", " compressed\ntextures compressed"}) {
+		ENGINE_CHECK(!parse_project_settings(plain + "textures" + bad + "\n"));
+	}
+}
+
 // Milestone 14, slice 2d: the colour round what can be used.
 ENGINE_TEST(the_highlight_line_round_trips_and_is_checked)
 {

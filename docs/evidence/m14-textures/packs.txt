@@ -1,0 +1,11 @@
+engine_editor --package <project> <folder>, the .pak's line as the editor prints it (bytes, SHA-256), 2026-12-30.
+
+The editor from before slice 6a:
+  Physics Shooter.pak  23277368 bytes  c44ea6de03af33d060b08369051eabab34589d28356551cb1e5983db785c259c
+  Third Person.pak  6694595 bytes  63d4ab493621ea5ff89de84cb7a9380fa0a7265f982cf851073707154a8e1f2e
+  Dead Signal.pak  14283797 bytes  e5ea92b1df158116f84e350d760c69521c9f8541a31e880d0e13a08c88e5bea3
+
+The editor with slice 6a, final code:
+  Physics Shooter.pak  23277368 bytes  c44ea6de03af33d060b08369051eabab34589d28356551cb1e5983db785c259c
+  Third Person.pak  6694595 bytes  63d4ab493621ea5ff89de84cb7a9380fa0a7265f982cf851073707154a8e1f2e
+  Dead Signal.pak  14283797 bytes  e5ea92b1df158116f84e350d760c69521c9f8541a31e880d0e13a08c88e5bea3

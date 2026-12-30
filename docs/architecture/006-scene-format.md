@@ -66,6 +66,12 @@ them; 1, none, when absent), `lod.ratio = 0.5` (the share of triangles each leve
 `lod.error = 0.01` (how far a vertex of the model may be from a level, as a share of the model's longest side). They are
 made when the model is loaded, change only how it is drawn (document 007), and no scene names them.
 
+The `.meta` of an image, or of a model for the images inside it, may say how packing compresses them (Milestone 14, slice 6a), if
+`Game.project` has the line `textures compressed`: `texture.compress = auto` (or `high`, `small`, `off`), `texture.compress_normals`
+(the same words, for normal maps alone; absent: as `texture.compress`) and `texture.max_size = 1024` (1 to 16384 texels). What a pack
+then holds is described in `Engine/Assets/include/engine/assets/block_texture.h`: finished textures in its folder `Textures`, and in place of
+the image a short text that names them by use.
+
 An entity with `COLLIDER` records but no `BODY` is a static collider.
 
 When a scene has no `LIGHT` records, the editor viewport uses its own two editor lights; as soon as one light
