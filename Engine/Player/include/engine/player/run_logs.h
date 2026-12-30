@@ -63,6 +63,9 @@ MemoryCount count_memory(const renderer::RendererStats &, std::span<const render
 std::string memory_text(const MemoryCount &);
 // "largest: 21.3 MiB textures/a.png, 5.0 MiB models/b.glb"; empty when there are none.
 std::string largest_text(const MemoryCount &);
+// What the interactions cost since `before`, for the phone's log (Milestone 14, slice 8a): "interactions: 0.041 ms a tick, their clips
+// and hands 0.012; 3 of 600 ticks over 1 ms; the longest since the start 1.52 and 0.31 ms". Empty when no tick had interactive objects.
+std::string interactions_text(const runtime::SimulationTiming &now, const runtime::SimulationTiming &before);
 // The perf log's lines: gpu_texture_bytes, gpu_mesh_bytes, gpu_target_bytes, gpu_other_bytes, decoded_asset_bytes,
 // texture_formats, and largest_asset <bytes> <path>, one a line.
 void write_memory(std::ostream &, const MemoryCount &, const renderer::TextureFormats &);

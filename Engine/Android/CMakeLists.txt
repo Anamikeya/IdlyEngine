@@ -139,10 +139,13 @@ if(EXISTS "${GAMEENGINE_HOST_BUILD_DIR}/bin/engine_editor.exe")
 		set(GAMEENGINE_FULL_ROOM_PACKAGE "com.gameengine.fullroom" CACHE STRING "The Java package of the full room's APK")
 		set(_room "${CMAKE_BINARY_DIR}/apk/full_room_project")
 		set(_room_tool "${GameEngine_SOURCE_DIR}/tools/room/generate_full_room.py")
+		# Slice 8a: interactive_300.scene has the same objects as things to use, and the Room template's person using them.
+		file(GLOB_RECURSE _room_person CONFIGURE_DEPENDS "${GameEngine_SOURCE_DIR}/Templates/Room/Project/Assets/models/*"
+			"${GameEngine_SOURCE_DIR}/Templates/Room/Project/Assets/Animation/*" "${GameEngine_SOURCE_DIR}/Templates/Room/Project/Assets/objects/mannequin.object*")
 		add_custom_command(OUTPUT "${_room}/Game.project"
 			COMMAND "${CMAKE_COMMAND}" -E rm -rf "${_room}"
-			COMMAND "${Python3_EXECUTABLE}" -I "${_room_tool}" --out "${_room}" --objects 100 200 225 250 275 300 --compressed --checks
-			DEPENDS "${_room_tool}" "${_district_tools}/generate_district.py" VERBATIM
+			COMMAND "${Python3_EXECUTABLE}" -I "${_room_tool}" --out "${_room}" --objects 100 200 225 250 275 300 --compressed --checks --interactive
+			DEPENDS "${_room_tool}" "${GameEngine_SOURCE_DIR}/tools/room/interactive_room.py" "${_district_tools}/generate_district.py" ${_room_person} VERBATIM
 			COMMENT "Generating the phone's full rooms")
 		gameengine_add_apk(full_room_apk NAME FullRoom LABEL "Full Room" PACKAGE "${GAMEENGINE_FULL_ROOM_PACKAGE}"
 			PROJECT "${_room}" PROJECT_DEPENDS "${_room}/Game.project")

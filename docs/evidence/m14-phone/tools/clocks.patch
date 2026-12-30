@@ -1,0 +1,107 @@
+--- a/Engine/Gameplay/src/interaction_choice.cpp
++++ b/Engine/Gameplay/src/interaction_choice.cpp
+@@ -5,6 +5,56 @@
+ #include <limits>
+ #include <numbers>
+ 
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++namespace {
++// Throwaway clocks of slice 8a: what a tick of the chooser is made of, written to the file M14_CLOCKS when the program ends.
++struct Clocks {
++	using Clock = std::chrono::steady_clock;
++	double where = 0, can = 0, put = 0; // This tick, ms.
++	int puts = 0, near_by = -1;
++	std::vector<double> choosing, doing, wheres, cans, asks;
++	std::vector<int> reach;
++	static bool set(const char* name) { return std::getenv(name) != nullptr; }
++	const bool every_tick = set("M14_ASK_EVERY_TICK"), keep = set("M14_KEEP_AFTER_REFUSAL");
++	static double since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
++	struct Tick {
++		Clocks& c;
++		Clock::time_point from = Clock::now();
++		explicit Tick(Clocks& clocks) : c(clocks) { c.where = c.can = c.put = 0; c.puts = 0; c.near_by = -1; }
++		~Tick()
++		{
++			const double all = since(from);
++			if (c.near_by < 0) { c.doing.push_back(all); return; }
++			c.choosing.push_back(all); c.wheres.push_back(c.where); c.cans.push_back(c.can); c.reach.push_back(c.near_by);
++			if (c.puts) c.asks.push_back(c.put / c.puts);
++		}
++	};
++	template <class T> static void row(std::FILE* f, const char* name, std::vector<T> v)
++	{
++		std::ranges::sort(v);
++		double sum = 0;
++		for (const T x : v) sum += double(x);
++		const auto at = [&](double q) { return v.empty() ? 0.0 : double(v[std::size_t(q * double(v.size() - 1))]); };
++		std::fprintf(f, "%s: %zu values, mean %.4f, tenth %.4f, median %.4f, nine tenths %.4f, most %.4f\n", name, v.size(), v.empty() ? 0 : sum / double(v.size()), at(0.1), at(0.5), at(0.9), at(1));
++	}
++	~Clocks()
++	{
++		const char* path = std::getenv("M14_CLOCKS");
++		std::FILE* f = path ? std::fopen(path, "wb") : nullptr;
++		if (!f) return;
++		std::fprintf(f, "\"Is there room?\" asked anew every tick, as before slice 8a: %s. Milliseconds, but for the last line.\n", every_tick ? "yes" : "no");
++		row(f, "a tick of the chooser that looks for a target", choosing);
++		row(f, "  of it: where each thing is", wheres);
++		row(f, "  of it: can(), but for putting down", cans);
++		row(f, "a tick of the chooser while the body does something", doing);
++		row(f, "one can() for putting down, by tick", asks);
++		row(f, "things in reach and ahead", reach);
++		std::fclose(f);
++	}
++} clocks;
++}
+ namespace engine::gameplay {
+ namespace {
+ 
+@@ -70,6 +120,7 @@
+ 
+ InteractionChooser::Taken InteractionChooser::tick(const InputFrame& input)
+ {
++	const Clocks::Tick clocked(clocks);
+ 	++ticks_;
+ 	std::erase_if(room_, [&](const Room& n) { return ticks_ - n.tick >= room_asks; });
+ 	Taken taken;
+@@ -294,6 +345,7 @@
+ 		std::shared_ptr<const assets::ObjectData> data;
+ 	};
+ 	std::vector<Candidate> found;
++	const auto from = Clocks::Clock::now();
+ 	for (const EntityId id : things_.objects()) {
+ 		auto data = things_.data(id);
+ 		if (!data || data->actions.empty() || things_.held(id)) {
+@@ -324,6 +376,8 @@
+ 		}
+ 		found.push_back({id == before_ ? score * choice_keep : score, id, *focus, std::move(data)});
+ 	}
++	clocks.where += Clocks::since(from);
++	clocks.near_by = int(found.size());
+ 	std::ranges::sort(found, [](const Candidate& a, const Candidate& b) { return a.score != b.score ? a.score < b.score : a.object < b.object; });
+ 	std::size_t rays = 0;
+ 	double best = std::numeric_limits<double>::max();
+@@ -373,9 +427,12 @@
+ 			out.lines.push_back({action.id, action.text, known->why, false, object});
+ 			continue;
+ 		}
++		const auto from = Clocks::Clock::now();
+ 		const auto answer = things_.can(person, object, action.id);
++		if (action.kind == Kind::Put && (answer || answer.refusal == InteractionRefusal::NoRoom)) { clocks.put += Clocks::since(from); ++clocks.puts; }
++		else clocks.can += Clocks::since(from);
+ 		using enum InteractionRefusal;
+-		if (action.kind == Kind::Put && (answer || answer.refusal == NoRoom)) {
++		if (action.kind == Kind::Put && ((answer && !clocks.every_tick) || answer.refusal == NoRoom)) {
+ 			room_.push_back({object, action.id, answer.text, ticks_});
+ 		}
+ 		if (answer.refusal == TooFar) {
+@@ -686,7 +743,7 @@
+ 		picked_.reset();
+ 	} else {
+ 		// What is known of the room for it is older than this answer.
+-		std::erase_if(room_, [&](const Room& n) { return n.object == object && n.action == action; });
++		if (!clocks.keep) std::erase_if(room_, [&](const Room& n) { return n.object == object && n.action == action; });
+ 		game_.announce(answer.text);
+ 	}
+ }

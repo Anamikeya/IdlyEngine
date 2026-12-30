@@ -10,7 +10,7 @@ GameNetworkingSockets (GNS). All content is plain text, so code can read and wri
 
 Milestones run in order; the current one is Milestone 14, interactions: sitting, opening, taking and
 reading in one room, and compressed textures (`docs/MILESTONE_14_PLAN.md`; all slices are approved; 0 to 1c, T1 to T3 and
-2a to 7 are built, its section 11 says how far it is). The
+2a to 8a are built, its section 11 says how far it is; 8b, measuring on the phone and closing the report, is left). The
 last one merged is Milestone 13 (tools for scripts: what they cost, a checker, a step debugger).
 Reports `docs/MILESTONE_<N>_REPORT.md` say what was done and what was not.
 
@@ -46,7 +46,7 @@ Reports `docs/MILESTONE_<N>_REPORT.md` say what was done and what was not.
 | `cmake/` | Dependencies, compiler options, test discovery; `cmake/scripts` (`dev-shell.ps1`, `build_apk.ps1`, `run_android_tests.ps1`, `fetch_dependencies.py`) |
 | `tools/` | `msvc.cmd` and `android.cmd`, the build wrappers below |
 | `tools/district` | `generate_district.py` writes large scenes to measure (up to 99,000 pieces, 200,000 as instances); `phone_district.py` writes the project of `district_apk` |
-| `tools/room` | `generate_full_room.py` writes a room of up to 300 different objects, for `full_room_apk` too |
+| `tools/room` | `generate_full_room.py` writes a room of up to 300 different objects, for `full_room_apk` too; `--interactive` (`interactive_room.py`) the same with every object usable and somebody using them, to time interactions (`interactions_ms_mean` in a perf log) |
 | `docs/` | `build/` (building, dependencies), `architecture/` (decision records, `006-scene-format.md`), `SCRIPTING.md`, `INTERACTIONS.md` (making an interactive object from nothing; `script_test_tests` writes its files out and plays them), `SCRIPT_TESTS.md`, `PLAYER.md`, `MCP.md`, `guide/` (the MCP guide's texts), `EDITOR_GUIDE.md`, `EDITOR_SHORTCUTS.md`, `testing/README.md`, milestone plans and reports, `evidence/` |
 
 ## Build (Windows)
@@ -110,7 +110,7 @@ when the user has paired it; installing a new app needs the user's tap on the ph
 `autopilot`, `scene` and `skinned` measure it (`docs/PLAYER.md`; steps in `docs/evidence/m12-phone/README.txt`,
 `docs/evidence/m13-phone/measure.py`); without extras it starts at the accepted budget: 6,000 pieces, half resolution, no
 shadows, 16 skinned. Three more extras measure (Milestone 14, `docs/PLAYER.md`): `time_pictures`, `resume` and `fill_memory`, which may make Android close
-other apps: ask first. `docs/evidence/m14-baseline/` has how. Device tests on 2026-12-27: 781 passed, 0 failed (`docs/evidence/m13-phone/README.txt`). This
+other apps: ask first. `docs/evidence/m14-baseline/` has how. All of Milestone 14's phone lines are one resumable script, `docs/evidence/m14-phone/tools/phone_run.py` (its README first); change it only with `test_phone_run.py` beside it passing. It wants the full room under the District's package: `-DGAMEENGINE_FULL_ROOM_PACKAGE=com.gameengine.district`, set in the working Android folder. Device tests on 2026-12-27: 781 passed, 0 failed (`docs/evidence/m13-phone/README.txt`). This
 build also compiles the test programs: look for warnings in its log too.
 
 ## Tests
@@ -299,6 +299,7 @@ before a report; PowerShell `Set-Content`/`>` rewrite them, so use the Edit and 
   `--call-timeout <seconds>`, `--version`. stdout carries only JSON-RPC; tests run it with `--discovery-dir` in a
   scratch folder and serve the editor's end in-process (`McpServer`), or start the real editor with
   `--hidden --mcp --mcp-dir <scratch>` (`editor_remote_tests`, `relay_drives_a_hidden_editor_end_to_end`).
+- Neither program has a `--help`: an unknown switch opens a window or an error dialog on the user's screen.
 - `engine_player.exe` switches: `--pack <file>` | `--project <folder>`, `--user-dir`, `--game-log`, `--perf-log`,
   `--perf-run`, `--ui-map`, `--capture-dir`, `--no-dialogs` (`docs/PLAYER.md`). `--perf-log`
   also says how loading looked (`loading_` lines) and records what scripts cost (`script_cost` lines), so its timed runs include that recording.

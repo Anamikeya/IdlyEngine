@@ -71,7 +71,7 @@ void InteractionChooser::resume(std::string_view reason)
 InteractionChooser::Taken InteractionChooser::tick(const InputFrame& input)
 {
 	++ticks_;
-	std::erase_if(no_room_, [&](const NoRoom& n) { return ticks_ - n.tick >= room_asks; });
+	std::erase_if(room_, [&](const Room& n) { return ticks_ - n.tick >= room_asks; });
 	Taken taken;
 	const EntityId person = game_.controlled();
 	if (suspended() || !person || game_.phase() != GamePhase::Playing || !game_.character_status(person)) {
@@ -81,12 +81,12 @@ InteractionChooser::Taken InteractionChooser::tick(const InputFrame& input)
 		marked_.reset();
 		picked_.reset();
 		lately_.clear();
-		no_room_.clear();
+		room_.clear();
 		return taken;
 	}
 	if (whose_ != person) {
 		lately_.clear();
-		no_room_.clear();
+		room_.clear();
 		whose_ = person;
 	}
 	if (const auto now = lens(person)) {
@@ -368,14 +368,15 @@ InteractionChooser::Lines InteractionChooser::lines_of(EntityId person, EntityId
 		if (out.lines.size() == choice_lines) {
 			break;
 		}
-		if (const auto known = std::ranges::find_if(no_room_, [&](const NoRoom& n) { return n.object == object && n.action == action.id; }); known != no_room_.end()) {
+		if (const auto known = std::ranges::find_if(room_, [&](const Room& n) { return n.object == object && n.action == action.id; });
+			known != room_.end() && (!known->why.empty() || things_.may(person, object, action.id))) {
 			out.lines.push_back({action.id, action.text, known->why, false, object});
 			continue;
 		}
 		const auto answer = things_.can(person, object, action.id);
 		using enum InteractionRefusal;
-		if (answer.refusal == InteractionRefusal::NoRoom && action.kind == Kind::Put) {
-			no_room_.push_back({object, action.id, answer.text, ticks_});
+		if (action.kind == Kind::Put && (answer || answer.refusal == NoRoom)) {
+			room_.push_back({object, action.id, answer.text, ticks_});
 		}
 		if (answer.refusal == TooFar) {
 			out.too_far = answer.text;
@@ -684,6 +685,8 @@ void InteractionChooser::begin(EntityId person, EntityId object, const std::stri
 		marked_.reset();
 		picked_.reset();
 	} else {
+		// What is known of the room for it is older than this answer.
+		std::erase_if(room_, [&](const Room& n) { return n.object == object && n.action == action; });
 		game_.announce(answer.text);
 	}
 }

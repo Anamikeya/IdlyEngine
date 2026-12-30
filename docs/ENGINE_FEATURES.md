@@ -142,7 +142,7 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
   cooked into packs [M11].
 - `.object` assets: what a kind of thing is and what can be done with it; reader, writer and checks
   (`Engine/Assets/src/object_file.cpp`), errors naming their line, `based_on` another file, cooked into packs with what they
-  use. Nothing plays them yet [M14].
+  use [M14].
 
 ### Animation and the animation graph (`Engine/Animation`)
 
@@ -150,7 +150,7 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
 - Animator component (clip, speed, loop, crossfades, a layered additive flinch), Attach To Bone, two-bone IK, clip
   events, Animation panel, bone overlay [M5].
 - An action layer over clips and graphs: whole body and upper body, mirrored clips, palms on grips that move, and a check
-  whether an arm reaches (`character_rig.h`); C++ only, nothing in a scene or script uses it yet [M14].
+  whether an arm reaches (`character_rig.h`); interactions use it [M14].
 - Ragdoll component (falls on death, on demand or never; swing, twist, joint friction) [M5].
 - `Entity:play(clip, blend, loop)` gained its loop argument [M10].
 - `.animgraph` graphs in `AnimationSystem`: a fade stack of up to three states with no pop on an interrupted fade,

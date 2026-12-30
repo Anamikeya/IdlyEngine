@@ -4,7 +4,8 @@
     python -I measure_phone.py <package's last word> [pictures] [tour] [memory] [home] [--runs 3]     none named: all four, about 40 minutes
 
 The reading and the rules (only from the home screen of an unlocked phone, stops when another app is in front, changes no setting,
-presses no key, writes no serial number) are those of ../../m14-baseline/tools/measure_phone.py; ../README.md says what to install first.
+presses no key, writes no serial number) are those of ../../m14-baseline/tools/measure_phone.py. It never ran against a phone: since slice 8a
+../../m14-phone/tools/phone_run.py measures all of this and more, and ../../m14-phone/README.md says what to install first.
 300 objects at scale 0.6 without shadows, as decision 8 has them.
 
 pictures  one picture, three views of the tour                          budget: whole at most 12.7 ms

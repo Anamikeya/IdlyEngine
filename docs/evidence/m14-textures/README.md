@@ -174,29 +174,5 @@ python -I docs/evidence/m14-textures/tools/compare_pictures.py --captures <older
 
 ## The phone: pending, not connected
 
-`FullRoom.apk` is built (237 MB, its textures at full size in ASTC). `tools/measure_phone.py` has not been run against a phone yet; the parts it takes from slice 0's script have.
-With the phone paired, awake, unlocked and on its home screen:
-
-1. Build the room under the name of an app that is already installed, so that no tap is needed, and put it over that app (`adb` is in `%LOCALAPPDATA%\Android\Sdk\platform-tools`):
-   ```
-   cmd /c "tools\android.cmd cmake -B build-m8-android-arm64 -DGAMEENGINE_FULL_ROOM_PACKAGE=com.gameengine.district"
-   cmd /c "tools\android.cmd cmake --build build-m8-android-arm64 --target full_room_apk > android.log 2>&1"
-   adb install -r build-m8-android-arm64\apk\FullRoom.apk
-   ```
-   The Physics Shooter's app must be installed too: it takes the window away, as Home does, without a key being pressed.
-2. `python -I docs/evidence/m14-textures/tools/measure_phone.py district` (or one part: `pictures`, `tour`, `memory`, `home`). Logs and pictures go to `logs/phone/`.
-3. Look at the pictures in `logs/phone/`. `still_textures_before.png` beside `pictures/still_textures_pc.png`: in the panel on the left and in every other one with studs, the stud at
-   the top left stands out, with its light at the upper left, and its neighbour is a dent, lit at the lower right. This is the only check of ASTC's normal maps.
-   `still_room_before.png` beside `pictures/still_room_pc.png` is the full room. The phone draws at 0.6 of the size and its buttons over it, so it is softer. Then `_after.png` of each: nothing
-   in these scenes moves and the sun casts no shadow on either machine, so before and after must be the same (the script says how far they are apart).
-4. Put the District back: `adb install -r build-m8-android-arm64\apk\District.apk`, and configure again with `-DGAMEENGINE_FULL_ROOM_PACKAGE=com.gameengine.fullroom`.
-
-| Line of 2.11, 300 objects, scale 0.6, no shadows | Budget | Read it in | Measured |
-|---|---|---|---|
-| Frame rate, three tours, the last after ten minutes (`room_300_warm`) | mean 59 fps or more, no 10 s under 57, 600 ticks each | `room_300_tour_*` | pending |
-| Whole picture | 12.7 ms at most | `room_300_pictures_*`, `whole` | pending |
-| Textures | 250 MiB at most; 194 within 5 % for the slice | `memory:` lines | pending (194.0 worked out) |
-| All memory, TOTAL PSS | 900 MiB at most | `room_300_memory_*` | pending |
-| After another app and back | looks as before, memory within 5 % | `room_300_memory_*`, `still_*.png` | pending |
-| Play to playing | 10 s at most, no stop over 500 ms | times in the logs, `slowest frame` | pending (loading in steps is slice 6c) |
-| Interactions, 300 objects | 1 ms at most | nothing yet: this room has no object that can be used, and no app of ours has one. Slice 7's `room_apk` is the first; a scene of 300 such objects and the way to read their time are still to be made | pending |
+One script measures these lines with all the others of the milestone since slice 8a: how to run it, what to look at and the table for the results are in `docs/evidence/m14-phone/README.md`. It wants the full room under the
+District's package and says what else has to be there; the steps that stood here, and `tools/measure_phone.py` beside this file, which never ran against a phone, are replaced by it. The textures are 194.0 MiB on a phone, worked out from the pack.

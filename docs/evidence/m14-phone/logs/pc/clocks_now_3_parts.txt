@@ -1,0 +1,7 @@
+"Is there room?" asked anew every tick, as before slice 8a: no. Milliseconds, but for the last line.
+a tick of the chooser that looks for a target: 1602 values, mean 0.2319, tenth 0.1853, median 0.2199, nine tenths 0.2828, most 1.2551
+  of it: where each thing is: 1602 values, mean 0.1204, tenth 0.0969, median 0.1169, nine tenths 0.1385, most 0.3803
+  of it: can(), but for putting down: 1602 values, mean 0.0823, tenth 0.0611, median 0.0742, nine tenths 0.1155, most 0.2358
+a tick of the chooser while the body does something: 2000 values, mean 0.0153, tenth 0.0125, median 0.0148, nine tenths 0.0188, most 0.0969
+one can() for putting down, by tick: 26 values, mean 0.3618, tenth 0.1281, median 0.2346, nine tenths 0.5567, most 1.0489
+things in reach and ahead: 1602 values, mean 8.1742, tenth 5.0000, median 8.0000, nine tenths 12.0000, most 19.0000

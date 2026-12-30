@@ -106,6 +106,17 @@ std::string largest_text(const MemoryCount &m) {
     return text;
 }
 
+std::string interactions_text(const runtime::SimulationTiming &now, const runtime::SimulationTiming &before) {
+    const auto took = now.since(before);
+    if (!took.ticks || took.interactions.count() <= 0) return {};
+    const auto ms = [](std::chrono::nanoseconds t) { return std::chrono::duration<double, std::milli>(t).count(); };
+    char line[224];
+    std::snprintf(line, sizeof line, "interactions: %.3f ms a tick, their clips and hands %.3f; %llu of %llu ticks over 1 ms; the longest since the start %.2f and %.2f ms",
+                  ms(took.interactions) / double(took.ticks), ms(took.interaction_figures) / double(took.ticks), static_cast<unsigned long long>(took.interactions_over_phone),
+                  static_cast<unsigned long long>(took.ticks), ms(now.interactions_max), ms(now.interaction_figures_max));
+    return line;
+}
+
 void write_memory(std::ostream &out, const MemoryCount &m, const renderer::TextureFormats &formats) {
     out << "gpu_texture_bytes " << m.gpu.texture_bytes << "\ngpu_mesh_bytes " << m.gpu.mesh_bytes << "\ngpu_target_bytes " << m.gpu.target_bytes << "\ngpu_other_bytes " << m.gpu.other_bytes
         << "\ndecoded_asset_bytes " << m.assets.total() << "\ntexture_formats " << renderer::describe(formats) << '\n';
@@ -228,6 +239,9 @@ bool PerformanceLog::write(const std::filesystem::path &path, const runtime::Sim
         << "\nscript_frame_ms_mean " << script[0] << "\nscript_frame_ms_p99 " << script[1] << "\nscript_frame_ms_max " << script[2]
         << "\nanimation_tick_ms_mean " << per_tick(timing.animation) << "\nanimation_tick_ms_max " << ms(timing.animation_max)
         << "\nhorde_step_ms_mean " << per_tick(timing.horde) << "\nhorde_step_ms_max " << ms(timing.horde_max)
+        << "\ninteractions_ms_mean " << per_tick(timing.interactions) << "\ninteractions_ms_max " << ms(timing.interactions_max)
+        << "\ninteraction_figures_ms_mean " << per_tick(timing.interaction_figures) << "\ninteraction_figures_ms_max " << ms(timing.interaction_figures_max)
+        << "\ninteraction_ticks_over_200us " << timing.interactions_over_pc << "\ninteraction_ticks_over_1000us " << timing.interactions_over_phone
         << "\nhorde_navigation_ms_mean " << per_tick(timing.horde_navigation) << "\nhorde_navigation_ms_max " << ms(timing.horde_navigation_max)
         << "\nparticle_update_ms_mean " << (timing.effect_updates ? ms(timing.effects) / double(timing.effect_updates) : 0.0) << "\nparticle_update_ms_max " << ms(timing.effects_max)
         << "\nparticles_drawn_mean " << (frames ? particles_total / double(frames) : 0.0) << "\nparticles_drawn_peak " << particles_peak

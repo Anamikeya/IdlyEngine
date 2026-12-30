@@ -29,6 +29,8 @@ SimulationTiming SimulationTiming::since(const SimulationTiming &before) const {
     out.horde_navigation = horde_navigation - before.horde_navigation;
     out.interactions = interactions - before.interactions;
     out.interaction_figures = interaction_figures - before.interaction_figures;
+    out.interactions_over_pc = interactions_over_pc - before.interactions_over_pc;
+    out.interactions_over_phone = interactions_over_phone - before.interactions_over_phone;
     out.slow_updates = slow_updates - before.slow_updates;
     out.dropped = dropped - before.dropped;
     return out;
@@ -428,10 +430,12 @@ void PlaySession::tick() {
         if (auto asked = scripts_->take_scene_request()) scene_request_ = std::move(*asked);
         scripts_took += tick_clock() - before_late_scripts;
     }
+    const auto before_late_interactions = tick_clock();
     if (interactions_) {
         interactions_->after_tick();
         note_interaction_findings(std::exchange(files_changed_, false));
     }
+    const auto after_late_interactions = tick_clock();
     check_limits();
     history_.end_tick(scene_);
     // What a hand took or put is beside them or on its place from one tick to the next: that is no way it went.
@@ -449,11 +453,14 @@ void PlaySession::tick() {
         timing->animation += animation_took;
         timing->animation_max = std::max<std::chrono::nanoseconds>(timing->animation_max, animation_took);
         if (interactions_) {
-            const std::chrono::nanoseconds flow = (after_interactions - before_interactions) + (before_scripts - before_choice), figures = after_figures - before_figures;
+            const std::chrono::nanoseconds flow = (after_interactions - before_interactions) + (before_scripts - before_choice) + (after_late_interactions - before_late_interactions),
+                                           figures = after_figures - before_figures;
             timing->interactions += flow;
             timing->interactions_max = std::max(timing->interactions_max, flow);
             timing->interaction_figures += figures;
             timing->interaction_figures_max = std::max(timing->interaction_figures_max, figures);
+            timing->interactions_over_pc += flow + figures > SimulationTiming::interactions_on_pc;
+            timing->interactions_over_phone += flow + figures > SimulationTiming::interactions_on_phone;
         }
         if (const auto *horde = game_ ? game_->horde() : nullptr) {
             const auto took = [](double ms) { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::duration<double, std::milli>(ms)); };

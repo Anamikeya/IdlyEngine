@@ -41,6 +41,9 @@ struct SimulationTiming {
     // What characters do with things, a part of gameplay, and which clips, palms and feet show it, a part of animation, without
     // the solving of the poses (Milestone 14, slice 2b).
     std::chrono::nanoseconds interactions{0}, interactions_max{0}, interaction_figures{0}, interaction_figures_max{0};
+    // Ticks in which the two together took longer than what the plan allows one on a PC and on a phone (its 2.11; slice 8a).
+    static constexpr std::chrono::microseconds interactions_on_pc{200}, interactions_on_phone{1000};
+    std::uint64_t interactions_over_pc = 0, interactions_over_phone = 0;
     // Updates that ran PlaySession::max_ticks_per_update ticks and still had time left, and the game time they dropped
     // (Milestone 12, fix F5): the game ran in slow motion for that long. Real time only: a host that feeds fixed steps
     // (headless) never drops any.

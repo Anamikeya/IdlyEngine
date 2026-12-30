@@ -53,20 +53,5 @@ Counted by `the_mannequins_clips_take_five_mebibytes_less_once_they_are_built` (
 
 ## The phone: pending, not connected
 
-`FullRoom.apk` is built with this slice. Steps 1 and 4 of `docs/evidence/m14-textures/README.md`, "The phone", put it on and take it off again. In between, with the phone awake and unlocked:
-
-```
-adb logcat -c
-adb shell am start -n com.gameengine.district/android.app.NativeActivity --es autopilot 1
-adb logcat -d -s GameEngine
-```
-
-- `First picture after ...` has the time to the loading screen, to the game's first picture, the longest picture and how many were over 100 and 500 ms.
-- `Loaded room_300.scene in ...` has the longest step, what it did, and the asset that took longest.
-- Then the Home key by hand, and the app again: a second `Loaded ... in ...` line, of putting the room on the card again.
-
-| Line of 2.11 | Budget | Measured |
-|---|---|---|
-| From Play to playing | at most 10 s, with a bar that moves | pending: phone not connected |
-| The longest stop | 500 ms | pending: phone not connected |
-| Back after Home | none set | pending: phone not connected |
+One script measures these lines with all the others of the milestone since slice 8a (`loading_1` to `loading_3`, `loading_bar`, `loading_shooter`): `docs/evidence/m14-phone/README.md`. The budget is 2.11's: from Play to playing at most
+10 s with a bar that moves, and no stop over 500 ms.

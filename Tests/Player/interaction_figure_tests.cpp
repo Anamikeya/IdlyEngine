@@ -626,5 +626,8 @@ ENGINE_TEST(what_two_figures_cost)
 	std::printf("600 ticks, somebody busy in %d: the flow %.4f ms a tick, the figures %.4f ms and at most %.3f ms\n", busy, each(took.interactions), each(took.interaction_figures),
 		std::chrono::duration<double, std::milli>(play.game->timing().interaction_figures_max).count());
 	ENGINE_CHECK_EQ(took.ticks, std::uint64_t{600});
+	ENGINE_CHECK(took.interactions.count() > 0 && took.interaction_figures.count() > 0);
 	ENGINE_CHECK(each(took.interactions) + each(took.interaction_figures) < 0.2);
+	// A tick over the phone's millisecond is over the PC's fifth of one too.
+	ENGINE_CHECK(took.interactions_over_phone <= took.interactions_over_pc && took.interactions_over_pc < took.ticks);
 }

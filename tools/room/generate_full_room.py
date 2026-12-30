@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Writes a project with a full room: many different objects, each with a model and three textures of its own (Milestone 14, slice 0).
 
-    python -I generate_full_room.py --out <project folder> [--objects 100 200 300] [--start 300] [--divide 1] [--checks] [--compressed] [--seed 1]
+    python -I generate_full_room.py --out <project folder> [--objects 100 200 300] [--start 300] [--divide 1] [--checks] [--interactive]
+                                 [--compressed] [--seed 1]
 
 One scene a size, room_<objects>.scene: a room 12 by 9 by 3 metres with walls, a ceiling and a window the sun shines through with
 shadows, and the fixed 60 s camera tour between the furniture. Every fifth object is a large one on the floor (0.5 to 0.85 m) with
@@ -15,6 +16,9 @@ half that. --divide 4 makes them all four times narrower, for a phone that has t
   still_textures.scene                 a normal map alone, a colour with one, a mask, and all three together, close by, the sun low from the
                                        left: whether bumps stand out where they should and are lit from the right side
 In the two still scenes nothing moves and the sun has no shadows, as a phone draws them without, so a PC's capture shows the same.
+
+--interactive adds interactive_<objects>.scene, the largest room once more with every object interactive (Milestone 14, slice 8a;
+interactive_room.py beside this has how): what the engine's interactions cost with so many is read there.
 
 The pictures are streaks that compress well as PNG, so the files are small, but decoded and on the graphics card they take what
 any picture of their size takes. --compressed asks for compressed textures when the project is packaged (slice 6b); for a phone
@@ -36,17 +40,17 @@ AISLE = (4.15, 2.5)  # The tour's path: half its width and depth.
 BOARD_ROWS = 8  # Different rows of a picture: within what PNG's compression looks back on.
 
 
-def district_tools():
-    """Part, Scene and glb, which the district's generator made first."""
-    path = pathlib.Path(__file__).resolve().parents[1] / "district" / "generate_district.py"
-    spec = importlib.util.spec_from_file_location("generate_district", path)
+def import_beside(name, folder="room"):
+    """A Python file of tools/<folder>, found also with python -I."""
+    path = pathlib.Path(__file__).resolve().parents[1] / folder / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     sys.dont_write_bytecode = True
     spec.loader.exec_module(module)
     return module
 
 
-district = district_tools()
+district = import_beside("generate_district", "district")  # Part, Scene and glb, which the district's generator made first.
 number, asset_id = district.number, district.asset_id
 
 TOUR = """-- The full room's camera (tools/room/generate_full_room.py): once round the aisle in 60 seconds, the same way every run.
@@ -269,11 +273,12 @@ def still_textures():
     return s
 
 
-def base_scene(ceiling=True, still=False):
+def base_scene(ceiling=True, still=False, visitor=None):
     """The rules, the sky, the sun, the walls, the camera's tour and the player. `still`: the camera stays where the tour starts and looks
-    across the room, and the sun has no shadows."""
+    across the room, and the sun has no shadows. `visitor(scene)` puts somebody else and their camera there, in place of tour and player."""
     s = district.Scene()
-    s.behavior(s.add("Game Rules"), "game_mode", time_limit=3600)
+    if not visitor:
+        s.behavior(s.add("Game Rules"), "game_mode", time_limit=3600)
     s.environment(s.add("Environment"))
     sun = s.add("Sun", (0, 20, 0), rotation=district.euler(-35, 20))
     s.light(sun, "directional", (1, 0.95, 0.86), 85000, 0 if still else 1)
@@ -295,6 +300,9 @@ def base_scene(ceiling=True, still=False):
         id = s.add(name, position, size)
         mesh(s, id, colour)
         s.box_collider(id)
+    if visitor:
+        visitor(s)
+        return s
     # Before the player's camera: a scene is seen through its first.
     tour = s.add("Still Camera", (-AISLE[0], 1.6, AISLE[1]), rotation=district.euler(-18, -58)) if still else s.add("Tour Camera", (-AISLE[0], 1.6, AISLE[1]))
     s.camera(tour, 60, 0.05, 100)
@@ -309,8 +317,8 @@ def base_scene(ceiling=True, still=False):
     return s
 
 
-def room_scene(count, sizes, seed, still=False):
-    s = base_scene(still=still)
+def placed(count, sizes, seed):
+    """Where each object stands, on its foot: position and turn in degrees."""
     places = spots()
     random.Random(seed).shuffle(places)
     for i in range(count):
@@ -322,7 +330,13 @@ def room_scene(count, sizes, seed, still=False):
             x += 0.17 if corner % 2 else -0.17
             z += 0.17 if corner // 2 else -0.17
             height, turn = sizes[i - i % 5][1], rng.uniform(0, 360)
-        id = s.add(f"object_{i:03d}", (x, height, z), rotation=district.yaw_quaternion(turn))
+        yield i, (x, height, z), turn
+
+
+def room_scene(count, sizes, seed, still=False):
+    s = base_scene(still=still)
+    for i, position, turn in placed(count, sizes, seed):
+        id = s.add(f"object_{i:03d}", position, rotation=district.yaw_quaternion(turn))
         mesh(s, id, (1, 1, 1), f"Room/object_{i:03d}.glb", f"Room/object_{i:03d}.material")
         s.box_collider(id, size=sizes[i])
     return s
@@ -335,6 +349,7 @@ def main():
     parser.add_argument("--start", type=int, help="the size the game opens with, the largest by default")
     parser.add_argument("--divide", type=int, choices=(1, 2, 4, 8), default=1, help="textures this many times narrower")
     parser.add_argument("--checks", action="store_true", help="add the scenes that check a tool or a phone")
+    parser.add_argument("--interactive", action="store_true", help="add the largest room with every object interactive")
     parser.add_argument("--compressed", action="store_true", help="write the line 'textures compressed' into Game.project")
     parser.add_argument("--name", default="Full Room", help="the game's name")
     parser.add_argument("--seed", type=int, default=1)
@@ -368,6 +383,8 @@ def main():
             room.material(f"Check/still_{name}.material", **{use: maps[use] for use in uses}, metallic=1 if "mask" in uses else 0, roughness=1 if "mask" in uses else 0.6)
         scenes["still_textures.scene"] = still_textures()
         scenes["still_room.scene"] = room_scene(sizes[-1], objects, args.seed, still=True)
+    if args.interactive:
+        import_beside("interactive_room").write(sys.modules[__name__], room, scenes, sizes[-1], objects)
     first = f"room_{start}.scene"
     for name, scene in scenes.items():
         district.write_text(args.out / name, scene.text())

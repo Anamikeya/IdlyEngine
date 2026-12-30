@@ -108,10 +108,10 @@ struct Host {
 	std::uint64_t frames = 0, fps_frames = 0;
 	std::chrono::steady_clock::time_point fps_from = std::chrono::steady_clock::now();
 	// Over the fps window (Milestone 12, slice 9): where the thread's time went, the longest time between two frames
-	// drawn, and the ticks run before it.
+	// drawn, and what the game had taken before it.
 	double update_ms = 0, ui_ms = 0, build_ms = 0, render_ms = 0, slowest_ms = 0;
 	std::chrono::steady_clock::time_point last_drawn{};
-	std::uint64_t ticks_before = 0;
+	runtime::SimulationTiming before; // The game's own, before the fps window.
 	bool first_frame_logged = false;
 	std::optional<LoadingLog> loading; // The first load's pictures, as this host was started.
 	bool autoplay = false; // The autopilot has yet to press Play.
@@ -244,7 +244,7 @@ void begin_fps_window(Host &host)
 	host.fps_frames = 0;
 	host.update_ms = host.ui_ms = host.build_ms = host.render_ms = host.slowest_ms = 0;
 	host.last_drawn = {};
-	host.ticks_before = host.game ? host.game->timing().ticks : 0;
+	host.before = host.game ? host.game->timing() : runtime::SimulationTiming{};
 }
 
 // How fast it has been drawing, for the log: at 60 ticks a second a full window has 600 of them, fewer is slow motion.
@@ -255,7 +255,7 @@ void log_fps(Host &host)
 	std::size_t agents = 0;
 	std::uint64_t ticks = 0;
 	if (host.game) {
-		ticks = host.game->timing().ticks - host.ticks_before;
+		ticks = host.game->timing().ticks - host.before.ticks;
 		if (const auto *g = host.game->game(); g && g->horde()) {
 			agents = g->horde()->alive();
 		}
@@ -273,6 +273,11 @@ void log_fps(Host &host)
 		static_cast<unsigned long long>(ticks), seconds, agents, stats.renderables, stats.instances_drawn,
 		gpu);
 	info(line);
+	if (host.game) {
+		if (const auto text = interactions_text(host.game->timing(), host.before); !text.empty()) {
+			info(text);
+		}
+	}
 	if (host.renderer && host.game) {
 		const auto memory = count_memory(stats, host.renderer->largest_assets(host.game->resources(), max_largest_assets), host.game->content());
 		info("memory: " + memory_text(memory));

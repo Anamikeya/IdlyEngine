@@ -58,7 +58,8 @@ inline constexpr std::uint64_t tap_keeps = 600, tap_settles = 120;
 inline constexpr double tap_walk = 0.3;
 // Of a thing out of reach what can be done is asked again only so often: it means finding the way there for each line.
 inline constexpr std::uint64_t tap_asks = 15;
-// "There is no room for it" of what is held stays for so many ticks before it is asked again: it takes looking everywhere. A press asks at once.
+// Whether what is held can be put down, or that there is no room for it, stays for so many ticks before it is asked again: it takes looking
+// everywhere (0.35 ms on average and up to 1.4 on a PC among 300 things: docs/evidence/m14-phone). A press asks at once.
 inline constexpr std::uint64_t room_asks = 10;
 // So many ticks back the camera is known for a tap: longer than a tap is.
 inline constexpr std::size_t tap_cameras = 18;
@@ -169,12 +170,12 @@ private:
 		std::uint64_t asked = 0, moved = 0;
 	};
 	std::optional<Picked> picked_;
-	struct NoRoom { // For putting down what is held.
+	struct Room { // For putting down what is held.
 		EntityId object = 0;
-		std::string action, why;
+		std::string action, why; // Why not; empty: there is room.
 		std::uint64_t tick = 0; // When it was asked.
 	};
-	std::vector<NoRoom> no_room_;
+	std::vector<Room> room_;
 	struct Middle {
 		physics::Vec3 at; // In the object's own space.
 		std::uint64_t moved = 0;

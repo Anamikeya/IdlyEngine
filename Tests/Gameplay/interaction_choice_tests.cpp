@@ -1044,6 +1044,48 @@ ENGINE_TEST(room_that_comes_for_what_is_held_is_offered_within_a_moment)
 	}
 }
 
+// The other way round (slice 8a): that there is room is not asked anew every tick either. What takes it is seen soon after, and a press
+// in between puts nothing down where there is no room, and the line then says so.
+ENGINE_TEST(room_that_goes_for_what_is_held_is_noticed_within_a_moment)
+{
+	for (const bool press : {false, true}) {
+		Chosen room;
+		const EntityId stand = room.a_stand(placed(0, 0, -1.0));
+		const EntityId note = room.note("note", placed(3, 0.01, 3));
+		room.start();
+		ENGINE_REQUIRE(room.acts->hold(room.hero, note, 1));
+		const auto why = [&] {
+			const auto line = std::ranges::find_if(room.offer().lines, [&](const auto& l) { return l.object == note && l.action == "put"; });
+			return line == room.offer().lines.end() ? std::string("no line") : line->why;
+		};
+		for (std::uint64_t n = 0; n < 3 * room_asks; ++n) {
+			room.play();
+			ENGINE_CHECK_EQ(why(), std::string());
+		}
+		room.play(); // It was asked in the first of these ticks and every room_asks after it: in this one too.
+		ENGINE_CHECK_EQ(why(), std::string());
+		Components full;
+		full.colliders = {room.solid({0.5, 0.1, 0.3})};
+		(void)room.add("Pile", placed(0, 0.85, 0), full, stand);
+		room.tick();
+		for (std::uint64_t n = 0; n < room_asks - 2; ++n) {
+			room.play();
+			ENGINE_CHECK_EQ(why(), std::string()); // Still the old answer.
+		}
+		if (press) { // On the oldest answer there can be.
+			room.play({"PutDown"});
+			ENGINE_CHECK(room.taken.put_down);
+			ENGINE_CHECK_EQ(room.who().body.action, std::string());
+			ENGINE_CHECK(room.acts->held(note).has_value());
+		} else {
+			room.play();
+			ENGINE_CHECK_EQ(why(), std::string());
+			room.play();
+		}
+		ENGINE_CHECK_EQ(why(), std::string("There is no room for it"));
+	}
+}
+
 // Something in the hand before a table that has no room for it, or none to stand at: asked every tick for as long as one stays there.
 ENGINE_TEST(no_room_for_what_is_held_costs_less_than_a_fifth_of_a_millisecond_a_tick)
 {

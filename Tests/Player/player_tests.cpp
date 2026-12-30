@@ -1043,6 +1043,39 @@ ENGINE_TEST(the_perf_log_splits_the_counted_frames_and_times_the_start)
 	fs::remove_all(folder);
 }
 
+// Milestone 14, slice 8a: what the interactions cost, for the phone's ten seconds and in the perf log.
+ENGINE_TEST(what_interactions_cost_is_told_for_ten_seconds_and_in_the_perf_log)
+{
+	using namespace std::chrono_literals;
+	runtime::SimulationTiming before, now;
+	before.ticks = 100;
+	before.interactions = 50ms;
+	before.interaction_figures = 5ms;
+	before.interactions_over_pc = 7;
+	before.interactions_over_phone = 1;
+	now = before;
+	ENGINE_CHECK_EQ(interactions_text(now, before), std::string()); // Paused: no tick ran.
+	now.ticks = 700;
+	ENGINE_CHECK_EQ(interactions_text(now, before), std::string()); // A scene without interactive objects.
+	now.interactions += 24600us;
+	now.interaction_figures += 7200us;
+	now.interactions_max = 1520us;
+	now.interaction_figures_max = 310us;
+	now.interactions_over_pc += 20;
+	now.interactions_over_phone += 3;
+	ENGINE_CHECK_EQ(interactions_text(now, before), std::string("interactions: 0.041 ms a tick, their clips and hands 0.012; 3 of 600 ticks over 1 ms; the longest since the start 1.52 and 0.31 ms"));
+
+	const auto folder = fresh_folder("interactions-cost");
+	fs::create_directories(folder);
+	PerformanceLog log;
+	ENGINE_REQUIRE(log.write(folder / "perf.txt", now, 0));
+	const auto text = file_text(folder / "perf.txt");
+	for (const char* line : {"\ninteractions_ms_max 1.52", "\ninteraction_figures_ms_max 0.31", "\ninteraction_ticks_over_200us 27", "\ninteraction_ticks_over_1000us 4"}) ENGINE_CHECK(contains(text, line));
+	ENGINE_CHECK(contains(text, "\ninteractions_ms_mean 0.10657")); // 74.6 ms in 700 ticks.
+	ENGINE_CHECK(contains(text, "\ninteraction_figures_ms_mean 0.0174286"));
+	fs::remove_all(folder);
+}
+
 // Milestone 14, slice 0: what the assets take, in the perf log's lines and in the phone's.
 ENGINE_TEST(the_memory_count_names_the_largest_assets)
 {
